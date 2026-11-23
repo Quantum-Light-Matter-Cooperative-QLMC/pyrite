@@ -20,12 +20,12 @@ at most four concurrently after validating the runtime on a compute node.
 The runtime and Python environment must already be staged and verified.
 
 ```bash
-uv run python checks/geant4_performance/accuracy_reference.py plan \
+pixi run python checks/geant4_performance/accuracy_reference.py plan \
     checks/geant4_performance/precision-plan-v3.json --output reference-plan.json
 # LAST is len(plan["tasks"]) - 1. RUNTIME is an absolute shared-filesystem path.
 sbatch --array=0-LAST%4 checks/geant4_performance/accuracy-reference.sbatch \
     reference-plan.json "$RUNTIME" evidence/accuracy-reference/shards
-uv run python checks/geant4_performance/accuracy_reference.py summarize \
+pixi run python checks/geant4_performance/accuracy_reference.py summarize \
     reference-plan.json evidence/accuracy-reference/shards --output reference-summary.json
 ```
 
@@ -103,9 +103,9 @@ or measured verdict is supplied by this compiler.
 
 ```bash
 # Read-only reproducibility check; no archives, tables, GPU or histories needed.
-uv run python checks/geant4_performance/convergence_manifest.py --check
+pixi run python checks/geant4_performance/convergence_manifest.py --check
 # Reconstruct from the original backup into a new file; compare before adoption.
-uv run python checks/geant4_performance/convergence_manifest.py \
+pixi run python checks/geant4_performance/convergence_manifest.py \
     --archives /path/to/verified/archives --output scratch/reconstructed-design.json
 ```
 
@@ -117,6 +117,48 @@ The compiler's `confirmation_count` helper implements the 1.25 variance margin,
 half-allowance CI-width target, three equal repeats and 20k-per-repeat minimum.
 It rejects zero/nonfinite variance; counts still require eligible pilot
 evidence and forecasts under the frozen CPU/GPU ceilings.
+
+### Owner amendment v1.1
+
+`amend_convergence_design.py` derives `convergence-design-v1.1.json` from the
+committed v1 file (checked to reproduce, cited by SHA-256); it never edits v1,
+whose freeze hashes its own compiler. The owner decided on 2026-11-24, before
+any confirmation run:
+
+- epsilon 2% → **5%**; every allowance is recomputed as `S*0.05/3/4/k` with
+  the same family split, so allowances grow 2.5× and counts fall 6.25×;
+- `elsepa_energy_density` becomes `unsupported`: whether the production
+  ELSEPA energy grid is converged is a physics-data question, split to #1426
+  with the nine generated refinements. Its rows keep their multiplicity and
+  family share, like every unsupported control, and are never reported as a
+  pass;
+- audited common-random-number pairing is admitted (next section);
+- **exact-agreement rule** (`EXACT_AGREEMENT`): for an audited `crn-paired`
+  transport contrast with allowance `b`, a primary is discordant when
+  `|D| > b/2`. With zero discordances among `N` primaries,
+  `|E D| <= b/2 + R*p_U`, where `p_U = 1 - (row_alpha/2)**(1/N)` is the exact
+  zero-event binomial bound. `R` is the frozen per-primary score support: 1
+  for fates, the beam energy for transmitted energy. The row passes when that
+  bound is at most `b`. A single discordance makes the rule not-applicable.
+  Cone rows have no frozen bound and are excluded;
+- **parity rows** (`PARITY`, owner 2026-11-25): each carried arm
+  (CPU-fp64 and CUDA-mixed, SS and mixed scattering) gets one nominal row per
+  scene headline member against its CUDA-fp64 reference. Each row has
+  allowance `S*eps/3/4`. A carried arm inherits the reference ladder only if
+  its parity row passes and the reference's summed nominal:L3 bounds plus the
+  parity bound stay within `B`;
+- the confirmation GPU-hour ceiling is extended to the recorded value, and
+  the 256 CPU core-hour ceiling covers CPU-only jobs
+  (`cpu_ceiling_scope: cpu-only-jobs`). GPU jobs count against the GPU-hour
+  ceiling only; their CPU allocation is reported separately.
+
+Existing row IDs and allowances are unchanged. The 108 parity rows are
+appended (IDs `comparison-07074` onward), so the multiplicity grows from
+7,074 to 7,182 and the row alpha becomes `0.05/7182`.
+
+```bash
+pixi run python checks/geant4_performance/amend_convergence_design.py --check
+```
 
 ## PyRITE numerical and table controls (#1041)
 
@@ -183,6 +225,112 @@ its energy-control row remains unresolved until same-track replay evidence
 exists. This option alone does not implement saved-track capture/replay or
 qualify the point approximation.
 
+## Confirmation resource forecasts (#1041)
+
+`prepare_convergence_resources.py` converts pilot summaries into conservative
+confirmation forecasts. This is a planning reference, not a submission or
+numerical gate. It never runs histories, allocates seeds, submits jobs, or
+changes the frozen design. Every expected row and the original multiplicity
+remain present, including unsupported, unresolved and missing rows.
+
+```bash
+pixi run python checks/geant4_performance/prepare_convergence_resources.py \
+    --pilots path/to/pilot-summary.json --output scratch/confirmation-resources.json
+```
+
+The pilot-summary JSON uses schema
+`pyrite.geant4-performance.convergence-pilot-summary.v1` and fields:
+
+| Field | Meaning |
+| --- | --- |
+| `design_sha256` | Exact SHA-256 of the frozen design JSON |
+| `phase`, `seeds` | `"pilot"`, nonempty unique subset of `[301,302,303]` |
+| `evidence_files_sha256` | Relative file paths beside the summary mapped to SHA-256; each is verified |
+| `rows` | Summaries keyed by an expected comparison's `id`; omitted rows remain missing |
+
+Each row supplies `id`, `sampling`, `variance`, `evidence_files` and `arms`.
+`variance` is per incident primary: `Var(D)` for `sampling="paired"`,
+`Var(Y_right-Y_left)` over primaries aligned by seed and global index for
+`sampling="crn-paired"`, or the **sum** `Var(Y_left)+Var(Y_right)` for
+`sampling="independent"`. Paired scoring uses one costed replay population;
+common-random-number pairs and independent transport use two costed arms,
+each with the full calculated confirmation count. `crn-paired` rows are refused
+unless the summary cites a pairing audit (`pairing_audit_sha256`); the label
+alone does not establish pairing.
+`evidence_files` is a nonempty subset of the top-level hashed paths. Hashes
+verify retention integrity; the planner does not parse raw scores to certify
+summary statistics, seed provenance, diagnostics or scientific identity.
+
+Each arm supplies positive `histories`, `elapsed_seconds`, `cpus`,
+`peak_memory_bytes`, and `memory_margin_factor` (at least one), plus nonnegative
+`overhead_seconds`, `gpus` (zero or one) and `peak_vram_bytes`. GPU arms require
+positive peak VRAM; CPU arms require zero VRAM. Explicit `hardware_identity`
+and `runtime_identity` strings identify the pilot environment. Memory requests
+round the observed peaks times the declared margin up to bytes.
+
+Counts use the frozen row alpha and allowance: `ceil(1.25*4*z²*variance/b²)`,
+rounded up to three equal repeats with at least 20,000 histories each.
+Zero variance remains unresolved. Each repeat is split into balanced shards
+under the 30-minute ceiling using pilot `elapsed_seconds/histories`; measured
+overhead is **additionally** charged to every shard. This deliberately avoids
+subtracting unverified setup costs from the pilot rate. CPU core-hours include
+CPU allocation during GPU work. The planner charges every contrast separately;
+shared-run scheduling and cost deduplication need a separate audited plan.
+
+The aggregate is compared with the frozen 256 CPU core-hour and 8 GPU-hour
+confirmation ceilings. An incomplete forecast cannot report `within-ceilings`;
+known cost above a ceiling reports `over-budget` even if other rows are missing.
+Pilot spend is separate. Input/source hashes and per-row evidence references
+are retained; an existing output is never replaced. No measured forecast is
+committed by this implementation. Actual audited pilots, collision-checked
+seed/substream maps, runtime/table identities and memory qualification remain
+required; `submission_ready=false`, `numerical_gate="unmeasured"` and
+`headline=false` are unconditional.
+
+### Pilot summaries from bench records
+
+`summarize_convergence_pilot.py RECORD.json... --root DIR --cpus N --hardware H
+--runtime R --output DIR/summary.json` builds the planner input above from
+PyRITE CUDA bench records, plus CPU per-electron records (`--transport-core
+per-electron`, costed with `--cpu-arm-cpus` and `--cpu-arm-hardware`), on pilot seeds 301–303. Scene, arm, workload and
+the level of every design control are derived from each record's effective
+settings, not file names; a record refining two primitives, an off-ladder
+value or another seed fails. Raw NPZ hashes are verified before pooling.
+Without `--pairing-audit`, different levels are independent populations, so
+`variance` is the sum of both arms' per-primary variances. With an audit that
+verifies both arms' (config, setting, observable) cells and matching seeds and
+histories, the row is `crn-paired` and also keeps `independent_variance`. Only `available` per-control contrasts
+(`nominal:L3`, `L1:L2`, `L2:L3`) and parity rows (nominal carried arm minus
+nominal reference) with both arms present become rows. Under v1.1, paired
+rows also record their discordant-primary count and largest `|D|`;
+unavailable controls and all-fine corners stay missing. Rate is summed warm
+request time over pooled histories; per-shard overhead is the largest
+`process_total - warm_request`. Peak VRAM comes from the bench's sampled
+`cudaMemGetInfo` telemetry, a device-wide upper bound including the CUDA
+context. Summaries are planning evidence, never convergence verdicts.
+
+### Primary pairing audit
+
+`audit_primary_pairing.py RECORD.json... --root DIR --output DIR/audit.json`
+checks, from bench records only, that a PyRITE CUDA or CPU configuration's
+per-primary score depends on `(seed, global primary index, configuration)`
+alone. That is the design's precondition for paired variances (a common seed
+is not enough):
+
+- **Replay invariance:** the same configuration, seed and histories rerun
+  with a different `--block`, `--rows-per-round` and `--seg-capacity` must
+  give bitwise-identical arrays for every design transport observable.
+- **Alignment:** one finite score per primary in index order, and exactly
+  one terminal fate per primary, so zero scores are retained.
+- **Seed separation:** nominal scores for different pilot seeds must not be
+  identical, and `|r|·sqrt(N)` must stay under a Bonferroni normal bound.
+
+A cell is `verified` only when its replay is bitwise equal and its
+configuration's seed separation passes. The structural basis is the counter
+addressing in `docs/computation/random-streams.md`. Confirmation shards must
+still give both arms the same seed and global primary offsets; the per-shard
+map is audited separately.
+
 ## Whole-primary scorer capture/replay (#1041)
 
 `pyrite_bench.py --estimator continuous --capture-tracks NEW_DIRECTORY`
@@ -203,10 +351,10 @@ its wall time must never enter nominal `T(epsilon)` analysis.
 
 ```bash
 # Retention audit only: no scorer/table imports, GPU or histories.
-uv run python checks/geant4_performance/replay_cone.py path/to/capture \
+pixi run python checks/geant4_performance/replay_cone.py path/to/capture \
     --audit-only --output scratch/capture-audit.json
 # Explicit scorer computation on existing tracks; schedule remotely when heavy.
-PYRITE_MC_BACKEND=numpy uv run python checks/geant4_performance/replay_cone.py \
+PYRITE_MC_BACKEND=numpy pixi run python checks/geant4_performance/replay_cone.py \
     path/to/capture --output scratch/cone-replay.json
 ```
 
@@ -236,7 +384,7 @@ scene family. All requests remain `requires-independent-generation`; output
 payload and raw-generator-evidence hashes are null. No generator was run.
 
 ```bash
-uv run python checks/geant4_performance/prepare_convergence_tables.py \
+pixi run python checks/geant4_performance/prepare_convergence_tables.py \
     --levels 1 2 3 --output scratch/new-elsepa-request-plan.json
 ```
 
@@ -251,7 +399,7 @@ requirement. Native angular/inverse-CDF convergence remains unsupported.
 For a CPU-only, read-only preflight before requesting a GPU:
 
 ```bash
-uv run python checks/geant4_performance/pyrite_bench.py si-300keV-100um \
+pixi run python checks/geant4_performance/pyrite_bench.py si-300keV-100um \
     --histories 2 --seed 301 --tables-only --electron-cutoff-kev 1.25 \
     --output scratch/table-audit.json
 ```
@@ -416,7 +564,7 @@ slope. `analyze.py` then applies `scenes.json` `amendment_v3` (floor, skew,
 tail and FOM rules; see the equal-precision protocol):
 
 ```bash
-uv run python checks/geant4_performance/precision_plan.py evidence/precision/{14460,14462,14463,14464} \
+pixi run python checks/geant4_performance/precision_plan.py evidence/precision/{14460,14462,14463,14464} \
     --variance-margin 1.10 --max-run-s 1800 --drop-config geant4-16t --only-at geant4-1t=0.05 \
     --tail-histories 200000 --protocol-version 3 --output precision-plan-v3.json
 ```
@@ -462,3 +610,35 @@ pixi run python checks/geant4_performance/analyze.py evidence/run/JOB --output s
 `run.sbatch` takes the gpu partition's 8; partition caps leave the remaining 8
 unallocatable, so the host runs nothing else during measurement. Geant4 runs at
 1, 16 and 32 threads (16 cores, SMT 2).
+
+### Retained ELSEPA refinement generation (#1041)
+
+`generate_convergence_table.py PLAN KEY --output NEW_DIRECTORY` evaluates one
+exact free-atom or muffin-tin request from `elsepa-refinement-plan-v1.json`. Run remotely in a
+bounded CPU allocation with the matching installed native tables and Fortran
+toolchain. The runner validates the nested grid, native manifest/payload pins,
+source digest and every deck model field before building a fresh binary. It
+never selects a cached refined payload or modifies a catalog.
+
+The new directory retains generator sources and atomic data, compiler command
+and streams, executable, one fresh-process deck and raw output per energy, and
+the NPZ/JSON table pair under `tables/`. `generation.json` records their hashes,
+requested and actually printed panel energies, and completion only after all
+panels parse and preserve the native angular mesh. Native Fortran energy
+rounding and the existing parser tolerance remain explicit; no equation, deck
+format or interpolation policy changes. A failure leaves incomplete evidence
+without that completion record. Existing directories are never reused. The
+default retained-file ceiling is 256 MiB, each generator process times out after
+120 s, and the scheduler must bound aggregate runtime/memory. Compilation and
+intermediate parser allocations are not hard-limited by the retained-file cap.
+
+A muffin-tin request is rebuilt through the production elementary-solid path
+(`elemental_solid_for_composition` and `muffin_tin_request`) from the one planned
+scene composition that uses its baseline; the derived radius, density identity
+and code pin must reproduce the frozen key. Si scenes join muffin-tin rows up to
+1 MeV with free-atom rows above it, so admitting level N needs both the
+free-atom and muffin-tin level-N tables. Fresh evaluations do not resolve the native angular/inverse-CDF limitation or qualify
+numerical convergence. Admit the resulting explicit table pairs through
+`pyrite_bench.py --elsepa-level N --elsepa-table FILE.npz` before transport.
+Copy and checksum-verify the complete evidence directory into durable storage;
+a generated remote directory alone does not meet raw-publication acceptance.
