@@ -404,15 +404,52 @@ def test_mixed_cpu_pool_preserves_fixed_case_and_adaptive_provenance(scene, monk
 @pytest.mark.parametrize("inherited", ["auto", "per-electron", "lockstep"])
 def test_adaptive_worker_only_overrides_automatic_pool_pin(monkeypatch, inherited):
     from pyrite._util.env import env_value
+    from pyrite.montecarlo.realization import effective_core_pin
+    from pyrite.montecarlo.runner.adaptive import _adaptive_worker_call
 
     monkeypatch.setattr(runner, "_WORKER_INHERITED_CORE", inherited)
     pinned = "lockstep" if inherited == "auto" else inherited
     monkeypatch.setenv("PYRITE_MC_TRANSPORT_CORE", pinned)
+
+    def observe(_case):
+        # The override is context-local: the process environment never changes.
+        return effective_core_pin(), env_value("PYRITE_MC_TRANSPORT_CORE")
+
+    core, env_inside = _adaptive_worker_call(observe, {})
+    assert core == ("per-electron" if inherited == "auto" else inherited)
+    assert env_inside == pinned
+    assert effective_core_pin() == pinned
+
+
+def test_adaptive_worker_pin_is_isolated_between_threads(monkeypatch):
+    """Concurrent cases see their own core; neither restores over the other (#1423)."""
+    import threading
+
+    from pyrite._util.env import env_value
+    from pyrite.montecarlo.realization import effective_core_pin
     from pyrite.montecarlo.runner.adaptive import _adaptive_worker_call
 
-    core = _adaptive_worker_call(lambda _case: env_value("PYRITE_MC_TRANSPORT_CORE"), {})
-    assert core == ("per-electron" if inherited == "auto" else inherited)
-    assert env_value("PYRITE_MC_TRANSPORT_CORE") == pinned
+    monkeypatch.setattr(runner, "_WORKER_INHERITED_CORE", "")
+    monkeypatch.setenv("PYRITE_MC_TRANSPORT_CORE", "lockstep")
+    both_inside = threading.Barrier(2, timeout=30)
+    seen = {}
+
+    def adaptive(_case):
+        both_inside.wait()  # the other thread's case is live now
+        seen["adaptive"] = effective_core_pin()
+        both_inside.wait()
+
+    def fixed():
+        both_inside.wait()
+        seen["fixed"] = effective_core_pin()
+        both_inside.wait()
+
+    thread = threading.Thread(target=fixed)
+    thread.start()
+    _adaptive_worker_call(adaptive, {})
+    thread.join(30)
+    assert seen == {"adaptive": "per-electron", "fixed": "lockstep"}
+    assert env_value("PYRITE_MC_TRANSPORT_CORE") == "lockstep"
 
 
 def test_precision_cannot_cross_with_electron_count_sweep(scene, precision):
@@ -467,3 +504,58 @@ def test_stored_stability_blocks_loads_as_stability_checks():
     stored = {**policy.to_dict(), "stability_blocks": 1}
     del stored["stability_checks"]
     assert pr.config.AdaptiveSampling.from_dict(stored).stability_checks == 1
+
+
+def _arrays(value, path=""):
+    if isinstance(value, dict):
+        for key, item in value.items():
+            yield from _arrays(item, f"{path}.{key}")
+    elif isinstance(value, (list, tuple)):
+        for index, item in enumerate(value):
+            yield from _arrays(item, f"{path}[{index}]")
+    elif isinstance(value, np.ndarray) and value.size:
+        yield path, value
+
+
+@pytest.mark.filterwarnings("ignore::pyrite._cxr_grid_policy.CxrYieldStatisticsWarning")
+@pytest.mark.parametrize("sampling", ["adaptive", "fixed"])
+def test_cases_on_threads_match_serial_and_own_their_arrays(scene, numerics, sampling):
+    """Seeds are schedule-independent and outputs alias nothing (#1423).
+
+    Two threads run three seeds submitted in reverse order: each output equals
+    the serial one bit for bit (adaptive: with the same realized history
+    count), and no output array shares memory with another case's output or
+    with any case.
+    """
+    from concurrent.futures import ThreadPoolExecutor
+
+    if sampling == "fixed":
+        numerics = _bounded_numerics(FixedSampling(cxr_histories=60, brem_histories=60))
+    base = api.build_case(scene, numerics)
+    cases = {seed: replace(base, seed=seed) for seed in (1, 2, 3)}
+
+    def run(case):
+        return runner.run_case(case, transport_core="per-electron")
+
+    serial = {seed: run(case) for seed, case in cases.items()}
+    with ThreadPoolExecutor(2) as pool:
+        futures = {seed: pool.submit(run, cases[seed]) for seed in reversed(cases)}
+        threaded = {seed: future.result() for seed, future in futures.items()}
+
+    for seed, output in threaded.items():
+        if sampling == "adaptive":
+            realized = output["adaptive_sampling"]["realized_electrons"]
+            assert realized == serial[seed]["adaptive_sampling"]["realized_electrons"]
+        expected = dict(_arrays(serial[seed]))
+        got = dict(_arrays(output))
+        assert got.keys() == expected.keys() and got
+        for path, array in got.items():
+            np.testing.assert_array_equal(array, expected[path], err_msg=f"seed {seed} {path}")
+    assert len({serial[1]["spec"].tobytes(), serial[2]["spec"].tobytes()}) == 2
+
+    outputs = [list(_arrays(o)) for o in threaded.values()]
+    inputs = [a for case in cases.values() for _, a in _arrays(dict(case))]
+    for i, mine in enumerate(outputs):
+        others = [a for j, o in enumerate(outputs) if j != i for _, a in o] + inputs
+        for path, array in mine:
+            assert not any(np.shares_memory(array, other) for other in others), path
