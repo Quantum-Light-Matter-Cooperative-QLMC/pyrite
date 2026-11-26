@@ -43,12 +43,12 @@ import numpy as np
 
 sys.path.insert(0, str(Path(__file__).parent))
 
-import channeling_submev_w001_linewidth as lw  # noqa: E402
-import channeling_submev_w001_occupation as occ  # noqa: E402
+import channeling_submev_w001_linewidth as lw
+import channeling_submev_w001_occupation as occ
 
-from pyrite.materials.channeling.axial import axial_profile  # noqa: E402
-from pyrite.montecarlo.channeling import longitudinal_kinematics  # noqa: E402
-from pyrite.montecarlo.channeling.axial_dissipator import axial_dissipator  # noqa: E402
+from pyrite.materials.channeling.axial import axial_profile
+from pyrite.montecarlo.channeling import longitudinal_kinematics
+from pyrite.montecarlo.channeling.axial_dissipator import axial_dissipator
 
 CHUNK = 64
 
