@@ -1,6 +1,6 @@
 # 0007 — PyRITE project identity and compatibility
 
-- **Status:** Accepted — 2026-08-09; compatibility retired in 0.3.0
+- **Status:** Accepted — 2026-08-09; compatibility retired in 0.3.0; name expansion superseded by [ADR-0025](0025-project-identity-after-rust-port.md) (2026-11-24)
 - **Date:** 2026-08-09
 
 ## Context

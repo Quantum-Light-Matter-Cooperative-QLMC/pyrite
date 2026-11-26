@@ -3,7 +3,7 @@ message: >-
   If you use PyRITE, cite the specific software version used in your work.
   See README.md for version-specific Zenodo DOI guidance.
 type: software
-title: "PyRITE: Python-based Radiative Interaction and Transport Engine"
+title: "PyRITE: Coherent X-ray radiation and electron transport in crystals"
 repository-code: https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite
 authors:
   - family-names: Amador

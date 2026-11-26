@@ -6,7 +6,7 @@
 
 **Simulate how electrons travel through matter—and the X-rays they produce.**
 
-PyRITE (**Py**thon-based **R**adiative **I**nteraction and **T**ransport **E**ngine) is a Python-native Monte Carlo simulation toolkit for electron transport and radiation in solids. It is designed for researchers studying electron–matter interactions, crystal-based X-ray sources, and related experiments.
+PyRITE is a Monte Carlo simulation toolkit for electron transport and radiation in solids. It is designed for researchers studying electron–matter interactions, crystal-based X-ray sources, and related experiments.
 
 Its particular focus is **parametric X-ray radiation (PXR)** and **coherent bremsstrahlung (CBS)**: radiation produced when electrons interact with the ordered structure of a crystal. PyRITE brings these specialized calculations together with electron transport and other X-ray emission processes in one workflow.
 
@@ -26,13 +26,11 @@ Its particular focus is **parametric X-ray radiation (PXR)** and **coherent brem
 
 PyRITE is especially useful for investigating **tunable, crystal-based X-ray sources**, including how electron scattering and background radiation affect the spectra that an experiment might measure. Unlike general-purpose transport codes such as PENELOPE and Geant4, its central focus includes native PXR/CBS calculations.
 
-## Why Python?
+## From Python to Rust
 
-Python makes simulation models **readable, accessible, and easy to modify or extend** when compared with simulations written in FORTRAN, C++, or other compiled languages. Its broad open-source ecosystem provides mature tools for numerical methods, data analysis, visualization, and reproducible research.
+PyRITE is written in Python today. **[Numba](https://numba.pydata.org/)** compiles its CPU kernels to native code, and **[CuPy](https://cupy.dev/)** runs its **[CUDA](https://developer.nvidia.com/cuda/toolkit)** kernels, which suits the [embarrassingly parallel](https://en.wikipedia.org/wiki/Embarrassingly_parallel) nature of Monte Carlo simulation. Those kernels are compiled the first time they run: with an empty cache, the first simulation takes about 17–32 seconds on the machines we measured, most of it spent compiling. The CPU and GPU versions of the transport physics are also maintained as separate copies.
 
-While base Python is far slower than its compiled colleagues, it acts primarily as a more intelligible wrapper around libraries which are far faster. **[Numba](https://numba.pydata.org/)** is used to JIT-compile performance-critical CPU code to native machine code, while **[CUDA](https://developer.nvidia.com/cuda/toolkit) and [CuPy](https://cupy.dev/)** allow us to write practical, high performance GPU acceleration code without rewriting large portions of PyRITE in C++ or Fortran. This combines a flexible research interface with highly optimized computational kernels, which are ideal given the [embarrassingly parallel](https://en.wikipedia.org/wiki/Embarrassingly_parallel) nature of Monte Carlo simulations.
-
-Altogether, this makes for a far more accessible software to the uninitiated (especially given the ever-increasing popularity of Python) while retaining the raw performance of traditional compiled transport codes such as geant4.
+The project has therefore decided to move the simulation engine to Rust while PyRITE stays a Python package ([ADR-0024](docs/adr/0024-rust-core-behind-python-api.md)). All simulation and numerical work will run in a precompiled Rust core shipped inside the `pyrite-mc` package; the Python API, the `pyrite` command, the interactive apps and your saved results stay as they are. The goals are no compilation at start-up, better throughput, and one checked source for the physics on CPU and GPU. The engine moves one component at a time, and each step is checked against today's results.
 
 ## Try it in your browser
 

@@ -2,7 +2,7 @@
 
 ![PyRITE](https://raw.githubusercontent.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/main/src/pyrite/_assets/branding/pyrite-wordmark.png)
 
-PyRITE is a Python toolkit for Monte Carlo electron transport and X-ray
+PyRITE is a toolkit for Monte Carlo electron transport and X-ray
 emission in crystalline and amorphous solids. It models parametric X-ray
 radiation (PXR) and coherent bremsstrahlung (CBS) from crystals, alongside
 incoherent bremsstrahlung and characteristic X-ray emission.

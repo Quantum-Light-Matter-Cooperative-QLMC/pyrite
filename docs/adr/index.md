@@ -56,6 +56,8 @@ In other words:
 0021-named-physics-numerics-presets
 0022-named-target-filter-presets
 0023-line-grid-selector-rules
+0024-rust-core-behind-python-api
+0025-project-identity-after-rust-port
 ```
 
 | ADR                                                 | Title                               | Status                                 |
@@ -66,7 +68,7 @@ In other words:
 | [0004](0004-package-and-repository-structure.md)    | Package & repository structure      | Accepted; P4/P5 superseded by ADR-0006; backlog clause superseded by ADR-0012 |
 | [0005](0005-energy-grid-schema-decisions.md)        | Energy-grid schema decisions        | Accepted                               |
 | [0006](0006-consolidate-agent-work-records.md)      | Consolidate agent work records      | Accepted                               |
-| [0007](0007-project-identity.md)                    | PyRITE project identity             | Accepted                               |
+| [0007](0007-project-identity.md)                    | PyRITE project identity             | Accepted; name expansion superseded by ADR-0025 |
 | [0008](0008-no-arbitrary-target-geometry.md)        | No arbitrary target geometry        | Accepted                               |
 | [0009](0009-result-persistence-format.md)           | Result persistence format           | Accepted                               |
 | [0010](0010-reduce-cli-noun-surface.md)             | Reduce the CLI noun surface          | Accepted                               |
@@ -82,3 +84,5 @@ In other words:
 | [0021](0021-named-physics-numerics-presets.md) | Named Physics and Numerics presets | Accepted |
 | [0022](0022-named-target-filter-presets.md) | Named target and downstream filter presets | Proposed |
 | [0023](0023-line-grid-selector-rules.md) | Line-grid selector rules | Accepted |
+| [0024](0024-rust-core-behind-python-api.md) | Rust core behind the Python API | Accepted |
+| [0025](0025-project-identity-after-rust-port.md) | Project identity after the Rust port | Accepted |
