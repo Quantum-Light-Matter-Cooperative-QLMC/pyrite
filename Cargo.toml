@@ -1,0 +1,33 @@
+# Rust core of PyRITE (ADR-0024). The crates are internal and unpublished; the
+# Python package reaches them only through the private extension module
+# `pyrite._native`, built by maturin from `crates/pyrite-py`.
+[workspace]
+resolver = "3"
+members = ["crates/*"]
+
+[workspace.package]
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.94"
+publish = false
+repository = "https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite"
+
+[workspace.dependencies]
+pyrite-rng = { path = "crates/pyrite-rng" }
+pyrite-transport = { path = "crates/pyrite-transport" }
+pyo3 = { version = "0.30.1", features = ["abi3-py313"] }
+numpy = "0.30.0"
+
+[workspace.lints.rust]
+missing_docs = "warn"
+
+[workspace.lints.clippy]
+# Physics code mirrors the Python operation order for bit-exact parity; a
+# suggested algebraic rewrite would change results, so these stay off.
+suspicious_operation_groupings = "allow"
+manual_midpoint = "allow"
+
+[profile.release]
+# No fast-math exists in Rust, so these change speed only, never results.
+lto = "thin"
+codegen-units = 1

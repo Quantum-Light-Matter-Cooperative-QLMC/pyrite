@@ -98,20 +98,35 @@ Repository = "https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite"
 Documentation = "https://pyrite.readthedocs.io/en/latest/"
 
 [build-system]
-requires = ["hatchling"]
-build-backend = "hatchling.build"
+requires = ["maturin>=1.16,<2"]
+build-backend = "maturin"
 
-[tool.hatch.build.targets.wheel]
-packages = ["src/pyrite"]
+# Mixed layout (ADR-0024): the Python package stays in src/pyrite and the Rust
+# core compiles to the private extension module pyrite._native. Building needs
+# a Rust toolchain; the wheels do not.
+[tool.maturin]
+python-source = "src"
+module-name = "pyrite._native"
+manifest-path = "crates/pyrite-py/Cargo.toml"
+features = ["pyo3/extension-module"]
+# Editable installs (`pixi install`) build optimized code too, so timings are real.
+profile = "release"
+include = [
+    { path = "README.md", format = "sdist" },
+    { path = "THIRD-PARTY-NOTICES.md", format = "sdist" },
+]
+exclude = ["src/pyrite/**/__pycache__/**", "src/pyrite/**/*.so"]
 
-[tool.hatch.build.targets.sdist]
-only-include = [
-    "src/pyrite",
-    "pyproject.toml",
-    "PYPI.md",
-    "README.md",
-    "LICENSE.txt",
-    "THIRD-PARTY-NOTICES.md",
+# Not uv environment management: pixi installs the editable project through
+# uv's installer, which reads these keys, so the next `pixi run` rebuilds
+# pyrite._native after a Rust edit (pixi 0.85; without them it never does).
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "crates/**/Cargo.toml" },
+    { file = "crates/**/*.rs" },
 ]
 
 [dependency-groups]
@@ -623,6 +638,10 @@ pandas = ">=3.0.3"
 polars = ">=1.44.2"
 psutil = ">=7.2.2"
 gemmi = ">=0.7.5,<0.8"
+# The Rust toolchain that builds pyrite._native when pixi installs the project
+# (ADR-0024); the floor is the workspace MSRV in Cargo.toml. Pinned to
+# conda-forge so `svml`'s higher-priority pkgs/main channel cannot supply it.
+rust = { version = ">=1.94", channel = "conda-forge" }
 
 # nbconvert's Markdown/LaTeX exporters shell out to the pandoc binary.
 [tool.pixi.feature.notebooks.dependencies]

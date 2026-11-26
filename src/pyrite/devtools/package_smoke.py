@@ -4,6 +4,7 @@ The venvs use only the standard library ``venv`` and ``pip``: the same path a
 user takes with ``pip install pyrite-mc``, independent of the pixi workspace.
 """
 
+import configparser
 import os
 import subprocess
 import sys
@@ -73,8 +74,11 @@ def _inspect_wheel(wheel: Path) -> None:
     assert (
         "pyrite/validation/reference_data/external_brem/v1/zhai_fig3b_25kev_1mm_brem.csv" in names
     )
-    assert "pyrite = pyrite.cli:main" in entry_points
-    assert "pyrite-dev = pyrite._dev:main" in entry_points
+    # Parse rather than match text: build backends differ in spacing around "=".
+    parsed = configparser.ConfigParser(delimiters=("=",))
+    parsed.read_string(entry_points)
+    scripts = dict(parsed["console_scripts"])
+    assert scripts == {"pyrite": "pyrite.cli:main", "pyrite-dev": "pyrite._dev:main"}
     extras = {
         line.removeprefix("Provides-Extra: ")
         for line in metadata.splitlines()
@@ -109,7 +113,11 @@ def _probe_install(source: Path, root: Path, label: str) -> None:
             "assert resolve_profile_materials('standard') == list(standard); "
             "assert not (Path.cwd() / 'mats_to_sim.toml').exists(); "
             "assert util.find_spec('cxr_mc') is None; "
-            "assert util.find_spec('pyrite_mc') is None"
+            "assert util.find_spec('pyrite_mc') is None; "
+            # The compiled Rust core ships inside the package (ADR-0024).
+            "from pyrite import _native; "
+            "assert _native.build_info()['profile'] == 'release'; "
+            "assert _native.splitmix64(1) == 0x5692161D100B05E5"
         ),
         cwd=root,
     )

@@ -65,7 +65,14 @@ pixi run pyrite-dev nbstrip
 pixi run pyrite-dev docs
 pixi run pyrite-dev verify
 pixi run pyrite-dev precommit
+pixi run cargo fmt --all --check
+pixi run cargo clippy --workspace --all-targets -- -D warnings
+pixi run cargo test --workspace --exclude pyrite-py
 ```
+
+The Rust core (`crates/`, built as `pyrite._native`; ADR-0024) compiles with
+the conda-forge `rust` in every environment. The next `pixi run` after a `.rs`
+edit rebuilds it (`[tool.uv] cache-keys`, which pixi's installer reads).
 
 `pixi run` uses the `default` environment (Python 3.13, every dependency
 group). Others: `-e py314`, `-e docs`, GPU `-e nvidia|amd|intel`, `-e svml`
@@ -99,6 +106,7 @@ not simulation tests.
 | CLI or app | Affected command/app module, plus owning domain tests only if underlying behavior changed. Broader: `cli`/`apps`. |
 | Checkpoints/results/instrument/API | Matching modules under `tests/checkpoint/`, `results/`, `observations/`, `detectors/`, `instrument/`, `campaign/`, or `scan/`; add concrete serialization/public callers, not all of `core`. |
 | Developer runner/suite ownership | `tests/dev/test_dev_cli.py`; packaging/import changes add corresponding public export/package tests. Broader: `packaging`. |
+| Rust core (`crates/`) | The cargo gates above plus the `test_native_*_parity.py` module that compares the changed kernel with its Numba twin bit for bit; build changes add `pyrite-dev package-smoke`. |
 
 Select slow tests explicitly by node ID, or put `--slow` before test paths;
 do not enable every slow test just to exercise one changed path. Full

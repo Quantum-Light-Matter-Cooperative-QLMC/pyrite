@@ -101,6 +101,17 @@ Design decisions (#1462):
   `uv tool run`. Its tool and cache directories stay under `.pixi/`, so
   sandboxed builds need no setup. Historical evidence records keep the `uv
   run` commands that produced them; read them as `pixi run`.
+- **Rust core.** maturin builds the compiled core `pyrite._native`
+  (ADR-0024) whenever pixi installs the project, so every environment carries
+  conda-forge `rust`, with the workspace MSRV from `Cargo.toml` as its floor.
+  It is pinned to conda-forge so that `svml`'s `pkgs/main` cannot supply it.
+  On Linux it brings its own linker and a glibc 2.28 sysroot; macOS uses the
+  Xcode Command Line Tools linker, and Windows needs Visual Studio Build
+  Tools. The next `pixi run` after a `.rs` edit rebuilds the extension: pixi
+  installs the editable project through uv's installer, which reads
+  `[tool.uv] cache-keys`. The cargo gates are `pixi run cargo fmt --all
+  --check`, `pixi run cargo clippy --workspace --all-targets -- -D warnings`
+  and `pixi run cargo test --workspace --exclude pyrite-py`.
 
 Select an environment with `-e`, for example `pixi run -e nvidia pyrite-dev
 test tests/montecarlo/spectrum/test_sinc_bin_integration_cuda.py`. After
