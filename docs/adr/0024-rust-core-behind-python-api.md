@@ -21,8 +21,9 @@ blanks, comments and docstrings). The design has three measured costs:
   arithmetic only by transcription, not by sharing code"
   (`src/pyrite/montecarlo/transport/_jit_device.py`). A positional-signature
   test and numeric parity tests are the only guards against drift.
-- **Deployment.** Remote runs sync the source tree and run it through `uv`; CPU
-  parallelism is a process pool whose width is capped by memory.
+- **Deployment.** Remote runs sync the source tree and run it in a pixi
+  environment on the node; CPU parallelism is a process pool whose width is
+  capped by memory.
 
 None of these costs comes from the Python interface: the API, the CLI,
 configuration, persistence, the apps and the docs. Users, tutorials and the

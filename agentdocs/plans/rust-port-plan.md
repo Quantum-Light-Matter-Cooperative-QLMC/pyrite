@@ -140,7 +140,7 @@ kernels in RawKernel/RawModule source strings. Spectrum and channeling also use
 | Docs and tutorials | 630 Markdown files (≈137k lines), 21 marimo tutorials | 8.1k code | — | stay; rustdoc added for the crates | — |
 | Tests | 875 test modules, ≈9,260 test functions (static count) | 163.9k | — | interface tests stay; kernel-level tests move to Rust or call `pyrite._native` | with each family |
 | Checks | 146 check scripts (`CHECK_LEDGER_IDS`) | 49.0k | — | stay; imports of kernel internals switch to `pyrite._native` or the API | with each family |
-| Packaging and agent tooling | `pyproject.toml`, `uv.lock`, CI, AGENTS.md, 29 skills | — | — | maturin build, wheel matrix, Rust gates and skills | P0, P9 |
+| Packaging and agent tooling | `pyproject.toml`, `pixi.lock`, CI, AGENTS.md, 29 skills | — | — | maturin build, wheel matrix, Rust gates and skills | P0, P9 |
 | **Total** | | **≈409k** | **130 / 96 / 29** | **≈105k move; ≈80k source lines stay** | |
 
 - The split inside the root, materials, xsgen, detectors and energy-grid
@@ -205,9 +205,10 @@ when the crates are cut.
 ### 4.2 The boundary between Python and Rust
 
 - **One extension module.** `crates/pyrite-py` builds the private module
-  `pyrite._native` with maturin (`python-source = "src"`); `uv sync` and
-  `uv run` rebuild it after `.rs` edits (`tool.uv.cache-keys` lists the Rust
-  sources).
+  `pyrite._native` with maturin (`python-source = "src"`); `pixi install`
+  builds it with the conda-forge Rust in every environment, and the next
+  `pixi run` after a `.rs` edit rebuilds it (`tool.uv.cache-keys`, which
+  pixi's installer reads).
 - **Resolve, then compute.** Python validates configuration, applies presets
   and defaults, assigns seeds and computes identity, then lowers each case to a
   resolved case specification: plain, versioned data (numbers, enums, table
@@ -504,7 +505,7 @@ Sizes are Python code lines being replaced.
 - Baselines ([§5.5](#55-gates-for-the-d1-goals)) committed under
   `docs/repo-design/compute/`, plus a module-by-module measurement of what
   moves ([§3](#3-inventory--what-moves-to-rust)).
-- Root Cargo workspace; maturin replaces hatchling; `uv run` rebuilds on `.rs`
+- Root Cargo workspace; maturin replaces hatchling; `pixi run` rebuilds on `.rs`
   edits; `cargo fmt --check`, `clippy -D warnings`, `cargo nextest` and
   `cargo deny` in `pyrite-dev verify` and CI.
 - The harness ([§5.2](#52-harness-oracles-and-record-before-delete)).
@@ -525,11 +526,13 @@ Sizes are Python code lines being replaced.
 
 #### P0 progress (2026-11-26)
 
-Built in a downloaded copy of `453dd745` and committed on branch
-`rust-core-p0`, not yet rebased onto `main`; this record moves to the P0 issue
-when the plan is triaged. Machine: Apple M3 Pro (macOS arm64); Python 3.14.5,
-Numba 0.68.1, NumPy 2.5.4, Rust 1.94.0, PyO3 0.30.1, rust-numpy 0.30.0,
-maturin 1.16.0.
+Built in a downloaded copy of `453dd745`, then committed on branch
+`rust-core-p0` and rebased onto `main` at `a8687cd8` the same day; this record
+moves to the P0 issue when the plan is triaged. Machine: Apple M3 Pro (macOS
+arm64). First run: Python 3.14.5, Numba 0.68.1, NumPy 2.5.4 and Rust 1.94.0.
+After the rebase: the pixi `default` environment, which conda-forge locks on
+osx-arm64 at Python 3.13, Numba 0.62.1 and NumPy 2.3.5, with conda-forge Rust
+1.100.0. Both: PyO3 0.30.1, rust-numpy 0.30.0, maturin 1.16.0.
 
 - **Spike 1, RNG and stopping/straggling through `pyrite._native`: passes on
   this machine.** `crates/pyrite-rng` (SplitMix64 counter streams, lineage
@@ -539,74 +542,80 @@ maturin 1.16.0.
   for line; `crates/pyrite-py` binds them. 162 differential tests
   (`tests/montecarlo/transport/test_native_rng_parity.py`,
   `tests/montecarlo/collisions/test_native_stopping_straggling_parity.py`)
-  agree bit for bit over all 42 transport elements, six compounds, both sides
-  of every crossover, the inadmissible-channel fallbacks, chunked Poisson
-  means and counters near 2^64; 18 Rust unit tests hold known answers. A
-  one-ulp change to the Joy–Luo constant together with a one-bit change to the
-  Urban salt fails 61 of the 162 tests. Two deliberate differences, unreachable
-  from the cores: a NaN Poisson mean (Numba raises `ZeroDivisionError`; Rust
-  draws nothing) and a NaN SBETHE energy (Numba reads past the table; Rust
-  returns NaN). Not yet covered: `counter_normals` (needs a bit-exact
-  `ndtri`, P1), PCG64 and Philox (P1), and x86-64 Linux, where Numba routes
-  vectorized loops through Intel SVML if it finds it — check `numba -s` on the
-  lab node first.
-- **Spike 2, the boundary: passes.** `checks/rust_core_boundary_spike.py`
-  (exits 1 if the backends differ in any bit): an empty call costs 27 ns; a
-  one-flight straggling batch with nine array arguments costs 0.86 µs against
-  1.05 µs through the Numba dispatcher; 147 against 170 ns per flight, Rust
-  1.07–1.22× faster at every batch size with the same libm calls; 100,000
-  spliced stopping powers take 0.79 against 0.81 ms. The fixed cost of a call
-  (≈0.7 µs) is 2% of the work at 256 flights and under 0.5% at 1,024. From a
-  fresh process the first Rust call compiles nothing (import 0.17 s); Numba
-  compiles this family in 0.48 s with an empty cache and 3 ms with a warm one,
-  after a 2.4–2.6 s import of the transport package.
-- **Build: maturin replaces hatchling.** `pyproject.toml` uses the mixed
-  layout (`python-source = "src"`, `module-name = "pyrite._native"`, release
-  profile for editable installs) and `tool.uv.cache-keys`, so `uv run`
-  rebuilds after a `.rs` edit (seen during the mutation run). The wheel
-  (`cp313-abi3-macosx_11_0_arm64`) holds the same 1,158 package files byte for
-  byte, plus `_native.abi3.so` (639 kB), its stub and a CycloneDX SBOM. Its
-  metadata keeps `pyrite-mc[plots]` as a self-reference inside `apps`, drops
-  the `License:` text field (both `License-File` entries stay) and keeps the
-  keyword order. The sdist carries the workspace and `Cargo.lock` and builds a
-  wheel. `pyrite-dev package-smoke` passes after two fixes in
-  `devtools/package_smoke.py`: entry points are parsed instead of matched as
-  text (maturin writes `pyrite=pyrite.cli:main`), and the expected extras gain
-  `dask`, `optimization` and `units`, which the old set lacked even for the
-  hatchling wheel. It now also loads `pyrite._native` from the installed
-  wheel.
-- **Gates run:** `cargo fmt`, `clippy -D warnings`, `cargo test`, ruff, `ty`
-  (one existing macOS-only error: `os.sched_getaffinity` in
-  `runner/host_cpus.py`), `check-lines`, `complexity --check`, `api check`
-  and `--imports`, import-linter (17 contracts kept),
-  `tests/dev/test_validation_check_records.py` and the existing collision
-  tests (15 need the fetched ELSEPA tables; 207 pass). Re-run on the branch:
-  the Rust checks, the parity tests, all of `test_validation_check_records.py`,
-  the docs tests including the slow source-reference ones, and the Sphinx
-  build (`pyrite-dev docs`). Not run: the domain suites.
+  agree bit for bit with both Numba versions, over all 42 transport elements,
+  six compounds, both sides of every crossover, the inadmissible-channel
+  fallbacks, chunked Poisson means and counters near 2^64; 18 Rust unit tests
+  hold known answers. A one-ulp change to the Joy–Luo constant together with a
+  one-bit change to the Urban salt fails 61 of the 162 tests. Two deliberate
+  differences, unreachable from the cores: a NaN Poisson mean (Numba raises
+  `ZeroDivisionError`; Rust draws nothing) and a NaN SBETHE energy (Numba
+  reads past the table; Rust returns NaN). Not yet covered: `counter_normals`
+  (needs a bit-exact `ndtri`, P1), PCG64 and Philox (P1), and x86-64 Linux,
+  where Numba routes vectorized loops through Intel SVML if it finds it —
+  check `numba -s` on the lab node first.
+- **Spike 2, the boundary: passes** (first run).
+  `checks/rust_core_boundary_spike.py` (exits 1 if the backends differ in any
+  bit): an empty call costs 27 ns; a one-flight straggling batch with nine
+  array arguments costs 0.86 µs against 1.05 µs through the Numba dispatcher;
+  147 against 170 ns per flight, Rust 1.07–1.22× faster at every batch size
+  with the same libm calls; 100,000 spliced stopping powers take 0.79 against
+  0.81 ms. The fixed cost of a call (≈0.7 µs) is 2% of the work at 256 flights
+  and under 0.5% at 1,024. From a fresh process the first Rust call compiles
+  nothing (import 0.17 s); Numba compiles this family in 0.48 s with an empty
+  cache and 3 ms with a warm one, after a 2.4–2.6 s import of the transport
+  package.
+- **Build: maturin replaces hatchling; pixi supplies Rust.** `pyproject.toml`
+  uses the mixed layout (`python-source = "src"`, `module-name =
+  "pyrite._native"`, release profile for editable installs).
+  `[tool.pixi.dependencies]` adds conda-forge `rust` with the MSRV (1.94) as
+  its floor, locked at 1.100.0 for every environment and platform and pinned
+  to conda-forge so that `svml`'s `pkgs/main` cannot supply it. With
+  `~/.cargo/bin` removed from `PATH`, `pixi install` compiled the extension
+  with that toolchain. `[tool.uv] cache-keys` stay: pixi installs the editable
+  project through uv's installer, which reads them, so the next `pixi run`
+  rebuilds after a `.rs` edit (tested on pixi 0.85.0; without them it never
+  rebuilds). The first run's wheel (`cp313-abi3-macosx_11_0_arm64`) held the
+  same 1,158 package files as hatchling's, byte for byte, plus
+  `_native.abi3.so` (639 kB), its stub and a CycloneDX SBOM; its metadata keeps
+  `pyrite-mc[plots]` as a self-reference inside `apps`, drops the `License:`
+  text field (both `License-File` entries stay) and keeps the keyword order.
+  The sdist carries the workspace and `Cargo.lock` and builds a wheel.
+  `devtools/package_smoke.py` parses entry points instead of matching text
+  (maturin writes `pyrite=pyrite.cli:main`) and loads `pyrite._native` from the
+  installed wheel; `main` already derives the expected extras from
+  `pyproject.toml`, which superseded this branch's fix of the stale set.
+- **Gates.** First run (uv, on `453dd745`): `cargo fmt`, `clippy -D
+  warnings`, `cargo test`, ruff, `ty` (one macOS-only error), `check-lines`,
+  `complexity --check`, `api check` and `--imports`, import-linter,
+  `test_validation_check_records.py`, the existing collision tests (15 need
+  the fetched ELSEPA tables; 207 pass), `package-smoke`, the docs tests
+  including the slow source-reference ones, and the Sphinx build. After the
+  rebase (pixi `default`): `cargo fmt`; clippy with Rust 1.100, which added
+  one lint (`seed_sequence.rs` now uses `as_chunks`); `cargo test`; the 162
+  parity tests; `test_pixi_lock.py`, `test_dev_cli.py`,
+  `test_validation_check_records.py` and the docs tests; ruff lint and format
+  check; `check-lines`; `complexity --check`; `api check`; import-linter (17
+  contracts kept); the Sphinx build. `ty` reports 24 diagnostics there, all in
+  files this branch does not touch (`gemmi` typing, Numba 0.62's `prange`,
+  macOS `sched_getaffinity`). `package-smoke` built the wheel with pixi's Rust,
+  then ran out of disk on this machine while pip installed it. Not run: the
+  domain suites.
 - **Velocity:** ≈350 Python lines became 478 lines of Rust kernels, 458 of
   bindings, 313 of Rust tests and 339 of Python parity tests. The
   fine-grained bindings that differential tests need cost as much as the
   kernels; [§9](#9-effort) should budget for them.
 - **Still open in P0:**
-  - **Rebase onto `main`.** After `453dd745`, contributor, CI, Read the Docs
-    and release environments moved from uv to pixi (`[tool.pixi.*]`,
-    `pixi.lock`). On rebase: replace `tool.uv.cache-keys` with pixi's way of
-    rebuilding the editable extension after `.rs` edits; give every pixi
-    environment a Rust toolchain at or above the declared MSRV (1.94) —
-    conda-forge `rust`, or rustup on each runner — which Read the Docs
-    (`pixi install -e docs`) and the release build (`python -m build`) both
-    need; re-run the parity tests in the `default` environment (Python 3.13).
-    Upstream's SplitMix64 refactor (`d99e631d`) keeps the arithmetic, so
-    parity should hold.
-  - The release job builds one wheel on Ubuntu, which cannot give PyPI-ready
-    manylinux wheels: move to the D5 matrix with maturin-action before the
-    next release.
-  - The Rust gates (`fmt`, `clippy`, `nextest`, `deny`) are not in
-    `pyrite-dev verify` or CI yet.
-  - No `rust-toolchain.toml` yet: pinning `1.94.0` makes rustup download a
-    second toolchain wherever the installed one is named `stable`; a pixi
-    `rust` pin would replace it.
+  - The release job builds one wheel with `python -m build` on Ubuntu, which
+    cannot give PyPI-ready manylinux wheels for every platform: move to the D5
+    matrix with maturin-action before the next release.
+  - CI and Read the Docs now get Rust from their pixi environments, but
+    neither has run this branch yet.
+  - The Rust gates are listed in AGENTS.md but are not in `pyrite-dev verify`
+    or CI yet; `nextest` and `deny` are not set up.
+  - No `rust-toolchain.toml`: `pixi.lock` pins Rust for every environment, and
+    rustup users get only the MSRV check from `Cargo.toml`.
+  - Windows environments need MSVC's linker (Visual Studio Build Tools);
+    conda-forge `rust` brings its own linker only on Linux.
   - Upstream's opt-in `svml` environment (Intel SVML Numba, #1459) changes
     Numba's vectorized math, so bit-exact parity is expected against the
     other environments only.
@@ -809,8 +818,8 @@ Traps when translating Python/Numba to Rust; they belong in a `rust-port` skill.
 ## 8. Repository and process changes
 
 - **Build:** maturin replaces hatchling (mixed Rust/Python layout);
-  `rust-toolchain.toml` and a committed `Cargo.lock`; `uv sync` builds the
-  extension, so a development checkout needs rustup.
+  a committed `Cargo.lock`; pixi installs conda-forge `rust` in every
+  environment and builds the extension, so a checkout needs no rustup.
 - **Gates:** `pyrite-dev verify` adds `cargo fmt --check`, clippy
   (`-D warnings`), `cargo deny` (licenses, advisories), rustdoc builds, `.rs`
   line budgets (1,250 per module, as for `.py`), a complexity ratchet for Rust
@@ -943,8 +952,8 @@ ports and most of the test port.
   cache-mode table (Python 3.14, Numba 0.68.0, CuPy 14.2.0).
 - Bit-for-bit contract: [gpu-transport-rawkernel.md](../../docs/repo-design/compute/gpu-transport-rawkernel.md),
   "What is and is not bit-for-bit"; default `transport_core="lockstep"`.
-- RNG: `montecarlo/transport/kinematics.py:188-291`, `lineage.py:55-82`,
-  `straggling.py:33-54`, `host_pass.py:256`; channeling's CUDA Philox4x32-10 in
+- RNG: `montecarlo/transport/kinematics.py:172-311`, `lineage.py:51-86`,
+  `straggling.py:33-54`, `host_pass.py:257`; channeling's CUDA Philox4x32-10 in
   `montecarlo/channeling/_axial_cuda_rng.py`; stream table in
   `docs/computation/random-streams.md`.
 - Dispatch: `_backend.py:356-432`, `montecarlo/transport/batching.py:316-381`,
@@ -975,5 +984,13 @@ Not part of the port; worth separate issues.
 - The name expansion ADR-0025 retired still appears in code: the eyebrow text in
   `src/pyrite/apps/compare_app.py:60` and `src/pyrite/apps/pixel_app.py:56`, and
   the table-record README written by `src/pyrite/xsgen/bundles.py:284`. The app
-  edits need `uv run marimo check`; the README text ships with the next table
+  edits need `pixi run marimo check`; the README text ships with the next table
   release.
+- On osx-arm64 the `default` and `py314` pixi environments do not install
+  without FFTW headers: the `oracle` group's `abtem==1.0.10` needs `pyfftw`,
+  which PyPI ships for macOS arm64 only as an sdist. conda-forge builds
+  `pyfftw` for osx-arm64, so taking it from there, as the workspace does for
+  other compiled packages, would fix it. On osx-arm64 and win-64 the Python
+  3.13 environments also lock Numba 0.62.1 and NumPy 2.3.5, where
+  `docs/repo-design/development-workspace.md` states 0.68.1 and 2.5.5 (true
+  on linux-64).
