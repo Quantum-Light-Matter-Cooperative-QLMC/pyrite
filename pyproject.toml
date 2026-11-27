@@ -640,6 +640,18 @@ pyrite-mc = { path = ".", editable = true }
 [tool.pixi.feature.cpu]
 platforms = ["linux-64", "osx-arm64", "win-64"]
 
+# conda-forge's llvmlite 0.50 for Python 3.13 on osx-arm64 and win-64 still
+# needs zstd <1.6. Without this floor the solver keeps the newer zstd and falls
+# back to Numba 0.62.1 there, while linux-64 locks 0.68.1. `svml` keeps 0.61.
+[tool.pixi.feature.cpu.dependencies]
+numba = ">=0.68"
+
+# abtem needs pyfftw, which PyPI ships for macOS arm64 only as an sdist that
+# fails without the FFTW headers. conda-forge supplies it, with FFTW, on every
+# platform, as it does the other compiled packages.
+[tool.pixi.feature.oracle.dependencies]
+pyfftw = ">=0.15.1"
+
 [tool.pixi.feature.py313.dependencies]
 python = "3.13.*"
 

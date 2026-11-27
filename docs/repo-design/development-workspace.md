@@ -48,7 +48,9 @@ Design decisions (#1462):
   LLVM: `numpy`, `scipy`, `numba`/`llvmlite`, `h5py`/`hdf5`, `pandas`,
   `polars`, `psutil` and `gemmi` everywhere; `matplotlib-base` with `docs`
   and `notebooks`; the `pandoc` binary nbconvert shells out to with
-  `notebooks`; `geckodriver` with `browser`; VTK/PyVista with `viz`. It also
+  `notebooks`; `geckodriver` with `browser`; VTK/PyVista with `viz`;
+  `pyfftw`, which abtem needs, with `oracle` (PyPI ships it for macOS arm64
+  only as an sdist that fails without the FFTW headers). It also
   supplies the native GPU stacks: the CUDA 13 CuPy and cuFINUFFT pair in
   `nvidia` (replacing the PyPI extra's CUDA 12 runtime wheels) and the SVML
   Numba in `svml`. The project and pure-Python dependencies install from
@@ -85,7 +87,11 @@ Design decisions (#1462):
   primary test domain in `default` and `py314`.
 - **Floors.** `numpy>=2.2` and `numba>=0.61` are the oldest releases the code
   supports, which lets `svml` keep its conda builds. The other environments
-  still resolve the latest releases.
+  still resolve the latest releases. The `cpu` feature (`default`, `py314`,
+  `docs`) also requires `numba>=0.68`: conda-forge's llvmlite 0.50 for
+  Python 3.13 on osx-arm64 and win-64 still needs `zstd<1.6`, and without the
+  floor the solver keeps the newer zstd and falls back to Numba 0.62.1 and
+  NumPy 2.3.5 on those platforms.
 - **JIT caches.** Environments of one checkout carry different Numba builds
   (`svml` 0.61, the rest 0.68). Numba names cache files by function, line
   and Python tag only, so PyRITE's managed Numba cache is one directory per
