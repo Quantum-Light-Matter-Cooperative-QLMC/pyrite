@@ -319,6 +319,6 @@ def test_local_cluster_spawns_without_dask_malloc_trim(tmp_path, monkeypatch):
         "distributed",
         types.SimpleNamespace(Client=lambda cluster: None, LocalCluster=LocalCluster),
     )
-    _executor(tmp_path, {"cluster": "local", "workers": 2})._open_client()
+    _executor(tmp_path, {"cluster": "local", "workers": 2}, {"cpu_cores": 2})._open_client()
     assert seen["trim"] is None
     assert str(dask.config.get(_TRIM)) == "65536"  # only while the cluster is built
