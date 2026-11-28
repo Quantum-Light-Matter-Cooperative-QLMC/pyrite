@@ -1,5 +1,5 @@
 {
-    "python.defaultInterpreterPath": "${workspaceFolder}/.pixi/envs/default/bin/python",
+    "python.defaultInterpreterPath": "${workspaceFolder}/.pixi/envs/default",
     "python.testing.pytestArgs": [
         "tests"
     ],

@@ -130,6 +130,10 @@ Do not add separate tutorial provenance manifests or HTML/session exports.
 
 ## Work rules
 
+- The vendored `marimo-pair` skill uses upstream environment examples. In
+  this repository, replace its `uv run` and `.venv` commands with
+  `pixi run --locked` in the appropriate environment. Do not edit its
+  hash-recorded upstream files or the generated skill mirror for this override.
 - Make smallest owning change. Preserve unrelated dirty-tree work.
 - Prefer reusable logic in `src/pyrite/`; keep marimo apps thin. Keep notebook
   sources output-free; tutorial snapshot regeneration follows `tutorial-authoring`.

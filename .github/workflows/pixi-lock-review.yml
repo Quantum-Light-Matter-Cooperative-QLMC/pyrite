@@ -1,0 +1,40 @@
+name: Pixi lock review
+
+on:
+  pull_request:
+    paths: [pixi.lock]
+
+permissions:
+  contents: read
+
+jobs:
+  lock-diff:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.85.0
+          run-install: false
+      - name: Compare PR head with merge base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          base=$(git merge-base "$BASE_SHA" HEAD)
+          python3 scripts/pixi_lock_diff.py --base "$base" > "$RUNNER_TEMP/lock-diff.md"
+          # GitHub job summaries have a 1 MiB limit; keep the full artifact.
+          if [ "$(wc -c < "$RUNNER_TEMP/lock-diff.md")" -lt 1000000 ]; then
+            cat "$RUNNER_TEMP/lock-diff.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            sed '/^### Package source changes/,$d' "$RUNNER_TEMP/lock-diff.md" >> "$GITHUB_STEP_SUMMARY"
+            echo 'Lock diff exceeds the summary limit; download the full lock-diff artifact.' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: lock-diff
+          path: ${{ runner.temp }}/lock-diff.md

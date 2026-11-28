@@ -607,7 +607,15 @@ matplotlib-base = ">=3.11.0"
 pandoc = "*"
 
 # Selenium drives Firefox through geckodriver (checks/plotly_*_622.py).
-[tool.pixi.feature.browser.dependencies]
+# geckodriver is not available from conda-forge on linux-aarch64.
+# ARM64 browser tests require a separately installed driver.
+[tool.pixi.feature.browser.target.linux-64.dependencies]
+geckodriver = "*"
+
+[tool.pixi.feature.browser.target.osx-arm64.dependencies]
+geckodriver = "*"
+
+[tool.pixi.feature.browser.target.win-64.dependencies]
 geckodriver = "*"
 
 [tool.pixi.pypi-dependencies]
@@ -615,7 +623,7 @@ pyrite-mc = { path = ".", editable = true }
 
 # CPU-only environments: every contributor platform, never the CUDA row.
 [tool.pixi.feature.cpu]
-platforms = ["linux-64", "osx-arm64", "win-64"]
+platforms = ["linux-64", "linux-aarch64", "osx-arm64", "win-64"]
 
 [tool.pixi.feature.py313.dependencies]
 python = "3.13.*"
@@ -713,6 +721,7 @@ check-api = { cmd = "pyrite-dev api check", description = "Check the governed AP
 check-skills = { cmd = "pyrite-dev check-skills", description = "Check agent skill mirrors" }
 repo-map-check = { cmd = "pyrite-dev repo-map --check", description = "Check the generated repository map" }
 repo-map-write = { cmd = "pyrite-dev repo-map --write", description = "Regenerate the repository map" }
+lock-diff = { cmd = "python scripts/pixi_lock_diff.py", description = "Review lockfile changes relative to a Git revision", cwd = "." }
 sync-skills = { cmd = "pyrite-dev sync-skills", description = "Synchronize agent skill mirrors" }
 # All current lint environments also contain docs. Keep the full gate order
 # identical to pyrite-dev verify; verify-quick omits only the docs build.

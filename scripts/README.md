@@ -25,6 +25,8 @@ Reusable Python implementations invoked by `pyrite-dev` live in
   per-EADL-subshell Compton-profile table
   (`src/pyrite/data/photon_cross_sections/compton_profile_j0.csv`) from
   xraylib's Biggs et al. profiles; needs the `oracle` dependency group.
+- `pixi_lock_diff.py` wraps the maintained Pixi diff extensions and flags
+  numerical, ABI and package-source changes for local and CI lock review.
 - `__init__.py` makes the directory importable for wrapper tests.
 - `hooks/sync-skills.sh` is the pre-commit hook that regenerates
   `.claude/skills` from `.agents/skills`.

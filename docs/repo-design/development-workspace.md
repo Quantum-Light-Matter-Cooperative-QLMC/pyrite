@@ -44,6 +44,90 @@ The separate CI skill-mirror and repository-map checks are available as
 explicit writes (`fmt`, `cli-reference-write`, `validation-ledger-write`,
 `repo-map-write`, `sync-skills`); they are not verification dependencies.
 
+### Lockfile review
+
+Review the working `pixi.lock` against a Git revision without resolving or
+installing a different project environment:
+
+```bash
+pixi run --locked lock-diff
+pixi run --locked lock-diff --base HEAD~1
+```
+
+The default base is `origin/main`; fetch it first when needed. The wrapper
+uses the maintained [pixi-diff](https://github.com/pavelzw/pixi-diff) and
+[pixi-diff-to-markdown](https://github.com/pavelzw/pixi-diff-to-markdown)
+extensions through isolated `pixi exec` environments. Their first invocation
+may download the tools; they are not dependencies of the project environments.
+Use `--locked` to prevent Pixi itself updating the project lock before the
+report. When the manifest is intentionally out of sync with the lock, run
+`python3 scripts/pixi_lock_diff.py --base <rev>` with Pixi on PATH instead.
+
+The renderer distinguishes additions/removals, version and build changes and
+conda/PyPI package type, with separate environment/platform sections. The
+wrapper lists affected rows, flags numerical/ABI-sensitive packages and shows
+source changes, including channel transitions and ownership switches when
+reported by the upstream diff. It does not interpret lockfile YAML or infer a
+PyPI index from a wheel download URL. The `Pixi lock review` workflow runs only
+for PRs touching `pixi.lock`, compares the PR head with its merge base, and
+publishes a read-only job summary and full Markdown artifact (including forks).
+If upstream tooling cannot read a new lock schema, the report fails rather than
+silently reporting an empty diff.
+
+### Scheduled dependency refreshes
+
+The `Pixi dependency updates` workflow runs monthly and can be dispatched for
+one group or all six: developer tooling, docs/notebooks, pure-Python runtime,
+scientific/numerical, GPU/accelerator, and Python interpreter. Each group has a
+stable automation branch and at most one open PR, refreshed from `main` by
+later dispatches; no automatic merge is configured. The group targets are
+explicit review policy in the workflow, not an alternate lockfile. Revisit
+those targets when adding new direct dependencies.
+
+We use Pixi's [update workflow recipe](https://pixi.prefix.dev/latest/integration/ci/updates_github_actions/)
+rather than Renovate for this first pass: `pixi update` keeps manifest bounds
+and solves the actual workspace, including named CUDA platforms, the SVML
+channel and shared solve groups. Renovate's Pixi and PEP 621 managers can also
+maintain the lock and change manifest bounds, but self-hosted Renovate must
+explicitly allow Pixi's unsafe execution path. Updating within bounds is a
+smaller review surface. Constraint changes and new interpreter minor versions
+are deliberate separate PRs. PEP 621 dependencies and dependency groups still
+participate in the Pixi solve; no manifest is generated from the group lists.
+
+Maintainers must configure the Actions secret `PYRITE_DEPENDENCY_TOKEN` with
+repository-scoped Contents and Pull requests write access (a fine-grained PAT
+from a dedicated automation account, or adapt the workflow to mint a GitHub
+App installation token). Do not substitute the default `GITHUB_TOKEN`: the
+external credential is needed for ordinary PR CI to run. The workflow checks
+out `main`, uses read-only default permissions, and supplies the write token
+only to the PR step and its presence check. Dispatch one group first, review
+its lock report and confirm CI started; repeat to check the same PR updates.
+Do not bypass branch protection or enable auto-merge.
+
+All updates may induce transitive changes across review groups. Apply the
+strictest applicable review, not merely the nominal group: inspect versions,
+builds, channels and conda/PyPI ownership; run relevant CPU tests and compare
+representative transport and radiation outputs and throughput before merging
+scientific updates. Check identity pins, deterministic RNG and interpolation
+results as appropriate. GPU/ABI updates require smoke and parity checks on
+affected NVIDIA, AMD, Intel and SVML lab targets; CI is not a substitute for
+those measurements. For interpreter changes also run the package smoke and
+supported-version CI. If a dependency update changes default numerical output,
+bump the relevant `*_MODEL` marker or `tables-*-N` tag as appropriate and
+regenerate affected identity pins; a lock-only PR does not get an automatic
+identity bump. If evidence is incomplete, hold the update or narrow the group.
+The automated PR includes its required manual checks and the diff, with the
+full report available as an artifact for oversized reports.
+
+### Optional editor setup
+
+VS Code uses the Pixi `default` interpreter prefix. Its debug launch task
+installs that environment with `pixi install --locked -e default`; select the
+Pixi interpreter manually if VS Code cached an older interpreter selection.
+Do not enable lint auto-fixes or import organization on save for Marimo
+sources (see the Ruff workflow below). Vendored upstream agent examples that
+use another environment manager are overridden by `AGENTS.md`.
+
 ### Ruff workflow
 
 The repository's lint and formatting policy lives in `ruff.toml`, with an
@@ -203,16 +287,16 @@ install with `--locked`, so a manifest edit without `pixi lock` fails fast.
 
 | Environment | Platforms | Contents |
 |---|---|---|
-| `default` | linux-64, osx-arm64, win-64 | Python 3.13; groups `test`, `lint`, `docs`, `notebooks`, `oracle`, `browser`; extras `dask`, `optimization` |
-| `py314` | linux-64, osx-arm64, win-64 | `default` on Python 3.14 (CI's second interpreter) |
+| `default` | linux-64, linux-aarch64, osx-arm64, win-64 | Python 3.13; groups `test`, `lint`, `docs`, `notebooks`, `oracle`, `browser`; extras `dask`, `optimization` |
+| `py314` | linux-64, linux-aarch64, osx-arm64, win-64 | `default` on Python 3.14 (CI's second interpreter) |
 | `py315` | linux-64 | Nonblocking Python 3.15 probe: every `default` group except `oracle` |
-| `docs` | linux-64, osx-arm64, win-64 | Python 3.13 with the `docs` group only (documentation workflow, release notes) |
+| `docs` | linux-64, linux-aarch64, osx-arm64, win-64 | Python 3.13 with the `docs` group only (documentation workflow, release notes) |
 | `nvidia` | linux-64 (CUDA 13 driver) | conda-forge `cupy`, `cufinufft` and `cuda-version 13.*`; `test`, `docs`, `notebooks`, `dask`, `optimization` |
 | `amd` | linux-64 | PyPI `amd` extra: CuPy sdist built on the node against the host's ROCm for its GPU (`CUPY_INSTALL_USE_HIP=1`, `HCC_AMDGPU_TARGET` from `rocminfo`); same groups as `nvidia` without `docs` |
 | `intel` | linux-64 | PyPI `intel` extra (`dpnp`, `dpctl`); same groups as `amd` |
 | `svml` | linux-64 | Intel SVML Numba from Anaconda `pkgs/main`; `test` only. Separate terms: [`LICENSE-SVML.md`](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/blob/main/LICENSE-SVML.md) |
 | `viz` | linux-64 | One-off research viewers and digitizers (conda-forge `vtk-base`, `pyvista`, `pymupdf`, `scikit-image`; PyPI `trame`) |
-| `runtime-cpu` | linux-64, osx-arm64, win-64 | Core, Dask, optimization; shares the `py313` solve |
+| `runtime-cpu` | linux-64, linux-aarch64, osx-arm64, win-64 | Core, Dask, optimization; shares the `py313` solve |
 | `runtime-nvidia` | linux-64 (CUDA 13 driver) | Core, Dask, optimization, conda-forge CUDA stack; shares the `nvidia` solve |
 | `runtime-amd` | linux-64 | Core, Dask, optimization, ROCm CuPy source build; shares the `amd` solve |
 | `runtime-intel` | linux-64 | Core, Dask, optimization, Intel SYCL; shares the `intel` solve |
@@ -270,7 +354,7 @@ Design decisions (#1462):
   fails if any locked environment installs one distribution from both
   sources.
 - **Platforms.** Every environment on linux-64. The CPU-only `default`,
-  `py314` and `docs` environments also lock osx-arm64 and win-64. `py315`, GPU,
+  `py314` and `docs` environments also lock linux-aarch64, osx-arm64 and win-64. `py315`, GPU,
   `svml` and `viz` are Linux-only.
 - **Python.** 3.13 (`py313` feature) everywhere except `py314` and the `py315`
   probe. CI runs each primary test domain in `default` and `py314`.

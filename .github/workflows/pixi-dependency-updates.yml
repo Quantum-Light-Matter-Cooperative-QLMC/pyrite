@@ -1,0 +1,113 @@
+name: Pixi dependency updates
+
+on:
+  schedule:
+    - cron: '23 10 1 * *'
+  workflow_dispatch:
+    inputs:
+      group:
+        description: Dependency group to refresh
+        type: choice
+        default: all
+        options:
+          - all
+          - developer-tooling
+          - docs-notebooks
+          - python-runtime
+          - scientific-numerical
+          - gpu-accelerator
+          - python-interpreter
+
+permissions:
+  contents: read
+
+jobs:
+  update:
+    # Never run this credential-bearing workflow from an arbitrary branch.
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        group: ${{ fromJSON(inputs.group && inputs.group != 'all' && format('["{0}"]', inputs.group) || '["developer-tooling","docs-notebooks","python-runtime","scientific-numerical","gpu-accelerator","python-interpreter"]') }}
+    concurrency:
+      group: pixi-update-${{ matrix.group }}
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+          persist-credentials: false
+      - uses: prefix-dev/setup-pixi@9936258fee697aff89b3fed6ca1f80a382ef694e # v0.11.3
+        with:
+          pixi-version: v0.85.0
+          run-install: false
+      - name: Resolve selected packages across all solve groups
+        env:
+          GROUP: ${{ matrix.group }}
+        run: |
+          set -euo pipefail
+          case "$GROUP" in
+            developer-tooling)
+              packages=(pytest pytest-xdist pytest-timeout pytest-cov build hatchling grimp import-linter ruff ty pre-commit nbqa nbstripout radon complexipy pyyaml)
+              review='Run verify, focused dev tests, package-smoke, and check-skills as applicable.' ;;
+            docs-notebooks)
+              packages=(sphinx myst-parser myst-nb sphinx-autobuild pydata-sphinx-theme sphinxcontrib-bibtex sphinx-design marimo marimo-lens nbconvert nbformat pandoc uv matplotlib matplotlib-base plotly datashader imageio imageio-ffmpeg kaleido anywidget altair pydantic-ai-slim selenium geckodriver pyvista vtk-base trame trame-vtk trame-vuetify pymupdf)
+              review='Build docs, check maintained Marimo sources, and run focused app/notebook tests.' ;;
+            python-runtime)
+              packages=(click platformdirs tabulate tomlkit tqdm packaging backports-zstd threadpoolctl pint distributed dask-jobqueue optuna cryptography mp-api)
+              review='Run affected runtime/CLI tests; review any numerical transitive changes using the scientific rules.' ;;
+            scientific-numerical)
+              packages=(numpy scipy numba llvmlite h5py hdf5 pandas polars psutil gemmi mpmath xraydb endf-parserpy easygdf abtem dans-diffraction xraylib pyfftw scikit-image libblas liblapack libopenblas)
+              review='Run identity pins, affected CPU physics suites and representative transport/radiation benchmarks; compare against the previous lock. Check GPU parity if shared kernels or ABI dependencies change.' ;;
+            gpu-accelerator)
+              packages=(cupy cupy-cuda13x cuda-version cufinufft nvidia-cuda-runtime-cu12 nvidia-cufft-cu12 nvidia-nvjitlink-cu12 dpctl dpnp intel-cmplr-lib-rt)
+              review='Run lab GPU smoke/parity and representative throughput on affected NVIDIA, AMD, Intel or SVML targets; check driver/toolkit compatibility.' ;;
+            python-interpreter)
+              packages=(python python_abi)
+              review='Run package smoke and supported interpreter CI; inspect binary rebuilds and lab GPU compatibility. Python 3.15 remains a nonblocking probe.' ;;
+            *) echo "Unknown update group: $GROUP" >&2; exit 2 ;;
+          esac
+          # Existing bounds, named platforms, solve groups and channel priority
+          # remain authoritative. Do not use upgrade or solve one platform only.
+          pixi update --json "${packages[@]}" > "$RUNNER_TEMP/update.json"
+          git diff --exit-code -- pyproject.toml
+          python3 scripts/pixi_lock_diff.py --json-file "$RUNNER_TEMP/update.json" > "$RUNNER_TEMP/lock-diff.md"
+          {
+            printf 'Monthly compatible lock refresh: `%s`. Manifest bounds are unchanged.\n\n' "$GROUP"
+            printf '## Required manual review\n\n%s\n\n' "$review"
+            printf 'Solver-induced transitive changes may cross groups. Apply the stricter review for every changed numerical/ABI package; see development-workspace.md. No automatic merge.\n\n'
+            printf 'Full report: workflow run %s/%s/actions/runs/%s (lock-diff-%s artifact).\n\n' "$GITHUB_SERVER_URL" "$GITHUB_REPOSITORY" "$GITHUB_RUN_ID" "$GROUP"
+            if [ "$(wc -c < "$RUNNER_TEMP/lock-diff.md")" -lt 55000 ]; then
+              cat "$RUNNER_TEMP/lock-diff.md"
+            else
+              sed '/^### Package source changes/,$d' "$RUNNER_TEMP/lock-diff.md"
+              echo 'Report is too large for a PR body; see the full artifact and PR lock review check.'
+            fi
+          } > "$RUNNER_TEMP/update-body.md"
+          cat "$RUNNER_TEMP/update-body.md" >> "$GITHUB_STEP_SUMMARY"
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        with:
+          name: lock-diff-${{ matrix.group }}
+          path: ${{ runner.temp }}/lock-diff.md
+      - name: Require a CI-triggering credential
+        env:
+          UPDATE_TOKEN: ${{ secrets.PYRITE_DEPENDENCY_TOKEN }}
+        run: |
+          if [ -z "$UPDATE_TOKEN" ]; then
+            echo 'Configure PYRITE_DEPENDENCY_TOKEN (repository-scoped Contents and Pull requests write) first.' >&2
+            exit 1
+          fi
+      - name: Create or update the group PR
+        uses: peter-evans/create-pull-request@v8
+        with:
+          token: ${{ secrets.PYRITE_DEPENDENCY_TOKEN }}
+          base: main
+          branch: automation/pixi-update-${{ matrix.group }}
+          title: 'build(deps): refresh ${{ matrix.group }} lock'
+          commit-message: 'build(deps): refresh ${{ matrix.group }} lock'
+          body-path: ${{ runner.temp }}/update-body.md
+          add-paths: pixi.lock
+          delete-branch: true
