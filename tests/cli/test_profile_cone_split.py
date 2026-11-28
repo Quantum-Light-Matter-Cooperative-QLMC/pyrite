@@ -122,19 +122,30 @@ def test_set_and_reset_need_an_enabled_profile(catalog):
     assert _file(catalog) == before
 
 
+@pytest.mark.parametrize("command", ["enable", "set"])
 @pytest.mark.parametrize(
     "argv",
     [
         ("--cone-factor", "0"),
+        ("--cone-factor", "nan"),
+        ("--cone-factor", "inf"),
         ("--min-energy-fraction", "1"),
+        ("--min-energy-fraction", "nan"),
+        ("--min-energy-fraction", "inf"),
         ("--angle-scale", "-1"),
+        ("--angle-scale", "nan"),
+        ("--angle-scale", "inf"),
         ("--target-weight", "nan-ish"),
+        ("--target-weight", "nan"),
+        ("--target-weight", "inf"),
         ("--max-copies-per-electron", "0"),
     ],
 )
-def test_invalid_field_values_are_usage_errors(catalog, argv):
+def test_invalid_field_values_are_usage_errors(catalog, argv, command):
+    if command == "set":
+        assert_clean_result(_cone("enable", "split"))
     before = _file(catalog)
-    result = _cone("enable", "split", *argv)
+    result = _cone(command, "split", *argv)
     assert result.exit_code == 2
     assert argv[0] in result.stderr
     assert _file(catalog) == before

@@ -43,7 +43,7 @@ def cone_split_from_profile(value: object) -> ConeSplitting:
     if payload.get("angle_scale") == NONE:
         payload["angle_scale"] = None
     try:
-        return ConeSplitting(**payload)
+        return ConeSplitting.from_dict(payload)
     except TypeError as exc:
         raise ValueError(str(exc)) from None
 

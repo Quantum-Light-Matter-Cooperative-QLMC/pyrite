@@ -100,8 +100,16 @@ def _store(target, explicit):
 
 
 def _updates(values):
-    """Supplied options; click names each option after its field."""
-    return {key: value for key, value in values.items() if value is not None}
+    """Validate supplied options at the CLI boundary before editing a profile."""
+    updates = {key: value for key, value in values.items() if value is not None}
+    # Click's FloatRange may accept NaN or infinity. Reuse the policy's
+    # field validation so these are usage errors, not catalog-load failures.
+    for key, value in updates.items():
+        try:
+            cone_split_from_profile({key: value})
+        except ValueError as exc:
+            raise click.BadParameter(str(exc), param_hint=f"--{FIELDS[key]}") from None
+    return updates
 
 
 def _fields(explicit):
