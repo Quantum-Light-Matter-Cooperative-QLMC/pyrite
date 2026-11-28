@@ -174,6 +174,28 @@ at once. dask-jobqueue divides the job's memory evenly among its processes.
 `--execution-plan` reports `worker_processes_per_allocation`, and each run's
 `execution.json` records the same layout under `worker_topology`.
 
+Workers that PyRITE starts (`local` and `slurm`) do not inherit Dask's stock
+`MALLOC_TRIM_THRESHOLD_=65536` (`distributed.nanny.pre-spawn-environ`). That
+setting freezes glibc's mmap threshold, so spectrum scoring maps, faults and
+zeroes every multi-MiB array temporary. One worker scored 3.5× slower, with
+most of its time in the kernel (#1395). A value other than Dask's default is
+left as set.
+
+### Memory limits
+
+A `local` cluster sizes each worker from the job's memory allocation, not the
+host's RAM. PyRITE takes the smallest of the host's RAM, the `memory.max` of
+the process's cgroup and its ancestors (cgroup v2), and the SLURM request in
+the environment. Without a `memory_bytes` in `resources`, the workers share 90%
+of it, so the nanny restarts a worker that overruns its share before the
+kernel kills the whole job. With `memory_bytes`, that total is split evenly,
+and a total above the allocation raises `ValueError` before any work is
+staged. Dask's stock default splits the host's RAM, which on a shared node is
+several times a batch job's limit. SLURM clusters already request
+`resources.memory_bytes` per job as `--mem`, and dask-jobqueue limits the
+workers to it. For `existing` clusters, start workers with `--memory-limit`
+inside the allocation yourself.
+
 | Field | Default | Meaning |
 | --- | --- | --- |
 | `cluster` | `"local"` | `"local"`, `"slurm"`, or `"existing"` |
@@ -326,7 +348,15 @@ max_in_flight = 128
 ```
 
 Each existing worker should run one work unit at a time per thread; start
-them with `--nthreads 1`. `workers` is a planning value here, so set
+them with `--nthreads 1`. PyRITE does not start these workers, so drop Dask's
+malloc trim yourself before launching them (see
+[Worker packing](#worker-packing-and-profile-fields)):
+
+<!-- verify: skip (site-side dask worker environment, not a pyrite CLI invocation) -->
+```bash
+export DASK_INTERNAL_INHERIT_CONFIG=$(python -c 'import dask.config as c; print(c.serialize({"distributed": {"nanny": {"pre-spawn-environ": {"MALLOC_TRIM_THRESHOLD_": None}}}}))')
+```
+ `workers` is a planning value here, so set
 `max_in_flight` to about twice the worker processes actually available.
 
 ### GPU workers

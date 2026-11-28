@@ -12,13 +12,14 @@ import os
 import uuid
 from collections import deque
 from collections.abc import Callable, Generator, Mapping, Sequence
-from contextlib import closing
+from contextlib import closing, contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from threading import Event, Lock
 from typing import Any, Literal
 
 from . import _dask_slurm
+from ._memory import local_worker_memory
 from .artifacts import (
     CaseArtifactStore,
     DirectionalArtifactRef,
@@ -31,6 +32,28 @@ from .inspection import run_provenance
 from .model import ResourceRequest, RetryPolicy
 from .planning import iter_work_units
 from .slurm import _atomic_json, _save_input
+
+
+@contextmanager
+def single_native_thread() -> Generator[None]:
+    """Run a Dask task body on one native thread: BLAS/OpenMP pools and Numba's team.
+
+    ``threadpool_limits(limits=1)`` caps the pools threadpoolctl sees, but not
+    Numba's parallel team: a ``prange`` kernel inside it still spans the
+    worker's full CPU mask (#1432, qlmc job 15941). Workers already own one
+    allocated CPU each, so both are capped here and Numba's count is restored
+    on exit (#1395).
+    """
+    import numba
+    from threadpoolctl import threadpool_limits
+
+    previous = numba.get_num_threads()
+    numba.set_num_threads(1)
+    try:
+        with threadpool_limits(limits=1):
+            yield
+    finally:
+        numba.set_num_threads(previous)
 
 
 @dataclass(frozen=True, slots=True)
@@ -192,9 +215,7 @@ def _worker_run_unit(run_dir: str, unit_index: int) -> list[dict[str, Any]]:
         # Prevent nested BLAS fan-out when a Dask worker already owns its
         # allocated CPU/GPU resources. PyRITE's usual local multiprocessing
         # stays untouched; distributed tasks use serial local dispatch.
-        from threadpoolctl import threadpool_limits
-
-        with threadpool_limits(limits=1):
+        with single_native_thread():
             run_cases(
                 [r["case"] for r in pending],
                 callback=publish,
@@ -262,7 +283,17 @@ class DaskExecutor:
                 return Client(scheduler_file=str(Path(cfg.scheduler_file).expanduser())), None
             return Client(cfg.scheduler_address), None
         if cfg.cluster == "local":
-            cluster = LocalCluster(n_workers=cfg.workers, threads_per_worker=1, processes=True)
+            import dask
+
+            # Dask's default splits the host's RAM, ignoring the batch job's limit.
+            limit = local_worker_memory(cfg.workers, self.resources.memory_bytes)
+            with dask.config.set(_dask_slurm.worker_malloc_override()):
+                cluster = LocalCluster(
+                    n_workers=cfg.workers,
+                    threads_per_worker=1,
+                    processes=True,
+                    memory_limit=limit,
+                )
             return Client(cluster), cluster
         from dask_jobqueue import SLURMCluster
 
@@ -365,6 +396,9 @@ class DaskExecutor:
             raise ValueError("Dask GPU requires explicit cuda or rocm accelerator")
         if self.resources.gpu_count and self.config.cluster == "local":
             raise ValueError("local Dask cluster has no GPU isolation; use existing scheduler")
+        if self.config.cluster == "local" and self._client is None:
+            # A request above the job's memory allocation fails before staging.
+            local_worker_memory(self.config.workers, self.resources.memory_bytes)
         if self.config.cluster == "slurm" and self._client is None:
             # Unknown keywords, a missing config_name section, or a GPU job
             # without a site GPU directive fail here, before staging.
