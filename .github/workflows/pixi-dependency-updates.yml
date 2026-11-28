@@ -72,6 +72,40 @@ jobs:
           esac
           # Existing bounds, named platforms, solve groups and channel priority
           # remain authoritative. Do not use upgrade or solve one platform only.
+          # Ignore group members absent from the current lockfile.
+          # Build-system requirements may not be locked environment packages.
+          selected=$(pixi exec --channel conda-forge \
+            --spec python=3.13 --spec pyyaml python -c '
+          import sys
+          from pathlib import Path
+          from urllib.parse import urlsplit
+          import yaml
+
+          lock = yaml.safe_load(Path("pixi.lock").read_text())
+          names = set()
+          for record in lock["packages"]:
+              if "pypi" in record:
+                  names.add(record["name"].lower())
+              elif "conda" in record:
+                  filename = urlsplit(record["conda"]).path.rsplit("/", 1)[-1]
+                  filename = filename.removesuffix(".conda").removesuffix(".tar.bz2")
+                  names.add(filename.rsplit("-", 2)[0].lower())
+
+          for name in sys.argv[1:]:
+              if name.lower() in names:
+                  print(name)
+              else:
+                  print(f"Skipping absent package: {name}", file=sys.stderr)
+          ' "${packages[@]}")
+
+          # An empty argument list would update every package.
+          if [ -z "$selected" ]; then
+            echo "No locked packages found for $GROUP" >&2
+            exit 1
+          fi
+
+          mapfile -t packages <<< "$selected"
+          printf 'Updating: %s\\n' "${packages[*]}"
           pixi update --json "${packages[@]}" > "$RUNNER_TEMP/update.json"
           git diff --exit-code -- pyproject.toml
           python3 scripts/pixi_lock_diff.py --json-file "$RUNNER_TEMP/update.json" > "$RUNNER_TEMP/lock-diff.md"
