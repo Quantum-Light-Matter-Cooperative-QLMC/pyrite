@@ -447,6 +447,7 @@ axes and plan digests, finite spectra, and peak-normalized differences at
 most `1e-5` for bin-mean lines and `1e-10` for continuum and characteristic
 spectra. These thresholds apply to the parity fixture.
 
+<!-- verify: skip (hardware parity test, not a pyrite CLI invocation) -->
 ```bash
 PYRITE_MIXED_GPU_SCHEDULER_FILE=/shared/dask/scheduler.json \
 PYRITE_MIXED_GPU_ARTIFACT_ROOT=/shared/run \
