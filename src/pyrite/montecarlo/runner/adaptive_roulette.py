@@ -9,6 +9,7 @@ import numpy as np
 
 from ..._line_roulette import (
     ADAPTIVE_ROULETTE_MODEL,
+    REFERENCE_ROULETTE_MODEL,
     LineRoulette,
     adaptive_roulette_grid_band,
 )
@@ -114,13 +115,18 @@ def _production_domain_status(case, screen):
     }
 
 
+def _passes_rse(value, target) -> bool:
+    return value is not None and isfinite(value) and value <= target
+
+
 def reconcile_roulette_precision(sampling, output, *, case=None):
     """Check the final screen without rewriting the actual transport decision.
 
     Near the pilot threshold, rounding can move a history between strata.
     Preserve the monitor RSE and stop reason, record the production estimate,
     and mark the result limited if the production estimate misses its target
-    or the automatic kinematic axis changed the screen's band.
+    or the reference screen changed its band. The reference-band model also
+    checks the production-domain mass RSE under the same draws.
     This is a post-score diagnostic, not a new stopping decision or coverage
     guarantee. No analog or fixed-count record is modified.
     """
@@ -129,9 +135,15 @@ def reconcile_roulette_precision(sampling, output, *, case=None):
         return sampling
     screen = output.get("line_roulette", {})
     domain = _production_domain_status(case, screen) if case is not None else {}
-    actual = screen.get("mass_rse_combined")
+    reference = screen.get("mass_rse_combined")
     target = status.get("target_rse", sampling["target_rse"])
-    passed = actual is not None and isfinite(actual) and actual <= target
+    model = (case.get("line_roulette") or {}).get("model") if case is not None else None
+    reference_mode = model == REFERENCE_ROULETTE_MODEL
+    actual = screen.get("production_mass_rse_combined") if reference_mode else reference
+    passed = _passes_rse(actual, target) and _passes_rse(reference, target)
+    if reference_mode:
+        domain["production_reference_relative_se"] = reference
+        domain["production_scoring_band_eV"] = screen.get("scoring_band_eV")
     status = {
         **status,
         **domain,

@@ -19,7 +19,7 @@ from typing import Any
 import numpy as np
 
 from ..._backend import _to_cpu
-from ..._line_roulette import LineRoulette
+from ..._line_roulette import LineRoulette, reference_roulette_band
 from ..spectrum.cxr._kernels import _SEG_ARRAYS
 from .electron_blocks import _electron_ids, _take
 
@@ -92,13 +92,20 @@ class LineScreen:
         self.threshold: float | None = None
         self._grid = None
         self._tables: dict = {}
+        self.reference_band = reference_roulette_band(case)
+        self.production_mass = None if self.reference_band is None else np.zeros(self.n)
+        self._production_grid: np.ndarray | None = None
 
-    def _screen(self, batch, audit_band, caller=None, *, table_cache=None) -> dict[str, Any]:
+    def _screen(
+        self, batch, audit_band, caller=None, *, table_cache=None, screen_grid=None
+    ) -> dict[str, Any]:
         from .. import runner
 
-        if self._grid is None:
-            # The batched table cache keys on this array's identity.
-            self._grid = np.array(audit_band, dtype=float)
+        if screen_grid is None:
+            if self._grid is None:
+                # The batched table cache keys on this array's identity.
+                self._grid = np.array(audit_band, dtype=float)
+            screen_grid = self._grid
         audit = {
             "start_eV": audit_band[0],
             "stop_eV": audit_band[1],
@@ -110,7 +117,7 @@ class LineScreen:
         with np.errstate(over="ignore", divide="ignore"):
             runner._cxr_for_segments(
                 batch.segments,
-                self._grid,
+                screen_grid,
                 batch.case,
                 batch.n_hat,
                 batch.abs_layers,
@@ -133,7 +140,11 @@ class LineScreen:
         if later.size and self.threshold is None:
             self._resolve_threshold()
         self.probability[primaries] = 1.0
-        self.kept[primaries] = self.mass[primaries] > 0.0
+        # A zero reference mass is not proof of a zero production contribution:
+        # tabulation and resonance windows can differ. Keep it surely in v2.
+        self.kept[primaries] = (
+            True if self.reference_band is not None else self.mass[primaries] > 0.0
+        )
         if not later.size:
             return
         low = later[(self.mass[later] > 0.0) & (self.mass[later] < self.threshold)]
@@ -169,15 +180,10 @@ class LineScreen:
             if caller is not None
             else (float(grid[0]), float(grid[-1]))
         )
-        audit = self._screen_parts(batch, parts, band, caller, single=single)
         ids = np.asarray(_electron_ids(batch.segments))
         in_population = ids < self.n
         primaries, counts = np.unique(ids[in_population], return_counts=True)
-        masses = audit.get("electron_mass")
-        if masses is not None:
-            self.mass[primaries] = np.asarray(_to_cpu(masses), dtype=float)[primaries]
-        else:
-            self.mass[primaries] = 0.0
+        audit = self._measure_block(batch, parts, band, caller, primaries, single=single)
         self.rows[primaries] = counts
         self._select(primaries)
         spectrum = self._score_selected(batch, parts, ids, in_population, single=single)
@@ -188,6 +194,52 @@ class LineScreen:
                 if key in audit and (key != "electron_mass" or "n_electrons" in caller):
                     caller[key] = caller.get(key, 0.0) + audit[key]
         return np.zeros(grid.shape) if spectrum is None else spectrum
+
+    @staticmethod
+    def _store_masses(destination, primaries, audit):
+        masses = audit.get("electron_mass")
+        destination[primaries] = (
+            0.0 if masses is None else np.asarray(_to_cpu(masses), dtype=float)[primaries]
+        )
+
+    def _measure_block(self, batch, parts, band, caller, primaries, *, single):
+        """Return only the production audit, never merge the reference sums into it."""
+        if self.reference_band is None:
+            audit = self._screen_parts(batch, parts, band, caller, single=single)
+            self._store_masses(self.mass, primaries, audit)
+            return audit
+        if not single or self.production_mass is None:
+            raise ValueError("reference-band line roulette requires a single fixed line domain")
+        reference = self._screen(batch, self.reference_band)
+        self._store_masses(self.mass, primaries, reference)
+        if self._production_grid is None:
+            self._production_grid = np.array(band, dtype=float)
+        elif tuple(self._production_grid) != tuple(band):
+            raise ValueError(
+                "reference-band line roulette needs a fresh screen after axis extension"
+            )
+        audit = self._screen(
+            batch,
+            band,
+            caller,
+            screen_grid=self._production_grid,
+            table_cache={},
+        )
+        self._store_masses(self.production_mass, primaries, audit)
+        return audit
+
+    def _scoring_audit(self, batch):
+        """Match the analog production keep window, without changing its audit."""
+        caller = batch.truncation_audit
+        if caller is None or (self.reference_band is None and "ceiling_eV" not in caller):
+            return {}
+        # Both estimator models must honor the production ceiling keep window.
+        # Each weighted stratum gets a private audit, never committed to caller.
+        return {
+            "truncation_audit": {
+                key: caller[key] for key in ("start_eV", "stop_eV", "ceiling_eV") if key in caller
+            }
+        }
 
     def _screen_parts(self, batch, parts, band, caller, *, single):
         if single:
@@ -225,12 +277,13 @@ class LineScreen:
                     coherent=False,
                     Ne=self.n,
                     table_cache=tables,
+                    **self._scoring_audit(batch),
                 )
                 part = part if weight == 1.0 else part * weight
                 spectrum = part if spectrum is None else spectrum + part
         return spectrum
 
-    def _mass_uncertainty(self, total: float, added: float) -> dict[str, float | None]:
+    def _mass_uncertainty(self, total: float, added: float, masses=None) -> dict[str, float | None]:
         """Estimated whole-profile mass RSEs, relative to the analog mass.
 
         For independent primary histories, Var(sum m_i) is estimated by N
@@ -239,13 +292,37 @@ class LineScreen:
         diagnostics, not a stopping rule or a per-bin error; they are not
         a coverage guarantee under adaptive stopping.
         """
-        analog = float(self.n * np.var(self.mass, ddof=1)) if self.n > 1 else None
+        masses = self.mass if masses is None else masses
+        analog = float(self.n * np.var(masses, ddof=1)) if self.n > 1 else None
         return {
             "mass_rse_analog": None if total <= 0 or analog is None else sqrt(analog) / total,
             "mass_rse_roulette": None if total <= 0 else sqrt(added) / total,
             "mass_rse_combined": (
                 None if total <= 0 or analog is None else sqrt(analog + added) / total
             ),
+        }
+
+    def _production_record(self) -> dict[str, Any]:
+        """Production masses evaluated with the reference decisions, not a new draw."""
+        masses = self.production_mass
+        if masses is None:
+            return {}
+        culled = self.probability < 1.0
+        total = float(masses.sum())
+        added = float((1.0 / self.probability[culled] - 1.0) @ masses[culled] ** 2)
+        return {
+            "scoring_band_eV": (
+                None if self._production_grid is None else self._production_grid.tolist()
+            ),
+            "production_line_mass_analog": total,
+            "production_line_mass_estimate": float(
+                masses[self.kept] @ (1.0 / self.probability[self.kept])
+            ),
+            "production_added_mass_variance": added,
+            **{
+                f"production_{key}": value
+                for key, value in self._mass_uncertainty(total, added, masses).items()
+            },
         }
 
     def record(self) -> dict[str, Any]:
@@ -274,6 +351,7 @@ class LineScreen:
             "line_mass_estimate": estimate,
             "added_mass_variance": added,
             **self._mass_uncertainty(total, added),
+            **self._production_record(),
         }
 
 

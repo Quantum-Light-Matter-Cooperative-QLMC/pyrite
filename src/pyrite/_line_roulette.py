@@ -15,6 +15,7 @@ from typing import Any
 
 #: Versioned estimator: pre-screen, strata and draw stream of this policy.
 LINE_ROULETTE_MODEL = "exact-line-mass-two-stratum-v1"
+REFERENCE_ROULETTE_MODEL = "reference-band-two-stratum-v2"
 
 #: Case keys whose line scoring is not an additive per-history incoherent sum.
 _REFUSED_KEYS = {
@@ -31,7 +32,10 @@ class LineRoulette:
 
     ``pilot_histories`` leading primaries are always scored, and the
     ``1 - keep_fraction`` quantile of their exact line masses is the threshold
-    at or above which later primaries are scored surely.
+    at or above which later primaries are scored surely. The optional
+    ``reference-band-two-stratum-v2`` model uses the requested ceiling band
+    for the pilot and probabilities on a measured-bandwidth grid, keeping
+    zero reference masses surely rather than assuming they cannot radiate.
 
     Validation: line-scoring-roulette
     """
@@ -42,7 +46,7 @@ class LineRoulette:
     model: str = LINE_ROULETTE_MODEL
 
     def __post_init__(self) -> None:
-        if self.model != LINE_ROULETTE_MODEL:
+        if self.model not in (LINE_ROULETTE_MODEL, REFERENCE_ROULETTE_MODEL):
             raise ValueError(f"unknown line roulette model {self.model!r}")
         for name in ("floor", "keep_fraction"):
             value = getattr(self, name)
@@ -71,31 +75,52 @@ class LineRoulette:
                 raise ValueError(f"line roulette does not support {key}: {reason}")
         if (case.get("transition_radiation") or {}).get("model") == "two-beam":
             raise ValueError("line roulette does not support two-beam line scoring")
+        if self.model == REFERENCE_ROULETTE_MODEL:
+            validate_reference_roulette_case(case)
 
 
 ADAPTIVE_ROULETTE_MODEL = "analog-mass-roulette-pilot-variance-v2"
 
 
-def adaptive_roulette_grid_band(case: Mapping[str, Any]) -> tuple[float, float] | None:
-    """Policy band whose endpoints are invariant under automatic resolution.
-
-    Non-windowed kinematic axes retain both endpoints, including node-local
-    refinement. Measured bandwidths can change the resonance keep window
-    and coupling-table span, even when an audit carries a ceiling.
-    """
+def _grid_policy_band(case: Mapping[str, Any], policy: str) -> tuple[float, float] | None:
     grid = case.get("line_grid_policy")
     if not isinstance(grid, Mapping) or grid.get("windows") is not None:
         return None
     band = grid.get("bandwidth")
-    if not isinstance(band, Mapping) or band.get("policy") != "kinematic-ceiling":
+    if not isinstance(band, Mapping) or band.get("policy") != policy:
         return None
     if not {"start_eV", "stop_eV"} <= band.keys():
         return None
     return float(band["start_eV"]), float(band["stop_eV"])
 
 
+def reference_roulette_band(case: Mapping[str, Any]) -> tuple[float, float] | None:
+    """The v2 screen's requested ceiling band, not the resolved output axis."""
+    if (case.get("line_roulette") or {}).get("model") != REFERENCE_ROULETTE_MODEL:
+        return None
+    return _grid_policy_band(case, "resonance-population")
+
+
+def validate_reference_roulette_case(case: Mapping[str, Any]) -> None:
+    """Admit the experimental reference model only on its qualified domain."""
+    if _grid_policy_band(case, "resonance-population") is None:
+        raise ValueError(
+            "reference-band line roulette requires non-windowed resonance-population bandwidth"
+        )
+    for key in ("reflection_selection", "cxr_fiber", "mosaic_mc_sampling", "cone_split"):
+        if case.get(key) is not None:
+            raise ValueError(f"reference-band line roulette does not support {key}")
+    if case.get("transition_radiation") is not None or case.get("transport_mode") == "mixed":
+        raise ValueError("reference-band line roulette requires the native incoherent line route")
+
+
+def adaptive_roulette_grid_band(case: Mapping[str, Any]) -> tuple[float, float] | None:
+    """Invariant monitor band: fixed kinematic endpoints or explicit v2 reference."""
+    return reference_roulette_band(case) or _grid_policy_band(case, "kinematic-ceiling")
+
+
 def adaptive_roulette_policy(case: Mapping[str, Any], settings: Any) -> LineRoulette | None:
-    """Admit only a monitor that measures the same full line domain as scoring.
+    """Admit a monitor that measures the invariant roulette decision domain.
 
     Validation: line-scoring-roulette
     """
@@ -109,7 +134,7 @@ def adaptive_roulette_policy(case: Mapping[str, Any], settings: Any) -> LineRoul
     unsupported = (
         (
             case.get("line_grid_policy") is not None and adaptive_roulette_grid_band(case) is None,
-            "an explicit line grid or a non-windowed kinematic-ceiling line grid",
+            "an explicit line grid, non-windowed kinematic-ceiling grid, or reference-band model",
         ),
         (settings.band_eV is not None, "the default monitor band"),
         (settings.batch_means_band_eV is not None, "no batch-means diagnostics"),
