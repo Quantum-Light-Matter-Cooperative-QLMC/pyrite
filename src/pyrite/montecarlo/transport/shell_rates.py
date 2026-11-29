@@ -13,12 +13,14 @@ import numpy as np
 
 from ...materials.atomic import _atomic_symbol
 from ...materials.attenuation import plasma_energy_eV
-from ...xsgen.sbethe.catalog import catalog_material, resolve_catalog_table
+from ...xsgen.sbethe.catalog import CatalogMaterial, catalog_material, resolve_catalog_table
 from ..eedl_ionization import EEDL_SUBSHELL_LABELS
 from ..shell_configuration import AtomicShell, load_atomic_shells, match_eedl_shells
 from ..shell_ionization import material_shell_ionization_rates
+from ._shell_preparation import _scope_cached
 from .shell_gos import ShellGOSMoments, check_projectile, shell_gos_moments
 from .shell_oscillators import (
+    ConductionBand,
     MaterialShellOscillators,
     ShellOscillator,
     build_shell_oscillators,
@@ -251,6 +253,26 @@ def close_shell_rates(
     )
 
 
+@_scope_cached
+def _catalog_inputs(key: str) -> CatalogMaterial:
+    return catalog_material(key)
+
+
+@_scope_cached
+def _atomic_shell_inputs() -> dict[int, tuple[AtomicShell, ...]]:
+    return load_atomic_shells()
+
+
+@_scope_cached
+def _conduction_inputs() -> dict[str, ConductionBand]:
+    return load_conduction_bands()
+
+
+@_scope_cached
+def _catalog_stopping_arrays(key: str, *, projectile: str) -> dict[str, np.ndarray]:
+    return resolve_catalog_table(key, projectile=projectile).arrays()
+
+
 def adopted_stopping_cs(key: str, energy_eV: float, *, projectile: str = "electron") -> float:
     """Corrected SBETHE ``stp.dat`` stopping, eV cm² per formula unit.
 
@@ -260,7 +282,7 @@ def adopted_stopping_cs(key: str, energy_eV: float, *, projectile: str = "electr
 
     Validation: penelope-shell-rate-closure, sbethe-positron-stopping
     """
-    arrays = resolve_catalog_table(key, projectile=check_projectile(projectile)).arrays()
+    arrays = _catalog_stopping_arrays(key, projectile=check_projectile(projectile))
     grid = np.asarray(arrays["stopping_energy_eV"], dtype=np.float64)
     stopping = np.asarray(arrays["stopping_cs_eV_cm2"], dtype=np.float64)
     if not np.isfinite(energy_eV) or energy_eV < grid[0] or energy_eV > grid[-1]:
@@ -268,6 +290,7 @@ def adopted_stopping_cs(key: str, energy_eV: float, *, projectile: str = "electr
     return float(np.exp(np.interp(np.log(energy_eV), np.log(grid), np.log(stopping))))
 
 
+@_scope_cached
 def catalog_shell_oscillators(
     key: str, *, conduction_resonance_eV: float | None = None
 ) -> MaterialShellOscillators:
@@ -281,13 +304,13 @@ def catalog_shell_oscillators(
 
     Validation: penelope-shell-oscillators
     """
-    bands = load_conduction_bands()
+    bands = _conduction_inputs()
     if key not in bands:
         raise ValueError(
             f"{key!r} has no conduction-band shell data; the shell model covers "
             f"{', '.join(sorted(bands))}"
         )
-    inputs = catalog_material(key)
+    inputs = _catalog_inputs(key)
     band = bands[key]
     if conduction_resonance_eV is not None:
         band = replace(band, resonance_eV=float(conduction_resonance_eV))
@@ -295,7 +318,7 @@ def catalog_shell_oscillators(
         inputs.composition,
         inputs.mean_excitation_eV,
         plasma_energy_eV(key),
-        load_atomic_shells(),
+        _atomic_shell_inputs(),
         band,
     )
 
@@ -317,8 +340,8 @@ def catalog_shell_rate_closure(
 
     Validation: penelope-shell-rate-closure, bhabha-close
     """
-    inputs = catalog_material(key)
-    shells = load_atomic_shells()
+    inputs = _catalog_inputs(key)
+    shells = _atomic_shell_inputs()
     material = catalog_shell_oscillators(key)
     stopping = adopted_stopping_cs(key, energy_eV, projectile=projectile)
     cutoff = inner_shell_cutoff_eV(inputs.composition, shells, inner_threshold_eV)

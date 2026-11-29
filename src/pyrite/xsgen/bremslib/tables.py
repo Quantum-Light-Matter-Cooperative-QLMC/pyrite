@@ -37,9 +37,19 @@ from .release import catalogue_table, load_release_index
 def _prepared(key: str, digest: str, path: str, z: int) -> BremsLibBremsstrahlungTable:
     # Keyed on the manifest digest as well as the key, so a table replaced
     # under the same key (``--overwrite``) is staged afresh.
-    with np.load(path) as loaded:
-        arrays = {name: loaded[name] for name in loaded.files}
-    return prepare_bremslib_table(arrays, atomic_number=z, key=key, digest=digest)
+    def build():
+        with np.load(path, allow_pickle=False) as loaded:
+            arrays = {name: loaded[name] for name in loaded.files}
+        return prepare_bremslib_table(arrays, atomic_number=z, key=key, digest=digest)
+
+    from ..._util.env import env_value
+
+    root = env_value("PYRITE_PREPARED_BREMSLIB_CACHE")
+    if not root:
+        return build()
+    from ._prepared_cache import prepare_cached
+
+    return prepare_cached(Path(root).expanduser(), key, digest, Path(path), z, build)
 
 
 def resolve_element_table(z: int, *, source_path: str | Path | None = None) -> StoredTable:
