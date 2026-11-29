@@ -512,6 +512,13 @@ def sampling_model(policy: Mapping[str, Any] | Precision) -> str:
     if payload.get("spectral_response") is not None:
         return "decision-points-spectral-response-v1"
     if payload.get("vov_consecutive_checks") is not None:
+        default = DEFAULT_JOINT_HISTORY_PRECISION
+        if (
+            payload.get("max_electrons") == default.max_histories
+            and payload.get("spectral_resolution_eV") == default.spectral_resolution_eV
+            and tuple(payload.get("spectral_range_eV") or ()) == default.spectral_range_eV
+        ):
+            return "decision-points-spectral-sustained-v2"
         return "decision-points-sustained-vov-v1"
     if (
         payload.get("spectral_bands_eV") is not None
@@ -578,6 +585,28 @@ DEFAULT_PRECISION = Precision(
     brem_min_histories=200,
     brem_max_histories=20_000,
 )
+
+# Confidence-first default for automatic-grid joint-history HOPG (#1549).
+DEFAULT_JOINT_HISTORY_PRECISION = Precision(
+    target_rse=0.01,
+    min_histories=65_536,
+    max_histories=100_000_000,
+    observables=("cxr", "brem"),
+    brem_target_rse=0.01,
+    brem_min_histories=128,
+    brem_max_histories=1024,
+    spectral_resolution_eV=10.0,
+    spectral_range_eV=(500.0, 1500.0),
+    vov_consecutive_checks=3,
+    tail_primary_count=16,
+)
+
+
+def covers_default_spectral_range(start: float, stop: float) -> bool:
+    spectral_range = DEFAULT_JOINT_HISTORY_PRECISION.spectral_range_eV
+    assert spectral_range is not None
+    lo, hi = spectral_range
+    return start <= lo and hi <= stop
 
 
 def default_precision_fallback(

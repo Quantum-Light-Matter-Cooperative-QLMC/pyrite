@@ -24,6 +24,8 @@
 # until 0.39.0 (API_DEPRECATIONS), then is an error. No new exports or fields.
 # AdaptiveSampling accepts opt-in measured-energy bands and an explicit detector
 # probability matrix for experimental joint-history HOPG spectral precision.
+# Implicit Numerics sampling resolves to spectral precision for eligible
+# automatic-grid joint-history HOPG scenes. Explicit budgets retain precedence.
 # #1105: Physics.channeling_admission (also Settings, profile key and CLI
 # --channeling-admission) and QuantumSetup.admission, "admitted" (default) or
 # "accept-inaccurate"; appended last positionally. Channeling cases outside the

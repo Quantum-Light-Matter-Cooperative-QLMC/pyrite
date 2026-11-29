@@ -6,10 +6,15 @@ from types import SimpleNamespace
 import pytest
 
 from pyrite import materials
-from pyrite._precision import DEFAULT_PRECISION, Precision
-from pyrite.campaign.config import default_settings
-from pyrite.campaign.profiles import profile_precision_source, profile_run_settings
-from pyrite.config import AdaptiveSampling
+from pyrite._precision import DEFAULT_JOINT_HISTORY_PRECISION, DEFAULT_PRECISION, Precision
+from pyrite.api import build_configured_cases
+from pyrite.campaign.config import default_settings, material_sweep
+from pyrite.campaign.profiles import (
+    dataset_identity,
+    profile_precision_source,
+    profile_run_settings,
+)
+from pyrite.config import AdaptiveSampling, FiberAverage
 
 
 def _sweep(*, n_electrons=None, gdf=False, grooved=False):
@@ -56,6 +61,37 @@ def test_a_plain_profile_runs_the_default_policy():
     settings = profile_run_settings(default_settings(), "standard", sweep=_sweep())
     assert settings.precision == DEFAULT_PRECISION
     assert profile_precision_source(settings, "standard", sweep=_sweep())[1] == "default"
+
+
+def test_automatic_joint_history_profile_defaults_to_spectral_precision(monkeypatch):
+    sweep = material_sweep(
+        "hopg",
+        n_families=None,
+        mosaic=True,
+        energy_keV=[300.0],
+        thickness_ang=[5000.0],
+        tilt_deg=[15.0],
+        tilt_azim_deg=[180.0],
+        cxr_fiber=FiberAverage(cutoff_invang=4.0, roll_sampling="history"),
+        mosaic_route="mc-sampled",
+        mosaic_nodes=1,
+    )
+    settings = profile_run_settings(default_settings(), "standard", sweep=sweep)
+    assert profile_precision_source(settings, "standard", sweep=sweep) == (
+        DEFAULT_JOINT_HISTORY_PRECISION,
+        "default",
+    )
+    (case,) = build_configured_cases(sweep, settings)
+    assert case.Ne == 100_000_000
+    assert case.adaptive_precision == DEFAULT_JOINT_HISTORY_PRECISION.to_dict()
+    identity = dataset_identity("hopg", settings, sweep)
+    assert (
+        identity["resolved_parameters"]["adaptive_sampling_model"]
+        == "decision-points-spectral-sustained-v2"
+    )
+    explicit = AdaptiveSampling(target_rse=0.05, max_histories=300)
+    _with_standard(monkeypatch, "profile_precisions", explicit.to_dict())
+    assert profile_precision_source(settings, "standard", sweep=sweep) == (explicit, "profile")
 
 
 def test_an_explicit_table_wins(monkeypatch):

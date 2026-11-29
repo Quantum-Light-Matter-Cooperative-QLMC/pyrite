@@ -83,17 +83,26 @@ def spectral_names(bands, *, measured=False):
     return tuple(f"{prefix}_{index:02d}" for index, _ in enumerate(bands or ()))
 
 
+def supports_spectral_precision(case):
+    """Ordinary joint-history HOPG with bin-mean CXR scoring."""
+    return (
+        case.get("crystal") == "hopg"
+        and (case.get("cxr_fiber") or {}).get("roll_sampling") == "history"
+        and case.get("mosaic_mc_sampling") == "history"
+        and all(
+            case.get(key) is None
+            for key in (
+                "secondary_threshold_eV",
+                "cone_split",
+                "line_roulette",
+                "reflection_selection",
+            )
+        )
+        and case.get("line_quadrature") == "bin-mean"
+        and case.get("cxr_source") != "none"
+    )
+
+
 def validate_spectral_case(case):
-    """First qualification envelope: ordinary joint history HOPG, scalar detector."""
-    if (
-        case.get("crystal") != "hopg"
-        or (case.get("cxr_fiber") or {}).get("roll_sampling") != "history"
-        or case.get("mosaic_mc_sampling") != "history"
-        or case.get("secondary_threshold_eV") is not None
-        or case.get("cone_split") is not None
-        or case.get("line_roulette") is not None
-        or case.get("reflection_selection") is not None
-        or case.get("line_quadrature") != "bin-mean"
-        or case.get("cxr_source") == "none"
-    ):
+    if not supports_spectral_precision(case):
         raise ValueError("spectral_bands_eV requires ordinary joint history HOPG bin-mean CXR")

@@ -45,6 +45,14 @@ def test_empty_band_cannot_converge():
     assert not monitor.record()["statistics"]["cxr_band_00"]["converged"]
 
 
+def test_spectral_transport_chunk_bound_applies_after_row_admission():
+    from pyrite.montecarlo.runner.stream_sizing import AdaptiveChunkPlan
+
+    plan = AdaptiveChunkPlan.for_core("cuda", block_limit=100_000, monitor_limit=16_384)
+    plan.observe(0, 1, {"electron_id": np.zeros(1, dtype=np.int64)})
+    assert plan.next_stop(1_000, 65_536, 100_000_000) == 17_384
+
+
 @pytest.mark.parametrize("many_bands", [False, True])
 def test_band_scores_per_primary_and_missing_primary(monkeypatch, many_bands):
     monkeypatch.setenv("PYRITE_HISTORY_MANY_BANDS", str(int(many_bands)))

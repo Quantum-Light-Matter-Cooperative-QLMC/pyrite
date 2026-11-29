@@ -273,12 +273,21 @@ So $r_n \le \varepsilon$ already implies $\mathrm{ESS}_n \gtrsim 1/\varepsilon^2
 
 **Per-bin errors.** Optionally, after the final reduction, the realized $n$ electrons are split into $K = \min(20, n)$ contiguous batches of $\lfloor n/K\rfloor$ or $\lceil n/K\rceil$ electrons, independent of the transport chunks, and each is reduced on the final grids. With batch means $\bar S_b$ over $n_b$ electrons and $S = \sum_b (n_b/n)\bar S_b$, the per-bin standard error $\big[\sum_b n_b(\bar S_b - S)^2/((K-1)\,n)\big]^{1/2}$, which is $s(\{\bar{S}_b\})/\sqrt{K}$ for equal batches, is reported for `spec` and `brem_wide` in a requested band. It never drives the stop, because the line grid is unknown while transport runs.
 
-**Experimental spectral precision.** Joint-history HOPG CXR can monitor exact
-sinc-squared mass in `spectral_bands_eV`. Set `spectral_resolution_eV` and
+**Joint-history HOPG spectral precision.** Eligible automatic-grid CXR cases
+default to a 1% RSE target over 100 true-energy bands from 500 to 1,500 eV,
+with 65,536 to 100,000,000 CXR histories and three consecutive passing
+variance checks. Brem stops independently at 1% RSE with 128 to 1,024
+histories. The default applies when both fiber rolls and mosaic orientations
+are sampled per primary and the automatic monitor band covers that energy
+range. An explicit Python sampling policy or catalog adaptive-sampling table
+takes precedence. A run that exhausts its budget reports `statistics_limited`.
+
+Spectral precision monitors exact sinc-squared mass in `spectral_bands_eV`.
+Set `spectral_resolution_eV` and
 `spectral_range_eV` to generate adjacent bands independently of the scoring
 grid. Each band participates in the CXR stopping rule.
 
-To also monitor measured-energy bands, set `spectral_measured_bands_eV` and
+To opt into experimental measured-energy bands, set `spectral_measured_bands_eV` and
 `spectral_response`. Supply a calibrated probability matrix with a row per
 measured band and a column per true band, in the declared order. Both sets of
 bands must be non-overlapping. Each probability is constant over its true

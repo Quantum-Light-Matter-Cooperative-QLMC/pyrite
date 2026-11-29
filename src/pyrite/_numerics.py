@@ -32,7 +32,7 @@ from ._off_settings import DEPRECATED_OFF, NONE, off_value
 from ._pair_production_policy import PAIR_PRODUCTION_MODELS as PAIR_PRODUCTION_MODELS
 from ._pair_production_policy import validate_pair_production_numerics
 from ._photon_config import PhotonTransport
-from ._sampling import AdaptiveSampling, FixedSampling, SamplingPolicy
+from ._sampling import AdaptiveSampling, FixedSampling, SamplingPolicy, _implicit_fixed_sampling
 from ._units import _length_vector, _quantity_spelling, _scalar_quantity, normalize_unit
 from ._util.spec_defaults import UNSET, _Unset
 
@@ -601,7 +601,9 @@ class Numerics:
     """Control sampling, integration, CXR truncation, and local kernel tuning.
 
     ``sampling`` is the only Monte Carlo history budget: a :class:`FixedSampling`
-    or :class:`AdaptiveSampling` policy, defaulting to
+    or :class:`AdaptiveSampling` policy. With sampling omitted, eligible
+    automatic-grid joint-history HOPG scenes select spectral precision at
+    case lowering. The fallback is
     ``FixedSampling(cxr_histories=450, brem_histories=100)``. Change it with
     ``dataclasses.replace(numerics, sampling=...)``. All arguments are
     keyword-only. Optional ``cxr_chunk`` and ``brem_chunk`` bound
@@ -629,7 +631,7 @@ class Numerics:
     Select ``PYRITE_MC_BACKEND`` before import; models belong to :class:`Physics`.
     """
 
-    sampling: SamplingPolicy = field(default_factory=FixedSampling)
+    sampling: SamplingPolicy = field(default_factory=_implicit_fixed_sampling)
     cxr_chunk: int | None = None
     brem_chunk: int | None = None
     transport_core: str = "auto"
@@ -855,8 +857,8 @@ class Numerics:
     def describe_sampling(self) -> dict[str, object]:
         """Explain the chosen mode and its effective history budgets.
 
-        No material lookup, estimation, or execution is performed. This is a
-        Python API diagnostic, not the profile CLI's resolution provenance.
+        No material lookup, estimation, or execution is performed. The
+        omitted sampling policy describes the fallback before case lowering.
         """
         policy = self.sampling
         if isinstance(policy, FixedSampling):

@@ -9,6 +9,7 @@ Validation: cxr-fiber-intensity-average
 """
 
 import warnings
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -96,6 +97,31 @@ def test_fiber_case_with_mc_mosaic_accepts_adaptive_precision():
     assert case.get("mosaic_mc_fwhm_rad") and case.get("mosaic_fwhm_rad") is None
     fiber_emission.validate_fiber_case(dict(case))
     assert streaming_refusal(dict(case), live=True) is None
+
+
+def test_joint_history_automatic_grid_uses_implicit_spectral_budget():
+    from pyrite._precision import DEFAULT_JOINT_HISTORY_PRECISION
+    from pyrite.config import FixedSampling
+
+    numerics = pr.Numerics(
+        cxr_reflections=CxrReflections(
+            mosaic_route="mc-sampled",
+            mosaic_nodes=1,
+            fiber=FiberAverage(cutoff_invang=4.0, roll_sampling="history"),
+        )
+    )
+    case = api.build_case(_scene(), numerics)
+    assert case.Ne == case.Ne_brem == 100_000_000
+    assert case.adaptive_precision == DEFAULT_JOINT_HISTORY_PRECISION.to_dict()
+    assert streaming_refusal(dict(case), live=True) is None
+
+    fixed = api.build_case(_scene(), replace(numerics, sampling=FixedSampling()))
+    assert fixed.Ne == 450
+    assert "adaptive_precision" not in fixed
+
+    bins = pr.detectors.EnergyBins(cxr=np.arange(10.0, 3000.0, 40.0))
+    explicit_grid = api.build_case(_scene(), replace(numerics, energy_bins=bins))
+    assert "adaptive_precision" not in explicit_grid
 
 
 def test_fiber_adaptive_batch_means_require_retained_scoring():
