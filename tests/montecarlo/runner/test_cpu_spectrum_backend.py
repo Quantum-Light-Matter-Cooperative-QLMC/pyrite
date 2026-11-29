@@ -30,6 +30,10 @@ def test_backend_binding_inventory_and_module_scope():
 
     root = Path(spectrum.__file__).parent
     found = set()
+    assert {name: spectrum._EXPORT_MODULES[name] for name in ("xp", "REAL")} == {
+        "xp": "..._backend",
+        "REAL": "..._backend",
+    }
     for path in root.rglob("*.py"):
         tree = ast.parse(path.read_text())
         for node in ast.walk(tree):
@@ -44,6 +48,16 @@ def test_backend_binding_inventory_and_module_scope():
                 continue
             bindings = [a for a in node.names if a.name in {"xp", "REAL", "BACKEND"}]
             if bindings:
+                # The lazy facade has type-only imports; runtime bindings are
+                # resolved through _EXPORT_MODULES and switched separately.
+                if path == root / "__init__.py" and any(
+                    isinstance(item, ast.If)
+                    and isinstance(item.test, ast.Name)
+                    and item.test.id == "TYPE_CHECKING"
+                    and node in item.body
+                    for item in tree.body
+                ):
+                    continue
                 assert node in tree.body, f"move backend binding to module scope: {path}"
                 assert all(a.asname is None for a in bindings), path
                 found.add(
