@@ -125,27 +125,24 @@ def test_spacing_replay_restarts_at_committed_prefix(monkeypatch, tmp_path):
 
 @pytest.mark.parametrize(
     ("mode", "histories", "expected"),
-    [("0", 8_000_000, "0"), ("1", 8, "1"), ("auto", 131_072, "0"), ("auto", 6_021_402, "auto")],
+    [
+        ("0", 8_000_000, "0"),
+        ("1", 8, "1"),
+        (None, 8, "auto"),
+        ("auto", 131_072, "auto"),
+        ("auto", 6_021_402, "auto"),
+    ],
 )
 def test_automatic_spacing_route(monkeypatch, mode, histories, expected):
-    monkeypatch.setenv("PYRITE_BOUNDED_SINC_SPACING", mode)
+    if mode is None:
+        monkeypatch.delenv("PYRITE_BOUNDED_SINC_SPACING", raising=False)
+    else:
+        monkeypatch.setenv("PYRITE_BOUNDED_SINC_SPACING", mode)
     case = {"cxr_fiber": {}, "Ne": histories}
     assert _streamed_spacing.spacing_mode(case) == expected
     assert _streamed_spacing.spacing_mode(case, feed=object()) == "0"
     assert _streamed_spacing.spacing_mode(case, keep_lines=True) == "0"
     assert _streamed_spacing.spacing_mode({"Ne": histories}) == "0"
-
-
-def test_automatic_spacing_respects_smaller_spill_threshold(monkeypatch):
-    from pyrite.montecarlo.runner.line_grid_spill import GridSpillPolicy
-
-    monkeypatch.setenv("PYRITE_BOUNDED_SINC_SPACING", "auto")
-    case = {"cxr_fiber": {}, "Ne": 1_000_000}
-    assert _streamed_spacing.spacing_mode(case) == "0"
-    assert (
-        _streamed_spacing.spacing_mode(case, spill=GridSpillPolicy(threshold_bytes=8 << 20))
-        == "auto"
-    )
 
 
 def test_automatic_spacing_fallback_counts_attempts(monkeypatch):
@@ -195,7 +192,8 @@ def test_strict_refusal_and_automatic_retry(local):
 
 
 @pytest.mark.slow
-def test_automatic_refusal_replays_exact_spacing(monkeypatch):
+@pytest.mark.parametrize("force_refusal", [False, True])
+def test_default_spacing_matches_retained(monkeypatch, force_refusal):
     from pyrite.montecarlo.runner import cxr_grid
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
     from tests.montecarlo.runner.test_fiber_line_grid_1489 import _lower
@@ -205,19 +203,20 @@ def test_automatic_refusal_replays_exact_spacing(monkeypatch):
     monkeypatch.setattr(cxr_grid, "_cached_policy_grid", lambda key: None)
     monkeypatch.setenv("PYRITE_BOUNDED_SINC_SPACING", "0")
     baseline = run_case_streamed(case, 4, transport_core="per-electron")
-    monkeypatch.setenv("PYRITE_BOUNDED_SINC_SPACING", "auto")
-    monkeypatch.setattr(_streamed_spacing, "AUTO_MIN_SAMPLE_BYTES", 0)
+    monkeypatch.delenv("PYRITE_BOUNDED_SINC_SPACING", raising=False)
 
     def refuse(self, limit):
         raise SpacingRefusal("injected bracket refusal")
 
-    monkeypatch.setattr(_streamed_spacing.WidthHistogram, "bracket", refuse)
+    if force_refusal:
+        monkeypatch.setattr(_streamed_spacing.WidthHistogram, "bracket", refuse)
     recovered = run_case_streamed(case, 4, transport_core="per-electron")
     for key in ("spec", "spec_characteristic", "brem", "brem_wide", "E_grid", "E_grid_brem"):
         np.testing.assert_array_equal(baseline[key], recovered[key], err_msg=key)
     first = baseline["_streamed_line_grid_pass"]
     second = recovered["_streamed_line_grid_pass"]
-    assert second["spacing_evidence_mode"] == "bounded-exact"
-    assert second["spacing_exact_replays"] == 2
-    assert second["grid_transports"] == first["grid_transports"] + 2
+    expected_mode = "bounded-exact" if force_refusal else "bounded-bracket"
+    assert second["spacing_evidence_mode"] == expected_mode
+    assert second["spacing_exact_replays"] == (2 if force_refusal else 0)
+    assert second["grid_transports"] == first["grid_transports"] + (2 if force_refusal else 1)
     assert not second["spilled"]

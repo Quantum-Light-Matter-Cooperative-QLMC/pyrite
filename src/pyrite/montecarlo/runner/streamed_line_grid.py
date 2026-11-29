@@ -670,7 +670,7 @@ def resolve_streamed_line_grid(
     """Resolve a streamed grid, with retained-line refinement in automatic mode."""
     from ._streamed_spacing import RetryRetainedSpacing, spacing_mode
 
-    mode = spacing_mode(case, spill=spill, feed=feed, keep_lines=_keep_lines)
+    mode = spacing_mode(case, feed=feed, keep_lines=_keep_lines)
     options = dict(
         transport_core=transport_core,
         n_hat=n_hat,

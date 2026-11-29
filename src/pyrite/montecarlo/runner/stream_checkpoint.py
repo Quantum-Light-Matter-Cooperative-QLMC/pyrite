@@ -121,6 +121,7 @@ def checkpoint_run(case, block_electrons, transport_core, directory=None):
         return
     from ..._backend import BACKEND, REAL
     from ..._math_mode import active_math_mode, math_provenance
+    from ._streamed_spacing import DEFAULT_SPACING_MODE
     from .case_tables import case_table_markers
     from .streamed_adaptive import adaptive_route
     from .transport_options import spectrum_launch_overrides, tuned_transport_kwargs
@@ -144,7 +145,7 @@ def checkpoint_run(case, block_electrons, transport_core, directory=None):
         BACKEND.name,
         str(REAL),
         np.__version__,
-        os.environ.get("PYRITE_BOUNDED_SINC_SPACING", "0"),
+        os.environ.get("PYRITE_BOUNDED_SINC_SPACING", DEFAULT_SPACING_MODE),
         _implementation(),
         case_table_markers(case),
         tuned_transport_kwargs(),

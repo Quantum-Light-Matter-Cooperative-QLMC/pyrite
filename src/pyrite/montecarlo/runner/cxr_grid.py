@@ -18,6 +18,7 @@ from ..._cxr_grid_policy import (
     DEFAULT_COHERENT_DECOHERENCE_LIMIT,
     DEFAULT_COHERENT_FLAT_OMISSION_LIMIT,
     DEFAULT_COHERENT_LEAK_LIMIT,
+    LINE_RESOLUTION_DEFAULT_MODEL,
     LOCAL_RESOLUTION_POLICY,
     OVERSAMPLED_RESOLUTION_POLICY,
     RESONANCE_BANDWIDTH_POLICY,
@@ -754,6 +755,8 @@ def _policy_cache_key(payload, case, n_hats, *, observation):
     if "transport_realization" in case:
         inputs["transport_realization"] = dict(case["transport_realization"])
     inputs["backend_dtype"] = np.dtype(REAL).name
+    if case.get("cxr_fiber") is not None:
+        inputs["fiber_spacing_revision"] = LINE_RESOLUTION_DEFAULT_MODEL
     dispersion_law = None
     if windowed or measured:
         inputs["seeding_revision"] = SEEDING_REVISION

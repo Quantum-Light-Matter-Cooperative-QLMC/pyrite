@@ -1621,6 +1621,6 @@ replays the transport in batches ordered by width and original row index. This
 reproduces the stable-sort cumulative sum and width while holding a fixed
 number of samples. The reported aliased fraction can differ by summation
 rounding. Replay time grows with the number of batches, and an interruption
-restarts the exact spacing replay from its first batch. Automatic routing can
-still choose retained spacing below its size crossover, and the retained
-route remains the default.
+restarts the exact spacing replay from its first batch. Streamed full-fiber grids with a replay source use bounded spacing by
+default at every history count. Node-local refinement can use retained evidence,
+and setting `PYRITE_BOUNDED_SINC_SPACING=0` explicitly selects retained spacing.
