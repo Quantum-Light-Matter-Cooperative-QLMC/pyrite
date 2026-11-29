@@ -92,7 +92,7 @@ def score_segments(r, n_primaries):
 
 def catalog_composition(key):
     """Exact number densities of a catalog crystal or medium [atoms/Å³]."""
-    from pyrite.xsgen.sbethe.catalog import CATALOG
+    from pyrite.materials import CATALOG
 
     entry = CATALOG.media[key] if key in CATALOG.media else CATALOG.crystal(key)
     return [(str(element), float(n)) for element, n in entry.composition]

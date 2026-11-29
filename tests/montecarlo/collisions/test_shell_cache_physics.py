@@ -25,6 +25,8 @@ def test_real_shell_cache(tmp_path, monkeypatch, projectile, materials):
         for key in materials
     ]
     args = (materials, 50.0, stopping, 5.0, 30.0)
+    # An earlier test's in-process hit would skip the disk publication under test.
+    monkeypatch.setattr(st, "_table_cache", type(st._table_cache)())
     monkeypatch.setenv("PYRITE_CACHE_DIR", str(tmp_path))
     monkeypatch.setenv("PYRITE_PREPARED_SHELL_CACHE", "")
     expected = st.cached_shell_inelastic_tables(*args, projectile=projectile)
@@ -53,5 +55,3 @@ def test_real_shell_cache(tmp_path, monkeypatch, projectile, materials):
     for a, b in zip(expected.soft_stopping_tables, actual.soft_stopping_tables, strict=True):
         for x, y in zip(a, b, strict=True):
             assert x.tobytes() == y.tobytes()
-    with st._table_cache_lock:
-        st._table_cache.clear()

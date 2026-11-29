@@ -167,7 +167,9 @@ def test_shell_tables_build_once_for_a_multi_block_case(monkeypatch):
     assert len(builds) == 1  # one table build
 
 
-def test_shell_table_cache_is_keyed_and_bounded():
+def test_shell_table_cache_is_keyed_and_bounded(monkeypatch):
+    # In-process LRU only: the stand-in tables cannot be published to disk.
+    monkeypatch.setenv("PYRITE_PREPARED_SHELL_CACHE", "")
     shell_transport._table_cache.clear()
     log_e = np.log(np.array([1.0, 10.0, 100.0]))
     request = ("silicon", 50.0, [(log_e, log_e * 0.0)], 2.0, 20.0)

@@ -85,11 +85,12 @@ def range_ang(table, energy, cutoff):
 
 
 def transport_inputs(protocol, material, fraction, core, cap, cutoff, energy, tracking):
+    from pyrite.materials import CATALOG
     from pyrite.montecarlo.transport import TransportLUTConfig
     from pyrite.montecarlo.transport.batching import PerElectronTransportConfig
     from pyrite.xsgen.bremslib.tables import load_bremsstrahlung_tables
     from pyrite.xsgen.elsepa.catalog import resolve_layer_tables
-    from pyrite.xsgen.sbethe.catalog import CATALOG, resolve_catalog_table
+    from pyrite.xsgen.sbethe.catalog import resolve_catalog_table
 
     entry = CATALOG.crystal(material) if material in CATALOG.crystals else CATALOG.media[material]
     comp = entry.composition
