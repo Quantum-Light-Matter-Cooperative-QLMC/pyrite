@@ -817,18 +817,87 @@ small LRU with a shared byte-bounded 128 MiB cache, preserving per-flush
 factor reuse. Accounting is thread-safe; concurrent misses can duplicate
 build work. The limit excludes active references and temporary arrays and
 applies separately to each process. No model identity change is needed
-for reuse of the same factors. Distinct-history and multi-worker memory
-measurements remain pending, as does the original 2x acceptance gate.
+for reuse of the same factors.
+
+### Distinct-history cache replay (job 16302)
+
+The reconstructed 1,709,199-point case scored each of eight histories
+once per arm and traversal, with a second traversal in reverse order.
+Both arms use the retry and padded type-2 mesh; the control emulates
+the previous small cache policy. The production cache persists between
+histories. All 16 paired spectra were bitwise identical.
+
+| Metric | Control | Production |
+| --- | ---: | ---: |
+| First traversal (s) | 58.787 | 49.908 |
+| Second traversal (s) | 57.506 | 46.472 |
+| Warmed e6 (s) | 11.182 | 7.478 |
+| Warmed e6/e0 | 2.479 | 1.884 |
+
+The first production traversal gives an e6/e0 ratio of 2.008; the second
+satisfies the 2x target on this reconstructed case. Warmed type-1 factor
+build time across the traversal falls from 8.558 s to 0.00016 s; type-2
+build time falls from 8.483 s to 5.989 s. Retained cache size stays below
+128 MiB. These are isolated line-scoring traversals, not end-to-end runs.
+
+### End-to-end joined and shard-sum CPU replay (job 16303)
+
+The standard-catalog reconstruction uses 5 MeV electrons, 1 mm MoS2,
+15-degree tilt, 180-degree azimuth, 45-degree observation, seed 1 and the
+first 20 reflections in production shell order. The eight raw shard row
+counts are 19767, 15926, 13490, 18783, 13935, 13351, 21703, and 23819.
+The production pipeline resolves 1,599,375 points over 50--966,200 eV in
+all four arms. The original detector acceptance, HKLs and 2,164,550-point
+axis remain unconfirmed. The baseline emulates the pre-#1500 policy
+(retry disabled, unpadded type-2 FFT and old small type-1 cache) in the
+same deployed source; this is not a checkout of the historical revision.
+Joined scoring reuses raw transported shards; shard-sum runs use two
+Dask workers, one electron per shard, with a 6 GiB limit per worker.
+One repetition per arm was recorded; startup order was not randomized.
+
+| Metric | Baseline | Production |
+| --- | ---: | ---: |
+| Joined wall (s) | 84.944 | 57.044 |
+| Joined spectrum phase (s) | 82.681 | 57.014 |
+| Shard-sum wall (s) | 98.843 | 63.283 |
+| Shard-sum score task seconds (sum) | 175.327 | 111.224 |
+| Shortest score task (s) | 14.027 | 12.336 |
+| Median score task (s) | 18.900 | 13.184 |
+| Longest score task (s) | 37.221 | 17.627 |
+| Longest/shortest score task | 2.653 | 1.429 |
+| Largest sampled Dask worker RSS (MiB) | 3442.320 | 2641.594 |
+
+Joined wall and spectrum times improve by 1.49x and 1.45x respectively;
+shard-sum wall improves by 1.56x and its longest task by 2.11x. Joined
+initialization is unequal (2.242 versus 0.029 s in the transport phase),
+so use the spectrum-phase times for the cleaner scoring comparison.
+Task UUIDs do not identify electron indices. The plan stage also warms
+between arms (2.545 versus 0.191 s); this is not attributed to the reducer.
+The maximum sampled joined process RSS rises from 2265.664 to 2594.785
+MiB, while separate Dask worker maxima fall. Production worker retained
+factor arrays are 96.478 and 127.715 MiB. Sampled RSS maxima are not
+continuous peak measurements or sums of simultaneous worker residency.
+
+| Spectral comparison | Peak-normalized max difference | Absolute relative integral difference |
+| --- | ---: | ---: |
+| Joined baseline vs production | 1.438e-7 | 1.362e-11 |
+| Shard-sum baseline vs production | 1.449e-7 | 1.730e-11 |
+| Baseline joined vs shard-sum | 3.580e-8 | 5.226e-12 |
+| Production joined vs shard-sum | 2.193e-12 | 1.545e-12 |
+
+Bremsstrahlung arrays agree exactly between policies within each route;
+joined versus shard-sum differ by at most 4.235e-21 in either policy.
+The paired spectra support numerical consistency, not an independent
+exact-reference error measurement.
 
 ### Remaining physical acceptance
 
-Recover the original detector, HKLs and grid or label a reconstructed
-case explicitly. The documented #1320 precursor used `timepix_aper_45deg`;
-check the resulting ceiling and node count rather than assuming its
-identity. Compare paired warmed scores on the same rows and grid, route
-counts, and independently measured peak memory. The target remains an
-original-like imbalanced baseline and a warmed e6/e0 ratio below 2,
-followed by a full eight-electron join and shard-sum comparison. The
-production-scale exact-reference test result and device timings have not
-been supplied with these logs. No numerical model or identity is changed
-by this evidence update.
+The reconstructed CPU case now demonstrates a warmed e6/e0 ratio below
+2 and improvements in joined and shard-sum scoring. The historical
+#1395 profile (including its detector acceptance, reflection list and
+2,164,550-point grid) was not recovered, so the original acceptance
+comparison is not reproduced exactly. The production-scale sampled
+exact-reference regression result, device timing and final identity-pin
+verification are not established by these benchmark logs. Retain those
+limitations when reviewing the PR. This evidence update changes no
+numerical model or identity.
