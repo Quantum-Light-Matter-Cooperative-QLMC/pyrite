@@ -58,6 +58,7 @@ def test_fused_geometry_degenerate_fallback():
 
 
 def test_history_geometry_switch_is_backend_qualified(monkeypatch):
+    monkeypatch.delenv("PYRITE_HISTORY_GPU_STAGE", raising=False)
     monkeypatch.setenv("PYRITE_FUSED_HISTORY_GEOMETRY", "0")
     assert history_geometry_route() == "reference"
     monkeypatch.setenv("PYRITE_FUSED_HISTORY_GEOMETRY", "1")

@@ -398,6 +398,7 @@ def _history_lines(segs, grid, case, base, domain, n_hat, abs_layers, groove, Ne
 
     from .. import runner
     from ..spectrum.cxr._fiber_history import HistoryRollSeed
+    from ..spectrum.cxr._history_population import history_population_scope
     from ..spectrum.cxr.fiber import _checked
 
     roll_seed = HistoryRollSeed(case["seed"])
@@ -407,24 +408,25 @@ def _history_lines(segs, grid, case, base, domain, n_hat, abs_layers, groove, Ne
     batch = domain.model.reflection_batch_size
     total = np.zeros(grid.shape, dtype=np.float64)
     staged = _roll_audit(audit)
-    for hkls, sampled in ((basal, False), (other, True)):
-        for start in range(0, len(hkls), batch):
-            part = dict(base, hkl_list=hkls[start : start + batch], B_ang2=lookup.__getitem__)
-            if sampled:
-                part["_fiber_history_rolls"] = roll_seed
-            value = runner._cxr_for_segments(
-                segs,
-                grid,
-                part,
-                n_hat,
-                abs_layers,
-                groove,
-                coherent=False,
-                Ne=Ne,
-                table_cache=tables,
-                truncation_audit=staged,
-            )
-            total += _checked(value, grid.shape)
+    with history_population_scope():
+        for hkls, sampled in ((basal, False), (other, True)):
+            for start in range(0, len(hkls), batch):
+                part = dict(base, hkl_list=hkls[start : start + batch], B_ang2=lookup.__getitem__)
+                if sampled:
+                    part["_fiber_history_rolls"] = roll_seed
+                value = runner._cxr_for_segments(
+                    segs,
+                    grid,
+                    part,
+                    n_hat,
+                    abs_layers,
+                    groove,
+                    coherent=False,
+                    Ne=Ne,
+                    table_cache=tables,
+                    truncation_audit=staged,
+                )
+                total += _checked(value, grid.shape)
     if staged is not None:
         _fold_roll_audit(audit, staged, 1.0)
     return total

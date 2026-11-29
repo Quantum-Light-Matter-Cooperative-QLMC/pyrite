@@ -796,8 +796,12 @@ def _line_amplitudes(st, bt, blk, with_components):
     ``|A|^2 >= 0``), saving the zero fill and one add (#862).
     """
     A2 = A2_pxr = A2_cbs = None
-    for E_pol, g_dot_e in ((bt.ES, bt.G_DOT_ES[None, :]), (bt.EP, bt.G_DOT_EP[None, :])):
-        ex, ey, ez = E_pol[:, 0][None, :], E_pol[:, 1][None, :], E_pol[:, 2][None, :]
+    for E_pol, g_dot_e in ((bt.ES, bt.G_DOT_ES), (bt.EP, bt.G_DOT_EP)):
+        if E_pol.ndim == 3:
+            ex, ey, ez = E_pol[..., 0], E_pol[..., 1], E_pol[..., 2]
+        else:
+            ex, ey, ez = E_pol[:, 0][None, :], E_pol[:, 1][None, :], E_pol[:, 2][None, :]
+            g_dot_e = g_dot_e[None, :]
         v_dot_e, k_dot_e = _polarization_terms(st, blk, ex, ey, ez)
         args = (
             blk.chi_re,
