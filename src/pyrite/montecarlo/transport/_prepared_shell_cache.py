@@ -14,15 +14,18 @@ import platform
 import sys
 import tempfile
 import warnings
+from contextlib import contextmanager
 from dataclasses import asdict
 from functools import cache
 from importlib.metadata import version
 from pathlib import Path
+from time import perf_counter
 from typing import TYPE_CHECKING
 from zipfile import ZipFile
 
 import numpy as np
 
+from ..._util.env import env_value
 from ...datasets import PDATCONF_SHA256
 from ...paths import cache_dir
 from ...xsgen.sbethe.catalog import resolve_catalog_table
@@ -47,6 +50,22 @@ _FIELDS = (
     "channel_branch",
     "channel_code",
 )
+
+
+@contextmanager
+def _timed(phase: str, material: str = ""):
+    if env_value("PYRITE_MC_TIMING", "") in ("", "0"):
+        yield
+        return
+    start = perf_counter()
+    try:
+        yield
+    finally:
+        print(
+            f"[pyrite-timing] shell-cache pid={os.getpid()} phase={phase}"
+            f" material={material or '-'} seconds={perf_counter() - start:.6f}",
+            file=sys.stderr,
+        )
 
 
 def _sha(path: Path) -> str:
@@ -101,28 +120,43 @@ def _identity(request: tuple) -> dict:
     keys, cutoff, lo, hi, projectile, stopping_digest = request
     sources = {}
     for key in dict.fromkeys(keys):
-        table = resolve_catalog_table(key, projectile=projectile)
+        with _timed("sbethe_resolve", key):
+            table = resolve_catalog_table(key, projectile=projectile)
+        with _timed("sbethe_payload", key):
+            payload_digest = arrays_digest(table.arrays())
+        with _timed("catalog_oscillators", key):
+            oscillators = asdict(catalog_shell_oscillators(key))
+        with _timed("catalog_material", key):
+            material = asdict(_catalog_inputs(key))
         sources[key] = {
             "manifest": table.digest,
-            "arrays": arrays_digest(table.arrays()),
-            "oscillators": asdict(catalog_shell_oscillators(key)),
-            "material": asdict(_catalog_inputs(key)),
+            "arrays": payload_digest,
+            "oscillators": oscillators,
+            "material": material,
         }
+    with _timed("implementation"):
+        implementation = _implementation()
+    with _timed("atomic_shells"):
+        atomic_shells = _verified(_default_path(), PDATCONF_SHA256)
     result = {
         "schema": 1,
-        "implementation": _implementation(),
+        "implementation": implementation,
         "materials": list(keys),
         "cutoff_eV": cutoff,
         "range_keV": [lo, hi],
         "projectile": projectile,
         "stopping_digest": stopping_digest.hex(),
         "sources": sources,
-        "atomic_shells": _verified(_default_path(), PDATCONF_SHA256),
+        "atomic_shells": atomic_shells,
     }
     if projectile == "electron":
-        result["eedl"] = _verified(eedl_path(), EEDL_SHA256)
+        with _timed("eedl_resolve"):
+            path = eedl_path()
+        with _timed("eedl_payload"):
+            result["eedl"] = _verified(path, EEDL_SHA256)
     # Normalize tuples and other JSON-compatible containers for exact matching.
-    return json.loads(json.dumps(result, sort_keys=True, allow_nan=False))
+    with _timed("identity_normalize"):
+        return json.loads(json.dumps(result, sort_keys=True, allow_nan=False))
 
 
 def _entry_key(identity: dict) -> str:
@@ -220,7 +254,8 @@ def _root(value: str) -> Path:
 def _locked(entry: Path, identity: dict, request: tuple, build):
     if entry.exists():
         try:
-            return _read(entry, identity)
+            with _timed("read"):
+                return _read(entry, identity)
         except (OSError, ValueError, KeyError, TypeError, EOFError) as exc:
             _LOG.warning("Ignoring invalid prepared shell entry %s: %s", entry, exc)
             return build()
@@ -234,7 +269,8 @@ def _locked(entry: Path, identity: dict, request: tuple, build):
     try:
         if _identity(request) != identity:
             raise ValueError("scientific inputs changed during preparation")
-        _publish(entry, identity, table)
+        with _timed("publish"):
+            _publish(entry, identity, table)
     except (OSError, ValueError, KeyError, TypeError, EOFError) as exc:
         _LOG.warning("Could not publish prepared shell cache %s: %s", entry, exc)
     return table
@@ -250,14 +286,16 @@ def prepare_cached(value: str, request: tuple, build):
         identity = _identity(request)
         root = _root(value)
         root.mkdir(parents=True, exist_ok=True)
-        entry = root / _entry_key(identity)
+        with _timed("identity_key"):
+            entry = root / _entry_key(identity)
         lock = (root / f"{entry.name}.lock").open("a+b")
     except (OSError, ValueError, KeyError, TypeError) as exc:
         _LOG.warning("Prepared shell cache unavailable: %s", exc)
         return build()
     with lock:
         try:
-            fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
+            with _timed("lock"):
+                fcntl.flock(lock.fileno(), fcntl.LOCK_EX)
         except OSError as exc:
             _LOG.warning("Could not lock prepared shell cache: %s", exc)
             return build()
