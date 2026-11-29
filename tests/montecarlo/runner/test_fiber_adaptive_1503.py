@@ -11,6 +11,7 @@ Validation: cxr-fiber-intensity-average
 import warnings
 
 import numpy as np
+import pytest
 
 import pyrite as pr
 from pyrite import api
@@ -61,17 +62,23 @@ def _precision(**extra):
     )
 
 
-def _case(precision):
+def _case(precision, *, history=False, joint=False, auto_grid=False):
     numerics = pr.Numerics(
         sampling=adaptive_sampling(precision),
         transport_core="per-electron",
         cxr_reflections=CxrReflections(
-            mosaic_route="mc",
-            mosaic_nodes=2,
-            fiber=FiberAverage(cutoff_invang=4.0, azimuth_count=2, reflection_batch_size=16),
+            mosaic_route="mc-sampled" if joint else "mc",
+            mosaic_nodes=1 if joint else 2,
+            fiber=FiberAverage(
+                cutoff_invang=4.0,
+                azimuth_count=2,
+                reflection_batch_size=16,
+                roll_sampling="history" if history else "quadrature",
+            ),
         ),
         energy_bins=pr.detectors.EnergyBins(
-            cxr=np.arange(200.0, 3000.0, 40.0), brem=np.arange(500.0, 30000.0, 500.0)
+            cxr=None if auto_grid else np.arange(200.0, 3000.0, 40.0),
+            brem=np.arange(500.0, 30000.0, 500.0),
         ),
     )
     return api.build_case(_scene(), numerics)
@@ -172,3 +179,34 @@ def test_fiber_batch_means_reconstruct_the_band_of_the_final_spectra():
             batch[key]["mean"], output[key][inside], rtol=rtol[key], atol=0.0
         )
         assert np.all(batch[key]["standard_error"] >= 0.0), key
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("joint", [False, True])
+def test_adaptive_history_auto_grid_matches_fixed_realized_case(joint, monkeypatch):
+    from pyrite.montecarlo.runner import cxr_grid
+
+    monkeypatch.setattr(cxr_grid, "cached_coordinates", lambda _key: None)
+    monkeypatch.setattr(cxr_grid, "store_coordinates", lambda _key, _record: None)
+    case = _case(_precision(), history=True, joint=joint, auto_grid=True)
+    retained = runner.run_case(case, transport_core="per-electron")
+    streamed = run_case_streamed(case, 7, transport_core="per-electron")
+    stats = retained["adaptive_sampling"]
+    n = stats["realized_electrons"]
+    n_brem = stats["realized_electrons_brem"]
+    reference = _fixed(case, n, n_brem)
+    for key in ("realized_electrons", "realized_electrons_brem", "stop_reason"):
+        assert streamed["adaptive_sampling"][key] == stats[key], key
+    for result in (retained, streamed):
+        np.testing.assert_array_equal(result["E_grid"], reference["E_grid"])
+        peak = float(np.max(np.abs(reference["spec"])))
+        assert peak > 0
+        np.testing.assert_allclose(
+            result["spec"], reference["spec"], rtol=0, atol=FOURIER_RESIDUAL_TOL * peak
+        )
+        for key in ("spec_characteristic", "brem_wide"):
+            np.testing.assert_allclose(result[key], reference[key], rtol=1e-10, atol=0)
+        audit = result["line_grid_resolved"]["truncation_audit"]
+        assert (
+            audit["upper_fraction_bound"] <= audit["truncation_limit"] or audit["capped_at_ceiling"]
+        )

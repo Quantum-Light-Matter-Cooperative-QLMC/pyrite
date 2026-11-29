@@ -3,7 +3,7 @@
 One supplied offset per incident primary, indexed by the retained global
 ``elec_id``. No random state is consumed here. Coupling tables are independent
 of roll; only the reciprocal vector and polarization pair vary by history.
-This is a fixed-grid research seam, not a persisted campaign sampling mode.
+The campaign scorer also uses this route for automatic grid and mass audits.
 """
 
 from __future__ import annotations
@@ -56,7 +56,7 @@ class HistoryRollSeed:
 
 
 def validate_history_roll_request(request):
-    """Fail closed outside the fixed-grid HOPG research envelope."""
+    """Fail closed outside the incoherent HOPG history-roll envelope."""
     rolls = request._fiber_history_rolls
     if rolls is None:
         return
@@ -64,7 +64,6 @@ def validate_history_roll_request(request):
         request.crystal != "hopg"
         or request.coherent
         or request.line_quadrature != "bin-mean"
-        or request.truncation_audit is not None
         or request.temporal is not None
         or request.coefficient_capture is not None
         or request.layers is not None
@@ -73,7 +72,7 @@ def validate_history_roll_request(request):
         or request.mosaic_sampling not in ("quadrature", "history")
         or request.phase_retention is not None
     ):
-        raise ValueError("history fiber rolls require fixed-grid incoherent HOPG scoring")
+        raise ValueError("history fiber rolls require incoherent bin-mean HOPG scoring")
     _validate_history_mosaic(request, rolls)
     if request.recip_miscut_rad is not None and request.recip_miscut_rad[0] != 0:
         raise ValueError("history fiber rolls do not yet support reciprocal miscut")
@@ -298,8 +297,10 @@ def accumulate_history_rolls(st, tables, accumulate_reflection, mu_tables):
     energy tensor is materialized. Each draw retains weight 1/K.
     """
     from ._kernels import _matvec3, _rowdot3
+    from ._mosaic_sampled import orientation_primary_ids
 
-    rolls, rows = primary_roll_rows(st.seg_elec_id, st.request._fiber_history_rolls, xp=xp)
+    ids = orientation_primary_ids(st.seg_elec_id, st.request.truncation_audit)
+    rolls, rows = primary_roll_rows(ids, st.request._fiber_history_rolls, xp=xp)
     if not rows.size:
         return
     c, s = xp.cos(rolls), xp.sin(rolls)

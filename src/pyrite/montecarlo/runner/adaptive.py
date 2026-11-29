@@ -720,17 +720,19 @@ def case_measure(case, settings: AdaptiveSettings) -> Measure:
     band_grid = np.array([start_eV, stop_eV])
     brem_q = band_weights(E_brem, start_eV, stop_eV) if "brem" in settings.observables else None
 
+    history_roll = (case.get("cxr_fiber") or {}).get("roll_sampling") == "history"
+
     def measure(start, stop, block):
         record = block.get("cone_split")
         if record is None:
-            return measure_rows(stop - start, block)
+            return measure_rows(stop - start, block, primary_offset=start)
         # Primaries alone, then copies per history: the spectrum-side stratum
         # fold must not also reach the monitor's line-mass audit.
         primaries = {key: value for key, value in block.items() if key != "cone_split"}
         values = measure_rows(stop - start, primaries)
         return split_history_values(values, record, measure_rows, stop - start)
 
-    def measure_rows(n, block):
+    def measure_rows(n, block, *, primary_offset=0):
         values = {}
         if "cxr" in settings.observables:
             # Only ``electron_mass`` is read: skip the grid reduction, which was
@@ -741,6 +743,8 @@ def case_measure(case, settings: AdaptiveSettings) -> Measure:
                 "n_electrons": n,
                 "mass_only": True,
             }
+            if history_roll:
+                audit["_orientation_primary_offset"] = primary_offset
             with np.errstate(over="ignore", divide="ignore"):
                 emission.cxr.evaluate(
                     EmissionBatch(

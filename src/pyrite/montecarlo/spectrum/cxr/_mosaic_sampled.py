@@ -247,6 +247,16 @@ def accumulate_sampled_mosaic(st, tables, accumulate_reflection, mu_tables=None)
             )
 
 
+def orientation_primary_ids(ids, audit):
+    """Address orientation RNGs globally while leaving local mass bins intact.
+
+    The adaptive monitor sees local IDs before the transport driver globalizes
+    them. All other scoring/grid/replay passes already carry global IDs.
+    """
+    offset = 0 if audit is None else audit.get("_orientation_primary_offset", 0)
+    return ids + offset if offset else ids
+
+
 def mosaic_orientations(request, seg_elec_id_host):
     """``(mosaic_quad, mosaic_sampled)`` of one spectrum call; at most one set.
 
@@ -256,7 +266,10 @@ def mosaic_orientations(request, seg_elec_id_host):
 
     if request.mosaic_sampling == "history" and request.mosaic_fwhm_rad:
         sampled = sampled_mosaic(
-            seg_elec_id_host, request.mosaic_seed, request.mosaic_fwhm_rad, request.mosaic_nodes
+            orientation_primary_ids(seg_elec_id_host, request.truncation_audit),
+            request.mosaic_seed,
+            request.mosaic_fwhm_rad,
+            request.mosaic_nodes,
         )
         return None, sampled
     return _mosaic_quadrature(request.mosaic_fwhm_rad, request.mosaic_nodes), None

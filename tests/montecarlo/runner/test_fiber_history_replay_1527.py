@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from pyrite import Scene
+from pyrite._backend import _to_cpu
 from pyrite.beams import Beam, PointBunch, Spot
 from pyrite.campaign.lowering import lower_simulation
 from pyrite.campaign.resolution import resolve_simulation
@@ -13,11 +14,14 @@ from pyrite.config import CxrReflections, FiberAverage, FixedSampling, Numerics,
 from pyrite.detectors import Detector, EnergyBins
 from pyrite.geometry import Footprint, Slab
 from pyrite.montecarlo import runner
+from pyrite.montecarlo.runner.adaptive import AdaptiveSettings, _electron_rows, case_measure
+from pyrite.montecarlo.runner.cxr_grid import _direction_tail, _policy_cache_key
 from pyrite.montecarlo.runner.electron_blocks import iter_electron_blocks
 from pyrite.montecarlo.runner.streamed_scoring import BlockSpectrumScorer, run_case_streamed
 from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
 from pyrite.montecarlo.spectrum.cxr._bin_quadrature import bin_reduction_override
-from pyrite.montecarlo.spectrum.cxr._fiber_history import history_coupling_tables
+from pyrite.montecarlo.spectrum.cxr._fiber_history import HistoryRollSeed, history_coupling_tables
+from pyrite.montecarlo.spectrum.cxr._mosaic_sampled import history_tilts, orientation_primary_ids
 from pyrite.montecarlo.trajectories import (
     TrajectoryArtifactError,
     read_trajectory_artifact,
@@ -166,3 +170,93 @@ def test_history_coupling_cache_is_keyed_by_table_content_not_orientation():
     history_coupling_tables(st, build)
     history_coupling_tables(st, build)
     assert len(calls) == 7
+
+
+def test_orientation_primary_offset_only_changes_rng_address():
+    ids = np.array([0, 2, 0, 5], dtype=np.int64)
+    offset = 1009
+    global_ids = orientation_primary_ids(ids, {"_orientation_primary_offset": offset})
+    np.testing.assert_array_equal(ids, [0, 2, 0, 5])
+    np.testing.assert_array_equal(global_ids, ids + offset)
+    assert orientation_primary_ids(ids, None) is ids
+    seed = HistoryRollSeed(101)
+    np.testing.assert_array_equal(seed.for_ids(global_ids), seed.for_ids(ids + offset))
+    np.testing.assert_array_equal(
+        history_tilts(101, global_ids, 0.01, 3), history_tilts(101, ids + offset, 0.01, 3)
+    )
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("joint", [False, True])
+def test_adaptive_measure_block_offsets_match_global_population(joint):
+    n = 12
+    case = _case(n, n, joint=joint)
+    tp = runner._transport_case(case, transport_core="per-electron")
+    segs = tp["segs"]
+    settings = AdaptiveSettings(
+        target_rse=1.0, min_histories=n, max_histories=n, observables=("cxr",)
+    )
+    measure = case_measure(case, settings)
+    expected = np.asarray(_to_cpu(measure(0, n, segs)["cxr"]))
+    assert expected.sum() > 0
+    for spans in (((0, 4), (4, n)), ((0, 3), (3, 7), (7, n))):
+        values = []
+        for start, stop in spans:
+            local = _electron_rows(segs, start, stop)
+            local["Ne"] = stop - start
+            for key in ("electron_id", "elec_id"):
+                if key in local:
+                    local[key] = local[key] - start
+            values.append(np.asarray(_to_cpu(measure(start, stop, local)["cxr"])))
+        np.testing.assert_allclose(np.concatenate(values), expected, rtol=3e-6, atol=0)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("joint", [False, True])
+def test_history_auto_grid_retained_streamed(joint, monkeypatch):
+    from pyrite.montecarlo.runner import cxr_grid
+
+    monkeypatch.setattr(cxr_grid, "cached_coordinates", lambda _key: None)
+    monkeypatch.setattr(cxr_grid, "store_coordinates", lambda _key, _record: None)
+    scene = Scene(
+        Beam(30.0, transverse=Spot(), longitudinal=PointBunch()),
+        Slab("hopg", 5000.0, tilt_deg=15.0, mosaic=joint, footprint=Footprint(5.0, 5.0)),
+        Detector(),
+    )
+    numerics = Numerics(
+        sampling=FixedSampling(cxr_histories=12, brem_histories=8),
+        cxr_reflections=CxrReflections(
+            mosaic_route="mc-sampled" if joint else "auto",
+            mosaic_nodes=1,
+            fiber=FiberAverage(cutoff_invang=4, roll_sampling="history"),
+        ),
+        seed=101,
+    )
+    physics = Physics(bremsstrahlung_model="bremslib", radiative_model="uncoupled")
+    case = dict(lower_simulation(resolve_simulation(scene, physics=physics, numerics=numerics)))
+    payload = case["line_grid_policy"]
+    key = _policy_cache_key(payload, case, (), observation=False)[0]
+    if joint:
+        changed = {k: v for k, v in case.items() if k != "mosaic_mc_sampling"}
+        assert _policy_cache_key(payload, changed, (), observation=False)[0] != key
+    tp = runner._transport_case(case, transport_core="per-electron")
+    bandwidth = payload["bandwidth"]
+    tail = _direction_tail(
+        case,
+        tp["segs"],
+        tp["n_hat"],
+        int(tp["Ne_lines"]),
+        None,
+        tp.get("groove"),
+        float(bandwidth["start_eV"]),
+        float(bandwidth["stop_eV"]),
+    )
+    assert tail is not None and tail.raw_lines > 0
+    retained = runner._spectrum_case(case, tp)
+    streamed = run_case_streamed(case, 5, transport_core="per-electron")
+    _parity(retained, streamed, line_tol=FOURIER_RESIDUAL_TOL)
+    for result in (retained, streamed):
+        audit = result["line_grid_resolved"]["truncation_audit"]
+        assert (
+            audit["upper_fraction_bound"] <= audit["truncation_limit"] or audit["capped_at_ceiling"]
+        )

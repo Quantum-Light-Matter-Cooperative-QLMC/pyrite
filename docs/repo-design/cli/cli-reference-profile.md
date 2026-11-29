@@ -809,7 +809,7 @@ Full-fiber options (profile [cxr_fiber] table; experimental):
                                   128 when narrow line shapes matter).  [x>=1]
   --cxr-fiber-roll-sampling [quadrature|history]
                                   Experimental per-primary roll sampling (history
-                                  requires fixed N and an explicit line grid).
+                                  supports automatic grids and adaptive N).
   --cxr-fiber-batch-size N        Full-fiber reflections per coupling-table batch (table
                                   reflection_batch_size; default 256). Bounds memory
                                   only; not part of the result identity.  [x>=1]

@@ -218,12 +218,14 @@ def test_automatic_fiber_grid_covers_the_roll_averaged_lines(energy_keV, monkeyp
 
 @pytest.mark.slow
 @pytest.mark.parametrize("energy_keV", [30.0, 300.0])
-def test_fiber_lattice_tail_matches_collected_production_lines(energy_keV):
+@pytest.mark.parametrize("roll_sampling", ["quadrature", "history"])
+def test_fiber_lattice_tail_matches_collected_production_lines(energy_keV, roll_sampling):
     from pyrite._cxr_grid_policy import BANDWIDTH_PROXY_SAFETY
     from pyrite.montecarlo.runner.cxr_grid import SegmentGridEvidence, _direction_populations
     from pyrite.montecarlo.spectrum.cxr_seeds import case_cxr_stop_eV
 
-    case = _lower(energy_keV, histories=4)
+    average = FiberAverage(cutoff_invang=4, azimuth_count=2, roll_sampling=roll_sampling)
+    case = _lower(energy_keV, average=average, histories=4)
     tp = runner._transport_case(case, transport_core="per-electron")
     segments = runner._segments_on_device(tp["segs"])
     n = int(tp["Ne_lines"])

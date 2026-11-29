@@ -78,7 +78,7 @@ class CxrReflections:
         refuse it. They lower ``mosaic_route`` and
         ``mosaic_nodes`` into the case as basal runs do. A mosaic target needs
         explicit ``mosaic_route="mc"`` or, for ``fiber.roll_sampling="history"``
-        on a fixed grid and fixed population, ``"mc-sampled"``. Set
+        in a campaign, ``"mc-sampled"``. Set
         ``mosaic_nodes=1`` for one tilt per history. ``"analytic"`` and
         ``"auto"`` (which resolves to analytic here) are refused on mosaic
         targets. Excludes ``n_families``,

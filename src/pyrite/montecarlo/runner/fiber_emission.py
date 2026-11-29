@@ -99,13 +99,11 @@ def _refusal(case: Mapping[str, Any]) -> str | None:
 
 
 def _validate_history_case(case):
-    """Guard the explicit-grid, fixed-population experimental envelope."""
+    """Guard the supported incoherent history-roll campaign envelope."""
     from ..spectrum.cxr._fiber_history import HistoryRollSeed
 
-    if case.get("line_grid_policy") is not None or case.get("_diagnostic_line_grid") is not None:
-        raise ValueError("history fiber sampling requires an explicit fixed line grid")
-    if case.get("adaptive_precision") is not None:
-        raise ValueError("history fiber sampling requires fixed electron counts")
+    if case.get("_diagnostic_line_grid") is not None:
+        raise ValueError("history fiber sampling does not support diagnostic line grids")
     if case.get("recip_miscut_rad") is not None and case["recip_miscut_rad"][0] != 0:
         raise ValueError("history fiber sampling does not support reciprocal miscut")
     HistoryRollSeed(case["seed"])
@@ -158,6 +156,7 @@ _AUDIT_SETTINGS = (
     "n_electrons",
     "mass_only",
     "tail_lattice_eV",
+    "_orientation_primary_offset",
 )
 #: Un-normalized audit sums, linear in line weight; folded at the roll weight.
 _AUDIT_SUMS = (
@@ -203,8 +202,12 @@ def _fold_roll_audit(caller, audit, weight):
 
         # The coefficient was roll-weighted before forming each line mass.
         caller["tail_summary"] = merge_tail(caller.get("tail_summary"), audit["tail_summary"])
-    for energy, width, coefficient in audit.get("collect", ()):
-        caller["collect"].append((energy, width, weight * coefficient))
+    if weight == 1.0 and "collect" in audit:
+        caller["collect"].extend(audit["collect"])
+    elif "collect" in audit:
+        caller["collect"].extend(
+            (energy, width, weight * coefficient) for energy, width, coefficient in audit["collect"]
+        )
 
 
 class FiberTableCache(dict):
@@ -319,9 +322,9 @@ def fiber_lines(
     tables = _fiber_tables(table_cache)
     if domain.model.numerics.roll_sampling == "history":
         _validate_history_case(case)
-        if audit is not None:
-            raise ValueError("history fiber sampling does not yet support truncation audits")
-        return _history_lines(segs, grid, case, base, domain, n_hat, abs_layers, groove, Ne, tables)
+        return _history_lines(
+            segs, grid, case, base, domain, n_hat, abs_layers, groove, Ne, tables, audit
+        )
     import sys
     from time import perf_counter
 
@@ -381,12 +384,15 @@ def fiber_lines(
     return domain._average(score, grid.shape, phi0, weighted=True)
 
 
-def _history_lines(segs, grid, case, base, domain, n_hat, abs_layers, groove, Ne, tables):
+def _history_lines(segs, grid, case, base, domain, n_hat, abs_layers, groove, Ne, tables, audit):
     """One scalar basal pass and one native pass per nonbasal reflection batch.
 
     Reuse the usual runner's electron-aligned device admission and normalization.
     Keep each call's bin queue private so a retried GPU block cannot leave
-    already queued contributions in an outer shared sink.
+    already queued contributions in an outer shared sink. Stage the audit
+    across all reflection batches and publish only after they all succeed.
+    Mosaic weights are already applied by the native reflection accumulator;
+    there is no additional roll or mosaic normalization here.
     """
     import numpy as np
 
@@ -400,6 +406,7 @@ def _history_lines(segs, grid, case, base, domain, n_hat, abs_layers, groove, Ne
     other = [h for h in domain.hkls if h[:2] != (0, 0)]
     batch = domain.model.reflection_batch_size
     total = np.zeros(grid.shape, dtype=np.float64)
+    staged = _roll_audit(audit)
     for hkls, sampled in ((basal, False), (other, True)):
         for start in range(0, len(hkls), batch):
             part = dict(base, hkl_list=hkls[start : start + batch], B_ang2=lookup.__getitem__)
@@ -415,8 +422,11 @@ def _history_lines(segs, grid, case, base, domain, n_hat, abs_layers, groove, Ne
                 coherent=False,
                 Ne=Ne,
                 table_cache=tables,
+                truncation_audit=staged,
             )
             total += _checked(value, grid.shape)
+    if staged is not None:
+        _fold_roll_audit(audit, staged, 1.0)
     return total
 
 
