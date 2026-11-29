@@ -667,9 +667,9 @@ def test_public_mixed_physics_cuts_rows():
         cxr_reflections=pr.config.CxrReflections(n_families=4),
     )
     rows = [
-        simulate_trajectories(scene.beam, scene.target, physics=physics, numerics=numerics).segments[
-            "E_end_keV"
-        ].size
+        simulate_trajectories(scene.beam, scene.target, physics=physics, numerics=numerics)
+        .segments["E_end_keV"]
+        .size
         for physics in (pr.Physics(), _mixed_physics())
     ]
     assert rows[1] < rows[0]
