@@ -1277,5 +1277,262 @@
    "case": "mos2 1 mm 1 MeV tilt 15, 45 deg aperture, ARM keep 0.25 floor 0.1, N=1024",
    "result": "no timing: hit the 9 h per-case limit (rc 124) in the scoring pass after transport; the analog production pass alone exceeds the limit at N=1024"
   }
+ },
+ "thick_target_scaling": {
+  "jobs": [
+   15924,
+   15925
+  ],
+  "code_sha": "2f74b0e65f613a84bf3fe15dc3d810be4fcbb72c",
+  "note": "main 2f74b0e65 plus the fixed-N brem-prefix hunk of 920509ce2 (#1430) in checks/reflection_selection_subsample_1281.py; full probe mode (analog pass timed, mass-only screen, then kept rows of one timed arm keep 0.25 / floor 0.1); default reduction",
+  "device": "RTX 5080 (qlmc gpu partition), CuPy, GPU not shared",
+  "profile": "thick_hiE_1295_45deg (remote private config)",
+  "case": "mos2 1 mm 1 MeV tilt 15, 45 deg aperture",
+  "seed_offset": 0,
+  "selected_reflections": 2518,
+  "selected_set_sha256": "ee7ae12322df589e1ca34422e21b987c2a81c657213fed3be6c1e50f1b5f6726",
+  "runs": [
+   {
+    "histories": 16,
+    "rows": 285197,
+    "production_s": 179.8,
+    "screen_s": 1.84,
+    "subset_s": 178.8,
+    "subset_row_share": 1.0,
+    "mass_cv": 1.518,
+    "optimal_bound_free_screen": 2.573,
+    "analog": {
+     "relative_se": 0.379,
+     "variance_of_variance": 0.2306,
+     "vov_gate_passes": false
+    },
+    "note": "N below the 128-history pilot: every row kept, no arm can gain"
+   },
+   {
+    "histories": 256,
+    "rows": 5155107,
+    "production_s": 6413.1,
+    "screen_s": 31.7,
+    "subset_s": 2277.3,
+    "subset_row_share": 0.6779,
+    "mass_cv": 1.654,
+    "rows_mass_correlation": 0.1596,
+    "mass_share_top": {
+     "0.001": 0.0356,
+     "0.01": 0.0657,
+     "0.1": 0.5175,
+     "0.5": 0.974
+    },
+    "optimal_bound_free_screen": 3.036,
+    "analog": {
+     "relative_se": 0.1034,
+     "variance_of_variance": 0.03196,
+     "vov_gate_passes": false,
+     "shift_over_se": 0.0774,
+     "effective_sample_size": 68.7
+    },
+    "timed_arm": {
+     "keep_fraction": 0.25,
+     "floor": 0.1,
+     "variance_ratio": 1.199,
+     "realized_estimate_ratio": 1.0425,
+     "time_ratio_measured": 0.36,
+     "time_ratio_linear_model": 0.689,
+     "fom_gain_measured_time": 2.32,
+     "fom_gain_realized_variance_measured_time": 2.5,
+     "rouletted_vov": 0.0237,
+     "rouletted_vov_gate_passes": false
+    }
+   }
+  ],
+  "finding": "Production time grows faster than the rows scored on the post-#1390/#1392 code: 180 s for 285,197 rows at N=16 (0.63 ms/row) and 6413 s for 5,155,107 rows at N=256 (1.24 ms/row), i.e. 35.7x the time for 18.1x the rows (16x histories). Rows scored are therefore the lever (reopen condition met). The timed arm scored 67.8% of rows in 36% of the analog time; its kept rows ran at ~0.65 ms/row, the N=16 rate, which points to per-row cost rising with the total rows scored (cause not isolated). The measured FOM gain of 2.3-2.5x thus combines the roulette's variance/rows trade with that superlinear saving, and the linear-in-rows model (time ratio 0.69, gain ~1.2x with the predicted variance ratio 1.20) underestimates it at N=256. Because per-row cost depends on N, neither this gain nor the free-screen bounds (time proportional to rows) transfers to other N without a timed run there. Analog and rouletted VOV gates fail at N=256; the pooled larger-N mass check is thick_target_pooled_vov (jobs 15931, 15932, 15947, 15948).",
+  "patch_applied": "920509ce2 (#1430, now on main): fixed-N brem-prefix hunk of checks/reflection_selection_subsample_1281.py, copied by hand onto 2f74b0e65; reproduce with any main at or after 920509ce2 plus the #1392/#1390 code of 2f74b0e65"
+ },
+ "thick_target_pooled_vov": {
+  "jobs": [
+   15931,
+   15932,
+   15947,
+   15948
+  ],
+  "code_sha": "2f74b0e65f613a84bf3fe15dc3d810be4fcbb72c",
+  "note": "Same code as thick_target_scaling (main 2f74b0e65 plus the #1430 brem hunk). PROBE_MASS_ONLY=1, seeds 0-3 x N=1024 per energy, pooled to 4096 histories by concatenating the per-history masses and rows and rerunning predict(). Pooled arm draws reuse seed 0's pilot and roulette uniforms over ids 0-4095 (approximation); the bound and analog diagnostics do not depend on them. Gains assume a free screen and time proportional to rows scored, so they are upper bounds. 15933/15934 were cancelled while pending and resubmitted as 15947/15948.",
+  "device": "RTX 5080 (qlmc gpu partition), CuPy",
+  "profile": "thick_hiE_1295_45deg (remote private config)",
+  "case": "mos2 1 mm, tilt 15, 45 deg aperture",
+  "per_seed": {
+   "1000": [
+    {
+     "seed": 0,
+     "screen_s": 129.7,
+     "mass_cv": 1.641,
+     "optimal_bound_free_screen": 2.98,
+     "analog_vov": 0.0095,
+     "analog_vov_gate_passes": false,
+     "best_arm": [
+      0.25,
+      0.1,
+      1.78
+     ]
+    },
+    {
+     "seed": 1,
+     "screen_s": 140.7,
+     "mass_cv": 1.597,
+     "optimal_bound_free_screen": 2.92,
+     "analog_vov": 0.008,
+     "analog_vov_gate_passes": true,
+     "best_arm": [
+      0.25,
+      0.1,
+      1.77
+     ]
+    },
+    {
+     "seed": 2,
+     "screen_s": 131.5,
+     "mass_cv": 1.589,
+     "optimal_bound_free_screen": 2.84,
+     "analog_vov": 0.0092,
+     "analog_vov_gate_passes": false,
+     "best_arm": [
+      0.25,
+      0.1,
+      1.76
+     ]
+    },
+    {
+     "seed": 3,
+     "screen_s": 129.0,
+     "mass_cv": 1.58,
+     "optimal_bound_free_screen": 2.81,
+     "analog_vov": 0.0088,
+     "analog_vov_gate_passes": true,
+     "best_arm": [
+      0.25,
+      0.1,
+      1.76
+     ]
+    }
+   ],
+   "5000": [
+    {
+     "seed": 0,
+     "screen_s": 1359.0,
+     "mass_cv": 4.038,
+     "optimal_bound_free_screen": 13.0,
+     "analog_vov": 0.0523,
+     "analog_vov_gate_passes": false,
+     "best_arm": [
+      0.05,
+      0.05,
+      3.57
+     ]
+    },
+    {
+     "seed": 1,
+     "screen_s": 1401.9,
+     "mass_cv": 3.937,
+     "optimal_bound_free_screen": 11.66,
+     "analog_vov": 0.0453,
+     "analog_vov_gate_passes": false,
+     "best_arm": [
+      0.05,
+      0.05,
+      3.13
+     ]
+    },
+    {
+     "seed": 2,
+     "screen_s": 1357.7,
+     "mass_cv": 3.681,
+     "optimal_bound_free_screen": 11.04,
+     "analog_vov": 0.0295,
+     "analog_vov_gate_passes": false,
+     "best_arm": [
+      0.1,
+      0.05,
+      3.3
+     ]
+    },
+    {
+     "seed": 3,
+     "screen_s": 1381.5,
+     "mass_cv": 4.117,
+     "optimal_bound_free_screen": 13.32,
+     "analog_vov": 0.0751,
+     "analog_vov_gate_passes": false,
+     "best_arm": [
+      0.1,
+      0.05,
+      3.4
+     ]
+    }
+   ]
+  },
+  "pooled": {
+   "1000": {
+    "histories": 4096,
+    "mass_cv": 1.603,
+    "mass_share_top": {
+     "0.001": 0.0113,
+     "0.01": 0.0863,
+     "0.1": 0.4931,
+     "0.5": 0.9753
+    },
+    "rows_mass_correlation": 0.145,
+    "optimal_bound_free_screen": 2.89,
+    "analog": {
+     "relative_se": 0.025,
+     "variance_of_variance": 0.0022,
+     "vov_gate_passes": true,
+     "shift_over_se": 0.019,
+     "effective_sample_size": 1147.9,
+     "max_share": 0.0031
+    },
+    "best_arm": {
+     "keep_fraction": 0.25,
+     "floor": 0.1,
+     "fom_gain_free_screen": 1.96,
+     "fom_gain_realized": 1.96,
+     "rouletted_vov": 0.002,
+     "rouletted_vov_gate_passes": true,
+     "note": "Pooled gain applies to N=4096 runs: arm_prediction always keeps the first 128 (pilot) histories, 12.5% of N=1024 but 3.1% of 4096, and the pooled draws reuse seed 0's pilot and uniforms. Per-seed N=1024 best-arm gains: [1.78, 1.77, 1.76, 1.76]."
+    },
+    "verdict": "pays (free-screen bound; analog and rouletted VOV gates pass)"
+   },
+   "5000": {
+    "histories": 4096,
+    "mass_cv": 3.94,
+    "mass_share_top": {
+     "0.001": 0.0459,
+     "0.01": 0.2955,
+     "0.1": 0.9175,
+     "0.5": 0.9943
+    },
+    "rows_mass_correlation": 0.186,
+    "optimal_bound_free_screen": 12.18,
+    "analog": {
+     "relative_se": 0.0616,
+     "variance_of_variance": 0.0118,
+     "vov_gate_passes": false,
+     "shift_over_se": 0.048,
+     "effective_sample_size": 247.9,
+     "max_share": 0.0133
+    },
+    "best_arm": {
+     "keep_fraction": 0.05,
+     "floor": 0.05,
+     "fom_gain_free_screen": 4.83,
+     "fom_gain_realized": 4.71,
+     "rouletted_vov": 0.0109,
+     "rouletted_vov_gate_passes": false,
+     "note": "Pooled gain applies to N=4096 runs (pilot share 3.1% vs 12.5% at N=1024; seed 0's pilot and uniforms reused). Per-seed N=1024 best-arm gains: [3.57, 3.13, 3.3, 3.4]."
+    },
+    "verdict": "pays on the free-screen bound only; analog and rouletted VOV gates fail, screen (~1370 s at N=1024) and analog pass untimed"
+   }
+  },
+  "finding": "Both energies pass the 1.5x free-screen bound rule; only 1 MeV also passes the VOV gates. 1 MeV: the four seeds agree (CV 1.58-1.64, bound 2.81-2.98x, best arm keep 0.25 / floor 0.1 at 1.76-1.78x per N=1024 seed); pooled to 4096 the analog VOV gate passes (0.0022 + 1/n), the bound is 2.89x and the same arm predicts 1.96x at N=4096 with a passing rouletted gate. 5 MeV: heavy-tailed (top 10% of histories hold 92% of the mass, CV 3.94, ESS 248 of 4096); the pooled analog gate still fails (0.0118 + 1/n against 0.01) and so does the rouletted one (0.0109); the bound is 12.2x and the best arm 3.1-3.6x per N=1024 seed (4.8x pooled at N=4096). The 5 MeV screen costs ~1370 s at N=1024 and its analog pass is untimed, so its gains exclude screen cost and its variance estimate is not yet trustworthy under the VOV gate. All gains assume time proportional to rows, which thick_target_scaling shows does not hold here (per-row cost rises with N); they are indicative, not production speedups.",
+  "patch_applied": "920509ce2 (#1430, now on main): fixed-N brem-prefix hunk of checks/reflection_selection_subsample_1281.py, copied by hand onto 2f74b0e65; reproduce with any main at or after 920509ce2 plus the #1392/#1390 code of 2f74b0e65"
  }
 }
