@@ -1242,3 +1242,7 @@ def __getattr__(name: str):
 
         return xraydb
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+# Historical public/pickle owner; also valid for direct-first imports.
+mc_characteristic_spectrum.__module__ = "pyrite.montecarlo.spectrum"

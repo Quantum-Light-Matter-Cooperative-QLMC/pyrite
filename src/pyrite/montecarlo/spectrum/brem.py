@@ -1237,3 +1237,7 @@ def mc_brem_spectrum(
     if per_electron:
         return _electron_band()
     return _to_cpu(spec / (4.0 * xp.pi) / Ne)
+
+
+# Historical public/pickle owner; also valid for direct-first imports.
+mc_brem_spectrum.__module__ = "pyrite.montecarlo.spectrum"

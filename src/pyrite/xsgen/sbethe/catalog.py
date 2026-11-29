@@ -6,7 +6,6 @@ from dataclasses import dataclass
 import numpy as np
 from scipy.constants import Avogadro
 
-from ...materials import CATALOG
 from ...materials._transport_data import TRANSPORT_ELEMENTS
 from .._errors import TableNotFoundError
 from ..store import MANIFEST_SCHEMA, StoredTable, TableRequest, manifest_digest, resolve
@@ -100,6 +99,8 @@ def material_inputs_from_composition(
 
 def catalog_material(key: str) -> CatalogMaterial:
     """Return SBETHE inputs for a catalog material, crystal, or medium key."""
+    from ...materials import CATALOG
+
     resolved_key = str(key)
     if resolved_key in CATALOG.materials:
         resolved_key = CATALOG.material(resolved_key).crystal_key
@@ -126,6 +127,7 @@ def resolve_composition_table(
     If host roundoff changes the request key, an authenticated release pin may
     resolve the published key only when its complete physical input deck agrees.
     """
+    from ...materials import CATALOG
     from .generate import material_request
 
     material = material_inputs_from_composition(key, composition)
@@ -215,6 +217,8 @@ def resolve_catalog_table(key: str, *, projectile: str = "electron") -> StoredTa
     ``projectile="positron"`` resolves the separately keyed positron table.
     Validation: sbethe-positron-stopping
     """
+    from ...materials import CATALOG
+
     resolved_key = str(key)
     if resolved_key in CATALOG.materials:
         resolved_key = CATALOG.material(resolved_key).crystal_key

@@ -383,3 +383,22 @@ transport-only entry point, measure the actual first and repeated tasks, loaded
 modules, per-worker proportional/private memory, compilation events and array
 hashes. Do not lower admission budgets on the strength of a tiny-case startup
 probe; validate peak process-tree memory at representative production loads.
+
+### Scientific import boundaries (#1547)
+
+The spectrum facade resolves historical exports lazily, retaining the original
+function objects and historical pickle owners. Direct leaf imports must not
+initialize the entire scorer. The crystal registry remains a real dictionary:
+its first projection and catalog refresh share the catalog lock; refreshes
+update existing registry references in place. Inline attenuation compositions
+need no catalog lookup. BremsLib table extension and electron-electron
+correction imports belong to the preparation branches, not runtime evaluation.
+
+Keep the three explicit unsigned RNG signatures in `transport/kinematics.py`:
+removing them can turn logical shifts into signed arithmetic shifts. Attribute
+import-time compilation separately from first-task cache misses before proposing
+any change. Do not infer production worker memory limits from small-case RSS or
+PSS snapshots. Use warmed, repeated representative cases and concurrent
+process-tree memory sampling before changing admission policy. Interpreter JIT
+and Numba compilation are independent; benchmark the former only when the
+interpreter reports JIT availability and verify the state inside each worker.

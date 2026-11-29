@@ -20,9 +20,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
-from ._bremslib_electron import electron_electron_factor
-from ._bremslib_extension import extend_above_complete
-from ._bremslib_reduced_energy import SMALL_REDUCED_ENERGY_NODES, refine_reduced_energy
+from ._bremslib_reduced_energy import SMALL_REDUCED_ENERGY_NODES
 
 #: Identity of the BremsLib model and of this module's interpolation scheme.
 #: Bump the suffix whenever the interpolation changes the numbers it serves.
@@ -206,6 +204,8 @@ def prepare_bremslib_table(
         shape[complete_rows:, 0] /= _positive_integral(theta_common, shape[complete_rows:, 0])[
             ..., None
         ]
+        from ._bremslib_extension import extend_above_complete
+
         sdcs, shape = extend_above_complete(
             t1_MeV, reduced, sdcs, shape, theta_common, complete_rows, int(atomic_number)
         )
@@ -214,6 +214,8 @@ def prepare_bremslib_table(
     reduced = np.broadcast_to(nominal, sdcs.shape).copy()
     reduced[:, -1] = top_reduced_energy(t1_MeV)
     born = {name: arrays[name] for name in _BORN_ARRAYS} if _BORN_ARRAYS[0] in arrays else None
+    from ._bremslib_reduced_energy import refine_reduced_energy
+
     sdcs, shape = refine_reduced_energy(t1_MeV, reduced, sdcs, shape, born)
     nominal = np.concatenate([nominal[:1], SMALL_REDUCED_ENERGY_NODES, nominal[1:]])
     t1_fine, sdcs_fine, shape_fine = _refine_incident_grid(t1_MeV, sdcs, shape, theta_common)
@@ -221,6 +223,8 @@ def prepare_bremslib_table(
     if electron_electron:
         reduced = np.broadcast_to(nominal, sdcs_fine.shape).copy()
         reduced[:, -1] = top_reduced_energy(t1_fine)
+        from ._bremslib_electron import electron_electron_factor
+
         factor = electron_electron_factor(int(atomic_number), t1_fine, reduced)
         sdcs_fine = sdcs_fine * factor
         ddcs_fine = ddcs_fine * factor[..., None]

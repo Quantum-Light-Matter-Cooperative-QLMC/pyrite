@@ -874,3 +874,9 @@ def brem_endpoint_quadrature_error(
         "warn_threshold": float(warn_threshold),
         "warned": bool(warned),
     }
+
+
+# Historical public/pickle owner; also valid for direct-first imports.
+brem_endpoint_quadrature_error.__module__ = "pyrite.montecarlo.spectrum"
+cxr_endpoint_resonance_drift.__module__ = "pyrite.montecarlo.spectrum"
+subdivide_flights.__module__ = "pyrite.montecarlo.spectrum"

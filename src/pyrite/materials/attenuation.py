@@ -14,7 +14,7 @@ from scipy.constants import elementary_charge as _E_CHARGE
 from scipy.constants import epsilon_0 as _EPS_0
 from scipy.constants import hbar as _HBAR
 
-from . import CATALOG, MediumSpec
+from . import MediumSpec
 from ._composition import has_positive_number_densities, resolve_composition
 from .atomic import Z_TABLE
 from .photon_cross_sections import (
@@ -92,12 +92,17 @@ def _resolve_composition(material: str | MediumSpec) -> tuple[tuple[str, float],
     Runnable target-material keys are intentionally unreachable: their
     film/stack composition is not a single homogeneous medium.
     """
-    try:
-        composition = resolve_composition(material, catalog=CATALOG)
-    except KeyError:
-        raise ValueError(
-            f"unknown filter material {material!r}; expected a catalog crystal or medium key"
-        ) from None
+    if isinstance(material, MediumSpec):
+        composition = material.composition
+    else:
+        from . import CATALOG
+
+        try:
+            composition = resolve_composition(material, catalog=CATALOG)
+        except KeyError:
+            raise ValueError(
+                f"unknown filter material {material!r}; expected a catalog crystal or medium key"
+            ) from None
     if not has_positive_number_densities(composition):
         raise ValueError("filter composition must contain positive element number densities")
     return composition
