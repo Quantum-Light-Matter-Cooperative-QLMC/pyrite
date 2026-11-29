@@ -14,6 +14,7 @@ import numpy as np
 from endf_parserpy import EndfFile
 
 from .._util.arrays import readonly_array
+from .._util.hashing import file_stamp
 from ..datasets import EEDL, DatasetMismatchError, file_sha256, require_dataset
 from ..materials.atomic import Z_TABLE
 
@@ -164,18 +165,16 @@ def _extract_eedl_subshell(
 @cache
 def _load_eedl_subshell_tables(
     path: Path,
-    file_size: int,
-    modified_time_ns: int,
+    stamp: tuple[int, ...],
     atomic_number: int,
     element: str,
 ) -> tuple[EEDLSubshellTable, ...]:
     """Use endf-parserpy to load one element's EEDL subshell sections.
 
-    ``file_size`` and ``modified_time_ns`` are cache-key sentinels. They ensure
-    that replacing an explicitly supplied EEDL file in place invalidates the
-    cached parsed tables.
+    The file revision in the cache key invalidates parsed tables when the tape
+    is rewritten or replaced.
     """
-    del file_size, modified_time_ns
+    del stamp
     saw_eedl_subshell = False
     saw_eadl_relaxation = False
     matching_materials: list[tuple[int, tuple[int, ...], Any]] = []
@@ -227,16 +226,16 @@ def eedl_path() -> Path:
     pyrite.datasets.DatasetMismatchError
         If the installed bytes differ from the vetted input.
     """
-    path = require_dataset("eedl")
-    _verify_eedl_file(str(path))
+    path = require_dataset("eedl").resolve()
+    _verify_eedl_file(path, file_stamp(path.stat()))
     return path
 
 
 @cache
-def _verify_eedl_file(path: str) -> None:
+def _verify_eedl_file(path: Path, stamp: tuple[int, ...]) -> None:
     """Fail closed if the installed EEDL bytes differ from the vetted input."""
-    actual = file_sha256(Path(path))
-    if actual != EEDL_SHA256:
+    actual = file_sha256(path)
+    if actual != EEDL_SHA256 or file_stamp(path.stat()) != stamp:
         raise DatasetMismatchError(
             f"EEDL database checksum mismatch at {path}: expected {EEDL_SHA256}, got {actual}; "
             "remove it and run `pyrite tables fetch eedl`"
@@ -274,11 +273,9 @@ def load_eedl_shell_ionization(
                 f"no EEDL shell-ionization database for {element}: expected {path}"
             )
     resolved_path = path.resolve()
-    stat = resolved_path.stat()
     return _load_eedl_subshell_tables(
         resolved_path,
-        stat.st_size,
-        stat.st_mtime_ns,
+        file_stamp(resolved_path.stat()),
         atomic_number,
         element,
     )

@@ -22,6 +22,7 @@ import numpy as np
 
 from ..._backend import REAL, _to_cpu, xp
 from ..._util.arrays import readonly_array
+from ..._util.hashing import file_stamp
 from ...materials.atomic import Z_TABLE
 from ...materials.attenuation import (
     _finite_mu_or_raise,
@@ -332,11 +333,9 @@ def _parse_characteristic_file(
     except KeyError as exc:
         raise ValueError(f"unknown element {element!r}") from exc
     resolved_path = path.resolve()
-    stat = resolved_path.stat()
     parsed_shells = _load_eedl_subshell_tables(
         resolved_path,
-        stat.st_size,
-        stat.st_mtime_ns,
+        file_stamp(resolved_path.stat()),
         atomic_number,
         element,
     )

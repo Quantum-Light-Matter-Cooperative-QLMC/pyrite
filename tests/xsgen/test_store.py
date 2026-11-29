@@ -189,6 +189,23 @@ def test_payload_damage_with_an_intact_manifest_fails_closed(damage, packaged_di
     assert table.path.with_suffix(".json").read_bytes() == manifest_bytes
 
 
+def test_verified_arrays_digest_skips_loading_an_unchanged_payload(monkeypatch):
+    table = store(_request(), _arrays())
+    table.arrays()
+    expected = table.manifest["arrays_sha256"]
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("unchanged verified payload was loaded again")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(np, "load", unexpected)
+        assert table._verified_arrays_digest() == expected
+
+    table.path.write_bytes(b"broken")
+    with pytest.raises(TableCorruptError):
+        table._verified_arrays_digest()
+
+
 def test_payload_digest_is_cached_but_arrays_are_fresh(monkeypatch):
     table = store(_request(), _arrays())
     calls = []

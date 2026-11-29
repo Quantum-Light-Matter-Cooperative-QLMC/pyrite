@@ -26,10 +26,12 @@ from zipfile import ZipFile
 import numpy as np
 
 from ..._util.env import env_value
+from ..._util.hashing import file_sha256, file_stamp
+from ..._util.io import atomic_write_json
 from ...datasets import PDATCONF_SHA256
 from ...paths import cache_dir
 from ...xsgen.sbethe.catalog import resolve_catalog_table
-from ...xsgen.store import arrays_digest
+from ...xsgen.store import TableCorruptError
 from ..eedl_ionization import EEDL_SHA256, eedl_path
 from ..shell_configuration import _default_path
 from .shell_rates import _catalog_inputs, catalog_shell_oscillators
@@ -68,22 +70,59 @@ def _timed(phase: str, material: str = ""):
         )
 
 
-def _sha(path: Path) -> str:
-    with path.open("rb") as stream:
-        return hashlib.file_digest(stream, "sha256").hexdigest()
+def _source_index(path: Path) -> dict:
+    try:
+        index = json.loads(path.read_text(encoding="utf-8"))
+    except (OSError, ValueError):
+        return {}
+    return index if isinstance(index, dict) else {}
+
+
+def _source_hash(path: Path, stamp: list[int], previous: object) -> str:
+    if isinstance(previous, list) and len(previous) == 2 and previous[0] == stamp:
+        digest = previous[1]
+        if isinstance(digest, str) and len(digest) == 64:
+            try:
+                if len(bytes.fromhex(digest)) == 32:
+                    return digest
+            except ValueError:
+                pass
+    digest = file_sha256(path)
+    if list(file_stamp(path.stat())) != stamp:
+        raise ValueError(f"implementation source changed while hashing: {path}")
+    return digest
+
+
+def _implementation_source_digest(package: Path, index_path: Path) -> str:
+    previous = _source_index(index_path)
+    current = {}
+    digest = hashlib.sha256()
+    for path in sorted(package.rglob("*.py")):
+        name = str(path.relative_to(package))
+        stamp = list(file_stamp(path.stat()))
+        source_digest = _source_hash(path, stamp, previous.get(name))
+        current[name] = [stamp, source_digest]
+        digest.update(name.encode())
+        digest.update(bytes.fromhex(source_digest))
+    if current != previous:
+        try:
+            atomic_write_json(index_path, current)
+        except OSError as exc:
+            _LOG.debug("Could not save shell implementation index %s: %s", index_path, exc)
+    return digest.hexdigest()
 
 
 @cache
-def _implementation() -> dict:
-    # Conservative invalidation, including transitive physics helpers. Cache
-    # only this immutable installation fingerprint, not catalog inputs.
+def _implementation(root: Path) -> dict:
+    # Keep the conservative transitive fingerprint. A trusted node-local index
+    # lets fresh workers reuse hashes of files whose revisions still match.
     package = Path(__file__).resolve().parents[2]
-    digest = hashlib.sha256()
-    for path in sorted(package.rglob("*.py")):
-        digest.update(str(path.relative_to(package)).encode())
-        digest.update(bytes.fromhex(_sha(path)))
+    index_key = hashlib.sha256(os.fsencode(package)).hexdigest()
+    source_digest = _implementation_source_digest(
+        package, root / f"implementation-{index_key}.json"
+    )
     return {
-        "source_sha256": digest.hexdigest(),
+        "source_sha256": source_digest,
         "python": sys.version,
         "numpy": np.__version__,
         "scipy": version("scipy"),
@@ -98,32 +137,27 @@ def _implementation() -> dict:
 
 @cache
 def _checked_hash(path: Path, stamp: tuple, expected: str) -> str:
-    actual = _sha(path)
+    actual = file_sha256(path)
     if actual != expected:
         raise ValueError(f"scientific source checksum mismatch: {path}")
-    if _stamp(path) != stamp:
+    if file_stamp(path.stat()) != stamp:
         raise ValueError(f"scientific source changed while hashing: {path}")
     return actual
 
 
-def _stamp(path: Path) -> tuple:
-    stat = path.stat()
-    return (stat.st_dev, stat.st_ino, stat.st_size, stat.st_mtime_ns, stat.st_ctime_ns)
-
-
 def _verified(path: Path, expected: str) -> str:
     path = path.resolve()
-    return _checked_hash(path, _stamp(path), expected)
+    return _checked_hash(path, file_stamp(path.stat()), expected)
 
 
-def _identity(request: tuple) -> dict:
+def _identity(request: tuple, root: Path) -> dict:
     keys, cutoff, lo, hi, projectile, stopping_digest = request
     sources = {}
     for key in dict.fromkeys(keys):
         with _timed("sbethe_resolve", key):
             table = resolve_catalog_table(key, projectile=projectile)
         with _timed("sbethe_payload", key):
-            payload_digest = arrays_digest(table.arrays())
+            payload_digest = table._verified_arrays_digest()
         with _timed("catalog_oscillators", key):
             oscillators = asdict(catalog_shell_oscillators(key))
         with _timed("catalog_material", key):
@@ -135,7 +169,7 @@ def _identity(request: tuple) -> dict:
             "material": material,
         }
     with _timed("implementation"):
-        implementation = _implementation()
+        implementation = _implementation(root)
     with _timed("atomic_shells"):
         atomic_shells = _verified(_default_path(), PDATCONF_SHA256)
     result = {
@@ -150,10 +184,9 @@ def _identity(request: tuple) -> dict:
         "atomic_shells": atomic_shells,
     }
     if projectile == "electron":
-        with _timed("eedl_resolve"):
-            path = eedl_path()
-        with _timed("eedl_payload"):
-            result["eedl"] = _verified(path, EEDL_SHA256)
+        with _timed("eedl_verify"):
+            eedl_path()
+            result["eedl"] = EEDL_SHA256
     # Normalize tuples and other JSON-compatible containers for exact matching.
     with _timed("identity_normalize"):
         return json.loads(json.dumps(result, sort_keys=True, allow_nan=False))
@@ -205,7 +238,7 @@ def _decode(metadata: dict, arrays: dict[str, np.ndarray]) -> "ShellInelasticTab
 def _read(entry: Path, identity: dict) -> "ShellInelasticTables":
     record = json.loads((entry / "manifest.json").read_text(encoding="utf-8"))
     payload = entry / "table.npz"
-    if record["identity"] != identity or record["sha256"] != _sha(payload):
+    if record["identity"] != identity or record["sha256"] != file_sha256(payload):
         raise ValueError("prepared shell cache identity/checksum mismatch")
     with np.load(payload, allow_pickle=False) as loaded:
         # Include metadata in the checksummed payload, not just the sidecar.
@@ -237,7 +270,7 @@ def _publish(entry: Path, identity: dict, table: "ShellInelasticTables") -> None
                 with archive.open(f"{name}.npy", "w", force_zip64=True) as stream:
                     np.save(stream, array, allow_pickle=False)
         (stage / "manifest.json").write_text(
-            json.dumps({"identity": identity, "sha256": _sha(payload)}, sort_keys=True),
+            json.dumps({"identity": identity, "sha256": file_sha256(payload)}, sort_keys=True),
             encoding="utf-8",
         )
         stage.rename(entry)
@@ -267,7 +300,7 @@ def _locked(entry: Path, identity: dict, request: tuple, build):
     if caught:
         return table
     try:
-        if _identity(request) != identity:
+        if _identity(request, entry.parent) != identity:
             raise ValueError("scientific inputs changed during preparation")
         with _timed("publish"):
             _publish(entry, identity, table)
@@ -283,13 +316,14 @@ def prepare_cached(value: str, request: tuple, build):
     import fcntl
 
     try:
-        identity = _identity(request)
-        root = _root(value)
+        root = _root(value).resolve()
         root.mkdir(parents=True, exist_ok=True)
+        with _timed("identity"):
+            identity = _identity(request, root)
         with _timed("identity_key"):
             entry = root / _entry_key(identity)
         lock = (root / f"{entry.name}.lock").open("a+b")
-    except (OSError, ValueError, KeyError, TypeError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, TableCorruptError) as exc:
         _LOG.warning("Prepared shell cache unavailable: %s", exc)
         return build()
     with lock:

@@ -36,16 +36,13 @@ from zlib import error as ZlibError
 import numpy as np
 
 from .. import __version__
+from .._util.hashing import file_stamp
 from ..paths import data_dir
 from ._errors import TableCorruptError, TableNotFoundError
 
 # Cache digests, never mutable arrays. File identity/ctime also invalidate an
 # atomic replacement or a same-size rewrite with its original mtime restored.
 _PAYLOAD_DIGESTS: dict[Path, tuple[tuple[int, ...], str]] = {}
-
-
-def _payload_stamp(stat: os.stat_result) -> tuple[int, ...]:
-    return (stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns, stat.st_ino, stat.st_dev)
 
 
 #: Schema of the request record hashed into a table key. Bumping this
@@ -436,6 +433,14 @@ class StoredTable:
         """Manifest digest, as recorded when the table was written."""
         return str(self.manifest["manifest_sha256"])
 
+    def _verified_arrays_digest(self) -> str:
+        """Reuse verification only for the same payload revision and manifest digest."""
+        expected = str(self.manifest["arrays_sha256"])
+        path = self.path.resolve()
+        if _PAYLOAD_DIGESTS.get(path) != (file_stamp(path.stat()), expected):
+            self.arrays()
+        return expected
+
     def arrays(self) -> dict[str, np.ndarray]:
         """Load arrays and fail closed on an unreadable or mismatched payload.
 
@@ -451,10 +456,10 @@ class StoredTable:
         try:
             path = self.path.resolve()
             with path.open("rb") as stream:
-                stamp = _payload_stamp(os.fstat(stream.fileno()))
+                stamp = file_stamp(os.fstat(stream.fileno()))
                 with np.load(stream, allow_pickle=False) as loaded:
                     arrays = {name: loaded[name] for name in loaded.files}
-                after = _payload_stamp(os.fstat(stream.fileno()))
+                after = file_stamp(os.fstat(stream.fileno()))
             if stamp != after:
                 raise TableCorruptError(f"{remedy} (file changed while reading)")
             cached = _PAYLOAD_DIGESTS.get(path)

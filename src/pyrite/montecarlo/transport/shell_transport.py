@@ -195,6 +195,11 @@ _node_moments = cache(_compute_node_moments)
 _fresh_node_moments = _scope_cached(_compute_node_moments)
 
 
+def _material_keys(materials) -> tuple[str, ...]:
+    keys = (materials,) if isinstance(materials, str) else materials
+    return tuple(str(key) for key in keys)
+
+
 def _node_range(log_energy: np.ndarray, E_min_keV: float, E_max_keV: float) -> tuple[int, int]:
     n = log_energy.size
     lo = int(np.searchsorted(log_energy, np.log(E_min_keV), side="right")) - 1
@@ -236,9 +241,7 @@ def build_shell_inelastic_tables(
 
     Validation: shell-soft-hard-transport, bhabha-close
     """
-    if isinstance(materials, str):
-        materials = (materials,)
-    materials = tuple(str(key) for key in materials)
+    materials = _material_keys(materials)
     if len(materials) != len(stopping_tables):
         raise ValueError("inelastic_materials must name one catalog key per layer")
     cutoff_eV = float(cutoff_eV)
@@ -374,7 +377,7 @@ def cached_shell_inelastic_tables(
     of every stopping-table value, so a hit returns exactly the tables a fresh
     build would. The cores only read the arrays; callers must not mutate them.
     """
-    keys = (materials,) if isinstance(materials, str) else tuple(materials)
+    keys = _material_keys(materials)
     digest = hashlib.sha256()
     for log_e, log_s in stopping_tables:
         for array in (log_e, log_s):
@@ -383,7 +386,7 @@ def cached_shell_inelastic_tables(
             digest.update(str(array.shape).encode())
             digest.update(array.tobytes())
     key = (
-        tuple(str(k) for k in keys),
+        keys,
         float(cutoff_eV),
         float(E_min_keV),
         float(E_max_keV),
