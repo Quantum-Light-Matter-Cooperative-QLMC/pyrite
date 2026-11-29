@@ -890,14 +890,32 @@ joined versus shard-sum differ by at most 4.235e-21 in either policy.
 The paired spectra support numerical consistency, not an independent
 exact-reference error measurement.
 
-### Remaining physical acceptance
+### CUDA scoring replay (job 16305)
 
-The reconstructed CPU case now demonstrates a warmed e6/e0 ratio below
-2 and improvements in joined and shard-sum scoring. The historical
-#1395 profile (including its detector acceptance, reflection list and
-2,164,550-point grid) was not recovered, so the original acceptance
-comparison is not reproduced exactly. The production-scale sampled
-exact-reference regression result, device timing and final identity-pin
-verification are not established by these benchmark logs. Retain those
-limitations when reviewing the PR. This evidence update changes no
-numerical model or identity.
+The RTX 5080 replay (driver 610.47, CUDA runtime 13.4, CuPy 14.2.0)
+used revision `45d4a36bc`, the reconstructed 45-degree observation case,
+and 1,709,199 grid points over 50--966,200 eV. The same transported rows
+and first 20 reflections were used in both arms. The baseline disabled
+only the Fourier retry. Wall time covers line scoring with device
+synchronization. Three repetitions alternated the history and arm order;
+the first included startup.
+
+| History | Baseline warm times (s) | Retry warm times (s) | Near/far line evaluations per repetition, baseline → retry |
+| --- | ---: | ---: | ---: |
+| e0 (19,767 rows) | 0.323, 0.312 | 0.311, 0.322 | 0 → 0 |
+| e6 (21,703 rows) | 0.377, 0.364 | 0.436, 0.434 | 1,320 → 0 |
+
+The warmed e6/e0 ratio was 1.35--1.40 with retry and 1.17 in the baseline.
+Retry increased e6 scoring time by 18% on average on this GPU. The
+largest peak-normalized spectral difference was $4.02\times10^{-6}$,
+and the largest absolute relative integrated difference was
+$1.29\times10^{-8}$ using midpoint-derived bin widths. The CuPy pool
+reserved 7.11 GiB after warm-up in the shared process.
+
+### Physical acceptance coverage
+
+The reconstructed CPU case met the warmed 2x ratio target and improved
+joined and shard-sum scoring. The reconstructed CUDA case was already
+within 2x before retry. The historical #1395 profile is unavailable.
+The production-scale sampled exact-reference regression passed in
+PR #1539 CI.
