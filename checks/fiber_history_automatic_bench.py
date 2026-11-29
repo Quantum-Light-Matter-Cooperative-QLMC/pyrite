@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 from pathlib import Path
 from time import perf_counter
 from unittest.mock import patch
@@ -38,6 +39,7 @@ def parse_args():
     parser.add_argument("--rse", type=float, default=0.1)
     parser.add_argument("--brem-rse", type=float, default=0.1)
     parser.add_argument("--seed", type=int, default=101)
+    parser.add_argument("--spectral-bands", type=json.loads, default=None)
     parser.add_argument("--transport-core", default="per-electron")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--checkpoint-dir", type=Path)
@@ -67,6 +69,7 @@ def build_case(a):
     )
     numerics = Numerics(
         sampling=AdaptiveSampling(
+            spectral_bands_eV=a.spectral_bands,
             target_rse=a.rse,
             min_histories=a.min_histories,
             max_histories=a.max_histories,
@@ -106,6 +109,7 @@ def main():
     from pyrite.montecarlo.runner import cxr_grid
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
     from pyrite.montecarlo.spectrum.cxr._history_geometry_gpu import history_geometry_route
+    from pyrite.montecarlo.spectrum.cxr._history_tuning import history_execution_identity
 
     a = parse_args()
     case = build_case(a)
@@ -141,6 +145,8 @@ def main():
         "device": str(BACKEND.device),
         "dtype": np.dtype(REAL).name,
         "history_geometry_route": history_geometry_route(),
+        "history_execution_identity": history_execution_identity(),
+        "history_pass_cache": os.environ.get("PYRITE_HISTORY_PASS_CACHE", "0"),
         "wall_s": elapsed,
         "peak_rss_mib": _rss_mib(),
         "device_pool_mib_at_end": _device_pool_mib(),

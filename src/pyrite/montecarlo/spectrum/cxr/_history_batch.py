@@ -13,6 +13,7 @@ import numpy as np
 from ...._backend import REAL, xp
 from ....materials.crystal import reciprocal_g_vector
 from ._history_geometry_gpu import batched_history_geometry, fused_history_gather
+from ._history_tuning import history_tile_limits
 
 # Internal fixed bounds, not a new scientific knob. Outer device admission and
 # transactional OOM replay still own the complete spectrum call.
@@ -68,7 +69,8 @@ def _score_tile(st, columns, tables, geom, rows, g2, weight, mu_tables):
     row_table = xp.arange(ng, dtype=np.int32)
     # Geometry is computed once per represented primary, then the bounded
     # gather below repeats it only for the segments in the current tile.
-    step = max(1, PAIR_TARGET // ng)
+    _, pair_target = history_tile_limits()
+    step = max(1, pair_target // ng)
     bt = SimpleNamespace(
         **columns,
         N_g=ng,
@@ -106,7 +108,8 @@ def accumulate_history_batched(st, tables, c, s, rows, mu_tables):
     if sampled.tilts.shape[0] != c.size:
         raise RuntimeError("sampled mosaic and fiber history populations disagree")
     # Bound both primary geometry and segment/reflection intermediates.
-    width = min(REFLECTION_TILE, max(1, PAIR_TARGET // max(1, int(c.size))))
+    reflection_tile, pair_target = history_tile_limits()
+    width = min(reflection_tile, max(1, pair_target // max(1, int(c.size))))
     for draw in range(sampled.draws):
         terms = tilt_terms(sampled.tilts[:, draw, :], xp=xp)
         for start in range(0, len(vectors), width):

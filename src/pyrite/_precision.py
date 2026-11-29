@@ -205,6 +205,8 @@ class Precision:
     brem_min_histories: int | None = None
     brem_max_histories: int | None = None
     decision_growth: float = 0.1
+    # Experimental exact sinc-mass windows; None preserves existing identities.
+    spectral_bands_eV: tuple[tuple[float, float], ...] | None = None
 
     def __post_init__(self) -> None:
         if self.max_histories is _REQUIRED:
@@ -256,6 +258,15 @@ class Precision:
             ):
                 raise ValueError(f"{name} must contain two positive finite increasing energies")
         self._resolve_brem_stopping()
+        self._resolve_spectral_bands()
+
+    def _resolve_spectral_bands(self):
+        from ._spectral_precision import normalize_spectral_bands
+
+        bands = normalize_spectral_bands(self.spectral_bands_eV)
+        if bands is not None and "cxr" not in self.observables:
+            raise ValueError("spectral_bands_eV requires the CXR observable")
+        object.__setattr__(self, "spectral_bands_eV", bands)
 
     def _validate_unit_fractions(self) -> None:
         for name in ("max_history_share", "max_variance_of_variance"):
@@ -350,6 +361,7 @@ class Precision:
             min_histories=minimum,
             max_histories=maximum,
             observables=("brem",),
+            spectral_bands_eV=None,
             pilot_histories=None if pilot is None else min(max(pilot, minimum), maximum),
             brem_target_rse=None,
             brem_min_histories=None,
@@ -370,6 +382,7 @@ class Precision:
             "brem_min_electrons",
             "brem_max_electrons",
             "block_electrons",
+            "spectral_bands_eV",
         ):
             if values[key] is None:
                 del values[key]
@@ -413,6 +426,10 @@ class Precision:
 
     def validate_case(self, case: Mapping[str, Any]) -> None:
         """Reject routes whose samples do not satisfy the block-driver contract."""
+        if self.spectral_bands_eV is not None:
+            from ._spectral_precision import validate_spectral_case
+
+            validate_spectral_case(case)
         if case.get("coherent_emission"):
             raise ValueError(
                 "adaptive precision does not support coherent emission; use fixed counts"
@@ -449,6 +466,8 @@ def requests_brem_stopping(policy: Mapping[str, Any]) -> bool:
 def sampling_model(policy: Mapping[str, Any] | Precision) -> str:
     """The sampling-model generation a policy runs under (identity and record marker)."""
     payload = policy.to_dict() if isinstance(policy, Precision) else policy
+    if payload.get("spectral_bands_eV") is not None:
+        return "decision-points-spectral-v1"
     return (
         ADAPTIVE_BREM_STOPPING_MODEL if requests_brem_stopping(payload) else ADAPTIVE_SAMPLING_MODEL
     )

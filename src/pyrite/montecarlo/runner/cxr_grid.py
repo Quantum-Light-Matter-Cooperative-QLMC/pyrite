@@ -756,10 +756,10 @@ def _policy_cache_key(payload, case, n_hats, *, observation):
         inputs["transport_realization"] = dict(case["transport_realization"])
     inputs["backend_dtype"] = np.dtype(REAL).name
     if case.get("cxr_fiber") is not None:
-        from ..spectrum.cxr._history_geometry_gpu import history_geometry_route
+        from ..spectrum.cxr._history_tuning import history_execution_identity
 
         inputs["fiber_spacing_revision"] = LINE_RESOLUTION_DEFAULT_MODEL
-        inputs["fiber_geometry_route"] = history_geometry_route()
+        inputs["fiber_geometry_route"] = history_execution_identity()
     dispersion_law = None
     if windowed or measured:
         inputs["seeding_revision"] = SEEDING_REVISION

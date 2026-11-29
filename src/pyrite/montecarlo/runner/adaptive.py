@@ -356,7 +356,10 @@ class StoppingMonitor:
 
     def _reset(self):
         s = self.settings
-        self.moments = {name: RunningMoments() for name in s.observables}
+        from ..._spectral_precision import spectral_names
+
+        names = (*s.observables, *spectral_names(s.spectral_bands_eV))
+        self.moments = {name: RunningMoments() for name in names}
         self.history: list[tuple[int, dict[str, float]]] = []
         self.vov_history: dict[str, list[tuple[int, float | None]]] = {
             name: [] for name in self.moments
@@ -370,7 +373,7 @@ class StoppingMonitor:
         if s.pilot_histories is not None and s.pilot_histories < s.max_histories:
             self._points = _with_point(self._points, s.pilot_histories)
         self._next: int | None = next(self._points)
-        self._values: dict[str, list[np.ndarray]] = {name: [] for name in s.observables}
+        self._values: dict[str, list[np.ndarray]] = {name: [] for name in self.moments}
         self._measured = 0
         #: ``(electrons measured, seconds since construction)`` at chunk ends.
         self._stamps: list[tuple[int, float]] = [(0, 0.0)]
@@ -494,7 +497,7 @@ class StoppingMonitor:
         # (checked first: rounding may put the ratio an ulp above 1).
         # The near-constant policy exception uses EMPIRICAL CV <= target,
         # not a bound on population variability or any unseen tail.
-        variance_passes = name != "cxr" or (
+        variance_passes = name == "brem" or (
             vov is not None
             and (
                 (cv is not None and cv <= s.target_rse)
@@ -509,7 +512,11 @@ class StoppingMonitor:
             "variance_sampling": variance_passes,
             "stability": stability is not None and stability[0] <= stability[1],
         }
+        band = None
+        if name.startswith("cxr_band_") and s.spectral_bands_eV is not None:
+            band = s.spectral_bands_eV[int(name.rsplit("_", 1)[1])]
         return {
+            **({"band_eV": list(band)} if band is not None else {}),
             "n_electrons": m.n,
             "mean": m.mean,
             "relative_se": rse,
@@ -717,6 +724,9 @@ def case_measure(case, settings: AdaptiveSettings) -> Measure:
     E_grid, E_brem, _beam, n_hat, groove = _case_geometry(case)
     start_eV, stop_eV = settings.band_eV or _cxr_band(case, E_grid)
     abs_layers = case.get("abs_layers")
+    from ._spectral_measure import spectral_measurement
+
+    spectral = spectral_measurement(case, settings, start_eV, stop_eV)
     band_grid = np.array([start_eV, stop_eV])
     brem_q = band_weights(E_brem, start_eV, stop_eV) if "brem" in settings.observables else None
 
@@ -745,6 +755,7 @@ def case_measure(case, settings: AdaptiveSettings) -> Measure:
             }
             if history_roll:
                 audit["_orientation_primary_offset"] = primary_offset
+            spectral.configure(audit)
             with np.errstate(over="ignore", divide="ignore"):
                 emission.cxr.evaluate(
                     EmissionBatch(
@@ -761,6 +772,7 @@ def case_measure(case, settings: AdaptiveSettings) -> Measure:
                 )
             mass = audit.get("electron_mass")
             values["cxr"] = np.zeros(n) if mass is None else mass
+            spectral.read(audit, values, n)
         if "brem" in settings.observables:
             values["brem"] = np.asarray(
                 emission.continuum.evaluate(

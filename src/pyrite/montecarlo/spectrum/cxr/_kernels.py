@@ -183,6 +183,10 @@ def _accumulate_edge_truncation(audit, E_r, a_width, weight, electron=None):
         )
         if "stop_eV" not in audit:
             return
+    if audit.get("spectral_bands_eV") is not None:
+        from ._spectral_mass import accumulate_spectral_mass
+
+        accumulate_spectral_mass(audit, E_r, a_width, weight, electron)
     mass = weight * (xp.pi / a_width)
     tiny = xp.finfo(E_r.dtype).tiny
     beyond = []

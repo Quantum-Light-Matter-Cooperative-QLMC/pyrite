@@ -18,7 +18,10 @@ Validation: cxr-fiber-intensity-average
 from __future__ import annotations
 
 import json
+import os
 from collections.abc import Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 from . import electron_blocks
@@ -157,6 +160,7 @@ _AUDIT_SETTINGS = (
     "mass_only",
     "tail_lattice_eV",
     "_orientation_primary_offset",
+    "spectral_bands_eV",
 )
 #: Un-normalized audit sums, linear in line weight; folded at the roll weight.
 _AUDIT_SUMS = (
@@ -166,6 +170,7 @@ _AUDIT_SUMS = (
     "band_mass",
     "mass_above_extension",
     "electron_mass",
+    "electron_spectral_mass",
 )
 
 
@@ -260,6 +265,35 @@ FIBER_TABLE_CACHE_BYTES = 512 * 2**20
 #: scoring scratch need the rest.
 FIBER_TABLE_DEVICE_SHARE = 0.125
 _TABLES_KEY = "fiber-tables"
+_HISTORY_PASS_TABLES: ContextVar[FiberTableCache | None] = ContextVar(
+    "fiber_history_pass_tables", default=None
+)
+
+
+@contextmanager
+def history_pass_tables(case):
+    """Share content-keyed nonbasal coupling tables over one streamed case.
+
+    Never retain line populations or orientation rows. Exact mesh keys in
+    history_coupling_tables prevent reuse when the output axis changes.
+    """
+    active = (
+        os.environ.get("PYRITE_HISTORY_PASS_CACHE") == "1"
+        and (case.get(FIBER_CASE_KEY) or {}).get("roll_sampling") == "history"
+    )
+    cache = FiberTableCache(FIBER_TABLE_CACHE_BYTES) if active else None
+    token = _HISTORY_PASS_TABLES.set(cache)
+    try:
+        yield cache
+    finally:
+        _HISTORY_PASS_TABLES.reset(token)
+        if cache is not None:
+            cache.evict()
+
+
+def _history_pass_cache(tables):
+    cache = _HISTORY_PASS_TABLES.get()
+    return tables if cache is None else cache
 
 
 def streamed_table_cache(case: Mapping[str, Any]) -> dict:
@@ -423,7 +457,7 @@ def _history_lines(segs, grid, case, base, domain, n_hat, abs_layers, groove, Ne
                     groove,
                     coherent=False,
                     Ne=Ne,
-                    table_cache=tables,
+                    table_cache=_history_pass_cache(tables) if sampled else tables,
                     truncation_audit=staged,
                 )
                 total += _checked(value, grid.shape)
