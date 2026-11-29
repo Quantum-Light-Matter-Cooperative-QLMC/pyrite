@@ -71,3 +71,33 @@ class LineRoulette:
                 raise ValueError(f"line roulette does not support {key}: {reason}")
         if (case.get("transition_radiation") or {}).get("model") == "two-beam":
             raise ValueError("line roulette does not support two-beam line scoring")
+
+
+ADAPTIVE_ROULETTE_MODEL = "analog-mass-roulette-floor-bound-v1"
+
+
+def adaptive_roulette_floor(case: Mapping[str, Any], settings: Any) -> float | None:
+    """Admit only a monitor that measures the same full line domain as scoring.
+
+    Validation: line-scoring-roulette
+    """
+    payload = case.get("line_roulette")
+    if payload is None:
+        return None
+    policy = LineRoulette.from_dict(payload)
+    policy.validate_case(case)
+    if case.get("reflection_selection") is not None:
+        raise ValueError("reflection selection with line roulette requires fixed counts")
+    unsupported = (
+        (case.get("line_grid_policy") is not None, "an explicit line grid"),
+        (settings.band_eV is not None, "the default monitor band"),
+        (settings.batch_means_band_eV is not None, "no batch-means diagnostics"),
+        ("cxr" not in settings.observables, "a CXR stopping observable"),
+        (case.get("mosaic_mc_sampling") is not None, "deterministic orientations"),
+        (case.get("cxr_fiber") is not None, "a fixed non-fiber reflection domain"),
+        (case.get("cone_split") is not None, "analog transport"),
+    )
+    for active, requirement in unsupported:
+        if active:
+            raise ValueError(f"adaptive line roulette requires {requirement}; use fixed counts")
+    return policy.floor

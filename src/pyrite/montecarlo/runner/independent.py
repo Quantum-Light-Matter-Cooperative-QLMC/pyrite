@@ -22,7 +22,9 @@ class IndependentStoppingMonitor:
     Validation: adaptive-sample-size-stopping
     """
 
-    def __init__(self, settings, cxr_measure, brem_measure=None, clock=None):
+    def __init__(
+        self, settings, cxr_measure, brem_measure=None, clock=None, *, roulette_floor=None
+    ):
         self.settings = settings
         cxr = replace(
             settings,
@@ -31,7 +33,7 @@ class IndependentStoppingMonitor:
             brem_min_histories=None,
             brem_max_histories=None,
         )
-        self.cxr = StoppingMonitor(cxr, cxr_measure, clock)
+        self.cxr = StoppingMonitor(cxr, cxr_measure, clock, roulette_floor=roulette_floor)
         self.brem = StoppingMonitor(settings.brem_policy(), brem_measure or cxr_measure, clock)
         self.replayed_transport = False
         self.realized = None
@@ -145,8 +147,11 @@ def case_stopping_monitor(case, settings, clock=None):
 
     Validation: adaptive-sample-size-stopping
     """
+    from ..._line_roulette import adaptive_roulette_floor
+
+    floor = adaptive_roulette_floor(case, settings)
     if settings.brem_target_rse is None:
-        return StoppingMonitor(settings, case_measure(case, settings), clock)
+        return StoppingMonitor(settings, case_measure(case, settings), clock, roulette_floor=floor)
     cxr = replace(
         settings,
         observables=("cxr",),
@@ -159,4 +164,5 @@ def case_stopping_monitor(case, settings, clock=None):
         case_measure(case, cxr),
         case_measure(case, settings.brem_policy()),
         clock=clock,
+        roulette_floor=floor,
     )

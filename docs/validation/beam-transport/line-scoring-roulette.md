@@ -86,7 +86,16 @@ The selection is reproducible only up to floating-point rounding of the masses. 
 
 ## Statistics and audits
 
-The screen pass fills the truncation audit, so line mass, out-of-axis bounds and per-primary line-yield statistics stay analog, with no roulette noise and no weights. The adaptive monitor and bandwidth attribution call the scorer without a screen. So the reported yield standard error and the adaptive `target_rse` describe the analog yield and exclude Eq. {eq}`eq-roulette-variance`: they understate the uncertainty of the reweighted spectrum.
+The screen pass fills the truncation audit, so line mass, out-of-axis bounds and per-primary line-yield statistics stay analog, with no roulette noise and no weights. The adaptive monitor and bandwidth attribution call the scorer without a screen. Analog yield errors alone exclude Eq. {eq}`eq-roulette-variance`.
+
+For the experimental fixed-domain, explicit-grid adaptive route, use a draw-independent upper bound on the conditional roulette variance. Write $M=\sum_i m_i$ and $\mathrm{ESS}=M^2/\sum_i m_i^2$. Because every retention probability is at least $p_{\min}$,
+
+$$
+\frac{1}{M^2}\sum_i (1/p_i-1)m_i^2
+\leq \frac{1/p_{\min}-1}{\mathrm{ESS}}.
+$$
+
+The stopping RSE is the square root of the analog plug-in RSE squared plus this bound. It covers the additional conditional variance on the observed full-profile masses; it is not a guarantee of sequential confidence-interval coverage, unseen rare histories, or spectral-bin precision. Pilot projection uses the same bound. No roulette uniform enters the stopping decision, so conditioning on the realized transport and its count leaves the inverse-probability scoring identity intact. The bound is conservative because even surely scored histories enter ESS; at a probability floor of one it reduces exactly to the analog rule. VOV, max-share, ESS and stability diagnostics remain analog. The adaptive-only identity marker `adaptive_roulette_model` distinguishes this rule from the original analog-only stop. Automatic grids, selected reflection domains, sampled mosaic and full-fiber cases are not admitted to this adaptive route yet.
 
 Run provenance records the policy, threshold, retained counts, `line_mass_analog`, `line_mass_estimate` and `added_mass_variance`. These masses are unnormalized sums over the population. They count the full profile of each kept line, including any part beyond the grid ends, so they are not the integral of the spectrum over the axis; the two differed by $5\times10^{-4}$ on a 6759-node grid.
 
@@ -108,7 +117,7 @@ The pooled best-arm gains (1.96× and 4.8×) apply only to N = 4096. The 128-his
 
 On the 1 MeV case the analog production pass was timed after #1390 and #1392 made the per-flush reduction cheaper. It took 180 s at N = 16 (285k rows) and 6413 s at N = 256 (5.2M rows), so the time grows faster than the row count: 0.63 ms per row against 1.24 ms. The arm above scored 67.8% of rows in 36% of the analog time, for a measured figure-of-merit gain of 2.3–2.5×. Its kept rows ran at the N = 16 rate of 0.65 ms per row. Part of that gain therefore comes from per-row cost falling with fewer rows scored, not from the variance trade alone; a linear cost model predicts 1.2×. Because per-row cost depends on N, a gain measured at one N does not transfer to another without a timed run.
 
-`reflection_selection` still refuses `line_roulette`. #1439 owns the composition, the adaptive-variance question and a timed A/B, for when a production workload needs these scenes. Evidence: `thick_target_mass_only`, `thick_target_scaling` and `thick_target_pooled_vov` in `checks/line_roulette_selection_1295_results.json`.
+`reflection_selection` supports experimental fixed-count production roulette after analog selection, with the roulette pilot contained in the selection prefix. Adaptive composition and a timed production A/B remain open (#1439). Evidence: `thick_target_mass_only`, `thick_target_scaling` and `thick_target_pooled_vov` in `checks/line_roulette_selection_1295_results.json`.
 
 ## Independent verification
 

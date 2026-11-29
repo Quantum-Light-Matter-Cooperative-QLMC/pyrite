@@ -841,7 +841,9 @@ def case_content_key(
         payload["case"].pop("elastic_model", None)
     else:
         payload["case"]["elastic_model"] = case.get("elastic_model", "elsepa")
-    payload.update(_adaptive_sampling_markers(case.get("adaptive_precision")))
+    payload.update(
+        _adaptive_sampling_markers(case.get("adaptive_precision"), case.get("line_roulette"))
+    )
     payload.update(hard_loss_markers(case.get("inelastic_model")))  # #916
     payload.update(_bin_reduction_markers(case))
     payload.update(_structure_factor_identity(_case_crystals(case)))

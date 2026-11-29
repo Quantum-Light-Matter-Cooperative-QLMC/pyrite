@@ -346,10 +346,13 @@ class StoppingMonitor:
         settings: AdaptiveSettings,
         measure: Measure,
         clock: Callable[[], float] | None = None,
+        *,
+        roulette_floor: float | None = None,
     ):
         self.settings = settings
         self.measure = measure
         self.clock = clock
+        self.roulette_floor = roulette_floor
         self._origin = 0.0 if clock is None else clock()
         self.replayed_transport = False
         self._reset()
@@ -489,10 +492,20 @@ class StoppingMonitor:
                 worst = (move, limit)
         return worst
 
+    def _relative_se(self, name: str) -> float | None:
+        from .adaptive_roulette import roulette_rse_bound
+
+        moments = self.moments[name]
+        floor = self.roulette_floor if name == "cxr" else None
+        return roulette_rse_bound(moments.relative_se(), moments.effective_sample_size(), floor)
+
     def observable_status(self, name: str) -> dict[str, Any]:
+        from .adaptive_roulette import roulette_status
+
         s = self.settings
         m = self.moments[name]
         rse, share, ess = m.relative_se(), m.max_share(), m.effective_sample_size()
+        stop_rse = self._relative_se(name)
         stability = self._stability(name)
         move, limit = (None, None) if stability is None else stability
         vov = m.variance_of_variance()
@@ -504,7 +517,7 @@ class StoppingMonitor:
         # not a bound on population variability or any unseen tail.
         variance_passes = self._history_statistics.variance_passes(name, m, s)
         passes = {
-            "relative_se": rse is not None and rse <= s.target_rse,
+            "relative_se": stop_rse is not None and stop_rse <= s.target_rse,
             "max_electron_share": share is not None and share <= s.max_history_share,
             "effective_sample_size": ess >= s.min_effective_histories,
             "variance_sampling": variance_passes,
@@ -522,7 +535,7 @@ class StoppingMonitor:
             **self._history_statistics.status(name, m, s),
             "n_electrons": m.n,
             "mean": m.mean,
-            "relative_se": rse,
+            "relative_se": stop_rse,
             "max_electron_share": share,
             "effective_sample_size": ess,
             "variance_of_variance": vov,
@@ -538,14 +551,15 @@ class StoppingMonitor:
             "stability_limit": limit,
             "passes": passes,
             "converged": all(passes.values()),
+            **roulette_status(name, self.roulette_floor, rse, stop_rse, self.elapsed_s),
         }
 
     def _project(self, n: int) -> int:
         """``N = n (rse / target)**2`` for the worst observable, within ``[n, max]``."""
         s = self.settings
         worst = 0.0
-        for moments in self.moments.values():
-            rse = moments.relative_se()
+        for name in self.moments:
+            rse = self._relative_se(name)
             worst = max(worst, math.inf if rse is None else (rse / s.target_rse) ** 2)
         if not math.isfinite(worst):
             return s.max_histories
@@ -562,7 +576,7 @@ class StoppingMonitor:
                 self.projected = self._project(n)
                 self.pilot = {
                     "n_electrons": n,
-                    "relative_se": {k: m.relative_se() for k, m in self.moments.items()},
+                    "relative_se": {name: self._relative_se(name) for name in self.moments},
                     "projected_electrons": self.projected,
                 }
                 if self._next is not None and n < self.projected < s.max_histories:
