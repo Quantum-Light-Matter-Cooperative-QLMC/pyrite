@@ -1,5 +1,7 @@
 """Explicit remote capture inspection, transfer, and replay commands."""
 
+__lazy_modules__ = ["pyrite.remote"]
+
 from pathlib import Path, PurePosixPath
 
 import click

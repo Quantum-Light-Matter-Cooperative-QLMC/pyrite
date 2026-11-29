@@ -1,5 +1,8 @@
 """Click wiring shared by ``pyrite run`` and ``pyrite-dev perf``."""
 
+# Click help must not need the scan execution implementation.
+__lazy_modules__ = ["pyrite.runs"]
+
 import copy
 import re
 from pathlib import Path

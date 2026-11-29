@@ -27,11 +27,10 @@ from pyrite.campaign._profile_document import (  # noqa: F401
     values_item,
 )
 from pyrite.campaign.profile_filters import filter_rows  # noqa: F401
-from pyrite.catalog_edit import validate as validate_draft
 from pyrite.console.config import catalog_path
 from pyrite.console.output import CLIError
-from pyrite.energy_grid.apply import _CATALOG_PATH
 
+_CATALOG_PATH = bundled_catalog()
 DEFAULT_PROFILE = "standard"
 
 
@@ -90,6 +89,8 @@ def validated_catalog(path, text, *, profile="standard"):
     ``profile`` selects whose energy-grid references are resolved, as a run
     would.
     """
+    from pyrite.catalog_edit import validate as validate_draft
+
     return validate_draft(path, text, profile=profile)
 
 

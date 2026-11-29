@@ -1,5 +1,12 @@
 """Profile detector attachments, legacy storage and explicit migration."""
 
+# Keep the schema vocabulary usable without constructing detector objects.
+__lazy_modules__ = [
+    "pyrite.detectors.editing",
+    "pyrite.detectors.spec",
+    "pyrite.materials._beam_detector_parse",
+]
+
 import tomlkit
 
 from pyrite.detectors.editing import _toml_value, merge_pixel_detector

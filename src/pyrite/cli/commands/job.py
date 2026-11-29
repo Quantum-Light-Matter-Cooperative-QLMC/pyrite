@@ -1,5 +1,7 @@
 """Canonical lifecycle for every remote asynchronous job."""
 
+__lazy_modules__ = ["pyrite.remote", "pyrite.cli.commands._remote_actions"]
+
 import click
 
 from ...console.output import confirm_destructive, emit_result, output_option

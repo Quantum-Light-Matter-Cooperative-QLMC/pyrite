@@ -1,5 +1,7 @@
 """Click command group, compatibility wiring, and remote orchestrators."""
 
+__lazy_modules__ = ["pyrite.console", "pyrite.remote"]
+
 import io
 import sys
 import time

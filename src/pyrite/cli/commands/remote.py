@@ -1,9 +1,12 @@
 """Click command group for remote orchestration."""
 
+__lazy_modules__ = ["pyrite.remote", "pyrite.cli.commands._remote_actions"]
+
 from dataclasses import dataclass
 
 import click
 
+from ..._remote_limits import MAX_PARALLEL_MATERIALS
 from ...console.output import (
     FINITE_FLOAT,
     NONNEGATIVE_FLOAT,
@@ -15,7 +18,7 @@ from ...console.output import (
     output_option,
     run,
 )
-from ...remote import config, lifecycle, transport
+from ...remote import lifecycle, transport
 from .. import _completion as _cli_completion
 from .._deprecations import DeprecatingGroup, canonical_option, removed_option
 from .._groups import LazyGroup
@@ -465,12 +468,12 @@ _start_allocation_options = _option_group(
     ),
     click.option(
         "--parallel-materials",
-        type=click.IntRange(1, config.MAX_PARALLEL_MATERIALS),
+        type=click.IntRange(1, MAX_PARALLEL_MATERIALS),
         default=None,
         metavar="N",
         help="Simultaneous scans in one allocation; requires --chunk-minutes 0.",
         shell_complete=_cli_completion.choice_completer(
-            range(1, config.MAX_PARALLEL_MATERIALS + 1)
+            range(1, MAX_PARALLEL_MATERIALS + 1)
         ),
     ),
     click.option(

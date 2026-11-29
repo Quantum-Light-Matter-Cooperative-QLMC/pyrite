@@ -1,5 +1,8 @@
 """Manage catalog profiles (``[profiles.*]`` named campaigns)."""
 
+# Defer campaign implementations until their callbacks use them on CPython 3.15.
+__lazy_modules__ = ["pyrite.campaign"]
+
 import re
 
 import click
@@ -24,7 +27,6 @@ from pyrite.cli.commands import (
     _profile_detectors,
     _profile_filters,
     _profile_presets,
-    _profile_show,
 )
 from pyrite.cli.commands._profile_members import (
     add_membership as _add_membership,
@@ -352,6 +354,8 @@ def show_command(name, json_output):
         _text, document = _catalog_io.catalog_text()
         payload = _profile_payload(document, name)
         if not json_output:
+            from . import _profile_show
+
             target = _existing_profile(document, name)
             resolution = profile_numerics.profile_resolution(document, target)
             grid_rows = _profile_show.energy_grid_rows(document, target)

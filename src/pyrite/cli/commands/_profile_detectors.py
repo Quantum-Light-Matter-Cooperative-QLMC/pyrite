@@ -1,5 +1,7 @@
 """Profile detector membership and local edits over existing catalog storage."""
 
+__lazy_modules__ = ["pyrite.campaign", "pyrite.campaign.profile_summary"]
+
 import re
 
 import click

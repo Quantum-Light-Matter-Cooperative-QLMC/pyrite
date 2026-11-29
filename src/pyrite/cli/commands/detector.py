@@ -1,5 +1,7 @@
 """Manage named catalog detector-geometry objects."""
 
+__lazy_modules__ = ["pyrite.detectors.editing"]
+
 import difflib
 import re
 from copy import copy

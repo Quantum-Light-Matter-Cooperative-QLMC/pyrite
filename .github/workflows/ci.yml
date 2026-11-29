@@ -71,6 +71,10 @@ jobs:
               - 'pixi.lock'
               - '.github/py315-build-constraints.txt'
               - 'src/pyrite/devtools/package_smoke.py'
+              - 'src/pyrite/cli/**'
+              - 'src/pyrite/remote/**'
+              - 'src/pyrite/campaign/profile_detectors.py'
+              - 'tests/cli/test_lazy_imports.py'
 
   format:
     if: >-
@@ -233,6 +237,7 @@ jobs:
           tests/checkpoint/test_selective_load.py
           tests/test_jit_cache.py
           tests/test_root_namespace.py
+          tests/cli/test_lazy_imports.py
           tests/test_paths.py
 
       - name: Wheel and editable install smoke

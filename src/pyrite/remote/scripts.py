@@ -1,14 +1,16 @@
 """SLURM reservation, scheduler-state, and remote-command builders (pure, no ssh)."""
 
+__lazy_modules__ = ["pyrite.remote._queue_scripts"]
+
 import shlex
 import uuid
 
 from .._util.env import GENERATED_INVOCATION_ENV
 from . import _queue_scripts, config, transport
+from ._queue_scripts import ZHAI_CACHE_SCHEMA as ZHAI_CACHE_SCHEMA
+from ._queue_scripts import ZHAI_DETECTOR as ZHAI_DETECTOR
 
 datetime = _queue_scripts.datetime
-ZHAI_CACHE_SCHEMA = _queue_scripts.ZHAI_CACHE_SCHEMA
-ZHAI_DETECTOR = _queue_scripts.ZHAI_DETECTOR
 _LEGACY_HIGH_ENERGY_MATERIALS = _queue_scripts._LEGACY_HIGH_ENERGY_MATERIALS
 _SBATCH_RETRY_ATTEMPTS = _queue_scripts._SBATCH_RETRY_ATTEMPTS
 _SBATCH_RETRY_SECONDS = _queue_scripts._SBATCH_RETRY_SECONDS

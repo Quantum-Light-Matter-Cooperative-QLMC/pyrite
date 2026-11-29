@@ -1,5 +1,8 @@
 """Queue payload and metadata string builders (pure, no ssh)."""
 
+# Only validation-job metadata needs the Zhai detector specification.
+__lazy_modules__ = ["pyrite.validation._zhai"]
+
 import datetime
 import shlex
 import uuid

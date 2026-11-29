@@ -1,5 +1,7 @@
 """Detector-geometry CLI options, validation, and TOML writers."""
 
+__lazy_modules__ = ["pyrite.detectors.editing"]
+
 import math
 
 import click

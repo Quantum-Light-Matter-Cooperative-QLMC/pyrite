@@ -1,5 +1,10 @@
 """Filter CLI parsing and filter/physical-detector TOML resolution."""
 
+from __future__ import annotations
+
+# Option construction does not need the observation implementation.
+__lazy_modules__ = ["pyrite.campaign.observation", "pyrite.instrument"]
+
 from collections.abc import Mapping
 from typing import Any, cast
 

@@ -1,5 +1,8 @@
 """``profile set|remove`` options that attach or detach named presets (ADR-0021)."""
 
+# The preset kind metadata is needed for decorators; editing is not.
+__lazy_modules__ = ["pyrite.campaign"]
+
 import functools
 
 import click
