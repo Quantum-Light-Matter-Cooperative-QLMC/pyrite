@@ -19,7 +19,7 @@ from typing import Any
 import numpy as np
 
 from ..._backend import _to_cpu
-from ..._line_roulette import LineRoulette, reference_roulette_band
+from ..._line_roulette import SPLIT_ROULETTE_MODEL, LineRoulette, reference_roulette_band
 from ..spectrum.cxr._kernels import _SEG_ARRAYS
 from .electron_blocks import _electron_ids, _take
 
@@ -78,6 +78,11 @@ class LineScreen:
     def __init__(self, case: Mapping[str, Any], n_electrons: int):
         self.policy = LineRoulette.from_dict(case["line_roulette"])
         self.policy.validate_case(case)
+        self.split_primary = self.policy.model == SPLIT_ROULETTE_MODEL
+        if self.split_primary and case.get("cone_split") is None:
+            raise ValueError("split-primary line roulette requires cone_split")
+        if case.get("cone_split") is not None and not self.split_primary:
+            raise ValueError("cone_split requires split-primary line roulette")
         if case.get("reflection_selection") is not None:
             if case.get("adaptive_precision") is not None:
                 raise ValueError("reflection selection with line roulette requires fixed counts")
@@ -97,10 +102,18 @@ class LineScreen:
         self._production_grid: np.ndarray | None = None
 
     def _screen(
-        self, batch, audit_band, caller=None, *, table_cache=None, screen_grid=None
+        self,
+        batch,
+        audit_band,
+        caller=None,
+        *,
+        table_cache=None,
+        screen_grid=None,
+        n_electrons=None,
     ) -> dict[str, Any]:
         from .. import runner
 
+        n_electrons = self.n if n_electrons is None else n_electrons
         if screen_grid is None:
             if self._grid is None:
                 # The batched table cache keys on this array's identity.
@@ -109,7 +122,7 @@ class LineScreen:
         audit = {
             "start_eV": audit_band[0],
             "stop_eV": audit_band[1],
-            "n_electrons": self.n,
+            "n_electrons": n_electrons,
             "mass_only": True,
         }
         if caller is not None:
@@ -123,7 +136,7 @@ class LineScreen:
                 batch.abs_layers,
                 batch.groove,
                 coherent=False,
-                Ne=self.n,
+                Ne=n_electrons,
                 table_cache=self._tables if table_cache is None else table_cache,
                 truncation_audit=audit,
             )
@@ -170,6 +183,12 @@ class LineScreen:
         parts = tuple(cases)
         if not parts:
             raise ValueError("line roulette requires at least one line part")
+        if self.split_primary:
+            from .split_line_roulette import score_split_block
+
+            if len(parts) != 1 or parts[0] is not batch.case:
+                raise ValueError("split-primary line roulette requires one native line domain")
+            return score_split_block(self, batch)
         # The original single-case path can reuse its coupling tables. Separate
         # reflection chunks use bounded, local caches, as selection does.
         single = len(parts) == 1 and parts[0] is batch.case

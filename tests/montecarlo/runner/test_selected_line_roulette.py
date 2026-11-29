@@ -90,6 +90,24 @@ def test_selected_roulette_streams_like_retained(monkeypatch, block):
     np.testing.assert_allclose(streamed["spec"], retained["spec"], rtol=SELECTED_RTOL, atol=0)
 
 
+@pytest.mark.parametrize("streamed", [False, True])
+def test_selected_roulette_refuses_a_pilot_beyond_the_row_cap(monkeypatch, streamed):
+    monkeypatch.setattr(rc, "SELECTION_ROWS", 1)
+    case, _ = _transported()
+    case = {
+        **case,
+        "reflection_selection": {**SELECTION, "automatic": True},
+        "line_roulette": LineRoulette(floor=0.5, pilot_histories=2).to_dict(),
+    }
+    if streamed:
+        with pytest.raises(ValueError, match="pilot must fit inside the reflection selection"):
+            run_case_streamed(case, 3, transport_core="per-electron")
+    else:
+        transport = runner._transport_case(case, transport_core="per-electron")
+        with pytest.raises(ValueError, match="pilot must fit inside the reflection selection"):
+            runner._spectrum_case(case, transport)
+
+
 def test_selected_roulette_requires_fixed_counts():
     policy = LineRoulette(floor=0.5).to_dict()
     with pytest.raises(ValueError, match="requires fixed counts"):

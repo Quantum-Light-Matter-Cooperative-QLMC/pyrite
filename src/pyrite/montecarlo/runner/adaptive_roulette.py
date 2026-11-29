@@ -12,6 +12,7 @@ from ..._line_roulette import (
     REFERENCE_ROULETTE_MODEL,
     LineRoulette,
     adaptive_roulette_grid_band,
+    reference_roulette_band,
 )
 
 
@@ -138,7 +139,9 @@ def reconcile_roulette_precision(sampling, output, *, case=None):
     reference = screen.get("mass_rse_combined")
     target = status.get("target_rse", sampling["target_rse"])
     model = (case.get("line_roulette") or {}).get("model") if case is not None else None
-    reference_mode = model == REFERENCE_ROULETTE_MODEL
+    reference_mode = model == REFERENCE_ROULETTE_MODEL or (
+        case is not None and reference_roulette_band(case) is not None
+    )
     actual = screen.get("production_mass_rse_combined") if reference_mode else reference
     passed = _passes_rse(actual, target) and _passes_rse(reference, target)
     if reference_mode:

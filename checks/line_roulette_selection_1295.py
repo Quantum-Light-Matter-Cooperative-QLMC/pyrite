@@ -2,6 +2,7 @@
 
 Usage:
   line_roulette_selection_1295.py run MATERIAL E0_KEV TILT_DEG HISTORIES SEED OUT_STEM
+  line_roulette_selection_1295.py production MATERIAL E0_KEV TILT_DEG HISTORIES SEED OUT_STEM
   line_roulette_selection_1295.py predict OUT_STEM.npz [KEEP:FLOOR ...]
   line_roulette_selection_1295.py table OUT_DIR
 
@@ -44,12 +45,15 @@ accuracy verdict.
 
 import json
 import os
+import resource
 import runpy
 import sys
 import time
 import traceback
+from contextlib import ExitStack
 from dataclasses import replace
 from pathlib import Path
+from unittest.mock import patch
 
 import numpy as np
 
@@ -80,6 +84,275 @@ def _timed(fn):
     out = fn()
     _sync()
     return out, time.perf_counter() - t0
+
+
+def _production_pair_case(material, energy, tilt, n, seed):
+    spec, changes, _ = SUB["fixed_case"](material, energy, tilt, n, seed)
+    case = replace(spec, **changes).to_dict()
+    case.pop("adaptive_precision", None)
+    case.update(Ne=n, Ne_brem=n)
+    if not (case.get("reflection_selection") or {}).get("automatic"):
+        raise ValueError("production benchmark requires automatic reflection selection")
+    return case
+
+
+def _run_production_arm(case, *, profile=False, frozen=None):
+    from pyrite.montecarlo.runner import cxr_grid, reflection_cutoff
+    from pyrite.montecarlo.runner.scheduling import run_cases
+
+    phase = {}
+    timing = []
+    screen = None
+    in_production = False
+
+    def measured(name, fn):
+        def call(*args, **kwargs):
+            nonlocal screen, in_production
+            in_production = name != "selection_s"
+            try:
+                result, seconds = _timed(lambda: fn(*args, **kwargs))
+            finally:
+                in_production = False
+            phase[name] = phase.get(name, 0.0) + seconds
+            if name == "roulette_scoring_with_screen_s":
+                screen = args[1].line_screen
+            return result
+
+        return call
+
+    routes = {
+        "selection_s": "select_case_reflections",
+        "analog_scoring_s": "_selected_spectrum",
+        "roulette_scoring_with_screen_s": "roulette_selected_spectrum",
+    }
+    with ExitStack() as stack:
+        finish_profile = _profile_production(stack, lambda: in_production) if profile else None
+        for metric, name in routes.items():
+            fn = getattr(reflection_cutoff, name)
+            stack.enter_context(patch.object(reflection_cutoff, name, measured(metric, fn)))
+        # Both arms must resolve the grid from their own transport, even if
+        # their policy and seed produce the same grid cache key.
+        stack.enter_context(patch.object(cxr_grid, "cached_coordinates", return_value=None))
+        outputs, elapsed = _timed(
+            lambda: run_cases([case], max_workers=0, progress=False, on_timing=timing.append)
+        )
+    arm = {
+        "wall_s": elapsed,
+        **phase,
+        "runner_timing": timing,
+        "process_peak_rss_KiB": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+    }
+    if screen is not None:
+        if frozen is not None:
+            frozen.update(primary_mass=screen.mass.copy(), primary_rows=screen.rows.copy())
+        arm["whole_profile_mass_diagnostics"] = {
+            "analog": diagnostics(screen.mass),
+            "roulette": diagnostics(
+                np.where(screen.kept, screen.mass / screen.probability, 0),
+                phase["roulette_scoring_with_screen_s"],
+            ),
+        }
+    if finish_profile is not None:
+        arm["production_profile"] = finish_profile()
+    return outputs[0], arm
+
+
+def _profile_production(stack, active):
+    import cupy as cp
+
+    from pyrite.montecarlo.runner.line_roulette import LineScreen
+    from pyrite.montecarlo.spectrum.cxr import _batched, _bin_quadrature, _fourier_cuda
+
+    samples = []
+
+    def install(module, name, label, *, lines=False, reducer=False):
+        original = getattr(module, name)
+
+        def measure(*args, **kwargs):
+            if not active():
+                return original(*args, **kwargs)
+            kind = kwargs.get("method", label) if reducer else label
+            start, stop = cp.cuda.Event(), cp.cuda.Event()
+            start.record()
+            result = original(*args, **kwargs)
+            stop.record()
+            samples.append((kind, args[0].size if lines else 0, start, stop))
+            return result
+
+        stack.enter_context(patch.object(module, name, measure))
+
+    install(LineScreen, "_measure_block", "mass_screen")
+    install(_batched, "run_bin_mean_reduction_kernel", "auto", lines=True, reducer=True)
+    install(_bin_quadrature, "run_bin_mean_reduction_kernel", "near_far", lines=True)
+    install(_fourier_cuda, "cuda_fourier_runs_reduce", "fourier_runs", lines=True)
+
+    def summarize():
+        profile = {}
+        for kind, lines, start, stop in samples:
+            stats = profile.setdefault(kind, dict(calls=0, line_evaluations=0, seconds=0.0))
+            stats["calls"] += 1
+            stats["line_evaluations"] += lines
+            stats["seconds"] += cp.cuda.get_elapsed_time(start, stop) / 1000.0
+        return profile
+
+    return summarize
+
+
+def _frozen_policy_sweep(mass, rows, seed):
+    if mass.size < 2:
+        return []
+    variance = mass.size * np.var(mass, ddof=1)
+    if not variance or not rows.sum():
+        return []
+    candidates = []
+    for pilot in (16, 32, 64, PILOT):
+        for keep, floor in _parse(DEFAULT_ARMS):
+            arm = arm_prediction(mass, rows, seed, keep, floor, pilot=pilot)
+            ratio = 1.0 + arm["added_variance"] / variance
+            arm.update(
+                pilot_histories=pilot,
+                variance_ratio=ratio,
+                free_screen_row_linear_fom=1.0 / (ratio * arm["expected_row_share"]),
+            )
+            candidates.append(arm)
+    return sorted(candidates, key=lambda arm: arm["free_screen_row_linear_fom"], reverse=True)
+
+
+def _production_spectrum_metrics(energy, density):
+    from pyrite._grid_semantics import node_bin_edges_and_widths
+
+    _, widths = node_bin_edges_and_widths(energy)
+    mass = widths * density
+    total = float(mass.sum())
+    peak = int(np.argmax(density))
+    height = float(density[peak])
+    above_half = density >= height / 2
+    left = np.flatnonzero(~above_half[:peak])
+    right = np.flatnonzero(~above_half[peak + 1 :]) + peak + 1
+    fwhm = None
+    if height > 0 and left.size and right.size:
+        i, j = left[-1], right[0]
+        lower = np.interp(height / 2, density[i : i + 2], energy[i : i + 2])
+        upper = np.interp(height / 2, density[j - 1 : j + 1][::-1], energy[j - 1 : j + 1][::-1])
+        fwhm = float(upper - lower)
+    return dict(
+        yield_in_axis=total,
+        centroid_eV=float(mass @ energy / total) if total > 0 else None,
+        peak_eV=float(energy[peak]) if height > 0 else None,
+        peak_density=height,
+        fwhm_eV=fwhm,
+    )
+
+
+def _production_pair_summary(outputs, arms):
+    analog, roulette = (outputs[name] for name in ("analog", "roulette"))
+    left, right = analog["reflection_selection"], roulette["reflection_selection"]
+    digests_match = [r["selected_set_sha256"] for r in left["radiators"]] == [
+        r["selected_set_sha256"] for r in right["radiators"]
+    ]
+    energy = analog["E_grid"]
+    grid_matches = np.array_equal(energy, roulette["E_grid"])
+    prefix_matches = left.get("selection_histories") == right.get("selection_histories")
+    continuum_matches = analog.get("brem_lattice_share") == roulette.get("brem_lattice_share")
+    before, after = analog["spec"], roulette["spec"]
+    peak = float(np.max(np.abs(before)))
+    errors = None
+    if grid_matches and peak > 0:
+        errors = np.quantile(np.abs(after - before) / peak, [0.5, 0.95]).tolist()
+
+    stats = roulette["line_roulette"]
+    analog_rse, combined_rse = (stats[key] for key in ("mass_rse_analog", "mass_rse_combined"))
+    analog_s = arms["analog"].get("analog_scoring_s")
+    roulette_s = arms["roulette"].get("roulette_scoring_with_screen_s")
+    production_fom = whole_case_fom = None
+    if (
+        digests_match
+        and grid_matches
+        and prefix_matches
+        and continuum_matches
+        and analog_s
+        and roulette_s
+        and combined_rse
+    ):
+        variance_ratio = (analog_rse / combined_rse) ** 2
+        production_fom = variance_ratio * analog_s / roulette_s
+        whole_case_fom = variance_ratio * arms["analog"]["wall_s"] / arms["roulette"]["wall_s"]
+    return dict(
+        selected_sets_match=digests_match,
+        selection_prefix_matches=prefix_matches,
+        grid_matches=grid_matches,
+        continuum_share_matches=continuum_matches,
+        peak_scaled_absolute_bin_error_q50_q95=errors,
+        whole_profile_mass_production_fom=production_fom,
+        whole_profile_mass_whole_case_fom=whole_case_fom,
+    )
+
+
+def production(material, e0_kev, tilt_deg, histories, seed, out_stem):
+    """Time the current runner's paired fixed-count production arms."""
+    from pyrite._backend import _to_cpu
+    from pyrite._line_roulette import LineRoulette
+
+    n, offset = int(histories), int(seed)
+    policy = LineRoulette(
+        keep_fraction=ARM[0],
+        floor=ARM[1],
+        pilot_histories=int(os.environ.get("PROBE_PILOT_HISTORIES", str(PILOT))),
+    ).to_dict()
+    args = (material, float(e0_kev), float(tilt_deg))
+    case = _production_pair_case(*args, n, offset)
+    warmup = int(os.environ.get("PROBE_WARMUP_HISTORIES", "16"))
+    if warmup:
+        starter = _production_pair_case(*args, warmup, offset + 1)
+        _run_production_arm(starter)
+        _run_production_arm({**starter, "line_roulette": policy})
+    cases = {"analog": case, "roulette": {**case, "line_roulette": policy}}
+    order = list(cases) if offset % 2 == 0 else list(reversed(cases))
+    record = dict(
+        issue=1439,
+        code_sha=os.environ.get("PROBE_SHA"),
+        profile=os.environ["PROFILE"],
+        backend=os.environ.get("PYRITE_MC_BACKEND"),
+        material=material,
+        E0_keV=args[1],
+        tilt_deg=args[2],
+        histories=n,
+        seed=case["seed"],
+        seed_offset=offset,
+        warmup_histories_per_arm=warmup,
+        order=order,
+        policy=policy,
+        arms={},
+    )
+    stem = Path(out_stem)
+    outputs = {}
+    arrays = {}
+    frozen = {}
+    profile = os.environ.get("PROBE_PROFILE_PRODUCTION") == "1"
+    for name in order:
+        output, timing = _run_production_arm(
+            cases[name], profile=profile, frozen=frozen if profile else None
+        )
+        for key in ("E_grid", "spec", "spec_characteristic", "E_grid_brem", "brem_wide", "brem"):
+            output[key] = np.asarray(_to_cpu(output[key]))
+            arrays[f"{name}_{key}"] = output[key]
+        outputs[name] = output
+        record["arms"][name] = {
+            **timing,
+            **_production_spectrum_metrics(output["E_grid"], output["spec"]),
+            "selection": output["reflection_selection"],
+            "roulette": output.get("line_roulette"),
+            "n_segments": output.get("n_segments"),
+        }
+        np.savez(stem.with_suffix(".npz"), **arrays)
+        stem.with_suffix(".json").write_text(json.dumps(record, indent=2, default=str) + "\n")
+    record["comparison"] = _production_pair_summary(outputs, record["arms"])
+    if frozen:
+        np.savez(stem.with_suffix(".npz"), **arrays, **frozen)
+        record["frozen_policy_sweep"] = _frozen_policy_sweep(
+            frozen["primary_mass"], frozen["primary_rows"], case["seed"]
+        )
+    stem.with_suffix(".json").write_text(json.dumps(record, indent=2, default=str) + "\n")
 
 
 def _chunks(case, grid):
@@ -408,6 +681,9 @@ def predict_cli(npz, *arms):
 def table(out_dir):
     for path in sorted(Path(out_dir).glob("*.json")):
         record = json.loads(path.read_text())
+        if record.get("issue") == 1439:
+            print(json.dumps(record))
+            continue
         if record.get("issue") != 1295:
             continue
         print(json.dumps(_summary(record), default=str))
@@ -423,6 +699,6 @@ def table(out_dir):
 
 if __name__ == "__main__":
     command, *rest = sys.argv[1:]
-    {"run": run, "predict": predict_cli, "table": table}.get(command, lambda *_: sys.exit(__doc__))(
-        *rest
-    )
+    {"run": run, "production": production, "predict": predict_cli, "table": table}.get(
+        command, lambda *_: sys.exit(__doc__)
+    )(*rest)

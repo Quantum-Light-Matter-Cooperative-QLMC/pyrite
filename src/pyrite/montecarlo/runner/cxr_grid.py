@@ -313,17 +313,18 @@ def _direction_populations(
         # Resident segments keep their population on the device (#1275).
         audit["device_bytes"] = budget
     stage_started = perf_counter() if profile is not None else 0.0
-    _cxr_for_segments(
-        segments,
-        np.array([start, ceiling]),
-        case,
-        n_hat,
-        abs_layers,
-        groove,
-        coherent=False,
-        Ne=Ne,
-        truncation_audit=audit,
-    )
+    if segments["L_ang"].size or segments.get("cone_split") is None:
+        _cxr_for_segments(
+            segments,
+            np.array([start, ceiling]),
+            case,
+            n_hat,
+            abs_layers,
+            groove,
+            coherent=False,
+            Ne=Ne,
+            truncation_audit=audit,
+        )
     collect_copy_lines(audit, case, segments, n_hat, Ne, abs_layers, groove)  # #379
     chunks = audit["collect"]
     if profile is not None:
@@ -736,6 +737,13 @@ def _resolve_policy_cxr_grid(payload, case, segments, n_hat, Ne, abs_layers, gro
     )
 
 
+def _split_population_cache_markers(case, *, measured, local):
+    """Invalidate older grid evidence that could omit copy-only blocks."""
+    if case.get("cone_split") is not None and (measured or local):
+        return {"cone_split_line_population_revision": 1}
+    return {}
+
+
 def _policy_cache_key(payload, case, n_hats, *, observation):
     """Speed-cache key of one policy grid, and the coherent dispersion law it read.
 
@@ -752,6 +760,7 @@ def _policy_cache_key(payload, case, n_hats, *, observation):
         + (_WEIGHT_INPUT_KEYS if measured or local else ())
     )
     inputs = {key: case[key] for key in keys if case.get(key, None) is not None}
+    inputs.update(_split_population_cache_markers(case, measured=measured, local=local))
     if "transport_realization" in case:
         inputs["transport_realization"] = dict(case["transport_realization"])
     inputs["backend_dtype"] = np.dtype(REAL).name

@@ -12,9 +12,11 @@
 # CENSUS_ONLY=0 runs the production route on every flush (acceptance run).
 set -uo pipefail
 cd "$SLURM_SUBMIT_DIR"
+PROBE_USER_CATALOG="${PYRITE_USER_CATALOG:-$PWD/.xdg-config/pyrite}"
 . checks/rocm/env.sh
 export PATH="$HOME/.pixi/bin:$PATH"
-export XDG_CONFIG_HOME="$PWD/.xdg-config" PYRITE_USER_CATALOG="$PWD/.xdg-config/pyrite"
+export XDG_CONFIG_HOME="$PWD/.xdg-config"
+export PYRITE_USER_CATALOG="$PROBE_USER_CATALOG"
 export PYRITE_HOME="${PROBE_WORKSPACE:-$HOME/.pyrite/workspace}"
 export PROBE_SHA=$(cat CODE_SHA)
 OUT=$1; MATERIAL=$2; E0=$3; TILT=$4; HISTORIES=$5

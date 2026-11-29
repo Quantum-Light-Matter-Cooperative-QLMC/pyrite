@@ -16,6 +16,7 @@ from typing import Any
 #: Versioned estimator: pre-screen, strata and draw stream of this policy.
 LINE_ROULETTE_MODEL = "exact-line-mass-two-stratum-v1"
 REFERENCE_ROULETTE_MODEL = "reference-band-two-stratum-v2"
+SPLIT_ROULETTE_MODEL = "split-primary-two-stratum-v3"
 
 #: Case keys whose line scoring is not an additive per-history incoherent sum.
 _REFUSED_KEYS = {
@@ -46,7 +47,7 @@ class LineRoulette:
     model: str = LINE_ROULETTE_MODEL
 
     def __post_init__(self) -> None:
-        if self.model not in (LINE_ROULETTE_MODEL, REFERENCE_ROULETTE_MODEL):
+        if self.model not in (LINE_ROULETTE_MODEL, REFERENCE_ROULETTE_MODEL, SPLIT_ROULETTE_MODEL):
             raise ValueError(f"unknown line roulette model {self.model!r}")
         for name in ("floor", "keep_fraction"):
             value = getattr(self, name)
@@ -77,6 +78,36 @@ class LineRoulette:
             raise ValueError("line roulette does not support two-beam line scoring")
         if self.model == REFERENCE_ROULETTE_MODEL:
             validate_reference_roulette_case(case)
+        if self.model == SPLIT_ROULETTE_MODEL:
+            validate_split_roulette_case(case)
+
+
+def validate_split_roulette_case(case: Mapping[str, Any]) -> None:
+    """Native single-domain CXR on explicit or non-windowed grids."""
+    if case.get("cone_split") is None:
+        raise ValueError("split-primary line roulette requires cone_split")
+    if case.get("line_grid_policy") is not None and not (
+        _grid_policy_band(case, "kinematic-ceiling")
+        or _grid_policy_band(case, "resonance-population")
+    ):
+        raise ValueError(
+            "split-primary line roulette line_grid_policy requires a non-windowed "
+            "kinematic-ceiling or resonance-population bandwidth"
+        )
+    for key in (
+        "reflection_selection",
+        "cxr_fiber",
+        "mosaic_mc_sampling",
+        "transition_radiation",
+        "layer_radiators",
+    ):
+        if case.get(key) is not None:
+            raise ValueError(f"split-primary line roulette does not support {key}")
+    for key in ("mosaic_fwhm_rad", "mosaic_mc_fwhm_rad"):
+        if case.get(key):
+            raise ValueError(f"split-primary line roulette does not support {key}")
+    if case.get("cxr_source") == "none" or case.get("transport_mode") == "mixed":
+        raise ValueError("split-primary line roulette requires native incoherent CXR")
 
 
 ADAPTIVE_ROULETTE_MODEL = "analog-mass-roulette-pilot-variance-v2"
@@ -95,8 +126,11 @@ def _grid_policy_band(case: Mapping[str, Any], policy: str) -> tuple[float, floa
 
 
 def reference_roulette_band(case: Mapping[str, Any]) -> tuple[float, float] | None:
-    """The v2 screen's requested ceiling band, not the resolved output axis."""
-    if (case.get("line_roulette") or {}).get("model") != REFERENCE_ROULETTE_MODEL:
+    """Requested ceiling band for measured v2/v3 scoring, not the resolved axis."""
+    if (case.get("line_roulette") or {}).get("model") not in (
+        REFERENCE_ROULETTE_MODEL,
+        SPLIT_ROULETTE_MODEL,
+    ):
         return None
     return _grid_policy_band(case, "resonance-population")
 
@@ -141,7 +175,10 @@ def adaptive_roulette_policy(case: Mapping[str, Any], settings: Any) -> LineRoul
         ("cxr" not in settings.observables, "a CXR stopping observable"),
         (case.get("mosaic_mc_sampling") is not None, "deterministic orientations"),
         (case.get("cxr_fiber") is not None, "a fixed non-fiber reflection domain"),
-        (case.get("cone_split") is not None, "analog transport"),
+        (
+            case.get("cone_split") is not None and policy.model != SPLIT_ROULETTE_MODEL,
+            "analog transport or the split-primary line roulette model",
+        ),
     )
     for active, requirement in unsupported:
         if active:
