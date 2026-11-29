@@ -286,12 +286,13 @@ def load_raw(sources: Sources, *, origin: Path | str) -> dict[str, Any]:
     errors: list[str] = []
     parsed: list[tuple[str, dict[str, Any]]] = []
     for relative, content in sources:
-        location = origin / relative if directory else origin
-        if directory and not location.is_file() and is_layered(origin):
-            location = user_layer() / relative
         try:
             parsed.append((relative, tomllib.loads(content.decode("utf-8"))))
         except (UnicodeDecodeError, tomllib.TOMLDecodeError) as exc:
+            # The physical source path is needed only for diagnostics.
+            location = origin / relative if directory else origin
+            if directory and not location.is_file() and is_layered(origin):
+                location = user_layer() / relative
             errors.append(f"{location}: {exc}")
     if errors:
         raise CatalogLayoutError(tuple(errors))

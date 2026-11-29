@@ -101,3 +101,42 @@ def test_vocabulary_sensitive_names_use_editor(tmp_path, monkeypatch):
     result = invoke(profile.command, ("list", "-o", "json"))
     assert result.exit_code == 0
     assert calls == ["profiles"]
+
+
+@pytest.mark.parametrize("key", ["E_grid_line", "E_grid_line_by_energy"])
+@pytest.mark.parametrize("command", _COMMANDS)
+def test_historical_grid_names_do_not_force_fallback(tmp_path, monkeypatch, key, command):
+    root = _write_catalog(tmp_path / "catalog")
+    profile_path = root / "profiles/z_last.toml"
+    profile_path.write_text(
+        f'beam = "b"\ndetector = "d"\n{key} = {{values = [1.0, 2.0]}}\n',
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(_catalog_io, "_CATALOG_PATH", root)
+    assert _compare(command, ("list", "-o", "json"), monkeypatch, require_fast=True).exit_code == 0
+
+
+@pytest.mark.parametrize(
+    ("canonical", "historical"),
+    [("E_grid_cxr", "E_grid_line"), ("E_grid_cxr_by_energy", "E_grid_line_by_energy")],
+)
+def test_conflicting_grid_aliases_keep_editor_diagnostic(
+    tmp_path, monkeypatch, canonical, historical
+):
+    root = _write_catalog(tmp_path / "catalog")
+    (root / "profiles/z_last.toml").write_text(
+        f"{canonical} = {{values = [1.0]}}\n{historical} = {{values = [2.0]}}\n",
+        encoding="utf-8",
+    )
+    monkeypatch.setattr(_catalog_io, "_CATALOG_PATH", root)
+    assert _compare(profile.command, ("list", "-o", "json"), monkeypatch).exit_code == 1
+
+
+@pytest.mark.parametrize("command", _COMMANDS)
+def test_bundled_listing_uses_fast_path(monkeypatch, command):
+    from pyrite._catalog_layout import bundled_profile_writes
+
+    monkeypatch.setattr(_catalog_io, "_CATALOG_PATH", bundled_catalog())
+    with bundled_profile_writes():
+        result = _compare(command, ("list", "-o", "json"), monkeypatch, require_fast=True)
+    assert result.exit_code == 0

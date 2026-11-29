@@ -73,19 +73,25 @@ def catalog_text(path=None):
     return text, tomlkit.parse(translate_catalog_text(text))
 
 
-# These names can be rejected or rewritten by the existing text adapter.
-# Fall back to that adapter instead of changing errors or ambiguous spellings.
-_LEGACY_LISTING_KEYS = frozenset(
-    (*REMOVED_CATALOG_KEYS, *CATALOG_FIELDS.values(), "line_by_energy")
+# The editor accepts historical grid names. List commands do not project
+# these fields, so a lone historical spelling need not trigger a reparse.
+_LISTING_GRID_ALIASES = {key: CATALOG_FIELDS[key] for key in ("E_grid_cxr", "E_grid_cxr_by_energy")}
+_LEGACY_LISTING_KEYS = frozenset(REMOVED_CATALOG_KEYS) | (
+    frozenset((*CATALOG_FIELDS.values(), "line_by_energy")).difference(
+        _LISTING_GRID_ALIASES.values()
+    )
 )
 _LISTING_NAME_KEYS = frozenset(CATALOG_FIELDS)
 
 
 def _has_legacy_listing_keys(value: Any) -> bool:
+    """Detect keys requiring the editor's original diagnostics or translation."""
     if isinstance(value, dict):
-        return bool(_LEGACY_LISTING_KEYS.intersection(value)) or any(
-            _has_legacy_listing_keys(child) for child in value.values()
-        )
+        if _LEGACY_LISTING_KEYS.intersection(value):
+            return True
+        if any(new in value and old in value for new, old in _LISTING_GRID_ALIASES.items()):
+            return True
+        return any(_has_legacy_listing_keys(child) for child in value.values())
     if isinstance(value, list):
         return any(_has_legacy_listing_keys(child) for child in value)
     return False
