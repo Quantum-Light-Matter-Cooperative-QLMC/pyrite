@@ -3,6 +3,8 @@
 Sweep/metric figures: heatmaps, facets, metric-vs, scan overview.
 """
 
+from itertools import product
+
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -263,6 +265,19 @@ def plot_heatmaps(
     return figs
 
 
+def _plot_facet_lines(ax, frame, x, y, hue, reduce):
+    """Reduce unplotted dimensions separately for each line in a cell."""
+    hue_groups = frame.groupby(hue) if hue is not None else [(None, frame)]  # type: ignore[reportAttributeAccessIssue]
+    for value, group in hue_groups:
+        points = group.groupby(x)[y].agg(reduce).reset_index().sort_values(x)  # type: ignore[reportAttributeAccessIssue]
+        if hue is None:
+            label = None
+        else:
+            display = format(value, "g") if _isnum(value) else str(value)
+            label = f"{hue}={display}"
+        ax.plot(points[x], points[y], marker="o", ms=3, lw=1.2, label=label)
+
+
 def facet_metric(
     results,
     settings,
@@ -319,38 +334,24 @@ def facet_metric(
     fig, axes = plt.subplots(
         nrow, ncol, figsize=(4.5 * ncol, 3.2 * nrow), squeeze=False, sharex=True, sharey=sharey
     )
-    for i, rv in enumerate(row_vals):
-        for j, cv in enumerate(col_vals):
-            ax = axes[i][j]
-            sub = df
-            if row is not None:
-                sub = sub[sub[row] == rv]
-            if col is not None:
-                sub = sub[sub[col] == cv]
-            hue_groups = sub.groupby(hue) if hue is not None else [(None, sub)]  # type: ignore[reportAttributeAccessIssue]
-            for hv, g in hue_groups:
-                agg = g.groupby(x)[y].agg(reduce).reset_index().sort_values(x)  # type: ignore[reportAttributeAccessIssue]
-                label = None if hue is None else f"{hue}={hv:g}" if _isnum(hv) else f"{hue}={hv}"
-                ax.plot(agg[x], agg[y], marker="o", ms=3, lw=1.2, label=label)
-            if logx:
-                ax.set_xscale("log")
-            if logy:
-                ax.set_yscale("log")
-            ax.grid(alpha=0.3)
-            title = " | ".join(
-                t
-                for t in (
-                    None if row is None else f"{row}={rv}",
-                    None if col is None else f"{col}={cv}",
-                )
-                if t
-            )
-            if title:
-                ax.set_title(title, fontsize=9)
-            if i == nrow - 1:
-                ax.set_xlabel(x)
-            if j == 0:
-                ax.set_ylabel(y)
+    scales = {
+        axis: "log" for axis, logarithmic in (("xscale", logx), ("yscale", logy)) if logarithmic
+    }
+    for (i, rv), (j, cv) in product(enumerate(row_vals), enumerate(col_vals)):
+        ax = axes[i][j]
+        facets = [(key, value) for key, value in ((row, rv), (col, cv)) if key is not None]
+        sub = df
+        for key, value in facets:
+            sub = sub[sub[key] == value]
+        _plot_facet_lines(ax, sub, x, y, hue, reduce)
+        ax.set(**scales)
+        ax.grid(alpha=0.3)
+        if facets:
+            ax.set_title(" | ".join(f"{key}={value}" for key, value in facets), fontsize=9)
+        if i == nrow - 1:
+            ax.set_xlabel(x)
+        if j == 0:
+            ax.set_ylabel(y)
     if hue is not None:
         axes[0][0].legend(fontsize=8, title=hue)
     fig.tight_layout()

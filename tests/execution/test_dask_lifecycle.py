@@ -131,7 +131,22 @@ def test_retry_only_submits_missing_work_units(submitted_campaign, monkeypatch):
 
     monkeypatch.setattr(backend, "_worker_run_unit", fail_once)
     collected = []
-    executor.execute(cases, callback=lambda i, *_: collected.append(i))
+    retries = []
+
+    def on_activity(event):
+        if event["phase"] == "dask_retry":
+            pending = event["pending_work_units"]
+            retries.append((event["attempt"], tuple(pending)))
+            pending.clear()
+
+    results = executor.execute(
+        cases,
+        callback=lambda i, *_: collected.append(i),
+        on_activity=on_activity,
+        keep_results=False,
+    )
+    assert retries == [(2, (1,))]
+    assert results == [None] * len(cases)
     assert attempts == [*range(len(cases)), 1]
     assert sorted(collected) == list(range(len(cases)))
     assert len(calls) == len(cases)

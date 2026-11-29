@@ -119,14 +119,29 @@ def test_partial_failure_retries_only_missing_units_no_recomputed_cases(monkeypa
 
     monkeypatch.setattr(slurm, "_job_active", active)
     delivered = []
+    activity = []
+    timings = []
     out = ex.execute(
-        cases, callback=lambda i, _c, ref: delivered.append((i, ref)), keep_results=True
+        cases,
+        callback=lambda i, _c, ref: delivered.append((i, ref)),
+        on_activity=activity.append,
+        on_timing=timings.append,
+        keep_results=True,
     )
     assert submissions == [{}, {"array_spec": "0%8", "attempt": 2}]
     assert sorted(i for i, _ in delivered) == [0, 1, 2, 3]
     assert sorted(run_names) == ["c-0", "c-1", "c-2", "c-3"]
     assert [ref.content_key for ref in out] == [_key(c) for c in cases]
     assert ex.submitted_job_ids == ["101", "102"]
+    assert [(row["slurm_attempt"], row["slurm_task_index"]) for row in timings] == [
+        (1, 0),
+        (1, 1),
+        (2, 0),
+    ]
+    retry = next(row for row in activity if row["phase"] == "slurm_retry")
+    assert retry["pending_work_units"] == [0]
+    assert retry["in_flight_case_count"] == 1
+    assert activity[-1]["phase"] == "idle"
     status = json.loads((ex.last_run_dir / "status" / "0.json").read_text())
     assert status["attempt"] == 2
     assert status["state"] == "succeeded"
@@ -160,9 +175,11 @@ def test_stale_status_must_not_complete_new_attempt(monkeypatch, tmp_path):
 
     monkeypatch.setattr(slurm, "_submit", submit)
     monkeypatch.setattr(slurm, "_job_active", lambda _: False)
+    timings = []
     with pytest.raises(RuntimeError, match="exhausted 2 attempt"):
-        ex.execute([case])
+        ex.execute([case], on_timing=timings.append)
     assert calls == 2
+    assert [row["slurm_attempt"] for row in timings] == [1]
 
 
 def test_retry_can_recover_missing_status_with_no_recompute(monkeypatch, tmp_path):

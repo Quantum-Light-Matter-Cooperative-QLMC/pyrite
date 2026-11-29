@@ -1,5 +1,6 @@
 """Manage named physics/numerics presets that profiles reference (ADR-0021)."""
 
+from contextlib import contextmanager
 from typing import Any, cast
 
 import click
@@ -98,67 +99,80 @@ def _sampling_changes(mode, options, updates):
     return "fixed" if fixed else mode
 
 
+def _setting_changes(kind, fields, values, emission, sampling):
+    result = {
+        fields[key.replace("_", "-")]: value
+        for key, value in values.items()
+        if value is not None and key.replace("_", "-") in fields
+    }
+    if emission is not None:
+        result["emission"] = emission
+    sampling = _sampling_changes(sampling, values, result) if kind is NUMERICS else None
+    return result, sampling
+
+
+def _setting_params(kind):
+    # Removed budget flags (#1007) keep naming their replacement.
+    params = _calculation_options.field_params(physics=kind is PHYSICS, channeling=False)
+    # Channeling left the Physics/Numerics presets for the profile's
+    # [channeling] table (#1017); the old flags name the profile command.
+    command = "physics" if kind is PHYSICS else "numerics"
+    for flag in _calculation_options.CHANNELING_FLAGS:
+        if (_calculation_options.FIELD_NAMES[flag] in PHYSICS_KEYS) == (kind is PHYSICS):
+            params.extend(
+                removed_option(f"--{flag}", f"pyrite profile {command} set PROFILE --{flag}")(
+                    lambda: None
+                ).__click_params__
+            )
+    if kind is PHYSICS:
+        params.append(
+            click.Option(
+                ("--emission",),
+                type=click.Choice(("incoherent", "coherent", "both")),
+                help="CXR modes; cross-model constraints are validated before saving.",
+            )
+        )
+    else:
+        for param in params:
+            if isinstance(param, click.Option) and param.name in (
+                "cxr_histories",
+                "brem_histories",
+            ):
+                param.help = "Select fixed sampling and set this estimator's history count."
+        params.extend(
+            (
+                click.Option(
+                    ("--sampling",),
+                    type=click.Choice(("fixed", "adaptive")),
+                    help=_SAMPLING_HELP,
+                ),
+                *_profile_precision.policy_params(),
+            )
+        )
+    params.append(click.Option(("--description",), help="Replace the display description."))
+    params.append(
+        click.Option(("--dry-run",), is_flag=True, help="Print proposed TOML diff; write nothing.")
+    )
+    return params
+
+
+@contextmanager
+def _edit_catalog(kind, *, writable_name=None, setter=None):
+    """Open a catalog edit and report catalog errors consistently."""
+    try:
+        if writable_name is not None:
+            _catalog_io.require_writable_object(kind.table, writable_name)
+        yield _catalog_io.catalog_text()
+    except (OSError, ValueError, ParseError) as exc:
+        coupled = setter and _profile_shared.coupled_error(exc, setter)
+        raise (coupled or CLIError(str(exc))) from None
+
+
 def build(kind):
     """Return the ``pyrite <kind> preset`` command group."""
     fields = _calculation_options.field_names(physics=kind is PHYSICS, channeling=False)
     complete = _COMPLETE[kind]
     noun = f"{kind.table} preset"
-
-    def updates(values, emission):
-        result = {
-            fields[key.replace("_", "-")]: value
-            for key, value in values.items()
-            if value is not None and key.replace("_", "-") in fields
-        }
-        if emission is not None:
-            result["emission"] = emission
-        return result
-
-    def setting_params():
-        # Removed budget flags (#1007) keep naming their replacement.
-        params = _calculation_options.field_params(physics=kind is PHYSICS, channeling=False)
-        # Channeling left the Physics/Numerics presets for the profile's
-        # [channeling] table (#1017); the old flags name the profile command.
-        command = "physics" if kind is PHYSICS else "numerics"
-        for flag in _calculation_options.CHANNELING_FLAGS:
-            if (_calculation_options.FIELD_NAMES[flag] in PHYSICS_KEYS) == (kind is PHYSICS):
-                params.extend(
-                    removed_option(f"--{flag}", f"pyrite profile {command} set PROFILE --{flag}")(
-                        lambda: None
-                    ).__click_params__
-                )
-        if kind is PHYSICS:
-            params.append(
-                click.Option(
-                    ("--emission",),
-                    type=click.Choice(("incoherent", "coherent", "both")),
-                    help="CXR modes; cross-model constraints are validated before saving.",
-                )
-            )
-        else:
-            for param in params:
-                if isinstance(param, click.Option) and param.name in (
-                    "cxr_histories",
-                    "brem_histories",
-                ):
-                    param.help = "Select fixed sampling and set this estimator's history count."
-            params.extend(
-                (
-                    click.Option(
-                        ("--sampling",),
-                        type=click.Choice(("fixed", "adaptive")),
-                        help=_SAMPLING_HELP,
-                    ),
-                    *_profile_precision.policy_params(),
-                )
-            )
-        params.append(click.Option(("--description",), help="Replace the display description."))
-        params.append(
-            click.Option(
-                ("--dry-run",), is_flag=True, help="Print proposed TOML diff; write nothing."
-            )
-        )
-        return params
 
     @click.group("preset", no_args_is_help=True)
     def group():
@@ -243,15 +257,9 @@ def build(kind):
     def _setter(name):
         return f"pyrite {kind.table} set {name}" if kind is PHYSICS else None
 
-    def _error(exc, name):
-        setter = _setter(name)
-        return (setter and _profile_shared.coupled_error(exc, setter)) or CLIError(str(exc))
-
     def create(name, source, dry_run, emission=None, description=None, sampling=None, **values):
-        changes = updates(values, emission)
-        sampling = _sampling_changes(sampling, values, changes) if kind is NUMERICS else None
-        try:
-            original, document = _catalog_io.catalog_text()
+        changes, sampling = _setting_changes(kind, fields, values, emission, sampling)
+        with _edit_catalog(kind) as (original, document):
             config_presets.create_preset(
                 document,
                 kind,
@@ -261,25 +269,19 @@ def build(kind):
                 description=description,
                 sampling=sampling,
             )
-        except (OSError, ValueError, ParseError) as exc:
-            raise CLIError(str(exc)) from None
         origin = f" from {source}" if source else ""
         return write(document, original, dry_run, f"created {noun} {name}{origin}")
 
     def set_(name, dry_run, emission=None, description=None, sampling=None, **values):
-        changes = updates(values, emission)
-        sampling = _sampling_changes(sampling, values, changes) if kind is NUMERICS else None
+        changes, sampling = _setting_changes(kind, fields, values, emission, sampling)
         if not changes and description is None and sampling is None:
             raise click.UsageError("provide at least one setting option")
-        try:
-            _catalog_io.require_writable_object(kind.table, name)
-            original, document = _catalog_io.catalog_text()
+        setter = _setter(name)
+        with _edit_catalog(kind, writable_name=name, setter=setter) as (original, document):
             config_presets.set_preset(
                 document, kind, name, values=changes, description=description, sampling=sampling
             )
-        except (OSError, ValueError, ParseError) as exc:
-            raise _error(exc, name) from None
-        return write(document, original, dry_run, f"updated {noun} {name}", setter=_setter(name))
+        return write(document, original, dry_run, f"updated {noun} {name}", setter=setter)
 
     group.add_command(
         click.Command(
@@ -292,7 +294,7 @@ def build(kind):
                     shell_complete=complete,
                     help="Clone SOURCE's fields; options then override them.",
                 ),
-                *setting_params(),
+                *_setting_params(kind),
             ],
             callback=create,
             help=(
@@ -304,7 +306,7 @@ def build(kind):
     group.add_command(
         click.Command(
             "set",
-            params=[click.Argument(("name",), shell_complete=complete), *setting_params()],
+            params=[click.Argument(("name",), shell_complete=complete), *_setting_params(kind)],
             callback=set_,
             help=(
                 "Set fields of user preset NAME; affects every referencing profile. "
@@ -322,13 +324,10 @@ def build(kind):
     def reset_command(name, selected, dry_run):
         """Return selected fields, or all fields, of NAME to built-in defaults."""
         keys = tuple(dict.fromkeys(fields.get(field, field) for field in selected))
-        try:
-            _catalog_io.require_writable_object(kind.table, name)
-            original, document = _catalog_io.catalog_text()
+        setter = _setter(name)
+        with _edit_catalog(kind, writable_name=name, setter=setter) as (original, document):
             config_presets.reset_preset(document, kind, name, keys)
-        except (OSError, ValueError, ParseError) as exc:
-            raise _error(exc, name) from None
-        return write(document, original, dry_run, f"reset {noun} {name}", setter=_setter(name))
+        return write(document, original, dry_run, f"reset {noun} {name}", setter=setter)
 
     @group.command("validate")
     @click.argument("name", shell_complete=complete)
@@ -348,12 +347,8 @@ def build(kind):
     @click.option("--dry-run", is_flag=True, help="Print proposed TOML diff; write nothing.")
     def rename_command(name, new_name, dry_run):
         """Rename user preset NAME and update every referencing profile atomically."""
-        try:
-            _catalog_io.require_writable_object(kind.table, name)
-            original, document = _catalog_io.catalog_text()
+        with _edit_catalog(kind, writable_name=name) as (original, document):
             config_presets.rename_preset(document, kind, name, new_name)
-        except (OSError, ValueError, ParseError) as exc:
-            raise CLIError(str(exc)) from None
         return write(document, original, dry_run, f"renamed {noun} {name} to {new_name}")
 
     @group.command("delete")
@@ -362,12 +357,8 @@ def build(kind):
     @click.option("--dry-run", is_flag=True, help="Print proposed TOML diff; delete nothing.")
     def delete_command(name, yes, dry_run):
         """Delete an unreferenced user preset; irreversible."""
-        try:
-            _catalog_io.require_writable_object(kind.table, name)
-            original, document = _catalog_io.catalog_text()
+        with _edit_catalog(kind, writable_name=name) as (original, document):
             config_presets.delete_preset(document, kind, name)
-        except (OSError, ValueError, ParseError) as exc:
-            raise CLIError(str(exc)) from None
         if dry_run:
             return write(document, original, True, "")
         if not yes:
@@ -390,13 +381,10 @@ def build(kind):
         then removed. Multi-value trial-count grids are sweep axes and stay
         on PROFILE.
         """
-        try:
-            original, document = _catalog_io.catalog_text()
+        with _edit_catalog(kind) as (original, document):
             moved = config_presets.adopt_profile(
                 document, kind, profile_name, name, description=description
             )
-        except (OSError, ValueError, ParseError) as exc:
-            raise CLIError(str(exc)) from None
         confirm_standard(profile_name, f"adopt {noun} for", yes, dry_run)
         moved_fields = ", ".join(moved) or "preset values"
         return write(

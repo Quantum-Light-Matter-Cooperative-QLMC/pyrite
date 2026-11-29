@@ -178,14 +178,34 @@ def _radon_cc(visitor_cls: Any) -> Callable[[ast.AST], int]:
     return cc_of
 
 
-def scan(root: Path, scope: str = "src", *, maintainability: bool = True) -> Scan:
-    """Scan one scope of a checkout with Radon; parse failures are recorded, not raised."""
-    _, visitor_cls, mi_visit = radon_modules()
-    cc_of = _radon_cc(visitor_cls)
+def _scan_root(root: Path, scope: str, subsystem: str | None) -> Path:
     scope_root = root / SCOPES[scope]
     if not scope_root.is_dir():
         raise ComplexityToolError(f"scope {scope!r} root {scope_root} does not exist")
-    result = Scan(scope=SCOPES[scope].as_posix())
+    if subsystem is None:
+        return scope_root
+    relative = Path(subsystem)
+    if not relative.parts or relative.is_absolute() or ".." in relative.parts:
+        raise ComplexityToolError("--subsystem requires a subdirectory relative to --scope")
+    selected = scope_root / relative
+    resolved_scope = scope_root.resolve()
+    resolved = selected.resolve() if selected.is_dir() else None
+    if resolved is None or not resolved.is_relative_to(resolved_scope):
+        raise ComplexityToolError(f"--subsystem {subsystem!r} is not a directory inside {scope!r}")
+    resolved_parts = resolved.relative_to(resolved_scope).parts
+    if EXCLUDED_PARTS.intersection((*relative.parts, *resolved_parts)):
+        raise ComplexityToolError(f"--subsystem {subsystem!r} is excluded from complexity scans")
+    return selected
+
+
+def scan(
+    root: Path, scope: str = "src", *, maintainability: bool = True, subsystem: str | None = None
+) -> Scan:
+    """Scan one scope of a checkout with Radon; parse failures are recorded, not raised."""
+    _, visitor_cls, mi_visit = radon_modules()
+    cc_of = _radon_cc(visitor_cls)
+    scope_root = _scan_root(root, scope, subsystem)
+    result = Scan(scope=scope_root.relative_to(root).as_posix())
     for source_path in iter_sources(scope_root):
         rel = source_path.relative_to(root).as_posix()
         try:
@@ -510,6 +530,7 @@ def run(
     root: Path,
     *,
     scope: str = "src",
+    subsystem: str | None = None,
     check: bool = False,
     write: bool = False,
     as_json: bool = False,
@@ -520,12 +541,22 @@ def run(
     suggest: bool = False,
 ) -> int:
     """Execute one ``pyrite-dev complexity`` invocation; return its exit status."""
-    _validate_report_mode(metric, suggest=suggest, gate=check or write)
+    gate = check or write
+    _validate_report_mode(metric, suggest=suggest, gate=gate)
     radon_version = radon_modules()[0]
     baseline_path = root / (baseline or BASELINE_PATH)
-    if (check or write) and scope != "src":
+    if gate and scope != "src":
         raise ComplexityToolError("the ratchet covers --scope src only; tests are report-only")
-    current = scan(root, scope, maintainability=not (check or write) and metric != "cognitive")
+    if gate and subsystem is not None:
+        raise ComplexityToolError(
+            "--subsystem is report-only; use the full source scope for the ratchet"
+        )
+    current = scan(
+        root,
+        scope,
+        subsystem=subsystem,
+        maintainability=not gate and metric != "cognitive",
+    )
     if write:
         changes = write_baseline(baseline_path, current, radon_version)
         print(f"wrote {baseline_path.relative_to(root)} ({len(current.hotspots())} hotspots)")

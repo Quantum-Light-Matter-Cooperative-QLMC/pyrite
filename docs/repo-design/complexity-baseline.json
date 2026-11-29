@@ -83,13 +83,8 @@
     },
     {
       "path": "src/pyrite/checkpoints/recompute.py",
-      "name": "rebrem_checkpoints",
-      "cc": 38
-    },
-    {
-      "path": "src/pyrite/checkpoints/recompute.py",
-      "name": "recxr_checkpoints",
-      "cc": 28
+      "name": "_recompute_checkpoints",
+      "cc": 22
     },
     {
       "path": "src/pyrite/checkpoints/recompute_defaults.py",
@@ -183,11 +178,6 @@
     },
     {
       "path": "src/pyrite/execution/dask.py",
-      "name": "DaskExecutor.execute",
-      "cc": 33
-    },
-    {
-      "path": "src/pyrite/execution/dask.py",
       "name": "_worker_run_unit",
       "cc": 27
     },
@@ -199,7 +189,7 @@
     {
       "path": "src/pyrite/execution/slurm.py",
       "name": "SlurmArrayExecutor._execute_staged",
-      "cc": 37
+      "cc": 25
     },
     {
       "path": "src/pyrite/execution/slurm_worker.py",
@@ -583,17 +573,12 @@
     {
       "path": "src/pyrite/plots/mpl/interactive.py",
       "name": "browse_plotly",
-      "cc": 32
+      "cc": 22
     },
     {
       "path": "src/pyrite/plots/mpl/sweeps.py",
       "name": "_value_heatmap",
       "cc": 39
-    },
-    {
-      "path": "src/pyrite/plots/mpl/sweeps.py",
-      "name": "facet_metric",
-      "cc": 26
     },
     {
       "path": "src/pyrite/plots/mpl/trajectories.py",
@@ -654,11 +639,6 @@
       "path": "src/pyrite/remote/transport.py",
       "name": "_sync_entries",
       "cc": 22
-    },
-    {
-      "path": "src/pyrite/remote/viewer.py",
-      "name": "_live_status",
-      "cc": 28
     },
     {
       "path": "src/pyrite/results/selection.py",

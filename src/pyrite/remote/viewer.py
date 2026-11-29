@@ -491,6 +491,58 @@ def _pull_attached_progress(jobid, sections):
     print(f"\nPARTIAL PULL COMPLETE · job {jobid} · {len(stems)} checkpoint(s)")
 
 
+def _render_attach_snapshot(jobid, sections, refresh, controls, *, keys_active, tty):
+    frame = (
+        _attach_header(
+            refresh,
+            armed=controls.armed_action or False,
+            cancel_hint=keys_active,
+            frozen=controls.frozen,
+        )
+        + "\n\n"
+        + presentation.style_states(presentation.format_job_status(sections, controls.detail))
+    )
+    render_frame(frame, tty=tty)
+    if not controls.pull_requested:
+        return
+    controls.pull_requested = False
+    try:
+        _pull_attached_progress(jobid, sections)
+    except (SystemExit, ValueError) as error:
+        print(f"\nPARTIAL PULL FAILED · job {jobid}\n  {error}")
+
+
+def _close_status_stream(stream):
+    close = getattr(stream, "close", None)
+    if close is not None:
+        close()
+
+
+def _finish_attachment(jobid, job_state, *, cancelled, broken):
+    if cancelled:
+        try:
+            lifecycle._stop_jobid(jobid)
+        except SystemExit as error:
+            print(f"\nJOB {jobid} · CANCEL REQUEST FAILED\n  {error}")
+        else:
+            print(
+                f"\nJOB {jobid} · CANCELLED BY USER\n  Verify  pyrite remote job status {jobid} -vv"
+            )
+        return False
+    if broken:
+        print(
+            f"\nJOB {jobid} · CHAIN STALLED\n"
+            "  No live SLURM allocation for ~30 s; recorded state is not terminal.\n"
+            f"  Inspect  pyrite remote job status {jobid} -vv\n"
+            f"  Logs     pyrite remote job logs {jobid}"
+        )
+        return False
+    print(
+        f"\nJOB {jobid} · FINISHED\n  State   {job_state}\n  Inspect pyrite remote job status {jobid} -vv"
+    )
+    return True
+
+
 def _live_status(jobid, detail):
     """Re-render ``status <jobid>`` at ``detail`` each poll until the job is terminal.
 
@@ -533,32 +585,18 @@ def _live_status(jobid, detail):
                 detail = controls.detail
                 if restart_requested:
                     remote = _status_remote_command(scripts._job_assign(jobid), detail)
-                if controls.frozen and was_frozen:
-                    # Keep draining SSH snapshots, but do not touch the terminal.
+                if controls.frozen:
                     missed = 0
-                    continue
+                    if was_frozen:
+                        # Drain snapshots without redrawing a frozen terminal.
+                        continue
 
-                frame = (
-                    _attach_header(
-                        refresh,
-                        armed=controls.armed_action or False,
-                        cancel_hint=keys.active,
-                        frozen=controls.frozen,
-                    )
-                    + "\n\n"
-                    + presentation.style_states(presentation.format_job_status(sections, detail))
+                _render_attach_snapshot(
+                    jobid, sections, refresh, controls, keys_active=keys.active, tty=tty
                 )
-                render_frame(frame, tty=tty)
-                if controls.pull_requested:
-                    controls.pull_requested = False
-                    try:
-                        _pull_attached_progress(jobid, sections)
-                    except (SystemExit, ValueError) as error:
-                        print(f"\nPARTIAL PULL FAILED · job {jobid}\n  {error}")
                 if controls.cancelled or restart_requested:
                     break
                 if controls.frozen:
-                    missed = 0
                     continue
                 if _is_terminal_state(state_):
                     break
@@ -570,40 +608,15 @@ def _live_status(jobid, detail):
                 break
             if not controls.frozen and _is_terminal_state(state_):
                 break
-            close = getattr(stream, "close", None)
-            if close is not None:
-                close()
+            _close_status_stream(stream)
             stream = None
     except KeyboardInterrupt:
         _disconnect_hint(jobid)
         return False
     finally:
         keys.stop()
-        close = getattr(stream, "close", None)
-        if close is not None:
-            close()
-    if controls.cancelled:
-        try:
-            lifecycle._stop_jobid(jobid)
-        except SystemExit as error:
-            print(f"\nJOB {jobid} · CANCEL REQUEST FAILED\n  {error}")
-        else:
-            print(
-                f"\nJOB {jobid} · CANCELLED BY USER\n  Verify  pyrite remote job status {jobid} -vv"
-            )
-        return False
-    if broken:
-        print(
-            f"\nJOB {jobid} · CHAIN STALLED\n"
-            "  No live SLURM allocation for ~30 s; recorded state is not terminal.\n"
-            f"  Inspect  pyrite remote job status {jobid} -vv\n"
-            f"  Logs     pyrite remote job logs {jobid}"
-        )
-        return False
-    print(
-        f"\nJOB {jobid} · FINISHED\n  State   {state_}\n  Inspect pyrite remote job status {jobid} -vv"
-    )
-    return True
+        _close_status_stream(stream)
+    return _finish_attachment(jobid, state_, cancelled=controls.cancelled, broken=broken)
 
 
 def attach(jobid=None, detail=0):

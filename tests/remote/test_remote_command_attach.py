@@ -164,10 +164,14 @@ def test_attach_verbosity_key_cycles_restarts_stream_and_wraps(monkeypatch):
     done = _status_output("done now", squeue_state="NOT_QUEUED")
     streams = iter([[running], [running], [detailed, detailed], [done]])
     commands = []
+    closed = []
 
     def status_stream(command):
         commands.append(command)
-        return iter(next(streams))
+        try:
+            yield from next(streams)
+        finally:
+            closed.append(command)
 
     monkeypatch.setattr(viewer, "_status_stream", status_stream)
     fake_keys = _FakeKeyListener([["v"], ["v"], [], ["v"], []])
@@ -178,6 +182,7 @@ def test_attach_verbosity_key_cycles_restarts_stream_and_wraps(monkeypatch):
     assert remote.attach("20260101-000000") is True
 
     assert len(commands) == 4
+    assert closed == commands
     assert "tail -c 32768" not in commands[0]
     assert "tail -c 32768" not in commands[1]
     assert 'tail -c 32768 "$D/log"' in commands[2]

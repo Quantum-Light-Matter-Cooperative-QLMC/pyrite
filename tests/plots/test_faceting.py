@@ -110,3 +110,26 @@ def test_facet_metric_bad_column_returns_none():
     from pyrite.plots import facet_metric
 
     assert facet_metric(_results(), Settings(), x="not_a_knob") is None
+
+
+def test_facet_metric_reduces_unplotted_knobs_within_each_cell():
+    import matplotlib.pyplot as plt
+
+    from pyrite.plots import facet_metric
+
+    results = _results()
+    for records in results.values():
+        record = records[30.0]
+        record["eta"] = 2.0 + record["case"]["tilt_deg"] / 10.0
+
+    fig = facet_metric(results, Settings(), y="eta", row="crystal", reduce="mean", logx=True)
+    try:
+        assert [ax.get_title() for ax in fig.axes] == ["crystal=hopg", "crystal=silicon"]
+        for ax in fig.axes:
+            (line,) = ax.get_lines()
+            assert line.get_label() == "E0_keV=30"
+            np.testing.assert_array_equal(line.get_xdata(), [1000.0, 10000.0])
+            np.testing.assert_array_equal(line.get_ydata(), [3.5, 3.5])
+            assert ax.get_xscale() == "log"
+    finally:
+        plt.close(fig)

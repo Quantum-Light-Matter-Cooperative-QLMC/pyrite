@@ -7,6 +7,7 @@ import json
 import pickle
 import time
 from pathlib import Path
+from types import SimpleNamespace
 from typing import Any
 
 import numpy as np
@@ -616,6 +617,39 @@ def test_rebrem_checkpoints_enumerates_pkls_and_passes_params(monkeypatch, tmp_p
     )
     assert [Path(p).name for p, _ in calls] == ["MoS2"]
     assert calls[0][1]["only_nonfinite"] is False
+
+
+@pytest.mark.parametrize(
+    ("driver", "worker"),
+    [
+        ("rebrem_checkpoints", "repair_checkpoint"),
+        ("recxr_checkpoints", "recxr_checkpoint"),
+    ],
+)
+def test_recompute_shares_deadline_and_reports_each_checkpoint(
+    monkeypatch, tmp_path, driver, worker
+):
+    clock = iter([100.0, 110.0, 165.0])
+    monkeypatch.setattr(recompute, "time", SimpleNamespace(monotonic=lambda: next(clock)))
+    calls = []
+
+    def repair(path, *, max_seconds, status, **kwargs):
+        calls.append((Path(path).stem, max_seconds))
+        status["complete"] = max_seconds > 0
+        return {}
+
+    monkeypatch.setattr(recompute, worker, repair)
+    summary = {}
+    with pytest.raises(SystemExit) as paused:
+        getattr(recompute, driver)(
+            materials=["hopg", "hbn"],
+            checkpoint_dir=tmp_path,
+            max_minutes=1,
+            summary_status=summary,
+        )
+    assert paused.value.code == 75
+    assert calls == [("hopg", 50.0), ("hbn", 0.0)]
+    assert summary == {"hopg": {"complete": True}, "hbn": {"complete": False}}
 
 
 def test_rebrem_profile_defaults_match_for_explicit_materials_and_all(monkeypatch, tmp_path):

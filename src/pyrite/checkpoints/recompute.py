@@ -62,6 +62,133 @@ def _progress_callback(progress_file, stem, latest, progress_timer, write_progre
     return _on_progress
 
 
+def _recompute_checkpoints(
+    recompute,
+    prepare,
+    *,
+    materials,
+    checkpoint_dir,
+    catalog_profile,
+    require_identity,
+    save_every,
+    progress_file,
+    max_minutes,
+    summary_status,
+):
+    """Drive discovery, deadline and progress for both checkpoint datasets."""
+    ckpt_dir = output_dir("checkpoints") if checkpoint_dir is None else Path(checkpoint_dir)
+    if materials:
+        paths = [checkpoint_path_for(m, str(ckpt_dir)) for m in materials]
+    else:
+        paths = [
+            checkpoint_path_for(stem, str(ckpt_dir))
+            for stem in _checkpoint_store.discover(ckpt_dir)
+        ]
+        if not paths:
+            print(f"no checkpoints in {ckpt_dir}")
+            return {}
+    if progress_file is not None and len(paths) != 1:
+        raise SystemExit("progress_file needs exactly one material")
+    deadline = None if max_minutes is None else time.monotonic() + max_minutes * 60
+    incomplete = False
+    out = {}
+    for path in paths:
+        stem = Path(path).stem if str(path).endswith(".pkl") else Path(path).name
+        print(f"== {stem} ==")
+        from .recompute_defaults import dataset_context
+
+        context = dataset_context(
+            path, catalog_profile=catalog_profile, require_identity=require_identity
+        )
+        options = prepare(context, context.identified or require_identity)
+        kw = {}
+        if progress_file is not None:
+            latest = {"total_cases": 0, "cached_cases": 0, "completed_new_cases": 0}
+            progress_timer = _ProgressTimer(progress_file)
+
+            kw["on_progress"] = _progress_callback(
+                progress_file, stem, latest, progress_timer, _write_progress_record
+            )
+            _write_progress_record(
+                progress_file,
+                material=stem,
+                state="running",
+                **latest,
+                **progress_timer.snapshot(),
+            )
+        max_seconds = None if deadline is None else max(0.0, deadline - time.monotonic())
+        status = {}
+        try:
+            if progress_file is not None:
+                progress_timer.start()
+            out[stem] = recompute(
+                path,
+                save_every=save_every,
+                max_seconds=max_seconds,
+                status=status,
+                **options,
+                **kw,
+            )
+        except BaseException as exc:
+            status["complete"] = False
+            status["error"] = str(exc) or type(exc).__name__
+            if progress_file is not None:
+                _write_progress_record(
+                    progress_file,
+                    material=stem,
+                    state="failed",
+                    **latest,
+                    **progress_timer.snapshot(completed_new_cases=latest["completed_new_cases"]),
+                )
+            raise
+        finally:
+            if summary_status is not None:
+                summary_status[stem] = dict(status)
+        complete = status.get("complete", True)
+        if progress_file is not None:
+            _write_progress_record(
+                progress_file,
+                material=stem,
+                state="done" if complete else "paused",
+                **latest,
+                **progress_timer.snapshot(completed_new_cases=latest["completed_new_cases"]),
+            )
+        incomplete |= not complete
+    if incomplete:
+        raise SystemExit(75)
+    return out
+
+
+def _apply_brem_profile_defaults(context, options):
+    import numpy as np
+
+    from .recompute_defaults import settings, sweep, uniform_bounds
+
+    options["profile_defaults"] = True
+    if options["ne_brem"] is None:
+        options["ne_brem"] = settings().n_electrons_brem
+    try:
+        profile_sweep = sweep(context.material, catalog_profile=context.catalog_profile)
+    except (KeyError, TypeError, ValueError):
+        # Derived stems have no catalog row. Keep their stored grid.
+        return
+    profile_brem = profile_sweep.energy_bins.brem
+    profile_grid = None if profile_brem is None else np.asarray(profile_brem, float)
+    if profile_grid is not None and profile_grid.size >= 2 and not is_uniform_grid(profile_grid):
+        # Use graded profile coordinates when no uniform override was supplied.
+        if all(options[key] is None for key in ("brem_start_eV", "brem_stop_eV", "brem_step_eV")):
+            options["brem_nodes"] = profile_grid
+        return
+    try:
+        profile_start, _profile_stop, profile_step = uniform_bounds(profile_grid)
+    except (TypeError, ValueError):
+        return
+    if options["brem_start_eV"] is None:
+        options["brem_start_eV"] = profile_start
+    if options["brem_step_eV"] is None:
+        options["brem_step_eV"] = profile_step
+
+
 def rebrem_checkpoints(
     materials=None,
     checkpoint_dir=None,
@@ -93,138 +220,32 @@ def rebrem_checkpoints(
     and a fresh ``status`` dict. If any material stops short of complete, the
     sweep raises ``SystemExit(75)`` after the loop so the chunked remote queue
     self-resubmits. ``max_minutes=None`` (local default) never raises."""
-    ckpt_dir = output_dir("checkpoints") if checkpoint_dir is None else Path(checkpoint_dir)
-    if materials:
-        paths = [checkpoint_path_for(m, str(ckpt_dir)) for m in materials]
-    else:
-        paths = [
-            checkpoint_path_for(stem, str(ckpt_dir))
-            for stem in _checkpoint_store.discover(ckpt_dir)
-        ]
-        if not paths:
-            print(f"no checkpoints in {ckpt_dir}")
-            return {}
-    if progress_file is not None and len(paths) != 1:
-        raise SystemExit("progress_file needs exactly one material")
-    deadline = None if max_minutes is None else time.monotonic() + max_minutes * 60
-    incomplete = False
-    out = {}
-    for path in paths:
-        stem = Path(path).stem if str(path).endswith(".pkl") else Path(path).name
-        print(f"== {stem} ==")
-        from .recompute_defaults import dataset_context
 
-        context = dataset_context(
-            path, catalog_profile=catalog_profile, require_identity=require_identity
-        )
-        use_profile_defaults = context.identified or require_identity
-        resolved_ne = ne_brem
-        resolved_start = brem_start_eV
-        resolved_step = brem_step_eV
-        resolved_nodes = None
+    def prepare(context, use_profile_defaults):
+        options = {
+            "only_nonfinite": not redo_all,
+            "ne_brem": ne_brem,
+            "brem_start_eV": brem_start_eV,
+            "brem_stop_eV": brem_stop_eV,
+            "brem_step_eV": brem_step_eV,
+            "brem_nodes": None,
+        }
         if use_profile_defaults:
-            import numpy as np
+            _apply_brem_profile_defaults(context, options)
+        return options
 
-            from .recompute_defaults import settings, sweep, uniform_bounds
-
-            if resolved_ne is None:
-                resolved_ne = settings().n_electrons_brem
-            try:
-                profile_sweep = sweep(context.material, catalog_profile=context.catalog_profile)
-            except (KeyError, TypeError, ValueError):
-                # Derived stems (for example ``*_blazed``) have no catalog row.
-                # Keep their stored grid while still applying profile Ne/provenance.
-                pass
-            else:
-                profile_brem = profile_sweep.energy_bins.brem
-                profile_grid = None if profile_brem is None else np.asarray(profile_brem, float)
-                if (
-                    profile_grid is not None
-                    and profile_grid.size >= 2
-                    and not is_uniform_grid(profile_grid)
-                ):
-                    # A graded profile continuum has no (start, stop, step) to
-                    # retune through. ``uniform_bounds`` raises on one, and that
-                    # raise used to land in the except branch above -- so the
-                    # profile grid was silently ignored and the record kept its
-                    # own. Retune onto the coordinates instead.
-                    if not any(
-                        value is not None for value in (brem_start_eV, brem_stop_eV, brem_step_eV)
-                    ):
-                        resolved_nodes = profile_grid
-                else:
-                    try:
-                        profile_start, _profile_stop, profile_step = uniform_bounds(profile_grid)
-                    except (TypeError, ValueError):
-                        pass
-                    else:
-                        if resolved_start is None:
-                            resolved_start = profile_start
-                        if resolved_step is None:
-                            resolved_step = profile_step
-        kw = {}
-        if progress_file is not None:
-            latest = {"total_cases": 0, "cached_cases": 0, "completed_new_cases": 0}
-            progress_timer = _ProgressTimer(progress_file)
-
-            kw["on_progress"] = _progress_callback(
-                progress_file, stem, latest, progress_timer, _write_progress_record
-            )
-            _write_progress_record(
-                progress_file,
-                material=stem,
-                state="running",
-                **latest,
-                **progress_timer.snapshot(),
-            )
-        max_seconds = None if deadline is None else max(0.0, deadline - time.monotonic())
-        status = {}
-        repair_options = {"profile_defaults": True} if use_profile_defaults else {}
-        try:
-            if progress_file is not None:
-                progress_timer.start()
-            out[stem] = repair_checkpoint(
-                path,
-                save_every=save_every,
-                only_nonfinite=not redo_all,
-                ne_brem=resolved_ne,
-                brem_start_eV=resolved_start,
-                brem_stop_eV=brem_stop_eV,
-                brem_step_eV=resolved_step,
-                brem_nodes=resolved_nodes,
-                max_seconds=max_seconds,
-                status=status,
-                **repair_options,
-                **kw,
-            )
-        except BaseException as exc:
-            status["complete"] = False
-            status["error"] = str(exc) or type(exc).__name__
-            if progress_file is not None:
-                _write_progress_record(
-                    progress_file,
-                    material=stem,
-                    state="failed",
-                    **latest,
-                    **progress_timer.snapshot(completed_new_cases=latest["completed_new_cases"]),
-                )
-            raise
-        finally:
-            if summary_status is not None:
-                summary_status[stem] = dict(status)
-        if progress_file is not None:
-            _write_progress_record(
-                progress_file,
-                material=stem,
-                state="done" if status.get("complete", True) else "paused",
-                **latest,
-                **progress_timer.snapshot(completed_new_cases=latest["completed_new_cases"]),
-            )
-        if not status.get("complete", True):
-            incomplete = True
-    if incomplete:
-        raise SystemExit(75)
-    return out
+    return _recompute_checkpoints(
+        repair_checkpoint,
+        prepare,
+        materials=materials,
+        checkpoint_dir=checkpoint_dir,
+        catalog_profile=catalog_profile,
+        require_identity=require_identity,
+        save_every=save_every,
+        progress_file=progress_file,
+        max_minutes=max_minutes,
+        summary_status=summary_status,
+    )
 
 
 def recxr_checkpoints(
@@ -254,106 +275,41 @@ def recxr_checkpoints(
     and a fresh ``status`` dict. If any material stops short of complete, the
     sweep raises ``SystemExit(75)`` after the loop so the chunked remote queue
     self-resubmits. ``max_minutes=None`` (local default) never raises."""
-    ckpt_dir = output_dir("checkpoints") if checkpoint_dir is None else Path(checkpoint_dir)
-    if materials:
-        paths = [checkpoint_path_for(m, str(ckpt_dir)) for m in materials]
-    else:
-        paths = [
-            checkpoint_path_for(stem, str(ckpt_dir))
-            for stem in _checkpoint_store.discover(ckpt_dir)
-        ]
-        if not paths:
-            print(f"no checkpoints in {ckpt_dir}")
-            return {}
-    if progress_file is not None and len(paths) != 1:
-        raise SystemExit("progress_file needs exactly one material")
-    deadline = None if max_minutes is None else time.monotonic() + max_minutes * 60
-    incomplete = False
-    out = {}
-    for path in paths:
-        stem = Path(path).stem if str(path).endswith(".pkl") else Path(path).name
-        print(f"== {stem} ==")
-        from .recompute_defaults import dataset_context
 
-        context = dataset_context(
-            path, catalog_profile=catalog_profile, require_identity=require_identity
-        )
+    def prepare(context, use_profile_defaults):
         resolved_ne = cxr_ne
-        use_profile_defaults = context.identified or require_identity
         if use_profile_defaults and resolved_ne is None:
             from .recompute_defaults import settings
 
             resolved_ne = settings().n_electrons
-        kw = {}
-        if progress_file is not None:
-            latest = {"total_cases": 0, "cached_cases": 0, "completed_new_cases": 0}
-            progress_timer = _ProgressTimer(progress_file)
-
-            kw["on_progress"] = _progress_callback(
-                progress_file, stem, latest, progress_timer, _write_progress_record
-            )
-            _write_progress_record(
-                progress_file,
-                material=stem,
-                state="running",
-                **latest,
-                **progress_timer.snapshot(),
-            )
-        max_seconds = None if deadline is None else max(0.0, deadline - time.monotonic())
-        status = {}
-        recompute_options = {
+        options = {
+            "material": context.material,
             "cxr_ne": resolved_ne,
             "line_step_eV": line_step_eV,
             "from_config": from_config,
             "redo_all": redo_all,
         }
         if cxr_start_eV is not None:
-            recompute_options["cxr_start_eV"] = cxr_start_eV
+            options["cxr_start_eV"] = cxr_start_eV
         if line_stop_eV is not None:
-            recompute_options["line_stop_eV"] = line_stop_eV
+            options["line_stop_eV"] = line_stop_eV
         if use_profile_defaults:
-            recompute_options["profile_defaults"] = True
-            recompute_options["catalog_profile"] = context.catalog_profile
-        try:
-            if progress_file is not None:
-                progress_timer.start()
-            out[stem] = recxr_checkpoint(
-                path,
-                material=context.material,
-                save_every=save_every,
-                max_seconds=max_seconds,
-                status=status,
-                **recompute_options,
-                **kw,
-            )
-        except BaseException as exc:
-            status["complete"] = False
-            status["error"] = str(exc) or type(exc).__name__
-            if progress_file is not None:
-                _write_progress_record(
-                    progress_file,
-                    material=stem,
-                    state="failed",
-                    **latest,
-                    **progress_timer.snapshot(completed_new_cases=latest["completed_new_cases"]),
-                )
-            raise
-        finally:
-            if summary_status is not None:
-                summary_status[stem] = dict(status)
-        if progress_file is not None:
-            _write_progress_record(
-                progress_file,
-                material=stem,
-                state="done" if status.get("complete", True) else "paused",
-                **latest,
-                **progress_timer.snapshot(completed_new_cases=latest["completed_new_cases"]),
-            )
-        if not status.get("complete", True):
-            incomplete = True
-    if incomplete:
-        raise SystemExit(75)
-    return out
+            options["profile_defaults"] = True
+            options["catalog_profile"] = context.catalog_profile
+        return options
+
+    return _recompute_checkpoints(
+        recxr_checkpoint,
+        prepare,
+        materials=materials,
+        checkpoint_dir=checkpoint_dir,
+        catalog_profile=catalog_profile,
+        require_identity=require_identity,
+        save_every=save_every,
+        progress_file=progress_file,
+        max_minutes=max_minutes,
+        summary_status=summary_status,
+    )
 
 
 # ---- brem-only repair --------------------------------------------------------
