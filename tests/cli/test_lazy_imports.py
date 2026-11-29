@@ -78,7 +78,7 @@ def test_python315_help_and_list_defer_implementation(args, forbidden):
 def test_material_catalog_works_with_selective_imports():
     # Global lazy_imports=all previously failed in Gemmi's extension exports.
     # Exercise the real catalog, including crystal construction, in normal mode.
-    _probe("material", "list")
+    _assert_unloaded(_probe("material", "list"), ("pyrite.materials.authoring",))
 
 
 def test_remote_facade_resolves_original_objects():

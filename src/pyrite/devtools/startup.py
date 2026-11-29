@@ -193,23 +193,44 @@ def benchmark(
 def run(args) -> None:
     """Render the developer benchmark as a table or one JSON value."""
     try:
-        report = benchmark(
-            repeats=args.repeats,
-            cache=args.cache,
-            profile=args.profile,
-            backend=getattr(args, "backend", "cpu"),
-        )
+        workload = getattr(args, "workload", "simulation")
+        trace_dir = getattr(args, "trace_dir", None)
+        backend = getattr(args, "backend", "cpu")
+        if workload == "simulation":
+            if trace_dir is not None:
+                raise ValueError("--trace-dir is only for cli and worker-startup workloads")
+            report = benchmark(
+                repeats=args.repeats,
+                cache=args.cache,
+                profile=args.profile,
+                backend=backend,
+            )
+        else:
+            from .startup_probes import benchmark_probes
+
+            if args.profile is not None or args.cache != "warm" or backend != "cpu":
+                raise ValueError(
+                    "probe workloads do not accept simulation cache, profile or backend options"
+                )
+            report = benchmark_probes(workload, repeats=args.repeats, trace_dir=trace_dir)
     except subprocess.CalledProcessError as exc:
         if exc.stderr:
-            print(exc.stderr, end="", file=sys.stderr)
+            message = (
+                exc.stderr.decode(errors="replace") if isinstance(exc.stderr, bytes) else exc.stderr
+            )
+            print(message, end="", file=sys.stderr)
         raise SystemExit(exc.returncode) from exc
-    except (OSError, ValueError, RuntimeError) as exc:
+    except (OSError, ValueError, RuntimeError, subprocess.TimeoutExpired) as exc:
         print(f"startup benchmark failed: {exc}", file=sys.stderr)
         raise SystemExit(1) from exc
     except KeyboardInterrupt:
         raise SystemExit(130) from None
     if args.json:
         print(json.dumps(report))
+        return
+    if workload != "simulation":
+        for name, timing in report["probes"].items():
+            print(f"{name:28} {timing['median_s'] * 1000:8.1f} ms")
         return
     print(
         f"{report['backend'].upper()} startup; JIT caches {args.cache}; "

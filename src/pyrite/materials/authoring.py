@@ -21,6 +21,8 @@ from .._units import _scalar_quantity, reject_quantity
 from .._util.hashing import canonical_json_digest
 from .._util.spec_defaults import UNSET, _Unset
 from ._catalog_decode import _Errors
+from ._composition_density import _density as _density
+from ._composition_density import _supported as _supported
 from ._parse import _parse_crystals, _parse_media
 from ._schema import MaterialConfigError, MediumSpec
 from ._transport_data import TRANSPORT_ELEMENTS
@@ -116,15 +118,6 @@ def _semantic(owner: str, name: str, numeric: Any, semantic: object) -> Any:
     )
 
 
-def _supported(elements: Mapping[str, float]) -> None:
-    unsupported = sorted(set(elements) - set(TRANSPORT_ELEMENTS))
-    if unsupported:
-        raise ValueError(
-            f"unsupported transport elements: {', '.join(unsupported)}; "
-            f"supported: {', '.join(sorted(TRANSPORT_ELEMENTS))}"
-        )
-
-
 def _formula(formula: str) -> dict[str, float]:
     if not isinstance(formula, str) or not formula:
         raise ValueError("formula must be a nonempty ASCII formula, e.g. Si or Al2O3")
@@ -155,11 +148,6 @@ def _weights(values: Mapping[str, float], field: str, *, fractions: bool) -> dic
     if fractions and not math.isclose(math.fsum(out.values()), 1.0, rel_tol=0, abs_tol=1e-8):
         raise ValueError(f"{field} must sum to 1; use atom_counts for stoichiometric ratios")
     return out
-
-
-def _density(composition: tuple[tuple[str, float], ...]) -> float:
-    _supported(dict(composition))
-    return math.fsum(n * TRANSPORT_ELEMENTS[e]["A"] for e, n in composition) / (Avogadro * 1e-24)
 
 
 def _definition(

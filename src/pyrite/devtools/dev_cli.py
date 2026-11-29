@@ -935,6 +935,17 @@ def build_parser(prog_name: str = "pyrite-dev") -> argparse.ArgumentParser:
         default="cpu",
         help="simulation backend; cuda also isolates CuPy caches in cold mode (default: cpu)",
     )
+    startup.add_argument(
+        "--workload",
+        choices=("simulation", "cli", "worker-startup"),
+        default="simulation",
+        help="benchmark the README simulation, lightweight CLI, or fresh worker initialization",
+    )
+    startup.add_argument(
+        "--trace-dir",
+        type=Path,
+        help="save separate importtime traces for CLI or worker-startup probes",
+    )
     startup.add_argument("--json", action="store_true", help="emit one JSON benchmark report")
     startup.add_argument(
         "--profile",

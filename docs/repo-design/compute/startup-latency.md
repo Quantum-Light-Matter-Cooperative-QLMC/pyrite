@@ -44,6 +44,38 @@ within the child process. Diagnostics use stderr; runtime failures exit 1,
 invalid arguments exit 2, and interruptions exit 130. Samples with inconsistent
 identities or spectrum hashes fail the benchmark.
 
+## CLI and worker-entry probes (#1547)
+
+The scientific benchmark remains the default. For fresh-interpreter CLI and
+worker entry points (wall time includes interpreter launch), use:
+
+```bash
+pyrite-dev startup --workload cli --repeats 30 --json \
+  --trace-dir /tmp/pyrite-cli-traces > /tmp/pyrite-cli.json
+pyrite-dev startup --workload worker-startup --repeats 10 --json \
+  --trace-dir /tmp/pyrite-worker-traces > /tmp/pyrite-worker.json
+```
+
+The trace directories must not already exist. Each probe has an unmeasured
+warm-up, independent subprocess samples, and an optional separate importtime
+trace. Reports include sample timings and output hashes. Nonzero exits and
+changing stdout/stderr fail the benchmark. CLI probes inherit configuration;
+worker probes pin the CPU backend and single-thread BLAS. Neither clears caches.
+The global `PYTHON_LAZY_IMPORTS` override is removed for these measurements.
+
+Worker probes measure the runner import and its real `_worker_init` in a fresh
+CPU process, plus the SLURM and optimization worker entry-module imports. They
+do not measure pool startup, payload serialization, IPC, or first-case runtime.
+Do not interpret their differences as end-to-end simulation speedups.
+
+Keep CLI metadata imports light on all supported Python versions. Prefer
+callback-local imports for costly implementations; use selective PEP 810 only
+where resolution has no mandatory side effects or submodule-name collisions.
+Preserve public re-export identity, pickled worker qualnames, catalog diagnostics,
+scientific identity and numerical results. Never globally enable lazy imports in
+production (Gemmi extension initialization was observed to fail in that mode).
+Use fresh-process import boundaries rather than timing thresholds in CI.
+
 ## Implementation
 
 Public scene construction defers execution imports. `campaign.model` loads
