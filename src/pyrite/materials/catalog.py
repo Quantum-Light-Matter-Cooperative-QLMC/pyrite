@@ -472,10 +472,14 @@ def _refresh_default_catalog(catalog: MaterialCatalog) -> None:
                 labels.update({key: spec.label for key, spec in catalog.materials.items()})
         crystal_module = sys.modules.get("pyrite.materials.crystal")
         if crystal_module is not None:
-            registry = vars(crystal_module)["CRYSTALS"]
-            registry.clear()
-            registry.update(crystal_module.load_crystals(catalog))
-            vars(crystal_module)["_RECIP_BASIS_CACHE"].clear()
+            registry = vars(crystal_module).get("CRYSTALS")
+            if registry is not None:
+                projected = crystal_module.load_crystals(catalog)
+                registry.clear()
+                registry.update(projected)
+            basis_cache = vars(crystal_module).get("_RECIP_BASIS_CACHE")
+            if basis_cache is not None:
+                basis_cache.clear()
 
 
 __all__ = [

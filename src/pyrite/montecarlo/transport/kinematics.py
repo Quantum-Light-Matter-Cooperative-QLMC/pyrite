@@ -5,7 +5,6 @@ from typing import Any
 
 import numpy as np
 from numba import float64, int64, njit, uint64
-from scipy.special import ndtri
 
 # Speed of light in transport-clock units: the electron clock sum(L/beta) is in
 # Angstrom (c=1), so a longitudinal bunch length in fs converts via
@@ -308,4 +307,6 @@ def counter_normals(root, n_electrons, n_draws, *, start=0):
 
     Validation: beam-phase-space-injection, longitudinal-bunch-sampling
     """
+    from scipy.special import ndtri
+
     return ndtri(counter_uniforms(root, n_electrons, n_draws, start=start))

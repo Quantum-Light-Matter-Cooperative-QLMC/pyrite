@@ -11,10 +11,9 @@ from functools import lru_cache
 from pathlib import Path
 
 import numpy as np
-import xraydb
-from scipy.optimize import brentq
 
 from ... import DATA_DIR
+from ...materials.atomic import _atomic_number
 from ..shell_configuration import AtomicShell
 
 CONDUCTION_BAND_PATH = DATA_DIR / "conduction_band.toml"
@@ -87,7 +86,7 @@ def _parse_conduction_bands(data: bytes, source: str) -> dict[str, ConductionBan
     bands = {}
     for key, entry in table.items():
         try:
-            formula = {xraydb.atomic_number(el): float(n) for el, n in entry["formula"].items()}
+            formula = {_atomic_number(el): float(n) for el, n in entry["formula"].items()}
             band = ConductionBand(
                 float(entry["electrons_per_formula"]),
                 float(entry["resonance_eV"]),
@@ -131,6 +130,8 @@ def build_shell_oscillators(
 
     Validation: penelope-shell-oscillators
     """
+    from scipy.optimize import brentq
+
     if not composition or any(not count > 0.0 for count in composition.values()):
         raise ValueError("composition needs positive formula counts")
     if not all(np.isfinite(v) and v > 0.0 for v in (mean_excitation_eV, plasma_energy_eV)):
@@ -217,3 +218,12 @@ def build_shell_oscillators(
         source,
         tuple((item[1], item[4].label) for item in in_band),
     )
+
+
+def __getattr__(name: str):
+    """Preserve access to the database module without importing it at startup."""
+    if name == "xraydb":
+        import xraydb
+
+        return xraydb
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

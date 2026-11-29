@@ -2,10 +2,6 @@
 
 import tomlkit
 
-from pyrite.detectors.editing import _toml_value, merge_pixel_detector
-from pyrite.detectors.spec import Detector, PointDetector
-from pyrite.materials._beam_detector_parse import DETECTOR_KIND_KEY, POINT_DETECTOR_KIND
-
 from ._profile_document import clone_grid, existing_profile
 
 ACTIVE_DETECTOR_FIELDS = (
@@ -28,11 +24,15 @@ def physical_detector_row(profile):
 
 def is_point_detector(values):
     """Whether a scalar detector row declares ``kind = "point"`` (#624)."""
+    from pyrite.materials._beam_detector_parse import DETECTOR_KIND_KEY, POINT_DETECTOR_KIND
+
     return values.get(DETECTOR_KIND_KEY) == POINT_DETECTOR_KIND
 
 
 def _scalar_detector(values):
     """Build the scalar ``Detector`` a legacy detector row resolves to."""
+    from pyrite.detectors.spec import Detector, PointDetector
+
     angle = values.get("observation_angle_deg")
     if is_point_detector(values):
         return PointDetector(0.0 if angle is None else angle)
@@ -61,6 +61,8 @@ def set_physical_detector(
     acquisition axis (explicit edges, or min/max/bin width) replaces the other
     spelling, and ``mode = "expected"`` drops any realization seed.
     """
+    from pyrite.detectors.editing import _toml_value, merge_pixel_detector
+
     profile = existing_profile(document, name)
     table = own_physical_detector(profile)
     if table is None:
@@ -147,6 +149,8 @@ def profile_detector_slot(profile, identifier, *, create_physical=False):
 
 def migrate_profile_detectors(document, name):
     """Explicitly convert legacy declarations, preserving order and resolved defaults."""
+    from pyrite.detectors.spec import Detector
+
     profile = existing_profile(document, name)
     if "detectors" in profile:
         raise ValueError(f"profile {name!r} already uses a detector collection")

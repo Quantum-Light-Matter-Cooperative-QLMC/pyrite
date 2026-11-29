@@ -35,7 +35,6 @@ from itertools import product
 import numpy as np
 from scipy.constants import Avogadro
 
-from ...materials import CATALOG
 from ...materials._transport_data import TRANSPORT_ELEMENTS
 from ...materials.crystal import _direct_lattice_vectors
 from .._errors import TableNotFoundError
@@ -103,6 +102,8 @@ class ElementalSolid:
 
 
 def _crystal_key(key: str) -> str | None:
+    from ...materials import CATALOG
+
     if key in CATALOG.materials:
         key = CATALOG.material(key).crystal_key
     return key if key in CATALOG.crystals else None
@@ -124,6 +125,8 @@ def elemental_solid(key: str | None) -> ElementalSolid | None:
 
     Validation: elsepa-muffin-tin-inputs
     """
+    from ...materials import CATALOG
+
     crystal_key = None if key is None else _crystal_key(str(key))
     if crystal_key is None:
         return None
@@ -155,6 +158,8 @@ def elemental_solid_for_composition(
 
     Validation: elsepa-muffin-tin-inputs
     """
+    from ...materials import CATALOG
+
     if len(composition) != 1:
         return None
     element, number_density = composition[0]
@@ -302,6 +307,8 @@ def resolve_catalog_tables(key: str, *, projectile: str = "electron") -> tuple[S
 
 def catalog_composition(key: str) -> tuple[tuple[str, float], ...]:
     """Return the composition of a catalog material, crystal, or medium."""
+    from ...materials import CATALOG
+
     crystal_key = _crystal_key(str(key))
     if crystal_key is not None:
         return tuple(CATALOG.crystal(crystal_key).info.composition)

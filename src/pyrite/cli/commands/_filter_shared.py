@@ -1,14 +1,17 @@
 """Filter CLI parsing and filter/physical-detector TOML resolution."""
 
+from __future__ import annotations
+
 from collections.abc import Mapping
-from typing import Any, cast
+from typing import TYPE_CHECKING, Any, cast
 
 import click
 import tomlkit
 
-from pyrite.campaign.observation import filter_from_config, physical_detector_from_config
 from pyrite.cli._unit_params import unit_float, unit_pair
-from pyrite.instrument import FilterPlate, PlanarDetector
+
+if TYPE_CHECKING:
+    from pyrite.instrument import FilterPlate, PlanarDetector
 
 
 def filter_cli_options(function):
@@ -92,11 +95,15 @@ def filter_cli_options(function):
 
 def filter_from_row(row: Mapping[str, object]) -> FilterPlate:
     """Construct the validated public object from one TOML array row."""
+    from pyrite.campaign.observation import filter_from_config
+
     return filter_from_config(row)
 
 
 def physical_detector_from_row(row: Mapping[str, object]) -> PlanarDetector:
     """Construct a planar pixel detector from the profile TOML table."""
+    from pyrite.campaign.observation import physical_detector_from_config
+
     return physical_detector_from_config(row)
 
 

@@ -1,7 +1,7 @@
 """Low-level typed calculation-numerics policy and profile validation."""
 
 from collections.abc import Mapping, Sequence
-from dataclasses import asdict, dataclass, field, fields, replace
+from dataclasses import asdict, dataclass, field, replace
 from functools import wraps
 from typing import TYPE_CHECKING, Any, Literal, Self, cast
 
@@ -15,8 +15,19 @@ from ._cxr_vocabulary import catalog_key
 from ._energy_bins import EnergyBins
 from ._line_resolution import validate_line_resolution
 from ._line_roulette import LineRoulette
-from ._math_mode import EXECUTION_KEYS, validate_optional_math_mode
+from ._math_mode import EXECUTION_KEYS as EXECUTION_KEYS
+from ._math_mode import validate_optional_math_mode
 from ._mixed_elastic_policy import MIXED_URBAN_REFUSAL, validate_transport_mode
+from ._numerics_vocabulary import (  # noqa: F401 - historical vocabulary exports
+    CHANNELING_KEYS,
+    CHANNELING_PHYSICS_KEYS,
+    CONVERGENCE_KEYS,
+    PHYSICS_FIELDS,
+    PHYSICS_KEYS,
+    PROFILE_NUMERICS_KEYS,
+    SAMPLING_KEYS,
+    TRANSPORT_KEYS,
+)
 from ._off_settings import DEPRECATED_OFF, NONE, off_value
 from ._pair_production_policy import PAIR_PRODUCTION_MODELS as PAIR_PRODUCTION_MODELS
 from ._pair_production_policy import validate_pair_production_numerics
@@ -60,7 +71,6 @@ def _emission_selection(value: object) -> tuple[EmissionMode, ...]:
     return tuple(mode for mode in ("incoherent", "coherent") if mode in modes)
 
 
-SAMPLING_KEYS = ("n_electrons", "n_electrons_brem")
 # v3 (#1200): selection line calls are sized from the tabulation length,
 # not a fixed 512 reflections; only the float summation order moves.
 # v4 (#1250): radiators with a lattice-share-corrected continuum stop on the shell net
@@ -71,48 +81,6 @@ SAMPLING_KEYS = ("n_electrons", "n_electrons_brem")
 # v9 (#1368): the prefix ends at a segment-row budget, capped at SELECTION_HISTORIES.
 CXR_REFLECTION_SELECTION_MODEL = "measured-shell-cutoff-v9"
 
-CONVERGENCE_KEYS = (
-    "n_families",
-    "max_reflections",
-    "mosaic_nodes",
-    "mosaic_route",
-    "line_yield_tolerance",
-    "cxr_fiber",
-)
-CHANNELING_KEYS = (
-    "channeling_model",
-    "channeling_plane",
-    "channeling_axial",
-    "channeling_admission",
-    "channeling_basis_size",
-    "channeling_bloch_cells",
-    "channeling_dz_ang",
-    "channeling_zone_max_ang",
-)
-TRANSPORT_KEYS = (
-    *CHANNELING_KEYS,
-    "straggling",
-    "energy_model",
-    "max_dE_frac",
-    "inelastic_model",
-    "inelastic_cutoff_eV",
-    "secondary_threshold_eV",
-    "elastic_model",
-    "transport_mode",
-    "mixed_c1",
-    "mixed_c2",
-    "mixed_max_step_um",
-    "bremsstrahlung_model",
-    "radiative_model",
-    "radiative_cutoff_eV",
-    "pair_production_model",
-    "positron_transport",
-    "atomic_electron_deflection",
-    "transition_radiation",
-    "transition_lattice_origin_ang",
-    "shell_ionization_model",
-    "cxr_source",
-)
 #: Collision-loss schemes a run may select: legacy ``"auto"`` plus the
 #: ``simulate_trajectories`` schemes of
 #: ``montecarlo.transport.hard_inelastic.INELASTIC_MODELS`` (a test keeps the
@@ -168,7 +136,6 @@ CHANNELING_MODELS = ("off", "planar", "axial")
 #: history's boundary crossings coherently; ``"bunch"`` also keeps the
 #: cross-history (CTR) terms with the physical bunch population.
 TRANSITION_RADIATION_MODES = ("none", "history", "bunch", "two-beam")
-PROFILE_NUMERICS_KEYS = (*SAMPLING_KEYS, *CONVERGENCE_KEYS, *TRANSPORT_KEYS, *EXECUTION_KEYS)
 
 
 #: Keyword-only ``Physics`` energy quantities and their numeric eV fields.
@@ -589,20 +556,6 @@ class Physics:
                 raise TypeError("photon_transport must be a PhotonTransport or None")
             if energy_model != "midpoint":
                 raise ValueError("photon transport requires midpoint integration")
-
-
-PHYSICS_FIELDS = tuple(f.name for f in fields(Physics))
-#: Channeling selectors shown and edited with the physics controls; the
-#: remaining channeling fields are zone numerics. Both live in the profile's
-#: ``[channeling]`` table and lower to :class:`pyrite.quantum.Channeling`.
-CHANNELING_PHYSICS_KEYS = (
-    "channeling_model",
-    "channeling_plane",
-    "channeling_axial",
-    "channeling_admission",
-)
-#: Profile/CLI ownership partition: physics-owned profile keys.
-PHYSICS_KEYS = (*PHYSICS_FIELDS, *CHANNELING_PHYSICS_KEYS)
 
 
 #: Removed ``Numerics`` arguments and the ``sampling=`` spelling replacing each.

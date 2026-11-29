@@ -8,7 +8,7 @@ Atomic form factor F(g, E) = f0(g) + f'(E) + i f''(E), sourced from xraydb
   f'(E),f''(E) Chantler / NIST FFAST anomalous corrections  -> xraydb.f1_chantler,
                xraydb.f2_chantler  (these return f' and f'' DIRECTLY, i.e. the
                anomalous parts only -- NOT the Henke-style f1 = Z + f')
-  Z            atomic numbers                                -> xraydb.atomic_number
+  Z            atomic numbers -> transport element data / xraydb.atomic_number
 
 The public surface is unchanged from the previous Henke/CXRO + Cromer-Mann
 implementation -- cromer_mann_f0, henke_dispersion, atomic_form_factor, Z_TABLE,
@@ -27,13 +27,39 @@ from collections import OrderedDict
 from functools import cache, lru_cache
 
 import numpy as np
-import xraydb
+
+from ._transport_data import TRANSPORT_ELEMENTS
+
+_TRANSPORT_Z = {element: int(data["Z"]) for element, data in TRANSPORT_ELEMENTS.items()}
+_TRANSPORT_SYMBOLS = {z: element for element, z in _TRANSPORT_Z.items()}
+
+
+def _atomic_number(element: str) -> int:
+    """Resolve a symbol without database initialization for transport elements."""
+    if element in _TRANSPORT_Z:
+        return _TRANSPORT_Z[element]
+    import xraydb
+
+    return xraydb.atomic_number(element)
+
+
+def _atomic_symbol(z: int) -> str:
+    """Inverse lookup using the same canonical data and database fallback."""
+    if z in _TRANSPORT_SYMBOLS:
+        return _TRANSPORT_SYMBOLS[z]
+    import xraydb
+
+    return xraydb.atomic_symbol(z)
 
 
 # ---- atomic numbers ---------------------------------------------------------
 @cache
 def _z_of(element):
-    """Atomic number for an element symbol, or None if xraydb doesn't know it."""
+    """Atomic number for a symbol, using existing transport data when available."""
+    if isinstance(element, str) and element in _TRANSPORT_Z:
+        return _TRANSPORT_Z[element]
+    import xraydb
+
     try:
         return int(xraydb.atomic_number(element))
     except Exception:
@@ -41,8 +67,9 @@ def _z_of(element):
 
 
 class _ElementZTable:
-    """Mapping element-symbol -> atomic number, backed by xraydb (replaces the
-    old hard-coded Z_TABLE dict). Supports the two access patterns callers use:
+    """Mapping element-symbol -> atomic number, with XrayDB fallback.
+    Exact transport symbols use the existing transport element data.
+    Supports the two access patterns callers use:
         Z_TABLE[el]      -> int Z, or KeyError if the symbol is unknown
         el in Z_TABLE    -> bool (is it a valid element symbol?)
     """
@@ -64,6 +91,8 @@ Z_TABLE = _ElementZTable()
 @lru_cache(maxsize=4096)
 def _scalar_f0(element, g):
     """A bounded cache of immutable energy-independent reflection factors."""
+    import xraydb
+
     s = np.array([g / (4.0 * np.pi)])
     return float(np.asarray(xraydb.f0(element, s), dtype=float)[0])
 
@@ -88,6 +117,8 @@ def cromer_mann_f0(element, g):
         Form factor in electron units, shaped like ``g``. ``f0(0) = Z``.
 
     """
+    import xraydb
+
     g_arr = np.asarray(g, dtype=float)
     if g_arr.ndim == 0:
         # Return a fresh array: callers may mutate their scalar-shaped result.
@@ -101,6 +132,8 @@ def cromer_mann_f0(element, g):
 @cache
 def _chantler_bounds(element):
     """(Emin, Emax) [eV] of the element's tabulated Chantler/FFAST grid."""
+    import xraydb
+
     E = np.asarray(xraydb.chantler_energies(element), dtype=float)
     return float(E.min()), float(E.max())
 
@@ -146,6 +179,8 @@ def henke_dispersion(element, E_eV, on_out_of_range="nan"):
     for API compatibility with the old Henke/CXRO implementation).
 
     """
+    import xraydb
+
     if element not in Z_TABLE:
         raise KeyError(f"Unknown element symbol '{element}'.")
     Emin, Emax = _chantler_bounds(element)
@@ -238,9 +273,20 @@ def load_henke(element):
     montecarlo relies on this to resolve the edge jumps). f1 = Z + f' is the
     Henke-convention forward-scattering factor; f2 = f''. Cached per element.
     """
+    import xraydb
+
     E = np.asarray(xraydb.chantler_energies(element), dtype=float)
     E = E[E.min() < E]  # drop the single endpoint where f1_chantler is unstable
     Z = Z_TABLE[element]
     fp = np.asarray(xraydb.f1_chantler(element, E), dtype=float)
     f2 = np.asarray(xraydb.f2_chantler(element, E), dtype=float)
     return E, Z + fp, f2
+
+
+def __getattr__(name: str):
+    """Preserve access to the database module without importing it at startup."""
+    if name == "xraydb":
+        import xraydb
+
+        return xraydb
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

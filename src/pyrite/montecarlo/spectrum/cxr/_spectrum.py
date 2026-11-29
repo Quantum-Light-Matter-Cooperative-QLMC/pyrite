@@ -491,3 +491,8 @@ def mc_cxr_spectrum_solid_angle(
         contrib = float(w_i) * spec_i
         total = contrib if total is None else total + contrib
     return total
+
+
+# Historical public/pickle owner; also valid for direct-first imports.
+mc_cxr_spectrum.__module__ = "pyrite.montecarlo.spectrum"
+mc_cxr_spectrum_solid_angle.__module__ = "pyrite.montecarlo.spectrum"

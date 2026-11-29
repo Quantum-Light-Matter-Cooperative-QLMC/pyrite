@@ -26,6 +26,8 @@ mapping-style ``CRYSTALS`` compatibility registry. Depends on materials.atomic
 (cromer_mann_f0, atomic_form_factor, henke_dispersion, Z_TABLE).
 """
 
+from collections.abc import Mapping
+from threading import Lock
 from types import MappingProxyType
 
 import numpy as np
@@ -34,6 +36,7 @@ from ._cif import (
     crystals_crystal_to_crystal_info as crystals_crystal_to_crystal_info,
 )
 from ._cif import load_crystal_from_cif as load_crystal_from_cif
+from ._deferred_bonding import _DeferredBondingTable
 from ._identity import reduce_indices
 from ._structure_factors import bonding_corrections
 from .atomic import (
@@ -162,6 +165,14 @@ def reciprocal_g_vector(hkl, lattice):
 
 
 # ---- catalog-backed crystal database ---------------------------------------
+
+
+def _deferred_bonding_table(spec):
+    if getattr(spec, "measured_structure_factors", None) is None:
+        return MappingProxyType({})
+    return MappingProxyType(_DeferredBondingTable(spec))
+
+
 def load_crystals(catalog=None):
     """Project CIF-backed catalog crystals into mapping-style physics entries."""
     if catalog is None:
@@ -174,7 +185,7 @@ def load_crystals(catalog=None):
             "basis": spec.basis,
             "V_cell": spec.V_cell,
             "mosaic_fwhm_deg": spec.mosaic_fwhm_deg,
-            "bonding_dF": _bonding_table(spec),
+            "bonding_dF": _deferred_bonding_table(spec),
             "bonding_source": _bonding_source(spec),
             "texture": spec.texture,
             "texture_axis_hkl": spec.cut if spec.texture == "fiber" else None,
@@ -241,7 +252,7 @@ def structure_factor_marker(crystals):
 
     payload = {}
     for key in sorted({str(c) for c in crystals if c is not None}):
-        source = CRYSTALS.get(key, {}).get("bonding_source")
+        source = _crystal_registry().get(key, {}).get("bonding_source")
         if source:
             payload[key] = source
     if not payload:
@@ -262,7 +273,7 @@ def bonding_charge_correction(crystal, hkl):
 
     Validation: bonding-charge-structure-factors
     """
-    table = CRYSTALS[crystal].get("bonding_dF")
+    table = _crystal_registry()[crystal].get("bonding_dF")
     if not table:
         return 0.0 + 0.0j
     values = np.asarray(hkl, dtype=float)
@@ -272,7 +283,35 @@ def bonding_charge_correction(crystal, hkl):
     return complex(table.get(key, 0.0))
 
 
-CRYSTALS = load_crystals()
+CRYSTALS: dict
+
+
+def _crystal_registry() -> dict:
+    """Project the default catalog only on actual registry access."""
+    registry = globals().get("CRYSTALS")
+    if registry is not None:
+        return registry
+    from . import catalog as catalog_module
+
+    catalog_module._get_default_catalog()
+    with catalog_module._DEFAULT_CATALOG_LOCK:
+        registry = globals().get("CRYSTALS")
+        if registry is None:
+            snapshot = catalog_module._DEFAULT_CATALOG
+            assert snapshot is not None
+            registry = load_crystals(snapshot)
+            globals()["CRYSTALS"] = registry
+    return registry
+
+
+def __getattr__(name: str):
+    if name == "CRYSTALS":
+        return _crystal_registry()
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
+
+
+def __dir__() -> list[str]:
+    return sorted(set(globals()) | {"CRYSTALS"})
 
 
 # ---- kinematics -------------------------------------------------------------
@@ -369,7 +408,7 @@ def structure_factor(
 
     Validation: bonding-charge-structure-factors
     """
-    info = CRYSTALS[crystal]
+    info = _crystal_registry()[crystal]
     hkl = np.asarray(hkl, dtype=float)
     _, g = reciprocal_g_vector(hkl, info["lattice"])
     dwf = debye_waller(g, B_ang2)
@@ -426,7 +465,7 @@ def chi_g(crystal, hkl, photon_E_eV, B_ang2=0.0, use_henke=False, *, bonding_cha
         crystal, hkl, photon_E_eV, B_ang2, use_henke, bonding_charge=bonding_charge
     )
     lam = HC_EV_ANG / photon_E_eV  # wavelength [Angstrom]
-    return -R_E_ANG * lam**2 / (np.pi * CRYSTALS[crystal]["V_cell"]) * S
+    return -R_E_ANG * lam**2 / (np.pi * _crystal_registry()[crystal]["V_cell"]) * S
 
 
 def chi_0(crystal, photon_E_eV, use_henke=True):
@@ -463,7 +502,7 @@ def chi_0(crystal, photon_E_eV, use_henke=True):
 
     Validation: xray-chi-zero
     """
-    info = CRYSTALS[crystal]
+    info = _crystal_registry()[crystal]
     E = np.asarray(photon_E_eV, dtype=float)
     forward_F = {}
     for el, _R in info["basis"]:
@@ -584,7 +623,7 @@ def U_g(crystal, hkl, photon_E_eV, B_ang2=0.0, use_henke=False, *, bonding_charg
 
     Validation: bonding-charge-structure-factors
     """
-    info = CRYSTALS[crystal]
+    info = _crystal_registry()[crystal]
     hkl = np.asarray(hkl, dtype=float)
     _, g = reciprocal_g_vector(hkl, info["lattice"])
     dwf = debye_waller(g, B_ang2)
@@ -656,7 +695,7 @@ def reflection_coupling_tables(
 
     Validation: line-reflection-coupling-tables, bonding-charge-structure-factors
     """
-    info = CRYSTALS[crystal]
+    info = _crystal_registry()[crystal]
     basis = info["basis"]
     E_host = np.asarray(photon_E_eV, dtype=np.float64)
     E = xp.asarray(E_host)
@@ -836,7 +875,7 @@ def crystal_absorption_length_ang(crystal, photon_E_eV):
 
     Validation: absorption-length
     """
-    info = CRYSTALS[crystal]
+    info = _crystal_registry()[crystal]
     counts: dict[str, int] = {}
     for element, _ in info["basis"]:
         counts[element] = counts.get(element, 0) + 1
@@ -978,7 +1017,7 @@ def _reflection_families(crystal, E_ref_eV, B_ang2, use_henke, g_max_invang, *, 
 
     Validation: reflection-yield-tolerance-selector
     """
-    info = CRYSTALS[crystal]
+    info = _crystal_registry()[crystal]
     B = _reciprocal_basis(info["lattice"])
     if info.get("texture") == "fiber" and not full_fiber:
         axis = np.asarray(reduce_indices(info["texture_axis_hkl"]), dtype=float)
@@ -1147,3 +1186,51 @@ def kinematic_validity(
         "photon_mixing": bool(dyn >= KINEMATIC_DYN_LIMIT),
         "extinction_reachable": bool(ratio <= KINEMATIC_EXTINCTION_RATIO_LIMIT),
     }
+
+
+__all__ = [
+    "Mapping",
+    "Lock",
+    "MappingProxyType",
+    "np",
+    "crystals_crystal_to_crystal_info",
+    "load_crystal_from_cif",
+    "reduce_indices",
+    "bonding_corrections",
+    "Z_TABLE",
+    "atomic_form_factor",
+    "cromer_mann_f0",
+    "henke_dispersion",
+    "HC_EV_ANG",
+    "HBARC_EV_ANG",
+    "ALPHA_FS",
+    "M_E_EV",
+    "HBAR2_2M_EV_ANG2",
+    "R_E_ANG",
+    "E2_EV_ANG",
+    "reciprocal_g_vector",
+    "load_crystals",
+    "STRUCTURE_FACTOR_MODEL",
+    "structure_factor_marker",
+    "bonding_charge_correction",
+    "beta_from_Ee",
+    "g_mag",
+    "per_reflection_b",
+    "debye_waller",
+    "structure_factor",
+    "chi_g",
+    "chi_0",
+    "refractive_index",
+    "composition_refractive_decrement",
+    "U_g",
+    "reflection_coupling_tables",
+    "emission_coupling_tables",
+    "absorption_length_ang",
+    "crystal_absorption_length_ang",
+    "optical_constants",
+    "dominant_reflections",
+    "KINEMATIC_DYN_LIMIT",
+    "KINEMATIC_EXTINCTION_RATIO_LIMIT",
+    "kinematic_validity",
+    "CRYSTALS",
+]

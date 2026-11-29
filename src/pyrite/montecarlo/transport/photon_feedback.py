@@ -8,8 +8,8 @@ Validation: photon-secondary-feedback
 from dataclasses import dataclass, replace
 
 import numpy as np
-import xraydb
 
+from ...materials.atomic import _atomic_symbol
 from ..eadl_relaxation import load_eadl_relaxation
 from ..eedl_ionization import EEDL_SUBSHELL_LABELS
 from .annihilation import (
@@ -111,7 +111,7 @@ def impact_relaxation_emissions(result, keys, cutoff_eV):
         ordinals[parent] += 1
         rng = np.random.Generator(np.random.Philox(key=int(key)))
         draws = iter(rng.random, None)
-        symbol = xraydb.atomic_symbol(ch["atomic_number"])
+        symbol = _atomic_symbol(ch["atomic_number"])
         if symbol not in cache:
             cache[symbol] = load_eadl_relaxation(symbol)
         cascade = sample_relaxation_cascade(
@@ -439,3 +439,12 @@ def cascade_feedback_stage(layers, *, photon_cutoff_eV, **transport):
             raise ValueError("charged feedback requires a contiguous material stack from z=0")
         previous = bottom
     return FeedbackChargedStage(cascade_charged_stage(layers, **transport), photon_cutoff_eV)
+
+
+def __getattr__(name: str):
+    """Preserve access to the database module without importing it at startup."""
+    if name == "xraydb":
+        import xraydb
+
+        return xraydb
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

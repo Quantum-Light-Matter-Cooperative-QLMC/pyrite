@@ -35,3 +35,7 @@ def load_external_brem(path, E_grid_eV):
         raise ValueError(f"no numeric (E, intensity) rows found in {path}")
     arr = np.array(sorted(rows))
     return np.interp(np.asarray(E_grid_eV, dtype=float), arr[:, 0], arr[:, 1], left=0.0, right=0.0)
+
+
+# Historical public/pickle owner; also valid for direct-first imports.
+load_external_brem.__module__ = "pyrite.montecarlo.spectrum"

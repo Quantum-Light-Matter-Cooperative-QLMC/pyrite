@@ -1,5 +1,7 @@
 """SSH/SCP transport primitives and code-sync for the remote subsystem."""
 
+__lazy_modules__ = ["pyrite.console"]
+
 import hashlib
 import io
 import os

@@ -155,9 +155,8 @@ def command():
 def list_command(json_output):
     """List named beams with source, label and profile-reference counts."""
     try:
-        _text, document = _catalog_io.catalog_text()
+        document, sources = _catalog_io.catalog_listing("beams")
         beams = _catalog_io.beam_rows(document)
-        sources = object_sources(_catalog_io.active_catalog_path(), "beams")
         rows = [
             {
                 "name": name,

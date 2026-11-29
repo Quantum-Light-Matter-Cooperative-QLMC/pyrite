@@ -7,7 +7,6 @@ from contextlib import redirect_stderr, redirect_stdout, suppress
 
 import click
 
-from ...console import dashboard as presentation
 from ...console import json as cli_json
 from ...console.output import (
     emit_diagnostic,
@@ -15,7 +14,6 @@ from ...console.output import (
     emit_result,
 )
 from ...console.outputs import output_dir
-from ...remote import lifecycle, scripts, state, transport, viewer
 
 
 def remote_scan(material, quick=False, workers=None):
@@ -24,6 +22,8 @@ def remote_scan(material, quick=False, workers=None):
     This compatibility helper deliberately does not pull: callers that need a
     checkpoint can apply their own grid/trim policy after it returns.
     """
+    from ...remote import lifecycle, transport, viewer
+
     transport._check_materials([material])
     jobid = lifecycle.start_queue(
         [material],
@@ -46,6 +46,8 @@ def remote_check(
     dry_run=False,
 ):
     """Submit the Zhai reproduction through SLURM, follow it, then pull cache."""
+    from ...remote import lifecycle, state, viewer
+
     jobid = lifecycle.start_zhai_queue(
         ne=ne,
         ne_brem=ne_brem,
@@ -91,6 +93,8 @@ def _ensure_utf8_stdio():
 def _performance_profile_name(ctx, param, value):
     if value is None:
         return None
+    from ...console import dashboard as presentation
+
     if presentation.SHELL_TOKEN_RE.fullmatch(value) is None:
         raise click.BadParameter(
             "expected letters, digits, underscores, or hyphens",
@@ -156,6 +160,8 @@ def _cli_rebrem(
     detach,
 ):
     """Submit a brem-only checkpoint recompute, follow it, pull what completed."""
+    from ...remote import lifecycle, state, viewer
+
     materials = _selected_materials("rebrem", all_, material)
     jobid = lifecycle.start_rebrem_queue(
         materials,
@@ -202,6 +208,8 @@ def _cli_recxr(
     detach,
 ):
     """Submit a line-only checkpoint recompute, follow it, pull what completed."""
+    from ...remote import lifecycle, state, viewer
+
     materials = _selected_materials("reline", all_, material)
     jobid = lifecycle.start_recxr_queue(
         materials,
@@ -248,6 +256,8 @@ def _cli_pull(
     hash_prefix,
     skip_unmatched=False,
 ):
+    from ...remote import lifecycle
+
     dataset = "brem" if brem_only else ("line" if cxr_only else None)
     lifecycle.pull(
         _selected_materials(remote_command, all_, material),
@@ -279,6 +289,8 @@ def _cli_pull_json(
     hash_prefix,
     skip_unmatched=False,
 ):
+    from ...remote import lifecycle
+
     materials = _selected_materials(remote_command, all_, material)
     dataset = "brem" if brem_only else ("line" if cxr_only else None)
     started = time.monotonic()
@@ -326,6 +338,8 @@ def _pullable_materials(jobid, materials):
     A material that failed mid-scan still keeps every case it finished in its
     checkpoint, so it is pulled with a warning instead of being dropped.
     """
+    from ...remote import state
+
     completed = state._completed_materials(jobid, materials)
     partial = state._partial_materials(
         jobid, [material for material in materials if material not in completed]
@@ -375,6 +389,8 @@ def _cli_start(
     allow_physics_fallback=False,
     max_case_failures=None,
 ):
+    from ...remote import lifecycle, scripts, state, viewer
+
     materials, high_energy_min_kev = _start_selected(materials, catalog_profile)
     if nsys and len(materials) != 1:
         raise click.UsageError("--nsys requires exactly one material")
@@ -491,6 +507,8 @@ def _cli_start(
 
 
 def _cli_jobs(*, json_output, kind=None):
+    from ...remote import viewer
+
     if not json_output:
         if kind is None:
             viewer.list_jobs()
@@ -505,6 +523,8 @@ def _cli_jobs(*, json_output, kind=None):
 
 
 def _cli_status(*, jobid, verbose, attach, json_output):
+    from ...remote import viewer
+
     if attach:
         # Continuous, reconnecting monitor: the same acquisition/render path as
         # the one-shot snapshot, repainted in place until the job is terminal or
@@ -525,22 +545,32 @@ def _cli_status(*, jobid, verbose, attach, json_output):
 
 
 def _cli_logs(*, jobid, follow):
+    from ...remote import viewer
+
     return viewer.tail_logs(jobid, follow)
 
 
 def _cli_stack(*, jobid, wait_seconds):
+    from ...remote import viewer
+
     return viewer.stack_dump(jobid, wait_seconds)
 
 
 def _cli_profile_pull(*, profile):
+    from ...remote import lifecycle
+
     return lifecycle.pull_performance_profile(profile)
 
 
 def _cli_performance_list():
+    from ...remote import lifecycle
+
     return lifecycle.list_remote_performance()
 
 
 def _cli_performance_prune(*, profiles, all_profiles, yes):
+    from ...remote import lifecycle
+
     return lifecycle.prune_remote_performance(
         profiles,
         all_profiles=all_profiles,
@@ -549,15 +579,21 @@ def _cli_performance_prune(*, profiles, all_profiles, yes):
 
 
 def _cli_reap(*, min_age_minutes, yes):
+    from ...remote import lifecycle
+
     lifecycle.reap_reservations(min_age_minutes=min_age_minutes, yes=yes)
 
 
 def _cli_pull_staging(*, yes):
     """Sweep leftover transfer-node pull staging; a no-op without ``transfer_host``."""
+    from ...remote import lifecycle
+
     lifecycle.reclaim_pull_staging(yes=yes)
 
 
 def _cli_clear(*, materials, all_checkpoints, catalog_profile, yes):
+    from ...remote import lifecycle
+
     if catalog_profile is not None:
         if all_checkpoints or materials:
             raise click.UsageError("rm --profile takes no material arguments or --all")
@@ -583,6 +619,8 @@ def _cli_clear(*, materials, all_checkpoints, catalog_profile, yes):
 
 
 def _cli_prune(*, all_profiles, catalog_profile, yes):
+    from ...remote import lifecycle
+
     lifecycle.prune_remote(
         all_profiles=all_profiles,
         catalog_profile=catalog_profile,
@@ -591,6 +629,8 @@ def _cli_prune(*, all_profiles, catalog_profile, yes):
 
 
 def _cli_prune_jobs(*, catalog_profile, all_jobs, yes):
+    from ...remote import lifecycle
+
     lifecycle.prune_job_dirs(
         profile=catalog_profile,
         all_jobs=all_jobs,
@@ -599,6 +639,8 @@ def _cli_prune_jobs(*, catalog_profile, all_jobs, yes):
 
 
 def _cli_sync(*, force: bool = False):
+    from ...remote import transport
+
     transport.sync_code(force=force)
 
 
@@ -614,6 +656,8 @@ def _cli_check(
     refresh,
     no_sync,
 ):
+    from ...remote import lifecycle, viewer
+
     if follow and not detached:
         raise click.UsageError("--follow requires --detached")
     if pull:

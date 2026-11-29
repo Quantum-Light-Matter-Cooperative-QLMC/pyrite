@@ -8,7 +8,7 @@ from ...console.output import CLIError, emit_json_result, emit_table, output_opt
 
 def entries(path):
     from ..._catalog_layout import object_sources
-    from ...materials.authoring import _density
+    from ...materials._composition_density import _density
     from ...materials.catalog import load_material_catalog
 
     catalog = load_material_catalog(path)

@@ -44,6 +44,38 @@ within the child process. Diagnostics use stderr; runtime failures exit 1,
 invalid arguments exit 2, and interruptions exit 130. Samples with inconsistent
 identities or spectrum hashes fail the benchmark.
 
+## CLI and worker-entry probes (#1547)
+
+The scientific benchmark remains the default. For fresh-interpreter CLI and
+worker entry points (wall time includes interpreter launch), use:
+
+```bash
+pyrite-dev startup --workload cli --repeats 30 --json \
+  --trace-dir /tmp/pyrite-cli-traces > /tmp/pyrite-cli.json
+pyrite-dev startup --workload worker-startup --repeats 10 --json \
+  --trace-dir /tmp/pyrite-worker-traces > /tmp/pyrite-worker.json
+```
+
+The trace directories must not already exist. Each probe has an unmeasured
+warm-up, independent subprocess samples, and an optional separate importtime
+trace. Reports include sample timings and output hashes. Nonzero exits and
+changing stdout/stderr fail the benchmark. CLI probes inherit configuration;
+worker probes pin the CPU backend and single-thread BLAS. Neither clears caches.
+The global `PYTHON_LAZY_IMPORTS` override is removed for these measurements.
+
+Worker probes measure the runner import and its real `_worker_init` in a fresh
+CPU process, plus the SLURM and optimization worker entry-module imports. They
+do not measure pool startup, payload serialization, IPC, or first-case runtime.
+Do not interpret their differences as end-to-end simulation speedups.
+
+Keep CLI metadata imports light on all supported Python versions. Prefer
+callback-local imports for costly implementations; use selective PEP 810 only
+where resolution has no mandatory side effects or submodule-name collisions.
+Preserve public re-export identity, pickled worker qualnames, catalog diagnostics,
+scientific identity and numerical results. Never globally enable lazy imports in
+production (Gemmi extension initialization was observed to fail in that mode).
+Use fresh-process import boundaries rather than timing thresholds in CI.
+
 ## Implementation
 
 Public scene construction defers execution imports. `campaign.model` loads
@@ -329,3 +361,44 @@ documents `CUPY_NVRTC_USE_PCH=1` for CUDA 12.8 or later.
 uses process-specific temporary headers and removes them when the library
 unloads. This accelerates compilation within a process; native CuPy disk
 caching provides reuse across processes.
+
+## Phase V: scientific worker import boundaries
+
+The runner and its worker initializer retain the historical module names and
+multiprocessing serialization contract. Do not globally enable lazy imports or
+change process-pool start methods as a startup optimization. Atomic
+database imports are scoped to the actual host-side calls, not to Numba kernels.
+The crystal registry still validates the same catalog and retains its dictionary
+identity across refreshes; only measured bonding-charge tables are computed on
+first access. Canonical transport element symbols use the already adopted
+integer atomic numbers; all other symbols retain XrayDB lookup. Each derived table is read-only and bound to its source spec, and
+structure-factor identity markers still use the catalog record rather than
+floating-point calculations.
+
+Fixed-count transport, adaptive stopping and automatic spectral-grid resolution
+share scientific data. In particular, adaptive stopping can score intermediate
+histories and automatic grids can require dispersion or reflection tables. Avoid
+claiming that transport never needs spectrum modules. Before extracting a
+transport-only entry point, measure the actual first and repeated tasks, loaded
+modules, per-worker proportional/private memory, compilation events and array
+hashes. Do not lower admission budgets on the strength of a tiny-case startup
+probe; validate peak process-tree memory at representative production loads.
+
+### Scientific import boundaries (#1547)
+
+The spectrum facade resolves historical exports lazily, retaining the original
+function objects and historical pickle owners. Direct leaf imports must not
+initialize the entire scorer. The crystal registry remains a real dictionary:
+its first projection and catalog refresh share the catalog lock; refreshes
+update existing registry references in place. Inline attenuation compositions
+need no catalog lookup. BremsLib table extension and electron-electron
+correction imports belong to the preparation branches, not runtime evaluation.
+
+Keep the three explicit unsigned RNG signatures in `transport/kinematics.py`:
+removing them can turn logical shifts into signed arithmetic shifts. Attribute
+import-time compilation separately from first-task cache misses before proposing
+any change. Do not infer production worker memory limits from small-case RSS or
+PSS snapshots. Use warmed, repeated representative cases and concurrent
+process-tree memory sampling before changing admission policy. Interpreter JIT
+and Numba compilation are independent; benchmark the former only when the
+interpreter reports JIT availability and verify the state inside each worker.

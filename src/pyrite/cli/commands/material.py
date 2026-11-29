@@ -96,7 +96,7 @@ def _payload(document, material, profile_name):
         _unknown_profile(document, profile_name)
     if medium is not None and material not in _catalog_io.material_rows(document):
         from ..._catalog_layout import object_sources
-        from ...materials.authoring import _density
+        from ...materials._composition_density import _density
 
         composition = dict(medium["composition"])
         return {

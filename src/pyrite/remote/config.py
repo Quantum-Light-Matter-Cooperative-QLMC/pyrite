@@ -10,6 +10,7 @@ from dataclasses import dataclass, replace
 from functools import cache
 from pathlib import Path, PurePosixPath
 
+from .._remote_limits import MAX_PARALLEL_MATERIALS as MAX_PARALLEL_MATERIALS
 from .._util.env import env_value
 from ..console.outputs import LEGACY_LAYOUT, OUTPUT_DIRNAME
 from ..paths import cache_dir
@@ -50,7 +51,6 @@ SLURM_TIME = "UNLIMITED"
 # VRAM-pool oversubscription. Opt in via parallel_materials; the queue script
 # exports PYRITE_MC_GPU_SHARE so co-tenant pool caps sum to PYRITE_MC_GPU_POOL_FRAC.
 DEFAULT_PARALLEL_MATERIALS = 1
-MAX_PARALLEL_MATERIALS = 4
 # repo root = three levels up from src/pyrite/remote/config.py. The package facade orchestrates
 # the *checkout* (it tars the working tree up to the box), so it resolves paths
 # against the repo root, not its own package dir. Source-tree inputs only: under

@@ -6,6 +6,7 @@ from types import MappingProxyType
 import pytest
 
 import pyrite as pr
+import pyrite.materials as materials
 from pyrite import api
 from pyrite.campaign import geometry
 from pyrite.instrument import model, observation
@@ -52,7 +53,7 @@ def test_inline_composition_keeps_order_without_catalog_lookup(selected_catalog)
 def test_legacy_callers_pass_their_selected_catalog_and_keep_case_rules(
     selected_catalog, monkeypatch
 ):
-    for owner in (api, geometry, model, observation, attenuation):
+    for owner in (api, geometry, model, observation, materials):
         monkeypatch.setattr(owner, "CATALOG", selected_catalog)
     expected = selected_catalog.media["external-foil"].composition
     assert geometry.substrate_composition("EXTERNAL-FOIL") == list(expected)
@@ -80,7 +81,7 @@ def test_crystal_substrate_keys_remain_case_sensitive(selected_catalog, monkeypa
 
 
 def test_recipe_only_keys_keep_contextual_rejections(selected_catalog, monkeypatch):
-    for owner in (geometry, model, attenuation):
+    for owner in (geometry, model, materials):
         monkeypatch.setattr(owner, "CATALOG", selected_catalog)
     with pytest.raises(ValueError, match="unknown substrate"):
         geometry.substrate_composition("recipe-only")

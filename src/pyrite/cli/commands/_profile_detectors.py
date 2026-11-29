@@ -13,7 +13,6 @@ from pyrite.campaign._profile_document import (
     existing_profile,
     unknown_detector,
 )
-from pyrite.campaign.profile_summary import detector_payloads
 from pyrite.cli import _catalog_io
 from pyrite.cli import _completion as completion
 from pyrite.cli.commands._detector_shared import (
@@ -74,6 +73,8 @@ def _inspect(profile_name, identifier, json_output):
     kind = "cxr.profile.detector.list" if identifier is None else "cxr.profile.detector.show"
     try:
         _, document = _catalog_io.catalog_text()
+        from pyrite.campaign.profile_summary import detector_payloads
+
         entries = detector_payloads(document, existing_profile(document, profile_name))
         for entry in entries.values():
             if entry["kind"] == "pixel":
@@ -390,6 +391,8 @@ def migrate_command(profile_name, yes, dry_run):
 
 
 def _migrate(document, profile_name):
+    from pyrite.campaign.profile_summary import detector_payloads
+
     before = detector_payloads(document, existing_profile(document, profile_name))
     identifiers = edit.migrate_profile_detectors(document, profile_name)
     after = detector_payloads(document, existing_profile(document, profile_name))
