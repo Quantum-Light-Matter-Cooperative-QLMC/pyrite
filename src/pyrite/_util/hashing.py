@@ -29,3 +29,8 @@ def canonical_json_bytes(payload: Any, *, allow_nan: bool = False) -> bytes:
 def canonical_json_digest(payload: Any, *, allow_nan: bool = False) -> str:
     """Hex SHA-256 of :func:`canonical_json_bytes`."""
     return hashlib.sha256(canonical_json_bytes(payload, allow_nan=allow_nan)).hexdigest()
+
+
+def file_stamp(stat: os.stat_result) -> tuple[int, ...]:
+    """Identify a local file revision, including rewrites with restored mtime."""
+    return (stat.st_mtime_ns, stat.st_size, stat.st_ctime_ns, stat.st_ino, stat.st_dev)

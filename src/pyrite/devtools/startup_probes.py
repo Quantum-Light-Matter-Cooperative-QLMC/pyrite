@@ -26,7 +26,7 @@ _WORKER_COMMANDS = {
     "runner-import": ("-c", "import pyrite.montecarlo.runner"),
     "runner-init": (
         "-c",
-        "from pyrite.montecarlo.runner import _worker_init; _worker_init(force_cpu=True)",
+        "from pyrite.montecarlo._worker_bootstrap import _worker_init; _worker_init(force_cpu=True)",
     ),
     "slurm-worker-import": ("-c", "import pyrite.execution.slurm_worker"),
     "kernel-worker-import": ("-c", "import pyrite.optimization._kernel_worker"),

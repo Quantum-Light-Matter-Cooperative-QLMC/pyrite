@@ -323,7 +323,7 @@ forbidden_modules = [
 # The Monte Carlo runner is the case driver within this package. Its
 # `case_tables` module resolves identity-matched, stored SBETHE tables before
 # entering the transport core. The opt-in shell soft/hard mode's host-side
-# table builders (`shell_rates` catalog helpers, `shell_transport` node check)
+# table builders (`shell_rates` catalog helpers, `_prepared_shell_cache` identity checks)
 # resolve the same stored catalog tables; no Numba/CUDA kernel imports them.
 # The same host-side resolution applies to the opt-in ELSEPA elastic and
 # BremsLib bremsstrahlung tables (`case_tables`, `brem_bremslib`).
@@ -346,7 +346,8 @@ ignore_imports = [
     "pyrite.montecarlo.shell_configuration -> pyrite.xsgen._errors",
     "pyrite.montecarlo.transport.arguments -> pyrite.xsgen.elsepa.catalog",
     "pyrite.montecarlo.transport.shell_rates -> pyrite.xsgen.sbethe.catalog",
-    "pyrite.montecarlo.transport.shell_transport -> pyrite.xsgen.sbethe.catalog",
+    "pyrite.montecarlo.transport._prepared_shell_cache -> pyrite.xsgen.sbethe.catalog",
+    "pyrite.montecarlo.transport._prepared_shell_cache -> pyrite.xsgen.store",
     "pyrite.montecarlo.transport.secondaries -> pyrite.xsgen.sbethe.catalog",
     "pyrite.montecarlo.transport.secondaries -> pyrite.xsgen.elsepa.catalog",
 ]

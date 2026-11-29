@@ -30,3 +30,31 @@ import xraydb
 assert characteristic.xraydb is xraydb
 """
     subprocess.run([sys.executable, "-c", code], env=env, check=True, timeout=120)
+
+
+def test_pool_initializer_runs_before_importing_simulation_stack():
+    code = """
+import os
+import pickle
+import sys
+from pyrite.montecarlo._worker_bootstrap import _worker_init
+
+os.environ['PYRITE_MC_TRANSPORT_CORE'] = 'cuda'
+os.environ['PYRITE_MC_BACKEND'] = 'cuda'
+pickle.loads(pickle.dumps(_worker_init))(force_cpu=True)
+assert 'pyrite.montecarlo.runner' not in sys.modules
+assert 'pyrite._backend' not in sys.modules
+assert 'numpy' not in sys.modules
+assert 'numba' not in sys.modules
+
+import numba
+from pyrite.montecarlo import runner
+assert runner._worker_init is _worker_init
+assert runner._WORKER_INHERITED_CORE == 'cuda'
+assert not runner._RESOURCE_POLICY.gpu
+assert os.environ['PYRITE_MC_TRANSPORT_CORE'] == 'lockstep'
+assert numba.get_num_threads() == 1
+"""
+    env = dict(os.environ, OPENBLAS_NUM_THREADS="1", OMP_NUM_THREADS="1")
+    env.pop("PYTHON_LAZY_IMPORTS", None)
+    subprocess.run([sys.executable, "-c", code], env=env, check=True, timeout=120)

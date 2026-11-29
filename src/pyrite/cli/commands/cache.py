@@ -19,7 +19,14 @@ from ...console.output import (
 )
 from ...paths import cache_dir
 
-_FAMILIES = ("line-grids", "analysis", "viewer-renders", "zhai_reproduction", "line-grid-spill")
+_FAMILIES = (
+    "line-grids",
+    "analysis",
+    "viewer-renders",
+    "zhai_reproduction",
+    "line-grid-spill",
+    "prepared-tables",
+)
 _BACKENDS = click.Choice(("all", "numba", "cupy", *_FAMILIES))
 
 
