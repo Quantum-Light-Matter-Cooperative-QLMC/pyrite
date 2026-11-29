@@ -24,7 +24,8 @@ from functools import cache
 
 import numpy as np
 
-from ._shell_preparation import _shell_preparation_scope
+from ..._util.env import env_value
+from ._shell_preparation import _scope_cached, _shell_preparation_scope
 from .hard_inelastic import INELASTIC_MODELS, POSITRON_BRANCH_OFFSET
 from .shell_gos import ShellGOSMoments
 from .shell_partition import catalog_shell_partition
@@ -172,8 +173,9 @@ def validate_shell_cutoff(materials: Sequence[str], cutoff_eV: float) -> None:
             )
 
 
-@cache
-def _node_moments(key: str, energy_eV: float, cutoff_eV: float, projectile: str = "electron"):
+def _compute_node_moments(
+    key: str, energy_eV: float, cutoff_eV: float, projectile: str = "electron"
+):
     """Soft/hard partition summary at one stopping node, cached per process."""
     part = catalog_shell_partition(key, energy_eV, cutoff_eV, projectile=projectile)
     hard: ShellGOSMoments = part.hard
@@ -187,6 +189,10 @@ def _node_moments(key: str, energy_eV: float, cutoff_eV: float, projectile: str 
         channels.copy(),
         part.closure.inner.copy(),
     )
+
+
+_node_moments = cache(_compute_node_moments)
+_fresh_node_moments = _scope_cached(_compute_node_moments)
 
 
 def _node_range(log_energy: np.ndarray, E_min_keV: float, E_max_keV: float) -> tuple[int, int]:
@@ -237,6 +243,9 @@ def build_shell_inelastic_tables(
         raise ValueError("inelastic_materials must name one catalog key per layer")
     cutoff_eV = float(cutoff_eV)
     validate_shell_cutoff(materials, cutoff_eV)
+    node_moments = (
+        _fresh_node_moments if env_value("PYRITE_PREPARED_SHELL_CACHE") else _node_moments
+    )
     n_layers = len(materials)
     soft_tables = []
     layer_rows = []
@@ -253,7 +262,7 @@ def build_shell_inelastic_tables(
             )
         lo, hi = _node_range(log_e, E_min_keV, E_max_keV)
         nodes = range(lo, hi + 1)
-        summary = [_node_moments(key, float(energy_eV[i]), cutoff_eV, projectile) for i in nodes]
+        summary = [node_moments(key, float(energy_eV[i]), cutoff_eV, projectile) for i in nodes]
         soft1 = np.array([s[0] for s in summary])
         soft2 = np.array([s[1] for s in summary])
         hard1 = np.array([s[2] for s in summary])
@@ -369,7 +378,8 @@ def cached_shell_inelastic_tables(
     digest = hashlib.sha256()
     for log_e, log_s in stopping_tables:
         for array in (log_e, log_s):
-            array = np.ascontiguousarray(array, dtype=np.float64)
+            array = np.ascontiguousarray(array)
+            digest.update(array.dtype.str.encode())
             digest.update(str(array.shape).encode())
             digest.update(array.tobytes())
     key = (
@@ -380,16 +390,27 @@ def cached_shell_inelastic_tables(
         str(projectile),
         digest.digest(),
     )
+    root = env_value("PYRITE_PREPARED_SHELL_CACHE")
+    process_key = (*key, root)
     with _table_cache_lock:
-        hit = _table_cache.get(key)
+        hit = _table_cache.get(process_key)
         if hit is not None:
-            _table_cache.move_to_end(key)
+            _table_cache.move_to_end(process_key)
             return hit
-    tables = build_shell_inelastic_tables(
-        materials, cutoff_eV, stopping_tables, E_min_keV, E_max_keV, projectile=projectile
-    )
+
+    def build():
+        return build_shell_inelastic_tables(
+            materials, cutoff_eV, stopping_tables, E_min_keV, E_max_keV, projectile=projectile
+        )
+
+    if root:
+        from ._prepared_shell_cache import prepare_cached
+
+        tables = prepare_cached(root, key, build)
+    else:
+        tables = build()
     with _table_cache_lock:
-        _table_cache[key] = tables
+        _table_cache[process_key] = tables
         while len(_table_cache) > _TABLE_CACHE_SIZE:
             _table_cache.popitem(last=False)
     return tables

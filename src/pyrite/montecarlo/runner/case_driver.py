@@ -46,7 +46,7 @@ from ..transport import TransportLUTConfig
 from ..transport import _simulate_trajectories as simulate_trajectories
 from . import _SPECTRUM_PROGRESS, _TRANSPORT_PROGRESS, SPECTRUM_STAGES
 from . import adaptive as _adaptive
-from .artifacts import _case_geometry
+from ._case_geometry import _case_geometry
 from .bandwidth_fallback import spectrum_with_bandwidth_fallback
 from .block_transport import transport_case_blocks
 from .case_tables import (

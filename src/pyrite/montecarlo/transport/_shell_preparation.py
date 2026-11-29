@@ -6,7 +6,7 @@ No cache entries persist across builds or catalog refreshes. Existing outer
 shell-table and node caches retain their original behavior.
 """
 
-from collections.abc import Callable, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import wraps
@@ -18,7 +18,7 @@ _PREPARATION: ContextVar[dict[tuple[object, ...], object] | None] = ContextVar(
 
 
 @contextmanager
-def _shell_preparation_scope() -> Iterator[None]:
+def _shell_preparation_scope() -> Generator[None]:
     """Limit input reuse to a single synchronous shell-table construction."""
     token = _PREPARATION.set({})
     try:

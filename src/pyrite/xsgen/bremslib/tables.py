@@ -49,7 +49,13 @@ def _prepared(key: str, digest: str, path: str, z: int) -> BremsLibBremsstrahlun
         return build()
     from ._prepared_cache import prepare_cached
 
-    return prepare_cached(Path(root).expanduser(), key, digest, Path(path), z, build)
+    if root == "managed":
+        from ...paths import cache_dir
+
+        cache_root = cache_dir() / "prepared-tables" / "bremslib"
+    else:
+        cache_root = Path(root).expanduser()
+    return prepare_cached(cache_root, key, digest, Path(path), z, build)
 
 
 def resolve_element_table(z: int, *, source_path: str | Path | None = None) -> StoredTable:
