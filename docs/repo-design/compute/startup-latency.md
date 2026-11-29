@@ -361,3 +361,25 @@ documents `CUPY_NVRTC_USE_PCH=1` for CUDA 12.8 or later.
 uses process-specific temporary headers and removes them when the library
 unloads. This accelerates compilation within a process; native CuPy disk
 caching provides reuse across processes.
+
+## Phase V: scientific worker import boundaries
+
+The runner and its worker initializer retain the historical module names and
+multiprocessing serialization contract. Do not globally enable lazy imports or
+change process-pool start methods as a startup optimization. Atomic
+database imports are scoped to the actual host-side calls, not to Numba kernels.
+The crystal registry still validates the same catalog and retains its dictionary
+identity across refreshes; only measured bonding-charge tables are computed on
+first access. Canonical transport element symbols use the already adopted
+integer atomic numbers; all other symbols retain XrayDB lookup. Each derived table is read-only and bound to its source spec, and
+structure-factor identity markers still use the catalog record rather than
+floating-point calculations.
+
+Fixed-count transport, adaptive stopping and automatic spectral-grid resolution
+share scientific data. In particular, adaptive stopping can score intermediate
+histories and automatic grids can require dispersion or reflection tables. Avoid
+claiming that transport never needs spectrum modules. Before extracting a
+transport-only entry point, measure the actual first and repeated tasks, loaded
+modules, per-worker proportional/private memory, compilation events and array
+hashes. Do not lower admission budgets on the strength of a tiny-case startup
+probe; validate peak process-tree memory at representative production loads.

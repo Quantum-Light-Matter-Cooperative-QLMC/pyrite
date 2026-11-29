@@ -19,7 +19,6 @@ from pathlib import Path
 from typing import Any, Literal
 
 import numpy as np
-import xraydb
 
 from ..._backend import REAL, _to_cpu, xp
 from ..._util.arrays import readonly_array
@@ -53,6 +52,7 @@ from ..eedl_ionization import (
 from ..eedl_ionization import EEDLSubshellTable as EEDLSubshellTable
 from ..eedl_ionization import load_eedl_shell_ionization as load_eedl_shell_ionization
 from . import _characteristic_chunk_kernel, _characteristic_fused
+from ._characteristic_levels import _expand_levels
 from .cxr import (
     _clip_segments_to_cutoff,
     _observation_direction,
@@ -169,15 +169,8 @@ class CharacteristicCrossSectionTable:
 
 def _level_width_eV(core_widths: Mapping[str, object], level: str) -> float | None:
     """Resolve one xraydb level width, averaging unresolved level groups."""
-    labels = [level]
-    if "," in level:
-        first, *rest = level.split(",")
-        prefix_match = re.match(r"[A-Z]+", first)
-        if prefix_match is not None:
-            prefix = prefix_match.group(0)
-            labels = [first, *(f"{prefix}{suffix}" for suffix in rest)]
     widths = []
-    for label in labels:
+    for label in _expand_levels(level):
         value = core_widths.get(label)
         try:
             width = float(str(value))
@@ -218,18 +211,6 @@ def _transition_fwhm_eV(
     return fwhm
 
 
-def _expand_levels(level: str) -> tuple[str, ...]:
-    """Split an xraydb grouped level such as ``M4,5`` into its subshells."""
-    if "," not in level:
-        return (level,)
-    first, *rest = level.split(",")
-    prefix_match = re.match(r"[A-Z]+", first)
-    if prefix_match is None:
-        return (level,)
-    prefix = prefix_match.group(0)
-    return (first, *(f"{prefix}{suffix}" for suffix in rest))
-
-
 def _xraydb_line_index(element: str) -> dict[tuple[str, str], tuple[str, Any]]:
     """Map each resolved ``(initial, final)`` subshell pair to its xraydb line.
 
@@ -237,6 +218,8 @@ def _xraydb_line_index(element: str) -> dict[tuple[str, str], tuple[str, Any]]:
     claimed by two xraydb lines would make the energy join ambiguous and is
     rejected.
     """
+    import xraydb
+
     index: dict[tuple[str, str], tuple[str, Any]] = {}
     for label, line in xraydb.xray_lines(element).items():
         for initial in _expand_levels(str(line.initial_level)):
@@ -252,6 +235,8 @@ def _xraydb_line_index(element: str) -> dict[tuple[str, str], tuple[str, Any]]:
 
 def _elam_fluorescence_yields(element: str, relaxation: EADLRelaxation) -> dict[int, float]:
     """xraydb (Elam/Krause) ``omega_i`` for every EADL subshell xraydb tabulates."""
+    import xraydb
+
     yields: dict[int, float] = {}
     for designator, label in zip(
         relaxation.shell_designators, relaxation.shell_labels, strict=True
@@ -338,6 +323,8 @@ def _parse_characteristic_file(
 
     Validation: characteristic-radiation
     """
+    import xraydb
+
     if fluorescence_yields not in _FLUORESCENCE_YIELD_SOURCES:
         raise ValueError(f"fluorescence_yields must be one of {_FLUORESCENCE_YIELD_SOURCES}")
     try:
@@ -1246,3 +1233,12 @@ __all__ = [
     "load_characteristic_cross_sections",
     "mc_characteristic_spectrum",
 ]
+
+
+def __getattr__(name: str):
+    """Preserve access to the database module without importing it at startup."""
+    if name == "xraydb":
+        import xraydb
+
+        return xraydb
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

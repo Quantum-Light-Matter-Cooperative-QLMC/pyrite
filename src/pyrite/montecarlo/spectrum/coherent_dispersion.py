@@ -16,7 +16,6 @@ from dataclasses import dataclass
 from math import comb
 
 import numpy as np
-import xraydb
 from scipy.interpolate import PPoly, make_interp_spline
 
 from ...materials.atomic import Z_TABLE
@@ -133,6 +132,8 @@ class CoherentDispersionLaw:
     """
 
     def __init__(self, crystal: str, start_eV: float, stop_eV: float, *, use_henke: bool = True):
+        import xraydb
+
         self.start, self.stop = float(start_eV), float(stop_eV)
         if (
             not np.isfinite(self.start)
@@ -372,3 +373,12 @@ class CoherentDispersionLaw:
             variation=np.nextafter(inner + jumps, np.inf),
         )
         return self._bands
+
+
+def __getattr__(name: str):
+    """Preserve access to the database module without importing it at startup."""
+    if name == "xraydb":
+        import xraydb
+
+        return xraydb
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

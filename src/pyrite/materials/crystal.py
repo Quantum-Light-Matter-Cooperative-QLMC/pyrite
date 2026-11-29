@@ -26,6 +26,8 @@ mapping-style ``CRYSTALS`` compatibility registry. Depends on materials.atomic
 (cromer_mann_f0, atomic_form_factor, henke_dispersion, Z_TABLE).
 """
 
+from collections.abc import Mapping
+from threading import Lock
 from types import MappingProxyType
 
 import numpy as np
@@ -162,6 +164,58 @@ def reciprocal_g_vector(hkl, lattice):
 
 
 # ---- catalog-backed crystal database ---------------------------------------
+class _DeferredBondingTable(Mapping[tuple[int, int, int], complex]):
+    """Read-only, per-registry-entry table realized at first value access.
+
+    Keep the same source spec and arithmetic as the eager projection. A
+    catalog refresh constructs new entries, so derived data cannot survive a
+    change in the owning spec. No global or persisted cache is introduced.
+    """
+
+    def __init__(self, spec):
+        self._spec = spec
+        self._table: Mapping[tuple[int, int, int], complex] | None = None
+        self._lock = Lock()
+
+    def _values(self) -> Mapping[tuple[int, int, int], complex]:
+        if self._table is None:
+            with self._lock:
+                if self._table is None:
+                    self._table = _bonding_table(self._spec)
+        assert self._table is not None
+        return self._table
+
+    def __getitem__(self, key):
+        return self._values()[key]
+
+    def __iter__(self):
+        return iter(self._values())
+
+    def __len__(self):
+        return len(self._values())
+
+    def __reversed__(self):
+        return reversed(tuple(self._values()))
+
+    def copy(self):
+        return dict(self._values())
+
+    def __or__(self, other):
+        return self.copy() | other
+
+    def __ror__(self, other):
+        return other | self.copy()
+
+    def __repr__(self):
+        return repr(self.copy())
+
+
+def _deferred_bonding_table(spec):
+    if getattr(spec, "measured_structure_factors", None) is None:
+        return MappingProxyType({})
+    return MappingProxyType(_DeferredBondingTable(spec))
+
+
 def load_crystals(catalog=None):
     """Project CIF-backed catalog crystals into mapping-style physics entries."""
     if catalog is None:
@@ -174,7 +228,7 @@ def load_crystals(catalog=None):
             "basis": spec.basis,
             "V_cell": spec.V_cell,
             "mosaic_fwhm_deg": spec.mosaic_fwhm_deg,
-            "bonding_dF": _bonding_table(spec),
+            "bonding_dF": _deferred_bonding_table(spec),
             "bonding_source": _bonding_source(spec),
             "texture": spec.texture,
             "texture_axis_hkl": spec.cut if spec.texture == "fiber" else None,

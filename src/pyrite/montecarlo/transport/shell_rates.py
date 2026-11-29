@@ -10,8 +10,8 @@ from collections.abc import Mapping
 from dataclasses import dataclass, replace
 
 import numpy as np
-import xraydb
 
+from ...materials.atomic import _atomic_symbol
 from ...materials.attenuation import plasma_energy_eV
 from ...xsgen.sbethe.catalog import catalog_material, resolve_catalog_table
 from ..eedl_ionization import EEDL_SUBSHELL_LABELS
@@ -117,7 +117,7 @@ def eedl_inner_cross_sections(
     inner = [o for o in material.oscillators if is_inner_shell(o, cutoff_eV)]
     adopted: dict[tuple[int, str], float] = {}
     for z in sorted({o.atomic_number for o in inner}):
-        symbol = xraydb.atomic_symbol(z)
+        symbol = _atomic_symbol(z)
         rates = material_shell_ionization_rates([(symbol, 1.0)], energy_eV)
         sigma = {
             EEDL_SUBSHELL_LABELS[c.shell_designator]: c.cross_section_cm2 for c in rates.channels
@@ -327,3 +327,12 @@ def catalog_shell_rate_closure(
     else:
         sigma = eedl_inner_cross_sections(inputs.composition, shells, material, energy_eV, cutoff)
     return close_shell_rates(material, energy_eV, stopping, sigma, projectile=projectile)
+
+
+def __getattr__(name: str):
+    """Preserve access to the database module without importing it at startup."""
+    if name == "xraydb":
+        import xraydb
+
+        return xraydb
+    raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -52,7 +52,6 @@ import warnings
 from collections.abc import Mapping
 
 import numpy as np
-from scipy.interpolate import CubicSpline, make_interp_spline, make_lsq_spline
 
 from ._physics_fallback import PhysicsFallbackWarning
 
@@ -137,6 +136,8 @@ def _repair_born(born: Mapping[str, np.ndarray] | None):
     bad = ~(np.isfinite(values) & (values > 0.0))
     if not bad.any():
         return born
+    from scipy.interpolate import CubicSpline
+
     log_t1 = np.log(np.asarray(born["born_t1_MeV"], dtype=np.float64))
     repaired = values.copy()
     for column in np.flatnonzero(bad.any(axis=0)):
@@ -183,6 +184,8 @@ def _sub_node_sdcs(t1_MeV, x, y, born, inserted):
     if born is None:
         fit = _lsq_spline(x, y, _SDCS_KNOT_COLUMNS)
     else:
+        from scipy.interpolate import make_interp_spline
+
         born_spline = make_interp_spline(born[0], born[1], k=3)
         head = slice(0, _RATIO_COLUMNS)
         ratio = _lsq_spline(x[head], y[head] / born_spline(x[head]), _RATIO_KNOT_COLUMNS)
@@ -200,6 +203,8 @@ def _lsq_spline(x, y, knot_columns):
     Clamped knot vector, so both end slopes are free parameters, as in
     BremsLib's ``Spline_fit``.
     """
+    from scipy.interpolate import make_lsq_spline
+
     knots = x[list(knot_columns)]
     t = np.r_[[knots[0]] * 3, knots, [knots[-1]] * 3]
     return make_lsq_spline(x, y, t, k=3, w=1.0 / np.abs(y))
