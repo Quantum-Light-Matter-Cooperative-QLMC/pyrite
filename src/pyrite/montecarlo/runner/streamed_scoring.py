@@ -82,6 +82,11 @@ def _streaming_case(case: Mapping[str, Any]) -> Mapping[str, Any]:
 
 def streaming_refusal(case: Mapping[str, Any], *, live: bool = False) -> str | None:
     """Why ``case`` cannot be scored in whole-electron blocks, or ``None``."""
+    if case.get("reflection_selection") is not None and case.get("line_roulette") is not None:
+        if case.get("adaptive_precision") is not None:
+            return "reflection selection with line roulette requires fixed counts"
+        if case.get("mosaic_mc_sampling") is not None:
+            return "reflection selection with line roulette refuses sampled mosaic"
     for key in STREAM_REFUSED_KEYS:
         if key == "reflection_selection" and (case.get(key) or {}).get("automatic"):
             continue
@@ -379,8 +384,10 @@ class BlockSpectrumScorer:
         """
         if self.selection is None:
             return self.emission.cxr.evaluate(batch, "spec").values
-        from .reflection_cutoff import _selected_spectrum
+        from .reflection_cutoff import _selected_spectrum, roulette_selected_spectrum
 
+        if batch.line_screen is not None:
+            return roulette_selected_spectrum(self.line_case, batch, self.selection)
         evaluate = self.emission.cxr.evaluate
         return _selected_spectrum(
             self.line_case,

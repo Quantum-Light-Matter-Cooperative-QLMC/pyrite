@@ -161,7 +161,10 @@ ones above, on the same electron prefix. The record carries
 An explicit `CxrReflections(n_families=4)` or `--n-families 4` restores the
 four-family policy. Explicit counts take precedence over automatic selection.
 An explicit `line_yield_tolerance` requests selection and retains its
-incompatibility errors. Automatic selection falls back to four families for
+incompatibility errors. Experimental fixed-count line roulette can score the
+selected domain after the analog selection; its pilot must fit inside the
+selection prefix. Adaptive selected-set roulette and sampled mosaic with
+selected-set roulette remain refused. Automatic selection still falls back to four families for
 coherent emission, line roulette, temporal profiles, channeling and two-beam
 transition radiation. Streamed scoring selects on the prefix (#1281). Catalog-pinned lists remain pinned.
 Diffracted bremsstrahlung and Kossel terms keep the build-time reflection set.

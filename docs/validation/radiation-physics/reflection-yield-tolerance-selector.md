@@ -355,7 +355,10 @@ relative (`test_reflection_selection_spectrum.py`). The automatic line axis
 has to exist before the selected set is known, so its bandwidth uses the
 $\lvert g\rvert$ cap (`reflection-selection-cap-v1` in the policy sources).
 Diffracted bremsstrahlung and Kossel terms are a separate two-beam model and
-keep the case's build-time reflections. Coherent emission, line roulette,
+keep the case's build-time reflections. Experimental fixed-count roulette
+scores the selected domain only after analog selection, with one decision per
+primary across every selected chunk. Its pilot must fit inside the selection
+prefix. Coherent emission,
 temporal profiles, channeling, two-beam transition radiation and streamed
 block scoring are refused when selection is explicitly requested. Since the
 user-approved #1173 default flip, an automatic request falls back to the

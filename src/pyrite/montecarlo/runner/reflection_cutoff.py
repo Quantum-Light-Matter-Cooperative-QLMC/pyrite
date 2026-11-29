@@ -554,25 +554,52 @@ def _selection_reference_grid(case: dict) -> np.ndarray | None:
     return band_bin_grid(float(band["start_eV"]), float(band["stop_eV"]))
 
 
-def _selected_spectrum(case, evaluate, grid):
-    """Score a selected set in admitted chunks, auditing only this production pass."""
-    from ..._backend import _to_cpu
-
+def _selected_parts(case, grid):
+    """Yield the selected domain in the same admitted chunks on every scoring route."""
     per_call = selection_call_sizes(case, grid)
     radiators = (
         enumerate(case["layer_radiators"])
         if case.get("layer_radiators") is not None
         else [(None, case)]
     )
-    total = np.zeros(np.shape(grid), dtype=float)
     for layer, radiator in radiators:
         if radiator is None:
             continue
         hkls = radiator["hkl_list"]
         for i in range(0, len(hkls), per_call[layer]):
-            pilot = _pilot_case(case, layer, hkls[i : i + per_call[layer]], None)
-            total += np.asarray(_to_cpu(evaluate(pilot)), dtype=float)
+            yield _pilot_case(case, layer, hkls[i : i + per_call[layer]], None)
+
+
+def _selected_spectrum(case, evaluate, grid):
+    """Score a selected set in admitted chunks, auditing only this production pass."""
+    from ..._backend import _to_cpu
+
+    total = np.zeros(np.shape(grid), dtype=float)
+    for pilot in _selected_parts(case, grid):
+        total += np.asarray(_to_cpu(evaluate(pilot)), dtype=float)
     return total
+
+
+def roulette_selected_spectrum(case, batch, record):
+    """One production roulette decision across the entire selected reflection set.
+
+    Selection is analog and has already finished. The roulette pilot must fit
+    in its prefix; refuse rather than silently changing the reflection domain.
+    Validation: line-scoring-roulette
+    Validation: reflection-yield-tolerance-selector
+    """
+    from ..._backend import _to_cpu
+
+    screen = batch.line_screen
+    if screen is None:
+        raise ValueError("selected roulette requires a line screen")
+    prefix = record.get("selection_histories", {}).get("lines", screen.n)
+    if prefix < min(screen.n, screen.policy.pilot_histories):
+        raise ValueError("line roulette pilot must fit inside the reflection selection prefix")
+    parts = tuple(_selected_parts(case, batch.energy_eV))
+    if not parts:
+        return np.zeros(np.shape(batch.energy_eV), dtype=float)
+    return np.asarray(_to_cpu(screen.score_parts(batch, parts)), dtype=float)
 
 
 def selected_line_spectrum(
@@ -781,6 +808,16 @@ def selected_batch_spectrum(
 
     Validation: reflection-yield-tolerance-selector
     """
+    if batch.line_screen is not None:
+        from dataclasses import replace
+
+        # The reference and full-population shell modes are both analog. Their
+        # audits must not contaminate the selected production pass.
+        reference = replace(batch, line_screen=None, truncation_audit=None)
+        pruned, record = select_batch_reflections(
+            emission, reference, Ne_brem, histories=histories, rows=rows
+        )
+        return roulette_selected_spectrum(pruned, batch, record), record
     return selected_line_spectrum(**_batch_selection(emission, batch, Ne_brem, histories, rows))
 
 
@@ -824,6 +861,8 @@ def _batch_selection(emission, batch, Ne_brem, histories, rows=None, parts=None)
     from .electron_blocks import electron_prefix, row_budget_prefix
     from .lattice_share import selection_continuum
 
+    if batch.line_screen is not None:
+        raise ValueError("reflection selection reference must not carry a line screen")
     lines = int(batch.segments["Ne"] if batch.electron_limit is None else batch.electron_limit)
     brem = lines if Ne_brem is None else int(Ne_brem)
     budget = int(SELECTION_HISTORIES if histories is None else histories)
@@ -956,8 +995,8 @@ def validate_reflection_selection(record, case=None) -> None:
     """Refuse a malformed record, or one ``case`` cannot score.
 
     The selection scores incoherent lines shell by shell, so it refuses
-    coherent emission, line roulette, temporal profiles, channeling and the
-    two-beam transition-radiation route, whose line paths it does not drive.
+    coherent emission, temporal profiles, channeling and the two-beam route.
+    Line roulette is experimental, fixed-count production scoring only.
 
     Validation: reflection-yield-tolerance-selector
     """
@@ -981,11 +1020,15 @@ def validate_reflection_selection(record, case=None) -> None:
     if case is None:
         return
     get = case.get
+    if get("line_roulette") is not None:
+        if get("adaptive_precision") is not None:
+            raise ValueError("reflection selection with line roulette requires fixed counts")
+        if get("mosaic_mc_sampling") is not None:
+            raise ValueError("reflection selection with line roulette refuses sampled mosaic")
     refused = [
         name
         for name, active in (
             ("coherent emission", get("coherent_emission")),
-            ("line roulette", get("line_roulette") is not None),
             ("temporal profiles", get("temporal_profile")),
             ("channeling", get("channeling") is not None),
             (
