@@ -1,9 +1,8 @@
-"""Experimental node-local cache of stopping-closed shell transport tables.
+"""Node-local cache of stopping-closed shell transport tables.
 
-Source data remain authoritative; the cache is never a substitute for installed
-and validated inputs. Enable only for separate processes on trusted local POSIX
-storage. Like the in-process LRU, a worker assumes its inputs are immutable for
-its lifetime. Restart workers after editing catalog or scientific data.
+Source data remain authoritative. Use trusted local POSIX storage for process
+sharing. Workers assume their inputs are immutable for their lifetime. Restart
+workers after editing catalog or scientific data.
 """
 
 import hashlib

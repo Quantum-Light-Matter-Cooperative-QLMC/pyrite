@@ -247,7 +247,9 @@ def build_shell_inelastic_tables(
     cutoff_eV = float(cutoff_eV)
     validate_shell_cutoff(materials, cutoff_eV)
     node_moments = (
-        _fresh_node_moments if env_value("PYRITE_PREPARED_SHELL_CACHE") else _node_moments
+        _fresh_node_moments
+        if env_value("PYRITE_PREPARED_SHELL_CACHE", "managed")
+        else _node_moments
     )
     n_layers = len(materials)
     soft_tables = []
@@ -393,7 +395,7 @@ def cached_shell_inelastic_tables(
         str(projectile),
         digest.digest(),
     )
-    root = env_value("PYRITE_PREPARED_SHELL_CACHE")
+    root = env_value("PYRITE_PREPARED_SHELL_CACHE", "managed")
     process_key = (*key, root)
     with _table_cache_lock:
         hit = _table_cache.get(process_key)

@@ -79,6 +79,8 @@ change scheduling, memory, or profiling only.
 | `PYRITE_MC_BACKEND` | `auto`, `cpu`, `cuda`, `rocm`, or `sycl`; unset reads `backend.default` from the config store (built-in `auto`). | Explicit > environment > config store > built-in; `_backend`. | **numerics**, resources |
 | `PYRITE_CONFIG_DIR` | Config store root; unset uses platformdirs. | Environment > platform default; `paths`. | configuration location |
 | `PYRITE_CACHE_DIR` | JIT, xsgen and application cache root; unset uses platformdirs. | Environment > platform default; `paths`. | cache storage |
+| `PYRITE_PREPARED_SHELL_CACHE` | Prepared shell transport tables on POSIX. Unset or `managed` uses `prepared-tables/shell` under the cache root. Set a trusted node-local path to override it, or set an empty value to disable disk caching. | Environment > managed default; `montecarlo.transport`. | cache storage |
+| `PYRITE_PREPARED_BREMSLIB_CACHE` | Prepared BremsLib tables on POSIX. Unset or `managed` uses `prepared-tables/bremslib` under the cache root. Set a trusted node-local path to override it, or set an empty value to disable disk caching. | Environment > managed default; `xsgen.bremslib`. | cache storage |
 | `PYRITE_DATA_DIR` | Shared tables, datasets, grid artifacts; unset uses platformdirs. Remote jobs export the box checkout root. | Environment > platform default; `paths`. | input storage |
 | `PYRITE_STATE_DIR` | App state root; unset uses platformdirs. | Environment > platform default; `paths`. | app state |
 | `PYRITE_MC_SYCL_DEVICE` | A dpctl SYCL device selector; unset chooses the first usable GPU. | Used only when the SYCL backend resolves; `_backend`. | hardware choice |

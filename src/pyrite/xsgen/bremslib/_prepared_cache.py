@@ -1,7 +1,8 @@
-"""Experimental immutable, process-shared prepared BremsLib table cache.
+"""Immutable, process-shared prepared BremsLib table cache.
 
-Enabled explicitly with PYRITE_PREPARED_BREMSLIB_CACHE pointing to a local
-cache directory. The raw store remains authoritative. No pickle is loaded.
+Uses managed storage by default. PYRITE_PREPARED_BREMSLIB_CACHE accepts a
+trusted local directory or an empty value to disable persistent caching.
+The raw store remains authoritative. No pickle is loaded.
 """
 
 import hashlib

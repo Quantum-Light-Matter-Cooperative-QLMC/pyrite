@@ -25,10 +25,15 @@ def test_real_shell_cache(tmp_path, monkeypatch, projectile, materials):
         for key in materials
     ]
     args = (materials, 50.0, stopping, 5.0, 30.0)
-    monkeypatch.delenv("PYRITE_PREPARED_SHELL_CACHE", raising=False)
-    expected = st.build_shell_inelastic_tables(*args, projectile=projectile)
-    monkeypatch.setenv("PYRITE_PREPARED_SHELL_CACHE", str(tmp_path))
+    monkeypatch.setenv("PYRITE_CACHE_DIR", str(tmp_path))
+    monkeypatch.setenv("PYRITE_PREPARED_SHELL_CACHE", "")
+    expected = st.cached_shell_inelastic_tables(*args, projectile=projectile)
+    root = tmp_path / "prepared-tables" / "shell"
+    assert not root.exists()
+
+    monkeypatch.delenv("PYRITE_PREPARED_SHELL_CACHE")
     st.cached_shell_inelastic_tables(*args, projectile=projectile)
+    assert list(root.glob("*/manifest.json"))
     with st._table_cache_lock:
         st._table_cache.clear()
 

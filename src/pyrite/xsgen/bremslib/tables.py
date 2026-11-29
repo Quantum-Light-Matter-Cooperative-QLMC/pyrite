@@ -26,6 +26,7 @@ import numpy as np
 
 from ..._bremslib_table import BremsLibBremsstrahlungTable, prepare_bremslib_table
 from ..._physics_fallback import PhysicsFallbackWarning
+from ..._util.env import env_value
 from ...materials.atomic import Z_TABLE
 from .._errors import SourceUnavailableError, TableNotFoundError
 from ..store import StoredTable
@@ -34,7 +35,7 @@ from .release import catalogue_table, load_release_index
 
 
 @cache
-def _prepared(key: str, digest: str, path: str, z: int) -> BremsLibBremsstrahlungTable:
+def _prepared(key: str, digest: str, path: str, z: int, root: str) -> BremsLibBremsstrahlungTable:
     # Keyed on the manifest digest as well as the key, so a table replaced
     # under the same key (``--overwrite``) is staged afresh.
     def build():
@@ -42,9 +43,6 @@ def _prepared(key: str, digest: str, path: str, z: int) -> BremsLibBremsstrahlun
             arrays = {name: loaded[name] for name in loaded.files}
         return prepare_bremslib_table(arrays, atomic_number=z, key=key, digest=digest)
 
-    from ..._util.env import env_value
-
-    root = env_value("PYRITE_PREPARED_BREMSLIB_CACHE")
     if not root:
         return build()
     from ._prepared_cache import prepare_cached
@@ -106,6 +104,7 @@ def load_bremsstrahlung_tables(
 
     Validation: bremslib-angular-model
     """
+    root = env_value("PYRITE_PREPARED_BREMSLIB_CACHE", "managed")
     tables: dict[str, BremsLibBremsstrahlungTable] = {}
     for element in dict.fromkeys(elements):
         try:
@@ -128,7 +127,7 @@ def load_bremsstrahlung_tables(
                 stacklevel=2,
             )
             continue
-        tables[element] = _prepared(stored.key, stored.digest, str(stored.path), z)
+        tables[element] = _prepared(stored.key, stored.digest, str(stored.path), z, root)
     return tables
 
 
