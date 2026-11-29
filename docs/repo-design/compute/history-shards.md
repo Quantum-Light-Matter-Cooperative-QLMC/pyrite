@@ -121,6 +121,11 @@ estimators add over electrons, so each shard scores its own rows.
 `runner/shard_scoring.py` owns the three steps; the executor runs each as a
 Dask task.
 
+For opt-in FP64 CUDA/ROCm execution, see
+[mixed CUDA and ROCm history shards](../../reference/cluster-execution.md#mixed-cuda-and-rocm-history-shards).
+The `mixed-gpu` realization fixes the vendor assignment by shard index
+and has a distinct artifact identity.
+
 | Stage | Task | Reads | Publishes |
 |---|---|---|---|
 | transport | one per shard | case | raw rows (as above) |

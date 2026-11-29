@@ -266,8 +266,11 @@ def run_case_shard_scored(
     returned them, in electron order) skips transport. The result is what
     the Dask executor produces for the same marked case.
     """
+    from ..realization import case_scoring
     from .history_shards import refuse_unshardable, shard_ranges, transport_history_shard
 
+    if case_scoring(case) == "mixed-gpu":
+        raise ValueError("mixed-gpu scoring requires ShardedDaskExecutor")
     size = _shard_size(case, shard_electrons)
     refuse_shard_scoring(case)
     core = refuse_unshardable(case, transport_core)

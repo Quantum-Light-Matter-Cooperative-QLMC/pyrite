@@ -240,6 +240,12 @@ PixelMetadata = { target = "pyrite.results.model:PixelMetadata", status = "advan
 warm_cache = { target = "pyrite.execution.cache:warm_cache", status = "advanced-stable" }
 run_sweep = { target = "pyrite.runs.run:run_sweep", status = "advanced-stable" }
 
+[package_exports."pyrite.execution.dask_shards"]
+ShardedDaskExecutor = { target = "pyrite.execution.dask_shards:ShardedDaskExecutor", status = "experimental" }
+
+[package_exports."pyrite.execution.shards"]
+ShardPolicy = { target = "pyrite.execution.shards:ShardPolicy", status = "experimental" }
+
 [package_exports."pyrite.storage"]
 checkpoint_manifest = { target = "pyrite.checkpoints.persistence:checkpoint_manifest", status = "advanced-stable" }
 checkpoint_path_for = { target = "pyrite.checkpoints.persistence:checkpoint_path_for", status = "advanced-stable" }

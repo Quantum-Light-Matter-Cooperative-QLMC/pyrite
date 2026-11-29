@@ -1,4 +1,4 @@
-"""Dask execution of history-sharded cases (#1387, experimental, CPU only).
+"""Dask execution of CPU history shards with host or device spectrum scoring.
 
 :class:`ShardedDaskExecutor` (a :class:`.dask.DaskExecutor` with a
 :class:`.shards.ShardPolicy`) runs each case
@@ -24,6 +24,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from . import _dask_gpu
 from .artifacts import ArtifactIntegrityError, CaseArtifactStore
 from .dask import DaskExecutor, single_native_thread
 from .inspection import run_provenance
@@ -72,6 +73,14 @@ class ShardedDaskExecutor(DaskExecutor):
     def execute(self, cases: Sequence[Any], *, callback=None, **options: Any) -> list[Any]:
         self._validate_options(options)
         return execute_sharded(self, cases, callback=callback, **options)
+
+    def _validate_configuration(self) -> None:
+        if self.sharding.scoring == "mixed-gpu":
+            if self.config.cluster != "existing":
+                raise ValueError("mixed-gpu scoring requires cluster='existing'")
+            if self.resources.gpu_count:
+                raise ValueError("mixed-gpu uses the existing worker pools; leave gpu_count unset")
+        super()._validate_configuration()
 
 
 def _staged(run_dir: str, case_index: int) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -201,6 +210,7 @@ def _plan_stage(plan, entry):
     if prior is not None:
         return asdict(prior)
 
+    _require_mixed_backend(plan)
     from ..montecarlo.runner.shard_scoring import resolve_shard_plan, scoring_scope
 
     with single_native_thread(), scoring_scope(case):
@@ -221,9 +231,14 @@ def _shard_reader(store, material, entry):
 def _distribution(plan, case):
     # A device-scored plan keeps the selection in process: its seceded task
     # would hold the GPU resource its subtasks wait for.
-    if plan["transport_realization"].get("scoring", "cpu") == "gpu":
+    if plan["transport_realization"].get("scoring", "cpu") != "cpu":
         return None
     return lambda held: _scattered_selection(case, held)
+
+
+def _require_mixed_backend(plan, shard_index=None):
+    if plan["transport_realization"].get("scoring") == "mixed-gpu":
+        _dask_gpu.require_worker_backend(_dask_gpu.shard_backend(shard_index))
 
 
 @contextmanager
@@ -275,6 +290,7 @@ def _score_stage(plan, entry, shard_index):
     if prior is not None:
         return asdict(prior)
 
+    _require_mixed_backend(plan, shard_index)
     from ..montecarlo.runner.shard_scoring import score_history_shard, scoring_scope
 
     rows = _load_one(store, material, entry["shard_keys"][shard_index])
@@ -304,6 +320,7 @@ def _merge_stage(run_dir: str, case_index: int) -> dict[str, Any]:
 
 
 def _merge_or_extend(plan, entry, store, material):
+    _require_mixed_backend(plan)
     from .._cxr_grid_policy import CxrGridToleranceError
     from ..montecarlo.runner.shard_scoring import (
         extend_shard_plan,
@@ -489,6 +506,8 @@ def execute_sharded(executor, cases: Sequence[Any], *, callback=None, **options:
         if managed:
             executor._client, cluster = executor._open_client()
         pending = _submit(executor, cases, entries, results, callback, options)
+        if pending.ready and executor.sharding.scoring == "mixed-gpu":
+            _dask_gpu.require_worker_pools(executor._client)
         _collect(executor, run_dir, pending, cases, keys, results, callback, options)
         state = "completed"
         return results
@@ -604,9 +623,14 @@ def _missing_shards(store, material, keys):
     return missing
 
 
-def _task_resources(executor, stage):
-    """Device-scored stages need a worker advertising ``GPU``; transport shards run anywhere."""
-    return {"GPU": 1} if stage != "transport" and executor.sharding.scoring == "gpu" else None
+def _task_resources(executor, stage, shard_index=None):
+    """Transport can run anywhere. Mixed scoring pins every GPU stage to a vendor."""
+    scoring = executor.sharding.scoring
+    if stage == "transport" or scoring == "cpu":
+        return None
+    if scoring == "mixed-gpu":
+        return _dask_gpu.worker_resources(_dask_gpu.shard_backend(shard_index))
+    return {"GPU": 1}
 
 
 def _stage_task(executor, stage):
@@ -638,7 +662,7 @@ def _completed_tasks(executor, run_dir, pending):
                         *args,
                         pure=False,
                         retries=executor.retry_policy.max_attempts - 1,
-                        resources=_task_resources(executor, stage),
+                        resources=_task_resources(executor, stage, shard),
                     )
                     active[future] = (index, stage, shard)
                     executor._futures.append(future)
