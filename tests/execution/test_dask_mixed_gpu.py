@@ -14,7 +14,7 @@ from pyrite.campaign.profiles import case_content_key
 from pyrite.execution import CaseArtifactStore, DaskConfig
 from pyrite.execution import _dask_gpu as gpu
 from pyrite.execution.dask_shards import ShardedDaskExecutor
-from pyrite.execution.shards import ShardPolicy
+from pyrite.execution.shards import HistoryShardStore, ShardPolicy
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.realization import TransportRealization, bind_realization
 from pyrite.montecarlo.runner import shard_scoring
@@ -121,6 +121,14 @@ def test_mixed_dask_placement_and_resume_on_labelled_cpu_workers(tmp_path, monke
 
     monkeypatch.setattr(gpu, "require_worker_backend", verify_worker)
     monkeypatch.setattr(shard_scoring, "scoring_scope", lambda case: _unmarked_cpu_scope())
+    publish = HistoryShardStore.publish
+
+    def publish_with_prepared_directory(store, material, key, payload):
+        if not isinstance(payload.get("plan"), shard_scoring.ShardScoringPlan):
+            assert store.path_for(material, key).parent.is_dir()
+        return publish(store, material, key, payload)
+
+    monkeypatch.setattr(HistoryShardStore, "publish", publish_with_prepared_directory)
     workers = {
         backend: {
             "cls": distributed.Worker,

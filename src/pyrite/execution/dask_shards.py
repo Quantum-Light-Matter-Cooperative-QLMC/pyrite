@@ -201,6 +201,12 @@ def _spectrum_keys(entry, digest):
     return [shard_spectrum_key(entry["content_key"], *span, digest) for span in entry["ranges"]]
 
 
+def _prepare_shard_paths(store, material, keys):
+    """Create shared directories before workers can race at first publication."""
+    for directory in {store.path_for(material, key).parent for key in keys}:
+        directory.mkdir(parents=True, exist_ok=True)
+
+
 @_guarded
 def _plan_stage(plan, entry):
     """Dask task (#1395): freeze the case's line axis and reflection selection from its shards."""
@@ -217,6 +223,7 @@ def _plan_stage(plan, entry):
         frozen = resolve_shard_plan(
             case, _shard_reader(store, material, entry), distribute=_distribution(plan, case)
         )
+    _prepare_shard_paths(store, material, _spectrum_keys(entry, frozen.digest))
     return asdict(store.publish(material, entry["plan_key"], {"plan": frozen}))
 
 
@@ -353,6 +360,7 @@ def _merge_or_extend(plan, entry, store, material):
                     refusal,
                     distribute=_distribution(plan, case),
                 )
+                _prepare_shard_paths(store, material, _spectrum_keys(entry, extended.digest))
                 store.publish(material, successor, {"plan": extended})
             return None
     return CaseArtifactStore(plan["artifact_root"]).publish(material, entry["content_key"], out)
@@ -588,6 +596,10 @@ def _submit(executor, cases, entries, results, callback, options) -> _PendingSha
             _deliver(executor, index, case, entry["content_key"], results, callback, options)
             continue
         seen[identity] = index
+        executor.store.path_for(material, entry["content_key"]).parent.mkdir(
+            parents=True, exist_ok=True
+        )
+        _prepare_shard_paths(shards, material, (entry["shard_keys"][i] for i in missing))
         pending.consumers[index] = [index]
         pending.shards[index] = len(entry["shard_keys"])
         pending.remaining[index] = len(missing)
@@ -607,9 +619,9 @@ def _resume_after_transport(pending, store, material, entry, index):
         return
     digest = _frozen_plan(store, material, entry).digest
     keys = _spectrum_keys(entry, digest)
-    pending.scores(
-        index, [i for i, key in enumerate(keys) if store.reference(material, key) is None]
-    )
+    missing = [i for i, key in enumerate(keys) if store.reference(material, key) is None]
+    _prepare_shard_paths(store, material, (keys[i] for i in missing))
+    pending.scores(index, missing)
 
 
 def _missing_shards(store, material, keys):
