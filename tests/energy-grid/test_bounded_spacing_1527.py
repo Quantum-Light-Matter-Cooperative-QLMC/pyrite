@@ -78,3 +78,21 @@ def test_bounded_spacing_refuses_non_fp64():
     hist = WidthHistogram()
     with pytest.raises(SpacingRefusal, match="FP64"):
         hist.add(np.ones(4, dtype=np.float32), np.ones(4))
+
+
+@pytest.mark.parametrize("limit", [0.0, 0.5, 0.999])
+def test_exact_spacing_replay_matches_stable_sort(limit):
+    from pyrite.montecarlo.spectrum._bounded_spacing import exact_spacing_by_replay
+
+    width = np.array([5, 3, 1, 2, 2, 3, 2, 2, 2, 4, 1, 4], dtype=float)
+    weight = np.array([1, 3, 1e16, 1, 4, 1e16, 7, 1, 8, 2, 1, 1], dtype=float)
+
+    def replay(consume):
+        for start in range(0, width.size, 4):
+            consume(width[start : start + 4], weight[start : start + 4])
+
+    actual = exact_spacing_by_replay(replay, width.size, limit, cap=3)
+    expected = _reference(width, weight, limit)
+    assert actual[0] == expected[0]
+    assert actual[1] == pytest.approx(expected[1], abs=8 * np.finfo(float).eps)
+    assert actual[2] == expected[2]

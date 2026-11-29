@@ -1614,5 +1614,13 @@ Fixed-history job 16311 compared bounded spacing with retained spacing at
 bounded spacing, grid evidence occupied 1,063,328 bytes and the grid restart
 archive contained zero spacing sample files. The retained-spacing arm
 archived 227,594,832 bytes of spacing samples. Both arms used 176 bytes of
-line-tail summary and retained zero production-line bytes. Automatic spacing
-can retry with retained samples, whose storage scales with the history count.
+line-tail summary and retained zero production-line bytes.
+
+When bounded spacing is selected for a uniform grid, a bracket refusal now
+replays the transport in batches ordered by width and original row index. This
+reproduces the stable-sort cumulative sum and width while holding a fixed
+number of samples. The reported aliased fraction can differ by summation
+rounding. Replay time grows with the number of batches, and an interruption
+restarts the exact spacing replay from its first batch. Automatic routing can
+still choose retained spacing below its size crossover, and the retained
+route remains the default.

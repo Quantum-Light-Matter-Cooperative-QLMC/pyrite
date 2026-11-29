@@ -160,6 +160,7 @@ class BlockGridEvidence:
         self._checkpoint_samples = None
         self._bounded_spacing = None
         self._spacing_replay = None
+        self._exact_spacing_replay = None
 
     def add(self, segs) -> None:
         """Record one block; a failure leaves none of the block recorded."""
@@ -477,7 +478,9 @@ class BlockGridEvidence:
 
         self._check_direction(n_hat)
         if self._bounded_spacing is not None:
-            return self._bounded_spacing.resolve(aliased_weight_limit, self._spacing_replay)
+            return self._bounded_spacing.resolve(
+                aliased_weight_limit, self._spacing_replay, self._exact_spacing_replay
+            )
         if self._width is None or self._weight is None:
             raise RuntimeError("streamed sinc evidence was already reduced")
         if self._store is None and self._sort_refused():
@@ -625,22 +628,16 @@ def _configure_bounded_spacing(evidence, case, block_electrons, transport_core, 
     """Attach the selected spacing owner and deterministic replay source."""
     if mode == "0":
         return
-    from ..transport.host_memory import HostMemoryResourceError
-    from ._streamed_spacing import BoundedSpacingEvidence, RetryRetainedSpacing, replay_spacing
+    from ._streamed_spacing import BoundedSpacingEvidence, replay_exact_spacing, replay_spacing
 
-    try:
-        evidence._bounded_spacing = BoundedSpacingEvidence()
-    except HostMemoryResourceError as exc:
-        if mode == "auto":
-            raise RetryRetainedSpacing(str(exc), 0) from exc
-        raise
-    evidence._spacing_replay = partial(
-        replay_spacing, case, block_electrons, transport_core=transport_core, n_hat=n_hat
-    )
+    evidence._bounded_spacing = BoundedSpacingEvidence()
+    options = dict(transport_core=transport_core, n_hat=n_hat)
+    evidence._spacing_replay = partial(replay_spacing, case, block_electrons, **options)
+    evidence._exact_spacing_replay = partial(replay_exact_spacing, case, block_electrons, **options)
 
 
 def _grid_retry(evidence, exc, mode):
-    """Keep strict refusals strict; automatic attempts may retry retained spacing."""
+    """Allow automatic line retention only when the grid needs local refinement."""
     from ..spectrum._bounded_spacing import SpacingRefusal
     from ._streamed_spacing import RetryRetainedSpacing
 
@@ -649,7 +646,7 @@ def _grid_retry(evidence, exc, mode):
         if isinstance(exc, _NeedsLinePopulation):
             return (exc.required_bytes,)
         raise exc
-    if mode == "auto":
+    if mode == "auto" and isinstance(exc, _NeedsLinePopulation):
         raise RetryRetainedSpacing(str(exc), 1 + evidence.tail_replays + spacing.replays) from exc
     if isinstance(exc, _NeedsLinePopulation):
         raise SpacingRefusal(
@@ -670,7 +667,7 @@ def resolve_streamed_line_grid(
     feed=None,
     _keep_lines=False,
 ) -> tuple[np.ndarray, dict[str, Any], dict[str, Any]]:
-    """Resolve a streamed grid, with an exact retained fallback in automatic mode."""
+    """Resolve a streamed grid, with retained-line refinement in automatic mode."""
     from ._streamed_spacing import RetryRetainedSpacing, spacing_mode
 
     mode = spacing_mode(case, spill=spill, feed=feed, keep_lines=_keep_lines)

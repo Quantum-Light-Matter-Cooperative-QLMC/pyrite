@@ -185,13 +185,17 @@ def test_strict_refusal_and_automatic_retry(local):
     )
     with pytest.raises(SpacingRefusal, match=r"uniform grid|bracket refused"):
         streamed_line_grid._grid_retry(owner, exc, "1")
-    with pytest.raises(_streamed_spacing.RetryRetainedSpacing, match=r"refused|refinement") as info:
-        streamed_line_grid._grid_retry(owner, exc, "auto")
-    assert info.value.transports == 4
+    if local:
+        with pytest.raises(_streamed_spacing.RetryRetainedSpacing, match="refinement") as info:
+            streamed_line_grid._grid_retry(owner, exc, "auto")
+        assert info.value.transports == 4
+    else:
+        with pytest.raises(SpacingRefusal, match="bracket refused"):
+            streamed_line_grid._grid_retry(owner, exc, "auto")
 
 
 @pytest.mark.slow
-def test_automatic_refusal_falls_back_to_retained_spectrum(monkeypatch):
+def test_automatic_refusal_replays_exact_spacing(monkeypatch):
     from pyrite.montecarlo.runner import cxr_grid
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
     from tests.montecarlo.runner.test_fiber_line_grid_1489 import _lower
@@ -213,6 +217,7 @@ def test_automatic_refusal_falls_back_to_retained_spectrum(monkeypatch):
         np.testing.assert_array_equal(baseline[key], recovered[key], err_msg=key)
     first = baseline["_streamed_line_grid_pass"]
     second = recovered["_streamed_line_grid_pass"]
-    assert second["spacing_evidence_mode"] == "retained-fallback"
-    assert second["spacing_fallback_reason"] == "injected bracket refusal"
-    assert second["grid_transports"] == first["grid_transports"] + 1
+    assert second["spacing_evidence_mode"] == "bounded-exact"
+    assert second["spacing_exact_replays"] == 2
+    assert second["grid_transports"] == first["grid_transports"] + 2
+    assert not second["spilled"]

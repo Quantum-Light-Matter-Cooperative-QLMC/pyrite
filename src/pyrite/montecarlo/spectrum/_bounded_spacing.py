@@ -205,3 +205,78 @@ class BracketSamples:
         below = int(np.searchsorted(width, value, side="left"))
         alias = (self.below + float(weight[:below].sum())) / plan.total
         return value, alias, plan.rows
+
+
+def _next_sorted_batch(replay, rows, cap, after_width, after_row):
+    seen = 0
+    widths = np.empty(0, dtype=np.float64)
+    weights = np.empty(0, dtype=np.float64)
+    indices = np.empty(0, dtype=np.int64)
+
+    def consume(width, weight):
+        nonlocal seen, widths, weights, indices
+        for w, t in _pairs(width, weight):
+            index = np.arange(seen, seen + w.size, dtype=np.int64)
+            seen += w.size
+            later = (w > after_width) | ((w == after_width) & (index > after_row))
+            widths = np.concatenate((widths, w[later]))
+            weights = np.concatenate((weights, t[later]))
+            indices = np.concatenate((indices, index[later]))
+            order = np.lexsort((indices, widths))[:cap]
+            widths, weights, indices = widths[order], weights[order], indices[order]
+
+    replay(consume)
+    if seen != rows or widths.size != cap:
+        raise SpacingRefusal("exact spacing replay population changed")
+    return widths, weights, indices[-1]
+
+
+def _sorted_replay_batches(replay, rows, cap):
+    """Yield the next fixed-size stable-sort batch after each full replay."""
+    after_width, after_row = 0.0, -1
+    for remaining in range(rows, 0, -cap):
+        width, weight, after_row = _next_sorted_batch(
+            replay, rows, min(remaining, cap), after_width, after_row
+        )
+        after_width = width[-1]
+        yield width, weight
+
+
+def _continue_sum(total, weight):
+    # Seed cumsum before the first addition to reproduce the stable-sort order.
+    return np.cumsum(np.concatenate(([total], weight)))[1:]
+
+
+def exact_spacing_by_replay(replay, rows, limit, *, cap=BRACKET_CAP):
+    """Return the stable-sort width using fixed-size batches and repeated replay.
+
+    The first traversal obtains the stable-sort total. The second stops at the
+    crossing. Equal widths retain source order via their original row indices.
+    The alias fraction uses the sequential prefix sum, with the usual
+    summation-order rounding relative to the retained pairwise sum.
+    """
+    if rows < 1 or cap < 1 or not 0 <= limit < 1:
+        raise SpacingRefusal("exact spacing replay needs rows, a positive cap and a valid limit")
+    total = 0.0
+    for _, weight in _sorted_replay_batches(replay, rows, cap):
+        total = float(_continue_sum(total, weight)[-1])
+    if not np.isfinite(total):
+        raise SpacingRefusal("exact spacing replay weight overflow")
+
+    target = limit * total
+    prefix = below_last_width = last_width = 0.0
+    for width, weight in _sorted_replay_batches(replay, rows, cap):
+        cumulative = _continue_sum(prefix, weight)
+        crossing = int(np.searchsorted(cumulative, target))
+        if crossing < width.size:
+            value = float(width[crossing])
+            first = int(np.searchsorted(width, value))
+            below = float(cumulative[first - 1]) if first else prefix
+            return value, (below_last_width if value == last_width else below) / total, rows
+        value = float(width[-1])
+        if value != last_width:
+            first = int(np.searchsorted(width, value))
+            below_last_width = float(cumulative[first - 1]) if first else prefix
+            last_width = value
+        prefix = float(cumulative[-1])
+    raise SpacingRefusal("exact spacing replay did not reproduce the quantile crossing")

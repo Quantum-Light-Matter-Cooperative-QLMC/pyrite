@@ -2,7 +2,12 @@
 
 import os
 
-from ..spectrum._bounded_spacing import BracketSamples, SpacingRefusal, WidthHistogram
+from ..spectrum._bounded_spacing import (
+    BracketSamples,
+    SpacingRefusal,
+    WidthHistogram,
+    exact_spacing_by_replay,
+)
 
 # Conservative planning heuristic: one FP64 width/weight pair per CXR history.
 # This is not a bound on valid segment count. A 64 MiB crossover avoids paying
@@ -12,7 +17,7 @@ AUTO_MIN_WORKING_BYTES = 8 << 20
 
 
 class RetryRetainedSpacing(Exception):
-    """Internal request to retry an automatic spacing attempt on the exact old route."""
+    """Internal request to retry automatic spacing with node-local line refinement."""
 
     def __init__(self, reason: str, transports: int):
         super().__init__(reason)
@@ -20,7 +25,7 @@ class RetryRetainedSpacing(Exception):
 
 
 def spacing_mode(case, *, spill=None, feed=None, keep_lines=False):
-    """Return 0 (retained), 1 (strict bounded), or auto (bounded with fallback)."""
+    """Return 0 (retained), 1 (strict bounded), or auto (size-based routing)."""
     mode = os.environ.get("PYRITE_BOUNDED_SINC_SPACING", "0")
     if mode not in ("0", "1", "auto"):
         raise ValueError("PYRITE_BOUNDED_SINC_SPACING must be 0, 1 or auto")
@@ -48,6 +53,7 @@ class BoundedSpacingEvidence:
         self.bracket_bytes = 0
         self.bracket_rows = 0
         self.replays = 0
+        self.exact_replays = 0
 
     @property
     def nbytes(self):
@@ -67,18 +73,30 @@ class BoundedSpacingEvidence:
     def restore(self, state):
         self.histogram = WidthHistogram.restore(state)
 
-    def resolve(self, limit, replay):
+    def resolve(self, limit, replay, replay_exact=None):
         if replay is None:
             raise SpacingRefusal("bounded spacing requires a deterministic replay source")
-        plan = self.histogram.bracket(limit)
-        self.bracket_rows = plan.kept
-        self.bracket_bytes = plan.kept * 16
-        self.replays += 1
-        return replay(plan).resolve()
+        try:
+            plan = self.histogram.bracket(limit)
+            self.bracket_rows = plan.kept
+            self.bracket_bytes = plan.kept * 16
+            self.replays += 1
+            return replay(plan).resolve()
+        except SpacingRefusal:
+            if replay_exact is None:
+                raise
+
+        def counted(consume):
+            self.exact_replays += 1
+            self.replays += 1
+            replay_exact(consume)
+
+        return exact_spacing_by_replay(counted, self.histogram.rows, limit)
 
     def record(self):
         return {
-            "spacing_evidence_mode": "bounded-bracket",
+            "spacing_evidence_mode": "bounded-exact" if self.exact_replays else "bounded-bracket",
+            "spacing_exact_replays": self.exact_replays,
             "spacing_histogram_bytes": self.histogram.nbytes,
             "spacing_bracket_rows": self.bracket_rows,
             "spacing_bracket_bytes": self.bracket_bytes,
@@ -116,3 +134,21 @@ def replay_spacing(case, block_electrons, plan, *, transport_core, n_hat):
             keep_segments_on_device=True,
         )
     return samples
+
+
+def replay_exact_spacing(case, block_electrons, consume, *, transport_core, n_hat):
+    """Replay one sort batch without creating per-batch restart files."""
+    from . import _announce_transport_pass, _transport_case
+    from .streamed_line_grid import _block_sinc_samples
+
+    def add(segs):
+        consume(*_block_sinc_samples(segs, n_hat, case["Ne"]))
+
+    _announce_transport_pass("exact spacing refinement")
+    _transport_case(
+        case,
+        transport_core=transport_core,
+        block_electrons=block_electrons,
+        block_consumer=add,
+        keep_segments_on_device=True,
+    )
