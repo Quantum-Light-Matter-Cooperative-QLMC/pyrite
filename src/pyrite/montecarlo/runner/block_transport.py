@@ -273,18 +273,30 @@ def _stream_electron_blocks(
     """Commit each scored block once; replay only its failed resident attempt."""
     from ..spectrum.cxr._coverage import collect_line_data_coverage
     from .recovery import transport_with_recovery
+    from .stream_checkpoint import current_pass
 
     counts: dict[str, Any] = dict.fromkeys(_ADDITIVE_COUNTS, 0)
+    checkpoint = current_pass()
+    resumed = (
+        0
+        if checkpoint is None
+        else checkpoint.resume(
+            counts, None if isinstance(block_electrons, int) else block_electrons
+        )
+    )
     retries, events = 0, []
     sizer = None if isinstance(block_electrons, int) else block_electrons
     spans = (
         electron_blocks(n_electrons, block_electrons)
         if sizer is None
-        else sizer.blocks(n_electrons)
+        else sizer.blocks(n_electrons, start=resumed)
     )
+    spans = ((start, stop) for start, stop in spans if stop > resumed)
     from .stream_overlap import overlap_requested, stream_overlapped
 
-    if overlap_requested(sizer, should_stop, n_electrons, block_electrons if sizer is None else 0):
+    if checkpoint is None and overlap_requested(
+        sizer, should_stop, n_electrons, block_electrons if sizer is None else 0
+    ):
         # Uncommitted spans after a device OOM continue serially below.
         spans = stream_overlapped(spans, simulate_block, consume, on_block, _globalize, counts)
     for start, stop in spans:
@@ -308,6 +320,8 @@ def _stream_electron_blocks(
                 counts[key] += block_counts[key]
             retries += recovery.get("_transport_gpu_oom_retries", 0)
             events.extend(recovery.get("_recovery_events", []))
+            if checkpoint is not None:
+                checkpoint.commit(stop, counts, sizer)
         finally:
             # score_block has returned: both raw rows and staged rows are dead.
             BACKEND.release_memory()
@@ -430,6 +444,7 @@ def transport_monitored_blocks(
     """
     from . import _TRANSPORT_PROGRESS
     from .host_admission import AdaptiveHostAdmission
+    from .stream_checkpoint import CheckpointCursor
 
     report = getattr(_TRANSPORT_PROGRESS.get(), "adaptive", None)
     admission = AdaptiveHostAdmission(limit, stream=stream_route and consume is None)
@@ -446,7 +461,10 @@ def transport_monitored_blocks(
         )
 
     counts: dict[str, Any] = dict.fromkeys(_ADDITIVE_COUNTS, 0)
-    start = 0
+    cursor = CheckpointCursor(counts, plan, monitor, enabled=consume is not None)
+    start = cursor.start
+    if cursor.finished:
+        return counts
     while start < limit:
         point = monitor.next_point()
         stop = plan.next_stop(start, point, limit)
@@ -476,6 +494,7 @@ def transport_monitored_blocks(
         if report is not None and (start == 0 or stopped or point != monitor.next_point()):
             report(monitor, plan, start, stop, limit, force=stopped or start == 0)
         start = stop
+        cursor.commit(stop)
         if stopped:
             break
     if consume is not None:
@@ -720,6 +739,7 @@ def _transport_case_blocks(
 
     def monitored(n, recheck=False):
         from . import _announce_transport_pass
+        from .stream_checkpoint import checkpoint_segment
 
         _announce_transport_pass("energy-range replay" if recheck else "stopping")
         sink = consume
@@ -731,19 +751,20 @@ def _transport_case_blocks(
             # Measure-only streamed pass on a fresh run-wide track budget (#1240).
             budgets.append(_TrackBudget(n_electrons))
             sink = budgets[-1].wrap(consume or _discard)
-        return transport_monitored_blocks(
-            simulate_block,
-            plan,
-            monitor,
-            n,
-            seed=case["seed"],
-            bunch={k: beam_kw[k] for k in BUNCH_KWARGS},
-            bremslib_tables=_case_radiative_kwargs(case).get("bremslib_tables"),
-            recheck=recheck,
-            consume=sink,
-            recovery=None if cascade else recovery,
-            stream_route=stream_route,
-        )
+        with checkpoint_segment((n, recheck, energy_range)):
+            return transport_monitored_blocks(
+                simulate_block,
+                plan,
+                monitor,
+                n,
+                seed=case["seed"],
+                bunch={k: beam_kw[k] for k in BUNCH_KWARGS},
+                bremslib_tables=_case_radiative_kwargs(case).get("bremslib_tables"),
+                recheck=recheck,
+                consume=sink,
+                recovery=None if cascade else recovery,
+                stream_route=stream_route,
+            )
 
     result = monitored(n_electrons)
     realized = int(result["Ne"])

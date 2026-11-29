@@ -65,6 +65,23 @@ class IndependentStoppingMonitor:
         points = [point for point in points if point is not None]
         return min(points) if points else None
 
+    def checkpoint_state(self):
+        """Both stopping populations, including an already frozen brem prefix."""
+        return dict(
+            cxr=self.cxr.checkpoint_state(),
+            brem=self.brem.checkpoint_state(),
+            realized=self.realized,
+            stop_reason=self.stop_reason,
+            cut_at=self.cut_at,
+            replayed_transport=self.replayed_transport,
+        )
+
+    def restore_checkpoint(self, state):
+        self.cxr.restore_checkpoint(state["cxr"])
+        self.brem.restore_checkpoint(state["brem"])
+        for key in ("realized", "stop_reason", "cut_at", "replayed_transport"):
+            setattr(self, key, state[key])
+
     @staticmethod
     def _visit(monitor, point, recheck_at=None):
         if monitor.next_point() != point:

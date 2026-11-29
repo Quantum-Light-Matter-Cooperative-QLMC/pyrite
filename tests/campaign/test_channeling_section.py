@@ -227,7 +227,9 @@ def test_channeling_demo_and_off_profile_identities_are_unchanged(identity_pin):
     #1403 re-mints them for ``fourier-auto-v11`` (near/far kernel splits lines
     across chunks when bins are few; sums regroup, FP64/float32 rounding only).
     #1407 re-mints them for ``fourier-auto-v12`` (rational Si complement
-    replacing the device/Numba continued fraction on 4 < t < 48).
+    replacing the device/Numba continued fraction on 4 < t < 48). #1527
+    re-mints them for ``fourier-auto-v14`` (lower CUDA FP32 ES-gather
+    crossover).
     """
     sweep, settings, cases = _profile_cases("silicon", "channeling_demo")
     assert cases[0].line_quadrature == "bin-mean"

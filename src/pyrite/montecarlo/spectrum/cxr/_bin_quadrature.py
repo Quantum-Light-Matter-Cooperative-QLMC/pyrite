@@ -795,7 +795,10 @@ def sincsq_bin_lineshape(
 #: v13 (#1500): retry over-cap lines once at their own Fourier period;
 #: only lines still over the mode cap use near/far. Host shared-run type-2
 #: synthesis rounds up its ES fine grid to a fast FFT length.
-CXR_BIN_REDUCTION_MODEL = "fourier-auto-v13"
+#: v14 (#1527): the CUDA (not HIP) FP32 ES-gather route moves the NUFFT
+#: crossover from 2^24 to 2^20 pairs, so more rectangles take the ES
+#: transform; same-size FFTs and disjoint mode updates share launches.
+CXR_BIN_REDUCTION_MODEL = "fourier-auto-v14"
 #: Lines per Fourier-route flush: amortises the per-call FFT and planning.
 FOURIER_FLUSH_LINES = 10_000_000
 

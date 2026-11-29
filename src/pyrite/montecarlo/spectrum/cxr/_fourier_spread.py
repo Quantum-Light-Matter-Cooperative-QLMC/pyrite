@@ -21,6 +21,7 @@ Validation: cxr-line-fourier-reduction
 
 from functools import lru_cache
 from importlib import import_module
+from itertools import groupby
 from math import ceil, log10
 
 import numpy as np
@@ -316,14 +317,18 @@ def _batches(lens, fine=None):
         yield start, len(lens)
 
 
-def _gather_spectra(phase, rows, rects, *, eps, plans):
-    """Batched ES gathers of :func:`es_gather_moments`; yields fine-grid spectra.
+def _gather_ffts(cp, grid, fine_sizes, offsets):
+    """Batch contiguous equal-size grids without copying or reordering them."""
+    start = 0
+    for size, group in groupby(fine_sizes):
+        end = start + sum(1 for _ in group)
+        fine = grid[2 * int(offsets[start]) : 2 * int(offsets[end])].reshape(-1, 2, int(size))
+        yield start, end, cp.fft.fft(fine, axis=-1)
+        start = end
 
-    Yields ``(j0, j1, spectrum, deconv)`` per rectangle in input order:
-    ``spectrum`` the ``(2, n_fine)`` FFT of its fine grid, ``deconv`` its
-    deconvolution factors (cached in ``plans`` by mode count). A batch's
-    rectangle tables go to the device in one packed copy (#1481).
-    """
+
+def _gather_spectrum_batches(phase, rows, rects, *, eps):
+    """Yield consecutive ranges and their contiguous equal-size FFT output."""
     cp = import_module("cupy")
     width = es_width(eps)
     beta = np.float64(_BETA_PER_WIDTH * width)
@@ -390,13 +395,25 @@ def _gather_spectra(phase, rows, rects, *, eps, plans):
                 (u, l0, src, item, np.int64(n_items), d_off, nrect, np.int32(width), beta, grid),
             )
             del u, l0, src, item
-        for k, (j0, j1) in enumerate(group[:, :2].tolist()):
-            m, nf = j1 - j0, int(n_fine[k])
-            deconv = plans.get(m)
-            if deconv is None:
-                deconv = plans[m] = _deconvolution(cp, m, nf, width)
-            fine = grid[2 * int(off[k]) : 2 * int(off[k + 1])].reshape(2, nf)
-            yield j0, j1, cp.fft.fft(fine, axis=1), deconv
+        ranges = group[:, :2].tolist()
+        for start, end, spectra in _gather_ffts(cp, grid, n_fine, off):
+            yield ranges[start:end], spectra
+
+
+def _gather_deconvolution(cp, plans, m, nf, eps):
+    deconv = plans.get(m)
+    if deconv is None:
+        deconv = plans[m] = _deconvolution(cp, m, nf, es_width(eps))
+    return deconv
+
+
+def _gather_spectra(phase, rows, rects, *, eps, plans):
+    """Yield each rectangle's spectrum and deconvolution in input order."""
+    cp = import_module("cupy")
+    for ranges, spectra in _gather_spectrum_batches(phase, rows, rects, eps=eps):
+        for (j0, j1), spectrum in zip(ranges, spectra, strict=True):
+            deconv = _gather_deconvolution(cp, plans, j1 - j0, spectrum.shape[1], eps)
+            yield j0, j1, spectrum, deconv
 
 
 def es_gather_moments(phase, rows, rects, *, eps=1e-12, plans=None):
@@ -428,9 +445,14 @@ _COMBINE_SOURCE = r"""
 // zero imaginary parts of the real factors only add exact signed zeros.
 extern "C" __global__ void es_combine(
     const double* spec, const double* deconv, const long long m, const long long nf,
-    const long long j0, const double dt, double* out) {
-    const long long k = (long long)blockIdx.x * blockDim.x + threadIdx.x;
-    if (k >= m) return;
+    const long long first_mode, const long long* starts, const long long count,
+    const double dt, double* out) {
+    const long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= m * count) return;
+    const long long row = starts ? i / m : 0;
+    const long long k = i - row * m;
+    const long long j0 = starts ? starts[row] : first_mode;
+    spec += 4 * nf * row;
     long long c = (k - m / 2) % nf;
     if (c < 0) c += nf;
     const double d = deconv[k];
@@ -469,25 +491,68 @@ def combine_moments(out, j0, j1, spectrum, deconv, dt):
             np.int64(m),
             np.int64(spectrum.shape[1]),
             np.int64(j0),
+            np.uint64(0),
+            np.int64(1),
             np.float64(dt),
             out,
         ),
     )
 
 
+def _disjoint_mode_batches(ranges):
+    """Keep adjacent equal-width, increasing disjoint mode ranges together."""
+    start = 0
+    while start < len(ranges):
+        j0, j1 = ranges[start]
+        width = j1 - j0
+        end = start + 1
+        while end < len(ranges):
+            lo, hi = ranges[end]
+            if lo < j1 or hi - lo != width:
+                break
+            j1 = hi
+            end += 1
+        yield start, end, width
+        start = end
+
+
 def es_gather_accumulate(phase, rows, rects, out, dt, *, eps=1e-12, plans=None):
     """Add ``moments[0] - dt j moments[1]`` of :func:`es_gather_moments` into ``out[j]``.
 
     Same rectangles, order and FP64 arithmetic as accumulating the yielded
-    moments with separate CuPy operations, in one launch per rectangle
-    instead of about nine (#1481). ``out`` is a contiguous complex128 device
-    vector covering every ``j1 - 1``.
+    moments with separate CuPy operations. Consecutive equal-width ranges
+    with disjoint modes share a launch. ``out`` is a contiguous complex128
+    device vector covering every ``j1 - 1``.
 
     Validation: cxr-line-fourier-reduction
     """
+    cp = import_module("cupy")
     plans = {} if plans is None else plans
-    for j0, j1, spectrum, deconv in _gather_spectra(phase, rows, rects, eps=eps, plans=plans):
-        combine_moments(out, j0, j1, spectrum, deconv, dt)
+    for ranges, spectra in _gather_spectrum_batches(phase, rows, rects, eps=eps):
+        nf = spectra.shape[-1]
+        for start, end, width in _disjoint_mode_batches(ranges):
+            deconv = _gather_deconvolution(cp, plans, width, nf, eps)
+            if end == start + 1:
+                j0, j1 = ranges[start]
+                combine_moments(out, j0, j1, spectra[start], deconv, dt)
+                continue
+            starts = cp.asarray([lo for lo, _ in ranges[start:end]], dtype=cp.int64)
+            work = width * (end - start)
+            _combine_kernel()(
+                ((work + 255) // 256,),
+                (256,),
+                (
+                    spectra[start:end],
+                    deconv,
+                    np.int64(width),
+                    np.int64(nf),
+                    np.int64(0),
+                    starts,
+                    np.int64(end - start),
+                    np.float64(dt),
+                    out,
+                ),
+            )
 
 
 def es_mode_transform(phase, strengths, j0, j1, *, eps=1e-12, plans=None, spread="atomic"):

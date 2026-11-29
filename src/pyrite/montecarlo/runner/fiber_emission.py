@@ -73,7 +73,15 @@ def _refusal(case: Mapping[str, Any]) -> str | None:
         (case.get("layer_radiators") is not None, "requires a single slab"),
         (case.get("abs_layers") is not None, "requires a single slab"),
         (case.get("groove_spacing_ang") is not None, "requires a flat slab"),
-        (case.get("mosaic_mc_sampling") is not None, "requires deterministic mosaic quadrature"),
+        (
+            case.get("mosaic_mc_sampling") is not None
+            and not (
+                case.get("mosaic_mc_sampling") == "history"
+                and isinstance(case.get(FIBER_CASE_KEY), Mapping)
+                and case[FIBER_CASE_KEY].get("roll_sampling") == "history"
+            ),
+            "requires deterministic mosaic quadrature unless fiber roll_sampling='history'",
+        ),
         # The analytic width takes psi from the basal ``hkl_list`` (store_result).
         (case.get("mosaic_fwhm_rad") is not None, "requires mosaic_route='mc' for mosaicity"),
         (case.get("cxr_source") == "none", "needs CXR lines"),
@@ -90,6 +98,37 @@ def _refusal(case: Mapping[str, Any]) -> str | None:
     return None
 
 
+def _validate_history_case(case):
+    """Guard the explicit-grid, fixed-population experimental envelope."""
+    from ..spectrum.cxr._fiber_history import HistoryRollSeed
+
+    if case.get("line_grid_policy") is not None or case.get("_diagnostic_line_grid") is not None:
+        raise ValueError("history fiber sampling requires an explicit fixed line grid")
+    if case.get("adaptive_precision") is not None:
+        raise ValueError("history fiber sampling requires fixed electron counts")
+    if case.get("recip_miscut_rad") is not None and case["recip_miscut_rad"][0] != 0:
+        raise ValueError("history fiber sampling does not support reciprocal miscut")
+    HistoryRollSeed(case["seed"])
+    if case.get("mosaic_mc_sampling") is not None:
+        import math
+        from numbers import Integral
+
+        fwhm = case.get("mosaic_mc_fwhm_rad")
+        draws = case.get("mosaic_mc_nodes", 1)
+        if (
+            case["mosaic_mc_sampling"] != "history"
+            or fwhm is None
+            or not math.isfinite(fwhm)
+            or fwhm <= 0
+            or isinstance(draws, bool)
+            or not isinstance(draws, Integral)
+            or draws < 1
+        ):
+            raise ValueError(
+                "sampled fiber mosaic requires positive FWHM and a positive draw count"
+            )
+
+
 def validate_fiber_case(case: Mapping[str, Any]) -> None:
     """Refuse a fiber case outside the qualified envelope; normalize nothing.
 
@@ -104,7 +143,9 @@ def validate_fiber_case(case: Mapping[str, Any]) -> None:
         return
     if (reason := _refusal(case)) is not None:
         raise ValueError(f"full-fiber CXR {reason} (#1483)")
-    FiberCXRModel.from_case_record(case[FIBER_CASE_KEY], reflection_batch_size=batch)
+    model = FiberCXRModel.from_case_record(case[FIBER_CASE_KEY], reflection_batch_size=batch)
+    if model.numerics.roll_sampling == "history":
+        _validate_history_case(case)
 
 
 #: Caller audit settings each roll call's own audit shares.
@@ -116,6 +157,7 @@ _AUDIT_SETTINGS = (
     "extension_stops_eV",
     "n_electrons",
     "mass_only",
+    "tail_lattice_eV",
 )
 #: Un-normalized audit sums, linear in line weight; folded at the roll weight.
 _AUDIT_SUMS = (
@@ -156,6 +198,11 @@ def _fold_roll_audit(caller, audit, weight):
             existing = caller.get(key)
             value = weight * audit[key]
             caller[key] = value if existing is None else existing + value
+    if "tail_summary" in audit:
+        from ..spectrum._lattice_tail import merge_tail
+
+        # The coefficient was roll-weighted before forming each line mass.
+        caller["tail_summary"] = merge_tail(caller.get("tail_summary"), audit["tail_summary"])
     for energy, width, coefficient in audit.get("collect", ()):
         caller["collect"].append((energy, width, weight * coefficient))
 
@@ -270,9 +317,41 @@ def fiber_lines(
         base["surface_hkl"] = (0, 0, 1)
     grid = np.asarray(E_grid, dtype=float)
     tables = _fiber_tables(table_cache)
+    if domain.model.numerics.roll_sampling == "history":
+        _validate_history_case(case)
+        if audit is not None:
+            raise ValueError("history fiber sampling does not yet support truncation audits")
+        return _history_lines(segs, grid, case, base, domain, n_hat, abs_layers, groove, Ne, tables)
+    import sys
+    from time import perf_counter
+
+    from ..._backend import _to_cpu
+
+    tail_stops = None if audit is None else audit.get("tail_lattice_eV")
+    call_index = 0
+    if tail_stops is not None:
+        basal = sum(h[:2] == (0, 0) for h in domain.hkls)
+        batch = int(domain.model.reflection_batch_size)
+        total_calls = -(-basal // batch) + int(domain.model.azimuth_count) * (
+            -(-(len(domain.hkls) - basal) // batch)
+        )
+    else:
+        total_calls = 0
 
     def score(hkls, phi, weight):
+        nonlocal call_index
         part = _roll_audit(audit)
+        if part is not None and "tail_lattice_eV" in part:
+            part["tail_roll_weight"] = weight
+        started = perf_counter()
+        if tail_stops is not None:
+            call_index += 1
+            print(
+                f"line-grid #1527: roll/batch {call_index}/{total_calls} started "
+                f"rows={segs['L_ang'].shape[0]} candidates={len(tail_stops)}",
+                file=sys.stderr,
+                flush=True,
+            )
         value = runner._cxr_for_segments(
             segs,
             grid,
@@ -287,9 +366,58 @@ def fiber_lines(
         )
         if part is not None:
             _fold_roll_audit(audit, part, weight)
+        if tail_stops is not None:
+            summary = None if part is None else part.get("tail_summary")
+            if summary is not None:
+                _to_cpu(summary.sums)  # synchronize only the small summary
+            print(
+                f"line-grid #1527: roll/batch {call_index}/{total_calls} returned "
+                f"wall_s={perf_counter() - started:.3f}",
+                file=sys.stderr,
+                flush=True,
+            )
         return value
 
     return domain._average(score, grid.shape, phi0, weighted=True)
+
+
+def _history_lines(segs, grid, case, base, domain, n_hat, abs_layers, groove, Ne, tables):
+    """One scalar basal pass and one native pass per nonbasal reflection batch.
+
+    Reuse the usual runner's electron-aligned device admission and normalization.
+    Keep each call's bin queue private so a retried GPU block cannot leave
+    already queued contributions in an outer shared sink.
+    """
+    import numpy as np
+
+    from .. import runner
+    from ..spectrum.cxr._fiber_history import HistoryRollSeed
+    from ..spectrum.cxr.fiber import _checked
+
+    roll_seed = HistoryRollSeed(case["seed"])
+    lookup = domain._thermal_lookup()
+    basal = [h for h in domain.hkls if h[:2] == (0, 0)]
+    other = [h for h in domain.hkls if h[:2] != (0, 0)]
+    batch = domain.model.reflection_batch_size
+    total = np.zeros(grid.shape, dtype=np.float64)
+    for hkls, sampled in ((basal, False), (other, True)):
+        for start in range(0, len(hkls), batch):
+            part = dict(base, hkl_list=hkls[start : start + batch], B_ang2=lookup.__getitem__)
+            if sampled:
+                part["_fiber_history_rolls"] = roll_seed
+            value = runner._cxr_for_segments(
+                segs,
+                grid,
+                part,
+                n_hat,
+                abs_layers,
+                groove,
+                coherent=False,
+                Ne=Ne,
+                table_cache=tables,
+            )
+            total += _checked(value, grid.shape)
+    return total
 
 
 def fiber_emission_tables(case, layer, composition, tables):

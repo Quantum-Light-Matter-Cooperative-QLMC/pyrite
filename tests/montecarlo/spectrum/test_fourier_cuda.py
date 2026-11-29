@@ -559,6 +559,21 @@ def test_fused_moment_combine_is_bitwise_the_cupy_combine(cp):
     assert cp.asnumpy(fused[1:545]).all()  # every rectangle-covered mode
 
 
+def test_batched_moment_combine_preserves_overlapping_addition_order(cp, monkeypatch):
+    from pyrite.montecarlo.spectrum.cxr import _fourier_spread
+
+    ranges = [(1, 3), (3, 5), (1, 3), (1, 3)]
+    spectra = cp.zeros((4, 2, 8), dtype=cp.complex128)
+    spectra[:, 0, :] = cp.asarray([2.0**54, 7, -(2.0**54), 1])[:, None] * (1 + 1j)
+    monkeypatch.setattr(
+        _fourier_spread, "_gather_spectrum_batches", lambda *args, **kwargs: [(ranges, spectra)]
+    )
+    deconv = cp.ones(2, dtype=cp.float64)
+    out = cp.zeros(5, dtype=cp.complex128)
+    _fourier_spread.es_gather_accumulate(None, None, None, out, 0.1, plans={2: deconv})
+    np.testing.assert_array_equal(cp.asnumpy(out), [0, 1 + 1j, 1 + 1j, 7 + 7j, 7 + 7j])
+
+
 @pytest.mark.parametrize("top", [0, 1, 7, 64, 700, 5000])
 def test_device_cutoff_plan_equals_host_plan(cp, top):
     """#1481: the device odd-prefix plan returns the host per-bit rows, in order."""

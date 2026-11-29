@@ -128,6 +128,52 @@ not. `KernelTuning.stream_spill_dir` / `stream_spill_mib` (#1283) set the
 policy's directory and threshold from `pyrite.simulate`
 (`transport_options.stream_spill_policy`); unset, the default applies.
 
+### Bounded fiber evidence and block restart
+
+Full-fiber measured uniform grids no longer retain production-line triples
+(#1527). The first electron-aligned pilot selects a small neighborhood on the
+100 eV stop lattice. Every subsequent block contributes the original tail
+bound at those candidates. Certification reads the entire realized population:
+adjacent failing/passing candidates establish the same stop as the retained
+search, within its existing summation-order tolerance. A pilot miss runs exact
+coarse/fine transport replay over the same electron streams. A ceiling refusal
+remains a ceiling diagnostic, rather than a certificate that the tolerance was
+met. Local refinement can still request individual lines, behind admission.
+
+Set `PYRITE_STREAM_CHECKPOINT_DIR` to a trusted local directory to enable block
+restart in live streamed runs (or pass `checkpoint_dir` to the private
+`runner.streamed_scoring.run_case_streamed` seam). Re-run the same request after
+an interruption. Each successful whole-electron block atomically commits its
+next electron index, additive transport counts and consumer state. The adaptive
+pass also saves decision points, buffered observables, moments, guards, chunk
+sizing and the independent brem freeze. Its energy-range rechecks have separate
+state. Grid refinement candidates and scoring axes likewise have separate
+records, so a certificate or partial spectrum cannot be reused for another axis.
+
+Restart uses the same block size or memory-sizing configuration. It binds state
+to the case, table markers, implementation sources, numerical stack, backend,
+device, dtype, math mode and launch overrides. A changed fingerprint starts a
+separate run. One process holds the population's writer lock. Disk-write
+failure preserves the previous committed prefix; an uncommitted block is
+repeated. Completed prefixes are not transported or scored again.
+
+Tail summaries remain fixed size. Sinc samples are archived once per block;
+restart reads them under the ordinary spill admission instead of recomputing
+lines. Their disk use still grows with transport-row count. Scoring keeps only
+its latest totals and audit state. Checkpoint I/O adds synchronization and disk
+traffic at each block; transport/scoring overlap is disabled while it is enabled.
+Successful return removes partial state, leaving reusable lock files. These
+private pickle records must stay in trusted storage; they are neither portable
+artifacts nor completed result checkpoints.
+
+Initial support covers fixed reflection sets and analog primary transport,
+including adaptive policy-grid full-fiber runs. Automatic reflection selection,
+roulette, cascades, adaptive single-pass explicit-grid scoring, and grid paths
+requiring individual lines are refused with restart enabled. Without a restart
+directory, existing routes retain their behavior. Regression tests interrupt
+the monitored, grid and scoring passes and compare resumed spectra bit for bit
+with an uninterrupted CPU fiber run.
+
 - **Line slices (#1527).** Transport blocks are sized by their rows, but a
   block's line population can be far larger: a full-fiber HOPG case holds
   thousands of lines per segment. Lines are therefore collected over

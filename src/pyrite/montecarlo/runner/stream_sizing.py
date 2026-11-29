@@ -59,9 +59,8 @@ class MemoryBlockSizer:
             size = n_electrons  # no rows so far: nothing to retain
         return min(start + size, n_electrons)
 
-    def blocks(self, n_electrons: int) -> Iterator[tuple[int, int]]:
+    def blocks(self, n_electrons: int, *, start: int = 0) -> Iterator[tuple[int, int]]:
         """Half-open electron ranges; each is sized after the previous was observed."""
-        start = 0
         while start < n_electrons:
             stop = self.next_stop(start, n_electrons)
             self.spans.append((start, stop))

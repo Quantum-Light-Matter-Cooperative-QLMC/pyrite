@@ -1,6 +1,6 @@
 # `line-grid-resonance-bandwidth`
 
-Ledger row: [`line-grid-resonance-bandwidth`](../ledger-core-coherent-physics.md#line-grid-resonance-bandwidth). Status: rederived. Validation: `line-grid-resonance-bandwidth`.
+Ledger row: [`line-grid-resonance-bandwidth`](../ledger-core-coherent-physics.md#line-grid-resonance-bandwidth). Status: anchored. Validation: `line-grid-resonance-bandwidth`.
 
 ## Source equation and selector
 
@@ -1443,3 +1443,184 @@ The issue #1275 progress log records these numbers under acceptance job 13706 (`
 `rederived`. The device route feeds the unchanged bound, selector and lattice the host's per-line values over the same line set. It differs only in summation order, in the device-side dot product, and in float64 rather than float32 accumulation of a float32 population's total mass, which is a valid departure. Non-status-bearing corrections: cite job 13706 rather than 13703; quote 9e-13; mark "≤ 1e-13" as measured, scaling as $u/\kappa$; state the float32 total-mass precision change. No test anchors the call-time `BACKEND` read under CPU recovery; `test_cpu_spectrum_backend.py` checks only that the module list is complete.
 
 The four corrections were applied to the ledger clause when the branch was rebased onto `7fc85c5a9` (commit `0cae0eb53`).
+
+## Bounded full-fiber stop evidence (#1527)
+
+For a uniform measured full-fiber axis, the stop resolver needs only the
+positive finite line count, resonance extrema, total mass, and the upper-tail
+mass at the trial stops. Accumulate the same expression
+$\sum_i W_i w_i \min(1, w_i/(\pi^2(S-E_i)))$ for $S>E_i$, with the whole
+line mass counted for $S\le E_i$, at each 100 eV lattice candidate and at
+the exact ceiling, using coarse/fine replay or a pilot-selected neighborhood
+certified on the full population. Roll weighting is applied to the coefficient before
+forming the line mass, as in the collected population. The original stop
+search, characteristic edge, Bragg support and final production audit are
+unchanged. As in #1275, the total and tail sums use float64 reductions;
+a threshold crossing can move only within summation rounding.
+
+The retained and streamed fiber routes use the same accumulator. The
+line-evidence storage is proportional to the number of lattice candidates,
+not the number of production lines. The existing sinc-spacing samples
+still grow with the segment count and may spill. GPU candidate reductions
+are tiled, using the existing fused tail product. Work is proportional to
+lines times evaluated candidates; pilot misses require exact replay. A
+same-node timing comparison is still needed before claiming a speedup.
+
+Node-local and resonance-local resolution still require individual line
+widths and energies. A retained run admits the projected population before
+collecting it; a streamed run replays the grid pass only after host-memory
+admission. A refused admission is intentional rather than a silent change
+to the resolution policy. Other measured routes retain their existing
+collector, including the detector-cone split weighting path.
+
+Tests: `tests/energy-grid/test_line_grid_lattice_tail_1527.py` and the
+production-line comparison in `tests/montecarlo/runner/test_fiber_line_grid_1489.py`.
+The full `cleo_fiber` RTX 5080 run and timing breakdown remain pending
+hardware evidence. Independent bounded-route verification follows; promotion
+to `anchored` still requires green CI evidence for its regression anchors.
+
+## Independent verification (fresh context, 2026-11-28, #1527)
+
+### Source-first derivation
+
+This resumed verification context did not implement the claim. It read the
+ledger and source equations above, and recorded this derivation before reading
+the bounded accumulator, replay or pilot implementation bodies. The scope is
+the replacement of retained production-line populations by bounded stop-search
+evidence; radiation amplitudes and the ceiling's physical validity remain
+conditional on their existing ledger claims.
+
+For a nonnegative production coefficient $W_i$, first-zero width $w_i>0$
+and resonance $E_i$, the source sinc profile has whole-line mass
+$M_i=W_iw_i$. Integrating $\sin^2(a_i x)\leq1$, with $a_i=\pi/w_i$,
+gives the upper-tail bound
+
+$$
+B_i(S)=
+\begin{cases}
+1,&S\leq E_i,\\
+\min\{1,w_i/[\pi^2(S-E_i)]\},&S>E_i.
+\end{cases}
+\qquad
+F(S)=\frac{\sum_i M_i B_i(S)}{\sum_i M_i}.
+$$
+
+For disjoint electron/reflection blocks $I_b$, retain only
+$T_b(S)=\sum_{i\in I_b}M_iB_i(S)$ and
+$M_b=\sum_{i\in I_b}M_i$. Then
+$F(S)=\sum_bT_b(S)/\sum_bM_b$ exactly in real arithmetic. A roll or mosaic
+weight must multiply $W_i$ before both sums; it must never multiply an
+already normalized fraction. Every pass must reproduce the same population,
+filters and weights. Floating-point regrouping may change a threshold decision
+only when its distance from the threshold is comparable to summation error.
+
+Each $B_i$ is nonincreasing, so the smallest accepted 100 eV lattice stop
+is determined by an accepted candidate and a rejected immediately preceding
+candidate (or the lower search boundary). Coarse bracketing followed by exact
+fine replay is equivalent to evaluating all stops. A pilot selects coordinates
+only: a full-population sum must certify the chosen stop and its predecessor.
+If either certification fails, exact replay must expand the bracket or restore
+the exhaustive lattice. The exact ceiling must also be tested when it is not
+a lattice multiple; if it fails, return the ceiling as capped, not certified.
+
+Units: $W_i$ is inverse eV, $w_i$, $E_i$ and $S$ are eV; $M_i$, $T_b$
+and $F$ are dimensionless. Nonnegative weights give $0\leq F\leq1$;
+common weight scaling leaves $F$ unchanged; $F\to0$ as $S\to\infty$.
+For one line and target $\tau$, the uncapped solution is
+$S=E_i+w_i/(\pi^2\tau)$ before outward lattice rounding. Empty and
+zero-mass populations supply no measured stop. Storage for $K$ candidates is
+$O(K)$ irrespective of history count; this says nothing about separate sinc
+spacing samples, transport buffers or persisted spectrum state.
+
+### Implementation comparison and numerical anchors
+
+At source `7a1a4d09150361aea0ce8aaa83784295f00e77a0`,
+`_lattice_tail.summarize_lines` casts the same triples to `REAL`, applies the
+roll weight to the coefficient before forming mass, filters finite positive
+mass, and accumulates the numerator at fixed stops. `_accumulate_edge_truncation`
+enters this reduction at the production collection seam. The fiber wrapper
+passes the roll weight into the reduction and merges its summary without
+weighting it a second time. `SegmentGridEvidence.tail` uses coarse/fine replay;
+`BlockGridEvidence.tail` certifies a full-population pilot neighborhood and
+replays exact coarse/fine evidence on a miss. The replay uses the original
+case, global electron normalization and transport core. No retained production
+triples survive these bounded reductions.
+
+`certify_tail` requires adjacent full-lattice points straddling the threshold,
+including the non-lattice ceiling's predecessor. A distant passing ceiling
+alone is insufficient. `refine_tail` checks the replay bracket and falls back
+to the full lattice if rounding invalidates it; both replay paths reject changed
+raw or positive-mass line counts. These count checks are safeguards, not proofs
+that two arbitrary populations are identical: deterministic replay remains an
+assumption covered by the transport/restart tests.
+
+Independent scalar sums using `math.fsum`, without the production tail helper,
+give the following FP64 references at target $10^{-4}$ and ceiling
+54321.5 eV. A single line at 7000 eV with width 2 eV has stop 9100 eV,
+$F(9100)=9.649636537365503\times10^{-5}$, while
+$F(9000)=1.0132118364233777\times10^{-4}$. A three-line mixture with
+$(E_i,w_i,W_i)=(1000,0.1,2),(2000,1,0.3),(15000,0.01,0.001)$
+has stop 2800 eV, $F(2800)=9.824050478037636\times10^{-5}$ and
+$F(2700)=1.0922857211525517\times10^{-4}$. The coarse/fine implementation
+returns both reference stops exactly; the fractions agree within $10^{-14}$
+relative. The distant weak line is correctly charged wholly.
+
+Focused verification: **48 passed, 2 hardware skips** across the five
+`tests/energy-grid/test_line_grid_*1527.py` modules and the existing exact-tail
+and single-flight closed-form anchors in `test_line_grid_bandwidth.py`.
+Both explicitly selected slow
+`test_fiber_line_grid_1489.py::test_fiber_lattice_tail_matches_collected_production_lines`
+cases (30 and 300 keV) pass. FP32/FP64 retained-versus-accumulated stops are
+identical on these cases. The fraction tolerance $3\times10^{-7}$ covers
+the old FP32 block denominator versus float64 accumulation; it does not
+authorize arbitrary stop differences. Near a threshold, only a difference
+attributable to summation rounding is allowed. GPU hardware tests were skipped
+locally; the earlier restart smoke 16273 is separate hardware evidence, not
+an independent reference for this equation.
+
+- **Claim**: `line-grid-resonance-bandwidth` — bounded accumulated stop evidence
+  in `_lattice_tail`, `_lattice_search`, `_pilot_tail` — the elementary sinc
+  tail inequality and nonnegative mixture above.
+- **Filters**: units `pass`; limits `pass`; signs/conventions `pass`.
+- **Re-derivation**: `matches` — same per-line bound and production weights;
+  float64 accumulation changes summation rounding only.
+- **Verdict**: `rederived`, conditional on deterministic population replay and
+  the existing source-profile/ceiling claims.
+- **Write-up**: this section.
+- **Suggested ledger change**: retain `rederived`, add these bounded-route
+  anchors and verification. Promotion to `anchored` requires their green CI
+  evidence under the status lifecycle; this local run does not establish CI.
+
+The $O(K)$ guarantee applies to line-tail evidence. The stronger statement that
+all grid-pass host memory and scratch storage are independent of history count
+is not established: sinc-spacing samples and their restart archives still grow.
+Production job 16274 has not yet supplied final RSS, grid timing or completion
+evidence at the time of this verification.
+
+## CI anchors and production-scale evidence (#1527)
+
+At revision `e9fe0f34c`, the
+[Python 3.13](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/actions/runs/46234100922/job/141256199302)
+and [Python 3.14](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/actions/runs/46234100922/job/141256199307)
+energy-grid CI jobs passed. The closed-form single-flight regression anchors
+the retained selector, and the accumulated-lattice regressions require exact
+stop agreement with the retained selector at the tested limits. Differences
+at a threshold are allowed only when attributable to summation rounding.
+
+On the RTX 5080, cold-cache production job 16275 resolved the 32.1 keV stop
+in 679.13 s, with 1924.82 MiB peak process RSS and zero line retention or spill.
+Fixed-history job 16311 compared bounded spacing with retained spacing at
+6,021,402 histories on revision `cb4fefe55`. The grids agreed exactly. With
+bounded spacing, grid evidence occupied 1,063,328 bytes and the grid restart
+archive contained zero spacing sample files. The retained-spacing arm
+archived 227,594,832 bytes of spacing samples. Both arms used 176 bytes of
+line-tail summary and retained zero production-line bytes.
+
+When bounded spacing is selected for a uniform grid, a bracket refusal now
+replays the transport in batches ordered by width and original row index. This
+reproduces the stable-sort cumulative sum and width while holding a fixed
+number of samples. The reported aliased fraction can differ by summation
+rounding. Replay time grows with the number of batches, and an interruption
+restarts the exact spacing replay from its first batch. Streamed full-fiber grids with a replay source use bounded spacing by
+default at every history count. Node-local refinement can use retained evidence,
+and setting `PYRITE_BOUNDED_SINC_SPACING=0` explicitly selects retained spacing.

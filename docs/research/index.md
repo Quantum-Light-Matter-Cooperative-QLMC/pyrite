@@ -32,6 +32,11 @@ physics/fiber-nonbasal-cxr-1480
 physics/fiber-paired-1480
 physics/fiber-production-1480
 physics/fiber-domain-structure-1485
+physics/fiber-randomized-rolls
+physics/fiber-history-roll-campaign
+physics/fiber-history-roll-native
+physics/fiber-history-roll-replay
+physics/fiber-joint-mosaic-1527
 physics/strain-acoustic-modulation-1058
 physics/phase-retention
 physics/channeling-radiation-physics

@@ -253,7 +253,8 @@ LINE_NYQUIST_OVERSAMPLING = 8
 #: Default-resolution marker for incoherent dataset digests (#1214), so results
 #: scored on an earlier default re-key instead of resuming. v2 (#1265): bin-mean
 #: takes the shape step on every bandwidth; v3 (#1275): CuPy spacing quantile.
-LINE_RESOLUTION_DEFAULT_MODEL = f"sinc-oversampled-x{LINE_NYQUIST_OVERSAMPLING}-v3"
+#: v4 (#1527): bounded spacing by default on streamed fiber grids.
+LINE_RESOLUTION_DEFAULT_MODEL = f"sinc-oversampled-x{LINE_NYQUIST_OVERSAMPLING}-v4"
 #: Relative error allowed in an isolated line's peak height and FWHM on a
 #: ``bin-mean`` ``sinc-oversampled`` axis: the #1143 shape margin, and the
 #: harness ``SHAPE_RTOL`` of ``line-grid-sinc-convergence``.

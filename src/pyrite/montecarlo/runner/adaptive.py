@@ -586,6 +586,24 @@ class StoppingMonitor:
         """The next unvisited decision point, or ``None`` after the maximum."""
         return self._next
 
+    def checkpoint_state(self):
+        """Durable decision state, excluding live measurement and clock closures."""
+        remaining = list(self._points)
+        self._points = iter(remaining)
+        state = {
+            key: value
+            for key, value in vars(self).items()
+            if key not in {"measure", "clock", "_origin", "_points", "settings"}
+        }
+        return dict(state=state, remaining=remaining)
+
+    def restore_checkpoint(self, payload):
+        """Continue the same decision sequence; downtime does not enter the FOM."""
+        self.__dict__.update(payload["state"])
+        self._points = iter(payload["remaining"])
+        if self.clock is not None:
+            self._origin = self.clock() - self._stamps[-1][1]
+
     def record(self) -> dict[str, Any]:
         """The case's statistics record (settings, guards, stop, per observable)."""
         s = self.settings
