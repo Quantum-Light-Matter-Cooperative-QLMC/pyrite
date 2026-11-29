@@ -153,6 +153,8 @@ run through the collector.
 | `fiber_paired_1480.py` | Paired frozen-transport CXR plus BremsLib continuum for HOPG (#1480): basal-only against full-fiber lines with the matched lattice-share subtraction on one photon axis; `--ladder` instead runs the opt-in `FiberCXRModel` over nested reciprocal cutoffs (disjoint reciprocal-magnitude bands scored once, per-cutoff matched continuum, smallest rung cross-checked against `score_fiber_case`). Research diagnostic; see `docs/research/physics/fiber-paired-1480.md`. |
 | `fiber_selector_1484.py` | Full-fiber reflection selector replay (#1484): one transport of a frozen #1480 ladder scene (fingerprint-checked), `score_fiber_case(..., line_yield_tolerance=...)` against fixed opt-in cutoffs on the same transport and photon axis; optional electron-prefix selection. Run by `fiber_nonbasal_cxr_1480.sbatch OUT selector ...`. |
 | `fiber_history_replay.py` | Fixed-grid history-roll parity across retained scoring, live streaming, and HDF5 replay (#1527). |
+| `fiber_history_automatic_bench.py` | End-to-end benchmark for history-sampled HOPG with automatic CXR grids, adaptive counts, and optional spectral guards (#1549). |
+| `fiber_seed_qualification.py` | Compare independent benchmark seeds on common physical energy bands and report between-seed scatter (#1549). |
 | `fiber_joint_mosaic.py` | Frozen-transport comparison of joint roll and sampled mosaic tilt against mosaic quadrature (#1527). |
 | `fiber_randomized_rolls.py` | Fixed-history comparison of randomized roll estimators on one frozen transport and photon grid (#1527). |
 | `fiber_tail_search_1527.py` | Frozen production-line benchmark comparing all-stop, coarse/fine, and pilot tail search. |
@@ -353,6 +355,8 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `fiber_paired_1480.py` | Local CPU seconds at 10 electrons; qlmc-queen CPU via `fiber_nonbasal_cxr_1480.sbatch paired` for ladders (cost grows with reflections × rolls × segments) | Frozen transport artifact, verified BremsLib and lattice-share kernel | Diagnostic |
 | `fiber_selector_1484.py` | qlmc-queen CPU FP64 by default via `fiber_nonbasal_cxr_1480.sbatch selector` (GPU optional, see the sbatch header): 600-electron scene at cap 40, selection 21-32 min and each fixed 32 1/A rung 41-47 min (jobs 16166/16167); local CPU only at ~16 electrons and 4 rolls | Fresh transport (seed 1480), verified BremsLib and lattice-share kernel | Diagnostic |
 | `fiber_history_replay.py` | Transport plus retained, streamed, and replay scoring | Catalog and transport tables; large populations on qlmc | Research parity check |
+| `fiber_history_automatic_bench.py` | One transport and scoring arm per process | Catalog and transport tables; large populations on qlmc | Engineering benchmark |
+| `fiber_seed_qualification.py` | Integrates saved spectra on common bands | Completed benchmark JSON and NumPy outputs | Offline analysis without transport |
 | `fiber_joint_mosaic.py` | Frozen transport plus multiple orientation scoring arms | Catalog and transport tables; large populations on qlmc | Research comparison |
 | `fiber_randomized_rolls.py` | Frozen transport plus repeated estimator arms | Common fixed axis and transport tables; large populations on qlmc | Research comparison |
 | `fiber_tail_search_1527.py` | One transport plus repeated production-line reductions | Catalog and transport tables; full-fiber populations on qlmc | Engineering timing and parity |
