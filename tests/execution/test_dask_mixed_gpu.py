@@ -159,14 +159,6 @@ def test_mixed_dask_placement_and_resume_on_labelled_cpu_workers(tmp_path, monke
             _assert_cross_vendor_parity({"first": output, "drifted": drifted})
 
 
-def _homogeneous_reference(case, backend):
-    gpu.require_worker_backend(backend)
-    realization = TransportRealization(
-        scoring="gpu", reduction="shard-sum", shard_electrons=_SHARD_SIZE
-    )
-    return shard_scoring.run_case_shard_scored(bind_realization(case, realization))
-
-
 def _assert_cross_vendor_parity(results):
     for (a_name, a), (b_name, b) in combinations(results.items(), 2):
         np.testing.assert_array_equal(a["E_grid"], b["E_grid"])
@@ -193,6 +185,16 @@ def test_cuda_rocm_shard_scoring_parity():
         pytest.skip("requires a live CUDA/ROCm Dask cluster and shared artifact root")
     assert scheduler and shared_root, "set both PYRITE_MIXED_GPU_* settings"
     distributed = pytest.importorskip("distributed")
+
+    # Dask serializes this local function by value. A scheduler or worker
+    # launched with the Dask CLI need not be able to import our test package.
+    def homogeneous_reference(case, backend):
+        gpu.require_worker_backend(backend)
+        realization = TransportRealization(
+            scoring="gpu", reduction="shard-sum", shard_electrons=_SHARD_SIZE
+        )
+        return shard_scoring.run_case_shard_scored(bind_realization(case, realization))
+
     with (
         distributed.Client(scheduler_file=scheduler) as client,
         TemporaryDirectory(prefix="mixed-parity-", dir=Path(shared_root).resolve()) as root,
@@ -201,7 +203,7 @@ def test_cuda_rocm_shard_scoring_parity():
         case = _fixed_case()
         references = {
             backend: client.submit(
-                _homogeneous_reference, case, backend, resources=gpu.worker_resources(backend)
+                homogeneous_reference, case, backend, resources=gpu.worker_resources(backend)
             )
             for backend in ("cuda", "rocm")
         }
