@@ -231,6 +231,7 @@ _SUMMED = (
     "mass_below",
     "band_mass",
     "electron_mass",
+    "electron_spectral_mass",
     "mass_above_extension",
 )
 

@@ -55,7 +55,7 @@ class FiberAverage:
     roll_sampling
         "quadrature" retains the existing midpoint rule. Experimental "history"
         samples one sector roll per primary; azimuth_count is then unused.
-        Initially limited to fixed-population campaigns on explicit line grids.
+        Campaigns can use explicit or automatic grids and adaptive populations.
     """
 
     cutoff_invang: float

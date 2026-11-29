@@ -99,7 +99,6 @@ def test_supported_request():
     "override",
     [
         {"coherent": True},
-        {"truncation_audit": {}},
         {"mosaic_sampling": "history"},
         {"line_quadrature": "node"},
         {"recip_miscut_rad": (0.1, 0.0)},

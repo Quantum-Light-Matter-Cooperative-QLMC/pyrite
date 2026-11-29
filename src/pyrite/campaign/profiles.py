@@ -988,7 +988,8 @@ def profile_precision_source(
     ``source`` is ``"profile"`` for an explicit table, ``"default"`` for
     :data:`~pyrite._precision.DEFAULT_PRECISION`, or ``"fixed: <reason>"``.
     """
-    from .._precision import DEFAULT_PRECISION, default_precision_fallback
+    from .._precision import default_precision_fallback
+    from .profile_precision import implicit_run_precision
 
     if catalog is None:
         from ..materials import CATALOG as catalog
@@ -1010,7 +1011,9 @@ def profile_precision_source(
         gdf_beam=gdf_beam,
         grooved=grooved,
     )
-    return (DEFAULT_PRECISION, "default") if reason is None else (None, f"fixed: {reason}")
+    if reason is None:
+        return implicit_run_precision(settings, catalog_profile, catalog, sweep), "default"
+    return None, f"fixed: {reason}"
 
 
 def canonical_settings(settings: Settings, *, resolved_bremsstrahlung: bool = True) -> bool:

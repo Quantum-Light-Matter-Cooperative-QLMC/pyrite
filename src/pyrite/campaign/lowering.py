@@ -9,7 +9,9 @@ from .._energy_bins import EnergyBins
 from .._math_mode import resolve_math_mode
 from .._mixed_elastic_policy import refuse_mixed_cxr
 from .._numerics import Numerics, Physics
-from .._sampling import case_budget
+from .._precision import DEFAULT_JOINT_HISTORY_PRECISION, covers_default_spectral_range
+from .._sampling import FixedSampling, case_budget
+from .._spectral_precision import supports_spectral_precision
 from ..instrument import PlanarDetector
 from ..montecarlo import Case
 from ..observations.spec import Observation
@@ -126,7 +128,46 @@ def lower_simulation(request: ResolvedSimulation) -> Case:
     case = _with_run_options([case], numerics)[0]
     from .photon_cases import resolve_photon_transport
 
-    return resolve_photon_transport(scene, case, numerics)
+    case = resolve_photon_transport(scene, case, numerics)
+    if _uses_default_spectral_precision(request, case):
+        policy = DEFAULT_JOINT_HISTORY_PRECISION
+        return replace(
+            case,
+            Ne=policy.max_histories,
+            Ne_brem=policy.max_histories,
+            adaptive_precision=policy.to_dict(),
+        )
+    return case
+
+
+def _uses_default_spectral_precision(request: ResolvedSimulation, case: Case) -> bool:
+    sampling = request.numerics.sampling
+    if (
+        not isinstance(sampling, FixedSampling)
+        or not sampling._implicit
+        or request.scene.detector is None
+        or isinstance(request.scene.detector, PlanarDetector)
+        or request.numerics.transport_core == "lockstep"
+        or not supports_spectral_precision(case)
+    ):
+        return False
+    if any(
+        case.get(key)
+        for key in (
+            "coherent_emission",
+            "channeling",
+            "transition_radiation",
+            "temporal_profile",
+            "gdf_source",
+            "groove_spacing_ang",
+            "photon_transport",
+        )
+    ):
+        return False
+    bandwidth = (case.get("line_grid_policy") or {}).get("bandwidth")
+    return bool(
+        bandwidth and covers_default_spectral_range(bandwidth["start_eV"], bandwidth["stop_eV"])
+    )
 
 
 def _with_line_resolution(

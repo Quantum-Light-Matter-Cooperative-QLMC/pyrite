@@ -453,7 +453,7 @@ def field_params(
 @click.option(
     "--cxr-fiber-roll-sampling",
     type=click.Choice(("quadrature", "history")),
-    help="Experimental per-primary roll sampling (history requires fixed N and an explicit line grid).",
+    help="Experimental per-primary roll sampling (history supports automatic grids and adaptive N).",
 )
 @click.option(
     "--cxr-fiber-batch-size",

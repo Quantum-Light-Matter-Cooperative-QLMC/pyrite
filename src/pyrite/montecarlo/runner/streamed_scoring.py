@@ -522,9 +522,13 @@ def run_case_streamed(
     reason = streaming_refusal(case, live=True)
     if reason is not None:
         raise ValueError(f"cannot stream this case's spectra: {reason}")
+    from .fiber_emission import history_pass_tables
     from .stream_checkpoint import checkpoint_run
 
-    with checkpoint_run(case, block_electrons, transport_core, checkpoint_dir):
+    with (
+        checkpoint_run(case, block_electrons, transport_core, checkpoint_dir),
+        history_pass_tables(case),
+    ):
         if case.get("adaptive_precision") is not None:
             from .streamed_adaptive import run_adaptive_streamed
 

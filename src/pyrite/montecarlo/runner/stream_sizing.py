@@ -149,6 +149,7 @@ class AdaptiveChunkPlan:
         budget_bytes: int = ADAPTIVE_CHUNK_BUDGET_BYTES,
         *,
         block_limit: int | MemoryBlockSizer | None = None,
+        monitor_limit: int | None = None,
     ):
         if type(floor) is not int or floor < 1:
             raise ValueError("chunk floor must be a positive integer")
@@ -156,16 +157,16 @@ class AdaptiveChunkPlan:
         self.budget_bytes = int(budget_bytes)
         self.rows_per_electron = 0.0
         self.block_limit = block_limit
+        self.monitor_limit = monitor_limit
 
     @classmethod
     def for_core(
-        cls, core: str, hint: int | None = None, *, block_limit=None
+        cls, core: str, hint: int | None = None, *, block_limit=None, monitor_limit=None
     ) -> "AdaptiveChunkPlan":
         """The plan for a transport core; ``hint`` (deprecated ``block_histories``) sets the floor."""
-        if hint is not None:
-            return cls(hint, block_limit=block_limit)
+        floor = CUDA_FILL_HISTORIES if core == "cuda" else HOST_MIN_CHUNK
         return cls(
-            CUDA_FILL_HISTORIES if core == "cuda" else HOST_MIN_CHUNK, block_limit=block_limit
+            floor if hint is None else hint, block_limit=block_limit, monitor_limit=monitor_limit
         )
 
     def next_stop(self, start: int, next_point: int | None, limit: int) -> int:
@@ -178,6 +179,8 @@ class AdaptiveChunkPlan:
         if next_point is not None and next_point - start >= self.floor:
             target = next_point
         stop = max(start + 1, min(target, start + size, limit))
+        if self.monitor_limit is not None:
+            stop = min(stop, start + self.monitor_limit)
         # A streamed route's bound wins even over a legacy chunk-floor hint.
         if isinstance(self.block_limit, Integral):
             stop = min(stop, start + max(1, int(self.block_limit)))

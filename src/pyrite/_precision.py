@@ -186,6 +186,11 @@ class Precision:
         Relative spacing ``delta`` of the decision points: the stop overshoots
         the last refused point by at most ``delta`` relative, with
         ``O(log(max / min) / delta)`` checks.
+    spectral_measured_bands_eV, spectral_response
+        Experimental detector bands and a measured-by-true probability matrix.
+        True bands come from ``spectral_bands_eV`` or the resolution and range
+        settings. Each entry is the probability of recording a photon from
+        the corresponding true band in the given measured band.
     """
 
     target_rse: float
@@ -205,6 +210,14 @@ class Precision:
     brem_min_histories: int | None = None
     brem_max_histories: int | None = None
     decision_growth: float = 0.1
+    # Experimental exact sinc-mass windows; None preserves existing identities.
+    spectral_bands_eV: tuple[tuple[float, float], ...] | None = None
+    spectral_resolution_eV: float | None = None
+    spectral_range_eV: tuple[float, float] | None = None
+    vov_consecutive_checks: int | None = None
+    tail_primary_count: int | None = None
+    spectral_measured_bands_eV: tuple[tuple[float, float], ...] | None = None
+    spectral_response: tuple[tuple[float, ...], ...] | None = None
 
     def __post_init__(self) -> None:
         if self.max_histories is _REQUIRED:
@@ -256,6 +269,35 @@ class Precision:
             ):
                 raise ValueError(f"{name} must contain two positive finite increasing energies")
         self._resolve_brem_stopping()
+        self._resolve_spectral_bands()
+        from ._spectral_precision import validate_extra_guards
+
+        validate_extra_guards(self)
+
+    def _resolve_spectral_bands(self):
+        from ._spectral_precision import (
+            normalize_spectral_bands,
+            normalize_spectral_response,
+            resolution_bands,
+        )
+
+        bands = normalize_spectral_bands(self.spectral_bands_eV)
+        if self.spectral_resolution_eV is not None:
+            generated = resolution_bands(self.spectral_range_eV, self.spectral_resolution_eV)
+            if bands is not None and bands != generated:
+                raise ValueError("explicit spectral bands disagree with resolution-generated bands")
+            bands = generated
+            object.__setattr__(self, "spectral_range_eV", tuple(self.spectral_range_eV or ()))
+        elif self.spectral_range_eV is not None:
+            raise ValueError("spectral_range_eV requires spectral_resolution_eV")
+        if bands is not None and "cxr" not in self.observables:
+            raise ValueError("spectral_bands_eV requires the CXR observable")
+        object.__setattr__(self, "spectral_bands_eV", bands)
+        measured, response = normalize_spectral_response(
+            bands, self.spectral_measured_bands_eV, self.spectral_response
+        )
+        object.__setattr__(self, "spectral_measured_bands_eV", measured)
+        object.__setattr__(self, "spectral_response", response)
 
     def _validate_unit_fractions(self) -> None:
         for name in ("max_history_share", "max_variance_of_variance"):
@@ -350,6 +392,13 @@ class Precision:
             min_histories=minimum,
             max_histories=maximum,
             observables=("brem",),
+            spectral_bands_eV=None,
+            spectral_resolution_eV=None,
+            spectral_range_eV=None,
+            spectral_measured_bands_eV=None,
+            spectral_response=None,
+            vov_consecutive_checks=None,
+            tail_primary_count=None,
             pilot_histories=None if pilot is None else min(max(pilot, minimum), maximum),
             brem_target_rse=None,
             brem_min_histories=None,
@@ -370,6 +419,13 @@ class Precision:
             "brem_min_electrons",
             "brem_max_electrons",
             "block_electrons",
+            "spectral_bands_eV",
+            "spectral_resolution_eV",
+            "spectral_range_eV",
+            "spectral_measured_bands_eV",
+            "spectral_response",
+            "vov_consecutive_checks",
+            "tail_primary_count",
         ):
             if values[key] is None:
                 del values[key]
@@ -413,6 +469,10 @@ class Precision:
 
     def validate_case(self, case: Mapping[str, Any]) -> None:
         """Reject routes whose samples do not satisfy the block-driver contract."""
+        if self.spectral_bands_eV is not None:
+            from ._spectral_precision import validate_spectral_case
+
+            validate_spectral_case(case)
         if case.get("coherent_emission"):
             raise ValueError(
                 "adaptive precision does not support coherent emission; use fixed counts"
@@ -449,6 +509,22 @@ def requests_brem_stopping(policy: Mapping[str, Any]) -> bool:
 def sampling_model(policy: Mapping[str, Any] | Precision) -> str:
     """The sampling-model generation a policy runs under (identity and record marker)."""
     payload = policy.to_dict() if isinstance(policy, Precision) else policy
+    if payload.get("spectral_response") is not None:
+        return "decision-points-spectral-response-v1"
+    if payload.get("vov_consecutive_checks") is not None:
+        default = DEFAULT_JOINT_HISTORY_PRECISION
+        if (
+            payload.get("max_electrons") == default.max_histories
+            and payload.get("spectral_resolution_eV") == default.spectral_resolution_eV
+            and tuple(payload.get("spectral_range_eV") or ()) == default.spectral_range_eV
+        ):
+            return "decision-points-spectral-sustained-v2"
+        return "decision-points-sustained-vov-v1"
+    if (
+        payload.get("spectral_bands_eV") is not None
+        or payload.get("spectral_resolution_eV") is not None
+    ):
+        return "decision-points-spectral-v1"
     return (
         ADAPTIVE_BREM_STOPPING_MODEL if requests_brem_stopping(payload) else ADAPTIVE_SAMPLING_MODEL
     )
@@ -509,6 +585,28 @@ DEFAULT_PRECISION = Precision(
     brem_min_histories=200,
     brem_max_histories=20_000,
 )
+
+# Confidence-first default for automatic-grid joint-history HOPG (#1549).
+DEFAULT_JOINT_HISTORY_PRECISION = Precision(
+    target_rse=0.01,
+    min_histories=65_536,
+    max_histories=100_000_000,
+    observables=("cxr", "brem"),
+    brem_target_rse=0.01,
+    brem_min_histories=128,
+    brem_max_histories=1024,
+    spectral_resolution_eV=10.0,
+    spectral_range_eV=(500.0, 1500.0),
+    vov_consecutive_checks=3,
+    tail_primary_count=16,
+)
+
+
+def covers_default_spectral_range(start: float, stop: float) -> bool:
+    spectral_range = DEFAULT_JOINT_HISTORY_PRECISION.spectral_range_eV
+    assert spectral_range is not None
+    lo, hi = spectral_range
+    return start <= lo and hi <= stop
 
 
 def default_precision_fallback(

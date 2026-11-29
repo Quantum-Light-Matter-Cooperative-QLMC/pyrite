@@ -190,6 +190,13 @@ explicit independent policy, so its identity differs from the former shared
 form (`adaptive_sampling_model=decision-points-v5`); CXR-only policies keep
 theirs. See [compatibility](python-api/compatibility.md).
 
+Eligible automatic-grid joint-history HOPG sweeps resolve a confidence-first
+default at run time. They monitor 100 true-energy bands over 500–1,500 eV,
+target 1% RSE and allow up to 100 million CXR histories. The profile-wide
+sampling display describes the fallback policy before a material sweep is
+resolved. Explicit adaptive-sampling tables and fixed history counts take
+precedence.
+
 The requested policy enters dataset/case identity. Stored policies (catalog tables, checkpoints, case payloads) spell the `cxr` observable as `"line"` for identity stability; `"line"` stays accepted as an alias of `cxr` and the stored spelling never changes. Realized counts and errors
 live separately in `adaptive_sampling`, so stopping does not change resume
 identity. Count grids cannot combine with adaptive sampling. The Python

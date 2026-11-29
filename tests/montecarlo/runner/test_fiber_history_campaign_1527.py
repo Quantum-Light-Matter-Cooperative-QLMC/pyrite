@@ -58,9 +58,7 @@ def test_history_identity_ignores_unused_quadrature_count():
 @pytest.mark.parametrize(
     "change,reason",
     [
-        ({"line_grid_policy": {}}, "explicit fixed line grid"),
-        ({"_diagnostic_line_grid": {}}, "explicit fixed line grid"),
-        ({"adaptive_precision": {}}, "fixed electron counts"),
+        ({"_diagnostic_line_grid": {}}, "diagnostic line grids"),
         ({"recip_miscut_rad": (0.01, 0)}, "miscut"),
     ],
 )
@@ -101,8 +99,9 @@ def test_history_configuration_lowers_to_fixed_campaign():
     assert h["line_quadrature"] == "bin-mean"
     assert h.get("line_grid_policy") is None
     assert case_digest(q) != case_digest(h)
-    with pytest.raises(ValueError, match="explicit fixed line grid"):
-        lower("history", None)
+    auto = lower("history", None)
+    assert auto["line_grid_policy"]["quadrature"] == "bin-mean"
+    assert auto["cxr_fiber"]["roll_sampling"] == "history"
 
 
 def test_history_campaign_scores_each_reflection_once(monkeypatch):
@@ -128,6 +127,10 @@ def test_history_campaign_scores_each_reflection_once(monkeypatch):
         if roll is not None:
             assert roll.seed == 101
         calls.extend(hkls)
+        part = kwargs.get("truncation_audit")
+        if part is not None:
+            part["line_mass"] = part.get("line_mass", 0.0) + len(hkls)
+            part["electron_mass"] = part.get("electron_mass", 0.0) + np.full(9, len(hkls))
         return np.full(grid.shape, len(hkls))
 
     monkeypatch.setattr(runner, "_cxr_for_segments", score)
@@ -137,5 +140,11 @@ def test_history_campaign_scores_each_reflection_once(monkeypatch):
     result = fiber_emission.fiber_lines({}, grid, case, None, None, None, Ne=9)
     assert sorted(calls) == sorted(domain.hkls)
     np.testing.assert_array_equal(result, np.full(grid.shape, len(domain.hkls)))
-    with pytest.raises(ValueError, match="truncation audits"):
-        fiber_emission.fiber_lines({}, grid, case, None, None, None, extras=(False, {}))
+    audit = {"start_eV": 100.0, "stop_eV": 200.0, "n_electrons": 9, "mass_only": True}
+    fiber_emission.fiber_lines({}, grid, case, None, None, None, Ne=9, extras=(False, audit))
+    assert audit["line_mass"] == len(domain.hkls)
+    np.testing.assert_array_equal(audit["electron_mass"], np.full(9, len(domain.hkls)))
+    with pytest.raises(ValueError, match="attribution"):
+        fiber_emission.fiber_lines(
+            {}, grid, case, None, None, None, extras=(False, {"attribute": {}})
+        )

@@ -29,5 +29,8 @@ against explicit per-primary scalar rotations for K=1 and K>1. Compare
 independent orientation seeds at increasing populations and against increasing
 GH orders on identical frozen trajectories, with no artificial smoothing.
 A finite GH reference is not assumed converged. Verify live and HDF5 replay
-with joint mosaic and unequal line/continuum counts. Automatic grid audits,
-adaptive precision and persisted checkpoint/restart remain outside this slice.
+with joint mosaic and unequal line/continuum counts. Automatic grid audits and adaptive precision were outside Phase IId.
+The Phase III integration reuses the campaign's line and tail audits and
+keeps adaptive monitor mass bins local while addressing both orientation RNGs
+by global primary ID. This remains experimental pending CPU/CUDA/ROCm parity,
+checkpoint interruption tests and equal-precision production measurements.

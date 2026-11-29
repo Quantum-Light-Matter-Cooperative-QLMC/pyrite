@@ -75,6 +75,12 @@ def merge_tail(left: TailSummary | None, right: TailSummary) -> TailSummary:
 
 def _device_stop_sums(cp, energy, weight, width, stops):
     """Reduce broadcast views in tiles; only row partials are allocated."""
+    from .cxr._history_tuning import history_tail_enabled
+
+    if history_tail_enabled() and energy.dtype in (np.dtype(np.float32), np.dtype(np.float64)):
+        from ._lattice_tail_cuda import cuda_stop_sums
+
+        return cuda_stop_sums(cp, energy, weight, width, stops)
     _, kernel = _kernels(cp)
     arrays = (energy, weight, width)
     split = energy.size // _ROW_LINES * _ROW_LINES

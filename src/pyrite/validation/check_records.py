@@ -73,6 +73,8 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/fiber_thermal_1480.py": (),  # #1480 research diagnostic, no ledger claim
     "checks/fiber_domain_structure_1485.py": (),  # #1485 research prototype, no ledger claim
     "checks/fiber_history_replay.py": (),
+    "checks/fiber_history_automatic_bench.py": (),
+    "checks/fiber_seed_qualification.py": (),
     "checks/fiber_joint_mosaic.py": (),
     "checks/fiber_randomized_rolls.py": (),
     "checks/fiber_tail_search_1527.py": (),

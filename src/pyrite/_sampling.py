@@ -11,6 +11,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass, fields
 from functools import wraps
+from typing import ClassVar
 
 from ._precision import Precision, reject_renamed_arguments
 
@@ -49,12 +50,20 @@ class FixedSampling:
 
     cxr_histories: int = 450
     brem_histories: int = 100
+    _implicit: ClassVar[bool] = False
 
     def __post_init__(self) -> None:
         for name in ("cxr_histories", "brem_histories"):
             value = getattr(self, name)
             if type(value) is not int or value <= 0:
                 raise ValueError(f"{name} must be a positive integer")
+
+
+def _implicit_fixed_sampling() -> FixedSampling:
+    """Keep the fallback budget's public value and track an omitted policy."""
+    sampling = FixedSampling()
+    object.__setattr__(sampling, "_implicit", True)
+    return sampling
 
 
 @reject_renamed_arguments

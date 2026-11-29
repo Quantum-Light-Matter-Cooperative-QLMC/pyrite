@@ -10,6 +10,7 @@ import tomlkit
 from pyrite._cxr_vocabulary import catalog_key
 from pyrite._numerics import SAMPLING_KEYS, validate_profile_numerics
 from pyrite._precision import (
+    DEFAULT_JOINT_HISTORY_PRECISION,
     DEFAULT_PRECISION,
     LEGACY_STORED_KEYS,
     REQUIRED_FIELDS,
@@ -86,6 +87,49 @@ def precision_resolution(profile):
     if reason is not None:
         return None, None, "fixed", reason
     return None, policy_view(DEFAULT_PRECISION.to_dict()), "default", None
+
+
+def implicit_run_precision(settings, profile, catalog, sweep):
+    if _profile_uses_default_spectral_precision(settings, profile, catalog, sweep):
+        return DEFAULT_JOINT_HISTORY_PRECISION
+    return DEFAULT_PRECISION
+
+
+def _profile_uses_default_spectral_precision(settings, profile, catalog, sweep):
+    fiber = getattr(sweep, "cxr_fiber", None)
+    if fiber is None or fiber.roll_sampling != "history" or sweep.mosaic_route != "mc-sampled":
+        return False
+    if sweep.energy_bins.cxr is not None and not sweep.cxr_grid_policy:
+        return False
+    if (
+        settings.secondary_threshold_eV is not None
+        or settings.cone_split is not None
+        or settings.cxr_source == "none"
+        or settings.temporal_profile
+        or settings.channeling_model != "off"
+        or settings.transition_radiation != "off"
+        or any("distance_mm" in row for row in catalog.profile_detector_set(profile).values())
+    ):
+        return False
+    from .._cxr_grid_policy import default_bandwidth_policy
+    from .._precision import covers_default_spectral_range
+    from .mosaic_route import mosaic_case_keys
+    from .sweep import _automatic_cxr_grid_policy, _case_energies, sweep_crystal_params
+
+    crystal = sweep_crystal_params(sweep)
+    if (
+        crystal["crystal"] != "hopg"
+        or mosaic_case_keys(sweep, crystal).get("mosaic_mc_sampling") != "history"
+    ):
+        return False
+    bandwidth = default_bandwidth_policy(False, settings.max_dE_frac)
+    return all(
+        covers_default_spectral_range(grid.start_eV, grid.stop_eV)
+        for grid in (
+            _automatic_cxr_grid_policy(sweep, crystal, float(energy), bandwidth)
+            for energy in _case_energies(sweep, None)
+        )
+    )
 
 
 def precision_table(values):

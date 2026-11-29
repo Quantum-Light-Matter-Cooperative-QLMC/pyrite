@@ -60,6 +60,7 @@ _WINDOW_INPUT_KEYS = (
     "recip_miscut_rad",
     "mosaic_mc_fwhm_rad",
     "mosaic_mc_nodes",
+    "mosaic_mc_sampling",
     "layer_radiators",
 )
 # The measured stop also reads the DBR claim (``diffracted_brem._in_claim``):

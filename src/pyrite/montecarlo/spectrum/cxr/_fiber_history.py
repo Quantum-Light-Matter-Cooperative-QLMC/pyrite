@@ -3,7 +3,7 @@
 One supplied offset per incident primary, indexed by the retained global
 ``elec_id``. No random state is consumed here. Coupling tables are independent
 of roll; only the reciprocal vector and polarization pair vary by history.
-This is a fixed-grid research seam, not a persisted campaign sampling mode.
+The campaign scorer also uses this route for automatic grid and mass audits.
 """
 
 from __future__ import annotations
@@ -56,7 +56,7 @@ class HistoryRollSeed:
 
 
 def validate_history_roll_request(request):
-    """Fail closed outside the fixed-grid HOPG research envelope."""
+    """Fail closed outside the incoherent HOPG history-roll envelope."""
     rolls = request._fiber_history_rolls
     if rolls is None:
         return
@@ -64,7 +64,6 @@ def validate_history_roll_request(request):
         request.crystal != "hopg"
         or request.coherent
         or request.line_quadrature != "bin-mean"
-        or request.truncation_audit is not None
         or request.temporal is not None
         or request.coefficient_capture is not None
         or request.layers is not None
@@ -73,7 +72,7 @@ def validate_history_roll_request(request):
         or request.mosaic_sampling not in ("quadrature", "history")
         or request.phase_retention is not None
     ):
-        raise ValueError("history fiber rolls require fixed-grid incoherent HOPG scoring")
+        raise ValueError("history fiber rolls require incoherent bin-mean HOPG scoring")
     _validate_history_mosaic(request, rolls)
     if request.recip_miscut_rad is not None and request.recip_miscut_rad[0] != 0:
         raise ValueError("history fiber rolls do not yet support reciprocal miscut")
@@ -255,9 +254,25 @@ def apply_history_tilt(g_rows, terms, *, xp):
     return g_rows + sin_a[:, None] * kg + one_minus_cos[:, None] * kkg
 
 
+def _history_geometry(g, c, s, n_hat, *, xp, fused, mosaic=None, terms=None):
+    if fused:
+        from ._history_geometry_gpu import fused_history_geometry
+
+        return fused_history_geometry(g, c, s, n_hat, mosaic=mosaic, terms=terms)
+    gh = roll_vectors(g, c, s, xp=xp, mosaic=mosaic)
+    if terms is not None:
+        gh = apply_history_tilt(gh, terms, xp=xp)
+    return gh, *polarization_rows(n_hat, gh, xp=xp)
+
+
 def _history_orientation_rows(st, c, s, *, xp):
     """Yield reflection index, invariant g², oriented history rows and weight."""
     from ....materials.crystal import reciprocal_g_vector
+    from ._history_geometry_gpu import history_stage_route
+
+    fused = history_stage_route().startswith("cuda-fused-")
+    # Upload the detector direction once, not once per reflection.
+    n_hat = xp.asarray(st.n_hat, dtype=np.float64) if fused else st.n_hat
 
     reflections = []
     for hkl in st.request.hkl_list:
@@ -277,8 +292,8 @@ def _history_orientation_rows(st, c, s, *, xp):
         for draw in range(sampled.draws):
             terms = tilt_terms(sampled.tilts[:, draw, :], xp=xp)
             for i, (g, g2) in enumerate(reflections):
-                gh = roll_vectors(g, c, s, xp=xp)
-                yield i, g2, apply_history_tilt(gh, terms, xp=xp), 1.0 / sampled.draws
+                geometry = _history_geometry(g, c, s, n_hat, xp=xp, fused=fused, terms=terms)
+                yield i, g2, geometry, 1.0 / sampled.draws
         return
     orientations = ((None, 1.0),) if st.mosaic_quad is None else st.mosaic_quad
     orientations = tuple(
@@ -287,7 +302,31 @@ def _history_orientation_rows(st, c, s, *, xp):
     # Keep the existing deterministic accumulation order unchanged.
     for i, (g, g2) in enumerate(reflections):
         for mosaic, weight in orientations:
-            yield i, g2, roll_vectors(g, c, s, xp=xp, mosaic=mosaic), weight
+            geometry = _history_geometry(g, c, s, n_hat, xp=xp, fused=fused, mosaic=mosaic)
+            yield i, g2, geometry, weight
+
+
+def _prepared_history_rows(st, route):
+    from ._history_population import memo_population
+    from ._mosaic_sampled import orientation_primary_ids
+
+    rolls = st.request._fiber_history_rolls
+    sampled = st.mosaic_sampled
+    if (
+        route in ("cuda-fused-reuse-v1", "cuda-fused-batch-v1")
+        and isinstance(rolls, HistoryRollSeed)
+        and sampled is not None
+        and sampled.primary_ids is not None
+    ):
+        # mosaic_orientations already applied the adaptive global-ID offset.
+        # Its sorted unique IDs and inverse map address exactly these rows.
+        ids = sampled.primary_ids
+        angles = memo_population(
+            "roll", ids, (rolls.seed,), lambda: rolls.for_ids(ids), bytes_per_id=8
+        )
+        return xp.asarray(angles), xp.asarray(sampled.row_history).reshape(-1)
+    ids = orientation_primary_ids(st.seg_elec_id, st.request.truncation_audit)
+    return primary_roll_rows(ids, rolls, xp=xp)
 
 
 def accumulate_history_rolls(st, tables, accumulate_reflection, mu_tables):
@@ -297,25 +336,37 @@ def accumulate_history_rolls(st, tables, accumulate_reflection, mu_tables):
     draws of the existing sampled-mosaic route. No history x reflection x
     energy tensor is materialized. Each draw retains weight 1/K.
     """
+    from ._history_geometry_gpu import fused_history_gather, history_stage_route
     from ._kernels import _matvec3, _rowdot3
 
-    rolls, rows = primary_roll_rows(st.seg_elec_id, st.request._fiber_history_rolls, xp=xp)
+    route = history_stage_route()
+    rolls, rows = _prepared_history_rows(st, route)
     if not rows.size:
         return
     c, s = xp.cos(rolls), xp.sin(rolls)
+    if route == "cuda-fused-batch-v1":
+        from ._history_batch import accumulate_history_batched, can_batch_history
+
+        if can_batch_history(st):
+            accumulate_history_batched(st, tables, c, s, rows, mu_tables)
+            return
+    gather = route in ("cuda-fused-gather-v1", "cuda-fused-reuse-v1", "cuda-fused-batch-v1")
     chi_re, chi_im, u_re, u_im = tables
-    for i, g2, gh, weight in _history_orientation_rows(st, c, s, xp=xp):
-        es, ep = polarization_rows(st.n_hat, gh, xp=xp)
-        G, ES, EP = (a.astype(REAL, copy=False)[rows] for a in (gh, es, ep))
+    for i, g2, geometry, weight in _history_orientation_rows(st, c, s, xp=xp):
+        if gather:
+            G, ES, EP, ndg, ges, gep = fused_history_gather(geometry, rows, st.n_hat_d)
+        else:
+            G, ES, EP = (a.astype(REAL, copy=False)[rows] for a in geometry)
+            ndg, ges, gep = _matvec3(G, st.n_hat_d), _rowdot3(G, ES), _rowdot3(G, EP)
         accumulate_reflection(
             st,
             G,
             ES,
             EP,
             REAL(g2),
-            _matvec3(G, st.n_hat_d),
-            _rowdot3(G, ES),
-            _rowdot3(G, EP),
+            ndg,
+            ges,
+            gep,
             chi_re[i],
             chi_im[i],
             u_re[i],

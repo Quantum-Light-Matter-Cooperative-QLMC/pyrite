@@ -356,11 +356,18 @@ class StoppingMonitor:
 
     def _reset(self):
         s = self.settings
-        self.moments = {name: RunningMoments() for name in s.observables}
+        from ._spectral_measure import spectral_observables
+
+        self._spectral_observables = spectral_observables(s)
+        names = (*s.observables, *self._spectral_observables)
+        self.moments = {name: RunningMoments() for name in names}
         self.history: list[tuple[int, dict[str, float]]] = []
         self.vov_history: dict[str, list[tuple[int, float | None]]] = {
             name: [] for name in self.moments
         }
+        from ._history_statistics import HistoryStatistics
+
+        self._history_statistics = HistoryStatistics()
         self.checks = 0
         self.pilot: dict[str, Any] | None = None
         self.projected: int | None = None
@@ -370,7 +377,7 @@ class StoppingMonitor:
         if s.pilot_histories is not None and s.pilot_histories < s.max_histories:
             self._points = _with_point(self._points, s.pilot_histories)
         self._next: int | None = next(self._points)
-        self._values: dict[str, list[np.ndarray]] = {name: [] for name in s.observables}
+        self._values: dict[str, list[np.ndarray]] = {name: [] for name in self.moments}
         self._measured = 0
         #: ``(electrons measured, seconds since construction)`` at chunk ends.
         self._stamps: list[tuple[int, float]] = [(0, 0.0)]
@@ -428,6 +435,7 @@ class StoppingMonitor:
             joined = np.concatenate(parts) if len(parts) > 1 else parts[0]
             take = point - moments.n
             moments.add_block(joined[:take])
+            self._history_statistics.update(name, moments, self.settings, joined[:take])
             self._values[name] = [joined[take:]]
         self.history.append((point, {name: m.mean for name, m in self.moments.items()}))
         if self.clock is not None:
@@ -494,14 +502,7 @@ class StoppingMonitor:
         # (checked first: rounding may put the ratio an ulp above 1).
         # The near-constant policy exception uses EMPIRICAL CV <= target,
         # not a bound on population variability or any unseen tail.
-        variance_passes = name != "cxr" or (
-            vov is not None
-            and (
-                (cv is not None and cv <= s.target_rse)
-                or s.max_variance_of_variance >= 1.0
-                or vov + 1.0 / m.n <= s.max_variance_of_variance
-            )
-        )
+        variance_passes = self._history_statistics.variance_passes(name, m, s)
         passes = {
             "relative_se": rse is not None and rse <= s.target_rse,
             "max_electron_share": share is not None and share <= s.max_history_share,
@@ -509,7 +510,16 @@ class StoppingMonitor:
             "variance_sampling": variance_passes,
             "stability": stability is not None and stability[0] <= stability[1],
         }
+        band = self._spectral_observables.get(name)
+        band_statistics = {}
+        if band is not None:
+            band_statistics = {
+                "band_eV": list(band),
+                "standard_error": math.sqrt(m.m2 / (m.n - 1) / m.n) if m.n >= 2 else None,
+            }
         return {
+            **band_statistics,
+            **self._history_statistics.status(name, m, s),
             "n_electrons": m.n,
             "mean": m.mean,
             "relative_se": rse,
@@ -606,7 +616,10 @@ class StoppingMonitor:
 
     def record(self) -> dict[str, Any]:
         """The case's statistics record (settings, guards, stop, per observable)."""
+        from ._spectral_measure import spectral_uncertainty
+
         s = self.settings
+        statistics = {name: self.observable_status(name) for name in self.moments}
         return {
             "mode": "adaptive",
             "precision": s.to_dict(),
@@ -631,7 +644,12 @@ class StoppingMonitor:
             "checks": self.checks,
             "pilot": self.pilot,
             "replayed_transport": self.replayed_transport,
-            "statistics": {name: self.observable_status(name) for name in self.moments},
+            "statistics": statistics,
+            **(
+                {"spectral_uncertainty": spectral_uncertainty(s, statistics)}
+                if s.spectral_bands_eV is not None
+                else {}
+            ),
         }
 
 
@@ -717,20 +735,25 @@ def case_measure(case, settings: AdaptiveSettings) -> Measure:
     E_grid, E_brem, _beam, n_hat, groove = _case_geometry(case)
     start_eV, stop_eV = settings.band_eV or _cxr_band(case, E_grid)
     abs_layers = case.get("abs_layers")
+    from ._spectral_measure import spectral_measurement
+
+    spectral = spectral_measurement(case, settings, start_eV, stop_eV)
     band_grid = np.array([start_eV, stop_eV])
     brem_q = band_weights(E_brem, start_eV, stop_eV) if "brem" in settings.observables else None
+
+    history_roll = (case.get("cxr_fiber") or {}).get("roll_sampling") == "history"
 
     def measure(start, stop, block):
         record = block.get("cone_split")
         if record is None:
-            return measure_rows(stop - start, block)
+            return measure_rows(stop - start, block, primary_offset=start)
         # Primaries alone, then copies per history: the spectrum-side stratum
         # fold must not also reach the monitor's line-mass audit.
         primaries = {key: value for key, value in block.items() if key != "cone_split"}
         values = measure_rows(stop - start, primaries)
         return split_history_values(values, record, measure_rows, stop - start)
 
-    def measure_rows(n, block):
+    def measure_rows(n, block, *, primary_offset=0):
         values = {}
         if "cxr" in settings.observables:
             # Only ``electron_mass`` is read: skip the grid reduction, which was
@@ -741,6 +764,9 @@ def case_measure(case, settings: AdaptiveSettings) -> Measure:
                 "n_electrons": n,
                 "mass_only": True,
             }
+            if history_roll:
+                audit["_orientation_primary_offset"] = primary_offset
+            spectral.configure(audit)
             with np.errstate(over="ignore", divide="ignore"):
                 emission.cxr.evaluate(
                     EmissionBatch(
@@ -757,6 +783,7 @@ def case_measure(case, settings: AdaptiveSettings) -> Measure:
                 )
             mass = audit.get("electron_mass")
             values["cxr"] = np.zeros(n) if mass is None else mass
+            spectral.read(audit, values, n)
         if "brem" in settings.observables:
             values["brem"] = np.asarray(
                 emission.continuum.evaluate(
@@ -998,7 +1025,12 @@ def transport_case_adaptive(
             transport_core=core,
             keep_segments_on_device=keep_segments_on_device,
             block_electrons=AdaptiveChunkPlan.for_core(
-                core, settings.block_histories, block_limit=block_electrons
+                core,
+                settings.block_histories,
+                block_limit=block_electrons,
+                # Up to 256 rows of FP64 scores per primary, before the
+                # monitor folds the chunk's moments. Bound every spectral route.
+                monitor_limit=16_384 if settings.spectral_bands_eV is not None else None,
             ),
             block_monitor=monitor,
             block_consumer=block_consumer,

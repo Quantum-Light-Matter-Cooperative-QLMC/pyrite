@@ -162,6 +162,7 @@ class SampledMosaic:
 
     row_history: object
     tilts: np.ndarray
+    primary_ids: np.ndarray | None = None
 
     @property
     def draws(self):
@@ -178,10 +179,18 @@ class SampledMosaic:
 def sampled_mosaic(seg_elec_id_host, seed, fwhm_rad, draws):
     """Build :class:`SampledMosaic` from the host segment ``elec_id`` column."""
     ids = np.asarray(seg_elec_id_host, dtype=np.int64)
-    uniq, row_history = np.unique(ids, return_inverse=True)
-    return SampledMosaic(
-        row_history=row_history.astype(np.int64),
-        tilts=history_tilts(seed, uniq, fwhm_rad, draws),
+    from ._history_population import memo_population
+
+    def build():
+        uniq, row_history = np.unique(ids, return_inverse=True)
+        return SampledMosaic(
+            row_history=row_history.astype(np.int64),
+            tilts=history_tilts(seed, uniq, fwhm_rad, draws),
+            primary_ids=uniq,
+        )
+
+    return memo_population(
+        "mosaic", ids, (seed, fwhm_rad, draws), build, bytes_per_id=16 + 16 * int(draws)
     )
 
 
@@ -247,6 +256,16 @@ def accumulate_sampled_mosaic(st, tables, accumulate_reflection, mu_tables=None)
             )
 
 
+def orientation_primary_ids(ids, audit):
+    """Address orientation RNGs globally while leaving local mass bins intact.
+
+    The adaptive monitor sees local IDs before the transport driver globalizes
+    them. All other scoring/grid/replay passes already carry global IDs.
+    """
+    offset = 0 if audit is None else audit.get("_orientation_primary_offset", 0)
+    return ids + offset if offset else ids
+
+
 def mosaic_orientations(request, seg_elec_id_host):
     """``(mosaic_quad, mosaic_sampled)`` of one spectrum call; at most one set.
 
@@ -256,7 +275,10 @@ def mosaic_orientations(request, seg_elec_id_host):
 
     if request.mosaic_sampling == "history" and request.mosaic_fwhm_rad:
         sampled = sampled_mosaic(
-            seg_elec_id_host, request.mosaic_seed, request.mosaic_fwhm_rad, request.mosaic_nodes
+            orientation_primary_ids(seg_elec_id_host, request.truncation_audit),
+            request.mosaic_seed,
+            request.mosaic_fwhm_rad,
+            request.mosaic_nodes,
         )
         return None, sampled
     return _mosaic_quadrature(request.mosaic_fwhm_rad, request.mosaic_nodes), None
