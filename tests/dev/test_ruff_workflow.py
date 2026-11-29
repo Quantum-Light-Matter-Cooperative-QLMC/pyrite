@@ -10,7 +10,7 @@ import pytest
 import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
-PROTECTED = ("src/pyrite/apps", "docs/notebooks", "docs/examples", "docs/demo")
+PROTECTED = ("src/pyrite/apps", "docs/notebooks", "docs/examples", "docs/demo", "checks/cleo")
 
 
 def test_ruff_configuration_and_tasks():
