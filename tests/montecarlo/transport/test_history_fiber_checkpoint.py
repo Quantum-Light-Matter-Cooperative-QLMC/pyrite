@@ -3,6 +3,7 @@
 import numpy as np
 import pytest
 
+from pyrite._backend import BACKEND
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner import block_transport, cxr_grid
 from pyrite.montecarlo.runner.adaptive import without_wall_clock
@@ -73,7 +74,20 @@ def test_history_fiber_restart(monkeypatch, tmp_path, joint, spectral, phase_to_
         reference["adaptive_sampling"]
     )
     for field in ("spec", "spec_characteristic", "brem", "brem_wide", "E_grid", "E_grid_brem"):
-        np.testing.assert_array_equal(resumed[field], reference[field], err_msg=field)
+        if BACKEND.name in ("cuda", "rocm") and field == "spec":
+            # GPU spectrum reductions may differ at FP64 roundoff level.
+            # Keep this tolerance much tighter than cross-route physics parity.
+            peak = float(np.max(np.abs(reference[field])))
+            np.testing.assert_allclose(
+                resumed[field],
+                reference[field],
+                rtol=1e-12,
+                atol=1e-14 * peak,
+                equal_nan=False,
+                err_msg=field,
+            )
+        else:
+            np.testing.assert_array_equal(resumed[field], reference[field], err_msg=field)
     for field in ("n_segments", "brem_lattice_share", "_adaptive_route"):
         assert resumed[field] == reference[field], field
     grid = resumed["_streamed_line_grid_pass"]
