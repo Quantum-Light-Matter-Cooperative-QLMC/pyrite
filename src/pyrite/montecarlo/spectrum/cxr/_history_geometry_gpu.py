@@ -10,19 +10,30 @@ from functools import lru_cache
 
 import numpy as np
 
-from ...._backend import BACKEND, xp
+from ...._backend import BACKEND, exact_rawkernel_options, xp
+
+
+def history_gpu_available():
+    return BACKEND.name == "cuda" or (
+        BACKEND.name == "rocm" and os.environ.get("PYRITE_HISTORY_EXPERIMENTAL_ROCM") == "1"
+    )
 
 
 def history_geometry_route():
     """Backend-qualified implementation identity for grid and restart caches."""
-    if BACKEND.name == "cuda" and os.environ.get("PYRITE_FUSED_HISTORY_GEOMETRY") == "1":
+    if history_gpu_available() and os.environ.get("PYRITE_FUSED_HISTORY_GEOMETRY") == "1":
         stage = os.environ.get("PYRITE_HISTORY_GPU_STAGE", "geometry")
         if stage == "geometry":
-            return "cuda-fused-v1"
+            return f"{BACKEND.name}-fused-v1"
         if stage not in ("gather", "reuse", "batch"):
             raise ValueError(f"unknown history GPU stage: {stage}")
-        return f"cuda-fused-{stage}-v1"
+        return f"{BACKEND.name}-fused-{stage}-v1"
     return "reference"
+
+
+def history_stage_route():
+    """Canonical internal stage label; execution identity retains actual backend."""
+    return history_geometry_route().replace("rocm-fused-", "cuda-fused-")
 
 
 _GEOMETRY_CODE = r"""
@@ -78,7 +89,7 @@ def _kernel():
         "raw float64 G, raw float64 ES, raw float64 EP",
         _GEOMETRY_CODE,
         "pyrite_history_geometry_f64_v1",
-        options=("--fmad=false",),
+        options=exact_rawkernel_options(xp),
     )
 
 
@@ -131,7 +142,7 @@ def _batch_kernel():
         "raw float64 G, raw float64 ES, raw float64 EP",
         prefix + body,
         "pyrite_history_geometry_batch_f64_v1",
-        options=("--fmad=false",),
+        options=exact_rawkernel_options(xp),
     )
 
 
@@ -176,7 +187,7 @@ def _gather_kernel():
         GEP[i] = (x*px + y*py) + z*pz;
         """,
         "pyrite_history_geometry_gather_v1",
-        options=("--fmad=false",),
+        options=exact_rawkernel_options(xp),
     )
 
 

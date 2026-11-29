@@ -1,5 +1,7 @@
 """Exact sinc-band masses per primary for the experimental precision guard."""
 
+import os
+
 import numpy as np
 
 from ...._backend import _to_cpu, array_namespace
@@ -33,6 +35,15 @@ def accumulate_spectral_mass(audit, energy, width, weight, electron):
         raise ValueError("spectral precision requires primary line IDs")
     count = int(audit["n_electrons"])
     module = array_namespace(energy, weight)
+    if (
+        getattr(module, "__name__", "") == "cupy"
+        and os.environ.get("PYRITE_HISTORY_MANY_BANDS") == "1"
+    ):
+        from ._spectral_many import ordered_many_band
+
+        part = ordered_many_band(module, energy, width, weight, electron, bands, count)
+        audit["electron_spectral_mass"] = audit.get("electron_spectral_mass", 0.0) + part
+        return
     rows = []
     for lo, hi in bands:
         mass = line_band_masses(width, energy, weight, lo, hi)

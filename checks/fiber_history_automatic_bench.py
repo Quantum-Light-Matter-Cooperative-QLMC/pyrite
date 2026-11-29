@@ -40,6 +40,10 @@ def parse_args():
     parser.add_argument("--brem-rse", type=float, default=0.1)
     parser.add_argument("--seed", type=int, default=101)
     parser.add_argument("--spectral-bands", type=json.loads, default=None)
+    parser.add_argument("--spectral-resolution", type=float)
+    parser.add_argument("--spectral-range", type=json.loads)
+    parser.add_argument("--vov-consecutive-checks", type=int)
+    parser.add_argument("--tail-primary-count", type=int)
     parser.add_argument("--transport-core", default="per-electron")
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument("--checkpoint-dir", type=Path)
@@ -70,6 +74,10 @@ def build_case(a):
     numerics = Numerics(
         sampling=AdaptiveSampling(
             spectral_bands_eV=a.spectral_bands,
+            spectral_resolution_eV=a.spectral_resolution,
+            spectral_range_eV=a.spectral_range,
+            vov_consecutive_checks=a.vov_consecutive_checks,
+            tail_primary_count=a.tail_primary_count,
             target_rse=a.rse,
             min_histories=a.min_histories,
             max_histories=a.max_histories,

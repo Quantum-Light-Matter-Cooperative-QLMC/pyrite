@@ -13,9 +13,9 @@ _MAX_ENTRY_BYTES = 8 << 20
 @contextmanager
 def history_population_scope():
     """Share only immutable host orientation inputs across reflection batches."""
-    from ._history_geometry_gpu import history_geometry_route
+    from ._history_geometry_gpu import history_stage_route
 
-    active = history_geometry_route() in ("cuda-fused-reuse-v1", "cuda-fused-batch-v1")
+    active = history_stage_route() in ("cuda-fused-reuse-v1", "cuda-fused-batch-v1")
     token = _CACHE.set({} if active else None)
     try:
         yield

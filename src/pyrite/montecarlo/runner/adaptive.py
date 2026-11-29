@@ -364,6 +364,9 @@ class StoppingMonitor:
         self.vov_history: dict[str, list[tuple[int, float | None]]] = {
             name: [] for name in self.moments
         }
+        from ._history_statistics import HistoryStatistics
+
+        self._history_statistics = HistoryStatistics()
         self.checks = 0
         self.pilot: dict[str, Any] | None = None
         self.projected: int | None = None
@@ -431,6 +434,7 @@ class StoppingMonitor:
             joined = np.concatenate(parts) if len(parts) > 1 else parts[0]
             take = point - moments.n
             moments.add_block(joined[:take])
+            self._history_statistics.update(name, moments, self.settings, joined[:take])
             self._values[name] = [joined[take:]]
         self.history.append((point, {name: m.mean for name, m in self.moments.items()}))
         if self.clock is not None:
@@ -497,14 +501,7 @@ class StoppingMonitor:
         # (checked first: rounding may put the ratio an ulp above 1).
         # The near-constant policy exception uses EMPIRICAL CV <= target,
         # not a bound on population variability or any unseen tail.
-        variance_passes = name == "brem" or (
-            vov is not None
-            and (
-                (cv is not None and cv <= s.target_rse)
-                or s.max_variance_of_variance >= 1.0
-                or vov + 1.0 / m.n <= s.max_variance_of_variance
-            )
-        )
+        variance_passes = self._history_statistics.variance_passes(name, m, s)
         passes = {
             "relative_se": rse is not None and rse <= s.target_rse,
             "max_electron_share": share is not None and share <= s.max_history_share,
@@ -517,6 +514,7 @@ class StoppingMonitor:
             band = s.spectral_bands_eV[int(name.rsplit("_", 1)[1])]
         return {
             **({"band_eV": list(band)} if band is not None else {}),
+            **self._history_statistics.status(name, m, s),
             "n_electrons": m.n,
             "mean": m.mean,
             "relative_se": rse,

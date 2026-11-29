@@ -207,6 +207,10 @@ class Precision:
     decision_growth: float = 0.1
     # Experimental exact sinc-mass windows; None preserves existing identities.
     spectral_bands_eV: tuple[tuple[float, float], ...] | None = None
+    spectral_resolution_eV: float | None = None
+    spectral_range_eV: tuple[float, float] | None = None
+    vov_consecutive_checks: int | None = None
+    tail_primary_count: int | None = None
 
     def __post_init__(self) -> None:
         if self.max_histories is _REQUIRED:
@@ -259,11 +263,22 @@ class Precision:
                 raise ValueError(f"{name} must contain two positive finite increasing energies")
         self._resolve_brem_stopping()
         self._resolve_spectral_bands()
+        from ._spectral_precision import validate_extra_guards
+
+        validate_extra_guards(self)
 
     def _resolve_spectral_bands(self):
-        from ._spectral_precision import normalize_spectral_bands
+        from ._spectral_precision import normalize_spectral_bands, resolution_bands
 
         bands = normalize_spectral_bands(self.spectral_bands_eV)
+        if self.spectral_resolution_eV is not None:
+            generated = resolution_bands(self.spectral_range_eV, self.spectral_resolution_eV)
+            if bands is not None and bands != generated:
+                raise ValueError("explicit spectral bands disagree with resolution-generated bands")
+            bands = generated
+            object.__setattr__(self, "spectral_range_eV", tuple(self.spectral_range_eV or ()))
+        elif self.spectral_range_eV is not None:
+            raise ValueError("spectral_range_eV requires spectral_resolution_eV")
         if bands is not None and "cxr" not in self.observables:
             raise ValueError("spectral_bands_eV requires the CXR observable")
         object.__setattr__(self, "spectral_bands_eV", bands)
@@ -362,6 +377,10 @@ class Precision:
             max_histories=maximum,
             observables=("brem",),
             spectral_bands_eV=None,
+            spectral_resolution_eV=None,
+            spectral_range_eV=None,
+            vov_consecutive_checks=None,
+            tail_primary_count=None,
             pilot_histories=None if pilot is None else min(max(pilot, minimum), maximum),
             brem_target_rse=None,
             brem_min_histories=None,
@@ -383,6 +402,10 @@ class Precision:
             "brem_max_electrons",
             "block_electrons",
             "spectral_bands_eV",
+            "spectral_resolution_eV",
+            "spectral_range_eV",
+            "vov_consecutive_checks",
+            "tail_primary_count",
         ):
             if values[key] is None:
                 del values[key]
@@ -466,7 +489,12 @@ def requests_brem_stopping(policy: Mapping[str, Any]) -> bool:
 def sampling_model(policy: Mapping[str, Any] | Precision) -> str:
     """The sampling-model generation a policy runs under (identity and record marker)."""
     payload = policy.to_dict() if isinstance(policy, Precision) else policy
-    if payload.get("spectral_bands_eV") is not None:
+    if payload.get("vov_consecutive_checks") is not None:
+        return "decision-points-sustained-vov-v1"
+    if (
+        payload.get("spectral_bands_eV") is not None
+        or payload.get("spectral_resolution_eV") is not None
+    ):
         return "decision-points-spectral-v1"
     return (
         ADAPTIVE_BREM_STOPPING_MODEL if requests_brem_stopping(payload) else ADAPTIVE_SAMPLING_MODEL

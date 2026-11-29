@@ -43,11 +43,15 @@ def _failed_criteria(status: Mapping[str, Any], guards: Mapping[str, Any]):
     if not passes["variance_sampling"]:
         vov, n = status["variance_of_variance"], status["n_electrons"]
         limit = _num(guards["max_variance_of_variance"])
-        failed.append(
-            "VOV undefined (zero variance or too few electrons)"
-            if vov is None
-            else f"VOV gate (VOV + 1/n) {_num(vov + 1.0 / n)} > {limit}"
-        )
+        if status.get("vov_raw_pass"):
+            streak, needed = status["vov_pass_streak"], status["vov_required_streak"]
+            failed.append(f"VOV pass streak {streak}/{needed}")
+        else:
+            failed.append(
+                "VOV undefined (zero variance or too few electrons)"
+                if vov is None
+                else f"VOV gate (VOV + 1/n) {_num(vov + 1.0 / n)} > {limit}"
+            )
     if not passes["stability"]:
         move, limit = status["stability"], status["stability_limit"]
         failed.append(

@@ -21,16 +21,23 @@ def history_tile_limits():
 
 
 def history_tail_enabled():
-    return BACKEND.name == "cuda" and os.environ.get("PYRITE_HISTORY_TAIL_KERNEL") == "1"
+    from ._history_geometry_gpu import history_gpu_available
+
+    return history_gpu_available() and os.environ.get("PYRITE_HISTORY_TAIL_KERNEL") == "1"
 
 
 def history_execution_identity():
     """Cache/restart identity of arithmetic-changing experimental routes."""
-    from ._history_geometry_gpu import history_geometry_route
+    from ._history_geometry_gpu import history_geometry_route, history_stage_route
 
     route = history_geometry_route()
-    tiles = history_tile_limits() if route == "cuda-fused-batch-v1" else None
+    tiles = history_tile_limits() if history_stage_route() == "cuda-fused-batch-v1" else None
     tail = history_tail_enabled()
-    if (tiles is None or tiles == (16, 131072)) and not tail:
+    spectral = os.environ.get("PYRITE_HISTORY_MANY_BANDS") == "1" and BACKEND.name in (
+        "cuda",
+        "rocm",
+    )
+    if (tiles is None or tiles == (16, 131072)) and not tail and not spectral:
         return route
-    return (route, tiles, "cuda-tail-v1" if tail else None)
+    identity = (route, tiles, f"{BACKEND.name}-tail-v1" if tail else None)
+    return (*identity, "ordered-many-band-v1") if spectral else identity

@@ -11,6 +11,7 @@ from pyrite.montecarlo.spectrum.cxr._history_geometry_gpu import (
     fused_history_gather,
     fused_history_geometry,
     history_geometry_route,
+    history_gpu_available,
 )
 
 
@@ -42,13 +43,13 @@ def test_tile_stage_is_backend_qualified(monkeypatch, stage):
     monkeypatch.setenv("PYRITE_FUSED_HISTORY_GEOMETRY", "1")
     monkeypatch.setenv("PYRITE_HISTORY_GPU_STAGE", stage)
     assert history_geometry_route() == (
-        f"cuda-fused-{stage}-v1" if BACKEND.name == "cuda" else "reference"
+        f"{BACKEND.name}-fused-{stage}-v1" if history_gpu_available() else "reference"
     )
 
 
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 def test_gpu_tile_gather_and_dots(dtype):
-    if BACKEND.name != "cuda":
+    if not history_gpu_available():
         pytest.skip("CUDA history tiles")
     phi = xp.linspace(0.0, 1.0, 13, dtype=np.float64)
     c, s = xp.cos(phi), xp.sin(phi)
@@ -86,7 +87,7 @@ def test_gpu_tile_gather_and_dots(dtype):
 @pytest.mark.slow
 @pytest.mark.parametrize("stage", ["gather", "reuse", "batch"])
 def test_gpu_history_tiles_fixed_grid_parity(monkeypatch, stage):
-    if BACKEND.name != "cuda":
+    if not history_gpu_available():
         pytest.skip("CUDA history tiles")
     from pyrite.montecarlo import runner
     from pyrite.montecarlo.spectrum.cxr import _history_batch
@@ -119,7 +120,7 @@ def test_gpu_history_tiles_fixed_grid_parity(monkeypatch, stage):
 
 @pytest.mark.slow
 def test_gpu_history_tiles_automatic_grid_adaptive(monkeypatch):
-    if BACKEND.name != "cuda":
+    if not history_gpu_available():
         pytest.skip("CUDA history tiles")
     from pyrite.montecarlo.runner import cxr_grid
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed

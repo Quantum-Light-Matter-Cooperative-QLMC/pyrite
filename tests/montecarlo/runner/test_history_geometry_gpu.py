@@ -13,13 +13,14 @@ from pyrite.montecarlo.spectrum.cxr._fiber_history import (
 from pyrite.montecarlo.spectrum.cxr._history_geometry_gpu import (
     fused_history_geometry,
     history_geometry_route,
+    history_gpu_available,
 )
 
 
 @pytest.mark.parametrize("mode", ["roll", "quadrature", "joint"])
 @pytest.mark.parametrize("direction", [[0.6, 0.0, 0.8], [0.0, 1.0, 0.0]])
 def test_fused_history_geometry_matches_reference(mode, direction):
-    if BACKEND.name != "cuda":
+    if not history_gpu_available():
         pytest.skip("CUDA geometry experiment")
     phi = xp.linspace(0.0, 1.0, 97, dtype=np.float64)
     c, s = xp.cos(phi), xp.sin(phi)
@@ -45,7 +46,7 @@ def test_fused_history_geometry_matches_reference(mode, direction):
 
 
 def test_fused_geometry_degenerate_fallback():
-    if BACKEND.name != "cuda":
+    if not history_gpu_available():
         pytest.skip("CUDA geometry experiment")
     n = xp.asarray([0.0, 1.0, 0.0], dtype=np.float64)
     c, s = xp.ones(1, dtype=np.float64), xp.zeros(1, dtype=np.float64)
@@ -62,5 +63,5 @@ def test_history_geometry_switch_is_backend_qualified(monkeypatch):
     monkeypatch.setenv("PYRITE_FUSED_HISTORY_GEOMETRY", "0")
     assert history_geometry_route() == "reference"
     monkeypatch.setenv("PYRITE_FUSED_HISTORY_GEOMETRY", "1")
-    expected = "cuda-fused-v1" if BACKEND.name == "cuda" else "reference"
+    expected = f"{BACKEND.name}-fused-v1" if history_gpu_available() else "reference"
     assert history_geometry_route() == expected

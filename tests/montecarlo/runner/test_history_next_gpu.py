@@ -3,9 +3,10 @@
 import numpy as np
 import pytest
 
-from pyrite._backend import BACKEND, xp
+from pyrite._backend import xp
 from pyrite.montecarlo.runner.fiber_emission import _history_pass_cache, history_pass_tables
 from pyrite.montecarlo.spectrum._lattice_tail import _device_stop_sums
+from pyrite.montecarlo.spectrum.cxr._history_geometry_gpu import history_gpu_available
 from pyrite.montecarlo.spectrum.cxr._history_tuning import history_tile_limits
 
 
@@ -36,7 +37,7 @@ def test_tile_limits(monkeypatch):
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 @pytest.mark.parametrize("size", [17, 4096, 8193])
 def test_cuda_lattice_matches_reference(monkeypatch, dtype, size):
-    if BACKEND.name != "cuda":
+    if not history_gpu_available():
         pytest.skip("CUDA lattice test")
     rng = np.random.default_rng(52)
     energy = xp.asarray(rng.uniform(1, 3000, size), dtype=dtype)

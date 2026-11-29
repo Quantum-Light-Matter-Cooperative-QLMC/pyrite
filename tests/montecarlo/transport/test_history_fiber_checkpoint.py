@@ -11,13 +11,22 @@ from tests.montecarlo.runner.test_fiber_adaptive_1503 import _case, _precision
 
 
 @pytest.mark.slow
-@pytest.mark.parametrize("joint", [False, True], ids=["roll", "joint"])
+@pytest.mark.parametrize(
+    ("joint", "spectral"),
+    [(False, False), (True, False), (True, True)],
+    ids=["roll", "joint", "joint-spectral"],
+)
 @pytest.mark.parametrize(
     "phase_to_interrupt", ["stopping", "grid", "scoring", "spacing refinement"]
 )
-def test_history_fiber_restart(monkeypatch, tmp_path, joint, phase_to_interrupt):
+def test_history_fiber_restart(monkeypatch, tmp_path, joint, spectral, phase_to_interrupt):
     """A resumed prefix must keep the orientations, stopping decisions and grid."""
-    case = dict(_case(_precision(), history=True, joint=joint, auto_grid=True))
+    extra = (
+        dict(spectral_bands_eV=((500.0, 1000.0),), vov_consecutive_checks=2, tail_primary_count=4)
+        if spectral
+        else {}
+    )
+    case = dict(_case(_precision(**extra), history=True, joint=joint, auto_grid=True))
     case["seed"] = 101
     # The small test population need not satisfy a production tail tolerance.
     case["line_grid_policy"]["bandwidth"]["truncation_limit"] = 0.01

@@ -268,9 +268,9 @@ def _history_geometry(g, c, s, n_hat, *, xp, fused, mosaic=None, terms=None):
 def _history_orientation_rows(st, c, s, *, xp):
     """Yield reflection index, invariant g², oriented history rows and weight."""
     from ....materials.crystal import reciprocal_g_vector
-    from ._history_geometry_gpu import history_geometry_route
+    from ._history_geometry_gpu import history_stage_route
 
-    fused = history_geometry_route().startswith("cuda-fused-")
+    fused = history_stage_route().startswith("cuda-fused-")
     # Upload the detector direction once, not once per reflection.
     n_hat = xp.asarray(st.n_hat, dtype=np.float64) if fused else st.n_hat
 
@@ -336,10 +336,10 @@ def accumulate_history_rolls(st, tables, accumulate_reflection, mu_tables):
     draws of the existing sampled-mosaic route. No history x reflection x
     energy tensor is materialized. Each draw retains weight 1/K.
     """
-    from ._history_geometry_gpu import fused_history_gather, history_geometry_route
+    from ._history_geometry_gpu import fused_history_gather, history_stage_route
     from ._kernels import _matvec3, _rowdot3
 
-    route = history_geometry_route()
+    route = history_stage_route()
     rolls, rows = _prepared_history_rows(st, route)
     if not rows.size:
         return
