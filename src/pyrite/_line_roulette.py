@@ -73,10 +73,28 @@ class LineRoulette:
             raise ValueError("line roulette does not support two-beam line scoring")
 
 
-ADAPTIVE_ROULETTE_MODEL = "analog-mass-roulette-floor-bound-v1"
+ADAPTIVE_ROULETTE_MODEL = "analog-mass-roulette-pilot-variance-v2"
 
 
-def adaptive_roulette_floor(case: Mapping[str, Any], settings: Any) -> float | None:
+def adaptive_roulette_grid_band(case: Mapping[str, Any]) -> tuple[float, float] | None:
+    """Policy band whose endpoints are invariant under automatic resolution.
+
+    Non-windowed kinematic axes retain both endpoints, including node-local
+    refinement. Measured bandwidths can change the resonance keep window
+    and coupling-table span, even when an audit carries a ceiling.
+    """
+    grid = case.get("line_grid_policy")
+    if not isinstance(grid, Mapping) or grid.get("windows") is not None:
+        return None
+    band = grid.get("bandwidth")
+    if not isinstance(band, Mapping) or band.get("policy") != "kinematic-ceiling":
+        return None
+    if not {"start_eV", "stop_eV"} <= band.keys():
+        return None
+    return float(band["start_eV"]), float(band["stop_eV"])
+
+
+def adaptive_roulette_policy(case: Mapping[str, Any], settings: Any) -> LineRoulette | None:
     """Admit only a monitor that measures the same full line domain as scoring.
 
     Validation: line-scoring-roulette
@@ -89,7 +107,10 @@ def adaptive_roulette_floor(case: Mapping[str, Any], settings: Any) -> float | N
     if case.get("reflection_selection") is not None:
         raise ValueError("reflection selection with line roulette requires fixed counts")
     unsupported = (
-        (case.get("line_grid_policy") is not None, "an explicit line grid"),
+        (
+            case.get("line_grid_policy") is not None and adaptive_roulette_grid_band(case) is None,
+            "an explicit line grid or a non-windowed kinematic-ceiling line grid",
+        ),
         (settings.band_eV is not None, "the default monitor band"),
         (settings.batch_means_band_eV is not None, "no batch-means diagnostics"),
         ("cxr" not in settings.observables, "a CXR stopping observable"),
@@ -100,4 +121,10 @@ def adaptive_roulette_floor(case: Mapping[str, Any], settings: Any) -> float | N
     for active, requirement in unsupported:
         if active:
             raise ValueError(f"adaptive line roulette requires {requirement}; use fixed counts")
-    return policy.floor
+    return policy
+
+
+def adaptive_roulette_floor(case: Mapping[str, Any], settings: Any) -> float | None:
+    """Compatibility helper for validation and floor-bound comparisons."""
+    policy = adaptive_roulette_policy(case, settings)
+    return None if policy is None else policy.floor

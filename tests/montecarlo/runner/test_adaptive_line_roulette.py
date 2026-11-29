@@ -31,8 +31,9 @@ def _measure(start, stop, _block):
     return {"cxr": np.ones(stop - start)}
 
 
-def _monitor(floor, block, **extra):
-    monitor = StoppingMonitor(_settings(**extra), _measure, roulette_floor=floor)
+def _monitor(floor, block, *, measure=_measure, **extra):
+    policy = None if floor is None else LineRoulette(floor=floor, pilot_histories=2)
+    monitor = StoppingMonitor(_settings(**extra), measure, roulette_policy=policy)
     for start in range(0, 64, block):
         stop = min(start + block, 64)
         monitor.on_block(start, stop, {})
@@ -54,24 +55,30 @@ def test_floor_bound_covers_exact_conditional_variance():
 
 
 @pytest.mark.parametrize("block", [1, 7, 16, 64])
-def test_constant_analog_mass_still_needs_roulette_precision(block):
+def test_constant_analog_mass_has_no_roulette_noise(block):
     analog = _monitor(None, block)
     unit = _monitor(1.0, block)
     weighted = _monitor(0.25, block)
     assert analog["realized_electrons"] == unit["realized_electrons"] == 4
-    assert weighted["realized_electrons"] == 64
+    assert weighted["realized_electrons"] == 4
     assert weighted["stop_reason"] == "converged"
     status = weighted["statistics"]["cxr"]
-    assert status["relative_se_analog"] == 0.0
-    assert status["relative_se"] == pytest.approx(np.sqrt(3.0 / 64.0))
+    assert status["relative_se_analog"] == status["relative_se"] == 0.0
+    assert status["relative_se_floor_bound"] == pytest.approx(np.sqrt(3.0 / 4.0))
     assert status["adaptive_roulette_model"] == ADAPTIVE_ROULETTE_MODEL
 
 
+def _low_after_pilot(start, stop, _block):
+    return {"cxr": np.where(np.arange(start, stop) < 2, 2.0, 1.0)}
+
+
 def test_pilot_projection_includes_roulette_noise():
-    record = _monitor(0.25, 7, pilot_histories=4)
-    assert record["pilot"]["relative_se"]["cxr"] == pytest.approx(np.sqrt(3.0 / 4.0))
-    assert record["pilot"]["projected_electrons"] == 34
-    assert record["realized_electrons"] == 34
+    record = _monitor(0.25, 7, measure=_low_after_pilot, pilot_histories=4)
+    analog = np.std([2.0, 2.0, 1.0, 1.0], ddof=1) / 3.0
+    combined = np.hypot(analog, np.sqrt(6.0) / 6.0)
+    assert record["pilot"]["relative_se"]["cxr"] == pytest.approx(combined)
+    assert record["pilot"]["projected_electrons"] == 10
+    assert record["realized_electrons"] >= 10
 
 
 @pytest.mark.parametrize(
@@ -79,6 +86,21 @@ def test_pilot_projection_includes_roulette_noise():
     [
         ({"reflection_selection": {}}, {}, "fixed counts"),
         ({"line_grid_policy": {}}, {}, "explicit line grid"),
+        (
+            {"line_grid_policy": {"bandwidth": {"policy": "resonance-population"}}},
+            {},
+            "kinematic-ceiling",
+        ),
+        (
+            {
+                "line_grid_policy": {
+                    "bandwidth": {"policy": "kinematic-ceiling", "start_eV": 100, "stop_eV": 200},
+                    "windows": {},
+                }
+            },
+            {},
+            "non-windowed",
+        ),
         ({"mosaic_mc_sampling": {}}, {}, "deterministic orientations"),
         ({"cxr_fiber": {}}, {}, "non-fiber"),
         ({}, {"band_eV": (100.0, 200.0)}, "default monitor band"),
@@ -102,8 +124,8 @@ def test_adaptive_only_identity_marker():
     }
 
 
-def test_limit_remains_visible_if_roulette_bound_cannot_pass():
-    record = _monitor(0.25, 7, target_rse=0.01)
+def test_limit_remains_visible_if_roulette_variance_cannot_pass():
+    record = _monitor(0.25, 7, measure=_low_after_pilot, target_rse=0.01)
     assert record["realized_electrons"] == 64
     assert record["statistics_limited"]
     assert not record["statistics"]["cxr"]["passes"]["relative_se"]
@@ -114,6 +136,8 @@ def test_independent_brem_monitor_is_not_inflated(monkeypatch):
 
     def measure(_case, settings):
         name = settings.observables[0]
+        if name == "cxr":
+            return _low_after_pilot
         return lambda start, stop, _block: {name: np.ones(stop - start)}
 
     monkeypatch.setattr(independent, "case_measure", measure)
@@ -123,7 +147,7 @@ def test_independent_brem_monitor_is_not_inflated(monkeypatch):
         brem_min_histories=4,
         brem_max_histories=64,
     )
-    case = {"line_roulette": LineRoulette(floor=0.25).to_dict()}
+    case = {"line_roulette": LineRoulette(floor=0.25, pilot_histories=2).to_dict()}
     monitor = independent.case_stopping_monitor(case, settings)
     monitor.on_block(0, 4, {})
     assert not monitor.should_stop(4)

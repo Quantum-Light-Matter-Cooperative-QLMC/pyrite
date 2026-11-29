@@ -263,6 +263,7 @@ class LineScreen:
         return {
             **self.policy.to_dict(),
             "threshold": self.threshold,
+            "screen_band_eV": None if self._grid is None else self._grid.tolist(),
             "primaries": self.n,
             "primaries_scored": int(self.kept.sum()),
             "primaries_at_floor": int(culled.sum()),

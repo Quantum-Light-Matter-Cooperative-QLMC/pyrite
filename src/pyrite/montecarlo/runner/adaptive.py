@@ -347,18 +347,25 @@ class StoppingMonitor:
         measure: Measure,
         clock: Callable[[], float] | None = None,
         *,
-        roulette_floor: float | None = None,
+        roulette_policy=None,
     ):
         self.settings = settings
         self.measure = measure
         self.clock = clock
-        self.roulette_floor = roulette_floor
+        self.roulette_policy = roulette_policy
         self._origin = 0.0 if clock is None else clock()
         self.replayed_transport = False
         self._reset()
 
     def _reset(self):
+        from .adaptive_roulette import PilotRouletteVariance
+
         s = self.settings
+        self.roulette = (
+            None
+            if self.roulette_policy is None
+            else PilotRouletteVariance(self.roulette_policy, s.max_histories)
+        )
         from ._spectral_measure import spectral_observables
 
         self._spectral_observables = spectral_observables(s)
@@ -438,6 +445,8 @@ class StoppingMonitor:
             joined = np.concatenate(parts) if len(parts) > 1 else parts[0]
             take = point - moments.n
             moments.add_block(joined[:take])
+            if name == "cxr" and self.roulette is not None:
+                self.roulette.fold(joined[:take])
             self._history_statistics.update(name, moments, self.settings, joined[:take])
             self._values[name] = [joined[take:]]
         self.history.append((point, {name: m.mean for name, m in self.moments.items()}))
@@ -493,15 +502,18 @@ class StoppingMonitor:
         return worst
 
     def _relative_se(self, name: str) -> float | None:
-        from .adaptive_roulette import roulette_rse_bound
-
         moments = self.moments[name]
-        floor = self.roulette_floor if name == "cxr" else None
-        return roulette_rse_bound(moments.relative_se(), moments.effective_sample_size(), floor)
+        analog = moments.relative_se()
+        if name == "cxr" and self.roulette is not None:
+            return self.roulette.relative_se(analog, moments.total)
+        return analog
+
+    def _roulette_status(self, name: str) -> dict[str, Any]:
+        if name == "cxr" and self.roulette is not None:
+            return self.roulette.status(self.moments[name], self.elapsed_s)
+        return {}
 
     def observable_status(self, name: str) -> dict[str, Any]:
-        from .adaptive_roulette import roulette_status
-
         s = self.settings
         m = self.moments[name]
         rse, share, ess = m.relative_se(), m.max_share(), m.effective_sample_size()
@@ -551,7 +563,7 @@ class StoppingMonitor:
             "stability_limit": limit,
             "passes": passes,
             "converged": all(passes.values()),
-            **roulette_status(name, self.roulette_floor, rse, stop_rse, self.elapsed_s),
+            **self._roulette_status(name),
         }
 
     def _project(self, n: int) -> int:
@@ -1231,7 +1243,9 @@ def attach_sampling(case, transport, output) -> None:
 
         scored = selected_case(case, output.get("reflection_selection"))
         sampling["batch_means"] = batch_means(scored, transport, precision)
-    output["adaptive_sampling"] = sampling
+    from .adaptive_roulette import reconcile_roulette_precision
+
+    output["adaptive_sampling"] = reconcile_roulette_precision(sampling, output, case=case)
 
 
 def realized_case(case, transport):
