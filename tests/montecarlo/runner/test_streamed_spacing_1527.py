@@ -121,3 +121,98 @@ def test_spacing_replay_restarts_at_committed_prefix(monkeypatch, tmp_path):
     assert calls == [0, 1024, 1024, 2048, 3072]
     assert actual[0] == expected[0] and actual[2] == expected[2]
     assert actual[1] == pytest.approx(expected[1], abs=1e-12)
+
+
+@pytest.mark.parametrize(
+    ("mode", "histories", "expected"),
+    [("0", 8_000_000, "0"), ("1", 8, "1"), ("auto", 131_072, "0"), ("auto", 6_021_402, "auto")],
+)
+def test_automatic_spacing_route(monkeypatch, mode, histories, expected):
+    monkeypatch.setenv("PYRITE_BOUNDED_SINC_SPACING", mode)
+    case = {"cxr_fiber": {}, "Ne": histories}
+    assert _streamed_spacing.spacing_mode(case) == expected
+    assert _streamed_spacing.spacing_mode(case, feed=object()) == "0"
+    assert _streamed_spacing.spacing_mode(case, keep_lines=True) == "0"
+    assert _streamed_spacing.spacing_mode({"Ne": histories}) == "0"
+
+
+def test_automatic_spacing_respects_smaller_spill_threshold(monkeypatch):
+    from pyrite.montecarlo.runner.line_grid_spill import GridSpillPolicy
+
+    monkeypatch.setenv("PYRITE_BOUNDED_SINC_SPACING", "auto")
+    case = {"cxr_fiber": {}, "Ne": 1_000_000}
+    assert _streamed_spacing.spacing_mode(case) == "0"
+    assert (
+        _streamed_spacing.spacing_mode(case, spill=GridSpillPolicy(threshold_bytes=8 << 20))
+        == "auto"
+    )
+
+
+def test_automatic_spacing_fallback_counts_attempts(monkeypatch):
+    calls = []
+    monkeypatch.setenv("PYRITE_BOUNDED_SINC_SPACING", "auto")
+
+    def resolve(case, block_electrons, *, mode, **options):
+        calls.append(mode)
+        if mode == "auto":
+            raise _streamed_spacing.RetryRetainedSpacing("bracket refusal", 2)
+        return np.ones(1), {}, {"grid_transports": 3, "transported": True}
+
+    monkeypatch.setattr(streamed_line_grid, "_resolve_streamed_line_grid", resolve)
+    _, _, record = streamed_line_grid.resolve_streamed_line_grid(
+        {"cxr_fiber": {}, "Ne": 6_021_402},
+        16384,
+        transport_core="per-electron",
+        n_hat=np.ones(3),
+        groove=None,
+    )
+    assert calls == ["auto", "0"]
+    assert record["grid_transports"] == 5
+    assert record["spacing_fallback_attempted_transports"] == 2
+    assert record["spacing_fallback_reason"] == "bracket refusal"
+    assert record["spacing_evidence_mode"] == "retained-fallback"
+
+
+@pytest.mark.parametrize("local", [False, True])
+def test_strict_refusal_and_automatic_retry(local):
+    from types import SimpleNamespace
+
+    owner = SimpleNamespace(_bounded_spacing=SimpleNamespace(replays=1), tail_replays=2)
+    exc = (
+        streamed_line_grid._NeedsLinePopulation(100)
+        if local
+        else SpacingRefusal("spacing bracket refused")
+    )
+    with pytest.raises(SpacingRefusal, match=r"uniform grid|bracket refused"):
+        streamed_line_grid._grid_retry(owner, exc, "1")
+    with pytest.raises(_streamed_spacing.RetryRetainedSpacing, match=r"refused|refinement") as info:
+        streamed_line_grid._grid_retry(owner, exc, "auto")
+    assert info.value.transports == 4
+
+
+@pytest.mark.slow
+def test_automatic_refusal_falls_back_to_retained_spectrum(monkeypatch):
+    from pyrite.montecarlo.runner import cxr_grid
+    from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
+    from tests.montecarlo.runner.test_fiber_line_grid_1489 import _lower
+
+    case = dict(_lower(histories=12))
+    case["line_grid_policy"]["bandwidth"]["truncation_limit"] = 0.01
+    monkeypatch.setattr(cxr_grid, "_cached_policy_grid", lambda key: None)
+    monkeypatch.setenv("PYRITE_BOUNDED_SINC_SPACING", "0")
+    baseline = run_case_streamed(case, 4, transport_core="per-electron")
+    monkeypatch.setenv("PYRITE_BOUNDED_SINC_SPACING", "auto")
+    monkeypatch.setattr(_streamed_spacing, "AUTO_MIN_SAMPLE_BYTES", 0)
+
+    def refuse(self, limit):
+        raise SpacingRefusal("injected bracket refusal")
+
+    monkeypatch.setattr(_streamed_spacing.WidthHistogram, "bracket", refuse)
+    recovered = run_case_streamed(case, 4, transport_core="per-electron")
+    for key in ("spec", "spec_characteristic", "brem", "brem_wide", "E_grid", "E_grid_brem"):
+        np.testing.assert_array_equal(baseline[key], recovered[key], err_msg=key)
+    first = baseline["_streamed_line_grid_pass"]
+    second = recovered["_streamed_line_grid_pass"]
+    assert second["spacing_evidence_mode"] == "retained-fallback"
+    assert second["spacing_fallback_reason"] == "injected bracket refusal"
+    assert second["grid_transports"] == first["grid_transports"] + 1

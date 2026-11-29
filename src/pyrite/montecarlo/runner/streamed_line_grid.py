@@ -37,7 +37,6 @@ the two sample arrays cross to the host and the streamed samples equal the
 joined ones bit for bit there too (#1481).
 """
 
-import os
 import sys
 from functools import partial
 from time import perf_counter
@@ -622,19 +621,42 @@ def _drain(blocks: list[np.ndarray]) -> np.ndarray:
     return joined
 
 
-def _configure_bounded_spacing(evidence, case, block_electrons, transport_core, n_hat, feed):
-    """Attach the opt-in spacing owner and deterministic replay source."""
-    if (
-        os.environ.get("PYRITE_BOUNDED_SINC_SPACING") == "1"
-        and evidence.defers_lines
-        and feed is None
-    ):
-        from ._streamed_spacing import BoundedSpacingEvidence, replay_spacing
+def _configure_bounded_spacing(evidence, case, block_electrons, transport_core, n_hat, mode):
+    """Attach the selected spacing owner and deterministic replay source."""
+    if mode == "0":
+        return
+    from ..transport.host_memory import HostMemoryResourceError
+    from ._streamed_spacing import BoundedSpacingEvidence, RetryRetainedSpacing, replay_spacing
 
+    try:
         evidence._bounded_spacing = BoundedSpacingEvidence()
-        evidence._spacing_replay = partial(
-            replay_spacing, case, block_electrons, transport_core=transport_core, n_hat=n_hat
-        )
+    except HostMemoryResourceError as exc:
+        if mode == "auto":
+            raise RetryRetainedSpacing(str(exc), 0) from exc
+        raise
+    evidence._spacing_replay = partial(
+        replay_spacing, case, block_electrons, transport_core=transport_core, n_hat=n_hat
+    )
+
+
+def _grid_retry(evidence, exc, mode):
+    """Keep strict refusals strict; automatic attempts may retry retained spacing."""
+    from ..spectrum._bounded_spacing import SpacingRefusal
+    from ._streamed_spacing import RetryRetainedSpacing
+
+    spacing = evidence._bounded_spacing
+    if spacing is None:
+        if isinstance(exc, _NeedsLinePopulation):
+            return (exc.required_bytes,)
+        raise exc
+    if mode == "auto":
+        raise RetryRetainedSpacing(str(exc), 1 + evidence.tail_replays + spacing.replays) from exc
+    if isinstance(exc, _NeedsLinePopulation):
+        raise SpacingRefusal(
+            "bounded spacing requires a uniform grid; disable PYRITE_BOUNDED_SINC_SPACING "
+            "to allow local line refinement"
+        ) from exc
+    raise exc
 
 
 def resolve_streamed_line_grid(
@@ -647,6 +669,51 @@ def resolve_streamed_line_grid(
     spill=None,
     feed=None,
     _keep_lines=False,
+) -> tuple[np.ndarray, dict[str, Any], dict[str, Any]]:
+    """Resolve a streamed grid, with an exact retained fallback in automatic mode."""
+    from ._streamed_spacing import RetryRetainedSpacing, spacing_mode
+
+    mode = spacing_mode(case, spill=spill, feed=feed, keep_lines=_keep_lines)
+    options = dict(
+        transport_core=transport_core,
+        n_hat=n_hat,
+        groove=groove,
+        spill=spill,
+        feed=feed,
+        _keep_lines=_keep_lines,
+    )
+    try:
+        return _resolve_streamed_line_grid(case, block_electrons, mode=mode, **options)
+    except RetryRetainedSpacing as exc:
+        # Leave the exception scope before retrying, so its traceback cannot
+        # retain the failed attempt's transport block or histogram.
+        reason, transports = str(exc), exc.transports
+    print(f"line-grid #1527: automatic spacing fallback: {reason}", file=sys.stderr, flush=True)
+    grid, record, grid_pass = _resolve_streamed_line_grid(
+        case, block_electrons, mode="0", **options
+    )
+    grid_pass.update(
+        spacing_evidence_mode="retained-fallback",
+        spacing_fallback_reason=reason,
+        spacing_fallback_attempted_transports=transports,
+        grid_transports=transports
+        + grid_pass.get("grid_transports", int(grid_pass["transported"])),
+        transported=bool(transports or grid_pass["transported"]),
+    )
+    return grid, record, grid_pass
+
+
+def _resolve_streamed_line_grid(
+    case,
+    block_electrons,
+    *,
+    transport_core,
+    n_hat,
+    groove,
+    spill=None,
+    feed=None,
+    _keep_lines=False,
+    mode="0",
 ) -> tuple[np.ndarray, dict[str, Any], dict[str, Any]]:
     """The case's policy line grid, from the speed cache or a transport pass.
 
@@ -661,6 +728,7 @@ def resolve_streamed_line_grid(
     memory, under the output cache); spilled files are removed however the
     pass ends.
     """
+    from ..spectrum._bounded_spacing import SpacingRefusal
     from . import _TIMING, _announce_transport_pass, _transport_case
     from .cxr_grid import _auditable_policy, _resolve_policy_grid, cached_policy_cxr_grid
     from .line_grid_spill import GridSpillPolicy
@@ -680,7 +748,7 @@ def resolve_streamed_line_grid(
     evidence = BlockGridEvidence(
         case, payload, n_hat, case["Ne"], abs_layers, groove, spill=spill, keep_lines=_keep_lines
     )
-    _configure_bounded_spacing(evidence, case, block_electrons, transport_core, n_hat, feed)
+    _configure_bounded_spacing(evidence, case, block_electrons, transport_core, n_hat, mode)
     profile = case.get("cxr_fiber") is not None and (
         _TIMING or case.get("_profile_line_grid_stages", False)
     )
@@ -775,16 +843,9 @@ def resolve_streamed_line_grid(
             observation=False,
             evidence=evidence,
         )
-    except _NeedsLinePopulation as exc:
-        if evidence._bounded_spacing is not None:
-            from ..spectrum._bounded_spacing import SpacingRefusal
-
-            raise SpacingRefusal(
-                "bounded spacing requires a uniform grid; disable PYRITE_BOUNDED_SINC_SPACING "
-                "to allow local line refinement"
-            ) from exc
+    except (_NeedsLinePopulation, SpacingRefusal) as exc:
         # Do not retain the exception (its traceback owns the transport/evidence).
-        retry = (exc.required_bytes,)
+        retry = _grid_retry(evidence, exc, mode)
     finally:
         evidence._tail_replay = None
         evidence.close()

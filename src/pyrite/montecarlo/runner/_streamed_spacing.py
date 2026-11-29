@@ -1,6 +1,38 @@
 """Opt-in streamed sinc-spacing evidence and its independent replay (#1527)."""
 
+import os
+
 from ..spectrum._bounded_spacing import BracketSamples, SpacingRefusal, WidthHistogram
+
+# Conservative planning heuristic: one FP64 width/weight pair per CXR history.
+# This is not a bound on valid segment count. A 64 MiB crossover avoids paying
+# a replay for small cases; an explicit smaller spill threshold can lower it.
+AUTO_MIN_SAMPLE_BYTES = 64 << 20
+AUTO_MIN_WORKING_BYTES = 8 << 20
+
+
+class RetryRetainedSpacing(Exception):
+    """Internal request to retry an automatic spacing attempt on the exact old route."""
+
+    def __init__(self, reason: str, transports: int):
+        super().__init__(reason)
+        self.transports = transports
+
+
+def spacing_mode(case, *, spill=None, feed=None, keep_lines=False):
+    """Return 0 (retained), 1 (strict bounded), or auto (bounded with fallback)."""
+    mode = os.environ.get("PYRITE_BOUNDED_SINC_SPACING", "0")
+    if mode not in ("0", "1", "auto"):
+        raise ValueError("PYRITE_BOUNDED_SINC_SPACING must be 0, 1 or auto")
+    if case.get("cxr_fiber") is None or feed is not None or keep_lines:
+        return "0"
+    if mode != "auto":
+        return mode
+    threshold = None if spill is None else spill.threshold_bytes
+    cutoff = AUTO_MIN_SAMPLE_BYTES
+    if threshold is not None:
+        cutoff = min(cutoff, max(AUTO_MIN_WORKING_BYTES, threshold))
+    return "auto" if 16 * int(case["Ne"]) >= cutoff else "0"
 
 
 class BoundedSpacingEvidence:

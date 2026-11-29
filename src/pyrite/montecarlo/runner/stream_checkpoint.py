@@ -144,7 +144,7 @@ def checkpoint_run(case, block_electrons, transport_core, directory=None):
         BACKEND.name,
         str(REAL),
         np.__version__,
-        os.environ.get("PYRITE_BOUNDED_SINC_SPACING") == "1",
+        os.environ.get("PYRITE_BOUNDED_SINC_SPACING", "0"),
         _implementation(),
         case_table_markers(case),
         tuned_transport_kwargs(),
