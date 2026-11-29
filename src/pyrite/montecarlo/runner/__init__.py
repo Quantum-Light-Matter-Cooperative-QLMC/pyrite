@@ -10,7 +10,7 @@ functions stay module-level and pickle into Windows spawn workers under their
 historical qualnames.
 """
 
-import os
+import os as os
 import sys as sys
 from collections.abc import Mapping as Mapping
 from contextlib import nullcontext
@@ -23,8 +23,10 @@ import numpy as np
 
 from ..._backend import BACKEND
 from ..._energy_grid_encoding import decode_energy_grid as decode_energy_grid
-from ..._util.env import env_value, set_canonical_env
+from ..._util.env import env_value
 from .. import spectrum as _spectrum_mod
+from .._worker_bootstrap import _worker_init as _worker_init
+from .._worker_bootstrap import _worker_settings
 from ..case import Case as Case
 from ..case import refuse_axial_channeling as refuse_axial_channeling
 from ..geometry import tilted_geometry as tilted_geometry
@@ -328,62 +330,13 @@ from .stage_chunks import (
 )
 
 
-def _worker_init(force_cpu=False):
-    """
-    Runs once in each worker process: drop to BELOW_NORMAL priority so the
-    desktop stays responsive. Workers still use idle CPU at full speed; the
-    OS just schedules interactive applications first.
-
-    Also keeps THIS process's transport off the device. Both pools run here, and
-    a worker that resolved `transport_core="auto"` onto the device would open
-    exactly the per-worker CUDA context the single-context design exists to
-    avoid -- and, in the transport pool, would then have to pickle its segments
-    back down anyway. The pin is an environment variable because it has to reach
-    every call site in the worker, including the ones that never see a run_cases
-    argument; it is process-local (spawn/fork copies the environment) and never
-    touches the driver's own resolution.
-
-    Only "cuda" and "auto" are redirected. An inherited PYRITE_MC_TRANSPORT_CORE
-    naming a CPU core is a deliberate choice that a worker can honor, and
-    overwriting it made the pin a no-op for every pooled run: a sweep pinned to
-    "per-electron" silently transported on lockstep instead, which a 2026-08-08
-    remote-host A/B caught only because the two arms came out bit-identical.
-
-    force_cpu: when True (the engine="cpu" full-case pool), rebind THIS
-    worker process's copy of runner._RESOURCE_POLICY.gpu and spectrum.xp/REAL to their CPU
-    equivalents, so _spectrum_case (via mc_cxr_spectrum/mc_brem_spectrum) takes
-    the NumPy path even when cupy is importable and a real GPU is present on
-    the box. A no-op fork/spawn-local mutation: it never touches the driver
-    process's globals. Harmless when _RESOURCE_POLICY.gpu is already False.
-    """
+def _apply_worker_settings(inherited_core: str, force_cpu: bool) -> None:
     global _WORKER_INHERITED_CORE
-    _WORKER_INHERITED_CORE = env_value("PYRITE_MC_TRANSPORT_CORE", "").strip().lower()
-    if _WORKER_INHERITED_CORE in ("", "auto", "cuda"):
-        set_canonical_env("PYRITE_MC_TRANSPORT_CORE", "lockstep")
+    _WORKER_INHERITED_CORE = inherited_core
     if force_cpu:
         _RESOURCE_POLICY.gpu = False
         _spectrum_mod.xp = np
         _spectrum_mod.REAL = np.float64
-    # Same crawl protection as the single-threaded BLAS: N pool workers each
-    # running a full-width numba ``prange`` (CPU line reduction) oversubscribe.
-    import numba
-
-    numba.set_num_threads(1)
-    try:
-        import ctypes
-
-        k32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        # typed signatures matter: the untyped pseudo-handle (-1) gets
-        # truncated on 64-bit and the call silently fails
-        k32.GetCurrentProcess.restype = ctypes.c_void_p
-        k32.SetPriorityClass.argtypes = (ctypes.c_void_p, ctypes.c_uint32)
-        k32.SetPriorityClass(k32.GetCurrentProcess(), 0x00004000)  # BELOW_NORMAL
-    except Exception:
-        try:
-            if hasattr(os, "nice"):
-                os.nice(10)  # type: ignore[reportAttributeAccessIssue]  # POSIX fallback
-        except Exception:
-            pass
 
 
 from . import adaptive as _adaptive  # noqa: F401
@@ -439,3 +392,7 @@ def _announce_transport_pass(label: str) -> None:
     announce = getattr(_TRANSPORT_PROGRESS.get(), "transport_pass", None)
     if announce is not None:
         announce(label)
+
+
+if (settings := _worker_settings()) is not None:
+    _apply_worker_settings(*settings)
