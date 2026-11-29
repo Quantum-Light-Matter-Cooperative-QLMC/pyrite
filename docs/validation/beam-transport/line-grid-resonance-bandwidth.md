@@ -1,6 +1,6 @@
 # `line-grid-resonance-bandwidth`
 
-Ledger row: [`line-grid-resonance-bandwidth`](../ledger-core-coherent-physics.md#line-grid-resonance-bandwidth). Status: rederived. Validation: `line-grid-resonance-bandwidth`.
+Ledger row: [`line-grid-resonance-bandwidth`](../ledger-core-coherent-physics.md#line-grid-resonance-bandwidth). Status: anchored. Validation: `line-grid-resonance-bandwidth`.
 
 ## Source equation and selector
 
@@ -1596,3 +1596,23 @@ all grid-pass host memory and scratch storage are independent of history count
 is not established: sinc-spacing samples and their restart archives still grow.
 Production job 16274 has not yet supplied final RSS, grid timing or completion
 evidence at the time of this verification.
+
+## CI anchors and production-scale evidence (#1527)
+
+At revision `e9fe0f34c`, the
+[Python 3.13](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/actions/runs/46234100922/job/141256199302)
+and [Python 3.14](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/actions/runs/46234100922/job/141256199307)
+energy-grid CI jobs passed. The closed-form single-flight regression anchors
+the retained selector, and the accumulated-lattice regressions require exact
+stop agreement with the retained selector at the tested limits. Differences
+at a threshold are allowed only when attributable to summation rounding.
+
+On the RTX 5080, cold-cache production job 16275 resolved the 32.1 keV stop
+in 679.13 s, with 1924.82 MiB peak process RSS and zero line retention or spill.
+Fixed-history job 16311 compared bounded spacing with retained spacing at
+6,021,402 histories on revision `cb4fefe55`. The grids agreed exactly. With
+bounded spacing, grid evidence occupied 1,063,328 bytes and the grid restart
+archive contained zero spacing sample files. The retained-spacing arm
+archived 227,594,832 bytes of spacing samples. Both arms used 176 bytes of
+line-tail summary and retained zero production-line bytes. Automatic spacing
+can retry with retained samples, whose storage scales with the history count.
