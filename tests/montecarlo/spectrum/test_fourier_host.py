@@ -283,6 +283,38 @@ def test_host_type2_matches_direct_sums_and_is_the_spreader_adjoint(modes, j0, e
     assert abs(lhs - rhs) <= 10 * eps * np.abs(coeffs).sum() * np.abs(strengths[0]).sum()
 
 
+def test_host_type2_rounds_fft_and_uses_matching_factors(monkeypatch):
+    """A prime-sized mode set uses the padded mesh without changing its sum.
+
+    Validation: cxr-line-fourier-reduction
+    """
+    from pyrite.montecarlo.spectrum.cxr import _fourier_host as host
+
+    modes, j0, eps = 1009, -13, 1e-12
+    width = es_width(eps)
+    raw = _fine_size(modes, width)
+    expected_size = host.sf.next_fast_len(raw)
+    assert expected_size > raw
+    rng = np.random.default_rng(1500)
+    coeffs = rng.normal(size=modes) + 1j * rng.normal(size=modes)
+    x = rng.uniform(-7.0, 7.0, 101)
+    want = np.exp(1j * np.outer(x, np.arange(j0, j0 + modes))) @ coeffs
+    sizes = []
+    ifft = host.sf.ifft
+
+    def record_ifft(grid):
+        sizes.append(grid.size)
+        return ifft(grid)
+
+    monkeypatch.setattr(host.sf, "ifft", record_ifft)
+    factors = _deconvolution(np, modes, expected_size, width)
+    implicit = host.host_es_mode_evaluate(coeffs, j0, x, eps=eps)
+    explicit = host.host_es_mode_evaluate(coeffs, j0, x, eps=eps, factors=factors)
+    assert sizes == [expected_size, expected_size]
+    np.testing.assert_array_equal(implicit, explicit)
+    assert np.abs(implicit - want).max() <= 10 * eps * np.abs(coeffs).sum()
+
+
 def _mixed_runs():
     """Uniform runs of three widths, one width repeated (one shared type-2 group)."""
     return [(600.0, 0.25, 801), (801.0, 0.4, 300), (922.0, 0.25, 400), (1100.0, 0.31, 64)]

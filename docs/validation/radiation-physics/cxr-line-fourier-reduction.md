@@ -754,7 +754,71 @@ physical scoring benefit, not the original acceptance comparison.
 
 Job 16294 also resolved the independent 15-degree case and chose e2
 (4437.665 keV minimum energy) and e6 (585.534 keV) automatically. The
-available log ends after transport, with no scoring result.
+subsequent completed log showed a warmed e6 time of 71.72 s without the
+retry and 22.36 s with it (3.21x).
+
+### Host type-2 FFT mesh (#1500, job 16300)
+
+The 45-degree observation, 15-degree tilt replay uses 1,709,199 grid
+points from 50 eV to 966.2 keV. It is not the original 2,164,550-point
+#1395 case: the detector acceptance and original HKLs remain unconfirmed.
+For e6, the 6,444 rescued lines were evaluated on two runs, giving 12,888
+near/far line evaluations in the baseline. The original type-2 fine sizes
+6,754,582 and 8,387,364 are poor FFT lengths. Rounding them up to
+6,758,400 and 8,388,608 preserves every physical mode and period.
+
+The ES interpolation uses the actual padded grid size, and the kernel
+transform/deconvolution factors must use that same size. Increasing the
+oversampling ratio does not decrease the sampling density; the ES kernel
+width and beta are unchanged. The type-1 mesh is unchanged, so the two
+finite-grid operators are no longer necessarily exact discrete adjoints;
+both still approximate their respective analytic transforms. Direct-sum
+and adjoint-within-tolerance regressions cover this distinction.
+
+Warmed times from job 16300 (one CPU thread, seconds):
+
+| Metric | Baseline | Retry | Padded type-2 retry |
+| --- | ---: | ---: | ---: |
+| e0 line scoring | 5.538 | 5.556 | 4.593 |
+| e6 line scoring | 22.633 | 25.451 | 11.318 |
+| e6 type-2 inverse FFT | 1.733 | 14.830 | 0.752 |
+| e6/e0 | 4.087 | 4.581 | 2.464 |
+
+The padded retry retained zero e6 near/far evaluations. Relative to the
+unpadded retry, maximum peak-normalized differences were 9.603e-12 (e0)
+and 1.112e-12 (e6); absolute relative integrated differences were
+1.196e-11 and 9.109e-12. These are paired comparisons, not independent
+exact-reference tests. The e6 sampled RSS maximum fell from 2804 to
+2371 MiB relative to the unpadded retry, but shared-process allocator
+history prevents an isolated per-arm memory conclusion.
+
+This is part of the unmerged v13 numerical revision; do not reuse artifacts
+produced by the earlier development version of v13. CUDA/ROCm fine-grid
+sizing is unchanged. The reconstructed case still misses the 2x ratio gate.
+
+### Bounded host ES factor cache (job 16301)
+
+The reconstructed 1,709,199-point case used the production padded type-2
+mesh in all three arms. The experimental cache reused immutable factors
+keyed by mode count, fine-grid size and ES width, with a 128 MiB LRU
+retention budget per arm. Warmed means (repetitions 1 and 2, seconds):
+
+| Arm | e0 | e6 | e6/e0 | Retained MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Smooth control | 4.470 | 11.119 | 2.487 | 0 |
+| Type-1 cache | 3.935 | 9.131 | 2.321 | 31.996 |
+| Both types | 3.441 | 7.480 | 2.174 | 108.382 |
+
+All 12 paired cached-versus-control comparisons were bitwise identical;
+no cache evictions occurred. The control still had its original small
+entry-count LRU. These are repeated histories, so the type-2 hit rate is
+not evidence for reuse between unrelated cases. Production replaces the
+small LRU with a shared byte-bounded 128 MiB cache, preserving per-flush
+factor reuse. Accounting is thread-safe; concurrent misses can duplicate
+build work. The limit excludes active references and temporary arrays and
+applies separately to each process. No model identity change is needed
+for reuse of the same factors. Distinct-history and multi-worker memory
+measurements remain pending, as does the original 2x acceptance gate.
 
 ### Remaining physical acceptance
 

@@ -23,8 +23,9 @@ mainly with lines, as on the device.
 Validation: cxr-line-fourier-reduction
 """
 
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor
-from functools import lru_cache
+from threading import Lock
 
 import numpy as np
 import scipy.fft as sf
@@ -51,12 +52,49 @@ _NUFFT_MIN_SOURCES = 64
 _NUFFT_MIN_MODES = 32
 
 
-@lru_cache(maxsize=8)
+class _HostFactorCache:
+    """Process-local, byte-bounded LRU of immutable ES deconvolution arrays.
+
+    The lock protects retention and accounting, not expensive factor builds.
+    Concurrent misses may build twice; the second insertion reuses the first.
+    Evicted arrays held by an active transform remain valid.
+    """
+
+    def __init__(self, limit_bytes):
+        self._limit = limit_bytes
+        self._items = OrderedDict()
+        self._bytes = 0
+        self._lock = Lock()
+
+    def get(self, modes, n_fine, width):
+        key = (modes, n_fine, width)
+        with self._lock:
+            if key in self._items:
+                self._items.move_to_end(key)
+                return self._items[key]
+        factors = _deconvolution(np, modes, n_fine, width)
+        factors.flags.writeable = False
+        if factors.nbytes > self._limit:
+            return factors
+        with self._lock:
+            if key in self._items:
+                self._items.move_to_end(key)
+                return self._items[key]
+            while self._bytes + factors.nbytes > self._limit:
+                _, old = self._items.popitem(last=False)
+                self._bytes -= old.nbytes
+            self._items[key] = factors
+            self._bytes += factors.nbytes
+        return factors
+
+
+# Shared by both host transform types. The budget is retained array bytes
+# per process, not a bound on temporary workspaces or live evicted arrays.
+_HOST_FACTOR_CACHE = _HostFactorCache(128 << 20)
+
+
 def _cached_deconvolution(modes, n_fine, width):
-    """Immutable host factors; callers admit at most 1M entries (64 MiB cache)."""
-    factors = _deconvolution(np, modes, n_fine, width)
-    factors.flags.writeable = False
-    return factors
+    return _HOST_FACTOR_CACHE.get(modes, n_fine, width)
 
 
 @njit(cache=True, nogil=True)
@@ -98,11 +136,7 @@ def host_es_mode_transform(phase, strengths, j0, j1, *, eps=1e-12):
     _es_spread(phase, sources, n_fine, width, _BETA_PER_WIDTH * width, grid)
     spectrum = sf.fft(grid, axis=1)
     centred = np.arange(-(modes // 2), modes - modes // 2) % n_fine
-    factors = (
-        _cached_deconvolution(modes, n_fine, width)
-        if modes <= 1 << 20
-        else _deconvolution(np, modes, n_fine, width)
-    )
+    factors = _cached_deconvolution(modes, n_fine, width)
     return spectrum[:, centred] * factors
 
 
@@ -127,15 +161,22 @@ def _es_interp(x, grid, width, beta, out):  # pragma: no cover - numba
         out[k] = acc
 
 
+def _type2_fine_size(modes, width):
+    """Round up the ES fine grid to avoid large-prime FFT lengths (#1500)."""
+    return sf.next_fast_len(_fine_size(modes, width))
+
+
 def host_es_mode_evaluate(coeffs, j0, x, *, eps=1e-12, factors=None):
     """Type-2 transform ``sum_j coeffs[j - j0] exp(i j x_k)`` for ``j0 <= j < j0 + len(coeffs)``.
 
-    The adjoint of :func:`host_es_mode_transform` with the same kernel width,
-    shape parameter, upsampling and (real) deconvolution factors: deconvolve,
-    one inverse FFT onto the fine grid, ES interpolation at each point (#1392).
+    Approximates the analytic adjoint of :func:`host_es_mode_transform` with
+    the same ES kernel width and shape parameter. The type-2 fine grid rounds
+    up to an FFT-friendly length (#1500), so its discrete operator need not
+    be the exact adjoint of the type-1 grid. Deconvolve on the actual grid,
+    inverse FFT, then interpolate at each point (#1392).
     Points are independent, so the result does not depend on thread count.
     ``factors`` reuses precomputed deconvolution factors for ``len(coeffs)``
-    modes (callers evaluating several coefficient sets of one length).
+    modes at :func:`_type2_fine_size` and this kernel width.
 
     Validation: cxr-line-fourier-reduction
     """
@@ -143,14 +184,10 @@ def host_es_mode_evaluate(coeffs, j0, x, *, eps=1e-12, factors=None):
     x = np.ascontiguousarray(x, dtype=np.float64)
     modes = coeffs.size
     width = es_width(eps)
-    n_fine = _fine_size(modes, width)
+    n_fine = _type2_fine_size(modes, width)
     shift = j0 + modes // 2
     if factors is None:
-        factors = (
-            _cached_deconvolution(modes, n_fine, width)
-            if modes <= 1 << 20
-            else _deconvolution(np, modes, n_fine, width)
-        )
+        factors = _cached_deconvolution(modes, n_fine, width)
     grid = np.zeros(n_fine, dtype=np.complex128)
     grid[np.arange(-(modes // 2), modes - modes // 2) % n_fine] = coeffs * factors
     grid = n_fine * sf.ifft(grid)
@@ -418,8 +455,8 @@ def host_fourier_runs_reduce(
         # One deconvolution per flush: every width group has the same modes.
         if coeffs.size not in factors:
             width = es_width(eps)
-            factors[coeffs.size] = _deconvolution(
-                np, coeffs.size, _fine_size(coeffs.size, width), width
+            factors[coeffs.size] = _cached_deconvolution(
+                coeffs.size, _type2_fine_size(coeffs.size, width), width
             )
         return host_es_mode_evaluate(coeffs, 0, x, eps=eps, factors=factors[coeffs.size])
 
