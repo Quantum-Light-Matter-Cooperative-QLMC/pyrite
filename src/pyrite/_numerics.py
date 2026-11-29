@@ -28,7 +28,7 @@ from ._numerics_vocabulary import (  # noqa: F401 - historical vocabulary export
     SAMPLING_KEYS,
     TRANSPORT_KEYS,
 )
-from ._off_settings import DEPRECATED_OFF, NONE, off_value
+from ._off_settings import NONE, STORED_OFF, off_value
 from ._pair_production_policy import PAIR_PRODUCTION_MODELS as PAIR_PRODUCTION_MODELS
 from ._pair_production_policy import validate_pair_production_numerics
 from ._photon_config import PhotonTransport
@@ -131,8 +131,8 @@ TRANSPORT_PRECISIONS = ("auto", "fp64", "mixed")
 #: runs the planar density-matrix entrance zone with a one-way handoff.
 CHANNELING_MODELS = ("off", "planar", "axial")
 #: Transition-radiation component selectors (#103). ``"none"`` (the default;
-#: deprecated alias ``"off"``, #1242)
-#: leaves every case and identity unchanged; ``"history"`` sums each primary
+#: pickles holding the removed ``"off"`` migrate on load, #1242) leaves every
+#: case and identity unchanged; ``"history"`` sums each primary
 #: history's boundary crossings coherently; ``"bunch"`` also keeps the
 #: cross-history (CTR) terms with the physical bunch population.
 TRANSITION_RADIATION_MODES = ("none", "history", "bunch", "two-beam")
@@ -297,7 +297,7 @@ class Physics:
         shell soft/hard keeps elastic-only deflection, with a warning.
         ``"none"`` reproduces elastic-only transport bit for bit.
     transition_radiation
-        ``"none"`` (default; ``"off"`` is a deprecated alias), ``"history"`` or
+        ``"none"`` (default), ``"history"`` or
         ``"bunch"``: score planar-stack
         transition radiation from the transported boundary crossings as the
         separate ``spec_transition`` component (#103), per history or with
@@ -417,7 +417,7 @@ class Physics:
     def __setstate__(self, state: dict[str, Any]) -> None:
         """Restore historical selector omissions independently of constructor defaults."""
         restored = {**HISTORICAL_SELECTOR_OMISSIONS, **state}
-        if restored.get("transition_radiation") == DEPRECATED_OFF:  # pickles before #1242
+        if restored.get("transition_radiation") == STORED_OFF:  # pickles before #1242
             restored["transition_radiation"] = NONE
         for name in CHANNELING_KEYS:  # removed fields (#1017); cases keep the record
             restored.pop(name, None)

@@ -3,7 +3,7 @@
 # dependencies = [
 #     "endf-parserpy==0.17.0",
 #     "marimo>=0.23.3",
-#     "pyrite-mc==0.37.0",
+#     "pyrite-mc==0.38.0",
 #     "matplotlib>=3.11",
 #     "numpy>=2",
 # ]
@@ -150,11 +150,11 @@ def _(mo):
     mo.md(r"""
     ## Adaptive stopping
 
-    `AdaptiveSampling` transports electrons in blocks and stops once its own
-    estimate of the **per-run** relative standard error (RSE) of the CXR band
-    reaches `target_rse`, subject to effective-sample-size, maximum-share and
-    stability guards. It needs no replicate runs: the estimate comes from the
-    spread of per-electron contributions within one run.
+    `AdaptiveSampling` stops at the first decision point where its own estimate
+    of the **per-run** relative standard error (RSE) of the CXR band reaches
+    `target_rse`, subject to effective-sample-size, maximum-share and stability
+    guards. It needs no replicate runs: the estimate comes from the spread of
+    per-electron contributions within one run.
     """)
     return
 
@@ -165,12 +165,11 @@ def _(AdaptiveSampling, band_eV, band_yield, mo, run, tables_ready):
     policy = AdaptiveSampling(
         target_rse=5e-4,
         max_histories=32_768,
-        block_histories=256,  # stopping is checked after each block
         observables=("cxr",),
         band_eV=band_eV,
     )
     with mo.status.spinner(
-        title="Adaptive sampling", subtitle="Stopping rule checks after each block"
+        title="Adaptive sampling", subtitle="Stopping rule checks at each decision point"
     ):
         adaptive_result, adaptive_seconds = run(policy, seed=99)
     _stop = adaptive_result.provenance["adaptive_sampling"]

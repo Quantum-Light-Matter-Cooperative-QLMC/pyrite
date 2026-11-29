@@ -36,7 +36,7 @@ from .._numerics import (
     validate_shell_ionization_model,
     validate_transition_physics,
 )
-from .._off_settings import DEPRECATED_OFF, NONE, off_value
+from .._off_settings import NONE, STORED_OFF, off_value
 from .._precision import Precision
 from .._spectral_components import LINE_COMPONENT_KEYS, cxr_spectrum
 from ..detectors import Detector, LegacyEDS
@@ -247,7 +247,7 @@ class Settings:
         # "none" lowers to the historical bytes and identities do not move.
         for name in ("transition_radiation", "channeling_model"):
             if getattr(self, name) == NONE:
-                setattr(self, name, DEPRECATED_OFF)
+                setattr(self, name, STORED_OFF)
         self.inelastic_cutoff_eV = default_inelastic_cutoff(
             self.inelastic_model, self.inelastic_cutoff_eV
         )
@@ -303,7 +303,7 @@ class Settings:
             validate_transition_physics(
                 Physics(
                     transition_radiation=off_value(
-                        "transition_radiation", self.transition_radiation, warn=False
+                        "transition_radiation", self.transition_radiation, stored=True
                     ),
                     transition_lattice_origin_ang=self.transition_lattice_origin_ang,
                 ),
@@ -318,9 +318,12 @@ class Settings:
                 **{
                     key: getattr(self, key)
                     for key in PHYSICS_FIELDS
-                    if key not in {"emission", "photon_transport"}
+                    if key not in {"emission", "photon_transport", "transition_radiation"}
                 },
                 emission=_emission_selection(self.emission),
+                transition_radiation=off_value(
+                    "transition_radiation", self.transition_radiation, stored=True
+                ),
             )
             validate_channeling_run(channeling, physics, self.energy_model)
 

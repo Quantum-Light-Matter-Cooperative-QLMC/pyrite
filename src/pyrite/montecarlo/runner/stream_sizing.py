@@ -160,14 +160,10 @@ class AdaptiveChunkPlan:
         self.monitor_limit = monitor_limit
 
     @classmethod
-    def for_core(
-        cls, core: str, hint: int | None = None, *, block_limit=None, monitor_limit=None
-    ) -> "AdaptiveChunkPlan":
-        """The plan for a transport core; ``hint`` (deprecated ``block_histories``) sets the floor."""
+    def for_core(cls, core: str, *, block_limit=None, monitor_limit=None) -> "AdaptiveChunkPlan":
+        """The plan for a transport core, with that core's chunk floor."""
         floor = CUDA_FILL_HISTORIES if core == "cuda" else HOST_MIN_CHUNK
-        return cls(
-            floor if hint is None else hint, block_limit=block_limit, monitor_limit=monitor_limit
-        )
+        return cls(floor, block_limit=block_limit, monitor_limit=monitor_limit)
 
     def next_stop(self, start: int, next_point: int | None, limit: int) -> int:
         """End of the chunk starting at ``start``, within ``(start, limit]``."""

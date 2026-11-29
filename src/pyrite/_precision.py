@@ -19,7 +19,6 @@ OBSERVABLES = ("cxr", "brem")
 STORED_KEYS = {
     "min_histories": "min_electrons",
     "max_histories": "max_electrons",
-    "block_histories": "block_electrons",
     "max_history_share": "max_electron_share",
     "min_effective_histories": "min_effective_electrons",
     "pilot_histories": "pilot_electrons",
@@ -34,8 +33,16 @@ REQUIRED_FIELDS = ("target_rse", "max_electrons")
 #: Serialized keys renamed by #1253, read from stored payloads under their new name.
 LEGACY_STORED_KEYS = {"stability_blocks": "stability_checks"}
 
-#: Keyword arguments renamed by #1253: accepted with a deprecation warning.
-DEPRECATED_ARGUMENTS = {"stability_blocks": "stability_checks"}
+#: Keyword arguments removed in 0.38.0 (#1253), each with the fix to name.
+REMOVED_ARGUMENTS = {
+    "stability_blocks": "use stability_checks=",
+    "block_histories": "omit it; transport chunks are sized automatically",
+    "block_electrons": "omit it; transport chunks are sized automatically",
+}
+
+#: Stored transport-chunk hint written before 0.38.0. It never changed decisions,
+#: output or identity, so stored policies load without it.
+_DROPPED_STORED_KEY = "block_electrons"
 
 #: Where the policy being built came from (a catalog profile, a stored case, ...),
 #: named by deprecation warnings that fire inside the constructor (#1398).
@@ -68,25 +75,17 @@ _DEFAULT_MIN: Any = None
 
 
 def reject_renamed_arguments[T: type](cls: T) -> T:
-    """Make ``cls(<old>_electrons=...)`` name its ``*_histories`` field (#1007).
-
-    Arguments renamed later (:data:`DEPRECATED_ARGUMENTS`, #1253) still work,
-    with a deprecation warning naming the replacement.
-    """
+    """Make a removed ``cls(...)`` argument name its fix (#1007, #1253)."""
     init = cls.__init__
 
     @wraps(init)
     def __init__(self, *args, **kwargs):
-        for name in list(kwargs):
-            if name in _FIELD_NAMES:
-                raise TypeError(
-                    f"{type(self).__name__}({name}=...) was removed; use {_FIELD_NAMES[name]}="
-                )
-            if name in DEPRECATED_ARGUMENTS:
-                from ._util.deprecations import warn_api
-
-                warn_api(f"AdaptiveSampling({name}=...)")
-                kwargs[DEPRECATED_ARGUMENTS[name]] = kwargs.pop(name)
+        for name in kwargs:
+            fix = REMOVED_ARGUMENTS.get(name)
+            if fix is None and name in _FIELD_NAMES:
+                fix = f"use {_FIELD_NAMES[name]}="
+            if fix is not None:
+                raise TypeError(f"{type(self).__name__}({name}=...) was removed; {fix}")
         init(self, *args, **kwargs)
 
     cls.__init__ = __init__  # ty: ignore[invalid-assignment]
@@ -125,10 +124,6 @@ class Precision:
         Smallest count at which the rule may stop (default: 100, at most
         ``max_histories``), and the count at which it stops regardless,
         flagged ``statistics_limited``.
-    block_histories
-        Deprecated (#1253): an optional transport-chunk size hint. It never
-        changes decisions, realized counts, output or identity; ``None``
-        sizes chunks from device fill and memory.
     observables
         Non-empty subset of ``('cxr', 'brem')``; a single name such as ``"cxr"``
         is accepted. The shared stop (``target_rse``, ``min_histories``,
@@ -196,7 +191,6 @@ class Precision:
     target_rse: float
     min_histories: int = _DEFAULT_MIN
     max_histories: int = _REQUIRED
-    block_histories: int | None = None
     observables: tuple[str, ...] = ("cxr",)
     max_history_share: float = 0.05
     min_effective_histories: float = 100.0
@@ -235,9 +229,9 @@ class Precision:
                 object.__setattr__(self, name, tuple(band))
         for name in ("target_rse", "decision_growth"):
             _require_positive_finite(name, getattr(self, name))
-        for name in ("block_histories", "min_histories", "max_histories", "pilot_histories"):
+        for name in ("min_histories", "max_histories", "pilot_histories"):
             value = getattr(self, name)
-            if name in ("block_histories", "pilot_histories") and value is None:
+            if name == "pilot_histories" and value is None:
                 continue
             if type(value) is not int or value < 1:
                 raise ValueError(f"{name} must be a positive integer")
@@ -418,7 +412,6 @@ class Precision:
             "brem_target_rse",
             "brem_min_electrons",
             "brem_max_electrons",
-            "block_electrons",
             "spectral_bands_eV",
             "spectral_resolution_eV",
             "spectral_range_eV",
@@ -447,6 +440,7 @@ class Precision:
         if not isinstance(payload, Mapping):
             raise TypeError("adaptive_precision must be a mapping")
         values = dict(payload)
+        values.pop(_DROPPED_STORED_KEY, None)
         for legacy, key in LEGACY_STORED_KEYS.items():
             if legacy in values:
                 values.setdefault(key, values.pop(legacy))
@@ -531,12 +525,13 @@ def sampling_model(policy: Mapping[str, Any] | Precision) -> str:
 
 
 def identity_policy(payload: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
-    """A stored policy as identity sees it: normalized, without the chunk hint.
+    """A stored policy as identity sees it: normalized, without the old chunk hint.
 
     A brem stopping request resolves to its explicit keys first (#1398), so a
     legacy ``["cxr", "brem"]`` payload and its explicit form share one identity.
-    The transport-only ``block_electrons`` hint never changes decisions or
-    output (#1253), so it stays out of dataset identities and case content keys.
+    A stored ``block_electrons`` hint (written before 0.38.0) never changed
+    decisions or output (#1253), so it stays out of dataset identities and case
+    content keys.
     """
     if not isinstance(payload, Mapping):
         return payload
@@ -545,9 +540,9 @@ def identity_policy(payload: Mapping[str, Any] | None) -> Mapping[str, Any] | No
         # Keep the payload's own sequence type (stored JSON lists stay lists).
         resolved["observables"] = type(payload.get("observables", ()))(resolved["observables"])
         payload = resolved
-    if "block_electrons" not in payload:
+    if _DROPPED_STORED_KEY not in payload:
         return payload
-    return {key: value for key, value in payload.items() if key != "block_electrons"}
+    return {key: value for key, value in payload.items() if key != _DROPPED_STORED_KEY}
 
 
 def _adaptive_sampling_markers(policy) -> dict[str, str]:

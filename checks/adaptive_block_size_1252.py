@@ -8,11 +8,11 @@ Usage:
 ``run`` resolves one case of the ``cleo_sub`` catalog profile (``PROFILE``
 overrides it; the profile, its beam and detector come from the user config
 directory, so remote jobs set ``XDG_CONFIG_HOME`` to a shipped copy) exactly
-as ``pyrite run`` does, changes only the adaptive block: ``block_histories =
-BLOCK`` with ``min``/``pilot``/``max`` rounded up to multiples of it, and
-runs it through ``run_cases`` (one case, the production serial CUDA path,
-segments kept on device). One arm per process, so ``ru_maxrss`` is that arm's
-host peak.
+as ``pyrite run`` does, changes only the adaptive block: the chunk floor becomes
+BLOCK (before #1253, ``block_histories = BLOCK``, with ``min``/``pilot``/``max``
+rounded up to multiples of it), and runs it through ``run_cases`` (one case, the
+production serial CUDA path, segments kept on device). One arm per process, so
+``ru_maxrss`` is that arm's host peak.
 
 Recorded: wall; synchronized splits of transport (per block: simulate and the
 stopping monitor's measure; the block join; population finalization) and the
@@ -80,16 +80,19 @@ def _sync():
 def rescaled(precision, block):
     """``precision`` with ``block`` electrons per block; counts rounded up to multiples.
 
-    Since #1253 (``AdaptiveChunkPlan`` present) ``block`` is only the deprecated
-    chunk-floor hint and the policy's counts are kept, so every arm runs the
-    same stopping rule; ``"auto"`` drops the hint (device fill and memory).
+    Since #1253 (``AdaptiveChunkPlan`` present) ``block`` only sets this
+    process's transport-chunk floor and the policy's counts are kept, so every
+    arm runs the same stopping rule; ``"auto"`` keeps the core's own floor.
+    The rounding branch needs a revision that still has ``block_histories``.
     """
     try:
-        from pyrite.montecarlo.runner.stream_sizing import AdaptiveChunkPlan  # noqa: F401
+        from pyrite.montecarlo.runner import stream_sizing
     except ImportError:
         pass
     else:
-        return replace(precision, block_histories=None if block == "auto" else int(block))
+        if block != "auto":
+            stream_sizing.HOST_MIN_CHUNK = stream_sizing.CUDA_FILL_HISTORIES = int(block)
+        return precision
 
     def up(n):
         return None if n is None else int(math.ceil(n / block) * block)

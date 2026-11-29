@@ -106,13 +106,13 @@ Every optional setting turns off according to its type ("off follows type",
 | Any field | — | `reset FIELD` reverts to the attached preset or built-in default; it never means off |
 
 TOML has no null, so an explicit `none` is stored: it overrides a preset that
-enables the setting, whereas an absent key inherits the preset. `none`, the
-deprecated alias `off`, and an absent key with an off default resolve to the
-same case identity and digests. In Python, `Physics` takes `None` or `"none"`
+enables the setting, whereas an absent key inherits the preset. `none` and an
+absent key with an off default resolve to the same case identity and digests, as
+does the `off` that older stored records hold. In Python, `Physics` takes `None` or `"none"`
 for `pair_production_model` and `secondary_threshold_eV`, `"none"` for
 `transition_radiation`, and `simulate(..., channeling=None)` for channeling.
-`off` still works in the CLI, TOML and `Physics` until 0.38.0 and warns
-([CLI deprecations](cli/cli-deprecations.md)).
+The `off` spelling was removed in 0.38.0: the CLI, TOML and `Physics` refuse it
+and name `none`.
 
 Coupled settings turn off together: pair production requires the secondary
 threshold, and positron transport requires pair production. Turning off one

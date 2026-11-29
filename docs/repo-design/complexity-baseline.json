@@ -553,7 +553,7 @@
     {
       "path": "src/pyrite/montecarlo/transport/shell_transport.py",
       "name": "build_shell_inelastic_tables",
-      "cc": 26
+      "cc": 25
     },
     {
       "path": "src/pyrite/optimization/study.py",

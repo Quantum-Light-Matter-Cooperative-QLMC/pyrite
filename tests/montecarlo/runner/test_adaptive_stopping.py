@@ -50,6 +50,7 @@ from pyrite.montecarlo.runner.adaptive import (
 from pyrite.montecarlo.runner.stream_sizing import AdaptiveChunkPlan
 from pyrite.montecarlo.spectrum.brem import mc_brem_spectrum
 from pyrite.montecarlo.transport import _simulate_trajectories as simulate_trajectories
+from tests.helpers.chunks import set_chunk_floor
 
 # Device spectra accumulate in float32 by default, so two summation orders of
 # one spectrum agree to float32 rounding there, not float64.
@@ -66,6 +67,12 @@ _RULE_ONLY = dict(
 _REPLAY_BINS = EnergyBins(
     cxr=np.arange(500.0, 8000.0, 100.0), brem=np.arange(500.0, 30000.0, 500.0)
 )
+
+
+@pytest.fixture(autouse=True)
+def _small_chunks(monkeypatch):
+    """Transport in 20-history chunks so each case spans several."""
+    set_chunk_floor(monkeypatch, 20)
 
 
 def _grid(minimum, maximum, growth=0.1):
@@ -115,7 +122,7 @@ def test_variance_diagnostic_matches_centered_population(scale, block):
 
 
 def test_constant_signal_passes_variance_guard_and_zero_signal_does_not_converge():
-    settings = AdaptiveSettings(0.001, 3000, 6000, 1000)
+    settings = AdaptiveSettings(0.001, 3000, 6000)
     for value, expected in [(1.0, "converged"), (0.0, "max_electrons")]:
         record = run_stopping_rule(settings, _population_measure(np.full(6000, value)))
         assert record["stop_reason"] == expected
@@ -125,7 +132,7 @@ def test_constant_signal_passes_variance_guard_and_zero_signal_does_not_converge
 def test_variance_guard_retains_small_stop_for_nearly_constant_signal():
     population = np.ones(6000)
     population[50] += 0.01
-    settings = AdaptiveSettings(0.001, 3000, 6000, 1000)
+    settings = AdaptiveSettings(0.001, 3000, 6000)
     record = run_stopping_rule(settings, _population_measure(population))
     assert record["stop_reason"] == "converged"
     # The first point with k = 3 earlier points for the stability window.
@@ -206,8 +213,6 @@ def test_degenerate_moments_report_no_error():
         dict(decision_growth=float("inf")),
         dict(observables=("spec",)),
         dict(max_history_share=0.0),
-        dict(block_histories=20.5),
-        dict(block_histories=True),
         dict(min_histories=40.5),
         dict(max_histories=200.5),
         dict(pilot_histories=20),
@@ -226,7 +231,7 @@ def test_degenerate_moments_report_no_error():
     ],
 )
 def test_settings_are_validated(bad):
-    kw = dict(target_rse=0.1, min_histories=40, max_histories=200, block_histories=20) | bad
+    kw = dict(target_rse=0.1, min_histories=40, max_histories=200) | bad
     # Each refusal names the field it rejects.
     with pytest.raises(ValueError, match=next(iter(bad))):
         AdaptiveSettings(**kw)
@@ -247,7 +252,7 @@ def test_gaussian_population_has_near_nominal_coverage(guards):
     """
     target = 0.05
     settings = AdaptiveSettings(
-        target_rse=target, min_histories=50, max_histories=100_000, block_histories=10, **guards
+        target_rse=target, min_histories=50, max_histories=100_000, **guards
     )
     errors, rses = [], []
     for seed in range(1000):
@@ -286,9 +291,7 @@ def light_line_masses():
         n_electrons_brem=8,
     )
     base = dict(build_cases(sweep)[0])
-    settings = AdaptiveSettings(
-        target_rse=1.0, min_histories=_LIGHT_N, max_histories=_LIGHT_N, block_histories=_LIGHT_N
-    )
+    settings = AdaptiveSettings(target_rse=1.0, min_histories=_LIGHT_N, max_histories=_LIGHT_N)
     populations = []
     for seed in _LIGHT_SEEDS:
         case = {**base, "seed": seed, "Ne": _LIGHT_N, "Ne_brem": _LIGHT_N}
@@ -309,9 +312,7 @@ def test_light_case_meets_its_target_over_20_seeds(light_line_masses):
     """
     _, populations = light_line_masses
     target = 0.1
-    settings = AdaptiveSettings(
-        target_rse=target, min_histories=200, max_histories=_LIGHT_N, block_histories=20
-    )
+    settings = AdaptiveSettings(target_rse=target, min_histories=200, max_histories=_LIGHT_N)
     truth = np.concatenate(populations).mean()
     records = [run_stopping_rule(settings, _population_measure(p)) for p in populations]
     # The variance gate may require more than the captured 800 histories.
@@ -337,9 +338,7 @@ def test_light_case_meets_its_target_over_20_seeds(light_line_masses):
 def test_stop_inside_transport_equals_the_rule_on_the_population(light_line_masses):
     """The monitor inside block transport reads the per-electron prefix exactly."""
     base, populations = light_line_masses
-    settings = AdaptiveSettings(
-        target_rse=0.1, min_histories=200, max_histories=_LIGHT_N, block_histories=20
-    )
+    settings = AdaptiveSettings(target_rse=0.1, min_histories=200, max_histories=_LIGHT_N)
     case = {**base, "seed": _LIGHT_SEEDS[0], "Ne": _LIGHT_N, "Ne_brem": _LIGHT_N}
     monitor = StoppingMonitor(settings, case_measure(case, settings))
     tp = runner._transport_case(
@@ -353,7 +352,7 @@ def test_stop_inside_transport_equals_the_rule_on_the_population(light_line_mass
 
 def test_pilot_projection_skips_checks_until_the_projected_count():
     population = np.random.default_rng(3).normal(1.0, 0.5, 5000)
-    base = dict(target_rse=0.02, min_histories=50, max_histories=5000, block_histories=10)
+    base = dict(target_rse=0.02, min_histories=50, max_histories=5000)
     plain = run_stopping_rule(AdaptiveSettings(**base), _population_measure(population))
     piloted = run_stopping_rule(
         AdaptiveSettings(**base, pilot_histories=100), _population_measure(population)
@@ -386,7 +385,6 @@ def test_variance_tail_prevents_false_precision_on_nearly_constant_signal():
         target_rse=0.001,
         min_histories=3000,
         max_histories=20_000,
-        block_histories=1000,
         pilot_histories=3000,
     )
     record = run_stopping_rule(settings, _population_measure(population))
@@ -404,7 +402,6 @@ def test_variance_guard_preserves_disabled_and_brem_stops(observable, vov_limit)
         0.001,
         3000,
         6000,
-        1000,
         observables=(observable,),
         max_variance_of_variance=vov_limit,
     )
@@ -434,7 +431,7 @@ def test_vov_threshold_and_ess_floor_gate_independently(guards, realized):
     """#1262: each threshold binds on its own; the record carries both."""
     population = np.ones(6000)
     population[500] = 1.5
-    settings = AdaptiveSettings(0.001, 3000, 6000, 1000, **guards)
+    settings = AdaptiveSettings(0.001, 3000, 6000, **guards)
     record = run_stopping_rule(settings, _population_measure(population))
     status = record["statistics"]["cxr"]
     assert record["realized_electrons"] == (realized or 6000)
@@ -451,7 +448,7 @@ def test_vov_threshold_is_compared_to_m4_over_m2_squared():
     population = np.random.default_rng(3).lognormal(0.0, 1.0, 4000)
     centered = population - population.mean()
     ratio = float(np.sum(centered**4) / np.sum(centered**2) ** 2)
-    base = dict(target_rse=1e-6, min_histories=4000, max_histories=4000, block_histories=4000)
+    base = dict(target_rse=1e-6, min_histories=4000, max_histories=4000)
     for limit, expected in ((ratio * (1 + 1e-9), True), (ratio * (1 - 1e-9), False)):
         record = run_stopping_rule(
             AdaptiveSettings(**base, max_variance_of_variance=limit),
@@ -469,7 +466,6 @@ def test_variance_tail_keeps_cxr_running_after_independent_brem_freezes():
         0.001,
         3000,
         6000,
-        1000,
         brem_target_rse=0.001,
         brem_min_histories=3000,
         brem_max_histories=6000,
@@ -506,7 +502,7 @@ def test_guards_turn_a_false_early_stop_into_statistics_limited():
     them, and the run ends statistics_limited at max_electrons.
     """
     population = _heavy_population(np.random.default_rng(0), 4000, every=500)
-    base = dict(target_rse=0.1, min_histories=200, max_histories=4000, block_histories=100)
+    base = dict(target_rse=0.1, min_histories=200, max_histories=4000)
     measure = _population_measure(population)
     rule = run_stopping_rule(AdaptiveSettings(**base, **_RULE_ONLY), measure)
     assert rule["stop_reason"] == "converged"
@@ -526,7 +522,7 @@ def test_guards_suppress_false_stops_across_seeds():
     """Rate 2e-3: rule-only stops falsely (error > 3 x reported) in most seeds;
     guarded runs do so in at most one of 40 (the tail is then unsampled even
     at the ESS floor: P(no heavy in 2000) = e^-4 ~ 2 %)."""
-    base = dict(target_rse=0.1, min_histories=200, max_histories=4000, block_histories=100)
+    base = dict(target_rse=0.1, min_histories=200, max_histories=4000)
     false_stops = {}
     for label, guards in (("rule", _RULE_ONLY), ("guarded", {"min_effective_histories": 1000.0})):
         settings = AdaptiveSettings(**base, **guards)
@@ -642,7 +638,7 @@ def test_band_weights_integrate_linear_density_at_off_grid_edges(band):
 
 
 def test_monitor_requires_one_sample_per_electron():
-    settings = AdaptiveSettings(0.1, 40, 200, 20)
+    settings = AdaptiveSettings(0.1, 40, 200)
     monitor = StoppingMonitor(settings, _population_measure(np.ones(19)))
     with pytest.raises(ValueError, match="one value per electron"):
         monitor.on_block(0, 20, None)
@@ -707,7 +703,6 @@ _SETTINGS = AdaptiveSettings(
     target_rse=0.1,
     min_histories=40,
     max_histories=200,
-    block_histories=20,
     observables=("cxr", "brem"),
     brem_target_rse=0.1,
     brem_min_histories=40,
@@ -728,18 +723,16 @@ def test_adaptive_run_is_the_fixed_n_run_at_its_realized_count():
 
 
 @pytest.mark.slow
-def test_adaptive_output_does_not_depend_on_chunk_size():
+def test_adaptive_output_does_not_depend_on_chunk_size(monkeypatch):
     """#1253 acceptance: chunk sizes (here 1, 7 and 64 electrons, including a
     stop inside a chunk and its re-transported prefix) change neither the
     realized count, the statistics nor the output."""
     case = _case(energy_spread_frac=1e-3)
-    settings = replace(
-        _SETTINGS, block_histories=None, min_effective_histories=0.0, max_variance_of_variance=1.0
-    )
+    settings = replace(_SETTINGS, min_effective_histories=0.0, max_variance_of_variance=1.0)
     runs = []
     for floor in (1, 7, 64):
-        chunked = replace(settings, block_histories=floor)
-        runs.append(run_case_adaptive(case, chunked, transport_core="per-electron"))
+        set_chunk_floor(monkeypatch, floor)
+        runs.append(run_case_adaptive(case, settings, transport_core="per-electron"))
     (ref, ref_stats), *others = runs
     assert ref_stats["stop_reason"] == "converged"
     assert ref_stats["realized_electrons"] % 64  # the 64-electron chunk was cut
@@ -761,9 +754,7 @@ def test_same_seed_and_target_replay_the_same_count_and_output():
 
 def test_min_equal_max_is_the_fixed_n_run():
     case = _case()
-    settings = AdaptiveSettings(
-        target_rse=0.1, min_histories=60, max_histories=60, block_histories=20
-    )
+    settings = AdaptiveSettings(target_rse=0.1, min_histories=60, max_histories=60)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", CxrYieldStatisticsWarning)  # ESS < 100 at 60
         result, stats = run_case_adaptive(case, settings, transport_core="per-electron")
@@ -772,9 +763,7 @@ def test_min_equal_max_is_the_fixed_n_run():
 
 
 def test_unconverged_run_completes_statistics_limited():
-    settings = AdaptiveSettings(
-        target_rse=1e-4, min_histories=20, max_histories=40, block_histories=20
-    )
+    settings = AdaptiveSettings(target_rse=1e-4, min_histories=20, max_histories=40)
     with pytest.warns(CxrYieldStatisticsWarning, match="max_histories=40") as caught:
         result, stats = run_case_adaptive(_case(), settings, transport_core="per-electron")
     (limit,) = [str(w.message) for w in caught if "adaptive stopping" in str(w.message)]
@@ -789,7 +778,6 @@ def test_batch_means_reconstruct_the_band_of_the_final_spectra():
         target_rse=1.0,
         min_histories=60,
         max_histories=60,
-        block_histories=20,
         batch_means_band_eV=(1000.0, 3000.0),
     )
     with warnings.catch_warnings():
@@ -1042,9 +1030,7 @@ def test_measure_skips_the_grid_reduction_with_identical_line_masses(monkeypatch
     )
     case = {**dict(build_cases(sweep)[0]), "seed": 3, "Ne": 40, "Ne_brem": 40}
     tp = runner._transport_case(case, transport_core="per-electron")
-    settings = AdaptiveSettings(
-        target_rse=1.0, min_histories=40, max_histories=40, block_histories=40
-    )
+    settings = AdaptiveSettings(target_rse=1.0, min_histories=40, max_histories=40)
     seen = []
     for module in (_batched, _per_hkl):
         real = module._audit_skips_reduction

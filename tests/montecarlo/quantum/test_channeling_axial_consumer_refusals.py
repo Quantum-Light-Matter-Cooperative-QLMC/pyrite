@@ -29,7 +29,7 @@ def axial_case(request):
         lambda case: runner._transport_case(case, block_electrons=4),
         lambda case: runner._spectrum_case(case, {}),
         lambda case: runner.run_cases([case], engine="cpu", max_workers=0, progress=False),
-        lambda case: transport_case_adaptive(case, Precision(0.1, 40, 60, 20)),
+        lambda case: transport_case_adaptive(case, Precision(0.1, 40, 60)),
         lambda case: channeling_emission.case_channeling_spectrum(case, {}),
         lambda case: channeling_emission.rescore_channeling_spectrum(case, [1000.0]),
     ],

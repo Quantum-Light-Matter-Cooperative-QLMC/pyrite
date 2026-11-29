@@ -1026,7 +1026,6 @@ def transport_case_adaptive(
             keep_segments_on_device=keep_segments_on_device,
             block_electrons=AdaptiveChunkPlan.for_core(
                 core,
-                settings.block_histories,
                 block_limit=block_electrons,
                 # Up to 256 rows of FP64 scores per primary, before the
                 # monitor folds the chunk's moments. Bound every spectral route.

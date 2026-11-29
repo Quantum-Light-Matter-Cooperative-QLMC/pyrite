@@ -60,7 +60,7 @@ def _lognormal(n, seed=3):
 def test_vov_only_refusal_says_rse_passed_and_reports_the_gated_quantity():
     """A real stopping record: RSE met, VOV + 1/n above a tightened gate."""
     population = _lognormal(2000)
-    settings = AdaptiveSettings(0.1, 1000, 2000, 1000, max_variance_of_variance=5e-4, **_RULE_ONLY)
+    settings = AdaptiveSettings(0.1, 1000, 2000, max_variance_of_variance=5e-4, **_RULE_ONLY)
     record = run_stopping_rule(settings, lambda a, b, _: {"cxr": population[a:b]})
     status = record["statistics"]["cxr"]
     assert record["stop_reason"] == "max_electrons"
@@ -126,13 +126,13 @@ def test_bypassed_or_disabled_guards_are_not_reported_as_failures():
     nearly_constant = np.ones(2000)
     nearly_constant[7] += 0.01
     # 1/n alone exceeds the 5e-4 gate; only the near-constant exception (CV <= target) passes.
-    settings = AdaptiveSettings(1e-3, 1000, 2000, 1000, max_variance_of_variance=5e-4, **_RULE_ONLY)
+    settings = AdaptiveSettings(1e-3, 1000, 2000, max_variance_of_variance=5e-4, **_RULE_ONLY)
     record = run_stopping_rule(settings, lambda a, b, _: {"cxr": nearly_constant[a:b]})
     assert record["stop_reason"] == "converged"
     assert limit_summary(record) == "CXR at 1000/2000 electrons: converged"
 
     population = _lognormal(2000)
-    settings = AdaptiveSettings(1e-9, 1000, 2000, 1000, max_variance_of_variance=1.0, **_RULE_ONLY)
+    settings = AdaptiveSettings(1e-9, 1000, 2000, max_variance_of_variance=1.0, **_RULE_ONLY)
     record = run_stopping_rule(settings, lambda a, b, _: {"cxr": population[a:b]})
     assert record["statistics"]["cxr"]["passes"]["variance_sampling"]
     summary = limit_summary(record)
@@ -145,7 +145,6 @@ def test_independent_brem_limit_names_its_own_target_count_and_cap():
         0.5,
         1000,
         6000,
-        1000,
         observables=("cxr", "brem"),
         brem_target_rse=1e-4,
         brem_max_histories=3000,
@@ -167,7 +166,7 @@ def test_independent_brem_limit_names_its_own_target_count_and_cap():
 
 def test_shared_limit_warning_keeps_cap_and_summary():
     population = _lognormal(2000)
-    settings = AdaptiveSettings(1e-4, 1000, 2000, 1000, max_variance_of_variance=1.0, **_RULE_ONLY)
+    settings = AdaptiveSettings(1e-4, 1000, 2000, max_variance_of_variance=1.0, **_RULE_ONLY)
     record = run_stopping_rule(settings, lambda a, b, _: {"cxr": population[a:b]})
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")

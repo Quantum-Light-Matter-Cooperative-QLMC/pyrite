@@ -36,12 +36,11 @@ class _PreviousMonitor(StoppingMonitor):
         return status
 
 
-def _replay(monitor_type, policy, population):
+def _replay(monitor_type, policy, population, block):
     monitor = monitor_type(
         policy, lambda start, stop, _: {k: v[start:stop] for k, v in population.items()}
     )
     captured = min(v.size for v in population.values())
-    block = policy.block_histories
     for start in range(0, min(captured, policy.max_histories) - block + 1, block):
         stop = start + block
         monitor.on_block(start, stop, None)
@@ -102,10 +101,9 @@ def analyse(path, blocks, maximum):
             min_histories=up(3000),
             pilot_histories=up(3000),
             max_histories=up(maximum),
-            block_histories=block,
         )
-        old = _replay(_PreviousMonitor, policy, population)
-        new = _replay(StoppingMonitor, policy, population)
+        old = _replay(_PreviousMonitor, policy, population, block)
+        new = _replay(StoppingMonitor, policy, population, block)
         ratio = None
         if new["reason"] == "converged":
             n = new["realized"]

@@ -26,6 +26,7 @@ from pyrite.montecarlo.runner.adaptive import (
 )
 from pyrite.montecarlo.runner.transport_options import split_transport_kwargs
 from pyrite.montecarlo.transport.cone_split import ConeSplit, history_sums
+from tests.helpers.chunks import set_chunk_floor
 from tests.montecarlo.runner.test_adaptive_stopping import _case
 
 # 30 keV: a wide cone (1/gamma0 ~ 0.94 rad) and a high target weight make copies
@@ -41,21 +42,21 @@ def _split(policy=POLICY):
     return {**_base(), "cone_split": policy.to_dict()}
 
 
-def _settings(n, chunk):
+def _settings(n):
     return Precision(
         target_rse=0.01,
         min_histories=n,
         max_histories=n,
-        block_histories=chunk,
         observables=("cxr", "brem"),
     )
 
 
 def _monitor(case, n, chunk):
-    with warnings.catch_warnings():
+    with warnings.catch_warnings(), pytest.MonkeyPatch.context() as patch:
         warnings.simplefilter("ignore", ConeSplitLowGainWarning)
+        set_chunk_floor(patch, chunk)
         out = transport_case_adaptive(
-            case, _settings(n, chunk), transport_core="auto", block_consumer=lambda block: None
+            case, _settings(n), transport_core="auto", block_consumer=lambda block: None
         )
     return out["adaptive_sampling"]
 
@@ -314,7 +315,7 @@ def test_split_spectra_agree_with_analog_through_the_production_run():
 def test_monitor_scores_primary_plus_weighted_copies_per_history():
     n = 24
     case = {**_split(), "Ne": n, "Ne_brem": n}
-    settings = _settings(n, n)
+    settings = _settings(n)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConeSplitLowGainWarning)
         segs = runner._transport_case(case)["segs"]
@@ -338,9 +339,6 @@ def test_split_monitor_is_chunk_invariant():
     one = _monitor(case, 48, 48)
     blocks = _monitor(case, 48, 8)
     assert one["realized_electrons"] == blocks["realized_electrons"] == 48
-    # Only the chunk hint inside ``precision`` differs.
-    for record in (one, blocks):
-        record.pop("precision")
     assert without_wall_clock(one) == without_wall_clock(blocks)
     analog = _monitor(_base(), 48, 48)
     assert analog["statistics"]["cxr"]["mean"] != one["statistics"]["cxr"]["mean"]
@@ -526,15 +524,16 @@ def test_continuum_folds_copies_exactly_once(monkeypatch, blocks):
     np.testing.assert_allclose(added, expected, rtol=1e-10, atol=1e-30)
 
 
-def test_retained_block_join_keeps_every_split_record():
+def test_retained_block_join_keeps_every_split_record(monkeypatch):
     """Chunks of 8 join to the one-chunk record and spectrum (#361 with splitting)."""
     case = _split()
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConeSplitLowGainWarning)
-        one, blocks = (
-            transport_case_adaptive(case, _settings(48, chunk), transport_core="auto")
-            for chunk in (48, 8)
-        )
+        runs = []
+        for chunk in (48, 8):
+            set_chunk_floor(monkeypatch, chunk)
+            runs.append(transport_case_adaptive(case, _settings(48), transport_core="auto"))
+        one, blocks = runs
         spectra = [runner._spectrum_case(case, out) for out in (one, blocks)]
     a, b = one["segs"]["cone_split"], blocks["segs"]["cone_split"]
     for key in ("parent", "weight", "flight", "killed"):

@@ -91,7 +91,7 @@ def test_typed_sections_lower_to_identical_case_payload_and_hash():
 
 
 def test_adaptive_and_grouped_execution_remain_compatible():
-    p = pr.config.AdaptiveSampling(0.1, 40, 80, 20)
+    p = pr.config.AdaptiveSampling(0.1, 40, 80)
     old = pr.Numerics(
         sampling=pr.config.AdaptiveSampling.from_dict(p.to_dict()),
         transport_core="per-electron",

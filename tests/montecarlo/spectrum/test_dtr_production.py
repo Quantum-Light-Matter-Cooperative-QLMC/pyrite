@@ -38,7 +38,7 @@ def _numerics():
 
 
 def test_selector_is_explicit_and_provenance_is_distinct():
-    off = api.build_case(_scene("off"), _numerics())
+    off = api.build_case(_scene("none"), _numerics())
     on = api.build_case(_scene(), _numerics())
     assert "transition_radiation" not in off
     assert on["transition_radiation"]["model"] == "two-beam"
@@ -70,7 +70,7 @@ def test_turning_off_does_not_invoke_two_beam_solver(monkeypatch):
         raise AssertionError("off must not score two-beam radiation")
 
     monkeypatch.setattr(dtr_emission, "case_dtr_spectrum", forbidden)
-    case = api.build_case(_scene("off"), _numerics()).to_dict()
+    case = api.build_case(_scene("none"), _numerics()).to_dict()
     output = runner._spectrum_case(case, runner._transport_case(case))
     assert "spec_transition" not in output
 

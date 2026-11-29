@@ -16,6 +16,7 @@ from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner import scheduling
 from pyrite.montecarlo.transport import PerElectronTransportConfig
 from pyrite.montecarlo.transport import _simulate_trajectories as simulate_trajectories
+from tests.helpers.chunks import set_chunk_floor
 
 BASE_CASE = dict(
     E0_keV=30.0,
@@ -327,11 +328,11 @@ def test_adaptive_stop_reports_realized_count_before_spectrum(monkeypatch, case)
     from pyrite.montecarlo.runner import independent
     from pyrite.montecarlo.runner.adaptive import AdaptiveSettings, StoppingMonitor
 
+    set_chunk_floor(monkeypatch, 7)
     settings = AdaptiveSettings(
         target_rse=0.1,
         min_histories=8,
         max_histories=30,
-        block_histories=7,
         observables=("cxr",),
         min_effective_histories=0.0,
         max_history_share=1.0,

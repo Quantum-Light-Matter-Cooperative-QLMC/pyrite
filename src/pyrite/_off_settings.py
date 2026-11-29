@@ -3,14 +3,15 @@
 Convention ("off follows type", ``docs/repo-design/profile-settings.md``):
 boolean features turn off with ``--no-x``/``False``; non-boolean optional
 settings (a model choice or an enabling threshold) turn off with the literal
-``"none"``. ``"off"`` is a deprecated alias of ``"none"``.
+``"none"``. The former ``"off"`` spelling was removed in 0.38.0; internal and
+stored records still hold it.
 
 TOML has no null, so an explicit ``"none"`` is stored: it overrides a preset
 that enables the setting, whereas an absent key inherits the preset. Readers
 map the stored spelling to the typed objects' off value with
 :func:`normalize_off_values`; internal case, ``Settings`` and identity records
-keep their historical spelling, so ``none``, ``off`` and absent resolve to the
-same digests.
+keep their historical spelling, so ``none``, a stored ``off`` and absent resolve
+to the same digests.
 
 Import-light: the catalog parser, presets, profile editing and the typed
 ``Physics`` share it.
@@ -18,14 +19,13 @@ Import-light: the catalog parser, presets, profile editing and the typed
 
 from __future__ import annotations
 
-import warnings
 from collections.abc import Mapping
 from typing import Any
 
 #: Public spelling of an optional non-boolean setting that is off.
 NONE = "none"
-#: Deprecated alias of :data:`NONE`.
-DEPRECATED_OFF = "off"
+#: Spelling that internal and stored records keep; removed from user input.
+STORED_OFF = "off"
 #: Off-able field -> the value the typed objects and internal records use.
 #: ``channeling_model`` is the flat ``[channeling] model`` value (the public
 #: API passes ``channeling=None``); stored ``Settings`` keep ``"off"``.
@@ -37,37 +37,30 @@ OFF_VALUES: dict[str, object] = {
 }
 
 
-def warn_off_spelling(field: str, *, stacklevel: int = 3) -> None:
-    """Warn that ``"off"`` for ``field`` is deprecated in favour of ``"none"``."""
-    from ._util.deprecations import API_DEPRECATIONS
-
-    entry = API_DEPRECATIONS['"off"']
-    warnings.warn(
-        f'{field}="off" is deprecated and will be removed in {entry.remove_in}; '
-        f'use {field}="none" instead',
-        FutureWarning,
-        stacklevel=stacklevel,
-    )
+def removed_off_message(field: str) -> str:
+    """Refusal for the removed ``"off"`` spelling of ``field``."""
+    return f'{field}="off" was removed; use {field}="none"'
 
 
-def off_value(field: str, value: Any, *, warn: bool = True) -> Any:
-    """Map ``"none"`` (or deprecated ``"off"``) for ``field`` to its off value.
+def off_value(field: str, value: Any, *, stored: bool = False) -> Any:
+    """Map ``"none"`` for ``field`` to its off value.
 
-    Other values, and fields without an off spelling, pass through. ``warn``
-    is false only where an internal record already holds ``"off"``.
+    Other values, and fields without an off spelling, pass through. The removed
+    ``"off"`` spelling raises unless ``stored`` says it comes from an internal or
+    persisted record.
     """
-    if field not in OFF_VALUES or value not in (NONE, DEPRECATED_OFF):
+    if field not in OFF_VALUES or value not in (NONE, STORED_OFF):
         return value
-    if value == DEPRECATED_OFF and warn:
-        warn_off_spelling(field, stacklevel=4)
+    if value == STORED_OFF and not stored:
+        raise ValueError(removed_off_message(field))
     return OFF_VALUES[field]
 
 
 def normalize_off_values(values: Mapping[str, Any]) -> dict[str, Any]:
-    """Return ``values`` with every off spelling mapped to its field's off value."""
+    """Return user ``values`` with every ``"none"`` mapped to its field's off value."""
     return {key: off_value(key, value) for key, value in values.items()}
 
 
 def is_on(field: str, value: Any) -> bool:
     """Whether a stored or typed ``value`` enables off-able ``field``."""
-    return value is not None and off_value(field, value, warn=False) != OFF_VALUES[field]
+    return value is not None and off_value(field, value, stored=True) != OFF_VALUES[field]

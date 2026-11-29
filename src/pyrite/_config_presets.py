@@ -53,7 +53,7 @@ _UNIT_FIELDS = {
 def normalize_field_units(values: Mapping[str, Any], *, field_prefix: str) -> dict[str, Any]:
     """Normalize supported Physics/Numerics values from Python or catalog input.
 
-    A stored ``"none"`` (or deprecated ``"off"``) becomes the field's off value
+    A stored ``"none"`` becomes the field's off value
     and stays present, so it overrides a preset that enables the field (#1242).
     """
     result = normalize_off_values(values)

@@ -2552,7 +2552,7 @@ def test_profile_precision_parses_and_rejects_incompatible_profiles(tmp_path):
         ("adaptive_sampling = { target_rse = 0.1 }\n", "requires max_histories"),
         (
             policy.replace("observables", "block_electrons = 20, observables"),
-            "rename it to 'block_histories'",
+            "delete it",
         ),
         ("precision = { target_rse = 0.1 }\n", "rename it to 'adaptive_sampling'"),
         (policy.replace("target_rse = 0.1,", "target_rse = 0.1, spare = 1,"), "unknown"),

@@ -12,7 +12,6 @@ from pyrite._numerics import SAMPLING_KEYS, validate_profile_numerics
 from pyrite._precision import (
     DEFAULT_JOINT_HISTORY_PRECISION,
     DEFAULT_PRECISION,
-    LEGACY_STORED_KEYS,
     REQUIRED_FIELDS,
     STORED_KEYS,
     Precision,
@@ -47,12 +46,7 @@ def profile_precision_values(profile):
         return None
     if not isinstance(table, dict):
         raise ValueError("adaptive_sampling must be a table")
-    values = dict(table.unwrap() if hasattr(table, "unwrap") else table)
-    # Keys renamed in #1253 (``stability_blocks``) are read under their new name.
-    for legacy, key in LEGACY_STORED_KEYS.items():
-        if legacy in values:
-            values.setdefault(key, values.pop(legacy))
-    return values
+    return dict(table.unwrap() if hasattr(table, "unwrap") else table)
 
 
 def policy_view(values):

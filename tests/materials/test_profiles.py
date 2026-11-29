@@ -1406,7 +1406,7 @@ def test_sampling_generation_forks_adaptive_dataset_case_and_provenance(monkeypa
 
     sweep = material_sweep("hopg")
     fixed = default_settings()
-    adaptive = replace(fixed, precision=Precision(0.05, 100, 200, 100))
+    adaptive = replace(fixed, precision=Precision(0.05, 100, 200))
     before = [dataset_identity("hopg", s, sweep) for s in (fixed, adaptive)]
     fixed_case = dict(build_cases(sweep)[0])
     case = {**fixed_case, "adaptive_precision": adaptive.precision.to_dict()}
@@ -1437,7 +1437,7 @@ def test_brem_band_reduction_generation_forks_only_adaptive_bremslib(monkeypatch
 
     sweep = material_sweep("hopg")
     fixed = default_settings()
-    adaptive = replace(fixed, precision=Precision(0.05, 100, 200, 100, observables=("brem",)))
+    adaptive = replace(fixed, precision=Precision(0.05, 100, 200, observables=("brem",)))
     cxr_only = replace(adaptive, precision=replace(adaptive.precision, observables=("cxr",)))
     configurations = [
         (fixed, "bremslib"),

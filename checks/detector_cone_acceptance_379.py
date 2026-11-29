@@ -141,7 +141,6 @@ def adaptive(args, report, save):
             target_rse=args.target_rse,
             min_histories=low,
             max_histories=high,
-            block_histories=min(args.block_histories, high),
             observables=tuple(args.observables),
         )
 
@@ -251,7 +250,6 @@ def parse_args():
     parser.add_argument("--target-rse", type=float, default=0.1)
     parser.add_argument("--min-histories", type=int, default=1000)
     parser.add_argument("--max-histories", type=int, default=40000)
-    parser.add_argument("--block-histories", type=int, default=1000)
     parser.add_argument("--observables", nargs="+", default=["cxr", "brem"])
     parser.add_argument("--analog-ne", type=int, default=0, help="adaptive: analog timing arm")
     parser.add_argument("--reference", action="append", default=[], metavar="NAME=MEAN,CV2")
