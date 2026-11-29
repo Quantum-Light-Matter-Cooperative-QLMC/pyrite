@@ -186,6 +186,11 @@ class Precision:
         Relative spacing ``delta`` of the decision points: the stop overshoots
         the last refused point by at most ``delta`` relative, with
         ``O(log(max / min) / delta)`` checks.
+    spectral_measured_bands_eV, spectral_response
+        Experimental detector bands and a measured-by-true probability matrix.
+        True bands come from ``spectral_bands_eV`` or the resolution and range
+        settings. Each entry is the probability of recording a photon from
+        the corresponding true band in the given measured band.
     """
 
     target_rse: float
@@ -211,6 +216,8 @@ class Precision:
     spectral_range_eV: tuple[float, float] | None = None
     vov_consecutive_checks: int | None = None
     tail_primary_count: int | None = None
+    spectral_measured_bands_eV: tuple[tuple[float, float], ...] | None = None
+    spectral_response: tuple[tuple[float, ...], ...] | None = None
 
     def __post_init__(self) -> None:
         if self.max_histories is _REQUIRED:
@@ -268,7 +275,11 @@ class Precision:
         validate_extra_guards(self)
 
     def _resolve_spectral_bands(self):
-        from ._spectral_precision import normalize_spectral_bands, resolution_bands
+        from ._spectral_precision import (
+            normalize_spectral_bands,
+            normalize_spectral_response,
+            resolution_bands,
+        )
 
         bands = normalize_spectral_bands(self.spectral_bands_eV)
         if self.spectral_resolution_eV is not None:
@@ -282,6 +293,11 @@ class Precision:
         if bands is not None and "cxr" not in self.observables:
             raise ValueError("spectral_bands_eV requires the CXR observable")
         object.__setattr__(self, "spectral_bands_eV", bands)
+        measured, response = normalize_spectral_response(
+            bands, self.spectral_measured_bands_eV, self.spectral_response
+        )
+        object.__setattr__(self, "spectral_measured_bands_eV", measured)
+        object.__setattr__(self, "spectral_response", response)
 
     def _validate_unit_fractions(self) -> None:
         for name in ("max_history_share", "max_variance_of_variance"):
@@ -379,6 +395,8 @@ class Precision:
             spectral_bands_eV=None,
             spectral_resolution_eV=None,
             spectral_range_eV=None,
+            spectral_measured_bands_eV=None,
+            spectral_response=None,
             vov_consecutive_checks=None,
             tail_primary_count=None,
             pilot_histories=None if pilot is None else min(max(pilot, minimum), maximum),
@@ -404,6 +422,8 @@ class Precision:
             "spectral_bands_eV",
             "spectral_resolution_eV",
             "spectral_range_eV",
+            "spectral_measured_bands_eV",
+            "spectral_response",
             "vov_consecutive_checks",
             "tail_primary_count",
         ):
@@ -489,6 +509,8 @@ def requests_brem_stopping(policy: Mapping[str, Any]) -> bool:
 def sampling_model(policy: Mapping[str, Any] | Precision) -> str:
     """The sampling-model generation a policy runs under (identity and record marker)."""
     payload = policy.to_dict() if isinstance(policy, Precision) else policy
+    if payload.get("spectral_response") is not None:
+        return "decision-points-spectral-response-v1"
     if payload.get("vov_consecutive_checks") is not None:
         return "decision-points-sustained-vov-v1"
     if (

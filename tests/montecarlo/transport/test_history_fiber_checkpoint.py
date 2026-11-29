@@ -23,7 +23,13 @@ from tests.montecarlo.runner.test_fiber_adaptive_1503 import _case, _precision
 def test_history_fiber_restart(monkeypatch, tmp_path, joint, spectral, phase_to_interrupt):
     """A resumed prefix must keep the orientations, stopping decisions and grid."""
     extra = (
-        dict(spectral_bands_eV=((500.0, 1000.0),), vov_consecutive_checks=2, tail_primary_count=4)
+        dict(
+            spectral_bands_eV=((500.0, 750.0), (750.0, 1000.0)),
+            spectral_measured_bands_eV=((500.0, 1000.0),),
+            spectral_response=((0.75, 0.5),),
+            vov_consecutive_checks=2,
+            tail_primary_count=4,
+        )
         if spectral
         else {}
     )

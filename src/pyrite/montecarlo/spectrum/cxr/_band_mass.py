@@ -27,6 +27,16 @@ __all__ = ["sincsq_band_mass"]
 _HOST_BLOCK_LINES = 1 << 20
 
 _BAND_MASS_PREAMBLE = r"""
+static __device__ double pyrite_band_interval_mass(
+    double whole, double x_lo, double x_hi, double tail_lo, double tail_hi
+) {
+    double frac = tail_hi - tail_lo;
+    if (x_lo < 0.0 && x_hi >= 0.0) {
+        frac += 1.0;
+    }
+    return whole * frac;
+}
+
 static __device__ double pyrite_band_line_mass(
     double e_r, double w, double a, double lo, double hi
 ) {
@@ -36,11 +46,8 @@ static __device__ double pyrite_band_line_mass(
     }
     const double x_lo = a * (lo - e_r) / PYRITE_PI;
     const double x_hi = a * (hi - e_r) / PYRITE_PI;
-    double frac = pyrite_sincsq_tail(x_hi) - pyrite_sincsq_tail(x_lo);
-    if (x_lo < 0.0 && x_hi >= 0.0) {
-        frac += 1.0;
-    }
-    return whole * frac;
+    return pyrite_band_interval_mass(
+        whole, x_lo, x_hi, pyrite_sincsq_tail(x_lo), pyrite_sincsq_tail(x_hi));
 }
 """
 

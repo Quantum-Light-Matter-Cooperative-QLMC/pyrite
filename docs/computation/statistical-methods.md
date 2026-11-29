@@ -273,6 +273,29 @@ So $r_n \le \varepsilon$ already implies $\mathrm{ESS}_n \gtrsim 1/\varepsilon^2
 
 **Per-bin errors.** Optionally, after the final reduction, the realized $n$ electrons are split into $K = \min(20, n)$ contiguous batches of $\lfloor n/K\rfloor$ or $\lceil n/K\rceil$ electrons, independent of the transport chunks, and each is reduced on the final grids. With batch means $\bar S_b$ over $n_b$ electrons and $S = \sum_b (n_b/n)\bar S_b$, the per-bin standard error $\big[\sum_b n_b(\bar S_b - S)^2/((K-1)\,n)\big]^{1/2}$, which is $s(\{\bar{S}_b\})/\sqrt{K}$ for equal batches, is reported for `spec` and `brem_wide` in a requested band. It never drives the stop, because the line grid is unknown while transport runs.
 
+**Experimental spectral precision.** Joint-history HOPG CXR can monitor exact
+sinc-squared mass in `spectral_bands_eV`. Set `spectral_resolution_eV` and
+`spectral_range_eV` to generate adjacent bands independently of the scoring
+grid. Each band participates in the CXR stopping rule.
+
+To also monitor measured-energy bands, set `spectral_measured_bands_eV` and
+`spectral_response`. Supply a calibrated probability matrix with a row per
+measured band and a column per true band, in the declared order. Both sets of
+bands must be non-overlapping. Each probability is constant over its true
+band. Missing column probability accounts for losses and detections outside
+the selected measured bands. Include all incident bands that can contribute
+appreciably to the selected measured bands. The monitor folds the response on
+each primary before forming moments so the uncertainty includes covariance
+among that primary's true-energy contributions.
+
+`adaptive_sampling["spectral_uncertainty"]` gives the true and, when
+requested, measured band edges, means, absolute standard errors and realized
+primary counts. These are band-integrated CXR estimates per incident primary
+and steradian. The reported standard errors describe sampling variation at
+the realized count. The final spectrum's solver bins, detector calibration
+uncertainty, and simultaneous interval coverage across bands are outside this
+estimate.
+
 **Measured behaviour.** These are the regression tests in `tests/montecarlo/runner/test_adaptive_stopping.py`:
 
 * A Gaussian population $\mathcal{N}(1, 0.5^2)$ at $\varepsilon = 5\,\%$ over 1000 seeds stops at about 100 electrons. The interval $\pm 1.96\, r_N$ covers the mean in 93.4 % of seeds with no guards and 94.3 % with the defaults, at 95 % nominal. The stopping bias is $+0.11\varepsilon$ without guards and $+0.03\varepsilon$ with them. Chow and Robbins show that this coverage tends to nominal as $\varepsilon \to 0$. The small positive bias is the sequential effect of stopping when $\bar{m}$ is high, because the denominator of $r_n$ is then large.

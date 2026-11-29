@@ -44,6 +44,29 @@ def normalize_spectral_bands(bands):
     return result
 
 
+def normalize_spectral_response(true_bands, measured_bands, response):
+    if measured_bands is None and response is None:
+        return None, None
+    measured = normalize_spectral_bands(measured_bands)
+    if true_bands is None or measured is None or response is None:
+        raise ValueError("spectral response requires true bands, measured bands and a matrix")
+    for bands in (true_bands, measured):
+        ordered = sorted(bands)
+        if any(left[1] > right[0] for left, right in zip(ordered, ordered[1:], strict=False)):
+            raise ValueError("spectral response requires non-overlapping true and measured bands")
+    matrix = tuple(tuple(row) for row in response)
+    if len(matrix) != len(measured) or any(len(row) != len(true_bands) for row in matrix):
+        raise ValueError(
+            "spectral response matrix must have one row per measured band and one "
+            "column per true band"
+        )
+    if any(not 0.0 <= p <= 1.0 for row in matrix for p in row):
+        raise ValueError("spectral response entries must be probabilities")
+    if any(math.fsum(col) > 1.0 for col in zip(*matrix, strict=True)):
+        raise ValueError("each spectral response column must sum to at most one")
+    return measured, matrix
+
+
 def validate_extra_guards(settings):
     for key, cap in (("vov_consecutive_checks", 100), ("tail_primary_count", 256)):
         value = getattr(settings, key)
@@ -55,8 +78,9 @@ def validate_extra_guards(settings):
         raise ValueError("sustained VOV does not yet support pilot projection")
 
 
-def spectral_names(bands):
-    return tuple(f"cxr_band_{index:02d}" for index, _ in enumerate(bands or ()))
+def spectral_names(bands, *, measured=False):
+    prefix = "cxr_detected_band" if measured else "cxr_band"
+    return tuple(f"{prefix}_{index:02d}" for index, _ in enumerate(bands or ()))
 
 
 def validate_spectral_case(case):

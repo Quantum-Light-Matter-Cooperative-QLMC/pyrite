@@ -356,9 +356,10 @@ class StoppingMonitor:
 
     def _reset(self):
         s = self.settings
-        from ..._spectral_precision import spectral_names
+        from ._spectral_measure import spectral_observables
 
-        names = (*s.observables, *spectral_names(s.spectral_bands_eV))
+        self._spectral_observables = spectral_observables(s)
+        names = (*s.observables, *self._spectral_observables)
         self.moments = {name: RunningMoments() for name in names}
         self.history: list[tuple[int, dict[str, float]]] = []
         self.vov_history: dict[str, list[tuple[int, float | None]]] = {
@@ -509,11 +510,15 @@ class StoppingMonitor:
             "variance_sampling": variance_passes,
             "stability": stability is not None and stability[0] <= stability[1],
         }
-        band = None
-        if name.startswith("cxr_band_") and s.spectral_bands_eV is not None:
-            band = s.spectral_bands_eV[int(name.rsplit("_", 1)[1])]
+        band = self._spectral_observables.get(name)
+        band_statistics = {}
+        if band is not None:
+            band_statistics = {
+                "band_eV": list(band),
+                "standard_error": math.sqrt(m.m2 / (m.n - 1) / m.n) if m.n >= 2 else None,
+            }
         return {
-            **({"band_eV": list(band)} if band is not None else {}),
+            **band_statistics,
             **self._history_statistics.status(name, m, s),
             "n_electrons": m.n,
             "mean": m.mean,
@@ -611,7 +616,10 @@ class StoppingMonitor:
 
     def record(self) -> dict[str, Any]:
         """The case's statistics record (settings, guards, stop, per observable)."""
+        from ._spectral_measure import spectral_uncertainty
+
         s = self.settings
+        statistics = {name: self.observable_status(name) for name in self.moments}
         return {
             "mode": "adaptive",
             "precision": s.to_dict(),
@@ -636,7 +644,12 @@ class StoppingMonitor:
             "checks": self.checks,
             "pilot": self.pilot,
             "replayed_transport": self.replayed_transport,
-            "statistics": {name: self.observable_status(name) for name in self.moments},
+            "statistics": statistics,
+            **(
+                {"spectral_uncertainty": spectral_uncertainty(s, statistics)}
+                if s.spectral_bands_eV is not None
+                else {}
+            ),
         }
 
 
