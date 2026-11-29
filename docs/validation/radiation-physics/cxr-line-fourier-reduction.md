@@ -916,6 +916,20 @@ reserved 7.11 GiB after warm-up in the shared process.
 
 The reconstructed CPU case met the warmed 2x ratio target and improved
 joined and shard-sum scoring. The reconstructed CUDA case was already
-within 2x before retry. The historical #1395 profile is unavailable.
-The production-scale sampled exact-reference regression passed in
-PR #1539 CI.
+within 2x before retry. The production-scale sampled exact-reference
+regression passed with slow tests enabled at `ef77ad011`.
+
+The original #1395 profile and detector were recovered for CPU replay
+16316 at `ef77ad011`. The detector uses a 45-degree observation angle,
+a 2.0166-degree polar acceptance, and a 0.00123904 sr solid angle.
+With seed 1 and eight histories, the replay reproduced 2,164,550 grid
+points from 50 eV to 966.2 keV and the historical e0 and e6 row counts
+(19,767 and 21,703). It used the first 20 reflections in production
+shell order. The historical 20-reflection list remains unverified.
+With the production reducer, e0 and e6 took 4.66 and 9.15 s on the first
+traversal of the eight histories (1.96x). On the reverse traversal, they
+took 4.09 and 7.51 s (1.83x). The cache-policy control used the same
+Fourier retry and padded type-2 grid with the small type-1 cache. All
+16 comparisons between cache policies were bitwise identical.
+The unrestricted-reflection joined and shard-sum comparison is tracked
+in [#1395](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1395).

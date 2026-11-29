@@ -76,9 +76,12 @@ scoring, including when a GPU is available in the coordinating process.
 
 - **Transport** is unchanged: CPU per-electron shards. They run on any worker,
   including a CPU-only one.
-- **The join** is submitted with the Dask resource `GPU=1`, so it needs a
-  worker started with `--resources GPU=1` (for example a #1386 GPU worker), and
-  scores the spectrum phase on that process's CuPy backend.
+- **Spectrum stages** use the Dask resource `GPU=1`. With the joined
+  reduction, one GPU worker scores the whole spectrum. With shard-sum,
+  GPU workers run plan, score and merge tasks on the configured device
+  backend. Start these workers with `--resources GPU=1` and the site's device
+  isolation. A distributed GPU profile selects one accelerator backend
+  for the run.
 - **No silent CPU fallback.** A GPU out-of-memory error raises instead of
   rescoring on CPU. A CPU-only process refuses the spectrum phase of a
   device-scored case before it starts.
@@ -139,6 +142,16 @@ axis and the selected set, not the grid record, whose speed-cache telemetry
 differs between processes. A rerun skips every published stage; the merge
 removes rows, spectra and plan unless `keep_shards=True`.
 
+**Default bandwidth extension (#1243, #1395).** If the merged audit refuses
+the default measured bandwidth, the merge publishes a successor plan keyed
+by the preceding plan's digest. The plan extends the axis from the merged
+audit and repeats automatic reflection selection on the retained histories.
+Each shard scores on the extended axis. The successor's digest keeps these
+spectra separate from those for the original axis. On resume, Dask uses
+the latest published plan and dispatches its missing spectra. Successful
+completion cleans up plans and spectra from both rounds unless
+`keep_shards=True`. An explicit measured bandwidth still raises its refusal.
+
 **Exactness.** Each shard commits one block, and the merge absorbs the
 partials in shard order exactly as a block scorer commits blocks. The result
 therefore equals live streamed scoring (`run_case_streamed`) with
@@ -193,15 +206,13 @@ order and stops at the first converged shell, so it cannot be precomputed per
 shard. Each pilot's yield is a sum over the held prefix shards, so the plan
 task scatters those shards to the workers once and, for every pilot, submits
 one `_selection_part` subtask per shard (`distributed.worker_client`,
-`runner/part_map.py`). It adds the results in shard order: the selected set
-and the plan are the in-process ones bit for bit. The continuum share of the
-net metric stays in the plan task, since shipping its BremsLib tables per call
-would cost more than it saves. A device-scored plan keeps the whole selection in
-process, because its seceded task would hold the `GPU` resource its subtasks wait for.
+`runner/part_map.py`). CPU plans distribute the lattice-share continuum
+yields over the same held shards. The results are summed in shard order,
+preserving the in-process plan bit for bit. A device-scored plan keeps
+selection in its own process and holds one GPU resource throughout.
 
 **Open (#1395).** The grid pass of a `line_grid_policy` axis still reads every
-shard in the plan task. A refused default measured bandwidth is not extended and
-rescored as the joined route does (#1243); the merge raises the refusal.
+shard in the plan task.
 
 ## What crosses the network
 
@@ -231,9 +242,9 @@ a read or publication, the worker reuses the completed case artifact.
 
 - Refused before staging (`refuse_unshardable`): the lockstep core (one
   generator across electrons; CPU `"auto"` resolves to it, so pin
-  `transport_core="per-electron"`), the CUDA transport core (GPU transport shards are out of scope;
-  `scoring="gpu"` moves only the join to a GPU), adaptive electron counts, secondary cascades, channeling, transition
-  radiation, photon transport, GDF beams, and observation directions.
+  `transport_core="per-electron"`), GPU transport, adaptive electron counts,
+  secondary cascades, channeling, transition radiation, photon transport,
+  GDF beams, and observation directions.
 - The equality is with the per-electron run, not the CPU default (lockstep),
   which is a different realization of the same distribution.
 - With the joined reduction the spectrum phase is serial at the join, so the
