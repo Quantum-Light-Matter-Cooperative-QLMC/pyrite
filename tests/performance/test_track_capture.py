@@ -138,7 +138,13 @@ def test_unserializable_or_unaccounted_physics_is_rejected(tmp_path, damage):
     else:
         row.pop("radiative")
     writer = TrackCapture(tmp_path / "tracks", 3, {}, 1_000_000)
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"invalid local primary IDs|invalid replay field|finite positive slab dimensions"
+            r"|exact unweighted incident population|coupled BremsLib transport identity"
+        ),
+    ):
         writer.append(row, 0, 3)
     assert not (writer.root / "capture.json").exists()
 
@@ -364,7 +370,7 @@ def test_replay_command_checks_identity_and_retains_raw_differences(tmp_path, mo
     output = tmp_path / "replay.json"
     monkeypatch.setattr(sys, "argv", ["replay_cone.py", str(root), "--output", str(output)])
     if damage:
-        with pytest.raises(ValueError, match="source|tables differ"):
+        with pytest.raises(ValueError, match=r"source differs|tables differ"):
             REPLAY["main"]()
         assert not output.exists()
         assert not output.with_suffix(".npz").exists()

@@ -106,7 +106,10 @@ def test_confirmation_forecast_has_margin_three_equal_repeats_and_half_budget(
     [(0, 1, 1), (-1, 1, 1), (1, 0, 1), (math.nan, 1, 1), (1, math.inf, 1), (1, 1, 0), (1, 1, True)],
 )
 def test_invalid_or_zero_uncertainty_is_not_a_count_forecast(values):
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match=r"positive finite pilot variance and allowance|positive integer multiplicity",
+    ):
         NS["confirmation_count"](*values)
 
 

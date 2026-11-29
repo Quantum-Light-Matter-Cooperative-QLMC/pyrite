@@ -62,7 +62,10 @@ def test_changed_plan_refused(tmp_path, damage):
         plan["requests"].append(copy.deepcopy(row))
     else:
         plan["baselines"][0]["request"]["code_version"] = "changed"
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match=r"exact pinned nested request|exactly one planned request|baseline request key mismatch",
+    ):
         RUNNER["admit"](plan, key)
 
 
@@ -97,7 +100,10 @@ def test_changed_muffin_tin_request_refused(damage):
             scene["native_keys"] = [k for k in scene["native_keys"] if k != row["baseline_key"]]
     else:
         row["request"]["model"]["mode"] = "free_atom"
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match=r"baseline request key mismatch|exact pinned nested request|planned scene composition|catalog elementary solid",
+    ):
         RUNNER["admit"](plan, row["key"])
 
 
@@ -139,7 +145,7 @@ def setup_run(tmp_path, monkeypatch):
         return SimpleNamespace(
             stdout="panel log",
             stderr="",
-            outputs={name: b"fresh raw panel" for name in kwargs["outputs"]},
+            outputs=dict.fromkeys(kwargs["outputs"], b"fresh raw panel"),
         )
 
     monkeypatch.setitem(main, "run_program", run_fake)
@@ -178,7 +184,7 @@ def test_success_retains_fresh_decks_raw_inputs_binary_and_exact_grid(tmp_path, 
 
 @pytest.mark.parametrize("failure", ["budget", "source", "panel", "angular", "build"])
 def test_failures_never_publish_completion(tmp_path, monkeypatch, failure):
-    plan, key, calls, main = setup_run(tmp_path, monkeypatch)
+    plan, key, _calls, main = setup_run(tmp_path, monkeypatch)
     out = tmp_path / "evidence"
     kwargs = {}
     if failure == "budget":

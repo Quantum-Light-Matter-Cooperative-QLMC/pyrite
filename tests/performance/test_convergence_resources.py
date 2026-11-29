@@ -240,7 +240,14 @@ def test_global_ceiling_is_checked_even_when_individual_rows_fit():
 def test_malformed_evidence_and_shrunk_multiplicity_fail(mutation):
     d, p = design(), pilot()
     mutation(d, p)
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match=(
+            r"declared planning seeds|unknown or duplicate pilot row|invalid pilot variance"
+            r"|paired forecasts need one replay population|invalid allocation or memory margin"
+            r"|invalid integer pilot histories|changed multiplicity|changed family alpha"
+        ),
+    ):
         plan(d, p)
 
 

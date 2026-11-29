@@ -62,7 +62,7 @@ def test_wrong_physics_is_not_an_energy_refinement(tmp_path):
     wrong = elastic(
         tmp_path / "wrong", nested_energy_grid([1000.0, 10000.0, 100000.0], 1), exchange_model=2
     )
-    with pytest.raises(ValueError, match="unused|request"):
+    with pytest.raises(ValueError, match=r"unused|request"):
         select_elastic_tables((native,), 1, [wrong.tables[0].path])
 
 
@@ -76,13 +76,15 @@ def test_changed_manifest_is_rejected_before_payload_admission(tmp_path):
 def test_changed_payload_is_rejected(tmp_path):
     native = elastic(tmp_path)
     np.savez(native.tables[0].path, energy_eV=[1.0, 2.0])
-    with pytest.raises(RuntimeError, match="corrupt|payload"):
+    with pytest.raises(RuntimeError, match=r"corrupt|payload"):
         checked_table(native.tables[0])
 
 
 @pytest.mark.parametrize("energies", [[0.0, 1.0], [2.0, 1.0], [1.0, float("nan")], [1.0]])
 def test_invalid_grids_never_produce_refinement(energies):
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError, match="energy grid must be finite, positive and strictly increasing"
+    ):
         nested_energy_grid(energies, 1)
 
 

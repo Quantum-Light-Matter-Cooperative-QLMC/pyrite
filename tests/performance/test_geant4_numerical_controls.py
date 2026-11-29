@@ -105,7 +105,10 @@ def test_step_controls_are_independent():
     ],
 )
 def test_invalid_controls_cannot_launch_a_sample(override):
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match=r"numerical controls must be finite|step fraction|bins per decade|MSC range factor",
+    ):
         controls(**override)
 
 

@@ -65,7 +65,7 @@ def audit_log(text, material, elastic="ss", expected=None):
         if not re.search(pattern, text):
             raise RuntimeError(f"missing bound: {pattern}")
     step = re.search(r"Step function for e\+-\s+(\(.*?\))", text).group(1)
-    effective = re.findall(r"^G4BENCH_NUMERICS (.+)$", text, re.M)
+    effective = re.findall(r"^G4BENCH_NUMERICS (.+)$", text, re.MULTILINE)
     if len(effective) != 1:
         raise RuntimeError("missing or duplicate effective numerical audit")
     numerics = {k: float(v) for k, v in re.findall(r"(\w+)=([^ ]+)", effective[0])}

@@ -110,7 +110,10 @@ def test_unqualified_pilot_records_refused(tmp_path, damage):
         np.savez_compressed(tmp_path / "nominal-301.npz", transmitted=np.zeros(200))
     else:
         paths.append(bench_record(tmp_path, "again", 301))
-    with pytest.raises(ValueError):
+    with pytest.raises(
+        ValueError,
+        match=r"one primitive control|not a design level|declared planning seeds|raw score hash mismatch|duplicate seed",
+    ):
         SUMMARY["summarize"](DESIGN, paths, tmp_path, IDS)
 
 
