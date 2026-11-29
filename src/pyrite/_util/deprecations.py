@@ -143,22 +143,6 @@ ROOT_API_REPLACEMENTS = {}
 BREM_INHERITANCE = "AdaptiveSampling brem stopping without brem_target_rse/brem_max_histories"
 
 API_DEPRECATIONS: dict[str, ApiDeprecation] = {
-    # #1162: the typed transport product and stable two-step scoring replace the
-    # untyped dict and the experimental #776 phase split.
-    "simulate_trajectories()[...]": _api_entry(
-        "simulate_trajectories()[...]", "Trajectories.segments[...]", since="0.35.0"
-    ),
-    "pyrite.phases.simulate_transport": _api_entry(
-        "pyrite.phases.simulate_transport",
-        "pyrite.transport.simulate_trajectories",
-        since="0.35.0",
-    ),
-    "pyrite.phases.score_spectra": _api_entry(
-        "pyrite.phases.score_spectra", "pyrite.score_spectra", since="0.35.0"
-    ),
-    "pyrite.phases.TransportedScene": _api_entry(
-        "pyrite.phases.TransportedScene", "pyrite.transport.Trajectories", since="0.35.0"
-    ),
     # #1242: "none" turns every optional non-boolean setting off (Physics
     # fields, profile/preset TOML and CLI values); pyrite._off_settings warns.
     '"off"': _api_entry('"off"', '"none"', since="0.36.0"),

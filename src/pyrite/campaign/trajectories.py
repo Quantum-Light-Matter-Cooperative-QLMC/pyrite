@@ -289,8 +289,7 @@ def case_transport_kwargs(case) -> dict[str, Any]:
 def scene_trajectories(scene, *, numerics=None, progress=None) -> Trajectories:
     """Transport a scalar-detector :class:`~pyrite.Scene` (keeps CUDA rows on device).
 
-    The scene-level form behind the deprecated ``pyrite.phases.simulate_transport``
-    and kernel tuning; ``progress`` receives ``SimulationProgress`` events.
+    Used by kernel tuning; ``progress`` receives ``SimulationProgress`` events.
     """
     from .._simulation_progress import SimulationProgress
     from ..detectors import PlanarDetector

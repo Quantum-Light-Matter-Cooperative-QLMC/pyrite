@@ -1,4 +1,4 @@
-"""Deprecated ``pyrite.phases`` transport/spectrum split (#776), now delegating (#1162)."""
+"""Progress events and the two-step transport and scoring workflow."""
 
 from dataclasses import replace
 
@@ -6,16 +6,15 @@ import numpy as np
 import pytest
 
 import pyrite.config as cfg
-from pyrite import Scene, api, simulate
+from pyrite import Scene, api, score_spectra, simulate
 from pyrite.beams import Beam, PointBunch, Spot
+from pyrite.campaign.trajectories import scene_trajectories as simulate_transport
 from pyrite.config import FixedSampling, Numerics
 from pyrite.detectors import Detector, PlanarDetector, PlanarPose
 from pyrite.geometry import Footprint, Slab
 from pyrite.montecarlo import runner
-from pyrite.phases import SimulationProgress, score_spectra, simulate_transport
+from pyrite.phases import SimulationProgress
 from pyrite.transport import Trajectories
-
-pytestmark = pytest.mark.filterwarnings("ignore:pyrite.phases:DeprecationWarning")
 
 
 @pytest.fixture(scope="module")
@@ -64,7 +63,7 @@ def test_spectral_chunks_rescore_without_transport(transported, monkeypatch):
 
     monkeypatch.setattr(runner, "_transport_case", forbidden)
     tuning = cfg.KernelTuning(cxr_chunk=3, brem_chunk=5)
-    result = score_spectra(transported, kernel_tuning=tuning)
+    result = score_spectra(transported, numerics=transported.numerics.with_kernel_tuning(tuning))
     assert result.provenance["numerics"].kernel_tuning == tuning
     assert (
         result.provenance["identity_digest"]
@@ -78,8 +77,8 @@ def test_spectral_chunks_rescore_without_transport(transported, monkeypatch):
 def test_transport_settings_are_fixed_by_the_transport(transported):
     changed = cfg.KernelTuning(transport=cfg.TransportKernelTuning(electron_batch=64))
     with pytest.raises(ValueError, match=r"kernel_tuning\.transport"):
-        score_spectra(transported, kernel_tuning=changed)
-    with pytest.raises(TypeError, match="simulate_transport"):
+        score_spectra(transported, numerics=transported.numerics.with_kernel_tuning(changed))
+    with pytest.raises(TypeError, match="Trajectories"):
         score_spectra(object())
 
 
@@ -110,12 +109,8 @@ def test_pixel_detectors_are_refused(scene, monkeypatch):
         simulate_transport(pixel)
 
 
-def test_phase_names_warn_and_delegate(scene):
+def test_removed_phase_names():
     import pyrite.phases as phases
 
-    with pytest.warns(DeprecationWarning, match="pyrite.transport.simulate_trajectories"):
-        transported = phases.simulate_transport(scene)
-    with pytest.warns(DeprecationWarning, match="pyrite.score_spectra"):
-        phases.score_spectra(transported)
-    with pytest.warns(DeprecationWarning, match="pyrite.transport.Trajectories"):
-        assert phases.TransportedScene is Trajectories
+    for name in ("simulate_transport", "score_spectra", "TransportedScene"):
+        assert not hasattr(phases, name)

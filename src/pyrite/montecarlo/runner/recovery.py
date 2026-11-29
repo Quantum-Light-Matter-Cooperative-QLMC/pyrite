@@ -308,7 +308,7 @@ def _rows_to_host(tp, owner, caught, error):
 
     The spectrum kernels then stage the host rows exactly as the host-segment
     transport path does, so spectra are unchanged. ``owner`` (the
-    :class:`~pyrite.phases.TransportedScene` transport) gets the same host
+    :class:`~pyrite.transport.Trajectories` transport) gets the same host
     rows, else its reference would keep the device rows alive.
     """
     from .. import runner
