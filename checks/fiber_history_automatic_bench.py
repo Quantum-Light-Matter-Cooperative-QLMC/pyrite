@@ -56,20 +56,29 @@ def build_case(a):
     scene = Scene(
         Beam(a.energy, transverse=Spot(), longitudinal=PointBunch()),
         Slab(
-            "hopg", a.thick_nm * 10, tilt_deg=a.tilt, tilt_azim_deg=a.tilt_azim,
-            mosaic=True, footprint=Footprint(5.0, 5.0),
+            "hopg",
+            a.thick_nm * 10,
+            tilt_deg=a.tilt,
+            tilt_azim_deg=a.tilt_azim,
+            mosaic=True,
+            footprint=Footprint(5.0, 5.0),
         ),
         Detector(observation_angle_deg=a.theta),
     )
     numerics = Numerics(
         sampling=AdaptiveSampling(
-            target_rse=a.rse, min_histories=a.min_histories, max_histories=a.max_histories,
-            observables=("cxr", "brem"), brem_target_rse=a.brem_rse,
-            brem_min_histories=a.brem_min, brem_max_histories=a.brem_max,
+            target_rse=a.rse,
+            min_histories=a.min_histories,
+            max_histories=a.max_histories,
+            observables=("cxr", "brem"),
+            brem_target_rse=a.brem_rse,
+            brem_min_histories=a.brem_min,
+            brem_max_histories=a.brem_max,
         ),
         cxr_reflections=CxrReflections(
             fiber=FiberAverage(
-                cutoff_invang=a.cutoff, azimuth_count=a.roll_nodes,
+                cutoff_invang=a.cutoff,
+                azimuth_count=a.roll_nodes,
                 reflection_batch_size=a.batch,
                 roll_sampling="quadrature" if a.arm == "quadrature" else "history",
             ),
@@ -96,6 +105,7 @@ def main():
     from pyrite._backend import BACKEND, REAL
     from pyrite.montecarlo.runner import cxr_grid
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
+    from pyrite.montecarlo.spectrum.cxr._history_geometry_gpu import history_geometry_route
 
     a = parse_args()
     case = build_case(a)
@@ -111,7 +121,10 @@ def main():
         patch.object(cxr_grid, "store_coordinates"),
     ):
         output = run_case_streamed(
-            case, a.block, transport_core=a.transport_core, checkpoint_dir=a.checkpoint_dir,
+            case,
+            a.block,
+            transport_core=a.transport_core,
+            checkpoint_dir=a.checkpoint_dir,
         )
     _sync()
     elapsed = perf_counter() - started
@@ -127,6 +140,7 @@ def main():
         "backend": BACKEND.name,
         "device": str(BACKEND.device),
         "dtype": np.dtype(REAL).name,
+        "history_geometry_route": history_geometry_route(),
         "wall_s": elapsed,
         "peak_rss_mib": _rss_mib(),
         "device_pool_mib_at_end": _device_pool_mib(),
@@ -145,13 +159,22 @@ def main():
     Path(str(a.output) + ".json").write_text(
         json.dumps(report, default=json_default, indent=2) + "\n"
     )
-    print(json.dumps({
-        "arm": a.arm, "wall_s": elapsed, "stop_reason": stats["stop_reason"],
-        "cxr_n": stats["realized_electrons"], "brem_n": stats["realized_electrons_brem"],
-        "cxr_rse": stats["statistics"]["cxr"]["relative_se"],
-        "brem_rse": stats["statistics"]["brem"]["relative_se"],
-        "line_points": report["line_points"],
-    }, default=json_default), flush=True)
+    print(
+        json.dumps(
+            {
+                "arm": a.arm,
+                "wall_s": elapsed,
+                "stop_reason": stats["stop_reason"],
+                "cxr_n": stats["realized_electrons"],
+                "brem_n": stats["realized_electrons_brem"],
+                "cxr_rse": stats["statistics"]["cxr"]["relative_se"],
+                "brem_rse": stats["statistics"]["brem"]["relative_se"],
+                "line_points": report["line_points"],
+            },
+            default=json_default,
+        ),
+        flush=True,
+    )
 
 
 if __name__ == "__main__":

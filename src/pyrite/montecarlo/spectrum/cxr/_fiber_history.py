@@ -254,9 +254,25 @@ def apply_history_tilt(g_rows, terms, *, xp):
     return g_rows + sin_a[:, None] * kg + one_minus_cos[:, None] * kkg
 
 
+def _history_geometry(g, c, s, n_hat, *, xp, fused, mosaic=None, terms=None):
+    if fused:
+        from ._history_geometry_gpu import fused_history_geometry
+
+        return fused_history_geometry(g, c, s, n_hat, mosaic=mosaic, terms=terms)
+    gh = roll_vectors(g, c, s, xp=xp, mosaic=mosaic)
+    if terms is not None:
+        gh = apply_history_tilt(gh, terms, xp=xp)
+    return gh, *polarization_rows(n_hat, gh, xp=xp)
+
+
 def _history_orientation_rows(st, c, s, *, xp):
     """Yield reflection index, invariant g², oriented history rows and weight."""
     from ....materials.crystal import reciprocal_g_vector
+    from ._history_geometry_gpu import history_geometry_route
+
+    fused = history_geometry_route() == "cuda-fused-v1"
+    # Upload the detector direction once, not once per reflection.
+    n_hat = xp.asarray(st.n_hat, dtype=np.float64) if fused else st.n_hat
 
     reflections = []
     for hkl in st.request.hkl_list:
@@ -276,8 +292,8 @@ def _history_orientation_rows(st, c, s, *, xp):
         for draw in range(sampled.draws):
             terms = tilt_terms(sampled.tilts[:, draw, :], xp=xp)
             for i, (g, g2) in enumerate(reflections):
-                gh = roll_vectors(g, c, s, xp=xp)
-                yield i, g2, apply_history_tilt(gh, terms, xp=xp), 1.0 / sampled.draws
+                geometry = _history_geometry(g, c, s, n_hat, xp=xp, fused=fused, terms=terms)
+                yield i, g2, geometry, 1.0 / sampled.draws
         return
     orientations = ((None, 1.0),) if st.mosaic_quad is None else st.mosaic_quad
     orientations = tuple(
@@ -286,7 +302,8 @@ def _history_orientation_rows(st, c, s, *, xp):
     # Keep the existing deterministic accumulation order unchanged.
     for i, (g, g2) in enumerate(reflections):
         for mosaic, weight in orientations:
-            yield i, g2, roll_vectors(g, c, s, xp=xp, mosaic=mosaic), weight
+            geometry = _history_geometry(g, c, s, n_hat, xp=xp, fused=fused, mosaic=mosaic)
+            yield i, g2, geometry, weight
 
 
 def accumulate_history_rolls(st, tables, accumulate_reflection, mu_tables):
@@ -305,9 +322,8 @@ def accumulate_history_rolls(st, tables, accumulate_reflection, mu_tables):
         return
     c, s = xp.cos(rolls), xp.sin(rolls)
     chi_re, chi_im, u_re, u_im = tables
-    for i, g2, gh, weight in _history_orientation_rows(st, c, s, xp=xp):
-        es, ep = polarization_rows(st.n_hat, gh, xp=xp)
-        G, ES, EP = (a.astype(REAL, copy=False)[rows] for a in (gh, es, ep))
+    for i, g2, geometry, weight in _history_orientation_rows(st, c, s, xp=xp):
+        G, ES, EP = (a.astype(REAL, copy=False)[rows] for a in geometry)
         accumulate_reflection(
             st,
             G,

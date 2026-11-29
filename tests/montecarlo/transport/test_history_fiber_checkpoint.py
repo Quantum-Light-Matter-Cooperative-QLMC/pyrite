@@ -12,7 +12,9 @@ from tests.montecarlo.runner.test_fiber_adaptive_1503 import _case, _precision
 
 @pytest.mark.slow
 @pytest.mark.parametrize("joint", [False, True], ids=["roll", "joint"])
-@pytest.mark.parametrize("phase_to_interrupt", ["stopping", "grid", "scoring", "spacing refinement"])
+@pytest.mark.parametrize(
+    "phase_to_interrupt", ["stopping", "grid", "scoring", "spacing refinement"]
+)
 def test_history_fiber_restart(monkeypatch, tmp_path, joint, phase_to_interrupt):
     """A resumed prefix must keep the orientations, stopping decisions and grid."""
     case = dict(_case(_precision(), history=True, joint=joint, auto_grid=True))
