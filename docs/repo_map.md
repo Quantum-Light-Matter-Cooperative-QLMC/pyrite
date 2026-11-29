@@ -258,7 +258,6 @@ Edges (importer -> imported):
   p6 -> p1
   p6 -> p11
   p6 -> p14
-  p6 -> p15
   p6 -> p16
   p6 -> p17
   p6 -> p20
