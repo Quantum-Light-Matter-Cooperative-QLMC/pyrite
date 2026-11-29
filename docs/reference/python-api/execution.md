@@ -38,3 +38,18 @@ report = warm_cache("minimal")
 for case in report["cases"]:
     print(case["case"], case["status"])
 ```
+
+## Experimental history-sharded execution
+
+These interfaces split a case into history shards. See the
+[cluster execution reference](../cluster-execution.md) for configuration and
+mixed-GPU limitations.
+
+```{eval-rst}
+.. autosummary::
+   :toctree: ../../_autosummary
+   :nosignatures:
+
+   pyrite.execution.dask_shards.ShardedDaskExecutor
+   pyrite.execution.shards.ShardPolicy
+```

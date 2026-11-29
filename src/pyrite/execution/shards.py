@@ -48,7 +48,9 @@ class ShardPolicy:
     case artifact is published (default: delete them). ``scoring`` is the
     join's spectrum backend: ``"cpu"`` (default) or ``"gpu"``, which scores on
     a Dask worker advertising the ``GPU`` resource and gives the cases a
-    distinct, device-scored realization identity. ``reduction="shard-sum"``
+    distinct, device-scored realization identity. ``"mixed-gpu"`` requires
+    shard-sum and an existing scheduler with FP64 CUDA and ROCm workers.
+    ``reduction="shard-sum"``
     (#1395) scores every shard on its own worker against one frozen plan and
     adds the spectra in shard order instead of scoring the joined population;
     its realization records ``shard_electrons``.
@@ -70,10 +72,12 @@ class ShardPolicy:
                 raise ValueError(f"{field} must be a positive integer")
         if self.transport_core != "per-electron":
             raise ValueError("history shards run on transport_core='per-electron' only")
-        if self.scoring not in ("cpu", "gpu"):
-            raise ValueError("ShardPolicy.scoring must be 'cpu' or 'gpu'")
+        if self.scoring not in ("cpu", "gpu", "mixed-gpu"):
+            raise ValueError("ShardPolicy.scoring must be 'cpu', 'gpu', or 'mixed-gpu'")
         if self.reduction not in ("joined", "shard-sum"):
             raise ValueError("ShardPolicy.reduction must be 'joined' or 'shard-sum'")
+        if self.scoring == "mixed-gpu" and self.reduction != "shard-sum":
+            raise ValueError("ShardPolicy.scoring='mixed-gpu' requires reduction='shard-sum'")
 
 
 def shard_content_key(case_key: str, start: int, stop: int, transport_core: str) -> str:

@@ -395,6 +395,66 @@ GPU. For several GPUs per node, start
 existing-scheduler mode. PyRITE runs the existing single-GPU numerical path
 in each GPU task, without an outer multiprocessing pool.
 
+### Mixed CUDA and ROCm history shards
+
+The experimental Python `ShardedDaskExecutor` supports one case across both
+GPU vendors when using an existing scheduler. Start one worker in each GPU
+allocation from the same PyRITE revision, with one visible device per process.
+Use the NVIDIA Pixi environment on the CUDA node and the AMD environment on the
+ROCm node. The scheduler, workers and coordinator need a common artifact
+directory on shared storage.
+
+<!-- verify: skip (site-side Dask worker launch) -->
+```bash
+# Each line runs in its own GPU allocation.
+PYRITE_MC_BACKEND=cuda PYRITE_FP64=1 pixi run --locked -e runtime-nvidia \
+  dask worker --scheduler-file /shared/dask/scheduler.json --nthreads 1 \
+    --resources "GPU=1 PYRITE_CUDA=1"
+PYRITE_MC_BACKEND=rocm PYRITE_FP64=1 pixi run --locked -e runtime-amd \
+  dask worker --scheduler-file /shared/dask/scheduler.json --nthreads 1 \
+    --resources "GPU=1 PYRITE_ROCM=1"
+```
+
+```python
+from pyrite.api import source_content_key_fn
+from pyrite.execution import CaseArtifactStore, DaskConfig
+from pyrite.execution.dask_shards import ShardedDaskExecutor
+from pyrite.execution.shards import ShardPolicy
+
+executor = ShardedDaskExecutor(
+    CaseArtifactStore("/shared/run/artifacts"),
+    source_content_key_fn(),
+    config=DaskConfig(cluster="existing", scheduler_file="/shared/dask/scheduler.json"),
+    sharding=ShardPolicy(shard_electrons=4, scoring="mixed-gpu", reduction="shard-sum"),
+)
+refs = executor.execute(cases)
+```
+
+Transport stays on the CPU. CUDA workers build the scoring plan and merge
+partials in range order. Score shards alternate CUDA, ROCm, CUDA and so on,
+with the same assignment on retries and resumes. A case needs at least two
+shards to score on both vendors. Each scoring task checks its actual backend,
+FP64 mode and visible device count before doing work. Both worker pools must
+be connected before the run and available for its duration.
+
+Mixed scoring has its own case identity, including the shard size. Keep the
+same worker software and device models when resuming a run.
+
+Run the opt-in hardware check from the coordinator with both worker pools
+connected. It compares a fixed-seed physical case on CUDA, ROCm and mixed
+workers using the same shard ranges and explicit grids. It requires equal
+axes and plan digests, finite spectra, and peak-normalized differences at
+most `1e-5` for bin-mean lines and `1e-10` for continuum and characteristic
+spectra. These thresholds apply to the parity fixture.
+
+<!-- verify: skip (hardware parity test, not a pyrite CLI invocation) -->
+```bash
+PYRITE_MIXED_GPU_SCHEDULER_FILE=/shared/dask/scheduler.json \
+PYRITE_MIXED_GPU_ARTIFACT_ROOT=/shared/run \
+  pixi run --locked test --slow \
+    tests/execution/test_dask_mixed_gpu.py::test_cuda_rocm_shard_scoring_parity
+```
+
 ### Site checklist
 
 - **Account and QoS limits:** `sacctmgr -nP show assoc user=$USER format=account,qos`,

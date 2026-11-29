@@ -1,4 +1,4 @@
-"""Dask execution of history-sharded cases (#1387, experimental, CPU only).
+"""Dask execution of CPU history shards with host or device spectrum scoring.
 
 :class:`ShardedDaskExecutor` (a :class:`.dask.DaskExecutor` with a
 :class:`.shards.ShardPolicy`) runs each case
@@ -24,7 +24,8 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
-from .artifacts import ArtifactIntegrityError, CaseArtifactStore
+from . import _dask_gpu
+from .artifacts import ArtifactIntegrityError, CaseArtifactRef, CaseArtifactStore
 from .dask import DaskExecutor, single_native_thread
 from .inspection import run_provenance
 from .shards import (
@@ -72,6 +73,14 @@ class ShardedDaskExecutor(DaskExecutor):
     def execute(self, cases: Sequence[Any], *, callback=None, **options: Any) -> list[Any]:
         self._validate_options(options)
         return execute_sharded(self, cases, callback=callback, **options)
+
+    def _validate_configuration(self) -> None:
+        if self.sharding.scoring == "mixed-gpu":
+            if self.config.cluster != "existing":
+                raise ValueError("mixed-gpu scoring requires cluster='existing'")
+            if self.resources.gpu_count:
+                raise ValueError("mixed-gpu uses the existing worker pools; leave gpu_count unset")
+        super()._validate_configuration()
 
 
 def _staged(run_dir: str, case_index: int) -> tuple[dict[str, Any], dict[str, Any]]:
@@ -192,6 +201,12 @@ def _spectrum_keys(entry, digest):
     return [shard_spectrum_key(entry["content_key"], *span, digest) for span in entry["ranges"]]
 
 
+def _prepare_shard_paths(store, material, keys):
+    """Create shared directories before workers can race at first publication."""
+    for directory in {store.path_for(material, key).parent for key in keys}:
+        directory.mkdir(parents=True, exist_ok=True)
+
+
 @_guarded
 def _plan_stage(plan, entry):
     """Dask task (#1395): freeze the case's line axis and reflection selection from its shards."""
@@ -201,12 +216,14 @@ def _plan_stage(plan, entry):
     if prior is not None:
         return asdict(prior)
 
+    _require_mixed_backend(plan)
     from ..montecarlo.runner.shard_scoring import resolve_shard_plan, scoring_scope
 
     with single_native_thread(), scoring_scope(case):
         frozen = resolve_shard_plan(
             case, _shard_reader(store, material, entry), distribute=_distribution(plan, case)
         )
+    _prepare_shard_paths(store, material, _spectrum_keys(entry, frozen.digest))
     return asdict(store.publish(material, entry["plan_key"], {"plan": frozen}))
 
 
@@ -221,9 +238,14 @@ def _shard_reader(store, material, entry):
 def _distribution(plan, case):
     # A device-scored plan keeps the selection in process: its seceded task
     # would hold the GPU resource its subtasks wait for.
-    if plan["transport_realization"].get("scoring", "cpu") == "gpu":
+    if plan["transport_realization"].get("scoring", "cpu") != "cpu":
         return None
     return lambda held: _scattered_selection(case, held)
+
+
+def _require_mixed_backend(plan, shard_index=None):
+    if plan["transport_realization"].get("scoring") == "mixed-gpu":
+        _dask_gpu.require_worker_backend(_dask_gpu.shard_backend(shard_index))
 
 
 @contextmanager
@@ -275,6 +297,7 @@ def _score_stage(plan, entry, shard_index):
     if prior is not None:
         return asdict(prior)
 
+    _require_mixed_backend(plan, shard_index)
     from ..montecarlo.runner.shard_scoring import score_history_shard, scoring_scope
 
     rows = _load_one(store, material, entry["shard_keys"][shard_index])
@@ -304,6 +327,7 @@ def _merge_stage(run_dir: str, case_index: int) -> dict[str, Any]:
 
 
 def _merge_or_extend(plan, entry, store, material):
+    _require_mixed_backend(plan)
     from .._cxr_grid_policy import CxrGridToleranceError
     from ..montecarlo.runner.shard_scoring import (
         extend_shard_plan,
@@ -336,6 +360,7 @@ def _merge_or_extend(plan, entry, store, material):
                     refusal,
                     distribute=_distribution(plan, case),
                 )
+                _prepare_shard_paths(store, material, _spectrum_keys(entry, extended.digest))
                 store.publish(material, successor, {"plan": extended})
             return None
     return CaseArtifactStore(plan["artifact_root"]).publish(material, entry["content_key"], out)
@@ -489,6 +514,8 @@ def execute_sharded(executor, cases: Sequence[Any], *, callback=None, **options:
         if managed:
             executor._client, cluster = executor._open_client()
         pending = _submit(executor, cases, entries, results, callback, options)
+        if pending.ready and executor.sharding.scoring == "mixed-gpu":
+            _dask_gpu.require_worker_pools(executor._client)
         _collect(executor, run_dir, pending, cases, keys, results, callback, options)
         state = "completed"
         return results
@@ -504,10 +531,7 @@ def execute_sharded(executor, cases: Sequence[Any], *, callback=None, **options:
             cluster.close()
 
 
-def _deliver(executor, index, case, key, results, callback, options) -> None:
-    ref = executor.store.reference(case["crystal"], key)
-    if ref is None:
-        raise RuntimeError(f"case {index}: join finished without a published artifact")
+def _deliver(executor, index, case, key, ref, results, callback, options) -> None:
     executor.store.load(ref, expected_material=case["crystal"], expected_content_key=key)
     if callback is not None:
         callback(index, case, ref)
@@ -554,8 +578,9 @@ def _submit(executor, cases, entries, results, callback, options) -> _PendingSha
     seen = {}
     for entry, case in zip(entries, cases, strict=True):
         index, material = entry["index"], case["crystal"]
-        if executor.store.reference(material, entry["content_key"]) is not None:
-            _deliver(executor, index, case, entry["content_key"], results, callback, options)
+        ref = executor.store.reference(material, entry["content_key"])
+        if ref is not None:
+            _deliver(executor, index, case, entry["content_key"], ref, results, callback, options)
             continue
         identity = (material, entry["content_key"])
         if identity in seen:
@@ -564,11 +589,16 @@ def _submit(executor, cases, entries, results, callback, options) -> _PendingSha
         try:
             missing = _missing_shards(shards, material, entry["shard_keys"])
         except (ArtifactIntegrityError, OSError):
-            if executor.store.reference(material, entry["content_key"]) is None:
+            ref = executor.store.reference(material, entry["content_key"])
+            if ref is None:
                 raise
-            _deliver(executor, index, case, entry["content_key"], results, callback, options)
+            _deliver(executor, index, case, entry["content_key"], ref, results, callback, options)
             continue
         seen[identity] = index
+        executor.store.path_for(material, entry["content_key"]).parent.mkdir(
+            parents=True, exist_ok=True
+        )
+        _prepare_shard_paths(shards, material, (entry["shard_keys"][i] for i in missing))
         pending.consumers[index] = [index]
         pending.shards[index] = len(entry["shard_keys"])
         pending.remaining[index] = len(missing)
@@ -588,9 +618,9 @@ def _resume_after_transport(pending, store, material, entry, index):
         return
     digest = _frozen_plan(store, material, entry).digest
     keys = _spectrum_keys(entry, digest)
-    pending.scores(
-        index, [i for i, key in enumerate(keys) if store.reference(material, key) is None]
-    )
+    missing = [i for i, key in enumerate(keys) if store.reference(material, key) is None]
+    _prepare_shard_paths(store, material, (keys[i] for i in missing))
+    pending.scores(index, missing)
 
 
 def _missing_shards(store, material, keys):
@@ -604,9 +634,14 @@ def _missing_shards(store, material, keys):
     return missing
 
 
-def _task_resources(executor, stage):
-    """Device-scored stages need a worker advertising ``GPU``; transport shards run anywhere."""
-    return {"GPU": 1} if stage != "transport" and executor.sharding.scoring == "gpu" else None
+def _task_resources(executor, stage, shard_index=None):
+    """Transport can run anywhere. Mixed scoring pins every GPU stage to a vendor."""
+    scoring = executor.sharding.scoring
+    if stage == "transport" or scoring == "cpu":
+        return None
+    if scoring == "mixed-gpu":
+        return _dask_gpu.worker_resources(_dask_gpu.shard_backend(shard_index))
+    return {"GPU": 1}
 
 
 def _stage_task(executor, stage):
@@ -638,7 +673,7 @@ def _completed_tasks(executor, run_dir, pending):
                         *args,
                         pure=False,
                         retries=executor.retry_policy.max_attempts - 1,
-                        resources=_task_resources(executor, stage),
+                        resources=_task_resources(executor, stage, shard),
                     )
                     active[future] = (index, stage, shard)
                     executor._futures.append(future)
@@ -673,12 +708,16 @@ def _collect(executor, run_dir, pending, cases, keys, results, callback, options
                     continue
                 pending.succeeded(index, stage, shard)
                 if stage == "join":
+                    # The worker has committed the receipt. A second lookup can
+                    # still see a cached negative entry on a shared filesystem.
+                    ref = CaseArtifactRef(**outcome)
                     for consumer in pending.consumers[index]:
                         _deliver(
                             executor,
                             consumer,
                             cases[consumer],
                             keys[consumer],
+                            ref,
                             results,
                             callback,
                             options,

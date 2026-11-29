@@ -12,7 +12,7 @@ _SCHEMA = "pyrite.transport-realization.v1"
 #: original v1 record and stays implicit, so its serialized form and every
 #: identity derived from it are unchanged; ``"gpu"`` scores on the process's
 #: CuPy backend and is recorded, giving a distinct case identity.
-_SCORING = ("cpu", "gpu")
+_SCORING = ("cpu", "gpu", "mixed-gpu")
 #: Spectrum reductions (#1395). ``"joined"`` scores the joined population once
 #: and stays implicit; ``"shard-sum"`` scores each ``shard_electrons`` history
 #: shard against one frozen plan and adds the spectra in shard order. It is
@@ -27,7 +27,9 @@ class TransportRealization(Mapping[str, str | int]):
 
     ``scoring`` names the spectrum-phase backend: ``"cpu"`` (default, implicit
     in the mapping) or ``"gpu"`` (recorded; device-scored results are exact
-    only against device-scored runs on the same device).
+    only against device-scored runs on the same device). ``"mixed-gpu"``
+    records FP64 CUDA planning and merging with alternating CUDA and ROCm
+    score shards.
 
     ``reduction`` names how spectra are reduced (#1395): ``"joined"``
     (default, implicit) or ``"shard-sum"``, which scores every
@@ -52,6 +54,8 @@ class TransportRealization(Mapping[str, str | int]):
             raise ValueError(f"transport_realization reduction must be one of {_REDUCTIONS}")
         size = self.shard_electrons
         if self.reduction == "joined":
+            if self.scoring == "mixed-gpu":
+                raise ValueError("mixed-gpu scoring requires reduction='shard-sum'")
             if size is not None:
                 raise ValueError("shard_electrons belongs to reduction='shard-sum' only")
         elif isinstance(size, bool) or not isinstance(size, int) or size < 1:
@@ -136,7 +140,7 @@ def case_scoring(case: Mapping[str, Any]) -> str | None:
 def scoring_scope(scoring: str):
     """Run the spectrum phase on the backend a realization requires.
 
-    ``"cpu"`` switches every spectrum binding to NumPy. ``"gpu"`` keeps the
+    ``"cpu"`` switches every spectrum binding to NumPy. Device scoring keeps the
     process's device backend and disables the out-of-memory CPU rescoring
     fallback, which would change the numbers; transport (CPU per-electron)
     still runs in a CPU-only process, and :func:`require_scoring_backend`
@@ -154,12 +158,13 @@ def scoring_scope(scoring: str):
 
 
 def require_scoring_backend(case: Mapping[str, Any]) -> None:
-    """Refuse to score a ``scoring="gpu"`` case outside a GPU process."""
+    """Refuse device scoring outside a GPU process."""
     from .runner.chunking import _RESOURCE_POLICY
 
-    if case_scoring(case) == "gpu" and not _RESOURCE_POLICY.gpu:
+    scoring = case_scoring(case)
+    if scoring in ("gpu", "mixed-gpu") and not _RESOURCE_POLICY.gpu:
         raise ValueError(
-            "transport_realization scoring='gpu' needs a GPU process (PYRITE_MC_BACKEND=cuda)"
+            f"transport_realization scoring={scoring!r} needs a GPU process (CUDA or ROCm)"
         )
 
 
