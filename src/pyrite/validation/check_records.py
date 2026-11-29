@@ -13,6 +13,7 @@ SCHEMA_REVISION = 1
 Verdict = Literal["pass", "fail", "skip"]
 
 CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
+    "checks/cleo/figure_2.py": (),  # #1041 plots archived measurements only
     "checks/code_duplication.py": (),  # #1467 code-health report, no physics claim
     "checks/geant4_performance/generate_convergence_table.py": (),  # #1041 retained generation only
     "checks/geant4_performance/prepare_convergence_resources.py": (),  # #1041 planning only

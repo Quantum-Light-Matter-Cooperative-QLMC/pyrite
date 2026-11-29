@@ -1,0 +1,144 @@
+{
+  "source_revision": "ece806d76bd5097871adb28ca8fb88949f680eac",
+  "jobs": {
+    "cpu": 15991,
+    "gpu": 15990
+  },
+  "cpu": "AMD Ryzen 9 9950X3D, 8 threads",
+  "gpu": "NVIDIA GeForce RTX 5080",
+  "protocol": "PyRITE FP64 single scattering, discrete scoring, nominal layout, warm_request wall seconds on separate hosts. Raw JSON record hashes retained per pair.",
+  "timing": [
+    {
+      "scene": "si-300keV-100um",
+      "seed": 301,
+      "histories": 20000,
+      "warmup_histories": 20000,
+      "cpu_warm_request_s": 9.059675202704966,
+      "gpu_warm_request_s": 1.9305679579265416,
+      "max_paired_transmitted_energy_difference_keV": 3.5929303976445226E-10,
+      "cpu_record_sha256": "24c8624a26cdd7c622091e5d4b217735cdfc5ad430fba9426033958c4a85df6a",
+      "gpu_record_sha256": "61548316d443719250ee3bb041767da1ab95d625129f9b6cb56da60748971222"
+    },
+    {
+      "scene": "si-300keV-100um",
+      "seed": 302,
+      "histories": 20000,
+      "warmup_histories": 20000,
+      "cpu_warm_request_s": 9.055226621218026,
+      "gpu_warm_request_s": 1.9457891201600432,
+      "max_paired_transmitted_energy_difference_keV": 1.8536283619141614E-10,
+      "cpu_record_sha256": "e5c7030a888409091e39e4f35ede1825e66c5bd79ea2233e9c5d9d994ed5e8ad",
+      "gpu_record_sha256": "8fafd44914e9f9daf85ffe0e127c893edc9a80100faa6ab90fb87278c5949fe9"
+    },
+    {
+      "scene": "si-1MeV-1mm",
+      "seed": 301,
+      "histories": 20000,
+      "warmup_histories": 8121,
+      "cpu_warm_request_s": 62.55135558359325,
+      "gpu_warm_request_s": 12.993200785946101,
+      "max_paired_transmitted_energy_difference_keV": 4.943785825162195E-9,
+      "cpu_record_sha256": "9c9cf128bbdcdfe38f2398b123543cad82b5a30997caed3f53e884d4cec4d0ae",
+      "gpu_record_sha256": "7e592128fd36059ab697c5caf9b4b787c0c32bafeec97d24a2d13843fa9cd656"
+    },
+    {
+      "scene": "si-1MeV-1mm",
+      "seed": 302,
+      "histories": 20000,
+      "warmup_histories": 8121,
+      "cpu_warm_request_s": 62.498712317086756,
+      "gpu_warm_request_s": 12.723572342656553,
+      "max_paired_transmitted_energy_difference_keV": 4.296339284337591E-9,
+      "cpu_record_sha256": "5344562411fa3983103558264559547baf4646f3ccbd4409b7181c5f968b0a23",
+      "gpu_record_sha256": "b46c3014de80088ed4aad551c476b2ae618fb256bac58e5fbbe4cd0877035cbc"
+    },
+    {
+      "scene": "si-3MeV-1mm",
+      "seed": 301,
+      "histories": 20000,
+      "warmup_histories": 11657,
+      "cpu_warm_request_s": 58.74140388518572,
+      "gpu_warm_request_s": 11.296734328381717,
+      "max_paired_transmitted_energy_difference_keV": 4.0021404856815934E-8,
+      "cpu_record_sha256": "e20dc6ebc204c30a4f3b7c999f8979d32e2ab0ac39e691c3540cf0be58732081",
+      "gpu_record_sha256": "274a0db022ea9208bcd31cd0c9e833978796ac040cfe2169018a26e78379eaca"
+    },
+    {
+      "scene": "si-3MeV-1mm",
+      "seed": 302,
+      "histories": 20000,
+      "warmup_histories": 11657,
+      "cpu_warm_request_s": 58.41314921528101,
+      "gpu_warm_request_s": 11.457282972987741,
+      "max_paired_transmitted_energy_difference_keV": 1.7871116142487153E-8,
+      "cpu_record_sha256": "b6eaa0a93780ca8694ba887abd77238f32a7172d39fd4990dc162c5c3c411e22",
+      "gpu_record_sha256": "7af1ef9cd826d797967a0c5ac35113cfb1599bb71c8c81867eea857c142a5a9a"
+    },
+    {
+      "scene": "w-300keV-10um",
+      "seed": 301,
+      "histories": 20000,
+      "warmup_histories": 20000,
+      "cpu_warm_request_s": 17.550168833695352,
+      "gpu_warm_request_s": 3.8839476983994246,
+      "max_paired_transmitted_energy_difference_keV": 3.5296920941618737E-10,
+      "cpu_record_sha256": "b4be14501b669e2b3582f8420743516ba0074ccaebdf39d3d847afb8bee623e6",
+      "gpu_record_sha256": "a542bb39e45e9c2ab9949f4dd906979b1cd2168fa3729cdbf8c24619548c5dac"
+    },
+    {
+      "scene": "w-300keV-10um",
+      "seed": 302,
+      "histories": 20000,
+      "warmup_histories": 20000,
+      "cpu_warm_request_s": 17.733261428773403,
+      "gpu_warm_request_s": 3.7053304412402213,
+      "max_paired_transmitted_energy_difference_keV": 1.7928414308698848E-10,
+      "cpu_record_sha256": "4f63d4331b7dcde535d5043f8aa7341c3e25635d0f59a31182ebeff6e6c45b86",
+      "gpu_record_sha256": "05a328e2e306e974cfedb24834b80cee89c92035447983cada50fb3e4d50290e"
+    },
+    {
+      "scene": "w-1MeV-100um",
+      "seed": 301,
+      "histories": 20000,
+      "warmup_histories": 4210,
+      "cpu_warm_request_s": 165.76180406287313,
+      "gpu_warm_request_s": 31.970512988977134,
+      "max_paired_transmitted_energy_difference_keV": 3.0782416615693364E-9,
+      "cpu_record_sha256": "a6275a11bbbdac51be7759ba577399e8706369e34bc53b986bb7884626ca2926",
+      "gpu_record_sha256": "03c97a14c28b651e0830c3b5c3ae8cfbcc17662151f54e1a3237d2860636f388"
+    },
+    {
+      "scene": "w-1MeV-100um",
+      "seed": 302,
+      "histories": 20000,
+      "warmup_histories": 4210,
+      "cpu_warm_request_s": 166.01587906014174,
+      "gpu_warm_request_s": 31.964971975889057,
+      "max_paired_transmitted_energy_difference_keV": 4.7920991619321285E-9,
+      "cpu_record_sha256": "d2528019865f43c9bed289e11dcdcbd716203160ae74a96e2c3c3f315cb93570",
+      "gpu_record_sha256": "c365ba661abb275b11e8379d1203ca570324a42f724069cf53bebe7f5e98fbd3"
+    },
+    {
+      "scene": "w-3MeV-100um",
+      "seed": 301,
+      "histories": 20000,
+      "warmup_histories": 7692,
+      "cpu_warm_request_s": 98.68489938508719,
+      "gpu_warm_request_s": 21.898637541104108,
+      "max_paired_transmitted_energy_difference_keV": 4.5986325858393684E-8,
+      "cpu_record_sha256": "caf80c6abc6f145e9f23d12c32d058d3739da42d05ff9fb8b9a35faf169508ba",
+      "gpu_record_sha256": "966ac0123689d996a49e019e15e9f001e4559b144277d5f151543dcc77b6e6c7"
+    },
+    {
+      "scene": "w-3MeV-100um",
+      "seed": 302,
+      "histories": 20000,
+      "warmup_histories": 7692,
+      "cpu_warm_request_s": 100.0567313330248,
+      "gpu_warm_request_s": 22.19260787172243,
+      "max_paired_transmitted_energy_difference_keV": 3.853369889839087E-8,
+      "cpu_record_sha256": "7ba4ebcd9943c6b27d8548838c850cc0fcf04d40be02205d4e912e8371244c4e",
+      "gpu_record_sha256": "464e469e3127721e3c170b4d337c1c10425e869e988de71f0819be445f072ae7"
+    }
+  ]
+}

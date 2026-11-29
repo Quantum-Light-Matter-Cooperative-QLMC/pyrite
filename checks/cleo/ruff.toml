@@ -1,0 +1,10 @@
+# Marimo cell returns and final expressions are reactive wiring.
+extend = "../../ruff.toml"
+src = ["../..", "../../src"]
+
+[lint]
+fixable = []
+unfixable = ["ALL"]
+
+[lint.extend-per-file-ignores]
+"figure_2.py" = ["B018", "RUF059", "RUF100", "SIM117"]
