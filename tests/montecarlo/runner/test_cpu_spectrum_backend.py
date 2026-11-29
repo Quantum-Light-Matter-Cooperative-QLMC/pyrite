@@ -4,21 +4,42 @@ import numpy as np
 import pytest
 
 from pyrite.montecarlo.runner.chunking import _cpu_spectrum_backend
-from pyrite.montecarlo.spectrum.cxr import _kernels, _position_twins
+from pyrite.montecarlo.spectrum.cxr import (
+    _history_batch,
+    _history_geometry_gpu,
+    _history_tuning,
+    _kernels,
+    _position_twins,
+)
 
 
 def test_cpu_context_switches_leaf_staging_and_restores_on_error(monkeypatch):
+    from types import SimpleNamespace
+
     device = object()
+    backend = SimpleNamespace(name="cuda")
     monkeypatch.setattr(_kernels, "xp", device)
     monkeypatch.setattr(_position_twins, "xp", device)
+    monkeypatch.setattr(_history_batch, "xp", device)
+    monkeypatch.setattr(_history_geometry_gpu, "BACKEND", backend)
+    monkeypatch.setattr(_history_tuning, "BACKEND", backend)
+    monkeypatch.setenv("PYRITE_FUSED_HISTORY_GEOMETRY", "1")
+    monkeypatch.setenv("PYRITE_HISTORY_GPU_STAGE", "batch")
+    monkeypatch.setenv("PYRITE_HISTORY_MANY_BANDS", "1")
+    assert _history_geometry_gpu.history_stage_route() == "cuda-fused-batch-v1"
     row = np.arange(9, dtype=np.float64).reshape(3, 3)
     with pytest.raises(RuntimeError, match="restore"), _cpu_spectrum_backend():  # noqa: PT012 - the raise exercises the context manager's exit path
+        assert _history_batch.xp is np
+        assert _history_tuning.history_execution_identity() == "reference"
         with _kernels._RowStager() as stage:
             np.testing.assert_array_equal(stage(row), row)
             np.testing.assert_array_equal(_position_twins.stage_row("r_mid_f64", row, stage), row)
         raise RuntimeError("restore")
     assert _kernels.xp is device
     assert _position_twins.xp is device
+    assert _history_batch.xp is device
+    assert _history_geometry_gpu.BACKEND is backend
+    assert _history_tuning.BACKEND is backend
 
 
 def test_backend_binding_inventory_and_module_scope():
