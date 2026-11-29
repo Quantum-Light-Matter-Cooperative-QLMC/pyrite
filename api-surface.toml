@@ -75,7 +75,7 @@ photon_energies = { target = "pyrite.materials.emission:photon_energies", status
 simulate = { target = "pyrite.api:simulate", status = "stable", domain = "simulation", root_role = "core" }
 # #1162: second step of the stable two-step workflow; scores a Trajectories
 # without transporting and returns the Result simulate would. Absorbs the
-# experimental pyrite.phases.score_spectra (now a deprecated alias).
+# former experimental phase scoring interface.
 score_spectra = { target = "pyrite.scoring:score_spectra", status = "stable", domain = "simulation", root_role = "core" }
 
 # Supported subpackage spellings are opt-in. Unlisted legacy package imports
@@ -591,9 +591,6 @@ KernelPhaseResult = { target = "pyrite.optimization.kernel_tuning:KernelPhaseRes
 TuningProgress = { target = "pyrite.optimization.kernel_tuning:TuningProgress", status = "experimental" }
 
 # Scalar transport/spectrum phases run separately (#776); scoring never transports.
-# #1162: simulate_transport, score_spectra and TransportedScene are deprecated
-# aliases of simulate_trajectories, pyrite.score_spectra and Trajectories
-# (API_DEPRECATIONS); they leave the supported inventory and warn until removal.
 [package_exports."pyrite.phases"]
 SimulationProgress = { target = "pyrite._simulation_progress:SimulationProgress", status = "experimental" }
 

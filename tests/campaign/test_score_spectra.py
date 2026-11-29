@@ -5,7 +5,6 @@
 request that would have changed the transport before spectrum work.
 """
 
-import warnings
 from dataclasses import replace
 
 import numpy as np
@@ -210,12 +209,9 @@ def test_grooved_targets_refuse_another_observation_angle(monkeypatch):
 def test_type_and_mapping_compatibility(flat):
     with pytest.raises(TypeError, match="Trajectories"):
         pyrite.score_spectra({"segs": {}})
-    with pytest.warns(DeprecationWarning, match="Trajectories.segments"):
-        rows = flat["L_ang"]
-    assert rows is flat.segments["L_ang"]
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        assert flat.segments["L_ang"] is rows
+    with pytest.raises(TypeError):
+        flat["L_ang"]
+    assert flat.segments["L_ang"] is not None
 
 
 # --- persistence (#1162): one artifact format for the API and `pyrite run` ---

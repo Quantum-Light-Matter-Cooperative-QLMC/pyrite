@@ -3,15 +3,13 @@
 :class:`Trajectories` keeps one fixed-seed electron transport together with the
 resolved scene it came from, so :func:`pyrite.score_spectra` can score it any
 number of times without transporting again and can refuse a request that would
-have changed the transport. It replaces the former untyped segment dict and
-stays a read-only mapping over that dict's keys for one deprecation window.
+have changed the transport. Segment arrays are available through :attr:`Trajectories.segments`.
 """
 
 from __future__ import annotations
 
 import hashlib
-import warnings
-from collections.abc import Iterator, Mapping
+from collections.abc import Mapping
 from dataclasses import dataclass, field
 from functools import cached_property
 from typing import TYPE_CHECKING, Any
@@ -24,11 +22,6 @@ if TYPE_CHECKING:
     from .model import Numerics, Scene
 
 __all__ = ["ScoringRefusedError", "Trajectories"]
-
-_MAPPING_DEPRECATION = (
-    "dict-style access to simulate_trajectories() output is deprecated and will be "
-    "removed in {remove_in}; use Trajectories.segments[...] instead"
-)
 
 
 def _host(value: Any) -> np.ndarray:
@@ -90,7 +83,7 @@ def _short(value: Any) -> str:
 
 
 @dataclass(frozen=True, eq=False)
-class Trajectories(Mapping[str, Any]):
+class Trajectories:
     """One fixed-seed electron transport and the resolved scene it came from.
 
     Returned by :func:`pyrite.transport.simulate_trajectories` and
@@ -112,11 +105,6 @@ class Trajectories(Mapping[str, Any]):
         The resolved transport case (keV, angstrom, eV, rad; see
         :class:`pyrite.transport.Case`).
 
-    Notes
-    -----
-    Indexing, iterating or ``len()`` on the object reads the former dict
-    output (segment arrays, incident phase space, fate counts) with a
-    :class:`DeprecationWarning`; use :attr:`segments` instead.
     """
 
     scene: Scene | None
@@ -157,33 +145,6 @@ class Trajectories(Mapping[str, Any]):
     def scorable(self) -> bool:
         """Whether :func:`pyrite.score_spectra` accepts this transport."""
         return not self._engine_overrides
-
-    # Deprecated Mapping view of the former dict output (#1162).
-    def _warn(self) -> None:
-        from .._util.deprecations import API_DEPRECATIONS
-
-        entry = API_DEPRECATIONS["simulate_trajectories()[...]"]
-        warnings.warn(
-            _MAPPING_DEPRECATION.format(remove_in=entry.remove_in),
-            DeprecationWarning,
-            stacklevel=3,
-        )
-
-    def __getitem__(self, key: str) -> Any:
-        self._warn()
-        return self.segments[key]
-
-    def __iter__(self) -> Iterator[str]:
-        self._warn()
-        return iter(self.segments)
-
-    def __len__(self) -> int:
-        self._warn()
-        return len(self.segments)
-
-    def __contains__(self, key: object) -> bool:
-        self._warn()
-        return key in self.segments
 
     def __repr__(self) -> str:
         name = None if self.case is None else self.case.get("name")

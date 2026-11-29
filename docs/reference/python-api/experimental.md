@@ -49,11 +49,8 @@ parameters, and is separate from `OptimizationStudy`. See
 ### Simulation progress events
 
 `SimulationProgress` is the event type of `progress=` callbacks in
-`pyrite.simulate` and `pyrite.score_spectra`. The former experimental
-`pyrite.phases.simulate_transport`, `score_spectra` and `TransportedScene` are
-deprecated aliases of the stable two-step workflow
-([simulate once, score many times](../trajectory-workflows.md#simulate-once-score-many-times))
-and warn until their removal in 0.37.0.
+`pyrite.simulate` and `pyrite.score_spectra`.. See the stable two-step workflow
+([simulate once, score many times](../trajectory-workflows.md#simulate-once-score-many-times)).
 
 ```{eval-rst}
 .. autosummary::
