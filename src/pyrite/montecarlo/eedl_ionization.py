@@ -226,8 +226,9 @@ def eedl_path() -> Path:
     pyrite.datasets.DatasetMismatchError
         If the installed bytes differ from the vetted input.
     """
-    path = require_dataset("eedl").resolve()
-    _verify_eedl_file(path, file_stamp(path.stat()))
+    path = require_dataset("eedl")
+    resolved = path.resolve()
+    _verify_eedl_file(resolved, file_stamp(resolved.stat()))
     return path
 
 
@@ -235,7 +236,9 @@ def eedl_path() -> Path:
 def _verify_eedl_file(path: Path, stamp: tuple[int, ...]) -> None:
     """Fail closed if the installed EEDL bytes differ from the vetted input."""
     actual = file_sha256(path)
-    if actual != EEDL_SHA256 or file_stamp(path.stat()) != stamp:
+    if file_stamp(path.stat()) != stamp:
+        raise DatasetMismatchError(f"EEDL database changed while verifying checksum at {path}")
+    if actual != EEDL_SHA256:
         raise DatasetMismatchError(
             f"EEDL database checksum mismatch at {path}: expected {EEDL_SHA256}, got {actual}; "
             "remove it and run `pyrite tables fetch eedl`"

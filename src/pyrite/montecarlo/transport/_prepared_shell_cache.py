@@ -304,7 +304,7 @@ def _locked(entry: Path, identity: dict, request: tuple, build):
             raise ValueError("scientific inputs changed during preparation")
         with _timed("publish"):
             _publish(entry, identity, table)
-    except (OSError, ValueError, KeyError, TypeError, EOFError) as exc:
+    except (OSError, ValueError, KeyError, TypeError, EOFError, TableCorruptError) as exc:
         _LOG.warning("Could not publish prepared shell cache %s: %s", entry, exc)
     return table
 
