@@ -27,7 +27,12 @@ from ..._util.arrays import host_array as _host
 from ...materials.crystal import CRYSTALS, HBARC_EV_ANG
 from ._device_sizing import DeviceTail, device_resident
 from ._population_tail import block_tail_sums
-from .reflection_rows import MIN_RESONANCE_EV, ReflectionRows, reflection_rows
+from .reflection_rows import (
+    MIN_RESONANCE_EV,
+    ReflectionRows,
+    _case_mosaic,
+    reflection_rows,
+)
 
 __all__ = [
     "CHARACTERISTIC_SOURCE",
@@ -348,6 +353,9 @@ def _lattice_stop(tail, ceiling: float, limit: float, round_to_eV: float):
         if tail.min_energy < ceiling and lost(ceiling) <= limit:
             lowest = int(np.floor(tail.min_energy / round_to_eV)) - 1
             highest = int(np.ceil(ceiling / round_to_eV))
+            bounds = getattr(tail, "search_bounds", None)
+            if bounds is not None:
+                lowest, highest = bounds
             while highest - lowest > 1:
                 middle = (lowest + highest) // 2
                 if lost(min(ceiling, float(middle * round_to_eV))) > limit:
@@ -981,6 +989,7 @@ def case_cxr_stop_eV(
     truncation_limit: float,
     proxy_safety: float,
     round_to_eV: float = 100.0,
+    tail=None,
 ) -> tuple[float, dict[str, Any]]:
     """Measured line-axis ``stop`` for one case: PXR/CBS and characteristic lines.
 
@@ -994,12 +1003,18 @@ def case_cxr_stop_eV(
 
     Validation: line-grid-resonance-bandwidth
     """
-    kinematic_stop, kinematic = resonance_population_stop_eV(
-        populations,
-        ceiling_eV=ceiling_eV,
-        truncation_limit=float(truncation_limit) / float(proxy_safety),
-        round_to_eV=round_to_eV,
-    )
+    limit = float(truncation_limit) / float(proxy_safety)
+    if tail is None:
+        kinematic_stop, kinematic = resonance_population_stop_eV(
+            populations,
+            ceiling_eV=ceiling_eV,
+            truncation_limit=limit,
+            round_to_eV=round_to_eV,
+        )
+    else:
+        if not 0.0 < limit < 1.0:
+            raise ValueError("truncation_limit must lie in (0, 1)")
+        kinematic_stop, kinematic = _lattice_stop(tail, ceiling_eV, limit, round_to_eV)
     characteristic_edge, characteristic = characteristic_stop_eV(
         _case_compositions(case), truncation_limit=truncation_limit
     )
@@ -1231,14 +1246,3 @@ def collect_feature_seeds(
         seeds.extend(provided)
         summaries[name] = {**dict(summary), "seeds": len(provided)}
     return seeds, summaries
-
-
-def _case_mosaic(case):
-    """The exact-mosaic keywords a case's line spectrum is scored with."""
-    kw = {
-        "mosaic_fwhm_rad": case.get("mosaic_mc_fwhm_rad"),
-        "mosaic_nodes": case.get("mosaic_mc_nodes", 1),
-    }
-    if case.get("mosaic_mc_sampling") == "history":
-        kw.update(mosaic_sampling="history", mosaic_seed=int(case["seed"]))
-    return kw

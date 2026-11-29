@@ -210,14 +210,17 @@ def _monitored_pass(case, transport_core, sink, block_electrons):
     Validation: adaptive-sample-size-stopping
     """
     from . import _transport_case
+    from .stream_checkpoint import SnapshotState, checkpoint_pass
 
-    tp = _transport_case(
-        case,
-        transport_core=transport_core,
-        keep_segments_on_device=True,
-        block_consumer=sink,
-        block_electrons=block_electrons,
-    )
+    owner = SnapshotState(lambda: sink.passes, lambda state: setattr(sink, "passes", state))
+    with checkpoint_pass(case, "adaptive", owner):
+        tp = _transport_case(
+            case,
+            transport_core=transport_core,
+            keep_segments_on_device=True,
+            block_consumer=sink,
+            block_electrons=block_electrons,
+        )
     sampling = dict(tp["adaptive_sampling"])
     fixed = {key: value for key, value in case.items() if key != "adaptive_precision"}
     fixed.update(Ne=int(tp["Ne_lines"]), Ne_brem=int(tp["Ne_brem"]))
@@ -265,7 +268,7 @@ def run_adaptive_streamed(case, block_electrons, *, transport_core="auto", spill
         transports = (
             sink.passes
             + 1
-            + bool(grid_pass.get("transported"))
+            + grid_pass.get("grid_transports", bool(grid_pass.get("transported")))
             # A refused default axis reruns its passes on the extension (#1243).
             + grid_pass.get("fallback_transports", 0)
         )

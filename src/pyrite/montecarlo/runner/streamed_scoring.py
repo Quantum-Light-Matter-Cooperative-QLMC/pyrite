@@ -484,6 +484,7 @@ def run_case_streamed(
     *,
     transport_core: str = "auto",
     spill: Any = None,
+    checkpoint_dir: Any = None,
 ) -> dict[str, Any]:
     """Opt-in live streamed form of :func:`.run_case` for additive spectra (#611).
 
@@ -508,18 +509,31 @@ def run_case_streamed(
     streams make that the population the retained adaptive route scores;
     ``adaptive_sampling`` is the monitor's record.
 
+    ``checkpoint_dir`` enables private block restart; the environment variable
+    ``PYRITE_STREAM_CHECKPOINT_DIR`` supplies its default. Repeating the same
+    request resumes committed blocks of the adaptive, bounded-grid and scoring
+    passes. Successful completion removes partial state. Currently requires
+    fixed reflections, analog primaries, a grid needing no individual lines,
+    and a policy grid for adaptive cases. Files are trusted local restart
+    state, not portable result artifacts. See the streamed-scoring design.
+
     Validation: adaptive-sample-size-stopping
     """
     reason = streaming_refusal(case, live=True)
     if reason is not None:
         raise ValueError(f"cannot stream this case's spectra: {reason}")
-    if case.get("adaptive_precision") is not None:
-        from .streamed_adaptive import run_adaptive_streamed
+    from .stream_checkpoint import checkpoint_run
 
-        return run_adaptive_streamed(
+    with checkpoint_run(case, block_electrons, transport_core, checkpoint_dir):
+        if case.get("adaptive_precision") is not None:
+            from .streamed_adaptive import run_adaptive_streamed
+
+            return run_adaptive_streamed(
+                case, block_electrons, transport_core=transport_core, spill=spill
+            )
+        return score_fixed_streamed(
             case, block_electrons, transport_core=transport_core, spill=spill
         )
-    return score_fixed_streamed(case, block_electrons, transport_core=transport_core, spill=spill)
 
 
 def score_fixed_streamed(case, block_electrons, *, transport_core, spill=None):
@@ -578,7 +592,9 @@ def score_fixed_streamed(case, block_electrons, *, transport_core, spill=None):
                 )
                 if not float(E_grid[-1]) > stop:
                     raise refusal from None
-                fallback_transports += 1 + bool(fallback_pass["transported"])
+                fallback_transports += 1 + int(
+                    fallback_pass.get("grid_transports", bool(fallback_pass["transported"]))
+                )
     if grid_pass is not None:
         out["_streamed_line_grid_pass"] = {
             **grid_pass,
@@ -598,18 +614,26 @@ def _score_streamed_pass(case, inputs, block_electrons, transport_core, grid_rec
     """
     from ..spectrum.cxr._coverage import collect_line_data_coverage
     from . import _announce_transport_pass, _transport_case
+    from .stream_checkpoint import SnapshotState, checkpoint_pass
     from .streamed_selection import block_scorer
 
     scorer = block_scorer(case, inputs)
     _announce_transport_pass("scoring")
     with collect_line_data_coverage() as line_coverage:
-        tp = _transport_case(
-            case,
-            transport_core=transport_core,
-            block_electrons=block_electrons,
-            block_consumer=scorer.add,
-            keep_segments_on_device=True,
-        )
+
+        def restore(state):
+            scorer.restore(state[0])
+            line_coverage[:] = state[1]
+
+        owner = SnapshotState(lambda: (scorer.snapshot(), line_coverage), restore)
+        with checkpoint_pass((case, inputs["E_grid"]), "scoring", owner):
+            tp = _transport_case(
+                case,
+                transport_core=transport_core,
+                block_electrons=block_electrons,
+                block_consumer=scorer.add,
+                keep_segments_on_device=True,
+            )
     counts = tp["segs"]
     out = scorer.result(
         Ne=int(counts["Ne"]),

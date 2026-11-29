@@ -119,6 +119,9 @@ def _plan(cp, modes, eps):
 #: phase factors make direct sums cheaper, so the crossover moves up (RTX
 #: 5080, #1230 for FP64, #1296 job 13647 for FP32).
 _NUFFT_MIN_WORK = {"fp64": 1 << 22, "fp32": 1 << 24}
+#: The batched ES gather amortizes transform setup across rectangles.
+#: RTX 5080, first full-fiber HOPG scoring block (#1527, job 16283).
+_CUDA_FP32_ES_GATHER_MIN_WORK = 1 << 20
 #: Flushes with at most this many lines plan cutoff rectangles on the host.
 #: RTX 5080, MoS2 300 keV line prefixes (#1481, job 16112): host 10 ms vs
 #: device 12 ms at 2^16 lines, 19 vs 12 ms at 2^17, 148 vs 12 ms at 2^20.
@@ -344,6 +347,13 @@ def cuda_positive_modes(
     out = cp.zeros(last + 1, dtype=cp.complex128)
     modes, sources = rects[:, 1] - rects[:, 0], rects[:, 3] - rects[:, 2]
     min_work = _NUFFT_MIN_WORK[direct_precision]
+    if (
+        direct_precision == "fp32"
+        and nufft == "es"
+        and spread == "gather"
+        and not cp.cuda.runtime.is_hip
+    ):
+        min_work = _CUDA_FP32_ES_GATHER_MIN_WORK
     large = (sources >= 64) & (modes >= 32) & (sources * modes >= min_work)
     if not use_nufft:
         large[:] = False
