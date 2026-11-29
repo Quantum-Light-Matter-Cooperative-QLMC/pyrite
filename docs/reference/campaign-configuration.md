@@ -137,7 +137,7 @@ Transport chunks are sized automatically: at least one CUDA launch's fill
 farther, and capped so the stopping check stays within about 4 GiB at the
 scene's measured rows per electron. A stop inside a chunk transports that
 chunk's prefix again, so a chunk never adds electrons to the result.
-`--block-histories` is deprecated: it only overrides the chunk floor.
+
 
 The CXR variance gate has its own threshold, `--max-variance-of-variance`
 (default 0.01; #1262), separate from the ESS floor `--min-effective-histories`.

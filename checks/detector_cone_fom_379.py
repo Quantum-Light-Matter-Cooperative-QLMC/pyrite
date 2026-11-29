@@ -73,14 +73,15 @@ def build(args, ne, seed, split):
 
 def arm(args, ne, seed, split):
     from pyrite._precision import Precision
+    from pyrite.montecarlo.runner import stream_sizing
     from pyrite.montecarlo.runner.adaptive import transport_case_adaptive
 
     case = build(args, ne, seed, split)
+    stream_sizing.HOST_MIN_CHUNK = stream_sizing.CUDA_FILL_HISTORIES = min(ne, args.chunk)
     settings = Precision(
         target_rse=args.target_rse,
         min_histories=ne,
         max_histories=ne,
-        block_histories=min(ne, args.chunk),
         observables=tuple(args.observables),
     )
     copies = {"copies": 0, "killed": 0}

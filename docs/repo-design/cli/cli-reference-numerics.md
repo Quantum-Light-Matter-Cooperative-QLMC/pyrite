@@ -113,8 +113,6 @@ Options:
                                   100).  [x>=2]
   --max-histories N               Count at which the run stops regardless, flagged
                                   statistics-limited.  [x>=2]
-  --block-histories N             Deprecated: transport chunk size hint; never changes
-                                  the stop or output.  [x>=1]
   --decision-growth FRACTION      Relative spacing of the stopping-rule checks (default
                                   0.1).  [x>0.0]
   --observable [cxr|brem|line]    Yield to monitor; repeat for both. Replaces the set.
@@ -254,8 +252,6 @@ Options:
                                   100).  [x>=2]
   --max-histories N               Count at which the run stops regardless, flagged
                                   statistics-limited.  [x>=2]
-  --block-histories N             Deprecated: transport chunk size hint; never changes
-                                  the stop or output.  [x>=1]
   --decision-growth FRACTION      Relative spacing of the stopping-rule checks (default
                                   0.1).  [x>0.0]
   --observable [cxr|brem|line]    Yield to monitor; repeat for both. Replaces the set.

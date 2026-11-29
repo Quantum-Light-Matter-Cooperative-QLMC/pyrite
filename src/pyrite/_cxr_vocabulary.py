@@ -8,7 +8,6 @@ from collections.abc import MutableMapping
 ADAPTIVE_SAMPLING_FIELDS = {
     "min_histories": "min_electrons",
     "max_histories": "max_electrons",
-    "block_histories": "block_electrons",
     "max_history_share": "max_electron_share",
     "min_effective_histories": "min_effective_electrons",
     "pilot_histories": "pilot_electrons",
@@ -28,9 +27,10 @@ CATALOG_FIELDS = {
 
 _CANONICAL_KEYS = {internal: key for key, internal in CATALOG_FIELDS.items()}
 
-#: Removed history-budget spellings (#1007) and the canonical key replacing each.
-#: They error on read: an alias would keep two names for one sampling budget.
-REMOVED_CATALOG_KEYS = {
+#: Removed spellings (#1007, #1253) and the canonical key replacing each, or
+#: ``None`` for a key to delete. They error on read: an alias would keep two names
+#: for one sampling control.
+REMOVED_CATALOG_KEYS: dict[str, str | None] = {
     "cxr_trials": "cxr_histories",
     "brem_trials": "brem_histories",
     "cxr_electrons": "cxr_histories",
@@ -39,6 +39,9 @@ REMOVED_CATALOG_KEYS = {
     "n_electrons_brem": "brem_histories",
     "precision": "adaptive_sampling",
     **{internal: key for key, internal in ADAPTIVE_SAMPLING_FIELDS.items()},
+    "stability_blocks": "stability_checks",
+    "block_histories": None,
+    "block_electrons": None,
 }
 
 
@@ -48,7 +51,13 @@ def catalog_key(key: str) -> str:
 
 
 def _removed_key_message(key: str, prefix: str = "") -> str:
-    return f"{prefix}{key}: catalog key was removed; rename it to {REMOVED_CATALOG_KEYS[key]!r}"
+    replacement = REMOVED_CATALOG_KEYS[key]
+    fix = (
+        "delete it (transport chunks are sized automatically)"
+        if replacement is None
+        else f"rename it to {replacement!r}"
+    )
+    return f"{prefix}{key}: catalog key was removed; {fix}"
 
 
 _ASSIGNMENT = re.compile(r"\s*=")

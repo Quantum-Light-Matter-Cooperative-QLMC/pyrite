@@ -76,7 +76,7 @@ def test_precision_roundtrips_json_and_process_pickle(precision):
 def test_precision_freezes_caller_owned_sequences():
     observables = ["cxr"]
     band = [1000.0, 3000.0]
-    precision = pr.config.AdaptiveSampling(0.1, 40, 60, 20, observables=observables, band_eV=band)
+    precision = pr.config.AdaptiveSampling(0.1, 40, 60, observables=observables, band_eV=band)
     observables.append("brem")
     band[1] = 5000.0
     assert precision.observables == ("cxr",)
@@ -87,7 +87,7 @@ def test_numerics_requires_typed_precision():
     with pytest.raises(TypeError, match="sampling must be"):
         pr.Numerics(sampling={"target_rse": 0.1})
     with pytest.raises(ValueError, match="per-electron or CUDA"):
-        pr.Numerics(sampling=pr.config.AdaptiveSampling(0.1, 40, 60, 20), transport_core="lockstep")
+        pr.Numerics(sampling=pr.config.AdaptiveSampling(0.1, 40, 60), transport_core="lockstep")
 
 
 @pytest.mark.parametrize("invalid", [True, 1.5, "123"])
@@ -203,7 +203,6 @@ def test_early_stop_preserves_requested_case_and_matches_realized_fixed_n(scene,
         1.0,
         40,
         200,
-        20,
         observables=("cxr", "brem"),
         brem_target_rse=1.0,
         brem_min_histories=40,
@@ -374,7 +373,6 @@ def test_mixed_cpu_pool_preserves_fixed_case_and_adaptive_provenance(scene, monk
         1.0,
         40,
         200,
-        20,
         max_history_share=1.0,
         min_effective_histories=0.0,
         max_variance_of_variance=1.0,
@@ -453,22 +451,19 @@ def test_precision_requires_only_target_and_maximum():
         pr.config.AdaptiveSampling(target_rse=0.1)
 
 
-def test_block_histories_is_a_deprecated_chunk_hint_outside_identity():
-    """#1253: block_histories never changes decisions; it stays out of identity."""
+def test_stored_chunk_hint_loads_and_stays_out_of_identity():
+    """Stored ``block_electrons`` (before 0.38.0) never changed decisions (#1253)."""
     from pyrite._precision import identity_policy
 
     plain = pr.config.AdaptiveSampling(target_rse=0.1, max_histories=60)
-    with pytest.warns(DeprecationWarning, match="block_histories"):
-        hinted = pr.config.AdaptiveSampling(target_rse=0.1, max_histories=60, block_histories=20)
-    assert hinted.to_dict()["block_electrons"] == 20
+    stored = {**plain.to_dict(), "block_electrons": 20}
+    assert pr.config.AdaptiveSampling.from_dict(stored) == plain
     assert "block_electrons" not in plain.to_dict()
-    assert identity_policy(hinted.to_dict()) == plain.to_dict()
+    assert identity_policy(stored) == plain.to_dict()
 
 
-def test_stability_blocks_is_a_deprecated_alias():
-    with pytest.warns(DeprecationWarning, match="stability_checks"):
-        policy = pr.config.AdaptiveSampling(target_rse=0.1, max_histories=60, stability_blocks=2)
-    assert policy.stability_checks == 2
+def test_stored_stability_blocks_loads_as_stability_checks():
+    policy = pr.config.AdaptiveSampling(target_rse=0.1, max_histories=60, stability_checks=2)
     stored = {**policy.to_dict(), "stability_blocks": 1}
     del stored["stability_checks"]
     assert pr.config.AdaptiveSampling.from_dict(stored).stability_checks == 1

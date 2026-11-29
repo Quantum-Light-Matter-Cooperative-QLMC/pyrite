@@ -78,7 +78,6 @@ def analyse(size, path, meta, block_rule, maximum):
         min_histories=3000,
         pilot_histories=3000,
         max_histories=min(maximum, size),
-        block_histories=None,
     )
     records = [_record(policy, population, chunk) for chunk in CHUNKS]
     independent = all(record == records[0] for record in records[1:])

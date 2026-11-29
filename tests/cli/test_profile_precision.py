@@ -578,7 +578,6 @@ def test_show_reports_line_grid_independently_and_next_steps(tmp_path, monkeypat
             for old, new in (
                 ("min-electrons", "min-histories"),
                 ("max-electrons", "max-histories"),
-                ("block-electrons", "block-histories"),
                 ("pilot-electrons", "pilot-histories"),
                 ("max-electron-share", "max-history-share"),
                 ("min-effective-electrons", "min-effective-histories"),
@@ -655,25 +654,34 @@ def test_enable_on_cascades_selects_the_default_policy(tmp_path, monkeypatch, ca
     assert "unsupported" not in shown.stdout
 
 
-def test_block_histories_is_a_deprecated_chunk_hint(tmp_path, monkeypatch):
-    """#1253: any count is accepted (no multiple rule) and the flag warns."""
+@pytest.mark.parametrize("verb", ["set", "enable"])
+@pytest.mark.parametrize("flag", ["--block-histories", "--block-electrons", "--stability-blocks"])
+def test_removed_chunk_flags_are_usage_errors(tmp_path, monkeypatch, verb, flag):
+    """Removed in 0.38.0 (#1253): the flags are unknown and nothing is written."""
     catalog = _catalog(tmp_path, monkeypatch)
-    hinted = invoke(
+    before = catalog.read_text()
+    result = invoke(
         numerics_command,
-        ["adaptive-sampling", "set", "sub_100keV", *_POLICY, "--block-histories", "30"],
+        ["adaptive-sampling", verb, "sub_100keV", *_POLICY, flag, "2"],
     )
-    assert hinted.exit_code == 0, hinted.stderr
-    assert "'--block-histories' is deprecated" in hinted.stderr
-    assert _precision(catalog)["block_histories"] == 30
+    assert result.exit_code == 2
+    assert "No such option" in result.stderr and flag in result.stderr
+    assert catalog.read_text() == before
 
 
-def test_stability_blocks_is_the_retired_spelling_of_stability_checks(tmp_path, monkeypatch):
-    catalog = _catalog(tmp_path, monkeypatch)
-    retired = invoke(
-        numerics_command,
-        ["adaptive-sampling", "set", "sub_100keV", *_POLICY, "--stability-blocks", "2"],
-    )
-    assert retired.exit_code == 0, retired.stderr
-    assert "'--stability-blocks' is deprecated" in retired.stderr
-    assert "--stability-checks" in retired.stderr
-    assert _precision(catalog)["stability_checks"] == 2
+@pytest.mark.parametrize(
+    ("entry", "key", "fix"),
+    [
+        ("block_histories = 20", "block_histories", "delete it"),
+        ("block_electrons = 20", "block_electrons", "delete it"),
+        ("stability_blocks = 2", "stability_blocks", "rename it to 'stability_checks'"),
+    ],
+)
+def test_removed_chunk_catalog_keys_name_the_fix(tmp_path, monkeypatch, entry, key, fix):
+    policy = f"adaptive_sampling = {{ target_rse = 0.1, max_histories = 600, {entry} }}\n"
+    stale = _CATALOG.replace("[profiles.sub_100keV]\n", f"[profiles.sub_100keV]\n{policy}")
+    _catalog(tmp_path, monkeypatch, stale)
+    result = invoke(numerics_command, ["adaptive-sampling", "show", "sub_100keV"])
+    assert result.exit_code == 1
+    assert f"{key}: catalog key was removed; {fix}" in result.stderr
+    assert "Traceback" not in result.stderr

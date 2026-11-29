@@ -127,7 +127,7 @@ def physics_from_legacy(settings: Any) -> Physics:
         positron_transport=getattr(settings, "positron_transport", False),
         atomic_electron_deflection=getattr(settings, "atomic_electron_deflection", "kawrakow"),
         transition_radiation=off_value(
-            "transition_radiation", getattr(settings, "transition_radiation", NONE), warn=False
+            "transition_radiation", getattr(settings, "transition_radiation", NONE), stored=True
         ),
         transition_lattice_origin_ang=getattr(settings, "transition_lattice_origin_ang", None),
         shell_ionization_model=getattr(settings, "shell_ionization_model", "eedl"),

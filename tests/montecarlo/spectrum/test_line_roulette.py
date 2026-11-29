@@ -21,6 +21,7 @@ from pyrite.montecarlo.runner.emission_adapters import EmissionBatch
 from pyrite.montecarlo.runner.line_roulette import LineScreen, line_screen_for, roulette_uniforms
 from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
 from pyrite.montecarlo.spectrum.cxr._kernels import _SEG_ARRAYS
+from tests.helpers.chunks import set_chunk_floor
 
 POLICY = LineRoulette(floor=0.5, keep_fraction=0.25, pilot_histories=8).to_dict()
 #: Regrouping a sum in the working type: job 4018 measured up to 4.2e-7 in float32.
@@ -289,8 +290,9 @@ def test_selection_is_block_invariant_and_streaming_matches_joined(case, weighte
     _assert_same_selection(streamed["line_roulette"], weighted["line_roulette"])
 
 
-def test_adaptive_at_n_equals_fixed_at_n_bit_for_bit(case):
-    settings = Precision(target_rse=1e-9, min_histories=16, max_histories=32, block_histories=8)
+def test_adaptive_at_n_equals_fixed_at_n_bit_for_bit(case, monkeypatch):
+    set_chunk_floor(monkeypatch, 8)
+    settings = Precision(target_rse=1e-9, min_histories=16, max_histories=32)
     roulette = {
         **case,
         "Ne": 32,

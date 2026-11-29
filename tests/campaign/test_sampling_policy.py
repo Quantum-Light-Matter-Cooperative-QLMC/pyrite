@@ -29,7 +29,6 @@ def _policy():
         0.1,
         40,
         80,
-        20,
         observables=("cxr", "brem"),
         brem_target_rse=0.2,
         brem_max_histories=60,
@@ -117,7 +116,9 @@ def test_removed_arguments_raise_naming_sampling(argument, value, replacement):
         (FixedSampling, "cxr_trials", "cxr_histories="),
         (AdaptiveSampling, "min_electrons", "min_histories="),
         (AdaptiveSampling, "max_electrons", "max_histories="),
-        (AdaptiveSampling, "block_electrons", "block_histories="),
+        (AdaptiveSampling, "block_electrons", "omit it"),
+        (AdaptiveSampling, "block_histories", "omit it"),
+        (AdaptiveSampling, "stability_blocks", "use stability_checks="),
         (AdaptiveSampling, "max_electron_share", "max_history_share="),
         (AdaptiveSampling, "min_effective_electrons", "min_effective_histories="),
         (AdaptiveSampling, "pilot_electrons", "pilot_histories="),
@@ -127,7 +128,7 @@ def test_removed_arguments_raise_naming_sampling(argument, value, replacement):
 )
 def test_electron_budget_names_raise_naming_histories(cls, argument, replacement):
     with pytest.raises(
-        TypeError, match=rf"{cls.__name__}\({argument}=\.\.\.\) was removed; use {replacement}"
+        TypeError, match=rf"{cls.__name__}\({argument}=\.\.\.\) was removed; .*{replacement}"
     ):
         cls(**{argument: 7})
 
@@ -167,7 +168,7 @@ def test_signature_stays_introspectable():
     assert not {"cxr_trials", "brem_trials", "precision"} & set(parameters)
 
 
-@pytest.mark.parametrize("value", [None, {"mode": "fixed"}, Precision(0.1, 40, 80, 20)])
+@pytest.mark.parametrize("value", [None, {"mode": "fixed"}, Precision(0.1, 40, 80)])
 def test_sampling_requires_a_typed_policy(value):
     with pytest.raises(TypeError, match="sampling must be"):
         pr.Numerics(sampling=value)

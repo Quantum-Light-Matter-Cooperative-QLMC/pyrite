@@ -307,7 +307,6 @@ def test_adaptive_observable_uses_selected_producer_and_refuses_unsupported(monk
     settings = Precision(
         target_rse=0.1,
         max_histories=6,
-        block_histories=3,
         observables=("cxr",),
         band_eV=(1000.0, 3000.0),
     )

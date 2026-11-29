@@ -19,7 +19,7 @@ existing behavior unless a change is deliberate, documented, and tested.
 - Turning a feature off follows its type: booleans pair `--x/--no-x`;
   non-boolean optional settings (model choice, enabling threshold) accept the
   literal `none`, stored so it overrides a preset. `reset FIELD` reverts to the
-  preset/default and never means off. `off` is a deprecated alias of `none`.
+  preset/default and never means off. The removed `off` spelling is refused.
 - Parse/validate at the boundary; name the invalid value, valid domain, and
   correction. Preserve meaningful zero; handle EOF/cancel without traceback.
 - Keep root/nested help imports lazy enough to avoid hardware/network/optional

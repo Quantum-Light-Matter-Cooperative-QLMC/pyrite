@@ -32,9 +32,9 @@ def campaign():
     assert created.exit_code == 0, created.output
 
 
-def test_only_the_off_value_form_remains_deprecated():
-    # #1242: "--OPTION off" warns; tests/cli/test_off_convention.py invokes it.
-    assert set(DEPRECATED_FORMS) == {"--OPTION off"}
+def test_no_argument_form_remains_deprecated():
+    # "--OPTION off" was removed in 0.38.0 (#1242); see test_off_convention.py.
+    assert DEPRECATED_FORMS == {}
 
 
 @pytest.mark.parametrize("form", sorted(_INVOCATIONS))

@@ -74,19 +74,7 @@ SELF_WARNING: frozenset[str] = frozenset()
 #: ``numerics show NAME`` now shows a preset. Keyed by the documented form; the
 #: command calls `warn_form` when it takes the old route. `tests/cli/
 #: test_deprecations.py` invokes every form and checks the warning.
-DEPRECATED_FORMS: dict[str, Deprecation] = {
-    # #1242: "none" turns an optional setting off; "off" stays a warned alias.
-    "--OPTION off": _entry(
-        "profile physics set PROFILE --OPTION off",
-        "--OPTION none",
-        since="0.36.0",
-        note=(
-            "also `physics create` and `physics set`; options `--channeling-model`, "
-            "`--transition-radiation`, `--pair-production-model`, "
-            "`--secondary-threshold-ev`"
-        ),
-    ),
-}
+DEPRECATED_FORMS: dict[str, Deprecation] = {}
 
 
 def warn_form(form: str, replacement: str) -> None:
@@ -99,16 +87,6 @@ def warn_form(form: str, replacement: str) -> None:
     click.echo(
         f"warning: 'pyrite {entry.path}' is deprecated and will be removed in "
         f"{entry.remove_in}; use '{replacement}'",
-        err=True,
-    )
-
-
-def warn_off_value(flag: str) -> None:
-    """Warn on stderr that ``FLAG off`` is deprecated for ``FLAG none`` (#1242)."""
-    entry = DEPRECATED_FORMS["--OPTION off"]
-    click.echo(
-        f"warning: '{flag} off' is deprecated and will be removed in "
-        f"{entry.remove_in}; use '{flag} none'",
         err=True,
     )
 
@@ -267,50 +245,8 @@ def _flag(
 #: `--fidelity` cohort (deprecated in 0.4.0, issue #215) at 0.6.0 (issue #387).
 #: `RetiredOption` and `canonical_option` (renamed spellings) and
 #: `DeprecatedOption` (whole options) stay as the substrate ADR-0002 requires.
-#: #1253: adaptive checks fall on decision points, not transport blocks.
-DEPRECATED_FLAGS: dict[tuple[str, str], DeprecatedFlag] = {
-    entry.key: entry
-    for entry in (
-        _flag("numerics create", "--stability-blocks", "--stability-checks", since="0.36.0"),
-        _flag(
-            "numerics create",
-            "--block-histories",
-            "transport chunks are sized automatically; omit it",
-            since="0.36.0",
-        ),
-        _flag("numerics set", "--stability-blocks", "--stability-checks", since="0.36.0"),
-        _flag(
-            "numerics set",
-            "--block-histories",
-            "transport chunks are sized automatically; omit it",
-            since="0.36.0",
-        ),
-        _flag(
-            "profile numerics adaptive-sampling enable",
-            "--stability-blocks",
-            "--stability-checks",
-            since="0.36.0",
-        ),
-        _flag(
-            "profile numerics adaptive-sampling enable",
-            "--block-histories",
-            "transport chunks are sized automatically; omit it",
-            since="0.36.0",
-        ),
-        _flag(
-            "profile numerics adaptive-sampling set",
-            "--stability-blocks",
-            "--stability-checks",
-            since="0.36.0",
-        ),
-        _flag(
-            "profile numerics adaptive-sampling set",
-            "--block-histories",
-            "transport chunks are sized automatically; omit it",
-            since="0.36.0",
-        ),
-    )
-}
+#: The #1253 adaptive-sampling flags were removed at 0.38.0.
+DEPRECATED_FLAGS: dict[tuple[str, str], DeprecatedFlag] = {}
 
 
 def flag_message(command: str, flag: str, replacement: str) -> str:

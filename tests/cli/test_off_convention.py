@@ -1,6 +1,5 @@
-"""'Off follows type' (#1242): ``none`` turns optional settings off; ``off`` warns."""
+"""'Off follows type' (#1242): ``none`` turns optional settings off; ``off`` is refused."""
 
-import warnings
 from dataclasses import replace
 
 import pytest
@@ -87,13 +86,13 @@ def test_every_inventory_setting_turns_off(option):
 @pytest.mark.parametrize(
     "option", ["channeling-model", "transition-radiation", "pair-production-model"]
 )
-def test_off_is_a_deprecated_alias_of_none(option):
+def test_removed_off_spelling_names_none(option):
     _profile()
+    before = _catalog_text()
     result = _run("profile", "physics", "set", "campaign", f"--{option}", "off", "--yes")
-    assert result.exit_code == 0, result.output
-    assert f"'--{option} off' is deprecated" in result.stderr
-    assert f"use '--{option} none'" in result.stderr
-    assert '"none"' in _catalog_text()
+    assert result.exit_code == 2, result.output
+    assert "'off' was removed; use 'none'" in result.stderr
+    assert _catalog_text() == before
 
 
 def test_none_overrides_a_preset_and_keeps_adaptive_sampling(cascades):
@@ -156,31 +155,26 @@ def test_preset_threshold_off_names_the_preset_fix(cascades):
     ) in result.stderr
 
 
-def test_api_accepts_none_and_warns_on_off():
+def test_api_accepts_none_and_refuses_off():
     assert Physics(pair_production_model="none", secondary_threshold_eV="none") == Physics()
     assert Physics(transition_radiation="none") == Physics()
-    with pytest.warns(FutureWarning, match='transition_radiation="off" is deprecated'):
-        assert Physics(transition_radiation="off") == Physics()
-    with warnings.catch_warnings():
-        warnings.simplefilter("error")
-        Physics()
+    for name in ("secondary_threshold_eV", "pair_production_model", "transition_radiation"):
+        with pytest.raises(ValueError, match=f'{name}="off" was removed; use {name}="none"'):
+            Physics(**{name: "off"})
 
 
-def test_toml_off_warns_and_maps_to_the_off_value():
-    with pytest.warns(FutureWarning, match="model"):
-        assert channeling_table_values({"channeling": {"model": "off"}}) == {
-            "channeling_model": "none"
-        }
-    with pytest.warns(FutureWarning, match="transition_radiation"):
-        values = normalize_field_units({"transition_radiation": "off"}, field_prefix="p")
-    assert values == {"transition_radiation": "none"}
+def test_toml_none_maps_to_the_off_value_and_off_is_refused():
+    with pytest.raises(ValueError, match=r"model.*was removed"):
+        channeling_table_values({"channeling": {"model": "off"}})
+    with pytest.raises(ValueError, match=r"transition_radiation.*was removed"):
+        normalize_field_units({"transition_radiation": "off"}, field_prefix="p")
     stored = normalize_field_units(
         {"secondary_threshold_eV": "none", "pair_production_model": "none"}, field_prefix="p"
     )
     assert stored == {"secondary_threshold_eV": None, "pair_production_model": None}
 
 
-def test_none_off_and_absent_share_identity():
+def test_none_stored_off_and_absent_share_identity():
     sweep = material_sweep("silicon")
     settings = default_settings()
     digest = dataset_identity("silicon", settings, sweep)["parameter_sha256"]

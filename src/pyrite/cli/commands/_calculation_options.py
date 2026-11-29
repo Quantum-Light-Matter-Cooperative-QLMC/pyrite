@@ -13,8 +13,8 @@ import click
 from click.shell_completion import CompletionItem
 
 from pyrite._numerics_vocabulary import CHANNELING_KEYS, PHYSICS_KEYS
-from pyrite._off_settings import DEPRECATED_OFF, NONE
-from pyrite.cli._deprecations import canonical_option, removed_option, warn_off_value
+from pyrite._off_settings import NONE, STORED_OFF
+from pyrite.cli._deprecations import canonical_option, removed_option
 from pyrite.cli._unit_params import unit_float
 from pyrite.cli.commands import _profile_shared
 
@@ -36,7 +36,7 @@ class NoneOr(click.ParamType):
 
     Non-boolean optional settings follow the "off follows type" convention
     (docs/repo-design/profile-settings.md): ``none`` is stored, so it overrides an
-    attached preset. ``off`` is a deprecated alias that warns on stderr.
+    attached preset. The removed ``off`` spelling is a usage error naming ``none``.
     """
 
     def __init__(self, base: click.ParamType, metavar: str | None = None) -> None:
@@ -53,9 +53,8 @@ class NoneOr(click.ParamType):
     def convert(self, value, param, ctx):
         if value == NONE:
             return NONE
-        if value == DEPRECATED_OFF:
-            warn_off_value(f"--{(param.name if param else '').replace('_', '-')}")
-            return NONE
+        if value == STORED_OFF:
+            self.fail("'off' was removed; use 'none' to turn it off", param, ctx)
         try:
             return self.base.convert(value, param, ctx)
         except click.BadParameter as exc:

@@ -48,7 +48,7 @@ def test_block_is_at_least_one_electron_and_rowless_runs_finish():
 
 
 def test_streamed_limit_overrides_adaptive_floor_and_growth():
-    plan = AdaptiveChunkPlan.for_core("cuda", 3000, block_limit=16)
+    plan = AdaptiveChunkPlan.for_core("cuda", block_limit=16)
     assert plan.next_stop(0, 4096, 4096) == 16
     plan.observe(0, 16, {"electron_id": np.zeros(16)})
     assert plan.next_stop(16, 4096, 4096) == 32
@@ -57,7 +57,7 @@ def test_streamed_limit_overrides_adaptive_floor_and_growth():
 
 def test_adaptive_memory_limit_observes_rows_before_sizing_the_next_chunk():
     sizer = MemoryBlockSizer(1, TransportKernelTuning())
-    plan = AdaptiveChunkPlan.for_core("cuda", 3000, block_limit=sizer)
+    plan = AdaptiveChunkPlan.for_core("cuda", block_limit=sizer)
     assert plan.next_stop(0, 4096, 4096) == PROBE_ELECTRONS
     plan.observe(0, PROBE_ELECTRONS, _rows(PROBE_ELECTRONS, 1024))
     assert plan.next_stop(PROBE_ELECTRONS, 4096, 4096) == PROBE_ELECTRONS + 256

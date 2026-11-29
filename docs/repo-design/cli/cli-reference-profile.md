@@ -934,8 +934,6 @@ Options:
                                   100).  [x>=2]
   --max-histories N               Count at which the run stops regardless, flagged
                                   statistics-limited.  [x>=2]
-  --block-histories N             Deprecated: transport chunk size hint; never changes
-                                  the stop or output.  [x>=1]
   --decision-growth FRACTION      Relative spacing of the stopping-rule checks (default
                                   0.1).  [x>0.0]
   --observable [cxr|brem|line]    Yield to monitor; repeat for both. Replaces the set.
@@ -973,7 +971,7 @@ Options:
 Usage: pyrite profile numerics adaptive-sampling reset [OPTIONS] NAME [target-rse|brem-
                                                        target-rse|brem-min-
                                                        histories|brem-max-histories|min-
-                                                       histories|max-histories|block-
+                                                       histories|max-
                                                        histories|observable|max-history-
                                                        share|min-effective-
                                                        histories|max-variance-of-
@@ -1020,8 +1018,6 @@ Options:
                                   100).  [x>=2]
   --max-histories N               Count at which the run stops regardless, flagged
                                   statistics-limited.  [x>=2]
-  --block-histories N             Deprecated: transport chunk size hint; never changes
-                                  the stop or output.  [x>=1]
   --decision-growth FRACTION      Relative spacing of the stopping-rule checks (default
                                   0.1).  [x>0.0]
   --observable [cxr|brem|line]    Yield to monitor; repeat for both. Replaces the set.

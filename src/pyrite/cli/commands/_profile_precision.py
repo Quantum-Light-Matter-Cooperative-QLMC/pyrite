@@ -18,7 +18,7 @@ from pyrite.console import output as _output
 from pyrite.console.output import CLIError, emit_json_result, emit_result, output_option
 from pyrite.console.tables import emit_settings, value_source
 
-from .._deprecations import DeprecatedOption, canonical_option, removed_option
+from .._deprecations import canonical_option, removed_option
 
 #: Option/FIELD spelling -> catalog ``adaptive_sampling`` field name.
 _PRECISION_FIELD_NAMES = {
@@ -28,7 +28,6 @@ _PRECISION_FIELD_NAMES = {
     "brem-max-histories": "brem_max_histories",
     "min-histories": "min_histories",
     "max-histories": "max_histories",
-    "block-histories": "block_histories",
     "observable": "observables",
     "max-history-share": "max_history_share",
     "min-effective-histories": "min_effective_histories",
@@ -47,7 +46,6 @@ _REMOVED_POLICY_OPTIONS = {
     "--brem-max-electrons": "--brem-max-histories",
     "--min-electrons": "--min-histories",
     "--max-electrons": "--max-histories",
-    "--block-electrons": "--block-histories",
     "--max-electron-share": "--max-history-share",
     "--min-effective-electrons": "--min-effective-histories",
     "--pilot-electrons": "--pilot-histories",
@@ -117,13 +115,6 @@ def _policy_options(function):
             help="Count at which the run stops regardless, flagged statistics-limited.",
         ),
         click.option(
-            "--block-histories",
-            cls=DeprecatedOption,
-            type=click.IntRange(min=1),
-            metavar="N",
-            help="Deprecated: transport chunk size hint; never changes the stop or output.",
-        ),
-        click.option(
             "--decision-growth",
             type=click.FloatRange(min=0.0, min_open=True),
             metavar="FRACTION",
@@ -161,9 +152,8 @@ def _policy_options(function):
                 "MCNP/Geant4 convention; 1 disables)."
             ),
         ),
-        canonical_option(
+        click.option(
             "--stability-checks",
-            retired=("--stability-blocks",),
             type=click.IntRange(min=0),
             metavar="K",
             help="Guard: last checks whose running mean must agree; 0 disables (default 3).",

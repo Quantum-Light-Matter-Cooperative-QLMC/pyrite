@@ -26,6 +26,7 @@ from pyrite.montecarlo.runner.cutoffs import (
 )
 from pyrite.montecarlo.transport import host_memory, shell_transport
 from pyrite.montecarlo.transport.beam_entry import initial_energies_keV
+from tests.helpers.chunks import set_chunk_floor
 
 from .test_adaptive_stopping import _SETTINGS, _assert_identical, _case, _fixed
 
@@ -110,7 +111,6 @@ def test_adaptive_transport_allocates_nothing_sized_by_max_histories(monkeypatch
             min_histories=40,
             max_histories=max_histories,
             brem_max_histories=max_histories,
-            block_histories=20,
             min_effective_histories=0.0,
             max_variance_of_variance=1.0,
         )
@@ -158,9 +158,8 @@ def test_shell_tables_build_once_for_a_multi_block_case(monkeypatch):
     shell_transport._table_cache.clear()
     case = _case()
     assert case.get("inelastic_model") == "shell-soft-hard"
-    settings = AdaptiveSettings(
-        target_rse=1e-4, min_histories=20, max_histories=60, block_histories=10
-    )
+    set_chunk_floor(monkeypatch, 10)
+    settings = AdaptiveSettings(target_rse=1e-4, min_histories=20, max_histories=60)
     with pytest.warns(UserWarning, match="without converging"):
         run_case_adaptive(case, settings, transport_core="per-electron")
     assert len(requests) >= 3  # one request per transport block
