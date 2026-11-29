@@ -25,7 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from . import _dask_gpu
-from .artifacts import ArtifactIntegrityError, CaseArtifactStore
+from .artifacts import ArtifactIntegrityError, CaseArtifactRef, CaseArtifactStore
 from .dask import DaskExecutor, single_native_thread
 from .inspection import run_provenance
 from .shards import (
@@ -531,10 +531,7 @@ def execute_sharded(executor, cases: Sequence[Any], *, callback=None, **options:
             cluster.close()
 
 
-def _deliver(executor, index, case, key, results, callback, options) -> None:
-    ref = executor.store.reference(case["crystal"], key)
-    if ref is None:
-        raise RuntimeError(f"case {index}: join finished without a published artifact")
+def _deliver(executor, index, case, key, ref, results, callback, options) -> None:
     executor.store.load(ref, expected_material=case["crystal"], expected_content_key=key)
     if callback is not None:
         callback(index, case, ref)
@@ -581,8 +578,9 @@ def _submit(executor, cases, entries, results, callback, options) -> _PendingSha
     seen = {}
     for entry, case in zip(entries, cases, strict=True):
         index, material = entry["index"], case["crystal"]
-        if executor.store.reference(material, entry["content_key"]) is not None:
-            _deliver(executor, index, case, entry["content_key"], results, callback, options)
+        ref = executor.store.reference(material, entry["content_key"])
+        if ref is not None:
+            _deliver(executor, index, case, entry["content_key"], ref, results, callback, options)
             continue
         identity = (material, entry["content_key"])
         if identity in seen:
@@ -591,9 +589,10 @@ def _submit(executor, cases, entries, results, callback, options) -> _PendingSha
         try:
             missing = _missing_shards(shards, material, entry["shard_keys"])
         except (ArtifactIntegrityError, OSError):
-            if executor.store.reference(material, entry["content_key"]) is None:
+            ref = executor.store.reference(material, entry["content_key"])
+            if ref is None:
                 raise
-            _deliver(executor, index, case, entry["content_key"], results, callback, options)
+            _deliver(executor, index, case, entry["content_key"], ref, results, callback, options)
             continue
         seen[identity] = index
         executor.store.path_for(material, entry["content_key"]).parent.mkdir(
@@ -709,12 +708,16 @@ def _collect(executor, run_dir, pending, cases, keys, results, callback, options
                     continue
                 pending.succeeded(index, stage, shard)
                 if stage == "join":
+                    # The worker has committed the receipt. A second lookup can
+                    # still see a cached negative entry on a shared filesystem.
+                    ref = CaseArtifactRef(**outcome)
                     for consumer in pending.consumers[index]:
                         _deliver(
                             executor,
                             consumer,
                             cases[consumer],
                             keys[consumer],
+                            ref,
                             results,
                             callback,
                             options,

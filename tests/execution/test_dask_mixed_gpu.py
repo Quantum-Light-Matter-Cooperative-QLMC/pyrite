@@ -145,7 +145,10 @@ def test_mixed_dask_placement_and_resume_on_labelled_cpu_workers(tmp_path, monke
     ):
         executor = _executor(tmp_path, client, cluster.scheduler_address, keep_shards=True)
         case = _fixed_case()
-        [reference] = executor.execute([case])
+        with monkeypatch.context() as coordinator:
+            # A cached negative receipt lookup may outlive remote publication.
+            coordinator.setattr(executor.store, "reference", lambda *args: None)
+            [reference] = executor.execute([case])
         assert sorted(placements) == ["cuda"] * 4 + ["rocm"]
         assert executor.execute([case]) == [reference]
         assert len(placements) == 5
