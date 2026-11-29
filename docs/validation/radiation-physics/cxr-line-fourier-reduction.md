@@ -665,3 +665,257 @@ Not verified: device code (`es_mode_evaluate`, `_interp_kernel`, `cuda_fourier_r
 ### Resolution (task owner, 2026-11-23)
 
 Finding 1 fixed: the section now states $A_m(c_0')=A_m(c_0)\,e^{it_m(c_0'-c_0)}$ and that the evaluation points absorb the shift. Findings 2 and 3 need no change. Device numerics: King job 15590.
+
+## Second Fourier pass for over-cap lines (#1500)
+
+After the broad split, let $S$ be the Fourier candidates and $P(S)$ the
+existing period from their extrema (the maximum over all runs for #1392).
+Partition $S=A\cup R$, where $A$ has $\lfloor P(S)/W_l\rfloor\le M$ and
+$R$ is the rejected set, with $M$ the unchanged mode cap. If both sets are
+nonempty, retry $R$ at $P(R)$, splitting it into $B$ (within cap) and $F$
+(still over cap). $A$ keeps $P(S)$; $B$ keeps $P(R)$; only $F$ takes near/far.
+If all lines are rejected, replanning the identical set cannot help. The
+retry is bounded to one additional pass; the broad split is not repeated.
+
+For a subset, neither the span $U$ nor its largest width $W_{\max}$ can
+increase. The period chosen for the parent remains admissible for the
+accepted subset. The existing period selection applied to $R$ independently
+enforces the same clearance for every line in $R$, including $B$. Taking
+the maximum over the runs preserves every run's clearance. Linearity and
+the triangle inequality give the pointwise image remainder
+$2\tau\sum_{l\in A\cup B}|w_l|$, not twice the allowance for every line:
+each line is synthesized exactly once. Existing yield bounds apply per line
+at its own period. Broad and remaining near/far allowances, NUFFT approximation,
+and floating-point errors remain separate. The band span alone sets a lower
+bound on the period, so a second pass cannot necessarily rescue every line.
+
+Regression: `test_fourier_over_cap_retry.py` compares uniform and shared-run
+reductions to exact bin means and records transform periods and fallback
+calls, including a mixed case with an irreducibly over-cap line and an
+all-over-cap fallback case.
+
+### Synthetic CPU replay (job 16266, 2026-11-28)
+
+The controlled two-run replay used 2,164,550 bins and 12,889 lines (one broad
+Fourier candidate and 12,888 narrow candidates). Both arms used the same
+inputs and mode cap; the baseline disabled only the second Fourier pass.
+
+| Repetition | Baseline (s) | Retry (s) | Speedup |
+| --- | ---: | ---: | ---: |
+| 0 | 28.075 | 8.250 | 3.403 |
+| 1 | 28.101 | 7.545 | 3.724 |
+
+The baseline sent all 12,888 narrow lines to near/far on each run. The
+candidate instead synthesized them at a period of 3,869,824.6125 eV with
+3,515,050 maximum positive modes; no near/far calls were observed. The
+initial period was 23,631,264 eV. Both repetitions reported a maximum
+absolute difference of 4.4930e-5, a maximum difference normalized by the
+baseline peak of 1.84161e-5, and a band-mass difference normalized by
+absolute line mass of 4.82066e-7. This is an A/B comparison, not an
+independent exact-reference error measurement.
+
+### Physical CPU replay (jobs 16277 and 16288)
+
+Job 16267 did not reach transport or scoring: catalog resolution failed
+because `thick_hiE_1395_kin` was absent. The subsequent independent probes
+used the standard catalog, MoS2 at 5 MeV and 1 mm, azimuth 180 degrees,
+seed 1, eight histories, and the first 20 reflections in production shell
+order. Both used a 50 eV to 5 MeV scoring band, not the original #1395
+50 eV to 966.2 keV band. Both arms shared the transported rows and scoring
+grid within each job; the baseline disabled only the retry.
+
+Warmed timings (repetition 1):
+
+| Job | Tilt | Electron | Baseline (s) | Retry (s) | Speedup | Baseline near/far evaluations | Retry near/far evaluations |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16277 | 57 deg | 0 | 138.148 | 39.701 | 3.480 | 347180 | 26060 |
+| 16277 | 57 deg | 6 | 97.379 | 27.140 | 3.588 | 217936 | 31984 |
+| 16288 | 15 deg | 0 | 69.956 | 32.339 | 2.163 | 91152 | 1076 |
+| 16288 | 15 deg | 6 | 60.850 | 22.387 | 2.718 | 118928 | 14536 |
+
+Counts are summed over near/far calls, not unique physical lines. For e6
+in job 16288 the near/far wall time fell from 52.549 s to 6.740 s. All
+spectra were finite; the largest peak-normalized A/B difference was
+1.224e-5 and the largest absolute relative integrated difference was
+1.624e-7 (widths inferred from grid-centre midpoints). These comparisons
+are not independent exact-reference measurements. Both repetitions gave
+identical comparison metrics per electron and job. The largest cumulative
+process high-water mark was 3774.6 MiB; shared-process measurements do not
+isolate per-arm peak memory. Multi-worker memory headroom still needs a
+separate measurement.
+
+At 15 degrees, e0 and e6 have 19767 and 21703 rows, respectively; e6
+reaches 585.534 keV. These agree with the historical #1500 transport
+summary, but do not establish exact row or reflection-list identity.
+The warmed e6/e0 ratios are 0.705 -> 0.684 (57 degrees) and
+0.870 -> 0.692 (15 degrees). Both baselines already satisfy the 2x ratio,
+so neither reproduces the original 7.3x imbalance. They establish a real
+physical scoring benefit, not the original acceptance comparison.
+
+Job 16294 also resolved the independent 15-degree case and chose e2
+(4437.665 keV minimum energy) and e6 (585.534 keV) automatically. The
+subsequent completed log showed a warmed e6 time of 71.72 s without the
+retry and 22.36 s with it (3.21x).
+
+### Host type-2 FFT mesh (#1500, job 16300)
+
+The 45-degree observation, 15-degree tilt replay uses 1,709,199 grid
+points from 50 eV to 966.2 keV. It is not the original 2,164,550-point
+#1395 case: the detector acceptance and original HKLs remain unconfirmed.
+For e6, the 6,444 rescued lines were evaluated on two runs, giving 12,888
+near/far line evaluations in the baseline. The original type-2 fine sizes
+6,754,582 and 8,387,364 are poor FFT lengths. Rounding them up to
+6,758,400 and 8,388,608 preserves every physical mode and period.
+
+The ES interpolation uses the actual padded grid size, and the kernel
+transform/deconvolution factors must use that same size. Increasing the
+oversampling ratio does not decrease the sampling density; the ES kernel
+width and beta are unchanged. The type-1 mesh is unchanged, so the two
+finite-grid operators are no longer necessarily exact discrete adjoints;
+both still approximate their respective analytic transforms. Direct-sum
+and adjoint-within-tolerance regressions cover this distinction.
+
+Warmed times from job 16300 (one CPU thread, seconds):
+
+| Metric | Baseline | Retry | Padded type-2 retry |
+| --- | ---: | ---: | ---: |
+| e0 line scoring | 5.538 | 5.556 | 4.593 |
+| e6 line scoring | 22.633 | 25.451 | 11.318 |
+| e6 type-2 inverse FFT | 1.733 | 14.830 | 0.752 |
+| e6/e0 | 4.087 | 4.581 | 2.464 |
+
+The padded retry retained zero e6 near/far evaluations. Relative to the
+unpadded retry, maximum peak-normalized differences were 9.603e-12 (e0)
+and 1.112e-12 (e6); absolute relative integrated differences were
+1.196e-11 and 9.109e-12. These are paired comparisons, not independent
+exact-reference tests. The e6 sampled RSS maximum fell from 2804 to
+2371 MiB relative to the unpadded retry, but shared-process allocator
+history prevents an isolated per-arm memory conclusion.
+
+This is part of the unmerged v13 numerical revision; do not reuse artifacts
+produced by the earlier development version of v13. CUDA/ROCm fine-grid
+sizing is unchanged. The reconstructed case still misses the 2x ratio gate.
+
+### Bounded host ES factor cache (job 16301)
+
+The reconstructed 1,709,199-point case used the production padded type-2
+mesh in all three arms. The experimental cache reused immutable factors
+keyed by mode count, fine-grid size and ES width, with a 128 MiB LRU
+retention budget per arm. Warmed means (repetitions 1 and 2, seconds):
+
+| Arm | e0 | e6 | e6/e0 | Retained MiB |
+| --- | ---: | ---: | ---: | ---: |
+| Smooth control | 4.470 | 11.119 | 2.487 | 0 |
+| Type-1 cache | 3.935 | 9.131 | 2.321 | 31.996 |
+| Both types | 3.441 | 7.480 | 2.174 | 108.382 |
+
+All 12 paired cached-versus-control comparisons were bitwise identical;
+no cache evictions occurred. The control still had its original small
+entry-count LRU. These are repeated histories, so the type-2 hit rate is
+not evidence for reuse between unrelated cases. Production replaces the
+small LRU with a shared byte-bounded 128 MiB cache, preserving per-flush
+factor reuse. Accounting is thread-safe; concurrent misses can duplicate
+build work. The limit excludes active references and temporary arrays and
+applies separately to each process. No model identity change is needed
+for reuse of the same factors.
+
+### Distinct-history cache replay (job 16302)
+
+The reconstructed 1,709,199-point case scored each of eight histories
+once per arm and traversal, with a second traversal in reverse order.
+Both arms use the retry and padded type-2 mesh; the control emulates
+the previous small cache policy. The production cache persists between
+histories. All 16 paired spectra were bitwise identical.
+
+| Metric | Control | Production |
+| --- | ---: | ---: |
+| First traversal (s) | 58.787 | 49.908 |
+| Second traversal (s) | 57.506 | 46.472 |
+| Warmed e6 (s) | 11.182 | 7.478 |
+| Warmed e6/e0 | 2.479 | 1.884 |
+
+The first production traversal gives an e6/e0 ratio of 2.008; the second
+satisfies the 2x target on this reconstructed case. Warmed type-1 factor
+build time across the traversal falls from 8.558 s to 0.00016 s; type-2
+build time falls from 8.483 s to 5.989 s. Retained cache size stays below
+128 MiB. These are isolated line-scoring traversals, not end-to-end runs.
+
+### End-to-end joined and shard-sum CPU replay (job 16303)
+
+The standard-catalog reconstruction uses 5 MeV electrons, 1 mm MoS2,
+15-degree tilt, 180-degree azimuth, 45-degree observation, seed 1 and the
+first 20 reflections in production shell order. The eight raw shard row
+counts are 19767, 15926, 13490, 18783, 13935, 13351, 21703, and 23819.
+The production pipeline resolves 1,599,375 points over 50--966,200 eV in
+all four arms. The original detector acceptance, HKLs and 2,164,550-point
+axis remain unconfirmed. The baseline emulates the pre-#1500 policy
+(retry disabled, unpadded type-2 FFT and old small type-1 cache) in the
+same deployed source; this is not a checkout of the historical revision.
+Joined scoring reuses raw transported shards; shard-sum runs use two
+Dask workers, one electron per shard, with a 6 GiB limit per worker.
+One repetition per arm was recorded; startup order was not randomized.
+
+| Metric | Baseline | Production |
+| --- | ---: | ---: |
+| Joined wall (s) | 84.944 | 57.044 |
+| Joined spectrum phase (s) | 82.681 | 57.014 |
+| Shard-sum wall (s) | 98.843 | 63.283 |
+| Shard-sum score task seconds (sum) | 175.327 | 111.224 |
+| Shortest score task (s) | 14.027 | 12.336 |
+| Median score task (s) | 18.900 | 13.184 |
+| Longest score task (s) | 37.221 | 17.627 |
+| Longest/shortest score task | 2.653 | 1.429 |
+| Largest sampled Dask worker RSS (MiB) | 3442.320 | 2641.594 |
+
+Joined wall and spectrum times improve by 1.49x and 1.45x respectively;
+shard-sum wall improves by 1.56x and its longest task by 2.11x. Joined
+initialization is unequal (2.242 versus 0.029 s in the transport phase),
+so use the spectrum-phase times for the cleaner scoring comparison.
+Task UUIDs do not identify electron indices. The plan stage also warms
+between arms (2.545 versus 0.191 s); this is not attributed to the reducer.
+The maximum sampled joined process RSS rises from 2265.664 to 2594.785
+MiB, while separate Dask worker maxima fall. Production worker retained
+factor arrays are 96.478 and 127.715 MiB. Sampled RSS maxima are not
+continuous peak measurements or sums of simultaneous worker residency.
+
+| Spectral comparison | Peak-normalized max difference | Absolute relative integral difference |
+| --- | ---: | ---: |
+| Joined baseline vs production | 1.438e-7 | 1.362e-11 |
+| Shard-sum baseline vs production | 1.449e-7 | 1.730e-11 |
+| Baseline joined vs shard-sum | 3.580e-8 | 5.226e-12 |
+| Production joined vs shard-sum | 2.193e-12 | 1.545e-12 |
+
+Bremsstrahlung arrays agree exactly between policies within each route;
+joined versus shard-sum differ by at most 4.235e-21 in either policy.
+The paired spectra support numerical consistency, not an independent
+exact-reference error measurement.
+
+### CUDA scoring replay (job 16305)
+
+The RTX 5080 replay (driver 610.47, CUDA runtime 13.4, CuPy 14.2.0)
+used revision `45d4a36bc`, the reconstructed 45-degree observation case,
+and 1,709,199 grid points over 50--966,200 eV. The same transported rows
+and first 20 reflections were used in both arms. The baseline disabled
+only the Fourier retry. Wall time covers line scoring with device
+synchronization. Three repetitions alternated the history and arm order;
+the first included startup.
+
+| History | Baseline warm times (s) | Retry warm times (s) | Near/far line evaluations per repetition, baseline → retry |
+| --- | ---: | ---: | ---: |
+| e0 (19,767 rows) | 0.323, 0.312 | 0.311, 0.322 | 0 → 0 |
+| e6 (21,703 rows) | 0.377, 0.364 | 0.436, 0.434 | 1,320 → 0 |
+
+The warmed e6/e0 ratio was 1.35--1.40 with retry and 1.17 in the baseline.
+Retry increased e6 scoring time by 18% on average on this GPU. The
+largest peak-normalized spectral difference was $4.02\times10^{-6}$,
+and the largest absolute relative integrated difference was
+$1.29\times10^{-8}$ using midpoint-derived bin widths. The CuPy pool
+reserved 7.11 GiB after warm-up in the shared process.
+
+### Physical acceptance coverage
+
+The reconstructed CPU case met the warmed 2x ratio target and improved
+joined and shard-sum scoring. The reconstructed CUDA case was already
+within 2x before retry. The historical #1395 profile is unavailable.
+The production-scale sampled exact-reference regression passed in
+PR #1539 CI.
