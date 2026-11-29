@@ -36,6 +36,7 @@ from ._cif import (
     crystals_crystal_to_crystal_info as crystals_crystal_to_crystal_info,
 )
 from ._cif import load_crystal_from_cif as load_crystal_from_cif
+from ._deferred_bonding import _DeferredBondingTable
 from ._identity import reduce_indices
 from ._structure_factors import bonding_corrections
 from .atomic import (
@@ -164,50 +165,6 @@ def reciprocal_g_vector(hkl, lattice):
 
 
 # ---- catalog-backed crystal database ---------------------------------------
-class _DeferredBondingTable(Mapping[tuple[int, int, int], complex]):
-    """Read-only, per-registry-entry table realized at first value access.
-
-    Keep the same source spec and arithmetic as the eager projection. A
-    catalog refresh constructs new entries, so derived data cannot survive a
-    change in the owning spec. No global or persisted cache is introduced.
-    """
-
-    def __init__(self, spec):
-        self._spec = spec
-        self._table: Mapping[tuple[int, int, int], complex] | None = None
-        self._lock = Lock()
-
-    def _values(self) -> Mapping[tuple[int, int, int], complex]:
-        if self._table is None:
-            with self._lock:
-                if self._table is None:
-                    self._table = _bonding_table(self._spec)
-        assert self._table is not None
-        return self._table
-
-    def __getitem__(self, key):
-        return self._values()[key]
-
-    def __iter__(self):
-        return iter(self._values())
-
-    def __len__(self):
-        return len(self._values())
-
-    def __reversed__(self):
-        return reversed(tuple(self._values()))
-
-    def copy(self):
-        return dict(self._values())
-
-    def __or__(self, other):
-        return self.copy() | other
-
-    def __ror__(self, other):
-        return other | self.copy()
-
-    def __repr__(self):
-        return repr(self.copy())
 
 
 def _deferred_bonding_table(spec):
