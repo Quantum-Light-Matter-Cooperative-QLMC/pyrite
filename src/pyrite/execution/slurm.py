@@ -17,7 +17,7 @@ import subprocess
 import sys
 import time
 import uuid
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Iterator, Mapping, Sequence
 from dataclasses import asdict, dataclass
 from pathlib import Path
 from threading import Event, Lock
@@ -481,6 +481,47 @@ class SlurmArrayExecutor:
             finally:
                 self._executing.clear()
 
+    def _submit_attempt(self, script: Path, pending: list[int], attempt: int) -> str:
+        # The initial script already contains the full array directive.
+        if attempt == 1:
+            job_id = _submit(script)
+        else:
+            array_spec = _array_spec(pending, self.config.max_concurrent)
+            job_id = _submit(script, array_spec=array_spec, attempt=attempt)
+        with self._job_lock:
+            self.last_job_id = job_id
+            self._active_job_id = job_id
+        self.submitted_job_ids.append(job_id)
+        # A cancellation during sbatch cannot see the new job ID.
+        if self._cancel_requested.is_set():
+            self._cancel_current_job()
+        return job_id
+
+    def _attempt_reports(
+        self, status_dir: Path, pending: list[int], job_id: str, attempt: int
+    ) -> Iterator[tuple[int, dict[str, Any]]]:
+        """Yield each validated report once, in polling order."""
+        unreported = dict.fromkeys(pending)
+        while unreported and not self._cancel_requested.is_set():
+            for unit_index in tuple(unreported):
+                path = status_dir / f"{unit_index}.json"
+                if not path.exists():
+                    continue
+                status = json.loads(path.read_text(encoding="utf-8"))
+                if (
+                    status.get("format") != "pyrite.slurm-task.v1"
+                    or status.get("unit_index") != unit_index
+                ):
+                    raise RuntimeError(f"invalid SLURM task status: {path}")
+                # Old reports may still be present on disk during a retry.
+                if status.get("attempt", 1) != attempt:
+                    continue
+                del unreported[unit_index]
+                yield unit_index, status
+            if not unreported or not _job_active(job_id):
+                break
+            time.sleep(self.config.poll_seconds)
+
     def _execute_staged(
         self,
         cases: Sequence[Any],
@@ -503,7 +544,7 @@ class SlurmArrayExecutor:
         succeeded: set[int] = set()
         failures: dict[int, str] = {}
 
-        def deliver(unit_index: int) -> int:
+        def deliver(unit_index: int) -> bool:
             """Load/validate before callback, and notify at most once per case."""
             start = unit_index * cfg.cases_per_task
             stop = min(start + cfg.cases_per_task, n)
@@ -538,36 +579,17 @@ class SlurmArrayExecutor:
                 if keep_results:
                     results[index] = resolved_ref
                 delivered.add(index)
-            return sum(i in delivered for i in range(start, stop))
-
-        def all_published(unit_index: int) -> bool:
-            start = unit_index * cfg.cases_per_task
-            stop = min(start + cfg.cases_per_task, n)
-            return all(i in delivered for i in range(start, stop))
+            complete = all(i in delivered for i in range(start, stop))
+            if complete:
+                succeeded.add(unit_index)
+                failures.pop(unit_index, None)
+            return complete
 
         for attempt in range(1, self.retry_policy.max_attempts + 1):
             pending = [unit for unit in range(unit_count) if unit not in succeeded]
-            if not pending:
+            if not pending or self._cancel_requested.is_set():
                 break
-            if self._cancel_requested.is_set():
-                break
-            # Initial submission uses the script's original --array directive.
-            # Later attempts override it, allocating only units still missing
-            # at least one validated, committed case result.
-            if attempt == 1:
-                job_id = _submit(script)
-            else:
-                job_id = _submit(
-                    script, array_spec=_array_spec(pending, cfg.max_concurrent), attempt=attempt
-                )
-            with self._job_lock:
-                self.last_job_id = job_id
-                self._active_job_id = job_id
-            self.submitted_job_ids.append(job_id)
-            # A different thread can call cancel() while sbatch is executing,
-            # before this job id is available. Close that submission race.
-            if self._cancel_requested.is_set():
-                self._cancel_current_job()
+            job_id = self._submit_attempt(script, pending, attempt)
             if on_activity is not None:
                 on_activity(
                     {
@@ -579,76 +601,45 @@ class SlurmArrayExecutor:
                         "case": None,
                     }
                 )
-            accounted: set[int] = set()
-            while len(accounted) < len(pending):
-                if self._cancel_requested.is_set():
-                    break
-                for unit_index in pending:
-                    if unit_index in accounted:
-                        continue
-                    status_path = script.parent / "status" / f"{unit_index}.json"
-                    if not status_path.exists():
-                        continue
-                    status = json.loads(status_path.read_text(encoding="utf-8"))
-                    if (
-                        status.get("format") != "pyrite.slurm-task.v1"
-                        or status.get("unit_index") != unit_index
-                    ):
-                        raise RuntimeError(f"invalid SLURM task status: {status_path}")
-                    # The previous attempt's status may remain on disk. Never
-                    # treat it as this attempt's completion report.
-                    if status.get("attempt", 1) != attempt:
-                        continue
-                    count = deliver(unit_index)
-                    accounted.add(unit_index)
-                    expected = min(cfg.cases_per_task, n - unit_index * cfg.cases_per_task)
-                    if count == expected:
-                        succeeded.add(unit_index)
-                        failures.pop(unit_index, None)
-                    elif status.get("state") != "succeeded":
-                        failures[unit_index] = f"task {unit_index} failed: {status.get('error')}"
-                    else:
+            for unit_index, status in self._attempt_reports(
+                script.parent / "status", pending, job_id, attempt
+            ):
+                if not deliver(unit_index):
+                    if status.get("state") == "succeeded":
                         failures[unit_index] = (
                             f"task {unit_index} finished without all case artifacts"
                         )
-                    if on_timing is not None:
-                        on_timing(
-                            {
-                                "slurm_task_index": unit_index,
-                                "slurm_attempt": attempt,
-                                "slurm_worker_seconds": status.get("worker_seconds"),
-                            }
-                        )
-                    if on_activity is not None:
-                        on_activity(
-                            {
-                                "phase": "slurm_progress",
-                                "case": None,
-                                "in_flight_case_count": n - len(delivered),
-                                "completed_work_units": len(succeeded),
-                                "total_work_units": unit_count,
-                            }
-                        )
-                if len(accounted) == len(pending):
-                    break
-                if not _job_active(job_id):
-                    break
-                time.sleep(cfg.poll_seconds)
-            # Jobs can terminate without writing status (OOM / TERM / walltime).
+                    else:
+                        failures[unit_index] = f"task {unit_index} failed: {status.get('error')}"
+                if on_timing is not None:
+                    on_timing(
+                        {
+                            "slurm_task_index": unit_index,
+                            "slurm_attempt": attempt,
+                            "slurm_worker_seconds": status.get("worker_seconds"),
+                        }
+                    )
+                if on_activity is not None:
+                    on_activity(
+                        {
+                            "phase": "slurm_progress",
+                            "case": None,
+                            "in_flight_case_count": n - len(delivered),
+                            "completed_work_units": len(succeeded),
+                            "total_work_units": unit_count,
+                        }
+                    )
+            # Jobs can terminate without a report (OOM / TERM / walltime).
             # Recover committed artifacts before retrying, failing, or canceling.
             for unit_index in pending:
-                deliver(unit_index)
-                if all_published(unit_index):
-                    succeeded.add(unit_index)
-                    failures.pop(unit_index, None)
-                elif unit_index not in failures:
-                    failures[unit_index] = f"incomplete tasks [{unit_index}] (missing artifacts)"
+                if not deliver(unit_index):
+                    failures.setdefault(
+                        unit_index, f"incomplete tasks [{unit_index}] (missing artifacts)"
+                    )
             with self._job_lock:
                 if self._active_job_id == job_id:
                     self._active_job_id = None
-            if self._cancel_requested.is_set():
-                break
-            if len(succeeded) == unit_count:
+            if self._cancel_requested.is_set() or len(succeeded) == unit_count:
                 break
             if attempt < self.retry_policy.max_attempts and on_activity is not None:
                 on_activity(

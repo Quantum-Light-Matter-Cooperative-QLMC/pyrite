@@ -477,6 +477,7 @@ def cmd_complexity(args: argparse.Namespace) -> None:
         status = run(
             ROOT,
             scope=getattr(args, "scope", "src"),
+            subsystem=getattr(args, "subsystem", None),
             check=getattr(args, "check", False),
             write=getattr(args, "write", False),
             as_json=getattr(args, "json", False),
@@ -853,6 +854,9 @@ def build_parser(prog_name: str = "pyrite-dev") -> argparse.ArgumentParser:
     complexity_mode.add_argument("--json", action="store_true", help="emit the report as JSON")
     complexity.add_argument(
         "--scope", choices=("src", "tests"), default="src", help="tests are report-only"
+    )
+    complexity.add_argument(
+        "--subsystem", metavar="DIR", help="report on a subdirectory relative to --scope"
     )
     complexity.add_argument(
         "--metric",

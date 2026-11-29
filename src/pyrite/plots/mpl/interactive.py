@@ -3,6 +3,9 @@
 Interactive / streaming browsers (matplotlib + plotly slider, scan chunks).
 """
 
+from collections import defaultdict
+from dataclasses import dataclass
+
 import matplotlib.pyplot as plt
 import numpy as np
 
@@ -136,6 +139,73 @@ def _tilt_browser(by_tilt, tilts, settings, draw, figsize, label, **kw):
     render(0)
 
 
+@dataclass
+class _FullBrowserRange:
+    """One set of logarithmic axis limits shared across all tilt steps."""
+
+    xmin: float = np.inf
+    xmax: float = 0.0
+    ymax: float = 0.0
+    brem_floor: float = np.inf
+
+    def include(self, grid, continuum, total):
+        self.xmin = min(self.xmin, float(grid[0]))
+        self.xmax = max(self.xmax, float(grid[-1]))
+        for values in (total, continuum):
+            if values.size:
+                self.ymax = max(self.ymax, float(np.nanmax(values)))
+        positive = continuum[np.isfinite(continuum) & (continuum > 0)]
+        if positive.size:
+            self.brem_floor = min(self.brem_floor, float(np.percentile(positive, 1)))
+
+    def apply(self, fig, floor_frac):
+        fig.update_xaxes(type="log")
+        fig.update_yaxes(type="log")
+        if self.xmax > 0:
+            low = max(self.xmin, 1.0)
+            fig.update_xaxes(range=[np.log10(low), np.log10(self.xmax)])
+        if self.ymax > 0:
+            brem_floor = self.brem_floor if np.isfinite(self.brem_floor) else 0.0
+            floor = max(brem_floor, self.ymax * floor_frac)
+            if floor > 0:
+                fig.update_yaxes(range=[np.log10(floor), np.log10(self.ymax * 2)])
+
+
+def _browser_curves(record, settings, include_brem, full_range):
+    """Return (energy, intensity, is_brem) tuples in legend and draw order."""
+    cxr, brem = _cxr_brem(record, settings, convolve=False)
+    grid = record["E_grid"]
+    scale = record["scale"]
+    if full_range is not None:
+        wide_grid = np.asarray(record["E_grid_brem"], dtype=float)
+        detector = Detector(response=LegacyEDS(apply_qe=settings.apply_detector_qe))
+        continuum = detector.score(wide_grid, record["brem_wide"], scale=scale)
+        total = (cxr + brem) * scale
+        full_range.include(wide_grid, continuum, total)
+        return [(wide_grid, continuum, True), (grid, total, False)]
+    if include_brem:
+        return [(grid, (cxr + brem) * scale, False), (grid, brem * scale, True)]
+    return [(grid, cxr * scale, False)]
+
+
+def _browser_records(recs, collapse_azimuth):
+    """Group records once and yield ordered curves, with one azimuth if requested."""
+    groups = defaultdict(list)
+    for record in recs:
+        case = record["case"]
+        groups[case["tilt_deg"], case["E0_keV"]].append(record)
+    for (tilt, energy), group in sorted(groups.items()):
+        chosen = _best_azimuth(group, collapse_azimuth)
+        for record in sorted(chosen, key=lambda record: record["case"]["tilt_azim_deg"]):
+            yield tilt, energy, record
+
+
+def _browser_title(case, tail):
+    material = case["name"].split()[0]
+    thickness = case["thickness_ang"] / 1e4
+    return f"{material}, {thickness:.1f} µm, tilt={case['tilt_deg']:g}° — {tail}"
+
+
 def browse_plotly(
     results,
     settings,
@@ -176,135 +246,74 @@ def browse_plotly(
             + (" (need E_grid_brem for kind='full')" if kind == "full" else "")
         )
         return None
-    tilts = sorted({r["case"]["tilt_deg"] for r in recs})
+    first_by_tilt = {}
+    for record in recs:
+        case = record["case"]
+        first_by_tilt.setdefault(case["tilt_deg"], case)
+    tilts = sorted(first_by_tilt)
+    tilt_index = {tilt: index for index, tilt in enumerate(tilts)}
     energies = sorted({r["case"]["E0_keV"] for r in recs})
+    full_range = _FullBrowserRange() if kind == "full" else None
 
     fig = go.Figure()
-    trace_tilt = []  # parallel to fig.data: which tilt index each trace belongs to
-    tilt_case0 = {}  # first record per tilt (for the per-step title)
-    # global axis extents for the log-log 'full' view (shared across tilt steps so
-    # the axes don't jump while paging); mirrors _draw_full_spectrum's floor logic.
-    ymax, ybrem_lo, xmin, xmax = 0.0, np.inf, np.inf, 0.0
-
-    for ti, t in enumerate(tilts):
-        trecs = [r for r in recs if r["case"]["tilt_deg"] == t]
-        tilt_case0[ti] = trecs[0]["case"]
-        for E0 in energies:
-            grp = _best_azimuth([r for r in trecs if r["case"]["E0_keV"] == E0], collapse_azimuth)
-            for r in sorted(grp, key=lambda r: r["case"]["tilt_azim_deg"]):
-                col = energy_color(E0, energies)
-                az = r["case"]["tilt_azim_deg"]
-                lbl = f"{E0:g} keV (φ={az:.1f}°)"
-                vis = ti == 0
-                cxr_det, brem_det = _cxr_brem(r, settings, convolve=False)
-                if kind == "by_energy":
-                    y = (cxr_det + brem_det) if include_brem else cxr_det
-                    fig.add_trace(
-                        go.Scattergl(
-                            x=r["E_grid"],
-                            y=y * r["scale"],
-                            name=lbl,
-                            mode="lines",
-                            line=dict(color=col, width=1.5),
-                            legendgroup=lbl,
-                            visible=vis,
-                        )
-                    )
-                    trace_tilt.append(ti)
-                    if include_brem:
-                        fig.add_trace(
-                            go.Scattergl(
-                                x=r["E_grid"],
-                                y=brem_det * r["scale"],
-                                name=lbl + " brem",
-                                mode="lines",
-                                line=dict(color=col, width=0.8, dash="dash"),
-                                legendgroup=lbl,
-                                showlegend=False,
-                                visible=vis,
-                            )
-                        )
-                        trace_tilt.append(ti)
-                else:  # full
-                    Eb = np.asarray(r["E_grid_brem"], dtype=float)
-                    detector = Detector(response=LegacyEDS(apply_qe=settings.apply_detector_qe))
-                    brem_wide_det = detector.score(Eb, r["brem_wide"], scale=r["scale"])
-                    total_line = (cxr_det + brem_det) * r["scale"]
-                    fig.add_trace(
-                        go.Scattergl(
-                            x=Eb,
-                            y=brem_wide_det,
-                            name=lbl + " brem",
-                            mode="lines",
-                            line=dict(color=col, width=0.8, dash="dash"),
-                            legendgroup=lbl,
-                            showlegend=False,
-                            visible=vis,
-                        )
-                    )
-                    trace_tilt.append(ti)
-                    fig.add_trace(
-                        go.Scattergl(
-                            x=r["E_grid"],
-                            y=total_line,
-                            name=lbl,
-                            mode="lines",
-                            line=dict(color=col, width=1.5),
-                            legendgroup=lbl,
-                            visible=vis,
-                        )
-                    )
-                    trace_tilt.append(ti)
-                    xmin = min(xmin, float(Eb[0]))
-                    xmax = max(xmax, float(Eb[-1]))
-                    ymax = max(ymax, float(np.nanmax(total_line)) if total_line.size else 0.0)
-                    ymax = max(
-                        ymax,
-                        float(np.nanmax(brem_wide_det)) if brem_wide_det.size else 0.0,
-                    )
-                    bpos = brem_wide_det[np.isfinite(brem_wide_det) & (brem_wide_det > 0)]
-                    if bpos.size:
-                        ybrem_lo = min(ybrem_lo, float(np.percentile(bpos, 1)))
+    trace_tilt = []
+    for tilt, energy, record in _browser_records(recs, collapse_azimuth):
+        ti = tilt_index[tilt]
+        color = energy_color(energy, energies)
+        azimuth = record["case"]["tilt_azim_deg"]
+        label = f"{energy:g} keV (φ={azimuth:.1f}°)"
+        for x, y, is_brem in _browser_curves(record, settings, include_brem, full_range):
+            if is_brem:
+                name = f"{label} brem"
+                line = dict(color=color, width=0.8, dash="dash")
+                showlegend = False
+            else:
+                name = label
+                line = dict(color=color, width=1.5)
+                showlegend = None
+            fig.add_trace(
+                go.Scattergl(
+                    x=x,
+                    y=y,
+                    name=name,
+                    mode="lines",
+                    line=line,
+                    legendgroup=label,
+                    showlegend=showlegend,
+                    visible=ti == 0,
+                )
+            )
+            trace_tilt.append(ti)
 
     tag = "best azimuth/energy" if collapse_azimuth else "all azimuths"
-
-    def _title(ti):
-        c = tilt_case0[ti]
-        head = f"{c['name'].split()[0]}, {c['thickness_ang'] / 1e4:.1f} µm, tilt={c['tilt_deg']:g}°"
-        if kind == "by_energy":
-            return f"{head} — response-free source ({tag})"
-        return f"{head} — full measured range, response-free source (dashed = brem)"
-
+    tail = (
+        f"response-free source ({tag})"
+        if kind == "by_energy"
+        else "full measured range, response-free source (dashed = brem)"
+    )
+    titles = [_browser_title(first_by_tilt[tilt], tail) for tilt in tilts]
     steps = [
         dict(
             method="update",
             label=f"{t:g}°",
             args=[
                 {"visible": [tt == ti for tt in trace_tilt]},
-                {"title.text": _title(ti)},
+                {"title.text": titles[ti]},
             ],
         )
         for ti, t in enumerate(tilts)
     ]
     fig.update_layout(
         sliders=[dict(active=0, currentvalue={"prefix": "polar tilt: "}, steps=steps)],
-        title=_title(0),
+        title=titles[0],
         xaxis_title="Photon energy (eV)",
         yaxis_title="Intensity (Phs/eV/s/nA)",
         template="plotly_white",
         height=560,
         legend=dict(title=("dashed: brem" if include_brem else None)),
     )
-    if kind == "full":
-        fig.update_xaxes(type="log")
-        fig.update_yaxes(type="log")
-        if xmax > 0:
-            lo = max(xmin, 1.0)  # log x can't show 0 (brem grid -> 0)
-            fig.update_xaxes(range=[np.log10(lo), np.log10(xmax)])
-        if ymax > 0:
-            floor = max(ybrem_lo if np.isfinite(ybrem_lo) else 0.0, ymax * floor_frac)
-            if floor > 0:
-                fig.update_yaxes(range=[np.log10(floor), np.log10(ymax * 2)])
+    if full_range is not None:
+        full_range.apply(fig, floor_frac)
     else:
         fig.update_yaxes(rangemode="tozero")
     return fig

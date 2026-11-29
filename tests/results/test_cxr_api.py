@@ -177,6 +177,27 @@ quadrature = "bin-mean"
     assert translate_catalog_text(legacy, canonical=True) == original
 
 
+def test_catalog_translation_skips_multiline_contents_and_renames_quoted_keys():
+    from pyrite._cxr_vocabulary import translate_catalog_text
+
+    description = "\n".join(
+        ['label = """', "n_electrons = 99", "[profiles.other.cxr_grid_policy]", '"""', ""]
+    )
+    header = '[profiles."a.b"."cxr_grid_policy"]\n'
+    text = "[profiles.p]\n" + description + header + "'cxr_histories' = 7\n"
+    translated = translate_catalog_text(text)
+    assert translated == (
+        "[profiles.p]\n"
+        + description
+        + '[profiles."a.b"."line_grid_policy"]\n'
+        + "'n_electrons' = 7\n"
+    )
+    assert translate_catalog_text(translated, canonical=True) == text
+
+    with pytest.raises(ValueError, match=r"n_electrons.*removed.*cxr_histories"):
+        translate_catalog_text("[profiles.p]\n'n_electrons' = 7")
+
+
 def test_catalog_aliases_reject_duplicate_spellings():
     from pyrite._cxr_vocabulary import translate_catalog_fields
 

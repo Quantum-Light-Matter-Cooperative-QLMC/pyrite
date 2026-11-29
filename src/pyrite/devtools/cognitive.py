@@ -16,6 +16,11 @@ if TYPE_CHECKING:
     from pyrite.devtools.complexity import Routine, Scan
 
 COGNITIVE_THRESHOLDS = (15, 20, 30, 50, 100)
+_ACCOUNTING = {
+    "radon": "One score per definition, including nested definitions.",
+    "complexipy": "Nested functions can contribute to the enclosing score.",
+    "matching": "Matched locations can represent different routine scopes.",
+}
 
 
 def _complexipy_api() -> Callable[..., CodeComplexity]:
@@ -104,6 +109,7 @@ def build_cognitive_report(
     scores = [row["cognitive"] for row in rows]
     return {
         "version": version("complexipy"),
+        "accounting": dict(_ACCOUNTING),
         "routines": len(rows),
         "mean": round(sum(scores) / len(scores), 2) if scores else 0.0,
         "above": {str(n): sum(score > n for score in scores) for n in COGNITIVE_THRESHOLDS},
@@ -150,12 +156,12 @@ def render_cognitive(report: dict[str, Any]) -> str:
         f"Matched Radon locations: {report['matched_radon']}; "
         f"unmatched Radon: {report['unmatched_radon']}; "
         f"unmatched Complexipy: {report['unmatched_cognitive']}",
-        "Nested functions may contribute to the enclosing cognitive score; "
-        "matched locations do not imply equivalent scopes.",
+        f"Radon: {report['accounting']['radon']}",
+        f"Complexipy: {report['accounting']['complexipy']} {report['accounting']['matching']}",
         "Top cognitive hotspots (>15):",
     ]
     for row in report["hotspots"]:
-        cc = "unmatched" if row["cc"] is None else f"CC {row['cc']}"
+        cc = "Radon location unmatched" if row["cc"] is None else f"matched Radon CC {row['cc']}"
         lines.append(
             f"  {row['path']}:{row['line_start']} {row['name']} cognitive {row['cognitive']} / {cc}"
         )

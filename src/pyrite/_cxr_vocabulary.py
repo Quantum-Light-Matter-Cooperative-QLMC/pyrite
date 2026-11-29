@@ -51,78 +51,81 @@ def _removed_key_message(key: str, prefix: str = "") -> str:
     return f"{prefix}{key}: catalog key was removed; rename it to {REMOVED_CATALOG_KEYS[key]!r}"
 
 
+_ASSIGNMENT = re.compile(r"\s*=")
+_BARE_KEY = re.compile(r"[A-Za-z_][A-Za-z0-9_]*")
+_QUOTED_PATH_PART = re.compile(r'"(?:\\.|[^"\\])*"|\'[^\']*\'')
+
+
+def _is_catalog_header_key(prefix: str) -> bool:
+    if not prefix.lstrip().startswith("["):
+        return False
+    prefix = _QUOTED_PATH_PART.sub("NAME", prefix.strip(" ["))
+    parts = [part for part in prefix.split(".") if part]
+    match parts:
+        case [] | ["profiles", _, "overrides", _] | ["materials", _, "scan"]:
+            return True
+        case [kind, _]:
+            return kind in {"profiles", "energy_grids", "numerics"}
+        case _:
+            return False
+
+
+def _quoted_content_end(text: str, start: int, delimiter: str) -> int:
+    """Find the end of a quoted token, honoring basic-string escapes."""
+    cursor = start + len(delimiter)
+    while cursor < len(text):
+        if delimiter[0] == '"' and text[cursor] == "\\":
+            cursor += 2
+        elif text.startswith(delimiter, cursor):
+            break
+        else:
+            cursor += 1
+    return cursor
+
+
 def translate_catalog_text(text: str, *, canonical: bool = False) -> str:
     """Rename TOML keys without moving fields or changing unrelated fragments.
 
     Reading (``canonical=False``) raises ``ValueError`` on a removed key;
     ``canonical=True`` renders the editable view back to canonical names.
     """
-    names = {old: new for new, old in CATALOG_FIELDS.items()} if canonical else dict(CATALOG_FIELDS)
+    names = dict(_CANONICAL_KEYS if canonical else CATALOG_FIELDS)
     names["line_by_energy"] = "cxr_by_energy"
-    removed = () if canonical else REMOVED_CATALOG_KEYS
-
-    def header_field(prefix):
-        if not prefix.lstrip().startswith("["):
-            return False
-        prefix = re.sub(r'"(?:\\.|[^"\\])*"|\'[^\']*\'', "NAME", prefix.strip(" ["))
-        parts = [part for part in prefix.split(".") if part]
-        return (
-            not parts
-            or (len(parts) == 2 and parts[0] in {"profiles", "energy_grids", "numerics"})
-            or (len(parts) == 4 and parts[0] == "profiles" and parts[2] == "overrides")
-            or (len(parts) == 3 and parts[0] == "materials" and parts[2] == "scan")
-        )
-
-    def renamed(token, end, prefix):
-        """New name of ``token`` when it sits in key position, else ``None``."""
-        if token not in names and token not in removed:
-            return None
-        if not (re.match(r"\s*=", text[end:]) or header_field(prefix)):
-            return None
-        if token in removed:
-            raise ValueError(_removed_key_message(token))
-        return names[token]
+    removed = {} if canonical else REMOVED_CATALOG_KEYS
 
     output = []
     cursor = 0
     while cursor < len(text):
         start = cursor
-        character = text[cursor]
+        character = text[start]
         if character == "#":
-            stop = text.find("\n", cursor)
+            stop = text.find("\n", start)
             cursor = len(text) if stop < 0 else stop
-        elif character in {'"', "'"}:
-            delimiter = character * (3 if text.startswith(character * 3, cursor) else 1)
-            cursor += len(delimiter)
-            while cursor < len(text):
-                if delimiter[0] == '"' and text[cursor] == "\\":
-                    cursor += 2
-                elif text.startswith(delimiter, cursor):
-                    break
-                else:
-                    cursor += 1
-            inner = text[start + len(delimiter) : cursor]
-            cursor = min(len(text), cursor + len(delimiter))
-            prefix = text[text.rfind("\n", 0, start) + 1 : start]
-            name = None if len(delimiter) != 1 else renamed(inner, cursor, prefix)
-            if name is not None:
-                output.append(delimiter + name + delimiter)
-                continue
-        elif character.isalpha() or character == "_":
-            match = re.match(r"[A-Za-z_][A-Za-z0-9_]*", text[cursor:])
-            if match is None:
-                cursor += 1
-            else:
-                token = match[0]
-                cursor += len(token)
-                prefix = text[text.rfind("\n", 0, start) + 1 : start]
-                name = renamed(token, cursor, prefix)
-                if name is not None:
-                    output.append(name)
-                    continue
+            output.append(text[start:cursor])
+            continue
+
+        delimiter = ""
+        token = ""
+        if character in {'"', "'"}:
+            delimiter = character * (3 if text.startswith(character * 3, start) else 1)
+            end = _quoted_content_end(text, start, delimiter)
+            cursor = min(len(text), end + len(delimiter))
+            if len(delimiter) == 1:
+                token = text[start + 1 : end]
         else:
-            cursor += 1
-        output.append(text[start:cursor])
+            bare = _BARE_KEY.match(text, start)
+            cursor = start + 1 if bare is None else bare.end()
+            if bare is not None:
+                token = bare[0]
+
+        raw = text[start:cursor]
+        if token in names or token in removed:
+            prefix = text[text.rfind("\n", 0, start) + 1 : start]
+            if _ASSIGNMENT.match(text, cursor) or _is_catalog_header_key(prefix):
+                if token in removed:
+                    raise ValueError(_removed_key_message(token))
+                raw = delimiter + names[token] + delimiter
+        output.append(raw)
     return "".join(output)
 
 

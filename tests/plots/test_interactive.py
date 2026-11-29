@@ -121,6 +121,24 @@ def test_browse_plotly_full_kind_needs_wide_brem():
     assert fig.layout.xaxis.type == "log"
 
 
+@pytest.mark.parametrize("kind", ["by_energy", "full"])
+def test_browse_plotly_preserves_trace_order_and_visibility(kind):
+    fig = browse_plotly(_store(wide=True), default_settings(), kind=kind, collapse_azimuth=False)
+    labels = [
+        f"{energy:g} keV (φ={azimuth:.1f}°)" for energy in (30.0, 60.0) for azimuth in (0.0, 30.0)
+    ]
+    expected = []
+    for label in labels:
+        pair = [label, f"{label} brem"]
+        expected.extend(reversed(pair) if kind == "full" else pair)
+    assert [trace.name for trace in fig.data] == expected * 2
+    assert [trace.visible for trace in fig.data] == [True] * 8 + [False] * 8
+    step = fig.layout.sliders[0].steps[1]
+    assert list(step.args[0]["visible"]) == [False] * 8 + [True] * 8
+    if kind == "full":
+        np.testing.assert_allclose(fig.layout.xaxis.range, np.log10([1000.0, 60000.0]))
+
+
 def test_browse_plotly_full_kind_without_wide_brem_returns_none(capsys):
     assert browse_plotly(_store(wide=False), default_settings(), kind="full") is None
     assert "no results to browse" in capsys.readouterr().out

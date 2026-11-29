@@ -216,6 +216,34 @@ def test_report_json_carries_provenance_ranks_and_missing_scc(repo, monkeypatch,
     assert report["cognitive"]["matched_radon"] == 3
 
 
+def test_subsystem_report_scans_only_selected_tree(repo, capsys) -> None:
+    subtree = repo / "src" / "pyrite" / "execution" / "workers"
+    subtree.mkdir(parents=True)
+    (subtree / "queue.py").write_text("def worker():\n    return 1\n")
+    (subtree.parent / "ignored.py").write_text("this is not valid python !")
+
+    assert complexity.run(repo, subsystem="execution/workers", as_json=True) == 0
+    report = json.loads(capsys.readouterr().out)
+    assert report["provenance"]["scope"] == "src/pyrite/execution/workers"
+    assert report["inventory"]["modules"] == 1
+    for analyzer in ("cc", "cognitive"):
+        assert [row["path"] for row in report[analyzer]["per_routine"]] == [
+            "src/pyrite/execution/workers/queue.py"
+        ]
+
+
+@pytest.mark.parametrize("mode", ["check", "write"])
+def test_subsystem_cannot_change_the_ratchet(repo, mode) -> None:
+    with pytest.raises(complexity.ComplexityToolError, match="--subsystem is report-only"):
+        complexity.run(repo, subsystem="execution", **{mode: True})
+
+
+@pytest.mark.parametrize("subsystem", ["../pyrite", "/tmp", ".", "missing"])
+def test_subsystem_must_be_an_existing_child_of_scope(repo, subsystem) -> None:
+    with pytest.raises(complexity.ComplexityToolError, match="--subsystem"):
+        complexity.run(repo, subsystem=subsystem)
+
+
 def test_scc_inventory_reads_python_totals(tmp_path, monkeypatch) -> None:
     fake = tmp_path / "scc"
     payload = json.dumps(
@@ -254,6 +282,8 @@ def test_dev_cli_parser_forwards_complexity_options(monkeypatch) -> None:
             "complexity",
             "--scope",
             "tests",
+            "--subsystem",
+            "execution",
             "--top",
             "3",
             "--churn",
@@ -267,6 +297,7 @@ def test_dev_cli_parser_forwards_complexity_options(monkeypatch) -> None:
     assert calls == [
         {
             "scope": "tests",
+            "subsystem": "execution",
             "check": False,
             "write": False,
             "as_json": False,

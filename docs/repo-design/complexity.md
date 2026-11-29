@@ -14,6 +14,7 @@ pyrite-dev complexity --suggest --top 20  # read-only suggestions for cognitive 
 pyrite-dev complexity --json             # full per-routine scores, not just hotspots
 pyrite-dev complexity --churn 300        # add git churn over the last 300 commits
 pyrite-dev complexity --scope tests      # analyze tests separately (report only)
+pyrite-dev complexity --subsystem execution --metric cognitive
 pyrite-dev complexity --check            # ratchet; also run by `pyrite-dev verify`
 pyrite-dev complexity --write            # rewrite the baseline, print its changes
 ```
@@ -34,7 +35,10 @@ failing `scc` is reported in the inventory line and never fails a run; point
 fails DBus setup, say) breaks. No local install path is hardcoded.
 
 The source scope is `src/pyrite`; `--scope tests` scans `tests/` separately and
-cannot be ratcheted. Paths containing `vendor`, `build`, `dist`, `_build`,
+cannot be ratcheted. Use `--subsystem DIR` to report on an existing subdirectory
+relative to the selected scope. Counts, line inventory, and optional churn
+then cover that subtree. The baseline check and refresh always scan the full
+source scope. Paths containing `vendor`, `build`, `dist`, `_build`,
 `__pycache__`, `.venv`, `venv`, `site-packages`, `node_modules`, `.worktrees`
 or `.git` are skipped. Every `def`, including methods, closures, and defs inside
 nested classes, is scored once by file, line, and column; class aggregates are

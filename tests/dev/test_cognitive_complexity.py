@@ -7,7 +7,8 @@ import pytest
 from pyrite.devtools import complexity
 
 
-def test_cognitive_locations_and_nested_scopes(tmp_path, capsys):
+@pytest.mark.parametrize("prefix", ["", "async "])
+def test_cognitive_locations_and_nested_scopes(tmp_path, capsys, prefix):
     package = tmp_path / "src" / "pyrite"
     package.mkdir(parents=True)
     (package / "sample.py").write_text(
@@ -18,8 +19,8 @@ def test_cognitive_locations_and_nested_scopes(tmp_path, capsys):
         "    @x.setter\n"
         "    def x(self, v):\n"
         "        if v: pass\n"
-        "def outer(x):\n"
-        "    def inner():\n"
+        f"{prefix}def outer(x):\n"
+        f"    {prefix}def inner():\n"
         "        if x: pass\n"
         "    return inner\n"
     )
@@ -31,6 +32,9 @@ def test_cognitive_locations_and_nested_scopes(tmp_path, capsys):
     assert cognitive["unmatched_radon"] == 1
     assert cognitive["unmatched_cognitive"] == 0
     assert [row["radon_match"] for row in cognitive["per_routine"]] == ["A.x", "A.x#2", "outer"]
+    assert cognitive["per_routine"][-1]["cc"] == 1
+    assert cognitive["per_routine"][-1]["cognitive"] == 1
+    assert "enclosing score" in cognitive["accounting"]["complexipy"]
 
 
 def test_cognitive_modes_do_not_change_ratchet(tmp_path):

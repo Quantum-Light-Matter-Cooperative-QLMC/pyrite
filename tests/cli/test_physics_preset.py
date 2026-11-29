@@ -43,6 +43,22 @@ def profile_row(name):
     return read_raw(bundled_catalog())["profiles"][name]
 
 
+@pytest.mark.parametrize("kind", ["physics", "numerics"])
+def test_preset_edits_preview_without_writing(_isolate_user_catalog, kind):
+    before = snapshot(_isolate_user_catalog)
+    created = ok(kind, "create", "sandbox", "--description", "preview value", "--dry-run")
+    assert "+description" in created.stdout
+    assert "preview value" in created.stdout
+    assert snapshot(_isolate_user_catalog) == before
+
+    ok(kind, "create", "sandbox", "--description", "original value")
+    before = snapshot(_isolate_user_catalog)
+    edited = ok(kind, "set", "sandbox", "--description", "preview value", "--dry-run")
+    assert "original value" in edited.stdout
+    assert "preview value" in edited.stdout
+    assert snapshot(_isolate_user_catalog) == before
+
+
 def test_unit_bearing_physics_preset_resolves_before_profile_identity(_isolate_user_catalog):
     ok("profile", "create", "campaign", "--from", "quickstart")
     preset_dir = _isolate_user_catalog / "physics"
