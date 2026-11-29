@@ -20,7 +20,7 @@ HERE = Path(__file__).parent
 
 def compositions():
     """Exact number densities of the catalog entries every matrix material uses."""
-    from pyrite.xsgen.sbethe.catalog import CATALOG
+    from pyrite.materials import CATALOG
 
     return {
         "silicon": ("silicon", tuple(CATALOG.crystal("silicon").composition)),
