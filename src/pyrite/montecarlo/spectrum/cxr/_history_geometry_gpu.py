@@ -137,7 +137,7 @@ def _batch_kernel():
 
 def batched_history_geometry(vectors, c, s, n_hat, terms):
     """One launch per bounded tile, in (primary, reflection, xyz) order."""
-    vectors = xp.ascontiguousarray(vectors, dtype=np.float64)
+    vectors = xp.ascontiguousarray(xp.asarray(vectors, dtype=np.float64))
     shape = (c.size, vectors.shape[0], 3)
     out = tuple(xp.empty(shape, dtype=np.float64) for _ in range(3))
     count = c.size * vectors.shape[0]
