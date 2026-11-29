@@ -691,5 +691,80 @@ bound on the period, so a second pass cannot necessarily rescue every line.
 
 Regression: `test_fourier_over_cap_retry.py` compares uniform and shared-run
 reductions to exact bin means and records transform periods and fallback
-calls, including a mixed case with an irreducibly over-cap line. Fresh-context
-verification and #1320 heavy-electron timings are pending.
+calls, including a mixed case with an irreducibly over-cap line and an
+all-over-cap fallback case.
+
+### Synthetic CPU replay (job 16266, 2026-11-28)
+
+The controlled two-run replay used 2,164,550 bins and 12,889 lines (one broad
+Fourier candidate and 12,888 narrow candidates). Both arms used the same
+inputs and mode cap; the baseline disabled only the second Fourier pass.
+
+| Repetition | Baseline (s) | Retry (s) | Speedup |
+| --- | ---: | ---: | ---: |
+| 0 | 28.075 | 8.250 | 3.403 |
+| 1 | 28.101 | 7.545 | 3.724 |
+
+The baseline sent all 12,888 narrow lines to near/far on each run. The
+candidate instead synthesized them at a period of 3,869,824.6125 eV with
+3,515,050 maximum positive modes; no near/far calls were observed. The
+initial period was 23,631,264 eV. Both repetitions reported a maximum
+absolute difference of 4.4930e-5, a maximum difference normalized by the
+baseline peak of 1.84161e-5, and a band-mass difference normalized by
+absolute line mass of 4.82066e-7. This is an A/B comparison, not an
+independent exact-reference error measurement.
+
+### Physical CPU replay (jobs 16277 and 16288)
+
+Job 16267 did not reach transport or scoring: catalog resolution failed
+because `thick_hiE_1395_kin` was absent. The subsequent independent probes
+used the standard catalog, MoS2 at 5 MeV and 1 mm, azimuth 180 degrees,
+seed 1, eight histories, and the first 20 reflections in production shell
+order. Both used a 50 eV to 5 MeV scoring band, not the original #1395
+50 eV to 966.2 keV band. Both arms shared the transported rows and scoring
+grid within each job; the baseline disabled only the retry.
+
+Warmed timings (repetition 1):
+
+| Job | Tilt | Electron | Baseline (s) | Retry (s) | Speedup | Baseline near/far evaluations | Retry near/far evaluations |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 16277 | 57 deg | 0 | 138.148 | 39.701 | 3.480 | 347180 | 26060 |
+| 16277 | 57 deg | 6 | 97.379 | 27.140 | 3.588 | 217936 | 31984 |
+| 16288 | 15 deg | 0 | 69.956 | 32.339 | 2.163 | 91152 | 1076 |
+| 16288 | 15 deg | 6 | 60.850 | 22.387 | 2.718 | 118928 | 14536 |
+
+Counts are summed over near/far calls, not unique physical lines. For e6
+in job 16288 the near/far wall time fell from 52.549 s to 6.740 s. All
+spectra were finite; the largest peak-normalized A/B difference was
+1.224e-5 and the largest absolute relative integrated difference was
+1.624e-7 (widths inferred from grid-centre midpoints). These comparisons
+are not independent exact-reference measurements. Both repetitions gave
+identical comparison metrics per electron and job. The largest cumulative
+process high-water mark was 3774.6 MiB; shared-process measurements do not
+isolate per-arm peak memory. Multi-worker memory headroom still needs a
+separate measurement.
+
+At 15 degrees, e0 and e6 have 19767 and 21703 rows, respectively; e6
+reaches 585.534 keV. These agree with the historical #1500 transport
+summary, but do not establish exact row or reflection-list identity.
+The warmed e6/e0 ratios are 0.705 -> 0.684 (57 degrees) and
+0.870 -> 0.692 (15 degrees). Both baselines already satisfy the 2x ratio,
+so neither reproduces the original 7.3x imbalance. They establish a real
+physical scoring benefit, not the original acceptance comparison.
+
+Job 16294 also resolved the independent 15-degree case and chose e2
+(4437.665 keV minimum energy) and e6 (585.534 keV) automatically. The
+available log ends after transport, with no scoring result.
+
+### Remaining physical acceptance
+
+Recover the original detector, HKLs and grid or label a reconstructed
+case explicitly. The documented #1320 precursor used `timepix_aper_45deg`;
+check the resulting ceiling and node count rather than assuming its
+identity. Compare paired warmed scores on the same rows and grid, route
+counts, and independently measured peak memory. The target remains an
+original-like imbalanced baseline and a warmed e6/e0 ratio below 2,
+followed by a full eight-electron join and shard-sum comparison. The
+production-scale exact-reference test result and device timings have not
+been supplied with these logs. No numerical model or identity is changed
+by this evidence update.
