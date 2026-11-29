@@ -171,7 +171,8 @@ def test_atomic_checkpoint_failure_preserves_previous_commit(monkeypatch, tmp_pa
 
 @pytest.mark.slow
 @pytest.mark.parametrize(
-    "interrupted_phase", ["stopping", "grid", "scoring", "energy-range replay"]
+    "interrupted_phase",
+    ["stopping", "grid", "scoring", "energy-range replay", "spacing refinement"],
 )
 def test_adaptive_fiber_restart_matches_uninterrupted_spectra(
     monkeypatch, tmp_path, interrupted_phase
@@ -192,6 +193,8 @@ def test_adaptive_fiber_restart_matches_uninterrupted_spectra(
         settings = replace(settings, max_histories=120)
     case["adaptive_precision"] = settings.to_dict()
     monkeypatch.setattr(cxr_grid, "_cached_policy_grid", lambda key: None)
+    if interrupted_phase == "spacing refinement":
+        monkeypatch.setenv("PYRITE_BOUNDED_SINC_SPACING", "1")
     reference = run_case_streamed(case, 4, transport_core="per-electron")
     original = bt.retry_step_budget
     announce = runner._announce_transport_pass
@@ -219,6 +222,8 @@ def test_adaptive_fiber_restart_matches_uninterrupted_spectra(
     with pytest.raises(InterruptedError):
         run_case_streamed(case, 4, transport_core="per-electron", checkpoint_dir=tmp_path)
     assert failed
+    if interrupted_phase == "spacing refinement":
+        assert not list(tmp_path.rglob("samples-*.pkl"))
     resumed = True
     out = run_case_streamed(case, 4, transport_core="per-electron", checkpoint_dir=tmp_path)
     resumed_starts = [start for retry, name, start in calls if retry and name == interrupted_phase]
@@ -232,6 +237,11 @@ def test_adaptive_fiber_restart_matches_uninterrupted_spectra(
     assert out["_streamed_line_grid_pass"]["pilot_certified"]
     assert out["_streamed_line_grid_pass"]["line_population_bytes"] == 0
     assert out["_adaptive_route"] == reference["_adaptive_route"]
+    if interrupted_phase == "spacing refinement":
+        record = out["_streamed_line_grid_pass"]
+        assert record["spacing_evidence_mode"] == "bounded-bracket"
+        assert record["spacing_replays"] == 1
+        assert out["_adaptive_route"]["transports"] == 2 + record["grid_transports"]
     assert not list(tmp_path.glob("*/state.pkl"))
 
 

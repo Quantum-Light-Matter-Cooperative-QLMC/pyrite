@@ -37,7 +37,9 @@ the two sample arrays cross to the host and the streamed samples equal the
 joined ones bit for bit there too (#1481).
 """
 
+import os
 import sys
+from functools import partial
 from time import perf_counter
 from typing import TYPE_CHECKING, Any
 
@@ -157,6 +159,8 @@ class BlockGridEvidence:
         self._runs: list = []
         self.spill_peak_bytes = 0
         self._checkpoint_samples = None
+        self._bounded_spacing = None
+        self._spacing_replay = None
 
     def add(self, segs) -> None:
         """Record one block; a failure leaves none of the block recorded."""
@@ -175,7 +179,8 @@ class BlockGridEvidence:
         summary, stops = self._tail_summary, self._tail_stops
         pilot_rows = self._pilot_rows
         try:
-            self._record_samples(width, weight, int(segs.get("Ne", 0)))
+            if self._bounded_spacing is None:
+                self._record_samples(width, weight, int(segs.get("Ne", 0)))
             if self.summarizes_tail:
                 if self._tail_replay is not None and stops is None:
                     if int(segs["L_ang"].shape[0]):
@@ -224,34 +229,51 @@ class BlockGridEvidence:
             elif self.keeps_lines and int(segs["L_ang"].shape[0]):
                 for populations, electrons in self._line_slices(segs):
                     self._record_lines(populations, electrons)
+            if self._bounded_spacing is not None:
+                # Publish spacing only after all fallible device scoring has finished.
+                self._bounded_spacing.add(width, weight)
         except BaseException:
             self._rollback(mark)
             raise
         self._tail_summary, self._tail_stops, self._pilot_rows = summary, stops, pilot_rows
-        self._checkpoint_samples = (width, weight, int(segs.get("Ne", 0)))
+        if self._bounded_spacing is None:
+            self._checkpoint_samples = (width, weight, int(segs.get("Ne", 0)))
 
     def checkpoint_state(self, directory, sequence):
-        """Archive only this block's sinc samples; tail state stays fixed size."""
+        """Archive the bounded histogram or this block's retained sinc samples."""
         from .stream_checkpoint import atomic_state
 
         if self.keeps_lines:
             raise ValueError("block restart requires a grid resolved without retained lines")
-        atomic_state(directory / f"samples-{sequence}.pkl", self._checkpoint_samples)
+        spacing = None
+        if self._bounded_spacing is None:
+            atomic_state(directory / f"samples-{sequence}.pkl", self._checkpoint_samples)
+        else:
+            spacing = self._bounded_spacing.snapshot()
         return dict(
             summary=self._tail_summary,
             stops=self._tail_stops,
             pilot_rows=self._pilot_rows,
             dtypes=self._dtypes,
+            spacing=spacing,
         )
 
     def restore_checkpoint(self, state, directory, sequence):
-        """Restore spacing runs under ordinary admission, without regenerating lines."""
+        """Restore the histogram or admitted spacing runs, without regenerating lines."""
         from .stream_checkpoint import read_state
 
         self._dtypes = state["dtypes"]
-        for index in range(1, sequence + 1):
-            width, weight, electrons = read_state(directory / f"samples-{index}.pkl")
-            self._record_samples(width, weight, electrons)
+        spacing = state.get("spacing")
+        if self._bounded_spacing is not None:
+            if spacing is None:
+                raise ValueError("bounded spacing checkpoint is missing its histogram")
+            self._bounded_spacing.restore(spacing)
+        else:
+            if spacing is not None:
+                raise ValueError("retained spacing checkpoint contains a bounded histogram")
+            for index in range(1, sequence + 1):
+                width, weight, electrons = read_state(directory / f"samples-{index}.pkl")
+                self._record_samples(width, weight, electrons)
         self._tail_summary, self._tail_stops = state["summary"], state["stops"]
         self._pilot_rows = state["pilot_rows"]
 
@@ -407,7 +429,10 @@ class BlockGridEvidence:
     def nbytes(self) -> int:
         """Evidence bytes collected, held in memory or spilled."""
         tail_bytes = 0 if self._tail_summary is None else self._tail_summary.sums.nbytes
-        return int(self._seen[1] + self._seen[2] + tail_bytes)
+        spacing_bytes = (
+            self._seen[1] if self._bounded_spacing is None else self._bounded_spacing.nbytes
+        )
+        return int(spacing_bytes + self._seen[2] + tail_bytes)
 
     @property
     def line_evidence_mode(self) -> str:
@@ -452,6 +477,8 @@ class BlockGridEvidence:
         from ..spectrum.spacing_selection import sinc_spacing_by_selection
 
         self._check_direction(n_hat)
+        if self._bounded_spacing is not None:
+            return self._bounded_spacing.resolve(aliased_weight_limit, self._spacing_replay)
         if self._width is None or self._weight is None:
             raise RuntimeError("streamed sinc evidence was already reduced")
         if self._store is None and self._sort_refused():
@@ -595,6 +622,21 @@ def _drain(blocks: list[np.ndarray]) -> np.ndarray:
     return joined
 
 
+def _configure_bounded_spacing(evidence, case, block_electrons, transport_core, n_hat, feed):
+    """Attach the opt-in spacing owner and deterministic replay source."""
+    if (
+        os.environ.get("PYRITE_BOUNDED_SINC_SPACING") == "1"
+        and evidence.defers_lines
+        and feed is None
+    ):
+        from ._streamed_spacing import BoundedSpacingEvidence, replay_spacing
+
+        evidence._bounded_spacing = BoundedSpacingEvidence()
+        evidence._spacing_replay = partial(
+            replay_spacing, case, block_electrons, transport_core=transport_core, n_hat=n_hat
+        )
+
+
 def resolve_streamed_line_grid(
     case,
     block_electrons,
@@ -638,6 +680,7 @@ def resolve_streamed_line_grid(
     evidence = BlockGridEvidence(
         case, payload, n_hat, case["Ne"], abs_layers, groove, spill=spill, keep_lines=_keep_lines
     )
+    _configure_bounded_spacing(evidence, case, block_electrons, transport_core, n_hat, feed)
     profile = case.get("cxr_fiber") is not None and (
         _TIMING or case.get("_profile_line_grid_stages", False)
     )
@@ -707,7 +750,8 @@ def resolve_streamed_line_grid(
     resolved = None
     _announce_transport_pass("grid")
     try:
-        with checkpoint_pass(case, "grid", evidence):
+        label = "grid-bounded-spacing" if evidence._bounded_spacing is not None else "grid"
+        with checkpoint_pass(case, label, evidence):
             if current_pass() is not None and evidence.keeps_lines:
                 raise ValueError("block restart requires a grid resolved without retained lines")
             if feed is None:
@@ -732,6 +776,13 @@ def resolve_streamed_line_grid(
             evidence=evidence,
         )
     except _NeedsLinePopulation as exc:
+        if evidence._bounded_spacing is not None:
+            from ..spectrum._bounded_spacing import SpacingRefusal
+
+            raise SpacingRefusal(
+                "bounded spacing requires a uniform grid; disable PYRITE_BOUNDED_SINC_SPACING "
+                "to allow local line refinement"
+            ) from exc
         # Do not retain the exception (its traceback owns the transport/evidence).
         retry = (exc.required_bytes,)
     finally:
@@ -782,6 +833,10 @@ def resolve_streamed_line_grid(
     }
     if case.get("cxr_fiber") is not None:
         grid_pass.update(evidence.line_evidence_record(), grid_transports=1 + evidence.tail_replays)
+    if evidence._bounded_spacing is not None:
+        spacing = evidence._bounded_spacing
+        grid_pass.update(spacing.record())
+        grid_pass["grid_transports"] += spacing.replays
     return grid, record, grid_pass
 
 
