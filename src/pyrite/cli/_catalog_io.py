@@ -6,15 +6,19 @@ CLI commands keep one import surface.
 """
 
 from pathlib import Path
+from typing import Any
 
 import tomlkit
 
 from pyrite._catalog_layout import (
     BundledProfileError,
     bundled_catalog,
+    object_sources,
+    read_raw_with_origins,
     read_text,
     write_text,
 )
+from pyrite._cxr_vocabulary import CATALOG_FIELDS, REMOVED_CATALOG_KEYS
 from pyrite.campaign._profile_document import (  # noqa: F401
     RANGES,
     beam_rows,
@@ -67,6 +71,69 @@ def catalog_text(path=None):
     from .._cxr_vocabulary import translate_catalog_text
 
     return text, tomlkit.parse(translate_catalog_text(text))
+
+
+# These names can be rejected or rewritten by the existing text adapter.
+# Fall back to that adapter instead of changing errors or ambiguous spellings.
+_LEGACY_LISTING_KEYS = frozenset(
+    (*REMOVED_CATALOG_KEYS, *CATALOG_FIELDS.values(), "line_by_energy")
+)
+_LISTING_NAME_KEYS = frozenset(CATALOG_FIELDS)
+
+
+def _has_legacy_listing_keys(value: Any) -> bool:
+    if isinstance(value, dict):
+        return bool(_LEGACY_LISTING_KEYS.intersection(value)) or any(
+            _has_legacy_listing_keys(child) for child in value.values()
+        )
+    if isinstance(value, list):
+        return any(_has_legacy_listing_keys(child) for child in value)
+    return False
+
+
+def _listing_names_safe(document: dict[str, Any]) -> bool:
+    """Refuse unusual projected names that the text adapter could rewrite."""
+    for table in ("profiles", "beams", "detectors"):
+        rows = document.get(table, {})
+        if not isinstance(rows, dict) or _LISTING_NAME_KEYS.intersection(rows):
+            return False
+        for row in rows.values():
+            if not isinstance(row, dict):
+                return False
+            if row.get("label") is not None and not isinstance(row["label"], str):
+                return False
+            if table != "profiles":
+                continue
+            for key in ("overrides", "energy_grid_refs", "detectors"):
+                names = row.get(key, {})
+                if isinstance(names, dict) and _LISTING_NAME_KEYS.intersection(names):
+                    return False
+    return True
+
+
+def _editable_listing(table: str):
+    """Compatibility path for malformed or vocabulary-sensitive documents."""
+    path = active_catalog_path()
+    _, document = catalog_text(path)
+    return document, object_sources(path, table)
+
+
+def catalog_listing(table: str):
+    """Read only the fields needed by profile, beam and detector list commands.
+
+    List payloads use names, references, labels and counts, not translated
+    numerical fields. Parse all files (including unrelated objects) to retain
+    syntax checking, but avoid the TOMLKit assemble/serialize/reparse cycle.
+    Fall back to the editor for its established diagnostics and alias semantics.
+    The returned document is not suitable for editing or scientific validation.
+    """
+    try:
+        document, sources = read_raw_with_origins(active_catalog_path(), table)
+    except (OSError, ValueError):
+        return _editable_listing(table)
+    if _has_legacy_listing_keys(document) or not _listing_names_safe(document):
+        return _editable_listing(table)
+    return document, sources
 
 
 def is_unchanged(document, original):

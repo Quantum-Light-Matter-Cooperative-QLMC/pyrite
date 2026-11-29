@@ -1,23 +1,13 @@
 """Manage catalog profiles (``[profiles.*]`` named campaigns)."""
 
-# Defer campaign implementations until their callbacks use them on CPython 3.15.
-__lazy_modules__ = ["pyrite.campaign"]
-
 import re
 
 import click
 import tomlkit
 from tomlkit.exceptions import ParseError
 
-from pyrite import _catalog_layout
-from pyrite._numerics import TRANSPORT_KEYS
-from pyrite.campaign import (
-    _profile_document,
-    profile_detectors,
-    profile_lifecycle,
-    profile_numerics,
-    profile_summary,
-)
+from pyrite._numerics_vocabulary import TRANSPORT_KEYS
+from pyrite.campaign import _profile_document, profile_detectors
 from pyrite.cli import _catalog_io
 from pyrite.cli import _completion as _cli_completion
 from pyrite.cli._deprecations import canonical_option, removed_option
@@ -174,6 +164,8 @@ def _check_name(name):
 
 
 def _profile_payload(document, name):
+    from pyrite.campaign import profile_summary
+
     return profile_summary.profile_payload(document, name)
 
 
@@ -294,9 +286,8 @@ command.add_command(_profile_filters.command)
 def list_command(json_output):
     """List profiles: source, membership, override, and grid-ref counts."""
     try:
-        _text, document = _catalog_io.catalog_text()
+        document, sources = _catalog_io.catalog_listing("profiles")
         profiles = _catalog_io.profile_rows(document)
-        sources = _catalog_layout.profile_sources(_catalog_io.active_catalog_path())
         rows = [
             {
                 "name": name,
@@ -354,6 +345,8 @@ def show_command(name, json_output):
         _text, document = _catalog_io.catalog_text()
         payload = _profile_payload(document, name)
         if not json_output:
+            from pyrite.campaign import profile_numerics
+
             from . import _profile_show
 
             target = _existing_profile(document, name)
@@ -477,6 +470,8 @@ def create_command(
                 inherited.append("transport numerics")
             if "line_grid_policy" in source_row:
                 inherited.append("line-grid policy")
+        from pyrite.campaign import profile_lifecycle
+
         profile_lifecycle.create_profile(
             document,
             name,
@@ -611,6 +606,8 @@ def set_command(
         )
     try:
         original, document = _catalog_io.catalog_text()
+        from pyrite.campaign import profile_lifecycle
+
         overwriting = profile_lifecycle.set_profile(
             document,
             name,
@@ -670,15 +667,21 @@ def set_command(
 
 def _merge_values(name, updates, *, add):
     original, document = _catalog_io.catalog_text()
+    from pyrite.campaign import profile_lifecycle
+
     profile_lifecycle.merge_values(document, name, updates, add=add)
     return original, document
 
 
 def _apply_emission_add(target, coherent, incoherent):
+    from pyrite.campaign import profile_lifecycle
+
     return profile_lifecycle.apply_emission_add(target, coherent, incoherent)
 
 
 def _apply_emission_remove(name, target, coherent, incoherent):
+    from pyrite.campaign import profile_lifecycle
+
     return profile_lifecycle.apply_emission_remove(name, target, coherent, incoherent)
 
 
@@ -884,6 +887,8 @@ def rename_command(name, new_name, dry_run):
         raise CLIError(f"profile {name!r} already named {new_name!r}")
     try:
         original, document = _catalog_io.catalog_text()
+        from pyrite.campaign import profile_lifecycle
+
         profile_lifecycle.rename_profile(document, name, new_name)
     except (OSError, ValueError, ParseError) as exc:
         raise CLIError(str(exc)) from None
@@ -911,6 +916,8 @@ def delete_command(name, yes, dry_run, json_output):
         raise CLIError("cannot delete profile 'standard': the catalog schema requires it")
     try:
         original, document = _catalog_io.catalog_text()
+        from pyrite.campaign import profile_lifecycle
+
         n_overrides = profile_lifecycle.delete_profile(document, name)
     except (OSError, ValueError, ParseError) as exc:
         if json_output:

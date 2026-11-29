@@ -202,8 +202,9 @@ def source_files(path: Path | str) -> tuple[tuple[str, Path], ...]:
             files.extend(_table_files(table_dir, table, errors))
     if is_layered(path):
         bundled = {relative.casefold(): file for relative, file in files}
+        layer = user_layer()
         for table in LAYERED_TABLES:
-            user_table = user_layer() / table
+            user_table = layer / table
             if not user_table.is_dir():
                 continue
             if user_table.is_symlink():
@@ -229,12 +230,18 @@ def source_files(path: Path | str) -> tuple[tuple[str, Path], ...]:
 def object_sources(path: Path | str, table: str) -> dict[str, str]:
     """Map object names to ``bundled``, ``user``, or ``catalog`` origins."""
     path = Path(path)
+    if not path.is_dir():
+        return dict.fromkeys(object_keys(path, table), "catalog")
+    return _directory_object_sources(path, table, source_files(path))
+
+
+def _directory_object_sources(
+    path: Path, table: str, files: tuple[tuple[str, Path], ...]
+) -> dict[str, str]:
     bundled = path.resolve() == bundled_catalog().resolve()
     layer = user_layer().resolve() if is_layered(path) else None
     sources: dict[str, str] = {}
-    if not path.is_dir():
-        return dict.fromkeys(object_keys(path, table), "catalog")
-    for relative, file in source_files(path):
+    for relative, file in files:
         if not relative.startswith(f"{table}/"):
             continue
         name = relative.removeprefix(f"{table}/").removesuffix(".toml")
@@ -310,6 +317,17 @@ def load_raw(sources: Sources, *, origin: Path | str) -> dict[str, Any]:
 def read_raw(path: Path | str) -> dict[str, Any]:
     """Read and assemble the plain TOML document for a file or directory catalog."""
     return load_raw(read_sources(path), origin=path)
+
+
+def read_raw_with_origins(path: Path | str, table: str) -> tuple[dict[str, Any], dict[str, str]]:
+    """Read a plain catalog and one table's origins using one file inventory."""
+    path = Path(path)
+    files = source_files(path)
+    raw = load_raw(tuple((relative, file.read_bytes()) for relative, file in files), origin=path)
+    if path.is_dir():
+        return raw, _directory_object_sources(path, table, files)
+    rows = raw.get(table, {})
+    return raw, dict.fromkeys(rows, "catalog") if isinstance(rows, dict) else {}
 
 
 def read_text(path: Path | str) -> str:
@@ -502,6 +520,7 @@ __all__ = [
     "profile_sources",
     "require_writable_object",
     "read_raw",
+    "read_raw_with_origins",
     "read_sources",
     "read_text",
     "source_files",

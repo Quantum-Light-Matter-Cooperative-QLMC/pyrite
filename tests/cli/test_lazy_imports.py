@@ -92,3 +92,49 @@ def test_remote_facade_resolves_original_objects():
     assert remote._job_state is state._job_state
     assert remote._ssh_capture is transport._ssh_capture
     assert remote.attach is viewer.attach
+
+
+@pytest.mark.parametrize(
+    "args",
+    [("profile", "--help"), ("profile", "list"), ("beam", "list"), ("detector", "list")],
+)
+def test_catalog_metadata_avoids_scientific_models(args):
+    _assert_unloaded(
+        _probe(*args),
+        (
+            "pyrite._numerics",
+            "pyrite._config_presets",
+            "pyrite.catalog_edit",
+            "pyrite.campaign.observation",
+            "pyrite.campaign.profile_summary",
+            "pyrite.detectors.editing",
+            "numpy",
+            "scipy",
+            "numba",
+            "sqlalchemy",
+            "gemmi",
+        ),
+    )
+
+
+def test_numerics_vocabulary_matches_typed_model():
+    from dataclasses import fields
+
+    from pyrite import _config_presets, _numerics, _numerics_vocabulary, _preset_vocabulary
+
+    assert _numerics_vocabulary.PHYSICS_FIELDS == tuple(f.name for f in fields(_numerics.Physics))
+    assert _numerics.PHYSICS_KEYS is _numerics_vocabulary.PHYSICS_KEYS
+    assert _numerics.TRANSPORT_KEYS is _numerics_vocabulary.TRANSPORT_KEYS
+    assert _config_presets.KINDS is _preset_vocabulary.KINDS
+    assert _config_presets.PresetKind is _preset_vocabulary.PresetKind
+
+
+@pytest.mark.parametrize(
+    "args",
+    [("remote", "--help"), ("remote", "job", "--help"), ("remote", "trajectories", "--help")],
+)
+def test_remote_help_does_not_initialize_subsystem(args):
+    _assert_unloaded(
+        _probe(*args),
+        ("pyrite.remote", "pyrite.validation._zhai", "numpy", "h5py", "scipy", "numba"),
+    )

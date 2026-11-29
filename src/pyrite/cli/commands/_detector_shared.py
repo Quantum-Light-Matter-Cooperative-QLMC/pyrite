@@ -1,13 +1,10 @@
 """Detector-geometry CLI options, validation, and TOML writers."""
 
-__lazy_modules__ = ["pyrite.detectors.editing"]
-
 import math
 
 import click
 
 from pyrite.cli._unit_params import unit_float
-from pyrite.detectors.editing import POINT_DETECTOR_KIND, patch_detector
 
 
 def detector_cli_options(function):
@@ -71,6 +68,8 @@ def collect_detector_updates(
             raise click.UsageError(
                 "--point has no angular acceptance; drop --polar-acceptance/--solid-angle"
             )
+        from pyrite.detectors.editing import POINT_DETECTOR_KIND
+
         updates["kind"] = POINT_DETECTOR_KIND
     return updates
 
@@ -81,6 +80,8 @@ def write_detector_fields(table, updates):
 
 
 def apply_detector_fields(target, scalar, pixel):
+    from pyrite.detectors.editing import patch_detector
+
     try:
         patch_detector(target, scalar, pixel)
     except ValueError as exc:

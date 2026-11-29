@@ -1,11 +1,8 @@
 """Canonical lifecycle for every remote asynchronous job."""
 
-__lazy_modules__ = ["pyrite.remote", "pyrite.cli.commands._remote_actions"]
-
 import click
 
 from ...console.output import confirm_destructive, emit_result, output_option
-from ...remote import lifecycle, viewer
 from .. import _completion as _cli_completion
 from .._options import target_commands
 from . import remote as remote_cli
@@ -119,6 +116,8 @@ def stack_command(jobid: str | None, wait_seconds: float):
     help="Add allocation detail; repeat for case progress and recent logs.",
 )
 def attach_command(jobid: str | None, verbose: int):
+    from ...remote import viewer
+
     viewer.attach(jobid, verbose)
 
 
@@ -139,6 +138,8 @@ def attach_command(jobid: str | None, verbose: int):
 )
 @click.option("-y", "--yes", is_flag=True, help="Stop exact previewed jobs.")
 def stop_command(jobid: str | None, all_: bool, profile: str | None, yes: bool):
+    from ...remote import lifecycle
+
     selectors = int(jobid is not None) + int(all_) + int(profile is not None)
     if selectors != 1:
         raise click.UsageError("job stop needs exactly one of JOBID, --profile NAME, or --all")

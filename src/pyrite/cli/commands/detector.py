@@ -1,7 +1,5 @@
 """Manage named catalog detector-geometry objects."""
 
-__lazy_modules__ = ["pyrite.detectors.editing"]
-
 import difflib
 import re
 from copy import copy
@@ -30,7 +28,6 @@ from pyrite.console.output import (
     output_option,
 )
 from pyrite.console.tables import emit_named_list, emit_object, flatten
-from pyrite.detectors.editing import create_detector
 
 _NAME_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]*")
 _DISPLAY_FIELDS = (
@@ -168,8 +165,7 @@ def command():
 def list_command(json_output):
     """List named detectors with source, labels and profile-reference counts."""
     try:
-        _text, document = _catalog_io.catalog_text()
-        sources = object_sources(_catalog_io.active_catalog_path(), "detectors")
+        document, sources = _catalog_io.catalog_listing("detectors")
         rows = [
             {
                 "name": name,
@@ -255,6 +251,8 @@ def create_command(
         original, document = _catalog_io.catalog_text()
         detectors = _catalog_io.detector_rows(document)
         _catalog_io.require_new_object(detectors, "detector", name)
+        from pyrite.detectors.editing import create_detector
+
         create_detector(
             document,
             name,

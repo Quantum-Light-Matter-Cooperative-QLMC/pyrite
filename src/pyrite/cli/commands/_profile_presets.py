@@ -1,14 +1,10 @@
 """``profile set|remove`` options that attach or detach named presets (ADR-0021)."""
 
-# The preset kind metadata is needed for decorators; editing is not.
-__lazy_modules__ = ["pyrite.campaign"]
-
 import functools
 
 import click
 
-from pyrite._config_presets import KINDS
-from pyrite.campaign import config_presets
+from pyrite._preset_vocabulary import KINDS
 from pyrite.cli import _completion
 
 _COMPLETE = {
@@ -62,6 +58,8 @@ def tables(kinds):
 
 def detach(document, name, kinds):
     """Detach ``kinds`` presets from profile ``name``; return ``{table: preset}``."""
+    from pyrite.campaign import config_presets
+
     return {kind.table: config_presets.detach_preset(document, kind, name) for kind in kinds}
 
 

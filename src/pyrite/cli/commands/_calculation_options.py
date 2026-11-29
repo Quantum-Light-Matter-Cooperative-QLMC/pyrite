@@ -12,7 +12,7 @@ from copy import copy
 import click
 from click.shell_completion import CompletionItem
 
-from pyrite._numerics import CHANNELING_KEYS, PHYSICS_KEYS
+from pyrite._numerics_vocabulary import CHANNELING_KEYS, PHYSICS_KEYS
 from pyrite._off_settings import DEPRECATED_OFF, NONE
 from pyrite.cli._deprecations import canonical_option, removed_option, warn_off_value
 from pyrite.cli._unit_params import unit_float

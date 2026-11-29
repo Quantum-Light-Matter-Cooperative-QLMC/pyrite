@@ -1,7 +1,5 @@
 """Explicit remote capture inspection, transfer, and replay commands."""
 
-__lazy_modules__ = ["pyrite.remote"]
-
 from pathlib import Path, PurePosixPath
 
 import click
@@ -10,7 +8,6 @@ from pyrite.cli._unit_params import unit_float
 
 from ...console.output import POSITIVE_FLOAT, POSITIVE_INT, CLIError
 from ...console.outputs import output_dir
-from ...remote import trajectories
 
 
 def _stem(_ctx, param, value):
@@ -64,6 +61,8 @@ def command(ctx, root):
 
 
 def _inventory(ctx, stem, cases, energies, hashes=False):
+    from ...remote import trajectories
+
     return _checked(
         trajectories.remote_inventory,
         ctx.obj["trajectory_root"],
@@ -121,6 +120,8 @@ def info_command(ctx, stem, cases, energies):
 )
 @click.pass_context
 def pull_command(ctx, stem, cases, energies, out_dir, yes, overwrite):
+    from ...remote import trajectories
+
     records = _inventory(ctx, stem, cases, energies, hashes=yes)
     _print_inventory(records)
     if not yes:
@@ -164,6 +165,8 @@ def pull_command(ctx, stem, cases, energies, out_dir, yes, overwrite):
 def export_command(
     ctx, stem, cases, energies, histories, tracks, first, sample, seed, out_dir, overwrite
 ):
+    from ...remote import trajectories
+
     if sum(bool(value) for value in (histories, first, sample)) > 1:
         raise click.UsageError("--history, --first, and --sample are mutually exclusive")
     if seed is not None and sample is None:
@@ -200,6 +203,8 @@ def export_command(
 @click.option("--overwrite", is_flag=True, help="Re-score existing checkpoint records.")
 @click.pass_context
 def score_command(ctx, stem, cases, energies, max_segments, overwrite):
+    from ...remote import trajectories
+
     if stem is None:
         raise click.UsageError("score requires one exact STEM")
     request = dict(

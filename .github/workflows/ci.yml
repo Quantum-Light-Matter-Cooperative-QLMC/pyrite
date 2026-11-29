@@ -73,6 +73,13 @@ jobs:
               - 'src/pyrite/devtools/package_smoke.py'
               - 'src/pyrite/cli/**'
               - 'src/pyrite/remote/**'
+              - 'src/pyrite/_numerics.py'
+              - 'src/pyrite/_numerics_vocabulary.py'
+              - 'src/pyrite/_config_presets.py'
+              - 'src/pyrite/_preset_vocabulary.py'
+              - 'src/pyrite/_catalog_layout.py'
+              - 'src/pyrite/_cxr_vocabulary.py'
+              - 'tests/cli/test_catalog_listing.py'
               - 'src/pyrite/campaign/profile_detectors.py'
               - 'tests/cli/test_lazy_imports.py'
 
@@ -238,6 +245,7 @@ jobs:
           tests/test_jit_cache.py
           tests/test_root_namespace.py
           tests/cli/test_lazy_imports.py
+          tests/cli/test_catalog_listing.py
           tests/test_paths.py
 
       - name: Wheel and editable install smoke

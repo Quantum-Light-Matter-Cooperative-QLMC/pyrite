@@ -1,7 +1,5 @@
 """Click command group for remote orchestration."""
 
-__lazy_modules__ = ["pyrite.remote", "pyrite.cli.commands._remote_actions"]
-
 from dataclasses import dataclass
 
 import click
@@ -18,7 +16,6 @@ from ...console.output import (
     output_option,
     run,
 )
-from ...remote import lifecycle, transport
 from .. import _completion as _cli_completion
 from .._deprecations import DeprecatingGroup, canonical_option, removed_option
 from .._groups import LazyGroup
@@ -53,6 +50,7 @@ from ._remote_actions import (
 def _invoke_action(handler, **values):
     """Invoke one explicitly-typed remote action under the Click exit contract."""
     from ...montecarlo.case import AxialAdmissionError
+    from ...remote import transport
 
     _ensure_utf8_stdio()
     ssh_verbose = values.pop("ssh_verbose", False)
@@ -472,9 +470,7 @@ _start_allocation_options = _option_group(
         default=None,
         metavar="N",
         help="Simultaneous scans in one allocation; requires --chunk-minutes 0.",
-        shell_complete=_cli_completion.choice_completer(
-            range(1, MAX_PARALLEL_MATERIALS + 1)
-        ),
+        shell_complete=_cli_completion.choice_completer(range(1, MAX_PARALLEL_MATERIALS + 1)),
     ),
     click.option(
         "--chunk-minutes",
@@ -878,6 +874,8 @@ def pull_command(
     json_output,
     ssh_verbose,
 ):
+    from ...remote import lifecycle, transport
+
     materials = list(material)
     narrowed = list(narrow_materials)
     if preset == "zhai":
