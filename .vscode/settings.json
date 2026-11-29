@@ -1,5 +1,16 @@
 {
-    "python.defaultInterpreterPath": "${workspaceFolder}/.pixi/envs/default",
+    "python.defaultInterpreterPath": "${workspaceFolder}/.pixi/envs/default/bin/python",
+    "ruff.path": [
+        "${workspaceFolder}/.pixi/envs/default/bin/ruff"
+    ],
+    "[python]": {
+        "editor.defaultFormatter": "charliermarsh.ruff",
+        "editor.formatOnSave": true,
+        "editor.codeActionsOnSave": {
+            "source.organizeImports.ruff": "explicit",
+            "source.fixAll.ruff": "explicit"
+        }
+    },
     "python.testing.pytestArgs": [
         "tests"
     ],

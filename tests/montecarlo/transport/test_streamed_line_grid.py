@@ -12,6 +12,7 @@ from functools import cache
 import numpy as np
 import pytest
 
+from pyrite._backend import REAL, xp
 from pyrite._cxr_grid_policy import resolve_cxr_grid_policy
 from pyrite.campaign.sweep import BeamSpec, Sweep, build_cases
 from pyrite.montecarlo import runner
@@ -20,6 +21,7 @@ from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed, streami
 from pyrite.paths import cache_dir
 
 SPECTRA = ("spec", "spec_characteristic", "brem_wide", "brem")
+_DEVICE_FP32 = getattr(xp, "__name__", "") == "cupy" and np.dtype(REAL) == np.float32
 
 
 def _case(policy=None):
@@ -75,8 +77,12 @@ def _assert_matches(streamed, reference):
         # Summation order; the windowed far tail (#1191) puts peak-scale rounding in low bins.
         # Block-wise float64 sums differ by a few 1e-12 relative (1.4e-12 seen, #1349).
         scale = np.abs(reference[key]).max()
+        # RTX 5080 (#1494): joined repeats were identical, but block-wise device
+        # scoring differed by up to 5.7e-8 relative above 1e-8 of peak. Device fields use float32;
+        # allow headroom for their path-dependent rounding, only for line spectra.
+        rtol = 1e-6 if _DEVICE_FP32 and key == "spec" else 1e-11
         np.testing.assert_allclose(
-            streamed[key], reference[key], rtol=1e-11, atol=1e-14 * scale, err_msg=key
+            streamed[key], reference[key], rtol=rtol, atol=1e-14 * scale, err_msg=key
         )
     for key in ("eta", "hit_frac", "n_segments"):
         assert streamed[key] == reference[key], key
@@ -96,7 +102,12 @@ def _assert_record_close(actual, expected, path):
         for key in expected:
             _assert_record_close(actual[key], expected[key], f"{path}.{key}")
     elif isinstance(expected, float):
-        assert actual == pytest.approx(expected, rel=1e-12, abs=0, nan_ok=True), path
+        # The same device calculation shifts this derived fraction by 9.2e-8
+        # relative (#1494); retain the strict check for all other record fields.
+        device_fraction = _DEVICE_FP32 and path.endswith(".kinematic.proxy_truncated_fraction")
+        assert actual == pytest.approx(
+            expected, rel=1e-6 if device_fraction else 1e-12, abs=0, nan_ok=True
+        ), path
     else:
         np.testing.assert_equal(actual, expected, err_msg=path)
 
