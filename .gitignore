@@ -225,6 +225,8 @@ tempCodeRunnerFile.py
 # Ruff stuff:
 .ruff_cache/
 
+# Complexipy stuff:
+.complexipy_cache/
 
 # PyPI configuration file
 .pypirc

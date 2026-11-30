@@ -59,7 +59,25 @@ only files successfully parsed by the existing scan, with inline ignores
 disabled; any cognitive scan failure is visible and makes the report exit 1.
 
 The JSON report includes all Radon routines and all Complexipy function
-records, source ranges, provisional cross-tool matches and unmatched counts.
+records, source ranges, cross-tool matches and unmatched counts. Cognitive
+report schema 2 adds the following advisory fields:
+
+- `identity`: module path and Radon dotted lexical name, or null when no
+  unambiguous one-to-one match exists. Matching requires the full qualified
+  name (normalizing Complexipy's `::`) and source-range containment.
+- `identity_stability`: `unique` or `ordinal`. Repeated Radon names and
+  descendants of repeated function definitions are order-dependent, including
+  the first occurrence. Unique names survive unrelated line insertions, not
+  arbitrary renames or moves. Repeated classes and semantic rewrites can still
+  change identity; these keys are not proof of semantic equivalence.
+- `match_status` and `match_candidates`: distinguish missing candidates,
+  ambiguous ranges and competing claims. No arbitrary tie is selected.
+- `coverage`: counts match statuses, identity stability and unmatched Radon
+  reasons, with per-definition details. `nested_in_matched` indicates a
+  lexical ancestor with a containing range; `match_conflict`, `scan_failed`
+  and `unexplained` require investigation. A nested record is not assigned
+  an independent cognitive score.
+
 Complexipy includes nested functions in enclosing scores and may start at a
 decorator, unlike Radon. The matched CC is the outer routine's score, not a
 sum of nested CC scores. Do not interpret a matched location as metric parity.
