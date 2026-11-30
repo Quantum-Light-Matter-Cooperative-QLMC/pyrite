@@ -253,10 +253,49 @@ Test ownership now lives in `pyrite.devtools.test_suites`; worker sizing and
 BLAS thread caps live in `pyrite.devtools.test_resources`. `dev_cli` retains
 its command dispatch and compatibility imports. CI generates its matrices from
 `src/pyrite/devtools/suite_inventory.py` before installing Pixi environments.
-It keeps the existing interpreter matrix, conditional quantum job and measured
-JIT-disabled shard groups. New unassigned primary suites join the data shard.
-The local composite actions under `.github/actions/` own locked setup and
-pinned-data cache provisioning.
+It runs primary domains in `default` (Python 3.13) on ordinary PRs and main
+pushes, plus the existing conditional quantum job. The weekly schedule,
+manual dispatches and dependency/build-input changes expand the primary matrix
+to both supported CPU interpreters. An unavailable diff also expands it.
+The measured JIT-disabled shard groups remain unchanged; new unassigned
+primary suites join the data shard. The local composite actions under
+`.github/actions/` own locked setup, compatibility probes and pinned-data
+cache provisioning.
+
+### Interpreter compatibility
+
+`python-compat` and `kernel-smoke` overlap the primary domains. Their exact
+function selectors live in `COMPATIBILITY_ANCHORS` and `KERNEL_FAMILIES` in
+`pyrite.devtools.test_suites`. Collection marks the existing test functions
+(including all their parametrizations). No primary test is removed. Add a
+bounded anchor whenever a new materially different numerical/runtime route
+is introduced; do not copy implementations or loosen physics tolerances.
+CI requires each selected anchor to collect and pass, including the opt-in
+slow anchors; a skip or xfail is a failure in the required sample. Local
+ordinary domain tests retain the normal skip policy. The supported 3.14
+lane samples on normal changes, and runs installation smoke even when the
+full matrix covers the domains. The 3.15 lane remains nonblocking and runs
+on every PR; it retains the packaging and identity-pin probes. CPU passing
+is not accelerator, free-threaded or independent-oracle qualification.
+
+Evidence motivating the sample:
+
+- #1421: Python 3.15 native dependency and optional-extra support varies;
+  import the compiled stack, record the GIL state, and smoke the built package.
+- #1547: global lazy imports broke Gemmi material listing; preserve actual
+  CLI first-use and native lazy import tests. PEP 810 anchors are 3.15-only.
+- #910 / #1459: Numba cache stamps differ across compiler releases; exercise
+  real cross-process cache hits/invalidation, not merely imports.
+- Python 3.14 changes the POSIX multiprocessing default to `forkserver` and
+  replaces the Zstandard backport. Exercise actual process workers, pickle,
+  HDF5, and compressed legacy checkpoints on each interpreter.
+- The locked scientific dependency stacks may differ; run representative
+  transport, radiation, channeling, RNG and prepared-cache numerical tests.
+
+This is a source/issue-based compatibility audit, not a complete historical
+CI failure census. Inspect new interpreter-only failures and add the smallest
+reproducing regression to the inventory before narrowing any further. Compare
+JUnit durations and total runner minutes before setting a runtime budget.
 
 ## Workspace diagnostics
 
@@ -357,7 +396,8 @@ Design decisions (#1462):
   `py314` and `docs` environments also lock linux-aarch64, osx-arm64 and win-64. `py315`, GPU,
   `svml` and `viz` are Linux-only.
 - **Python.** 3.13 (`py313` feature) everywhere except `py314` and the `py315`
-  probe. CI runs each primary test domain in `default` and `py314`.
+  probe. Ordinary CI runs primary domains in `default`, targeted compatibility
+  in `py314`/`py315`, and the full supported CPU matrix on qualification runs.
 - **Floors.** `numpy>=2.2` and `numba>=0.61` are the oldest releases the code
   supports, which lets `svml` keep its conda builds. The other environments
   still resolve the latest releases.
@@ -437,6 +477,10 @@ pyrite-dev precommit
 
 # Cross-boundary sample only when those public boundaries are affected.
 pyrite-dev test-suite integration
+
+# Interpreter/compiled-route samples (same existing tests as primary suites).
+PYRITE_REQUIRE_COMPAT=1 pyrite-dev test-suite python-compat --slow --strict-markers
+pyrite-dev test-suite kernel-smoke --slow
 
 # Identity pins only; after a *_MODEL / tables-*-N bump, re-mint them in one pass.
 pyrite-dev test-suite identity-pins
@@ -520,10 +564,11 @@ browser results demo is exported to WASM during the build and executes only
 when opened in a browser.
 
 `--skip-tests` remains an undocumented compatibility no-op; pytest arguments
-and `--slow` are rejected. Run tests explicitly. CI runs each primary domain
-with the `slow` tier once per supported Python version (3.13 and 3.14), with
-adaptive workers and duration reporting; skills and generated repository-map
-checks remain separate CI steps.
+and `--slow` are rejected. Run tests explicitly. CI runs primary domains with
+the `slow` tier in the reference environment; the weekly, dependency-change
+and manual qualification matrix repeats them on both supported versions.
+The secondary interpreter samples use adaptive workers and duration reporting;
+skills and generated repository-map checks remain separate CI steps.
 
 The suites read hash-pinned fetched data rather than packaged data (ADR-0014): the EPICS2025 EEDL and EADL files, the derived EPDL photon table, SBETHE's `sdbase/` and catalogue stopping tables, and the ELSEPA and BremsLib tables, with the positron SBETHE and ELSEPA pins alongside the electron ones. Install all of it once per machine with `pyrite tables fetch` (about 140 MB; one code with `pyrite tables fetch CODE`, a positron pin with `pyrite tables fetch {sbethe-tables,elsepa} --projectile positron`, or `--archive PATH` from a local copy); a test that needs one fails naming the command. Positron tests check every table their pinned release lists (`tests/helpers/positron_tables.py`): none installed skips, naming the fetch command (fails instead when `CI` is set, so CI never skips a positron anchor silently); some installed fails, naming the command. Tests never see a developer's `PYRITE_HOME` or config store, so they read the default user-data location, `~/.local/share/pyrite/datasets/` on Linux; fetch without `PYRITE_HOME` set. PyRITE's own archives (EPDL, SBETHE tables, ELSEPA, BremsLib, and the EEDL/EADL mirrors) are public GitHub Release assets, so fetching them needs no GitHub token. CI caches the datasets, `xsgen/tables` and `xsgen/reference-data` directories under a key derived from `src/pyrite/datasets.py`, `src/pyrite/xsgen/fetch.py` (the `sdbase/` pin) and `src/pyrite/data/xsgen/*-tables.json`, and runs `pyrite tables fetch`; they verify a cached copy and need no network on a hit. The `elastic_model="mott"` tests read the synthetic SRD 64-format tables in `tests/data/mott_srd64_synthetic/` (regenerate with `pixi run python -m tests.helpers.mott_synthetic`).
 

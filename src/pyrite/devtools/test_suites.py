@@ -103,10 +103,149 @@ IDENTITY_PIN_TESTS = (
     "montecarlo/runner/test_case.py",
     "scan/test_adaptive_api.py",
 )
+
+# Existing test functions, not duplicate implementations. All their parametrizations
+# run. A missing/renamed required function must fail the compatibility lane.
+COMPATIBILITY_ANCHORS = {
+    "compiled-transport": (
+        "montecarlo/runner/test_block_transport.py::test_runner_blocks_equal_fixed_n_spectra",
+        "montecarlo/collisions/test_mixed_elastic.py::test_zero_c1_is_bitwise_detailed_transport",
+    ),
+    "collision-rng": (
+        "montecarlo/runner/test_block_transport.py::"
+        "test_counter_uniforms_match_an_independent_reference",
+        "montecarlo/collisions/test_straggling_rng_plumbing.py::"
+        "test_straggle_dE_keV_reproduces_from_seed_electron_flight",
+    ),
+    "positron-cascade": (
+        "montecarlo/cascades/test_positron_cascade.py::"
+        "test_positrons_are_launched_transported_and_energy_closes",
+        "montecarlo/cascades/test_positron_annihilation.py::"
+        "test_cascade_annihilation_is_reproducible",
+    ),
+    "coherent-cxr": (
+        "montecarlo/coherent/test_coherent_emission.py::"
+        "test_batched_coherent_matches_legacy_per_hkl_reference",
+    ),
+    "fiber-cxr": (
+        "montecarlo/spectrum/test_fiber_model_1480.py::test_real_kernel_is_sixty_degree_periodic",
+    ),
+    "fourier": (
+        "montecarlo/spectrum/test_fourier_host.py::test_jit_near_far_matches_the_numpy_bin_mean",
+        "montecarlo/spectrum/test_fourier_host.py::"
+        "test_host_reduction_matches_exact_bin_means_and_reference",
+    ),
+    "bremsstrahlung": (
+        "montecarlo/brem/test_brem_prepared_bands.py::"
+        "test_prepared_cone_bands_match_scalar_primary_scores",
+    ),
+    "characteristic": (
+        "montecarlo/spectrum/test_characteristic.py::"
+        "test_fused_shell_interpolation_is_bitwise_the_per_shell_chain",
+        "montecarlo/spectrum/test_characteristic.py::"
+        "test_prepared_line_cache_is_reused_across_blocks_and_directions",
+    ),
+    "planar-channeling": (
+        "montecarlo/quantum/test_channeling_planar_fiber_regression.py::"
+        "test_without_scattering_the_planar_source_is_the_exact_regression",
+    ),
+    "axial-channeling": (
+        "montecarlo/quantum/test_axial_propagation.py::test_mcwf_matches_direct_seeded_solver",
+        "montecarlo/runner/test_physics_baseline.py::test_seeded_channeling_output_baseline",
+    ),
+    "variance-reduction": (
+        "montecarlo/test_cone_split.py::test_primaries_follow_the_analog_streams_until_cone_entry",
+        "montecarlo/test_cone_split.py::test_history_sums_and_weighted_statistics",
+    ),
+    "adaptive-precision": (
+        "scan/test_adaptive_api.py::"
+        "test_early_stop_preserves_requested_case_and_matches_realized_fixed_n",
+    ),
+    "jit-cache": (
+        "test_jit_cache.py::test_native_numba_cache_hits_and_invalidates_across_processes",
+        "test_jit_cache.py::test_transport_core_cache_key_is_stable_across_processes",
+    ),
+    "process-execution": (
+        "scan/test_run.py::test_run_cases_forwards_per_case_directions",
+        "execution/test_dask_processes.py::test_real_process_worker_publishes_once_and_recovers",
+        "montecarlo/runner/test_history_shards.py::test_sharded_run_equals_one_fixed_n_run",
+        "montecarlo/runner/test_stream_overlap.py::test_overlap_matches_serial_counts",
+    ),
+    "checkpoint": (
+        "checkpoint/test_io.py::test_dump_load_preserves_container_kinds_nulls_and_numpy_dtypes",
+        "checkpoint/test_io.py::test_legacy_omitted_elastic_model_keeps_mott",
+        "checkpoint/test_selective_load.py::test_selected_legacy_and_transfer_frames",
+        "scan/test_run.py::test_run_sweep_resume_skips_cached_cases",
+    ),
+    "crystal-native": (
+        "materials/test_crystallography.py::test_load_crystal_from_cif_expands_non_p1_symmetry",
+        "materials/test_crystallography.py::test_structure_factor_finite_nonzero",
+    ),
+    "configuration": (
+        "montecarlo/runner/test_case.py::test_case_process_pickle_preserves_absent_keys",
+        "scan/test_adaptive_api.py::test_precision_roundtrips_json_and_process_pickle",
+        "test_paths.py::test_platform_cache_and_data_use_pyrite",
+        "montecarlo/runner/test_cxr_source_run.py::"
+        "test_cxr_off_continuum_equals_lines_on_without_lattice_correction",
+    ),
+    "imports-cli": (
+        "test_root_namespace.py::test_root_discovery_and_metadata_do_not_resolve_domain_exports",
+        "cli/test_lazy_imports.py::test_root_cli_does_not_load_physics",
+        "cli/test_lazy_imports.py::test_material_catalog_works_with_selective_imports",
+        "cli/test_lazy_imports.py::test_remote_facade_resolves_original_objects",
+        "cli/test_lazy_imports.py::test_numerics_vocabulary_matches_typed_model",
+        "cli/test_catalog_listing.py::test_listing_matches_editor_without_using_it",
+    ),
+}
+PYTHON_NEXT_ANCHORS = (
+    "cli/test_lazy_imports.py::test_python315_help_and_list_defer_implementation",
+)
+# Numerical/compiled route sample; other compatibility anchors cover host boundaries.
+KERNEL_FAMILIES = (
+    "compiled-transport",
+    "collision-rng",
+    "positron-cascade",
+    "coherent-cxr",
+    "fiber-cxr",
+    "fourier",
+    "bremsstrahlung",
+    "characteristic",
+    "planar-channeling",
+    "axial-channeling",
+    "variance-reduction",
+    "adaptive-precision",
+    "jit-cache",
+)
+
+
+def compatibility_nodes(
+    *, python_next: bool = False, kernels_only: bool = False
+) -> tuple[str, ...]:
+    """Required function selectors; version-specific checks are additive."""
+    families = KERNEL_FAMILIES if kernels_only else COMPATIBILITY_ANCHORS
+    nodes = tuple(node for family in families for node in COMPATIBILITY_ANCHORS[family])
+    if python_next and not kernels_only:
+        return (*nodes, *PYTHON_NEXT_ANCHORS)
+    return nodes
+
+
+def _anchor_modules(nodes: tuple[str, ...]) -> tuple[str, ...]:
+    return tuple(sorted({node.split("::", 1)[0] for node in nodes}))
+
+
 #: Cross-domain samples: they overlap the primary partition.
-SAMPLED_TEST_SUITES = {"integration": INTEGRATION_TESTS, "identity-pins": IDENTITY_PIN_TESTS}
+SAMPLED_TEST_SUITES = {
+    "integration": INTEGRATION_TESTS,
+    "identity-pins": IDENTITY_PIN_TESTS,
+    "python-compat": _anchor_modules(compatibility_nodes(python_next=True)),
+    "kernel-smoke": _anchor_modules(compatibility_nodes(kernels_only=True)),
+}
 #: Marker expressions that narrow a sampled suite to its owned tests.
-SUITE_MARKERS = {"identity-pins": "identity_pin"}
+SUITE_MARKERS = {
+    "identity-pins": "identity_pin",
+    "python-compat": "python_compat",
+    "kernel-smoke": "kernel_smoke",
+}
 TEST_SUITE_NAMES = (*PRIMARY_TEST_SUITE_NAMES, *SAMPLED_TEST_SUITES)
 
 

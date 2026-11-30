@@ -27,6 +27,7 @@ PRIMARY_TEST_SUITE_NAMES = (
 )
 
 CI_ENVIRONMENTS = ("default", "py314")
+REFERENCE_ENVIRONMENT = "default"
 # Keep measured JIT-disabled shard budgets; unassigned new suites go to data.
 ONLINE_SHARDS = {
     "collisions": ("transport-collisions",),
@@ -44,8 +45,9 @@ ONLINE_SHARDS = {
 }
 
 
-def ci_matrices() -> dict:
-    """Return compiled and JIT-disabled matrices from the same suite inventory."""
+def ci_matrices(*, full: bool = False) -> dict:
+    """Return PR or full qualification matrices from the same suite inventory."""
+    environments = list(CI_ENVIRONMENTS) if full else [REFERENCE_ENVIRONMENT]
     assigned = [suite for suites in ONLINE_SHARDS.values() for suite in suites]
     if len(assigned) != len(set(assigned)) or not set(assigned) <= set(PRIMARY_TEST_SUITE_NAMES):
         raise ValueError("invalid or duplicate online shard suite")
@@ -60,15 +62,15 @@ def ci_matrices() -> dict:
     return {
         "focused": {
             "suite": [suite for suite in PRIMARY_TEST_SUITE_NAMES if suite != "quantum"],
-            "environment": list(CI_ENVIRONMENTS),
+            "environment": environments,
         },
-        "quantum": {"environment": list(CI_ENVIRONMENTS)},
+        "quantum": {"environment": environments},
         "online": {"include": shards},
     }
 
 
 def main() -> None:
-    matrices = ci_matrices()
+    matrices = ci_matrices(full=os.environ.get("PYRITE_CI_FULL_MATRIX") == "true")
     if output := os.environ.get("GITHUB_OUTPUT"):
         with Path(output).open("a", encoding="utf-8") as stream:
             stream.writelines(

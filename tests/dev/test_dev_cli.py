@@ -329,13 +329,13 @@ def test_ci_runs_every_primary_suite_once(dev_module) -> None:
     from pyrite.devtools.suite_inventory import ci_matrices
 
     workflow = yaml.safe_load((dev_module.ROOT / ".github/workflows/ci.yml").read_text())
-    matrices = ci_matrices()
-    matrix = matrices["focused"]
-
-    assert set(matrix["suite"]) == set(dev_module.PRIMARY_TEST_SUITE_NAMES) - {"quantum"}
-    assert len(matrix["suite"]) == len(set(matrix["suite"]))
-    assert matrix["environment"] == ["default", "py314"]
-    assert matrices["quantum"]["environment"] == matrix["environment"]
+    for full, environments in ((False, ["default"]), (True, ["default", "py314"])):
+        matrices = ci_matrices(full=full)
+        matrix = matrices["focused"]
+        assert set(matrix["suite"]) == set(dev_module.PRIMARY_TEST_SUITE_NAMES) - {"quantum"}
+        assert len(matrix["suite"]) == len(set(matrix["suite"]))
+        assert matrix["environment"] == environments
+        assert matrices["quantum"]["environment"] == environments
     for job in ("focused", "quantum"):
         assert workflow["jobs"][job]["strategy"]["matrix"] == (
             "${{ fromJSON(needs.changes.outputs." + job + "_matrix) }}"

@@ -1,0 +1,69 @@
+name: Python compatibility
+description: Exercise the shared CPU compatibility sample and installed distribution.
+inputs:
+  environment:
+    description: Locked Pixi CPU environment
+    required: true
+  sample:
+    description: Run the targeted sample (false when the full suite covers this environment)
+    required: true
+runs:
+  using: composite
+  steps:
+    - uses: ./.github/actions/setup-pyrite
+      with:
+        environment: ${{ inputs.environment }}
+
+    - name: Interpreter, native stack and GIL state
+      shell: bash
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+      run: >-
+        pixi run --locked -e "$ENVIRONMENT" python -c
+        "import sys, multiprocessing, numba, numpy, scipy, h5py, gemmi, pyrite;
+        print(sys.version, 'gil', sys._is_gil_enabled(), 'process start', multiprocessing.get_start_method());
+        print('native versions', numba.__version__, numpy.__version__, scipy.__version__, h5py.__version__, gemmi.__version__)"
+
+    - uses: ./.github/actions/fetch-tables
+      if: inputs.sample == 'true'
+      with:
+        environment: ${{ inputs.environment }}
+
+    - name: Required compatibility anchors
+      if: inputs.sample == 'true'
+      shell: bash
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+        PYRITE_REQUIRE_COMPAT: '1'
+        PYRITE_SLOW_TESTS: '1'
+        NUMBA_DISABLE_JIT: '0'
+      run: >-
+        pixi run --locked -e "$ENVIRONMENT" test-suite python-compat
+        --strict-markers --durations=30 --junitxml=python-compat.xml
+
+    - name: Identity pins
+      if: inputs.sample == 'true'
+      shell: bash
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+      run: pixi run --locked -e "$ENVIRONMENT" test-suite identity-pins
+
+    - name: Provisional interpreter packaging contracts
+      if: inputs.environment == 'py315'
+      shell: bash
+      run: pixi run --locked -e py315 test-suite packaging
+
+    - name: Wheel and editable install smoke
+      shell: bash
+      env:
+        ENVIRONMENT: ${{ inputs.environment }}
+      run: pixi run --locked -e "$ENVIRONMENT" package-smoke
+
+    - name: Upload compatibility results
+      if: always() && inputs.sample == 'true'
+      uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+      with:
+        name: python-compat-${{ inputs.environment }}-${{ github.run_id }}
+        path: python-compat.xml
+        if-no-files-found: ignore
+        retention-days: 30
