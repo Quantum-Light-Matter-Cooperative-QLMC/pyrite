@@ -98,6 +98,26 @@ The right side is a finite sum, because $\hat\rho(t_j)=0$ for $|t_j|\ge 2\max a_
 | FFT and mode-sum rounding | $O(\varepsilon_{64}\log N)\sum_l w_l\pi/(a_lh)$ | FP64; `residual_tol` $\ge10^{-12}$ is enforced, because below it rounding exceeds the bound (verification finding 3) |
 | device direct rectangles, FP32 phase factors (v6) | $\le\sqrt2\,\delta\sum_l\lvert w_l\rvert$ pointwise, $\delta=5\times10^{-7}$ | worst case over aligned rounding; `direct_precision="fp64"` removes it ([below](#fp32-direct-phase-factors)) |
 
+### Reflection grouping on the host (#1492)
+
+The host reducer chooses the FFT period from the resonances and widths in
+each flush. Grouping the same lines into different calls can therefore
+change the uncorrected oscillatory image remainder. The sum of the two
+calls' image allowances bounds the image contribution to their difference.
+For a repartition of the same positive weights, each reduction contributes
+at most $2\tau\sum_l w_l$ regardless of grouping.
+
+The four-history HOPG fixture in
+`test_fiber_campaign_1483.py::test_host_hopg_bin_mean_reflection_grouping`
+compares all 30 non-basal reflections with a sum of single-reflection
+calls. Batch and singles use periods of 51,030 eV and 10,780–50,820 eV,
+respectively. At 10 eV bin spacing the peak-normalized difference is
+$1.76\times10^{-8}$ and falls below $2\times10^{-16}$ when a common period
+is forced. The test bounds this fixture's default deviation by $10^{-6}$
+of the dense spectrum peak and checks dense regrouping to $10^{-13}$.
+The fixture uses seed 1, a 30 keV beam, a 100 nm slab at 15° tilt, a 45°
+observation angle, and a single roll at $\pi/12$.
+
 ## Numeric checks (host)
 
 `tests/montecarlo/spectrum/test_bin_fourier.py` compares against `_host_bin_mean(..., exact_widths=None)` summed over lines.
