@@ -1,0 +1,55 @@
+"""Versioned opt-in qualification scope and fail-closed route admission."""
+
+import json
+
+import numpy as np
+import pytest
+
+from pyrite.montecarlo.spectrum import _escape_pruning as pruning
+from pyrite.montecarlo.spectrum._escape_pruning_policy import (
+    EscapePruningPolicy,
+    qualification_scope,
+)
+
+
+def test_serialization_and_disabled_reference_scope():
+    policy = EscapePruningPolicy(1e-8, photon_block=2, characteristic_group=4)
+    restored = EscapePruningPolicy.from_dict(json.loads(json.dumps(policy.to_dict())))
+    assert restored == policy
+    options = dict(route="bremslib", purpose="final-spectrum", affine_escape=True)
+    grid = np.arange(10)
+    assert pruning.brem_block_size(grid, None, None) is None
+    with qualification_scope(restored, **options):
+        assert pruning.brem_block_size(grid, None, None) == 2
+        with qualification_scope(None, **options):
+            assert pruning.brem_block_size(grid, None, None) is None
+        assert pruning.brem_block_size(grid, None, None) == 2
+    assert pruning.brem_block_size(grid, None, None) is None
+
+
+@pytest.mark.parametrize("route", ["cxr-coherent", "grouped-flight", "temporal", "unknown"])
+def test_unsupported_route(route):
+    with pytest.raises(ValueError, match="admitted final-spectrum"):
+        EscapePruningPolicy(1e-8).final_scope(
+            route=route, purpose="final-spectrum", affine_escape=True
+        )
+
+
+@pytest.mark.parametrize("purpose", ["monitor", "selection", "grid", "roulette-screen"])
+def test_nonfinal_purpose(purpose):
+    with pytest.raises(ValueError, match="admitted final-spectrum"):
+        EscapePruningPolicy(1e-8).final_scope(
+            route="cxr-incoherent", purpose=purpose, affine_escape=True
+        )
+
+
+def test_nonaffine():
+    with pytest.raises(ValueError, match="affine escape"):
+        EscapePruningPolicy(1e-8).final_scope(
+            route="characteristic", purpose="final-spectrum", affine_escape=False
+        )
+
+
+def test_bad_model():
+    with pytest.raises(ValueError, match="unknown escape pruning model"):
+        EscapePruningPolicy.from_dict({"model": "v999", "threshold": 1e-8})

@@ -44,6 +44,16 @@ _ACTIVE: ContextVar[EscapePruning | None] = ContextVar("escape_pruning", default
 
 
 @contextmanager
+def suspend_escape_pruning():
+    """Force analog scoring in a nested selection, certification or reference scope."""
+    token = _ACTIVE.set(None)
+    try:
+        yield
+    finally:
+        _ACTIVE.reset(token)
+
+
+@contextmanager
 def escape_pruning_override(
     threshold: float, *, photon_block: int | None = None, characteristic_group: int | None = None
 ):

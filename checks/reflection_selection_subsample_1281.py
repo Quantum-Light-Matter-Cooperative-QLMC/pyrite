@@ -137,11 +137,26 @@ def instrument(budgets, arms, flush=lambda: None, rows_out=None):
         captured = []
 
         def timed_select(*args, **kwargs):
+            from contextlib import nullcontext
+
+            from pyrite.montecarlo.runner._selection_profile import selection_profile
+
+            mode = os.environ.get("SELECTION_PROFILE_1566", "off")
+            if mode not in ("off", "host", "fenced"):
+                raise ValueError("SELECTION_PROFILE_1566 must be off, host or fenced")
+            scope = (
+                nullcontext()
+                if mode == "off"
+                else selection_profile(synchronize=_sync if mode == "fenced" else None)
+            )
             _sync()
             t0 = time.perf_counter()
-            out = select(*args, **kwargs)
+            with scope as phases:
+                out = select(*args, **kwargs)
             _sync()
             timing["reference_s"] += time.perf_counter() - t0
+            if phases is not None:
+                timing["selection_profile"] = {"mode": mode, "phases": phases}
             captured.append(out[1])
             return out
 
