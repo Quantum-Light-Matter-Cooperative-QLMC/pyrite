@@ -1,6 +1,6 @@
 """Opt-in numerical transport identity; absent cases retain historical semantics."""
 
-from collections.abc import Iterator, Mapping, Sequence
+from collections.abc import Generator, Iterator, Mapping, Sequence
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, replace
@@ -36,7 +36,7 @@ def effective_core_pin() -> str:
 
 
 @contextmanager
-def core_pin_override(core: str) -> Iterator[None]:
+def core_pin_override(core: str) -> Generator[None]:
     """Pin ``core`` for this context only, shadowing ``PYRITE_MC_TRANSPORT_CORE``."""
     token = _CORE_PIN.set(core)
     try:

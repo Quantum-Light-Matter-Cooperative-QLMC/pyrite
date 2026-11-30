@@ -798,7 +798,9 @@ def sincsq_bin_lineshape(
 #: v14 (#1527): the CUDA (not HIP) FP32 ES-gather route moves the NUFFT
 #: crossover from 2^24 to 2^20 pairs, so more rectangles take the ES
 #: transform; same-size FFTs and disjoint mode updates share launches.
-CXR_BIN_REDUCTION_MODEL = "fourier-auto-v14"
+#: v15 (#1541): ROCm shared-run type-2 synthesis rounds its ES fine grid
+#: up to a 2/3/5/7-smooth rocFFT length.
+CXR_BIN_REDUCTION_MODEL = "fourier-auto-v15"
 #: Lines per Fourier-route flush: amortises the per-call FFT and planning.
 FOURIER_FLUSH_LINES = 10_000_000
 
