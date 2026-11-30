@@ -1,10 +1,11 @@
 """Opt-in covered FP64 BremsLib spectrum reduction on CuPy GPUs.
 
 The caller performs geometry, attenuation, coverage and fallback accounting
-before dispatch. This trial changes reduction order, not the cell model.
+before dispatch. Fusion changes reduction order, not the cell model.
 Uncovered, isotropic and non-CuPy paths retain the original scorer.
 """
 
+import os
 from contextlib import contextmanager
 from contextvars import ContextVar
 from functools import lru_cache
@@ -14,9 +15,59 @@ import numpy as np
 from ._selection_zero_share import zero_share_spectrum
 
 _TRIAL: ContextVar[dict | None] = ContextVar("brem_fp64_fused_trial", default=None)
+_OBSERVE: ContextVar[dict | None] = ContextVar("brem_fp64_fused_observe", default=None)
 _ROW_TILE = 65536
 _THREADS = 128
 _MIN_CELLS = 1_000_000
+
+
+def _new_stats(row_tile, min_cells):
+    return dict(
+        row_tile=int(row_tile), min_cells=int(min_cells), launches=0,
+        spectrum_launches=0, band_launches=0, scored_rows=0, refusals={},
+    )  # fmt: skip
+
+
+@contextmanager
+def fp64_fused_observe():
+    """Observe production dispatch without forcing fusion or changing thresholds."""
+    stats = _new_stats(_ROW_TILE, _MIN_CELLS)
+    token = _OBSERVE.set(stats)
+    try:
+        yield stats
+    finally:
+        _OBSERVE.reset(token)
+
+
+def _production_stats():
+    mode = os.environ.get("PYRITE_BREM_FP64_FUSED", "portable")
+    if mode == "portable":
+        return None
+    if mode != "auto":
+        raise ValueError("PYRITE_BREM_FP64_FUSED must be auto or portable")
+    stats = _OBSERVE.get()
+    return _new_stats(_ROW_TILE, _MIN_CELLS) if stats is None else stats
+
+
+def _production_limits(*, hip, band):
+    """Provisional thresholds calibrated per invocation, not per population."""
+    if not band:
+        return 0, _MIN_CELLS
+    return (1024, _MIN_CELLS) if hip else (4096, 5_000_000)
+
+
+def _early_dispatch_refusal(rows, grid, band, row_ids, stats, xp, *, production):
+    """Reject small calls before staging band weights or doing device reductions."""
+    if band is not None and row_ids is None:
+        return "unsupported_estimator"
+    if production:
+        min_rows, min_cells = _production_limits(hip=xp.cuda.runtime.is_hip, band=band is not None)
+        stats["min_cells"] = min_cells
+        if rows[0].size < min_rows:
+            return "below_min_rows"
+    if rows[0].size * grid.size < stats["min_cells"]:
+        return "below_min_cells"
+    return None
 
 
 @contextmanager
@@ -26,8 +77,7 @@ def fp64_fused_trial(*, row_tile=_ROW_TILE, min_cells=_MIN_CELLS):
         raise ValueError("FP64 fused row tile must be in [1, 1048576]")
     if min_cells < 0:
         raise ValueError("FP64 fused minimum cells must be nonnegative")
-    stats = dict(row_tile=int(row_tile), min_cells=int(min_cells), launches=0,
-                 spectrum_launches=0, band_launches=0, scored_rows=0, refusals={})  # fmt: skip
+    stats = _new_stats(row_tile, min_cells)
     token = _TRIAL.set(stats)
     try:
         yield stats
@@ -233,15 +283,26 @@ def _finite_domain(rows, photons, xp):
 def try_fp64_spectrum(
     comp, staged, covers, *, rows, photons, options, xp, row_ids=None, band_dtype=np.float64
 ):
-    """Try the exact-zero shortcut, then the separately opt-in FP64 reduction."""
+    """Try exact-zero support, then trial or opt-in production FP64 fusion."""
     zero = zero_share_spectrum(
         comp, staged, covers, rows=rows, photons=photons, options=options, xp=xp
     )
     stats = _TRIAL.get()
-    if zero is not None or stats is None:
+    if zero is not None:
         return zero
+    production = stats is None
+    if production:
+        stats = _production_stats()
+    if stats is None:
+        return None
     reason = _route_refusal(comp, staged, covers, rows, options, xp)
     grid, mu, layer_mu = photons
+    if reason is not None:
+        _refuse(stats, reason)
+        return None
+    reason = _early_dispatch_refusal(
+        rows, grid, options[2], row_ids, stats, xp, production=production
+    )
     if reason is not None:
         _refuse(stats, reason)
         return None

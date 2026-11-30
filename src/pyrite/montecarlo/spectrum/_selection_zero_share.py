@@ -5,6 +5,7 @@ Coverage, fallback accounting and attenuation/geometry validation must run
 before the shortcut. This scope is local to a single selection replay.
 """
 
+import os
 from contextlib import contextmanager
 from contextvars import ContextVar
 
@@ -122,7 +123,11 @@ def zero_share_spectrum(comp, staged, covers, *, rows, photons, options, xp):
     """
     stats = _TRIAL.get()
     if stats is None:
-        return None
+        if not _SHARE.get() or xp.__name__ != "cupy":
+            return None
+        if os.environ.get("PYRITE_BREM_ZERO_SHARE", "0") != "1":
+            return None
+        stats = {}
     if not _SHARE.get():
         _record(stats, "outside_share_scope")
         return None
