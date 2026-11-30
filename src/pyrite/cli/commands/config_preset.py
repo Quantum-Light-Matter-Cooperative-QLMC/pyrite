@@ -168,6 +168,71 @@ def _edit_catalog(kind, *, writable_name=None, setter=None):
         raise (coupled or CLIError(str(exc))) from None
 
 
+def _list_presets(kind, json_output):
+    """Read preset inventory and render the selected output format."""
+    schema = f"pyrite.{kind.table}.preset.list"
+    try:
+        _, document = _catalog_io.catalog_text()
+        rows = [
+            {
+                "name": name,
+                "source": _source(kind, name),
+                "description": row.get("description"),
+                "profiles": config_presets.referencing_profiles(document, kind, name),
+            }
+            for name, row in config_presets.preset_rows(document, kind).items()
+        ]
+    except (OSError, ValueError, ParseError) as exc:
+        return _fail(schema, json_output, exc)
+    if json_output:
+        emit_json_result(cli_json.JsonResult(schema, {"presets": rows}))
+        return 0
+    emit_table(
+        ("name", "origin", "profiles", "description"),
+        [
+            (
+                row["name"],
+                object_origin(row["source"]),
+                ", ".join(row["profiles"]) or "-",
+                row["description"] or "",
+            )
+            for row in rows
+        ],
+        empty=f"no {kind.table} presets; create one with: pyrite {kind.table} create NAME",
+    )
+    return 0
+
+
+def _show_preset(kind, name, json_output):
+    """Resolve stored/effective fields and render one preset."""
+    noun = f"{kind.table} preset"
+    schema = f"pyrite.{kind.table}.preset.show"
+    try:
+        _, document = _catalog_io.catalog_text()
+        row = config_presets.existing_preset(document, kind, name)
+        payload = {
+            "name": name,
+            "source": _source(kind, name),
+            "description": row.get("description"),
+            "profiles": config_presets.referencing_profiles(document, kind, name),
+            "fields": _field_rows(kind, name, preset_values(kind, row)),
+        }
+    except (OSError, ValueError, ParseError) as exc:
+        return _fail(schema, json_output, exc)
+    if json_output:
+        emit_json_result(cli_json.JsonResult(schema, payload))
+        return 0
+    emit_result(f"[{noun} {name}]  origin: {object_origin(payload['source'])}")
+    if payload["description"]:
+        emit_result(f"  {payload['description']}")
+    emit_result(f"  profiles: {', '.join(payload['profiles']) or '-'}")
+    if kind is PHYSICS:
+        _calculation_view.emit_physics(payload["fields"])
+    else:
+        _calculation_view.emit_numerics(payload["fields"])
+    return 0
+
+
 def build(kind):
     """Return the ``pyrite <kind> preset`` command group."""
     fields = _calculation_options.field_names(physics=kind is PHYSICS, channeling=False)
@@ -191,68 +256,14 @@ def build(kind):
     @output_option
     def list_command(json_output):
         """List presets, their origin, and referencing profiles."""
-        schema = f"pyrite.{kind.table}.preset.list"
-        try:
-            _, document = _catalog_io.catalog_text()
-            rows = [
-                {
-                    "name": name,
-                    "source": _source(kind, name),
-                    "description": row.get("description"),
-                    "profiles": config_presets.referencing_profiles(document, kind, name),
-                }
-                for name, row in config_presets.preset_rows(document, kind).items()
-            ]
-        except (OSError, ValueError, ParseError) as exc:
-            return _fail(schema, json_output, exc)
-        if json_output:
-            emit_json_result(cli_json.JsonResult(schema, {"presets": rows}))
-            return 0
-        emit_table(
-            ("name", "origin", "profiles", "description"),
-            [
-                (
-                    row["name"],
-                    object_origin(row["source"]),
-                    ", ".join(row["profiles"]) or "-",
-                    row["description"] or "",
-                )
-                for row in rows
-            ],
-            empty=f"no {kind.table} presets; create one with: pyrite {kind.table} create NAME",
-        )
-        return 0
+        return _list_presets(kind, json_output)
 
     @group.command("show")
     @click.argument("name", shell_complete=complete)
     @output_option
     def show_command(name, json_output):
         """Show NAME's stored and effective fields with their source."""
-        schema = f"pyrite.{kind.table}.preset.show"
-        try:
-            _, document = _catalog_io.catalog_text()
-            row = config_presets.existing_preset(document, kind, name)
-            payload = {
-                "name": name,
-                "source": _source(kind, name),
-                "description": row.get("description"),
-                "profiles": config_presets.referencing_profiles(document, kind, name),
-                "fields": _field_rows(kind, name, preset_values(kind, row)),
-            }
-        except (OSError, ValueError, ParseError) as exc:
-            return _fail(schema, json_output, exc)
-        if json_output:
-            emit_json_result(cli_json.JsonResult(schema, payload))
-            return 0
-        emit_result(f"[{noun} {name}]  origin: {object_origin(payload['source'])}")
-        if payload["description"]:
-            emit_result(f"  {payload['description']}")
-        emit_result(f"  profiles: {', '.join(payload['profiles']) or '-'}")
-        if kind is PHYSICS:
-            _calculation_view.emit_physics(payload["fields"])
-        else:
-            _calculation_view.emit_numerics(payload["fields"])
-        return 0
+        return _show_preset(kind, name, json_output)
 
     def _setter(name):
         return f"pyrite {kind.table} set {name}" if kind is PHYSICS else None

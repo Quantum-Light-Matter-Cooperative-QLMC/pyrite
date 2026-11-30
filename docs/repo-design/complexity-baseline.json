@@ -560,11 +560,6 @@
       "cc": 25
     },
     {
-      "path": "src/pyrite/plots/mpl/interactive.py",
-      "name": "browse_plotly",
-      "cc": 22
-    },
-    {
       "path": "src/pyrite/plots/mpl/sweeps.py",
       "name": "_value_heatmap",
       "cc": 39

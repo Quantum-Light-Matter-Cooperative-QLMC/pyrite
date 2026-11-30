@@ -278,6 +278,31 @@ def _plot_facet_lines(ax, frame, x, y, hue, reduce):
         ax.plot(points[x], points[y], marker="o", ms=3, lw=1.2, label=label)
 
 
+def _facet_values(df, row, col, max_facets):
+    """Choose sorted facet coordinates, preserving the row-only truncation policy."""
+    row_vals = sorted(df[row].dropna().unique()) if row else [None]
+    col_vals = sorted(df[col].dropna().unique()) if col else [None]
+    if len(row_vals) * len(col_vals) > max_facets:
+        print(
+            f"facet_metric: {len(row_vals)}x{len(col_vals)} facets exceeds "
+            f"max_facets={max_facets}; truncating (raise max_facets to see all)."
+        )
+        row_vals = row_vals[: max(1, max_facets // len(col_vals))]
+    return row_vals, col_vals
+
+
+def _draw_facet(ax, df, facets, x, y, hue, reduce, scales):
+    """Filter one panel, draw its reduced lines, and apply its local styling."""
+    sub = df
+    for key, value in facets:
+        sub = sub[sub[key] == value]
+    _plot_facet_lines(ax, sub, x, y, hue, reduce)
+    ax.set(**scales)
+    ax.grid(alpha=0.3)
+    if facets:
+        ax.set_title(" | ".join(f"{key}={value}" for key, value in facets), fontsize=9)
+
+
 def facet_metric(
     results,
     settings,
@@ -321,14 +346,7 @@ def facet_metric(
             print(f"facet_metric: {col_name!r} is not a column; have {sorted(df.columns)}")
             return None
 
-    row_vals = sorted(df[row].dropna().unique()) if row else [None]
-    col_vals = sorted(df[col].dropna().unique()) if col else [None]
-    if len(row_vals) * len(col_vals) > max_facets:
-        print(
-            f"facet_metric: {len(row_vals)}x{len(col_vals)} facets exceeds "
-            f"max_facets={max_facets}; truncating (raise max_facets to see all)."
-        )
-        row_vals = row_vals[: max(1, max_facets // len(col_vals))]
+    row_vals, col_vals = _facet_values(df, row, col, max_facets)
 
     nrow, ncol = len(row_vals), len(col_vals)
     fig, axes = plt.subplots(
@@ -340,14 +358,7 @@ def facet_metric(
     for (i, rv), (j, cv) in product(enumerate(row_vals), enumerate(col_vals)):
         ax = axes[i][j]
         facets = [(key, value) for key, value in ((row, rv), (col, cv)) if key is not None]
-        sub = df
-        for key, value in facets:
-            sub = sub[sub[key] == value]
-        _plot_facet_lines(ax, sub, x, y, hue, reduce)
-        ax.set(**scales)
-        ax.grid(alpha=0.3)
-        if facets:
-            ax.set_title(" | ".join(f"{key}={value}" for key, value in facets), fontsize=9)
+        _draw_facet(ax, df, facets, x, y, hue, reduce, scales)
         if i == nrow - 1:
             ax.set_xlabel(x)
         if j == 0:
