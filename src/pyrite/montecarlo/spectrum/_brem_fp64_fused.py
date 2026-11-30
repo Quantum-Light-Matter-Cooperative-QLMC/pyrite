@@ -32,7 +32,6 @@ def fp64_fused_trial(*, row_tile=_ROW_TILE):
 
 
 _SOURCE = r"""
-#include <math.h>
 __device__ double blend(const double* values, const double* nominal,
                         const double top, const double reduced,
                         const long long row, const long long n, const int nr) {
