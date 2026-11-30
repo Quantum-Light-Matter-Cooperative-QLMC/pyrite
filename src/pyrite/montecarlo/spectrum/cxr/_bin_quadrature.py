@@ -800,7 +800,9 @@ def sincsq_bin_lineshape(
 #: transform; same-size FFTs and disjoint mode updates share launches.
 #: v15 (#1541): ROCm shared-run type-2 synthesis rounds its ES fine grid
 #: up to a 2/3/5/7-smooth rocFFT length.
-CXR_BIN_REDUCTION_MODEL = "fourier-auto-v15"
+#: v16 (#1511): single-target batched FP64 device scoring uses the same
+#: Fourier and segmented queues as per-reflection scoring.
+CXR_BIN_REDUCTION_MODEL = "fourier-auto-v16"
 #: Lines per Fourier-route flush: amortises the per-call FFT and planning.
 FOURIER_FLUSH_LINES = 10_000_000
 
