@@ -67,6 +67,13 @@ def escape_pruning_override(
         _ACTIVE.reset(token)
 
 
+def _piece_depth_lower(start, end, minimum, xp):
+    """Avoid launching two matrix-vector operations for a single absorber."""
+    if minimum.size == 1:
+        return xp.minimum(start[:, 0], end[:, 0]) * minimum[0]
+    return xp.minimum(start @ minimum, end @ minimum)
+
+
 def piece_keep(path_start, path_end, mu, threshold, *, xp=np):
     """Keep rows that might transmit any photon in a supplied block.
 
@@ -81,7 +88,7 @@ def piece_keep(path_start, path_end, mu, threshold, *, xp=np):
         return xp.ones(start.shape[0], dtype=bool)
     minimum = xp.min(mu, axis=1)
     valid = xp.all(xp.isfinite(start) & xp.isfinite(end) & (start >= 0) & (end >= 0), axis=1)
-    lower = xp.minimum(start @ minimum, end @ minimum)
+    lower = _piece_depth_lower(start, end, minimum, xp)
     limit = -log(threshold)
     return ~valid | ~xp.isfinite(lower) | (lower <= limit * 1.00001 + 1e-8)
 

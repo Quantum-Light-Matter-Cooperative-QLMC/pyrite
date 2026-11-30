@@ -22,6 +22,7 @@ from ...materials.attenuation import (
 from ...materials.crystal import ALPHA_FS
 from ..eedl_ionization import eedl_path
 from ..transport import TRANSPORT_ELEMENTS
+from ._brem_block_setup import cached_brem_setup, prepare_brem_rows, timed_brem_setup
 from ._escape_pruning import brem_block_size, prune_brem_pieces, stage_brem_before_pruning
 from ._ordered_bincount import ordered_bincount
 from .brem_bremslib import (
@@ -961,7 +962,9 @@ def mc_brem_spectrum(
     supplied_bremslib = (
         _require_bremslib_tables(bremslib_tables) if cross_section_model == "bremslib" else {}
     )
-    segments = _clip_segments_to_cutoff(segments, E_cut_keV, comp, layers)
+    segments = cached_brem_setup(
+        "clip", _clip_segments_to_cutoff, segments, E_cut_keV, comp, layers
+    )
     if electron_limit is None:
         Ne = segments["Ne"]
     else:
@@ -974,7 +977,6 @@ def mc_brem_spectrum(
         _validate_groove_escape_direction(n_hat, groove)
 
     E_grid = xp.asarray(E_grid_eV, dtype=REAL)
-    # EPDL coverage is fail-closed: invalid attenuation cannot escape with unit transmission.
     mu = _finite_mu_or_raise(_mu_total_inv_ang(comp, E_grid), E_grid, "mc_brem_spectrum E_grid_eV")
     layer_mu = []
     if layers is not None:
@@ -983,20 +985,23 @@ def mc_brem_spectrum(
             for (_, _, c) in layers
         ]
 
-    seg_elec_id = xp.asarray(segments["elec_id"])
-    brem_idx = xp.flatnonzero(seg_elec_id < Ne)
-
-    seg_L = xp.asarray(segments["L_ang"], dtype=REAL)[brem_idx]
-    # Use the propagator's representative energy for midpoint path quadrature;
-    # frozen rows retain the historical start-energy evaluation.
     # Validation: substep-radiation-invariance
-    E_field = "E_repr_keV" if segments.get("E_repr_keV") is not None else "E_keV"
-    seg_E = xp.asarray(segments[E_field], dtype=REAL)[brem_idx]
-    owner, fraction, path_start, path_end = segment_escape_paths(
-        segments, brem_idx, n_hat, layers=layers, groove=groove, xp=xp
+    seg_elec_id, brem_idx, seg_L, seg_E = cached_brem_setup(
+        "rows", prepare_brem_rows, segments, Ne, xp=xp, real=REAL
     )
-    # Validate all emitting pieces before pruning (including strict dielectric coverage).
-    bremslib_staged, bremslib_covers = stage_brem_before_pruning(
+    owner, fraction, path_start, path_end = cached_brem_setup(
+        "geometry",
+        segment_escape_paths,
+        segments,
+        brem_idx,
+        n_hat,
+        layers=layers,
+        groove=groove,
+        xp=xp,
+    )
+    bremslib_staged, bremslib_covers = cached_brem_setup(
+        "coverage",
+        stage_brem_before_pruning,
         stage_bremslib_elements,
         cross_section_model,
         comp,
@@ -1005,7 +1010,9 @@ def mc_brem_spectrum(
         owner,
         plasma_eV,
     )
-    owner, fraction, path_start, path_end = prune_brem_pieces(
+    owner, fraction, path_start, path_end = timed_brem_setup(
+        "screen_and_compact",
+        prune_brem_pieces,
         owner,
         fraction,
         path_start,
@@ -1018,8 +1025,7 @@ def mc_brem_spectrum(
     )
     seg_L = seg_L[owner] * fraction
     seg_E = seg_E[owner]
-    # Planar channeling zone rows weight the local (screened-nucleus) brem rate
-    # by the channeled flux; seg_L is only the path weight here (#1148).
+    # Planar channeling flux scales the local path weight (#1148).
     # Validation: cr-zone-incoherent-flux-weight
     from .channeling_flux import flux_scaled_length
 
