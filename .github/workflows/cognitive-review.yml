@@ -1,0 +1,58 @@
+name: Cognitive complexity review
+
+on:
+  pull_request:
+    branches: [main, "issue-*"]
+    paths:
+      - 'src/pyrite/**'
+      - 'pyproject.toml'
+      - 'pixi.lock'
+      - '.github/actions/setup-pyrite/**'
+      - '.github/workflows/cognitive-review.yml'
+
+permissions:
+  contents: read
+
+concurrency:
+  group: cognitive-review-${{ github.event.pull_request.number }}
+  cancel-in-progress: true
+
+jobs:
+  cognitive-review:
+    # Advisory only. Do not add this job to required branch checks.
+    continue-on-error: true
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ github.event.pull_request.head.sha }}
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: ./.github/actions/setup-pyrite
+        with:
+          environment: py314
+      - name: Compare PR head with merge base
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          pixi run --locked -e py314 python -m pyrite.devtools.cognitive_diff \
+            --base "$BASE_SHA" --json "$RUNNER_TEMP/cognitive-diff.json" \
+            > "$RUNNER_TEMP/cognitive-diff.md"
+      - name: Publish advisory summary
+        if: always()
+        run: |
+          if [ -s "$RUNNER_TEMP/cognitive-diff.md" ]; then
+            cat "$RUNNER_TEMP/cognitive-diff.md" >> "$GITHUB_STEP_SUMMARY"
+          else
+            printf '## Cognitive complexity review (advisory)\n\nComparison unavailable; see the job log.\n' >> "$GITHUB_STEP_SUMMARY"
+          fi
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: always()
+        with:
+          name: cognitive-diff
+          path: |
+            ${{ runner.temp }}/cognitive-diff.json
+            ${{ runner.temp }}/cognitive-diff.md
+          if-no-files-found: ignore
+          retention-days: 30

@@ -90,6 +90,36 @@ baseline updates explicit and reviewed; do not weaken the existing kernel
 exceptions or refactor numerical kernels just to reduce a metric. Suggestions
 are read-only, restricted to displayed hotspots, and require human review.
 
+## Advisory PR review
+
+The separate **Cognitive complexity review** GitHub Actions workflow compares
+committed PR head with its merge base on source-changing PRs. Locally, run:
+
+```bash
+pixi run --locked -e py314 python -m pyrite.devtools.cognitive_diff \
+    --base origin/main --json /tmp/cognitive-diff.json
+```
+
+Only changed `src/pyrite` Python files are analyzed, using their Git blobs
+rather than the working tree. Both sides use the same locked analyzer and
+schema 2 matching rules; dependency upgrades do not compare scores from two
+analyzer versions. Unchanged files need no scoring. Complexipy's CLI delta
+cache is not used by this Python-API path, so previous runs cannot supply
+stale baseline scores. The ordinary Pixi environment cache is reused.
+
+New or worsened scores above 30 and improvements or removals of previous
+hotspots appear in the job summary. Removed identities may be moves or
+renames, not resolved debt. Ordinal identities and transitions between
+independent and nested scoring are listed for manual review, not treated as
+score deltas. Matching or coverage conflicts exclude the affected files;
+failed scans refuse comparison. The JSON artifact includes every reported
+change and coverage warning; the summary caps displayed rows per category.
+
+The job is nonblocking, read-only, and does not update either baseline or
+post PR comments. Do not make it a required branch check. A failed analysis
+is visible as unavailable, not a clean result. The existing Radon gate is
+unchanged, and numerical kernel scores remain informational here.
+
 ## Ratchet policy
 
 A *hotspot* is a routine with CC above 20, Radon ranks D–F. Baseline entries
