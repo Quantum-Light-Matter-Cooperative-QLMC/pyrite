@@ -21,10 +21,10 @@ from typing import Any, Literal
 from . import _dask_slurm
 from ._collection import ArtifactCollection
 from ._memory import local_worker_memory
+from ._worker_artifacts import publish_worker_case, recover_worker_case
 from .artifacts import (
     CaseArtifactStore,
     directional_content_key,
-    directional_store,
     require_coordinator_store,
 )
 from .inspection import run_provenance
@@ -157,44 +157,12 @@ def _partition_worker_records(
     pending = []
     refs = []
     for r in records:
-        prior = store.reference(r["case"]["crystal"], r["content_key"])
-        d_key = r.get("direction_key")
-        d_ref = (
-            directional_store(store).reference(r["case"]["crystal"], d_key)
-            if d_key is not None
-            else None
-        )
+        prior = recover_worker_case(store, r)
         if prior is not None:
-            store.load(
-                prior, expected_material=prior.material, expected_content_key=r["content_key"]
-            )
-        if d_ref is not None:
-            directional_store(store).load(
-                d_ref, expected_material=d_ref.material, expected_content_key=d_key
-            )
-        if prior is not None and (d_key is None or d_ref is not None):
             refs.append({"index": r["index"], "reference": asdict(prior)})
         else:
             pending.append(r)
     return pending, refs
-
-
-def _publish_worker_case(
-    store: CaseArtifactStore, record: dict[str, Any], case: Mapping[str, Any], out: dict[str, Any]
-) -> dict[str, Any]:
-    """Publish scalar first, then directional output, returning only a scalar reference."""
-    ref = store.publish(
-        case["crystal"],
-        record["content_key"],
-        {k: v for k, v in out.items() if k != "directional"},
-    )
-    if record.get("direction_key") is not None:
-        if "directional" not in out:
-            raise RuntimeError("Dask worker omitted requested directional output")
-        directional_store(store).publish(
-            case["crystal"], record["direction_key"], {"directional": out["directional"]}
-        )
-    return {"index": record["index"], "reference": asdict(ref)}
 
 
 def _worker_run_unit(run_dir: str, unit_index: int) -> list[dict[str, Any]]:
@@ -224,7 +192,15 @@ def _worker_run_unit(run_dir: str, unit_index: int) -> list[dict[str, Any]]:
     def publish(i, case, out):
         if out is None:
             raise RuntimeError("Dask worker returned no scalar output")
-        refs.append(_publish_worker_case(store, pending[i], case, out))
+        record = pending[i]
+        ref = publish_worker_case(
+            store,
+            record,
+            case,
+            out,
+            missing_directional_error="Dask worker omitted requested directional output",
+        )
+        refs.append({"index": record["index"], "reference": asdict(ref)})
 
     if pending:
         kwargs = {}
