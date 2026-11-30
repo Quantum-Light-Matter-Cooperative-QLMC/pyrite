@@ -304,6 +304,109 @@ def _pull_selection(stems, dataset, expand_surveys):
     return stems
 
 
+def _pull_identity(stem, dest):
+    """Resolve local identity first, querying remote metadata only for variants."""
+    from ..campaign import profiles
+    from ..campaign.profiles import identity_from_stem
+
+    # identity_from_stem(stem, dest) covers the bare-canonical/_quick
+    # stems and any re-pull with an already-registered local sidecar
+    # with no extra ssh call. It cannot, on a stem's FIRST pull,
+    # reconstruct a variant whose digest depends on state the catalog
+    # alone doesn't carry (a coherent/both emission run, a
+    # since-edited named profile -- see identity_from_stem's
+    # docstring) -- so for that one case only, fall back to the box's
+    # authoritative meta.json (one extra ssh round trip, gated on the
+    # variant-stem pattern so canonical/_quick/merge pulls never pay
+    # it -- see test_pull_quick_stem_does_not_resolve_survey_siblings
+    # and test_pull_dataset_merge_skips_survey_discovery).
+    resolved_identity = identity_from_stem(stem, dest)
+    if resolved_identity is None and (
+        profiles._VARIANT_STEM_RE.fullmatch(stem) or "_quick_" in stem
+    ):
+        remote_meta = _remote_meta_json(stem)
+        if remote_meta is not None:
+            resolved_identity = remote_meta[1].get("dataset_identity")
+
+    return resolved_identity
+
+
+def _download_pull(stem, dest, *, grid, drop_wide_brem, downcast, level9, dataset):
+    """Transfer and decode one projected checkpoint without changing the local store."""
+    from ..checkpoints import _checkpoint_io
+
+    flags = ""
+    if grid:
+        flags += " --grid"
+    if drop_wide_brem:
+        flags += " --drop-wide-brem"
+    if downcast:
+        flags += " --downcast"
+    if level9:
+        flags += f" --compresslevel {_checkpoint_io.MAX_LEVEL}"
+    if dataset is not None:
+        flags += f" --{dataset}-only"
+    ckpt = config.remote_output_path("checkpoints", stem)
+    incoming_local = dest / f".{stem}.incoming.pkl"
+    # `-o -` streams the encoded artifact straight down this ssh
+    # session's stdout (slim's own report goes to stderr). HDF5 needs
+    # random-access output, so the box still stages the container in its
+    # own tempdir and only the zstd frame overlaps the transfer -- there
+    # is no encode/transfer overlap to claim. The older
+    # write-temp-then-cat form staged that temp beside the checkpoint
+    # instead; a nonzero slim exit still fails the pull, because ssh
+    # propagates the remote command's status.
+    remote_transfer = (
+        f"cd {config.shell_remote_dir()} && "
+        f"{config.host_run_command()} pyrite checkpoint slim "
+        f"{config.shell_arg(ckpt)}{flags} -o -"
+    )
+    # Timed so a slow pull is attributable: this covers box slim CPU +
+    # wire, the local decode+split below is what remains. If the rate
+    # here sits near the link speed the wire is the wall; if it sits far
+    # below it, the box's compress pass is.
+    started = time.monotonic()
+    _download_checkpoint(remote_transfer, ckpt, flags, incoming_local, stem)
+    elapsed = max(time.monotonic() - started, 1e-9)
+    transferred = incoming_local.stat().st_size / 1e6
+    report(f"transferred {transferred:.1f} MB in {elapsed:.1f}s ({transferred / elapsed:.1f} MB/s)")
+
+    incoming = _checkpoint_io.load(str(incoming_local))
+    incoming_local.unlink(missing_ok=True)
+    return incoming
+
+
+def _install_pull(stem, dest, incoming, resolved_identity, *, dataset, force, grid, level9):
+    """Install a complete checkpoint or archive and merge only the requested components."""
+    from ..checkpoints import _checkpoint_store
+    from ..results import merge_dataset
+    from ..runs.run import _manifest_save
+
+    local = dest / stem
+    if dataset is not None:
+        if not _checkpoint_store.checkpoint_exists(stem, dest):
+            raise FileNotFoundError(f"no local pyrite-output/checkpoints/{stem}/ to merge into")
+        archive.archive_checkpoint(stem, force=True)
+        base = _checkpoint_store.load(stem, dest)
+        n_merged, n_skipped = merge_dataset(base, incoming, dataset, force=force)
+        components = (
+            ("characteristic", "channeling", "transition", "line")
+            if dataset == "line"
+            else (dataset,)
+        )
+        _checkpoint_store.save(stem, dest, base, components=components)
+        _manifest_save(str(local), base, resolved_identity)
+        report(
+            f"merged {dataset} ({n_merged} rec, skipped {n_skipped}) -> pyrite-output/checkpoints/{stem}/"
+        )
+    else:
+        _checkpoint_store.save(stem, dest, incoming)
+        _manifest_save(str(local), incoming, resolved_identity)
+        label = "+".join(filter(None, ["grid" if grid else "", "level9" if level9 else ""]))
+        detail = f" ({label})" if label else ""
+        report(f"pulled{detail} -> pyrite-output/checkpoints/{stem}/")
+
+
 def pull(
     stems,
     grid=False,
@@ -361,97 +464,27 @@ def pull(
     completed = []
     failure_errors = {}
     for stem in stems:
-        local = dest / stem
         try:
-            from ..campaign import profiles
-            from ..campaign.profiles import identity_from_stem
-            from ..checkpoints import _checkpoint_io, _checkpoint_store
-            from ..results import merge_dataset
-            from ..runs.run import _manifest_save
-
-            # identity_from_stem(stem, dest) covers the bare-canonical/_quick
-            # stems and any re-pull with an already-registered local sidecar
-            # with no extra ssh call. It cannot, on a stem's FIRST pull,
-            # reconstruct a variant whose digest depends on state the catalog
-            # alone doesn't carry (a coherent/both emission run, a
-            # since-edited named profile -- see identity_from_stem's
-            # docstring) -- so for that one case only, fall back to the box's
-            # authoritative meta.json (one extra ssh round trip, gated on the
-            # variant-stem pattern so canonical/_quick/merge pulls never pay
-            # it -- see test_pull_quick_stem_does_not_resolve_survey_siblings
-            # and test_pull_dataset_merge_skips_survey_discovery).
-            resolved_identity = identity_from_stem(stem, dest)
-            if resolved_identity is None and (
-                profiles._VARIANT_STEM_RE.fullmatch(stem) or "_quick_" in stem
-            ):
-                remote_meta = _remote_meta_json(stem)
-                if remote_meta is not None:
-                    resolved_identity = remote_meta[1].get("dataset_identity")
-
-            flags = ""
-            if grid:
-                flags += " --grid"
-            if drop_wide_brem:
-                flags += " --drop-wide-brem"
-            if downcast:
-                flags += " --downcast"
-            if level9:
-                flags += f" --compresslevel {_checkpoint_io.MAX_LEVEL}"
-            if dataset is not None:
-                flags += f" --{dataset}-only"
-            ckpt = config.remote_output_path("checkpoints", stem)
-            incoming_local = dest / f".{stem}.incoming.pkl"
-            # `-o -` streams the encoded artifact straight down this ssh
-            # session's stdout (slim's own report goes to stderr). HDF5 needs
-            # random-access output, so the box still stages the container in its
-            # own tempdir and only the zstd frame overlaps the transfer -- there
-            # is no encode/transfer overlap to claim. The older
-            # write-temp-then-cat form staged that temp beside the checkpoint
-            # instead; a nonzero slim exit still fails the pull, because ssh
-            # propagates the remote command's status.
-            remote_transfer = (
-                f"cd {config.shell_remote_dir()} && "
-                f"{config.host_run_command()} pyrite checkpoint slim "
-                f"{config.shell_arg(ckpt)}{flags} -o -"
+            resolved_identity = _pull_identity(stem, dest)
+            incoming = _download_pull(
+                stem,
+                dest,
+                grid=grid,
+                drop_wide_brem=drop_wide_brem,
+                downcast=downcast,
+                level9=level9,
+                dataset=dataset,
             )
-            # Timed so a slow pull is attributable: this covers box slim CPU +
-            # wire, the local decode+split below is what remains. If the rate
-            # here sits near the link speed the wire is the wall; if it sits far
-            # below it, the box's compress pass is.
-            started = time.monotonic()
-            _download_checkpoint(remote_transfer, ckpt, flags, incoming_local, stem)
-            elapsed = max(time.monotonic() - started, 1e-9)
-            transferred = incoming_local.stat().st_size / 1e6
-            report(
-                f"transferred {transferred:.1f} MB in {elapsed:.1f}s ({transferred / elapsed:.1f} MB/s)"
+            _install_pull(
+                stem,
+                dest,
+                incoming,
+                resolved_identity,
+                dataset=dataset,
+                force=force,
+                grid=grid,
+                level9=level9,
             )
-
-            incoming = _checkpoint_io.load(str(incoming_local))
-            incoming_local.unlink(missing_ok=True)
-            if dataset is not None:
-                if not _checkpoint_store.checkpoint_exists(stem, dest):
-                    raise FileNotFoundError(
-                        f"no local pyrite-output/checkpoints/{stem}/ to merge into"
-                    )
-                archive.archive_checkpoint(stem, force=True)
-                base = _checkpoint_store.load(stem, dest)
-                n_merged, n_skipped = merge_dataset(base, incoming, dataset, force=force)
-                components = (
-                    ("characteristic", "channeling", "transition", "line")
-                    if dataset == "line"
-                    else (dataset,)
-                )
-                _checkpoint_store.save(stem, dest, base, components=components)
-                _manifest_save(str(local), base, resolved_identity)
-                report(
-                    f"merged {dataset} ({n_merged} rec, skipped {n_skipped}) -> pyrite-output/checkpoints/{stem}/"
-                )
-            else:
-                _checkpoint_store.save(stem, dest, incoming)
-                _manifest_save(str(local), incoming, resolved_identity)
-                label = "+".join(filter(None, ["grid" if grid else "", "level9" if level9 else ""]))
-                detail = f" ({label})" if label else ""
-                report(f"pulled{detail} -> pyrite-output/checkpoints/{stem}/")
             completed.append(stem)
         except (Exception, SystemExit) as exc:
             failed.append(stem)

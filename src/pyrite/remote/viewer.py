@@ -543,6 +543,62 @@ def _finish_attachment(jobid, job_state, *, cancelled, broken):
     return True
 
 
+class _LiveStatus:
+    """State shared across status snapshots and detail-driven stream restarts."""
+
+    def __init__(self, jobid, detail):
+        self.jobid = jobid
+        self.remote = _status_remote_command(scripts._job_assign(jobid), detail)
+        self.tty = presentation.color_enabled()
+        self.refresh = 0
+        self.missed = 0
+        self.state = ""
+        self.broken = False
+        self.controls = _AttachControls(detail)
+        self.restart_requested = False
+        self.disconnected = False
+
+    def poll(self, output, keys):
+        """Consume one frame; return whether to keep consuming the current stream."""
+        self.refresh += 1
+        sections = presentation.marked_sections(output)
+        if not sections:
+            print(presentation.sanitize_terminal(output, multiline=True), end="")
+            self.disconnected = True
+            return False
+        self.state = presentation.sanitize_terminal(sections.get("STATE", ""), multiline=True)
+        scheduler = presentation.scheduler_fields(sections.get("SQUEUE", ""))
+        live = scheduler.get("state", "") not in ("", "NOT_QUEUED")
+
+        controls = self.controls
+        was_frozen = controls.frozen
+        self.restart_requested = controls.poll(keys.poll())
+        if self.restart_requested:
+            self.remote = _status_remote_command(scripts._job_assign(self.jobid), controls.detail)
+        if controls.frozen:
+            self.missed = 0
+            if was_frozen:
+                # Drain snapshots without redrawing a frozen terminal.
+                return True
+        _render_attach_snapshot(
+            self.jobid, sections, self.refresh, controls, keys_active=keys.active, tty=self.tty
+        )
+        if controls.cancelled or self.restart_requested:
+            return False
+        if controls.frozen:
+            return True
+        if _is_terminal_state(self.state):
+            return False
+        self.missed = 0 if live else self.missed + 1
+        self.broken = self.missed >= _POLL_GRACE_POLLS
+        return not self.broken
+
+    def should_restart(self):
+        if not self.restart_requested or self.controls.cancelled or self.broken:
+            return False
+        return self.controls.frozen or not _is_terminal_state(self.state)
+
+
 def _live_status(jobid, detail):
     """Re-render ``status <jobid>`` at ``detail`` each poll until the job is terminal.
 
@@ -557,56 +613,19 @@ def _live_status(jobid, detail):
     Returns True once the job reaches a terminal state, False on viewer
     disconnect, a stalled chain, or a confirmed user cancel.
     """
-    remote = _status_remote_command(scripts._job_assign(jobid), detail)
-    tty = presentation.color_enabled()
-    refresh = 0
-    missed = 0
-    state_ = ""
-    broken = False
-    controls = _AttachControls(detail)
+    watch = _LiveStatus(jobid, detail)
     stream = None
     keys = KeyListener()
     try:
         while True:
-            restart_requested = False
-            stream = _status_stream(remote)
+            watch.restart_requested = False
+            stream = _status_stream(watch.remote)
             for output in stream:
-                refresh += 1
-                sections = presentation.marked_sections(output)
-                if not sections:
-                    print(presentation.sanitize_terminal(output, multiline=True), end="")
-                    return False
-                state_ = presentation.sanitize_terminal(sections.get("STATE", ""), multiline=True)
-                scheduler = presentation.scheduler_fields(sections.get("SQUEUE", ""))
-                live = scheduler.get("state", "") not in ("", "NOT_QUEUED")
-
-                was_frozen = controls.frozen
-                restart_requested = controls.poll(keys.poll())
-                detail = controls.detail
-                if restart_requested:
-                    remote = _status_remote_command(scripts._job_assign(jobid), detail)
-                if controls.frozen:
-                    missed = 0
-                    if was_frozen:
-                        # Drain snapshots without redrawing a frozen terminal.
-                        continue
-
-                _render_attach_snapshot(
-                    jobid, sections, refresh, controls, keys_active=keys.active, tty=tty
-                )
-                if controls.cancelled or restart_requested:
+                if not watch.poll(output, keys):
                     break
-                if controls.frozen:
-                    continue
-                if _is_terminal_state(state_):
-                    break
-                missed = 0 if live else missed + 1
-                if missed >= _POLL_GRACE_POLLS:
-                    broken = True
-                    break
-            if not restart_requested or controls.cancelled or broken:
-                break
-            if not controls.frozen and _is_terminal_state(state_):
+            if watch.disconnected:
+                return False
+            if not watch.should_restart():
                 break
             _close_status_stream(stream)
             stream = None
@@ -616,7 +635,9 @@ def _live_status(jobid, detail):
     finally:
         keys.stop()
         _close_status_stream(stream)
-    return _finish_attachment(jobid, state_, cancelled=controls.cancelled, broken=broken)
+    return _finish_attachment(
+        jobid, watch.state, cancelled=watch.controls.cancelled, broken=watch.broken
+    )
 
 
 def attach(jobid=None, detail=0):

@@ -193,12 +193,6 @@
     },
     {
       "path": "src/pyrite/materials/_beam_detector_parse.py",
-      "name": "_parse_filter_rows",
-      "cc": 25,
-      "exception": "#709: the parser accepts both legacy numeric fields and explicit unit strings while retaining filter-specific bounds and path-level diagnostics. Unit conversion is delegated to _unit_number; preserving both error contracts in this catalog boundary adds branches."
-    },
-    {
-      "path": "src/pyrite/materials/_beam_detector_parse.py",
       "name": "_parse_longitudinal_policy",
       "cc": 32
     },
@@ -621,19 +615,9 @@
       "cc": 22
     },
     {
-      "path": "src/pyrite/remote/pull.py",
-      "name": "pull",
-      "cc": 25
-    },
-    {
       "path": "src/pyrite/remote/transport.py",
       "name": "_sync_code_locked",
       "cc": 37
-    },
-    {
-      "path": "src/pyrite/remote/transport.py",
-      "name": "_sync_entries",
-      "cc": 22
     },
     {
       "path": "src/pyrite/results/selection.py",

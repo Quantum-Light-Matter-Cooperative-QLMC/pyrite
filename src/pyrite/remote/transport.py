@@ -567,56 +567,56 @@ def _xsgen_to_ship(local: dict[str, Path], local_digests: dict[str, str], remote
     ]
 
 
-def _sync_entries() -> list[tuple[str, Path]]:
-    """Return every ``(arcname, local path)`` pair a code sync would ship.
+def _external_catalog_entries(catalog):
+    """Yield selected catalog files, rejecting unsafe paths before shipping."""
+    from .._catalog_layout import ARTIFACT_DIR, ASSET_DIRS, read_sources
 
-    Sorted by arcname so both the archive and the payload digest see one
-    deterministic order regardless of filesystem traversal order.
-    """
+    if not catalog.exists():
+        raise SystemExit(f"selected catalog does not exist: {catalog}")
+    if not catalog.is_dir():
+        if catalog.is_file() and not catalog.is_symlink():
+            yield "external-catalog.toml", catalog
+            return
+        raise SystemExit(f"selected catalog is not a regular file or directory: {catalog}")
+    sources = [catalog / relative for relative, _ in read_sources(catalog)]
+    assets = [
+        file
+        for root in (catalog / name for name in (*ASSET_DIRS, ARTIFACT_DIR))
+        if root.is_dir()
+        for file in root.rglob("*")
+        if not any(part.startswith(".") for part in file.relative_to(root).parts)
+    ]
+    for file in sorted((*sources, *assets)):
+        if file.is_symlink() or not file.resolve().is_relative_to(catalog):
+            raise SystemExit(f"selected catalog contains unsafe symlink: {file}")
+        if file.is_file():
+            yield (Path("external-catalog") / file.relative_to(catalog)).as_posix(), file
+
+
+def _sync_entries() -> list[tuple[str, Path]]:
+    """Return all sync entries, sorted by arcname for deterministic archives and digests."""
     entries: list[tuple[str, Path]] = []
     for p in config.SYNC_PATHS:
         local = config.LOCAL_ROOT / p
         if not local.exists():
             continue
-        if local.is_dir():
-            for f in sorted(local.rglob("*")):
-                relative = f.relative_to(local)
-                if f.is_file() and not _sync_ignored(relative):
-                    entries.append(((Path(p) / relative).as_posix(), f))
-        else:
+        if not local.is_dir():
             entries.append((Path(p).as_posix(), local))
-    from .._catalog_layout import ARTIFACT_DIR, ASSET_DIRS, read_sources, selected_catalog
+            continue
+        entries.extend(
+            ((Path(p) / f.relative_to(local)).as_posix(), f)
+            for f in sorted(local.rglob("*"))
+            if f.is_file() and not _sync_ignored(f.relative_to(local))
+        )
+    from .._catalog_layout import selected_catalog
 
     catalog = selected_catalog()
-    if config.external_catalog_selected():
-        if not catalog.exists():
-            raise SystemExit(f"selected catalog does not exist: {catalog}")
-        if catalog.is_dir():
-            sources = [catalog / relative for relative, _ in read_sources(catalog)]
-            assets = []
-            for name in (*ASSET_DIRS, ARTIFACT_DIR):
-                root = catalog / name
-                if root.is_dir():
-                    assets.extend(
-                        file
-                        for file in root.rglob("*")
-                        if not any(part.startswith(".") for part in file.relative_to(root).parts)
-                    )
-            for file in sorted((*sources, *assets)):
-                if file.is_symlink() or not file.resolve().is_relative_to(catalog):
-                    raise SystemExit(f"selected catalog contains unsafe symlink: {file}")
-                if file.is_file():
-                    entries.append(
-                        ((Path("external-catalog") / file.relative_to(catalog)).as_posix(), file)
-                    )
-        elif catalog.is_file() and not catalog.is_symlink():
-            entries.append(("external-catalog.toml", catalog))
-        else:
-            raise SystemExit(f"selected catalog is not a regular file or directory: {catalog}")
-    else:
-        entries.extend(_user_catalog_entries())
-    entries.sort(key=lambda entry: entry[0])
-    return entries
+    entries.extend(
+        _external_catalog_entries(catalog)
+        if config.external_catalog_selected()
+        else _user_catalog_entries()
+    )
+    return sorted(entries, key=lambda entry: entry[0])
 
 
 def _user_catalog_entries() -> list[tuple[str, Path]]:

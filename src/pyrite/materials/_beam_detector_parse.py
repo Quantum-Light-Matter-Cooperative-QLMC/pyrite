@@ -620,6 +620,65 @@ def _unit_number(
     return _number(normalized)
 
 
+def _parse_filter_dimensions(row, row_path, errors, cleaned):
+    """Normalize positive physical thickness, distance and plate size."""
+    for key in ("thickness_mm", "distance_mm"):
+        value = _unit_number(
+            row.get(key),
+            f"{row_path}.{key}",
+            errors,
+            "mm",
+            expected="length",
+        )
+        if value is None or value <= 0:
+            if not errors.has(f"{row_path}.{key}"):
+                errors.add(f"{row_path}.{key}", "must be a finite positive number in mm")
+        else:
+            cleaned[key] = value
+    size = _pair(
+        row.get("size_mm"),
+        f"{row_path}.size_mm",
+        errors,
+        unit="mm",
+        expected="length",
+    )
+    if size is not None:
+        if any(float(item) <= 0 for item in size):
+            errors.add(f"{row_path}.size_mm", "must contain positive numbers")
+        else:
+            cleaned["size_mm"] = size
+
+
+def _parse_filter_pose(row, row_path, errors, cleaned):
+    """Normalize the observation angles and signed in-plane offset."""
+    for key, default in (("polar_deg", 90.0), ("azimuth_deg", 0.0), ("roll_deg", 0.0)):
+        value = _unit_number(
+            row.get(key, default),
+            f"{row_path}.{key}",
+            errors,
+            "degree",
+            expected="angle",
+            kind="angle",
+        )
+        if value is None or (key == "polar_deg" and not 0 <= value <= 180):
+            if not errors.has(f"{row_path}.{key}"):
+                errors.add(
+                    f"{row_path}.{key}",
+                    "must be finite" if key != "polar_deg" else "must be between 0 and 180",
+                )
+        else:
+            cleaned[key] = value
+    offset = _pair(
+        row.get("offset_mm", [0.0, 0.0]),
+        f"{row_path}.offset_mm",
+        errors,
+        unit="mm",
+        expected="length",
+    )
+    if offset is not None:
+        cleaned["offset_mm"] = offset
+
+
 def _parse_filter_rows(
     raw: object, path: str, errors: _Errors
 ) -> tuple[Mapping[str, object], ...] | None:
@@ -640,57 +699,8 @@ def _parse_filter_rows(
         if name is not None and (not isinstance(name, str) or not name.strip()):
             errors.add(f"{row_path}.name", "must be a nonempty string")
         cleaned: dict[str, object] = {key: row[key] for key in ("name", "material") if key in row}
-        for key in ("thickness_mm", "distance_mm"):
-            value = _unit_number(
-                row.get(key),
-                f"{row_path}.{key}",
-                errors,
-                "mm",
-                expected="length",
-            )
-            if value is None or value <= 0:
-                if not errors.has(f"{row_path}.{key}"):
-                    errors.add(f"{row_path}.{key}", "must be a finite positive number in mm")
-            else:
-                cleaned[key] = value
-        size = _pair(
-            row.get("size_mm"),
-            f"{row_path}.size_mm",
-            errors,
-            unit="mm",
-            expected="length",
-        )
-        if size is not None:
-            if any(float(item) <= 0 for item in size):
-                errors.add(f"{row_path}.size_mm", "must contain positive numbers")
-            else:
-                cleaned["size_mm"] = size
-        for key, default in (("polar_deg", 90.0), ("azimuth_deg", 0.0), ("roll_deg", 0.0)):
-            value = _unit_number(
-                row.get(key, default),
-                f"{row_path}.{key}",
-                errors,
-                "degree",
-                expected="angle",
-                kind="angle",
-            )
-            if value is None or (key == "polar_deg" and not 0 <= value <= 180):
-                if not errors.has(f"{row_path}.{key}"):
-                    errors.add(
-                        f"{row_path}.{key}",
-                        "must be finite" if key != "polar_deg" else "must be between 0 and 180",
-                    )
-            else:
-                cleaned[key] = value
-        offset = _pair(
-            row.get("offset_mm", [0.0, 0.0]),
-            f"{row_path}.offset_mm",
-            errors,
-            unit="mm",
-            expected="length",
-        )
-        if offset is not None:
-            cleaned["offset_mm"] = offset
+        _parse_filter_dimensions(row, row_path, errors, cleaned)
+        _parse_filter_pose(row, row_path, errors, cleaned)
         rows.append(MappingProxyType(cleaned))
     return tuple(rows)
 
