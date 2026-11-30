@@ -206,6 +206,50 @@ def _browser_title(case, tail):
     return f"{material}, {thickness:.1f} µm, tilt={case['tilt_deg']:g}° — {tail}"
 
 
+def _add_browser_traces(
+    fig,
+    scattergl,
+    recs,
+    settings,
+    tilt_index,
+    energies,
+    *,
+    include_brem,
+    collapse_azimuth,
+    full_range,
+):
+    """Append spectral curves in browser order and record each trace's slider index."""
+    trace_tilt = []
+    for tilt, energy, record in _browser_records(recs, collapse_azimuth):
+        ti = tilt_index[tilt]
+        color = energy_color(energy, energies)
+        azimuth = record["case"]["tilt_azim_deg"]
+        label = f"{energy:g} keV (φ={azimuth:.1f}°)"
+        for x, y, is_brem in _browser_curves(record, settings, include_brem, full_range):
+            if is_brem:
+                name = f"{label} brem"
+                line = dict(color=color, width=0.8, dash="dash")
+                showlegend = False
+            else:
+                name = label
+                line = dict(color=color, width=1.5)
+                showlegend = None
+            fig.add_trace(
+                scattergl(
+                    x=x,
+                    y=y,
+                    name=name,
+                    mode="lines",
+                    line=line,
+                    legendgroup=label,
+                    showlegend=showlegend,
+                    visible=ti == 0,
+                )
+            )
+            trace_tilt.append(ti)
+    return trace_tilt
+
+
 def browse_plotly(
     results,
     settings,
@@ -256,34 +300,17 @@ def browse_plotly(
     full_range = _FullBrowserRange() if kind == "full" else None
 
     fig = go.Figure()
-    trace_tilt = []
-    for tilt, energy, record in _browser_records(recs, collapse_azimuth):
-        ti = tilt_index[tilt]
-        color = energy_color(energy, energies)
-        azimuth = record["case"]["tilt_azim_deg"]
-        label = f"{energy:g} keV (φ={azimuth:.1f}°)"
-        for x, y, is_brem in _browser_curves(record, settings, include_brem, full_range):
-            if is_brem:
-                name = f"{label} brem"
-                line = dict(color=color, width=0.8, dash="dash")
-                showlegend = False
-            else:
-                name = label
-                line = dict(color=color, width=1.5)
-                showlegend = None
-            fig.add_trace(
-                go.Scattergl(
-                    x=x,
-                    y=y,
-                    name=name,
-                    mode="lines",
-                    line=line,
-                    legendgroup=label,
-                    showlegend=showlegend,
-                    visible=ti == 0,
-                )
-            )
-            trace_tilt.append(ti)
+    trace_tilt = _add_browser_traces(
+        fig,
+        go.Scattergl,
+        recs,
+        settings,
+        tilt_index,
+        energies,
+        include_brem=include_brem,
+        collapse_azimuth=collapse_azimuth,
+        full_range=full_range,
+    )
 
     tag = "best azimuth/energy" if collapse_azimuth else "all azimuths"
     tail = (

@@ -177,19 +177,9 @@
       "cc": 30
     },
     {
-      "path": "src/pyrite/execution/dask.py",
-      "name": "_worker_run_unit",
-      "cc": 27
-    },
-    {
       "path": "src/pyrite/execution/profiles.py",
       "name": "ExecutionProfile.__post_init__",
       "cc": 27
-    },
-    {
-      "path": "src/pyrite/execution/slurm.py",
-      "name": "SlurmArrayExecutor._execute_staged",
-      "cc": 25
     },
     {
       "path": "src/pyrite/execution/slurm_worker.py",
@@ -200,12 +190,6 @@
       "path": "src/pyrite/instrument/acquisition.py",
       "name": "AcquisitionBatch.__post_init__",
       "cc": 27
-    },
-    {
-      "path": "src/pyrite/materials/_beam_detector_parse.py",
-      "name": "_parse_filter_rows",
-      "cc": 25,
-      "exception": "#709: the parser accepts both legacy numeric fields and explicit unit strings while retaining filter-specific bounds and path-level diagnostics. Unit conversion is delegated to _unit_number; preserving both error contracts in this catalog boundary adds branches."
     },
     {
       "path": "src/pyrite/materials/_beam_detector_parse.py",
@@ -477,11 +461,6 @@
       "cc": 24
     },
     {
-      "path": "src/pyrite/montecarlo/trajectory_export.py",
-      "name": "export_segments_vtp",
-      "cc": 37
-    },
-    {
       "path": "src/pyrite/montecarlo/trajectory_scene.py",
       "name": "export_trajectory_scene",
       "cc": 37
@@ -581,11 +560,6 @@
       "cc": 25
     },
     {
-      "path": "src/pyrite/plots/mpl/interactive.py",
-      "name": "browse_plotly",
-      "cc": 22
-    },
-    {
       "path": "src/pyrite/plots/mpl/sweeps.py",
       "name": "_value_heatmap",
       "cc": 39
@@ -636,19 +610,9 @@
       "cc": 22
     },
     {
-      "path": "src/pyrite/remote/pull.py",
-      "name": "pull",
-      "cc": 25
-    },
-    {
       "path": "src/pyrite/remote/transport.py",
       "name": "_sync_code_locked",
       "cc": 37
-    },
-    {
-      "path": "src/pyrite/remote/transport.py",
-      "name": "_sync_entries",
-      "cc": 22
     },
     {
       "path": "src/pyrite/results/selection.py",

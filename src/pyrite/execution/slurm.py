@@ -24,6 +24,7 @@ from threading import Event, Lock
 from typing import Any
 
 from .artifacts import (
+    CaseArtifactRef,
     CaseArtifactStore,
     DirectionalArtifactRef,
     directional_content_key,
@@ -534,59 +535,20 @@ class SlurmArrayExecutor:
         **options: Any,
     ) -> list[Any]:
         """Coordinator lifecycle; each attempt submits only incomplete units."""
-        cfg = self.config
-        n = len(cases)
-        results: list[Any] = [None] * n
-        keep_results = options.get("keep_results", True)
+        collection = _StagedCollection(
+            self.store,
+            cases,
+            expected_keys,
+            self.config.cases_per_task,
+            unit_count,
+            callback=callback,
+            expected_directions=expected_directions,
+            keep_results=options.get("keep_results", True),
+        )
         on_activity = options.get("on_activity")
         on_timing = options.get("on_timing")
-        delivered: set[int] = set()
-        succeeded: set[int] = set()
-        failures: dict[int, str] = {}
-
-        def deliver(unit_index: int) -> bool:
-            """Load/validate before callback, and notify at most once per case."""
-            start = unit_index * cfg.cases_per_task
-            stop = min(start + cfg.cases_per_task, n)
-            for index in range(start, stop):
-                if index in delivered:
-                    continue
-                case = cases[index]
-                key = expected_keys[index]
-                material = case["crystal"]
-                ref = self.store.reference(material, key)
-                if ref is None:
-                    continue
-                # The coordinator is solely responsible for callback/checkpoint
-                # publication; worker status alone is never sufficient proof.
-                self.store.load(ref, expected_material=material, expected_content_key=key)
-                resolved_ref = ref
-                if expected_directions is not None and expected_directions[index] is not None:
-                    d_key = directional_content_key(key, expected_directions[index])
-                    d_ref = directional_store(self.store).reference(material, d_key)
-                    if d_ref is None:
-                        continue
-                    resolved_ref = DirectionalArtifactRef(ref, d_ref)
-                    load_directional_result(
-                        self.store,
-                        resolved_ref,
-                        material=material,
-                        case_key=key,
-                        directions=expected_directions[index],
-                    )
-                if callback is not None:
-                    callback(index, case, resolved_ref)
-                if keep_results:
-                    results[index] = resolved_ref
-                delivered.add(index)
-            complete = all(i in delivered for i in range(start, stop))
-            if complete:
-                succeeded.add(unit_index)
-                failures.pop(unit_index, None)
-            return complete
-
         for attempt in range(1, self.retry_policy.max_attempts + 1):
-            pending = [unit for unit in range(unit_count) if unit not in succeeded]
+            pending = collection.pending_units()
             if not pending or self._cancel_requested.is_set():
                 break
             job_id = self._submit_attempt(script, pending, attempt)
@@ -597,49 +559,20 @@ class SlurmArrayExecutor:
                         "job_id": job_id,
                         "attempt": attempt,
                         "max_attempts": self.retry_policy.max_attempts,
-                        "in_flight_case_count": n - len(delivered),
+                        "in_flight_case_count": collection.in_flight,
                         "case": None,
                     }
                 )
-            for unit_index, status in self._attempt_reports(
-                script.parent / "status", pending, job_id, attempt
-            ):
-                if not deliver(unit_index):
-                    if status.get("state") == "succeeded":
-                        failures[unit_index] = (
-                            f"task {unit_index} finished without all case artifacts"
-                        )
-                    else:
-                        failures[unit_index] = f"task {unit_index} failed: {status.get('error')}"
-                if on_timing is not None:
-                    on_timing(
-                        {
-                            "slurm_task_index": unit_index,
-                            "slurm_attempt": attempt,
-                            "slurm_worker_seconds": status.get("worker_seconds"),
-                        }
-                    )
-                if on_activity is not None:
-                    on_activity(
-                        {
-                            "phase": "slurm_progress",
-                            "case": None,
-                            "in_flight_case_count": n - len(delivered),
-                            "completed_work_units": len(succeeded),
-                            "total_work_units": unit_count,
-                        }
-                    )
-            # Jobs can terminate without a report (OOM / TERM / walltime).
-            # Recover committed artifacts before retrying, failing, or canceling.
-            for unit_index in pending:
-                if not deliver(unit_index):
-                    failures.setdefault(
-                        unit_index, f"incomplete tasks [{unit_index}] (missing artifacts)"
-                    )
-            with self._job_lock:
-                if self._active_job_id == job_id:
-                    self._active_job_id = None
-            if self._cancel_requested.is_set() or len(succeeded) == unit_count:
+            self._collect_attempt(
+                collection,
+                script.parent / "status",
+                pending,
+                job_id,
+                attempt,
+                on_timing=on_timing,
+                on_activity=on_activity,
+            )
+            if self._cancel_requested.is_set() or collection.complete:
                 break
             if attempt < self.retry_policy.max_attempts and on_activity is not None:
                 on_activity(
@@ -647,8 +580,8 @@ class SlurmArrayExecutor:
                         "phase": "slurm_retry",
                         "case": None,
                         "attempt": attempt + 1,
-                        "pending_work_units": sorted(set(range(unit_count)) - succeeded),
-                        "in_flight_case_count": n - len(delivered),
+                        "pending_work_units": collection.pending_units(),
+                        "in_flight_case_count": collection.in_flight,
                     }
                 )
 
@@ -656,18 +589,156 @@ class SlurmArrayExecutor:
             if on_activity is not None:
                 on_activity({"phase": "slurm_cancelled", "case": None, "in_flight_case_count": 0})
             raise ExecutionCancelledError(
-                f"SLURM execution cancelled; {len(delivered)}/{n} case artifacts committed"
+                f"SLURM execution cancelled; {len(collection.delivered)}/{len(cases)} "
+                "case artifacts committed"
             )
-        if len(succeeded) != unit_count:
-            problems = "; ".join(
-                failures.get(i, f"incomplete tasks [{i}]")
-                for i in range(unit_count)
-                if i not in succeeded
-            )
+        if not collection.complete:
             raise RuntimeError(
                 f"SLURM execution exhausted {self.retry_policy.max_attempts} attempt(s): "
-                + problems
+                + collection.problems()
             )
         if on_activity is not None:
             on_activity({"phase": "idle", "case": None, "in_flight_case_count": 0})
-        return results
+        return collection.results
+
+    def _collect_attempt(
+        self,
+        collection: _StagedCollection,
+        status_dir: Path,
+        pending: list[int],
+        job_id: str,
+        attempt: int,
+        *,
+        on_timing: Any,
+        on_activity: Any,
+    ) -> None:
+        """Consume reports, recover survivors, then release the active job ID."""
+        for unit_index, status in self._attempt_reports(status_dir, pending, job_id, attempt):
+            collection.record_report(unit_index, status)
+            if on_timing is not None:
+                on_timing(
+                    {
+                        "slurm_task_index": unit_index,
+                        "slurm_attempt": attempt,
+                        "slurm_worker_seconds": status.get("worker_seconds"),
+                    }
+                )
+            if on_activity is not None:
+                on_activity(
+                    {
+                        "phase": "slurm_progress",
+                        "case": None,
+                        "in_flight_case_count": collection.in_flight,
+                        "completed_work_units": len(collection.succeeded),
+                        "total_work_units": collection.unit_count,
+                    }
+                )
+        # Jobs can terminate without a report (OOM / TERM / walltime).
+        # Recover committed artifacts before retrying, failing, or canceling.
+        collection.recover(pending)
+        with self._job_lock:
+            if self._active_job_id == job_id:
+                self._active_job_id = None
+
+
+class _StagedCollection:
+    """Per-execution artifact and delivery state, independent of scheduler polling."""
+
+    def __init__(
+        self,
+        store: CaseArtifactStore,
+        cases: Sequence[Any],
+        expected_keys: list[str],
+        cases_per_task: int,
+        unit_count: int,
+        *,
+        callback: Any,
+        expected_directions: Any,
+        keep_results: bool,
+    ) -> None:
+        self.store = store
+        self.cases = cases
+        self.expected_keys = expected_keys
+        self.cases_per_task = cases_per_task
+        self.unit_count = unit_count
+        self.callback = callback
+        self.expected_directions = expected_directions
+        self.keep_results = keep_results
+        self.results: list[Any] = [None] * len(cases)
+        self.delivered: set[int] = set()
+        self.succeeded: set[int] = set()
+        self.failures: dict[int, str] = {}
+
+    @property
+    def in_flight(self) -> int:
+        return len(self.results) - len(self.delivered)
+
+    @property
+    def complete(self) -> bool:
+        return len(self.succeeded) == self.unit_count
+
+    def pending_units(self) -> list[int]:
+        return [unit for unit in range(self.unit_count) if unit not in self.succeeded]
+
+    def problems(self) -> str:
+        return "; ".join(
+            self.failures.get(i, f"incomplete tasks [{i}]") for i in self.pending_units()
+        )
+
+    def _validated_reference(self, index: int) -> CaseArtifactRef | DirectionalArtifactRef | None:
+        key = self.expected_keys[index]
+        material = self.cases[index]["crystal"]
+        ref = self.store.reference(material, key)
+        if ref is None:
+            return None
+        # Worker status alone is never sufficient proof. Validate scalar even
+        # when a requested directional artifact has not yet arrived.
+        self.store.load(ref, expected_material=material, expected_content_key=key)
+        if self.expected_directions is None or self.expected_directions[index] is None:
+            return ref
+        directions = self.expected_directions[index]
+        d_key = directional_content_key(key, directions)
+        d_ref = directional_store(self.store).reference(material, d_key)
+        if d_ref is None:
+            return None
+        resolved_ref = DirectionalArtifactRef(ref, d_ref)
+        load_directional_result(
+            self.store, resolved_ref, material=material, case_key=key, directions=directions
+        )
+        return resolved_ref
+
+    def deliver(self, unit_index: int) -> bool:
+        """Validate before callback; notify at most once per case across retries."""
+        start = unit_index * self.cases_per_task
+        stop = min(start + self.cases_per_task, len(self.results))
+        for index in range(start, stop):
+            if index in self.delivered:
+                continue
+            ref = self._validated_reference(index)
+            if ref is None:
+                continue
+            if self.callback is not None:
+                self.callback(index, self.cases[index], ref)
+            if self.keep_results:
+                self.results[index] = ref
+            self.delivered.add(index)
+        complete = all(i in self.delivered for i in range(start, stop))
+        if complete:
+            self.succeeded.add(unit_index)
+            self.failures.pop(unit_index, None)
+        return complete
+
+    def record_report(self, unit_index: int, status: dict[str, Any]) -> None:
+        if self.deliver(unit_index):
+            return
+        if status.get("state") == "succeeded":
+            self.failures[unit_index] = f"task {unit_index} finished without all case artifacts"
+        else:
+            self.failures[unit_index] = f"task {unit_index} failed: {status.get('error')}"
+
+    def recover(self, pending: list[int]) -> None:
+        for unit_index in pending:
+            if not self.deliver(unit_index):
+                self.failures.setdefault(
+                    unit_index, f"incomplete tasks [{unit_index}] (missing artifacts)"
+                )

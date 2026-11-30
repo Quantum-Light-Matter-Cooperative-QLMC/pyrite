@@ -295,3 +295,102 @@ def test_retry_refuses_corrupted_preexisting_artifact(monkeypatch, tmp_path):
     with pytest.raises(ArtifactIntegrityError):
         ex.execute([row])
     assert ex.submitted_job_ids == ["1"]
+
+
+def test_directional_delivery_waits_for_both_artifacts_across_retry(monkeypatch, tmp_path):
+    import pyrite.execution.slurm as slurm
+    from pyrite.execution.artifacts import (
+        DirectionalArtifactRef,
+        directional_content_key,
+        directional_store,
+    )
+
+    ex = _executor(tmp_path, attempts=2)
+    row = _case(1)
+    directions = [[1.0, 0.0, 0.0]]
+    events = []
+    submissions = []
+
+    def submit(_script, **options):
+        submissions.append(options)
+        attempt = len(submissions)
+        if attempt == 1:
+            ex.store.publish("hopg", _key(row), {"value": 9})
+        else:
+            directional_store(ex.store).publish(
+                "hopg",
+                directional_content_key(_key(row), directions),
+                {"directional": {"value": 12}},
+            )
+        path = ex.last_run_dir / "status" / "0.json"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(
+            json.dumps(
+                {
+                    "format": "pyrite.slurm-task.v1",
+                    "unit_index": 0,
+                    "attempt": attempt,
+                    "state": "succeeded",
+                }
+            )
+        )
+        return str(attempt)
+
+    def callback(index, case, ref):
+        assert index == 0
+        assert case is row
+        assert isinstance(ref, DirectionalArtifactRef)
+        assert ex.store.load(ref.scalar) == {"value": 9}
+        assert directional_store(ex.store).load(ref.directional) == {"directional": {"value": 12}}
+        events.append("delivered")
+
+    def activity(status):
+        events.append((status["phase"], status["in_flight_case_count"]))
+
+    monkeypatch.setattr(slurm, "_submit", submit)
+    monkeypatch.setattr(slurm, "_job_active", lambda _: False)
+    result = ex.execute(
+        [row],
+        observation_directions=[directions],
+        callback=callback,
+        keep_results=False,
+        on_timing=lambda status: events.append(("timing", status["slurm_attempt"])),
+        on_activity=activity,
+    )
+    assert result == [None]
+    assert submissions == [{}, {"array_spec": "0%8", "attempt": 2}]
+    assert events == [
+        ("slurm_submitted", 1),
+        ("timing", 1),
+        ("slurm_progress", 1),
+        ("slurm_retry", 1),
+        ("slurm_submitted", 1),
+        "delivered",
+        ("timing", 2),
+        ("slurm_progress", 0),
+        ("idle", 0),
+    ]
+
+
+def test_callback_failure_keeps_artifact_and_finalizes_execution(monkeypatch, tmp_path):
+    import pyrite.execution.slurm as slurm
+
+    ex = _executor(tmp_path, attempts=2)
+    row = _case(1)
+    ex.store.publish("hopg", _key(row), {"value": 9})
+    monkeypatch.setattr(slurm, "_submit", lambda _script: "1")
+    monkeypatch.setattr(slurm, "_job_active", lambda _: False)
+    events = []
+
+    def callback(*_args):
+        raise RuntimeError("checkpoint callback failed")
+
+    with pytest.raises(RuntimeError, match="checkpoint callback failed"):
+        ex.execute([row], callback=callback, on_activity=events.append)
+    assert ex.submitted_job_ids == ["1"]
+    assert ex.store.reference("hopg", _key(row)) is not None
+    assert [event["phase"] for event in events] == ["slurm_submitted"]
+    assert ex.cancel() is False
+    provenance = json.loads((ex.last_run_dir / "execution.json").read_text())
+    assert provenance["state"] == "failed"
+    assert provenance["submitted_job_ids"] == ["1"]

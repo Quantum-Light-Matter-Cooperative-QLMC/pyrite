@@ -92,6 +92,23 @@ def _quoted_content_end(text: str, start: int, delimiter: str) -> int:
     return cursor
 
 
+def _catalog_token(text: str, start: int) -> tuple[int, str, str]:
+    """Scan one fragment; only bare and singly delimited keys are candidates."""
+    character = text[start]
+    if character == "#":
+        stop = text.find("\n", start)
+        return (len(text) if stop < 0 else stop), "", ""
+    if character in {'"', "'"}:
+        delimiter = character * (3 if text.startswith(character * 3, start) else 1)
+        end = _quoted_content_end(text, start, delimiter)
+        token = text[start + 1 : end] if len(delimiter) == 1 else ""
+        return min(len(text), end + len(delimiter)), delimiter, token
+    bare = _BARE_KEY.match(text, start)
+    if bare is None:
+        return start + 1, "", ""
+    return bare.end(), "", bare[0]
+
+
 def translate_catalog_text(text: str, *, canonical: bool = False) -> str:
     """Rename TOML keys without moving fields or changing unrelated fragments.
 
@@ -106,27 +123,7 @@ def translate_catalog_text(text: str, *, canonical: bool = False) -> str:
     cursor = 0
     while cursor < len(text):
         start = cursor
-        character = text[start]
-        if character == "#":
-            stop = text.find("\n", start)
-            cursor = len(text) if stop < 0 else stop
-            output.append(text[start:cursor])
-            continue
-
-        delimiter = ""
-        token = ""
-        if character in {'"', "'"}:
-            delimiter = character * (3 if text.startswith(character * 3, start) else 1)
-            end = _quoted_content_end(text, start, delimiter)
-            cursor = min(len(text), end + len(delimiter))
-            if len(delimiter) == 1:
-                token = text[start + 1 : end]
-        else:
-            bare = _BARE_KEY.match(text, start)
-            cursor = start + 1 if bare is None else bare.end()
-            if bare is not None:
-                token = bare[0]
-
+        cursor, delimiter, token = _catalog_token(text, start)
         raw = text[start:cursor]
         if token in names or token in removed:
             prefix = text[text.rfind("\n", 0, start) + 1 : start]
