@@ -133,27 +133,8 @@ class DaskConfig:
             )
 
 
-def _worker_run_unit(run_dir: str, unit_index: int) -> list[dict[str, Any]]:
-    """Dask worker entry point: only references cross the scheduler network.
-
-    Stage case payloads on shared disk, not in Dask scheduler messages. If a
-    worker crashes after publishing one case, its immutable output survives.
-    """
-    from ..checkpoints import _checkpoint_io
-    from ..montecarlo import run_cases
-
-    root = Path(run_dir)
-    plan = __import__("json").loads((root / "plan.json").read_text(encoding="utf-8"))
-    if plan.get("format") != "pyrite.dask.v1" or not 0 <= unit_index < plan["tasks"]:
-        raise ValueError("invalid Dask staged unit")
-    records = _checkpoint_io.load(str(root / "inputs" / f"{unit_index}.h5"))["cases"]
-    expected_start = unit_index * plan["cases_per_task"]
-    if not records or [r["index"] for r in records] != list(
-        range(expected_start, expected_start + len(records))
-    ):
-        raise ValueError("invalid Dask unit ordering")
-    store = CaseArtifactStore(plan["artifact_root"])
-    resources = plan["resources"]
+def _validate_worker_gpu(resources: Mapping[str, Any]) -> None:
+    """Validate device isolation before inspecting or publishing worker artifacts."""
     if resources["gpu_count"]:
         # Dask resource annotations schedule work; they don't isolate devices.
         # Require explicit worker-side isolation rather than opening multiple
@@ -168,6 +149,12 @@ def _worker_run_unit(run_dir: str, unit_index: int) -> list[dict[str, Any]]:
             raise RuntimeError(f"{vendor} worker lacks explicit GPU device visibility")
         if os.environ.get("PYRITE_MC_BACKEND", vendor) not in (vendor, "auto"):
             raise RuntimeError("worker GPU backend does not match allocation")
+
+
+def _partition_worker_records(
+    store: CaseArtifactStore, records: Sequence[dict[str, Any]]
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Validate committed artifacts and retain only incomplete records for dispatch."""
     pending = []
     refs = []
     for r in records:
@@ -190,23 +177,55 @@ def _worker_run_unit(run_dir: str, unit_index: int) -> list[dict[str, Any]]:
             refs.append({"index": r["index"], "reference": asdict(prior)})
         else:
             pending.append(r)
+    return pending, refs
+
+
+def _publish_worker_case(
+    store: CaseArtifactStore, record: dict[str, Any], case: Mapping[str, Any], out: dict[str, Any]
+) -> dict[str, Any]:
+    """Publish scalar first, then directional output, returning only a scalar reference."""
+    ref = store.publish(
+        case["crystal"],
+        record["content_key"],
+        {k: v for k, v in out.items() if k != "directional"},
+    )
+    if record.get("direction_key") is not None:
+        if "directional" not in out:
+            raise RuntimeError("Dask worker omitted requested directional output")
+        directional_store(store).publish(
+            case["crystal"], record["direction_key"], {"directional": out["directional"]}
+        )
+    return {"index": record["index"], "reference": asdict(ref)}
+
+
+def _worker_run_unit(run_dir: str, unit_index: int) -> list[dict[str, Any]]:
+    """Dask worker entry point: only references cross the scheduler network.
+
+    Stage case payloads on shared disk, not in Dask scheduler messages. If a
+    worker crashes after publishing one case, its immutable output survives.
+    """
+    from ..checkpoints import _checkpoint_io
+    from ..montecarlo import run_cases
+
+    root = Path(run_dir)
+    plan = __import__("json").loads((root / "plan.json").read_text(encoding="utf-8"))
+    if plan.get("format") != "pyrite.dask.v1" or not 0 <= unit_index < plan["tasks"]:
+        raise ValueError("invalid Dask staged unit")
+    records = _checkpoint_io.load(str(root / "inputs" / f"{unit_index}.h5"))["cases"]
+    expected_start = unit_index * plan["cases_per_task"]
+    if not records or [r["index"] for r in records] != list(
+        range(expected_start, expected_start + len(records))
+    ):
+        raise ValueError("invalid Dask unit ordering")
+    store = CaseArtifactStore(plan["artifact_root"])
+    resources = plan["resources"]
+    _validate_worker_gpu(resources)
+    pending, refs = _partition_worker_records(store, records)
 
     def publish(i, case, out):
         if out is None:
             raise RuntimeError("Dask worker returned no scalar output")
-        record = pending[i]
-        ref = store.publish(
-            case["crystal"],
-            record["content_key"],
-            {k: v for k, v in out.items() if k != "directional"},
-        )
-        if record.get("direction_key") is not None:
-            if "directional" not in out:
-                raise RuntimeError("Dask worker omitted requested directional output")
-            directional_store(store).publish(
-                case["crystal"], record["direction_key"], {"directional": out["directional"]}
-            )
-        refs.append({"index": record["index"], "reference": asdict(ref)})
+        refs.append(_publish_worker_case(store, pending[i], case, out))
 
     if pending:
         kwargs = {}

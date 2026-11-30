@@ -177,11 +177,6 @@
       "cc": 30
     },
     {
-      "path": "src/pyrite/execution/dask.py",
-      "name": "_worker_run_unit",
-      "cc": 27
-    },
-    {
       "path": "src/pyrite/execution/profiles.py",
       "name": "ExecutionProfile.__post_init__",
       "cc": 27
