@@ -283,6 +283,7 @@ _SPECTRUM_BACKEND_MODULES = (
     "cxr._batched",
     "cxr._batched_finalize",
     "cxr._bin_quadrature",
+    "cxr._bin_queue",
     "cxr._chunk_slices",
     "cxr._coverage",
     "cxr._cpu_reduce",

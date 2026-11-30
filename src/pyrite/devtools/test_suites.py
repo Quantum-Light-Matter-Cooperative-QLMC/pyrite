@@ -5,6 +5,7 @@ from pathlib import Path, PurePosixPath
 
 from pyrite.devtools import repo_root
 from pyrite.devtools.errors import AgentToolingError
+from pyrite.devtools.suite_inventory import ONLINE_SHARDS, ONLINE_SPLIT_SHARDS
 from pyrite.devtools.suite_inventory import PRIMARY_TEST_SUITE_NAMES as PRIMARY_TEST_SUITE_NAMES
 
 ROOT = repo_root()
@@ -270,6 +271,24 @@ def test_files_for_suite(name: str, root: Path = ROOT) -> list[Path]:
         raise AgentToolingError(f"unknown test suite {name!r}")
 
     return [path for path in files if test_suite_owner(path.relative_to(tests_dir)) == name]
+
+
+def online_suite_paths(name: str, shard: str, paths: list[Path], root: Path = ROOT) -> list[Path]:
+    """Partition online paths while preserving primary suite ownership."""
+    if shard in ONLINE_SPLIT_SHARDS:
+        owner, filename = ONLINE_SPLIT_SHARDS[shard]
+        selected = root / "tests" / filename
+        if owner != name or selected not in paths:
+            raise AgentToolingError(f"invalid online test shard {shard!r} for {name!r}")
+        return [selected]
+    if name not in ONLINE_SHARDS.get(shard, ()) and shard != "data":
+        raise AgentToolingError(f"invalid online test shard {shard!r} for {name!r}")
+    excluded = {
+        root / "tests" / filename
+        for owner, filename in ONLINE_SPLIT_SHARDS.values()
+        if owner == name
+    }
+    return [path for path in paths if path not in excluded]
 
 
 def test_suite_owner(relative: str | Path) -> str:

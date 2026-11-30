@@ -209,6 +209,29 @@ def test_per_hkl_and_batched_routes_agree_under_bin_mean():
     )
 
 
+def test_batched_fp64_device_bin_mean_uses_fourier_queue(monkeypatch):
+    from pyrite._backend import xp
+    from pyrite.montecarlo.spectrum.cxr import _batched
+
+    if getattr(xp, "__name__", "") != "cupy" or IS_FLOAT32:
+        pytest.skip("Device FP64 bin-mean routing")
+    if not bq.fourier_backend_available():
+        pytest.skip("Device Fourier reducer unavailable")
+
+    grid = _uniform_axis(3.0, 701.0, 1499.0)
+    with bq.bin_reduction_override("auto"):
+        dense = to_host(mc_cxr_spectrum(_long_flights(), grid, line_quadrature="bin-mean", **_KW))
+
+    def reject_dense(*args, **kwargs):
+        pytest.fail("FP64 batch used dense bin integration on a uniform axis")
+
+    monkeypatch.setattr(_batched, "sincsq_bin_lineshape", reject_dense)
+    queued = to_host(mc_cxr_spectrum(_long_flights(), grid, line_quadrature="bin-mean", **_KW))
+    peak = np.max(dense)
+    assert peak > 0
+    np.testing.assert_allclose(queued, dense, rtol=0, atol=2.5e-5 * peak)
+
+
 def _reduction_tolerance(reduction, grid, rtol):
     """Exact-route ``rtol``, or the Fourier route's per-peak ``residual_tol`` budget.
 

@@ -19,6 +19,8 @@ from typing import Any
 
 import numpy as np
 
+from pyrite._backend import REAL
+
 from ._bin_quadrature import (
     host_near_far_applies,
     resolve_bin_reduction,
@@ -235,13 +237,16 @@ def open_bin_line_queues(st) -> None:
         st.bin_line_queues = BinLineQueues(st.E_grid, edges, st.bin_inv_width)
 
 
-def open_host_bin_line_queues(st) -> None:
-    """Attach host Fourier queues for the batched route on the NumPy backend.
+def open_batched_bin_line_queues(st) -> None:
+    """Attach the bin-mean queue for host and single-target FP64 batches.
 
-    The device batched route reduces through its own ``_CxrBatch``; bin-mean
-    is incoherent-only, so a coherent request carries no ``bin_edges``.
+    FP64 device line construction uses the array path. The queue keeps bin
+    reduction in the resolved Fourier route without a dense line/bin matrix.
+    The FP32 fused path owns and flushes its own device batch.
     """
-    if st.bin_edges is not None and numpy_backend():
+    if st.bin_edges is not None and (
+        numpy_backend() or (np.dtype(REAL) == np.dtype(np.float64) and not st.request.components)
+    ):
         open_bin_line_queues(st)
 
 

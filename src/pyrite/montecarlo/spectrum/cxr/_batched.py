@@ -23,7 +23,7 @@ from ._bin_quadrature import (
     run_bin_mean_reduction_kernel,
     sincsq_bin_lineshape,
 )
-from ._bin_queue import flush_bin_line_queues, open_host_bin_line_queues
+from ._bin_queue import flush_bin_line_queues, open_batched_bin_line_queues
 from ._block_prologue import block_n_dot_g, block_recoil_pair, block_slope_keep
 from ._cpu_reduce import accumulate_sincsq
 from ._cpu_reduce import numpy_backend as _numpy_backend
@@ -1209,7 +1209,7 @@ def _accumulate_batched(st):
         if _use_jit_cxr_reduction
         else None
     )
-    open_host_bin_line_queues(st)  # host Fourier route on uniform bin-mean axes
+    open_batched_bin_line_queues(st)
 
     step = _launch_rows(bt, cxr_batch, coherent, req.truncation_audit)
     for s0 in range(0, n_seg, step):

@@ -282,14 +282,13 @@ jobs:
       fail-fast: false
       matrix: ${{ fromJSON(needs.changes.outputs.online_matrix) }}
     runs-on: ubuntu-latest
-    # Main pushes fit 60 min (#1367, run 44952391262: slowest shard 43 min).
-    # The slow tier's transport shard holds ~95 test-minutes on two workers
-    # (run 44963024170), so weekly and slow=true runs get 90.
+    # Reserve time beyond the suite step for setup and diagnostic upload (#1521).
     timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.slow) && 90 || 60 }}
     env:
       NUMBA_DISABLE_JIT: '1'
       PYRITE_MC_BACKEND: cpu
       PYRITE_ONLINE_TESTS: '1'
+      PYRITE_ONLINE_TEST_SHARD: ${{ matrix.shard }}
       PYRITE_TEST_WORKERS: '2'
       SUITES: ${{ matrix.suites }}
       SLOW: ${{ (github.event_name == 'schedule' || inputs.slow) && '--slow' || '' }}
@@ -302,6 +301,7 @@ jobs:
         with:
           environment: py314
       - name: Suites with JIT disabled and online checks enabled
+        timeout-minutes: ${{ (github.event_name == 'schedule' || inputs.slow) && 75 || 45 }}
         shell: bash
         run: |
           read -ra suites <<< "$SUITES"

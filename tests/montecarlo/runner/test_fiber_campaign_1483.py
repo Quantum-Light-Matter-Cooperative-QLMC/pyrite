@@ -231,6 +231,60 @@ def test_campaign_spectrum_matches_the_paired_scorer_on_one_transport():
     assert np.all(np.isfinite(brem))
 
 
+def test_host_hopg_bin_mean_reflection_grouping():
+    """#1492: the Fourier residual depends on grouping within its error budget."""
+    from pyrite._backend import xp
+    from pyrite.montecarlo import mc_cxr_spectrum, runner
+    from pyrite.montecarlo.spectrum.cxr._bin_quadrature import bin_reduction_override
+
+    if xp is not np:
+        pytest.skip("Host FP64 Fourier and dense bin-mean comparison")
+
+    grid = np.arange(10.0, 2000.0, 10.0)
+    scene = Scene(
+        Beam(30.0, transverse=Spot(), longitudinal=PointBunch()),
+        Slab("hopg", 1000.0, tilt_deg=15.0, footprint=Footprint(5.0, 5.0)),
+        Detector(observation_angle_deg=45.0),
+    )
+    average = FiberAverage(cutoff_invang=3.5, azimuth_count=1)
+    numerics = replace(
+        _numerics(average, grid=grid, seed=1),
+        sampling=FixedSampling(cxr_histories=4, brem_histories=4),
+    )
+    case = lower_simulation(resolve_simulation(scene, physics=PHYSICS, numerics=numerics))
+    transport = runner._transport_case(case)
+    lookup = fiber_emission.fiber_domain(case)._thermal_lookup()
+    hkls = [hkl for hkl in lookup if hkl[:2] != (0, 0)]
+    assert len(hkls) == 30
+
+    def score(rows):
+        return mc_cxr_spectrum(
+            transport["segs"],
+            grid,
+            "hopg",
+            rows,
+            n_hat=transport["n_hat"],
+            composition=case["composition"],
+            surface_hkl=(0, 0, 1),
+            azimuth_rad=np.pi / 12,
+            line_quadrature="bin-mean",
+            B_ang2=lookup.__getitem__,
+        )
+
+    batched = score(hkls)
+    singles = sum(score([hkl]) for hkl in hkls)
+    with bin_reduction_override("auto"):
+        dense = score(hkls)
+        dense_singles = sum(score([hkl]) for hkl in hkls)
+
+    peak = np.max(dense)
+    assert peak > 0
+    np.testing.assert_allclose(dense, dense_singles, rtol=0, atol=1e-13 * peak)
+    # Fixture-specific bound in units of the dense spectrum peak. The
+    # general Fourier image allowance is relative to each line's peak.
+    np.testing.assert_allclose(batched, singles, rtol=0, atol=1e-6 * peak)
+
+
 def _fiber_profile_catalog(monkeypatch, table):
     from types import MappingProxyType
 
