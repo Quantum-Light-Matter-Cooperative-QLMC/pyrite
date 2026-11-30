@@ -1037,15 +1037,20 @@ def mc_brem_spectrum(
         else {}
     )
 
-    spec = xp.zeros(E_grid.size, dtype=xp.float64)  # split-independent FP64 sum (#1305)
-
-    # GPU float32 fast paths fuse cross-section evaluation, absorption, and the
-    # segment reduction. Instead of dense ``(segment, energy)`` matrices, they
-    # pass only O(Nsegment) interpolation/geometry state and small staged EEDL
-    # panels. The EEDL reducer is CUDA-only; other accelerators retain the
-    # conservative chunked path below.
+    from ._brem_fp64_fused import try_fp64_spectrum
     from .brem_lattice_share import isotropic_shares_of, without_isotropic_share
 
+    zero = try_fp64_spectrum(
+        comp, bremslib_staged, bremslib_covers,
+        rows=(seg_E, seg_L, seg_cos_theta, path_start, path_end),
+        photons=(E_grid, mu, layer_mu),
+        options=(cross_section_model, plasma_eV, electron_band_weights,
+                 isotropic_lattice_share, Ne, groove),
+        xp=xp, row_ids=lambda: seg_elec_id[brem_idx][owner], band_dtype=_BAND_PRIMARY_DTYPE,
+    )  # fmt: skip
+    if zero is not None:
+        return _to_cpu(zero)
+    spec = xp.zeros(E_grid.size, dtype=xp.float64)  # split-independent FP64 sum (#1305)
     isotropic_shares = isotropic_shares_of(isotropic_lattice_share, bremslib_staged)
     _use_jit = _jit_reduction_enabled() and not isotropic_shares
     _use_bremslib_jit = _use_jit and cross_section_model == "bremslib"
@@ -1058,7 +1063,6 @@ def mc_brem_spectrum(
         row_electron = seg_elec_id[brem_idx][owner]
         row_band = xp.zeros(row_electron.size, dtype=xp.float64)
     electron_sum = xp.zeros(int(Ne) if per_electron else 0, dtype=_BAND_PRIMARY_DTYPE)
-    # ``row_band``: per-row reductions in element order, one ordered bincount (#1253, #1292).
 
     def _accumulate(row_weight, density, rows):
         nonlocal spec
@@ -1071,8 +1075,6 @@ def mc_brem_spectrum(
         totals = ordered_bincount(row_electron, row_band, minlength=int(Ne))
         return _to_cpu(totals.astype(_BAND_PRIMARY_DTYPE) / (4.0 * np.pi))
 
-    # Missing elemental tables retain the portable fallback. Per-row missing
-    # energy coverage uses the same EEDL/BH device scalar as the spectrum path.
     fused_band = (
         per_electron
         and _use_bremslib_jit
@@ -1196,8 +1198,6 @@ def mc_brem_spectrum(
     # row weight (#979). Binary64 keeps cm² so CPU output is bit-for-bit.
     bremslib_unit = _FP32_CELL_UNIT_CM2 if np.dtype(REAL) == np.dtype(np.float32) else 1.0
     if cross_section_model == "bremslib":
-        # The direction-resolved evaluation holds several (segment, energy)
-        # temporaries at once; bound them to a few million cells per chunk.
         chunk = max(1, min(int(chunk), _BREMSLIB_CHUNK_CELLS // max(int(E_grid.size), 1)))
     for j0 in range(0, M, chunk):
         sl = slice(j0, min(j0 + chunk, M))

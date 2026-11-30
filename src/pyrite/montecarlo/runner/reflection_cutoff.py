@@ -33,6 +33,7 @@ from ...materials.crystal import (
     dominant_reflections,
     reciprocal_g_vector,
 )
+from ._selection_profile import measured_selection, selection_call
 from .part_map import StagedParts, map_parts
 
 __all__ = [
@@ -155,20 +156,19 @@ def iter_reflection_shells(
     # enumerated. The strongest family is low order, so fix it once from the
     # production enumeration; a tiny first cutoff holding only forbidden
     # families would otherwise keep them.
-    floor = 1e-9 * max(
-        (
-            m
-            for _, m in _reflection_families(crystal, 1000.0, B_ang2, False, min(g_max_invang, 8.0))
-        ),
-        default=0.0,
+    floor_families = selection_call(
+        "enumeration", _reflection_families, crystal, 1000.0, B_ang2, False, min(g_max_invang, 8.0)
     )
+    floor = 1e-9 * max((m for _, m in floor_families), default=0.0)
     seen: set = set()
     upper = 0.0
     while upper < g_max_invang:
         upper = min(upper + width_invang, g_max_invang)
         if g_max_invang - upper < 1e-9 * g_max_invang:
             upper = g_max_invang
-        families = _reflection_families(crystal, 1000.0, B_ang2, False, upper)
+        families = selection_call(
+            "enumeration", _reflection_families, crystal, 1000.0, B_ang2, False, upper
+        )
         members = [
             hkl
             for (_, m), hkls in sorted(families.items(), key=lambda kv: -kv[0][1])
@@ -294,7 +294,7 @@ def select_reflection_cutoff(
         if not np.isfinite(value) or value < 0.0:
             raise ValueError(f"shell |g| <= {upper:g} gave a nonfinite or negative yield")
         if net:
-            share = float(share_yield(list(members)))
+            share = float(selection_call("continuum_share", share_yield, list(members)))
             if not np.isfinite(share) or share < 0.0:
                 raise ValueError(f"shell |g| <= {upper:g} gave a nonfinite or negative share")
             shares.append(share)
@@ -351,6 +351,14 @@ def axis_yield_weights(grid: np.ndarray, quadrature: str) -> np.ndarray:
     return weights
 
 
+def _density_yield(density, weights, shell_mass):
+    # In exact-band-mass mode the dot product is discarded. Keep the spectral
+    # accumulation (public return value) and the original mass-difference
+    # decision; avoid even evaluating the unused reduction.
+    return 0.0 if shell_mass is not None else float(density @ weights)
+
+
+@measured_selection("shell_selection")
 def select_case_reflections(
     case: dict,
     line_density: Callable[[dict, np.ndarray], np.ndarray],
@@ -419,10 +427,16 @@ def select_case_reflections(
             shell = 0.0
             before = 0.0 if shell_mass is None else float(shell_mass())
             for i in range(0, len(hkls), chunk):
-                pilot = _pilot_case(case, layer, hkls[i : i + chunk], quadrature)
-                density = np.asarray(line_density(pilot, grid), dtype=float)
+                pilot = selection_call(
+                    "pilot_setup", _pilot_case, case, layer, hkls[i : i + chunk], quadrature
+                )
+                density = np.asarray(
+                    selection_call("pilot_score", line_density, pilot, grid), dtype=float
+                )
                 total = density if total is None else total + density
-                shell += float(density @ weights)
+                shell += selection_call(
+                    "density_yield", _density_yield, density, weights, shell_mass
+                )
             return shell if shell_mass is None else float(shell_mass()) - before
 
         shells = iter_reflection_shells(
@@ -723,7 +737,7 @@ def _pilot_scorer(mode, mass, band, evaluate, reference_evaluate, band_mass):
             values = reference_evaluate(pilot, axis) if mode == "reference" else evaluate(pilot)
             pilot_mass = 0.0
         mass[0] += pilot_mass
-        return np.asarray(_to_cpu(values), dtype=float)
+        return np.asarray(selection_call("spectrum_to_host", _to_cpu, values), dtype=float)
 
     return line_density
 
@@ -746,6 +760,7 @@ def _selection_mode(case, histories, reference_evaluate, band_mass):
     return ("reference" if band_mass is None else "mass"), reference, band
 
 
+@measured_selection("line_selection")
 def _line_selection(
     case,
     evaluate,
@@ -854,6 +869,7 @@ def select_batch_reflections(
     return pruned, record
 
 
+@measured_selection("batch_setup")
 def _batch_selection(emission, batch, Ne_brem, histories, rows=None, parts=None):
     """:func:`selected_line_spectrum` arguments for an emission batch (#1281, #1368 prefix)."""
     from dataclasses import replace
@@ -951,8 +967,9 @@ def _band_evaluator(emission, source, norm, *, parts=None):
     def score_one(source, pilot, axis, band):
         audit = {"band_eV": tuple(map(float, band)), "mass_only": True}
         batch = replace(source, case=pilot, energy_eV=axis, truncation_audit=audit, table_cache={})
-        values = emission.cxr.evaluate(batch, "spec").values
-        return values, float(_to_cpu(audit.get("band_mass", 0.0))) / norm
+        values = selection_call("mass_score", emission.cxr.evaluate, batch, "spec").values
+        mass = selection_call("mass_to_host", _to_cpu, audit.get("band_mass", 0.0))
+        return values, float(mass) / norm
 
     return score
 

@@ -1,0 +1,375 @@
+{
+ "issue": 1281,
+ "code_sha": null,
+ "profile": "bench_1566",
+ "material": "hbn",
+ "E0_keV": 5000.0,
+ "tilt_deg": 10.0,
+ "histories": 32,
+ "seed_offset": 0,
+ "budgets": [
+  "32",
+  "32",
+  "32"
+ ],
+ "production": false,
+ "complete": true,
+ "error": null,
+ "timings": [
+  {
+   "case_index": 0,
+   "timed_case_count": 1,
+   "transport_seconds": 14.441069123975467,
+   "spectrum_seconds": 15.974958467995748,
+   "driver_wait_seconds": null,
+   "transport_seconds_total": 14.441069123975467,
+   "spectrum_seconds_total": 15.974958467995748,
+   "driver_wait_seconds_total": 0.0,
+   "gpu_oom_retry_count": 0,
+   "line_axis_nodes": 138631,
+   "brem_axis_nodes": 4829,
+   "segments": 99463,
+   "line_tab_points": 11005,
+   "line_table_mib": 0.9235763549804688,
+   "host_rss_mib": 1415.1,
+   "host_rss_peak_mib": 1413.8
+  }
+ ],
+ "rows": {
+  "electrons": 32,
+  "rows": 99463,
+  "rows_per_electron": 3108.21875,
+  "max_rows_per_electron": 3953,
+  "cumulative": {
+   "1": 3953,
+   "2": 6997,
+   "4": 13320,
+   "8": 25350,
+   "16": 49872,
+   "32": 99463
+  }
+ },
+ "arms": [
+  {
+   "budget": "32",
+   "histories": 32,
+   "row_budget": null,
+   "reference_s": 3.9247048719553277,
+   "production_s": 0.0,
+   "selection_profile": {
+    "mode": "host",
+    "phases": {
+     "enumeration": {
+      "calls": 4,
+      "seconds": 0.0012077949359081686
+     },
+     "pilot_setup": {
+      "calls": 3,
+      "seconds": 1.5261059161275625e-05
+     },
+     "mass_score": {
+      "calls": 3,
+      "seconds": 0.4898340350482613
+     },
+     "mass_to_host": {
+      "calls": 3,
+      "seconds": 4.770117811858654e-06
+     },
+     "spectrum_to_host": {
+      "calls": 3,
+      "seconds": 2.196000423282385e-06
+     },
+     "pilot_score": {
+      "calls": 3,
+      "seconds": 0.48997708299430087
+     },
+     "density_yield": {
+      "calls": 3,
+      "seconds": 2.3970496840775013e-06
+     },
+     "continuum_share": {
+      "calls": 3,
+      "seconds": 1.9884566629771143
+     },
+     "shell_selection": {
+      "calls": 1,
+      "seconds": 3.9246921199955977
+     }
+    }
+   },
+   "wall_s": 3.927784066996537,
+   "record": {
+    "model": "measured-shell-cutoff-v9",
+    "tolerance": 0.001,
+    "quadrature": "bin-mean",
+    "radiators": [
+     {
+      "layer": null,
+      "crystal": "hbn",
+      "cutoff_invang": 6.0,
+      "reflections": 6,
+      "reflections_per_call": 6098,
+      "tail_fraction": 7.357309843598529e-06,
+      "converged": true,
+      "texture": "fiber",
+      "texture_axis_hkl": [
+       0,
+       0,
+       1
+      ],
+      "selected_set_sha256": "8d05074166e4dc4c1bb6a11e9f82b229a1f0c12f9d353c0802e7cbf17f514b6e",
+      "metric": "net",
+      "shells": [
+       {
+        "upper_invang": 2.0,
+        "reflections": 2,
+        "yield_": 3.720497167530948e-06,
+        "tail": null,
+        "share": 0.0
+       },
+       {
+        "upper_invang": 4.0,
+        "reflections": 2,
+        "yield_": 2.3487202888414298e-07,
+        "tail": null,
+        "share": 0.0
+       },
+       {
+        "upper_invang": 6.0,
+        "reflections": 2,
+        "yield_": 3.733169843579088e-08,
+        "tail": 7.357309843598529e-06,
+        "share": 0.0
+       }
+      ],
+      "background_yield": 0.0009549235435081588
+     }
+    ],
+    "reference_band_eV": [
+     50.00000000000003,
+     966200.0
+    ],
+    "reference_quadrature": "band-mass"
+   },
+   "digests": [
+    "37e1dbdea7119c83"
+   ],
+   "spec_sum": null
+  },
+  {
+   "budget": "32",
+   "histories": 32,
+   "row_budget": null,
+   "reference_s": 2.9648278019740246,
+   "production_s": 0.0,
+   "selection_profile": {
+    "mode": "host",
+    "phases": {
+     "enumeration": {
+      "calls": 4,
+      "seconds": 0.0011723830248229206
+     },
+     "pilot_setup": {
+      "calls": 3,
+      "seconds": 1.7690937966108322e-05
+     },
+     "mass_score": {
+      "calls": 3,
+      "seconds": 0.52305455802707
+     },
+     "mass_to_host": {
+      "calls": 3,
+      "seconds": 5.630019586533308e-06
+     },
+     "spectrum_to_host": {
+      "calls": 3,
+      "seconds": 2.3489701561629772e-06
+     },
+     "pilot_score": {
+      "calls": 3,
+      "seconds": 0.5231893729651347
+     },
+     "density_yield": {
+      "calls": 3,
+      "seconds": 2.620043233036995e-06
+     },
+     "continuum_share": {
+      "calls": 3,
+      "seconds": 1.793937613023445
+     },
+     "shell_selection": {
+      "calls": 1,
+      "seconds": 2.9648118959739804
+     }
+    }
+   },
+   "wall_s": 2.968704972998239,
+   "record": {
+    "model": "measured-shell-cutoff-v9",
+    "tolerance": 0.001,
+    "quadrature": "bin-mean",
+    "radiators": [
+     {
+      "layer": null,
+      "crystal": "hbn",
+      "cutoff_invang": 6.0,
+      "reflections": 6,
+      "reflections_per_call": 6098,
+      "tail_fraction": 7.357309843598529e-06,
+      "converged": true,
+      "texture": "fiber",
+      "texture_axis_hkl": [
+       0,
+       0,
+       1
+      ],
+      "selected_set_sha256": "8d05074166e4dc4c1bb6a11e9f82b229a1f0c12f9d353c0802e7cbf17f514b6e",
+      "metric": "net",
+      "shells": [
+       {
+        "upper_invang": 2.0,
+        "reflections": 2,
+        "yield_": 3.720497167530948e-06,
+        "tail": null,
+        "share": 0.0
+       },
+       {
+        "upper_invang": 4.0,
+        "reflections": 2,
+        "yield_": 2.3487202888414298e-07,
+        "tail": null,
+        "share": 0.0
+       },
+       {
+        "upper_invang": 6.0,
+        "reflections": 2,
+        "yield_": 3.733169843579088e-08,
+        "tail": 7.357309843598529e-06,
+        "share": 0.0
+       }
+      ],
+      "background_yield": 0.0009549235435081588
+     }
+    ],
+    "reference_band_eV": [
+     50.00000000000003,
+     966200.0
+    ],
+    "reference_quadrature": "band-mass"
+   },
+   "digests": [
+    "37e1dbdea7119c83"
+   ],
+   "spec_sum": null
+  },
+  {
+   "budget": "32",
+   "histories": 32,
+   "row_budget": null,
+   "reference_s": 2.9875316960387863,
+   "production_s": 0.0,
+   "selection_profile": {
+    "mode": "host",
+    "phases": {
+     "enumeration": {
+      "calls": 4,
+      "seconds": 0.0011373779852874577
+     },
+     "pilot_setup": {
+      "calls": 3,
+      "seconds": 1.2020929716527462e-05
+     },
+     "mass_score": {
+      "calls": 3,
+      "seconds": 0.5350074279704131
+     },
+     "mass_to_host": {
+      "calls": 3,
+      "seconds": 5.8969599194824696e-06
+     },
+     "spectrum_to_host": {
+      "calls": 3,
+      "seconds": 2.841989044100046e-06
+     },
+     "pilot_score": {
+      "calls": 3,
+      "seconds": 0.535146585025359
+     },
+     "density_yield": {
+      "calls": 3,
+      "seconds": 2.543965820223093e-06
+     },
+     "continuum_share": {
+      "calls": 3,
+      "seconds": 1.8439940510434099
+     },
+     "shell_selection": {
+      "calls": 1,
+      "seconds": 2.9875183340045623
+     }
+    }
+   },
+   "wall_s": 2.990902866993565,
+   "record": {
+    "model": "measured-shell-cutoff-v9",
+    "tolerance": 0.001,
+    "quadrature": "bin-mean",
+    "radiators": [
+     {
+      "layer": null,
+      "crystal": "hbn",
+      "cutoff_invang": 6.0,
+      "reflections": 6,
+      "reflections_per_call": 6098,
+      "tail_fraction": 7.357309843598529e-06,
+      "converged": true,
+      "texture": "fiber",
+      "texture_axis_hkl": [
+       0,
+       0,
+       1
+      ],
+      "selected_set_sha256": "8d05074166e4dc4c1bb6a11e9f82b229a1f0c12f9d353c0802e7cbf17f514b6e",
+      "metric": "net",
+      "shells": [
+       {
+        "upper_invang": 2.0,
+        "reflections": 2,
+        "yield_": 3.720497167530948e-06,
+        "tail": null,
+        "share": 0.0
+       },
+       {
+        "upper_invang": 4.0,
+        "reflections": 2,
+        "yield_": 2.3487202888414298e-07,
+        "tail": null,
+        "share": 0.0
+       },
+       {
+        "upper_invang": 6.0,
+        "reflections": 2,
+        "yield_": 3.733169843579088e-08,
+        "tail": 7.357309843598529e-06,
+        "share": 0.0
+       }
+      ],
+      "background_yield": 0.0009549235435081588
+     }
+    ],
+    "reference_band_eV": [
+     50.00000000000003,
+     966200.0
+    ],
+    "reference_quadrature": "band-mass"
+   },
+   "digests": [
+    "37e1dbdea7119c83"
+   ],
+   "spec_sum": null
+  }
+ ],
+ "wall_s": 30.429423979017884,
+ "realized_electrons": 32,
+ "n_segments": 99463
+}

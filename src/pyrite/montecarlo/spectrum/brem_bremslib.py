@@ -146,31 +146,43 @@ def _incident_bracket(staged: _StagedBremsLib, T_keV):
     return T, available, row, xp.clip(fraction, REAL(0.0), REAL(1.0))
 
 
-def bremslib_segment_state(staged: _StagedBremsLib, T_keV, cos_theta=None):
+def _angular_brackets(staged, T_keV, cos_theta):
+    xp, REAL = _table_namespace(staged)
+    T, available, row, fraction = _incident_bracket(staged, T_keV)
+    theta_grid = staged.theta_rad
+    # Recover the angle before table-precision casts (FP32 forward peak).
+    cosine = xp.asarray(cos_theta, dtype=xp.float64)
+    theta = xp.asarray(xp.arccos(xp.clip(cosine, -1.0, 1.0)), dtype=REAL)
+    cell = xp.clip(xp.searchsorted(theta_grid, theta, side="right") - 1, 0, theta_grid.size - 2)
+    weight = (theta - theta_grid[cell]) / (theta_grid[cell + 1] - theta_grid[cell])
+    weight = xp.clip(weight, REAL(0.0), REAL(1.0))[:, None]
+    return T, available, row, fraction, cell, weight
+
+
+def bremslib_segment_state(staged: _StagedBremsLib, T_keV, cos_theta=None, *, bracket_slot=None):
     """Bracket each segment in ``ln T`` and gather its 2 x 18 node values.
 
     With ``cos_theta`` the node values are the scaled DDCS at each segment's
     emission angle, interpolated linearly in ``theta``; without it they are
-    the scaled SDCS.
+    the scaled SDCS. Only interpolation coordinates may be reused across shells.
 
     Validation: bremslib-angular-model
     """
-    xp, REAL = _table_namespace(staged)
-    T, available, row, fraction = _incident_bracket(staged, T_keV)
+    xp, _ = _table_namespace(staged)
     if cos_theta is None:
+        T, available, row, fraction = _incident_bracket(staged, T_keV)
         lower = staged.scaled_sdcs_mb[row]
         upper = staged.scaled_sdcs_mb[row + 1]
     else:
-        theta_grid = staged.theta_rad
-        # Near the forward peak, FP32 rounds cos(theta) to one for angles
-        # below about 0.24 mrad. Recover the angle before table-precision casts.
-        cosine = xp.asarray(cos_theta, dtype=xp.float64)
-        theta = xp.asarray(xp.arccos(xp.clip(cosine, -1.0, 1.0)), dtype=REAL)
-        cell = xp.clip(xp.searchsorted(theta_grid, theta, side="right") - 1, 0, theta_grid.size - 2)
-        weight = (theta - theta_grid[cell]) / (theta_grid[cell + 1] - theta_grid[cell])
-        weight = xp.clip(weight, REAL(0.0), REAL(1.0))[:, None]
         from ._brem_angular_gather import gather_angular_values
+        from ._selection_setup_reuse import bracket_reuse
 
+        def calculate():
+            return _angular_brackets(staged, T_keV, cos_theta)
+
+        T, available, row, fraction, cell, weight = bracket_reuse(
+            staged, T_keV, cos_theta, bracket_slot, calculate, xp
+        )
         lower, upper = gather_angular_values(xp, staged.scaled_ddcs_mb_sr, row, cell, weight)
     return _BremsLibSegmentState(
         incident_energy_keV=T,

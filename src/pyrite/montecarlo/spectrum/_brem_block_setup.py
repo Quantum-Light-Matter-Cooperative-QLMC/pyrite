@@ -87,7 +87,9 @@ def prepare_brem_rows(segments, n_electrons, *, xp, real):
 
 
 def cached_escape_geometry(evaluate, segments, rows, n_hat, layers, groove, xp):
-    """Reuse escape geometry within a single photon-block sweep."""
+    """Reuse escape geometry within a photon sweep or qualified retained selection."""
+    from ._selection_setup_reuse import geometry_reuse
+
     return cached_brem_setup(
-        "geometry", evaluate, segments, rows, n_hat, layers=layers, groove=groove, xp=xp
+        "geometry", geometry_reuse, evaluate, segments, rows, n_hat, layers, groove, xp
     )

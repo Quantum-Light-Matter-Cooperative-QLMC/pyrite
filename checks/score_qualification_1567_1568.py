@@ -1,0 +1,237 @@
+"""Matched frozen-input scoring sweeps for #1567/#1568 (GPU or CPU).
+
+Usage: python checks/score_qualification_1567_1568.py band fixture.py out.json
+       python checks/score_qualification_1567_1568.py escape fixture.py out.json
+
+The fixture module exports prepare(), called exactly once. For band mode it
+returns a dict with score (zero-argument callable returning the complete
+per-primary band vector), metadata (JSON-serializable frozen input identity),
+and optionally synchronize (zero-argument device fence), memory (snapshot
+callback), and diagnostics (OOM/retry/fallback snapshot callback).
+For escape mode it additionally supplies energy_eV, weights (integration
+weights of the *actual* quadrature), route, affine_escape=True and optional
+bands (mapping name -> [lo, hi] in eV). score must call only final additive
+scoring, never a full case, monitor, grid certification or selection.
+Each call must allocate/reset its output and reuse identical frozen inputs.
+No fixture may return the same mutable accumulator without resetting it.
+
+This is a qualification harness, not a production policy or accuracy gate.
+Use a bounded allocation; an OOM aborts the arm and records the failure.
+No guessed peak GPU memory: snapshots are explicitly labeled as such.
+"""
+
+import argparse
+import json
+import runpy
+from contextlib import ExitStack, contextmanager, nullcontext
+from functools import partial
+from pathlib import Path
+from time import perf_counter
+
+import numpy as np
+
+ROW_LIMITS = (32768, 65536, 131072, 262144, 524288, 1048576)
+
+
+def vector(values):
+    from pyrite._backend import _to_cpu
+
+    result = np.array(_to_cpu(values), dtype=np.float64, copy=True)
+    if result.ndim != 1 or not result.size or not np.all(np.isfinite(result)):
+        raise ValueError("score must return a finite nonempty vector")
+    return result
+
+
+def errors(reference, candidate):
+    if reference.shape != candidate.shape:
+        raise ValueError("score vector changed shape")
+    delta = np.abs(candidate - reference)
+    peak = float(np.max(np.abs(reference)))
+    scale = float(np.sum(np.abs(reference)))
+    result = {
+        "max_abs": float(delta.max()),
+        "peak_normalized_abs": float(delta.max() / peak) if peak else None,
+        "relative_l1": float(delta.sum() / scale) if scale else None,
+    }
+    for floor in (1e-3, 1e-6, 1e-9):
+        mask = (np.abs(reference) >= peak * floor) & (reference != 0)
+        result[f"max_relative_above_{floor:g}_peak"] = (
+            float(np.max(delta[mask] / np.abs(reference[mask]))) if mask.any() else None
+        )
+    return result
+
+
+def moments(scores):
+    if scores.size < 2:
+        return {"rse": None, "ess": None}
+    total = float(scores.sum())
+    squares = float(scores @ scores)
+    return {
+        "rse": float(scores.std(ddof=1) / np.sqrt(scores.size) / abs(scores.mean()))
+        if total
+        else None,
+        "ess": total * total / squares if squares else None,
+    }
+
+
+def spectrum_errors(reference, candidate, energy, weights, bands):
+    if energy.shape != reference.shape or weights.shape != reference.shape:
+        raise ValueError("grid and quadrature weights must match scores")
+    result = errors(reference, candidate)
+    result["integrated"] = {
+        "reference": float(reference @ weights),
+        "candidate": float(candidate @ weights),
+    }
+    result["peak"] = {
+        "reference_eV": float(energy[reference.argmax()]),
+        "candidate_eV": float(energy[candidate.argmax()]),
+        "reference_height": float(reference.max()),
+        "candidate_height": float(candidate.max()),
+    }
+    result["bands"] = {}
+    for name, (lo, hi) in bands.items():
+        mask = (energy >= lo) & (energy < hi)
+        result["bands"][name] = {
+            "reference": float(reference[mask] @ weights[mask]),
+            "candidate": float(candidate[mask] @ weights[mask]),
+        }
+    return result
+
+
+def score_once(fixture, scope):
+    sync = fixture.get("synchronize", lambda: None)
+    memory = fixture.get("memory", lambda: None)
+    diagnostics = fixture.get("diagnostics", lambda: None)
+    sync()
+    before = memory()
+    diagnostic_before = diagnostics()
+    with scope as audit:
+        start = perf_counter()
+        values = fixture["score"]()
+        sync()
+        seconds = perf_counter() - start
+        after = memory()
+        diagnostic_after = diagnostics()
+        values = vector(values)
+    return values, {
+        "seconds": seconds,
+        "memory_before": before,
+        "memory_after": after,
+        "diagnostics_before": diagnostic_before,
+        "diagnostics_after": diagnostic_after,
+        "audit": audit,
+    }
+
+
+def band_scope(rows, fused):
+    from pyrite.montecarlo.spectrum._brem_angular_gather import angular_gather_override
+    from pyrite.montecarlo.spectrum._brem_band_batch import band_batch_override
+
+    @contextmanager
+    def scope():
+        with ExitStack() as stack:
+            batch = stack.enter_context(band_batch_override(rows))
+            gather = stack.enter_context(angular_gather_override() if fused else nullcontext())
+            yield {"batch": batch, "gather": gather}
+
+    return scope()
+
+
+def escape_scope(fixture, policy):
+    from dataclasses import asdict
+
+    from pyrite.montecarlo.spectrum._escape_pruning_policy import qualification_scope
+
+    @contextmanager
+    def scope():
+        audit = {}
+        with qualification_scope(
+            policy,
+            route=fixture["route"],
+            purpose="final-spectrum",
+            affine_escape=fixture["affine_escape"],
+        ) as state:
+            yield audit
+            if state is not None:
+                audit.update(asdict(state))
+
+    return scope()
+
+
+def compare(mode, fixture, reference, candidate):
+    if mode == "band":
+        return {
+            **errors(reference, candidate),
+            "reference_moments": moments(reference),
+            "candidate_moments": moments(candidate),
+        }
+    return spectrum_errors(
+        reference,
+        candidate,
+        np.asarray(fixture["energy_eV"]),
+        np.asarray(fixture["weights"]),
+        fixture.get("bands", {}),
+    )
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("mode", choices=("band", "escape"))
+    parser.add_argument("fixture", type=Path)
+    parser.add_argument("output", type=Path)
+    parser.add_argument("--reps", type=int, default=3)
+    parser.add_argument("--threshold", type=float, default=1e-8)
+    args = parser.parse_args()
+    if args.reps < 1:
+        parser.error("--reps must be positive")
+    fixture = runpy.run_path(str(args.fixture))["prepare"]()
+    run_sweep(args.mode, fixture, args.output, reps=args.reps, threshold=args.threshold)
+
+
+def run_sweep(mode, fixture, output, *, reps=3, threshold=1e-8):
+    report = {"mode": mode, "metadata": fixture["metadata"], "arms": []}
+    if mode == "band":
+        reference_scope = partial(band_scope, 65536, False)
+        arms = [
+            (f"{rows}-{'fused' if fused else 'array'}", partial(band_scope, rows, fused))
+            for rows in ROW_LIMITS
+            for fused in (False, True)
+        ]
+    else:
+        from pyrite.montecarlo.spectrum._escape_pruning_policy import EscapePruningPolicy
+
+        policy = EscapePruningPolicy(threshold)
+        report["policy"] = policy.to_dict()
+        reference_scope = partial(escape_scope, fixture, None)
+        arms = [("pruned", partial(escape_scope, fixture, policy))]
+    # Warm each arm and interleave matched references. Reverse order on odd
+    # repeats to expose thermal/allocator drift. Persist each completed pair.
+    score_once(fixture, reference_scope())
+    for name, scope in arms:
+        try:
+            score_once(fixture, scope())
+            for rep in range(reps):
+                order = (("reference", reference_scope), ("candidate", scope))
+                if rep % 2:
+                    order = order[::-1]
+                scores = {label: score_once(fixture, create()) for label, create in order}
+                reference, reference_stats = scores["reference"]
+                candidate, candidate_stats = scores["candidate"]
+                report["arms"].append(
+                    {
+                        "name": name,
+                        "rep": rep,
+                        "reference": reference_stats,
+                        "candidate": candidate_stats,
+                        "errors": compare(mode, fixture, reference, candidate),
+                    }
+                )
+                output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+        except Exception as exc:
+            report["arms"].append({"name": name, "error": repr(exc)})
+            output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+            raise
+
+
+if __name__ == "__main__":
+    main()

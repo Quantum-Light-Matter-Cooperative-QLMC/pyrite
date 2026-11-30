@@ -483,6 +483,11 @@ class SelectionContinuum:
         self._parts = parts
         self._tables = _case_bremslib_tables(case)
         self._background: dict = {}
+        from ..spectrum._selection_setup_reuse import new_selection_cache
+
+        self._setup_cache = new_selection_cache(
+            segments, parts=parts, groove=groove, abs_layers=abs_layers
+        )
 
     def applies(self, layer: int | None) -> bool:
         """Whether ``layer``'s continuum is corrected, so its shells net out a share."""
@@ -497,6 +502,7 @@ class SelectionContinuum:
     def _yield(self, layer, tables, tabled_only):
         from functools import partial
 
+        from ..spectrum._selection_setup_reuse import selection_setup_scope
         from .part_map import map_parts
 
         segments, n_hat, abs_layers, groove, Ne = self._scene
@@ -519,22 +525,37 @@ class SelectionContinuum:
         parts = (lambda: [segments]) if self._parts is None else self._parts
         total = 0.0
         # In process, or on the workers holding the parts; summed in part order.
-        for value in map_parts(parts, score):
-            total += value
+        with selection_setup_scope(self._setup_cache):
+            for value in map_parts(parts, score):
+                total += value
         return total
 
     def background(self, layer: int | None) -> float:
         """In-band yield of ``layer``'s uncorrected continuum."""
+        from ._selection_profile import selection_call
+
         if layer not in self._background:
-            self._background[layer] = self._yield(layer, self._tables, False)
+            self._background[layer] = selection_call(
+                "continuum_background", self._yield, layer, self._tables, False
+            )
         return self._background[layer]
 
     def share(self, layer: int | None, hkls: list) -> float:
         """In-band continuum yield the correction removes for ``hkls`` in ``layer``."""
-        tables = share_only_tables(
-            self.case, layer, self._composition(layer), self._tables, list(hkls)
+        from ._selection_profile import selection_call
+
+        tables = selection_call(
+            "share_tables",
+            share_only_tables,
+            self.case,
+            layer,
+            self._composition(layer),
+            self._tables,
+            list(hkls),
         )
-        return 0.0 if tables is None else self._yield(layer, tables, True)
+        if tables is None:
+            return 0.0
+        return selection_call("share_scoring", self._yield, layer, tables, True)
 
 
 def _block_yield(
@@ -544,11 +565,15 @@ def _block_yield(
     import numpy as np
 
     from ..._backend import _to_cpu
+    from ..spectrum._selection_zero_share import selection_share_scope
+    from ._selection_profile import selection_call
     from .cone_split_strata import fold_copies
     from .emission import _layer_brem_from_segments
 
     def density(rows, n):
-        return _layer_brem_from_segments(
+        return selection_call(
+            "share_density" if tabled_only else "background_density",
+            _layer_brem_from_segments,
             rows,
             grid,
             case,
@@ -562,11 +587,16 @@ def _block_yield(
         )
 
     primaries = {k: v for k, v in part.items() if k != "cone_split"}
-    values = density(primaries, Ne)
-    if part.get("cone_split") is not None:
-        # The line yields this share nets against fold copies too (#379).
-        n_norm = int(part["Ne"] if Ne is None else Ne)
-        values = values + fold_copies(part, n_norm, density)
+    # The coupled expected-value wrapper validates its partition and plasma
+    # before delegating to the same track-length scorer.
+    with selection_share_scope(
+        tabled_only and case.get("radiative_model") in {None, "bremslib-soft-hard"}
+    ):
+        values = density(primaries, Ne)
+        if part.get("cone_split") is not None:
+            # The line yields this share nets against fold copies too (#379).
+            n_norm = int(part["Ne"] if Ne is None else Ne)
+            values = values + fold_copies(part, n_norm, density)
     return float(np.asarray(_to_cpu(values), dtype=float) @ weights)
 
 

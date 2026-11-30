@@ -1043,17 +1043,19 @@ def run_bremslib_element_reduction(
 
     Validation: bremslib-angular-model
     """
+    from ._brem_band_batch import band_batch_rows, record_band_launch, record_band_preparation
     from .brem_bremslib import bremslib_segment_state
 
     # Bound angle-interpolated table state independently of the photon grid.
-    if band_weights is not None and T_keV.size > 65536:
+    row_limit = band_batch_rows()
+    if band_weights is not None and T_keV.size > row_limit:
         from dataclasses import replace
 
         from .brem import _slice_eedl_state
 
         assert row_electron is not None
-        for first in range(0, int(T_keV.size), 65536):
-            rows = slice(first, first + 65536)
+        for first in range(0, int(T_keV.size), row_limit):
+            rows = slice(first, first + row_limit)
             context = eedl_context
             if context is not None:
                 context = replace(context, state=_slice_eedl_state(context.state, rows))
@@ -1078,6 +1080,7 @@ def run_bremslib_element_reduction(
             )
         return out
 
+    record_band_preparation(T_keV.size, band_weights)
     state = bremslib_segment_state(staged, T_keV, cos_theta)
     if eedl_context is None:
         eedl_weight = xp.zeros_like(T_keV)
@@ -1103,6 +1106,7 @@ def run_bremslib_element_reduction(
         )
     weight = np.float32(number_density_ang3 * 1.0e24 * 1.0e-8 * 4.0 * np.pi * 1.0e-27 * Z * Z)
     lower_row = state.lower_row
+    record_band_launch(band_weights)
     return run_bremslib_brem_reduction_kernel(
         T_keV,
         p_i,
