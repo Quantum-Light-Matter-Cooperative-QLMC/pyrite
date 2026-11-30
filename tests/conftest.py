@@ -68,6 +68,11 @@ from tests.helpers.identity_pins import (  # noqa: E402, F401
     mark_identity_pin_tests,
     pytest_addoption,
 )
+from tests.helpers.python_compat import (  # noqa: E402, F401
+    mark_compatibility_tests,
+    pytest_collection_finish,
+    pytest_runtest_makereport,
+)
 from tests.helpers.slow_marker import pytest_terminal_summary  # noqa: E402, F401
 
 
@@ -75,6 +80,7 @@ from tests.helpers.slow_marker import pytest_terminal_summary  # noqa: E402, F40
 def pytest_collection_modifyitems(config, items):
     # Mark before pytest's own ``-m`` deselection sees the items.
     mark_identity_pin_tests(items)
+    mark_compatibility_tests(items)
     _slow_marker.pytest_collection_modifyitems(config, items)
 
 

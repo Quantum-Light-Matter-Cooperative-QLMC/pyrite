@@ -200,6 +200,8 @@ addopts = ["-q", "--import-mode=importlib"]
 # tmpfs (RAM): keep only failed tests' directories for post-mortem.
 tmp_path_retention_policy = "failed"
 markers = [
+    "python_compat: required CPU interpreter/dependency compatibility anchor (inventory-applied)",
+    "kernel_smoke: representative numerical/compiled route (inventory-applied)",
     "slow: heavy (>5 s or large peak RSS) or rarely-needed test; skipped unless PYRITE_SLOW_TESTS=1 (pyrite-dev test --slow), -m selects slow, or the test is named by node id",
     "online: test fetches from an external structure database (COD/MP); skipped unless PYRITE_ONLINE_TESTS=1",
     "oracle: test requires the pinned optional independent-validation backend",
