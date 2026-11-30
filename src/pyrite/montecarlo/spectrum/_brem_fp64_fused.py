@@ -195,7 +195,7 @@ def _score(xp, comp, staged, rows, photons, options, stats, q):
 def _band_weights(xp, band, grid):
     if band is None:
         return None
-    q = xp.ascontiguousarray(band, dtype=xp.float64)
+    q = xp.ascontiguousarray(xp.asarray(band, dtype=xp.float64))
     if q.shape != grid.shape:
         raise ValueError("electron_band_weights must match E_grid_eV")
     return q
