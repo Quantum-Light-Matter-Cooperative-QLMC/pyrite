@@ -80,8 +80,32 @@ def _streaming_case(case: Mapping[str, Any]) -> Mapping[str, Any]:
     return case
 
 
+def _split_streaming_refusal(case: Mapping[str, Any], *, live: bool) -> str | None:
+    """Validate combined split-primary roulette streaming admission."""
+    if case.get("cone_split") is not None and case.get("line_roulette") is not None:
+        from ..._line_roulette import SPLIT_ROULETTE_MODEL, LineRoulette
+
+        try:
+            policy = LineRoulette.from_dict(case["line_roulette"])
+            if policy.model != SPLIT_ROULETTE_MODEL:
+                return "cone_split requires split-primary line roulette"
+            policy.validate_case(case)
+        except (TypeError, ValueError) as error:
+            return str(error)
+        if not live:
+            return "split-primary line roulette: artifact replay is not qualified"
+    return None
+
+
 def streaming_refusal(case: Mapping[str, Any], *, live: bool = False) -> str | None:
     """Why ``case`` cannot be scored in whole-electron blocks, or ``None``."""
+    if (reason := _split_streaming_refusal(case, live=live)) is not None:
+        return reason
+    if case.get("reflection_selection") is not None and case.get("line_roulette") is not None:
+        if case.get("adaptive_precision") is not None:
+            return "reflection selection with line roulette requires fixed counts"
+        if case.get("mosaic_mc_sampling") is not None:
+            return "reflection selection with line roulette refuses sampled mosaic"
     for key in STREAM_REFUSED_KEYS:
         if key == "reflection_selection" and (case.get(key) or {}).get("automatic"):
             continue
@@ -174,12 +198,25 @@ class BlockSpectrumScorer:
 
         Validation: diffracted-characteristic-radiation
         """
+        if self.line_screen is not None and self.line_screen.split_primary:
+            from .split_line_roulette import split_stream_transaction
+
+            with split_stream_transaction(self, segs):
+                self._add(segs)
+        else:
+            self._add(segs)
+
+    def _add(self, segs: Mapping[str, Any]) -> None:
         from . import _segments_on_device
+        from .cone_split_strata import has_copy_rows
         from .emission_adapters import EmissionBatch
         from .streamed_recovery import stage_continuum_rows
 
         rows = int(segs["L_ang"].shape[0])
-        if rows == 0:
+        if rows == 0 and not has_copy_rows(segs):
+            # A missed/killed block still belongs to the split transport tally.
+            if self.split is not None:
+                self.split.add(segs)
             return
         self.n_layers = int(segs.get("n_layers", 1))
         case = self.case
@@ -287,8 +324,13 @@ class BlockSpectrumScorer:
             return False
         from ..._backend import _to_cpu
 
-        ids = segs["elec_id"]
-        first, last = int(_to_cpu(ids.min())), int(_to_cpu(ids.max()))
+        record = segs.get("cone_split")
+        if record is not None:
+            first = int(record["electron_start"])
+            last = first + int(segs["Ne"]) - 1
+        else:
+            ids = segs["elec_id"]
+            first, last = int(_to_cpu(ids.min())), int(_to_cpu(ids.max()))
         if last < frozen:
             return False
         if first < frozen:
@@ -379,8 +421,10 @@ class BlockSpectrumScorer:
         """
         if self.selection is None:
             return self.emission.cxr.evaluate(batch, "spec").values
-        from .reflection_cutoff import _selected_spectrum
+        from .reflection_cutoff import _selected_spectrum, roulette_selected_spectrum
 
+        if batch.line_screen is not None:
+            return roulette_selected_spectrum(self.line_case, batch, self.selection)
         evaluate = self.emission.cxr.evaluate
         return _selected_spectrum(
             self.line_case,

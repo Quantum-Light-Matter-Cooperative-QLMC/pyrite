@@ -165,6 +165,7 @@ class BlockGridEvidence:
     def add(self, segs) -> None:
         """Record one block; a failure leaves none of the block recorded."""
         from ..spectrum._lattice_tail import merge_tail
+        from .cone_split_strata import has_copy_rows
         from .cxr_grid import _direction_tail
 
         width, weight = _block_sinc_samples(segs, self.n_hat, self.Ne)
@@ -226,7 +227,7 @@ class BlockGridEvidence:
                     )
                     if part is not None:
                         summary = merge_tail(summary, part)
-            elif self.keeps_lines and int(segs["L_ang"].shape[0]):
+            elif self.keeps_lines and (int(segs["L_ang"].shape[0]) or has_copy_rows(segs)):
                 for populations, electrons in self._line_slices(segs):
                     self._record_lines(populations, electrons)
             if self._bounded_spacing is not None:
@@ -302,9 +303,11 @@ class BlockGridEvidence:
                 None,
             )
             rows = int(part["L_ang"].shape[0])
-            self._size_next_slice(rows, _population_bytes(populations))
+            if rows:
+                self._size_next_slice(rows, _population_bytes(populations))
             done += rows
-            share = -(-electrons * done // total) - covered
+            # A copy-only block is yielded whole by iter_sized_electron_blocks.
+            share = electrons if total == 0 else -(-electrons * done // total) - covered
             covered += share
             yield populations, share
 

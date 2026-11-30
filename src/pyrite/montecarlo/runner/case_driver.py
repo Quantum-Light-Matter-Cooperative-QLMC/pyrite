@@ -939,10 +939,10 @@ def _line_phase(
     temporal, temporal_coherent = temporal_profiles
     spec_coherent = selection = None
     if case.get("reflection_selection") is not None:
-        if want_coherent or batch.line_screen is not None or temporal is not None:
+        if want_coherent or temporal is not None:
             raise ValueError(
                 "reflection_selection scores incoherent lines only; it refuses coherent "
-                "emission, line roulette and temporal profiles"
+                "emission and temporal profiles"
             )
         from .reflection_cutoff import selected_batch_spectrum
     with _pkg._nsys_range("pyrite.lines"), collect_line_data_coverage() as line_coverage:

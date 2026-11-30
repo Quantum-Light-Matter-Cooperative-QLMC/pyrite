@@ -22,6 +22,13 @@ from ...materials.attenuation import (
 from ...materials.crystal import ALPHA_FS
 from ..eedl_ionization import eedl_path
 from ..transport import TRANSPORT_ELEMENTS
+from ._brem_block_setup import (
+    cached_brem_setup,
+    cached_escape_geometry,
+    prepare_brem_rows,
+    timed_brem_setup,
+)
+from ._escape_pruning import brem_block_size, prune_brem_pieces, stage_brem_before_pruning
 from ._ordered_bincount import ordered_bincount
 from .brem_bremslib import (
     _FP32_CELL_UNIT_CM2,
@@ -941,6 +948,7 @@ def mc_brem_spectrum(
     Validation: cr-zone-incoherent-flux-weight
     Validation: brem-lattice-share-isotropic
     """
+    photon_block = brem_block_size(E_grid_eV, photon_block, electron_band_weights)
     if photon_block is not None:
         arguments = dict(locals())  # every parameter, so blocks rescore exactly this call
         from .brem_blocks import blocked_brem_spectrum
@@ -959,11 +967,10 @@ def mc_brem_spectrum(
     supplied_bremslib = (
         _require_bremslib_tables(bremslib_tables) if cross_section_model == "bremslib" else {}
     )
-    segments = _clip_segments_to_cutoff(segments, E_cut_keV, comp, layers)
-    if electron_limit is None:
-        Ne = segments["Ne"]
-    else:
-        Ne = electron_limit
+    segments = cached_brem_setup(
+        "clip", _clip_segments_to_cutoff, segments, E_cut_keV, comp, layers
+    )
+    Ne = segments["Ne"] if electron_limit is None else electron_limit
 
     n_hat = _observation_direction(theta_obs_rad, n_hat)
     if groove is not None:
@@ -972,54 +979,54 @@ def mc_brem_spectrum(
         _validate_groove_escape_direction(n_hat, groove)
 
     E_grid = xp.asarray(E_grid_eV, dtype=REAL)
-    # (NE,) [1/Ang], single-slab fallback. EPDL covers 1 eV - 100 GeV; a node
-    # outside it fails closed rather than escaping with unit transmission.
     mu = _finite_mu_or_raise(_mu_total_inv_ang(comp, E_grid), E_grid, "mc_brem_spectrum E_grid_eV")
-    # layered (film-on-substrate) absorber: precompute each layer's mu(E_grid);
-    # the per-segment z-path dz folds in inside the chunk loop. None -> single slab.
+    layer_mu = []
     if layers is not None:
         layer_mu = [
             _finite_mu_or_raise(_mu_total_inv_ang(c, E_grid), E_grid, "mc_brem_spectrum E_grid_eV")
             for (_, _, c) in layers
         ]
 
-    seg_elec_id = xp.asarray(segments["elec_id"])
-    # CuPy boolean gathers resolve the survivor count on the host every time.
-    # Resolve once, then reuse the known-size integer index for all segment
-    # arrays (including the finite-footprint escape distance below).
-    brem_idx = xp.flatnonzero(seg_elec_id < Ne)
-
-    seg_L = xp.asarray(segments["L_ang"], dtype=REAL)[brem_idx]
-    # The row's path integral is a one-point quadrature of n * dsigma/dk(E(s))
-    # over its length, so evaluate it at the propagator's representative energy
-    # when transport supplied one. That makes an unsplit flight a midpoint rule
-    # (second order in its length) instead of a left-endpoint rule (first
-    # order), which is what makes the yield insensitive to how many numerical
-    # substeps the flight was integrated in. Frozen rows carry no representative
-    # energy and keep the historical start-energy evaluation bit-for-bit.
     # Validation: substep-radiation-invariance
-    E_field = "E_repr_keV" if segments.get("E_repr_keV") is not None else "E_keV"
-    seg_E = xp.asarray(segments[E_field], dtype=REAL)[brem_idx]
-    owner, fraction, path_start, path_end = segment_escape_paths(
-        segments, brem_idx, n_hat, layers=layers, groove=groove, xp=xp
+    seg_elec_id, brem_idx, seg_L, seg_E = cached_brem_setup(
+        "rows", prepare_brem_rows, segments, Ne, xp=xp, real=REAL
+    )
+    owner, fraction, path_start, path_end = cached_escape_geometry(
+        segment_escape_paths, segments, brem_idx, n_hat, layers, groove, xp
+    )
+    bremslib_staged, bremslib_covers = cached_brem_setup(
+        "coverage",
+        stage_brem_before_pruning,
+        stage_bremslib_elements,
+        cross_section_model,
+        comp,
+        supplied_bremslib,
+        seg_E,
+        owner,
+        plasma_eV,
+    )
+    owner, fraction, path_start, path_end = timed_brem_setup(
+        "screen_and_compact",
+        prune_brem_pieces,
+        owner,
+        fraction,
+        path_start,
+        path_end,
+        mu,
+        layer_mu,
+        electron_band_weights,
+        xp=xp,
+        plasma_eV=plasma_eV,
     )
     seg_L = seg_L[owner] * fraction
     seg_E = seg_E[owner]
-    # Planar channeling zone rows weight the local (screened-nucleus) brem rate
-    # by the channeled flux; seg_L is only the path weight here (#1148).
+    # Planar channeling flux scales the local path weight (#1148).
     # Validation: cr-zone-incoherent-flux-weight
     from .channeling_flux import flux_scaled_length
 
     seg_L = flux_scaled_length(segments, seg_L, brem_idx[owner])
-    # BremsLib keeps EEDL staged too: it is the isotropic fallback for an
-    # element without a table and for segments outside a table's energy range.
-    bremslib_staged: dict = {}
-    bremslib_covers: dict[str, bool] = {}
     seg_cos_theta: Any = None  # BremsLib only
     if cross_section_model == "bremslib":
-        bremslib_staged, bremslib_covers = stage_bremslib_elements(
-            comp, supplied_bremslib, seg_E, strict=bool(plasma_eV)
-        )
         v_hat = xp.asarray(segments["v_hat"], dtype=xp.float64)[brem_idx][owner]
         nx, ny, nz = np.asarray(n_hat, dtype=np.float64).tolist()  # not gemv: #1253
         seg_cos_theta = v_hat[:, 0] * nx + v_hat[:, 1] * ny + v_hat[:, 2] * nz

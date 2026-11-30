@@ -252,6 +252,53 @@ source files, preserves their contents, and evaluates the saved trajectories
 without generating a new transport. Use a distinct output and retain the source
 argument on every resumed slice. Run through the remote GPU workflow.
 
+## Thick-target line roulette profiles
+
+The [#1295 fixture catalog](fixtures/line_roulette_1295/) preserves the
+`thick_hiE_1295_45deg` and `thick_hiE_1295_135deg` profiles and their ideal
+Timepix3 apertures. Both profiles use the bundled `example` beam, a 1 mm
+MoS₂ or MoSe₂ target at 15° tilt, and 1, 5, and 30 MeV incident energies.
+The 1 and 5 MeV MoS₂ cases at 45° are the #1439 qualification scenes.
+
+For `line_roulette_selection_1295.py` or `fourier_mode_cap_1320.py`, set
+these variables from the synced repository root on the compute host.
+
+```bash
+export PYRITE_USER_CATALOG="$PWD/checks/fixtures/line_roulette_1295"
+export PROFILE=thick_hiE_1295_45deg
+```
+
+Set `PYRITE_CATALOG` separately to the pinned base catalog for the run.
+Pass the desired history count to `run` or `capture`; the probe overrides
+the profile's adaptive counts for fixed-population measurements.
+
+For the current runner's #1439 A/B, run the #1295 wrapper on the GPU node
+with `PROBE_MODE=production ARM=0.25:0.1` and the same profile and catalog
+variables. Submit each independent seed separately. The wrapper takes
+`OUT_DIR "mos2:1000:15 mos2:5000:15" HISTORIES SEED [CASE_TIMEOUT_S]`.
+Each pair uses the same seed and fixed history counts, warms both arms on
+16 histories per arm, and alternates timed arm order by seed offset.
+Set `PROBE_WARMUP_HISTORIES` to override the warm-up count.
+
+The JSON records synchronized whole-case and selected-production times,
+including the roulette screen, plus selection digests, continuum share
+agreement, mass diagnostics and in-axis yield, centroid, peak and FWHM.
+It reports q50 and q95 absolute bin differences relative to the analog
+peak when the grids agree. Both timings have a corresponding whole-profile
+mass FOM based on the estimated analog variance and additional conditional
+roulette variance, reported when the selection, prefix, grid and continuum
+share match. Use the saved NPZ spectra across independent seeds to assess
+resolved-spectrum statistical agreement.
+
+Set `PROBE_PROFILE_PRODUCTION=1` on CUDA for a diagnostic pair. The record
+adds CUDA-event times and call and line counts for the mass screen and
+bin reducers. Fourier and near/far entries can be nested within a
+segmented reduction and should not be added to its total. The NPZ also
+stores frozen per-primary masses and row counts. The JSON ranks a sweep
+over pilot sizes and probability settings under a free-screen, row-linear
+cost model. To time a candidate, set `PROBE_PILOT_HISTORIES` along with
+`ARM`. The default pilot is 128 histories.
+
 ## Scheduled evidence coverage inventory
 
 Static review of the 52 mapped producers (54 distinct claims), 2026-11-10.

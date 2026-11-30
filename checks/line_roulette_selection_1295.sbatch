@@ -13,13 +13,15 @@
 set -uo pipefail
 cd "$SLURM_SUBMIT_DIR"
 export PATH="$HOME/.pixi/bin:$PATH"
+PROBE_USER_CATALOG="${PYRITE_USER_CATALOG:-$PWD/.xdg-config/pyrite}"
 if [ "${SLURM_JOB_PARTITION:-gpu}" = cpu ]; then
     export PYRITE_MC_BACKEND=cpu PYRITE_CATALOG="$PWD/src/pyrite/data/catalog"
     export PYRITE_PIXI_ENV=default
 else
     . checks/rocm/env.sh
 fi
-export XDG_CONFIG_HOME="$PWD/.xdg-config" PYRITE_USER_CATALOG="$PWD/.xdg-config/pyrite"
+export XDG_CONFIG_HOME="$PWD/.xdg-config"
+export PYRITE_USER_CATALOG="$PROBE_USER_CATALOG"
 export PYRITE_HOME="${PROBE_WORKSPACE:-$HOME/.pyrite/workspace}"
 export PROBE_SHA=$(cat CODE_SHA)
 OUT=$1; CASES=$2; HISTORIES=$3; SEED=$4; CASE_TIMEOUT=${5:-5400}
@@ -32,14 +34,20 @@ else
     pixi install --locked -e "$PYRITE_PIXI_ENV" || exit 1
 fi
 H=checks/line_roulette_selection_1295.py
+MODE=${PROBE_MODE:-run}
+status=0
 read -ra case_list <<< "$CASES"
 for spec in "${case_list[@]}"; do
     IFS=: read -r material e0 tilt <<< "$spec"
     stem="$OUT/$material-$e0-$tilt-n$HISTORIES-s$SEED"
     echo "== $(date -Is) $stem"
-    timeout "$CASE_TIMEOUT" pixi run --as-is -e "$PYRITE_PIXI_ENV" python -u $H run "$material" "$e0" "$tilt" \
+    timeout "$CASE_TIMEOUT" pixi run --as-is -e "$PYRITE_PIXI_ENV" python -u "$H" "$MODE" "$material" "$e0" "$tilt" \
         "$HISTORIES" "$SEED" "$stem" > "$stem.log" 2>&1
-    echo "rc=$? $(tail -c 600 "$stem.log" | tr '\n' ' ' | cut -c1-600)"
+    rc=$?
+    if [ "$rc" -ne 0 ]; then status=$rc; fi
+    echo "rc=$rc $(tail -c 600 "$stem.log" | tr '\n' ' ' | cut -c1-600)"
 done
-pixi run --as-is -e "$PYRITE_PIXI_ENV" python $H table "$OUT" | tee "$OUT/table.txt"
-sha256sum "$OUT"/* > "$OUT/SHA256SUMS" 2>/dev/null
+pixi run --as-is -e "$PYRITE_PIXI_ENV" python "$H" table "$OUT" | tee "$OUT/table.txt" || exit 1
+find "$OUT" -maxdepth 1 -type f ! -name SHA256SUMS -print0 |
+    sort -z | xargs -0 sha256sum > "$OUT/SHA256SUMS" || exit 1
+exit "$status"

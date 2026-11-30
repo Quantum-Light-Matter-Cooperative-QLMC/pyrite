@@ -13,6 +13,10 @@ from ..montecarlo.case import refuse_axial_channeling
 PROFILE_DEFAULTS_STAMP = "full"
 
 
+class UnsupportedRelineError(ValueError):
+    """A checkpoint needs a full case rerun to regenerate its line spectrum."""
+
+
 def _validate_grid(grid, name, minimum=1):
     """Reject unusable coordinates before any selected record is changed."""
     if (
@@ -254,7 +258,8 @@ def _plan_cxr(
     skipped = 0
     for records in results.values():
         for record in records.values():
-            refuse_axial_channeling(record["case"])
+            case = record["case"]
+            refuse_axial_channeling(case)
             target = _validate_grid(
                 _target_cxr_grid(
                     sweep,
@@ -274,15 +279,20 @@ def _plan_cxr(
                 skipped += 1
                 continue
             if (
-                record.get("spec_channeling") is not None
-                and record["case"].get("channeling") is None
+                case.get("line_roulette") is not None
+                and case.get("reflection_selection") is not None
             ):
+                raise UnsupportedRelineError(
+                    "cannot reline a checkpoint with line roulette and reflection selection. "
+                    "Rerun the full case to regenerate the spectrum and continuum share."
+                )
+            if record.get("spec_channeling") is not None and case.get("channeling") is None:
                 raise ValueError(
                     "cannot reline spec_channeling without its case channeling metadata"
                 )
             if (
                 record.get("spec_transition") is not None
-                and record["case"].get("transition_radiation") is None
+                and case.get("transition_radiation") is None
             ):
                 raise ValueError(
                     "cannot reline spec_transition without its case transition_radiation record"

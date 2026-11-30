@@ -14,6 +14,7 @@ import numpy as np
 
 from ..._physics_fallback import repeated_photon_block
 from ...materials.attenuation import _normalize_composition
+from ._brem_block_setup import brem_block_scope
 from .brem import load_bremsstrahlung_cross_sections
 from .brem_bremslib import resolve_auto_model
 from .brem_unit_base import _unit_base_panels
@@ -40,9 +41,10 @@ def blocked_brem_spectrum(score, arguments):
     attenuation are pointwise in ``E``; the EEDL panel rows, Bethe--Heitler,
     BremsLib and Ter--Mikaelian factors are elementwise in ``k`` at fixed
     segment state; and the EEDL ``k <= T`` normalization, the BremsLib incident
-    bracket and the escape paths depend on segments only. Each block repeats
-    that O(Nsegment) state, so only the ``(panel, photon)`` and
-    ``(segment, photon)`` arrays shrink. The model is resolved once, and the
+    bracket and the escape paths depend on segments only. By default each block
+    repeats that O(Nsegment) state; the opt-in sweep cache reuses geometry and
+    coverage. The ``(panel, photon)`` and ``(segment, photon)`` arrays shrink.
+    The model is resolved once, and the
     segment-only fallback warnings are raised by the first block alone. A
     block covering the grid is one ordinary pass.
 
@@ -69,19 +71,20 @@ def blocked_brem_spectrum(score, arguments):
         if weights.shape != energy.shape:
             raise ValueError("electron_band_weights must match E_grid_eV")
     parts = []
-    for start in range(0, energy.size, block):
-        nodes = slice(start, start + block)
-        with warnings.catch_warnings(), repeated_photon_block() if start else nullcontext():
-            if start:
-                warnings.simplefilter("ignore")
-            parts.append(
-                score(
-                    segments,
-                    energy[nodes],
-                    electron_band_weights=None if weights is None else weights[nodes],
-                    **kwargs,
+    with brem_block_scope():
+        for start in range(0, energy.size, block):
+            nodes = slice(start, start + block)
+            with warnings.catch_warnings(), repeated_photon_block() if start else nullcontext():
+                if start:
+                    warnings.simplefilter("ignore")
+                parts.append(
+                    score(
+                        segments,
+                        energy[nodes],
+                        electron_band_weights=None if weights is None else weights[nodes],
+                        **kwargs,
+                    )
                 )
-            )
     if weights is not None:
         # Per-electron in-band integrals: each block holds its share of the band.
         return sum(parts[1:], parts[0])

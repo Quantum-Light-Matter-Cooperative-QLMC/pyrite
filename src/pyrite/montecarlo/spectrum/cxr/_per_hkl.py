@@ -15,6 +15,7 @@ import numpy as np
 
 from ...._backend import REAL, _to_cpu, xp
 from ....materials.crystal import ALPHA_FS, HBARC_EV_ANG, reciprocal_g_vector
+from .._escape_pruning import cxr_per_hkl_keep
 from ..coherent_population import mixed_row_power, pair_scale
 from ..coherent_transverse import transverse_envelope, transverse_form_factor
 from ..segment_escape import piece_mean_transmission
@@ -1045,6 +1046,7 @@ def _accumulate_reflection(
             weight[good] * xp.pi / a_width[good],
         )
 
+    good = cxr_per_hkl_keep(st, T_abs, st.piece_fraction[idx], good, xp=xp)
     _reduce_lineshapes(st, targets, E_r, a_width, good)
     _nsys_pop()
 

@@ -463,6 +463,9 @@ class Precision:
 
     def validate_case(self, case: Mapping[str, Any]) -> None:
         """Reject routes whose samples do not satisfy the block-driver contract."""
+        from ._line_roulette import adaptive_roulette_floor
+
+        adaptive_roulette_floor(case, self)
         if self.spectral_bands_eV is not None:
             from ._spectral_precision import validate_spectral_case
 
@@ -545,9 +548,16 @@ def identity_policy(payload: Mapping[str, Any] | None) -> Mapping[str, Any] | No
     return {key: value for key, value in payload.items() if key != _DROPPED_STORED_KEY}
 
 
-def _adaptive_sampling_markers(policy) -> dict[str, str]:
+def _adaptive_sampling_markers(policy, line_roulette=None) -> dict[str, str]:
     """Re-key adaptive results when the stopping rule changes; fixed N is stable."""
-    return {"adaptive_sampling_model": sampling_model(policy)} if policy is not None else {}
+    from ._line_roulette import ADAPTIVE_ROULETTE_MODEL
+
+    if policy is None:
+        return {}
+    markers = {"adaptive_sampling_model": sampling_model(policy)}
+    if line_roulette is not None:
+        markers["adaptive_roulette_model"] = ADAPTIVE_ROULETTE_MODEL
+    return markers
 
 
 _BREM_BAND_REDUCTION_MODEL = "cuda-fused-fp32-row-fp64-primary-band-v2"

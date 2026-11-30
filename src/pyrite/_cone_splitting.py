@@ -45,7 +45,6 @@ _REFUSED_KEYS = {
     "positron_transport": "particle cascades have no split port",
     "photon_transport": "photon transport has no split port",
     "transition_radiation": "transition radiation is not a per-history incoherent sum",
-    "line_roulette": "line roulette is not composed with copy weights",
 }
 
 
@@ -137,6 +136,16 @@ class ConeSplitting:
             value = case.get(key)
             if value is not None and value is not False:
                 raise ValueError(f"detector-cone splitting does not support {key}: {reason}")
+        roulette = case.get("line_roulette")
+        if roulette is not None and roulette is not False:
+            from ._line_roulette import SPLIT_ROULETTE_MODEL, LineRoulette
+
+            policy = LineRoulette.from_dict(roulette)
+            if policy.model != SPLIT_ROULETTE_MODEL:
+                raise ValueError(
+                    "detector-cone splitting requires split-primary line_roulette model"
+                )
+            policy.validate_case(case)
         if case.get("transport_mode") == "mixed":
             raise ValueError("detector-cone splitting does not support transport_mode='mixed'")
         elastic = case.get("elastic_model", "elsepa")

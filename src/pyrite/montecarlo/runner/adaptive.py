@@ -49,10 +49,13 @@ from ..._backend import _to_cpu
 from ..._cxr_grid_policy import CxrYieldStatisticsWarning
 from ..._precision import OBSERVABLES as OBSERVABLES
 from ..._precision import Precision, sampling_model
-from ..spectrum.cxr._kernels import _SEG_ARRAYS
+from .adaptive_batch_means import BATCH_MEANS_BATCHES as BATCH_MEANS_BATCHES
+from .adaptive_batch_means import _batch_summary as _batch_summary
+from .adaptive_batch_means import _electron_rows as _electron_rows
+from .adaptive_batch_means import batch_means
+from .adaptive_batch_means import batch_spans as batch_spans
 from .adaptive_report import limit_summary
 from .artifacts import _case_geometry
-from .electron_blocks import _take
 from .stream_sizing import AdaptiveChunkPlan
 
 #: ``measure(start, stop, block) -> {observable: per-electron values}``.
@@ -346,16 +349,26 @@ class StoppingMonitor:
         settings: AdaptiveSettings,
         measure: Measure,
         clock: Callable[[], float] | None = None,
+        *,
+        roulette_policy=None,
     ):
         self.settings = settings
         self.measure = measure
         self.clock = clock
+        self.roulette_policy = roulette_policy
         self._origin = 0.0 if clock is None else clock()
         self.replayed_transport = False
         self._reset()
 
     def _reset(self):
+        from .adaptive_roulette import PilotRouletteVariance
+
         s = self.settings
+        self.roulette = (
+            None
+            if self.roulette_policy is None
+            else PilotRouletteVariance(self.roulette_policy, s.max_histories)
+        )
         from ._spectral_measure import spectral_observables
 
         self._spectral_observables = spectral_observables(s)
@@ -435,6 +448,8 @@ class StoppingMonitor:
             joined = np.concatenate(parts) if len(parts) > 1 else parts[0]
             take = point - moments.n
             moments.add_block(joined[:take])
+            if name == "cxr" and self.roulette is not None:
+                self.roulette.fold(joined[:take])
             self._history_statistics.update(name, moments, self.settings, joined[:take])
             self._values[name] = [joined[take:]]
         self.history.append((point, {name: m.mean for name, m in self.moments.items()}))
@@ -489,10 +504,23 @@ class StoppingMonitor:
                 worst = (move, limit)
         return worst
 
+    def _relative_se(self, name: str) -> float | None:
+        moments = self.moments[name]
+        analog = moments.relative_se()
+        if name == "cxr" and self.roulette is not None:
+            return self.roulette.relative_se(analog, moments.total)
+        return analog
+
+    def _roulette_status(self, name: str) -> dict[str, Any]:
+        if name == "cxr" and self.roulette is not None:
+            return self.roulette.status(self.moments[name], self.elapsed_s)
+        return {}
+
     def observable_status(self, name: str) -> dict[str, Any]:
         s = self.settings
         m = self.moments[name]
         rse, share, ess = m.relative_se(), m.max_share(), m.effective_sample_size()
+        stop_rse = self._relative_se(name)
         stability = self._stability(name)
         move, limit = (None, None) if stability is None else stability
         vov = m.variance_of_variance()
@@ -504,7 +532,7 @@ class StoppingMonitor:
         # not a bound on population variability or any unseen tail.
         variance_passes = self._history_statistics.variance_passes(name, m, s)
         passes = {
-            "relative_se": rse is not None and rse <= s.target_rse,
+            "relative_se": stop_rse is not None and stop_rse <= s.target_rse,
             "max_electron_share": share is not None and share <= s.max_history_share,
             "effective_sample_size": ess >= s.min_effective_histories,
             "variance_sampling": variance_passes,
@@ -522,7 +550,7 @@ class StoppingMonitor:
             **self._history_statistics.status(name, m, s),
             "n_electrons": m.n,
             "mean": m.mean,
-            "relative_se": rse,
+            "relative_se": stop_rse,
             "max_electron_share": share,
             "effective_sample_size": ess,
             "variance_of_variance": vov,
@@ -538,14 +566,15 @@ class StoppingMonitor:
             "stability_limit": limit,
             "passes": passes,
             "converged": all(passes.values()),
+            **self._roulette_status(name),
         }
 
     def _project(self, n: int) -> int:
         """``N = n (rse / target)**2`` for the worst observable, within ``[n, max]``."""
         s = self.settings
         worst = 0.0
-        for moments in self.moments.values():
-            rse = moments.relative_se()
+        for name in self.moments:
+            rse = self._relative_se(name)
             worst = max(worst, math.inf if rse is None else (rse / s.target_rse) ** 2)
         if not math.isfinite(worst):
             return s.max_histories
@@ -562,7 +591,7 @@ class StoppingMonitor:
                 self.projected = self._project(n)
                 self.pilot = {
                     "n_electrons": n,
-                    "relative_se": {k: m.relative_se() for k, m in self.moments.items()},
+                    "relative_se": {name: self._relative_se(name) for name in self.moments},
                     "projected_electrons": self.projected,
                 }
                 if self._next is not None and n < self.projected < s.max_histories:
@@ -833,123 +862,6 @@ def split_history_values(values, record, measure_rows, n: int) -> dict[str, Any]
     }
 
 
-def _electron_rows(segments, start: int, stop: int):
-    """Rows of electrons ``[start, stop)``; ids, scalars and per-electron fields kept."""
-    key = "electron_id" if "electron_id" in segments else "elec_id"
-    ids = np.asarray(_to_cpu(segments[key]))
-    view = dict(segments)
-    if ids.size and bool(np.all(ids[1:] >= ids[:-1])):
-        rows: Any = slice(*np.searchsorted(ids, [start, stop], side="left"))
-    else:
-        rows = np.flatnonzero((ids >= start) & (ids < stop))
-    for field in _SEG_ARRAYS:
-        if field in view:
-            view[field] = _take(view[field], rows)
-    if view.get("cone_split") is not None:
-        # Fold only this range's primaries' copies (#379).
-        view["cone_split"] = {**view["cone_split"], "parent_range": (start, stop)}
-    return view
-
-
-#: Batches of the realized run for per-bin batch means (#1253).
-BATCH_MEANS_BATCHES = 20
-
-
-def batch_spans(n: int, batches: int = BATCH_MEANS_BATCHES) -> list[tuple[int, int]]:
-    """``min(batches, n)`` contiguous electron ranges of sizes ``floor`` or ``ceil(n / K)``."""
-    k = min(int(batches), int(n))
-    bounds = [b * n // k for b in range(k + 1)] if k else [0]
-    return list(zip(bounds[:-1], bounds[1:], strict=True))
-
-
-def _batch_summary(energies, batches, sizes):
-    """Weighted batch means: ``S = sum (n_b / n) S_b``, ``se^2 = sum n_b (S_b - S)^2 / ((K - 1) n)``.
-
-    Equal ``n_b = n / K`` gives the textbook ``s(S_b) / sqrt(K)``.
-
-    Validation: adaptive-sample-size-stopping
-    """
-    values = np.asarray(batches, dtype=float)
-    weights = np.asarray(sizes, dtype=float)
-    n, k = float(weights.sum()), len(sizes)
-    mean = (weights[:, None] * values).sum(axis=0) / n
-    if k >= 2:
-        spread = (weights[:, None] * (values - mean) ** 2).sum(axis=0) / (k - 1)
-        se = np.sqrt(spread / n)
-    else:
-        se = np.full(mean.shape, np.nan)
-    with np.errstate(divide="ignore", invalid="ignore"):
-        rel = np.where(mean > 0.0, se / np.abs(mean), np.nan)
-    finite = rel[np.isfinite(rel)]
-    return {
-        "E_eV": energies,
-        "mean": mean,
-        "standard_error": se,
-        "relative_se": rel,
-        "max_relative_se": float(finite.max()) if finite.size else None,
-    }
-
-
-def batch_means(case, transport, settings: AdaptiveSettings) -> dict[str, Any]:
-    """Per-bin batch-means standard errors of ``spec`` and ``brem_wide`` in a band.
-
-    The realized ``Ne`` (and, separately, ``Ne_brem``) electrons are split into
-    :data:`BATCH_MEANS_BATCHES` contiguous batches of near-equal size,
-    independent of how they were transported. Each batch's own line and brem
-    spectra on the final grids, normalized per electron, give a weighted
-    batch-means standard error of the run's spectrum in each bin. Reported
-    after the final reduction; never used to stop, since the line grid is
-    unknown while transport runs. After a measured reflection selection the
-    caller passes the selected case, so batches score the production set.
-
-    Validation: adaptive-sample-size-stopping
-    """
-    from .emission_adapters import EmissionBatch, select_emission
-
-    emission = select_emission(case)
-    emission.preflight(case, streaming=True)
-    if settings.batch_means_band_eV is None:
-        raise ValueError("batch means need settings.batch_means_band_eV")
-    start_eV, stop_eV = settings.batch_means_band_eV
-    segs = transport["segs"]
-    n = int(segs["Ne"])
-    n_brem = int(transport["Ne_brem"])
-    E_grid, E_brem = np.asarray(transport["E_grid"]), np.asarray(transport["E_brem"])
-    cxr_bins = (E_grid >= start_eV) & (E_grid <= stop_eV)
-    brem_bins = (E_brem >= start_eV) & (E_brem <= stop_eV)
-    abs_layers = case.get("abs_layers")
-
-    def batch(start, stop, energies, limit):
-        return EmissionBatch(
-            _electron_rows(segs, start, stop),
-            energies,
-            case,
-            transport["n_hat"],
-            abs_layers,
-            transport.get("groove"),
-            electron_limit=limit,
-        )
-
-    cxr_spans, brem_spans = batch_spans(n), batch_spans(n_brem)
-    cxr_batches, brem_batches = [], []
-    for start, stop in cxr_spans:
-        # Normalized by n; n / n_b turns it into this batch's own mean.
-        line = emission.cxr.evaluate(batch(start, stop, E_grid, n), "spec").values
-        cxr_batches.append(np.asarray(_to_cpu(line))[cxr_bins] * n / (stop - start))
-    for start, stop in brem_spans:
-        brem = emission.continuum.evaluate(batch(start, stop, E_brem, n_brem), "brem_wide").values
-        brem_batches.append(np.asarray(_to_cpu(brem))[brem_bins] * n_brem / (stop - start))
-    return {
-        "band_eV": [float(start_eV), float(stop_eV)],
-        "n_batches": len(cxr_spans),
-        **({"n_batches_brem": len(brem_spans)} if settings.brem_target_rse is not None else {}),
-        "spec": _batch_summary(E_grid[cxr_bins], cxr_batches, [b - a for a, b in cxr_spans]),
-        "brem_wide": _batch_summary(
-            E_brem[brem_bins], brem_batches, [b - a for a, b in brem_spans]
-        ),
-    }
-
-
 def adaptive_transport_core(case, settings: AdaptiveSettings, requested: str = "auto") -> str:
     """The per-electron/CUDA core an adaptive case runs on; lockstep is refused.
 
@@ -1217,7 +1129,9 @@ def attach_sampling(case, transport, output) -> None:
 
         scored = selected_case(case, output.get("reflection_selection"))
         sampling["batch_means"] = batch_means(scored, transport, precision)
-    output["adaptive_sampling"] = sampling
+    from .adaptive_roulette import reconcile_roulette_precision
+
+    output["adaptive_sampling"] = reconcile_roulette_precision(sampling, output, case=case)
 
 
 def realized_case(case, transport):

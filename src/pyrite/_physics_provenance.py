@@ -129,7 +129,11 @@ def resolved_physics_view(
     }
     from .montecarlo.spectrum.cxr._bin_quadrature import _bin_reduction_markers
 
-    markers.update(_adaptive_sampling_markers(resolved.get("adaptive_precision")))
+    markers.update(
+        _adaptive_sampling_markers(
+            resolved.get("adaptive_precision"), resolved.get("line_roulette")
+        )
+    )
     markers.update(_bin_reduction_markers(resolved))
     markers.update(
         _brem_band_reduction_markers(

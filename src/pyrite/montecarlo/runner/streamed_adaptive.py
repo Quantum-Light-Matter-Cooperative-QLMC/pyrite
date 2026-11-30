@@ -272,7 +272,9 @@ def run_adaptive_streamed(case, block_electrons, *, transport_core="auto", spill
             # A refused default axis reruns its passes on the extension (#1243).
             + grid_pass.get("fallback_transports", 0)
         )
-    out["adaptive_sampling"] = sampling
+    from .adaptive_roulette import reconcile_roulette_precision
+
+    out["adaptive_sampling"] = reconcile_roulette_precision(sampling, out, case=case)
     out["_adaptive_route"] = {
         "route": "streamed",
         "scoring": route,

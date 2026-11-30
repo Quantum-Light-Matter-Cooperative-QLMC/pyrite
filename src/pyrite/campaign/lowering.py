@@ -189,10 +189,15 @@ def _with_run_options(cases: list[Case], numerics: Numerics) -> list[Case]:
     """
     if numerics.seed is not None:
         cases = [replace(case, seed=numerics.seed + index) for index, case in enumerate(cases)]
-    if numerics.line_roulette is not None:
+    if numerics.line_roulette is not None and numerics.cone_split is not None:
+        # Both policies validate their joint case; never construct a half-enabled case.
+        roulette = numerics.line_roulette.to_dict()
+        splitting = numerics.cone_split.to_dict()
+        cases = [replace(case, line_roulette=roulette, cone_split=splitting) for case in cases]
+    elif numerics.line_roulette is not None:
         record = numerics.line_roulette.to_dict()
         cases = [replace(case, line_roulette=record) for case in cases]
-    if numerics.cone_split is not None:
+    elif numerics.cone_split is not None:
         record = numerics.cone_split.to_dict()
         cases = [replace(case, cone_split=record) for case in cases]
     # Execution-only (#1455): a case key, never in content or dataset identity.

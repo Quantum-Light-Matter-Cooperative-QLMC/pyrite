@@ -891,6 +891,46 @@ def test_repair_line_spec_rewrites_spec_and_reinterp_brem_keeps_brem_wide(monkey
     np.testing.assert_allclose(r["brem"], np.interp(r["E_grid"], r["E_grid_brem"], r["brem_wide"]))
 
 
+def test_reline_refuses_selected_roulette_before_mutating_any_record(monkeypatch):
+    from pyrite._line_roulette import LineRoulette
+
+    first = _line_record()
+    selected = _line_record()
+    selected["case"].update(
+        reflection_selection={"automatic": True}, line_roulette=LineRoulette(floor=0.1).to_dict()
+    )
+    records = {"first": {30.0: first}, "selected": {30.0: selected}}
+    monkeypatch.setattr(runner, "_cxr_pair_for_case", lambda *_a, **_kw: pytest.fail("scored"))
+    before = pickle.dumps(records)
+
+    assert recompute.repair_cxr_spec(records, "mos2", from_config=False) == 0
+    with pytest.raises(ValueError, match="line roulette and reflection selection"):
+        recompute.repair_cxr_spec(records, "mos2", cxr_ne=999, from_config=False)
+
+    assert pickle.dumps(records) == before
+
+
+@pytest.mark.parametrize("json_output", [False, True], ids=["human", "json"])
+def test_selected_roulette_reline_cli_reports_refusal(monkeypatch, json_output):
+    from pyrite.checkpoints._repair_planning import UnsupportedRelineError
+    from pyrite.cli.commands import recompute as cli
+
+    def unsupported(**_kwargs):
+        raise UnsupportedRelineError("cannot reline selected roulette")
+
+    monkeypatch.setattr(recompute, "recxr_checkpoints", unsupported)
+    options = ["mos2", *(["--output", "json"] if json_output else [])]
+    result = CliRunner().invoke(cli.cxr_command, options, catch_exceptions=False)
+    assert result.exit_code == 1
+    assert "Traceback" not in result.output
+    if json_output:
+        assert "cannot reline selected roulette" in json.dumps(json.loads(result.stdout))
+        assert result.stderr == ""
+    else:
+        assert result.stdout == ""
+        assert "cannot reline selected roulette" in result.stderr
+
+
 def test_repair_line_spec_refreshes_both_spec_and_spec_coherent(monkeypatch):
     """A coherent/both checkpoint (record carries `spec_coherent`) relines BOTH
     arrays onto the new grid from one re-transport, so `spec_coherent` never

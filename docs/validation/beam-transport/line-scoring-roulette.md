@@ -86,15 +86,108 @@ The selection is reproducible only up to floating-point rounding of the masses. 
 
 ## Statistics and audits
 
-The screen pass fills the truncation audit, so line mass, out-of-axis bounds and per-primary line-yield statistics stay analog, with no roulette noise and no weights. The adaptive monitor and bandwidth attribution call the scorer without a screen. So the reported yield standard error and the adaptive `target_rse` describe the analog yield and exclude Eq. {eq}`eq-roulette-variance`: they understate the uncertainty of the reweighted spectrum.
+The screen pass fills the truncation audit, so line mass, out-of-axis bounds and per-primary line-yield statistics stay analog, with no roulette noise and no weights. The adaptive monitor and bandwidth attribution call the scorer without a screen. Analog yield errors alone exclude Eq. {eq}`eq-roulette-variance`.
+
+For the experimental fixed-domain, explicit-grid adaptive route, use a draw-independent upper bound on the conditional roulette variance. Write $M=\sum_i m_i$ and $\mathrm{ESS}=M^2/\sum_i m_i^2$. Because every retention probability is at least $p_{\min}$,
+
+$$
+\frac{1}{M^2}\sum_i (1/p_i-1)m_i^2
+\leq \frac{1/p_{\min}-1}{\mathrm{ESS}}.
+$$
+
+The floor bound above remains a diagnostic, `relative_se_floor_bound`. The pilot-aware monitor instead keeps the first $P$ masses, computes the production quantile $s_0$ when the first later history is folded, and accumulates $S_2=\sum_{i\ge P,\,0<m_i<s_0}m_i^2$ (zero-based history indices). The stopping estimate is
+
+$$
+\mathrm{RSE}_{\rm stop}=\sqrt{\mathrm{RSE}_{\rm analog}^2 + (1/p_{\min}-1) S_2/M^2}.
+$$
+
+Before the pilot ends, $S_2=0$: production scores every history surely. The monitor folds only the realized decision segments, so its threshold and $S_2$ are independent of transport chunking and discarded speculative rows. Pilot projection uses the same plug-in estimate; an early projection before the roulette pilot completes does not predict later roulette noise, but subsequent decision points recheck the combined RSE. No roulette uniform enters the stopping decision, so conditioning on the realized transport and its count leaves the inverse-probability scoring identity intact. This is the exact conditional variance on the monitor masses, not a sequential coverage guarantee or a per-bin error. Production can round masses differently near $s_0$; both retained and streamed outputs therefore report the production-screen combined RSE and flag `statistics_limited` when it misses the requested target, without rewriting the transport's actual stop reason. VOV, max-share, ESS and stability diagnostics remain analog. The adaptive-only identity marker `adaptive_roulette_model` distinguishes this rule from the previous floor-bound stop. Selected reflection domains, sampled mosaic and full-fiber cases remain refused.
+
+Non-windowed `kinematic-ceiling` automatic grids are also admitted: the monitor uses the policy endpoints and resolution changes the spacing (including node-local refinement), not the span. `_line_keep_window` and `_line_tabulation_grid` depend on these endpoints, and the mass-only pass does not reduce onto bins. The screen records `screen_band_eV` and reconciliation checks it against the monitor band; a missing or differing span marks the result limited. For `resonance-population`, an audit's `ceiling_eV` widens only the upper keep edge, while the lower edge and coupling-table span still follow the resolved axis. A subsequent bandwidth extension can change those again. Merely sharing the ceiling is insufficient to claim the monitor measures the production line domain.
+
+The explicit `reference-band-two-stratum-v2` model separates the two domains. Let $m_i$ be the reference mass measured on the requested ceiling band (with no production truncation audit settings) and $q_i$ the mass measured on the resolved production axis with the production audit settings. The pilot, threshold and retention probability are functions only of $m_i$; a zero $m_i$ is kept with probability one because it need not imply a zero $q_i$. For every production contribution $x_i$, the conditional expectation of $I_i x_i/p_i$ is $x_i$, regardless of reference accuracy. The reference contribution to the stopping RSE is unchanged; the production-domain conditional mass variance is $\sum_i(1/p_i-1)q_i^2$. The extra production screen measures $q_i$ independently of the draws and is the only pass whose analog audit is merged. Weighted strata receive private copies of the production keep-window settings, so they score the same resonance domain as the analog pass. Neither the reference nor the weighted private audits are merged into the truncation audit. The production mass RSE and the reference RSE are checked separately after scoring; a failure flags `statistics_limited`. Reference guards do not certify the final domain's rare-event population or spectral precision. Bandwidth extension uses a fresh screen with the same reference band and counter-addressed draws, not a changed pilot domain. This is an opt-in model (including for fixed N), so the v1 estimator and existing identities remain unchanged. Its extra screen has not yet been qualified for a net time-to-precision gain.
+
+For fixed-count v1 scoring with a measured-bandwidth ceiling, the mass screen and every weighted reduction must use the same ceiling-expanded resonance keep window. Each weighted call gets a private audit containing only the keep-window settings; only the mass-only screen contributes to the analog audit. This applies to both single-domain and partitioned reflection scoring. Historical v1 results made with a ceiling audit before this correction should be recomputed rather than reused as qualification evidence. This does not admit adaptive v1 measured-bandwidth scoring.
 
 Run provenance records the policy, threshold, retained counts, `line_mass_analog`, `line_mass_estimate` and `added_mass_variance`. These masses are unnormalized sums over the population. They count the full profile of each kept line, including any part beyond the grid ends, so they are not the integral of the spectrum over the axis; the two differed by $5\times10^{-4}$ on a 6759-node grid.
+
+## Measured reflection selection (experimental)
+
+Fixed-count scoring applies line roulette after analog reflection selection.
+One screen covers the selected set, and the roulette pilot must fit inside the
+selection prefix. Checkpoint reline refuses this combination. A full case
+rerun rebuilds the selected set, production spectrum, and continuum share.
+
+## Combined detector-cone splitting (experimental)
+
+`LineRoulette(floor=..., model="split-primary-two-stratum-v3")` together with
+`ConeSplitting(...)` admits fixed-count or adaptive retained and live streamed
+native CXR on explicit or non-windowed automatic line grids.
+For primary $i$, the screen folds the original contribution and every copy
+at its transport weight into $m_i$. One counter-addressed draw then selects
+all of that primary's rows, with a single inverse-probability factor. The
+conditional variance is computed from the squared **complete** weighted
+primary mass, not from independently squared copies. The unthinned audit
+retains the transport weights; continuum and characteristic scoring do not
+use the line-roulette decisions. The model is opt-in and has no measured
+FOM qualification yet. Artifact streaming, windowed grids,
+reflection selection, mosaic, full fiber and multilayer routes remain refused.
+
+For `kinematic-ceiling`, the mass screen uses the resolved axis endpoints
+and no extra reference pass. For `resonance-population`, the invariant
+reference screen folds the weighted primaries and copies on the requested
+ceiling band. A separate screen folds them on the resolved axis with its
+ceiling keep window and extension ladder. The pilot and decisions use only
+the former; zero reference mass is retained surely. `production_*` mass
+and RSE fields use the latter, with the same probabilities. Conditional
+production variance is computed from each complete weighted production
+mass, including all copy cross terms. Only the production audit enters
+bandwidth acceptance, and the private weighted scoring audits never enter
+it. The grid resolver already collects the unthinned transport's lines and
+weighted copy lines; it does not use roulette decisions. Each fallback
+extension uses a fresh screen with the same reference band and global IDs.
+This preserves decisions across extensions at fixed transport and numerical
+realization, not a claim of bitwise parity across different backends.
+The extra screen is a cost to include in the time-to-precision benchmark.
+
+For adaptive precision, the existing split-transport monitor first folds the
+original and weighted copy masses into one sample per incident primary. The
+pilot-aware roulette variance accumulator consumes those folded samples, only
+at realized decision points, without consuming any roulette draws. Its CXR
+RSE combines transport sample variance and conditional roulette variance;
+heavy-tail guards still describe the folded transport samples. Independent
+brem stopping remains unchanged. On a measured bandwidth the monitor uses the
+requested reference band, and final scoring must pass both the reference and
+production mass RSE checks. A failed check sets `statistics_limited` without
+rewriting the transport stop reason. This is a whole-profile mass diagnostic,
+not a guarantee of resolved spectral precision or sequential coverage. Custom
+monitor bands and batch means remain refused.
+The existing adaptive roulette model marker is retained because its stopping
+formula is unchanged; the split-primary model already identifies the new
+composition. No end-to-end performance or coverage qualification is claimed.
+
+Live streaming scores each whole-primary block, including its copy strata,
+against the same global normalization and counter-addressed pilot decisions.
+A block with no original rows can still contribute weighted copy lines to the
+unthinned grid evidence and the final line, continuum and characteristic
+spectra. A completely empty block still contributes split provenance. The
+scorer rolls back the active primary span, pilot, truncation audit and other
+additive state on a failed attempt before the transport driver retries it.
+Adaptive streaming uses the measure-only route followed by fixed scoring at
+the realized counts (and a grid-evidence pass when needed). This avoids a
+provisional line screen sized by an unknown final population. Reference and
+production diagnostics remain separate through any bandwidth extension.
+The screen still holds scalar arrays sized by the realized primary count;
+streaming bounds trajectory storage, not all per-primary diagnostic storage.
+Artifact replay and distributed history shards remain outside this admission.
+The split-specific measured/local grid speed cache is re-keyed to avoid
+reusing evidence collected before the copy-only block fix.
 
 ## When the roulette pays
 
 The roulette trades added variance $\sum (1/p_i - 1)\,m_i^2$ for skipped rows. Lowering one history's $p_i$ below 1 improves the figure of merit only when $m_i^2/\sigma_m^2 < r_i/\bar r$, where $\sigma_m^2$ is the analog per-history mass variance and $r_i$ the history's segment rows. So it pays only when a few histories carry most of the mass (#879's MeV cases) and the low-mass histories carry many rows.
 
-Automatic reflection selection on 30 keV TMD scenes is outside that regime (#1295). On the cleo_sub mos2 and ws2 500 nm, 15° cases (RTX 5080, N = 8192, `6b8a64e47`), the selected set's per-history masses have a coefficient of variation of about 0.7. The top 10% of histories hold about 26% of the mass, and rows track mass (correlation about 0.85). Every `keep_fraction` × `floor` arm lowered the production-pass figure of merit, to between 0.07 and 0.68 of analog. Even per-history keep probabilities $p_i \propto m_i/\sqrt{r_i}$, the optimum for variance × cost, with exact masses known for free, gain at most 1.02×. The production `cleo_sub` profile at 300 keV, 1 MeV and 30 MeV (mos2, ws2; same device and N) is further from the regime. A 500 nm film barely deflects a fast electron, so every history carries nearly the same mass: the coefficient of variation falls from 0.49 (ws2 300 keV) to 0.05 (mos2 30 MeV), and the top 10% of histories hold 11–16%. The best arm reaches 0.39 of analog, and the optimal-probability bound is 1.00. #879's motivating case was a 1 mm h-BN target at 5 MeV, where one history in 512 carried 99.75% of the mass; these 500 nm films are the opposite regime at every tested energy. The mass-only screen costs 10–12% of the analog pass on the GPU (42% on CPU). `reflection_selection` therefore keeps refusing `line_roulette`. Evidence: `checks/line_roulette_selection_1295.py`, `checks/line_roulette_selection_1295_results.json`.
+Automatic reflection selection on 30 keV TMD scenes is outside that regime (#1295). On the cleo_sub mos2 and ws2 500 nm, 15° cases (RTX 5080, N = 8192, `6b8a64e47`), the selected set's per-history masses have a coefficient of variation of about 0.7. The top 10% of histories hold about 26% of the mass, and rows track mass (correlation about 0.85). Every `keep_fraction` × `floor` arm lowered the production-pass figure of merit, to between 0.07 and 0.68 of analog. Even per-history keep probabilities $p_i \propto m_i/\sqrt{r_i}$, the optimum for variance × cost, with exact masses known for free, gain at most 1.02×. The production `cleo_sub` profile at 300 keV, 1 MeV and 30 MeV (mos2, ws2; same device and N) is further from the regime. A 500 nm film barely deflects a fast electron, so every history carries nearly the same mass: the coefficient of variation falls from 0.49 (ws2 300 keV) to 0.05 (mos2 30 MeV), and the top 10% of histories hold 11–16%. The best arm reaches 0.39 of analog, and the optimal-probability bound is 1.00. #879's motivating case was a 1 mm h-BN target at 5 MeV, where one history in 512 carried 99.75% of the mass; these 500 nm films are the opposite regime at every tested energy. The mass-only screen costs 10–12% of the analog pass on the GPU (42% on CPU). These measurements supported leaving roulette off for thin films. Evidence: `checks/line_roulette_selection_1295.py`, `checks/line_roulette_selection_1295_results.json`.
 
 A thick target viewed at 45° is the first scene in #1295 where the mass is concentrated, and on current code the roulette pays there, at least on paper. The case is a 1 mm MoS₂ target with a production `cleo_sub` beam and a 45° aperture, on the RTX 5080. In this regime rows barely track mass (correlation 0.14–0.19).
 
@@ -108,7 +201,7 @@ The pooled best-arm gains (1.96× and 4.8×) apply only to N = 4096. The 128-his
 
 On the 1 MeV case the analog production pass was timed after #1390 and #1392 made the per-flush reduction cheaper. It took 180 s at N = 16 (285k rows) and 6413 s at N = 256 (5.2M rows), so the time grows faster than the row count: 0.63 ms per row against 1.24 ms. The arm above scored 67.8% of rows in 36% of the analog time, for a measured figure-of-merit gain of 2.3–2.5×. Its kept rows ran at the N = 16 rate of 0.65 ms per row. Part of that gain therefore comes from per-row cost falling with fewer rows scored, not from the variance trade alone; a linear cost model predicts 1.2×. Because per-row cost depends on N, a gain measured at one N does not transfer to another without a timed run.
 
-`reflection_selection` still refuses `line_roulette`. #1439 owns the composition, the adaptive-variance question and a timed A/B, for when a production workload needs these scenes. Evidence: `thick_target_mass_only`, `thick_target_scaling` and `thick_target_pooled_vov` in `checks/line_roulette_selection_1295_results.json`.
+`reflection_selection` supports experimental fixed-count production roulette after analog selection, with the roulette pilot contained in the selection prefix. Adaptive composition and a timed production A/B remain open (#1439). Evidence: `thick_target_mass_only`, `thick_target_scaling` and `thick_target_pooled_vov` in `checks/line_roulette_selection_1295_results.json`.
 
 ## Independent verification
 

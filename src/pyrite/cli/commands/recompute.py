@@ -27,12 +27,13 @@ from .._options import remote_option
 
 
 def _invoke_recompute(handler, **options):
-    """Render an unsupported axial repair as a runtime diagnostic."""
+    """Render unsupported checkpoint repairs as runtime diagnostics."""
+    from ...checkpoints._repair_planning import UnsupportedRelineError
     from ...montecarlo.case import AxialAdmissionError
 
     try:
         return handler(**options)
-    except AxialAdmissionError as error:
+    except (AxialAdmissionError, UnsupportedRelineError) as error:
         raise _cli_core.CLIError(str(error)) from error
 
 

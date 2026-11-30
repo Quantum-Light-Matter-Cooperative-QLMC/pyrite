@@ -22,6 +22,13 @@ from ..spectrum.cxr._kernels import _SEG_ARRAYS
 from .electron_blocks import _electron_ids, _take
 
 
+def has_copy_rows(segments: Mapping[str, Any]) -> bool:
+    """A block can radiate through copies even with no primary rows."""
+    record = segments.get("cone_split")
+    copies = None if record is None else record.get("copies")
+    return copies is not None and int(copies["L_ang"].shape[0]) > 0
+
+
 def copy_strata(
     segments: Mapping[str, Any], n_norm: int
 ) -> Iterator[tuple[float, dict[str, Any], int]]:
