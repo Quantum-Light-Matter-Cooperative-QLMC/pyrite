@@ -187,11 +187,6 @@
       "cc": 27
     },
     {
-      "path": "src/pyrite/execution/slurm.py",
-      "name": "SlurmArrayExecutor._execute_staged",
-      "cc": 25
-    },
-    {
       "path": "src/pyrite/execution/slurm_worker.py",
       "name": "execute_unit",
       "cc": 25
@@ -475,11 +470,6 @@
       "path": "src/pyrite/montecarlo/trajectories.py",
       "name": "_write_node",
       "cc": 24
-    },
-    {
-      "path": "src/pyrite/montecarlo/trajectory_export.py",
-      "name": "export_segments_vtp",
-      "cc": 37
     },
     {
       "path": "src/pyrite/montecarlo/trajectory_scene.py",
