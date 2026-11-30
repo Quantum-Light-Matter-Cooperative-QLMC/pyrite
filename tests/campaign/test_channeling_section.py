@@ -229,7 +229,8 @@ def test_channeling_demo_and_off_profile_identities_are_unchanged(identity_pin):
     #1407 re-mints them for ``fourier-auto-v12`` (rational Si complement
     replacing the device/Numba continued fraction on 4 < t < 48). #1527
     re-mints them for ``fourier-auto-v14`` (lower CUDA FP32 ES-gather
-    crossover).
+    crossover). #1541 re-mints them for ``fourier-auto-v15`` (ROCm type-2
+    FFT mesh).
     """
     sweep, settings, cases = _profile_cases("silicon", "channeling_demo")
     assert cases[0].line_quadrature == "bin-mean"

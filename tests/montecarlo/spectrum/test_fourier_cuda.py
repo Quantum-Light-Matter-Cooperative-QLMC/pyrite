@@ -483,6 +483,27 @@ def test_over_cap_near_far_keeps_fp64_positions_at_high_energy(cp):
 
 
 # ---- shared-mode runs (#1392) ---------------------------------------------------
+def test_device_type2_uses_backend_mesh_and_matching_factors(cp):
+    from pyrite.montecarlo.spectrum.cxr import _fourier_spread as es
+
+    # Two output points isolate the interpolation path. A prime retained-mode
+    # count makes the ROCm padding observable without a large FFT or grid.
+    modes, j0, eps = 4099, 7, 1e-12
+    coeffs = np.linspace(-1.0, 1.0, modes) * np.exp(0.17j * np.arange(modes))
+    x = np.array([-0.4, 0.3])
+    plans = {}
+    got = es.es_mode_evaluate(cp.asarray(coeffs), j0, cp.asarray(x), eps=eps, plans=plans)
+    length = 8232 if cp.cuda.runtime.is_hip else 8198
+    width = es.es_width(eps)
+    np.testing.assert_allclose(
+        cp.asnumpy(plans[modes, length, width]),
+        es._deconvolution(np, modes, length, width),
+        rtol=1e-13,
+    )
+    want = np.exp(1j * np.outer(x, j0 + np.arange(modes))) @ coeffs
+    assert np.max(np.abs(cp.asnumpy(got) - want)) <= 10 * eps * np.abs(coeffs).sum()
+
+
 @pytest.mark.parametrize(("modes", "j0", "eps"), [(1, 0, 1e-12), (37, 0, 1e-9), (4097, 5, 1e-12)])
 def test_device_type2_matches_direct_sums_and_the_host_type2(cp, modes, j0, eps):
     """Validation: cxr-line-fourier-reduction"""
@@ -495,7 +516,7 @@ def test_device_type2_matches_direct_sums_and_the_host_type2(cp, modes, j0, eps)
     want = np.exp(1j * np.outer(x, np.arange(j0, j0 + modes))) @ coeffs
     plans = {}
     got = cp.asnumpy(es_mode_evaluate(cp.asarray(coeffs), j0, cp.asarray(x), eps=eps, plans=plans))
-    assert modes in plans
+    assert len(plans) == 1
     l1 = np.abs(coeffs).sum()
     assert np.abs(got - want).max() <= 10 * eps * l1
     host = host_es_mode_evaluate(coeffs, j0, x, eps=eps)

@@ -381,7 +381,7 @@ with $t_m=2\pi m/P$ and $\mathcal E$ the envelope-image correction. It holds at 
 - Over-cap lines ($\lfloor Pa_l/\pi\rfloor>$ `FOURIER_MAX_LINE_MODES`) are selected at the common $P$, so a line near the cap may now take near/far for every run, with the `sinc-bin-far-envelope` allowance stated for #1320.
 - The envelope correction $\mathcal E$ stays per run: its 24-node Chebyshev fit spans the run's centres and uses the common $P$, for which its closed form holds unchanged.
 
-**Type-2 evaluation.** $\sum_mB_me^{imx}$ at arbitrary points uses the ES type-2 transform (`host_es_mode_evaluate`, `_fourier_spread.es_mode_evaluate`). It is the adjoint of the type-1 spreader: the same width $w$, $\beta=2.30w$, upsampling 2 and real deconvolution factors, an inverse FFT onto the fine grid, then ES interpolation at each point. This replaces folding and the inverse FFT. Its error is the ES kernel tolerance $\epsilon$ relative to $\sum_m|B_m|$, as for the type-1 (FINUFFT's rule; not a rigorous final-error bound). It adds to the image, broad and spreading errors and is far below `residual_tol` ($\epsilon=10^{-12}$ on host, $10^{-9}$ on device). Each point sums its window in a fixed order, so results do not depend on thread count or launch order.
+**Type-2 evaluation.** $\sum_mB_me^{imx}$ at arbitrary points uses the ES type-2 transform (`host_es_mode_evaluate`, `_fourier_spread.es_mode_evaluate`). On a common fine grid it is the adjoint of the type-1 spreader. Synthesis applies the real deconvolution factors, runs an inverse FFT onto the fine grid, then interpolates at each point using the same width $w$ and $\beta=2.30w$. Host and ROCm type-2 synthesis can use a larger fine grid than the type-1 transform. This replaces folding and the inverse FFT. Its error is the ES kernel tolerance $\epsilon$ relative to $\sum_m|B_m|$, as for the type-1 (FINUFFT's rule; not a rigorous final-error bound). It adds to the image, broad and spreading errors and is far below `residual_tol` ($\epsilon=10^{-12}$ on host, $10^{-9}$ on device). Each point sums its window in a fixed order, so results do not depend on thread count or launch order.
 
 **Limiting case.** A single run gives the uniform route's $A_m$, multiplier and correction; the two differ only by type-2 interpolation against folding, within $\epsilon$. Uniform axes keep the `"fourier"` route and are unchanged.
 
@@ -933,3 +933,34 @@ Fourier retry and padded type-2 grid with the small type-1 cache. All
 16 comparisons between cache policies were bitwise identical.
 The unrestricted-reflection joined and shard-sum comparison is tracked
 in [#1395](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1395).
+
+## ROCm type-2 FFT mesh (#1541)
+
+Shared-run synthesis on ROCm rounds the internal type-2 FFT length up to
+the smallest length with prime factors drawn from 2, 3, 5 and 7. A retained
+mode $m$ still denotes the same $m$th harmonic of the physical period $P$.
+Changing the internal FFT length $n_f$ changes the sample locations
+$2\pi k/n_f$. It also changes the ES kernel's Fourier argument
+$\pi mw/n_f$, so the implementation recomputes the factors at the actual
+$n_f$ and uses that length for mode placement, inverse FFT normalization,
+and interpolation. The minimum oversampling is still two. The retained
+modes, kernel width rule, physical period, mode cap and image bounds
+follow the existing Fourier reduction. A power of two is already smooth,
+so the padded length cannot exceed the next power of two above the
+unpadded length.
+
+QLMC job 16421 replayed frozen 300 keV MoS₂ and HOPG lines on a Radeon
+8060S (gfx1151, CuPy 14.2.0, HIP 7.1), using two warm wall-time repetitions
+and a separate synchronized phase pass. Shared-run MoS₂ used 607,754 →
+612,360 fine points and took 1.116 → 0.306 s. HOPG used 3,113,514 →
+3,125,000 fine points and took 3.092 → 1.057 s. Their inverse FFT phases
+took 0.915 → 0.014 s and 1.894 → 0.024 s. The largest change from the
+unpadded spectrum was $4.32\times10^{-9}$ of peak. The largest
+candidate error at the sampled exact bin means was
+$4.91\times10^{-7}$ of peak. Uniform-axis scoring uses its folded inverse
+FFT directly. The type-1 device routes continue to use their baseline
+mesh lengths.
+
+`fourier-auto-v15` identifies the ROCm type-2 mesh change. See the
+[qualification runs](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1541)
+for the mesh arms and replay inputs.

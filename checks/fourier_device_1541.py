@@ -27,26 +27,6 @@ from pyrite.montecarlo.spectrum.cxr import _fourier_spread as es
 ARMS = ("base", "no-retry", "mesh1", "mesh2", "mesh12", "cache1", "cache12", "fused")
 
 
-@cache
-def smooth_length(minimum):
-    """Smallest 2/3/5/7-smooth length at least as large as the baseline."""
-    best = 1 << (minimum - 1).bit_length()
-    power2 = 1
-    while power2 < best:
-        power3 = power2
-        while power3 < best:
-            power5 = power3
-            while power5 < best:
-                candidate = power5
-                while candidate < minimum:
-                    candidate *= 7
-                best = min(candidate, best)
-                power5 *= 5
-            power3 *= 3
-        power2 *= 2
-    return best
-
-
 class Probe:
     """Single-context, single-stream experiment. Patches are scoped to one process."""
 
@@ -107,7 +87,7 @@ class Probe:
             ("mesh1", "type1"),
             ("mesh2", "type2"),
         ):
-            length = smooth_length(length)
+            length = es._smooth_fft_length(length)
         if self.phase_enabled:
             self.meshes[self.kind, modes, length, width] += 1
         return length
@@ -176,6 +156,7 @@ class Probe:
             return original_runs(*args, **kwargs)
 
         replace(es, "_fine_size", lambda modes, width: self.sized(size, modes, width))
+        replace(es, "_type2_fine_size", lambda cp, modes, width: self.sized(size, modes, width))
         replace(es, "_deconvolution", lambda *args: self.deconvolution(factor, *args))
         replace(cuda, "es_mode_evaluate", evaluate_type2)
         replace(runs, "fourier_runs_reduce", shared)

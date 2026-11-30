@@ -49,6 +49,33 @@ def _fine_size(modes, width):
     return max(_SIGMA * modes, 2 * width)
 
 
+@lru_cache(maxsize=256)
+def _smooth_fft_length(minimum):
+    """Smallest 2/3/5/7-smooth length at least as large as the baseline."""
+    best = 1 << (minimum - 1).bit_length()
+    power2 = 1
+    while power2 < best:
+        power3 = power2
+        while power3 < best:
+            power5 = power3
+            while power5 < best:
+                candidate = power5
+                while candidate < minimum:
+                    candidate *= 7
+                best = min(candidate, best)
+                power5 *= 5
+            power3 *= 3
+        power2 *= 2
+    return best
+
+
+def _type2_fine_size(cp, modes, width):
+    length = _fine_size(modes, width)
+    if cp.cuda.runtime.is_hip:
+        return _smooth_fft_length(length)
+    return length
+
+
 @lru_cache(maxsize=1)
 def _half_rule():
     """Positive Gauss-Legendre nodes and doubled weights (the rule is symmetric)."""
@@ -646,11 +673,10 @@ extern "C" __global__ void es_interp(
 def es_mode_evaluate(coeffs, j0, x, *, eps=1e-12, plans=None):
     """Device type-2 transform ``sum_j coeffs[j - j0] exp(i j x_k)`` (#1392).
 
-    The adjoint of the type-1 spreaders with the same kernel width, shape
-    parameter, upsampling and (real) deconvolution factors; mirrors
-    ``_fourier_host.host_es_mode_evaluate``. One thread per point sums its
-    window in a fixed order, so the result does not depend on launch order.
-    ``plans`` caches the deconvolution factors by mode count.
+    Uses the adjoint spread operation on its own fine grid. ROCm rounds that
+    grid up to a smooth length and evaluates the factors at that length. One
+    thread per point sums its window in a fixed order. ``plans`` caches factors
+    by mode count, fine-grid length and kernel width.
 
     Validation: cxr-line-fourier-reduction
     """
@@ -659,13 +685,14 @@ def es_mode_evaluate(coeffs, j0, x, *, eps=1e-12, plans=None):
     x = cp.ascontiguousarray(x, dtype=cp.float64)
     modes = coeffs.size
     width = es_width(eps)
-    n_fine = _fine_size(modes, width)
+    n_fine = _type2_fine_size(cp, modes, width)
     shift = j0 + modes // 2
-    deconv = None if plans is None else plans.get(modes)
+    key = (modes, n_fine, width)
+    deconv = None if plans is None else plans.get(key)
     if deconv is None:
         deconv = _deconvolution(cp, modes, n_fine, width)
         if plans is not None:
-            plans[modes] = deconv
+            plans[key] = deconv
     grid = cp.zeros(n_fine, dtype=cp.complex128)
     grid[cp.arange(-(modes // 2), modes - modes // 2) % n_fine] = coeffs * deconv
     grid = n_fine * cp.fft.ifft(grid)
