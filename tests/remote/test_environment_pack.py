@@ -41,6 +41,15 @@ def test_pack_selection_and_keys():
     assert identity.key == changed.key
     assert identity.wheel_key != changed.wheel_key
     assert identity.key != replace(identity, lock_hash="c" * 64).key
+    assert identity.dependency_prefix_key == changed.dependency_prefix_key
+    assert identity.project_prefix_key != changed.project_prefix_key
+    for other in (
+        replace(identity, lock_hash="c" * 64),
+        replace(identity, environment="nvidia"),
+        replace(identity, platform="linux-64-cuda"),
+    ):
+        assert identity.dependency_prefix_key != other.dependency_prefix_key
+        assert identity.project_prefix_key != other.project_prefix_key
 
 
 def test_nonwheel_dependency_is_not_silently_dropped():
@@ -76,6 +85,14 @@ def test_job_blocks(monkeypatch):
     with config.use_target(replace(target, env_transfer="pack")):
         unpack = scripts._pixi_install_block(once=True)
         assert "pixi-unpack --shell bash" in unpack
+        assert identity.dependency_prefix_key in unpack
+        assert identity.project_prefix_key in unpack
+        assert "-I -m venv --system-site-packages" in unpack
+        assert "-m pip --isolated install --no-index --no-deps" in unpack
+        assert "PIP_CONFIG_FILE=/dev/null" in unpack
+        assert "tar -xf" in unpack
+        assert "timing: pack dependencies" in unpack
+        assert "timing: pack project" in unpack
         assert "install --locked" not in unpack
         assert "linux-64-cuda" in unpack
         assert identity.lock_hash in unpack

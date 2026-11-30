@@ -37,6 +37,14 @@ class PackIdentity:
     def wheel_key(self) -> str:
         return f"{self.key}/code/{self.code_digest}"
 
+    @property
+    def dependency_prefix_key(self) -> str:
+        return f"{self.key}/dependency-prefix-v1"
+
+    @property
+    def project_prefix_key(self) -> str:
+        return f"{self.wheel_key}/project-venv-v1"
+
 
 def lock_selection(lock_bytes: bytes, environment: str) -> tuple[str, str]:
     """Resolve the Linux lock row and reject every omitted non-project dependency."""
@@ -262,10 +270,12 @@ def unpack_block() -> str:
     identity = pack_identity()
     archive = config.shell_word(_remote_cache(identity.key, "dependencies.tar"))
     wheel = config.shell_word(_remote_cache(identity.wheel_key, "project-wheel.tar"))
-    prefix = config.shell_word(_remote_cache(identity.wheel_key, "prefix"))
+    dependency = config.shell_word(_remote_cache(identity.dependency_prefix_key))
+    prefix = config.shell_word(_remote_cache(identity.project_prefix_key))
     stamp = config.shell_remote_path(config.SYNC_STAMP_NAME)
     lock = config.shell_remote_path("pixi.lock")
     return f'''export PYRITE_PACK_PREFIX={prefix}
+export PYRITE_PACK_DEPENDENCY_PREFIX={dependency}
 pyrite_pack_failed() {{
   echo "FAILED (pixi unpack) $(date -Is)" > "$JOBDIR/state"
   echo "pack provisioning failed: $*" >> "$JOBDIR/log"
@@ -274,35 +284,56 @@ pyrite_pack_failed() {{
 [ "$(sha256sum {lock} | cut -d ' ' -f 1)" = {identity.lock_hash} ] || pyrite_pack_failed "lock hash mismatch"
 [ "$(sed -n 's/^code_digest: //p' {stamp})" = {identity.code_digest} ] || pyrite_pack_failed "synced code mismatch"
 [ -s {archive} ] && [ -s {wheel} ] || pyrite_pack_failed "missing dependency pack or project wheel"
-mkdir -p "$(dirname "$PYRITE_PACK_PREFIX")" || pyrite_pack_failed "cache directory"
+mkdir -p "$(dirname "$PYRITE_PACK_PREFIX")" "$(dirname "$PYRITE_PACK_DEPENDENCY_PREFIX")" || pyrite_pack_failed "cache directory"
 pack_start_ns=$(date +%s%N)
-unset PYTHONPATH PYTHONHOME
+unset PYTHONPATH PYTHONHOME VIRTUAL_ENV
 export PYTHONNOUSERSITE=1
 # Pixi global binaries are user-local; SLURM need not inherit interactive PATH.
 export PATH="$PATH:$HOME/.pixi/bin"
 (
   flock -w 3600 -x 9 || exit 1
-  if [ ! -f "$PYRITE_PACK_PREFIX/.ready" ]; then
+  if [ ! -f "$PYRITE_PACK_DEPENDENCY_PREFIX/.ready" ]; then
     command -v pixi-unpack >/dev/null || {{ echo "pixi-unpack is not on PATH"; exit 1; }}
-    rm -rf -- "$PYRITE_PACK_PREFIX" || exit 1
-    mkdir -p "$PYRITE_PACK_PREFIX" || exit 1
+    rm -rf -- "$PYRITE_PACK_DEPENDENCY_PREFIX" || exit 1
+    mkdir -p "$PYRITE_PACK_DEPENDENCY_PREFIX" || exit 1
     work=$(mktemp -d "${{SLURM_TMPDIR:-${{TMPDIR:-/tmp}}}}/pyrite-pack.XXXXXXXX") || exit 1
     trap 'rm -rf -- "$work"' EXIT
     tar -xf {archive} -C "$work" || exit 1
-    mkdir -p "$work/pypi" || exit 1
-    tar -xf {wheel} -C "$work/pypi" || exit 1
-    pixi-unpack --shell bash --output-directory "$PYRITE_PACK_PREFIX" "$work" || exit 1
-    [ -x "$PYRITE_PACK_PREFIX/env/bin/python" ] || exit 1
-    [ -f "$PYRITE_PACK_PREFIX/activate.sh" ] || exit 1
+    pixi-unpack --shell bash --output-directory "$PYRITE_PACK_DEPENDENCY_PREFIX" "$work" || exit 1
+    [ -x "$PYRITE_PACK_DEPENDENCY_PREFIX/env/bin/python" ] || exit 1
+    [ -f "$PYRITE_PACK_DEPENDENCY_PREFIX/activate.sh" ] || exit 1
+    : > "$PYRITE_PACK_DEPENDENCY_PREFIX/.ready" || exit 1
+  else
+    echo "reusing unpacked dependency prefix"
+  fi
+) 9>"$PYRITE_PACK_DEPENDENCY_PREFIX.lock" >> "$JOBDIR/log" 2>&1 || pyrite_pack_failed "dependency unpack failed; see log"
+printf 'timing: pack dependencies %d ms\\n' "$((($(date +%s%N) - pack_start_ns) / 1000000))" >> "$JOBDIR/log"
+set +u
+source "$PYRITE_PACK_DEPENDENCY_PREFIX/activate.sh" >> "$JOBDIR/log" 2>&1 || pyrite_pack_failed "activation failed"
+set -u
+project_start_ns=$(date +%s%N)
+(
+  flock -w 3600 -x 9 || exit 1
+  if [ ! -f "$PYRITE_PACK_PREFIX/.ready" ]; then
+    rm -rf -- "$PYRITE_PACK_PREFIX" || exit 1
+    mkdir -p "$PYRITE_PACK_PREFIX" || exit 1
+    work=$(mktemp -d "${{SLURM_TMPDIR:-${{TMPDIR:-/tmp}}}}/pyrite-wheel.XXXXXXXX") || exit 1
+    trap 'rm -rf -- "$work"' EXIT
+    tar -xf {wheel} -C "$work" || exit 1
+    # CPython bootstraps pip into the project venv from its bundled wheel, offline.
+    "$PYRITE_PACK_DEPENDENCY_PREFIX/env/bin/python" -I -m venv --system-site-packages "$PYRITE_PACK_PREFIX/env" || exit 1
+    set -- "$work"/*-py3-none-any.whl
+    [ "$#" -eq 1 ] && [ -f "$1" ] || exit 1
+    PIP_CONFIG_FILE=/dev/null "$PYRITE_PACK_PREFIX/env/bin/python" -I -m pip --isolated install --no-index --no-deps --no-cache-dir --disable-pip-version-check --ignore-installed --no-compile "$1" || exit 1
+    "$PYRITE_PACK_PREFIX/env/bin/python" -I -c 'import pyrite, pathlib, sys; assert pathlib.Path(pyrite.__file__).resolve().is_relative_to(pathlib.Path(sys.prefix).resolve())' || exit 1
     : > "$PYRITE_PACK_PREFIX/.ready" || exit 1
   else
-    echo "reusing unpacked prefix"
+    echo "reusing project virtual environment"
   fi
-) 9>"$PYRITE_PACK_PREFIX.lock" >> "$JOBDIR/log" 2>&1 || pyrite_pack_failed "unpack failed; see log"
-set +u
-source "$PYRITE_PACK_PREFIX/activate.sh" >> "$JOBDIR/log" 2>&1 || pyrite_pack_failed "activation failed"
-set -u
-export PATH="$PYRITE_PACK_PREFIX/env/bin:$PATH"
-"$PYRITE_PACK_PREFIX/env/bin/python" -c 'import pyrite, pathlib, sys; assert pathlib.Path(pyrite.__file__).resolve().is_relative_to(pathlib.Path(sys.prefix).resolve())' >> "$JOBDIR/log" 2>&1 || pyrite_pack_failed "project import failed"
+) 9>"$PYRITE_PACK_PREFIX.lock" >> "$JOBDIR/log" 2>&1 || pyrite_pack_failed "project install failed; see log"
+printf 'timing: pack project %d ms\\n' "$((($(date +%s%N) - project_start_ns) / 1000000))" >> "$JOBDIR/log"
+export VIRTUAL_ENV="$PYRITE_PACK_PREFIX/env"
+export PATH="$VIRTUAL_ENV/bin:$PATH"
+"$PYRITE_PACK_PREFIX/env/bin/python" -I -c 'import pyrite, pathlib, sys; assert pathlib.Path(pyrite.__file__).resolve().is_relative_to(pathlib.Path(sys.prefix).resolve())' >> "$JOBDIR/log" 2>&1 || pyrite_pack_failed "project import failed"
 printf 'environment: pack lock=%s env=%s platform=%s code=%s\\n' {identity.lock_hash} {identity.environment} {identity.platform} {identity.code_digest} >> "$JOBDIR/log"
 printf 'timing: pixi unpack %d ms\\n' "$((($(date +%s%N) - pack_start_ns) / 1000000))" >> "$JOBDIR/log"'''
