@@ -1,0 +1,193 @@
+"""Opt-in absorption pruning for positive, additive radiation estimators.
+
+For an affine escape piece, tau(E,s) is affine in s. Its minimum is at an
+endpoint. For a photon block use each layer's minimum attenuation coefficient
+across the block: min(tau_start, tau_end) >= sum(path * min_mu). This remains
+valid at absorption edges and for multilayer paths. A discarded piece thus
+has transmission <= threshold at EVERY scored photon node in that block.
+This bounds error relative to the *unattenuated* omitted source, not relative
+to the escaping spectrum. No threshold is enabled by default.
+"""
+
+from contextlib import contextmanager
+from contextvars import ContextVar
+from dataclasses import dataclass, field
+from math import isfinite, log
+
+import numpy as np
+
+
+@dataclass(slots=True)
+class EscapePruning:
+    threshold: float
+    photon_block: int | None
+    characteristic_group: int | None
+    counts: dict[str, dict[str, int]] = field(default_factory=dict)
+
+    def record(self, family: str, before: int, after: int, energies: int = 1) -> None:
+        row = self.counts.setdefault(
+            family, {"calls": 0, "items": 0, "kept": 0, "pairs": 0, "kept_pairs": 0}
+        )
+        row["calls"] += 1
+        row["items"] += before
+        row["kept"] += after
+        row["pairs"] += before * energies
+        row["kept_pairs"] += after * energies
+
+
+_ACTIVE: ContextVar[EscapePruning | None] = ContextVar("escape_pruning", default=None)
+
+
+@contextmanager
+def escape_pruning_override(
+    threshold: float, *, photon_block: int | None = None, characteristic_group: int | None = None
+):
+    """Enable an experimental transmission cutoff for final incoherent scoring.
+
+    Do not wrap transport, grid construction, reflection selection, exact-mass
+    roulette pilots or adaptive monitors. Counts describe scoring work, not
+    distinct histories; repeated photon blocks/copy strata count separately.
+    """
+    threshold = float(threshold)
+    if not isfinite(threshold) or not 0.0 < threshold < 1.0:
+        raise ValueError("escape threshold must be in (0, 1)")
+    for size in (photon_block, characteristic_group):
+        if size is not None and (isinstance(size, bool) or not isinstance(size, int) or size < 1):
+            raise ValueError("escape block sizes must be positive integers")
+    policy = EscapePruning(threshold, photon_block, characteristic_group)
+    token = _ACTIVE.set(policy)
+    try:
+        yield policy
+    finally:
+        _ACTIVE.reset(token)
+
+
+def piece_keep(path_start, path_end, mu, threshold, *, xp=np):
+    """Keep rows that might transmit any photon in a supplied block.
+
+    Unknown/nonphysical inputs are retained. Use FP64 and a small optical
+    depth margin to avoid pruning at a floating-point threshold boundary.
+    Geometry has already been split at every escape-face/layer switch.
+    """
+    mu = xp.asarray(mu, dtype=xp.float64)
+    start = xp.asarray(path_start, dtype=xp.float64)
+    end = xp.asarray(path_end, dtype=xp.float64)
+    if mu.ndim != 2 or mu.shape[1] == 0 or not bool(xp.all(xp.isfinite(mu) & (mu >= 0))):
+        return xp.ones(start.shape[0], dtype=bool)
+    minimum = xp.min(mu, axis=1)
+    valid = xp.all(xp.isfinite(start) & xp.isfinite(end) & (start >= 0) & (end >= 0), axis=1)
+    lower = xp.minimum(start @ minimum, end @ minimum)
+    limit = -log(threshold)
+    return ~valid | ~xp.isfinite(lower) | (lower <= limit * 1.00001 + 1e-8)
+
+
+def brem_block_size(grid, existing, electron_band_weights):
+    policy = _ACTIVE.get()
+    if policy is None or policy.photon_block is None or electron_band_weights is not None:
+        return existing
+    size = int(grid.size) if hasattr(grid, "size") else len(grid)
+    if size <= policy.photon_block:
+        return existing
+    return policy.photon_block if existing is None else min(existing, policy.photon_block)
+
+
+def prune_brem_pieces(
+    owner, fraction, start, end, mu, layer_mu, electron_band_weights, *, xp, plasma_eV=0.0
+):
+    policy = _ACTIVE.get()
+    if policy is None or electron_band_weights is not None or plasma_eV:
+        return owner, fraction, start, end
+    coeff = xp.stack(layer_mu, axis=0) if layer_mu else mu[None, :]
+    keep = xp.flatnonzero(piece_keep(start, end, coeff, policy.threshold, xp=xp))
+    policy.record("brem", int(owner.size), int(keep.size), int(mu.size))
+    if keep.size == owner.size:
+        return owner, fraction, start, end
+    return owner[keep], fraction[keep], start[keep], end[keep]
+
+
+def score_characteristic_groups(score, table, response, mu, seg_e, seg_l, start, end, **kwargs):
+    """Prune per elemental line group, preserving line order and normalization."""
+    policy = _ACTIVE.get()
+    if policy is None:
+        return score(table, response, mu, seg_e, seg_l, start, end, **kwargs)
+    from ..._backend import xp
+
+    n = int(response.shape[1])
+    group = policy.characteristic_group or max(1, n)
+    out = xp.zeros(n, dtype=xp.float64)
+    for first in range(0, n, group):
+        sl = slice(first, min(first + group, n))
+        coeff = mu[:, sl]
+        keep = xp.flatnonzero(piece_keep(start, end, coeff, policy.threshold, xp=xp))
+        policy.record("characteristic", int(seg_e.size), int(keep.size), int(coeff.shape[1]))
+        if keep.size:
+            options = dict(kwargs)
+            if options.get("shell_weight") is not None:
+                options["shell_weight"] = options["shell_weight"][keep]
+            out[sl] = score(
+                table,
+                response[:, sl],
+                coeff,
+                seg_e[keep],
+                seg_l[keep],
+                start[keep],
+                end[keep],
+                **options,
+            )
+    return out
+
+
+def _cxr_policy(st) -> EscapePruning | None:
+    policy = _ACTIVE.get()
+    if policy is None:
+        return None
+    req = st.request
+    audit = req.truncation_audit or {}
+    if (
+        req.coherent
+        or req.temporal is not None
+        or req.components
+        or any(key in audit for key in ("collect", "mass_only", "attribute"))
+    ):
+        return None
+    return policy
+
+
+def _line_keep(transmission, fraction, threshold, xp):
+    # CXR multiplies transmission by a geometry-piece fraction. Do not mistake
+    # small fractions for strong attenuation. Leave uncertain rows untouched.
+    t = transmission.astype(xp.float64)
+    f = fraction.astype(xp.float64)
+    valid = xp.isfinite(t) & xp.isfinite(f) & (t >= 0) & (f > 0)
+    return ~valid | (t >= threshold * f * (1.0 - 1e-5))
+
+
+def cxr_batched_keep(st, blk, transmission, indices, n_g, *, xp):
+    policy = _cxr_policy(st)
+    if policy is None:
+        return slice(None)
+    t = transmission.reshape(-1)[indices]
+    f = st.piece_fraction[blk.sb][indices // n_g]
+    keep = _line_keep(t, f, policy.threshold, xp)
+    policy.record("cxr", int(indices.size), int(xp.count_nonzero(keep)))
+    return keep
+
+
+def cxr_per_hkl_keep(st, transmission, fraction, good, *, xp):
+    policy = _cxr_policy(st)
+    if policy is None:
+        return good
+    keep = good & _line_keep(transmission, fraction, policy.threshold, xp)
+    policy.record("cxr", int(xp.count_nonzero(good)), int(xp.count_nonzero(keep)))
+    return keep
+
+
+def queue_kept_lines(batch, lines, keep, unit):
+    """Append only retained lines; edge auditing precedes this call."""
+    if isinstance(keep, slice):
+        batch.append(*lines)
+        return
+    chosen = keep[unit]
+    e, a, w = (col[chosen] for col in lines)
+    if e.size:
+        batch.append(e, a, w)

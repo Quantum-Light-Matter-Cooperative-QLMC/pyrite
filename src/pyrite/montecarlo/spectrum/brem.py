@@ -22,6 +22,7 @@ from ...materials.attenuation import (
 from ...materials.crystal import ALPHA_FS
 from ..eedl_ionization import eedl_path
 from ..transport import TRANSPORT_ELEMENTS
+from ._escape_pruning import brem_block_size, prune_brem_pieces
 from ._ordered_bincount import ordered_bincount
 from .brem_bremslib import (
     _FP32_CELL_UNIT_CM2,
@@ -941,6 +942,7 @@ def mc_brem_spectrum(
     Validation: cr-zone-incoherent-flux-weight
     Validation: brem-lattice-share-isotropic
     """
+    photon_block = brem_block_size(E_grid_eV, photon_block, electron_band_weights)
     if photon_block is not None:
         arguments = dict(locals())  # every parameter, so blocks rescore exactly this call
         from .brem_blocks import blocked_brem_spectrum
@@ -975,8 +977,8 @@ def mc_brem_spectrum(
     # (NE,) [1/Ang], single-slab fallback. EPDL covers 1 eV - 100 GeV; a node
     # outside it fails closed rather than escaping with unit transmission.
     mu = _finite_mu_or_raise(_mu_total_inv_ang(comp, E_grid), E_grid, "mc_brem_spectrum E_grid_eV")
-    # layered (film-on-substrate) absorber: precompute each layer's mu(E_grid);
-    # the per-segment z-path dz folds in inside the chunk loop. None -> single slab.
+    # Precompute each absorber layer's mu on this photon block.
+    layer_mu = []
     if layers is not None:
         layer_mu = [
             _finite_mu_or_raise(_mu_total_inv_ang(c, E_grid), E_grid, "mc_brem_spectrum E_grid_eV")
@@ -984,24 +986,28 @@ def mc_brem_spectrum(
         ]
 
     seg_elec_id = xp.asarray(segments["elec_id"])
-    # CuPy boolean gathers resolve the survivor count on the host every time.
-    # Resolve once, then reuse the known-size integer index for all segment
-    # arrays (including the finite-footprint escape distance below).
+    # Reuse one known-size integer index for all segment arrays.
     brem_idx = xp.flatnonzero(seg_elec_id < Ne)
 
     seg_L = xp.asarray(segments["L_ang"], dtype=REAL)[brem_idx]
-    # The row's path integral is a one-point quadrature of n * dsigma/dk(E(s))
-    # over its length, so evaluate it at the propagator's representative energy
-    # when transport supplied one. That makes an unsplit flight a midpoint rule
-    # (second order in its length) instead of a left-endpoint rule (first
-    # order), which is what makes the yield insensitive to how many numerical
-    # substeps the flight was integrated in. Frozen rows carry no representative
-    # energy and keep the historical start-energy evaluation bit-for-bit.
+    # Use the propagator's representative energy for midpoint path quadrature;
+    # frozen rows retain the historical start-energy evaluation.
     # Validation: substep-radiation-invariance
     E_field = "E_repr_keV" if segments.get("E_repr_keV") is not None else "E_keV"
     seg_E = xp.asarray(segments[E_field], dtype=REAL)[brem_idx]
     owner, fraction, path_start, path_end = segment_escape_paths(
         segments, brem_idx, n_hat, layers=layers, groove=groove, xp=xp
+    )
+    owner, fraction, path_start, path_end = prune_brem_pieces(
+        owner,
+        fraction,
+        path_start,
+        path_end,
+        mu,
+        layer_mu,
+        electron_band_weights,
+        xp=xp,
+        plasma_eV=plasma_eV,
     )
     seg_L = seg_L[owner] * fraction
     seg_E = seg_E[owner]

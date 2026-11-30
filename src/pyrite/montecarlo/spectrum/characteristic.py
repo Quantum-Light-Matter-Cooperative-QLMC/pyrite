@@ -54,6 +54,7 @@ from ..eedl_ionization import EEDLSubshellTable as EEDLSubshellTable
 from ..eedl_ionization import load_eedl_shell_ionization as load_eedl_shell_ionization
 from . import _characteristic_chunk_kernel, _characteristic_fused
 from ._characteristic_levels import _expand_levels
+from ._escape_pruning import score_characteristic_groups
 from .cxr import (
     _clip_segments_to_cutoff,
     _observation_direction,
@@ -1181,7 +1182,8 @@ def mc_characteristic_spectrum(
         severe_truncation.extend(
             (el, label, captured) for label, captured in prepared.severe_truncation
         )
-        line_yields = _accumulate_line_yields(
+        line_yields = score_characteristic_groups(
+            _accumulate_line_yields,
             table,
             prepared.response,
             prepared.mu_by_line,

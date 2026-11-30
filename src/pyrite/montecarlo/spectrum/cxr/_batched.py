@@ -14,6 +14,7 @@ import numpy as np
 
 from ...._backend import REAL, _to_cpu, xp
 from ....materials.crystal import ALPHA_FS, HBARC_EV_ANG, reciprocal_g_vector
+from .._escape_pruning import cxr_batched_keep, queue_kept_lines
 from ..segment_escape import piece_mean_transmission
 from . import _fused, _policy
 from ._attribution import record_cxr_attribution
@@ -775,18 +776,14 @@ def _reduction_unit_cuts(bt, blk, gm_idx):
     return [(lo, hi) for lo, hi in zip(cuts[:-1], cuts[1:], strict=True) if hi > lo]
 
 
-def _queue_unit_lines(audit, cxr_batch, bt, blk, gm_idx, lines, electron):
-    """Audit and queue a launch group's surviving ``lines`` unit by unit.
-
-    A launch group spans whole reduction units; handing each unit's lines on
-    separately gives the audit and the batch the unit-sized sequence.
-    """
+def _queue_unit_lines(audit, cxr_batch, bt, blk, gm_idx, lines, electron, keep):
+    """Audit all surviving lines and queue retained lines in reduction units."""
     for lo, hi in _reduction_unit_cuts(bt, blk, gm_idx):
         unit = slice(lo, hi)
         E_r, aw, w = (a[unit] for a in lines)
         _accumulate_edge_truncation(audit, E_r, aw, w, None if electron is None else electron[unit])
         if not _audit_skips_reduction(audit):
-            cxr_batch.append(E_r, aw, w)
+            queue_kept_lines(cxr_batch, (E_r, aw, w), keep, unit)
 
 
 def _line_amplitudes(st, bt, blk, with_components):
@@ -866,9 +863,7 @@ def _batched_incoherent_block(st, bt, blk, cxr_batch):
 
     # -- 6+7. Beer-Lambert escape factor + weights (fused prefactor) -----
     T_abs, pref, a_width, weight, good = _escape_weights(st, blk, A2, WM, bt.escape_mu)
-    # Resolve the mask once. CuPy otherwise performs one blocking
-    # survivor-count readback for ``any`` and one for every boolean
-    # gather below. Integer gathers preserve the same flattened order.
+    # Resolve the mask once; integer gathers preserve flattened order.
     gm_idx = xp.flatnonzero(good.reshape(-1))
     if gm_idx.size == 0:
         return
@@ -887,13 +882,18 @@ def _batched_incoherent_block(st, bt, blk, cxr_batch):
         {"T_abs": T_abs, "A2": A2, "A2_pxr": A2_pxr, "A2_cbs": A2_cbs},
     )
     electron = None if audit is None else st.seg_elec_id[blk.sb][gm_idx // bt.N_g]
+    keep = cxr_batched_keep(st, blk, T_abs, gm_idx, bt.N_g, xp=xp)
     if cxr_batch is not None:
-        _queue_unit_lines(audit, cxr_batch, bt, blk, gm_idx, (E_r_f, aw_f, w_f), electron)
+        _queue_unit_lines(audit, cxr_batch, bt, blk, gm_idx, (E_r_f, aw_f, w_f), electron, keep)
         return
     _accumulate_edge_truncation(audit, E_r_f, aw_f, w_f, electron)
     if _audit_skips_reduction(audit):
         return
 
+    gm_idx = gm_idx[keep]
+    E_r_f = E_r_f[keep]
+    aw_f = aw_f[keep]
+    w_f = w_f[keep]
     _nsys_push("pyrite.lines.accum")
 
     # Existing accumulation retained as the CPU / compatibility fallback.
