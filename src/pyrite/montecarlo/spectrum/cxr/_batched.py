@@ -201,7 +201,10 @@ class _CxrBatch:
                 E_r_batch, aw_batch, [w_batch], self.E_grid, [self.spec], self.node_tail, [0]
             )
         elif self.bin_edges is not None:  # Validation: sinc-bin-integration
-            run_bin_mean_reduction_kernel(
+            from ._population_support import reduce_supported_bins
+
+            reduce_supported_bins(
+                run_bin_mean_reduction_kernel,
                 E_r_batch,
                 aw_batch,
                 w_batch,
