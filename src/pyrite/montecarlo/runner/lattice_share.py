@@ -580,7 +580,11 @@ def _block_yield(
         )
 
     primaries = {k: v for k, v in part.items() if k != "cone_split"}
-    with selection_share_scope(tabled_only and case.get("radiative_model") is None):
+    # The coupled expected-value wrapper validates its partition and plasma
+    # before delegating to the same track-length scorer.
+    with selection_share_scope(
+        tabled_only and case.get("radiative_model") in {None, "bremslib-soft-hard"}
+    ):
         values = density(primaries, Ne)
         if part.get("cone_split") is not None:
             # The line yields this share nets against fold copies too (#379).

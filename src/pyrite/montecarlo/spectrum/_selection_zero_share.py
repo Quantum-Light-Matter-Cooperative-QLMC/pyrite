@@ -27,7 +27,7 @@ def zero_share_trial():
 
 @contextmanager
 def selection_share_scope(enabled):
-    """Restrict the trial to an uncoupled, tabled-only share scorer."""
+    """Restrict the trial to tabled-only track-length share scoring."""
     token = _SHARE.set(bool(enabled))
     try:
         yield
@@ -39,13 +39,13 @@ def _record(stats, reason):
     stats[reason] = stats.get(reason, 0) + 1
 
 
-def _zero_support(staged, energy, xp):
-    """Require exact zero DDCS on every incident interpolation row in use."""
+def _support_summary(staged, energy, xp):
+    """Exact DDCS support in an enclosing interval of incident brackets."""
     support = np.any(staged.table.scaled_ddcs_mb_sr != 0, axis=(1, 2))
     if not support.any():
-        return True
+        return "all_zero", 0
     if support.all():
-        return False
+        return "all_nonzero", int(support.size)
     from .brem_bremslib import _incident_bracket
 
     # The actual backend bracket at the extrema encloses every row used by
@@ -53,16 +53,22 @@ def _zero_support(staged, energy, xp):
     bounds = xp.stack((energy.min(), energy.max()))
     _, _, row, _ = _incident_bracket(staged, bounds)
     lo, hi = map(int, row.tolist())
-    return not bool(support[lo : hi + 2].any())
+    return f"rows_{lo}_{hi + 1}", int(np.count_nonzero(support[lo : hi + 2]))
 
 
-def _covered_zero(comp, staged, covers, energy, xp):
-    return all(
-        element in staged
-        and covers.get(element, False)
-        and _zero_support(staged[element], energy, xp)
-        for element, _ in comp
-    )
+def _support_refusal(comp, staged, covers, energy, xp, stats):
+    """Keep coverage refusals distinct from actual nonzero DDCS support."""
+    if not comp:
+        return "empty_composition"
+    for element, _ in comp:
+        if element not in staged or not covers.get(element, False):
+            return f"uncovered:{element}"
+    nonzero = False
+    for element, _ in comp:
+        interval, count = _support_summary(staged[element], energy, xp)
+        _record(stats, f"support:{element}:{interval}:nonzero={count}")
+        nonzero |= count != 0
+    return "nonzero_support" if nonzero else None
 
 
 def _safe_arrays(arrays, xp):
@@ -71,43 +77,62 @@ def _safe_arrays(arrays, xp):
     return all(bool(xp.all(xp.isfinite(a) & (xp.abs(a) < 1e100))) for a in arrays)
 
 
+def _unsupported_reason(options, rows, photons):
+    model, plasma, band, isotropic, n, groove = options
+    energy = rows[0]
+    if model != "bremslib":
+        return "unsupported_model"
+    if band is not None or isotropic is not None:
+        return "unsupported_estimator"
+    if groove is not None or photons[2]:
+        return "unsupported_geometry"
+    if not np.isfinite(plasma) or not 0 <= plasma < 1e100:
+        return "unsafe_plasma"
+    if not energy.size or not np.isfinite(n) or n <= 0:
+        return "empty_or_invalid_population"
+    if energy.dtype != np.dtype(np.float64):
+        return "unsupported_precision"
+    return None
+
+
+def _domain_refusal(rows, photons, comp, xp):
+    energy, length, cosine, start, end = rows
+    grid, mu, _ = photons
+    if not _safe_arrays((energy, length, cosine, start, end, grid, mu), xp):
+        return "unsafe_arrays"
+    if not bool(xp.all((energy > 0) & (length >= 0))) or not bool(xp.all(grid > 0)):
+        return "unsafe_domain"
+    # Negative optical depths can produce infinities even with finite inputs.
+    if not all(bool(xp.all(a >= 0)) for a in (start, end, mu)):
+        return "unsafe_optical_depth"
+    if any(not np.isfinite(density) or not 0 <= density < 1e100 for _, density in comp):
+        return "unsafe_density"
+    return None
+
+
 def zero_share_spectrum(comp, staged, covers, *, rows, photons, options, xp):
     """Return an exact zero spectrum, or None to run the original estimator.
 
-    Called only after strict attenuation and fallback setup. Initial trial
-    supports ordinary FP64 uncoupled spectra, with finite geometry and a
-    positive normalization. No tolerance or observed yield is used.
+    Called only after attenuation, geometry and fallback setup. The coupled
+    expected-value wrapper also checks its transport partition and plasma
+    before calling this scorer. On the guarded FP64 domain its dielectric
+    factor is finite (in [0, 1]), so it cannot turn zero DDCS into nonzero.
+    No tolerance or observed yield is used.
     """
     stats = _TRIAL.get()
-    if stats is None or not _SHARE.get():
+    if stats is None:
         return None
-    energy, length, cosine, start, end = rows
-    grid, mu, layer_mu = photons
-    model, plasma, band, isotropic, n, groove = options
-    if (
-        model != "bremslib"
-        or plasma
-        or band is not None
-        or isotropic is not None
-        or groove is not None
-        or layer_mu
-        or n <= 0
-        or not energy.size
-        or energy.dtype != np.dtype(np.float64)
-    ):
-        _record(stats, "unsupported")
+    if not _SHARE.get():
+        _record(stats, "outside_share_scope")
         return None
-    if not comp or not _covered_zero(comp, staged, covers, energy, xp):
-        _record(stats, "nonzero_or_uncovered")
-        return None
-    if not _safe_arrays((energy, length, cosine, start, end, grid, mu), xp):
-        _record(stats, "unsafe_arrays")
-        return None
-    if not bool(xp.all((energy > 0) & (length >= 0))) or not bool(xp.all(grid > 0)):
-        _record(stats, "unsafe_domain")
-        return None
-    if any(not np.isfinite(density) or not 0 <= density < 1e100 for _, density in comp):
-        _record(stats, "unsafe_density")
+    reason = _unsupported_reason(options, rows, photons)
+    if reason is None:
+        # Establish a finite incident domain before querying its brackets.
+        reason = _domain_refusal(rows, photons, comp, xp)
+    if reason is None:
+        reason = _support_refusal(comp, staged, covers, rows[0], xp, stats)
+    if reason is not None:
+        _record(stats, reason)
         return None
     _record(stats, "zero_support")
-    return xp.zeros(grid.size, dtype=xp.float64)
+    return xp.zeros(photons[0].size, dtype=xp.float64)
