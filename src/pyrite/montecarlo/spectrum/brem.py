@@ -22,7 +22,12 @@ from ...materials.attenuation import (
 from ...materials.crystal import ALPHA_FS
 from ..eedl_ionization import eedl_path
 from ..transport import TRANSPORT_ELEMENTS
-from ._brem_block_setup import cached_brem_setup, prepare_brem_rows, timed_brem_setup
+from ._brem_block_setup import (
+    cached_brem_setup,
+    cached_escape_geometry,
+    prepare_brem_rows,
+    timed_brem_setup,
+)
 from ._escape_pruning import brem_block_size, prune_brem_pieces, stage_brem_before_pruning
 from ._ordered_bincount import ordered_bincount
 from .brem_bremslib import (
@@ -965,10 +970,7 @@ def mc_brem_spectrum(
     segments = cached_brem_setup(
         "clip", _clip_segments_to_cutoff, segments, E_cut_keV, comp, layers
     )
-    if electron_limit is None:
-        Ne = segments["Ne"]
-    else:
-        Ne = electron_limit
+    Ne = segments["Ne"] if electron_limit is None else electron_limit
 
     n_hat = _observation_direction(theta_obs_rad, n_hat)
     if groove is not None:
@@ -989,15 +991,8 @@ def mc_brem_spectrum(
     seg_elec_id, brem_idx, seg_L, seg_E = cached_brem_setup(
         "rows", prepare_brem_rows, segments, Ne, xp=xp, real=REAL
     )
-    owner, fraction, path_start, path_end = cached_brem_setup(
-        "geometry",
-        segment_escape_paths,
-        segments,
-        brem_idx,
-        n_hat,
-        layers=layers,
-        groove=groove,
-        xp=xp,
+    owner, fraction, path_start, path_end = cached_escape_geometry(
+        segment_escape_paths, segments, brem_idx, n_hat, layers, groove, xp
     )
     bremslib_staged, bremslib_covers = cached_brem_setup(
         "coverage",

@@ -84,3 +84,10 @@ def prepare_brem_rows(segments, n_electrons, *, xp, real):
     field = "E_repr_keV" if segments.get("E_repr_keV") is not None else "E_keV"
     energy = xp.asarray(segments[field], dtype=real)[rows]
     return ids, rows, lengths, energy
+
+
+def cached_escape_geometry(evaluate, segments, rows, n_hat, layers, groove, xp):
+    """Reuse escape geometry within a single photon-block sweep."""
+    return cached_brem_setup(
+        "geometry", evaluate, segments, rows, n_hat, layers=layers, groove=groove, xp=xp
+    )

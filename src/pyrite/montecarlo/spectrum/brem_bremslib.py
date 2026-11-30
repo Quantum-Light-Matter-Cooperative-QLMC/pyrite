@@ -169,15 +169,9 @@ def bremslib_segment_state(staged: _StagedBremsLib, T_keV, cos_theta=None):
         cell = xp.clip(xp.searchsorted(theta_grid, theta, side="right") - 1, 0, theta_grid.size - 2)
         weight = (theta - theta_grid[cell]) / (theta_grid[cell + 1] - theta_grid[cell])
         weight = xp.clip(weight, REAL(0.0), REAL(1.0))[:, None]
-        ddcs = staged.scaled_ddcs_mb_sr
+        from ._brem_angular_gather import gather_angular_values
 
-        def at_angle(rows):
-            left = ddcs[rows, cell]
-            right = ddcs[rows, cell + 1]
-            return left + weight * (right - left)
-
-        lower = at_angle(row)
-        upper = at_angle(row + 1)
+        lower, upper = gather_angular_values(xp, staged.scaled_ddcs_mb_sr, row, cell, weight)
     return _BremsLibSegmentState(
         incident_energy_keV=T,
         available=available,
