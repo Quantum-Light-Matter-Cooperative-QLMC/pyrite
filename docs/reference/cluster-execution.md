@@ -75,10 +75,25 @@ Use versions supporting named lock platforms and unpacking a pack directory.
 The pack mode caches the locked Linux dependency archive by lock SHA-256,
 environment and platform, and stages a pure-Python PyRITE wheel separately by
 synced content digest. Bulk uploads use the target's transfer host.
-A shared, content-keyed prefix is constructed under the remote checkout's
-`cache/environment-packs/` and reused by subsequent allocations; keep that
-directory on a filesystem with sufficient space and working flock support.
-Compute nodes unpack and activate without contacting package indexes.
+Under the remote checkout's `cache/environment-packs/`, the unpacked
+`dependency-prefix-v1` is keyed only by lock hash, environment and platform.
+Each code digest gets a small `project-venv-v1` virtual environment using the
+shared prefix's system site packages. CPython's `venv` bootstraps its bundled
+`pip` offline, and installs just the checkout wheel (no index or dependency
+resolution) into that virtual environment, not into the Pixi prefix. This
+requires working `venv`/`ensurepip` in the packed Python. No separate `uv`
+or `pip` installation on the host is needed. The Pixi dependency activation
+remains in effect for native libraries and tools. Independent locks serialize
+the two provisioning steps; completed environments are not modified or
+automatically deleted. Keep the
+cache on a filesystem with sufficient space and working flock support.
+A code-only change reuses the dependency prefix; lock changes still require
+new prefixes. Legacy `code/<digest>/prefix` directories remain untouched for
+older queued scripts. Only remove old prefixes during a maintenance window
+with submissions stopped and all jobs and host helpers drained. The new
+layout does not yet implement automatic retention. Compute nodes unpack and
+activate without contacting package indexes. Job logs report dependency and
+project provisioning timings separately, plus the existing combined timing.
 A missing pack, mismatched checkout/lock, or unsupported non-wheel dependency
 fails closed. AMD source-build environments and py-spy's network-capable
 launcher are not supported in this mode. Leave `env_transfer = "install"`
