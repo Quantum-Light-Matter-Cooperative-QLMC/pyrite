@@ -61,6 +61,11 @@ def _no_remote_sync_lock(monkeypatch):
 @pytest.fixture
 def empty_user_catalog(monkeypatch, tmp_path_factory):
     """An empty user layer, for sync tests that pin the exact shipped payload."""
+    from pyrite.materials.catalog import _get_default_catalog
+
+    # Seed the process-wide catalog before overriding the layer used for sync.
+    # A lazy first import during a sync test would otherwise cache the empty layer.
+    _get_default_catalog()
     layer = tmp_path_factory.mktemp("empty-user-catalog")
     monkeypatch.setenv("PYRITE_USER_CATALOG", str(layer))
     return layer
