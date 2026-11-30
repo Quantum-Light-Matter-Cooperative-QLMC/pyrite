@@ -211,6 +211,9 @@ markers = [
     "extern_codes: compiles and runs the external Fortran codes (ELSEPA, SBETHE, BremsLib); CI cannot run Fortran, so skipped unless PYRITE_EXTERN_CODES_TESTS=1 and a code tree and compiler are present",
 ]
 
+[tool.complexipy]
+cache-dir = ".complexipy_cache"
+
 [tool.coverage.run]
 branch = true
 source = ["src/pyrite"]
