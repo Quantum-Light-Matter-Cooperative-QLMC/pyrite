@@ -2,7 +2,7 @@
 
 The caller performs geometry, attenuation, coverage and fallback accounting
 before dispatch. This trial changes reduction order, not the cell model.
-Uncovered, band, isotropic and non-CuPy paths retain the original scorer.
+Uncovered, isotropic and non-CuPy paths retain the original scorer.
 """
 
 from contextlib import contextmanager
@@ -16,14 +16,18 @@ from ._selection_zero_share import zero_share_spectrum
 _TRIAL: ContextVar[dict | None] = ContextVar("brem_fp64_fused_trial", default=None)
 _ROW_TILE = 65536
 _THREADS = 128
+_MIN_CELLS = 1_000_000
 
 
 @contextmanager
-def fp64_fused_trial(*, row_tile=_ROW_TILE):
+def fp64_fused_trial(*, row_tile=_ROW_TILE, min_cells=_MIN_CELLS):
     """Scope a benchmark-only reducer; report actual launch and refusal counts."""
     if not 1 <= row_tile <= 1048576:
         raise ValueError("FP64 fused row tile must be in [1, 1048576]")
-    stats = {"row_tile": int(row_tile), "launches": 0, "scored_rows": 0, "refusals": {}}
+    if min_cells < 0:
+        raise ValueError("FP64 fused minimum cells must be nonnegative")
+    stats = dict(row_tile=int(row_tile), min_cells=int(min_cells), launches=0,
+                 spectrum_launches=0, band_launches=0, scored_rows=0, refusals={})  # fmt: skip
     token = _TRIAL.set(stats)
     try:
         yield stats
@@ -48,6 +52,36 @@ __device__ double blend(const double* values, const double* nominal,
     const double v1 = values[(long long)(lo + 1) * n + row];
     return v0 + f * (v1 - v0);
 }
+__device__ double weighted_cell(
+    const double* t, const double* start, const double* end,
+    const double* mu, const double* lower, const double* upper,
+    const double* fraction, const double* top_lo, const double* top_hi,
+    const double* nominal, const long long n, const int ne, const int nl,
+    const int nr, const double z, const double plasma, const long long r,
+    const int e, const double k) {
+    const double reduced = k / fmax(t[r] * 1000., 1.e-30);
+    if (k <= 0. || reduced > 1.) return 0.;
+    const double a = blend(lower, nominal, top_lo[r], reduced, r, n, nr);
+    const double b = blend(upper, nominal, top_hi[r], reduced, r, n, nr);
+    const double scaled = a + fraction[r] * (b - a);
+    double ds = (4. * 3.14159265358979323846) *
+                (scaled * 1.e-27 * z * z / fmax(k, 1.e-30));
+    if (plasma > 0.) {
+        const double scale = (1. + t[r] * 1000. / 510998.95) * plasma;
+        const double ratio = k / hypot(k, scale);
+        ds *= ratio * ratio;
+    }
+    double tau0 = start[r * nl] * mu[e];
+    double tau1 = end[r * nl] * mu[e];
+    for (int l = 1; l < nl; ++l) {
+        tau0 += start[r * nl + l] * mu[(long long)l * ne + e];
+        tau1 += end[r * nl + l] * mu[(long long)l * ne + e];
+    }
+    const double d = fabs(tau1 - tau0);
+    const double ratio = d > 1.e-4 ? -expm1(-d) / d : 1. - .5*d + d*d/6.;
+    const double transmission = exp(-fmin(tau0, tau1)) * ratio;
+    return ds * transmission;
+}
 extern "C" __global__ void fp64_spectrum(
     const double* t, const double* length, const double* start, const double* end,
     const double* mu, const double* grid, const double* lower, const double* upper,
@@ -60,28 +94,9 @@ extern "C" __global__ void fp64_spectrum(
     const double k = grid[e];
     double acc = 0.;
     for (long long r = tid; r < n; r += blockDim.x) {
-        const double reduced = k / fmax(t[r] * 1000., 1.e-30);
-        if (k <= 0. || reduced > 1.) continue;
-        const double a = blend(lower, nominal, top_lo[r], reduced, r, n, nr);
-        const double b = blend(upper, nominal, top_hi[r], reduced, r, n, nr);
-        const double scaled = a + fraction[r] * (b - a);
-        double ds = (4. * 3.14159265358979323846) *
-                    (scaled * 1.e-27 * z * z / fmax(k, 1.e-30));
-        if (plasma > 0.) {
-            const double scale = (1. + t[r] * 1000. / 510998.95) * plasma;
-            const double ratio = k / hypot(k, scale);
-            ds *= ratio * ratio;
-        }
-        double tau0 = start[r * nl] * mu[e];
-        double tau1 = end[r * nl] * mu[e];
-        for (int l = 1; l < nl; ++l) {
-            tau0 += start[r * nl + l] * mu[(long long)l * ne + e];
-            tau1 += end[r * nl + l] * mu[(long long)l * ne + e];
-        }
-        const double d = fabs(tau1 - tau0);
-        const double ratio = d > 1.e-4 ? -expm1(-d) / d : 1. - .5*d + d*d/6.;
-        const double transmission = exp(-fmin(tau0, tau1)) * ratio;
-        acc += (density * 1.e24 * (length[r] * 1.e-8)) * (ds * transmission);
+        const double cell = weighted_cell(t, start, end, mu, lower, upper, fraction,
+            top_lo, top_hi, nominal, n, ne, nl, nr, z, plasma, r, e, k);
+        acc += (density * 1.e24 * (length[r] * 1.e-8)) * cell;
     }
     sums[tid] = acc;
     __syncthreads();
@@ -91,20 +106,38 @@ extern "C" __global__ void fp64_spectrum(
     }
     if (tid == 0) out[e] += sums[0];
 }
+extern "C" __global__ void fp64_band(
+    const double* t, const double* length, const double* start, const double* end,
+    const double* mu, const double* grid, const double* lower, const double* upper,
+    const double* fraction, const double* top_lo, const double* top_hi,
+    const double* nominal, double* out, const long long n, const int ne,
+    const int nl, const int nr, const double z, const double density,
+    const double plasma, const double* q) {
+    const long long r = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (r >= n) return;
+    double acc = 0.;
+    for (int e = 0; e < ne; ++e) {
+        if (q[e] == 0.) continue;
+        const double cell = weighted_cell(t, start, end, mu, lower, upper, fraction,
+            top_lo, top_hi, nominal, n, ne, nl, nr, z, plasma, r, e, grid[e]);
+        acc += cell * q[e];
+    }
+    out[r] += (density * 1.e24 * (length[r] * 1.e-8)) * acc;
+}
 """
 
 
-@lru_cache(maxsize=1)
-def _kernel(xp):
+@lru_cache(maxsize=2)
+def _kernel(xp, name):
     # CuPy maps RawKernel's default compiler to HIPRTC on ROCm. No fast math.
-    return xp.RawKernel(_SOURCE, "fp64_spectrum")
+    return xp.RawKernel(_SOURCE, name)
 
 
 def _route_refusal(comp, staged, covers, rows, options, xp):
-    model, _, band, isotropic, n, groove = options
+    model, _, _, isotropic, n, groove = options
     if xp.__name__ != "cupy" or rows[0].dtype != np.dtype(np.float64):
         return "backend_or_precision"
-    if model != "bremslib" or band is not None or isotropic is not None or groove is not None:
+    if model != "bremslib" or isotropic is not None or groove is not None:
         return "unsupported_estimator"
     if not np.isfinite(n) or n <= 0 or not rows[0].size or not comp:
         return "empty_population"
@@ -113,7 +146,7 @@ def _route_refusal(comp, staged, covers, rows, options, xp):
     return None
 
 
-def _launch_tile(xp, table, rows, photons, out, density, plasma):
+def _launch_tile(xp, table, rows, photons, out, density, plasma, q):
     from .brem_bremslib import bremslib_segment_state
 
     energy, length, cosine, start, end = rows
@@ -133,22 +166,56 @@ def _launch_tile(xp, table, rows, photons, out, density, plasma):
         np.int32(grid.size), np.int32(start.shape[1]), np.int32(table.nominal_reduced_energy.size),
         np.float64(table.table.atomic_number), np.float64(density), np.float64(plasma),
     )  # fmt: skip
-    _kernel(xp)((int(grid.size),), (_THREADS,), args)
+    if q is None:
+        _kernel(xp, "fp64_spectrum")((int(grid.size),), (_THREADS,), args)
+    else:
+        blocks = (int(energy.size) + _THREADS - 1) // _THREADS
+        _kernel(xp, "fp64_band")((blocks,), (_THREADS,), (*args, q))
 
 
-def _score(xp, comp, staged, rows, photons, options, stats):
+def _score(xp, comp, staged, rows, photons, options, stats, q):
     grid, mu, layer_mu = photons
     _, plasma, _, _, n, _ = options
     grid = xp.ascontiguousarray(grid, dtype=xp.float64)
     mu_by_layer = xp.ascontiguousarray(mu[None, :] if not layer_mu else xp.stack(layer_mu))
-    out = xp.zeros(grid.size, dtype=xp.float64)
+    out = xp.zeros(grid.size if q is None else rows[0].size, dtype=xp.float64)
+    counter = "spectrum_launches" if q is None else "band_launches"
     for element, density in comp:
         for first in range(0, rows[0].size, stats["row_tile"]):
-            tile = tuple(a[first : first + stats["row_tile"]] for a in rows)
-            _launch_tile(xp, staged[element], tile, (grid, mu_by_layer), out, density, plasma)
+            stop = first + stats["row_tile"]
+            tile = tuple(a[first:stop] for a in rows)
+            target = out if q is None else out[first:stop]
+            _launch_tile(xp, staged[element], tile, (grid, mu_by_layer), target, density, plasma, q)
             stats["launches"] += 1
+            stats[counter] += 1
             stats["scored_rows"] += int(tile[0].size)
-    return out / (4.0 * xp.pi) / n
+    return out / (4.0 * xp.pi) / n if q is None else out
+
+
+def _band_weights(xp, band, grid):
+    if band is None:
+        return None
+    q = xp.ascontiguousarray(band, dtype=xp.float64)
+    if q.shape != grid.shape:
+        raise ValueError("electron_band_weights must match E_grid_eV")
+    return q
+
+
+def _dispatch_refusal(rows, grid, q, row_ids, stats, xp):
+    if q is not None:
+        if row_ids is None:
+            return "unsupported_estimator"
+        if not bool(xp.all(xp.isfinite(q) & (q >= 0) & (q < 1e100))):
+            return "unsafe_band_weights"
+    nodes = grid.size if q is None else int(xp.count_nonzero(q))
+    if rows[0].size * nodes < stats["min_cells"]:
+        return "below_min_cells"
+    return None
+
+
+def _refuse(stats, reason):
+    refusals = stats["refusals"]
+    refusals[reason] = refusals.get(reason, 0) + 1
 
 
 def _finite_domain(rows, photons, xp):
@@ -163,7 +230,9 @@ def _finite_domain(rows, photons, xp):
     )
 
 
-def try_fp64_spectrum(comp, staged, covers, *, rows, photons, options, xp):
+def try_fp64_spectrum(
+    comp, staged, covers, *, rows, photons, options, xp, row_ids=None, band_dtype=np.float64
+):
     """Try the exact-zero shortcut, then the separately opt-in FP64 reduction."""
     zero = zero_share_spectrum(
         comp, staged, covers, rows=rows, photons=photons, options=options, xp=xp
@@ -172,16 +241,27 @@ def try_fp64_spectrum(comp, staged, covers, *, rows, photons, options, xp):
     if zero is not None or stats is None:
         return zero
     reason = _route_refusal(comp, staged, covers, rows, options, xp)
-    if reason is not None:
-        refusals = stats["refusals"]
-        refusals[reason] = refusals.get(reason, 0) + 1
-        return None
-    # Reject malformed inputs rather than changing NaN handling through C fmin/fmax.
     grid, mu, layer_mu = photons
-    if not _finite_domain(rows, (grid, mu, *layer_mu), xp):
-        refusals = stats["refusals"]
-        refusals["unsafe_domain"] = refusals.get("unsafe_domain", 0) + 1
+    if reason is not None:
+        _refuse(stats, reason)
         return None
-    # Deliberately propagate compiler/launch errors: do not silently benchmark
-    # the old path or resume after partial accumulation. Caller owns retries.
-    return _score(xp, comp, staged, rows, photons, options, stats)
+    q = _band_weights(xp, options[2], grid)
+    reason = _dispatch_refusal(rows, grid, q, row_ids, stats, xp)
+    if reason is not None:
+        _refuse(stats, reason)
+        return None
+    if not _finite_domain(rows, (grid, mu, *layer_mu), xp):
+        _refuse(stats, "unsafe_domain")
+        return None
+    # Compiler/launch errors propagate; caller owns retries.
+    values = _score(xp, comp, staged, rows, photons, options, stats, q)
+    if q is None:
+        return values
+    from ._ordered_bincount import ordered_bincount
+
+    # Keep one ordered sum over all rows, independent of tile boundaries.
+    # Unlike the spectrum, primary values are not divided by population size.
+    assert row_ids is not None
+    return ordered_bincount(row_ids(), values, minlength=int(options[4])).astype(band_dtype) / (
+        4.0 * np.pi
+    )

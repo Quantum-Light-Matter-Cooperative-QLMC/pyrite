@@ -11,10 +11,10 @@ from pyrite.montecarlo.spectrum._brem_fp64_fused import (
 )
 
 
-def _call(xp, rows, photons, staged, *, band=None, covered=True, plasma=0.0):
+def _call(xp, rows, photons, staged, *, band=None, covered=True, plasma=0.0, row_ids=None):
     return try_fp64_spectrum(
         [("C", 0.1)], staged, {"C": covered}, rows=rows, photons=photons,
-        options=("bremslib", plasma, band, None, 2, None), xp=xp,
+        options=("bremslib", plasma, band, None, 2, None), xp=xp, row_ids=row_ids,
     )  # fmt: skip
 
 
@@ -72,7 +72,7 @@ def test_gpu_spectrum_matches_portable(plasma, layer_count):
     expected = ((0.1 * 1e24 * length * 1e-8) @ (density * transmission)) / 2
     rows = (t, length, cosine, start, end)
     photons = (grid, mu[0], list(mu) if layer_count > 1 else [])
-    with fp64_fused_trial(row_tile=128) as stats:
+    with fp64_fused_trial(row_tile=128, min_cells=0) as stats:
         got = _call(cp, rows, photons, {"C": table}, plasma=plasma)
         assert _call(cp, rows, photons, {"C": table}, covered=False) is None
         assert _call(cp, rows, photons, {"C": table}, band=grid) is None
@@ -80,3 +80,36 @@ def test_gpu_spectrum_matches_portable(plasma, layer_count):
     assert stats["scored_rows"] == 517
     assert stats["refusals"] == {"uncovered": 1, "unsupported_estimator": 1}
     np.testing.assert_allclose(cp.asnumpy(got), cp.asnumpy(expected), rtol=2e-12, atol=0)
+
+    q = cp.linspace(0, 1, grid.size)
+    ids = cp.arange(t.size) % 2
+    per_row = (0.1 * 1e24 * length * 1e-8) * (density * transmission * q).sum(axis=1)
+    expected_band = np.bincount(cp.asnumpy(ids), cp.asnumpy(per_row), minlength=2)
+    with fp64_fused_trial(row_tile=128, min_cells=0) as stats:
+        got = _call(cp, rows, photons, {"C": table}, band=q, plasma=plasma, row_ids=lambda: ids)
+    assert stats["band_launches"] == 5
+    np.testing.assert_allclose(cp.asnumpy(got), expected_band, rtol=2e-12, atol=0)
+    with fp64_fused_trial(min_cells=10**9) as stats:
+        assert _call(cp, rows, photons, {"C": table}) is None
+    assert stats["refusals"] == {"below_min_cells": 1}
+
+
+def test_dispatch_threshold_counts_active_band_nodes():
+    from pyrite.montecarlo.spectrum._brem_fp64_fused import _dispatch_refusal
+
+    rows = (np.ones(100),)
+    grid = np.ones(50)
+    q = np.zeros(50)
+    q[:2] = 1.0
+    stats = {"min_cells": 1000}
+
+    def ids():
+        return np.zeros(100, dtype=np.int64)
+
+    assert _dispatch_refusal(rows, grid, None, None, stats, np) is None
+    assert _dispatch_refusal(rows, grid, q, ids, stats, np) == "below_min_cells"
+    stats["min_cells"] = 200
+    assert _dispatch_refusal(rows, grid, q, ids, stats, np) is None
+    assert _dispatch_refusal(rows, grid, q, None, stats, np) == "unsupported_estimator"
+    q[0] = np.nan
+    assert _dispatch_refusal(rows, grid, q, ids, stats, np) == "unsafe_band_weights"

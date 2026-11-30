@@ -1046,7 +1046,7 @@ def mc_brem_spectrum(
         photons=(E_grid, mu, layer_mu),
         options=(cross_section_model, plasma_eV, electron_band_weights,
                  isotropic_lattice_share, Ne, groove),
-        xp=xp,
+        xp=xp, row_ids=lambda: seg_elec_id[brem_idx][owner], band_dtype=_BAND_PRIMARY_DTYPE,
     )  # fmt: skip
     if zero is not None:
         return _to_cpu(zero)
