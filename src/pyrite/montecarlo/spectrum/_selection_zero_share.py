@@ -39,7 +39,7 @@ def _record(stats, reason):
     stats[reason] = stats.get(reason, 0) + 1
 
 
-def _support_summary(staged, energy, xp):
+def _support_summary(staged, bounds, xp):
     """Exact DDCS support in an enclosing interval of incident brackets."""
     support = np.any(staged.table.scaled_ddcs_mb_sr != 0, axis=(1, 2))
     if not support.any():
@@ -50,7 +50,6 @@ def _support_summary(staged, energy, xp):
 
     # The actual backend bracket at the extrema encloses every row used by
     # the monotone log(T) search. Include both adjacent incident nodes.
-    bounds = xp.stack((energy.min(), energy.max()))
     _, _, row, _ = _incident_bracket(staged, bounds)
     lo, hi = map(int, row.tolist())
     return f"rows_{lo}_{hi + 1}", int(np.count_nonzero(support[lo : hi + 2]))
@@ -63,9 +62,11 @@ def _support_refusal(comp, staged, covers, energy, xp, stats):
     for element, _ in comp:
         if element not in staged or not covers.get(element, False):
             return f"uncovered:{element}"
+    # One pair of extrema for all elements; no geometry reductions on refusal.
+    bounds = xp.stack((energy.min(), energy.max()))
     nonzero = False
     for element, _ in comp:
-        interval, count = _support_summary(staged[element], energy, xp)
+        interval, count = _support_summary(staged[element], bounds, xp)
         _record(stats, f"support:{element}:{interval}:nonzero={count}")
         nonzero |= count != 0
     return "nonzero_support" if nonzero else None
@@ -127,10 +128,13 @@ def zero_share_spectrum(comp, staged, covers, *, rows, photons, options, xp):
         return None
     reason = _unsupported_reason(options, rows, photons)
     if reason is None:
-        # Establish a finite incident domain before querying its brackets.
-        reason = _domain_refusal(rows, photons, comp, xp)
+        # Validate incident energies before computing their interpolation bounds.
+        if not _safe_arrays((rows[0],), xp):
+            reason = "unsafe_arrays"
     if reason is None:
         reason = _support_refusal(comp, staged, covers, rows[0], xp, stats)
+    if reason is None:
+        reason = _domain_refusal(rows, photons, comp, xp)
     if reason is not None:
         _record(stats, reason)
         return None

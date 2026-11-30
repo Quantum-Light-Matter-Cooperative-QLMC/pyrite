@@ -1037,10 +1037,10 @@ def mc_brem_spectrum(
         else {}
     )
 
-    from ._selection_zero_share import zero_share_spectrum
+    from ._brem_fp64_fused import try_fp64_spectrum
     from .brem_lattice_share import isotropic_shares_of, without_isotropic_share
 
-    zero = zero_share_spectrum(
+    zero = try_fp64_spectrum(
         comp, bremslib_staged, bremslib_covers,
         rows=(seg_E, seg_L, seg_cos_theta, path_start, path_end),
         photons=(E_grid, mu, layer_mu),

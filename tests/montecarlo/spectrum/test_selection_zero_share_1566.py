@@ -151,3 +151,15 @@ def test_coupled_partition_validation_precedes_shortcut(monkeypatch):
             np.zeros(2),
         )
     assert stats["zero_support"] == 1
+
+
+def test_nonzero_support_refuses_before_geometry_checks(monkeypatch):
+    from pyrite.montecarlo.spectrum import _selection_zero_share as shortcut
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("nonzero share must not need geometry admission")
+
+    monkeypatch.setattr(shortcut, "_domain_refusal", unexpected)
+    with zero_share_trial() as stats, selection_share_scope(True):
+        assert _call(ddcs=np.ones((4, 3, 4))) is None
+    assert stats["nonzero_support"] == 1
