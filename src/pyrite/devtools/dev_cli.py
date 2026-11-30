@@ -68,6 +68,7 @@ from pyrite.devtools.test_suites import (
 from pyrite.devtools.test_suites import (
     TEST_SUITE_PATTERNS as TEST_SUITE_PATTERNS,
 )
+from pyrite.devtools.test_suites import online_suite_paths
 from pyrite.devtools.test_suites import (
     test_files_for_suite as test_files_for_suite,
 )
@@ -260,7 +261,10 @@ def cmd_test(args: argparse.Namespace) -> None:
 
 
 def cmd_test_suite(args: argparse.Namespace) -> None:
-    paths = [str(path.relative_to(ROOT)) for path in test_files_for_suite(args.suite)]
+    owned_paths = test_files_for_suite(args.suite)
+    if shard := os.environ.get("PYRITE_ONLINE_TEST_SHARD"):
+        owned_paths = online_suite_paths(args.suite, shard, owned_paths, ROOT)
+    paths = [str(path.relative_to(ROOT)) for path in owned_paths]
     if not paths:
         raise AgentToolingError(f"test suite {args.suite!r} contains no test modules")
     pytest_args = list(getattr(args, "pytest_args", []))

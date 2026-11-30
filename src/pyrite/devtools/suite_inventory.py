@@ -44,6 +44,17 @@ ONLINE_SHARDS = {
     "core": ("core",),
 }
 
+# These modules dominate their JIT-disabled suites in runs 45659021364 and 46052539664.
+# Compiled jobs still use the full primary suite.
+ONLINE_SPLIT_SHARDS = {
+    "transport-selection": ("transport", "montecarlo/transport/test_streamed_selection.py"),
+    "transport-line-grid": ("transport", "montecarlo/transport/test_streamed_line_grid.py"),
+    "runner-selection": (
+        "transport-runner",
+        "montecarlo/runner/test_reflection_selection_spectrum.py",
+    ),
+}
+
 
 def ci_matrices(*, full: bool = False) -> dict:
     """Return PR or full qualification matrices from the same suite inventory."""
@@ -59,6 +70,9 @@ def ci_matrices(*, full: bool = False) -> dict:
     ]
     if remainder:
         shards.append({"shard": "data", "suites": " ".join(remainder)})
+    shards.extend(
+        {"shard": shard, "suites": suite} for shard, (suite, _) in ONLINE_SPLIT_SHARDS.items()
+    )
     return {
         "focused": {
             "suite": [suite for suite in PRIMARY_TEST_SUITE_NAMES if suite != "quantum"],

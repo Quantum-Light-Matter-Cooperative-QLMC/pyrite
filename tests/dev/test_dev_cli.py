@@ -350,9 +350,20 @@ def test_numba_online_shards_run_every_primary_suite_once(dev_module) -> None:
     workflow = yaml.safe_load((dev_module.ROOT / ".github/workflows/ci.yml").read_text())
     job = workflow["jobs"]["numba-online"]
     assert job["strategy"]["matrix"] == "${{ fromJSON(needs.changes.outputs.online_matrix) }}"
-    suites = [s for row in ci_matrices()["online"]["include"] for s in row["suites"].split()]
+    from pyrite.devtools.test_suites import online_suite_paths, test_files_for_suite
 
-    assert sorted(suites) == sorted(dev_module.PRIMARY_TEST_SUITE_NAMES)
+    for suite in dev_module.PRIMARY_TEST_SUITE_NAMES:
+        owned = test_files_for_suite(suite)
+        online = [
+            path
+            for row in ci_matrices()["online"]["include"]
+            if suite in row["suites"].split()
+            for path in online_suite_paths(suite, row["shard"], owned)
+        ]
+        assert sorted(online) == sorted(owned)
+    assert job["env"]["PYRITE_ONLINE_TEST_SHARD"] == "${{ matrix.shard }}"
+    runner = next(step for step in job["steps"] if "PYRITE_TEST_DIAGNOSTICS" in step.get("run", ""))
+    assert "timeout-minutes" in runner
     assert job["env"]["NUMBA_DISABLE_JIT"] == "1"
     upload = next(step for step in job["steps"] if "upload-artifact" in step.get("uses", ""))
     assert upload["if"] == "always()"
