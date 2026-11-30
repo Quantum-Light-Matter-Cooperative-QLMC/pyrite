@@ -201,9 +201,12 @@ class Probe:
 def microbench(cp, probe, repeats):
     rng = np.random.default_rng(1541)
     phases = rng.uniform(-np.pi, np.pi, 512)
-    strengths = rng.normal(size=(2, 512)) + 1j * rng.normal(size=(2, 512))
+    strengths = rng.normal(size=(2, phases.size))
     x = rng.uniform(-np.pi, np.pi, 16)
     rows = []
+    width = es.es_width(1e-12)
+    z, q = np.polynomial.legendre.leggauss(es._QUADRATURE_NODES)
+    weighted_phi = q * np.exp(es._BETA_PER_WIDTH * width * (np.sqrt(1.0 - z * z) - 1))
     for modes in (32, 4096, 4099, 131071):
         coeffs = rng.normal(size=modes) + 1j * rng.normal(size=modes)
         sample = np.unique(np.linspace(0, modes - 1, 24, dtype=int))
@@ -212,14 +215,26 @@ def microbench(cp, probe, repeats):
         for rep in range(repeats):
             probe.reset()
             probe.phase_enabled = True
+            plans = {}
             got1 = es.es_mode_transform(
-                cp.asarray(phases), cp.asarray(strengths), 13, 13 + modes, spread="gather"
+                cp.asarray(phases),
+                cp.asarray(strengths),
+                13,
+                13 + modes,
+                spread="gather",
+                plans=plans,
             )
+            ((_, _, length, _),) = probe.meshes
+            centred = sample - modes // 2
+            denominator = np.cos(np.outer(centred * (np.pi * width / length), z)) @ weighted_phi
+            exact_factors = 2.0 / (width * denominator)
+            factor_rel = peak_error(cp.asnumpy(plans[modes][sample]), exact_factors)
             got2 = cuda.es_mode_evaluate(cp.asarray(coeffs), 13, cp.asarray(x))
             rows.append(
                 {
                     "modes": modes,
                     "rep": rep,
+                    "factor_full_rule_peak_rel": factor_rel,
                     "type1_peak_rel": peak_error(cp.asnumpy(got1[:, sample]), ref1),
                     "type2_l1_rel": float(
                         np.max(np.abs(cp.asnumpy(got2) - ref2)) / np.abs(coeffs).sum()
@@ -321,6 +336,7 @@ def main():
     parser.add_argument("--capture", type=Path, action="append", default=[])
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--cache-mib", type=int, default=32)
+    parser.add_argument("--micro-only", action="store_true")
     args = parser.parse_args()
     if args.repeats < 2 or args.cache_mib < 0:
         parser.error("at least two repetitions and a nonnegative cache budget required")
@@ -346,9 +362,10 @@ def main():
     try:
         with ExitStack() as stack:
             probe.install(stack)
-            record["replay"], spectra = replay(cp, probe, args.capture, args.repeats)
+            if not args.micro_only:
+                record["replay"], spectra = replay(cp, probe, args.capture, args.repeats)
+                np.savez(args.output / f"{args.arm}.npz", **spectra)
             record["micro"] = microbench(cp, probe, args.repeats)
-        np.savez(args.output / f"{args.arm}.npz", **spectra)
     except Exception as exc:
         record["error"] = repr(exc)
         raise
@@ -356,7 +373,11 @@ def main():
         (args.output / f"{args.arm}.json").write_text(json.dumps(record, indent=2) + "\n")
     return int(
         any(
-            not (r["type1_peak_rel"] <= 1e-9 and r["type2_l1_rel"] <= 1e-11)
+            not (
+                r["factor_full_rule_peak_rel"] <= 1e-13
+                and r["type1_peak_rel"] <= 1e-9
+                and r["type2_l1_rel"] <= 1e-11
+            )
             for r in record["micro"]
         )
     )
