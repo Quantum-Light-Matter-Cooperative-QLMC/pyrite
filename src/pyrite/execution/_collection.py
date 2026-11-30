@@ -9,9 +9,9 @@ from .artifacts import (
     CaseArtifactRef,
     CaseArtifactStore,
     DirectionalArtifactRef,
+    _load_directional_payload,
     directional_content_key,
     directional_store,
-    load_directional_result,
 )
 
 
@@ -80,11 +80,10 @@ class ArtifactCollection:
         d_ref = directional_store(self.store).reference(material, d_key)
         if d_ref is None:
             return None
-        resolved_ref = DirectionalArtifactRef(ref, d_ref)
-        load_directional_result(
-            self.store, resolved_ref, material=material, case_key=key, directions=directions
-        )
-        return resolved_ref
+        # The scalar was already validated above. Only the directional half
+        # remains to be checked; do not decode or hash the scalar a second time.
+        _load_directional_payload(self.store, d_ref, material=material, direction_key=d_key)
+        return DirectionalArtifactRef(ref, d_ref)
 
     def deliver(self, unit_index: int) -> bool:
         """Validate before callback; notify at most once per case across retries."""
