@@ -21,6 +21,8 @@ from typing import Any
 
 import numpy as np
 
+from ...._backend import xp
+
 
 @dataclass(frozen=True, slots=True)
 class Prefix:
@@ -182,8 +184,6 @@ def reduce_supported_bins(reduce, e, a, w, edges, inv_width, *, out, method, fou
     if method not in {"auto", "sparse", "tree"}:
         plan = Prefix(n, 0.0, "unsupported_method")
     else:
-        from ...._backend import xp
-
         plan = plan_prefix(e, a, w, edges, stats["relative_mass_tol"], xp=xp)
     _record(stats, plan, n, lines, method)
     if plan.bins == n:
