@@ -58,7 +58,11 @@ def test_brem_scope_and_band_monitor():
         np.testing.assert_array_equal(kept[0], [1])
         assert policy.counts["brem"]["kept_pairs"] == 2
         assert pruning.prune_brem_pieces(*args, np.ones(2), xp=np)[0] is owner
-        assert pruning.prune_brem_pieces(*args, None, xp=np, plasma_eV=1)[0] is owner
+        dielectric = pruning.prune_brem_pieces(*args, None, xp=np, plasma_eV=1)
+        np.testing.assert_array_equal(dielectric[0], [1])
+        assert policy.dielectric_brem_calls == 1
+        assert policy.counts["brem"]["kept_pairs"] == 4
+        assert policy.bypasses == {"brem:electron_band_weights": 1}
     assert pruning.brem_block_size(np.arange(10), None, None) is None
 
 

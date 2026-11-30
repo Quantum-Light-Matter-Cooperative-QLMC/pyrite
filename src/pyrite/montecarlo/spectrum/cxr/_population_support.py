@@ -96,6 +96,23 @@ def _tail_ratio(cut, top, e_hi, q, lower, xp):
     return _SAFETY * upper / lower
 
 
+def _search_prefix(edges, center, high, ratio, top, e_hi, q, lower, relative_mass_tol, xp):
+    """Refine the certified upper bracket with a bounded search."""
+    # Keep a certified upper bracket. A bounded search is adequate: the goal
+    # is saved work, not the exact minimum number of bins.
+    low = max(1, int(xp.searchsorted(edges, xp.asarray(center), side="right")))
+    for _ in range(8):
+        if low >= high:
+            break
+        mid = (low + high) // 2
+        candidate = _tail_ratio(float(edges[mid]), top, e_hi, q, lower, xp)
+        if isfinite(candidate) and 0.0 <= candidate <= relative_mass_tol:
+            high, ratio = mid, candidate
+        else:
+            low = mid + 1
+    return high, ratio
+
+
 def plan_prefix(e, a, w, edges, relative_mass_tol, *, xp=np):
     """Return a common-grid prefix length, or the unchanged full axis.
 
@@ -132,18 +149,9 @@ def plan_prefix(e, a, w, edges, relative_mass_tol, *, xp=np):
     ratio = _tail_ratio(float(edges[high]), top, e_hi, q, lower, xp)
     if not isfinite(ratio) or ratio < 0.0 or ratio > relative_mass_tol:
         return Prefix(n, 0.0, "tail")
-    # Keep a certified upper bracket. A bounded search is adequate: the goal
-    # is saved work, not the exact minimum number of bins.
-    low = max(1, int(xp.searchsorted(edges, xp.asarray(center), side="right")))
-    for _ in range(8):
-        if low >= high:
-            break
-        mid = (low + high) // 2
-        candidate = _tail_ratio(float(edges[mid]), top, e_hi, q, lower, xp)
-        if isfinite(candidate) and 0.0 <= candidate <= relative_mass_tol:
-            high, ratio = mid, candidate
-        else:
-            low = mid + 1
+    high, ratio = _search_prefix(
+        edges, center, high, ratio, top, e_hi, q, lower, relative_mass_tol, xp
+    )
     if high >= n:
         return full
     return Prefix(high, ratio, "pruned")

@@ -22,7 +22,7 @@ from ...materials.attenuation import (
 from ...materials.crystal import ALPHA_FS
 from ..eedl_ionization import eedl_path
 from ..transport import TRANSPORT_ELEMENTS
-from ._escape_pruning import brem_block_size, prune_brem_pieces
+from ._escape_pruning import brem_block_size, prune_brem_pieces, stage_brem_before_pruning
 from ._ordered_bincount import ordered_bincount
 from .brem_bremslib import (
     _FP32_CELL_UNIT_CM2,
@@ -974,10 +974,8 @@ def mc_brem_spectrum(
         _validate_groove_escape_direction(n_hat, groove)
 
     E_grid = xp.asarray(E_grid_eV, dtype=REAL)
-    # (NE,) [1/Ang], single-slab fallback. EPDL covers 1 eV - 100 GeV; a node
-    # outside it fails closed rather than escaping with unit transmission.
+    # EPDL coverage is fail-closed: invalid attenuation cannot escape with unit transmission.
     mu = _finite_mu_or_raise(_mu_total_inv_ang(comp, E_grid), E_grid, "mc_brem_spectrum E_grid_eV")
-    # Precompute each absorber layer's mu on this photon block.
     layer_mu = []
     if layers is not None:
         layer_mu = [
@@ -986,7 +984,6 @@ def mc_brem_spectrum(
         ]
 
     seg_elec_id = xp.asarray(segments["elec_id"])
-    # Reuse one known-size integer index for all segment arrays.
     brem_idx = xp.flatnonzero(seg_elec_id < Ne)
 
     seg_L = xp.asarray(segments["L_ang"], dtype=REAL)[brem_idx]
@@ -997,6 +994,16 @@ def mc_brem_spectrum(
     seg_E = xp.asarray(segments[E_field], dtype=REAL)[brem_idx]
     owner, fraction, path_start, path_end = segment_escape_paths(
         segments, brem_idx, n_hat, layers=layers, groove=groove, xp=xp
+    )
+    # Validate all emitting pieces before pruning (including strict dielectric coverage).
+    bremslib_staged, bremslib_covers = stage_brem_before_pruning(
+        stage_bremslib_elements,
+        cross_section_model,
+        comp,
+        supplied_bremslib,
+        seg_E,
+        owner,
+        plasma_eV,
     )
     owner, fraction, path_start, path_end = prune_brem_pieces(
         owner,
@@ -1017,15 +1024,8 @@ def mc_brem_spectrum(
     from .channeling_flux import flux_scaled_length
 
     seg_L = flux_scaled_length(segments, seg_L, brem_idx[owner])
-    # BremsLib keeps EEDL staged too: it is the isotropic fallback for an
-    # element without a table and for segments outside a table's energy range.
-    bremslib_staged: dict = {}
-    bremslib_covers: dict[str, bool] = {}
     seg_cos_theta: Any = None  # BremsLib only
     if cross_section_model == "bremslib":
-        bremslib_staged, bremslib_covers = stage_bremslib_elements(
-            comp, supplied_bremslib, seg_E, strict=bool(plasma_eV)
-        )
         v_hat = xp.asarray(segments["v_hat"], dtype=xp.float64)[brem_idx][owner]
         nx, ny, nz = np.asarray(n_hat, dtype=np.float64).tolist()  # not gemv: #1253
         seg_cos_theta = v_hat[:, 0] * nx + v_hat[:, 1] * ny + v_hat[:, 2] * nz

@@ -23,6 +23,11 @@ class EscapePruning:
     photon_block: int | None
     characteristic_group: int | None
     counts: dict[str, dict[str, int]] = field(default_factory=dict)
+    bypasses: dict[str, int] = field(default_factory=dict)
+    dielectric_brem_calls: int = 0
+
+    def bypass(self, reason: str) -> None:
+        self.bypasses[reason] = self.bypasses.get(reason, 0) + 1
 
     def record(self, family: str, before: int, after: int, energies: int = 1) -> None:
         row = self.counts.setdefault(
@@ -91,12 +96,29 @@ def brem_block_size(grid, existing, electron_band_weights):
     return policy.photon_block if existing is None else min(existing, policy.photon_block)
 
 
+def stage_brem_before_pruning(stage, model, comp, tables, energy, owner, plasma_eV):
+    """Validate and stage BremsLib against all original emitting pieces.
+
+    Pruning must not hide missing tables or incident energies outside the
+    strict dielectric transport coverage, even if every piece is opaque.
+    """
+    if model != "bremslib":
+        return {}, {}
+    return stage(comp, tables, energy[owner], strict=bool(plasma_eV))
+
+
 def prune_brem_pieces(
     owner, fraction, start, end, mu, layer_mu, electron_band_weights, *, xp, plasma_eV=0.0
 ):
     policy = _ACTIVE.get()
-    if policy is None or electron_band_weights is not None or plasma_eV:
+    if policy is None:
         return owner, fraction, start, end
+    if electron_band_weights is not None:
+        policy.bypass("brem:electron_band_weights")
+        return owner, fraction, start, end
+    # Dielectric suppression multiplies the nonnegative source by a factor
+    # in [0, 1]; the escape bound is unchanged. Coverage was checked first.
+    policy.dielectric_brem_calls += int(bool(plasma_eV))
     coeff = xp.stack(layer_mu, axis=0) if layer_mu else mu[None, :]
     keep = xp.flatnonzero(piece_keep(start, end, coeff, policy.threshold, xp=xp))
     policy.record("brem", int(owner.size), int(keep.size), int(mu.size))
@@ -149,6 +171,7 @@ def _cxr_policy(st) -> EscapePruning | None:
         or req.components
         or any(key in audit for key in ("collect", "mass_only", "attribute"))
     ):
+        policy.bypass("cxr:coherent_temporal_components_or_audit")
         return None
     return policy
 
