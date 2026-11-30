@@ -196,12 +196,12 @@ def _route_refusal(comp, staged, covers, rows, options, xp):
     return None
 
 
-def _launch_tile(xp, table, rows, photons, out, density, plasma, q):
+def _launch_tile(xp, table, rows, photons, out, density, plasma, q, first):
     from .brem_bremslib import bremslib_segment_state
 
     energy, length, cosine, start, end = rows
     grid, mu = photons
-    state = bremslib_segment_state(table, energy, cosine)
+    state = bremslib_segment_state(table, energy, cosine, bracket_slot=first)
 
     def contiguous(value):
         return xp.ascontiguousarray(value, dtype=xp.float64)
@@ -235,7 +235,9 @@ def _score(xp, comp, staged, rows, photons, options, stats, q):
             stop = first + stats["row_tile"]
             tile = tuple(a[first:stop] for a in rows)
             target = out if q is None else out[first:stop]
-            _launch_tile(xp, staged[element], tile, (grid, mu_by_layer), target, density, plasma, q)
+            _launch_tile(
+                xp, staged[element], tile, (grid, mu_by_layer), target, density, plasma, q, first
+            )
             stats["launches"] += 1
             stats[counter] += 1
             stats["scored_rows"] += int(tile[0].size)

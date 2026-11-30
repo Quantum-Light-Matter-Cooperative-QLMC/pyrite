@@ -483,6 +483,11 @@ class SelectionContinuum:
         self._parts = parts
         self._tables = _case_bremslib_tables(case)
         self._background: dict = {}
+        from ..spectrum._selection_setup_reuse import new_selection_cache
+
+        self._setup_cache = new_selection_cache(
+            segments, parts=parts, groove=groove, abs_layers=abs_layers
+        )
 
     def applies(self, layer: int | None) -> bool:
         """Whether ``layer``'s continuum is corrected, so its shells net out a share."""
@@ -497,6 +502,7 @@ class SelectionContinuum:
     def _yield(self, layer, tables, tabled_only):
         from functools import partial
 
+        from ..spectrum._selection_setup_reuse import selection_setup_scope
         from .part_map import map_parts
 
         segments, n_hat, abs_layers, groove, Ne = self._scene
@@ -519,8 +525,9 @@ class SelectionContinuum:
         parts = (lambda: [segments]) if self._parts is None else self._parts
         total = 0.0
         # In process, or on the workers holding the parts; summed in part order.
-        for value in map_parts(parts, score):
-            total += value
+        with selection_setup_scope(self._setup_cache):
+            for value in map_parts(parts, score):
+                total += value
         return total
 
     def background(self, layer: int | None) -> float:
