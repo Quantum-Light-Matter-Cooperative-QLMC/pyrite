@@ -301,6 +301,22 @@ def directional_store(store: CaseArtifactStore) -> CaseArtifactStore:
     return CaseArtifactStore(store.root / ".directional")
 
 
+def _load_directional_payload(
+    store: CaseArtifactStore,
+    ref: CaseArtifactRef,
+    *,
+    material: str,
+    direction_key: str,
+) -> dict[str, Any]:
+    """Validate and decode only the directional half of a committed result."""
+    directional = directional_store(store).load(
+        ref, expected_material=material, expected_content_key=direction_key
+    )
+    if set(directional) != {"directional"} or not isinstance(directional["directional"], dict):
+        raise ArtifactIntegrityError("invalid directional artifact payload")
+    return directional
+
+
 def load_directional_result(
     store: CaseArtifactStore,
     ref: DirectionalArtifactRef,
@@ -312,11 +328,9 @@ def load_directional_result(
     """Return a fresh ordinary runner output for the coordinator callback."""
     scalar = store.load(ref.scalar, expected_material=material, expected_content_key=case_key)
     direction_key = directional_content_key(case_key, directions)
-    directional = directional_store(store).load(
-        ref.directional, expected_material=material, expected_content_key=direction_key
+    directional = _load_directional_payload(
+        store, ref.directional, material=material, direction_key=direction_key
     )
-    if set(directional) != {"directional"} or not isinstance(directional["directional"], dict):
-        raise ArtifactIntegrityError("invalid directional artifact payload")
     return {**scalar, **directional}
 
 

@@ -182,11 +182,6 @@
       "cc": 27
     },
     {
-      "path": "src/pyrite/execution/slurm_worker.py",
-      "name": "execute_unit",
-      "cc": 25
-    },
-    {
       "path": "src/pyrite/instrument/acquisition.py",
       "name": "AcquisitionBatch.__post_init__",
       "cc": 27
