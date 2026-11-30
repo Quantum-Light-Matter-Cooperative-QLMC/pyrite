@@ -299,6 +299,15 @@ So the two spreaders form the same (source, point, $\phi$) terms. Only FP64 roun
 
 On the `_long_flights` fixture, the CPU spectrum differs from the exact dense route by at most 5.0e-6 of its peak, and yield by 4.4e-7. A 250k-line, 400k-bin synthetic flush takes 4.1 s on one laptop core; the dense evaluator would need 1e11 sinc evaluations.
 
+The host type-1 mesh is already a power of two. The cutoff partition
+returns rectangles with $2^b$ modes. A rectangle needs at least 32 modes
+to use the host NUFFT, and the ES kernel width is at most 16, so its fine
+mesh has exactly $2^{b+1}$ points. QLMC jobs 16414 and 16419 confirmed
+that FFT-friendly padding changes no mesh lengths in the frozen MoS₂
+and HOPG flushes. Prime-heavy raw transforms bypass the rectangle
+partition and can benefit from padding.
+[Host measurements](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1540)
+
 Fresh-context read-only verification of host port `5c301b0bf` (2026-11-16)
 independently recovered the triangle support, phase convention, ES
 shift/deconvolution, FFT normalization, mode folding and disjoint broad split
@@ -960,6 +969,14 @@ candidate error at the sampled exact bin means was
 $4.91\times10^{-7}$ of peak. Uniform-axis scoring uses its folded inverse
 FFT directly. The type-1 device routes continue to use their baseline
 mesh lengths.
+
+Job 16429 compared the implementation against unpadded synthesis using
+the five #1143 scenes, 64 histories per scene, and uniform and segmented
+axes. All ten comparisons met the existing spectral margins. The largest
+segmented spectrum change was $8.95\times10^{-9}$ of peak. Median warm
+segmented MoS₂-on-Si scoring took 14.499 → 10.660 s, and uniform scoring
+took 8.789 → 8.793 s. The over-cap replay and the direct-mode and exact-bin
+checks passed on the same device.
 
 `fourier-auto-v15` identifies the ROCm type-2 mesh change. See the
 [qualification runs](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1541)
