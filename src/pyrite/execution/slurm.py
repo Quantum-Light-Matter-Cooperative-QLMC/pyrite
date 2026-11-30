@@ -23,13 +23,10 @@ from pathlib import Path
 from threading import Event, Lock
 from typing import Any
 
+from ._collection import ArtifactCollection
 from .artifacts import (
-    CaseArtifactRef,
     CaseArtifactStore,
-    DirectionalArtifactRef,
     directional_content_key,
-    directional_store,
-    load_directional_result,
     require_coordinator_store,
 )
 from .inspection import run_provenance
@@ -629,7 +626,7 @@ class SlurmArrayExecutor:
                         "phase": "slurm_progress",
                         "case": None,
                         "in_flight_case_count": collection.in_flight,
-                        "completed_work_units": len(collection.succeeded),
+                        "completed_work_units": collection.completed_units,
                         "total_work_units": collection.unit_count,
                     }
                 )
@@ -641,92 +638,13 @@ class SlurmArrayExecutor:
                 self._active_job_id = None
 
 
-class _StagedCollection:
-    """Per-execution artifact and delivery state, independent of scheduler polling."""
-
-    def __init__(
-        self,
-        store: CaseArtifactStore,
-        cases: Sequence[Any],
-        expected_keys: list[str],
-        cases_per_task: int,
-        unit_count: int,
-        *,
-        callback: Any,
-        expected_directions: Any,
-        keep_results: bool,
-    ) -> None:
-        self.store = store
-        self.cases = cases
-        self.expected_keys = expected_keys
-        self.cases_per_task = cases_per_task
-        self.unit_count = unit_count
-        self.callback = callback
-        self.expected_directions = expected_directions
-        self.keep_results = keep_results
-        self.results: list[Any] = [None] * len(cases)
-        self.delivered: set[int] = set()
-        self.succeeded: set[int] = set()
-        self.failures: dict[int, str] = {}
-
-    @property
-    def in_flight(self) -> int:
-        return len(self.results) - len(self.delivered)
-
-    @property
-    def complete(self) -> bool:
-        return len(self.succeeded) == self.unit_count
-
-    def pending_units(self) -> list[int]:
-        return [unit for unit in range(self.unit_count) if unit not in self.succeeded]
+class _StagedCollection(ArtifactCollection):
+    """SLURM-specific report errors and terminal-array recovery."""
 
     def problems(self) -> str:
         return "; ".join(
             self.failures.get(i, f"incomplete tasks [{i}]") for i in self.pending_units()
         )
-
-    def _validated_reference(self, index: int) -> CaseArtifactRef | DirectionalArtifactRef | None:
-        key = self.expected_keys[index]
-        material = self.cases[index]["crystal"]
-        ref = self.store.reference(material, key)
-        if ref is None:
-            return None
-        # Worker status alone is never sufficient proof. Validate scalar even
-        # when a requested directional artifact has not yet arrived.
-        self.store.load(ref, expected_material=material, expected_content_key=key)
-        if self.expected_directions is None or self.expected_directions[index] is None:
-            return ref
-        directions = self.expected_directions[index]
-        d_key = directional_content_key(key, directions)
-        d_ref = directional_store(self.store).reference(material, d_key)
-        if d_ref is None:
-            return None
-        resolved_ref = DirectionalArtifactRef(ref, d_ref)
-        load_directional_result(
-            self.store, resolved_ref, material=material, case_key=key, directions=directions
-        )
-        return resolved_ref
-
-    def deliver(self, unit_index: int) -> bool:
-        """Validate before callback; notify at most once per case across retries."""
-        start = unit_index * self.cases_per_task
-        stop = min(start + self.cases_per_task, len(self.results))
-        for index in range(start, stop):
-            if index in self.delivered:
-                continue
-            ref = self._validated_reference(index)
-            if ref is None:
-                continue
-            if self.callback is not None:
-                self.callback(index, self.cases[index], ref)
-            if self.keep_results:
-                self.results[index] = ref
-            self.delivered.add(index)
-        complete = all(i in self.delivered for i in range(start, stop))
-        if complete:
-            self.succeeded.add(unit_index)
-            self.failures.pop(unit_index, None)
-        return complete
 
     def record_report(self, unit_index: int, status: dict[str, Any]) -> None:
         if self.deliver(unit_index):

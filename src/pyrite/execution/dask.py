@@ -19,13 +19,12 @@ from threading import Event, Lock
 from typing import Any, Literal
 
 from . import _dask_slurm
+from ._collection import ArtifactCollection
 from ._memory import local_worker_memory
 from .artifacts import (
     CaseArtifactStore,
-    DirectionalArtifactRef,
     directional_content_key,
     directional_store,
-    load_directional_result,
     require_coordinator_store,
 )
 from .inspection import run_provenance
@@ -574,81 +573,49 @@ class DaskExecutor:
         options: Mapping[str, Any],
     ) -> list[Any]:
         """Submit pending units and deliver verified artifacts, including partial successes."""
-        cfg = self.config
-        n = len(cases)
-        results: list[Any] = [None] * n
-        delivered: set[int] = set()
-        pending = dict.fromkeys(range(unit_count))
-        errors: dict[int, str] = {}
+        collection = ArtifactCollection(
+            self.store,
+            cases,
+            keys,
+            self.config.cases_per_task,
+            unit_count,
+            callback=callback,
+            expected_directions=expected_directions,
+            keep_results=options.get("keep_results", True),
+        )
         on_activity = options.get("on_activity")
         # Dask resource constraints are *in addition* to actual device
         # visibility/affinity; GPU scheduling requires explicit annotations.
         dask_resources = {"GPU": self.resources.gpu_count} if self.resources.gpu_count else {}
 
-        def deliver(unit: int) -> None:
-            start = unit * cfg.cases_per_task
-            stop = min(start + cfg.cases_per_task, n)
-            for index in range(start, stop):
-                if index in delivered:
-                    continue
-                case = cases[index]
-                ref = self.store.reference(case["crystal"], keys[index])
-                if ref is None:
-                    continue
-                self.store.load(
-                    ref, expected_material=case["crystal"], expected_content_key=keys[index]
-                )
-                resolved_ref = ref
-                if expected_directions[index] is not None:
-                    dkey = directional_content_key(keys[index], expected_directions[index])
-                    dref = directional_store(self.store).reference(case["crystal"], dkey)
-                    if dref is None:
-                        continue
-                    resolved_ref = DirectionalArtifactRef(ref, dref)
-                    load_directional_result(
-                        self.store,
-                        resolved_ref,
-                        material=case["crystal"],
-                        case_key=keys[index],
-                        directions=expected_directions[index],
-                    )
-                if callback is not None:
-                    callback(index, case, resolved_ref)
-                if options.get("keep_results", True):
-                    results[index] = resolved_ref
-                delivered.add(index)
-            if all(i in delivered for i in range(start, stop)):
-                del pending[unit]
-                errors.pop(unit, None)
-
         for attempt in range(1, self.retry_policy.max_attempts + 1):
             if self._cancelled.is_set():
                 break
             with closing(
-                self._completed_units(run_dir, list(pending), dask_resources)
+                self._completed_units(run_dir, collection.pending_units(), dask_resources)
             ) as completed:
                 for unit, fut in completed:
                     try:
                         fut.result()
                     except Exception as exc:
-                        errors[unit] = f"work unit {unit}: {type(exc).__name__}: {exc}"
+                        collection.failures[unit] = f"work unit {unit}: {type(exc).__name__}: {exc}"
                     # Even a worker that failed before returning may have
                     # published valid case artifacts on shared disk.
-                    deliver(unit)
+                    collection.deliver(unit)
                     if on_activity is not None:
                         on_activity(
                             {
                                 "phase": "dask_progress",
                                 "case": None,
-                                "completed_work_units": unit_count - len(pending),
+                                "completed_work_units": collection.completed_units,
                                 "total_work_units": unit_count,
-                                "in_flight_case_count": n - len(delivered),
+                                "in_flight_case_count": collection.in_flight,
                                 "attempt": attempt,
                             }
                         )
-            for unit in tuple(pending):
-                deliver(unit)
-            if self._cancelled.is_set() or not pending:
+            for unit in collection.pending_units():
+                collection.deliver(unit)
+            if self._cancelled.is_set() or collection.complete:
                 break
             if on_activity is not None and attempt < self.retry_policy.max_attempts:
                 on_activity(
@@ -656,13 +623,17 @@ class DaskExecutor:
                         "phase": "dask_retry",
                         "case": None,
                         "attempt": attempt + 1,
-                        "pending_work_units": list(pending),
+                        "pending_work_units": collection.pending_units(),
                     }
                 )
         if self._cancelled.is_set():
-            raise RuntimeError(f"Dask execution cancelled; {len(delivered)}/{n} cases committed")
-        if pending:
-            raise RuntimeError(f"Dask exhausted retries: {list(pending)}; errors={errors}")
+            raise RuntimeError(
+                f"Dask execution cancelled; {len(collection.delivered)}/{len(cases)} cases committed"
+            )
+        if not collection.complete:
+            raise RuntimeError(
+                f"Dask exhausted retries: {collection.pending_units()}; errors={collection.failures}"
+            )
         if on_activity is not None:
             on_activity({"phase": "idle", "case": None, "in_flight_case_count": 0})
-        return results
+        return collection.results
