@@ -9,7 +9,8 @@ Transport runs once. Every arm rescored the same frozen segments, native
 BremsLib photon grid and selected continuum case through the production
 adapter, under ``fp64_fused_trial`` with one block size, row tile, blocks per
 photon node (spectrum) or node chunks per row (band). The reference arm is the
-current fused reducer (128 threads, 65536-row tiles, no split); a portable
+pre-#1575 fused geometry (128 threads, 65536-row tiles, no split, per-cell
+divisions; production now uses eight band chunks and reciprocals); a portable
 arm prices the original scorer. Arms alternate with matched reference calls,
 reversing order on odd repeats. Each arm is also replayed once to check
 bitwise same-route determinism. Measurement record only; no default verdict.
@@ -221,7 +222,7 @@ def main():
         nargs="+",
         choices=("exact", "reciprocal"),
         default=["exact"],
-        help="reciprocal: trial-only precomputed reciprocals instead of per-cell divisions",
+        help="exact: per-cell divisions (pre-#1575 reference); reciprocal: production precomputed reciprocals",
     )
     parser.add_argument("--reps", type=int, default=3)
     args = parser.parse_args()

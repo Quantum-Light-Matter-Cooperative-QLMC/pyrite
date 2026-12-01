@@ -267,10 +267,13 @@ photon quadrature for one segment; FP64 primary sums avoid accumulating
 roundoff over long histories. Benchmark controls also compare FP64 photon
 partials and FP32 primary sums without changing the source-table model identity.
 Generation v3 (#1575) applies to the global-FP64 GPU reducer as well: each band
-row sums its photon nodes in eight fixed chunks that a second kernel adds in
-order, and cells multiply by precomputed reciprocals of the nominal
-reduced-energy widths and photon energies instead of dividing. Results differ
-from v2 by at most about 2e-14 relative and replay bitwise on one route.
+row sums the nonzero-weight photon nodes below its kinematic limit in up to
+eight chunks that a second kernel adds in order, and cells multiply by
+precomputed reciprocals of the nominal reduced-energy widths and photon
+energies instead of dividing. Results differ from v2 by at most about 2e-14
+relative and replay bitwise on one route. The reciprocal arithmetic also moves
+fixed-count and CXR-only bremsstrahlung spectra by the same rounding amount;
+those identities omit the marker and do not change.
 
 ## External backgrounds
 
