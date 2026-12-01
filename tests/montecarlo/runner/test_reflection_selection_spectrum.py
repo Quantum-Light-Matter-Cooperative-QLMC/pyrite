@@ -9,6 +9,7 @@ from os import environ
 import numpy as np
 import pytest
 
+from pyrite._backend import xp
 from pyrite.campaign.sweep import BeamSpec, Sweep, build_cases
 from pyrite.detectors import EnergyBins
 from pyrite.materials.crystal import dominant_reflections
@@ -434,7 +435,12 @@ def test_row_budget_binds_before_the_history_cap(monkeypatch, k):
     monkeypatch.setattr(reflection_cutoff, "SELECTION_HISTORIES", k)
     capped = runner._spectrum_case(selected, tp)
     assert record["radiators"] == capped["reflection_selection"]["radiators"]
-    np.testing.assert_array_equal(out["spec"], capped["spec"])
+    if getattr(xp, "__name__", "") == "numpy":
+        np.testing.assert_array_equal(out["spec"], capped["spec"])
+    else:
+        # Device reductions accumulate with atomics, so equal lines can
+        # round apart by an ulp per bin from run to run.
+        np.testing.assert_allclose(out["spec"], capped["spec"], rtol=SELECTED_RTOL, atol=0)
 
 
 def test_row_budget_prefix_counts_whole_electrons():

@@ -12,7 +12,7 @@ Validation: reflection-yield-tolerance-selector
 import numpy as np
 import pytest
 
-from pyrite._backend import _to_cpu
+from pyrite._backend import _to_cpu, xp
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner import reflection_cutoff
 from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed, streaming_refusal
@@ -241,8 +241,20 @@ def test_held_prefix_is_scored_block_by_block_on_host(automatic, retained, monke
 
     downloads = []
     monkeypatch.setattr(block_transport, "merge_electron_blocks", no_merge)
-    monkeypatch.setattr("pyrite._backend.is_device_array", lambda value: hasattr(value, "shape"))
-    monkeypatch.setattr(recovery, "_host_block", lambda block: downloads.append(1) or dict(block))
+    if getattr(xp, "__name__", "") == "cupy":
+        # Real device blocks: count the genuine downloads.
+        host_block = recovery._host_block
+        monkeypatch.setattr(
+            recovery, "_host_block", lambda block: downloads.append(1) or host_block(block)
+        )
+    else:
+        # Host blocks stand in for device blocks; a download is then a copy.
+        monkeypatch.setattr(
+            "pyrite._backend.is_device_array", lambda value: hasattr(value, "shape")
+        )
+        monkeypatch.setattr(
+            recovery, "_host_block", lambda block: downloads.append(1) or dict(block)
+        )
 
     streamed = run_case_streamed(automatic, 1, transport_core="per-electron")
 
