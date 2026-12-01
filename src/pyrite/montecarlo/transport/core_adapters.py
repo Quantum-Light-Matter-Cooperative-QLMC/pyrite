@@ -25,7 +25,7 @@ def adapt_cpu_transport_core(body, *, per_electron, lut, grooved, cone_split, mi
     """Expose the existing lockstep/per-electron/LUT/split kernel signatures."""
     if per_electron and lut:
 
-        @njit(cache=True)
+        @njit(cache=True, nogil=True)
         def core(
             run,
             control,
@@ -55,7 +55,7 @@ def adapt_cpu_transport_core(body, *, per_electron, lut, grooved, cone_split, mi
             )
     elif per_electron and mixed:
 
-        @njit(cache=True)
+        @njit(cache=True, nogil=True)
         def core(
             run,
             control,
@@ -90,7 +90,7 @@ def adapt_cpu_transport_core(body, *, per_electron, lut, grooved, cone_split, mi
             )
     elif per_electron and cone_split:
 
-        @njit(cache=True)
+        @njit(cache=True, nogil=True)
         def core(
             run,
             control,
@@ -124,7 +124,7 @@ def adapt_cpu_transport_core(body, *, per_electron, lut, grooved, cone_split, mi
             )
     elif per_electron and grooved:
 
-        @njit(cache=True)
+        @njit(cache=True, nogil=True)
         def core(
             run,
             control,
@@ -159,7 +159,7 @@ def adapt_cpu_transport_core(body, *, per_electron, lut, grooved, cone_split, mi
             )
     elif per_electron:
 
-        @njit(cache=True)
+        @njit(cache=True, nogil=True)
         def core(
             run,
             control,
@@ -191,7 +191,7 @@ def adapt_cpu_transport_core(body, *, per_electron, lut, grooved, cone_split, mi
             )
     elif grooved:
 
-        @njit(cache=True)
+        @njit(cache=True, nogil=True)
         def core(Ne, rng, control, geometry, groove, materials, mott, state, segments, straggling):
             return body(
                 Ne,
@@ -210,7 +210,7 @@ def adapt_cpu_transport_core(body, *, per_electron, lut, grooved, cone_split, mi
             )
     elif lut:
 
-        @njit(cache=True)
+        @njit(cache=True, nogil=True)
         def core(
             Ne,
             rng,
@@ -240,7 +240,7 @@ def adapt_cpu_transport_core(body, *, per_electron, lut, grooved, cone_split, mi
             )
     else:
 
-        @njit(cache=True)
+        @njit(cache=True, nogil=True)
         def core(
             Ne,
             rng,
