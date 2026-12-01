@@ -181,8 +181,9 @@ def test_load_reads_schema_version_1_hdf5_fixture():
 
 def test_encoding_cost_per_record_stays_bounded(tmp_path):
     """Regression guard for the 26-minute pull. The bounds are ~2x the measured
-    cost of this store and ~10x below version 1's, so machine noise passes and a
-    return to per-leaf objects (which was ~90 kB and ~15 ms per record) fails."""
+    cost of this store and below version 1's, so a return to per-leaf objects
+    fails. CPU time avoids charging the test for parallel CI scheduling delays;
+    the size bound also guards the object proliferation that made pulls slow."""
     rng = np.random.default_rng(0)
     energies = (20.0, 30.0, 40.0)
     grids = {e: np.linspace(1.0, e, 900) for e in energies}
@@ -200,12 +201,12 @@ def test_encoding_cost_per_record_stays_bounded(tmp_path):
     n_records = 60 * len(energies)
 
     path = tmp_path / "census.pkl"
-    started = time.perf_counter()
+    started = time.process_time()
     ckio.dump(store, str(path))
-    write_seconds = time.perf_counter() - started
-    started = time.perf_counter()
+    write_seconds = time.process_time() - started
+    started = time.process_time()
     loaded = ckio.load(str(path))
-    read_seconds = time.perf_counter() - started
+    read_seconds = time.process_time() - started
 
     assert loaded["cfg_000"][30.0]["case"]["k1"] == 0.5
     assert path.stat().st_size / n_records < 16_000
