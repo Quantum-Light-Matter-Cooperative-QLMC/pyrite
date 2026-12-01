@@ -18,9 +18,16 @@ _TRIAL: ContextVar[dict | None] = ContextVar("brem_fp64_fused_trial", default=No
 _OBSERVE: ContextVar[dict | None] = ContextVar("brem_fp64_fused_observe", default=None)
 _ROW_TILE = 65536
 _THREADS = 128
-_MIN_CELLS = 1_000_000
+# #1575 crossover (v3 kernel, CUDA 16752 / ROCm 16753): fused spectrum calls
+# match or beat portable at every measured size, so the floor only skips
+# sub-millisecond calls; band calls lose below ~1000 rows on CUDA and ~250 on
+# ROCm, where staging and the ordered reduction dominate.
+_MIN_CELLS = 250_000
+_BAND_MIN_CELLS = 1_000_000
 #: ``PYRITE_BREM_FP64_FUSED`` values; ``auto`` (the default) dispatches eligible calls.
 FUSED_MODES = ("auto", "portable")
+_BAND_MIN_ROWS_CUDA = 1024
+_BAND_MIN_ROWS_ROCM = 256
 # #1575: eight photon-node chunks per band row and precomputed reciprocals are
 # the production FP64 route (1.1-1.3x on CUDA and ROCm, <2e-14 relative).
 _BAND_CHUNKS = 8
@@ -89,10 +96,10 @@ def _production_stats():
 
 
 def _production_limits(*, hip, band):
-    """Provisional thresholds calibrated per invocation, not per population."""
+    """Per-call (minimum rows, minimum cells) for production fusion."""
     if not band:
         return 0, _MIN_CELLS
-    return (1024, _MIN_CELLS) if hip else (4096, 5_000_000)
+    return (_BAND_MIN_ROWS_ROCM if hip else _BAND_MIN_ROWS_CUDA), _BAND_MIN_CELLS
 
 
 def _early_dispatch_refusal(rows, grid, band, row_ids, stats, xp, *, production, workload=None):
