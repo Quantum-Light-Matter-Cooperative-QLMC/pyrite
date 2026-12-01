@@ -13,9 +13,9 @@ its PSS, on the workstation and on the remote box, and with adaptive history
 counts (2.2x against 2.4x at half the PSS). On other case families they
 do not. Planar channeling scales only 1.8x on threads against 3.75x on
 processes, because its time is Python-level work under the GIL. The layered
-MoS2-on-Si case reaches 1.5-1.7x on either arm. Pure transport does not
-scale on threads until its kernels release the GIL (#1458). The memory benefit
-is real but family-dependent. A thread executor would have to be opt-in per
+MoS2-on-Si case reaches 1.5-1.7x on either arm. Pure transport scales on
+threads when the CPU entry points release the GIL (#1458, measured below).
+The memory benefit is family-dependent. A thread executor would have to be opt-in per
 workload, with the blockers below fixed and a separate reviewed plan. Digests
 equalled serial in every arm. No executor, default, tolerance, seed semantics
 or checkpoint format changed.
@@ -172,12 +172,13 @@ include the realized counts and stop reasons, equalled serial in every arm.
 
 ## Kernels, `prange` and SVML
 
-**GIL.** There are 143 `@njit` decorators in `src/pyrite` (an earlier count of 230
-also matched CuPy `@jit.rawkernel` GPU kernels, which are not Numba). Only 3 declare `nogil=True`
+**GIL.** The #1423 baseline had 143 `@njit` decorators. An earlier count of
+230 also included CuPy `@jit.rawkernel` GPU kernels. Three Numba decorators
+declared `nogil=True`
 (`spectrum/_population_tail.py:23`, `transport/kinematics.py:281`,
-`spectrum/cxr/_fourier_host.py:62`); 12 are `parallel=True`. The per-electron
+`spectrum/cxr/_fourier_host.py:62`); 12 were `parallel=True`. The per-electron
 entry points that Python calls (`core` in `transport/core_adapters.py:160`, and
-its grooved, LUT, cone-split and mixed siblings) are `@njit(cache=True)` and hold
+its grooved, LUT, cone-split and mixed siblings) used `@njit(cache=True)` and held
 the GIL for the whole batch. The #1432 report states the same ("no explicit
 `nogil`; wrapper GIL overlap is unmeasured"); the transport table above is that
 measurement. Numba compilation does not imply `nogil`, and #1432 judges a
@@ -207,6 +208,99 @@ run-to-run determinism at a fixed thread count, which concurrent cases with one
 Numba thread each preserve. This audit's earlier single-kernel microbenchmark
 is kept with its evidence in `~/dev/pyrite-benches/issue-1423/svml/`.
 
+### CPU transport entry-point ownership (#1458)
+
+`adapt_cpu_transport_core` wraps one compiled body in eight Python-callable
+signatures. The host pass constructs the entry state and row buffers for each
+transport run. Per-electron batching owns its scratch rows, segment counts,
+exit codes and replay snapshots. Lockstep uses a generator created from the
+run's seed in `host_pass.py`. Per-electron draws use the run's stream keys and
+counters allocated inside the kernel. The CPU path copies caller-supplied secondary
+launch positions, directions and energies before mutating them.
+
+| Adapter | Writable arguments |
+|---|---|
+| Lockstep exact | Electron state, segment rows and straggling output. Exact collision variants can also write hard-inelastic and radiative event columns. |
+| Lockstep LUT | Electron state, segment rows and straggling output. The shell variant can also write hard-inelastic columns. |
+| Lockstep grooved | Electron state, segment rows, straggling output and vacuum rows. |
+| Per-electron exact | Electron state, batch rows, straggling output, segment counts and exit codes. The exact collision variants can add hard-inelastic and radiative event columns. |
+| Per-electron LUT | Electron state, batch rows, straggling output, segment counts and exit codes. The shell variant can add hard-inelastic columns. |
+| Per-electron grooved | Electron state, batch rows, straggling output, segment counts, exit codes, vacuum rows and vacuum counts. |
+| Per-electron cone split | Exact per-electron outputs plus the split counters, kill flags and weighted copy rows allocated by `ConeSplit.core_args`. |
+| Per-electron mixed elastic | Exact per-electron outputs. Hinge positions, step lengths and hazard bounds are scratch arrays allocated inside the kernel. |
+
+Electron state comprises the live mask, flight clock, position, direction and
+energy. Cutoffs, geometry, material and scattering tables, LUTs, shell and
+radiative tables, and RNG keys are read-only to the compiled body. Optical
+depths, flight and substep IDs, draw and surface counters, and rate and
+cutoff scratch arrays are local to the invocation. The dispatchers share
+compiled code and specialization flags. The compiled body writes no mutable
+module globals. The zero-capacity vacuum arrays have no writable rows.
+Concurrent calls require separately owned writable buffers and a common
+process math mode.
+
+### Bound CPU transport measurement (#1458)
+
+Job 16882 compared `0269fcb13` with `47230a7ec` on eight distinct physical
+cores of a Ryzen 9950X3D, selected from the Slurm allocation and bound with
+`taskset`. The probe (`scripts/concurrent_case_probe.py transport 40000`) ran
+eight HOPG cases of 40,000 histories each, with seeds 0–7, on Python 3.13.18
+and Numba 0.68.1. It used reproducible math and one Numba, OpenMP and BLAS
+thread. Each warm arm ran three samples per worker count.
+
+| Workers | Baseline thread time (s) | GIL-releasing thread time (s) | Baseline process time (s) | GIL-releasing process time (s) | GIL-releasing thread PSS / USS (MiB) | GIL-releasing process PSS / USS (MiB) |
+|---:|---:|---:|---:|---:|---:|---:|
+| 1 | 5.15 | 4.99 | 5.01 | 5.09 | 6177 / 6177 | 6169 / 6169 |
+| 2 | 4.75 | 2.85 | 4.18 | 4.09 | 8921 / 8921 | 8508 / 8346 |
+| 4 | 4.61 | 1.97 | 3.28 | 3.33 | 12797 / 12797 | 10645 / 10480 |
+| 8 | 4.51 | 1.66 | 3.14 | 3.22 | 15928 / 15927 | 15265 / 15091 |
+
+Wall times are medians. Memory columns are peak sampled totals across the
+driver and its children. The two one-worker columns for each build are
+serial in-process controls. At eight threads, the change sped up the
+eight-case batch 2.7× over the baseline thread arm and 3.0× over its own
+serial control. The eight-thread arm used slightly more peak host memory
+than the warmed eight-process arm on this workload. Every scheduled
+payload's digest matched the serial payload for the same build and seed.
+
+Job 16891 interleaved three fresh Numba caches per build. The median first
+transport call, including JIT compilation and excluding imports, was 13.18 s
+on the baseline (13.17–13.49 s) and 13.66 s on the candidate (13.29–14.04 s).
+The ranges overlap. Warm serial controls stayed near 5 s. The 40,000-history
+seed-0 payload digest matched across builds in all six cold runs.
+
+Job 16892 confirmed all eight dispatchers ran and compared 32 SHA-256
+payload digests across the two builds. The matrix covered 4 and 41 histories
+(seeds 17 and 42), exact, LUT and grooved lockstep and per-electron transport,
+cone splitting, and mixed elastic with coupled shell and radiative events.
+The reproducible and fast run modes both matched the baseline. Both modes
+use the same CPU transport dispatchers. The concurrent realization regression
+also matched serial digests for separate seeds with and without the marker.
+
+### GPU pipeline transfer measurement (#1458)
+
+AMD job 16885 ran the same HOPG inputs on a Radeon 8060S, with two CPU
+transport processes feeding the GPU scoring coordinator. Each of three
+batches created a fresh pool. The probe timed the pool's actual result
+pickler and unpickler and sampled each worker's PSS during serialization.
+The wire record, including the process-pool envelope, was 176.6–178.3 MB
+per case (1.42 GB per eight-case batch). Per-case median pickle time was
+29–54 ms across batches and median unpickle time was 11–26 ms. Worker PSS at
+serialization peaked at 1.61 GiB.
+
+| Batch | Pipeline wall (s) | Driver wait (s) | Driver wait share | First result wait (s) | Later result wait (s) | Peak tree PSS (GiB) |
+|---|---:|---:|---:|---:|---:|---:|
+| Initial | 61.08 | 29.71 | 48.7% | 29.18 | 0.53 | 4.99 |
+| Repeat 1 | 43.43 | 41.04 | 94.5% | 40.55 | 0.49 | 4.74 |
+| Repeat 2 | 7.78 | 5.38 | 69.1% | 4.83 | 0.55 | 4.77 |
+
+In the fastest batch, pickle and unpickle together took 0.50 s summed across
+the workers and driver. Those operations overlap transport and scoring.
+The wait includes pool startup, CPU transport and IPC. The payload volume,
+worker PSS and recurring waits warrant a separate comparison that isolates
+startup and measures a longer steady-state batch. The thread-fed prototype
+is tracked in [#1595](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1595).
+
 ## Shared-state register
 
 Status key: **fixed** = changed in this branch; **blocker** = must change before
@@ -215,7 +309,7 @@ not evaluated; **n/a** = not reachable by the CPU case path.
 
 | # | State | Owner / reference | Protection and tests today | Missing | Status |
 |---|---|---|---|---|---|
-| 1 | Hot-kernel GIL | `@njit(cache=True)` entry points (above) | none | `nogil=True` on audited entry points, with RNG-parity and performance evidence, plus a scaling test | **blocker** for transport-only throughput; irrelevant to full cases |
+| 1 | Hot-kernel GIL | Eight CPU adapters in `transport/core_adapters.py` | Adopt `nogil=True` on the audited entry points (#1458). Concurrent realization, RNG parity and bound scaling evidence above. | Thread-fed pipeline comparison in #1595 | **fixed** for CPU entry points |
 | 2 | Transport-core pin | `runner/adaptive.py` `_adaptive_worker_call` used to swap `PYRITE_MC_TRANSPORT_CORE` in `os.environ` | per-process | now `realization.core_pin_override` (a `ContextVar`) read by `resolve_transport_core` and `required_core`; `tests/scan/test_adaptive_api.py::test_adaptive_worker_pin_is_isolated_between_threads` | **fixed** |
 | 3 | Worker-wide env/thread setup | `runner/__init__.py` `_worker_init` (`set_canonical_env`, `numba.set_num_threads(1)`, `_RESOURCE_POLICY.gpu = False`); `scheduling._single_thread_blas` | designed for a spawned process | process-global; a thread cannot opt in per case | **blocker** |
 | 4 | Environment-driven configuration | 124 distinct `env_value("PYRITE_...")` reads | stable within a process | per-case values cannot differ between threads | **blocker** for per-case env |
@@ -252,11 +346,10 @@ must not be disabled around extensions that have not.
   cases after a stop (#1478).
 - Done here, valid without any executor: the core pin no longer touches
   `os.environ` (row 2) and the two `OrderedDict` memos are locked (row 5).
-- Before a plan can be written: resolve rows 3, 4, 10, 11 and 14; decide whether `nogil` on the per-electron
-  entry points is worth its parity evidence (row 1), which matters for
-  transport-only workloads and not for full cases (#1458). #1458 also
-  covers thread-fed CPU transport for the GPU pipeline. A free-threaded arm,
-  the only lever for channeling's Python-level work, waits for #1421.
+- Adopt GIL release at the eight CPU transport entry points (row 1, #1458).
+  A production thread executor still depends on rows 3, 4, 10, 11 and 14.
+  GPU pipeline sizing warrants the thread-fed prototype in #1595.
+  A free-threaded arm for channeling's Python-level work waits for #1421.
 - Not pursued: a new `prange` over electrons. SVML and `fastmath` now belong
   to #1459 and #1468.
 - Raw logs and the SHA-256 manifest are kept locally in
