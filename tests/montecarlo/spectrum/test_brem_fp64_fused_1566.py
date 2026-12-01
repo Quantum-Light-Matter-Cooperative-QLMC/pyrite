@@ -127,10 +127,18 @@ def test_gpu_spectrum_matches_portable(plasma, layer_count):
 
 
 @pytest.mark.parametrize(
-    ("threads", "node_split", "band_chunks"),
-    [(128, 1, 1), (64, 1, 1), (512, 1, 1), (128, 7, 3), (256, 64, 16)],
+    ("threads", "node_split", "band_chunks", "reciprocal"),
+    [
+        (128, 1, 1, False),
+        (64, 1, 1, False),
+        (512, 1, 1, False),
+        (128, 7, 3, False),
+        (256, 64, 16, False),
+        (128, 1, 1, True),
+        (64, 16, 8, True),
+    ],
 )
-def test_gpu_launch_geometry_parity_and_replay(threads, node_split, band_chunks):
+def test_gpu_launch_geometry_parity_and_replay(threads, node_split, band_chunks, reciprocal):
     cp = _cupy()
     rng = np.random.default_rng(1575)
     table = _staged_table(cp, rng)
@@ -153,9 +161,13 @@ def test_gpu_launch_geometry_parity_and_replay(threads, node_split, band_chunks)
         return cp.asnumpy(spectrum), cp.asnumpy(band), stats
 
     reference = run()
-    got = run(threads=threads, node_split=node_split, band_chunks=band_chunks)
+    got = run(
+        threads=threads, node_split=node_split, band_chunks=band_chunks, reciprocal=reciprocal
+    )
     # Same geometry replays bitwise; other geometries change only reduction order.
-    replay = run(threads=threads, node_split=node_split, band_chunks=band_chunks)
+    replay = run(
+        threads=threads, node_split=node_split, band_chunks=band_chunks, reciprocal=reciprocal
+    )
     for a, b in zip(got[:2], replay[:2], strict=True):
         np.testing.assert_array_equal(a, b)
     for a, b in zip(got[:2], reference[:2], strict=True):

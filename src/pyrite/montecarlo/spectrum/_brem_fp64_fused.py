@@ -26,10 +26,13 @@ _MAX_NODE_SPLIT = 256
 _MAX_BAND_CHUNKS = 16
 
 
-def _new_stats(row_tile, min_cells, *, threads=_THREADS, node_split=1, band_chunks=1):
+def _new_stats(
+    row_tile, min_cells, *, threads=_THREADS, node_split=1, band_chunks=1, reciprocal=False
+):
     return dict(
         row_tile=int(row_tile), min_cells=int(min_cells), threads=int(threads),
-        node_split=int(node_split), band_chunks=int(band_chunks), launches=0,
+        node_split=int(node_split), band_chunks=int(band_chunks),
+        reciprocal=bool(reciprocal), launches=0,
         spectrum_launches=0, band_launches=0, reduce_launches=0, scored_rows=0, refusals={},
     )  # fmt: skip
 
@@ -103,7 +106,13 @@ def _early_dispatch_refusal(rows, grid, band, row_ids, stats, xp, *, production,
 
 @contextmanager
 def fp64_fused_trial(
-    *, row_tile=_ROW_TILE, min_cells=_MIN_CELLS, threads=_THREADS, node_split=1, band_chunks=1
+    *,
+    row_tile=_ROW_TILE,
+    min_cells=_MIN_CELLS,
+    threads=_THREADS,
+    node_split=1,
+    band_chunks=1,
+    reciprocal=False,
 ):
     """Scope a benchmark-only reducer; report actual launch and refusal counts.
 
@@ -112,6 +121,9 @@ def fp64_fused_trial(
     ``band_chunks`` photon-node chunks per row. Values above one write bounded
     partial sums that a second kernel adds in a fixed order, so replay on one
     route stays deterministic; only the summation order differs from 1.
+    ``reciprocal`` multiplies by precomputed reciprocals of the nominal
+    interval widths and of each photon energy instead of dividing per cell;
+    results then differ from the production kernel by rounding.
     """
     if not 1 <= row_tile <= 1048576:
         raise ValueError("FP64 fused row tile must be in [1, 1048576]")
@@ -124,8 +136,9 @@ def fp64_fused_trial(
     if not 1 <= band_chunks <= _MAX_BAND_CHUNKS:
         raise ValueError(f"FP64 fused band chunks must be in [1, {_MAX_BAND_CHUNKS}]")
     stats = _new_stats(
-        row_tile, min_cells, threads=threads, node_split=node_split, band_chunks=band_chunks
-    )
+        row_tile, min_cells, threads=threads, node_split=node_split, band_chunks=band_chunks,
+        reciprocal=reciprocal,
+    )  # fmt: skip
     token = _TRIAL.set(stats)
     try:
         yield stats
@@ -159,7 +172,8 @@ __device__ double weighted_cell(
     const double* __restrict__ top_hi, const double* __restrict__ nominal,
     const long long n, const int ne, const int nl,
     const int nr, const double z, const double plasma, const long long r,
-    const int e, const double k) {
+    const int e, const double k, const double* __restrict__ inv_dx,
+    const double* __restrict__ node_scale) {
     const double reduced = k / fmax(t[r] * 1000., 1.e-30);
     if (k <= 0. || reduced > 1.) return 0.;
     const int lo = bracket(nominal, reduced, nr);
@@ -169,14 +183,24 @@ __device__ double weighted_cell(
         fa = fmin(1., fmax(0., (reduced - x0) / (top_lo[r] - x0)));
         fb = fmin(1., fmax(0., (reduced - x0) / (top_hi[r] - x0)));
     } else {
+#ifdef PYRITE_RECIPROCAL
+        // Trial only: reciprocal of the fixed nominal interval width.
+        fa = fmin(1., fmax(0., (reduced - x0) * inv_dx[lo]));
+#else
         fa = fmin(1., fmax(0., (reduced - x0) / (nominal[lo + 1] - x0)));
+#endif
         fb = fa;
     }
     const double a = lerp_row(lower, lo, fa, r, n);
     const double b = lerp_row(upper, lo, fb, r, n);
     const double scaled = a + fraction[r] * (b - a);
+#ifdef PYRITE_RECIPROCAL
+    // Trial only: per-node 1e-27 z^2 / k computed once per call.
+    double ds = (4. * 3.14159265358979323846) * (scaled * node_scale[e]);
+#else
     double ds = (4. * 3.14159265358979323846) *
                 (scaled * 1.e-27 * z * z / fmax(k, 1.e-30));
+#endif
     if (plasma > 0.) {
         const double scale = (1. + t[r] * 1000. / 510998.95) * plasma;
         const double ratio = k / hypot(k, scale);
@@ -199,7 +223,8 @@ extern "C" __global__ void fp64_spectrum(
     const double* fraction, const double* top_lo, const double* top_hi,
     const double* nominal, double* out, const long long n, const int ne,
     const int nl, const int nr, const double z, const double density,
-    const double plasma, double* partial, const int split) {
+    const double plasma, double* partial, const int split,
+    const double* __restrict__ inv_dx, const double* __restrict__ node_scale) {
     // blockDim.x is a power of two; dynamic shared memory holds one double per thread.
     extern __shared__ double sums[];
     const int e = blockIdx.x, part = blockIdx.y, tid = threadIdx.x;
@@ -208,7 +233,7 @@ extern "C" __global__ void fp64_spectrum(
     double acc = 0.;
     for (long long r = (long long)part * blockDim.x + tid; r < n; r += step) {
         const double cell = weighted_cell(t, start, end, mu, lower, upper, fraction,
-            top_lo, top_hi, nominal, n, ne, nl, nr, z, plasma, r, e, k);
+            top_lo, top_hi, nominal, n, ne, nl, nr, z, plasma, r, e, k, inv_dx, node_scale);
         acc += (density * 1.e24 * (length[r] * 1.e-8)) * cell;
     }
     sums[tid] = acc;
@@ -228,7 +253,8 @@ extern "C" __global__ void fp64_band(
     const double* nominal, double* out, const long long n, const int ne,
     const int nl, const int nr, const double z, const double density,
     const double plasma, double* partial, const int chunks, const double* q,
-    const int* active, const int na, const int ascending) {
+    const int* active, const int na, const int ascending,
+    const double* __restrict__ inv_dx, const double* __restrict__ node_scale) {
     const long long r = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (r >= n) return;
     // Compacted nonzero-weight nodes, ascending: same order as skipping q == 0.
@@ -252,7 +278,8 @@ extern "C" __global__ void fp64_band(
     for (int i = first; i < stop; ++i) {
         const int e = active[i];
         const double cell = weighted_cell(t, start, end, mu, lower, upper, fraction,
-            top_lo, top_hi, nominal, n, ne, nl, nr, z, plasma, r, e, grid[e]);
+            top_lo, top_hi, nominal, n, ne, nl, nr, z, plasma, r, e, grid[e], inv_dx,
+            node_scale);
         acc += cell * q[e];
     }
     const double value = (density * 1.e24 * (length[r] * 1.e-8)) * acc;
@@ -270,10 +297,11 @@ extern "C" __global__ void ordered_partials(
 """
 
 
-@lru_cache(maxsize=2)
-def _kernel(xp, name):
+@lru_cache(maxsize=8)
+def _kernel(xp, name, reciprocal=False):
     # CuPy maps RawKernel's default compiler to HIPRTC on ROCm. No fast math.
-    return xp.RawKernel(_SOURCE, name)
+    options = ("-DPYRITE_RECIPROCAL",) if reciprocal else ()
+    return xp.RawKernel(_SOURCE, name, options=options)
 
 
 def _route_refusal(comp, staged, covers, rows, options, xp):
@@ -290,10 +318,13 @@ def _route_refusal(comp, staged, covers, rows, options, xp):
 
 
 def _launch_tile(xp, table, rows, photons, out, density, plasma, band, first, stats):
+    """Score one row tile; ``photons`` is (grid, mu by layer, per-node scale)."""
     from .brem_bremslib import bremslib_segment_state
 
     energy, length, cosine, start, end = rows
-    grid, mu = photons
+    grid, mu, node_scale = photons
+    nominal = xp.ascontiguousarray(table.nominal_reduced_energy, xp.float64)
+    inv_dx = 1.0 / (nominal[1:] - nominal[:-1])
     state = bremslib_segment_state(table, energy, cosine, bracket_slot=first)
 
     def contiguous(value):
@@ -305,16 +336,17 @@ def _launch_tile(xp, table, rows, photons, out, density, plasma, band, first, st
         contiguous(state.lower_values.T), contiguous(state.upper_values.T),
         contiguous(state.energy_fraction), contiguous(table.top_reduced_energy[state.lower_row]),
         contiguous(table.top_reduced_energy[state.lower_row + 1]),
-        contiguous(table.nominal_reduced_energy), out, np.int64(energy.size),
+        nominal, out, np.int64(energy.size),
         np.int32(grid.size), np.int32(start.shape[1]), np.int32(table.nominal_reduced_energy.size),
         np.float64(table.table.atomic_number), np.float64(density), np.float64(plasma),
     )  # fmt: skip
-    threads = stats["threads"]
+    threads, reciprocal = stats["threads"], stats["reciprocal"]
+    extra = (inv_dx, node_scale)
     if band is None:
         parts, count = stats["node_split"], int(grid.size)
         partial = xp.empty(parts * count if parts > 1 else 1, dtype=xp.float64)
-        _kernel(xp, "fp64_spectrum")(
-            (count, parts), (threads,), (*args, partial, np.int32(parts)),
+        _kernel(xp, "fp64_spectrum", reciprocal)(
+            (count, parts), (threads,), (*args, partial, np.int32(parts), *extra),
             shared_mem=threads * 8,
         )  # fmt: skip
     else:
@@ -322,10 +354,10 @@ def _launch_tile(xp, table, rows, photons, out, density, plasma, band, first, st
         parts, count = min(stats["band_chunks"], max(1, int(active.size))), int(energy.size)
         partial = xp.empty(parts * count if parts > 1 else 1, dtype=xp.float64)
         blocks = (count + threads - 1) // threads
-        _kernel(xp, "fp64_band")(
+        _kernel(xp, "fp64_band", reciprocal)(
             (blocks, parts), (threads,),
             (*args, partial, np.int32(parts), q, active, np.int32(active.size),
-             np.int32(ascending)),
+             np.int32(ascending), *extra),
         )  # fmt: skip
     if parts > 1:
         _kernel(xp, "ordered_partials")(
@@ -347,12 +379,15 @@ def _score(xp, comp, staged, rows, photons, options, stats, q):
         band = (q, active, ascending)
     counter = "spectrum_launches" if q is None else "band_launches"
     for element, density in comp:
+        z = float(staged[element].table.atomic_number)
+        node_scale = 1.0e-27 * z * z / xp.maximum(grid, 1.0e-30)
         for first in range(0, rows[0].size, stats["row_tile"]):
             stop = first + stats["row_tile"]
             tile = tuple(a[first:stop] for a in rows)
             target = out if q is None else out[first:stop]
             _launch_tile(
-                xp, staged[element], tile, (grid, mu_by_layer), target, density, plasma, band,
+                xp, staged[element], tile, (grid, mu_by_layer, node_scale), target, density,
+                plasma, band,
                 first, stats,
             )  # fmt: skip
             stats["launches"] += 1

@@ -28,7 +28,7 @@ from time import perf_counter
 import numpy as np
 
 HERE = Path(__file__).parent
-REFERENCE = dict(row_tile=65536, threads=128, node_split=1, band_chunks=1)
+REFERENCE = dict(row_tile=65536, threads=128, node_split=1, band_chunks=1, reciprocal=False)
 
 
 def prepare(args):
@@ -134,9 +134,12 @@ def portable():
 def arms(args):
     split = "node_split" if args.mode == "spectrum" else "band_chunks"
     result = [("portable", portable)]
-    for threads, tile, parts in product(args.threads, args.tiles, args.parts):
+    for threads, tile, parts, arithmetic in product(
+        args.threads, args.tiles, args.parts, args.arithmetic
+    ):
         geometry = {**REFERENCE, "threads": threads, "row_tile": tile, split: parts}
-        name = f"t{threads}-r{tile}-{split}{parts}"
+        geometry["reciprocal"] = arithmetic == "reciprocal"
+        name = f"t{threads}-r{tile}-{split}{parts}" + ("-recip" if geometry["reciprocal"] else "")
         result.append((name, lambda g=geometry: fused(g)))
     return result
 
@@ -212,6 +215,13 @@ def main():
     )
     parser.add_argument(
         "--parts", type=int, nargs="+", help="node splits (spectrum) or band chunks (band)"
+    )
+    parser.add_argument(
+        "--arithmetic",
+        nargs="+",
+        choices=("exact", "reciprocal"),
+        default=["exact"],
+        help="reciprocal: trial-only precomputed reciprocals instead of per-cell divisions",
     )
     parser.add_argument("--reps", type=int, default=3)
     args = parser.parse_args()
