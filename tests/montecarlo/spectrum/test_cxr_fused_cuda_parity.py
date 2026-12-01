@@ -245,6 +245,12 @@ def test_interp_gather_matches_chain(n_mu, monkeypatch):
     log_mu = _f32(_RNG.uniform(-12.0, -2.0, (n_mu, n_tab)))
     table_row = cp.asarray(_RNG.integers(0, n_rows, _NG), dtype=cp.int32)
     args = (idx, frac, log_frac, below, above, *tables, log_mu, table_row)
+    if _REAL == np.float64 and n_mu > 2:
+        # FP64 must keep the chain here; a kernel launch would fail the test.
+        def refuse(*_args, **_kwargs):
+            raise AssertionError("FP64 gather fused three or more mu elements")
+
+        monkeypatch.setitem(_kernels._INTERP_GATHER_CXR_TABLES, np.dtype(np.float64), refuse)
     fused = _kernels._interp_gather_cxr_tables(*args)
     monkeypatch.setattr(_kernels, "_INTERP_GATHER_CXR_TABLES", {})
     chain = _kernels._interp_gather_cxr_tables(*args)

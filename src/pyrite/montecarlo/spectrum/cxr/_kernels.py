@@ -565,11 +565,11 @@ def _interp_gather_cxr_tables(
     # where the two orders agree, so its route stays bitwise (#1588).
     if frac.dtype == np.float64 and log_mu_tab.shape[0] > 2:
         kernel = None
+    raw = (log_frac, chi_re_tab, chi_im_tab, u_re_tab, u_im_tab, log_mu_tab)
     if (
         kernel is not None
         and idx.dtype.kind in "iu"
-        and chi_re_tab.dtype == frac.dtype
-        and log_mu_tab.dtype == frac.dtype
+        and all(array.dtype == frac.dtype for array in raw)
     ):
         n_tab = chi_re_tab.shape[1]
         n_mu = log_mu_tab.shape[0]
