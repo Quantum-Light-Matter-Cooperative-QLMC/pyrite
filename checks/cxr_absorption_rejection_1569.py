@@ -12,7 +12,10 @@ On one frozen production trajectory this reports, for incoherent CXR scoring:
   amplitude, so the same test could run right after step 3. The census also
   counts rows whose every in-grid pair is rejected, which could be compacted
   away before amplitudes, and splits rejected pairs by resonance-energy band;
-* matched warm totals for analog scoring and the existing late rejection.
+* matched warm totals for analog scoring, the existing late rejection and
+  late rejection plus row compaction before amplitudes
+  (``cxr._row_compaction``), with the compacted spectrum's bit identity to
+  late rejection and its row census.
 
 The stage wrappers synchronize the device, so their totals exceed an
 unwrapped run. Use the matched totals for speed and the stages for shares.
@@ -107,8 +110,8 @@ def census(xp, threshold, out):
     from pyrite.montecarlo.spectrum.cxr import _batched
 
     def wrap(function):
-        def call(st, blk, A2, WM, mu_tables=None):
-            result = function(st, blk, A2, WM, mu_tables)
+        def call(st, blk, A2, WM, mu_tables=None, T_abs=None):
+            result = function(st, blk, A2, WM, mu_tables, T_abs)
             T_abs, good = result[0], result[4]
             f = st.piece_fraction[blk.sb][:, None]
             t = T_abs.astype(xp.float64)
@@ -191,15 +194,37 @@ def main():
     def late():
         return escape_pruning_override(args.threshold, route="cxr-incoherent")
 
+    @contextmanager
+    def compacted():
+        from pyrite.montecarlo.spectrum.cxr._row_compaction import row_compaction_override
+
+        with late(), row_compaction_override():
+            yield
+
     reference = np.asarray(xp.asnumpy(score()) if xp.__name__ == "cupy" else score())
-    _timed_score(xp, score, late)  # warm both arms
-    analog, pruned = [], []
+    from pyrite.montecarlo.spectrum.cxr._row_compaction import STATS
+
+    _, late_values = _timed_score(xp, score, late)  # warm every arm
+    stats_before = dict(STATS)
+    _, compact_values = _timed_score(xp, score, compacted)
+    host = xp.asnumpy if xp.__name__ == "cupy" else np.asarray
+    report["compaction_rows"] = {k: STATS[k] - stats_before[k] for k in STATS}
+    report["compaction_bit_identical_to_late"] = bool(
+        np.array_equal(host(compact_values), host(late_values))
+    )
+    analog, pruned, compact = [], [], []
     for rep in range(args.reps):
-        arms = [("analog", None, analog), ("late", late, pruned)]
+        arms = [("analog", None, analog), ("late", late, pruned), ("compact", compacted, compact)]
         for _name, scope, sink in arms if rep % 2 == 0 else arms[::-1]:
             sink.append(_timed_score(xp, score, scope)[0])
-    report["matched_seconds"] = {"analog": analog, "late_rejection": pruned}
+    report["matched_seconds"] = {
+        "analog": analog,
+        "late_rejection": pruned,
+        "row_compaction": compact,
+    }
     report["late_speedup"] = float(np.median(analog) / np.median(pruned))
+    report["compaction_speedup"] = float(np.median(analog) / np.median(compact))
+    report["compaction_over_late"] = float(np.median(pruned) / np.median(compact))
 
     stages = []
     for _ in range(args.reps):
@@ -230,7 +255,8 @@ def main():
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2, sort_keys=True))
-    print(json.dumps({k: report[k] for k in ("late_speedup", "census_fractions")}, indent=2))
+    keys = ("late_speedup", "compaction_speedup", "compaction_over_late", "census_fractions")
+    print(json.dumps({k: report[k] for k in keys}, indent=2))
     print(json.dumps(report["stage_share_of_total"], indent=2))
 
 
