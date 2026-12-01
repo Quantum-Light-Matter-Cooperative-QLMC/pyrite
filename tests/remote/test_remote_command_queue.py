@@ -117,29 +117,54 @@ def test_queue_scripts_forward_local_runtime_pins(monkeypatch, build, name, valu
         build()
 
 
-@pytest.mark.parametrize("raw", ["", "  ", "1 ", " 0", "PORTABLE", "Auto", " portable "])
-def test_continuum_pins_resolve_like_their_remote_forwarding(monkeypatch, raw):
-    from pyrite.montecarlo.spectrum import _brem_fp64_fused, _selection_zero_share
+def _forwarded_value(monkeypatch, name):
+    for pin in remote._queue_scripts._FORWARDED_ENV:
+        if pin != name:
+            monkeypatch.delenv(pin, raising=False)
+    script = remote._queue_script("j", ["hopg"], quick=False, workers=None)
+    prefix = f"export {name}="
+    lines = [ln for ln in script.splitlines() if ln.startswith(prefix)]
+    return lines[0][len(prefix) :] if lines else None
 
-    monkeypatch.delenv("PYRITE_MC_TRANSPORT_CORE", raising=False)
-    for name in ("PYRITE_BREM_FP64_FUSED", "PYRITE_BREM_ZERO_SHARE"):
-        monkeypatch.delenv(name, raising=False)
 
-    def forwarded(name):
-        script = remote._queue_script("j", ["hopg"], quick=False, workers=None)
-        prefix = f"export {name}="
-        lines = [ln for ln in script.splitlines() if ln.startswith(prefix)]
-        return lines[0][len(prefix) :] if lines else None
+@pytest.mark.parametrize(
+    ("raw", "enabled"),
+    [("", True), ("  ", True), ("1", True), ("1 ", True), ("0", False), (" 0", False)],
+)
+def test_zero_share_pin_resolves_like_its_remote_forwarding(monkeypatch, raw, enabled):
+    from pyrite.montecarlo.spectrum import _selection_zero_share
 
     monkeypatch.setenv("PYRITE_BREM_ZERO_SHARE", raw)
-    if raw.strip().lower() in ("", "0", "1"):
-        remote_on = forwarded("PYRITE_BREM_ZERO_SHARE") in (None, "1")
-        assert _selection_zero_share.zero_share_enabled() is remote_on
-    monkeypatch.delenv("PYRITE_BREM_ZERO_SHARE")
+    assert _selection_zero_share.zero_share_enabled() is enabled
+    assert (_forwarded_value(monkeypatch, "PYRITE_BREM_ZERO_SHARE") in (None, "1")) is enabled
+
+
+@pytest.mark.parametrize(
+    ("raw", "mode"),
+    [
+        ("", "auto"),
+        ("  ", "auto"),
+        ("Auto", "auto"),
+        ("PORTABLE", "portable"),
+        (" portable ", "portable"),
+    ],
+)
+def test_fused_pin_resolves_like_its_remote_forwarding(monkeypatch, raw, mode):
+    from pyrite.montecarlo.spectrum import _brem_fp64_fused
 
     monkeypatch.setenv("PYRITE_BREM_FP64_FUSED", raw)
-    if raw.strip().lower() in ("", "auto", "portable"):
-        assert (forwarded("PYRITE_BREM_FP64_FUSED") or "auto") == _brem_fp64_fused._fused_mode()
+    assert _brem_fp64_fused._fused_mode() == mode
+    assert (_forwarded_value(monkeypatch, "PYRITE_BREM_FP64_FUSED") or "auto") == mode
+
+
+def test_fused_pin_rejects_unknown_mode_locally_and_remotely(monkeypatch):
+    from pyrite.montecarlo.spectrum import _brem_fp64_fused
+
+    monkeypatch.setenv("PYRITE_BREM_FP64_FUSED", "fused")
+    with pytest.raises(ValueError, match="auto or portable"):
+        _brem_fp64_fused._production_stats()
+    with pytest.raises(ValueError):
+        _forwarded_value(monkeypatch, "PYRITE_BREM_FP64_FUSED")
 
 
 def test_queue_script_profiles_uncached_repetitions_with_fixed_runtime_knobs():
