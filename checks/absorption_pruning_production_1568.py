@@ -6,13 +6,15 @@ blocks, with and without the ``absorption_pruning`` case record that
 streamed arms transport with the same seed. Reports continuum error metrics
 (integrated, peak-normalized, relative above a spectral floor, and bands
 around requested absorption edges), line/characteristic identity, warm
-timing, admission records and memory snapshots. Run on an allocated GPU.
+timing (whole spectrum phase, and the final-continuum phase alone: the
+headline for non-CXR workloads), admission records and memory snapshots. Run on an allocated GPU.
 
 Validation: absorption-pruning-escape-bound
 """
 
 import argparse
 import json
+from contextlib import contextmanager
 from pathlib import Path
 from time import perf_counter
 
@@ -79,6 +81,34 @@ def _lines_equal(reference, candidate):
     return out
 
 
+@contextmanager
+def continuum_timer(synchronize, seconds):
+    """Time every final-continuum scope; the analog arm enters it as a no-op.
+
+    That scope wraps exactly the final continuum evaluation, so the summed time
+    excludes CXR lines, characteristic lines and transport: the cost a
+    non-crystalline (no CXR) workload pays for its whole emission spectrum.
+    """
+    from pyrite.montecarlo.runner import absorption_pruning as owner
+
+    original = owner.final_continuum_pruning
+
+    @contextmanager
+    def timed(case, sink):
+        synchronize()
+        start = perf_counter()
+        with original(case, sink):
+            yield
+        synchronize()
+        seconds.append(perf_counter() - start)
+
+    owner.final_continuum_pruning = timed
+    try:
+        yield
+    finally:
+        owner.final_continuum_pruning = original
+
+
 def joined(case, pruned_case, args, synchronize):
     from score_qualification_1567_1568 import realized_transport
 
@@ -91,14 +121,18 @@ def joined(case, pruned_case, args, synchronize):
     runner._spectrum_case(case, transport)  # warm
     runner._spectrum_case(pruned_case, transport)
     times = {"analog": [], "pruned": []}
+    continuum = {"analog": [], "pruned": []}
     outputs = {}
     for rep in range(args.reps):
         order = [("analog", case), ("pruned", pruned_case)]
         for name, scored in order[:: -1 if rep % 2 else 1]:
-            outputs[name], seconds = _timed(
-                lambda scored=scored: runner._spectrum_case(scored, transport), synchronize
-            )
+            phase = []
+            with continuum_timer(synchronize, phase):
+                outputs[name], seconds = _timed(
+                    lambda scored=scored: runner._spectrum_case(scored, transport), synchronize
+                )
             times[name].append(seconds)
+            continuum[name].append(sum(phase))
     grid = _host(outputs["analog"]["E_grid_brem"])
     return {
         "transport_seconds": transport_s,
@@ -108,6 +142,8 @@ def joined(case, pruned_case, args, synchronize):
         "brem_nodes": int(grid.size),
         "spectrum_seconds": times,
         "median_speedup": float(np.median(times["analog"]) / np.median(times["pruned"])),
+        "continuum_seconds": continuum,
+        "continuum_speedup": float(np.median(continuum["analog"]) / np.median(continuum["pruned"])),
         "continuum": continuum_errors(
             _host(outputs["analog"]["brem_wide"]),
             _host(outputs["pruned"]["brem_wide"]),
@@ -172,6 +208,11 @@ def main():
     parser.add_argument("--block", type=int, default=8, help="streamed electrons per block")
     parser.add_argument("--no-streamed", action="store_true")
     parser.add_argument(
+        "--no-cxr",
+        action="store_true",
+        help="score no CXR lines (cxr_source='none'), as a non-crystalline workload does",
+    )
+    parser.add_argument(
         "--adaptive",
         metavar="POLICY",
         help="adaptive stopping Precision as JSON text or a JSON file; max_histories "
@@ -214,6 +255,8 @@ def main():
     from score_qualification_1567_1568 import adaptive_case
 
     case = adaptive_case(case, args.adaptive, args.primaries)
+    if args.no_cxr:
+        case["cxr_source"] = "none"
     policy = AbsorptionPruning(threshold=args.threshold)
     pruned_case = {**case, "absorption_pruning": policy.to_dict()}
     gpu = xp.__name__ == "cupy"
