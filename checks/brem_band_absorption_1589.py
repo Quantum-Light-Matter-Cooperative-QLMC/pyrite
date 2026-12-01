@@ -5,8 +5,11 @@ Usage (from a frozen-batch probe): ``run_absorption(fixture, out_json, reps=6)``
 per-primary band vector), ``synchronize`` (device fence) and ``metadata``.
 
 * ``census``: one untimed call. Each band launch is mirrored by a census kernel
-  that calls the production FP32 device functions (``_transmission_scalar``,
+  that calls the FP32 device functions (``_transmission_scalar``,
   ``_bremslib_or_fallback_weighted_scalar``) on every launched row-node cell
+  (the production kernel's ``_band_cell_scalar`` hoists the dielectric square,
+  so with plasma > 0 a cross section may differ by one ulp; the transmission
+  and exact-zero-transmission counts are identical)
   and counts, per node: exact-zero transmission, exact-zero FP32 product,
   transmission below 1e-6 and 1e-3, zero cross section, and non-finite
   factors. It also sums the FP64 band-weighted yield of every cell and of the

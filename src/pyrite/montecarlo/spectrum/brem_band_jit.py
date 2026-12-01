@@ -152,8 +152,10 @@ def _bremslib_band_template(
         transmission = _transmission_scalar(
             path_flat, mu_flat, line_id, energy_index, n_layers, n_energies
         )
-        # A zero transmission makes the cell an exact signed zero, which never
-        # changes ``spectrum_sum`` (it starts at +0); skip its cross section.
+        # With a finite cross section, a zero transmission makes the cell an
+        # exact signed zero, which never changes ``spectrum_sum`` (it starts at
+        # +0); skip its cross section. A non-finite table value in such a cell
+        # no longer poisons the row (inf * 0 = NaN) once skipped.
         if _EVALUATE_ABSORBED or transmission != F32_ZERO:
             weighted_cross_section = _band_cell_scalar(
                 kinetic_energies_keV[line_id],
