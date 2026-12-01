@@ -117,6 +117,31 @@ def test_queue_scripts_forward_local_runtime_pins(monkeypatch, build, name, valu
         build()
 
 
+@pytest.mark.parametrize("raw", ["", "  ", "1 ", " 0", "PORTABLE", "Auto", " portable "])
+def test_continuum_pins_resolve_like_their_remote_forwarding(monkeypatch, raw):
+    from pyrite.montecarlo.spectrum import _brem_fp64_fused, _selection_zero_share
+
+    monkeypatch.delenv("PYRITE_MC_TRANSPORT_CORE", raising=False)
+    for name in ("PYRITE_BREM_FP64_FUSED", "PYRITE_BREM_ZERO_SHARE"):
+        monkeypatch.delenv(name, raising=False)
+
+    def forwarded(name):
+        script = remote._queue_script("j", ["hopg"], quick=False, workers=None)
+        prefix = f"export {name}="
+        lines = [ln for ln in script.splitlines() if ln.startswith(prefix)]
+        return lines[0][len(prefix) :] if lines else None
+
+    monkeypatch.setenv("PYRITE_BREM_ZERO_SHARE", raw)
+    if raw.strip().lower() in ("", "0", "1"):
+        remote_on = forwarded("PYRITE_BREM_ZERO_SHARE") in (None, "1")
+        assert _selection_zero_share.zero_share_enabled() is remote_on
+    monkeypatch.delenv("PYRITE_BREM_ZERO_SHARE")
+
+    monkeypatch.setenv("PYRITE_BREM_FP64_FUSED", raw)
+    if raw.strip().lower() in ("", "auto", "portable"):
+        assert (forwarded("PYRITE_BREM_FP64_FUSED") or "auto") == _brem_fp64_fused._fused_mode()
+
+
 def test_queue_script_profiles_uncached_repetitions_with_fixed_runtime_knobs():
     script = remote._queue_script(
         "j",

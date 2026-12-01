@@ -41,6 +41,11 @@ def fp64_fused_observe():
         _OBSERVE.reset(token)
 
 
+def _fused_mode():
+    """Normalized ``PYRITE_BREM_FP64_FUSED``; strip/lowercase/empty-is-unset as in remote forwarding."""
+    return os.environ.get("PYRITE_BREM_FP64_FUSED", "").strip().lower() or "auto"
+
+
 def continuum_scoring_provenance():
     """Requested continuum execution policy, for run provenance (#1574).
 
@@ -51,13 +56,13 @@ def continuum_scoring_provenance():
     from ._selection_zero_share import zero_share_enabled
 
     return {
-        "brem_fp64_fused": os.environ.get("PYRITE_BREM_FP64_FUSED", "auto"),
+        "brem_fp64_fused": _fused_mode(),
         "brem_zero_share": zero_share_enabled(),
     }
 
 
 def _production_stats():
-    mode = os.environ.get("PYRITE_BREM_FP64_FUSED", "auto")
+    mode = _fused_mode()
     if mode == "portable":
         return None
     if mode not in FUSED_MODES:

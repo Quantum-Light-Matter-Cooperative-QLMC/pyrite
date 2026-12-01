@@ -20,8 +20,11 @@ ZERO_SHARE_VALUES = ("0", "1")
 
 
 def zero_share_enabled():
-    """Production default on; any value other than ``1`` disables the shortcut."""
-    return os.environ.get("PYRITE_BREM_ZERO_SHARE", "1") == "1"
+    """Production default on; empty counts as unset, any other value than ``1`` disables.
+
+    Values are stripped like remote forwarding, so a submitter and its job agree.
+    """
+    return (os.environ.get("PYRITE_BREM_ZERO_SHARE", "").strip() or "1") == "1"
 
 
 @contextmanager
