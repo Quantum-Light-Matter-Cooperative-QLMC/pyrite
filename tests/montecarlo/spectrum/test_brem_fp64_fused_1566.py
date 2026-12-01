@@ -28,22 +28,18 @@ def test_disabled_and_cpu_refusal():
     assert stats["refusals"] == {"backend_or_precision": 1}
 
 
-@pytest.mark.parametrize("plasma", [0.0, 30.0])
-@pytest.mark.parametrize("layer_count", [1, 2])
-def test_gpu_spectrum_matches_portable(plasma, layer_count):
+def _cupy():
     cp = pytest.importorskip("cupy")
     if not cp.cuda.is_available():
         pytest.skip("GPU required")
-    from pyrite.montecarlo.spectrum.brem_bremslib import (
-        _StagedBremsLib,
-        bremslib_segment_state,
-        evaluate_bremslib,
-    )
-    from pyrite.montecarlo.spectrum.segment_escape import mean_transmission
+    return cp
 
-    rng = np.random.default_rng(1566)
+
+def _staged_table(cp, rng):
+    from pyrite.montecarlo.spectrum.brem_bremslib import _StagedBremsLib
+
     nominal = cp.linspace(0, 1, 18)
-    table = _StagedBremsLib(
+    return _StagedBremsLib(
         table=SimpleNamespace(
             atomic_number=6, minimum_incident_energy_keV=1.0, maximum_incident_energy_keV=100.0
         ),
@@ -56,12 +52,61 @@ def test_gpu_spectrum_matches_portable(plasma, layer_count):
         scaled_ddcs_mb_sr=cp.asarray(rng.uniform(0.1, 5, (3, 9, 18))),
         array_module=cp,
     )
+
+
+@pytest.mark.parametrize(
+    ("kwargs", "message"),
+    [
+        (dict(threads=96), "power of two"),
+        (dict(threads=2048), "power of two"),
+        (dict(node_split=0), "node split"),
+        (dict(node_split=257), "node split"),
+        (dict(band_chunks=17), "band chunks"),
+    ],
+)
+def test_trial_rejects_unbounded_launch_geometry(kwargs, message):
+    with pytest.raises(ValueError, match=message), fp64_fused_trial(**kwargs):
+        pass
+
+
+def test_trial_reports_launch_geometry():
+    with fp64_fused_trial(threads=256, node_split=8, band_chunks=4) as stats:
+        pass
+    assert (stats["threads"], stats["node_split"], stats["band_chunks"]) == (256, 8, 4)
+    assert stats["reduce_launches"] == 0
+
+
+def test_production_geometry_uses_band_chunks_and_reciprocals(monkeypatch):
+    from pyrite.montecarlo.spectrum._brem_fp64_fused import _production_stats
+
+    monkeypatch.delenv("PYRITE_BREM_FP64_FUSED", raising=False)
+    stats = _production_stats()
+    assert (stats["node_split"], stats["band_chunks"], stats["reciprocal"]) == (1, 8, True)
+    with fp64_fused_trial() as trial:
+        pass
+    assert {
+        k: trial[k] for k in ("threads", "row_tile", "node_split", "band_chunks", "reciprocal")
+    } == {k: stats[k] for k in ("threads", "row_tile", "node_split", "band_chunks", "reciprocal")}
+
+
+@pytest.mark.parametrize("plasma", [0.0, 30.0])
+@pytest.mark.parametrize("layer_count", [1, 2])
+def test_gpu_spectrum_matches_portable(plasma, layer_count):
+    cp = _cupy()
+    from pyrite.montecarlo.spectrum.brem_bremslib import (
+        bremslib_segment_state,
+        evaluate_bremslib,
+    )
+    from pyrite.montecarlo.spectrum.segment_escape import mean_transmission
+
+    rng = np.random.default_rng(1566)
+    table = _staged_table(cp, rng)
     t = cp.asarray(rng.uniform(1, 100, 517))
     length = cp.asarray(rng.uniform(0, 1000, t.size))
     cosine = cp.asarray(rng.uniform(-1, 1, t.size))
     start = cp.asarray(rng.uniform(0, 1000, (t.size, layer_count)))
     end = cp.asarray(rng.uniform(0, 1000, (t.size, layer_count)))
-    grid = cp.geomspace(10, 120000, 41)
+    grid = cp.asarray(np.geomspace(10, 120000, 41))
     mu = cp.asarray(rng.uniform(0, 0.01, (layer_count, grid.size)))
     state = bremslib_segment_state(table, t, cosine)
     density = evaluate_bremslib(table, state, grid)
@@ -92,6 +137,90 @@ def test_gpu_spectrum_matches_portable(plasma, layer_count):
     with fp64_fused_trial(min_cells=10**9) as stats:
         assert _call(cp, rows, photons, {"C": table}) is None
     assert stats["refusals"] == {"below_min_cells": 1}
+
+
+@pytest.mark.parametrize(
+    ("threads", "node_split", "band_chunks", "reciprocal"),
+    [
+        (128, 1, 1, False),
+        (64, 1, 1, False),
+        (512, 1, 1, False),
+        (128, 7, 3, False),
+        (256, 64, 16, False),
+        (128, 1, 1, True),
+        (64, 16, 8, True),
+    ],
+)
+def test_gpu_launch_geometry_parity_and_replay(threads, node_split, band_chunks, reciprocal):
+    cp = _cupy()
+    rng = np.random.default_rng(1575)
+    table = _staged_table(cp, rng)
+    t = cp.asarray(rng.uniform(1, 100, 3001))
+    length = cp.asarray(rng.uniform(0, 1000, t.size))
+    cosine = cp.asarray(rng.uniform(-1, 1, t.size))
+    start = cp.asarray(rng.uniform(0, 1000, (t.size, 1)))
+    end = cp.asarray(rng.uniform(0, 1000, (t.size, 1)))
+    grid = cp.asarray(np.geomspace(10, 120000, 37))
+    mu = cp.asarray(rng.uniform(0, 0.01, grid.size))
+    rows = (t, length, cosine, start, end)
+    photons = (grid, mu, [])
+    q = cp.asarray(np.where(np.arange(grid.size) % 3 == 0, 0.0, rng.uniform(0.1, 1, grid.size)))
+    ids = cp.arange(t.size) % 2
+
+    def run(**geometry):
+        with fp64_fused_trial(row_tile=1024, min_cells=0, **geometry) as stats:
+            spectrum = _call(cp, rows, photons, {"C": table})
+            band = _call(cp, rows, photons, {"C": table}, band=q, row_ids=lambda: ids)
+        return cp.asnumpy(spectrum), cp.asnumpy(band), stats
+
+    reference = run()
+    got = run(
+        threads=threads, node_split=node_split, band_chunks=band_chunks, reciprocal=reciprocal
+    )
+    # Same geometry replays bitwise; other geometries change only reduction order.
+    replay = run(
+        threads=threads, node_split=node_split, band_chunks=band_chunks, reciprocal=reciprocal
+    )
+    for a, b in zip(got[:2], replay[:2], strict=True):
+        np.testing.assert_array_equal(a, b)
+    for a, b in zip(got[:2], reference[:2], strict=True):
+        np.testing.assert_allclose(a, b, rtol=1e-13, atol=0)
+    stats = got[2]
+    assert stats["spectrum_launches"] == stats["band_launches"] == 3
+    expected_reduces = 3 * (node_split > 1) + 3 * (band_chunks > 1)
+    assert stats["reduce_launches"] == expected_reduces
+
+
+def test_gpu_band_kinematic_cutoff_matches_unsorted_grid():
+    cp = _cupy()
+    rng = np.random.default_rng(15751)
+    table = _staged_table(cp, rng)
+    t = cp.asarray(rng.uniform(1, 100, 777))
+    rows = (
+        t,
+        cp.asarray(rng.uniform(0, 1000, t.size)),
+        cp.asarray(rng.uniform(-1, 1, t.size)),
+        cp.asarray(rng.uniform(0, 1000, (t.size, 1))),
+        cp.asarray(rng.uniform(0, 1000, (t.size, 1))),
+    )
+    grid = np.geomspace(10, 120000, 53)
+    mu = rng.uniform(0, 0.01, grid.size)
+    q = np.where(np.arange(grid.size) % 4 == 1, 0.0, rng.uniform(0.1, 1, grid.size))
+    ids = cp.arange(t.size) % 3
+    order = rng.permutation(grid.size)
+
+    def band(index):
+        photons = (cp.asarray(grid[index]), cp.asarray(mu[index]), [])
+        with fp64_fused_trial(min_cells=0) as stats:
+            got = _call(
+                cp, rows, photons, {"C": table}, band=cp.asarray(q[index]), row_ids=lambda: ids
+            )
+        assert stats["band_launches"] == 1
+        return cp.asnumpy(got)
+
+    # Ascending grids stop each row at its kinematic limit; a permuted grid
+    # scores every active node. Both must agree up to summation order.
+    np.testing.assert_allclose(band(np.arange(grid.size)), band(order), rtol=1e-13, atol=0)
 
 
 def test_dispatch_threshold_counts_active_band_nodes():

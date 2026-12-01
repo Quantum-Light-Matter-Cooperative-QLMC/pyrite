@@ -18,10 +18,10 @@ from pyrite.montecarlo.spectrum._brem_fp64_fused import (
 @pytest.mark.parametrize(
     ("hip", "band", "expected"),
     [
-        (False, False, (0, 1_000_000)),
-        (True, False, (0, 1_000_000)),
-        (False, True, (4096, 5_000_000)),
-        (True, True, (1024, 1_000_000)),
+        (False, False, (0, 250_000)),
+        (True, False, (0, 250_000)),
+        (False, True, (1024, 1_000_000)),
+        (True, True, (256, 1_000_000)),
     ],
 )
 def test_production_thresholds(hip, band, expected):

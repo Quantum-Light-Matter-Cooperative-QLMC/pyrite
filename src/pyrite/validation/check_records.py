@@ -147,6 +147,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/brem_band_profile_1567.py": (),
     "checks/score_qualification_1567_1568.py": (),
     "checks/escape_pruning_profile_1568.py": (),
+    "checks/fp64_launch_geometry_1575.py": (),
     "checks/reflection_selection_subsample_1281.py": ("reflection-yield-tolerance-selector",),
     # Formerly pinned family share of the automatic selection (#1302).
     "checks/reference_pins_1302.py": ("reflection-yield-tolerance-selector",),
