@@ -228,13 +228,26 @@ extern "C" __global__ void fp64_band(
     const double* nominal, double* out, const long long n, const int ne,
     const int nl, const int nr, const double z, const double density,
     const double plasma, double* partial, const int chunks, const double* q,
-    const int* active, const int na) {
+    const int* active, const int na, const int ascending) {
     const long long r = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (r >= n) return;
     // Compacted nonzero-weight nodes, ascending: same order as skipping q == 0.
+    // On an ascending grid, k / T > 1 is monotone in k (division is correctly
+    // rounded), so every node from the first such one on scores exactly 0.
+    int cut = na;
+    if (ascending) {
+        const double tm = fmax(t[r] * 1000., 1.e-30);
+        int lo = 0, hi = na;
+        while (lo < hi) {
+            const int mid = (lo + hi) / 2;
+            if (grid[active[mid]] / tm > 1.) hi = mid;
+            else lo = mid + 1;
+        }
+        cut = lo;
+    }
     const int c = blockIdx.y;
-    const int first = (int)(((long long)na * c) / chunks);
-    const int stop = (int)(((long long)na * (c + 1)) / chunks);
+    const int first = (int)(((long long)cut * c) / chunks);
+    const int stop = (int)(((long long)cut * (c + 1)) / chunks);
     double acc = 0.;
     for (int i = first; i < stop; ++i) {
         const int e = active[i];
@@ -305,13 +318,14 @@ def _launch_tile(xp, table, rows, photons, out, density, plasma, band, first, st
             shared_mem=threads * 8,
         )  # fmt: skip
     else:
-        q, active = band
+        q, active, ascending = band
         parts, count = min(stats["band_chunks"], max(1, int(active.size))), int(energy.size)
         partial = xp.empty(parts * count if parts > 1 else 1, dtype=xp.float64)
         blocks = (count + threads - 1) // threads
         _kernel(xp, "fp64_band")(
             (blocks, parts), (threads,),
-            (*args, partial, np.int32(parts), q, active, np.int32(active.size)),
+            (*args, partial, np.int32(parts), q, active, np.int32(active.size),
+             np.int32(ascending)),
         )  # fmt: skip
     if parts > 1:
         _kernel(xp, "ordered_partials")(
@@ -326,7 +340,11 @@ def _score(xp, comp, staged, rows, photons, options, stats, q):
     grid = xp.ascontiguousarray(grid, dtype=xp.float64)
     mu_by_layer = xp.ascontiguousarray(mu[None, :] if not layer_mu else xp.stack(layer_mu))
     out = xp.zeros(grid.size if q is None else rows[0].size, dtype=xp.float64)
-    band = None if q is None else (q, xp.flatnonzero(q).astype(xp.int32))
+    band = None
+    if q is not None:
+        active = xp.flatnonzero(q).astype(xp.int32)
+        ascending = bool(xp.all(grid[active[1:]] > grid[active[:-1]]))
+        band = (q, active, ascending)
     counter = "spectrum_launches" if q is None else "band_launches"
     for element, density in comp:
         for first in range(0, rows[0].size, stats["row_tile"]):

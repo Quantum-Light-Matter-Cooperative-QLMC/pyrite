@@ -166,6 +166,38 @@ def test_gpu_launch_geometry_parity_and_replay(threads, node_split, band_chunks)
     assert stats["reduce_launches"] == expected_reduces
 
 
+def test_gpu_band_kinematic_cutoff_matches_unsorted_grid():
+    cp = _cupy()
+    rng = np.random.default_rng(15751)
+    table = _staged_table(cp, rng)
+    t = cp.asarray(rng.uniform(1, 100, 777))
+    rows = (
+        t,
+        cp.asarray(rng.uniform(0, 1000, t.size)),
+        cp.asarray(rng.uniform(-1, 1, t.size)),
+        cp.asarray(rng.uniform(0, 1000, (t.size, 1))),
+        cp.asarray(rng.uniform(0, 1000, (t.size, 1))),
+    )
+    grid = np.geomspace(10, 120000, 53)
+    mu = rng.uniform(0, 0.01, grid.size)
+    q = np.where(np.arange(grid.size) % 4 == 1, 0.0, rng.uniform(0.1, 1, grid.size))
+    ids = cp.arange(t.size) % 3
+    order = rng.permutation(grid.size)
+
+    def band(index):
+        photons = (cp.asarray(grid[index]), cp.asarray(mu[index]), [])
+        with fp64_fused_trial(min_cells=0) as stats:
+            got = _call(
+                cp, rows, photons, {"C": table}, band=cp.asarray(q[index]), row_ids=lambda: ids
+            )
+        assert stats["band_launches"] == 1
+        return np.asarray(got)
+
+    # Ascending grids stop each row at its kinematic limit; a permuted grid
+    # scores every active node. Both must agree up to summation order.
+    np.testing.assert_allclose(band(np.arange(grid.size)), band(order), rtol=1e-13, atol=0)
+
+
 def test_dispatch_threshold_counts_active_band_nodes():
     from pyrite.montecarlo.spectrum._brem_fp64_fused import _dispatch_refusal
 
