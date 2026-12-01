@@ -24,7 +24,9 @@ def _(Path, json, median, mo):
     evidence = (mo.notebook_dir() or Path(__file__).resolve().parent) / "precision-timing"
     cone_timing = json.loads((evidence / "cone-timing.json").read_text(encoding="utf-8"))
     pruned_run = json.loads(
-        (evidence / "fixed-5000" / "precision-score.json").read_text(encoding="utf-8")
+        (evidence / "ae8ad855" / "pruned-16905" / "precision-score.json").read_text(
+            encoding="utf-8"
+        )
     )
     rows = []
     for _scene in cone_timing["scenes"]:

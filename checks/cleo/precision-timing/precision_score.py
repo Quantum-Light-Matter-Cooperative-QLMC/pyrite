@@ -22,10 +22,10 @@ MAX_BLOCKS = 96
 PILOT_SE_SAFETY = 1.25
 
 
-def measure(case, seed, blocks):
+def measure(case, seed, blocks, policy=POLICY):
     print(f"Running seed {seed}, {blocks * BLOCK} primaries", flush=True)
     spectra = []
-    _, grid, stats = request(case, seed, blocks, POLICY, block_spectra=spectra)
+    _, grid, stats = request(case, seed, blocks, policy, block_spectra=spectra)
     quad = band_weights(grid, 10_000.0, float(grid[-1]))
     yields = np.array([np.asarray(_to_cpu(score)) @ quad for score in spectra])
     mean = yields.mean()

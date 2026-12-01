@@ -1,0 +1,2 @@
+             JOBID PARTITION     NAME     USER ST       TIME  NODES NODELIST(REASON)
+             16905       gpu cleo-pru  aamador  R       0:01      1 qlmc-king

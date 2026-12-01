@@ -12,8 +12,9 @@ counts ≥10 keV photons at creation into the 90°-centered, 10° half-angle
 cone with unit transmission. The plan fixed 1,056,189 primaries per run.
 The three records carry the same Geant4 executable digest.
 
-**PyRITE** uses QLMC job 16649 on the RTX 5080, source revision
-`6975189d6`, FP64 CUDA transport and scoring, and reproducible math.
+**PyRITE** tungsten arm uses QLMC job 16905 on the RTX 5080, source revision
+`ae8ad855d`, FP64 CUDA transport and scoring, and reproducible math.
+(The archived job 16649 at `6975189d6` gave a 52.13 s median.)
 It integrates the escaping ≥10 keV BremsLib yield at 90° on the native
 3,814-node grid. The [warm-request screening](../warm-timing/) selected
 escape pruning with a transmission cutoff of 10⁻⁸ and 512 photon nodes per
@@ -37,7 +38,11 @@ in Fig. 2. Its 20 batches per seed reproduce the first 20 of the earlier
 | Arm | Primaries per repeat | Achieved RSE | Median warm time | Observed time range |
 |---|---:|---:|---:|---:|
 | Geant4 SS, 32 threads | 1,056,189 | 1.89–1.91% | 278.91 s | 277.72–280.33 s |
-| PyRITE RTX 5080, pruned | 5,000 | 1.15–1.60% | 52.13 s | 51.88–52.19 s |
+| PyRITE RTX 5080, pruned (job 16905) | 5,000 | 1.15–1.60% | 46.10 s | 46.07–46.11 s |
+
+The other five PyRITE cases are unpruned source-cone runs from job array
+16906 (revision `ae8ad855d`, seeds 107–109, same primary counts as before;
+records under [`ae8ad855/`](ae8ad855/), without the raw `.npz` score arrays).
 
 The timings apply to each engine's stated photon score. The study's
 cross-engine equivalence and numerical convergence gates remain open.

@@ -1,0 +1,12 @@
+{
+  "silicon": {
+    "generated": false,
+    "table_key": "86c73cd7a10433ce547de2ae9458e3fd7c09da3c394e8e07e5f7f9415bfaff32",
+    "digest": "cd6144893da65f70656bd7880c6083642862cd6068b34aaeb0d36bf73e7fe20f"
+  },
+  "W": {
+    "generated": false,
+    "table_key": "6a7b4dbfeffcbb8243196a6c1633d5a3373c763e1ab8187d14f8fdc78b040abe",
+    "digest": "a7489a52cd0841e08c543f7137e894acf76715304f4532872bf0eeec65268116"
+  }
+}
