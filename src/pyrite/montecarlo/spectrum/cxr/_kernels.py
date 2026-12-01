@@ -526,59 +526,13 @@ def _interp_gather1d(idx, frac, below, above, f):
     return y
 
 
-_INTERP_GATHER_CXR_TABLES_F32 = None
-if hasattr(xp, "ElementwiseKernel"):
-    # A single launch gathers chi/U real+imag and mu for every (segment, g)
-    # pair.  Explicit round-to-nearest intrinsics prevent NVCC from contracting
-    # the old f0 + frac*(f1-f0) sequence into an FMA, preserving the accepted
-    # line-hkl-batch rounding for each interpolation blend.
-    _INTERP_GATHER_CXR_TABLES_F32 = xp.ElementwiseKernel(
-        "raw I idx, raw float32 frac, raw float32 log_frac, raw bool below, raw bool above, "
-        "raw float32 chi_re_tab, raw float32 chi_im_tab, "
-        "raw float32 u_re_tab, raw float32 u_im_tab, raw float32 log_mu_tab, "
-        "raw int32 table_row, int32 n_g, int32 n_mu, int32 n_tab",
-        "float32 chi_re, float32 chi_im, float32 u_re, float32 u_im, float32 mu",
-        r"""
-        const long long bracket = (long long)idx[i];
-        const int g = (int)(i % (size_t)n_g);
-        const long long base = (long long)table_row[g] * (long long)n_tab;
-        const long long lo = base + bracket - 1;
-        const long long hi = base + bracket;
-        const bool use_lo = below[i];
-        const bool use_hi = above[i];
-        const float f = frac[i];
-
-        float a0 = chi_re_tab[lo];
-        chi_re = use_lo ? chi_re_tab[base]
-                 : (use_hi ? chi_re_tab[base + n_tab - 1]
-                           : __fadd_rn(a0, __fmul_rn(f, __fsub_rn(chi_re_tab[hi], a0))));
-        a0 = chi_im_tab[lo];
-        chi_im = use_lo ? chi_im_tab[base]
-                 : (use_hi ? chi_im_tab[base + n_tab - 1]
-                           : __fadd_rn(a0, __fmul_rn(f, __fsub_rn(chi_im_tab[hi], a0))));
-        a0 = u_re_tab[lo];
-        u_re = use_lo ? u_re_tab[base]
-               : (use_hi ? u_re_tab[base + n_tab - 1]
-                         : __fadd_rn(a0, __fmul_rn(f, __fsub_rn(u_re_tab[hi], a0))));
-        a0 = u_im_tab[lo];
-        u_im = use_lo ? u_im_tab[base]
-               : (use_hi ? u_im_tab[base + n_tab - 1]
-                         : __fadd_rn(a0, __fmul_rn(f, __fsub_rn(u_im_tab[hi], a0))));
-
-        const float lf = log_frac[i];
-        mu = 0.0f;
-        for (int element = 0; element < n_mu; ++element) {
-            const long long mu_base = (long long)element * (long long)n_tab;
-            const long long mu_lo = mu_base + bracket - 1;
-            const float log0 = log_mu_tab[mu_lo];
-            const float log_mu = use_lo ? log_mu_tab[mu_base]
-                               : (use_hi ? log_mu_tab[mu_base + n_tab - 1]
-                                         : __fadd_rn(log0, __fmul_rn(lf, __fsub_rn(log_mu_tab[mu_base + bracket], log0))));
-            mu += expf(log_mu);
-        }
-        """,
-        "cxr_interp_gather_line_tables_f32",
-    )
+# One fused launch gathers chi/U real+imag and mu per (segment, g) pair (#1588).
+_INTERP_GATHER_CXR_TABLES_F32 = _fused.interp_gather_kernel(np.float32)
+_INTERP_GATHER_CXR_TABLES_F64 = _fused.interp_gather_kernel(np.float64)
+_INTERP_GATHER_CXR_TABLES = {
+    np.dtype(np.float32): _INTERP_GATHER_CXR_TABLES_F32,
+    np.dtype(np.float64): _INTERP_GATHER_CXR_TABLES_F64,
+}
 
 
 def _interp_gather_cxr_tables(
@@ -605,16 +559,16 @@ def _interp_gather_cxr_tables(
     n_g = idx.shape[-1]
     if table_row is None:
         table_row = xp.arange(n_g, dtype=xp.int32)
+    kernel = _INTERP_GATHER_CXR_TABLES.get(frac.dtype)
     if (
-        _INTERP_GATHER_CXR_TABLES_F32 is not None
+        kernel is not None
         and idx.dtype.kind in "iu"
-        and frac.dtype == xp.float32
-        and chi_re_tab.dtype == xp.float32
-        and log_mu_tab.dtype == xp.float32
+        and chi_re_tab.dtype == frac.dtype
+        and log_mu_tab.dtype == frac.dtype
     ):
         n_tab = chi_re_tab.shape[1]
         n_mu = log_mu_tab.shape[0]
-        flat = _INTERP_GATHER_CXR_TABLES_F32(
+        flat = kernel(
             idx,
             frac,
             log_frac,
@@ -756,7 +710,7 @@ def _in_medium_kinematics(denom_vac, v_dot_g, delta_tab, E_tab, v_dot_grad=None,
     _xp = array_namespace(denom_vac, v_dot_g, delta_tab, E_tab)
     if v_dot_grad is None:
         v_dot_grad = denom_vac - 1.0  # bulk: grad L = -n_hat
-    # One launch for the ~47-call chain below on the CuPy float32 path (#906).
+    # One launch for the ~47-call chain below on CuPy float32/float64 (#906, #1588).
     fused = _fused.in_medium_root(
         denom_vac,
         v_dot_g,

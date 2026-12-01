@@ -440,7 +440,7 @@ def _line_bracket(omega_res, delta, grad2, cxr_electron, E_tab_g, lo_keep, hi_ke
     """Refracted ``|k|``, ``E_res``, the keep mask and the shared bracket.
 
     Returns ``(k_mag, E_res, keep, idx, frac, log_frac, below, above)``; on
-    CuPy float32 one launch replays the chain bit for bit (#906).
+    CuPy float32/float64 one launch replays the chain bit for bit (#906, #1588).
     """
     fused = _fused.line_bracket(
         omega_res,

@@ -1,7 +1,8 @@
 """Fused segment-block prologue of the batched CXR line route (#862).
 
-Each helper is one launch on the CuPy float32 path and bit-for-bit the CuPy
-chain it replaces (:mod:`._fused`); off that path it runs the chain.
+Each helper is one launch on the CuPy float32 or float64 path (#1588) and
+bit-for-bit the CuPy chain it replaces (:mod:`._fused`); off that path it runs
+the chain.
 """
 
 from . import _fused
@@ -16,8 +17,8 @@ from ._recoil import (
 def block_recoil_pair(st, bt, sb, vx, vy, vz, gamma):
     """``(r_num, r_den, inv_E, denom_vac, v_dot_g)`` ahead of the in-medium root.
 
-    One fused launch on the CuPy float32 path (bit-for-bit the chain below,
-    #862); otherwise the chain: the exact-recoil terms of
+    One fused launch on the CuPy float32/float64 path (bit-for-bit the chain
+    below, #862); otherwise the chain: the exact-recoil terms of
     :func:`_line_recoil_terms`, the shifted vacuum denominator and ``v.g - r_num``.
     """
     inv_E = _recoil_inverse_energy(gamma)
