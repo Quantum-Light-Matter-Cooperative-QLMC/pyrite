@@ -1,0 +1,2726 @@
+{
+  "issue": 1568,
+  "procedure": "checks/escape_pruning_profile_1568.py",
+  "code_tables_digest": "08bfc386651213994f9dc150d2cbfee28cdf7682909c0fd8a3ae9a934396343d",
+  "score_timing": "median of three warm, alternating-order pairs on one retained trajectory",
+  "coverage": "scoring only; memory readings are snapshots",
+  "transport_precision": "float64",
+  "math": "reproducible",
+  "trials": [
+    {
+      "job": 16635,
+      "case": "characteristic",
+      "metadata": {
+        "revision": "40b6f2becd043a1cbf2ab5afda7b6c85ccb4815c",
+        "case_key": "46219c4d3e1382ee67cd0a5962a84b77fcae77f7634665528ad18aa487df8470",
+        "settings": {
+          "route": "characteristic",
+          "material": "tungsten",
+          "energy": 1000.0,
+          "thickness": 10000000.0,
+          "tilt": 10.0,
+          "azimuth": 100.0,
+          "primaries": 128,
+          "seed": 11,
+          "reps": 3,
+          "threshold": 1e-08,
+          "photon_block": null,
+          "characteristic_group": 16
+        },
+        "rows": 2274242,
+        "photon_nodes": 322051,
+        "transport_and_grid_seconds": 3.92583250394091,
+        "backend": "cuda",
+        "precision": "float64",
+        "radiative_model": "bremslib-soft-hard"
+      },
+      "policy": {
+        "model": "additive-escape-pruning-v1",
+        "threshold": 1e-08,
+        "photon_block": null,
+        "characteristic_group": 16
+      },
+      "native_seconds": [
+        0.49201963283121586,
+        0.3675574059598148,
+        0.3630854915827513
+      ],
+      "pruned_seconds": [
+        0.27664939500391483,
+        0.27555069560185075,
+        0.27709990087896585
+      ],
+      "speedup": 1.328603686101007,
+      "errors": {
+        "max_abs": 4.019247620626467e-15,
+        "peak_normalized_abs": 7.103895977727022e-09,
+        "relative_l1": 8.496943495519648e-10,
+        "max_relative_above_0.001_peak": 1.3812030950729916e-08,
+        "max_relative_above_1e-06_peak": 1.3812030950729916e-08,
+        "max_relative_above_1e-09_peak": 1.3812030950729916e-08,
+        "integrated": {
+          "reference": 9.345229457407515e-05,
+          "candidate": 9.345229449466926e-05
+        },
+        "peak": {
+          "reference_eV": 8399.0,
+          "candidate_eV": 8399.0,
+          "reference_height": 5.657807537199432e-07,
+          "candidate_height": 5.657807537198272e-07
+        },
+        "bands": {
+          "0-1000 eV": {
+            "reference": 1.462340381135047e-08,
+            "candidate": 1.4623403808014855e-08
+          },
+          "1000-5000 eV": {
+            "reference": 2.2460663211877373e-06,
+            "candidate": 2.246066313477572e-06
+          },
+          "5000-10000 eV": {
+            "reference": 1.5811196796774865e-05,
+            "candidate": 1.581119672712022e-05
+          },
+          "10000-20000 eV": {
+            "reference": 8.857138222897136e-07,
+            "candidate": 8.857138202623545e-07
+          },
+          "20000-40000 eV": {
+            "reference": 1.471308812637385e-08,
+            "candidate": 1.4713088119457393e-08
+          },
+          "40000-100000 eV": {
+            "reference": 7.446573891034326e-05,
+            "candidate": 7.446573891034091e-05
+          },
+          "100000-1e+06 eV": {
+            "reference": 1.4242231541751689e-08,
+            "candidate": 1.4242231540661774e-08
+          },
+          "1e+06-1e+07 eV": {
+            "reference": 0.0,
+            "candidate": 0.0
+          }
+        }
+      },
+      "native_fp64_dispatch": null,
+      "pruned_audit": {
+        "threshold": 1e-08,
+        "photon_block": null,
+        "characteristic_group": 16,
+        "counts": {
+          "characteristic": {
+            "calls": 6,
+            "items": 13646130,
+            "kept": 2421146,
+            "pairs": 216063725,
+            "kept_pairs": 38737811
+          }
+        },
+        "bypasses": {},
+        "dielectric_brem_calls": 0
+      },
+      "memory_snapshots": {
+        "reference": {
+          "before": {
+            "device_free_bytes": 11927552000,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 420398592,
+            "pool_total_bytes": 3617325568
+          },
+          "after": {
+            "device_free_bytes": 11927552000,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 420398592,
+            "pool_total_bytes": 3617325568
+          }
+        },
+        "candidate": {
+          "before": {
+            "device_free_bytes": 11927552000,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 420398592,
+            "pool_total_bytes": 3617325568
+          },
+          "after": {
+            "device_free_bytes": 11927552000,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 420398592,
+            "pool_total_bytes": 3617325568
+          }
+        }
+      }
+    },
+    {
+      "job": 16635,
+      "case": "cxr",
+      "metadata": {
+        "revision": "40b6f2becd043a1cbf2ab5afda7b6c85ccb4815c",
+        "case_key": "11547b0ceeee2f619f2505a88bb495b36a047e83096b87015e8c9f8c65514ae2",
+        "settings": {
+          "route": "cxr-incoherent",
+          "material": "hbn",
+          "energy": 1000.0,
+          "thickness": 500000.0,
+          "tilt": 10.0,
+          "azimuth": 100.0,
+          "primaries": 8,
+          "seed": 11,
+          "reps": 3,
+          "threshold": 1e-08,
+          "photon_block": null,
+          "characteristic_group": null
+        },
+        "rows": 1346,
+        "photon_nodes": 26082,
+        "transport_and_grid_seconds": 1.130432428792119,
+        "backend": "cuda",
+        "precision": "float64",
+        "radiative_model": "bremslib-soft-hard"
+      },
+      "policy": {
+        "model": "additive-escape-pruning-v1",
+        "threshold": 1e-08,
+        "photon_block": null,
+        "characteristic_group": null
+      },
+      "native_seconds": [
+        0.05114589910954237,
+        0.05542066181078553,
+        0.05066945496946573
+      ],
+      "pruned_seconds": [
+        0.05492276791483164,
+        0.050164171028882265,
+        0.051363006699830294
+      ],
+      "speedup": 0.9957730747431373,
+      "errors": {
+        "max_abs": 6.383204146593048e-18,
+        "peak_normalized_abs": 1.359491496500556e-08,
+        "relative_l1": 6.6340522008349074e-09,
+        "max_relative_above_0.001_peak": 5.91729666358441e-07,
+        "max_relative_above_1e-06_peak": 6.955803925175059e-05,
+        "max_relative_above_1e-09_peak": 8.052969235385666e-05,
+        "integrated": {
+          "reference": 1.0147009024338798e-08,
+          "candidate": 1.0147008961939196e-08
+        },
+        "peak": {
+          "reference_eV": 3450.0,
+          "candidate_eV": 3450.0,
+          "reference_height": 4.695288027195422e-10,
+          "candidate_height": 4.695288027159859e-10
+        },
+        "bands": {
+          "0-1000 eV": {
+            "reference": 1.7233234495957103e-13,
+            "candidate": 1.7233234518026604e-13
+          },
+          "1000-5000 eV": {
+            "reference": 6.375293122025715e-09,
+            "candidate": 6.375293059634153e-09
+          },
+          "5000-10000 eV": {
+            "reference": 3.074757954160737e-09,
+            "candidate": 3.0747579541532218e-09
+          },
+          "10000-20000 eV": {
+            "reference": 6.967856158073872e-10,
+            "candidate": 6.967856158066389e-10
+          },
+          "20000-40000 eV": {
+            "reference": 0.0,
+            "candidate": 0.0
+          },
+          "40000-100000 eV": {
+            "reference": 0.0,
+            "candidate": 0.0
+          },
+          "100000-1e+06 eV": {
+            "reference": 0.0,
+            "candidate": 0.0
+          },
+          "1e+06-1e+07 eV": {
+            "reference": 0.0,
+            "candidate": 0.0
+          }
+        }
+      },
+      "native_fp64_dispatch": null,
+      "pruned_audit": {
+        "threshold": 1e-08,
+        "photon_block": null,
+        "characteristic_group": null,
+        "counts": {
+          "cxr": {
+            "calls": 1,
+            "items": 4038,
+            "kept": 3654,
+            "pairs": 4038,
+            "kept_pairs": 3654
+          }
+        },
+        "bypasses": {},
+        "dielectric_brem_calls": 0
+      },
+      "memory_snapshots": {
+        "reference": {
+          "before": {
+            "device_free_bytes": 14792261632,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 153870848,
+            "pool_total_bytes": 689786368
+          },
+          "after": {
+            "device_free_bytes": 14762901504,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 153870848,
+            "pool_total_bytes": 719146496
+          }
+        },
+        "candidate": {
+          "before": {
+            "device_free_bytes": 14762901504,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 153870848,
+            "pool_total_bytes": 719146496
+          },
+          "after": {
+            "device_free_bytes": 14762901504,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 153870848,
+            "pool_total_bytes": 719146496
+          }
+        }
+      }
+    },
+    {
+      "job": 16635,
+      "case": "intermediate",
+      "metadata": {
+        "revision": "40b6f2becd043a1cbf2ab5afda7b6c85ccb4815c",
+        "case_key": "859831c845a2394d0038c1cce827baf1795d1c18b77c1ca1779f587cb9616b87",
+        "settings": {
+          "route": "bremslib",
+          "material": "tungsten",
+          "energy": 1000.0,
+          "thickness": 500000.0,
+          "tilt": 10.0,
+          "azimuth": 100.0,
+          "primaries": 32,
+          "seed": 11,
+          "reps": 3,
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null
+        },
+        "rows": 227641,
+        "photon_nodes": 3814,
+        "transport_and_grid_seconds": 0.9158473038114607,
+        "backend": "cuda",
+        "precision": "float64",
+        "radiative_model": "bremslib-soft-hard"
+      },
+      "policy": {
+        "model": "additive-escape-pruning-v1",
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null
+      },
+      "native_seconds": [
+        0.3407788332551718,
+        0.3411174500361085,
+        0.341825146228075
+      ],
+      "pruned_seconds": [
+        0.26777426479384303,
+        0.2692644880153239,
+        0.26838923431932926
+      ],
+      "speedup": 1.2709803763225735,
+      "errors": {
+        "max_abs": 1.2898703540777038e-17,
+        "peak_normalized_abs": 2.019092154188852e-09,
+        "relative_l1": 6.071930049945227e-11,
+        "max_relative_above_0.001_peak": 1.5304058139794597e-08,
+        "max_relative_above_1e-06_peak": 1.5304058139794597e-08,
+        "max_relative_above_1e-09_peak": 1.5304058139794597e-08,
+        "integrated": {
+          "reference": 0.0017216997106910155,
+          "candidate": 0.0017216997106773934
+        },
+        "peak": {
+          "reference_eV": 69490.6,
+          "candidate_eV": 69490.6,
+          "reference_height": 6.388367917738232e-09,
+          "candidate_height": 6.388367917738232e-09
+        },
+        "bands": {
+          "0-1000 eV": {
+            "reference": 1.2216648434216393e-07,
+            "candidate": 1.2216648433276043e-07
+          },
+          "1000-5000 eV": {
+            "reference": 7.558066067149365e-07,
+            "candidate": 7.558066066448284e-07
+          },
+          "5000-10000 eV": {
+            "reference": 2.345592937616561e-06,
+            "candidate": 2.3455929369886774e-06
+          },
+          "10000-20000 eV": {
+            "reference": 3.4914917114991443e-06,
+            "candidate": 3.4914917100867003e-06
+          },
+          "20000-40000 eV": {
+            "reference": 1.6815204052863122e-05,
+            "candidate": 1.6815204052837623e-05
+          },
+          "40000-100000 eV": {
+            "reference": 0.00013853227701909247,
+            "candidate": 0.00013853227700761568
+          },
+          "100000-1e+06 eV": {
+            "reference": 0.001559636852377642,
+            "candidate": 0.001559636852377642
+          },
+          "1e+06-1e+07 eV": {
+            "reference": 3.195012449422469e-10,
+            "candidate": 3.195012449422469e-10
+          }
+        }
+      },
+      "native_fp64_dispatch": {
+        "row_tile": 65536,
+        "min_cells": 1000000,
+        "launches": 4,
+        "spectrum_launches": 4,
+        "band_launches": 0,
+        "scored_rows": 227642,
+        "refusals": {}
+      },
+      "pruned_audit": {
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null,
+        "counts": {
+          "brem": {
+            "calls": 8,
+            "items": 1821136,
+            "kept": 901556,
+            "pairs": 868226588,
+            "kept_pairs": 397401628
+          }
+        },
+        "bypasses": {},
+        "dielectric_brem_calls": 8,
+        "fp64_dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 17,
+          "spectrum_launches": 17,
+          "band_launches": 0,
+          "scored_rows": 900187,
+          "refusals": {
+            "below_min_cells": 3
+          }
+        }
+      },
+      "memory_snapshots": {
+        "reference": {
+          "before": {
+            "device_free_bytes": 14966325248,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 74202112,
+            "pool_total_bytes": 594665472
+          },
+          "after": {
+            "device_free_bytes": 14966325248,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 74202112,
+            "pool_total_bytes": 594665472
+          }
+        },
+        "candidate": {
+          "before": {
+            "device_free_bytes": 14966325248,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 74202112,
+            "pool_total_bytes": 594665472
+          },
+          "after": {
+            "device_free_bytes": 14966325248,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 74202112,
+            "pool_total_bytes": 594665472
+          }
+        }
+      }
+    },
+    {
+      "job": 16635,
+      "case": "thin",
+      "metadata": {
+        "revision": "40b6f2becd043a1cbf2ab5afda7b6c85ccb4815c",
+        "case_key": "f1caf87370526f868238f6f5c3d516a9070b83b4a068345d2576609a0f07d014",
+        "settings": {
+          "route": "bremslib",
+          "material": "hopg",
+          "energy": 30.0,
+          "thickness": 5000.0,
+          "tilt": 10.0,
+          "azimuth": 100.0,
+          "primaries": 32,
+          "seed": 11,
+          "reps": 3,
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null
+        },
+        "rows": 264,
+        "photon_nodes": 2772,
+        "transport_and_grid_seconds": 0.7006883877329528,
+        "backend": "cuda",
+        "precision": "float64",
+        "radiative_model": "bremslib-soft-hard"
+      },
+      "policy": {
+        "model": "additive-escape-pruning-v1",
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null
+      },
+      "native_seconds": [
+        0.012144636362791061,
+        0.012168516870588064,
+        0.011753153055906296
+      ],
+      "pruned_seconds": [
+        0.0686986637301743,
+        0.06323838513344526,
+        0.06813878891989589
+      ],
+      "speedup": 0.1782338159409954,
+      "errors": {
+        "max_abs": 5.142253580936566e-20,
+        "peak_normalized_abs": 1.0100229106179451e-10,
+        "relative_l1": 1.006738581301052e-12,
+        "max_relative_above_0.001_peak": 3.794543796758548e-10,
+        "max_relative_above_1e-06_peak": 3.794543796758548e-10,
+        "max_relative_above_1e-09_peak": 3.794543796758548e-10,
+        "integrated": {
+          "reference": 3.28723510986006e-06,
+          "candidate": 3.2872351098599322e-06
+        },
+        "peak": {
+          "reference_eV": 287.93600000000004,
+          "candidate_eV": 287.93600000000004,
+          "reference_height": 5.091224690923564e-10,
+          "candidate_height": 5.091224690923564e-10
+        },
+        "bands": {
+          "0-1000 eV": {
+            "reference": 1.198740029368555e-07,
+            "candidate": 1.1987400293672726e-07
+          },
+          "1000-5000 eV": {
+            "reference": 1.3797896015345246e-06,
+            "candidate": 1.3797896015345246e-06
+          },
+          "5000-10000 eV": {
+            "reference": 8.37886750992652e-07,
+            "candidate": 8.37886750992652e-07
+          },
+          "10000-20000 eV": {
+            "reference": 6.804089169689932e-07,
+            "candidate": 6.804089169689932e-07
+          },
+          "20000-40000 eV": {
+            "reference": 2.692758374270351e-07,
+            "candidate": 2.6927583742703513e-07
+          },
+          "40000-100000 eV": {
+            "reference": 0.0,
+            "candidate": 0.0
+          },
+          "100000-1e+06 eV": {
+            "reference": 0.0,
+            "candidate": 0.0
+          },
+          "1e+06-1e+07 eV": {
+            "reference": 0.0,
+            "candidate": 0.0
+          }
+        }
+      },
+      "native_fp64_dispatch": {
+        "row_tile": 65536,
+        "min_cells": 1000000,
+        "launches": 0,
+        "spectrum_launches": 0,
+        "band_launches": 0,
+        "scored_rows": 0,
+        "refusals": {
+          "below_min_cells": 1
+        }
+      },
+      "pruned_audit": {
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null,
+        "counts": {
+          "brem": {
+            "calls": 6,
+            "items": 1584,
+            "kept": 1407,
+            "pairs": 731808,
+            "kept_pairs": 641184
+          }
+        },
+        "bypasses": {},
+        "dielectric_brem_calls": 6,
+        "fp64_dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 0,
+          "spectrum_launches": 0,
+          "band_launches": 0,
+          "scored_rows": 0,
+          "refusals": {
+            "below_min_cells": 6
+          }
+        }
+      },
+      "memory_snapshots": {
+        "reference": {
+          "before": {
+            "device_free_bytes": 15484321792,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 82432,
+            "pool_total_bytes": 109698560
+          },
+          "after": {
+            "device_free_bytes": 15484321792,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 82432,
+            "pool_total_bytes": 109698560
+          }
+        },
+        "candidate": {
+          "before": {
+            "device_free_bytes": 15484321792,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 82432,
+            "pool_total_bytes": 109698560
+          },
+          "after": {
+            "device_free_bytes": 15484321792,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 82432,
+            "pool_total_bytes": 109698560
+          }
+        }
+      }
+    },
+    {
+      "job": 16635,
+      "case": "w1",
+      "metadata": {
+        "revision": "40b6f2becd043a1cbf2ab5afda7b6c85ccb4815c",
+        "case_key": "076a6c571adffa9b8bd54512550eaeaf7a0648480b18e49e35972af148200939",
+        "settings": {
+          "route": "bremslib",
+          "material": "tungsten",
+          "energy": 1000.0,
+          "thickness": 10000000.0,
+          "tilt": 10.0,
+          "azimuth": 100.0,
+          "primaries": 32,
+          "seed": 11,
+          "reps": 3,
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null
+        },
+        "rows": 587159,
+        "photon_nodes": 3814,
+        "transport_and_grid_seconds": 32.14952823892236,
+        "backend": "cuda",
+        "precision": "float64",
+        "radiative_model": "bremslib-soft-hard"
+      },
+      "policy": {
+        "model": "additive-escape-pruning-v1",
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null
+      },
+      "native_seconds": [
+        0.8125259489752352,
+        0.8114369791001081,
+        0.8128346269950271
+      ],
+      "pruned_seconds": [
+        0.4315248439088464,
+        0.4228593180887401,
+        0.4317618850618601
+      ],
+      "speedup": 1.882918122662875,
+      "errors": {
+        "max_abs": 3.466010967766161e-17,
+        "peak_normalized_abs": 4.845003103414964e-09,
+        "relative_l1": 8.547955557273259e-11,
+        "max_relative_above_0.001_peak": 1.7041789929088867e-08,
+        "max_relative_above_1e-06_peak": 1.7041789929088867e-08,
+        "max_relative_above_1e-09_peak": 1.7041789929088867e-08,
+        "integrated": {
+          "reference": 0.0024794827488353777,
+          "candidate": 0.002479482748802221
+        },
+        "peak": {
+          "reference_eV": 69490.6,
+          "candidate_eV": 69490.6,
+          "reference_height": 7.153784824870739e-09,
+          "candidate_height": 7.153784824870739e-09
+        },
+        "bands": {
+          "0-1000 eV": {
+            "reference": 1.263592796781131e-07,
+            "candidate": 1.2635927966865316e-07
+          },
+          "1000-5000 eV": {
+            "reference": 7.79058345242841e-07,
+            "candidate": 7.790583451712605e-07
+          },
+          "5000-10000 eV": {
+            "reference": 2.4293825989390175e-06,
+            "candidate": 2.429382598257547e-06
+          },
+          "10000-20000 eV": {
+            "reference": 3.6249879756075832e-06,
+            "candidate": 3.624987974074274e-06
+          },
+          "20000-40000 eV": {
+            "reference": 1.811645494595198e-05,
+            "candidate": 1.8116454945883856e-05
+          },
+          "40000-100000 eV": {
+            "reference": 0.00015476216929526413,
+            "candidate": 0.00015476216926447155
+          },
+          "100000-1e+06 eV": {
+            "reference": 0.0022996440168934493,
+            "candidate": 0.0022996440168934493
+          },
+          "1e+06-1e+07 eV": {
+            "reference": 3.1950124494224676e-10,
+            "candidate": 3.1950124494224676e-10
+          }
+        }
+      },
+      "native_fp64_dispatch": {
+        "row_tile": 65536,
+        "min_cells": 1000000,
+        "launches": 9,
+        "spectrum_launches": 9,
+        "band_launches": 0,
+        "scored_rows": 587190,
+        "refusals": {}
+      },
+      "pruned_audit": {
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null,
+        "counts": {
+          "brem": {
+            "calls": 8,
+            "items": 4697520,
+            "kept": 2025096,
+            "pairs": 2239542660,
+            "kept_pairs": 871261572
+          }
+        },
+        "bypasses": {},
+        "dielectric_brem_calls": 8,
+        "fp64_dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 32,
+          "spectrum_launches": 32,
+          "band_launches": 0,
+          "scored_rows": 2023696,
+          "refusals": {
+            "below_min_cells": 3
+          }
+        }
+      },
+      "memory_snapshots": {
+        "reference": {
+          "before": {
+            "device_free_bytes": 13269729280,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 138080256,
+            "pool_total_bytes": 2254957568
+          },
+          "after": {
+            "device_free_bytes": 13269729280,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 138080256,
+            "pool_total_bytes": 2254957568
+          }
+        },
+        "candidate": {
+          "before": {
+            "device_free_bytes": 13269729280,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 138080256,
+            "pool_total_bytes": 2254957568
+          },
+          "after": {
+            "device_free_bytes": 13269729280,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 138080256,
+            "pool_total_bytes": 2254957568
+          }
+        }
+      }
+    },
+    {
+      "job": 16635,
+      "case": "w3",
+      "metadata": {
+        "revision": "40b6f2becd043a1cbf2ab5afda7b6c85ccb4815c",
+        "case_key": "1da1f2228a59edca272255bf9ad9b265e53e76eb63fbda9a3e5fc53346b93ad1",
+        "settings": {
+          "route": "bremslib",
+          "material": "tungsten",
+          "energy": 3000.0,
+          "thickness": 10000000.0,
+          "tilt": 10.0,
+          "azimuth": 100.0,
+          "primaries": 32,
+          "seed": 11,
+          "reps": 3,
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null
+        },
+        "rows": 1830433,
+        "photon_nodes": 4253,
+        "transport_and_grid_seconds": 3.532848790753633,
+        "backend": "cuda",
+        "precision": "float64",
+        "radiative_model": "bremslib-soft-hard"
+      },
+      "policy": {
+        "model": "additive-escape-pruning-v1",
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null
+      },
+      "native_seconds": [
+        3.379203559830785,
+        3.3747812239453197,
+        3.4121463326737285
+      ],
+      "pruned_seconds": [
+        1.9318541856482625,
+        1.936006715055555,
+        1.9359378437511623
+      ],
+      "speedup": 1.7455124247600244,
+      "errors": {
+        "max_abs": 6.516469680919924e-17,
+        "peak_normalized_abs": 4.960843349932314e-09,
+        "relative_l1": 7.290896250666775e-11,
+        "max_relative_above_0.001_peak": 5.4501806463012586e-08,
+        "max_relative_above_1e-06_peak": 5.4501806463012586e-08,
+        "max_relative_above_1e-09_peak": 5.4501806463012586e-08,
+        "integrated": {
+          "reference": 0.008993678294364614,
+          "candidate": 0.008993678294305415
+        },
+        "peak": {
+          "reference_eV": 365847.2212375107,
+          "candidate_eV": 365847.2212375107,
+          "reference_height": 1.3135810226720493e-08,
+          "candidate_height": 1.3135810226720493e-08
+        },
+        "bands": {
+          "0-1000 eV": {
+            "reference": 6.136947214615746e-08,
+            "candidate": 6.136947213433455e-08
+          },
+          "1000-5000 eV": {
+            "reference": 6.074600432778428e-07,
+            "candidate": 6.074600431829758e-07
+          },
+          "5000-10000 eV": {
+            "reference": 2.114222017210906e-06,
+            "candidate": 2.1142220170931623e-06
+          },
+          "10000-20000 eV": {
+            "reference": 3.2872207606404056e-06,
+            "candidate": 3.287220760377059e-06
+          },
+          "20000-40000 eV": {
+            "reference": 1.637909467796227e-05,
+            "candidate": 1.6379094677825696e-05
+          },
+          "40000-100000 eV": {
+            "reference": 6.567918355133904e-05,
+            "candidate": 6.567918349276544e-05
+          },
+          "100000-1e+06 eV": {
+            "reference": 0.007051674914786646,
+            "candidate": 0.007051674914786646
+          },
+          "1e+06-1e+07 eV": {
+            "reference": 0.0018538748290553913,
+            "candidate": 0.0018538748290553913
+          }
+        }
+      },
+      "native_fp64_dispatch": {
+        "row_tile": 65536,
+        "min_cells": 1000000,
+        "launches": 28,
+        "spectrum_launches": 28,
+        "band_launches": 0,
+        "scored_rows": 1830472,
+        "refusals": {}
+      },
+      "pruned_audit": {
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null,
+        "counts": {
+          "brem": {
+            "calls": 9,
+            "items": 16474248,
+            "kept": 7453991,
+            "pairs": 7784997416,
+            "kept_pairs": 3166625832
+          }
+        },
+        "bypasses": {},
+        "dielectric_brem_calls": 9,
+        "fp64_dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 115,
+          "spectrum_launches": 115,
+          "band_launches": 0,
+          "scored_rows": 7452801,
+          "refusals": {
+            "below_min_cells": 3
+          }
+        }
+      },
+      "memory_snapshots": {
+        "reference": {
+          "before": {
+            "device_free_bytes": 6927941632,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 347167232,
+            "pool_total_bytes": 8648909824
+          },
+          "after": {
+            "device_free_bytes": 6927941632,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 347167232,
+            "pool_total_bytes": 8648909824
+          }
+        },
+        "candidate": {
+          "before": {
+            "device_free_bytes": 6927941632,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 347167232,
+            "pool_total_bytes": 8648909824
+          },
+          "after": {
+            "device_free_bytes": 6927941632,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 347167232,
+            "pool_total_bytes": 8648909824
+          }
+        }
+      }
+    },
+    {
+      "job": 16641,
+      "case": "w1-fp32",
+      "metadata": {
+        "revision": "40b6f2becd043a1cbf2ab5afda7b6c85ccb4815c",
+        "case_key": "076a6c571adffa9b8bd54512550eaeaf7a0648480b18e49e35972af148200939",
+        "settings": {
+          "route": "bremslib",
+          "material": "tungsten",
+          "energy": 1000.0,
+          "thickness": 10000000.0,
+          "tilt": 10.0,
+          "azimuth": 100.0,
+          "primaries": 32,
+          "seed": 11,
+          "reps": 3,
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null
+        },
+        "rows": 587159,
+        "photon_nodes": 3814,
+        "transport_and_grid_seconds": 4.633259755093604,
+        "backend": "cuda",
+        "precision": "float32",
+        "radiative_model": "bremslib-soft-hard"
+      },
+      "policy": {
+        "model": "additive-escape-pruning-v1",
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null
+      },
+      "native_seconds": [
+        0.0674406299367547,
+        0.06754299020394683,
+        0.0734279421158135
+      ],
+      "pruned_seconds": [
+        0.12951776199042797,
+        0.12264377204701304,
+        0.12835357198491693
+      ],
+      "speedup": 0.5262260267434079,
+      "errors": {
+        "max_abs": 3.4660077831208025e-17,
+        "peak_normalized_abs": 4.844998334226313e-09,
+        "relative_l1": 8.547955605071788e-11,
+        "max_relative_above_0.001_peak": 1.7041774302803865e-08,
+        "max_relative_above_1e-06_peak": 1.7041774302803865e-08,
+        "max_relative_above_1e-09_peak": 1.7041774302803865e-08,
+        "integrated": {
+          "reference": 0.0024794828745408177,
+          "candidate": 0.0024794828745076615
+        },
+        "peak": {
+          "reference_eV": 69490.6,
+          "candidate_eV": 69490.6,
+          "reference_height": 7.1537852936626055e-09,
+          "candidate_height": 7.1537852936626055e-09
+        },
+        "bands": {
+          "0-1000 eV": {
+            "reference": 1.2635928381796862e-07,
+            "candidate": 1.263592838085087e-07
+          },
+          "1000-5000 eV": {
+            "reference": 7.790584069358551e-07,
+            "candidate": 7.790584068642745e-07
+          },
+          "5000-10000 eV": {
+            "reference": 2.42938275202649e-06,
+            "candidate": 2.429382751345019e-06
+          },
+          "10000-20000 eV": {
+            "reference": 3.6249882137595746e-06,
+            "candidate": 3.6249882122262646e-06
+          },
+          "20000-40000 eV": {
+            "reference": 1.8116456186531998e-05,
+            "candidate": 1.8116456186463876e-05
+          },
+          "40000-100000 eV": {
+            "reference": 0.00015476217798948661,
+            "candidate": 0.00015476217795869403
+          },
+          "100000-1e+06 eV": {
+            "reference": 0.002299644132206996,
+            "candidate": 0.002299644132206996
+          },
+          "1e+06-1e+07 eV": {
+            "reference": 3.195012632848772e-10,
+            "candidate": 3.195012632848772e-10
+          }
+        }
+      },
+      "native_fp64_dispatch": {
+        "row_tile": 65536,
+        "min_cells": 1000000,
+        "launches": 0,
+        "spectrum_launches": 0,
+        "band_launches": 0,
+        "scored_rows": 0,
+        "refusals": {
+          "backend_or_precision": 1
+        }
+      },
+      "pruned_audit": {
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null,
+        "counts": {
+          "brem": {
+            "calls": 8,
+            "items": 4697520,
+            "kept": 2025096,
+            "pairs": 2239542660,
+            "kept_pairs": 871261572
+          }
+        },
+        "bypasses": {},
+        "dielectric_brem_calls": 8,
+        "fp64_dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 0,
+          "spectrum_launches": 0,
+          "band_launches": 0,
+          "scored_rows": 0,
+          "refusals": {
+            "backend_or_precision": 8
+          }
+        }
+      },
+      "memory_snapshots": {
+        "reference": {
+          "before": {
+            "device_free_bytes": 13380878336,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 80172032,
+            "pool_total_bytes": 2230183424
+          },
+          "after": {
+            "device_free_bytes": 13380878336,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 80172032,
+            "pool_total_bytes": 2230183424
+          }
+        },
+        "candidate": {
+          "before": {
+            "device_free_bytes": 13380878336,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 80172032,
+            "pool_total_bytes": 2230183424
+          },
+          "after": {
+            "device_free_bytes": 13380878336,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 80172032,
+            "pool_total_bytes": 2230183424
+          }
+        }
+      }
+    },
+    {
+      "job": 16643,
+      "case": "stack",
+      "metadata": {
+        "revision": "6f3f7111bf80fe034f0727b59ec728751ee8ed45",
+        "case_key": "3177c9fd021f4e1ac555d64d1f124bae9c0f1a72e687330d4531052d09747289",
+        "settings": {
+          "route": "bremslib",
+          "material": "mos2-on-sio2-si",
+          "energy": 300.0,
+          "thickness": 20000.0,
+          "tilt": 10.0,
+          "azimuth": 100.0,
+          "primaries": 16,
+          "seed": 11,
+          "inelastic_model": "continuous",
+          "reps": 3,
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null
+        },
+        "rows": 59851,
+        "photon_nodes": 3617,
+        "transport_and_grid_seconds": 32.44612222071737,
+        "backend": "cuda",
+        "precision": "float64",
+        "radiative_model": "bremslib-soft-hard"
+      },
+      "policy": {
+        "model": "additive-escape-pruning-v1",
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null
+      },
+      "native_seconds": [
+        0.5239353282377124,
+        0.5202812012284994,
+        0.520237484946847
+      ],
+      "pruned_seconds": [
+        0.9185635261237621,
+        0.8738984493538737,
+        0.8647888819687068
+      ],
+      "speedup": 0.5953565904747571,
+      "errors": {
+        "max_abs": 2.5014655166881884e-18,
+        "peak_normalized_abs": 3.352533062493368e-10,
+        "relative_l1": 1.3851847020803307e-11,
+        "max_relative_above_0.001_peak": 1.341425891253172e-08,
+        "max_relative_above_1e-06_peak": 1.341425891253172e-08,
+        "max_relative_above_1e-09_peak": 1.341425891253172e-08,
+        "integrated": {
+          "reference": 0.0004528306500675038,
+          "candidate": 0.000452830650067166
+        },
+        "peak": {
+          "reference_eV": 33941.66897523518,
+          "candidate_eV": 33941.66897523518,
+          "reference_height": 7.461419380686978e-09,
+          "candidate_height": 7.461419380686978e-09
+        },
+        "bands": {
+          "0-1000 eV": {
+            "reference": 7.274663901892303e-08,
+            "candidate": 7.27466390073832e-08
+          },
+          "1000-5000 eV": {
+            "reference": 4.961934196477552e-07,
+            "candidate": 4.96193419606968e-07
+          },
+          "5000-10000 eV": {
+            "reference": 1.43311753080601e-06,
+            "candidate": 1.4331175305205218e-06
+          },
+          "10000-20000 eV": {
+            "reference": 1.8186344906569104e-05,
+            "candidate": 1.8186344906569104e-05
+          },
+          "20000-40000 eV": {
+            "reference": 0.0001272267038408149,
+            "candidate": 0.0001272267038408149
+          },
+          "40000-100000 eV": {
+            "reference": 0.00022893309851796843,
+            "candidate": 0.00022893309851796843
+          },
+          "100000-1e+06 eV": {
+            "reference": 7.648244521267863e-05,
+            "candidate": 7.648244521267863e-05
+          },
+          "1e+06-1e+07 eV": {
+            "reference": 0.0,
+            "candidate": 0.0
+          }
+        }
+      },
+      "native_fp64_dispatch": {
+        "row_tile": 65536,
+        "min_cells": 1000000,
+        "launches": 3,
+        "spectrum_launches": 3,
+        "band_launches": 0,
+        "scored_rows": 60700,
+        "refusals": {
+          "below_min_cells": 1
+        }
+      },
+      "pruned_audit": {
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null,
+        "route": "bremslib",
+        "counts": {
+          "brem": {
+            "calls": 24,
+            "items": 479232,
+            "kept": 242292,
+            "pairs": 216672768,
+            "kept_pairs": 95359488
+          }
+        },
+        "bypasses": {},
+        "dielectric_brem_calls": 24,
+        "fp64_dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 4,
+          "spectrum_launches": 4,
+          "band_launches": 0,
+          "scored_rows": 235880,
+          "refusals": {
+            "below_min_cells": 14,
+            "empty_population": 6
+          }
+        }
+      },
+      "memory_snapshots": {
+        "reference": {
+          "before": {
+            "device_free_bytes": 8872001536,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 15152640,
+            "pool_total_bytes": 6651209728
+          },
+          "after": {
+            "device_free_bytes": 8872001536,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 15152640,
+            "pool_total_bytes": 6651209728
+          }
+        },
+        "candidate": {
+          "before": {
+            "device_free_bytes": 8872001536,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 15152640,
+            "pool_total_bytes": 6651209728
+          },
+          "after": {
+            "device_free_bytes": 8872001536,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 15152640,
+            "pool_total_bytes": 6651209728
+          }
+        }
+      }
+    },
+    {
+      "job": 16643,
+      "case": "w1-larger",
+      "metadata": {
+        "revision": "6f3f7111bf80fe034f0727b59ec728751ee8ed45",
+        "case_key": "46219c4d3e1382ee67cd0a5962a84b77fcae77f7634665528ad18aa487df8470",
+        "settings": {
+          "route": "bremslib",
+          "material": "tungsten",
+          "energy": 1000.0,
+          "thickness": 10000000.0,
+          "tilt": 10.0,
+          "azimuth": 100.0,
+          "primaries": 128,
+          "seed": 11,
+          "inelastic_model": "shell-soft-hard",
+          "reps": 3,
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null
+        },
+        "rows": 2274242,
+        "photon_nodes": 3814,
+        "transport_and_grid_seconds": 11.53815859882161,
+        "backend": "cuda",
+        "precision": "float64",
+        "radiative_model": "bremslib-soft-hard"
+      },
+      "policy": {
+        "model": "additive-escape-pruning-v1",
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null
+      },
+      "native_seconds": [
+        3.292230248916894,
+        3.2942569768056273,
+        3.2911970117129385
+      ],
+      "pruned_seconds": [
+        1.6232962110079825,
+        1.6228105882182717,
+        1.6314467047341168
+      ],
+      "speedup": 2.028114293984947,
+      "errors": {
+        "max_abs": 3.839599605441192e-17,
+        "peak_normalized_abs": 6.332678880428337e-09,
+        "relative_l1": 8.933259436452915e-11,
+        "max_relative_above_0.001_peak": 2.095410932697825e-08,
+        "max_relative_above_1e-06_peak": 2.095410932697825e-08,
+        "max_relative_above_1e-09_peak": 2.095410932697825e-08,
+        "integrated": {
+          "reference": 0.00251618206825676,
+          "candidate": 0.002516182068221251
+        },
+        "peak": {
+          "reference_eV": 257808.1794627574,
+          "candidate_eV": 257808.1794627574,
+          "reference_height": 6.06315222663159e-09,
+          "candidate_height": 6.06315222663159e-09
+        },
+        "bands": {
+          "0-1000 eV": {
+            "reference": 7.735972681912486e-08,
+            "candidate": 7.735972681384919e-08
+          },
+          "1000-5000 eV": {
+            "reference": 4.700859301401069e-07,
+            "candidate": 4.7008593009341694e-07
+          },
+          "5000-10000 eV": {
+            "reference": 1.518773011091673e-06,
+            "candidate": 1.5187730106347143e-06
+          },
+          "10000-20000 eV": {
+            "reference": 2.3220993209476336e-06,
+            "candidate": 2.322099319920155e-06
+          },
+          "20000-40000 eV": {
+            "reference": 1.495106786922031e-05,
+            "candidate": 1.4951067869148821e-05
+          },
+          "40000-100000 eV": {
+            "reference": 0.0001328164801711167,
+            "candidate": 0.00013281648013721572
+          },
+          "100000-1e+06 eV": {
+            "reference": 0.0023640259135064377,
+            "candidate": 0.0023640259135064377
+          },
+          "1e+06-1e+07 eV": {
+            "reference": 2.887209866960917e-10,
+            "candidate": 2.887209866960917e-10
+          }
+        }
+      },
+      "native_fp64_dispatch": {
+        "row_tile": 65536,
+        "min_cells": 1000000,
+        "launches": 35,
+        "spectrum_launches": 35,
+        "band_launches": 0,
+        "scored_rows": 2274355,
+        "refusals": {}
+      },
+      "pruned_audit": {
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null,
+        "route": "bremslib",
+        "counts": {
+          "brem": {
+            "calls": 8,
+            "items": 18194840,
+            "kept": 7794497,
+            "pairs": 8674389970,
+            "kept_pairs": 3349414354
+          }
+        },
+        "bypasses": {},
+        "dielectric_brem_calls": 8,
+        "fp64_dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 121,
+          "spectrum_launches": 121,
+          "band_launches": 0,
+          "scored_rows": 7792824,
+          "refusals": {
+            "below_min_cells": 2
+          }
+        }
+      },
+      "memory_snapshots": {
+        "reference": {
+          "before": {
+            "device_free_bytes": 11313086464,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 420398592,
+            "pool_total_bytes": 4218904576
+          },
+          "after": {
+            "device_free_bytes": 11313086464,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 420398592,
+            "pool_total_bytes": 4218904576
+          }
+        },
+        "candidate": {
+          "before": {
+            "device_free_bytes": 11313086464,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 420398592,
+            "pool_total_bytes": 4218904576
+          },
+          "after": {
+            "device_free_bytes": 11313086464,
+            "device_total_bytes": 17094475776,
+            "pool_used_bytes": 420398592,
+            "pool_total_bytes": 4218904576
+          }
+        }
+      }
+    },
+    {
+      "job": 16638,
+      "case": "characteristic",
+      "metadata": {
+        "revision": "40b6f2becd043a1cbf2ab5afda7b6c85ccb4815c",
+        "case_key": "46219c4d3e1382ee67cd0a5962a84b77fcae77f7634665528ad18aa487df8470",
+        "settings": {
+          "route": "characteristic",
+          "material": "tungsten",
+          "energy": 1000.0,
+          "thickness": 10000000.0,
+          "tilt": 10.0,
+          "azimuth": 100.0,
+          "primaries": 128,
+          "seed": 11,
+          "reps": 3,
+          "threshold": 1e-08,
+          "photon_block": null,
+          "characteristic_group": 16
+        },
+        "rows": 2274242,
+        "photon_nodes": 322051,
+        "transport_and_grid_seconds": 2.8975881959777325,
+        "backend": "rocm",
+        "precision": "float64",
+        "radiative_model": "bremslib-soft-hard"
+      },
+      "policy": {
+        "model": "additive-escape-pruning-v1",
+        "threshold": 1e-08,
+        "photon_block": null,
+        "characteristic_group": 16
+      },
+      "native_seconds": [
+        5.600813383993227,
+        5.599311445024796,
+        5.599026125972159
+      ],
+      "pruned_seconds": [
+        1.1779146189801395,
+        1.1762480460456572,
+        1.177913189982064
+      ],
+      "speedup": 4.7535858267365665,
+      "errors": {
+        "max_abs": 4.019235815104765e-15,
+        "peak_normalized_abs": 7.1038751118324185e-09,
+        "relative_l1": 8.496898342467771e-10,
+        "max_relative_above_0.001_peak": 1.381198308973416e-08,
+        "max_relative_above_1e-06_peak": 1.381198308973416e-08,
+        "max_relative_above_1e-09_peak": 1.381198308973416e-08,
+        "integrated": {
+          "reference": 9.345229457407526e-05,
+          "candidate": 9.345229449466977e-05
+        },
+        "peak": {
+          "reference_eV": 8399.0,
+          "candidate_eV": 8399.0,
+          "reference_height": 5.657807537199254e-07,
+          "candidate_height": 5.657807537198219e-07
+        },
+        "bands": {
+          "0-1000 eV": {
+            "reference": 1.4623403811350458e-08,
+            "candidate": 1.4623403808014848e-08
+          },
+          "1000-5000 eV": {
+            "reference": 2.2460663211877356e-06,
+            "candidate": 2.246066313477572e-06
+          },
+          "5000-10000 eV": {
+            "reference": 1.5811196796774333e-05,
+            "candidate": 1.581119672712011e-05
+          },
+          "10000-20000 eV": {
+            "reference": 8.857138222896938e-07,
+            "candidate": 8.857138202623348e-07
+          },
+          "20000-40000 eV": {
+            "reference": 1.4713088126373922e-08,
+            "candidate": 1.4713088119457502e-08
+          },
+          "40000-100000 eV": {
+            "reference": 7.446573891034392e-05,
+            "candidate": 7.446573891034155e-05
+          },
+          "100000-1e+06 eV": {
+            "reference": 1.4242231541751806e-08,
+            "candidate": 1.4242231540661898e-08
+          },
+          "1e+06-1e+07 eV": {
+            "reference": 0.0,
+            "candidate": 0.0
+          }
+        }
+      },
+      "native_fp64_dispatch": null,
+      "pruned_audit": {
+        "threshold": 1e-08,
+        "photon_block": null,
+        "characteristic_group": 16,
+        "counts": {
+          "characteristic": {
+            "calls": 6,
+            "items": 13646130,
+            "kept": 2421146,
+            "pairs": 216063725,
+            "kept_pairs": 38737811
+          }
+        },
+        "bypasses": {},
+        "dielectric_brem_calls": 0
+      },
+      "memory_snapshots": {
+        "reference": {
+          "before": {
+            "device_free_bytes": 31115444224,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 420398592,
+            "pool_total_bytes": 2634278400
+          },
+          "after": {
+            "device_free_bytes": 31115444224,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 420398592,
+            "pool_total_bytes": 2634278400
+          }
+        },
+        "candidate": {
+          "before": {
+            "device_free_bytes": 31115444224,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 420398592,
+            "pool_total_bytes": 2634278400
+          },
+          "after": {
+            "device_free_bytes": 31115444224,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 420398592,
+            "pool_total_bytes": 2634278400
+          }
+        }
+      }
+    },
+    {
+      "job": 16638,
+      "case": "cxr",
+      "metadata": {
+        "revision": "40b6f2becd043a1cbf2ab5afda7b6c85ccb4815c",
+        "case_key": "11547b0ceeee2f619f2505a88bb495b36a047e83096b87015e8c9f8c65514ae2",
+        "settings": {
+          "route": "cxr-incoherent",
+          "material": "hbn",
+          "energy": 1000.0,
+          "thickness": 500000.0,
+          "tilt": 10.0,
+          "azimuth": 100.0,
+          "primaries": 8,
+          "seed": 11,
+          "reps": 3,
+          "threshold": 1e-08,
+          "photon_block": null,
+          "characteristic_group": null
+        },
+        "rows": 1346,
+        "photon_nodes": 26082,
+        "transport_and_grid_seconds": 1.7226362289511599,
+        "backend": "rocm",
+        "precision": "float64",
+        "radiative_model": "bremslib-soft-hard"
+      },
+      "policy": {
+        "model": "additive-escape-pruning-v1",
+        "threshold": 1e-08,
+        "photon_block": null,
+        "characteristic_group": null
+      },
+      "native_seconds": [
+        0.056222932995297015,
+        0.05509961798088625,
+        0.055699693970382214
+      ],
+      "pruned_seconds": [
+        0.05481083900667727,
+        0.05580356001155451,
+        0.05468786403071135
+      ],
+      "speedup": 1.0162167735399317,
+      "errors": {
+        "max_abs": 6.3823298069920566e-18,
+        "peak_normalized_abs": 1.3593052825491903e-08,
+        "relative_l1": 6.1496442526749495e-09,
+        "max_relative_above_0.001_peak": 5.916011740695511e-07,
+        "max_relative_above_1e-06_peak": 6.949481639889353e-05,
+        "max_relative_above_1e-09_peak": 6.949481639889353e-05,
+        "integrated": {
+          "reference": 1.0147009020178655e-08,
+          "candidate": 1.0147008957777511e-08
+        },
+        "peak": {
+          "reference_eV": 3450.0,
+          "candidate_eV": 3450.0,
+          "reference_height": 4.695288018761226e-10,
+          "candidate_height": 4.695288018686813e-10
+        },
+        "bands": {
+          "0-1000 eV": {
+            "reference": 1.723327048421528e-13,
+            "candidate": 1.7233270324235461e-13
+          },
+          "1000-5000 eV": {
+            "reference": 6.375293120023811e-09,
+            "candidate": 6.375293057632277e-09
+          },
+          "5000-10000 eV": {
+            "reference": 3.0747579519320396e-09,
+            "candidate": 3.074757951925008e-09
+          },
+          "10000-20000 eV": {
+            "reference": 6.967856155179615e-10,
+            "candidate": 6.967856155169883e-10
+          },
+          "20000-40000 eV": {
+            "reference": 0.0,
+            "candidate": 0.0
+          },
+          "40000-100000 eV": {
+            "reference": 0.0,
+            "candidate": 0.0
+          },
+          "100000-1e+06 eV": {
+            "reference": 0.0,
+            "candidate": 0.0
+          },
+          "1e+06-1e+07 eV": {
+            "reference": 0.0,
+            "candidate": 0.0
+          }
+        }
+      },
+      "native_fp64_dispatch": null,
+      "pruned_audit": {
+        "threshold": 1e-08,
+        "photon_block": null,
+        "characteristic_group": null,
+        "counts": {
+          "cxr": {
+            "calls": 1,
+            "items": 4038,
+            "kept": 3654,
+            "pairs": 4038,
+            "kept_pairs": 3654
+          }
+        },
+        "bypasses": {},
+        "dielectric_brem_calls": 0
+      },
+      "memory_snapshots": {
+        "reference": {
+          "before": {
+            "device_free_bytes": 32925286400,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 54638080,
+            "pool_total_bytes": 446119424
+          },
+          "after": {
+            "device_free_bytes": 32925286400,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 54638080,
+            "pool_total_bytes": 446119424
+          }
+        },
+        "candidate": {
+          "before": {
+            "device_free_bytes": 32925286400,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 54638080,
+            "pool_total_bytes": 446119424
+          },
+          "after": {
+            "device_free_bytes": 32925286400,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 54638080,
+            "pool_total_bytes": 446119424
+          }
+        }
+      }
+    },
+    {
+      "job": 16638,
+      "case": "intermediate",
+      "metadata": {
+        "revision": "40b6f2becd043a1cbf2ab5afda7b6c85ccb4815c",
+        "case_key": "859831c845a2394d0038c1cce827baf1795d1c18b77c1ca1779f587cb9616b87",
+        "settings": {
+          "route": "bremslib",
+          "material": "tungsten",
+          "energy": 1000.0,
+          "thickness": 500000.0,
+          "tilt": 10.0,
+          "azimuth": 100.0,
+          "primaries": 32,
+          "seed": 11,
+          "reps": 3,
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null
+        },
+        "rows": 227641,
+        "photon_nodes": 3814,
+        "transport_and_grid_seconds": 2.4676321310107596,
+        "backend": "rocm",
+        "precision": "float64",
+        "radiative_model": "bremslib-soft-hard"
+      },
+      "policy": {
+        "model": "additive-escape-pruning-v1",
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null
+      },
+      "native_seconds": [
+        0.6608693389571272,
+        0.6605018330155872,
+        0.6614785949932411
+      ],
+      "pruned_seconds": [
+        0.4249668139964342,
+        0.42848031397443265,
+        0.42956709099235013
+      ],
+      "speedup": 1.5423563636497921,
+      "errors": {
+        "max_abs": 1.2898703333981885e-17,
+        "peak_normalized_abs": 2.0190921218182748e-09,
+        "relative_l1": 6.071931087715319e-11,
+        "max_relative_above_0.001_peak": 1.5304058433706993e-08,
+        "max_relative_above_1e-06_peak": 1.5304058433706993e-08,
+        "max_relative_above_1e-09_peak": 1.5304058433706993e-08,
+        "integrated": {
+          "reference": 0.0017216997106910155,
+          "candidate": 0.0017216997106773934
+        },
+        "peak": {
+          "reference_eV": 69490.6,
+          "candidate_eV": 69490.6,
+          "reference_height": 6.388367917738234e-09,
+          "candidate_height": 6.388367917738234e-09
+        },
+        "bands": {
+          "0-1000 eV": {
+            "reference": 1.221664843421639e-07,
+            "candidate": 1.2216648433276043e-07
+          },
+          "1000-5000 eV": {
+            "reference": 7.558066067149365e-07,
+            "candidate": 7.558066066448282e-07
+          },
+          "5000-10000 eV": {
+            "reference": 2.3455929376165605e-06,
+            "candidate": 2.3455929369886774e-06
+          },
+          "10000-20000 eV": {
+            "reference": 3.4914917114991443e-06,
+            "candidate": 3.4914917100867e-06
+          },
+          "20000-40000 eV": {
+            "reference": 1.6815204052863122e-05,
+            "candidate": 1.6815204052837623e-05
+          },
+          "40000-100000 eV": {
+            "reference": 0.00013853227701909247,
+            "candidate": 0.00013853227700761568
+          },
+          "100000-1e+06 eV": {
+            "reference": 0.001559636852377642,
+            "candidate": 0.001559636852377642
+          },
+          "1e+06-1e+07 eV": {
+            "reference": 3.195012449422469e-10,
+            "candidate": 3.195012449422469e-10
+          }
+        }
+      },
+      "native_fp64_dispatch": {
+        "row_tile": 65536,
+        "min_cells": 1000000,
+        "launches": 4,
+        "spectrum_launches": 4,
+        "band_launches": 0,
+        "scored_rows": 227642,
+        "refusals": {}
+      },
+      "pruned_audit": {
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null,
+        "counts": {
+          "brem": {
+            "calls": 8,
+            "items": 1821136,
+            "kept": 901556,
+            "pairs": 868226588,
+            "kept_pairs": 397401628
+          }
+        },
+        "bypasses": {},
+        "dielectric_brem_calls": 8,
+        "fp64_dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 17,
+          "spectrum_launches": 17,
+          "band_launches": 0,
+          "scored_rows": 900187,
+          "refusals": {
+            "below_min_cells": 3
+          }
+        }
+      },
+      "memory_snapshots": {
+        "reference": {
+          "before": {
+            "device_free_bytes": 33042726912,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 74202112,
+            "pool_total_bytes": 617847808
+          },
+          "after": {
+            "device_free_bytes": 33042726912,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 74202112,
+            "pool_total_bytes": 617847808
+          }
+        },
+        "candidate": {
+          "before": {
+            "device_free_bytes": 33042726912,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 74202112,
+            "pool_total_bytes": 617847808
+          },
+          "after": {
+            "device_free_bytes": 33042726912,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 74202112,
+            "pool_total_bytes": 617847808
+          }
+        }
+      }
+    },
+    {
+      "job": 16638,
+      "case": "thin",
+      "metadata": {
+        "revision": "40b6f2becd043a1cbf2ab5afda7b6c85ccb4815c",
+        "case_key": "f1caf87370526f868238f6f5c3d516a9070b83b4a068345d2576609a0f07d014",
+        "settings": {
+          "route": "bremslib",
+          "material": "hopg",
+          "energy": 30.0,
+          "thickness": 5000.0,
+          "tilt": 10.0,
+          "azimuth": 100.0,
+          "primaries": 32,
+          "seed": 11,
+          "reps": 3,
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null
+        },
+        "rows": 264,
+        "photon_nodes": 2772,
+        "transport_and_grid_seconds": 2.9063228890299797,
+        "backend": "rocm",
+        "precision": "float64",
+        "radiative_model": "bremslib-soft-hard"
+      },
+      "policy": {
+        "model": "additive-escape-pruning-v1",
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null
+      },
+      "native_seconds": [
+        0.011100988020189106,
+        0.010758122021798044,
+        0.011470483965240419
+      ],
+      "pruned_seconds": [
+        0.047910724009852856,
+        0.04909372702240944,
+        0.048184222949203104
+      ],
+      "speedup": 0.23038636592504602,
+      "errors": {
+        "max_abs": 5.142250995997152e-20,
+        "peak_normalized_abs": 1.0100224028934645e-10,
+        "relative_l1": 1.006635518390734e-12,
+        "max_relative_above_0.001_peak": 3.7945418892941133e-10,
+        "max_relative_above_1e-06_peak": 3.7945418892941133e-10,
+        "max_relative_above_1e-09_peak": 3.7945418892941133e-10,
+        "integrated": {
+          "reference": 3.28723510986006e-06,
+          "candidate": 3.2872351098599322e-06
+        },
+        "peak": {
+          "reference_eV": 287.93600000000004,
+          "candidate_eV": 287.93600000000004,
+          "reference_height": 5.091224690923562e-10,
+          "candidate_height": 5.091224690923562e-10
+        },
+        "bands": {
+          "0-1000 eV": {
+            "reference": 1.198740029368555e-07,
+            "candidate": 1.1987400293672726e-07
+          },
+          "1000-5000 eV": {
+            "reference": 1.3797896015345246e-06,
+            "candidate": 1.3797896015345246e-06
+          },
+          "5000-10000 eV": {
+            "reference": 8.37886750992652e-07,
+            "candidate": 8.37886750992652e-07
+          },
+          "10000-20000 eV": {
+            "reference": 6.80408916968993e-07,
+            "candidate": 6.80408916968993e-07
+          },
+          "20000-40000 eV": {
+            "reference": 2.6927583742703513e-07,
+            "candidate": 2.6927583742703513e-07
+          },
+          "40000-100000 eV": {
+            "reference": 0.0,
+            "candidate": 0.0
+          },
+          "100000-1e+06 eV": {
+            "reference": 0.0,
+            "candidate": 0.0
+          },
+          "1e+06-1e+07 eV": {
+            "reference": 0.0,
+            "candidate": 0.0
+          }
+        }
+      },
+      "native_fp64_dispatch": {
+        "row_tile": 65536,
+        "min_cells": 1000000,
+        "launches": 0,
+        "spectrum_launches": 0,
+        "band_launches": 0,
+        "scored_rows": 0,
+        "refusals": {
+          "below_min_cells": 1
+        }
+      },
+      "pruned_audit": {
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null,
+        "counts": {
+          "brem": {
+            "calls": 6,
+            "items": 1584,
+            "kept": 1407,
+            "pairs": 731808,
+            "kept_pairs": 641184
+          }
+        },
+        "bypasses": {},
+        "dielectric_brem_calls": 6,
+        "fp64_dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 0,
+          "spectrum_launches": 0,
+          "band_launches": 0,
+          "scored_rows": 0,
+          "refusals": {
+            "below_min_cells": 6
+          }
+        }
+      },
+      "memory_snapshots": {
+        "reference": {
+          "before": {
+            "device_free_bytes": 33604763648,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 54272,
+            "pool_total_bytes": 106697728
+          },
+          "after": {
+            "device_free_bytes": 33604763648,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 54272,
+            "pool_total_bytes": 106697728
+          }
+        },
+        "candidate": {
+          "before": {
+            "device_free_bytes": 33604763648,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 54272,
+            "pool_total_bytes": 106697728
+          },
+          "after": {
+            "device_free_bytes": 33604763648,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 54272,
+            "pool_total_bytes": 106697728
+          }
+        }
+      }
+    },
+    {
+      "job": 16638,
+      "case": "w1",
+      "metadata": {
+        "revision": "40b6f2becd043a1cbf2ab5afda7b6c85ccb4815c",
+        "case_key": "076a6c571adffa9b8bd54512550eaeaf7a0648480b18e49e35972af148200939",
+        "settings": {
+          "route": "bremslib",
+          "material": "tungsten",
+          "energy": 1000.0,
+          "thickness": 10000000.0,
+          "tilt": 10.0,
+          "azimuth": 100.0,
+          "primaries": 32,
+          "seed": 11,
+          "reps": 3,
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null
+        },
+        "rows": 587159,
+        "photon_nodes": 3814,
+        "transport_and_grid_seconds": 25.32491675799247,
+        "backend": "rocm",
+        "precision": "float64",
+        "radiative_model": "bremslib-soft-hard"
+      },
+      "policy": {
+        "model": "additive-escape-pruning-v1",
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null
+      },
+      "native_seconds": [
+        1.618469926994294,
+        1.6168609309825115,
+        1.6215048249578103
+      ],
+      "pruned_seconds": [
+        0.8142290730029345,
+        0.8158266780083068,
+        0.8149076050030999
+      ],
+      "speedup": 1.9860778290173613,
+      "errors": {
+        "max_abs": 3.466010967766161e-17,
+        "peak_normalized_abs": 4.845003103414964e-09,
+        "relative_l1": 8.54795649244172e-11,
+        "max_relative_above_0.001_peak": 1.7041789929088867e-08,
+        "max_relative_above_1e-06_peak": 1.7041789929088867e-08,
+        "max_relative_above_1e-09_peak": 1.7041789929088867e-08,
+        "integrated": {
+          "reference": 0.0024794827488353777,
+          "candidate": 0.002479482748802221
+        },
+        "peak": {
+          "reference_eV": 69490.6,
+          "candidate_eV": 69490.6,
+          "reference_height": 7.153784824870739e-09,
+          "candidate_height": 7.153784824870739e-09
+        },
+        "bands": {
+          "0-1000 eV": {
+            "reference": 1.263592796781131e-07,
+            "candidate": 1.2635927966865316e-07
+          },
+          "1000-5000 eV": {
+            "reference": 7.79058345242841e-07,
+            "candidate": 7.790583451712603e-07
+          },
+          "5000-10000 eV": {
+            "reference": 2.429382598939017e-06,
+            "candidate": 2.429382598257546e-06
+          },
+          "10000-20000 eV": {
+            "reference": 3.624987975607583e-06,
+            "candidate": 3.6249879740742736e-06
+          },
+          "20000-40000 eV": {
+            "reference": 1.8116454945951985e-05,
+            "candidate": 1.8116454945883856e-05
+          },
+          "40000-100000 eV": {
+            "reference": 0.00015476216929526413,
+            "candidate": 0.00015476216926447155
+          },
+          "100000-1e+06 eV": {
+            "reference": 0.0022996440168934493,
+            "candidate": 0.0022996440168934493
+          },
+          "1e+06-1e+07 eV": {
+            "reference": 3.1950124494224676e-10,
+            "candidate": 3.1950124494224676e-10
+          }
+        }
+      },
+      "native_fp64_dispatch": {
+        "row_tile": 65536,
+        "min_cells": 1000000,
+        "launches": 9,
+        "spectrum_launches": 9,
+        "band_launches": 0,
+        "scored_rows": 587190,
+        "refusals": {}
+      },
+      "pruned_audit": {
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null,
+        "counts": {
+          "brem": {
+            "calls": 8,
+            "items": 4697520,
+            "kept": 2025096,
+            "pairs": 2239542660,
+            "kept_pairs": 871261572
+          }
+        },
+        "bypasses": {},
+        "dielectric_brem_calls": 8,
+        "fp64_dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 32,
+          "spectrum_launches": 32,
+          "band_launches": 0,
+          "scored_rows": 2023696,
+          "refusals": {
+            "below_min_cells": 3
+          }
+        }
+      },
+      "memory_snapshots": {
+        "reference": {
+          "before": {
+            "device_free_bytes": 32732348416,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 138080256,
+            "pool_total_bytes": 888314880
+          },
+          "after": {
+            "device_free_bytes": 32732348416,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 138080256,
+            "pool_total_bytes": 888314880
+          }
+        },
+        "candidate": {
+          "before": {
+            "device_free_bytes": 32732348416,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 138080256,
+            "pool_total_bytes": 888314880
+          },
+          "after": {
+            "device_free_bytes": 32732348416,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 138080256,
+            "pool_total_bytes": 888314880
+          }
+        }
+      }
+    },
+    {
+      "job": 16638,
+      "case": "w3",
+      "metadata": {
+        "revision": "40b6f2becd043a1cbf2ab5afda7b6c85ccb4815c",
+        "case_key": "1da1f2228a59edca272255bf9ad9b265e53e76eb63fbda9a3e5fc53346b93ad1",
+        "settings": {
+          "route": "bremslib",
+          "material": "tungsten",
+          "energy": 3000.0,
+          "thickness": 10000000.0,
+          "tilt": 10.0,
+          "azimuth": 100.0,
+          "primaries": 32,
+          "seed": 11,
+          "reps": 3,
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null
+        },
+        "rows": 1830433,
+        "photon_nodes": 4253,
+        "transport_and_grid_seconds": 3.1017897570272908,
+        "backend": "rocm",
+        "precision": "float64",
+        "radiative_model": "bremslib-soft-hard"
+      },
+      "policy": {
+        "model": "additive-escape-pruning-v1",
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null
+      },
+      "native_seconds": [
+        5.961023313982878,
+        5.961173388001043,
+        5.954120128997602
+      ],
+      "pruned_seconds": [
+        3.2027062969864346,
+        3.205685209017247,
+        3.196179796999786
+      ],
+      "speedup": 1.8612456969881577,
+      "errors": {
+        "max_abs": 6.516469701599439e-17,
+        "peak_normalized_abs": 4.960843365675169e-09,
+        "relative_l1": 7.290896388017973e-11,
+        "max_relative_above_0.001_peak": 5.450180663596988e-08,
+        "max_relative_above_1e-06_peak": 5.450180663596988e-08,
+        "max_relative_above_1e-09_peak": 5.450180663596988e-08,
+        "integrated": {
+          "reference": 0.008993678294364614,
+          "candidate": 0.008993678294305415
+        },
+        "peak": {
+          "reference_eV": 365847.2212375107,
+          "candidate_eV": 365847.2212375107,
+          "reference_height": 1.3135810226720493e-08,
+          "candidate_height": 1.3135810226720493e-08
+        },
+        "bands": {
+          "0-1000 eV": {
+            "reference": 6.136947214615746e-08,
+            "candidate": 6.136947213433455e-08
+          },
+          "1000-5000 eV": {
+            "reference": 6.074600432778429e-07,
+            "candidate": 6.074600431829758e-07
+          },
+          "5000-10000 eV": {
+            "reference": 2.114222017210906e-06,
+            "candidate": 2.1142220170931623e-06
+          },
+          "10000-20000 eV": {
+            "reference": 3.2872207606404056e-06,
+            "candidate": 3.287220760377059e-06
+          },
+          "20000-40000 eV": {
+            "reference": 1.637909467796227e-05,
+            "candidate": 1.6379094677825696e-05
+          },
+          "40000-100000 eV": {
+            "reference": 6.567918355133904e-05,
+            "candidate": 6.567918349276544e-05
+          },
+          "100000-1e+06 eV": {
+            "reference": 0.007051674914786645,
+            "candidate": 0.007051674914786645
+          },
+          "1e+06-1e+07 eV": {
+            "reference": 0.0018538748290553913,
+            "candidate": 0.0018538748290553913
+          }
+        }
+      },
+      "native_fp64_dispatch": {
+        "row_tile": 65536,
+        "min_cells": 1000000,
+        "launches": 28,
+        "spectrum_launches": 28,
+        "band_launches": 0,
+        "scored_rows": 1830472,
+        "refusals": {}
+      },
+      "pruned_audit": {
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null,
+        "counts": {
+          "brem": {
+            "calls": 9,
+            "items": 16474248,
+            "kept": 7453991,
+            "pairs": 7784997416,
+            "kept_pairs": 3166625832
+          }
+        },
+        "bypasses": {},
+        "dielectric_brem_calls": 9,
+        "fp64_dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 115,
+          "spectrum_launches": 115,
+          "band_launches": 0,
+          "scored_rows": 7452801,
+          "refusals": {
+            "below_min_cells": 3
+          }
+        }
+      },
+      "memory_snapshots": {
+        "reference": {
+          "before": {
+            "device_free_bytes": 24874319872,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 347167232,
+            "pool_total_bytes": 8762695168
+          },
+          "after": {
+            "device_free_bytes": 24874319872,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 347167232,
+            "pool_total_bytes": 8762695168
+          }
+        },
+        "candidate": {
+          "before": {
+            "device_free_bytes": 24874319872,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 347167232,
+            "pool_total_bytes": 8762695168
+          },
+          "after": {
+            "device_free_bytes": 24874319872,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 347167232,
+            "pool_total_bytes": 8762695168
+          }
+        }
+      }
+    },
+    {
+      "job": 16642,
+      "case": "w1-fp32",
+      "metadata": {
+        "revision": "40b6f2becd043a1cbf2ab5afda7b6c85ccb4815c",
+        "case_key": "076a6c571adffa9b8bd54512550eaeaf7a0648480b18e49e35972af148200939",
+        "settings": {
+          "route": "bremslib",
+          "material": "tungsten",
+          "energy": 1000.0,
+          "thickness": 10000000.0,
+          "tilt": 10.0,
+          "azimuth": 100.0,
+          "primaries": 32,
+          "seed": 11,
+          "reps": 3,
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null
+        },
+        "rows": 587159,
+        "photon_nodes": 3814,
+        "transport_and_grid_seconds": 5.433038129005581,
+        "backend": "rocm",
+        "precision": "float32",
+        "radiative_model": "bremslib-soft-hard"
+      },
+      "policy": {
+        "model": "additive-escape-pruning-v1",
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null
+      },
+      "native_seconds": [
+        0.565325080009643,
+        0.5661090079811402,
+        0.5453258859924972
+      ],
+      "pruned_seconds": [
+        0.2954357159906067,
+        0.29692470899317414,
+        0.2932143759680912
+      ],
+      "speedup": 1.9135299133149404,
+      "errors": {
+        "max_abs": 3.4660081139930475e-17,
+        "peak_normalized_abs": 4.844998164590904e-09,
+        "relative_l1": 8.54795547290704e-11,
+        "max_relative_above_0.001_peak": 1.704177232182399e-08,
+        "max_relative_above_1e-06_peak": 1.704177232182399e-08,
+        "max_relative_above_1e-09_peak": 1.704177232182399e-08,
+        "integrated": {
+          "reference": 0.0024794832797578013,
+          "candidate": 0.0024794832797246447
+        },
+        "peak": {
+          "reference_eV": 69490.6,
+          "candidate_eV": 69490.6,
+          "reference_height": 7.153786227049491e-09,
+          "candidate_height": 7.153786227049491e-09
+        },
+        "bands": {
+          "0-1000 eV": {
+            "reference": 1.2635930942685297e-07,
+            "candidate": 1.2635930941739307e-07
+          },
+          "1000-5000 eV": {
+            "reference": 7.790585524800081e-07,
+            "candidate": 7.790585524084275e-07
+          },
+          "5000-10000 eV": {
+            "reference": 2.429383287124202e-06,
+            "candidate": 2.429383286442731e-06
+          },
+          "10000-20000 eV": {
+            "reference": 3.6249890473014427e-06,
+            "candidate": 3.6249890457681314e-06
+          },
+          "20000-40000 eV": {
+            "reference": 1.8116460479400535e-05,
+            "candidate": 1.811646047933241e-05
+          },
+          "40000-100000 eV": {
+            "reference": 0.00015476220470451483,
+            "candidate": 0.00015476220467372225
+          },
+          "100000-1e+06 eV": {
+            "reference": 0.0022996445048761183,
+            "candidate": 0.0022996445048761183
+          },
+          "1e+06-1e+07 eV": {
+            "reference": 3.1950143545163717e-10,
+            "candidate": 3.1950143545163717e-10
+          }
+        }
+      },
+      "native_fp64_dispatch": {
+        "row_tile": 65536,
+        "min_cells": 1000000,
+        "launches": 0,
+        "spectrum_launches": 0,
+        "band_launches": 0,
+        "scored_rows": 0,
+        "refusals": {
+          "backend_or_precision": 1
+        }
+      },
+      "pruned_audit": {
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null,
+        "counts": {
+          "brem": {
+            "calls": 8,
+            "items": 4697520,
+            "kept": 2025096,
+            "pairs": 2239542660,
+            "kept_pairs": 871261572
+          }
+        },
+        "bypasses": {},
+        "dielectric_brem_calls": 8,
+        "fp64_dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 0,
+          "spectrum_launches": 0,
+          "band_launches": 0,
+          "scored_rows": 0,
+          "refusals": {
+            "backend_or_precision": 8
+          }
+        }
+      },
+      "memory_snapshots": {
+        "reference": {
+          "before": {
+            "device_free_bytes": 31780241408,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 80172032,
+            "pool_total_bytes": 1740283392
+          },
+          "after": {
+            "device_free_bytes": 31780241408,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 80172032,
+            "pool_total_bytes": 1740283392
+          }
+        },
+        "candidate": {
+          "before": {
+            "device_free_bytes": 31780241408,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 80172032,
+            "pool_total_bytes": 1740283392
+          },
+          "after": {
+            "device_free_bytes": 31780241408,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 80172032,
+            "pool_total_bytes": 1740283392
+          }
+        }
+      }
+    },
+    {
+      "job": 16644,
+      "case": "stack",
+      "metadata": {
+        "revision": "6f3f7111bf80fe034f0727b59ec728751ee8ed45",
+        "case_key": "3177c9fd021f4e1ac555d64d1f124bae9c0f1a72e687330d4531052d09747289",
+        "settings": {
+          "route": "bremslib",
+          "material": "mos2-on-sio2-si",
+          "energy": 300.0,
+          "thickness": 20000.0,
+          "tilt": 10.0,
+          "azimuth": 100.0,
+          "primaries": 16,
+          "seed": 11,
+          "inelastic_model": "continuous",
+          "reps": 3,
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null
+        },
+        "rows": 59851,
+        "photon_nodes": 3617,
+        "transport_and_grid_seconds": 13.135647014016286,
+        "backend": "rocm",
+        "precision": "float64",
+        "radiative_model": "bremslib-soft-hard"
+      },
+      "policy": {
+        "model": "additive-escape-pruning-v1",
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null
+      },
+      "native_seconds": [
+        0.45757868798682466,
+        0.46134752297075465,
+        0.45524608803680167
+      ],
+      "pruned_seconds": [
+        0.6332050979835913,
+        0.6282861880026758,
+        0.629497850954067
+      ],
+      "speedup": 0.7268947579301794,
+      "errors": {
+        "max_abs": 2.5014654908387942e-18,
+        "peak_normalized_abs": 3.352533027849297e-10,
+        "relative_l1": 1.3851890682269334e-11,
+        "max_relative_above_0.001_peak": 1.3414258773912793e-08,
+        "max_relative_above_1e-06_peak": 1.3414258773912793e-08,
+        "max_relative_above_1e-09_peak": 1.3414258773912793e-08,
+        "integrated": {
+          "reference": 0.0004528306500675038,
+          "candidate": 0.000452830650067166
+        },
+        "peak": {
+          "reference_eV": 33941.66897523518,
+          "candidate_eV": 33941.66897523518,
+          "reference_height": 7.461419380686978e-09,
+          "candidate_height": 7.461419380686978e-09
+        },
+        "bands": {
+          "0-1000 eV": {
+            "reference": 7.274663901892303e-08,
+            "candidate": 7.27466390073832e-08
+          },
+          "1000-5000 eV": {
+            "reference": 4.961934196477552e-07,
+            "candidate": 4.961934196069679e-07
+          },
+          "5000-10000 eV": {
+            "reference": 1.43311753080601e-06,
+            "candidate": 1.4331175305205218e-06
+          },
+          "10000-20000 eV": {
+            "reference": 1.8186344906569104e-05,
+            "candidate": 1.8186344906569104e-05
+          },
+          "20000-40000 eV": {
+            "reference": 0.0001272267038408149,
+            "candidate": 0.0001272267038408149
+          },
+          "40000-100000 eV": {
+            "reference": 0.00022893309851796843,
+            "candidate": 0.00022893309851796843
+          },
+          "100000-1e+06 eV": {
+            "reference": 7.648244521267863e-05,
+            "candidate": 7.648244521267863e-05
+          },
+          "1e+06-1e+07 eV": {
+            "reference": 0.0,
+            "candidate": 0.0
+          }
+        }
+      },
+      "native_fp64_dispatch": {
+        "row_tile": 65536,
+        "min_cells": 1000000,
+        "launches": 3,
+        "spectrum_launches": 3,
+        "band_launches": 0,
+        "scored_rows": 60700,
+        "refusals": {
+          "below_min_cells": 1
+        }
+      },
+      "pruned_audit": {
+        "threshold": 1e-08,
+        "photon_block": 512,
+        "characteristic_group": null,
+        "route": "bremslib",
+        "counts": {
+          "brem": {
+            "calls": 24,
+            "items": 479232,
+            "kept": 242292,
+            "pairs": 216672768,
+            "kept_pairs": 95359488
+          }
+        },
+        "bypasses": {},
+        "dielectric_brem_calls": 24,
+        "fp64_dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 4,
+          "spectrum_launches": 4,
+          "band_launches": 0,
+          "scored_rows": 235880,
+          "refusals": {
+            "below_min_cells": 14,
+            "empty_population": 6
+          }
+        }
+      },
+      "memory_snapshots": {
+        "reference": {
+          "before": {
+            "device_free_bytes": 27307016192,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 9762304,
+            "pool_total_bytes": 6288308736
+          },
+          "after": {
+            "device_free_bytes": 27307016192,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 9762304,
+            "pool_total_bytes": 6288308736
+          }
+        },
+        "candidate": {
+          "before": {
+            "device_free_bytes": 27307016192,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 9762304,
+            "pool_total_bytes": 6288308736
+          },
+          "after": {
+            "device_free_bytes": 27307016192,
+            "device_total_bytes": 34359738368,
+            "pool_used_bytes": 9762304,
+            "pool_total_bytes": 6288308736
+          }
+        }
+      }
+    }
+  ]
+}

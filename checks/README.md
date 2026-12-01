@@ -258,8 +258,8 @@ argument on every resumed slice. Run through the remote GPU workflow.
 ## Absorption-pruning qualification
 
 Run paired retained-trajectory comparisons on an allocated GPU. Use the same
-pinned catalog, tables, backend, and precision for each arm. For example, on
-the NVIDIA allocation with FP64 scoring and the production BremsLib dispatch:
+pinned catalog, tables, backend, and precision for each arm. This command
+uses the NVIDIA allocation with FP64 scoring and production BremsLib dispatch.
 
 ```bash
 PYRITE_MC_BACKEND=cuda PYRITE_FP64=1 pixi run --as-is -e nvidia python \
@@ -288,9 +288,16 @@ small pieces alone cannot trigger rejection.
 For positive additive contributions whose transmission is bounded by a
 threshold $\epsilon$, the omitted yield is at most $\epsilon$ times their
 omitted **unattenuated** source yield. This is a conditional absolute bound
-for that source measure. Relative spectral error also depends on the escaped signal, including the
-strength of individual features.
+for that source measure. Relative spectral error also depends on the escaped
+signal, including the strength of individual features.
 Coherent, temporal, and flight-grouped fields require their own treatment.
+
+On the paired runs, FP64 thick tungsten BremsLib gained 1.75–2.03× in warm
+scoring. Thin HOPG slowed on both GPUs, and FP32 tungsten had opposite timing
+results on CUDA and ROCm. The CUDA multilayer comparison dropped 56% of the
+row–photon work but lost time with more blocks below the fused dispatch
+threshold. These results support qualifying individual routes and workload
+sizes. [Run settings and paired results](../docs/validation/check-records/absorption-pruning-1568.json)
 
 ## Thick-target line roulette profiles
 
