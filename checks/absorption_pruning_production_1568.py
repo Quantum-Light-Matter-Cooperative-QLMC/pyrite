@@ -9,6 +9,10 @@ around requested absorption edges), line/characteristic identity, warm
 timing (whole spectrum phase, and the final-continuum phase alone: the
 headline for non-CXR workloads), admission records and memory snapshots. Run on an allocated GPU.
 
+``--lines`` (#1600) also prunes final incoherent CXR lines: the ``spec``
+line spectrum is then reported with the same error metrics, and the line
+phase (selection, audits and the final line score) is timed separately.
+
 Validation: absorption-pruning-escape-bound
 """
 
@@ -110,6 +114,38 @@ def continuum_timer(synchronize, seconds):
 
 
 @contextmanager
+def line_timer(synchronize, seconds):
+    """Time the whole line phase: selection, audits and the final line score."""
+    from pyrite.montecarlo.runner import case_driver as owner
+
+    original = owner._line_phase
+
+    def timed(*args, **kwargs):
+        synchronize()
+        start = perf_counter()
+        out = original(*args, **kwargs)
+        synchronize()
+        seconds.append(perf_counter() - start)
+        return out
+
+    owner._line_phase = timed
+    try:
+        yield
+    finally:
+        owner._line_phase = original
+
+
+def _line_errors(args, reference, candidate):
+    """Line-spectrum error metrics when lines are pruned, else ``None``."""
+    if not args.lines:
+        return None
+    grid = _host(reference["E_grid"])
+    return continuum_errors(
+        _host(reference["spec"]), _host(candidate["spec"]), grid, args.edge, args.floor
+    )
+
+
+@contextmanager
 def setup_scope(args, arm, records):
     """Reuse photon-independent continuum setup across the pruned arm's blocks."""
     if not (args.setup_reuse and arm == "pruned"):
@@ -135,18 +171,24 @@ def joined(case, pruned_case, args, synchronize):
     runner._spectrum_case(pruned_case, transport)
     times = {"analog": [], "pruned": []}
     continuum = {"analog": [], "pruned": []}
+    lines = {"analog": [], "pruned": []}
     setups = []
     outputs = {}
     for rep in range(args.reps):
         order = [("analog", case), ("pruned", pruned_case)]
         for name, scored in order[:: -1 if rep % 2 else 1]:
-            phase = []
-            with continuum_timer(synchronize, phase), setup_scope(args, name, setups):
+            phase, line_phase = [], []
+            with (
+                continuum_timer(synchronize, phase),
+                line_timer(synchronize, line_phase),
+                setup_scope(args, name, setups),
+            ):
                 outputs[name], seconds = _timed(
                     lambda scored=scored: runner._spectrum_case(scored, transport), synchronize
                 )
             times[name].append(seconds)
             continuum[name].append(sum(phase))
+            lines[name].append(sum(line_phase))
     grid = _host(outputs["analog"]["E_grid_brem"])
     return {
         "transport_seconds": transport_s,
@@ -166,6 +208,9 @@ def joined(case, pruned_case, args, synchronize):
             args.edge,
             args.floor,
         ),
+        "line_seconds": lines,
+        "line_speedup": float(np.median(lines["analog"]) / max(np.median(lines["pruned"]), 1e-300)),
+        "lines": _line_errors(args, outputs["analog"], outputs["pruned"]),
         "lines_bit_identical": _lines_equal(outputs["analog"], outputs["pruned"]),
         "absorption_pruning": outputs["pruned"].get("absorption_pruning"),
     }, outputs
@@ -193,6 +238,7 @@ def streamed(case, pruned_case, joined_outputs, args, synchronize):
         "continuum": continuum_errors(
             _host(analog["brem_wide"]), _host(pruned["brem_wide"]), grid, args.edge, args.floor
         ),
+        "lines": _line_errors(args, analog, pruned),
         "lines_bit_identical": _lines_equal(analog, pruned),
         "absorption_pruning": pruned.get("absorption_pruning"),
     }
@@ -272,6 +318,9 @@ def main():
     parser.add_argument("--seed", type=int, default=11)
     parser.add_argument("--threshold", type=float, default=1e-8)
     parser.add_argument("--reps", type=int, default=3)
+    parser.add_argument(
+        "--lines", action="store_true", help="also prune final incoherent CXR lines (#1600)"
+    )
     parser.add_argument("--core", default="per-electron")
     parser.add_argument("--block", type=int, default=8, help="streamed electrons per block")
     parser.add_argument("--no-streamed", action="store_true")
@@ -312,7 +361,7 @@ def main():
     from score_qualification_1567_1568 import adaptive_case
 
     case = adaptive_case(case, args.adaptive, args.primaries)
-    policy = AbsorptionPruning(threshold=args.threshold)
+    policy = AbsorptionPruning(threshold=args.threshold, lines=args.lines)
     pruned_case = {**case, "absorption_pruning": policy.to_dict()}
     gpu = xp.__name__ == "cupy"
     synchronize = xp.cuda.Device().synchronize if gpu else (lambda: None)
