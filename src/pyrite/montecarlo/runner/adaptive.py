@@ -1019,6 +1019,7 @@ def _split_hint(case, statistics: Mapping[str, Any]) -> str:
     rare = any(
         not record["passes"].get(guard, True)
         for record in statistics["statistics"].values()
+        if not record.get("monitored_only", False)
         for guard in _RARE_HISTORY_GUARDS
     )
     if not rare:

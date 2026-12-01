@@ -110,5 +110,5 @@ def limit_summary(record: Mapping[str, Any]) -> str:
     return " | ".join(
         _population(name, statistics[name], record)
         for name in statistics
-        if name != "characteristic" or name in record.get("observables", ())
+        if not statistics[name].get("monitored_only", False)
     )
