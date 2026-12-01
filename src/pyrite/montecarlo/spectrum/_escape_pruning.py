@@ -18,7 +18,7 @@ from math import isfinite, log
 
 import numpy as np
 
-from ..._backend import xp
+from ..._backend import REAL, xp
 
 
 @dataclass(slots=True)
@@ -158,8 +158,6 @@ def brem_admission_scope(grid, electron_band_weights, *, model, segments):
     if electron_band_weights is not None:
         return None  # pruning already bypasses per-primary band scoring
     nodes = int(grid.size) if hasattr(grid, "size") else len(grid)
-    from ..._backend import REAL
-
     reason = brem_admission_refusal(len(segments["L_ang"]), nodes, xp=xp, real=REAL, model=model)
     if reason is None:
         policy.record_admission("brem", True)
