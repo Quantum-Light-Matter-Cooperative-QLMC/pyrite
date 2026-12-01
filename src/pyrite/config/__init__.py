@@ -10,6 +10,7 @@ from importlib import import_module
 from typing import TYPE_CHECKING, Any
 
 if TYPE_CHECKING:
+    from pyrite._absorption_pruning import AbsorptionPruning as AbsorptionPruning
     from pyrite._cone_splitting import ConeSplitting as ConeSplitting
     from pyrite._config_presets import (
         load_numerics as load_numerics,
@@ -59,6 +60,7 @@ if TYPE_CHECKING:
     )
 
 _EXPORTS = {
+    "AbsorptionPruning": ("pyrite._absorption_pruning", "AbsorptionPruning"),
     "AdaptiveSampling": ("pyrite._sampling", "AdaptiveSampling"),
     "ConeSplitting": ("pyrite._cone_splitting", "ConeSplitting"),
     "CxrReflections": ("pyrite._numerics", "CxrReflections"),
@@ -80,6 +82,7 @@ _EXPORTS = {
 
 # AngularSampling is package-only: avoid expanding the governed root API.
 __all__ = [
+    "AbsorptionPruning",
     "AdaptiveSampling",
     "AngularSampling",
     "ConeSplitting",

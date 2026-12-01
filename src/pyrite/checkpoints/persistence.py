@@ -116,6 +116,7 @@ _CAS_OPTIONAL_PAYLOAD_KEYS = frozenset(
         "physics_fallbacks",
         "line_roulette",
         "cone_split",
+        "absorption_pruning",
         "reflection_selection",
         "brem_lattice_share",
     }
