@@ -18,7 +18,9 @@ Where analog cannot resolve the rare class at an affordable N (its small-N RSE
 is then an unsampled-tail underestimate), ``--analog-ne`` shrinks the analog
 arm to a timing arm and ``--reference NAME=MEAN,CV2`` supplies the analog
 per-history mean and CV^2 from a brute-force baseline (5 MeV h-BN 1 mm:
-job 13250, ``docs/research/beam-transport/detector-cone-line-variance.md``).
+job 13250, ``docs/research/beam-transport/detector-cone-line-variance.md``;
+pass its history count, ``NAME=MEAN,CV2,N``, so the reference z includes the
+baseline's own SE).
 The FOM gain is then ``(CV2_ref t_analog) / (CV2_split t_split)`` per primary.
 
     python checks/detector_cone_fom_379.py --energy-keV 5000 --thickness-ang 1e7 \
@@ -154,11 +156,16 @@ def summarize(rows, observables, references=None):
             else None,
         }
         if name in references:
-            mean, cv2 = references[name]
-            # Reference SE from its CV^2 is not known here; z uses the split SE only.
+            mean, cv2, *count = references[name]
             row["reference"] = {"mean": mean, "cv2": cv2}
             row["reference_mean_ratio"] = b["mean"] / mean
             row["reference_z_split_se"] = (b["mean"] - mean) / b["se"] if b["se"] else None
+            if count:
+                # Baseline SE = mean * sqrt(CV^2 / N); a noisy baseline (#1533) needs it in z.
+                ref_se = abs(mean) * math.sqrt(cv2 / count[0])
+                row["reference"].update(histories=int(count[0]), se=ref_se)
+                both = math.hypot(b["se"], ref_se)
+                row["reference_z"] = (b["mean"] - mean) / both if both else None
             row["reference_fom_gain"] = (cv2 * a["s_per_primary"]) / (b["cv2"] * b["s_per_primary"])
         out[name] = row
     return out
@@ -226,8 +233,9 @@ def parse_args():
         "--reference",
         action="append",
         default=[],
-        metavar="NAME=MEAN,CV2",
-        help="analog per-history mean and CV^2 from a brute-force baseline",
+        metavar="NAME=MEAN,CV2[,N]",
+        help="analog per-history mean and CV^2 from a brute-force baseline; with its"
+        " history count N the reference z also carries the baseline's own SE",
     )
     parser.add_argument("--seeds", type=int, nargs="+", default=[0, 1, 2])
     parser.add_argument("--target-rse", type=float, default=0.01)
@@ -245,8 +253,10 @@ def parse_args():
     references = {}
     for item in args.reference:
         name, _, values = item.partition("=")
-        mean, cv2 = (float(v) for v in values.split(","))
-        references[name] = (mean, cv2)
+        fields = [float(v) for v in values.split(",")]
+        if len(fields) not in (2, 3):
+            parser.error(f"--reference {item!r}: expected NAME=MEAN,CV2[,N]")
+        references[name] = tuple(fields)
     args.reference = references
     return args
 
