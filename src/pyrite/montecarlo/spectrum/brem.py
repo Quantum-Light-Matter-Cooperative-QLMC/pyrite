@@ -943,11 +943,6 @@ def mc_brem_spectrum(
     Validation: cr-zone-incoherent-flux-weight
     Validation: brem-lattice-share-isotropic
     """
-    plan = brem_call_plan(
-        E_grid_eV, photon_block, electron_band_weights, model=cross_section_model, rows=segments
-    )
-    if plan is not None:  # pruning admission and/or photon blocks rescore exactly this call
-        return plan(mc_brem_spectrum, dict(locals()))
     if segments.get("radiative", {}).get("model") == "bremslib-soft-hard":
         raise ValueError(
             "coupled radiative tracks require mc_coupled_brem_spectrum (or the soft and hard "
@@ -957,6 +952,15 @@ def mc_brem_spectrum(
     if cross_section_model == "auto":
         cross_section_model, bremslib_tables = resolve_auto_model(segments, comp, bremslib_tables)
     cross_section_model = _validate_bremsstrahlung_model(cross_section_model)
+    plan = brem_call_plan(
+        E_grid_eV,
+        photon_block,
+        electron_band_weights,
+        model=cross_section_model,
+        segments=segments,
+    )
+    if plan is not None:  # pruning admission and/or photon blocks rescore exactly this call
+        return plan(mc_brem_spectrum, dict(locals()))
     plasma_eV = dielectric_scoring_plasma(dielectric_plasma_eV, cross_section_model)
     supplied_bremslib = (
         _require_bremslib_tables(bremslib_tables) if cross_section_model == "bremslib" else {}

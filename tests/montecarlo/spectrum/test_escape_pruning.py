@@ -237,6 +237,21 @@ def test_workload_admission_ignores_the_threshold(module, real, rows, nodes, rea
     assert pruning.brem_admission_refusal(rows, nodes, xp=xp, real=real) == reason
 
 
+def test_admission_is_limited_to_the_bremslib_model():
+    xp = SimpleNamespace(__name__="cupy")
+    refusal = pruning.brem_admission_refusal(
+        1000, 1000, xp=xp, real=np.float64, model="bethe-heitler"
+    )
+    assert refusal == "brem:unadmitted_model"
+
+
+def test_nested_override_decides_its_own_admission():
+    with pruning._admitted_call():
+        with pruning.escape_pruning_override(1e-8, admission=True):
+            assert not pruning._ADMITTED.get()
+        assert pruning._ADMITTED.get()
+
+
 def test_pruned_rows_keep_the_unpruned_fused_dispatch():
     from pyrite.montecarlo.spectrum import _brem_fp64_fused as fused
 

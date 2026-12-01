@@ -91,9 +91,11 @@ def escape_pruning_override(
             raise ValueError("escape block sizes must be positive integers")
     policy = EscapePruning(threshold, photon_block, characteristic_group, route, admission)
     token = _ACTIVE.set(policy)
+    admitted = _ADMITTED.set(False)  # a new policy decides its own admission
     try:
         yield policy
     finally:
+        _ADMITTED.reset(admitted)
         _ACTIVE.reset(token)
 
 
@@ -140,12 +142,13 @@ def _admitted_call():
         _ADMITTED.reset(token)
 
 
-def brem_admission_scope(grid, electron_band_weights, *, model, rows):
+def brem_admission_scope(grid, electron_band_weights, *, model, segments):
     """Decide admission once per top-level continuum call, or return None.
 
     The returned scope covers that call and its photon blocks: analog scoring
     on refusal, or one admitted decision that blocks do not re-evaluate
-    against their narrower grids.
+    against their narrower grids. The row count is the call's segment count,
+    known before escape splitting; the fused dispatch re-judges real pieces.
     """
     policy = _ACTIVE.get()  # route mismatches are recorded by the scorer itself
     if policy is None or policy.route not in (None, model):
@@ -157,7 +160,7 @@ def brem_admission_scope(grid, electron_band_weights, *, model, rows):
     nodes = int(grid.size) if hasattr(grid, "size") else len(grid)
     from ..._backend import REAL
 
-    reason = brem_admission_refusal(int(rows), nodes, xp=xp, real=REAL)
+    reason = brem_admission_refusal(len(segments["L_ang"]), nodes, xp=xp, real=REAL, model=model)
     if reason is None:
         policy.record_admission("brem", True)
         return _admitted_call()
@@ -166,13 +169,14 @@ def brem_admission_scope(grid, electron_band_weights, *, model, rows):
     return suspend_escape_pruning()
 
 
-def brem_call_plan(grid, photon_block, electron_band_weights, *, model, rows):
+def brem_call_plan(grid, photon_block, electron_band_weights, *, model, segments):
     """Return how to rescore one continuum call, or None to score it directly.
 
-    ``rows`` is the call's segment mapping. Admission is decided first, then
-    the existing photon blocking runs inside that decision.
+    ``model`` must be resolved (not ``"auto"``) so the policy route matches.
+    Admission is decided first, then the existing photon blocking runs inside
+    that decision.
     """
-    scope = brem_admission_scope(grid, electron_band_weights, model=model, rows=len(rows["L_ang"]))
+    scope = brem_admission_scope(grid, electron_band_weights, model=model, segments=segments)
     if scope is not None:
         return partial(_rescore_in_scope, scope)
     block = brem_block_size(grid, photon_block, electron_band_weights, model=model)
@@ -196,7 +200,7 @@ def _rescore_in_blocks(block, score, arguments):
     )
 
 
-def brem_admission_refusal(rows, nodes, *, xp, real):
+def brem_admission_refusal(rows, nodes, *, xp, real, model="bremslib"):
     """Workload admission (#1568), independent of the transmission threshold.
 
     Blocking and pruning are applied only where retained qualification
@@ -208,6 +212,8 @@ def brem_admission_refusal(rows, nodes, *, xp, real):
         return "brem:unadmitted_backend"
     if np.dtype(real) != np.dtype(np.float64):
         return "brem:unadmitted_precision"
+    if model != "bremslib":  # only the fused BremsLib reducer was measured
+        return "brem:unadmitted_model"
     if rows * nodes < BREM_ADMISSION_MIN_CELLS:
         return "brem:below_admission_cells"
     return None
