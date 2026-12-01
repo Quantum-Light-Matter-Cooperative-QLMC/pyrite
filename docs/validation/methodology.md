@@ -23,10 +23,13 @@ The main CI workflow runs on PRs, pushes to `main`, and weekly on Sundays at
 06:53 UTC. CPU tests with compiled JIT remain enabled in the regular matrix.
 Pushes to `main`, weekly runs, and manual dispatches partition the primary
 test suites with `NUMBA_DISABLE_JIT=1` and `PYRITE_ONLINE_TESTS=1`. The
-streamed selection, streamed line-grid, and runner reflection-selection
-modules have dedicated jobs because they dominate JIT-disabled worker time.
-Each module runs once in this tier. The compiled matrix keeps the primary
-suite layout. Weekly runs and manual dispatches with `-f slow=true` add
+streamed selection, streamed line-grid, runner reflection selection, adaptive
+cutoffs, and cone-splitting modules have dedicated jobs because they dominate
+JIT-disabled worker time. Each module runs once in this tier. The shared
+silicon reflection-selection fixture uses a thinner slab with JIT disabled
+to reduce the number of trajectory rows processed by the Python node reducer.
+The compiled matrix uses the original slab and primary suite layout.
+Weekly runs and manual dispatches with `-f slow=true` add
 `--slow`. Use `pyrite-dev test --numba` to select JIT-disabled mode locally.
 Each shard uploads a `numba-junit-<shard>-<run-id>` artifact with timing XML
 for completed suites and flushed worker events and stack samples for
