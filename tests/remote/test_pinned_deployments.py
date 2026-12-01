@@ -5,6 +5,8 @@ import shlex
 import shutil
 import subprocess
 import tarfile
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from contextlib import nullcontext
 
 import pytest
@@ -124,3 +126,101 @@ def test_pin_refuses_corrupt_upload(tmp_path, remote, monkeypatch):
             {"xsgen/tables/example.npz": table},
         )
     assert not list((base / "deployments").iterdir())
+
+
+def test_store_reuses_objects_across_revisions_and_collects_only_orphans(
+    tmp_path, remote, monkeypatch, capsys
+):
+    base, uploads = remote
+    code = tmp_path / "code.py"
+    code.write_text("print(1)\n", encoding="utf-8")
+    old_table = tmp_path / "old"
+    old_table.write_bytes(b"old table")
+    new_table = tmp_path / "new"
+    new_table.write_bytes(b"new table")
+    dataset = tmp_path / "epdl"
+    dataset.write_bytes(b"same EPDL dataset")
+    dataset_name = "datasets/epdl/library"
+    table_name = "xsgen/tables/table.npz"
+
+    def deploy(revision, source):
+        monkeypatch.setattr(transport, "_local_revision", lambda: (revision, False))
+        return _deployments._deploy(
+            tmp_path, revision, {"src/code.py": code}, {dataset_name: dataset, table_name: source}
+        )
+
+    first = deploy(REVISION, old_table)
+    unchanged = deploy("b" * 40, old_table)
+    changed = deploy("c" * 40, new_table)
+    assert dataset_name in uploads[1] and table_name in uploads[1]
+    assert dataset_name not in uploads[3] and table_name not in uploads[3]
+    assert dataset_name not in uploads[5] and table_name in uploads[5]
+    assert os.path.samefile(f"{first}/{dataset_name}", f"{changed}/{dataset_name}")
+    assert os.path.samefile(f"{first}/{table_name}", f"{unchanged}/{table_name}")
+    assert not os.path.samefile(f"{first}/{table_name}", f"{changed}/{table_name}")
+    assert os.stat(f"{first}/{dataset_name}").st_mode & 0o222 == 0
+
+    old_digest = transport.file_sha256(old_table)
+    objects = base / "deployments" / ".objects"
+    assert len(list(objects.iterdir())) == 3
+    shutil.rmtree(first)
+    _deployments.gc_data(yes=True)
+    assert (objects / old_digest).exists()
+    # Renaming a deployment does not release its scientific payloads.
+    moved = base / "moved"
+    os.rename(unchanged, moved)
+    _deployments.gc_data(yes=True)
+    assert (objects / old_digest).exists()
+    shutil.rmtree(moved)
+    _deployments.gc_data(yes=False)
+    assert "Preview only" in capsys.readouterr().out
+    assert (objects / old_digest).exists()
+    _deployments.gc_data(yes=True)
+    assert not (objects / old_digest).exists()
+    assert len(list(objects.iterdir())) == 2
+    subprocess.run([f"{changed}/preflight"], check=True)
+
+
+def test_corrupt_store_object_is_rejected_without_overwriting_it(tmp_path, remote, monkeypatch):
+    base, uploads = remote
+    table = tmp_path / "table"
+    table.write_bytes(b"good")
+    data = {"xsgen/tables/example.npz": table}
+    _deployments._deploy(tmp_path, REVISION, {}, data)
+    blob = base / "deployments" / ".objects" / transport.file_sha256(table)
+    blob.chmod(0o644)
+    blob.write_bytes(b"bad")
+    revision = "b" * 40
+    monkeypatch.setattr(transport, "_local_revision", lambda: (revision, False))
+    with pytest.raises(SystemExit, match=r"checksum mismatch for xsgen/tables/example\.npz"):
+        _deployments._deploy(tmp_path, revision, {}, data)
+    assert "xsgen/tables/example.npz" not in uploads[-1]
+    assert blob.read_bytes() == b"bad"
+    assert not (base / "deployments" / revision[:12]).exists()
+
+
+def test_concurrent_pins_share_one_upload(tmp_path, remote, monkeypatch):
+    base, uploads = remote
+    dataset = tmp_path / "dataset"
+    dataset.write_bytes(b"scientific payload")
+    name = "datasets/epdl/library"
+    target = config._selected_target()
+    lock = threading.Lock()
+    barrier = threading.Barrier(2)
+    local = threading.local()
+    monkeypatch.setattr(transport, "_remote_sync_lock", lambda: lock)
+    monkeypatch.setattr(transport, "_local_revision", lambda: (local.revision, False))
+
+    def deploy(revision):
+        local.revision = revision
+        scratch = tmp_path / revision
+        scratch.mkdir()
+        with config.use_target(target):
+            barrier.wait(timeout=5)
+            return _deployments._deploy(scratch, revision, {}, {name: dataset})
+
+    with ThreadPoolExecutor(2) as workers:
+        first, second = workers.map(deploy, (REVISION, "b" * 40))
+    assert sum(name in members for members in uploads) == 1
+    assert os.path.samefile(f"{first}/{name}", f"{second}/{name}")
+    assert len(list((base / "deployments" / ".objects").iterdir())) == 1

@@ -220,6 +220,7 @@ Existing command fragments remain available below; each link opens the full fami
 - <span id="pyrite-config-completion-remove"></span>[`pyrite config completion remove`](cli-reference-config.md#pyrite-config-completion-remove)
 - <span id="pyrite-remote"></span>[`pyrite remote`](cli-reference-remote.md#pyrite-remote)
 - <span id="pyrite-remote-gc"></span>[`pyrite remote gc`](cli-reference-remote.md#pyrite-remote-gc)
+- <span id="pyrite-remote-gc-data"></span>[`pyrite remote gc-data`](cli-reference-remote.md#pyrite-remote-gc-data)
 - <span id="pyrite-remote-performance"></span>[`pyrite remote performance`](cli-reference-remote.md#pyrite-remote-performance)
 - <span id="pyrite-remote-performance-list"></span>[`pyrite remote performance list`](cli-reference-remote.md#pyrite-remote-performance-list)
 - <span id="pyrite-remote-performance-pull"></span>[`pyrite remote performance pull`](cli-reference-remote.md#pyrite-remote-performance-pull)

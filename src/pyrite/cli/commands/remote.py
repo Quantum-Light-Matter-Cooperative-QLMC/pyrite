@@ -1128,6 +1128,18 @@ def sync_command(force, pin, ssh_verbose):
     return _invoke_action(_cli_sync, force=force, ssh_verbose=ssh_verbose)
 
 
+@command.command(
+    "gc-data",
+    help="Preview scientific-data objects with no deployment references.",
+)
+@click.option("-y", "--yes", is_flag=True, help="Delete unreferenced scientific-data objects.")
+@_verbose_option
+def gc_data_command(yes, ssh_verbose):
+    from ...remote._deployments import gc_data
+
+    return _invoke_action(gc_data, yes=yes, ssh_verbose=ssh_verbose)
+
+
 @click.command(
     "validate",
     help="Run Zhai reproduction remotely or pull existing caches.",

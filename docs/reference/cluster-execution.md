@@ -679,6 +679,18 @@ If a deployment is damaged or has a different manifest, wait for every job
 using it to finish, move the directory aside, and pin again. A pin never
 overwrites an existing deployment, including ones used by manual jobs.
 
+Pinned datasets, generated tables, packaged table files, and SBETHE reference
+files are stored by SHA-256 under `deployments/.objects/`. Deployments
+hardlink verified objects, so a revision change can reuse the existing bytes
+without uploading them again. Keep the deployment and object store on the
+same filesystem. Restore corrupted deployments from verified data and avoid
+editing shared scientific files in place.
+
+`pyrite remote gc-data --target campus` previews unreferenced objects.
+Add `--yes` to collect them. Files held by existing deployments or in-flight
+syncs remain referenced. The command leaves deployment directories and job
+outputs in place.
+
 ## Validation and limitations
 
 Before scaling up, run a small Dask connectivity and correctness smoke test:

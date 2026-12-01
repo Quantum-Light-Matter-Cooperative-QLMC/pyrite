@@ -28,6 +28,7 @@ Options:
 
 Commands:
   gc            Reclaim remote records obsolete under...
+  gc-data       Preview scientific-data objects with no...
   performance   List, pull, or delete remote performance...
   prune-jobs    Delete terminal (done/failed/cancelled)...
   pull          Fetch existing checkpoints from remote box.
@@ -56,6 +57,20 @@ Options:
   -v, --verbose             Print raw ssh/scp/rsync commands instead of a status line.
   --target NAME             Use named remote compute target NAME.
   -h, --help                Show this message and exit.
+```
+
+## `pyrite remote gc-data`
+
+```text
+Usage: pyrite remote gc-data [OPTIONS]
+
+  Preview scientific-data objects with no deployment references.
+
+Options:
+  -y, --yes      Delete unreferenced scientific-data objects.
+  -v, --verbose  Print raw ssh/scp/rsync commands instead of a status line.
+  --target NAME  Use named remote compute target NAME.
+  -h, --help     Show this message and exit.
 ```
 
 ## `pyrite remote performance`

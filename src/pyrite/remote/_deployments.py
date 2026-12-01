@@ -27,7 +27,8 @@ def _stage_archive(directory, code, science, available, manifest):
     archive = directory / "payload.tgz"
     with tarfile.open(archive, "w:gz", dereference=True) as payload:
         for name, path in code.items():
-            transport._add_to_tar(payload, path, name)
+            if name not in science:
+                transport._add_to_tar(payload, path, name)
         for name, path in science.items():
             if name not in available:
                 payload.add(path, arcname=name, recursive=False)
@@ -109,6 +110,11 @@ def sync_pinned():
         raise SystemExit("sync --pin requires a clean Git checkout")
     code = dict(transport._sync_entries(tracked_only=True))
     science = _science_inventory()
+    science.update(
+        (name, path)
+        for name, path in code.items()
+        if name.startswith("src/pyrite/data/xsgen/") and path.suffix in {".npz", ".json"}
+    )
     with tempfile.TemporaryDirectory() as temporary:
         destination = _deploy(Path(temporary), revision, code, science)
     with use_pinned(revision[:12]):
@@ -138,3 +144,18 @@ def preflight_command():
         return ""
     script = config.shell_remote_path("preflight")
     return f"CODE_SHA={revision} python3 {script}"
+
+
+def gc_data(*, yes):
+    with transport._remote_sync_lock():
+        candidates = json.loads(
+            _remote_operation("gc", config.remote_dir(), "", "", "delete" if yes else "preview")
+        )
+    for entry in candidates:
+        report(f"{entry['sha256']}  {entry['bytes']} bytes")
+    if not candidates:
+        report("No unreferenced scientific-data objects.")
+    elif yes:
+        report(f"Deleted {len(candidates)} unreferenced scientific-data object(s).")
+    else:
+        report("Preview only. Pass --yes to delete unreferenced objects.")

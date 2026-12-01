@@ -4,9 +4,12 @@
 import hashlib
 import json
 import os
+import re
 import shutil
+import stat
 import sys
 import tarfile
+import tempfile
 from pathlib import Path
 
 MANIFEST = ".pyrite-deployment.json"
@@ -76,17 +79,76 @@ def existing(base, revision, expected):
     return {"intact": True}
 
 
+def object_root(base):
+    return base / "deployments" / ".objects"
+
+
+def object_path(base, expected):
+    if re.fullmatch(r"[0-9a-f]{64}", expected) is None:
+        raise ValueError(f"invalid object checksum {expected!r}")
+    return object_root(base) / expected
+
+
+def store_seed(source, blob, expected):
+    """Copy a mutable base file into a new immutable store inode."""
+    blob.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(dir=blob.parent, prefix=".seed-") as temporary:
+        candidate = Path(temporary.name)
+        shutil.copyfile(source, candidate)
+        if not matches(candidate, expected):
+            raise ValueError(f"checksum mismatch while seeding {source}")
+        candidate.chmod(0o444)
+        os.link(candidate, blob)
+
+
 def probe(base, stage):
     incoming = read_manifest(stage)
     available = []
     for name, expected in incoming["data"].items():
-        source = base / name
-        if matches(source, expected):
-            destination = stage / name
-            destination.parent.mkdir(parents=True, exist_ok=True)
-            shutil.copyfile(source, destination)
-            available.append(name)
+        blob = object_path(base, expected)
+        if not blob.exists():
+            source = base / name
+            if not matches(source, expected):
+                continue
+            store_seed(source, blob, expected)
+        destination = stage / name
+        destination.parent.mkdir(parents=True, exist_ok=True)
+        os.link(blob, destination)
+        available.append(name)
     return {"available": available}
+
+
+def store_uploaded_objects(base, stage):
+    """Publish verified uploads, using the same inode in every deployment."""
+    for name, expected in read_manifest(stage)["data"].items():
+        path = stage / name
+        blob = object_path(base, expected)
+        blob.parent.mkdir(parents=True, exist_ok=True)
+        if not blob.exists():
+            path.chmod(0o444)
+            os.link(path, blob)
+        elif not path.samefile(blob):
+            if not matches(blob, expected):
+                raise ValueError(f"checksum mismatch for object {expected}")
+            path.unlink()
+            os.link(blob, path)
+
+
+def collect(base, *, delete=False):
+    """Collect store entries whose inode has no deployment or staging links."""
+    root = object_root(base)
+    if not root.is_dir():
+        return []
+    candidates = []
+    for blob in sorted(root.iterdir()):
+        if re.fullmatch(r"[0-9a-f]{64}", blob.name) is None:
+            continue
+        info = blob.lstat()
+        if stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+            candidates.append({"sha256": blob.name, "bytes": info.st_size})
+            if delete:
+                blob.unlink()
+    return candidates
 
 
 def publish(base, stage, revision, archive):
@@ -104,6 +166,7 @@ def publish(base, stage, revision, archive):
                 shutil.copyfileobj(source, output)
             destination.chmod(member.mode & 0o777)
     verify(stage, revision, full=True)
+    store_uploaded_objects(base, stage)
     target = base / "deployments" / revision[:12]
     if target.exists():
         raise ValueError(f"deployment {target} already exists")
@@ -119,6 +182,8 @@ def main():
             print(json.dumps(probe(Path(base), Path(stage))))
         elif action == "publish":
             publish(Path(base), Path(stage), revision, Path(extra[0]))
+        elif action == "gc":
+            print(json.dumps(collect(Path(base), delete=extra == ["delete"])))
         else:
             raise ValueError(f"unknown deployment operation {action}")
         return
