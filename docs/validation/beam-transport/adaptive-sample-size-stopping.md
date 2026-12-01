@@ -1642,3 +1642,23 @@ can end at or after that prefix. With a shared population, requested
 characteristic joins that population's conjunction. A diagnostic-only series
 feeds the report on the same committed decision prefixes and does not
 participate in the pilot projection or stopping predicate.
+
+### Independent #1456 verification
+
+A fresh verifier derived the history estimator before inspecting the
+implementation at `06f5ee597`. The factors are number density times length
+(times cross section, yielding an expected vacancy count), photons per
+vacancy, escape transmission, and the Lorentzian band probability. The
+isotropic factor gives photons per sr. The band probability is nonnegative,
+vanishes for a zero-width band, equals one half over
+$[E_\ell-\gamma_\ell,E_\ell+\gamma_\ell]$, and tends to one over the full
+real line. Zero-length paths give zero yield. Each primary, its descendants,
+and its weighted split copies enter one sample before moments are formed.
+
+Source-to-code comparison matched the estimator and the stopping rule.
+Realized-energy replay resets both monitors, evaluates the prefix conjunction
+again, then rechecks the CXR or shared stop at the replay endpoint. The driver
+accepts a replay when the monitor realizes that endpoint. A failed prefix cap
+remains a failure even if CXR later passes. A prefix that passes all gates
+at the cap can converge there. A diagnostic-only series never contributes
+to the pilot or stopping predicate. Verdict for the extension: `rederived`.
