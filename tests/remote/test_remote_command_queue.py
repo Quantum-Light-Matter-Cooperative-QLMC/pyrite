@@ -163,7 +163,7 @@ def test_fused_pin_rejects_unknown_mode_locally_and_remotely(monkeypatch):
     monkeypatch.setenv("PYRITE_BREM_FP64_FUSED", "fused")
     with pytest.raises(ValueError, match="auto or portable"):
         _brem_fp64_fused._production_stats()
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="PYRITE_BREM_FP64_FUSED must be one of"):
         _forwarded_value(monkeypatch, "PYRITE_BREM_FP64_FUSED")
 
 
