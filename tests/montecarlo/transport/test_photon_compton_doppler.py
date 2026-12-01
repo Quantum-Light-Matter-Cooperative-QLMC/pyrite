@@ -154,7 +154,8 @@ def test_profiles_reproduce_xraylib_biggs_values():
 def test_photon_identity_carries_the_compton_model_but_mode_off_identity_does_not(monkeypatch):
     from pyrite import _photon_support
     from pyrite.campaign.config import material_sweep
-    from pyrite.campaign.profiles import build_cases, case_content_key
+    from pyrite.campaign.profiles import case_content_key
+    from pyrite.campaign.sweep import build_cases
     from pyrite.montecarlo.transport.photon_histories import PhotonAperture
 
     aperture = PhotonAperture((0, 0, 1e6), (1, 0, 0), (0, 1, 0), 1e6, 1e6)

@@ -313,7 +313,7 @@ def _direction_populations(
         # Resident segments keep their population on the device (#1275).
         audit["device_bytes"] = budget
     stage_started = perf_counter() if profile is not None else 0.0
-    if segments["L_ang"].size or segments.get("cone_split") is None:
+    if segments.get("cone_split") is None or segments["L_ang"].size:
         _cxr_for_segments(
             segments,
             np.array([start, ceiling]),

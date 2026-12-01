@@ -1,4 +1,4 @@
-"""Experimental exact zero support for reflection-selection share scoring.
+"""Exact zero support for reflection-selection share scoring.
 
 Never apply to ordinary continuum, adaptive monitors, or a nonzero share.
 Coverage, fallback accounting and attenuation/geometry validation must run
@@ -28,7 +28,7 @@ def zero_share_trial():
 
 @contextmanager
 def selection_share_scope(enabled):
-    """Restrict the trial to tabled-only track-length share scoring."""
+    """Restrict the shortcut to tabled-only track-length share scoring."""
     token = _SHARE.set(bool(enabled))
     try:
         yield
@@ -125,7 +125,7 @@ def zero_share_spectrum(comp, staged, covers, *, rows, photons, options, xp):
     if stats is None:
         if not _SHARE.get() or xp.__name__ != "cupy":
             return None
-        if os.environ.get("PYRITE_BREM_ZERO_SHARE", "0") != "1":
+        if os.environ.get("PYRITE_BREM_ZERO_SHARE", "1") != "1":
             return None
         stats = {}
     if not _SHARE.get():

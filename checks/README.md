@@ -74,6 +74,9 @@ run through the collector.
 | `adaptive_decision_cadence_1253.py` | Decision-point stopping (#1253): replay saved #1252 primary scores at five chunkings (records must be identical), against a dense `decision_growth = 0.01` grid (converged overshoot <= 0.1 relative) and beside the v2 block-rule stops; `adaptive_decision_cadence_1253_results.json`. RTX 5080 wall/VRAM/count arms against the B=3000 block rule (run with `adaptive_block_size_1252.py`): `adaptive_decision_cadence_1253_gpu_results.json`. Validation: `adaptive-sample-size-stopping`. |
 | `adaptive_tail_1254.py` | CXR variance-contributor guard (#1254): hash and characterise saved #1252 primary scores, replay old/new policies at six block sizes; `adaptive_tail_1254_results.json` records finite-capture RSE comparisons and exhausted prefixes. Validation: `adaptive-sample-size-stopping`. |
 | `adaptive_block_size_1252.py` | Adaptive-sampling block size (#1252): one `cleo_sub` profile case per process at a chosen transport-chunk floor through the production serial CUDA path; synchronized per-block simulate/measure, join and spectrum splits, CUDA-event kernel time, pool and whole-card VRAM peaks by phase, host peak RSS, realized electrons and stop reason; saves per-electron stopping values and replays the stopping rule for other block sizes (`replay`). Wrapper `adaptive_block_size_1252.sbatch`. Summary of the RTX 5080 matrix and CPU stopping replays: `adaptive_block_size_1252_results.json`. Engineering evidence, no physics-validation claim. |
+| `brem_band_profile_1567.py` | Matched BremsLib band-scoring phase profiles for a production case. |
+| `score_qualification_1567_1568.py` | Paired frozen-input BremsLib batch and additive escape-pruning comparisons with numerical and timing diagnostics. |
+| `escape_pruning_profile_1568.py` | Runs the paired pruning sweep on one retained production trajectory and its native grid. |
 | `reflection_selection_subsample_1281.py` | Reflection selection on an electron prefix (#1281): one profile case (default `cleo_sub_1281`) at a fixed population, transported once; each budget arm selects on that electron prefix with synchronized reference-selection and production-pass time, per-radiator cutoff, reflection count, tail and selected-set digest; `table` compares arms against the full-population arm. Wrapper `reflection_selection_subsample_1281.sbatch`. Set-stability evidence for `reflection-yield-tolerance-selector`; no accuracy verdict. |
 | `line_roulette_selection_1295.py` | Line roulette under automatic reflection selection (#1295): one profile case (default `cleo_sub_1281`) at a fixed population; at the selected set's production pass it times the analog pass, a mass-only screen of the selected set and the pass on one roulette arm's kept rows, saves per-primary exact line masses and rows, and predicts each `keep_fraction:floor` arm's yield variance, production cost and figure-of-merit gain (`predict`, `table`), with the #1339 moment diagnostics (RSE, VOV gate, SHIFT, tail slope, FOM) of the analog and rouletted per-history scores and a `verdict` at a 1.5× free-screen optimal bound; `PROBE_MASS_ONLY=1` skips the timed passes for hours-long production cases. Wrapper `line_roulette_selection_1295.sbatch`. Results in `line_roulette_selection_1295_results.json` (RTX 5080). On 500 nm films (mos2/ws2, 30 keV–30 MeV, 15°, N=8192) no arm gains and the optimal-probability bound is ≤1.02×. On 1 mm thick targets viewed at 45° at 1 and 5 MeV, the free-screen bound reaches 2.9× and 12×, and the timed 1 MeV arm gains 2.3–2.5× at N=256; follow-up in #1439. Engineering evidence; no physics-validation claim. |
 | `reference_pins_1302.py` | Formerly pinned family versus automatic selection (#1302): one profile case (default `cleo_sub_1302`) of an unpinned crystal at a fixed population; at the production automatic selection, also evaluates the same in-band yield (and lattice-share net yield) on the formerly pinned family alone and records its share of the kept selected total, with cutoff, count, tail and set digest. Production pass skipped by default. Wrapper `reference_pins_1302.sbatch`. Evidence for `reflection-yield-tolerance-selector`; no accuracy verdict. |
@@ -252,6 +255,50 @@ source files, preserves their contents, and evaluates the saved trajectories
 without generating a new transport. Use a distinct output and retain the source
 argument on every resumed slice. Run through the remote GPU workflow.
 
+## Absorption-pruning qualification
+
+Run paired retained-trajectory comparisons on an allocated GPU. Use the same
+pinned catalog, tables, backend, and precision for each arm. This command
+uses the NVIDIA allocation with FP64 scoring and production BremsLib dispatch.
+
+```bash
+PYRITE_MC_BACKEND=cuda PYRITE_FP64=1 pixi run --as-is -e nvidia python \
+  checks/escape_pruning_profile_1568.py bremslib tungsten 1000 10000000 \
+  result.json --photon-block 512
+```
+
+The check freezes the realized trajectory, native photon grid, selected
+reflection domain, and component normalization. It warms each arm and
+alternates timed native and pruned evaluations. The JSON records the
+threshold, output differences on the native grid and in physical energy bands,
+retained work, and FP64 dispatch. Device and allocator figures are snapshots.
+This scope covers final additive scoring. Resolve adaptive stopping, reflection
+selection, grid certification, and roulette screens with unpruned scoring.
+
+The experimental BremsLib screen uses the minimum attenuation coefficient in
+each layer over all photon nodes in the block. The characteristic screen
+uses the same construction over line energies. Nonnegative paths and the
+[affine-piece escape model](../docs/validation/radiation-physics/segment-escape-average.md)
+make the smaller endpoint optical depth a lower bound throughout each piece.
+The incoherent CXR screen uses its piece-averaged Beer–Lambert intensity at
+the line resonance and retains the existing sinc-squared line shape. Its
+transmission test divides out the geometry-piece fraction conceptually, so
+small pieces alone cannot trigger rejection.
+
+For positive additive contributions whose transmission is bounded by a
+threshold $\epsilon$, the omitted yield is at most $\epsilon$ times their
+omitted **unattenuated** source yield. This is a conditional absolute bound
+for that source measure. Relative spectral error also depends on the escaped
+signal, including the strength of individual features.
+Coherent, temporal, and flight-grouped fields require their own treatment.
+
+On the paired runs, FP64 thick tungsten BremsLib gained 1.75–2.03× in warm
+scoring. Thin HOPG slowed on both GPUs, and FP32 tungsten had opposite timing
+results on CUDA and ROCm. The CUDA multilayer comparison dropped 56% of the
+row–photon work but lost time with more blocks below the fused dispatch
+threshold. These results support qualifying individual routes and workload
+sizes. [Run settings and paired results](../docs/validation/check-records/absorption-pruning-1568.json)
+
 ## Thick-target line roulette profiles
 
 The [#1295 fixture catalog](fixtures/line_roulette_1295/) preserves the
@@ -418,6 +465,9 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `fiber_domain_structure_1485.py` | Local CPU; `profile` seconds, `single-flight` minutes, `frozen` under a minute at 16 electrons; qlmc CPU via `fiber_domain_structure_1485.sbatch` for 300+ electrons (rod nodes about 8× Bernal rows, mosaic `nodes**2`) | Catalog, #535 thermal data, transport tables | Diagnostic |
 | `dans_diffraction_oracle.py` | Remote CPU oracle; 3.20 s (one sample) | Optional Dans_Diffraction installation; packaged crystal definitions | Gate (explicit mode where applicable) |
 | `cxr_selection_profile_1200.py` | Remote GPU or CPU; one warm-up plus one selection per arm and pass (Si ~0.5 min, layered ~3 min per GPU selection) | Pinned catalog/tables; trusted private trajectory pickle | Measurement record (no gate) |
+| `brem_band_profile_1567.py` | Remote GPU; workload-dependent | Configured case and tables | Measurement record (no gate) |
+| `score_qualification_1567_1568.py` | Workload-dependent; use remote for GPU sweeps | Frozen-input fixture | Measurement record (no gate) |
+| `escape_pruning_profile_1568.py` | Remote GPU for thick targets; one transport plus warm paired scores | Pinned catalog/tables | Measurement record (no gate) |
 | `reflection_selection_subsample_1281.py` | Remote GPU; one transport plus one selection per budget arm (MoS₂ full-population arms take minutes per 10k histories) | Pinned catalog/tables; shipped profile under `XDG_CONFIG_HOME` | Measurement record (no gate) |
 | `line_roulette_selection_1295.py` | Remote GPU; one transport, one prefix selection and three passes over the selected set (MoS₂ 30 keV analog pass ≈28 ms/history) | Pinned catalog/tables; shipped profile under `XDG_CONFIG_HOME` | Measurement record (no gate) |
 | `reference_pins_1302.py` | Remote GPU; one transport plus one automatic selection per case | Pinned catalog/tables; shipped profile under `XDG_CONFIG_HOME` | Measurement record (no gate) |

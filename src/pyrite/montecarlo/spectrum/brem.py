@@ -28,6 +28,7 @@ from ._brem_block_setup import (
     prepare_brem_rows,
     timed_brem_setup,
 )
+from ._brem_fp64_fused import try_fp64_spectrum
 from ._escape_pruning import brem_block_size, prune_brem_pieces, stage_brem_before_pruning
 from ._ordered_bincount import ordered_bincount
 from .brem_bremslib import (
@@ -44,6 +45,7 @@ from .brem_bremslib import (
     stage_bremslib_table,
 )
 from .brem_fallbacks import _prepare_mc_eedl_contexts
+from .brem_lattice_share import isotropic_shares_of, without_isotropic_share
 from .brem_unit_base import _unit_base_panels
 from .characteristic import CHARACTERISTIC_EEDL_FILENAME as BREMSSTRAHLUNG_EEDL_FILENAME
 from .characteristic import CHARACTERISTIC_EEDL_SHA256 as BREMSSTRAHLUNG_EEDL_SHA256
@@ -939,16 +941,16 @@ def mc_brem_spectrum(
     ValueError
         If composition or requested escape geometry is inconsistent.
 
-    Validation: brem-spectrum, finite-transverse-crystal, blazed-groove-geometry,
-    bremslib-angular-model
-
-    Validation: segment-escape-average
+    Validation: brem-spectrum, finite-transverse-crystal, blazed-groove-geometry
+    Validation: bremslib-angular-model, segment-escape-average
     Validation: substep-radiation-invariance
     Validation: adaptive-sample-size-stopping
     Validation: cr-zone-incoherent-flux-weight
     Validation: brem-lattice-share-isotropic
     """
-    photon_block = brem_block_size(E_grid_eV, photon_block, electron_band_weights)
+    photon_block = brem_block_size(
+        E_grid_eV, photon_block, electron_band_weights, model=cross_section_model
+    )
     if photon_block is not None:
         arguments = dict(locals())  # every parameter, so blocks rescore exactly this call
         from .brem_blocks import blocked_brem_spectrum
@@ -1017,6 +1019,7 @@ def mc_brem_spectrum(
         electron_band_weights,
         xp=xp,
         plasma_eV=plasma_eV,
+        model=cross_section_model,
     )
     seg_L = seg_L[owner] * fraction
     seg_E = seg_E[owner]
@@ -1036,9 +1039,6 @@ def mc_brem_spectrum(
         if cross_section_model in {"eedl", "bremslib"}
         else {}
     )
-
-    from ._brem_fp64_fused import try_fp64_spectrum
-    from .brem_lattice_share import isotropic_shares_of, without_isotropic_share
 
     zero = try_fp64_spectrum(
         comp, bremslib_staged, bremslib_covers,
@@ -1193,9 +1193,8 @@ def mc_brem_spectrum(
         photons=(mu_by_layer, E_grid, plasma_eV),
         out=(spec, band_q, row_band),
     )
-    # FP32 BremsLib cells near the tip at backward angles fall below the
-    # normal range in cm²; score them in millibarn and fold the unit into the
-    # row weight (#979). Binary64 keeps cm² so CPU output is bit-for-bit.
+    # FP32 scores endpoint cells in millibarns to avoid underflow (#979).
+    # Binary64 preserves the original cm² arithmetic.
     bremslib_unit = _FP32_CELL_UNIT_CM2 if np.dtype(REAL) == np.dtype(np.float32) else 1.0
     if cross_section_model == "bremslib":
         chunk = max(1, min(int(chunk), _BREMSLIB_CHUNK_CELLS // max(int(E_grid.size), 1)))

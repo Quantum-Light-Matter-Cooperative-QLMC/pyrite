@@ -27,6 +27,21 @@ def test_serialization_and_disabled_reference_scope():
     assert pruning.brem_block_size(grid, None, None) is None
 
 
+def test_qualification_only_activates_the_requested_scoring_route():
+    policy = EscapePruningPolicy(1e-8, photon_block=2)
+    grid = np.arange(10)
+    with policy.final_scope(
+        route="bremslib", purpose="final-spectrum", affine_escape=True
+    ) as audit:
+        assert pruning.brem_block_size(grid, None, None) == 2
+        assert pruning.brem_block_size(grid, None, None, model="eedl") is None
+
+    assert audit.bypasses == {"eedl:outside_policy_route": 1}
+
+    with policy.final_scope(route="characteristic", purpose="final-spectrum", affine_escape=True):
+        assert pruning.brem_block_size(grid, None, None) is None
+
+
 @pytest.mark.parametrize("route", ["cxr-coherent", "grouped-flight", "temporal", "unknown"])
 def test_unsupported_route(route):
     with pytest.raises(ValueError, match="admitted final-spectrum"):

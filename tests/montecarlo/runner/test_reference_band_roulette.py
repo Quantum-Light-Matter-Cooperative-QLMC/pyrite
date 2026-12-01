@@ -178,7 +178,10 @@ def test_measured_grid_adaptive_retained_streamed_and_fixed(floor):
     """Physical mass/weight parity on a real measured-bandwidth silicon case."""
     from pyrite._cxr_grid_policy import resolve_cxr_grid_policy
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
-    from tests.montecarlo.runner.test_adaptive_roulette_grid import _automatic_case
+    from tests.montecarlo.runner.test_adaptive_roulette_grid import (
+        _assert_roulette_spectrum,
+        _automatic_case,
+    )
     from tests.montecarlo.spectrum.test_line_roulette import SUM_RTOL, _assert_same_selection
 
     case = _automatic_case()
@@ -207,7 +210,7 @@ def test_measured_grid_adaptive_retained_streamed_and_fixed(floor):
             screen["mass_rse_roulette"], rel=SUM_RTOL
         )
         _assert_same_selection(screen, reference["line_roulette"])
-        np.testing.assert_allclose(out["spec"], reference["spec"], rtol=SUM_RTOL, atol=0)
+        _assert_roulette_spectrum(out, reference, streamed=out is streamed)
     if floor == 1.0:
         analog = {key: value for key, value in fixed.items() if key != "line_roulette"}
         analog_out = runner._spectrum_case(analog, fixed_transport)

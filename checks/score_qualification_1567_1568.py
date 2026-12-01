@@ -10,7 +10,7 @@ and optionally synchronize (zero-argument device fence), memory (snapshot
 callback), and diagnostics (OOM/retry/fallback snapshot callback).
 For escape mode it additionally supplies energy_eV, weights (integration
 weights of the *actual* quadrature), route, affine_escape=True and optional
-bands (mapping name -> [lo, hi] in eV). score must call only final additive
+bands (mapping name -> [lo, hi] in eV) or band_weights (name -> quadrature vector). score must call only final additive
 scoring, never a full case, monitor, grid certification or selection.
 Each call must allocate/reset its output and reuse identical frozen inputs.
 No fixture may return the same mutable accumulator without resetting it.
@@ -74,7 +74,7 @@ def moments(scores):
     }
 
 
-def spectrum_errors(reference, candidate, energy, weights, bands):
+def spectrum_errors(reference, candidate, energy, weights, bands, band_weights):
     if energy.shape != reference.shape or weights.shape != reference.shape:
         raise ValueError("grid and quadrature weights must match scores")
     result = errors(reference, candidate)
@@ -94,6 +94,14 @@ def spectrum_errors(reference, candidate, energy, weights, bands):
         result["bands"][name] = {
             "reference": float(reference[mask] @ weights[mask]),
             "candidate": float(candidate[mask] @ weights[mask]),
+        }
+    for name, quadrature in band_weights.items():
+        q = np.asarray(quadrature)
+        if q.shape != reference.shape:
+            raise ValueError("band quadrature weights must match scores")
+        result["bands"][name] = {
+            "reference": float(reference @ q),
+            "candidate": float(candidate @ q),
         }
     return result
 
@@ -140,20 +148,26 @@ def band_scope(rows, fused):
 def escape_scope(fixture, policy):
     from dataclasses import asdict
 
+    from pyrite.montecarlo.spectrum._brem_fp64_fused import fp64_fused_observe
     from pyrite.montecarlo.spectrum._escape_pruning_policy import qualification_scope
 
     @contextmanager
     def scope():
         audit = {}
-        with qualification_scope(
-            policy,
-            route=fixture["route"],
-            purpose="final-spectrum",
-            affine_escape=fixture["affine_escape"],
-        ) as state:
+        with (
+            fp64_fused_observe() as dispatch,
+            qualification_scope(
+                policy,
+                route=fixture["route"],
+                purpose="final-spectrum",
+                affine_escape=fixture["affine_escape"],
+            ) as state,
+        ):
             yield audit
             if state is not None:
                 audit.update(asdict(state))
+            if fixture["route"] == "bremslib":
+                audit["fp64_dispatch"] = dispatch
 
     return scope()
 
@@ -171,6 +185,7 @@ def compare(mode, fixture, reference, candidate):
         np.asarray(fixture["energy_eV"]),
         np.asarray(fixture["weights"]),
         fixture.get("bands", {}),
+        fixture.get("band_weights", {}),
     )
 
 
@@ -188,7 +203,7 @@ def main():
     run_sweep(args.mode, fixture, args.output, reps=args.reps, threshold=args.threshold)
 
 
-def run_sweep(mode, fixture, output, *, reps=3, threshold=1e-8):
+def run_sweep(mode, fixture, output, *, reps=3, threshold=1e-8, policy=None):
     report = {"mode": mode, "metadata": fixture["metadata"], "arms": []}
     if mode == "band":
         reference_scope = partial(band_scope, 65536, False)
@@ -200,7 +215,7 @@ def run_sweep(mode, fixture, output, *, reps=3, threshold=1e-8):
     else:
         from pyrite.montecarlo.spectrum._escape_pruning_policy import EscapePruningPolicy
 
-        policy = EscapePruningPolicy(threshold)
+        policy = policy if policy is not None else EscapePruningPolicy(threshold)
         report["policy"] = policy.to_dict()
         reference_scope = partial(escape_scope, fixture, None)
         arms = [("pruned", partial(escape_scope, fixture, policy))]

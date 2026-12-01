@@ -16,12 +16,15 @@ from math import isfinite, log
 
 import numpy as np
 
+from ..._backend import xp
+
 
 @dataclass(slots=True)
 class EscapePruning:
     threshold: float
     photon_block: int | None
     characteristic_group: int | None
+    route: str | None = None
     counts: dict[str, dict[str, int]] = field(default_factory=dict)
     bypasses: dict[str, int] = field(default_factory=dict)
     dielectric_brem_calls: int = 0
@@ -55,7 +58,11 @@ def suspend_escape_pruning():
 
 @contextmanager
 def escape_pruning_override(
-    threshold: float, *, photon_block: int | None = None, characteristic_group: int | None = None
+    threshold: float,
+    *,
+    photon_block: int | None = None,
+    characteristic_group: int | None = None,
+    route: str | None = None,
 ):
     """Enable an experimental transmission cutoff for final incoherent scoring.
 
@@ -69,7 +76,7 @@ def escape_pruning_override(
     for size in (photon_block, characteristic_group):
         if size is not None and (isinstance(size, bool) or not isinstance(size, int) or size < 1):
             raise ValueError("escape block sizes must be positive integers")
-    policy = EscapePruning(threshold, photon_block, characteristic_group)
+    policy = EscapePruning(threshold, photon_block, characteristic_group, route)
     token = _ACTIVE.set(policy)
     try:
         yield policy
@@ -103,8 +110,16 @@ def piece_keep(path_start, path_end, mu, threshold, *, xp=np):
     return ~valid | ~xp.isfinite(lower) | (lower <= limit * 1.00001 + 1e-8)
 
 
-def brem_block_size(grid, existing, electron_band_weights):
+def _policy_for(route: str) -> EscapePruning | None:
     policy = _ACTIVE.get()
+    if policy is not None and policy.route not in (None, route):
+        policy.bypass(f"{route}:outside_policy_route")
+        return None
+    return policy
+
+
+def brem_block_size(grid, existing, electron_band_weights, *, model="bremslib"):
+    policy = _policy_for(model)
     if policy is None or policy.photon_block is None or electron_band_weights is not None:
         return existing
     size = int(grid.size) if hasattr(grid, "size") else len(grid)
@@ -125,9 +140,19 @@ def stage_brem_before_pruning(stage, model, comp, tables, energy, owner, plasma_
 
 
 def prune_brem_pieces(
-    owner, fraction, start, end, mu, layer_mu, electron_band_weights, *, xp, plasma_eV=0.0
+    owner,
+    fraction,
+    start,
+    end,
+    mu,
+    layer_mu,
+    electron_band_weights,
+    *,
+    xp,
+    plasma_eV=0.0,
+    model="bremslib",
 ):
-    policy = _ACTIVE.get()
+    policy = _policy_for(model)
     if policy is None:
         return owner, fraction, start, end
     if electron_band_weights is not None:
@@ -146,11 +171,9 @@ def prune_brem_pieces(
 
 def score_characteristic_groups(score, table, response, mu, seg_e, seg_l, start, end, **kwargs):
     """Prune per elemental line group, preserving line order and normalization."""
-    policy = _ACTIVE.get()
+    policy = _policy_for("characteristic")
     if policy is None:
         return score(table, response, mu, seg_e, seg_l, start, end, **kwargs)
-    from ..._backend import xp
-
     n = int(response.shape[1])
     group = policy.characteristic_group or max(1, n)
     out = xp.zeros(n, dtype=xp.float64)
@@ -177,7 +200,7 @@ def score_characteristic_groups(score, table, response, mu, seg_e, seg_l, start,
 
 
 def _cxr_policy(st) -> EscapePruning | None:
-    policy = _ACTIVE.get()
+    policy = _policy_for("cxr-incoherent")
     if policy is None:
         return None
     req = st.request

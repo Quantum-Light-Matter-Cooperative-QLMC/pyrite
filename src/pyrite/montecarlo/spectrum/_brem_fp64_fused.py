@@ -1,4 +1,4 @@
-"""Opt-in covered FP64 BremsLib spectrum reduction on CuPy GPUs.
+"""Covered FP64 BremsLib spectrum reduction on CuPy GPUs.
 
 The caller performs geometry, attenuation, coverage and fallback accounting
 before dispatch. Fusion changes reduction order, not the cell model.
@@ -40,7 +40,7 @@ def fp64_fused_observe():
 
 
 def _production_stats():
-    mode = os.environ.get("PYRITE_BREM_FP64_FUSED", "portable")
+    mode = os.environ.get("PYRITE_BREM_FP64_FUSED", "auto")
     if mode == "portable":
         return None
     if mode != "auto":
@@ -285,7 +285,7 @@ def _finite_domain(rows, photons, xp):
 def try_fp64_spectrum(
     comp, staged, covers, *, rows, photons, options, xp, row_ids=None, band_dtype=np.float64
 ):
-    """Try exact-zero support, then trial or opt-in production FP64 fusion."""
+    """Try exact-zero support, then trial or production FP64 fusion."""
     zero = zero_share_spectrum(
         comp, staged, covers, rows=rows, photons=photons, options=options, xp=xp
     )
