@@ -105,3 +105,63 @@ The check is an independent evaluation of the spinless kinematic intensity
 at this geometry. Measured spectra, material-coupling accuracy, escape in
 the real medium, and texture-averaged transported yields require separate
 evidence.
+
+## External spectra and the HOPG default
+
+The graphite panels in Shi et al., Supplementary Fig. 3, are calculations
+at 10, 30 and 300 keV around a basal peak. Their peak ordering provides a
+qualitative check in that window. They do not supply separate integrated
+(101), (102) or (112) areas.
+
+[Zhai et al. (2025), Fig. 1c](https://doi.org/10.1038/s41467-025-66063-6),
+measured 1 mm HOPG. In the [deposited experimental table](https://researchdata.ntu.edu.sg/api/access/datafile/287286),
+the energy columns give the ranges below. The last column uses half the
+energy at maximum detected intensity as a locator for the axial (101)
+band. With the beam along the $c$ axis, the classical energy is proportional
+to $l$ at fixed detector direction. Recoil splits and slightly shifts the
+non-basal band. The last column is a kinematic estimate, not a fitted peak.
+
+| Electron energy (keV) | Deposited bin-center range (eV) | Half of detected basal peak energy (eV) |
+| ---: | ---: | ---: |
+| 17.5 | 621–918 | 409 |
+| 20 | 685–968 | 432 |
+| 22.5 | 715–1017 | 454 |
+| 25 | 734–1077 | 479 |
+
+The deposit starts 211–261 eV above these locators. It gives no (101)
+upper limit. The instrument was configured for 0–10 keV at 119° with a
+16.6° polar acceptance (Supplementary §S3), making the original unsliced
+acquisitions a candidate if the detector response and background around
+0.4–0.5 keV can be established. Within the basal band, the measured
+spectrum combines continuum and unresolved line contributions. Separating
+(102) and (112) would require a detector-folded comparison and a background
+estimate.
+[Pramanik et al. (2026), Fig. 2](https://arxiv.org/abs/2610.33774) measured
+tilted graphite and h-BN thin films at a 119° detector angle. The reported
+peak intensities constrain the orientation response of the selected peak.
+The full spectra from this geometry would be candidates for a non-basal
+comparison if they cover the predicted bands with calibrated sensitivity.
+
+[Adishev et al. (2003), Fig. 2](https://doi.org/10.1134/1.1553517) provides a
+forward-angle spectrum from mosaic pyrolytic graphite at 5.7 MeV and 27°.
+The reported peak near 8 keV is (002). The detector threshold is 4 keV and
+the energy resolution is about 1 keV. At oblique incidence the (101)
+energy depends on crystallite roll through the in-plane component of
+$\mathbf v\cdot\mathbf g$, so half the (002) energy cannot identify a
+non-basal feature in this geometry. The paper assigns no non-basal area
+or uncertainty. A comparison would need the texture, energy response,
+acceptance and background, including diffraction of real photons near
+the Bragg condition.
+
+Keep basal-only as the HOPG default for existing workflows and retain
+[full-fiber scoring as an explicit option](../../research/physics/fiber-production-1480.md)
+for broadband and forward-angle studies. The
+[Phase I transport comparison](../../research/physics/fiber-nonbasal-cxr-1480.md)
+found a basal fraction near 0.05 at 20° and 0.16 at 45° and 135° in the
+30 keV, 15° tilt scenes. These model results rule out assuming that
+agreement in the basal peak window also constrains the integrated yield.
+Revisit the default when a sample with characterized texture has a
+wide-band, detector-calibrated spectrum or a useful upper limit through
+a separated non-basal band. Compare both reflection domains at the
+measured geometry with matched CBS continuum subtraction and carry the
+background and detector uncertainties into the line-area comparison.
