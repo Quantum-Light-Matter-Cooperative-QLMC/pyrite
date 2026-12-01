@@ -238,12 +238,16 @@ def test_band_trailing_zero_nodes_are_skipped_bitwise(monkeypatch, table, tail):
     np.testing.assert_allclose(candidate, reference, rtol=1e-12, atol=0.0)
 
 
-def test_band_zero_transmission_cells_are_skipped_bitwise(monkeypatch, table):
+@pytest.mark.parametrize("plasma", [0.0, 80.0])
+def test_band_zero_transmission_cells_are_skipped_bitwise(monkeypatch, table, plasma):
     """Skipping exactly absorbed cells keeps FP32 row sums bitwise (#1589).
 
     A 100 um W absorber drives the FP32 escape factor of soft, deep cells to
     exact zero (optical depth > 110, beyond FP32 ``expf`` underflow) while
-    hard or shallow cells still escape, so both kernel branches run.
+    hard or shallow cells still escape, so both kernel branches run. With a
+    W-like plasma energy the dielectric scale is comparable to ``k`` at the
+    100 eV grid start, where an unhoisted ``k**2 + scale**2`` FMA changed
+    cells by one ulp.
     """
     if BACKEND.name != "cuda" or np.dtype(REAL) != np.dtype(np.float32):
         pytest.skip("fused band kernel is CUDA FP32 only")
@@ -252,13 +256,14 @@ def test_band_zero_transmission_cells_are_skipped_bitwise(monkeypatch, table):
     thickness = 1.0e6
     segments = _segments(n=257, n_electrons=7, thickness=thickness)
     segments["layer"] = np.zeros(257, dtype=int)
-    grid = np.geomspace(1000.0, 190000.0, 496)
+    grid = np.geomspace(100.0, 190000.0, 496)
     kwargs = dict(
         composition=[("C", 0.1)],
         cross_section_model="bremslib",
         bremslib_tables={"C": table},
         electron_band_weights=np.gradient(grid),
         layers=[(0.0, thickness, [("W", 0.0632)])],
+        dielectric_plasma_eV=plasma,
         electron_limit=7,
     )
     monkeypatch.setattr(brem, "_USE_JIT_BREM_REDUCTION", True)
