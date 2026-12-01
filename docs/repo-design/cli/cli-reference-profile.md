@@ -1318,7 +1318,8 @@ Usage: pyrite profile numerics absorption-pruning [OPTIONS] COMMAND [ARGS]...
   (``profiles.NAME.absorption_pruning``).
 
   Drops final bremsstrahlung-continuum escape pieces whose transmission toward the
-  detector is at most the threshold at every node of a photon block. For the positive
+  detector is at most the threshold at every node of a photon block; with --lines, also
+  final incoherent CXR lines whose escape transmission is below it. For the positive
   continuum source the omitted yield is at most threshold times the omitted unattenuated
   source: a conditional absolute bound, never a relative or per-energy one. Off by
   default (analog scoring).
@@ -1335,6 +1336,7 @@ Usage: pyrite profile numerics absorption-pruning [OPTIONS] COMMAND [ARGS]...
   Examples:
     pyrite profile numerics absorption-pruning enable thick-w
     pyrite profile numerics absorption-pruning set thick-w --threshold 1e-10
+    pyrite profile numerics absorption-pruning set mose2-thick --lines
     pyrite profile numerics absorption-pruning show thick-w
     pyrite profile numerics absorption-pruning reset thick-w
     pyrite profile numerics absorption-pruning disable thick-w
@@ -1373,13 +1375,16 @@ Usage: pyrite profile numerics absorption-pruning enable [OPTIONS] PROFILE
   On a profile that already prunes, a supplied threshold is set as by set.
 
 Options:
-  --threshold T  Drop escape pieces whose transmission toward the detector is at most T
-                 at every photon node of a block, in (0, 1). The omitted yield is at
-                 most T times the omitted unattenuated source. Default 1e-08.
-                 [0.0<x<1.0]
-  -y, --yes      Skip the standard-profile confirmation.
-  --dry-run      Validate and preview; write nothing.
-  -h, --help     Show this message and exit.
+  --threshold T         Drop escape pieces whose transmission toward the detector is at
+                        most T at every photon node of a block, in (0, 1). The omitted
+                        yield is at most T times the omitted unattenuated source.
+                        Default 1e-08.  [0.0<x<1.0]
+  --lines / --no-lines  Also drop final incoherent CXR lines below the threshold (CuPy
+                        backend only; coherent, temporal and line-roulette profiles are
+                        refused). Default off.
+  -y, --yes             Skip the standard-profile confirmation.
+  --dry-run             Validate and preview; write nothing.
+  -h, --help            Show this message and exit.
 ```
 
 ## `pyrite profile numerics absorption-pruning reset`
@@ -1403,13 +1408,16 @@ Usage: pyrite profile numerics absorption-pruning set [OPTIONS] PROFILE
   Set fields on a PROFILE that already prunes; unspecified fields are kept.
 
 Options:
-  --threshold T  Drop escape pieces whose transmission toward the detector is at most T
-                 at every photon node of a block, in (0, 1). The omitted yield is at
-                 most T times the omitted unattenuated source. Default 1e-08.
-                 [0.0<x<1.0]
-  -y, --yes      Skip the standard-profile confirmation.
-  --dry-run      Validate and preview; write nothing.
-  -h, --help     Show this message and exit.
+  --threshold T         Drop escape pieces whose transmission toward the detector is at
+                        most T at every photon node of a block, in (0, 1). The omitted
+                        yield is at most T times the omitted unattenuated source.
+                        Default 1e-08.  [0.0<x<1.0]
+  --lines / --no-lines  Also drop final incoherent CXR lines below the threshold (CuPy
+                        backend only; coherent, temporal and line-roulette profiles are
+                        refused). Default off.
+  -y, --yes             Skip the standard-profile confirmation.
+  --dry-run             Validate and preview; write nothing.
+  -h, --help            Show this message and exit.
 ```
 
 ## `pyrite profile numerics absorption-pruning show`

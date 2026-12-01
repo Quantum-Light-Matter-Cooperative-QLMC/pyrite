@@ -2,18 +2,19 @@
 
 ``absorption_pruning = true`` opts a profile into
 :class:`~pyrite._absorption_pruning.AbsorptionPruning` at the qualified
-threshold; ``absorption_pruning = { threshold = ... }`` sets the threshold.
-The route ``model`` is versioned by PyRITE and is not a profile field. Absent,
+threshold; ``absorption_pruning = { threshold = ..., lines = true }`` sets the
+threshold and also prunes final incoherent CXR lines (#1600). The route
+models are versioned by PyRITE and are not profile fields. Absent,
 the final continuum is analog and nothing joins case or dataset identity.
 Import-light: the material catalog parser uses it.
 """
 
 from collections.abc import Callable, Mapping
 
-from ._absorption_pruning import _REFUSED_KEYS, AbsorptionPruning
+from ._absorption_pruning import _LINE_REFUSED_KEYS, _REFUSED_KEYS, AbsorptionPruning
 
 #: Profile fields, in display order, with their CLI spellings.
-FIELDS = {"threshold": "threshold"}
+FIELDS = {"threshold": "threshold", "lines": "lines"}
 
 
 def absorption_pruning_from_profile(value: object) -> AbsorptionPruning:
@@ -34,15 +35,22 @@ def absorption_pruning_from_profile(value: object) -> AbsorptionPruning:
     return AbsorptionPruning.from_dict(dict(value))
 
 
-def profile_refusals(row: Mapping[str, object]) -> list[str]:
+def profile_refusals(row: Mapping[str, object], lines: bool = False) -> list[str]:
     """Reasons ``row`` (a preset-folded profile) cannot prune.
 
     Mirrors :meth:`AbsorptionPruning.validate_case` on the profile keys that
     decide it, so a refused combination fails at catalog load, not mid-run.
     """
+    reasons = []
     if row.get("channeling_model") not in (None, False, "off", "none"):
-        return [f"channeling: {_REFUSED_KEYS['channeling']}"]
-    return []
+        reasons.append(f"channeling: {_REFUSED_KEYS['channeling']}")
+    if lines and row.get("emission") in ("coherent", "both"):
+        reasons.append(
+            f"lines with emission {row['emission']!r}: {_LINE_REFUSED_KEYS['coherent_emission']}"
+        )
+    if lines and row.get("temporal_profile") is True:
+        reasons.append(f"lines with temporal_profile: {_LINE_REFUSED_KEYS['temporal_profile']}")
+    return reasons
 
 
 def check_profile(
@@ -57,7 +65,7 @@ def check_profile(
     except ValueError as exc:
         add(key_path, str(exc))
         return None
-    for reason in profile_refusals(row):
+    for reason in profile_refusals(row, policy.lines):
         add(key_path, f"absorption pruning does not support {reason}")
     return policy
 

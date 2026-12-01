@@ -1,8 +1,16 @@
 """Open the opt-in absorption-pruning scope around final continuum scoring (#1568).
 
 Only the live, streamed and repair continuum calls enter this scope. Adaptive
-monitors, reflection selection, grid certification, roulette screens, lines,
+monitors, reflection selection, grid certification, roulette screens,
 characteristic, Kossel and diffracted-brem scoring stay outside and unpruned.
+
+A record with ``lines`` (#1600) also prunes final incoherent CXR line scoring.
+The spectrum phase opens a :func:`line_pruning_session`; only the final line
+evaluations (the plain line score, the separate rescoring of a selected set,
+a streamed block's lines) open :func:`final_lines` inside it. Selection
+metrics score inside the session but outside ``final_lines``, so they stay
+analog. A selection that scores the production axis in one pass keeps that
+analog spectrum and records ``cxr:single_pass_selection``.
 
 Validation: absorption-pruning-escape-bound
 """
@@ -11,6 +19,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from contextlib import contextmanager
+from contextvars import ContextVar
 from typing import Any
 
 #: Output and checkpoint key of the per-case pruning record.
@@ -26,6 +35,11 @@ def _merge_counts(into: dict[str, dict[str, int]], rows: Mapping[str, Mapping[st
         target = into.setdefault(family, {})
         for key, value in row.items():
             target[key] = target.get(key, 0) + int(value)
+
+
+def case_sink(phase_cache: dict[str, Any] | None) -> dict[str, Any]:
+    """This case's sink; a retry that reuses cached phases keeps their diagnostics."""
+    return new_sink() if phase_cache is None else phase_cache.setdefault("pruning", new_sink())
 
 
 def merge_sinks(sink: dict[str, Any], other: Mapping[str, Any]) -> None:
@@ -77,6 +91,78 @@ def final_continuum_pruning(case: Mapping[str, Any], sink: dict[str, Any] | None
     ).final_scope(route="bremslib", purpose="final-spectrum", affine_escape=True)
     with scope as state:
         yield
+    if sink is not None:
+        _merge(sink, state)
+
+
+_LINE_SESSION: ContextVar[tuple[Mapping[str, Any], dict[str, Any] | None] | None] = ContextVar(
+    "absorption_line_pruning", default=None
+)
+
+
+@contextmanager
+def line_pruning_session(case: Mapping[str, Any], sink: dict[str, Any] | None):
+    """Arm :func:`final_lines` for ``case`` when its record opts into line pruning.
+
+    Validation: absorption-pruning-escape-bound
+    """
+    record = case.get(RECORD_KEY)
+    if record is None or not record.get("lines"):
+        yield
+        return
+    token = _LINE_SESSION.set((record, sink))
+    try:
+        yield
+    finally:
+        _LINE_SESSION.reset(token)
+
+
+def record_line_bypass(reason: str) -> None:
+    """Record why an armed session scored its final lines analog."""
+    session = _LINE_SESSION.get()
+    if session is not None and session[1] is not None:
+        bypasses = session[1]["bypasses"]
+        bypasses[reason] = bypasses.get(reason, 0) + 1
+
+
+def line_admission_refusal() -> str | None:
+    """Why final lines score analog on this backend, or ``None`` when admitted."""
+    from ..._backend import xp
+
+    return None if xp.__name__ == "cupy" else "cxr:unadmitted_backend"
+
+
+@contextmanager
+def final_lines():
+    """Prune this final incoherent line evaluation if the session admits it.
+
+    Admission: the CuPy backend only, where #1569 measured the gain (line
+    reduction dominates). Other backends score analog and record why.
+
+    Validation: absorption-pruning-escape-bound
+    """
+    session = _LINE_SESSION.get()
+    if session is None:
+        yield
+        return
+    record, sink = session
+    refusal = line_admission_refusal()
+    if refusal is not None:
+        record_line_bypass(refusal)
+        yield
+        return
+    from ..spectrum._escape_pruning_policy import EscapePruningPolicy
+
+    scope = EscapePruningPolicy(float(record["threshold"])).final_scope(
+        route="cxr-incoherent", purpose="final-spectrum", affine_escape=True
+    )
+    # Suspend the session inside: a nested evaluation cannot reopen the scope.
+    token = _LINE_SESSION.set(None)
+    try:
+        with scope as state:
+            yield
+    finally:
+        _LINE_SESSION.reset(token)
     if sink is not None:
         _merge(sink, state)
 

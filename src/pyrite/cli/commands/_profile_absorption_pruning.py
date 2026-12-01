@@ -22,6 +22,14 @@ _ENABLE = "pyrite profile numerics absorption-pruning enable {name}"
 
 def _field_options(function):
     """Attach one typed option per :class:`AbsorptionPruning` profile field."""
+    function = click.option(
+        "--lines/--no-lines",
+        default=None,
+        help=(
+            "Also drop final incoherent CXR lines below the threshold (CuPy backend only; "
+            "coherent, temporal and line-roulette profiles are refused). Default off."
+        ),
+    )(function)
     return click.option(
         "--threshold",
         type=click.FloatRange(min=0.0, max=1.0, min_open=True, max_open=True),
@@ -68,6 +76,10 @@ def _updates(values):
     return updates
 
 
+def _shown(value):
+    return str(value).lower() if isinstance(value, bool) else f"{value:g}"
+
+
 def _fields(explicit):
     explicit = explicit or {}
     return [
@@ -101,7 +113,8 @@ def command():
 
     Drops final bremsstrahlung-continuum escape pieces whose transmission
     toward the detector is at most the threshold at every node of a photon
-    block. For the positive continuum source the omitted yield is at most
+    block; with --lines, also final incoherent CXR lines whose escape
+    transmission is below it. For the positive continuum source the omitted yield is at most
     threshold times the omitted unattenuated source: a conditional absolute
     bound, never a relative or per-energy one. Off by default (analog scoring).
 
@@ -118,6 +131,7 @@ def command():
     Examples:
       pyrite profile numerics absorption-pruning enable thick-w
       pyrite profile numerics absorption-pruning set thick-w --threshold 1e-10
+      pyrite profile numerics absorption-pruning set mose2-thick --lines
       pyrite profile numerics absorption-pruning show thick-w
       pyrite profile numerics absorption-pruning reset thick-w
       pyrite profile numerics absorption-pruning disable thick-w
@@ -208,7 +222,7 @@ def set_command(name, yes, dry_run, **values):
                 f"profile {name} does not prune; turn it on with: {_ENABLE.format(name=name)}"
             )
         _store(target, {**explicit, **updates})
-        changes = ", ".join(f"{FIELDS[key]}={value:g}" for key, value in updates.items())
+        changes = ", ".join(f"{FIELDS[key]}={_shown(value)}" for key, value in updates.items())
         return f"updated absorption pruning for profile {name}: {changes}"
 
     return _edit(name, yes, dry_run, "set absorption pruning on", change)

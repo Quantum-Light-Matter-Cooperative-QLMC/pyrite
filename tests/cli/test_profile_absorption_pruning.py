@@ -85,8 +85,13 @@ def test_enable_set_show_reset_disable_round_trip(catalog):
     assert_clean_result(_prune("set", "prune", "--threshold", "1e-10"))
     assert _stored(catalog) == AbsorptionPruning(threshold=1e-10)
     assert _show()["fields"] == [
-        {"key": "threshold", "explicit": 1e-10, "effective": 1e-10, "source": "profile"}
+        {"key": "threshold", "explicit": 1e-10, "effective": 1e-10, "source": "profile"},
+        {"key": "lines", "explicit": None, "effective": False, "source": "built-in default"},
     ]
+    assert_clean_result(_prune("set", "prune", "--lines"))
+    assert _stored(catalog) == AbsorptionPruning(threshold=1e-10, lines=True)
+    assert_clean_result(_prune("reset", "prune", "lines"))
+    assert _stored(catalog) == AbsorptionPruning(threshold=1e-10)
 
     assert_clean_result(_prune("reset", "prune"))
     assert _stored(catalog) == AbsorptionPruning()  # reset never turns pruning off

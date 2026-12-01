@@ -180,6 +180,7 @@ field. The subcommands behave as for detector-cone splitting.
 | TOML key | Default | Flag |
 |---|---|---|
 | `threshold` | `1e-8` (transmission, in (0, 1)) | `--threshold` |
+| `lines` | `false`; `true` also prunes final incoherent CXR lines | `--lines/--no-lines` |
 
 Behavior and refusals: [campaign configuration](../reference/campaign-configuration.md#absorption-pruning).
 

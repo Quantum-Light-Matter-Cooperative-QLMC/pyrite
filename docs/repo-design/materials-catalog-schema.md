@@ -132,7 +132,7 @@ An optional `cone_split` key (`true`, or a table of
 `ConeSplitting` fields with `angle_scale = "none"` for no angle-scaled
 roulette) opts a profile into experimental detector-cone splitting; see
 [profile settings](profile-settings.md#detector-cone-splitting).
-An optional `absorption_pruning` key (`true`, or `{ threshold = ... }`) opts a
+An optional `absorption_pruning` key (`true`, or `{ threshold = ..., lines = true }`) opts a
 profile into experimental final-continuum absorption pruning; see
 [profile settings](profile-settings.md#absorption-pruning).
 

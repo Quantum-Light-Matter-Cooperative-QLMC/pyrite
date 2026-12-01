@@ -156,7 +156,11 @@ def option_identity_markers(options: IdentityOptions) -> dict[str, Any]:
     # Opt-in final-continuum absorption pruning (#1568): divergence-only; the
     # record carries its route model, so a new contract version re-keys the run.
     if options.absorption_pruning is not None:
-        markers["absorption_pruning"] = dict(options.absorption_pruning)
+        from .._absorption_pruning import AbsorptionPruning
+
+        # The case record's own spelling: lines off adds no key (#1600).
+        policy = AbsorptionPruning.from_dict(options.absorption_pruning)
+        markers["absorption_pruning"] = policy.to_dict()
     return markers
 
 

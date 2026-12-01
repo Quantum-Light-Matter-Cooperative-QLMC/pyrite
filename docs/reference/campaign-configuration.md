@@ -84,6 +84,7 @@ a preset field:
 pyrite profile numerics absorption-pruning enable thick-w
 pyrite profile numerics absorption-pruning set thick-w --threshold 1e-10
 pyrite profile numerics absorption-pruning show thick-w
+pyrite profile numerics absorption-pruning set mose2-thick --lines
 ```
 
 Without the key, scoring is analog, and neither cases nor the dataset
@@ -99,7 +100,11 @@ relative or per-energy error bound. Only FP64 GPU BremsLib calls above the
 workload admission floor prune; other calls score the analog continuum and
 `provenance.absorption_pruning` records why. Lines, characteristic X-rays,
 adaptive monitors, reflection selection and grid certification are never
-pruned. Catalog validation refuses channeling profiles and writes nothing.
+pruned. `--lines` (`lines = true`) also drops final incoherent CXR lines
+below the threshold. The line route is CuPy only, and selection metrics and
+line-yield audits stay analog. Catalog validation refuses channeling profiles,
+and with lines also coherent/`both` emission and temporal profiles; it writes
+nothing.
 See [Python scene recipes](python-scene-recipes.md#skip-opaque-continuum-escape-experimental)
 and the [escape bound](../validation/radiation-physics/absorption-pruning-escape-bound.md).
 Field names and defaults: [profile settings](../repo-design/profile-settings.md#absorption-pruning).

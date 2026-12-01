@@ -139,6 +139,35 @@ was faster for W at 100 keV and 200 µm. Timings for the envelope exclude
 shared pruning setup. See the [qualification record](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1570)
 for the job revisions and case settings.
 
+## Incoherent CXR lines (#1600)
+
+A record with `lines = true` (`LINE_PRUNING_MODEL = incoherent-line-pruning-v1`) also screens final incoherent CXR lines. Each line $j$ (a segment row and reflection) is scored as a nonnegative profile $\phi_j(E)\ge0$ centred on its resonance energy $E_j$, with weight (`_cxr_weight_core`, `_fused.line_weights`)
+
+```{math}
+:label: eq-line-weight
+
+w_j=K_j\,T_j,\qquad
+K_j=\frac{\alpha\,\omega_j}{4\pi^2\hbar c}\,t_{L,j}^2\,|A_j|^2\,W_j\ge0,\qquad
+T_j=f_r\sum_q\phi_{r,q}\,\bar T_{r,q}(E_j).
+```
+
+$T_j$ (`T_abs`) is the row's piece-mean escape transmission (`segment-escape-average`), evaluated at the single energy $E_j$ in the admitted line attenuation model. It is weighted by the row's piece fraction $f_r\ge0$, and the sub-piece shares satisfy $\phi_{r,q}\ge0$ with $\sum_q\phi_{r,q}=1$. With $\mu\ge0$, $T_j\le f_r$; the unattenuated weight is $u_j=K_jf_r$.
+
+**Rule.** `_line_keep` keeps a line when $T_j\ge\epsilon f_r(1-10^{-5})$, or when $T_j$ or $f_r$ is non-finite, $T_j<0$ or $f_r\le0$. A dropped line therefore has $w_j<\epsilon u_j$.
+
+**Bound.** At any photon node or bin $k$ the omitted line spectrum is $\Delta L_k=\sum_{j\,\text{dropped}}w_j\phi_j(E_k)$, so
+
+```{math}
+:label: eq-line-pruning-bound
+
+0\le\Delta L_k\le\epsilon\sum_{j\,\text{dropped}}u_j\,\phi_j(E_k),
+```
+
+and likewise for any nonnegative band or quadrature weight. Integrated over the profile, each dropped line loses less than $\epsilon$ times its unattenuated area. This holds within the admitted attenuation model, which evaluates $\mu$ at $E_j$ for the whole line. It is not a bound on the physical attenuation of a line wider than an edge.
+
+**Scope.** Only the final incoherent line evaluation enters the scope (`runner/absorption_pruning.py::final_lines`). That covers the plain line score, the separate rescoring of a reflection-selected set, and each streamed block's lines. Selection metrics score inside the line session but outside `final_lines`, so they stay analog. A single-pass selection, whose production-axis shells are also the metric, scores analog and records `cxr:single_pass_selection`. Edge-truncation and line-yield audits accumulate every line before the keep mask. Coherent emission, temporal profiles and line roulette are refused at case validation. Components and collecting, mass-only or attributing audits bypass (`_cxr_policy`). Admission is per backend, CuPy only (`line_admission_refusal`).
+
+**Assumptions specific to lines.** $|A_j|^2\ge0$, $W_j\ge0$ and $t_{L,j}^2\ge0$ by construction. The reduced profile is nonnegative for node sampling and exact bin means. The Fourier bin-mean route approximates the nonnegative exact bin mean; its own approximation error (ledgered separately) is outside this bound.
 
 ## Limits and checks
 
@@ -154,7 +183,7 @@ for the job revisions and case settings.
 - The source of each piece is nonnegative and additive across pieces and histories.
 - Attenuation is evaluated at the same nodes the call scores; the block minimum is per layer.
 - Coverage of BremsLib tables and of the dielectric incident-energy range is staged on **all** pieces before pruning, so opaque pieces cannot hide missing data.
-- **Out of scope:** coherent and temporal line fields, flight-grouped reductions, channeling zones and photon transport (refused by `AbsorptionPruning.validate_case` or never in the scope); per-history band-weighted continuum scoring used by adaptive monitors (bypassed); CXR line and characteristic pruning (implemented as experimental qualification scopes only, not in this production claim).
+- **Out of scope:** coherent and temporal line fields (refused for lines), flight-grouped reductions, channeling zones and photon transport (refused by `AbsorptionPruning.validate_case` or never in the scope); per-history band-weighted continuum scoring used by adaptive monitors (bypassed); characteristic pruning (an experimental qualification scope only, not in this production claim). Incoherent CXR lines are in scope only with `lines = true` (#1600; see above).
 
 ## Evidence
 
