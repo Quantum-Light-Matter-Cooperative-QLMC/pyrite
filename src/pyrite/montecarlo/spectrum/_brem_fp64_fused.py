@@ -21,12 +21,16 @@ _THREADS = 128
 _MIN_CELLS = 1_000_000
 #: ``PYRITE_BREM_FP64_FUSED`` values; ``auto`` (the default) dispatches eligible calls.
 FUSED_MODES = ("auto", "portable")
+# Launch geometry bounds keep every partial-sum buffer small and fixed-order.
+_MAX_NODE_SPLIT = 256
+_MAX_BAND_CHUNKS = 16
 
 
-def _new_stats(row_tile, min_cells):
+def _new_stats(row_tile, min_cells, *, threads=_THREADS, node_split=1, band_chunks=1):
     return dict(
-        row_tile=int(row_tile), min_cells=int(min_cells), launches=0,
-        spectrum_launches=0, band_launches=0, scored_rows=0, refusals={},
+        row_tile=int(row_tile), min_cells=int(min_cells), threads=int(threads),
+        node_split=int(node_split), band_chunks=int(band_chunks), launches=0,
+        spectrum_launches=0, band_launches=0, reduce_launches=0, scored_rows=0, refusals={},
     )  # fmt: skip
 
 
@@ -98,13 +102,30 @@ def _early_dispatch_refusal(rows, grid, band, row_ids, stats, xp, *, production,
 
 
 @contextmanager
-def fp64_fused_trial(*, row_tile=_ROW_TILE, min_cells=_MIN_CELLS):
-    """Scope a benchmark-only reducer; report actual launch and refusal counts."""
+def fp64_fused_trial(
+    *, row_tile=_ROW_TILE, min_cells=_MIN_CELLS, threads=_THREADS, node_split=1, band_chunks=1
+):
+    """Scope a benchmark-only reducer; report actual launch and refusal counts.
+
+    ``threads`` is the block size (a power of two in [32, 1024]). The spectrum
+    kernel uses ``node_split`` blocks per photon node and the band kernel
+    ``band_chunks`` photon-node chunks per row. Values above one write bounded
+    partial sums that a second kernel adds in a fixed order, so replay on one
+    route stays deterministic; only the summation order differs from 1.
+    """
     if not 1 <= row_tile <= 1048576:
         raise ValueError("FP64 fused row tile must be in [1, 1048576]")
     if min_cells < 0:
         raise ValueError("FP64 fused minimum cells must be nonnegative")
-    stats = _new_stats(row_tile, min_cells)
+    if threads not in (32, 64, 128, 256, 512, 1024):
+        raise ValueError("FP64 fused threads must be a power of two in [32, 1024]")
+    if not 1 <= node_split <= _MAX_NODE_SPLIT:
+        raise ValueError(f"FP64 fused node split must be in [1, {_MAX_NODE_SPLIT}]")
+    if not 1 <= band_chunks <= _MAX_BAND_CHUNKS:
+        raise ValueError(f"FP64 fused band chunks must be in [1, {_MAX_BAND_CHUNKS}]")
+    stats = _new_stats(
+        row_tile, min_cells, threads=threads, node_split=node_split, band_chunks=band_chunks
+    )
     token = _TRIAL.set(stats)
     try:
         yield stats
@@ -165,12 +186,14 @@ extern "C" __global__ void fp64_spectrum(
     const double* fraction, const double* top_lo, const double* top_hi,
     const double* nominal, double* out, const long long n, const int ne,
     const int nl, const int nr, const double z, const double density,
-    const double plasma) {
-    __shared__ double sums[128];
-    const int e = blockIdx.x, tid = threadIdx.x;
+    const double plasma, double* partial, const int split) {
+    // blockDim.x is a power of two; dynamic shared memory holds one double per thread.
+    extern __shared__ double sums[];
+    const int e = blockIdx.x, part = blockIdx.y, tid = threadIdx.x;
     const double k = grid[e];
+    const long long step = (long long)blockDim.x * split;
     double acc = 0.;
-    for (long long r = tid; r < n; r += blockDim.x) {
+    for (long long r = (long long)part * blockDim.x + tid; r < n; r += step) {
         const double cell = weighted_cell(t, start, end, mu, lower, upper, fraction,
             top_lo, top_hi, nominal, n, ne, nl, nr, z, plasma, r, e, k);
         acc += (density * 1.e24 * (length[r] * 1.e-8)) * cell;
@@ -181,7 +204,9 @@ extern "C" __global__ void fp64_spectrum(
         if (tid < stride) sums[tid] += sums[tid + stride];
         __syncthreads();
     }
-    if (tid == 0) out[e] += sums[0];
+    if (tid != 0) return;
+    if (split == 1) out[e] += sums[0];
+    else partial[(long long)part * ne + e] = sums[0];
 }
 extern "C" __global__ void fp64_band(
     const double* t, const double* length, const double* start, const double* end,
@@ -189,17 +214,32 @@ extern "C" __global__ void fp64_band(
     const double* fraction, const double* top_lo, const double* top_hi,
     const double* nominal, double* out, const long long n, const int ne,
     const int nl, const int nr, const double z, const double density,
-    const double plasma, const double* q) {
+    const double plasma, double* partial, const int chunks, const double* q,
+    const int* active, const int na) {
     const long long r = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (r >= n) return;
+    // Compacted nonzero-weight nodes, ascending: same order as skipping q == 0.
+    const int c = blockIdx.y;
+    const int first = (int)(((long long)na * c) / chunks);
+    const int stop = (int)(((long long)na * (c + 1)) / chunks);
     double acc = 0.;
-    for (int e = 0; e < ne; ++e) {
-        if (q[e] == 0.) continue;
+    for (int i = first; i < stop; ++i) {
+        const int e = active[i];
         const double cell = weighted_cell(t, start, end, mu, lower, upper, fraction,
             top_lo, top_hi, nominal, n, ne, nl, nr, z, plasma, r, e, grid[e]);
         acc += cell * q[e];
     }
-    out[r] += (density * 1.e24 * (length[r] * 1.e-8)) * acc;
+    const double value = (density * 1.e24 * (length[r] * 1.e-8)) * acc;
+    if (chunks == 1) out[r] += value;
+    else partial[(long long)c * n + r] = value;
+}
+extern "C" __global__ void ordered_partials(
+    const double* partial, double* out, const long long count, const int parts) {
+    const long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= count) return;
+    double acc = 0.;
+    for (int p = 0; p < parts; ++p) acc += partial[(long long)p * count + i];
+    out[i] += acc;
 }
 """
 
@@ -223,7 +263,7 @@ def _route_refusal(comp, staged, covers, rows, options, xp):
     return None
 
 
-def _launch_tile(xp, table, rows, photons, out, density, plasma, q, first):
+def _launch_tile(xp, table, rows, photons, out, density, plasma, band, first, stats):
     from .brem_bremslib import bremslib_segment_state
 
     energy, length, cosine, start, end = rows
@@ -243,11 +283,28 @@ def _launch_tile(xp, table, rows, photons, out, density, plasma, q, first):
         np.int32(grid.size), np.int32(start.shape[1]), np.int32(table.nominal_reduced_energy.size),
         np.float64(table.table.atomic_number), np.float64(density), np.float64(plasma),
     )  # fmt: skip
-    if q is None:
-        _kernel(xp, "fp64_spectrum")((int(grid.size),), (_THREADS,), args)
+    threads = stats["threads"]
+    if band is None:
+        parts, count = stats["node_split"], int(grid.size)
+        partial = xp.empty(parts * count if parts > 1 else 1, dtype=xp.float64)
+        _kernel(xp, "fp64_spectrum")(
+            (count, parts), (threads,), (*args, partial, np.int32(parts)),
+            shared_mem=threads * 8,
+        )  # fmt: skip
     else:
-        blocks = (int(energy.size) + _THREADS - 1) // _THREADS
-        _kernel(xp, "fp64_band")((blocks,), (_THREADS,), (*args, q))
+        q, active = band
+        parts, count = min(stats["band_chunks"], max(1, int(active.size))), int(energy.size)
+        partial = xp.empty(parts * count if parts > 1 else 1, dtype=xp.float64)
+        blocks = (count + threads - 1) // threads
+        _kernel(xp, "fp64_band")(
+            (blocks, parts), (threads,),
+            (*args, partial, np.int32(parts), q, active, np.int32(active.size)),
+        )  # fmt: skip
+    if parts > 1:
+        _kernel(xp, "ordered_partials")(
+            ((count + 255) // 256,), (256,), (partial, out, np.int64(count), np.int32(parts))
+        )
+        stats["reduce_launches"] += 1
 
 
 def _score(xp, comp, staged, rows, photons, options, stats, q):
@@ -256,6 +313,7 @@ def _score(xp, comp, staged, rows, photons, options, stats, q):
     grid = xp.ascontiguousarray(grid, dtype=xp.float64)
     mu_by_layer = xp.ascontiguousarray(mu[None, :] if not layer_mu else xp.stack(layer_mu))
     out = xp.zeros(grid.size if q is None else rows[0].size, dtype=xp.float64)
+    band = None if q is None else (q, xp.flatnonzero(q).astype(xp.int32))
     counter = "spectrum_launches" if q is None else "band_launches"
     for element, density in comp:
         for first in range(0, rows[0].size, stats["row_tile"]):
@@ -263,8 +321,9 @@ def _score(xp, comp, staged, rows, photons, options, stats, q):
             tile = tuple(a[first:stop] for a in rows)
             target = out if q is None else out[first:stop]
             _launch_tile(
-                xp, staged[element], tile, (grid, mu_by_layer), target, density, plasma, q, first
-            )
+                xp, staged[element], tile, (grid, mu_by_layer), target, density, plasma, band,
+                first, stats,
+            )  # fmt: skip
             stats["launches"] += 1
             stats[counter] += 1
             stats["scored_rows"] += int(tile[0].size)
