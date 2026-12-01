@@ -83,6 +83,8 @@ Options:
   -v, --verbose                   Increase dashboard detail.
   --no-sync                       With -R/--remote, skip code upload.
   --dry-run                       With -R/--remote, print submission preview only.
+  --deployment SHA12              With --remote, use an existing pinned deployment and
+                                  skip code upload.
   --target NAME                   Use named remote compute target NAME.
   -R, --remote [TARGET]           Run remotely; bare uses the configured target, =TARGET
                                   overrides it.

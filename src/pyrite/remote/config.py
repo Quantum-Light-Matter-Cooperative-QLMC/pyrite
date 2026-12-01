@@ -766,6 +766,7 @@ def scp_remote_path(path: str) -> str:
 
 
 # Invocation-local selection keeps concurrent callers and nested commands isolated.
+PINNED_REVISION: ContextVar[str | None] = ContextVar("pyrite_pinned_revision", default=None)
 _TARGET: ContextVar[object] = ContextVar("pyrite_remote_target", default=None)
 
 

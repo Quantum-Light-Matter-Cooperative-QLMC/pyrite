@@ -593,7 +593,7 @@ def _external_catalog_entries(catalog):
             yield (Path("external-catalog") / file.relative_to(catalog)).as_posix(), file
 
 
-def _sync_entries() -> list[tuple[str, Path]]:
+def _sync_entries(*, tracked_only: bool = False) -> list[tuple[str, Path]]:
     """Return all sync entries, sorted by arcname for deterministic archives and digests."""
     entries: list[tuple[str, Path]] = []
     for p in config.SYNC_PATHS:
@@ -608,6 +608,14 @@ def _sync_entries() -> list[tuple[str, Path]]:
             for f in sorted(local.rglob("*"))
             if f.is_file() and not _sync_ignored(f.relative_to(local))
         )
+    if tracked_only:
+        tracked = subprocess.check_output(
+            ["git", "-c", "core.quotepath=false", "ls-files", "-z"],
+            cwd=config.LOCAL_ROOT,
+        )
+        names = set(os.fsdecode(tracked).split("\0"))
+        entries = [(name, path) for name, path in entries if name in names]
+
     from .._catalog_layout import selected_catalog
 
     catalog = selected_catalog()
@@ -1041,26 +1049,15 @@ def _rsync_code(entries: list[tuple[str, Path]], workdir: str) -> None:
 
 
 def sync_code(*, force: bool = False):
-    """Ship SYNC_PATHS to the box: by rsync when both ends have it (see
-    ``_rsync_code``), else by the tar path below. Both ship the same entries
-    under the same payload digest.
+    """Sync the working tree by rsync or tar, with the same payload digest.
 
-    Tar path: tar SYNC_PATHS up (CRLF->LF normalized for text, via _add_to_tar)
-    and extract them over the repo on the box. Stale Python sources are removed
-    immediately before extraction so deleted or relocated modules cannot affect
-    imports or source-keyed caches. Generated interpreter/tool caches are
-    excluded: they are host-specific, unnecessary, and expensive to gzip.
+    Filter generated caches and normalize text to LF on the tar path. Clear
+    stale Python sources before installing the staged archive.
 
-    Normalizing line endings here keeps the edit-locally / run-remotely loop --
-    it ships the current WORKING tree (no commit required) yet stays LF-clean, so
-    the box's `git status` doesn't flag every synced .py as modified and a later
-    `git pull` there isn't blocked. (The committed-state alternative -- `git push`
-    from the laptop + `git fetch && git reset --hard origin/<branch>` on the box --
-    would force a commit before every run, which this loop is built to avoid.)
-
-    ``force`` skips the live-job code-conflict refusal, warning instead. It is a
-    CLI escape hatch (`pyrite remote sync --force`); programmatic callers keep
-    the refusing default."""
+    Force warns instead of refusing a live-job code conflict.
+    """
+    if re.search(r"/deployments/[0-9a-f]{12}/?$", config.remote_dir()):
+        raise SystemExit("refusing mutable sync into a pinned deployment; use sync --pin")
     entries = _sync_entries()
     digest = _payload_digest(entries)
     with _remote_sync_lock():

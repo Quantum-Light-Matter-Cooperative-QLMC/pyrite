@@ -1116,9 +1116,28 @@ def prune_jobs_command(all_jobs, catalog_profile, yes, ssh_verbose):
     is_flag=True,
     help="Sync even while a live job is running different code.",
 )
+@click.option("--pin", is_flag=True, help="Deploy a clean Git revision to deployments/SHA12.")
 @_verbose_option
-def sync_command(force, ssh_verbose):
+def sync_command(force, pin, ssh_verbose):
+    if pin and force:
+        raise click.UsageError("--pin and --force are mutually exclusive")
+    if pin:
+        from ...remote._deployments import sync_pinned
+
+        return _invoke_action(sync_pinned, ssh_verbose=ssh_verbose)
     return _invoke_action(_cli_sync, force=force, ssh_verbose=ssh_verbose)
+
+
+@command.command(
+    "gc-data",
+    help="Preview scientific-data objects with no deployment references.",
+)
+@click.option("-y", "--yes", is_flag=True, help="Delete unreferenced scientific-data objects.")
+@_verbose_option
+def gc_data_command(yes, ssh_verbose):
+    from ...remote._deployments import gc_data
+
+    return _invoke_action(gc_data, yes=yes, ssh_verbose=ssh_verbose)
 
 
 @click.command(

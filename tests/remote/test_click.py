@@ -11,6 +11,7 @@ from tests.helpers.cli import assert_clean_result, invoke
 
 REMOTE_COMMANDS = (
     "gc",
+    "gc-data",
     "pull",
     "performance",
     "rm",

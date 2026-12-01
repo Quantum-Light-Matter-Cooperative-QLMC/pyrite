@@ -655,6 +655,42 @@ captures are not included in checkpoint pulls: inspect or transfer them with
 `pyrite remote trajectories ls`, `info`, and `pull` (see the
 [remote CLI reference](../repo-design/cli/cli-reference-remote.md)).
 
+### Pin a remote deployment for a benchmark
+
+From the clean commit you want to run, deploy it to
+`<REMOTE_DIR>/deployments/<SHA12>/`:
+
+```bash
+pyrite remote sync --pin --target campus
+pyrite run standard -m hopg --remote --target campus --deployment SHA12 --detach
+```
+
+The sync command prints the deployed path and shell exports. For a manual
+`sbatch` script, change to that path, apply the printed exports, and run
+`./preflight || exit 1` before installing the environment or starting the
+benchmark. Preflight uses system Python and checks the revision stamp and
+scientific data checksums. Generated jobs also run the usual
+`pyrite tables verify` after their environment is available. For packed
+targets, submit from the same source and catalog you pinned so the project
+wheel matches the deployment.
+
+An intact deployment can be pinned repeatedly without transferring files.
+If a deployment is damaged or has a different manifest, wait for every job
+using it to finish, move the directory aside, and pin again. A pin never
+overwrites an existing deployment, including ones used by manual jobs.
+
+Pinned datasets, generated tables, packaged table files, and SBETHE reference
+files are stored by SHA-256 under `deployments/.objects/`. Deployments
+hardlink verified objects, so a revision change can reuse the existing bytes
+without uploading them again. Keep the deployment and object store on the
+same filesystem. Restore corrupted deployments from verified data and avoid
+editing shared scientific files in place.
+
+`pyrite remote gc-data --target campus` previews unreferenced objects.
+Add `--yes` to collect them. Files held by existing deployments or in-flight
+syncs remain referenced. The command leaves deployment directories and job
+outputs in place.
+
 ## Validation and limitations
 
 Before scaling up, run a small Dask connectivity and correctness smoke test:

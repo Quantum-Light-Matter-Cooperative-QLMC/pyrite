@@ -87,7 +87,12 @@ def pack_identity() -> PackIdentity:
     if not lock.is_file():
         raise SystemExit("pack mode requires a source checkout containing pixi.lock")
     lock_hash, platform = lock_selection(lock.read_bytes(), environment)
-    code_digest = transport._payload_digest(transport._sync_entries())
+    entries = (
+        transport._sync_entries(tracked_only=True)
+        if config.PINNED_REVISION.get() is not None
+        else transport._sync_entries()
+    )
+    code_digest = transport._payload_digest(entries)
     return PackIdentity(lock_hash, environment, platform, code_digest)
 
 
