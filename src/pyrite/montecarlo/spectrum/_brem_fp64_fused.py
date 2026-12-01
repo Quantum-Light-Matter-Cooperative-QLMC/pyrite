@@ -282,9 +282,10 @@ extern "C" __global__ void fp64_band(
             node_scale);
         acc += cell * q[e];
     }
-    const double value = (density * 1.e24 * (length[r] * 1.e-8)) * acc;
-    if (chunks == 1) out[r] += value;
-    else partial[(long long)c * n + r] = value;
+    // Keep the unsplit update as one expression: HIPRTC contracts it into an
+    // FMA with the running accumulator, and multi-element targets depend on it.
+    if (chunks == 1) out[r] += (density * 1.e24 * (length[r] * 1.e-8)) * acc;
+    else partial[(long long)c * n + r] = (density * 1.e24 * (length[r] * 1.e-8)) * acc;
 }
 extern "C" __global__ void ordered_partials(
     const double* partial, double* out, const long long count, const int parts) {
