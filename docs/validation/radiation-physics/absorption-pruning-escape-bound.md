@@ -49,6 +49,59 @@ The error is one-sided: pruning can only lower the continuum. For any nonnegativ
 
 **Admission.** Workload admission (`brem_admission_refusal`) is decided once per top-level continuum call, independently of $\epsilon$. A refused call (non-CuPy backend, non-FP64 precision, a non-BremsLib model, or fewer than $10^6$ row-node cells) scores the analog estimator and omits nothing. Admission changes execution, never the bound. Because a memory-budget block below 512 nodes tightens the minimum, the dropped set, and so the pruned output, can depend on the realized photon blocking; every realization obeys {eq}`eq-pruning-bound`.
 
+## Audit certificates (#1570)
+
+The bound {eq}`eq-pruning-bound` is valid but loose: qualification measured $\epsilon\sum S_p$ at $10^3$–$10^4$ times the observed omission, because thick targets drop far more unattenuated source than they let escape. Two sharper certificates follow from the same derivation. Both are audit quantities, not production pruning rules.
+
+**Depth-weighted certificate.** The derivation already gives $T_p(E_k)\le e^{-\lambda_p}$ per node of the piece's photon block, not just $<\epsilon$. Hence, at every node $E_k$ of block $\mathcal B$,
+
+```{math}
+:label: eq-pruning-depth-certificate
+
+0\le\Delta Y(E_k)\le W(E_k)\equiv\sum_{p\in\text{dropped}(\mathcal B)}S_p(E_k)\,e^{-\lambda_{p,\mathcal B}}\le\epsilon\sum_{p\in\text{dropped}(\mathcal B)}S_p(E_k).
+```
+
+$\lambda_{p,\mathcal B}$ belongs to the block in which $p$ was dropped. $W$ is evaluated by rescoring the dropped pieces at zero escape path with their fraction scaled by $e^{-\lambda_{p,\mathcal B}}$ (`checks/absorption_pruning_budget_1570.py`). That costs about one analog score (0.71–1.12× in jobs 16913/16914), so it serves audits, not acceleration.
+
+**Table-cell envelope.** For the atomic BremsLib DDCS route, the unattenuated piece source factorizes as $S_p(E_k)=\sum_{e}w_{p,e}\,\sigma_e(T_p,\theta_p,E_k)$. Here $w_{p,e}\ge0$ is the element row weight (number density, path, piece fraction, electron-band weight), and
+
+$$
+\sigma_e(T,\theta,k)=\frac{4\pi\,10^{-27}Z_e^2}{k}\,F(T,k)\,\tilde\sigma_e(T,\theta,k/T)\,\mathbb 1[0<k\le T],
+\qquad 0\le F\le1,
+$$
+
+where $F$ is the Ter-Mikaelian factor (or 1). The scaled DDCS $\tilde\sigma_e$ is a convex combination of staged node values $v_e[r,a,j]$:
+
+- linear in $\ln T$ between incident rows $r$ and $r+1$, with fraction clipped to $[0,1]$ (`_incident_bracket`);
+- linear in $\theta$ between angle cells $a$ and $a+1$, weight clipped to $[0,1]$ (`_angular_brackets`);
+- linear in $x=k/T$ between nodes $j$ and $j+1$, with $j=L(x)$ the monotone bracket index (`searchsorted(inner, x, side="right")`), fraction clipped and the top node held up to $x=1$ (`_along_reduced_energy`).
+
+Group the dropped pieces of block $\mathcal B$ into cells $c=(r,a)$, and let $T^-_c\le T_p\le T^+_c$ bound the incident energies of the cell's pieces. For $k$ in the block, $x_p=k/T_p\in[k/T^+_c,\,k/T^-_c]$. Since $L$ is monotone, every bracket used lies in $J_c(k)=[L(k/T^+_c),\,L(k/T^-_c)+1]$, so
+
+```{math}
+:label: eq-pruning-cell-envelope
+
+\tilde\sigma_e(T_p,\theta_p,x_p)\le\bar v_{e,c}(k)\equiv\max_{r'\in\{r,r+1\},\,a'\in\{a,a+1\},\,j\in J_c(k)}v_e[r',a',j],
+```
+
+with the held top node included when $J_c(k)$ reaches it. Combining with {eq}`eq-pruning-depth-certificate`,
+
+```{math}
+:label: eq-pruning-cell-certificate
+
+\Delta Y(E_k)\le W(E_k)\le\sum_c\mathbb 1[k\le T^+_c]\sum_e\frac{4\pi\,10^{-27}Z_e^2}{k}\,\bar v_{e,c}(k)\sum_{p\in c}w_{p,e}\,e^{-\lambda_{p,\mathcal B}}.
+```
+
+The inner sum is one pass over the dropped pieces. The certificate then costs $O(\text{cells}\times\text{elements}\times\text{nodes}\times|J_c|)$ instead of $O(\text{pieces}\times\text{nodes})$.
+
+**Assumptions specific to the envelope:**
+
+- node values $v_e\ge0$ (as the escape bound already requires), so the maximum also bounds every convex combination;
+- the cell bounds $T^\pm_c$ are taken from the pieces themselves, not the row grid, so out-of-grid clipping of $\ln T$ cannot place a piece outside its cell's $x$ range;
+- each piece's emission angle lies in its cell, as clipping guarantees.
+
+Routes whose source is not this factorized atomic DDCS are outside the envelope and need $W$ or the ledger bound. That covers lattice-share corrections, coupled soft–hard continua, and the EEDL or Bethe–Heitler fallbacks. Implementing and costing the envelope is open in #1570.
+
 ## Limits and checks
 
 - **Units:** $\mu$ [Å$^{-1}$] × $\ell$ [Å] gives dimensionless $\lambda_p$; $\epsilon$ is a dimensionless transmission.
