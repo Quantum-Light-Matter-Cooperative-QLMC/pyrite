@@ -203,47 +203,67 @@ def stopping_equivalence(reference, candidate, policy):
     }
 
 
-def oom_probe(fixture, rows, reference_values, reference_peak):
-    """Force a device OOM in the ``rows`` arm and check bounded recovery.
+OOM_CAP_FRACTIONS = (0.96, 0.5, 0.25, 0.1)
 
-    An uncapped ``rows`` run measures that arm's launch peak; the pool is
-    then capped midway between it and the default arm's peak, after its
-    cached blocks are dropped. The ``rows`` arm must fail as an allocator
-    OOM that the runner's retry route recognizes, the override must unwind,
-    and the default arm must still complete under the same cap and match
-    the reference vector within reduction-order round-off (the band kernel
-    accumulates with atomics, so repeats are not bitwise identical).
+
+def capped_score(fixture, rows, limit, reference_values):
+    """Score the ``rows`` arm under a pool cap, counting OOMs caught inside.
+
+    Every runner retry path classifies errors through ``runner._is_gpu_oom``;
+    wrapping it counts device OOMs that the scoring path recovered from.
     """
-    from pyrite.montecarlo.runner import _is_gpu_oom
+    from unittest.mock import patch
+
+    from pyrite.montecarlo import runner
     from pyrite.montecarlo.spectrum._brem_band_batch import DEFAULT_BAND_ROWS, band_batch_rows
 
-    pool_bytes = fixture["pool_bytes"]
-    _, uncapped = score_once(fixture, band_scope(rows, False, pool_bytes))
+    classify = runner._is_gpu_oom
+    caught = []
+
+    def counted(error):
+        oom = classify(error)
+        caught.append(bool(oom))
+        return oom
+
+    result = {"rows": rows, "limit_bytes": int(limit)}
+    try:
+        with patch.object(runner, "_is_gpu_oom", counted), fixture["pool_limit"](limit):
+            values, stats = score_once(fixture, band_scope(rows, False, fixture["pool_bytes"]))
+        result.update(completed=True, batch=stats["audit"]["batch"])
+        result["errors"] = errors(reference_values, values)
+    except Exception as exc:
+        result.update(completed=False, error=repr(exc), retry_route_recognizes=bool(classify(exc)))
+    result["ooms_recovered_inside"] = sum(caught)
+    result["override_unwound"] = band_batch_rows() == DEFAULT_BAND_ROWS
+    return result
+
+
+def oom_probe(fixture, rows, reference_values, reference_peak):
+    """Bounded failure of the ``rows`` and default arms under shrinking pool caps.
+
+    An uncapped ``rows`` run gives that arm's sampled launch peak; each cap is
+    a fraction of it (``OOM_CAP_FRACTIONS``), applied after the pool's cached
+    blocks are dropped. For each cap and arm the record says whether scoring
+    completed (then how many device OOMs were recovered inside and how far the
+    vector is from the uncapped default reference: atomics make repeats differ
+    only by reduction-order round-off) or failed with an allocator OOM that the
+    runner's retry route recognizes, and that the override unwound.
+    """
+    from pyrite.montecarlo.spectrum._brem_band_batch import DEFAULT_BAND_ROWS
+
+    _, uncapped = score_once(fixture, band_scope(rows, False, fixture["pool_bytes"]))
     peak = uncapped["audit"]["batch"]["peak_pool_bytes"]
-    limit = (reference_peak + peak) // 2
-    result = {
+    return {
         "rows": rows,
-        "limit_bytes": limit,
         "default_peak_bytes": reference_peak,
         "candidate_peak_bytes": peak,
+        "caps": [
+            capped_score(fixture, arm, fraction * peak, reference_values)
+            | {"fraction_of_candidate_peak": fraction}
+            for fraction in OOM_CAP_FRACTIONS
+            for arm in (rows, DEFAULT_BAND_ROWS)
+        ],
     }
-    if peak <= reference_peak:
-        result["skipped"] = "candidate peak does not exceed the default peak"
-        return result
-    try:
-        with fixture["pool_limit"](limit):
-            _, stats = score_once(fixture, band_scope(rows, False, pool_bytes))
-        result.update(oom=False, audit=stats["audit"])
-    except Exception as exc:
-        result.update(oom=True, error=repr(exc), retry_route_recognizes=bool(_is_gpu_oom(exc)))
-    result["override_unwound"] = band_batch_rows() == DEFAULT_BAND_ROWS
-    try:
-        with fixture["pool_limit"](limit):
-            rerun, _ = score_once(fixture, band_scope(DEFAULT_BAND_ROWS, False, pool_bytes))
-        result["default_under_cap"] = errors(reference_values, rerun)
-    except Exception as exc:
-        result["default_under_cap"] = {"error": repr(exc)}
-    return result
 
 
 def escape_scope(fixture, policy):

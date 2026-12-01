@@ -141,7 +141,13 @@ def test_sweep_records_stopping_and_bounded_oom(tmp_path, monkeypatch):
     assert peaks["131072-array"] - peaks["32768-array"] == 131072 - 32768
     probe = report["oom_probe"]
     assert probe["candidate_peak_bytes"] - probe["default_peak_bytes"] == 131072 - DEFAULT_BAND_ROWS
-    assert probe["oom"] and probe["retry_route_recognizes"]
-    assert probe["override_unwound"]
-    assert probe["default_under_cap"]["max_abs"] == 0.0
+    caps = {(cap["rows"], cap["fraction_of_candidate_peak"]): cap for cap in probe["caps"]}
+    assert all(cap["override_unwound"] for cap in caps.values())
+    # 0.96 of the candidate peak still fits the default arm but not the candidate.
+    failed = caps[(131072, 0.96)]
+    assert not failed["completed"] and failed["retry_route_recognizes"]
+    fitted = caps[(DEFAULT_BAND_ROWS, 0.96)]
+    assert fitted["completed"] and fitted["errors"]["max_abs"] == 0.0
+    assert fitted["ooms_recovered_inside"] == 0
+    assert not caps[(DEFAULT_BAND_ROWS, 0.1)]["completed"]
     assert band_batch_rows() == DEFAULT_BAND_ROWS
