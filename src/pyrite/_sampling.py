@@ -69,7 +69,7 @@ def _implicit_fixed_sampling() -> FixedSampling:
 @reject_renamed_arguments
 @dataclass(frozen=True)
 class AdaptiveSampling(Precision):
-    """Adaptive CXR/brem stopping on Monte Carlo history counts.
+    """Adaptive radiation precision and stopping on Monte Carlo history counts.
 
     ``to_dict()``/``from_dict()`` use the stored vocabulary (``min_electrons``,
     ``'line'``, ...) so stored ``adaptive_precision`` records and identity

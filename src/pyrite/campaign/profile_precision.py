@@ -199,7 +199,7 @@ def merge_policy(current, updates):
     observables = {
         "cxr" if name == "line" else name for name in merged.get("observables", ("cxr",))
     }
-    if "observables" in updates and observables != {"cxr", "brem"}:
+    if "observables" in updates and not {"cxr", "brem"} <= observables:
         if not any(key in updates for key in _MIRRORED):
             for key in _MIRRORED:
                 merged.pop(key, None)

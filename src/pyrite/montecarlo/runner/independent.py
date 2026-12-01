@@ -23,7 +23,14 @@ class IndependentStoppingMonitor:
     """
 
     def __init__(
-        self, settings, cxr_measure, brem_measure=None, clock=None, *, roulette_policy=None
+        self,
+        settings,
+        cxr_measure,
+        brem_measure=None,
+        clock=None,
+        *,
+        roulette_policy=None,
+        diagnostics=(),
     ):
         self.settings = settings
         cxr = replace(
@@ -34,7 +41,9 @@ class IndependentStoppingMonitor:
             brem_max_histories=None,
         )
         self.cxr = StoppingMonitor(cxr, cxr_measure, clock, roulette_policy=roulette_policy)
-        self.brem = StoppingMonitor(settings.brem_policy(), brem_measure or cxr_measure, clock)
+        self.brem = StoppingMonitor(
+            settings.brem_policy(), brem_measure or cxr_measure, clock, diagnostics=diagnostics
+        )
         self.replayed_transport = False
         self.realized = None
         self.stop_reason = None
@@ -127,8 +136,11 @@ class IndependentStoppingMonitor:
             statistics_limited=self.stop_reason != "converged",
             replayed_transport=self.replayed_transport,
         )
-        record["statistics"]["brem"] = self.brem.observable_status("brem")
-        for name, monitor in (("cxr", self.cxr), ("brem", self.brem)):
+        record["statistics"].update(
+            (name, self.brem.observable_status(name)) for name in self.brem.moments
+        )
+        populations = (("cxr", self.cxr), *((name, self.brem) for name in self.brem.moments))
+        for name, monitor in populations:
             record["statistics"][name].update(
                 target_rse=monitor.settings.target_rse,
                 min_electrons=monitor.settings.min_histories,
@@ -152,7 +164,11 @@ def case_stopping_monitor(case, settings, clock=None):
     policy = adaptive_roulette_policy(case, settings)
     if settings.brem_target_rse is None:
         return StoppingMonitor(
-            settings, case_measure(case, settings), clock, roulette_policy=policy
+            settings,
+            case_measure(case, settings, characteristic=True),
+            clock,
+            roulette_policy=policy,
+            diagnostics=("characteristic",),
         )
     cxr = replace(
         settings,
@@ -164,7 +180,8 @@ def case_stopping_monitor(case, settings, clock=None):
     return IndependentStoppingMonitor(
         settings,
         case_measure(case, cxr),
-        case_measure(case, settings.brem_policy()),
+        case_measure(case, settings.brem_policy(), characteristic=True),
+        diagnostics=("characteristic",),
         clock=clock,
         roulette_policy=policy,
     )

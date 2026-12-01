@@ -1607,3 +1607,38 @@ retained route at CPU fp64 `rtol = 1e-12` and the `adaptive_sampling`
 records are equal without wall-clock fields. Status of the extension:
 `anchored`; no fresh-context verification yet.
 
+
+## Characteristic fluorescence on the brem prefix (#1456)
+
+Use the same expected-value photon yield as
+[characteristic radiation](../../physics/radiation-physics/characteristic-radiation.md).
+For primary history $i$, sum its rows (including descendants attributed to
+that history) and the emitted transitions $\ell$ over the monitor band $[a,b]$.
+
+$$
+m_i^{\rm ch}
+= \frac{1}{4\pi} \sum_{s\in i,\ell}
+  Y_{s\ell}\,\overline{T}_{s\ell}\,
+  \left[
+  \frac{1}{\pi}\arctan\!\left(\frac{b-E_\ell}{\gamma_\ell}\right)
+  -\frac{1}{\pi}\arctan\!\left(\frac{a-E_\ell}{\gamma_\ell}\right)
+  \right].
+$$
+
+Here $Y_{s\ell}$ is the unattenuated expected number of photons on a segment,
+$\overline{T}_{s\ell}$ is its mean escape transmission, and $\gamma_\ell$ is the
+natural half width in eV. The bracket is the dimensionless Lorentzian band
+mass. A zero path contributes zero and widening the band to the full line
+recovers its entire escaping yield. The units of $m_i^{\rm ch}$ are photons
+per sr per history. For cone splitting, combine the primary and weighted
+copies before folding moments. This scalar measures fluorescence alone.
+Diffracted characteristic radiation (Kossel emission) has a separate scorer.
+
+Evaluate the same RSE and VOV predicates as for CXR, with the prefix target.
+For an independent brem policy, both prefix observables must pass at one of
+the brem decision points. The cap still ends the prefix and a failed predicate
+sets `statistics_limited` on the case. CXR still uses its own live checks and
+can end at or after that prefix. With a shared population, requested
+characteristic joins that population's conjunction. A diagnostic-only series
+feeds the report on the same committed decision prefixes and does not
+participate in the pilot projection or stopping predicate.

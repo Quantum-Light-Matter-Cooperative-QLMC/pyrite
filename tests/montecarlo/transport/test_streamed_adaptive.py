@@ -76,7 +76,7 @@ def test_streamed_adaptive_matches_retained(monkeypatch, spread, brem):
     if brem:
         assert record["realized_electrons_brem"] < record["realized_electrons"]
     else:
-        assert set(record["statistics"]) == {"cxr"}
+        assert set(record["statistics"]) == {"cxr", "characteristic"}
     assert record["replayed_transport"] is (spread is not None)
     assert without_wall_clock(record) == without_wall_clock(expected)
     np.testing.assert_array_equal(streamed["E_grid"], reference["E_grid"])
@@ -489,3 +489,35 @@ def test_measure_route_names_each_transport_pass():
             runner._TRANSPORT_PROGRESS.reset(token)
         assert log.labels == expected
         assert out["_adaptive_route"]["transports"] == len(expected)
+
+
+def test_characteristic_diagnostic_preserves_retained_case(monkeypatch):
+    from pyrite.montecarlo.runner import independent
+
+    case = _requested()
+    monitored = _retained(case)
+
+    def legacy_monitor(case, settings, clock=None):
+        cxr = Precision(
+            settings.target_rse, settings.min_histories, settings.max_histories, **_RULE_ONLY
+        )
+        return independent.IndependentStoppingMonitor(
+            settings,
+            independent.case_measure(case, cxr),
+            independent.case_measure(case, settings.brem_policy()),
+            clock,
+        )
+
+    monkeypatch.setattr(independent, "case_stopping_monitor", legacy_monitor)
+    reference = _retained(case)
+    record = without_wall_clock(monitored["adaptive_sampling"])
+    stats = record["statistics"].pop("characteristic")
+    assert stats["n_electrons"] == record["realized_electrons_brem"]
+    assert stats["n_electrons"] < record["realized_electrons"]
+    assert stats["mean"] > 0.0
+    assert stats["relative_se"] is not None
+    assert stats["variance_of_variance"] is not None
+    assert "vov_trend_slope" in stats
+    assert record == without_wall_clock(reference["adaptive_sampling"])
+    for key in (*SPECTRA, "E_grid", "E_grid_brem"):
+        np.testing.assert_array_equal(monitored[key], reference[key], err_msg=key)

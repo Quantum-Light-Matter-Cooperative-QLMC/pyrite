@@ -115,12 +115,13 @@ Options:
                                   statistics-limited.  [x>=2]
   --decision-growth FRACTION      Relative spacing of the stopping-rule checks (default
                                   0.1).  [x>0.0]
-  --observable [cxr|brem|line]    Yield to monitor; repeat for both. Replaces the set.
-                                  cxr is the shared stop; cxr with brem requests
-                                  independent brem stopping (a new policy requests it);
-                                  cxr alone scores brem on every history; brem alone
-                                  applies the shared rule to brem (no cxr). line is an
-                                  alias of cxr.
+  --observable [cxr|brem|characteristic|line]
+                                  Yield to enforce. Repeat to replace the set with
+                                  multiple observables. cxr with brem requests
+                                  independent brem-prefix stopping. characteristic
+                                  enforces in-band fluorescence precision on that
+                                  prefix, or on the shared population when there is no
+                                  separate prefix. line is an alias of cxr.
   --max-history-share FRACTION    Guard: largest share of a yield one history may hold
                                   (default 0.05).  [0.0<x<=1.0]
   --min-effective-histories N     Guard: effective sample size floor (sum m)^2 / sum m^2
@@ -254,12 +255,13 @@ Options:
                                   statistics-limited.  [x>=2]
   --decision-growth FRACTION      Relative spacing of the stopping-rule checks (default
                                   0.1).  [x>0.0]
-  --observable [cxr|brem|line]    Yield to monitor; repeat for both. Replaces the set.
-                                  cxr is the shared stop; cxr with brem requests
-                                  independent brem stopping (a new policy requests it);
-                                  cxr alone scores brem on every history; brem alone
-                                  applies the shared rule to brem (no cxr). line is an
-                                  alias of cxr.
+  --observable [cxr|brem|characteristic|line]
+                                  Yield to enforce. Repeat to replace the set with
+                                  multiple observables. cxr with brem requests
+                                  independent brem-prefix stopping. characteristic
+                                  enforces in-band fluorescence precision on that
+                                  prefix, or on the shared population when there is no
+                                  separate prefix. line is an alias of cxr.
   --max-history-share FRACTION    Guard: largest share of a yield one history may hold
                                   (default 0.05).  [0.0<x<=1.0]
   --min-effective-histories N     Guard: effective sample size floor (sum m)^2 / sum m^2

@@ -351,11 +351,13 @@ class StoppingMonitor:
         clock: Callable[[], float] | None = None,
         *,
         roulette_policy=None,
+        diagnostics=(),
     ):
         self.settings = settings
         self.measure = measure
         self.clock = clock
         self.roulette_policy = roulette_policy
+        self.diagnostics = diagnostics
         self._origin = 0.0 if clock is None else clock()
         self.replayed_transport = False
         self._reset()
@@ -372,7 +374,7 @@ class StoppingMonitor:
         from ._spectral_measure import spectral_observables
 
         self._spectral_observables = spectral_observables(s)
-        names = (*s.observables, *self._spectral_observables)
+        names = (*self._active, *(name for name in self.diagnostics if name not in self._active))
         self.moments = {name: RunningMoments() for name in names}
         self.history: list[tuple[int, dict[str, float]]] = []
         self.vov_history: dict[str, list[tuple[int, float | None]]] = {
@@ -398,6 +400,10 @@ class StoppingMonitor:
         #: A count inside the last chunk past which its transport is invalid
         #: (set only by the independent brem freeze); ``None`` otherwise.
         self.cut_at: int | None = None
+
+    @property
+    def _active(self) -> tuple[str, ...]:
+        return (*self.settings.observables, *self._spectral_observables)
 
     @property
     def measured(self) -> int:
@@ -547,6 +553,7 @@ class StoppingMonitor:
             }
         return {
             **band_statistics,
+            **({"monitored_only": True} if name not in self._active else {}),
             **self._history_statistics.status(name, m, s),
             "n_electrons": m.n,
             "mean": m.mean,
@@ -573,7 +580,7 @@ class StoppingMonitor:
         """``N = n (rse / target)**2`` for the worst observable, within ``[n, max]``."""
         s = self.settings
         worst = 0.0
-        for name in self.moments:
+        for name in self._active:
             rse = self._relative_se(name)
             worst = max(worst, math.inf if rse is None else (rse / s.target_rse) ** 2)
         if not math.isfinite(worst):
@@ -591,7 +598,7 @@ class StoppingMonitor:
                 self.projected = self._project(n)
                 self.pilot = {
                     "n_electrons": n,
-                    "relative_se": {name: self._relative_se(name) for name in self.moments},
+                    "relative_se": {name: self._relative_se(name) for name in self._active},
                     "projected_electrons": self.projected,
                 }
                 if self._next is not None and n < self.projected < s.max_histories:
@@ -602,7 +609,7 @@ class StoppingMonitor:
             if self.projected is not None and n < self.projected:
                 return False
         self.checks += 1
-        if all(self.observable_status(name)["converged"] for name in self.moments):
+        if all(self.observable_status(name)["converged"] for name in self._active):
             self.stop_reason, self.realized = "converged", n
             return True
         if at_max:
@@ -749,7 +756,7 @@ def band_weights(E_grid, start_eV: float, stop_eV: float) -> np.ndarray:
     return weights
 
 
-def case_measure(case, settings: AdaptiveSettings) -> Measure:
+def case_measure(case, settings: AdaptiveSettings, *, characteristic=False) -> Measure:
     """Per-electron line mass and brem band integral of one transport block.
 
     The block carries block-local electron ids, so each call normalizes over
@@ -760,7 +767,11 @@ def case_measure(case, settings: AdaptiveSettings) -> Measure:
     from .emission_adapters import EmissionBatch, select_emission
 
     emission = select_emission(case)
-    emission.preflight(case, adaptive_observables=settings.observables)
+    characteristic = characteristic or "characteristic" in settings.observables
+    observables = settings.observables
+    if characteristic and "characteristic" not in observables:
+        observables = (*observables, "characteristic")
+    emission.preflight(case, adaptive_observables=observables)
     E_grid, E_brem, _beam, n_hat, groove = _case_geometry(case)
     start_eV, stop_eV = settings.band_eV or _cxr_band(case, E_grid)
     abs_layers = case.get("abs_layers")
@@ -770,6 +781,7 @@ def case_measure(case, settings: AdaptiveSettings) -> Measure:
     band_grid = np.array([start_eV, stop_eV])
     brem_q = band_weights(E_brem, start_eV, stop_eV) if "brem" in settings.observables else None
 
+    characteristic_cache: dict = {}
     history_roll = (case.get("cxr_fiber") or {}).get("roll_sampling") == "history"
 
     def measure(start, stop, block):
@@ -829,6 +841,21 @@ def case_measure(case, settings: AdaptiveSettings) -> Measure:
                     "brem_wide",
                 ).values
             )
+        if characteristic:
+            values["characteristic"] = emission.characteristic.evaluate(
+                EmissionBatch(
+                    block,
+                    band_grid,
+                    case,
+                    n_hat,
+                    abs_layers,
+                    groove,
+                    electron_limit=n,
+                    table_cache=characteristic_cache,
+                    characteristic_band_eV=(start_eV, stop_eV),
+                ),
+                "spec_characteristic",
+            ).values
         return values
 
     return measure

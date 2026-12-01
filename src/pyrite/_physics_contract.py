@@ -317,6 +317,7 @@ BUILTIN_DESCRIPTORS = DescriptorCatalog(
             "montecarlo.runner.emission",
             ("layer compositions and absorption stack",),
             output_slots=("spec_characteristic",),
+            adaptive_observables=("characteristic",),
             streaming_requirements=("whole-electron blocks",),
         ),
         ModelDescriptor(
@@ -328,6 +329,7 @@ BUILTIN_DESCRIPTORS = DescriptorCatalog(
                 "Bote-Salvat K/L/M primary vacancies; EEDL for higher shells",
             ),
             output_slots=("spec_characteristic",),
+            adaptive_observables=("characteristic",),
             required_datasets=("bote-salvat",),
             streaming_requirements=("whole-electron blocks",),
         ),

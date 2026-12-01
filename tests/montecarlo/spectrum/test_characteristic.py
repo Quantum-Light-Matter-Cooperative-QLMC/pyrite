@@ -815,3 +815,24 @@ def test_characteristic_spectrum_adds_over_electron_blocks(monkeypatch):
     assert whole.dtype == np.float64
     assert whole.max() > 0.0
     np.testing.assert_allclose(blocks, whole, rtol=0.0, atol=1.0e-10 * whole.max())
+
+
+def test_characteristic_history_band_matches_integrated_fluorescence(monkeypatch):
+    monkeypatch.setattr(characteristic, "_mu_total_inv_ang", _zero_mu)
+    segments = _carbon_segments([10.0, 20.0, 40.0, 80.0])
+    # Two rows from history 0, no rows from history 1, and history 3
+    # outside the prefix. The bin edges of these two nodes are 276, 277, 278.
+    segments.update(elec_id=np.array([0, 0, 2, 3]), Ne=4)
+    energy = np.array([276.5, 277.5])
+    options = dict(composition=[("C", 0.1)], electron_limit=3, chunk=1)
+    spectrum = characteristic.mc_characteristic_spectrum(segments, energy, **options)
+    histories = characteristic.mc_characteristic_spectrum(
+        segments, energy, _electron_band_eV=(276.0, 278.0), **options
+    )
+
+    np.testing.assert_allclose(
+        histories,
+        spectrum.sum() * 3 * np.array([3, 0, 4]) / 7,
+        rtol=scaled_rtol(1e-12, eps_multiple=8),
+        atol=0,
+    )

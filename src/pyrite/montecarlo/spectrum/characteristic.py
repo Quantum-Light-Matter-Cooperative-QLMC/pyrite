@@ -54,6 +54,10 @@ from ..eedl_ionization import EEDLSubshellTable as EEDLSubshellTable
 from ..eedl_ionization import load_eedl_shell_ionization as load_eedl_shell_ionization
 from . import _characteristic_chunk_kernel, _characteristic_fused
 from ._characteristic_levels import _expand_levels
+from ._characteristic_profiles import (
+    _energy_bin_edges_and_widths as _energy_bin_edges_and_widths,
+)
+from ._characteristic_profiles import _lorentzian_bin_weights as _lorentzian_bin_weights
 from ._escape_pruning import score_characteristic_groups
 from .cxr import (
     _clip_segments_to_cutoff,
@@ -605,59 +609,6 @@ def load_characteristic_cross_sections(
     return table if ionization_model == "eedl" else _with_bote_salvat_ionization(table)
 
 
-def _energy_bin_edges_and_widths(E_grid_eV: object) -> tuple[np.ndarray, np.ndarray]:
-    """Nonuniform-center bin edges and widths for characteristic-line bins.
-
-    Same convention as :func:`pyrite._grid_semantics.node_bin_edges_and_widths`
-    (interior edges at the midpoint, outer edges a reflected half-width), with
-    one addition: photon energy is a one-sided physical coordinate, so the low
-    edge is clamped at 0 eV instead of the raw mirror reflection, which can go
-    negative when the grid's first spacing exceeds ``grid[0]`` (for example a
-    log-floored grid whose first two nodes are close together after a wide
-    gap). No coordinate is inserted to represent that floor -- the returned
-    array is still ``grid.size + 1`` edges for ``grid.size`` centres -- this
-    only changes what value the existing first edge holds. The high edge is
-    never clamped: no analogous physical ceiling applies to photon energy.
-
-    Validation: characteristic-radiation
-    """
-    grid = np.asarray(E_grid_eV, dtype=float)
-    if grid.ndim != 1 or grid.size < 2:
-        raise ValueError("characteristic spectrum requires at least two energy-bin centres")
-    if not np.all(np.isfinite(grid)) or np.any(np.diff(grid) <= 0.0):
-        raise ValueError("characteristic energy-bin centres must be finite and strictly increasing")
-    edges = np.empty(grid.size + 1, dtype=float)
-    edges[1:-1] = 0.5 * (grid[:-1] + grid[1:])
-    edges[0] = max(0.0, grid[0] - 0.5 * (grid[1] - grid[0]))
-    edges[-1] = grid[-1] + 0.5 * (grid[-1] - grid[-2])
-    return edges, np.diff(edges)
-
-
-def _lorentzian_bin_weights(
-    edges_eV: np.ndarray,
-    line_energy_eV: float,
-    fwhm_eV: float,
-) -> np.ndarray:
-    """Exact in-window bin masses for a Lorentzian normalized on all energies.
-
-    The analytic CDF difference avoids point-sampling narrow natural lines.
-    Probability outside the requested window is not redistributed into it, so
-    the returned masses sum to at most one and off-grid lines retain their
-    physical in-window tails.
-
-    Validation: characteristic-radiation
-    """
-    gamma = 0.5 * _require_finite(fwhm_eV, "line FWHM", positive=True)
-    centre = _require_finite(line_energy_eV, "line energy", positive=True)
-    weights = (
-        np.arctan((edges_eV[1:] - centre) / gamma) - np.arctan((edges_eV[:-1] - centre) / gamma)
-    ) / np.pi
-    weights = np.maximum(weights, 0.0)
-    if not np.all(np.isfinite(weights)):
-        raise ValueError("Lorentzian line has no finite mass on the requested energy grid")
-    return weights
-
-
 #: Below this in-window captured fraction, ``mc_characteristic_spectrum`` warns
 #: that a contributing line's window truncation is severe rather than staying
 #: silent. Chosen well below typical coverage -- a +-25 FWHM window already
@@ -835,6 +786,7 @@ def _accumulate_line_yields(
     shell_tables=None,
     packed_shells=None,
     shell_weight=None,
+    history_band=None,
 ):
     """Segment-summed yield of every characteristic line (#872).
 
@@ -850,20 +802,21 @@ def _accumulate_line_yields(
 
     Validation: cr-zone-incoherent-flux-weight
     """
-    fused = _characteristic_chunk_kernel.chunk_line_yields(
-        seg_E,
-        seg_L,
-        path_start,
-        path_end,
-        chunk=chunk,
-        number_density_ang3=number_density_ang3,
-        packed_shells=packed_shells,
-        response=response,
-        mu_by_line=mu_by_line,
-        shell_weight=shell_weight,
-    )
-    if fused is not None:  # one launch per chunk (#1455); gate in fused_selected
-        return fused
+    if history_band is None:
+        fused = _characteristic_chunk_kernel.chunk_line_yields(
+            seg_E,
+            seg_L,
+            path_start,
+            path_end,
+            chunk=chunk,
+            number_density_ang3=number_density_ang3,
+            packed_shells=packed_shells,
+            response=response,
+            mu_by_line=mu_by_line,
+            shell_weight=shell_weight,
+        )
+        if fused is not None:  # one launch per chunk (#1455); gate in fused_selected
+            return fused
     n_lines = int(response.shape[1])
     # FP64 across chunks, so the chunk split changes only FP64 order (#1313).
     line_yields = xp.zeros(n_lines, dtype=xp.float64)
@@ -888,8 +841,13 @@ def _accumulate_line_yields(
             if weighted is None:
                 transmission = mean_transmission(tau_start, tau_end, xp=xp)
                 weighted = path_cm[:, None] * effective_line_sigma_cm2 * transmission
-            summed = _characteristic_fused.segment_sum(weighted)
-            line_yields[lines] += xp.sum(weighted, axis=0) if summed is None else summed
+            if history_band is None:
+                summed = _characteristic_fused.segment_sum(weighted)
+                line_yields[lines] += xp.sum(weighted, axis=0) if summed is None else summed
+            else:
+                ids, mass, totals = history_band
+                row_mass = xp.sum(weighted * mass[None, lines], axis=1, dtype=xp.float64)
+                xp.add.at(totals, ids[sl], row_mass)
     return line_yields
 
 
@@ -1017,6 +975,36 @@ def _shell_flux_weight(segments, table, rows):
     return None if columns is None else xp.asarray(columns, dtype=REAL)[rows]
 
 
+def _scoring_tables_and_cutoff(
+    comp, data_dir, fluorescence_yields, ionization_model, relaxation_cutoff_eV
+):
+    """Resolve the shared relaxation domain of all emitting elements."""
+    all_tables = {
+        el: load_characteristic_cross_sections(
+            el,
+            data_dir=data_dir,
+            fluorescence_yields=fluorescence_yields,
+            ionization_model=ionization_model,
+        )
+        for el, _density in comp
+    }
+    minimum_cutoff = max(table.recommended_cutoff_eV for table in all_tables.values())
+    if relaxation_cutoff_eV is None:
+        relaxation_cutoff = minimum_cutoff
+    else:
+        relaxation_cutoff = _require_finite(
+            relaxation_cutoff_eV,
+            "relaxation_cutoff_eV",
+            positive=True,
+        )
+        if relaxation_cutoff < minimum_cutoff:
+            raise ValueError(
+                f"relaxation_cutoff_eV={relaxation_cutoff:g} is below the data's "
+                f"reliable minimum {minimum_cutoff:g} eV"
+            )
+    return all_tables, relaxation_cutoff
+
+
 def mc_characteristic_spectrum(
     segments,
     E_grid_eV,
@@ -1035,6 +1023,8 @@ def mc_characteristic_spectrum(
     fluorescence_yields: FluorescenceYieldSource = "eadl",
     ionization_model: IonizationModel = "eedl",
     _table_cache: dict | None = None,
+    *,
+    _electron_band_eV: tuple[float, float] | None = None,
 ):
     """Return the characteristic X-ray density from transport segments.
 
@@ -1088,10 +1078,16 @@ def mc_characteristic_spectrum(
         attenuation) is prepared once and reused across calls with the same
         grid, tables, cutoff and absorbers (#1005); results are unchanged.
 
+    _electron_band_eV
+        Private adaptive monitor band edges. Return the integrated yield of
+        each primary history in photons per sr, including zero histories.
+
     Returns
     -------
     numpy.ndarray
-        Characteristic density on ``E_grid_eV``.
+        Characteristic density on ``E_grid_eV`` or per-history band yields.
+
+    Validation: adaptive-sample-size-stopping
 
     Validation: characteristic-radiation
 
@@ -1104,38 +1100,24 @@ def mc_characteristic_spectrum(
     chunk = int(chunk)
     characteristic_cutoff_keV = _characteristic_transport_cutoff_keV(E_cut_keV)
     comp = _normalize_composition(element, n_atoms_per_ang3, composition)
-    all_tables = {
-        el: load_characteristic_cross_sections(
-            el,
-            data_dir=data_dir,
-            fluorescence_yields=fluorescence_yields,
-            ionization_model=ionization_model,
-        )
-        for el, _density in comp
-    }
-    minimum_cutoff = max(table.recommended_cutoff_eV for table in all_tables.values())
-    if relaxation_cutoff_eV is None:
-        relaxation_cutoff = minimum_cutoff
-    else:
-        relaxation_cutoff = _require_finite(
-            relaxation_cutoff_eV,
-            "relaxation_cutoff_eV",
-            positive=True,
-        )
-        if relaxation_cutoff < minimum_cutoff:
-            raise ValueError(
-                f"relaxation_cutoff_eV={relaxation_cutoff:g} is below the data's "
-                f"reliable minimum {minimum_cutoff:g} eV"
-            )
-
+    all_tables, relaxation_cutoff = _scoring_tables_and_cutoff(
+        comp, data_dir, fluorescence_yields, ionization_model, relaxation_cutoff_eV
+    )
     segments = _clip_segments_to_cutoff(segments, characteristic_cutoff_keV, comp, layers)
     Ne = segments["Ne"] if electron_limit is None else electron_limit
     if isinstance(Ne, bool) or int(Ne) <= 0:
         raise ValueError("electron_limit/segments['Ne'] must be a positive integer")
 
-    edges, bin_widths = _energy_bin_edges_and_widths(E_grid_eV)
-    E_grid = xp.asarray(E_grid_eV, dtype=REAL)
-    spec = xp.zeros(E_grid.size, dtype=xp.float64)  # split-independent FP64 sum (#1313)
+    measure_histories = _electron_band_eV is not None
+    if _electron_band_eV is None:
+        edges, bin_widths = _energy_bin_edges_and_widths(E_grid_eV)
+        size = bin_widths.size
+    else:
+        edges = np.asarray(_electron_band_eV)
+        # A single bin with unit divisor stores the exact captured line mass.
+        bin_widths = np.ones(1)
+        size = int(Ne)
+    spec = xp.zeros(size, dtype=xp.float64)  # split-independent FP64 sum (#1313)
     n_hat = _observation_direction(theta_obs_rad, n_hat)
     if groove is not None:
         if layers is not None:
@@ -1169,6 +1151,7 @@ def mc_characteristic_spectrum(
                 None if data_dir is None else str(data_dir),
                 fluorescence_yields,
                 ionization_model,
+                measure_histories,
             ),
             table,
             comp,
@@ -1179,9 +1162,17 @@ def mc_characteristic_spectrum(
         )
         if prepared is None:
             continue
-        severe_truncation.extend(
-            (el, label, captured) for label, captured in prepared.severe_truncation
-        )
+        history_options = {}
+        if measure_histories:
+            history_options["history_band"] = (
+                seg_elec_id[flux_rows],
+                prepared.profiles[:, 0],
+                spec,
+            )
+        else:
+            severe_truncation.extend(
+                (el, label, captured) for label, captured in prepared.severe_truncation
+            )
         line_yields = score_characteristic_groups(
             _accumulate_line_yields,
             table,
@@ -1196,9 +1187,11 @@ def mc_characteristic_spectrum(
             shell_tables=prepared.shell_tables,
             packed_shells=prepared.packed_shells,
             shell_weight=_shell_flux_weight(segments, table, flux_rows),
+            **history_options,
         )
-        for profile, line_yield in zip(prepared.profiles, line_yields, strict=True):
-            spec += line_yield * profile
+        if not measure_histories:
+            for profile, line_yield in zip(prepared.profiles, line_yields, strict=True):
+                spec += line_yield * profile
 
     if severe_truncation:
         detail = ", ".join(
@@ -1213,7 +1206,7 @@ def mc_characteristic_spectrum(
             stacklevel=2,
         )
 
-    return _to_cpu(spec / (4.0 * xp.pi) / int(Ne))
+    return _to_cpu(spec / (4.0 * xp.pi) / (1 if measure_histories else int(Ne)))
 
 
 __all__ = [

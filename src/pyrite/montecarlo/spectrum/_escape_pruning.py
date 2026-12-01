@@ -298,6 +298,10 @@ def score_characteristic_groups(score, table, response, mu, seg_e, seg_l, start,
             options = dict(kwargs)
             if options.get("shell_weight") is not None:
                 options["shell_weight"] = options["shell_weight"][keep]
+            history_band = options.get("history_band")
+            if history_band is not None:
+                ids, mass, totals = history_band
+                options["history_band"] = (ids[keep], mass[sl], totals)
             out[sl] = score(
                 table,
                 response[:, sl],

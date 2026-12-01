@@ -861,8 +861,10 @@ class Case(Mapping[str, Any]):
             if name == "adaptive_precision" and not isinstance(value, _Absent):
                 from .._precision import Precision
 
-                if set(Precision.from_dict(value).observables) - {"brem"}:
-                    raise ValueError("cxr_source='none' admits only brem precision observables")
+                if set(Precision.from_dict(value).observables) - {"brem", "characteristic"}:
+                    raise ValueError(
+                        "cxr_source='none' admits only brem and characteristic precision observables"
+                    )
             elif name != "adaptive_precision" and not isinstance(value, _Absent):
                 raise ValueError(f"cxr_source='none' scores no lines; it refuses {name}")
 

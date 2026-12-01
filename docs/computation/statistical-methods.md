@@ -140,7 +140,23 @@ An adaptive case chooses its own electron count from a target relative standard 
 * `"cxr"` — the electron's line mass $m_i = \sum_{\ell \in i} w_\ell \pi / a_\ell$ over the lines the kernel keeps for a fixed monitor band. This is the quantity of the #201 line-yield audit. Its mean is the band's line yield per electron.
 * `"brem"` — the electron's bremsstrahlung integral over the same band, $m_i = \sum_E q_E\, \mathrm{d}N_i/\mathrm{d}E\,\mathrm{d}\Omega$, with trapezoid weights $q_E$ on the fixed bremsstrahlung grid. Band edges between nodes use linear interpolation; the integral includes the partial intervals at both edges and assumes no density outside the grid.
 
-Both are grid-independent. The monitor band is the case's line-policy bandwidth, else the end points of its line grid. Neither quantity needs the final line grid, which an automatic policy resolves from the transport distribution. The stop therefore never compares spectra on different grids. After the stop, the line grid is resolved once from every realized electron and the spectrum is reduced once, exactly as in a fixed-$N$ run.
+* `"characteristic"` — the total characteristic fluorescence photons per sr
+  from one history in the same band. The scorer integrates the natural
+  Lorentzian of each emitted line between the band edges, with the usual
+  segment escape transmission. Each history contributes one value, including
+  zero if it produces no yield.
+
+The monitor scalars are independent of the resolved line grid. The monitor band is the case's line-policy bandwidth, else the end points of its line grid. None needs the final line grid, which an automatic policy resolves from the transport distribution. The stop therefore never compares spectra on different grids. After the stop, the line grid is resolved once from every realized electron and the spectrum is reduced once, exactly as in a fixed-$N$ run.
+
+Characteristic RSE, VOV and VOV trend slope appear in
+`adaptive_sampling["statistics"]["characteristic"]` on the same
+`Ne_brem` histories used to score the characteristic spectrum. They are
+diagnostic by default. Add `"characteristic"` to `AdaptiveSampling.observables`
+to enforce the guards. With a separate brem prefix, both brem and
+characteristic must pass at the same prefix decision point, using the
+`brem_*` budget and target. Otherwise characteristic joins the shared
+rule and uses its budget and target. Reaching the relevant cap with
+a failed guard marks the case `statistics_limited`.
 
 **Estimator.** The mean and its relative standard error after $n$ electrons are those of {eq}`eq-statistics-sample-se`:
 

@@ -400,3 +400,66 @@ def test_brem_only_observable_keeps_the_shared_rule_on_brem():
 def test_brem_cannot_exceed_the_cxr_maximum():
     with pytest.raises(ValueError, match="must not exceed max_histories"):
         _policy(brem_max_histories=201)
+
+
+@pytest.mark.parametrize(
+    ("first_signal", "cap", "prefix", "limited"),
+    [(0, 160, 40, False), (40, 160, 60, False), (40, 44, 44, True)],
+)
+def test_characteristic_joins_brem_prefix(first_signal, cap, prefix, limited):
+    # For n >= 40, with 40 zeros and n-40 ones, RSE² = 40/((n-40)(n-1)).
+    # The 0.2 target first passes at decision point 60 (previous point: 54).
+    settings = _policy(
+        min_histories=80,
+        brem_max_histories=cap,
+        observables=("cxr", "brem", "characteristic"),
+    )
+    stored = settings.to_dict()
+    assert Precision.from_dict(stored) == settings
+
+    def measure(start, stop, _):
+        return {
+            "cxr": np.ones(stop - start),
+            "brem": np.ones(stop - start),
+            "characteristic": (np.arange(start, stop) >= first_signal).astype(float),
+        }
+
+    record = run_stopping_rule(settings, measure, chunk=23)
+    assert record["realized_electrons"] == 80
+    assert record["realized_electrons_brem"] == prefix
+    assert record["statistics_limited"] is limited
+    stats = record["statistics"]["characteristic"]
+    assert stats["n_electrons"] == prefix
+    assert stats["passes"]["relative_se"] is not limited
+
+
+def test_characteristic_can_gate_shared_stop():
+    settings = Precision(0.2, 40, 80, observables=("cxr", "characteristic"), **_RULE_ONLY)
+
+    def measure(start, stop, _):
+        return {"cxr": np.ones(stop - start), "characteristic": np.zeros(stop - start)}
+
+    record = run_stopping_rule(settings, measure)
+    assert record["realized_electrons"] == record["realized_electrons_brem"] == 80
+    assert record["statistics_limited"]
+    assert not record["statistics"]["characteristic"]["passes"]["relative_se"]
+
+
+def test_characteristic_vov_can_veto_passing_rse():
+    settings = _policy(
+        observables=("cxr", "brem", "characteristic"),
+        brem_max_histories=40,
+        max_variance_of_variance=0.01,
+    )
+
+    def measure(start, stop, _):
+        return {
+            "cxr": np.ones(stop - start),
+            "brem": np.ones(stop - start),
+            "characteristic": 1.0 + (np.arange(start, stop) == 0) * 2.0,
+        }
+
+    record = run_stopping_rule(settings, measure)
+    assert record["statistics_limited"]
+    assert record["statistics"]["characteristic"]["passes"]["relative_se"]
+    assert not record["statistics"]["characteristic"]["passes"]["variance_sampling"]

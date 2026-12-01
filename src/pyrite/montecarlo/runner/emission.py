@@ -327,6 +327,7 @@ def _characteristic_from_segments(
     groove=None,
     Ne=None,
     table_cache=None,
+    electron_band_eV=None,
 ):
     """Characteristic lines on the requested fine line-energy grid.
 
@@ -349,6 +350,7 @@ def _characteristic_from_segments(
     characteristic_chunk = runner._characteristic_chunk(case, E_grid.size)
     ionization_model = case.get("shell_ionization_model", "eedl")
     n_lay = int(segs.get("n_layers", 1))
+    audit = {} if electron_band_eV is None else {"_electron_band_eV": electron_band_eV}
 
     def score(segments):
         if n_lay == 1:
@@ -364,8 +366,12 @@ def _characteristic_from_segments(
                 E_cut_keV=case.get("E_cut_brem_keV", 1.0),
                 ionization_model=ionization_model,
                 _table_cache=table_cache,
+                **audit,
             )
-        characteristic = np.zeros(E_grid.shape, dtype=float)
+        shape = (
+            E_grid.shape if electron_band_eV is None else int(segments["Ne"] if Ne is None else Ne)
+        )
+        characteristic = np.zeros(shape, dtype=float)
         for layer_index in range(n_lay):
             layer_segments = runner._segments_in_layer(segments, layer_index)
             if layer_segments["L_ang"].size == 0:
@@ -382,6 +388,7 @@ def _characteristic_from_segments(
                 E_cut_keV=case.get("E_cut_brem_keV", 1.0),
                 ionization_model=ionization_model,
                 _table_cache=table_cache,
+                **audit,
             )
         return characteristic
 
