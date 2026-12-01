@@ -17,13 +17,15 @@ Three passes over identical frozen inputs, each after one warm-up call:
 
 With ``nvtx=True`` one extra unfenced call is bracketed by
 ``cudaProfilerStart/Stop`` with NVTX stage ranges, for
-``nsys profile --capture-range=cudaProfilerApi``.
+``nsys profile --capture-range=cudaProfilerApi``. With ``trim=True`` an
+interleaved pass compares full-range launches with the production trailing
+zero-weight trim on identical inputs (timing and bitwise equality).
 Measurement record only; it changes no production path.
 """
 
 import json
 from collections import defaultdict
-from contextlib import ExitStack, contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
 from pathlib import Path
 from time import perf_counter
 from unittest.mock import patch
@@ -248,7 +250,50 @@ def census_pass(fixture):
     return {"launches": launches, "totals": totals}
 
 
-def run_stages(fixture, output, *, reps=3, nvtx=False):
+@contextmanager
+def full_band_launch():
+    """Reference arm: launch every node, as before the trailing-zero trim."""
+    band = _module("pyrite.montecarlo.spectrum.brem_band_jit")
+    original = band.run_bremslib_band_kernel
+
+    def launch(arguments, band_weights, row_electron, out, n_threads):
+        if isinstance(band_weights, tuple) and int(band_weights[1].size) == 2:
+            values = band_weights[0]
+            band_weights = (values, band.xp.asarray([0, values.size], dtype=np.uint32))
+        return original(arguments, band_weights, row_electron, out, n_threads)
+
+    with patch.object(band, "run_bremslib_band_kernel", launch):
+        yield
+
+
+def trim_pass(fixture, reps):
+    """Interleaved full-range vs trimmed launches on identical frozen inputs."""
+    from pyrite._backend import _to_cpu
+
+    fence = fixture["synchronize"]
+    arms = {"full": [], "trimmed": []}
+    vectors = {}
+    for rep in range(reps):
+        for arm in ("full", "trimmed") if rep % 2 == 0 else ("trimmed", "full"):
+            scope = full_band_launch() if arm == "full" else nullcontext()
+            with scope:
+                fence()
+                start = perf_counter()
+                values = fixture["score"]()
+                fence()
+            arms[arm].append(perf_counter() - start)
+            vectors.setdefault(arm, np.array(_to_cpu(values), dtype=np.float64))
+    full, trimmed = vectors["full"], vectors["trimmed"]
+    return {
+        "wall_s": arms,
+        "speedup": float(np.mean(arms["full"]) / np.mean(arms["trimmed"])),
+        "bitwise_equal": bool(np.array_equal(full, trimmed)),
+        "max_abs_difference": float(np.max(np.abs(full - trimmed))),
+        "primaries": int(full.size),
+    }
+
+
+def run_stages(fixture, output, *, reps=3, nvtx=False, trim=False):
     output = Path(output)
     record = {"metadata": fixture.get("metadata"), "reps": reps}
 
@@ -263,6 +308,9 @@ def run_stages(fixture, output, *, reps=3, nvtx=False):
     save()
     record["census"] = census_pass(fixture)
     save()
+    if trim:
+        record["trim"] = trim_pass(fixture, reps)
+        save()
     if nvtx:
         nvtx_capture(fixture)
         record["nvtx_capture"] = True

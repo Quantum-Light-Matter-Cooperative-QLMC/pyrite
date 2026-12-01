@@ -193,3 +193,45 @@ def test_band_primary_value_of_a_one_row_call(monkeypatch, table, layered):
             subset = {k: v[rows] if isinstance(v, np.ndarray) else v for k, v in segments.items()}
             values.append(brem.mc_brem_spectrum(subset, grid, **kwargs)[ids[row]])
         assert values[0] == values[1]
+
+
+@pytest.mark.parametrize("tail", [0, 1, 300])
+def test_band_trailing_zero_nodes_are_skipped_bitwise(monkeypatch, table, tail):
+    """Ending rows at the last weighted node keeps scores bitwise (#1567)."""
+    if BACKEND.name != "cuda" or np.dtype(REAL) != np.dtype(np.float32):
+        pytest.skip("fused band kernel is CUDA FP32 only")
+    from pyrite.montecarlo.spectrum import brem_band_jit
+
+    segments = _segments(n=257, n_electrons=7)
+    grid = np.geomspace(1000.0, 190000.0, 496)
+    weights = np.gradient(grid)
+    weights[:3] = 0  # leading zeros stay inside the launched range
+    weights[weights.size - tail :] = 0
+    kwargs = dict(
+        composition=[("C", 0.1)],
+        cross_section_model="bremslib",
+        bremslib_tables={"C": table},
+        electron_band_weights=weights,
+        layers=_LAYERS,
+        electron_limit=7,
+    )
+    monkeypatch.setattr(brem, "_USE_JIT_BREM_REDUCTION", True)
+    original = brem_band_jit.run_bremslib_band_kernel
+    ends = []
+
+    def launch(arguments, band_weights, row_electron, out, n_threads, *, full):
+        values, offsets = band_weights
+        ends.append(int(offsets[-1]))
+        if full:
+            offsets = brem_band_jit.xp.asarray([0, values.size], dtype=np.uint32)
+        return original(arguments, (values, offsets), row_electron, out, n_threads)
+
+    monkeypatch.setattr(brem_band_jit, "run_bremslib_band_kernel", lambda *a: launch(*a, full=True))
+    reference = brem.mc_brem_spectrum(segments, grid, **kwargs)
+    monkeypatch.setattr(
+        brem_band_jit, "run_bremslib_band_kernel", lambda *a: launch(*a, full=False)
+    )
+    candidate = brem.mc_brem_spectrum(segments, grid, **kwargs)
+    assert set(ends) == {grid.size - tail}
+    assert np.any(candidate)
+    np.testing.assert_array_equal(candidate, reference)
