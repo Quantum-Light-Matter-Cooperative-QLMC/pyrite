@@ -12,7 +12,7 @@ import numpy as np
 import pytest
 
 from pyrite._backend import xp
-from pyrite.montecarlo.spectrum.cxr import _batched, _setup
+from pyrite.montecarlo.spectrum.cxr import _launch_units, _setup
 
 
 @pytest.mark.parametrize("duplicate", [False, True])
@@ -69,7 +69,7 @@ def test_reduction_unit_cuts_match_unit_loop(n_rows):
         unit = np.flatnonzero(good[start : start + seg_block].reshape(-1)) + start * n_g
         if unit.size:
             expected.append(unit)
-    cuts = _batched._reduction_unit_cuts(bt, blk, xp.asarray(gm_idx))
+    cuts = _launch_units.reduction_unit_cuts(bt, blk, xp.asarray(gm_idx))
     assert len(cuts) == len(expected)
     for (lo, hi), unit in zip(cuts, expected, strict=True):
         assert isinstance(lo, int) and isinstance(hi, int)
@@ -78,6 +78,6 @@ def test_reduction_unit_cuts_match_unit_loop(n_rows):
 
 def test_launch_rows_keeps_unit_blocks_off_the_fused_path():
     bt = SimpleNamespace(seg_block=1000, N_g=5)
-    assert _batched._launch_rows(bt, None, False, None) == 1000
-    assert _batched._launch_rows(bt, object(), True, None) == 1000
-    assert _batched._launch_rows(bt, object(), False, {"attribute": {}}) == 1000
+    assert _launch_units.launch_rows(bt, None, False, None) == 1000
+    assert _launch_units.launch_rows(bt, object(), True, None) == 1000
+    assert _launch_units.launch_rows(bt, object(), False, {"attribute": {}}) == 1000

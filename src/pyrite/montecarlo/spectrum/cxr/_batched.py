@@ -12,12 +12,13 @@ from typing import Any
 
 import numpy as np
 
-from ...._backend import REAL, _to_cpu, xp
+from ...._backend import REAL, xp
 from ....materials.crystal import ALPHA_FS, HBARC_EV_ANG, reciprocal_g_vector
-from .._escape_pruning import cxr_batched_keep, queue_kept_lines
+from .._escape_pruning import cxr_batched_keep
 from ..segment_escape import piece_mean_transmission
 from . import _fused, _policy
 from ._attribution import record_cxr_attribution
+from ._band_mass import band_only_device_audit, sincsq_band_mass_units
 from ._batched_finalize import _batched_coherent_finalize as _batched_coherent_finalize
 from ._bin_quadrature import (
     resolve_bin_reduction,
@@ -50,6 +51,8 @@ from ._kernels import (
     _segment_escape_distance,
     _sincsq_lineshape,
 )
+from ._launch_units import launch_rows as _launch_rows
+from ._launch_units import queue_unit_lines as _queue_unit_lines
 from ._line_amplitude import _cxr_amp_sq_total_core
 from ._node_window import accumulate_sincsq_windowed
 from ._per_hkl import (
@@ -732,69 +735,17 @@ def _escape_weights(st, blk, A2, WM, mu_tables=None):
     return T_abs, pref, a_width, weight, keep & xp.isfinite(weight) & (weight > 0)
 
 
-def _launch_rows(bt, cxr_batch, coherent, audit):
-    """Segment rows per launch of the incoherent fused-reduction path.
-
-    ``bt.seg_block`` rows are the reduction unit: the line batch is cut at
-    unit boundaries, which fixes the order of every float sum in the spectrum.
-    The per-unit work is elementwise, so one launch over several whole units
-    gives every pair the same value bit for bit, and
-    :func:`_reduction_unit_cuts` restores the unit boundaries for the batch.
-    Each CuPy call costs ~10 us of host time over ~200 calls per launch, so
-    on a fast GPU the unit-sized launches were host-bound (#906). The group
-    takes at most ``_JIT_CXR_LAUNCH_HEADROOM_SHARE`` of the device headroom
-    left after setup, so it cannot push a case into the out-of-memory retry
-    that re-blocks electrons. Line attribution ranks per launch, so it and
-    every other route keep unit-sized launches.
-    """
-    if cxr_batch is None or coherent or (audit is not None and "attribute" in audit):
-        return bt.seg_block
-    from ...runner.electron_blocks import device_headroom_bytes
-
-    unit_pairs = bt.seg_block * bt.N_g
-    budget = (device_headroom_bytes() or 0) * _policy._JIT_CXR_LAUNCH_HEADROOM_SHARE
-    units = min(
-        budget // (unit_pairs * _policy._JIT_CXR_LAUNCH_BYTES_PER_PAIR),
-        _policy._JIT_CXR_LAUNCH_PAIR_TARGET // unit_pairs,
-    )
-    return bt.seg_block * max(1, int(units))
-
-
-def _reduction_unit_cuts(bt, blk, gm_idx):
-    """``(start, stop)`` survivor ranges of each reduction unit in ``blk``.
-
-    ``gm_idx`` indexes the block's row-major ``(rows, N_g)`` pairs in ascending
-    order, so unit ``u`` owns the survivors below ``(u + 1) * seg_block * N_g``;
-    one small readback locates every boundary. Empty units are dropped, as the
-    unit-sized loop skipped them.
-    """
-    n_rows = blk.sb.stop - blk.sb.start
-    cuts = [0, int(gm_idx.size)]
-    if n_rows > bt.seg_block:
-        edges = xp.arange(bt.seg_block, n_rows, bt.seg_block, dtype=gm_idx.dtype) * bt.N_g
-        cuts[1:1] = (int(c) for c in _to_cpu(xp.searchsorted(gm_idx, edges)))
-    return [(lo, hi) for lo, hi in zip(cuts[:-1], cuts[1:], strict=True) if hi > lo]
-
-
-def _queue_unit_lines(audit, cxr_batch, bt, blk, gm_idx, lines, electron, keep):
-    """Audit all surviving lines and queue retained lines in reduction units."""
-    for lo, hi in _reduction_unit_cuts(bt, blk, gm_idx):
-        unit = slice(lo, hi)
-        E_r, aw, w = (a[unit] for a in lines)
-        _accumulate_edge_truncation(audit, E_r, aw, w, None if electron is None else electron[unit])
-        if not _audit_skips_reduction(audit):
-            queue_kept_lines(cxr_batch, (E_r, aw, w), keep, unit)
-
-
-def _line_amplitudes(st, bt, blk, with_components):
+def _line_amplitudes(st, bt, blk):
     """``(A2, A2_pxr, A2_cbs)`` summed over both polarizations; the components are
-    ``None`` unless ``with_components``.
+    ``None`` unless the request scores components or attributes lines.
 
     PXR/CBS amplitudes are read only by the component spectra and the line
     attribution audit; without either, the kernel returns |A|^2 alone. The
     first polarization seeds each sum (``0 + a2 == a2`` bit for bit, as
     ``|A|^2 >= 0``), saving the zero fill and one add (#862).
     """
+    audit = st.request.truncation_audit
+    with_components = bool(st.request.components) or (audit is not None and "attribute" in audit)
     A2 = A2_pxr = A2_cbs = None
     for E_pol, g_dot_e in ((bt.ES, bt.G_DOT_ES), (bt.EP, bt.G_DOT_EP)):
         if E_pol.ndim == 3:
@@ -858,11 +809,15 @@ def _batched_incoherent_block(st, bt, blk, cxr_batch):
 
     # -- 5. |A|^2 summed over both polarizations ------------------------
     audit = req.truncation_audit
-    with_components = bool(components) or (audit is not None and "attribute" in audit)
-    A2, A2_pxr, A2_cbs = _line_amplitudes(st, bt, blk, with_components)
+    A2, A2_pxr, A2_cbs = _line_amplitudes(st, bt, blk)
 
     # -- 6+7. Beer-Lambert escape factor + weights (fused prefactor) -----
     T_abs, pref, a_width, weight, good = _escape_weights(st, blk, A2, WM, bt.escape_mu)
+    if band_only_device_audit(audit):
+        audit["band_mass"] = audit.get("band_mass", 0.0) + sincsq_band_mass_units(
+            a_width, E_res, weight, good, *audit["band_eV"], bt.seg_block
+        )
+        return
     # Resolve the mask once; integer gathers preserve flattened order.
     gm_idx = xp.flatnonzero(good.reshape(-1))
     if gm_idx.size == 0:

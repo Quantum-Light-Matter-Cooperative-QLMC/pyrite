@@ -21,7 +21,12 @@ import numpy as np
 from ...._backend import REAL, _to_cpu, exact_rawkernel_options, xp
 from ._bin_quadrature import SINCSQ_BIN_PREAMBLE, sincsq_tail
 
-__all__ = ["sincsq_band_mass"]
+__all__ = [
+    "BAND_ONLY_KEYS",
+    "band_only_device_audit",
+    "sincsq_band_mass",
+    "sincsq_band_mass_units",
+]
 
 #: Host block size in lines, bounding the float64 temporaries.
 _HOST_BLOCK_LINES = 1 << 20
@@ -52,6 +57,7 @@ static __device__ double pyrite_band_line_mass(
 """
 
 _KERNEL: dict = {}
+_MASKED_KERNEL: dict = {}
 
 
 def _host_band_mass(a_width, E_res, weight, start_eV, stop_eV) -> float:
@@ -90,6 +96,63 @@ def _device_kernel(cp):
     return kernel
 
 
+def _masked_kernel(cp):
+    # The ``good`` mask folds in as a zero, so the block needs no compaction
+    # and no device-to-host size read (#1588).
+    kernel = _MASKED_KERNEL.get(id(cp))
+    if kernel is None:
+        kernel = _MASKED_KERNEL[id(cp)] = cp.ElementwiseKernel(
+            "T e_r, T w, T a, bool good, float64 lo, float64 hi",
+            "float64 mass",
+            "mass = good ? pyrite_band_line_mass((double)e_r, (double)w, (double)a, lo, hi) : 0.0",
+            "pyrite_band_line_mass_masked_kernel",
+            preamble=SINCSQ_BIN_PREAMBLE + _BAND_MASS_PREAMBLE,
+            options=exact_rawkernel_options(cp),
+        )
+    return kernel
+
+
+def _host_masked_masses(a_width, E_res, weight, good, start_eV, stop_eV):
+    a, e, w, ok = (
+        np.asarray(_to_cpu(x)) for x in np.broadcast_arrays(a_width, E_res, weight, good)
+    )
+    a, e, w = (x.astype(np.float64) for x in (a, e, w))
+    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
+        whole = w * (np.pi / a)
+        ok = ok & np.isfinite(whole) & (whole > 0.0)
+        x_lo = a * (start_eV - e) / np.pi
+        x_hi = a * (stop_eV - e) / np.pi
+        frac = sincsq_tail(np.where(ok, x_hi, 0.0)) - sincsq_tail(np.where(ok, x_lo, 0.0))
+        frac = frac + ((x_lo < 0.0) & (x_hi >= 0.0))
+    return np.where(ok, whole * frac, 0.0)
+
+
+def sincsq_band_mass_units(a_width, E_res, weight, good, start_eV, stop_eV, unit_rows):
+    """In-band ``sinc^2`` mass of the ``good`` lines on a ``(rows, N_g)`` grid.
+
+    The mask-folding twin of :func:`sincsq_band_mass` for the batched route's
+    band-only audit (#1588): masked lines contribute zero, so the grid is never
+    compacted. Each ``unit_rows``-row reduction unit is summed on its own and
+    the units are added in order, so the result does not depend on how many
+    units one launch spans. It equals the compacted sum to FP64 rounding.
+    On a device array the result stays on the device.
+
+    Validation: sinc-bin-integration
+    """
+    if not 0.0 <= float(start_eV) < float(stop_eV):
+        raise ValueError("band must satisfy 0 <= start < stop")
+    if getattr(xp, "__name__", "") == "cupy" and isinstance(weight, xp.ndarray):
+        e, w, a = (xp.asarray(x, dtype=REAL) for x in (E_res, weight, a_width))
+        masses = _masked_kernel(xp)(e, w, a, good, float(start_eV), float(stop_eV))
+        total = xp.zeros((), dtype=xp.float64)
+    else:
+        masses = _host_masked_masses(a_width, E_res, weight, good, float(start_eV), float(stop_eV))
+        total = np.float64(0.0)
+    for r0 in range(0, masses.shape[0], int(unit_rows)):
+        total = total + masses[r0 : r0 + int(unit_rows)].sum(dtype=np.float64)
+    return total
+
+
 def sincsq_band_mass(a_width, E_res, weight, start_eV: float, stop_eV: float):
     """Sum of the lines' ``sinc^2`` energy mass inside ``[start_eV, stop_eV]``.
 
@@ -110,3 +173,27 @@ def sincsq_band_mass(a_width, E_res, weight, start_eV: float, stop_eV: float):
         return masses.sum(dtype=xp.float64)
     a, e, w = (np.asarray(_to_cpu(x)).reshape(-1) for x in (a_width, E_res, weight))
     return _host_band_mass(a, e, w, float(start_eV), float(stop_eV))
+
+
+BAND_ONLY_KEYS = frozenset({"band_eV", "mass_only", "band_mass"})
+
+
+def band_only_device_audit(audit):
+    """Whether ``audit`` only sums in-band line mass on a CuPy device (#1588).
+
+    The reflection selector's ``mass_score`` pass records nothing but
+    ``band_mass``, so the batched route's blocks fold the line mask into a
+    device sum (:func:`sincsq_band_mass_units`) instead of compacting the survivors, a
+    device-to-host wait per block. Without compaction every pair's mass is
+    elementwise, so these blocks also group whole reduction units per launch
+    like the fused FP32 reduction.
+
+    Validation: line-scoring-roulette
+    """
+    return (
+        audit is not None
+        and audit.get("mass_only", False)
+        and "band_eV" in audit
+        and set(audit) <= BAND_ONLY_KEYS
+        and getattr(xp, "__name__", "") == "cupy"
+    )
