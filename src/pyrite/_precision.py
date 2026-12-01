@@ -560,7 +560,7 @@ def _adaptive_sampling_markers(policy, line_roulette=None) -> dict[str, str]:
     return markers
 
 
-_BREM_BAND_REDUCTION_MODEL = "cuda-fused-fp32-row-fp64-primary-band-v2"
+_BREM_BAND_REDUCTION_MODEL = "cuda-fused-fp32-row-fp64-primary-band-v3"
 
 
 def _brem_band_reduction_markers(policy, model) -> dict[str, str]:

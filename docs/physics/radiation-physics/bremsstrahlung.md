@@ -262,10 +262,15 @@ adaptive stopping decision at a threshold. Adaptive BremsLib policies that
 monitor bremsstrahlung therefore carry `brem_band_reduction_model` in dataset
 identity, case content keys and resolved provenance; fixed counts, CXR-only
 policies and other continuum models omit it. The current generation is
-`cuda-fused-fp32-row-fp64-primary-band-v2`. FP32 row partials cover only the
+`cuda-fused-fp32-row-fp64-primary-band-v3`. FP32 row partials cover only the
 photon quadrature for one segment; FP64 primary sums avoid accumulating
 roundoff over long histories. Benchmark controls also compare FP64 photon
 partials and FP32 primary sums without changing the source-table model identity.
+Generation v3 (#1575) applies to the global-FP64 GPU reducer as well: each band
+row sums its photon nodes in eight fixed chunks that a second kernel adds in
+order, and cells multiply by precomputed reciprocals of the nominal
+reduced-energy widths and photon energies instead of dividing. Results differ
+from v2 by at most about 2e-14 relative and replay bitwise on one route.
 
 ## External backgrounds
 

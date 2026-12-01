@@ -76,6 +76,19 @@ def test_trial_reports_launch_geometry():
     assert stats["reduce_launches"] == 0
 
 
+def test_production_geometry_uses_band_chunks_and_reciprocals(monkeypatch):
+    from pyrite.montecarlo.spectrum._brem_fp64_fused import _production_stats
+
+    monkeypatch.delenv("PYRITE_BREM_FP64_FUSED", raising=False)
+    stats = _production_stats()
+    assert (stats["node_split"], stats["band_chunks"], stats["reciprocal"]) == (1, 8, True)
+    with fp64_fused_trial() as trial:
+        pass
+    assert {
+        k: trial[k] for k in ("threads", "row_tile", "node_split", "band_chunks", "reciprocal")
+    } == {k: stats[k] for k in ("threads", "row_tile", "node_split", "band_chunks", "reciprocal")}
+
+
 @pytest.mark.parametrize("plasma", [0.0, 30.0])
 @pytest.mark.parametrize("layer_count", [1, 2])
 def test_gpu_spectrum_matches_portable(plasma, layer_count):

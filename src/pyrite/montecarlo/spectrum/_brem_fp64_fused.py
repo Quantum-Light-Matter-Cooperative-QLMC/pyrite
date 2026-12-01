@@ -21,13 +21,23 @@ _THREADS = 128
 _MIN_CELLS = 1_000_000
 #: ``PYRITE_BREM_FP64_FUSED`` values; ``auto`` (the default) dispatches eligible calls.
 FUSED_MODES = ("auto", "portable")
+# #1575: eight photon-node chunks per band row and precomputed reciprocals are
+# the production FP64 route (1.1-1.3x on CUDA and ROCm, <2e-14 relative).
+_BAND_CHUNKS = 8
+_RECIPROCAL = True
 # Launch geometry bounds keep every partial-sum buffer small and fixed-order.
 _MAX_NODE_SPLIT = 256
 _MAX_BAND_CHUNKS = 16
 
 
 def _new_stats(
-    row_tile, min_cells, *, threads=_THREADS, node_split=1, band_chunks=1, reciprocal=False
+    row_tile,
+    min_cells,
+    *,
+    threads=_THREADS,
+    node_split=1,
+    band_chunks=_BAND_CHUNKS,
+    reciprocal=_RECIPROCAL,
 ):
     return dict(
         row_tile=int(row_tile), min_cells=int(min_cells), threads=int(threads),
@@ -111,8 +121,8 @@ def fp64_fused_trial(
     min_cells=_MIN_CELLS,
     threads=_THREADS,
     node_split=1,
-    band_chunks=1,
-    reciprocal=False,
+    band_chunks=_BAND_CHUNKS,
+    reciprocal=_RECIPROCAL,
 ):
     """Scope a benchmark-only reducer; report actual launch and refusal counts.
 
@@ -121,9 +131,10 @@ def fp64_fused_trial(
     ``band_chunks`` photon-node chunks per row. Values above one write bounded
     partial sums that a second kernel adds in a fixed order, so replay on one
     route stays deterministic; only the summation order differs from 1.
-    ``reciprocal`` multiplies by precomputed reciprocals of the nominal
-    interval widths and of each photon energy instead of dividing per cell;
-    results then differ from the production kernel by rounding.
+    ``reciprocal`` (the production default) multiplies by precomputed
+    reciprocals of the nominal interval widths and of each photon energy;
+    ``False`` restores the per-cell divisions, which differ only by rounding.
+    Defaults match production geometry.
     """
     if not 1 <= row_tile <= 1048576:
         raise ValueError("FP64 fused row tile must be in [1, 1048576]")
@@ -184,7 +195,7 @@ __device__ double weighted_cell(
         fb = fmin(1., fmax(0., (reduced - x0) / (top_hi[r] - x0)));
     } else {
 #ifdef PYRITE_RECIPROCAL
-        // Trial only: reciprocal of the fixed nominal interval width.
+        // Reciprocal of the fixed nominal interval width, computed once per tile.
         fa = fmin(1., fmax(0., (reduced - x0) * inv_dx[lo]));
 #else
         fa = fmin(1., fmax(0., (reduced - x0) / (nominal[lo + 1] - x0)));
@@ -195,7 +206,7 @@ __device__ double weighted_cell(
     const double b = lerp_row(upper, lo, fb, r, n);
     const double scaled = a + fraction[r] * (b - a);
 #ifdef PYRITE_RECIPROCAL
-    // Trial only: per-node 1e-27 z^2 / k computed once per call.
+    // Per-node 1e-27 z^2 / k, computed once per element.
     double ds = (4. * 3.14159265358979323846) * (scaled * node_scale[e]);
 #else
     double ds = (4. * 3.14159265358979323846) *
