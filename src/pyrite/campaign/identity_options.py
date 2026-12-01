@@ -99,6 +99,7 @@ class IdentityOptions:
     mixed_max_step_um: Any = None
     math: str = "reproducible"
     cone_split: Any = None
+    absorption_pruning: Any = None
 
 
 def pop_identity_options(settings_payload: dict[str, Any]) -> IdentityOptions:
@@ -127,7 +128,36 @@ def pop_identity_options(settings_payload: dict[str, Any]) -> IdentityOptions:
         # Absent before #1468: reproducible, as it ran. None resolves now.
         math=resolve_math_mode(settings_payload.pop("math", None)).mode,
         cone_split=settings_payload.pop("cone_split", None),
+        absorption_pruning=settings_payload.pop("absorption_pruning", None),
     )
+
+
+def option_identity_markers(options: IdentityOptions) -> dict[str, Any]:
+    """Divergence-only top-level identity keys of the run-affecting opt-ins."""
+    markers: dict[str, Any] = {}
+    # emission (run-affecting) follows the divergence-only rule: an incoherent
+    # run's parameter_sha256 stays bit-for-bit, while "coherent" and "both" each
+    # get a distinct digest (and checkpoint stem) so the three modes never
+    # collide or resume into one another. Clean rename of the old
+    # coherent_emission=True key: no legacy back-compat branch, so pre-existing
+    # coherent checkpoints are intentionally orphaned (rev-and-re-run).
+    if options.emission != "incoherent":
+        markers["emission"] = options.emission
+    # Opt-in line I(t) (#292): divergence-only, so off keeps every digest.
+    if options.temporal_profile:
+        markers["temporal_profile"] = True
+    # Math mode (#1468) is case identity, divergence-only: reproducible keeps
+    # every digest; fast gets its own stem, so resume never mixes modes.
+    if options.math != "reproducible":
+        from .._math_mode import MATH_FAST_MODEL
+
+        markers["math"] = options.math
+        markers["math_fast_model"] = MATH_FAST_MODEL
+    # Opt-in final-continuum absorption pruning (#1568): divergence-only; the
+    # record carries its route model, so a new contract version re-keys the run.
+    if options.absorption_pruning is not None:
+        markers["absorption_pruning"] = dict(options.absorption_pruning)
+    return markers
 
 
 def transport_numerics_payload(

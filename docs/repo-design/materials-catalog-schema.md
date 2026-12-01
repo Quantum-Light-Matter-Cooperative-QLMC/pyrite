@@ -132,6 +132,9 @@ An optional `cone_split` key (`true`, or a table of
 `ConeSplitting` fields with `angle_scale = "none"` for no angle-scaled
 roulette) opts a profile into experimental detector-cone splitting; see
 [profile settings](profile-settings.md#detector-cone-splitting).
+An optional `absorption_pruning` key (`true`, or `{ threshold = ... }`) opts a
+profile into experimental final-continuum absorption pruning; see
+[profile settings](profile-settings.md#absorption-pruning).
 
 Electron-count grids, line grids, bremsstrahlung grids, thickness-in-layers, and per-energy line grids use the same validated descriptor model where applicable. Units belong in field names: electron energy is keV, photon energy is eV, thickness is Å, and angles are degrees.
 

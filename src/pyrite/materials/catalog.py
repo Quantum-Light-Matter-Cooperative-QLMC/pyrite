@@ -12,6 +12,7 @@ from types import MappingProxyType
 from typing import cast
 
 from .. import _config_presets
+from .._absorption_pruning_profile import profile_absorption_prunings
 from .._catalog_layout import CatalogLayoutError, Sources, catalog_root, selected_catalog
 from .._catalog_layout import load_raw as _load_raw
 from .._catalog_layout import read_sources as _read_sources
@@ -238,6 +239,7 @@ def _load_material_catalog_cached(
         profile_temporal_profiles=MappingProxyType(profile_temporal_profiles),
         profile_precisions=MappingProxyType(profile_precisions),
         profile_cone_splits=MappingProxyType(profile_cone_splits(profiles)),
+        profile_absorption_prunings=MappingProxyType(profile_absorption_prunings(profiles)),
         profile_transport_numerics=MappingProxyType(profile_transport_numerics),
         profile_cxr_grid_policies=MappingProxyType(profile_cxr_grid_policies),
         profile_filters=MappingProxyType(profile_filters),

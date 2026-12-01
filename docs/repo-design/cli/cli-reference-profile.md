@@ -692,8 +692,8 @@ Options:
 Usage: pyrite profile numerics [OPTIONS] COMMAND [ARGS]...
 
   Show and edit PROFILE's own numerics fields: history sampling (adaptive or fixed),
-  reflections/mosaic, integration, the channeling grid, the CXR-grid policy and
-  detector-cone splitting.
+  reflections/mosaic, integration, the channeling grid, the CXR-grid policy, detector-
+  cone splitting and absorption pruning.
 
   Profile fields override the attached named preset (pyrite numerics; attach with
   'pyrite profile set PROFILE --numerics NAME'). Physics fields live under 'pyrite
@@ -703,13 +703,15 @@ Options:
   -h, --help  Show this message and exit.
 
 Commands:
-  reset              Reset selected fields, or every field this...
-  set                Set PROFILE numerics fields; validate and...
-  show               Show PROFILE's effective fields as SETTING...
-  validate           Validate PROFILE without running a...
-  adaptive-sampling  Adaptive sampling policy or fixed history counts on PROFILE.
-  cxr-grid           PROFILE's automatic CXR photon-grid policy.
-  cone-split         Experimental detector-cone splitting on PROFILE (off by default).
+  reset               Reset selected fields, or every field this...
+  set                 Set PROFILE numerics fields; validate and...
+  show                Show PROFILE's effective fields as SETTING...
+  validate            Validate PROFILE without running a...
+  adaptive-sampling   Adaptive sampling policy or fixed history counts on PROFILE.
+  cxr-grid            PROFILE's automatic CXR photon-grid policy.
+  cone-split          Experimental detector-cone splitting on PROFILE (off by default).
+  absorption-pruning  Experimental final-continuum absorption pruning on PROFILE (off by
+                      default).
 ```
 
 ## `pyrite profile numerics reset`
@@ -1300,6 +1302,122 @@ Options:
 Usage: pyrite profile numerics cone-split show [OPTIONS] PROFILE
 
   Show whether PROFILE splits, and each field's effective value and source.
+
+Options:
+  -o, --output [table|json]  Output format; only json is a stable automation contract.
+                             [default: table]
+  -h, --help                 Show this message and exit.
+```
+
+## `pyrite profile numerics absorption-pruning`
+
+```text
+Usage: pyrite profile numerics absorption-pruning [OPTIONS] COMMAND [ARGS]...
+
+  Opt PROFILE into experimental absorption pruning
+  (``profiles.NAME.absorption_pruning``).
+
+  Drops final bremsstrahlung-continuum escape pieces whose transmission toward the
+  detector is at most the threshold at every node of a photon block. For the positive
+  continuum source the omitted yield is at most threshold times the omitted unattenuated
+  source: a conditional absolute bound, never a relative or per-energy one. Off by
+  default (analog scoring).
+
+  Only FP64 GPU BremsLib calls above the workload admission floor prune; CPU, FP32, EEDL
+  and small calls score the analog continuum and record why in the run provenance.
+  Lines, characteristic X-rays, adaptive monitors, reflection selection and grid
+  certification are never pruned. Channeling profiles are refused: validation fails and
+  nothing is written.
+
+  The record joins case and dataset identity: enabling or editing it gives new
+  checkpoints, and earlier results stay under their old identity.
+
+  Examples:
+    pyrite profile numerics absorption-pruning enable thick-w
+    pyrite profile numerics absorption-pruning set thick-w --threshold 1e-10
+    pyrite profile numerics absorption-pruning show thick-w
+    pyrite profile numerics absorption-pruning reset thick-w
+    pyrite profile numerics absorption-pruning disable thick-w
+
+Options:
+  -h, --help  Show this message and exit.
+
+Commands:
+  disable  Turn pruning off for PROFILE (analog continuum); removes the stored fields.
+  enable   Turn pruning on for PROFILE, at the qualified threshold unless...
+  reset    Return selected FIELDS, or every field, to the qualified defaults;...
+  set      Set fields on a PROFILE that already prunes; unspecified fields are kept.
+  show     Show whether PROFILE prunes, and each field's effective value and source.
+```
+
+## `pyrite profile numerics absorption-pruning disable`
+
+```text
+Usage: pyrite profile numerics absorption-pruning disable [OPTIONS] PROFILE
+
+  Turn pruning off for PROFILE (analog continuum); removes the stored fields.
+
+Options:
+  -y, --yes   Skip the standard-profile confirmation.
+  --dry-run   Validate and preview; write nothing.
+  -h, --help  Show this message and exit.
+```
+
+## `pyrite profile numerics absorption-pruning enable`
+
+```text
+Usage: pyrite profile numerics absorption-pruning enable [OPTIONS] PROFILE
+
+  Turn pruning on for PROFILE, at the qualified threshold unless --threshold is given.
+
+  On a profile that already prunes, a supplied threshold is set as by set.
+
+Options:
+  --threshold T  Drop escape pieces whose transmission toward the detector is at most T
+                 at every photon node of a block, in (0, 1). The omitted yield is at
+                 most T times the omitted unattenuated source. Default 1e-08.
+                 [0.0<x<1.0]
+  -y, --yes      Skip the standard-profile confirmation.
+  --dry-run      Validate and preview; write nothing.
+  -h, --help     Show this message and exit.
+```
+
+## `pyrite profile numerics absorption-pruning reset`
+
+```text
+Usage: pyrite profile numerics absorption-pruning reset [OPTIONS] PROFILE [FIELDS]...
+
+  Return selected FIELDS, or every field, to the qualified defaults; pruning stays on.
+
+Options:
+  -y, --yes   Skip the standard-profile confirmation.
+  --dry-run   Validate and preview; write nothing.
+  -h, --help  Show this message and exit.
+```
+
+## `pyrite profile numerics absorption-pruning set`
+
+```text
+Usage: pyrite profile numerics absorption-pruning set [OPTIONS] PROFILE
+
+  Set fields on a PROFILE that already prunes; unspecified fields are kept.
+
+Options:
+  --threshold T  Drop escape pieces whose transmission toward the detector is at most T
+                 at every photon node of a block, in (0, 1). The omitted yield is at
+                 most T times the omitted unattenuated source. Default 1e-08.
+                 [0.0<x<1.0]
+  -y, --yes      Skip the standard-profile confirmation.
+  --dry-run      Validate and preview; write nothing.
+  -h, --help     Show this message and exit.
+```
+
+## `pyrite profile numerics absorption-pruning show`
+
+```text
+Usage: pyrite profile numerics absorption-pruning show [OPTIONS] PROFILE
+
+  Show whether PROFILE prunes, and each field's effective value and source.
 
 Options:
   -o, --output [table|json]  Output format; only json is a stable automation contract.
