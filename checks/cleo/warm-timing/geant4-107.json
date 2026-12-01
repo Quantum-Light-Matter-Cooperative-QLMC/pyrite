@@ -1,0 +1,279 @@
+{
+ "schema": "pyrite.geant4-performance.sample.v1",
+ "engine": "geant4",
+ "scene": {
+  "id": "w-1MeV-100um",
+  "material": "W",
+  "energy_keV": 1000,
+  "thickness_um": 100,
+  "rows_per_history": 15200,
+  "max_steps": 100000
+ },
+ "histories": 2000,
+ "warmup_histories": 100,
+ "seed": 107,
+ "threads": 32,
+ "elastic": "ss",
+ "cone": {
+  "center_deg": 90.0,
+  "half_angle_deg": 10.0,
+  "stage": "source: photons at creation, unit transmission",
+  "bands_keV": [
+   [
+    10,
+    50
+   ],
+   [
+    50,
+    100
+   ],
+   [
+    100,
+    null
+   ]
+  ]
+ },
+ "bounds": {
+  "processes": [
+   "CoulombScat",
+   "Transportation",
+   "eBrem",
+   "eIoni"
+  ],
+  "gamma_threshold": "1 keV",
+  "electron_threshold": "9.54993 GeV",
+  "step_function": "(0.2, 1 mm)"
+ },
+ "timings_s": {
+  "init": 0.093287,
+  "warmup_run": 0.036118,
+  "warm_request": 0.695768,
+  "process_wall": 1.043564268387854
+ },
+ "executable_sha256": "9ff1261a1500eda17ad1a1f54e8bd9a7e5613d9c83a5411fa0633505f86fcaee",
+ "source_sha256": "2d0a7e460a403aef8f4a1dc10c380b2d235eb19ba2016662bf2580be149db68a",
+ "raw_log_sha256": "dc7808e60c814e35c3c99f176c544d9788e4d095128b435a651b96a731aa746b",
+ "observables": {
+  "backscattered": {
+   "n": 2000,
+   "sum": 899.0,
+   "sum_squares": 899.0,
+   "mean": 0.4495,
+   "se": 0.011125950223877155,
+   "nonzero": 899,
+   "rse": 0.02475183587069445,
+   "precision_status": "estimable",
+   "nonzero_probability_upper95_if_zero": null
+  },
+  "transmitted": {
+   "n": 2000,
+   "sum": 445.0,
+   "sum_squares": 445.0,
+   "mean": 0.2225,
+   "se": 0.00930269558098814,
+   "nonzero": 445,
+   "rse": 0.041809867779721975,
+   "precision_status": "estimable",
+   "nonzero_probability_upper95_if_zero": null
+  },
+  "side_exited": {
+   "n": 2000,
+   "sum": 0.0,
+   "sum_squares": 0.0,
+   "mean": 0.0,
+   "se": 0.0,
+   "nonzero": 0,
+   "rse": null,
+   "precision_status": "unresolved",
+   "nonzero_probability_upper95_if_zero": 0.0014967448951882841
+  },
+  "stopped": {
+   "n": 2000,
+   "sum": 656.0,
+   "sum_squares": 656.0,
+   "mean": 0.328,
+   "se": 0.010500625294037632,
+   "nonzero": 656,
+   "rse": 0.03201410150621229,
+   "precision_status": "estimable",
+   "nonzero_probability_upper95_if_zero": null
+  },
+  "transmitted_energy_keV": {
+   "n": 2000,
+   "sum": 257551.77387012815,
+   "sum_squares": 159156454.99947536,
+   "mean": 128.77588693506408,
+   "se": 5.613666880911047,
+   "nonzero": 445,
+   "rse": 0.0435925312923045,
+   "precision_status": "estimable",
+   "nonzero_probability_upper95_if_zero": null
+  },
+  "photon_keV_ge10keV": {
+   "n": 2000,
+   "sum": 72275.31302429523,
+   "sum_squares": 20990076.220363222,
+   "mean": 36.137656512147615,
+   "se": 2.1440271388631986,
+   "nonzero": 616,
+   "rse": 0.05932944595182832,
+   "precision_status": "estimable",
+   "nonzero_probability_upper95_if_zero": null
+  },
+  "path_um": {
+   "n": 2000,
+   "sum": 463177.27789907495,
+   "sum_squares": 144183285.8091908,
+   "mean": 231.58863894953748,
+   "se": 3.038715107047546,
+   "nonzero": 2000,
+   "rse": 0.013121175204581921,
+   "precision_status": "estimable",
+   "nonzero_probability_upper95_if_zero": null
+  },
+  "steps": {
+   "n": 2000,
+   "sum": 32401438.0,
+   "sum_squares": 772019111064.0,
+   "mean": 16200.719,
+   "se": 248.60416674581538,
+   "nonzero": 2000,
+   "rse": 0.015345255154775254,
+   "precision_status": "estimable",
+   "nonzero_probability_upper95_if_zero": null
+  },
+  "steps_coulomb": {
+   "n": 2000,
+   "sum": 32398756.0,
+   "sum_squares": 771932568514.0,
+   "mean": 16199.378,
+   "se": 248.604345085229,
+   "nonzero": 2000,
+   "rse": 0.015346536458697919,
+   "precision_status": "estimable",
+   "nonzero_probability_upper95_if_zero": null
+  },
+  "steps_ioni": {
+   "n": 2000,
+   "sum": 0.0,
+   "sum_squares": 0.0,
+   "mean": 0.0,
+   "se": 0.0,
+   "nonzero": 0,
+   "rse": null,
+   "precision_status": "unresolved",
+   "nonzero_probability_upper95_if_zero": 0.0014967448951882841
+  },
+  "steps_brem": {
+   "n": 2000,
+   "sum": 1338.0,
+   "sum_squares": 2414.0,
+   "mean": 0.669,
+   "se": 0.019491266114015367,
+   "nonzero": 918,
+   "rse": 0.029134926926779322,
+   "precision_status": "estimable",
+   "nonzero_probability_upper95_if_zero": null
+  },
+  "steps_other": {
+   "n": 2000,
+   "sum": 1344.0,
+   "sum_squares": 1344.0,
+   "mean": 0.672,
+   "se": 0.01050062529403763,
+   "nonzero": 1344,
+   "rse": 0.015625930497079808,
+   "precision_status": "estimable",
+   "nonzero_probability_upper95_if_zero": null
+  },
+  "photons_1_10keV": {
+   "n": 2000,
+   "sum": 574.0,
+   "sum_squares": 790.0,
+   "mean": 0.287,
+   "se": 0.012505746553022102,
+   "nonzero": 483,
+   "rse": 0.043574029801470744,
+   "precision_status": "estimable",
+   "nonzero_probability_upper95_if_zero": null
+  },
+  "photons_10_50keV": {
+   "n": 2000,
+   "sum": 407.0,
+   "sum_squares": 541.0,
+   "mean": 0.2035,
+   "se": 0.010705193860355537,
+   "nonzero": 345,
+   "rse": 0.052605375235162344,
+   "precision_status": "estimable",
+   "nonzero_probability_upper95_if_zero": null
+  },
+  "photons_50_100keV": {
+   "n": 2000,
+   "sum": 135.0,
+   "sum_squares": 147.0,
+   "mean": 0.0675,
+   "se": 0.005872743784618898,
+   "nonzero": 129,
+   "rse": 0.08700361162398366,
+   "precision_status": "estimable",
+   "nonzero_probability_upper95_if_zero": null
+  },
+  "photons_ge100keV": {
+   "n": 2000,
+   "sum": 211.0,
+   "sum_squares": 225.0,
+   "mean": 0.1055,
+   "se": 0.007121111578613097,
+   "nonzero": 204,
+   "rse": 0.0674986879489393,
+   "precision_status": "estimable",
+   "nonzero_probability_upper95_if_zero": null
+  },
+  "cone_source_photons_10_50kev": {
+   "n": 2000,
+   "sum": 4.0,
+   "sum_squares": 4.0,
+   "mean": 0.002,
+   "se": 0.0009992493430694925,
+   "nonzero": 4,
+   "rse": 0.49962467153474627,
+   "precision_status": "estimable",
+   "nonzero_probability_upper95_if_zero": null
+  },
+  "cone_source_photons_50_100kev": {
+   "n": 2000,
+   "sum": 0.0,
+   "sum_squares": 0.0,
+   "mean": 0.0,
+   "se": 0.0,
+   "nonzero": 0,
+   "rse": null,
+   "precision_status": "unresolved",
+   "nonzero_probability_upper95_if_zero": 0.0014967448951882841
+  },
+  "cone_source_photons_ge100kev": {
+   "n": 2000,
+   "sum": 4.0,
+   "sum_squares": 4.0,
+   "mean": 0.002,
+   "se": 0.0009992493430694923,
+   "nonzero": 4,
+   "rse": 0.49962467153474616,
+   "precision_status": "estimable",
+   "nonzero_probability_upper95_if_zero": null
+  },
+  "cone_source_photons_ge10kev": {
+   "n": 2000,
+   "sum": 8.0,
+   "sum_squares": 8.0,
+   "mean": 0.004,
+   "se": 0.0014117352790977227,
+   "nonzero": 8,
+   "rse": 0.35293381977443067,
+   "precision_status": "estimable",
+   "nonzero_probability_upper95_if_zero": null
+  }
+ },
+ "raw_scores_sha256": "953aa263664b02636efb30886c449128468c6255a4f308035a79032e0847b87e"
+}

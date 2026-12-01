@@ -1,0 +1,4943 @@
+{
+  "revision": "6975189d6d136d2a4f9cb426eb989eb620504f08",
+  "scene": "w-1MeV-100um",
+  "observable": "escaping BremsLib yield >=10 keV at 90 degrees",
+  "target_rse": 0.02,
+  "block_histories": 250,
+  "minimum_blocks": 8,
+  "maximum_blocks": 96,
+  "warmup_histories": 250,
+  "pilot_se_safety": 1.25,
+  "policy": {
+    "model": "additive-escape-pruning-v1",
+    "threshold": 1e-08,
+    "photon_block": 512,
+    "characteristic_group": null
+  },
+  "pilot": {
+    "wall_s": 62.21700050402433,
+    "transport_s": 22.720439510885626,
+    "rows": 80857757,
+    "block_seeds": [
+      4184508151,
+      2618346598,
+      369126712,
+      2722818522,
+      1578359946,
+      2589751363,
+      1117468810,
+      1711499325,
+      1093472572,
+      4062596588,
+      3366335001,
+      3590497241,
+      2492886416,
+      1959320189,
+      3712273340,
+      2917788988,
+      3923421285,
+      3557060130,
+      4096107365,
+      1019923054,
+      3930542187,
+      2368420025,
+      322970608,
+      4085498248
+    ],
+    "audits": [
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 162,
+          "spectrum_launches": 162,
+          "band_launches": 0,
+          "scored_rows": 10559391,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 28158376,
+              "kept": 10559391,
+              "pairs": 13424505758,
+              "kept_pairs": 4413825438
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      },
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 156,
+          "spectrum_launches": 156,
+          "band_launches": 0,
+          "scored_rows": 10044126,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 26784336,
+              "kept": 10044126,
+              "pairs": 12769432188,
+              "kept_pairs": 4198444668
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      },
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 162,
+          "spectrum_launches": 162,
+          "band_launches": 0,
+          "scored_rows": 10488387,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 27969032,
+              "kept": 10488387,
+              "pairs": 13334236006,
+              "kept_pairs": 4384145766
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      },
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 150,
+          "spectrum_launches": 150,
+          "band_launches": 0,
+          "scored_rows": 9688224,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 25835264,
+              "kept": 9688224,
+              "pairs": 12316962112,
+              "kept_pairs": 4049677632
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      },
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 168,
+          "spectrum_launches": 168,
+          "band_launches": 0,
+          "scored_rows": 10859544,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 28958784,
+              "kept": 10859544,
+              "pairs": 13806100272,
+              "kept_pairs": 4539289392
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      },
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 156,
+          "spectrum_launches": 156,
+          "band_launches": 0,
+          "scored_rows": 10118943,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 26983848,
+              "kept": 10118943,
+              "pairs": 12864549534,
+              "kept_pairs": 4229718174
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      },
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 165,
+          "spectrum_launches": 165,
+          "band_launches": 0,
+          "scored_rows": 10640811,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 28375496,
+              "kept": 10640811,
+              "pairs": 13528017718,
+              "kept_pairs": 4447858998
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      },
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 150,
+          "spectrum_launches": 150,
+          "band_launches": 0,
+          "scored_rows": 9803415,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 26142440,
+              "kept": 9803415,
+              "pairs": 12463408270,
+              "kept_pairs": 4097827470
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      },
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 147,
+          "spectrum_launches": 147,
+          "band_launches": 0,
+          "scored_rows": 9517662,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 25380432,
+              "kept": 9517662,
+              "pairs": 12100120956,
+              "kept_pairs": 3978382716
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      },
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 153,
+          "spectrum_launches": 153,
+          "band_launches": 0,
+          "scored_rows": 10012062,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 26698832,
+              "kept": 10012062,
+              "pairs": 12728668156,
+              "kept_pairs": 4185041916
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      },
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 159,
+          "spectrum_launches": 159,
+          "band_launches": 0,
+          "scored_rows": 10329201,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 27544536,
+              "kept": 10329201,
+              "pairs": 13131857538,
+              "kept_pairs": 4317606018
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      },
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 153,
+          "spectrum_launches": 153,
+          "band_launches": 0,
+          "scored_rows": 9853779,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 26276744,
+              "kept": 9853779,
+              "pairs": 12527437702,
+              "kept_pairs": 4118879622
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      },
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 159,
+          "spectrum_launches": 159,
+          "band_launches": 0,
+          "scored_rows": 10357902,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 27652840,
+              "kept": 10357902,
+              "pairs": 13183491470,
+              "kept_pairs": 4328483214
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      },
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 168,
+          "spectrum_launches": 168,
+          "band_launches": 0,
+          "scored_rows": 10844139,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 28917704,
+              "kept": 10844139,
+              "pairs": 13786515382,
+              "kept_pairs": 4532850102
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      },
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 147,
+          "spectrum_launches": 147,
+          "band_launches": 0,
+          "scored_rows": 9532233,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 25419288,
+              "kept": 9532233,
+              "pairs": 12118645554,
+              "kept_pairs": 3984473394
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      },
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 156,
+          "spectrum_launches": 156,
+          "band_launches": 0,
+          "scored_rows": 10205187,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 27213832,
+              "kept": 10205187,
+              "pairs": 12974194406,
+              "kept_pairs": 4265768166
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      },
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 153,
+          "spectrum_launches": 153,
+          "band_launches": 0,
+          "scored_rows": 9985794,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 26628784,
+              "kept": 9985794,
+              "pairs": 12695272772,
+              "kept_pairs": 4174061892
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      },
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 150,
+          "spectrum_launches": 150,
+          "band_launches": 0,
+          "scored_rows": 9756423,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 26017128,
+              "kept": 9756423,
+              "pairs": 12403665774,
+              "kept_pairs": 4078184814
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      },
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 150,
+          "spectrum_launches": 150,
+          "band_launches": 0,
+          "scored_rows": 9786654,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 26097744,
+              "kept": 9786654,
+              "pairs": 12442099452,
+              "kept_pairs": 4090821372
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      },
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 153,
+          "spectrum_launches": 153,
+          "band_launches": 0,
+          "scored_rows": 9884265,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 26358040,
+              "kept": 9884265,
+              "pairs": 12566195570,
+              "kept_pairs": 4131622770
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      },
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 153,
+          "spectrum_launches": 153,
+          "band_launches": 0,
+          "scored_rows": 9931548,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 26484128,
+              "kept": 9931548,
+              "pairs": 12626308024,
+              "kept_pairs": 4151387064
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      },
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 153,
+          "spectrum_launches": 153,
+          "band_launches": 0,
+          "scored_rows": 9903645,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 26409720,
+              "kept": 9903645,
+              "pairs": 12590834010,
+              "kept_pairs": 4139723610
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      },
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 153,
+          "spectrum_launches": 153,
+          "band_launches": 0,
+          "scored_rows": 10026192,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 26736512,
+              "kept": 10026192,
+              "pairs": 12746632096,
+              "kept_pairs": 4190948256
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      },
+      {
+        "dispatch": {
+          "row_tile": 65536,
+          "min_cells": 1000000,
+          "launches": 162,
+          "spectrum_launches": 162,
+          "band_launches": 0,
+          "scored_rows": 10431831,
+          "refusals": {
+            "empty_population": 5
+          }
+        },
+        "pruning": {
+          "threshold": 1e-08,
+          "photon_block": 512,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 8,
+              "items": 27818216,
+              "kept": 10431831,
+              "pairs": 13262334478,
+              "kept_pairs": 4360505358
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 8
+        }
+      }
+    ],
+    "seed": 104,
+    "histories": 6000,
+    "photon_nodes": 3814,
+    "block_yields": [
+      0.0005012008601684958,
+      0.0005008922812390471,
+      0.0005423522941160502,
+      0.000494325491487322,
+      0.0005134559817373359,
+      0.00046896054080105366,
+      0.0005320212111707518,
+      0.0004803019208903231,
+      0.0004838210789334972,
+      0.00048768714465928314,
+      0.0004651310776419925,
+      0.0004957867432380736,
+      0.00047881621709619125,
+      0.0005925970726501198,
+      0.0005060945550978815,
+      0.00046957745275215623,
+      0.0005312023823402264,
+      0.00047292842544751127,
+      0.0005212031497200888,
+      0.0005079258864170608,
+      0.0004837261833126181,
+      0.0005006315382703637,
+      0.00046568714971491446,
+      0.0005090617477600336
+    ],
+    "mean": 0.000500224516110933,
+    "rse": 0.011961069701921364
+  },
+  "first_count": 3500,
+  "stages": [
+    {
+      "histories": 3500,
+      "repeats": [
+        {
+          "wall_s": 36.76140052592382,
+          "transport_s": 13.2117486060597,
+          "rows": 48339948,
+          "block_seeds": [
+            2663447816,
+            1568669181,
+            471157648,
+            1890173340,
+            269846250,
+            3179110744,
+            2910109411,
+            1380353189,
+            681840302,
+            2841004563,
+            1064417876,
+            879239453,
+            886005317,
+            577215567
+          ],
+          "audits": [
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 171,
+                "spectrum_launches": 171,
+                "band_launches": 0,
+                "scored_rows": 11063394,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 29502384,
+                    "kept": 11063394,
+                    "pairs": 14065261572,
+                    "kept_pairs": 4624498692
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 165,
+                "spectrum_launches": 165,
+                "band_launches": 0,
+                "scored_rows": 10697049,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28525464,
+                    "kept": 10697049,
+                    "pairs": 13599514962,
+                    "kept_pairs": 4471366482
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 150,
+                "spectrum_launches": 150,
+                "band_launches": 0,
+                "scored_rows": 9662682,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 25767152,
+                    "kept": 9662682,
+                    "pairs": 12284489716,
+                    "kept_pairs": 4039001076
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 171,
+                "spectrum_launches": 171,
+                "band_launches": 0,
+                "scored_rows": 11156850,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 29751600,
+                    "kept": 11156850,
+                    "pairs": 14184075300,
+                    "kept_pairs": 4663563300
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 162,
+                "spectrum_launches": 162,
+                "band_launches": 0,
+                "scored_rows": 10465335,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27907560,
+                    "kept": 10465335,
+                    "pairs": 13304929230,
+                    "kept_pairs": 4374510030
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 156,
+                "spectrum_launches": 156,
+                "band_launches": 0,
+                "scored_rows": 10132695,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27020520,
+                    "kept": 10132695,
+                    "pairs": 12882032910,
+                    "kept_pairs": 4235466510
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 153,
+                "spectrum_launches": 153,
+                "band_launches": 0,
+                "scored_rows": 9853161,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26275096,
+                    "kept": 9853161,
+                    "pairs": 12526652018,
+                    "kept_pairs": 4118621298
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 168,
+                "spectrum_launches": 168,
+                "band_launches": 0,
+                "scored_rows": 10890030,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 29040080,
+                    "kept": 10890030,
+                    "pairs": 13844858140,
+                    "kept_pairs": 4552032540
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 153,
+                "spectrum_launches": 153,
+                "band_launches": 0,
+                "scored_rows": 9958389,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26555704,
+                    "kept": 9958389,
+                    "pairs": 12660431882,
+                    "kept_pairs": 4162606602
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 162,
+                "spectrum_launches": 162,
+                "band_launches": 0,
+                "scored_rows": 10562331,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28166216,
+                    "kept": 10562331,
+                    "pairs": 13428243478,
+                    "kept_pairs": 4415054358
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 159,
+                "spectrum_launches": 159,
+                "band_launches": 0,
+                "scored_rows": 10282197,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27419192,
+                    "kept": 10282197,
+                    "pairs": 13072099786,
+                    "kept_pairs": 4297958346
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 153,
+                "spectrum_launches": 153,
+                "band_launches": 0,
+                "scored_rows": 9982125,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26619000,
+                    "kept": 9982125,
+                    "pairs": 12690608250,
+                    "kept_pairs": 4172528250
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 156,
+                "spectrum_launches": 156,
+                "band_launches": 0,
+                "scored_rows": 10054467,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26811912,
+                    "kept": 10054467,
+                    "pairs": 12782579046,
+                    "kept_pairs": 4202767206
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 159,
+                "spectrum_launches": 159,
+                "band_launches": 0,
+                "scored_rows": 10259139,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27357704,
+                    "kept": 10259139,
+                    "pairs": 13042785382,
+                    "kept_pairs": 4288320102
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            }
+          ],
+          "seed": 201,
+          "histories": 3500,
+          "photon_nodes": 3814,
+          "block_yields": [
+            0.0005758406528510298,
+            0.00047165568641150193,
+            0.00047207376058225814,
+            0.0005043930356830111,
+            0.00047582705624374004,
+            0.0005009106847307749,
+            0.00047413007876980504,
+            0.0005453273981426843,
+            0.0004980655547645929,
+            0.0004828889871388793,
+            0.0005475581000830853,
+            0.0004960466092886396,
+            0.0005360682374333249,
+            0.0005059413249620004
+          ],
+          "mean": 0.000506194797648952,
+          "rse": 0.017348912748534995
+        },
+        {
+          "wall_s": 36.69166350318119,
+          "transport_s": 13.214795054402202,
+          "rows": 48004920,
+          "block_seeds": [
+            2151173594,
+            2556417547,
+            2268257885,
+            2405803242,
+            1395888698,
+            4084303578,
+            2921504803,
+            1466582239,
+            4053198502,
+            3273601920,
+            2794799590,
+            107334954,
+            243721442,
+            3422021493
+          ],
+          "audits": [
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 171,
+                "spectrum_launches": 171,
+                "band_launches": 0,
+                "scored_rows": 11049768,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 29466048,
+                    "kept": 11049768,
+                    "pairs": 14047938384,
+                    "kept_pairs": 4618803024
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 165,
+                "spectrum_launches": 165,
+                "band_launches": 0,
+                "scored_rows": 10779453,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28745208,
+                    "kept": 10779453,
+                    "pairs": 13704277914,
+                    "kept_pairs": 4505811354
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 150,
+                "spectrum_launches": 150,
+                "band_launches": 0,
+                "scored_rows": 9698427,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 25862472,
+                    "kept": 9698427,
+                    "pairs": 12329933526,
+                    "kept_pairs": 4053942486
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 156,
+                "spectrum_launches": 156,
+                "band_launches": 0,
+                "scored_rows": 10042716,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26780576,
+                    "kept": 10042716,
+                    "pairs": 12767639608,
+                    "kept_pairs": 4197855288
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 156,
+                "spectrum_launches": 156,
+                "band_launches": 0,
+                "scored_rows": 10158771,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27090056,
+                    "kept": 10158771,
+                    "pairs": 12915184198,
+                    "kept_pairs": 4246366278
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 150,
+                "spectrum_launches": 150,
+                "band_launches": 0,
+                "scored_rows": 9721431,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 25923816,
+                    "kept": 9721431,
+                    "pairs": 12359179278,
+                    "kept_pairs": 4063558158
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 156,
+                "spectrum_launches": 156,
+                "band_launches": 0,
+                "scored_rows": 10176930,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27138480,
+                    "kept": 10176930,
+                    "pairs": 12938270340,
+                    "kept_pairs": 4253956740
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 168,
+                "spectrum_launches": 168,
+                "band_launches": 0,
+                "scored_rows": 10946775,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 29191400,
+                    "kept": 10946775,
+                    "pairs": 13916999950,
+                    "kept_pairs": 4575751950
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 162,
+                "spectrum_launches": 162,
+                "band_launches": 0,
+                "scored_rows": 10484190,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27957840,
+                    "kept": 10484190,
+                    "pairs": 13328900220,
+                    "kept_pairs": 4382391420
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 162,
+                "spectrum_launches": 162,
+                "band_launches": 0,
+                "scored_rows": 10562184,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28165824,
+                    "kept": 10562184,
+                    "pairs": 13428056592,
+                    "kept_pairs": 4414992912
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 153,
+                "spectrum_launches": 153,
+                "band_launches": 0,
+                "scored_rows": 9863643,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26303048,
+                    "kept": 9863643,
+                    "pairs": 12539978134,
+                    "kept_pairs": 4123002774
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 156,
+                "spectrum_launches": 156,
+                "band_launches": 0,
+                "scored_rows": 10185828,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27162208,
+                    "kept": 10185828,
+                    "pairs": 12949582664,
+                    "kept_pairs": 4257676104
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 159,
+                "spectrum_launches": 159,
+                "band_launches": 0,
+                "scored_rows": 10278393,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27409048,
+                    "kept": 10278393,
+                    "pairs": 13067263634,
+                    "kept_pairs": 4296368274
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 156,
+                "spectrum_launches": 156,
+                "band_launches": 0,
+                "scored_rows": 10066251,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26843336,
+                    "kept": 10066251,
+                    "pairs": 12797560438,
+                    "kept_pairs": 4207692918
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            }
+          ],
+          "seed": 202,
+          "histories": 3500,
+          "photon_nodes": 3814,
+          "block_yields": [
+            0.000502784439965969,
+            0.0005408960408052335,
+            0.0005169479577899238,
+            0.0005327099337864671,
+            0.000574607291983254,
+            0.0005167335142582138,
+            0.000549864781505251,
+            0.0005064961540976692,
+            0.0005318319745110035,
+            0.0005029855144041623,
+            0.000486506869112397,
+            0.0005298730352737712,
+            0.00046591150252185145,
+            0.0004891778001157215
+          ],
+          "mean": 0.0005176662007236349,
+          "rse": 0.01461585247235263
+        },
+        {
+          "wall_s": 36.26286679087207,
+          "transport_s": 13.255895060952753,
+          "rows": 47113610,
+          "block_seeds": [
+            4009822779,
+            3705015533,
+            616762927,
+            3825399614,
+            2070411745,
+            221233013,
+            1607622316,
+            836830347,
+            3662804652,
+            2840106454,
+            2388475343,
+            1916695632,
+            31900197,
+            485079592
+          ],
+          "audits": [
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 147,
+                "spectrum_launches": 147,
+                "band_launches": 0,
+                "scored_rows": 9580443,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 25547848,
+                    "kept": 9580443,
+                    "pairs": 12179936534,
+                    "kept_pairs": 4004625174
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 144,
+                "spectrum_launches": 144,
+                "band_launches": 0,
+                "scored_rows": 9362589,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 24966904,
+                    "kept": 9362589,
+                    "pairs": 11902971482,
+                    "kept_pairs": 3913562202
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 159,
+                "spectrum_launches": 159,
+                "band_launches": 0,
+                "scored_rows": 10318245,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27515320,
+                    "kept": 10318245,
+                    "pairs": 13117928810,
+                    "kept_pairs": 4313026410
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 162,
+                "spectrum_launches": 162,
+                "band_launches": 0,
+                "scored_rows": 10499739,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28054616,
+                    "kept": 10499739,
+                    "pairs": 13375038178,
+                    "kept_pairs": 4386941154
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 168,
+                "spectrum_launches": 168,
+                "band_launches": 0,
+                "scored_rows": 10818171,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28848456,
+                    "kept": 10818171,
+                    "pairs": 13753501398,
+                    "kept_pairs": 4521995478
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 150,
+                "spectrum_launches": 150,
+                "band_launches": 0,
+                "scored_rows": 9698223,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 25861928,
+                    "kept": 9698223,
+                    "pairs": 12329674174,
+                    "kept_pairs": 4053857214
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 159,
+                "spectrum_launches": 159,
+                "band_launches": 0,
+                "scored_rows": 10367451,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27646536,
+                    "kept": 10367451,
+                    "pairs": 13180486038,
+                    "kept_pairs": 4333594518
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 168,
+                "spectrum_launches": 168,
+                "band_launches": 0,
+                "scored_rows": 10935009,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 29160024,
+                    "kept": 10935009,
+                    "pairs": 13902041442,
+                    "kept_pairs": 4570833762
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 147,
+                "spectrum_launches": 147,
+                "band_launches": 0,
+                "scored_rows": 9468858,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 25250288,
+                    "kept": 9468858,
+                    "pairs": 12038074804,
+                    "kept_pairs": 3957982644
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 159,
+                "spectrum_launches": 159,
+                "band_launches": 0,
+                "scored_rows": 10276821,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27404856,
+                    "kept": 10276821,
+                    "pairs": 13065265098,
+                    "kept_pairs": 4295711178
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 141,
+                "spectrum_launches": 141,
+                "band_launches": 0,
+                "scored_rows": 9166476,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 24443936,
+                    "kept": 9166476,
+                    "pairs": 11653646488,
+                    "kept_pairs": 3831586968
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 165,
+                "spectrum_launches": 165,
+                "band_launches": 0,
+                "scored_rows": 10728096,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28608256,
+                    "kept": 10728096,
+                    "pairs": 13638986048,
+                    "kept_pairs": 4484344128
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 147,
+                "spectrum_launches": 147,
+                "band_launches": 0,
+                "scored_rows": 9540222,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 25440592,
+                    "kept": 9540222,
+                    "pairs": 12128802236,
+                    "kept_pairs": 3987812796
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 162,
+                "spectrum_launches": 162,
+                "band_launches": 0,
+                "scored_rows": 10559745,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28159320,
+                    "kept": 10559745,
+                    "pairs": 13424955810,
+                    "kept_pairs": 4413973410
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            }
+          ],
+          "seed": 203,
+          "histories": 3500,
+          "photon_nodes": 3814,
+          "block_yields": [
+            0.00044089355058087753,
+            0.0004710173422978561,
+            0.0004393527211132958,
+            0.0005072602278574856,
+            0.0005068516907274675,
+            0.0004293876929396814,
+            0.00058572824166577,
+            0.0005203727601480967,
+            0.0004574978221167752,
+            0.0004957912991738584,
+            0.0004486682193233902,
+            0.0005032043024039826,
+            0.0004765861741899671,
+            0.00048194930379088895
+          ],
+          "mean": 0.0004831829534520995,
+          "rse": 0.022881097638386128
+        }
+      ]
+    },
+    {
+      "histories": 7000,
+      "repeats": [
+        {
+          "wall_s": 72.7836236921139,
+          "transport_s": 26.45360222971067,
+          "rows": 94840201,
+          "block_seeds": [
+            2498309824,
+            3294396918,
+            705781978,
+            1968493495,
+            553368062,
+            1420604487,
+            1040610779,
+            1557338266,
+            3692999868,
+            3596925659,
+            3699444658,
+            413668135,
+            1915854211,
+            2837655699,
+            3882596599,
+            2822583684,
+            933822498,
+            1882937569,
+            1767787361,
+            326704841,
+            90651815,
+            2343948194,
+            888959361,
+            909933028,
+            783083645,
+            1088422649,
+            2093660197,
+            1127228114
+          ],
+          "audits": [
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 159,
+                "spectrum_launches": 159,
+                "band_launches": 0,
+                "scored_rows": 10361058,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27629488,
+                    "kept": 10361058,
+                    "pairs": 13172358404,
+                    "kept_pairs": 4330922244
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 153,
+                "spectrum_launches": 153,
+                "band_launches": 0,
+                "scored_rows": 9948222,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26528592,
+                    "kept": 9948222,
+                    "pairs": 12647506236,
+                    "kept_pairs": 4158356796
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 165,
+                "spectrum_launches": 165,
+                "band_launches": 0,
+                "scored_rows": 10654668,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28412448,
+                    "kept": 10654668,
+                    "pairs": 13545634584,
+                    "kept_pairs": 4453651224
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 159,
+                "spectrum_launches": 159,
+                "band_launches": 0,
+                "scored_rows": 10279404,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27411744,
+                    "kept": 10279404,
+                    "pairs": 13068548952,
+                    "kept_pairs": 4296790872
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 156,
+                "spectrum_launches": 156,
+                "band_launches": 0,
+                "scored_rows": 10055349,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26814264,
+                    "kept": 10055349,
+                    "pairs": 12783700362,
+                    "kept_pairs": 4203135882
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 159,
+                "spectrum_launches": 159,
+                "band_launches": 0,
+                "scored_rows": 10273407,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27395752,
+                    "kept": 10273407,
+                    "pairs": 13060924766,
+                    "kept_pairs": 4294284126
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 159,
+                "spectrum_launches": 159,
+                "band_launches": 0,
+                "scored_rows": 10330272,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27547392,
+                    "kept": 10330272,
+                    "pairs": 13133219136,
+                    "kept_pairs": 4318053696
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 144,
+                "spectrum_launches": 144,
+                "band_launches": 0,
+                "scored_rows": 9367893,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 24981048,
+                    "kept": 9367893,
+                    "pairs": 11909714634,
+                    "kept_pairs": 3915779274
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 168,
+                "spectrum_launches": 168,
+                "band_launches": 0,
+                "scored_rows": 10994634,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 29319024,
+                    "kept": 10994634,
+                    "pairs": 13977844692,
+                    "kept_pairs": 4595757012
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 153,
+                "spectrum_launches": 153,
+                "band_launches": 0,
+                "scored_rows": 9974634,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26599024,
+                    "kept": 9974634,
+                    "pairs": 12681084692,
+                    "kept_pairs": 4169397012
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 168,
+                "spectrum_launches": 168,
+                "band_launches": 0,
+                "scored_rows": 10939638,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 29172368,
+                    "kept": 10939638,
+                    "pairs": 13907926444,
+                    "kept_pairs": 4572768684
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 153,
+                "spectrum_launches": 153,
+                "band_launches": 0,
+                "scored_rows": 9951303,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26536808,
+                    "kept": 9951303,
+                    "pairs": 12651423214,
+                    "kept_pairs": 4159644654
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 150,
+                "spectrum_launches": 150,
+                "band_launches": 0,
+                "scored_rows": 9694173,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 25851128,
+                    "kept": 9694173,
+                    "pairs": 12324525274,
+                    "kept_pairs": 4052164314
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 165,
+                "spectrum_launches": 165,
+                "band_launches": 0,
+                "scored_rows": 10812396,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28833056,
+                    "kept": 10812396,
+                    "pairs": 13746159448,
+                    "kept_pairs": 4519581528
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 153,
+                "spectrum_launches": 153,
+                "band_launches": 0,
+                "scored_rows": 9921618,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26457648,
+                    "kept": 9921618,
+                    "pairs": 12613683684,
+                    "kept_pairs": 4147236324
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 162,
+                "spectrum_launches": 162,
+                "band_launches": 0,
+                "scored_rows": 10458981,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27890616,
+                    "kept": 10458981,
+                    "pairs": 13296851178,
+                    "kept_pairs": 4371854058
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 162,
+                "spectrum_launches": 162,
+                "band_launches": 0,
+                "scored_rows": 10593363,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28248968,
+                    "kept": 10593363,
+                    "pairs": 13467695494,
+                    "kept_pairs": 4428025734
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 156,
+                "spectrum_launches": 156,
+                "band_launches": 0,
+                "scored_rows": 10150200,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27067200,
+                    "kept": 10150200,
+                    "pairs": 12904287600,
+                    "kept_pairs": 4242783600
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 156,
+                "spectrum_launches": 156,
+                "band_launches": 0,
+                "scored_rows": 10093956,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26917216,
+                    "kept": 10093956,
+                    "pairs": 12832782728,
+                    "kept_pairs": 4219273608
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 153,
+                "spectrum_launches": 153,
+                "band_launches": 0,
+                "scored_rows": 9892866,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26380976,
+                    "kept": 9892866,
+                    "pairs": 12577130308,
+                    "kept_pairs": 4135217988
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 150,
+                "spectrum_launches": 150,
+                "band_launches": 0,
+                "scored_rows": 9789819,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26106184,
+                    "kept": 9789819,
+                    "pairs": 12446123222,
+                    "kept_pairs": 4092144342
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 162,
+                "spectrum_launches": 162,
+                "band_launches": 0,
+                "scored_rows": 10425207,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27800552,
+                    "kept": 10425207,
+                    "pairs": 13253913166,
+                    "kept_pairs": 4357736526
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 135,
+                "spectrum_launches": 135,
+                "band_launches": 0,
+                "scored_rows": 8791167,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 23443112,
+                    "kept": 8791167,
+                    "pairs": 11176503646,
+                    "kept_pairs": 3674707806
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 159,
+                "spectrum_launches": 159,
+                "band_launches": 0,
+                "scored_rows": 10236045,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27296120,
+                    "kept": 10236045,
+                    "pairs": 13013425210,
+                    "kept_pairs": 4278666810
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 168,
+                "spectrum_launches": 168,
+                "band_launches": 0,
+                "scored_rows": 10829706,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28879216,
+                    "kept": 10829706,
+                    "pairs": 13768166228,
+                    "kept_pairs": 4526817108
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 153,
+                "spectrum_launches": 153,
+                "band_launches": 0,
+                "scored_rows": 9911241,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26429976,
+                    "kept": 9911241,
+                    "pairs": 12600491058,
+                    "kept_pairs": 4142898738
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 159,
+                "spectrum_launches": 159,
+                "band_launches": 0,
+                "scored_rows": 10307064,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27485504,
+                    "kept": 10307064,
+                    "pairs": 13103714032,
+                    "kept_pairs": 4308352752
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 147,
+                "spectrum_launches": 147,
+                "band_launches": 0,
+                "scored_rows": 9482319,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 25286184,
+                    "kept": 9482319,
+                    "pairs": 12055188222,
+                    "kept_pairs": 3963609342
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            }
+          ],
+          "seed": 204,
+          "histories": 7000,
+          "photon_nodes": 3814,
+          "block_yields": [
+            0.0004974893165206265,
+            0.000471307371244887,
+            0.0004952912585597789,
+            0.0004936679884502766,
+            0.00047694193128702367,
+            0.0005010851575524479,
+            0.0005277902577904299,
+            0.00045261368353213593,
+            0.0005227962982175868,
+            0.0004608211528652831,
+            0.0005633874259997775,
+            0.0005035459162912305,
+            0.0005580171260198412,
+            0.0005003569704530674,
+            0.0004970868567415768,
+            0.0005575387021796753,
+            0.0004911514913946254,
+            0.0005051774366972045,
+            0.000497010019048712,
+            0.0005477990553524347,
+            0.0005167059288231789,
+            0.0005681055638144958,
+            0.0005008797863959919,
+            0.0005711820231103801,
+            0.0004954326707970429,
+            0.0005152502718464477,
+            0.0005599793215821018,
+            0.00048061494362891755
+          ],
+          "mean": 0.0005117509259356135,
+          "rse": 0.012300739358006015
+        },
+        {
+          "wall_s": 73.17399478983134,
+          "transport_s": 26.523980589117855,
+          "rows": 95788700,
+          "block_seeds": [
+            3194825559,
+            3773993479,
+            1121199128,
+            3503956317,
+            851348808,
+            3904088457,
+            2989444913,
+            3968525984,
+            2178785630,
+            3242779263,
+            84203462,
+            2345011496,
+            259364864,
+            2659449200,
+            3421917415,
+            3960224886,
+            2153160846,
+            3255106509,
+            3378375406,
+            3723361210,
+            3597155685,
+            1969178505,
+            3808193653,
+            2702821772,
+            75894579,
+            3126569261,
+            2957980568,
+            3099394229
+          ],
+          "audits": [
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 156,
+                "spectrum_launches": 156,
+                "band_launches": 0,
+                "scored_rows": 10027374,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26739664,
+                    "kept": 10027374,
+                    "pairs": 12748134812,
+                    "kept_pairs": 4191442332
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 150,
+                "spectrum_launches": 150,
+                "band_launches": 0,
+                "scored_rows": 9737187,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 25965832,
+                    "kept": 9737187,
+                    "pairs": 12379210406,
+                    "kept_pairs": 4070144166
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 159,
+                "spectrum_launches": 159,
+                "band_launches": 0,
+                "scored_rows": 10364526,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27638736,
+                    "kept": 10364526,
+                    "pairs": 13176767388,
+                    "kept_pairs": 4332371868
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 162,
+                "spectrum_launches": 162,
+                "band_launches": 0,
+                "scored_rows": 10458777,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27890072,
+                    "kept": 10458777,
+                    "pairs": 13296591826,
+                    "kept_pairs": 4371768786
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 147,
+                "spectrum_launches": 147,
+                "band_launches": 0,
+                "scored_rows": 9583380,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 25555680,
+                    "kept": 9583380,
+                    "pairs": 12183670440,
+                    "kept_pairs": 4005852840
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 150,
+                "spectrum_launches": 150,
+                "band_launches": 0,
+                "scored_rows": 9802125,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26139000,
+                    "kept": 9802125,
+                    "pairs": 12461768250,
+                    "kept_pairs": 4097288250
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 159,
+                "spectrum_launches": 159,
+                "band_launches": 0,
+                "scored_rows": 10283739,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27423304,
+                    "kept": 10283739,
+                    "pairs": 13074060182,
+                    "kept_pairs": 4298602902
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 153,
+                "spectrum_launches": 153,
+                "band_launches": 0,
+                "scored_rows": 9925038,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26466768,
+                    "kept": 9925038,
+                    "pairs": 12618031644,
+                    "kept_pairs": 4148665884
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 162,
+                "spectrum_launches": 162,
+                "band_launches": 0,
+                "scored_rows": 10498920,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27997120,
+                    "kept": 10498920,
+                    "pairs": 13347626960,
+                    "kept_pairs": 4388548560
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 156,
+                "spectrum_launches": 156,
+                "band_launches": 0,
+                "scored_rows": 10176627,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27137672,
+                    "kept": 10176627,
+                    "pairs": 12937885126,
+                    "kept_pairs": 4253830086
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 156,
+                "spectrum_launches": 156,
+                "band_launches": 0,
+                "scored_rows": 10126140,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27003040,
+                    "kept": 10126140,
+                    "pairs": 12873699320,
+                    "kept_pairs": 4232726520
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 162,
+                "spectrum_launches": 162,
+                "band_launches": 0,
+                "scored_rows": 10469445,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27918520,
+                    "kept": 10469445,
+                    "pairs": 13310154410,
+                    "kept_pairs": 4376228010
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 165,
+                "spectrum_launches": 165,
+                "band_launches": 0,
+                "scored_rows": 10670967,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28455912,
+                    "kept": 10670967,
+                    "pairs": 13566356046,
+                    "kept_pairs": 4460464206
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 165,
+                "spectrum_launches": 165,
+                "band_launches": 0,
+                "scored_rows": 10618284,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28315424,
+                    "kept": 10618284,
+                    "pairs": 13499378392,
+                    "kept_pairs": 4438442712
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 159,
+                "spectrum_launches": 159,
+                "band_launches": 0,
+                "scored_rows": 10359996,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27626656,
+                    "kept": 10359996,
+                    "pairs": 13171008248,
+                    "kept_pairs": 4330478328
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 156,
+                "spectrum_launches": 156,
+                "band_launches": 0,
+                "scored_rows": 10155543,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27081448,
+                    "kept": 10155543,
+                    "pairs": 12911080334,
+                    "kept_pairs": 4245016974
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 159,
+                "spectrum_launches": 159,
+                "band_launches": 0,
+                "scored_rows": 10305240,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27480640,
+                    "kept": 10305240,
+                    "pairs": 13101395120,
+                    "kept_pairs": 4307590320
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 168,
+                "spectrum_launches": 168,
+                "band_launches": 0,
+                "scored_rows": 10876332,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 29003552,
+                    "kept": 10876332,
+                    "pairs": 13827443416,
+                    "kept_pairs": 4546306776
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 150,
+                "spectrum_launches": 150,
+                "band_launches": 0,
+                "scored_rows": 9653511,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 25742696,
+                    "kept": 9653511,
+                    "pairs": 12272830318,
+                    "kept_pairs": 4035167598
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 162,
+                "spectrum_launches": 162,
+                "band_launches": 0,
+                "scored_rows": 10582950,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28221200,
+                    "kept": 10582950,
+                    "pairs": 13454457100,
+                    "kept_pairs": 4423673100
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 162,
+                "spectrum_launches": 162,
+                "band_launches": 0,
+                "scored_rows": 10585743,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28228648,
+                    "kept": 10585743,
+                    "pairs": 13458007934,
+                    "kept_pairs": 4424840574
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 159,
+                "spectrum_launches": 159,
+                "band_launches": 0,
+                "scored_rows": 10245579,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27321544,
+                    "kept": 10245579,
+                    "pairs": 13025546102,
+                    "kept_pairs": 4282652022
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 165,
+                "spectrum_launches": 165,
+                "band_launches": 0,
+                "scored_rows": 10787859,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28767624,
+                    "kept": 10787859,
+                    "pairs": 13714964742,
+                    "kept_pairs": 4509325062
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 153,
+                "spectrum_launches": 153,
+                "band_launches": 0,
+                "scored_rows": 9935085,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26493560,
+                    "kept": 9935085,
+                    "pairs": 12630804730,
+                    "kept_pairs": 4152865530
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 156,
+                "spectrum_launches": 156,
+                "band_launches": 0,
+                "scored_rows": 10132575,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27020200,
+                    "kept": 10132575,
+                    "pairs": 12881880350,
+                    "kept_pairs": 4235416350
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 156,
+                "spectrum_launches": 156,
+                "band_launches": 0,
+                "scored_rows": 10068117,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26848312,
+                    "kept": 10068117,
+                    "pairs": 12799932746,
+                    "kept_pairs": 4208472906
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 159,
+                "spectrum_launches": 159,
+                "band_launches": 0,
+                "scored_rows": 10328334,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27542224,
+                    "kept": 10328334,
+                    "pairs": 13130755292,
+                    "kept_pairs": 4317243612
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 162,
+                "spectrum_launches": 162,
+                "band_launches": 0,
+                "scored_rows": 10606707,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28284552,
+                    "kept": 10606707,
+                    "pairs": 13484660166,
+                    "kept_pairs": 4433603526
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            }
+          ],
+          "seed": 205,
+          "histories": 7000,
+          "photon_nodes": 3814,
+          "block_yields": [
+            0.0004957520795947702,
+            0.0005135998883497066,
+            0.0005257164002322801,
+            0.0005148341025385275,
+            0.0005123514902595223,
+            0.0004441069280747432,
+            0.0005150761093196971,
+            0.0005857591381467862,
+            0.00046725056795788976,
+            0.000552565066044448,
+            0.0005152101521750446,
+            0.0004829859154416274,
+            0.0004378044267320509,
+            0.0005215515258298598,
+            0.0004996159142437179,
+            0.0005472407010148905,
+            0.0005277732298979938,
+            0.0004595939870639179,
+            0.0005236399241892832,
+            0.0005285906696638696,
+            0.000490201843255372,
+            0.00043620490823847313,
+            0.0005594766776030074,
+            0.0005011728770125051,
+            0.0005463665173588234,
+            0.0005519309514359226,
+            0.0005622349640886573,
+            0.0005638843927212761
+          ],
+          "mean": 0.0005136604053030237,
+          "rse": 0.014497708383425114
+        },
+        {
+          "wall_s": 72.74487539194524,
+          "transport_s": 26.397497510537505,
+          "rows": 94770968,
+          "block_seeds": [
+            2230026669,
+            2972843838,
+            980421972,
+            3513372605,
+            1387111831,
+            2197165824,
+            287921659,
+            2740503,
+            1584253624,
+            1985140336,
+            458223561,
+            2992999887,
+            2027417592,
+            378432959,
+            494468243,
+            1142053980,
+            1898025377,
+            1291680362,
+            2795902898,
+            4102643424,
+            2876316166,
+            854656683,
+            3216253056,
+            512083974,
+            1365813424,
+            2210864181,
+            2943712647,
+            4260108745
+          ],
+          "audits": [
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 156,
+                "spectrum_launches": 156,
+                "band_launches": 0,
+                "scored_rows": 10177350,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27139600,
+                    "kept": 10177350,
+                    "pairs": 12938804300,
+                    "kept_pairs": 4254132300
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 156,
+                "spectrum_launches": 156,
+                "band_launches": 0,
+                "scored_rows": 10132032,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27018752,
+                    "kept": 10132032,
+                    "pairs": 12881190016,
+                    "kept_pairs": 4235189376
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 159,
+                "spectrum_launches": 159,
+                "band_launches": 0,
+                "scored_rows": 10379736,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27679296,
+                    "kept": 10379736,
+                    "pairs": 13196104368,
+                    "kept_pairs": 4338729648
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 153,
+                "spectrum_launches": 153,
+                "band_launches": 0,
+                "scored_rows": 9962775,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26567400,
+                    "kept": 9962775,
+                    "pairs": 12666007950,
+                    "kept_pairs": 4164439950
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 162,
+                "spectrum_launches": 162,
+                "band_launches": 0,
+                "scored_rows": 10539012,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28104032,
+                    "kept": 10539012,
+                    "pairs": 13398597256,
+                    "kept_pairs": 4405307016
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 156,
+                "spectrum_launches": 156,
+                "band_launches": 0,
+                "scored_rows": 10105257,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26947352,
+                    "kept": 10105257,
+                    "pairs": 12847150066,
+                    "kept_pairs": 4223997426
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 150,
+                "spectrum_launches": 150,
+                "band_launches": 0,
+                "scored_rows": 9773244,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26061984,
+                    "kept": 9773244,
+                    "pairs": 12425050872,
+                    "kept_pairs": 4085215992
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 156,
+                "spectrum_launches": 156,
+                "band_launches": 0,
+                "scored_rows": 10066575,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26844200,
+                    "kept": 10066575,
+                    "pairs": 12797972350,
+                    "kept_pairs": 4207828350
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 156,
+                "spectrum_launches": 156,
+                "band_launches": 0,
+                "scored_rows": 10142952,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27047872,
+                    "kept": 10142952,
+                    "pairs": 12895072976,
+                    "kept_pairs": 4239753936
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 156,
+                "spectrum_launches": 156,
+                "band_launches": 0,
+                "scored_rows": 10082685,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26887160,
+                    "kept": 10082685,
+                    "pairs": 12818453530,
+                    "kept_pairs": 4214562330
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 144,
+                "spectrum_launches": 144,
+                "band_launches": 0,
+                "scored_rows": 9385284,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 25027424,
+                    "kept": 9385284,
+                    "pairs": 11931824392,
+                    "kept_pairs": 3923048712
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 162,
+                "spectrum_launches": 162,
+                "band_launches": 0,
+                "scored_rows": 10520337,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28054232,
+                    "kept": 10520337,
+                    "pairs": 13374855106,
+                    "kept_pairs": 4397500866
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 156,
+                "spectrum_launches": 156,
+                "band_launches": 0,
+                "scored_rows": 10042713,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26780568,
+                    "kept": 10042713,
+                    "pairs": 12767635794,
+                    "kept_pairs": 4197854034
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 150,
+                "spectrum_launches": 150,
+                "band_launches": 0,
+                "scored_rows": 9670218,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 25787248,
+                    "kept": 9670218,
+                    "pairs": 12294070484,
+                    "kept_pairs": 4042151124
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 165,
+                "spectrum_launches": 165,
+                "band_launches": 0,
+                "scored_rows": 10631820,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28351520,
+                    "kept": 10631820,
+                    "pairs": 13516587160,
+                    "kept_pairs": 4444100760
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 162,
+                "spectrum_launches": 162,
+                "band_launches": 0,
+                "scored_rows": 10449501,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27865336,
+                    "kept": 10449501,
+                    "pairs": 13284798938,
+                    "kept_pairs": 4367891418
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 165,
+                "spectrum_launches": 165,
+                "band_launches": 0,
+                "scored_rows": 10754583,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28678888,
+                    "kept": 10754583,
+                    "pairs": 13672659854,
+                    "kept_pairs": 4495415694
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 162,
+                "spectrum_launches": 162,
+                "band_launches": 0,
+                "scored_rows": 10486824,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27964864,
+                    "kept": 10486824,
+                    "pairs": 13332248912,
+                    "kept_pairs": 4383492432
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 150,
+                "spectrum_launches": 150,
+                "band_launches": 0,
+                "scored_rows": 9654831,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 25746216,
+                    "kept": 9654831,
+                    "pairs": 12274508478,
+                    "kept_pairs": 4035719358
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 153,
+                "spectrum_launches": 153,
+                "band_launches": 0,
+                "scored_rows": 9892227,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26379272,
+                    "kept": 9892227,
+                    "pairs": 12576317926,
+                    "kept_pairs": 4134950886
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 159,
+                "spectrum_launches": 159,
+                "band_launches": 0,
+                "scored_rows": 10304985,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27479960,
+                    "kept": 10304985,
+                    "pairs": 13101070930,
+                    "kept_pairs": 4307483730
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 162,
+                "spectrum_launches": 162,
+                "band_launches": 0,
+                "scored_rows": 10509123,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28024328,
+                    "kept": 10509123,
+                    "pairs": 13360598374,
+                    "kept_pairs": 4392813414
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 159,
+                "spectrum_launches": 159,
+                "band_launches": 0,
+                "scored_rows": 10236339,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27296904,
+                    "kept": 10236339,
+                    "pairs": 13013798982,
+                    "kept_pairs": 4278789702
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 144,
+                "spectrum_launches": 144,
+                "band_launches": 0,
+                "scored_rows": 9292593,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 24780248,
+                    "kept": 9292593,
+                    "pairs": 11813983234,
+                    "kept_pairs": 3884303874
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 153,
+                "spectrum_launches": 153,
+                "band_launches": 0,
+                "scored_rows": 9930864,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 26482304,
+                    "kept": 9930864,
+                    "pairs": 12625438432,
+                    "kept_pairs": 4151101152
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 162,
+                "spectrum_launches": 162,
+                "band_launches": 0,
+                "scored_rows": 10611027,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 28296072,
+                    "kept": 10611027,
+                    "pairs": 13490152326,
+                    "kept_pairs": 4435409286
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 159,
+                "spectrum_launches": 159,
+                "band_launches": 0,
+                "scored_rows": 10253844,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27343584,
+                    "kept": 10253844,
+                    "pairs": 13036053672,
+                    "kept_pairs": 4286106792
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            },
+            {
+              "dispatch": {
+                "row_tile": 65536,
+                "min_cells": 1000000,
+                "launches": 159,
+                "spectrum_launches": 159,
+                "band_launches": 0,
+                "scored_rows": 10324173,
+                "refusals": {
+                  "empty_population": 5
+                }
+              },
+              "pruning": {
+                "threshold": 1e-08,
+                "photon_block": 512,
+                "characteristic_group": null,
+                "route": "bremslib",
+                "counts": {
+                  "brem": {
+                    "calls": 8,
+                    "items": 27531128,
+                    "kept": 10324173,
+                    "pairs": 13125465274,
+                    "kept_pairs": 4315504314
+                  }
+                },
+                "bypasses": {},
+                "dielectric_brem_calls": 8
+              }
+            }
+          ],
+          "seed": 206,
+          "histories": 7000,
+          "photon_nodes": 3814,
+          "block_yields": [
+            0.0004844032003572113,
+            0.0005159516739532661,
+            0.0005422535032057225,
+            0.00047617471906407407,
+            0.0004770519656526482,
+            0.0005201114089801528,
+            0.0004759875270307378,
+            0.0005225420113783859,
+            0.000494656578679633,
+            0.0005353087641599121,
+            0.0005255863140161057,
+            0.0005053231273056627,
+            0.000506817155461722,
+            0.00045599037129568574,
+            0.0005133694999821457,
+            0.0004978565486393208,
+            0.0005567134222386161,
+            0.0004972183240961565,
+            0.0005066193293349415,
+            0.00047116818943436696,
+            0.00045783414447520736,
+            0.0005145432803145282,
+            0.0005372768228330678,
+            0.0005266265631630442,
+            0.0005425211959490244,
+            0.0005247477110129552,
+            0.0005570120289159127,
+            0.000513339645799825
+          ],
+          "mean": 0.0005091073223832155,
+          "rse": 0.01027941617725802
+        }
+      ]
+    }
+  ],
+  "status": "met"
+}

@@ -1,0 +1,269 @@
+{
+  "jobs": [
+    14474,
+    14475,
+    16066,
+    16484
+  ],
+  "target_rse": 0.02,
+  "scenes": [
+    {
+      "id": "si-300keV-100um",
+      "material": "Si",
+      "energy_keV": 300,
+      "thickness_um": 100,
+      "arms": {
+        "Geant4 SS": {
+          "status": "over-budget",
+          "histories": 113484800,
+          "largest_measured": {
+            "histories": 18157568,
+            "runs": [
+              {
+                "seed": 105,
+                "job": 14474,
+                "rse": 0.036225418656274,
+                "warm_seconds": 527.373824,
+                "record_sha256": "b55382f31488c07f59eb3b97530921c715c58592b5300cc73c9f746813d1bd3c"
+              },
+              {
+                "seed": 106,
+                "job": 14475,
+                "rse": 0.036735169336515786,
+                "warm_seconds": 527.012203,
+                "record_sha256": "f678a144d8b63110b32642d08ad6ced5dfa58b52dd8ea6ef92a3b28179c87e28"
+              },
+              {
+                "seed": 107,
+                "job": 16066,
+                "rse": 0.035668047712952636,
+                "warm_seconds": 530.163512,
+                "record_sha256": "ba9ceb198ca07fc346428ce3a6a742a0173f5fd8c35fd9c8116ac120c8feeb09"
+              }
+            ]
+          }
+        },
+        "PyRITE": {
+          "status": "met",
+          "histories": 4666,
+          "seeds": [
+            107,
+            108,
+            109
+          ],
+          "T_s": [
+            0.7714635110460222,
+            0.7445190101861954,
+            0.7643993678502738
+          ],
+          "worst_rse": 0.01902527794502441
+        }
+      }
+    },
+    {
+      "id": "w-300keV-10um",
+      "material": "W",
+      "energy_keV": 300,
+      "thickness_um": 10,
+      "arms": {
+        "Geant4 SS": {
+          "status": "met",
+          "histories": 10097576,
+          "seeds": [
+            105,
+            106,
+            107
+          ],
+          "T_s": [
+            368.119234,
+            367.704058,
+            366.856934
+          ],
+          "worst_rse": 0.0192674147737097
+        },
+        "PyRITE": {
+          "status": "met",
+          "histories": 2748,
+          "seeds": [
+            107,
+            108,
+            109
+          ],
+          "T_s": [
+            0.9249116922728717,
+            1.020595997106284,
+            0.9839305868372321
+          ],
+          "worst_rse": 0.019228071445984544
+        }
+      }
+    },
+    {
+      "id": "si-1MeV-1mm",
+      "material": "Si",
+      "energy_keV": 1000,
+      "thickness_um": 1000,
+      "arms": {
+        "Geant4 SS": {
+          "status": "met",
+          "histories": 6388051,
+          "seeds": [
+            105,
+            106,
+            107
+          ],
+          "T_s": [
+            1295.966443,
+            1288.401013,
+            1299.440516
+          ],
+          "worst_rse": 0.01960376023946413
+        },
+        "PyRITE": {
+          "status": "met",
+          "histories": 3969,
+          "seeds": [
+            107,
+            108,
+            109
+          ],
+          "T_s": [
+            4.501659981906414,
+            4.868383259046823,
+            4.91429169010371
+          ],
+          "worst_rse": 0.019426663340504472
+        }
+      }
+    },
+    {
+      "id": "w-1MeV-100um",
+      "material": "W",
+      "energy_keV": 1000,
+      "thickness_um": 100,
+      "arms": {
+        "Geant4 SS": {
+          "status": "met",
+          "histories": 1056189,
+          "seeds": [
+            105,
+            106,
+            107
+          ],
+          "T_s": [
+            280.328027,
+            277.718592,
+            278.90919
+          ],
+          "worst_rse": 0.01908270208306357
+        },
+        "PyRITE": {
+          "status": "met",
+          "histories": 2116,
+          "seeds": [
+            107,
+            108,
+            109
+          ],
+          "T_s": [
+            5.786548567004502,
+            5.294809738639742,
+            5.57818786194548
+          ],
+          "worst_rse": 0.019147734699871223
+        }
+      }
+    },
+    {
+      "id": "si-3MeV-1mm",
+      "material": "Si",
+      "energy_keV": 3000,
+      "thickness_um": 1000,
+      "arms": {
+        "Geant4 SS": {
+          "status": "over-budget",
+          "histories": 39766323,
+          "largest_measured": {
+            "histories": 6362612,
+            "runs": [
+              {
+                "seed": 105,
+                "job": 14474,
+                "rse": 0.0468258455515782,
+                "warm_seconds": 598.573676,
+                "record_sha256": "ab32cb4f2a533fd804c153d2ce38350b51760d2d27c5082513bb0d6da5517fdf"
+              },
+              {
+                "seed": 106,
+                "job": 14475,
+                "rse": 0.04698062983487996,
+                "warm_seconds": 599.878471,
+                "record_sha256": "7d51a004cf2999a689f0810d339ece9b0153509fcdb89a6a28c045da3b84e53e"
+              },
+              {
+                "seed": 107,
+                "job": 16066,
+                "rse": 0.046124446223034306,
+                "warm_seconds": 608.324026,
+                "record_sha256": "f4f066e74eca7e6e8b4565749e2a8117537b6a5ec535c31c7de50467fc1e4bf7"
+              }
+            ]
+          }
+        },
+        "PyRITE": {
+          "status": "met",
+          "histories": 328495,
+          "seeds": [
+            107,
+            108,
+            109
+          ],
+          "T_s": [
+            285.47235907195136,
+            281.40485582500696,
+            276.26794237829745
+          ],
+          "worst_rse": 0.019931947465253765
+        }
+      }
+    },
+    {
+      "id": "w-3MeV-100um",
+      "material": "W",
+      "energy_keV": 3000,
+      "thickness_um": 100,
+      "arms": {
+        "Geant4 SS": {
+          "status": "met",
+          "histories": 1951284,
+          "seeds": [
+            105,
+            106,
+            107
+          ],
+          "T_s": [
+            273.984195,
+            272.466711,
+            272.019901
+          ],
+          "worst_rse": 0.019193676173048173
+        },
+        "PyRITE": {
+          "status": "met",
+          "histories": 42951,
+          "seeds": [
+            107,
+            108,
+            109
+          ],
+          "T_s": [
+            61.581242757849395,
+            62.837242789100856,
+            62.939054742921144
+          ],
+          "worst_rse": 0.019273153562861363
+        }
+      }
+    }
+  ]
+}

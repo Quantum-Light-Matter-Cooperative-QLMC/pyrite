@@ -1,0 +1,2 @@
+             JOBID PARTITION     NAME     USER ST       TIME  NODES NODELIST(REASON)
+             16647       gpu fig2-ful  aamador  R       0:01      1 DESKTOP-QNIHO3D

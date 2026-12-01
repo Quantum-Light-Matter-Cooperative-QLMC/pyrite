@@ -1,0 +1,417 @@
+{
+  "mode": "escape",
+  "metadata": {
+    "revision": "6975189d6d136d2a4f9cb426eb989eb620504f08",
+    "case_key": "46219c4d3e1382ee67cd0a5962a84b77fcae77f7634665528ad18aa487df8470",
+    "settings": {
+      "route": "bremslib",
+      "material": "tungsten",
+      "energy": 1000.0,
+      "thickness": 10000000.0,
+      "tilt": 10.0,
+      "azimuth": 100.0,
+      "primaries": 128,
+      "seed": 11,
+      "inelastic_model": "shell-soft-hard",
+      "reps": 3,
+      "threshold": 1e-08,
+      "photon_block": 1024,
+      "characteristic_group": null
+    },
+    "rows": 2274242,
+    "photon_nodes": 3814,
+    "transport_and_grid_seconds": 2.4116750257089734,
+    "backend": "cuda",
+    "precision": "float64",
+    "radiative_model": "bremslib-soft-hard"
+  },
+  "arms": [
+    {
+      "name": "pruned",
+      "rep": 0,
+      "reference": {
+        "seconds": 3.3095810650847852,
+        "memory_before": {
+          "device_free_bytes": 11420041216,
+          "device_total_bytes": 17094475776,
+          "pool_used_bytes": 420398592,
+          "pool_total_bytes": 4159584256
+        },
+        "memory_after": {
+          "device_free_bytes": 11420041216,
+          "device_total_bytes": 17094475776,
+          "pool_used_bytes": 420398592,
+          "pool_total_bytes": 4159584256
+        },
+        "diagnostics_before": null,
+        "diagnostics_after": null,
+        "audit": {
+          "fp64_dispatch": {
+            "row_tile": 65536,
+            "min_cells": 1000000,
+            "launches": 35,
+            "spectrum_launches": 35,
+            "band_launches": 0,
+            "scored_rows": 2274355,
+            "refusals": {}
+          }
+        }
+      },
+      "candidate": {
+        "seconds": 1.7104725460521877,
+        "memory_before": {
+          "device_free_bytes": 11420041216,
+          "device_total_bytes": 17094475776,
+          "pool_used_bytes": 420398592,
+          "pool_total_bytes": 4159584256
+        },
+        "memory_after": {
+          "device_free_bytes": 11420041216,
+          "device_total_bytes": 17094475776,
+          "pool_used_bytes": 420398592,
+          "pool_total_bytes": 4159584256
+        },
+        "diagnostics_before": null,
+        "diagnostics_after": null,
+        "audit": {
+          "threshold": 1e-08,
+          "photon_block": 1024,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 4,
+              "items": 9097420,
+              "kept": 4600495,
+              "pairs": 8674389970,
+              "kept_pairs": 4069538770
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 4,
+          "fp64_dispatch": {
+            "row_tile": 65536,
+            "min_cells": 1000000,
+            "launches": 72,
+            "spectrum_launches": 72,
+            "band_launches": 0,
+            "scored_rows": 4600495,
+            "refusals": {}
+          }
+        }
+      },
+      "errors": {
+        "max_abs": 7.832139260635758e-18,
+        "peak_normalized_abs": 1.2917602870391622e-09,
+        "relative_l1": 1.7440492516630027e-11,
+        "max_relative_above_0.001_peak": 1.660654974313762e-08,
+        "max_relative_above_1e-06_peak": 1.660654974313762e-08,
+        "max_relative_above_1e-09_peak": 1.660654974313762e-08,
+        "integrated": {
+          "reference": 0.00251618206825676,
+          "candidate": 0.0025161820682552648
+        },
+        "peak": {
+          "reference_eV": 257808.1794627574,
+          "candidate_eV": 257808.1794627574,
+          "reference_height": 6.06315222663159e-09,
+          "candidate_height": 6.06315222663159e-09
+        },
+        "bands": {
+          "0-1000 eV": {
+            "reference": 7.735972681912486e-08,
+            "candidate": 7.735972681483578e-08
+          },
+          "1000-5000 eV": {
+            "reference": 4.700859301401069e-07,
+            "candidate": 4.7008593013320896e-07
+          },
+          "5000-10000 eV": {
+            "reference": 1.518773011091673e-06,
+            "candidate": 1.5187730106347143e-06
+          },
+          "10000-20000 eV": {
+            "reference": 2.3220993209476336e-06,
+            "candidate": 2.322099319920155e-06
+          },
+          "20000-40000 eV": {
+            "reference": 1.495106786922031e-05,
+            "candidate": 1.495106786922031e-05
+          },
+          "40000-100000 eV": {
+            "reference": 0.0001328164801711167,
+            "candidate": 0.0001328164801711167
+          },
+          "100000-1e+06 eV": {
+            "reference": 0.0023640259135064377,
+            "candidate": 0.0023640259135064377
+          },
+          "1e+06-1e+07 eV": {
+            "reference": 2.887209866960917e-10,
+            "candidate": 2.887209866960917e-10
+          }
+        }
+      }
+    },
+    {
+      "name": "pruned",
+      "rep": 1,
+      "reference": {
+        "seconds": 3.3104428499937057,
+        "memory_before": {
+          "device_free_bytes": 11420041216,
+          "device_total_bytes": 17094475776,
+          "pool_used_bytes": 420398592,
+          "pool_total_bytes": 4159584256
+        },
+        "memory_after": {
+          "device_free_bytes": 11420041216,
+          "device_total_bytes": 17094475776,
+          "pool_used_bytes": 420398592,
+          "pool_total_bytes": 4159584256
+        },
+        "diagnostics_before": null,
+        "diagnostics_after": null,
+        "audit": {
+          "fp64_dispatch": {
+            "row_tile": 65536,
+            "min_cells": 1000000,
+            "launches": 35,
+            "spectrum_launches": 35,
+            "band_launches": 0,
+            "scored_rows": 2274355,
+            "refusals": {}
+          }
+        }
+      },
+      "candidate": {
+        "seconds": 1.7043348369188607,
+        "memory_before": {
+          "device_free_bytes": 11420041216,
+          "device_total_bytes": 17094475776,
+          "pool_used_bytes": 420398592,
+          "pool_total_bytes": 4159584256
+        },
+        "memory_after": {
+          "device_free_bytes": 11420041216,
+          "device_total_bytes": 17094475776,
+          "pool_used_bytes": 420398592,
+          "pool_total_bytes": 4159584256
+        },
+        "diagnostics_before": null,
+        "diagnostics_after": null,
+        "audit": {
+          "threshold": 1e-08,
+          "photon_block": 1024,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 4,
+              "items": 9097420,
+              "kept": 4600495,
+              "pairs": 8674389970,
+              "kept_pairs": 4069538770
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 4,
+          "fp64_dispatch": {
+            "row_tile": 65536,
+            "min_cells": 1000000,
+            "launches": 72,
+            "spectrum_launches": 72,
+            "band_launches": 0,
+            "scored_rows": 4600495,
+            "refusals": {}
+          }
+        }
+      },
+      "errors": {
+        "max_abs": 7.832139260635758e-18,
+        "peak_normalized_abs": 1.2917602870391622e-09,
+        "relative_l1": 1.7440492516630027e-11,
+        "max_relative_above_0.001_peak": 1.660654974313762e-08,
+        "max_relative_above_1e-06_peak": 1.660654974313762e-08,
+        "max_relative_above_1e-09_peak": 1.660654974313762e-08,
+        "integrated": {
+          "reference": 0.00251618206825676,
+          "candidate": 0.0025161820682552648
+        },
+        "peak": {
+          "reference_eV": 257808.1794627574,
+          "candidate_eV": 257808.1794627574,
+          "reference_height": 6.06315222663159e-09,
+          "candidate_height": 6.06315222663159e-09
+        },
+        "bands": {
+          "0-1000 eV": {
+            "reference": 7.735972681912486e-08,
+            "candidate": 7.735972681483578e-08
+          },
+          "1000-5000 eV": {
+            "reference": 4.700859301401069e-07,
+            "candidate": 4.7008593013320896e-07
+          },
+          "5000-10000 eV": {
+            "reference": 1.518773011091673e-06,
+            "candidate": 1.5187730106347143e-06
+          },
+          "10000-20000 eV": {
+            "reference": 2.3220993209476336e-06,
+            "candidate": 2.322099319920155e-06
+          },
+          "20000-40000 eV": {
+            "reference": 1.495106786922031e-05,
+            "candidate": 1.495106786922031e-05
+          },
+          "40000-100000 eV": {
+            "reference": 0.0001328164801711167,
+            "candidate": 0.0001328164801711167
+          },
+          "100000-1e+06 eV": {
+            "reference": 0.0023640259135064377,
+            "candidate": 0.0023640259135064377
+          },
+          "1e+06-1e+07 eV": {
+            "reference": 2.887209866960917e-10,
+            "candidate": 2.887209866960917e-10
+          }
+        }
+      }
+    },
+    {
+      "name": "pruned",
+      "rep": 2,
+      "reference": {
+        "seconds": 3.307248012162745,
+        "memory_before": {
+          "device_free_bytes": 11420041216,
+          "device_total_bytes": 17094475776,
+          "pool_used_bytes": 420398592,
+          "pool_total_bytes": 4159584256
+        },
+        "memory_after": {
+          "device_free_bytes": 11420041216,
+          "device_total_bytes": 17094475776,
+          "pool_used_bytes": 420398592,
+          "pool_total_bytes": 4159584256
+        },
+        "diagnostics_before": null,
+        "diagnostics_after": null,
+        "audit": {
+          "fp64_dispatch": {
+            "row_tile": 65536,
+            "min_cells": 1000000,
+            "launches": 35,
+            "spectrum_launches": 35,
+            "band_launches": 0,
+            "scored_rows": 2274355,
+            "refusals": {}
+          }
+        }
+      },
+      "candidate": {
+        "seconds": 1.7060501691885293,
+        "memory_before": {
+          "device_free_bytes": 11420041216,
+          "device_total_bytes": 17094475776,
+          "pool_used_bytes": 420398592,
+          "pool_total_bytes": 4159584256
+        },
+        "memory_after": {
+          "device_free_bytes": 11420041216,
+          "device_total_bytes": 17094475776,
+          "pool_used_bytes": 420398592,
+          "pool_total_bytes": 4159584256
+        },
+        "diagnostics_before": null,
+        "diagnostics_after": null,
+        "audit": {
+          "threshold": 1e-08,
+          "photon_block": 1024,
+          "characteristic_group": null,
+          "route": "bremslib",
+          "counts": {
+            "brem": {
+              "calls": 4,
+              "items": 9097420,
+              "kept": 4600495,
+              "pairs": 8674389970,
+              "kept_pairs": 4069538770
+            }
+          },
+          "bypasses": {},
+          "dielectric_brem_calls": 4,
+          "fp64_dispatch": {
+            "row_tile": 65536,
+            "min_cells": 1000000,
+            "launches": 72,
+            "spectrum_launches": 72,
+            "band_launches": 0,
+            "scored_rows": 4600495,
+            "refusals": {}
+          }
+        }
+      },
+      "errors": {
+        "max_abs": 7.832139260635758e-18,
+        "peak_normalized_abs": 1.2917602870391622e-09,
+        "relative_l1": 1.7440492516630027e-11,
+        "max_relative_above_0.001_peak": 1.660654974313762e-08,
+        "max_relative_above_1e-06_peak": 1.660654974313762e-08,
+        "max_relative_above_1e-09_peak": 1.660654974313762e-08,
+        "integrated": {
+          "reference": 0.00251618206825676,
+          "candidate": 0.0025161820682552648
+        },
+        "peak": {
+          "reference_eV": 257808.1794627574,
+          "candidate_eV": 257808.1794627574,
+          "reference_height": 6.06315222663159e-09,
+          "candidate_height": 6.06315222663159e-09
+        },
+        "bands": {
+          "0-1000 eV": {
+            "reference": 7.735972681912486e-08,
+            "candidate": 7.735972681483578e-08
+          },
+          "1000-5000 eV": {
+            "reference": 4.700859301401069e-07,
+            "candidate": 4.7008593013320896e-07
+          },
+          "5000-10000 eV": {
+            "reference": 1.518773011091673e-06,
+            "candidate": 1.5187730106347143e-06
+          },
+          "10000-20000 eV": {
+            "reference": 2.3220993209476336e-06,
+            "candidate": 2.322099319920155e-06
+          },
+          "20000-40000 eV": {
+            "reference": 1.495106786922031e-05,
+            "candidate": 1.495106786922031e-05
+          },
+          "40000-100000 eV": {
+            "reference": 0.0001328164801711167,
+            "candidate": 0.0001328164801711167
+          },
+          "100000-1e+06 eV": {
+            "reference": 0.0023640259135064377,
+            "candidate": 0.0023640259135064377
+          },
+          "1e+06-1e+07 eV": {
+            "reference": 2.887209866960917e-10,
+            "candidate": 2.887209866960917e-10
+          }
+        }
+      }
+    }
+  ],
+  "policy": {
+    "model": "additive-escape-pruning-v1",
+    "threshold": 1e-08,
+    "photon_block": 1024,
+    "characteristic_group": null
+  }
+}

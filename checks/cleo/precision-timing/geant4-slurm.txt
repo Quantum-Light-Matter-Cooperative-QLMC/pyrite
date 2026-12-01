@@ -1,0 +1,7 @@
+JobID|State|AllocCPUS|Elapsed|ExitCode|NodeList
+14474|COMPLETED|16|01:43:18|0:0|qlmc-queen
+14474.batch|COMPLETED|16|01:43:18|0:0|qlmc-queen
+14475|COMPLETED|16|01:43:35|0:0|qlmc-queen
+14475.batch|COMPLETED|16|01:43:35|0:0|qlmc-queen
+16066|COMPLETED|16|01:48:05|0:0|qlmc-queen
+16066.batch|COMPLETED|16|01:48:05|0:0|qlmc-queen
