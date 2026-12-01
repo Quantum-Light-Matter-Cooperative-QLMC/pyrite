@@ -80,11 +80,14 @@ def _lines_equal(reference, candidate):
 
 
 def joined(case, pruned_case, args, synchronize):
+    from score_qualification_1567_1568 import realized_transport
+
     from pyrite.montecarlo import runner
 
     transport, transport_s = _timed(
         lambda: runner._transport_case(case, transport_core=args.core), synchronize
     )
+    adaptive = realized_transport(transport)
     runner._spectrum_case(case, transport)  # warm
     runner._spectrum_case(pruned_case, transport)
     times = {"analog": [], "pruned": []}
@@ -99,6 +102,8 @@ def joined(case, pruned_case, args, synchronize):
     grid = _host(outputs["analog"]["E_grid_brem"])
     return {
         "transport_seconds": transport_s,
+        "adaptive_sampling": adaptive,
+        "realized_primaries": {k: int(transport[k]) for k in ("Ne_lines", "Ne_brem")},
         "rows": int(transport["segs"]["L_ang"].size),
         "brem_nodes": int(grid.size),
         "spectrum_seconds": times,
@@ -166,6 +171,12 @@ def main():
     parser.add_argument("--core", default="per-electron")
     parser.add_argument("--block", type=int, default=8, help="streamed electrons per block")
     parser.add_argument("--no-streamed", action="store_true")
+    parser.add_argument(
+        "--adaptive",
+        metavar="POLICY",
+        help="adaptive stopping Precision as JSON text or a JSON file; max_histories "
+        "defaults to --primaries; joined arms only (implies --no-streamed)",
+    )
     parser.add_argument("--floor", type=float, default=1e-9, help="relative-error floor / peak")
     parser.add_argument(
         "--edge", type=float, action="append", default=[], help="absorption edge, keV"
@@ -176,6 +187,8 @@ def main():
     args = parser.parse_args()
     if min(args.reps, args.primaries, args.block) < 1:
         parser.error("reps, primaries and block must be positive")
+    if args.adaptive is not None:
+        args.no_streamed = True  # live streamed blocks do not consume a frozen adaptive population
 
     from pyrite._absorption_pruning import AbsorptionPruning
     from pyrite._backend import REAL, xp
@@ -198,6 +211,9 @@ def main():
             straggling=False if args.inelastic_model == "continuous" else None,
         )
     )
+    from score_qualification_1567_1568 import adaptive_case
+
+    case = adaptive_case(case, args.adaptive, args.primaries)
     policy = AbsorptionPruning(threshold=args.threshold)
     pruned_case = {**case, "absorption_pruning": policy.to_dict()}
     gpu = xp.__name__ == "cupy"
