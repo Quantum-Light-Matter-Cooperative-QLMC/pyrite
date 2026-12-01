@@ -206,6 +206,24 @@ def test_run_provenance_records_git_state_in_repo_and_null_outside(monkeypatch, 
         api.source_git_state.cache_clear()
 
 
+def test_run_provenance_records_continuum_scoring_controls(monkeypatch) -> None:
+    from pyrite import api
+    from tests.helpers.physics_baseline import resolved_baseline
+
+    case = resolved_baseline("legacy")["case"]
+    monkeypatch.setattr(api, "case_kinematic_validity", lambda _case: {})
+    monkeypatch.setattr(api, "case_bremsstrahlung_marker", lambda _case: "x")
+    monkeypatch.delenv("PYRITE_BREM_FP64_FUSED", raising=False)
+    monkeypatch.delenv("PYRITE_BREM_ZERO_SHARE", raising=False)
+    defaults = api.run_provenance(case, None)["continuum_scoring"]
+    assert defaults == {"brem_fp64_fused": "auto", "brem_zero_share": True}
+
+    monkeypatch.setenv("PYRITE_BREM_FP64_FUSED", "portable")
+    monkeypatch.setenv("PYRITE_BREM_ZERO_SHARE", "0")
+    opted_out = api.run_provenance(case, None)["continuum_scoring"]
+    assert opted_out == {"brem_fp64_fused": "portable", "brem_zero_share": False}
+
+
 @pytest.mark.parametrize(
     "overrides",
     [{"target": object()}, {"detector": pr.Detector()}, {"filters": ()}, {"acquisition": object()}],

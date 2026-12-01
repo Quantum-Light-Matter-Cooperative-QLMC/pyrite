@@ -19,6 +19,8 @@ _OBSERVE: ContextVar[dict | None] = ContextVar("brem_fp64_fused_observe", defaul
 _ROW_TILE = 65536
 _THREADS = 128
 _MIN_CELLS = 1_000_000
+#: ``PYRITE_BREM_FP64_FUSED`` values; ``auto`` (the default) dispatches eligible calls.
+FUSED_MODES = ("auto", "portable")
 
 
 def _new_stats(row_tile, min_cells):
@@ -39,11 +41,26 @@ def fp64_fused_observe():
         _OBSERVE.reset(token)
 
 
+def continuum_scoring_provenance():
+    """Requested continuum execution policy, for run provenance (#1574).
+
+    Records the process controls, not per-call dispatch: fusion still applies
+    only to covered FP64 CuPy BremsLib calls above the workload thresholds.
+    Neither control enters case identity; see the configuration inventory.
+    """
+    from ._selection_zero_share import zero_share_enabled
+
+    return {
+        "brem_fp64_fused": os.environ.get("PYRITE_BREM_FP64_FUSED", "auto"),
+        "brem_zero_share": zero_share_enabled(),
+    }
+
+
 def _production_stats():
     mode = os.environ.get("PYRITE_BREM_FP64_FUSED", "auto")
     if mode == "portable":
         return None
-    if mode != "auto":
+    if mode not in FUSED_MODES:
         raise ValueError("PYRITE_BREM_FP64_FUSED must be auto or portable")
     stats = _OBSERVE.get()
     return _new_stats(_ROW_TILE, _MIN_CELLS) if stats is None else stats

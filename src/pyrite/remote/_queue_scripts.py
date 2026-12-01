@@ -40,6 +40,8 @@ _FORWARDED_ENV = (
     "PYRITE_MC_MIN_CHUNK",
     "PYRITE_MC_CHARACTERISTIC_CHUNK",
     "PYRITE_MATH",
+    "PYRITE_BREM_FP64_FUSED",
+    "PYRITE_BREM_ZERO_SHARE",
 )
 
 
@@ -62,6 +64,14 @@ def _forwarded_env_choices(name):
         from .._math_mode import MATH_MODES
 
         return MATH_MODES
+    if name == "PYRITE_BREM_FP64_FUSED":
+        from ..montecarlo.spectrum._brem_fp64_fused import FUSED_MODES
+
+        return FUSED_MODES
+    if name == "PYRITE_BREM_ZERO_SHARE":
+        from ..montecarlo.spectrum._selection_zero_share import ZERO_SHARE_VALUES
+
+        return ZERO_SHARE_VALUES
     from ..montecarlo._resources import _VALID_POLICIES
 
     return _VALID_POLICIES

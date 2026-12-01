@@ -15,6 +15,15 @@ _TRIAL: ContextVar[dict | None] = ContextVar("selection_zero_share_trial", defau
 _SHARE: ContextVar[bool] = ContextVar("selection_zero_share_active", default=False)
 
 
+#: ``PYRITE_BREM_ZERO_SHARE`` values forwarded to remote jobs; unset means ``1``.
+ZERO_SHARE_VALUES = ("0", "1")
+
+
+def zero_share_enabled():
+    """Production default on; any value other than ``1`` disables the shortcut."""
+    return os.environ.get("PYRITE_BREM_ZERO_SHARE", "1") == "1"
+
+
 @contextmanager
 def zero_share_trial():
     """Collect admission diagnostics for an explicitly enabled replay."""
@@ -125,7 +134,7 @@ def zero_share_spectrum(comp, staged, covers, *, rows, photons, options, xp):
     if stats is None:
         if not _SHARE.get() or xp.__name__ != "cupy":
             return None
-        if os.environ.get("PYRITE_BREM_ZERO_SHARE", "1") != "1":
+        if not zero_share_enabled():
             return None
         stats = {}
     if not _SHARE.get():

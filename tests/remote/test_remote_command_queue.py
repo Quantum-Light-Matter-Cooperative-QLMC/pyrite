@@ -94,6 +94,8 @@ def test_queue_script_no_flags_when_unset():
         ("PYRITE_MC_MIN_CHUNK", "100", "0"),
         ("PYRITE_MC_CHARACTERISTIC_CHUNK", "65536", "-1"),
         ("PYRITE_MATH", "fast", "exact"),
+        ("PYRITE_BREM_FP64_FUSED", "portable", "fused"),
+        ("PYRITE_BREM_ZERO_SHARE", "0", "off"),
     ],
 )
 def test_queue_scripts_forward_local_runtime_pins(monkeypatch, build, name, value, invalid):
@@ -103,6 +105,8 @@ def test_queue_scripts_forward_local_runtime_pins(monkeypatch, build, name, valu
     monkeypatch.delenv("PYRITE_MC_MIN_CHUNK", raising=False)
     monkeypatch.delenv("PYRITE_MC_CHARACTERISTIC_CHUNK", raising=False)
     monkeypatch.delenv("PYRITE_MATH", raising=False)
+    monkeypatch.delenv("PYRITE_BREM_FP64_FUSED", raising=False)
+    monkeypatch.delenv("PYRITE_BREM_ZERO_SHARE", raising=False)
     assert name not in build()
 
     monkeypatch.setenv(name, value.upper())

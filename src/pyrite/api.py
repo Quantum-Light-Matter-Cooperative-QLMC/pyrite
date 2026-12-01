@@ -205,10 +205,13 @@ def run_provenance(
     ``math`` (#1468) records the case's math mode and the stack that shapes
     its floating-point results: Numba version, SVML state, host CPU and its
     vector features, and the GPU model (``None`` on the CPU).
+    ``continuum_scoring`` (#1574) records the requested FP64 BremsLib fusion
+    mode and exact-zero share switch; they change reduction order, not identity.
     """
     from ._math_mode import case_math_mode, math_provenance
     from .campaign.physics_view import resolved_physics_view
     from .montecarlo.runner.transport_options import transport_kernel_tuning
+    from .montecarlo.spectrum._brem_fp64_fused import continuum_scoring_provenance
     from .montecarlo.transport.precision import precision_provenance
 
     git_sha, git_dirty = source_git_state()
@@ -232,6 +235,7 @@ def run_provenance(
             case_math_mode(case),
             gpu_model=None if BACKEND.name == "cpu" else BACKEND.device.name,
         ),
+        "continuum_scoring": continuum_scoring_provenance(),
         "git_sha": git_sha,
         "git_dirty": git_dirty,
         "versions": {
