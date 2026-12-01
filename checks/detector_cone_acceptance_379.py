@@ -27,7 +27,7 @@ Measurement only; no ledger verdict.
 
     python checks/detector_cone_acceptance_379.py adaptive --energy-keV 5000 \
         --thickness-ang 1e7 --target-rse 0.1 --max-histories 40000 \
-        --reference cxr=1.15e-6,1.9e4 --analog-ne 64 --out out/accept-5mev.json
+        --reference cxr=5.3e-7,1.9e4 --analog-ne 64 --out out/accept-5mev.json
     python checks/detector_cone_acceptance_379.py fixed --energy-keV 2000 \
         --cone-factor 2 --target-weight 1e-2 --ne 512 --seeds 0 1 2 3 4 5 \
         --out out/agree-2mev.json
