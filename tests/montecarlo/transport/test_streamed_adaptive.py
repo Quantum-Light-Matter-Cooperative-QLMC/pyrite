@@ -492,10 +492,17 @@ def test_measure_route_names_each_transport_pass():
 
 
 def test_characteristic_diagnostic_preserves_retained_case(monkeypatch):
-    from pyrite.montecarlo.runner import independent
+    from pyrite.montecarlo.runner import emission, independent
+    from pyrite.montecarlo.spectrum.cxr import _SEG_ARRAYS
 
     case = _requested()
     monitored = _retained(case)
+    with monkeypatch.context() as patch:
+        patch.setattr(emission, "_CHARACTERISTIC_HISTORY_ROWS", frozenset(_SEG_ARRAYS))
+        full_rows = _retained(case)
+    assert without_wall_clock(monitored["adaptive_sampling"]) == without_wall_clock(
+        full_rows["adaptive_sampling"]
+    )
 
     def legacy_monitor(case, settings, clock=None):
         cxr = Precision(

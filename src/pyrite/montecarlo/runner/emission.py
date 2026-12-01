@@ -318,6 +318,23 @@ def _layer_brem_from_segments(
     return score_in_electron_blocks(score, view)
 
 
+# History-band scoring reads only the fluorescence and cutoff geometry columns.
+# Omitting other segment columns also skips timestamp and event reconstruction.
+_CHARACTERISTIC_HISTORY_ROWS = frozenset(
+    {
+        "r_mid",
+        "v_hat",
+        "L_ang",
+        "E_keV",
+        "E_end_keV",
+        "E_repr_keV",
+        "elec_id",
+        "layer",
+        "channeling_flux",
+    }
+)
+
+
 def _characteristic_from_segments(
     segs,
     E_grid,
@@ -351,6 +368,11 @@ def _characteristic_from_segments(
     ionization_model = case.get("shell_ionization_model", "eedl")
     n_lay = int(segs.get("n_layers", 1))
     audit = {} if electron_band_eV is None else {"_electron_band_eV": electron_band_eV}
+    if electron_band_eV is not None:
+        from ..spectrum.cxr import _SEG_ARRAYS
+
+        unused_rows = set(_SEG_ARRAYS) - _CHARACTERISTIC_HISTORY_ROWS
+        segs = {key: value for key, value in segs.items() if key not in unused_rows}
 
     def score(segments):
         if n_lay == 1:
