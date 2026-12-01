@@ -8,6 +8,7 @@ from pyrite.cli.commands import remote as remote_cli
 from pyrite.cli.commands import scan
 from pyrite.cli.commands.scan import performance_command
 from pyrite.remote import config as remote_config
+from pyrite.remote import transport
 from pyrite.validation import anchor_figures
 from tests.helpers.cli import assert_clean_result, invoke
 
@@ -32,6 +33,28 @@ def test_run_remote_modifier_delegates_and_restores_explicit_target(monkeypatch)
     assert seen["materials"] == ["hopg"]
     assert seen["headless"] is True
     assert remote_config.remote_host() == "configured-box"
+
+
+def test_run_pinned_preflights_before_submission(monkeypatch):
+    revision = "a" * 12
+    calls = []
+    monkeypatch.setattr(remote_config, "HOST", "box-a")
+    monkeypatch.setattr(remote_config, "REMOTE_DIR", "/checkout")
+    monkeypatch.setattr(transport, "_ssh_capture", calls.append)
+
+    def start(**kwargs):
+        calls.append(remote_config.remote_dir())
+        assert kwargs["no_sync"]
+
+    monkeypatch.setattr(remote_cli, "_cli_start", start)
+    result = invoke(
+        scan.command,
+        ["standard", "-m", "hopg", "--remote=box-a", "--deployment", revision, "--detach"],
+    )
+    assert_clean_result(result)
+    path = f"/checkout/deployments/{revision}"
+    assert calls == [f'CODE_SHA={revision} python3 "{path}/preflight"', path]
+    assert remote_config.PINNED_REVISION.get() is None
 
 
 def test_bare_remote_uses_configured_target_and_waits_by_default(monkeypatch):

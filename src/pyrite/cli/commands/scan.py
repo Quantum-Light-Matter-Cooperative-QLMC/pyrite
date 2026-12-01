@@ -320,6 +320,11 @@ def _trajectories_dir(ctx, param, value):
 @click.option("-v", "--verbose", count=True, help="Increase dashboard detail.")
 @click.option("--no-sync", is_flag=True, help="With -R/--remote, skip code upload.")
 @click.option("--dry-run", is_flag=True, help="With -R/--remote, print submission preview only.")
+@click.option(
+    "--deployment",
+    metavar="SHA12",
+    help="With --remote, use an existing pinned deployment and skip code upload.",
+)
 @remote_option
 @click.option("--wait", is_flag=True, help="Wait for remote completion and pull results.")
 @click.option("--detach", is_flag=True, help="Return after remote submission.")
@@ -468,6 +473,13 @@ def _check_remote_only_flags(options):
         raise click.UsageError("--wait/--detach require -R/--remote")
     if not remote and (options["no_sync"] or options["dry_run"]):
         raise click.UsageError("--no-sync/--dry-run require -R/--remote")
+    if options["deployment"] is not None:
+        if not remote:
+            raise click.UsageError("--deployment requires -R/--remote")
+        if re.fullmatch(r"[0-9a-f]{12}", options["deployment"]) is None:
+            raise click.BadParameter(
+                "expected 12 lowercase hexadecimal digits", param_hint="--deployment"
+            )
     if not remote and (options["cpu"] or options["cpu_only"]):
         raise click.UsageError("--cpu/--cpu-only require -R/--remote")
     if not remote and options["chunk_minutes"] is not None:
@@ -539,7 +551,20 @@ def _run_remote(ctx, options):
     trajectories = options["trajectories"]
     if str(trajectories) == _BARE_TRAJECTORIES:
         trajectories = "pyrite-output/trajectories"
-    with remote_config.override_remote_host(_remote_host(options["remote_target"])):
+    from contextlib import ExitStack
+
+    from ...remote._deployments import preflight_command, use_pinned
+    from ...remote.transport import _ssh_capture
+
+    with ExitStack() as scope:
+        scope.enter_context(
+            remote_config.override_remote_host(_remote_host(options["remote_target"]))
+        )
+        if options["deployment"] is not None:
+            scope.enter_context(use_pinned(options["deployment"]))
+            options["no_sync"] = True
+            if not options["dry_run"]:
+                _ssh_capture(preflight_command())
         return ctx.invoke(
             remote_cli.start_command,
             **{name: options[name] for name in _REMOTE_START_PARAMETER_NAMES},

@@ -15,9 +15,10 @@ Run before every submission; most failed remote runs were stale state.
    (or ask the user to run Claude Code's `/ship`) so a session limit cannot
    strand the code behind a running job.
 2. Code identity: commit the code under test and record `git rev-parse HEAD`
-   in the job name or log. Sync ships the working tree, so run from a clean
-   tree. `pyrite remote sync` skips `tests/`; for remote pytest, also
-   `rsync -az --delete --exclude __pycache__ --delete-excluded tests/ <host>:<remote_dir>/tests/`.
+   in the job name or log. Benchmark and qualification jobs use
+   `pyrite remote sync --pin` from a clean checkout. Use
+   `pyrite run --remote --deployment SHA12` for generated jobs.
+   Do not deploy benchmarks with manual `git archive` or rsync checkouts.
 3. Scheduler: `ssh <host> sinfo -p gpu`; do not submit to a `drain`/`down`
    node (`--exclude=<node>`). A job pending for minutes is checked with
    `squeue`/`sacct`, not waited on.
@@ -30,14 +31,12 @@ Run before every submission; most failed remote runs were stale state.
    environment with `pixi-pack` installed; check `pixi-unpack` on compute-node
    PATH, shared cache space, and transfer host. AMD source builds are not packable.
    The queue unpacks offline and logs the lock hash; do not install on-node.
-5. Ad-hoc `sbatch` scripts (not `pyrite run --remote`) must
-   `export PATH=$HOME/.pixi/bin:$PATH` (SLURM batch env lacks `pixi`), run
-   Python through `pixi run --as-is -e <env>` after one
-   `pixi install --locked -e <env>`, set
-   `PYRITE_HOME`, `PYRITE_CATALOG`, and `PYRITE_USER_CATALOG` to the synced
-   checkout paths as `pyrite.remote.config.remote_runtime_env()` does (the box
-   config pins a stale catalog), and set `--mem`. The `gpu` partition rejects
-   `--exclusive`.
+5. Ad-hoc `sbatch` scripts must enter the pinned deployment, apply the exports
+   printed by `sync --pin`, and run `./preflight || exit 1` as the first check
+   before any install or benchmark work. For install-mode jobs, add
+   `$HOME/.pixi/bin` to `PATH`, run `pixi install --locked -e <env>` once, and
+   launch Python with `pixi run --as-is -e <env>`. Set `--mem`. The `gpu`
+   partition rejects `--exclusive`.
 6. Record job IDs in the issue's `## Progress` section and keep working; post
    results when the job ends. To collect results without a live session, a
    headless follow-up works:

@@ -288,6 +288,10 @@ def _slurm_batch_script(
     reclaim_lines = "\n  ".join(
         f"reclaim_reservation {stem} || return 1" for stem in reservation_stems
     )
+    from ._deployments import preflight_command
+
+    preflight = preflight_command()
+    early_check = f'{preflight} >> "$JOBDIR/log" 2>&1 || exit 1\n' if preflight else ""
     return f"""#!/usr/bin/env bash
 #SBATCH --job-name={job_name}
 #SBATCH --partition={partition}
@@ -373,7 +377,7 @@ if command -v flock >/dev/null 2>&1; then
   fi
 fi
 
-{payload}"""
+{early_check}{payload}"""
 
 
 def _submit_slurm_command(

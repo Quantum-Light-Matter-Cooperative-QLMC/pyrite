@@ -593,7 +593,7 @@ def _external_catalog_entries(catalog):
             yield (Path("external-catalog") / file.relative_to(catalog)).as_posix(), file
 
 
-def _sync_entries() -> list[tuple[str, Path]]:
+def _sync_entries(*, tracked_only: bool = False) -> list[tuple[str, Path]]:
     """Return all sync entries, sorted by arcname for deterministic archives and digests."""
     entries: list[tuple[str, Path]] = []
     for p in config.SYNC_PATHS:
@@ -608,6 +608,14 @@ def _sync_entries() -> list[tuple[str, Path]]:
             for f in sorted(local.rglob("*"))
             if f.is_file() and not _sync_ignored(f.relative_to(local))
         )
+    if tracked_only:
+        tracked = subprocess.check_output(
+            ["git", "-c", "core.quotepath=false", "ls-files", "-z"],
+            cwd=config.LOCAL_ROOT,
+        )
+        names = set(os.fsdecode(tracked).split("\0"))
+        entries = [(name, path) for name, path in entries if name in names]
+
     from .._catalog_layout import selected_catalog
 
     catalog = selected_catalog()
@@ -1061,6 +1069,8 @@ def sync_code(*, force: bool = False):
     ``force`` skips the live-job code-conflict refusal, warning instead. It is a
     CLI escape hatch (`pyrite remote sync --force`); programmatic callers keep
     the refusing default."""
+    if re.search(r"/deployments/[0-9a-f]{12}/?$", config.remote_dir()):
+        raise SystemExit("refusing mutable sync into a pinned deployment; use sync --pin")
     entries = _sync_entries()
     digest = _payload_digest(entries)
     with _remote_sync_lock():

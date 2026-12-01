@@ -197,6 +197,7 @@ Usage: pyrite remote sync [OPTIONS]
 
 Options:
   --force        Sync even while a live job is running different code.
+  --pin          Deploy a clean Git revision to deployments/SHA12.
   -v, --verbose  Print raw ssh/scp/rsync commands instead of a status line.
   --target NAME  Use named remote compute target NAME.
   -h, --help     Show this message and exit.
