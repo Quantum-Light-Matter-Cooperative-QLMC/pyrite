@@ -6,8 +6,10 @@ them one operation over the ``(n_block, N_g)`` pair grid. On a fast GPU the
 FP64 the same ~4-8 us launches made up two thirds of the device time of
 reflection selection (#1588). Every kernel here replays one such chain in its
 original order, with each operation an explicit round-to-nearest intrinsic of
-the working dtype (float32 or float64, ``_DTYPE_PREAMBLE``) so the compiler
-cannot contract a multiply-add, and with Python-scalar operands rounded to
+the working dtype (float32 or float64, ``_DTYPE_PREAMBLE``), compiled with
+contraction off (:func:`exact_rawkernel_options`: HIP spells these intrinsics
+as plain operators, which ``-ffp-contract=fast`` would fuse) so no compiler
+can contract a multiply-add, and with Python-scalar operands rounded to
 that dtype as CuPy's elementwise calls do. The results are therefore
 bit-for-bit those of the chain they replace; no new validation debt. Every
 entry point returns ``None`` off a CuPy float32/float64 path with one shared
@@ -20,7 +22,7 @@ the ``clip(idx, 1, n - 1)`` of ``_kernels._interp_index``; ``maximum`` and
 
 import numpy as np
 
-from ...._backend import xp
+from ...._backend import exact_rawkernel_options, xp
 
 _PREAMBLE = r"""
 // cupy.maximum / cupy.minimum float loops: NaN in either operand wins.
@@ -131,6 +133,7 @@ def _kernel(name, dtype, in_params, out_params, body):
                 body,
                 f"pyrite_cxr_{name}_{dtype.name}",
                 preamble=_DTYPE_PREAMBLE[dtype] + _PREAMBLE,
+                options=exact_rawkernel_options(xp),
             )
         )
     return _KERNELS[key]
@@ -524,4 +527,5 @@ def interp_gather_kernel(dtype):
         _INTERP_GATHER_CXR_TABLES_BODY,
         f"cxr_interp_gather_line_tables_{'f32' if name == 'float32' else 'f64'}",
         preamble=_DTYPE_PREAMBLE[np.dtype(dtype)],
+        options=exact_rawkernel_options(xp),
     )

@@ -560,6 +560,11 @@ def _interp_gather_cxr_tables(
     if table_row is None:
         table_row = xp.arange(n_g, dtype=xp.int32)
     kernel = _INTERP_GATHER_CXR_TABLES.get(frac.dtype)
+    # The kernel sums mu elements left to right; CuPy's axis-0 sum does not for
+    # three or more. FP32 keeps its accepted #906 rounding; FP64 fuses only
+    # where the two orders agree, so its route stays bitwise (#1588).
+    if frac.dtype == np.float64 and log_mu_tab.shape[0] > 2:
+        kernel = None
     if (
         kernel is not None
         and idx.dtype.kind in "iu"

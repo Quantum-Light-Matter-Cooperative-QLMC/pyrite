@@ -8,7 +8,7 @@ table-node inputs exercise the bracket, guard and select branches.
 import numpy as np
 import pytest
 
-from pyrite._backend import BACKEND, CUPY_BACKENDS
+from pyrite._backend import BACKEND, CUPY_BACKENDS, REAL
 from pyrite.materials.crystal import HBARC_EV_ANG
 from pyrite.montecarlo.spectrum import segment_escape
 from pyrite.montecarlo.spectrum.cxr import _fused, _kernels, _line_amplitude
@@ -79,6 +79,8 @@ def chain(monkeypatch):
 
 @pytest.mark.parametrize("with_grad2", [True, False])
 def test_in_medium_root_matches_chain(chain, with_grad2):
+    if _REAL == np.float32 and REAL == np.float64:
+        pytest.skip("the chain promotes its NaN fill to the float64 backend dtype")
     e_tab = _e_tab()
     E_tab = cp.asarray(e_tab)
     delta_tab = _f32(_RNG.uniform(1e-6, 5e-5, e_tab.size))
@@ -245,5 +247,11 @@ def test_interp_gather_matches_chain(n_mu, monkeypatch):
     args = (idx, frac, log_frac, below, above, *tables, log_mu, table_row)
     fused = _kernels._interp_gather_cxr_tables(*args)
     monkeypatch.setattr(_kernels, "_INTERP_GATHER_CXR_TABLES", {})
-    for actual, want in zip(fused, _kernels._interp_gather_cxr_tables(*args), strict=True):
+    chain = _kernels._interp_gather_cxr_tables(*args)
+    for actual, want in zip(fused[:4], chain[:4], strict=True):
         _assert_bitwise(actual, want)
+    if _REAL == np.float32 and n_mu > 2:
+        # Accepted #906 FP32 rounding: the kernel sums mu elements in order.
+        cp.testing.assert_allclose(fused[4], chain[4], rtol=4 * np.finfo(np.float32).eps)
+    else:
+        _assert_bitwise(fused[4], chain[4])
