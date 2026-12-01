@@ -109,6 +109,19 @@ def continuum_timer(synchronize, seconds):
         owner.final_continuum_pruning = original
 
 
+@contextmanager
+def setup_scope(args, arm, records):
+    """Reuse photon-independent continuum setup across the pruned arm's blocks."""
+    if not (args.setup_reuse and arm == "pruned"):
+        yield
+        return
+    from pyrite.montecarlo.spectrum._brem_block_setup import brem_setup_override
+
+    with brem_setup_override() as stats:
+        yield
+    records.append({"calls": dict(stats.calls), "hits": dict(stats.hits)})
+
+
 def joined(case, pruned_case, args, synchronize):
     from score_qualification_1567_1568 import realized_transport
 
@@ -122,12 +135,13 @@ def joined(case, pruned_case, args, synchronize):
     runner._spectrum_case(pruned_case, transport)
     times = {"analog": [], "pruned": []}
     continuum = {"analog": [], "pruned": []}
+    setups = []
     outputs = {}
     for rep in range(args.reps):
         order = [("analog", case), ("pruned", pruned_case)]
         for name, scored in order[:: -1 if rep % 2 else 1]:
             phase = []
-            with continuum_timer(synchronize, phase):
+            with continuum_timer(synchronize, phase), setup_scope(args, name, setups):
                 outputs[name], seconds = _timed(
                     lambda scored=scored: runner._spectrum_case(scored, transport), synchronize
                 )
@@ -143,6 +157,7 @@ def joined(case, pruned_case, args, synchronize):
         "spectrum_seconds": times,
         "median_speedup": float(np.median(times["analog"]) / np.median(times["pruned"])),
         "continuum_seconds": continuum,
+        "setup_reuse": setups[-1] if setups else None,
         "continuum_speedup": float(np.median(continuum["analog"]) / np.median(continuum["pruned"])),
         "continuum": continuum_errors(
             _host(outputs["analog"]["brem_wide"]),
@@ -260,6 +275,11 @@ def main():
     parser.add_argument("--core", default="per-electron")
     parser.add_argument("--block", type=int, default=8, help="streamed electrons per block")
     parser.add_argument("--no-streamed", action="store_true")
+    parser.add_argument(
+        "--setup-reuse",
+        action="store_true",
+        help="pruned joined arm reuses photon-independent setup across photon blocks",
+    )
     parser.add_argument(
         "--no-cxr",
         action="store_true",
