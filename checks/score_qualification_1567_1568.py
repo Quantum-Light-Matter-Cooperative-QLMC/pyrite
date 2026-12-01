@@ -156,12 +156,29 @@ def stopping_policies(spec, histories):
     """
     from pyrite._precision import Precision
 
+    items = _stopping_items(spec)
+    defaults = {"target_rse": 0.1, "observables": ("brem",), "max_histories": int(histories)}
+    return [Precision(**{**defaults, **_keywords(item)}) for item in items]
+
+
+def _stopping_items(spec):
+    """Parsed ``--stopping`` objects; raises on malformed JSON or shape."""
     values = json.loads(spec)
     items = values if isinstance(values, list) else [values]
     if not items or not all(isinstance(item, dict) for item in items):
         raise ValueError("stopping policy must be a JSON object or a list of objects")
-    defaults = {"target_rse": 0.1, "observables": ("brem",), "max_histories": int(histories)}
-    return [Precision(**{**defaults, **_keywords(item)}) for item in items]
+    return items
+
+
+def _finite(value):
+    """JSON-safe, NaN-aware copy: non-finite floats become their text form."""
+    if isinstance(value, float) and not np.isfinite(value):
+        return repr(value)
+    if isinstance(value, dict):
+        return {key: _finite(item) for key, item in value.items()}
+    if isinstance(value, (list, tuple)):
+        return [_finite(item) for item in value]
+    return value
 
 
 def _keywords(item):
@@ -185,7 +202,7 @@ def stopping_equivalence(reference, candidate, policy):
             return {"brem": values[start:stop]}
 
         records.append(without_wall_clock(run_stopping_rule(policy, measure)))
-    ref, cand = records
+    ref, cand = (_finite(record) for record in records)
     decisions = ("realized_electrons", "stop_reason", "checks", "pilot")
     worst = 0.0
     for key, value in ref["statistics"]["brem"].items():
@@ -339,6 +356,10 @@ def run_sweep(
 ):
     report = {"mode": mode, "metadata": fixture["metadata"], "arms": []}
     stopping_rule = None
+    if oom_rows is not None and oom_rows < 1:
+        raise ValueError("--oom-rows must be positive")
+    if stopping is not None:
+        _stopping_items(stopping)
     if mode == "band":
         pool_bytes = fixture.get("pool_bytes")
         reference_scope = partial(band_scope, 65536, False, pool_bytes)
