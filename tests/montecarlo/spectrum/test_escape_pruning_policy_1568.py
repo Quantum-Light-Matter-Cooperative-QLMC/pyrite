@@ -68,3 +68,16 @@ def test_nonaffine():
 def test_bad_model():
     with pytest.raises(ValueError, match="unknown escape pruning model"):
         EscapePruningPolicy.from_dict({"model": "v999", "threshold": 1e-8})
+
+
+def test_admission_is_serialized_and_reaches_the_scope():
+    policy = EscapePruningPolicy(1e-8, photon_block=2, admission=True)
+    restored = EscapePruningPolicy.from_dict(json.loads(json.dumps(policy.to_dict())))
+    assert restored == policy and restored.admission is True
+    # Records written before admission existed restore as raw trials.
+    legacy = {"model": policy.model, "threshold": 1e-8, "photon_block": 2}
+    assert EscapePruningPolicy.from_dict(legacy).admission is False
+    with policy.final_scope(route="bremslib", purpose="final-spectrum", affine_escape=True) as s:
+        assert s.admission is True
+    with pytest.raises(TypeError, match="admission"):
+        EscapePruningPolicy(1e-8, admission=1)

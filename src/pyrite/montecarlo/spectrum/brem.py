@@ -22,14 +22,9 @@ from ...materials.attenuation import (
 from ...materials.crystal import ALPHA_FS
 from ..eedl_ionization import eedl_path
 from ..transport import TRANSPORT_ELEMENTS
-from ._brem_block_setup import (
-    cached_brem_setup,
-    cached_escape_geometry,
-    prepare_brem_rows,
-    timed_brem_setup,
-)
+from ._brem_block_setup import cached_brem_setup, prepare_brem_rows, staged_escape_rows
 from ._brem_fp64_fused import try_fp64_spectrum
-from ._escape_pruning import brem_block_size, prune_brem_pieces, stage_brem_before_pruning
+from ._escape_pruning import brem_call_plan
 from ._ordered_bincount import ordered_bincount
 from .brem_bremslib import (
     _FP32_CELL_UNIT_CM2,
@@ -948,14 +943,11 @@ def mc_brem_spectrum(
     Validation: cr-zone-incoherent-flux-weight
     Validation: brem-lattice-share-isotropic
     """
-    photon_block = brem_block_size(
-        E_grid_eV, photon_block, electron_band_weights, model=cross_section_model
+    plan = brem_call_plan(
+        E_grid_eV, photon_block, electron_band_weights, model=cross_section_model, rows=segments
     )
-    if photon_block is not None:
-        arguments = dict(locals())  # every parameter, so blocks rescore exactly this call
-        from .brem_blocks import blocked_brem_spectrum
-
-        return blocked_brem_spectrum(mc_brem_spectrum, arguments)
+    if plan is not None:  # pruning admission and/or photon blocks rescore exactly this call
+        return plan(mc_brem_spectrum, dict(locals()))
     if segments.get("radiative", {}).get("model") == "bremslib-soft-hard":
         raise ValueError(
             "coupled radiative tracks require mc_coupled_brem_spectrum (or the soft and hard "
@@ -993,34 +985,14 @@ def mc_brem_spectrum(
     seg_elec_id, brem_idx, seg_L, seg_E = cached_brem_setup(
         "rows", prepare_brem_rows, segments, Ne, xp=xp, real=REAL
     )
-    owner, fraction, path_start, path_end = cached_escape_geometry(
-        segment_escape_paths, segments, brem_idx, n_hat, layers, groove, xp
-    )
-    bremslib_staged, bremslib_covers = cached_brem_setup(
-        "coverage",
-        stage_brem_before_pruning,
-        stage_bremslib_elements,
-        cross_section_model,
-        comp,
-        supplied_bremslib,
-        seg_E,
-        owner,
-        plasma_eV,
-    )
-    owner, fraction, path_start, path_end = timed_brem_setup(
-        "screen_and_compact",
-        prune_brem_pieces,
-        owner,
-        fraction,
-        path_start,
-        path_end,
-        mu,
-        layer_mu,
-        electron_band_weights,
-        xp=xp,
-        plasma_eV=plasma_eV,
-        model=cross_section_model,
-    )
+    escape = staged_escape_rows(
+        segments, brem_idx, n_hat, layers, groove, xp=xp, model=cross_section_model,
+        geometry=segment_escape_paths,
+        stage=(stage_bremslib_elements, comp, supplied_bremslib, seg_E, plasma_eV),
+        attenuation=(mu, layer_mu), electron_band_weights=electron_band_weights,
+    )  # fmt: skip
+    owner, fraction, path_start, path_end = escape.pieces
+    bremslib_staged, bremslib_covers = escape.staged, escape.covers
     seg_L = seg_L[owner] * fraction
     seg_E = seg_E[owner]
     # Planar channeling flux scales the local path weight (#1148).
@@ -1047,6 +1019,7 @@ def mc_brem_spectrum(
         options=(cross_section_model, plasma_eV, electron_band_weights,
                  isotropic_lattice_share, Ne, groove),
         xp=xp, row_ids=lambda: seg_elec_id[brem_idx][owner], band_dtype=_BAND_PRIMARY_DTYPE,
+        dispatch_rows=escape.unpruned_rows,
     )  # fmt: skip
     if zero is not None:
         return _to_cpu(zero)
