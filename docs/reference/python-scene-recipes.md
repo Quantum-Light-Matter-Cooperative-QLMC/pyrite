@@ -290,7 +290,9 @@ Pruning runs only where it was measured to help: FP64 CuPy BremsLib calls with
 at least 10⁶ row–photon cells. Other backends, FP32, EEDL and small calls score
 the analog continuum and record why. Lines, characteristic, adaptive monitors,
 reflection selection and grid certification are never pruned. The option
-enters case identity; channeling and photon transport are refused. See
+enters case identity; channeling and photon transport are refused. Catalog
+profiles opt in with `pyrite profile numerics absorption-pruning enable
+PROFILE` ([campaign configuration](campaign-configuration.md#absorption-pruning)). See
 [Absorption-pruning escape bound](../validation/radiation-physics/absorption-pruning-escape-bound.md).
 
 ## Line-axis resolution

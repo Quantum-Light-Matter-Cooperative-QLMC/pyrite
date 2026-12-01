@@ -72,6 +72,7 @@ from ._identity_projection import (
 from ._identity_projection import _jsonable as _jsonable
 from .identity_options import (
     _CONTENT_KEY_DENYLIST,
+    option_identity_markers,
     pop_identity_options,
     radiative_numerics_payload,
     transport_numerics_payload,
@@ -443,24 +444,7 @@ def _identity_v1(
         settings_payload.pop("n_electrons", None)
         settings_payload.pop("n_electrons_brem", None)
     options = pop_identity_options(settings_payload)
-    # emission (run-affecting) follows the divergence-only rule: an incoherent
-    # run's parameter_sha256 stays bit-for-bit, while "coherent" and "both" each
-    # get a distinct digest (and checkpoint stem) so the three modes never
-    # collide or resume into one another. Clean rename of the old
-    # coherent_emission=True key: no legacy back-compat branch, so pre-existing
-    # coherent checkpoints are intentionally orphaned (rev-and-re-run).
-    if options.emission != "incoherent":
-        resolved["emission"] = options.emission
-    # Opt-in line I(t) (#292): divergence-only, so off keeps every digest.
-    if options.temporal_profile:
-        resolved["temporal_profile"] = True
-    # Math mode (#1468) is case identity, divergence-only: reproducible keeps
-    # every digest; fast gets its own stem, so resume never mixes modes.
-    if options.math != "reproducible":
-        from .._math_mode import MATH_FAST_MODEL
-
-        resolved["math"] = options.math
-        resolved["math_fast_model"] = MATH_FAST_MODEL
+    resolved.update(option_identity_markers(options))
     grooved = sweep_payload.get("groove_spacing_ang") is not None
     transport_numerics = transport_numerics_payload(
         options, sweep, crystallography["crystal"], grooved=grooved
@@ -793,6 +777,9 @@ def profile_run_settings(
     cone_split = catalog.profile_cone_split(catalog_profile)
     if cone_split is not None:  # opt-in (#1384); absent keeps the incoming value
         settings = replace(settings, cone_split=cone_split)
+    pruning = catalog.profile_absorption_pruning(catalog_profile)
+    if pruning is not None:  # opt-in (#1568); absent keeps the incoming value
+        settings = replace(settings, absorption_pruning=pruning)
     numerics = resolve_numerics(catalog.profile_numerics(catalog_profile))
     settings = replace(settings, **{key: numerics.effective[key] for key in TRANSPORT_KEYS})
     if numerics.effective["math"] is not None:  # a profile or preset pin (#1468)
@@ -847,6 +834,7 @@ def canonical_settings(settings: Settings, *, resolved_bremsstrahlung: bool = Tr
         settings.emission == "incoherent"
         and not (settings.temporal_profile or settings.allow_fallback)
         and settings.cone_split is None
+        and settings.absorption_pruning is None
         and settings.straggling == (settings.inelastic_model == "shell-soft-hard")
         and settings.precision is None
         and settings.energy_model == "midpoint"

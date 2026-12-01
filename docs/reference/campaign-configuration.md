@@ -74,6 +74,36 @@ on the per-electron CPU core only. For the estimator and its
 evidence, see [detector-cone splitting](../computation/statistical-methods.md#detector-cone-splitting).
 Field names and defaults: [profile settings](../repo-design/profile-settings.md#detector-cone-splitting).
 
+### Absorption pruning
+
+Absorption pruning is an experimental, opt-in approximation of the final
+bremsstrahlung continuum for thick, high-Z targets. It is a profile key, not
+a preset field:
+
+```bash
+pyrite profile numerics absorption-pruning enable thick-w
+pyrite profile numerics absorption-pruning set thick-w --threshold 1e-10
+pyrite profile numerics absorption-pruning show thick-w
+```
+
+Without the key, scoring is analog, and neither cases nor the dataset
+identity change. With it, every case carries the same `absorption_pruning`
+record as `Numerics(absorption_pruning=AbsorptionPruning(...))` in Python,
+and that record joins the case and dataset identity. Remote runs of the
+profile (`pyrite remote`) carry it the same way.
+
+Escape pieces whose transmission toward the detector is at most `threshold`
+at every node of a photon block are dropped, so the continuum can only drop,
+by at most `threshold` times the omitted *unattenuated* source. This is not a
+relative or per-energy error bound. Only FP64 GPU BremsLib calls above the
+workload admission floor prune; other calls score the analog continuum and
+`provenance.absorption_pruning` records why. Lines, characteristic X-rays,
+adaptive monitors, reflection selection and grid certification are never
+pruned. Catalog validation refuses channeling profiles and writes nothing.
+See [Python scene recipes](python-scene-recipes.md#skip-opaque-continuum-escape-experimental)
+and the [escape bound](../validation/radiation-physics/absorption-pruning-escape-bound.md).
+Field names and defaults: [profile settings](../repo-design/profile-settings.md#absorption-pruning).
+
 ## Adaptive electron counts
 
 Eligible profiles without fixed counts or an `adaptive_sampling` table use adaptive

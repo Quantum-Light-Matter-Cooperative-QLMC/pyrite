@@ -11,6 +11,7 @@ from typing import Any, Literal, cast
 import numpy as np
 
 from .. import DATA_DIR, _config_presets
+from .._absorption_pruning_profile import check_profile as check_absorption_pruning
 from .._catalog_layout import artifact_root, catalog_root
 from .._channeling_table import channeling_table_values
 from .._cone_split_profile import check_profile as check_cone_split
@@ -696,6 +697,7 @@ def _parse_profiles(raw: object, errors: _Errors) -> dict[str, Mapping[str, obje
                 "precision",
                 "line_grid_policy",
                 "cone_split",
+                "absorption_pruning",
                 *_PROFILE_SCALAR_NUMERICS_KEYS,
                 "energy_grid_refs",
             },
@@ -713,6 +715,8 @@ def _parse_profiles(raw: object, errors: _Errors) -> dict[str, Mapping[str, obje
             )
         # Opt-in detector-cone splitting (#1384); absent adds nothing.
         check_cone_split({**row, **scalar_numerics}, path, energy_grid, errors.add)
+        # Opt-in final-continuum absorption pruning (#1568); absent adds nothing.
+        check_absorption_pruning({**row, **scalar_numerics}, path, errors.add)
         _validate_profile_grid_refs(row, path, errors)
         row_out = dict(row)
         row_out.update(scalar_numerics)
