@@ -11,7 +11,9 @@ from pyrite.devtools import dev_cli
 
 
 @pytest.fixture
-def dev_module():
+def dev_module(monkeypatch):
+    # The outer CI shard selects this test module, not the suites exercised here.
+    monkeypatch.delenv("PYRITE_ONLINE_TEST_SHARD", raising=False)
     return dev_cli
 
 
@@ -372,6 +374,21 @@ def test_numba_online_shards_run_every_primary_suite_once(dev_module) -> None:
         'PYRITE_TEST_DIAGNOSTICS="numba-diagnostics/$suite"' in step.get("run", "")
         for step in job["steps"]
     )
+
+
+def test_test_suite_passes_only_the_selected_online_module_to_pytest(
+    dev_module, monkeypatch
+) -> None:
+    calls = []
+    monkeypatch.setenv("PYRITE_ONLINE_TEST_SHARD", "runner-adaptive-cutoffs")
+    monkeypatch.setenv("PYRITE_TEST_WORKERS", "1")
+    monkeypatch.setattr(dev_module, "run", lambda *args: calls.append(args))
+
+    dev_module.main(["test-suite", "transport-runner"])
+
+    assert calls == [
+        ("-m", "pytest", "tests/montecarlo/runner/test_adaptive_cutoffs_cache.py"),
+    ]
 
 
 @pytest.mark.parametrize(

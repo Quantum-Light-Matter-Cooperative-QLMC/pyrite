@@ -44,7 +44,7 @@ ONLINE_SHARDS = {
     "core": ("core",),
 }
 
-# These modules dominate their JIT-disabled suites in runs 45659021364 and 46052539664.
+# These modules dominate their JIT-disabled suites in runs 46052539664 and 46590328382.
 # Compiled jobs still use the full primary suite.
 ONLINE_SPLIT_SHARDS = {
     "transport-selection": ("transport", "montecarlo/transport/test_streamed_selection.py"),
@@ -53,6 +53,11 @@ ONLINE_SPLIT_SHARDS = {
         "transport-runner",
         "montecarlo/runner/test_reflection_selection_spectrum.py",
     ),
+    "runner-adaptive-cutoffs": (
+        "transport-runner",
+        "montecarlo/runner/test_adaptive_cutoffs_cache.py",
+    ),
+    "runner-cone-split": ("transport-runner", "montecarlo/runner/test_cone_split_option.py"),
 }
 
 

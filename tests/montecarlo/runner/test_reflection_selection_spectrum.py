@@ -4,6 +4,7 @@ Validation: reflection-yield-tolerance-selector
 """
 
 from functools import cache
+from os import environ
 
 import numpy as np
 import pytest
@@ -15,6 +16,10 @@ from pyrite.montecarlo import runner
 from tests.helpers import scaled_rtol
 
 SELECTION = dict(tolerance=0.3, g_max_invang=16.0, shell_width_invang=2.0)
+
+# Keep the full-depth fixture in compiled CI. The interpreted node reducer
+# visits each trajectory row in Python, so use a thinner slab in that tier.
+_SELECTION_THICKNESS_ANG = 2_000.0 if environ.get("NUMBA_DISABLE_JIT") == "1" else 20_000.0
 
 #: The selected set is scored in reflection chunks (``selection_call_sizes``),
 #: the reference in one call: the same positive per-bin contributions in other
@@ -28,7 +33,7 @@ def _transported():
         material="silicon",
         n_families=4,
         beam=BeamSpec(energy_keV=30.0),
-        thickness_ang=20000.0,
+        thickness_ang=_SELECTION_THICKNESS_ANG,
         tilt_deg=30.0,
         energy_bins=EnergyBins(
             cxr=np.arange(500.0, 8000.0, 25.0), brem=np.array([5000.0, 10000.0, 15000.0])
@@ -271,7 +276,7 @@ def test_simulate_reports_the_selection_in_provenance():
         pr.Beam(energy_keV=30.0, transverse=pr.beams.Spot(), longitudinal=pr.beams.PointBunch()),
         pr.geometry.Slab(
             "silicon",
-            thickness_ang=20_000.0,
+            thickness_ang=_SELECTION_THICKNESS_ANG,
             tilt_deg=30.0,
             footprint=pr.geometry.Footprint(5.0, 5.0),
         ),
