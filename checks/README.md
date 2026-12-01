@@ -75,6 +75,7 @@ run through the collector.
 | `adaptive_tail_1254.py` | CXR variance-contributor guard (#1254): hash and characterise saved #1252 primary scores, replay old/new policies at six block sizes; `adaptive_tail_1254_results.json` records finite-capture RSE comparisons and exhausted prefixes. Validation: `adaptive-sample-size-stopping`. |
 | `adaptive_block_size_1252.py` | Adaptive-sampling block size (#1252): one `cleo_sub` profile case per process at a chosen transport-chunk floor through the production serial CUDA path; synchronized per-block simulate/measure, join and spectrum splits, CUDA-event kernel time, pool and whole-card VRAM peaks by phase, host peak RSS, realized electrons and stop reason; saves per-electron stopping values and replays the stopping rule for other block sizes (`replay`). Wrapper `adaptive_block_size_1252.sbatch`. Summary of the RTX 5080 matrix and CPU stopping replays: `adaptive_block_size_1252_results.json`. Engineering evidence, no physics-validation claim. |
 | `brem_band_profile_1567.py` | Matched BremsLib band-scoring phase profiles for a production case. |
+| `brem_band_stages_1567.py` | Fenced stage times, NVTX capture and skippable-cell census of CUDA FP32 BremsLib band scoring. |
 | `score_qualification_1567_1568.py` | Paired frozen-input BremsLib batch and additive escape-pruning comparisons with numerical and timing diagnostics. |
 | `escape_pruning_profile_1568.py` | Runs the paired pruning sweep on one retained production trajectory and its native grid. |
 | `fp64_launch_geometry_1575.py` | FP64 fused BremsLib launch-geometry sweep (#1575): block size, row tile, blocks per photon node or band node chunks on one frozen trajectory, with matched current-reducer and portable timings, numerical differences and same-route replay. |
@@ -467,6 +468,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `dans_diffraction_oracle.py` | Remote CPU oracle; 3.20 s (one sample) | Optional Dans_Diffraction installation; packaged crystal definitions | Gate (explicit mode where applicable) |
 | `cxr_selection_profile_1200.py` | Remote GPU or CPU; one warm-up plus one selection per arm and pass (Si ~0.5 min, layered ~3 min per GPU selection) | Pinned catalog/tables; trusted private trajectory pickle | Measurement record (no gate) |
 | `brem_band_profile_1567.py` | Remote GPU; workload-dependent | Configured case and tables | Measurement record (no gate) |
+| `brem_band_stages_1567.py` | Remote CUDA GPU; workload-dependent | Frozen-batch fixture | Measurement record (no gate) |
 | `score_qualification_1567_1568.py` | Workload-dependent; use remote for GPU sweeps | Frozen-input fixture | Measurement record (no gate) |
 | `escape_pruning_profile_1568.py` | Remote GPU for thick targets; one transport plus warm paired scores | Pinned catalog/tables | Measurement record (no gate) |
 | `fp64_launch_geometry_1575.py` | Remote GPU; one transport plus about 100 warm arms of paired scores | Pinned catalog/tables | Measurement record (no gate) |

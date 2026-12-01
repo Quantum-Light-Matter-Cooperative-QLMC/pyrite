@@ -145,6 +145,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     # Adaptive block size: wall, memory and stopping cost (#1252): engineering evidence.
     "checks/adaptive_block_size_1252.py": (),
     "checks/brem_band_profile_1567.py": (),
+    "checks/brem_band_stages_1567.py": (),
     "checks/score_qualification_1567_1568.py": (),
     "checks/escape_pruning_profile_1568.py": (),
     "checks/fp64_launch_geometry_1575.py": (),
