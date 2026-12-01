@@ -37,6 +37,8 @@ def prepare(args):
         ),
         seed=args.seed,
         resolution="local",
+        inelastic_model=args.inelastic_model,
+        straggling=False if args.inelastic_model == "continuous" else None,
     )
     if args.route == "bremslib" and case.get("bremsstrahlung_model") != "bremslib":
         raise ValueError("the selected case must use BremsLib")
@@ -128,6 +130,12 @@ def main():
     parser.add_argument("--azimuth", type=float, default=100.0)
     parser.add_argument("--primaries", type=int, default=32)
     parser.add_argument("--seed", type=int, default=11)
+    parser.add_argument(
+        "--inelastic-model",
+        choices=("shell-soft-hard", "continuous"),
+        default="shell-soft-hard",
+        help="continuous uses deterministic stopping for layers without shell data",
+    )
     parser.add_argument("--reps", type=int, default=3)
     parser.add_argument("--threshold", type=float, default=1e-8)
     parser.add_argument("--photon-block", type=int)

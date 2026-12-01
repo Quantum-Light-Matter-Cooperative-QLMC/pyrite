@@ -61,7 +61,14 @@ def parse_configs(text: str) -> list[dict[str, float]]:
 
 
 def build_case(
-    material: str, energy_keV: float, config, *, seed: int, resolution: str = "uniform"
+    material: str,
+    energy_keV: float,
+    config,
+    *,
+    seed: int,
+    resolution: str = "uniform",
+    inelastic_model: str = "shell-soft-hard",
+    straggling: bool | None = None,
 ) -> dict[str, Any]:
     """One production case under the ``resonance-population`` bandwidth."""
     from ..campaign.config import material_sweep
@@ -82,7 +89,15 @@ def build_case(
         raise ValueError(f"unknown bandwidth resolution {resolution!r}")
     sweep = dataclasses.replace(sweep, cxr_grid_policy=policy)
     ne = int(config["n_electrons"])
-    case = dict(build_cases(sweep, n_electrons=ne, n_electrons_brem=ne)[0])
+    case = dict(
+        build_cases(
+            sweep,
+            n_electrons=ne,
+            n_electrons_brem=ne,
+            inelastic_model=inelastic_model,
+            straggling=straggling,
+        )[0]
+    )
     case["seed"] = int(seed)
     return case
 
