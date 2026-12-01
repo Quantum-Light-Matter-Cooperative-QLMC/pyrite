@@ -1729,5 +1729,80 @@
     ]
    }
   }
- ]
+ ],
+ "stage_profile": {
+  "procedure": "checks/brem_band_stages_1567.py via a frozen monitor batch; qlmc RTX 5080, CUDA FP32 scoring, 3 MeV 1 mm W, 256 primaries, 14.9M band rows, band 100-30000 eV, one warm-up call",
+  "jobs": {
+   "stages": 16774,
+   "nsys": 16775,
+   "ncu": 16776,
+   "trim_cuda_test": 16781,
+   "trim_ab": [
+    16782,
+    16788
+   ]
+  },
+  "revision": "07eefed37a125e64d5a36dffcc587821995b555e",
+  "unfenced_mean_s": 1.0267,
+  "fenced_mean_s": 1.2108,
+  "fenced_stage_s": {
+   "bracketing": 0.0936,
+   "angular_gather": 0.0711,
+   "segment_state": 0.1676,
+   "band_kernel": 0.6662,
+   "group_rows": 0.0366,
+   "reduction_launch": 0.7345,
+   "element": 0.9551
+  },
+  "derived_s": {
+   "per_call_staging": 0.053,
+   "segment_state_other": 0.0028,
+   "launch_other": 0.0317,
+   "outside_element": 0.2557
+  },
+  "census": {
+   "cells": 63270588088,
+   "band_nodes": 4253,
+   "zero_weight_nodes": 1936,
+   "forbidden_share": 0.0914,
+   "fallback_rows": 0,
+   "absorbed_below_1e-3_share": 0.7077,
+   "absorbed_below_1e-6_share": 0.6745,
+   "rows_per_primary_run": 32768.0
+  },
+  "nsys": {
+   "band_kernel_gpu_share": 0.776,
+   "group_rows_gpu_share": 0.024,
+   "h2d_ms": 32.9,
+   "h2d_copies": 475,
+   "kernel_launches": 13909
+  },
+  "ncu": {
+   "band_kernel": {
+    "sm_throughput_pct": 81.6,
+    "dram_throughput_pct": 0.48,
+    "l1_hit_pct": 99.2,
+    "ipc": 3.27,
+    "achieved_occupancy_pct": 82.5,
+    "branch_efficiency_pct": 98.9
+   },
+   "group_rows": {
+    "duration_us": 85.1,
+    "warp_cycles_per_issue": 1018,
+    "achieved_occupancy_pct": 21.3
+   }
+  },
+  "trim": {
+   "revision": "162cdc5b83483df44b0f7193ccc181a6d66f5f6f",
+   "full_mean_s": 1.0293,
+   "trimmed_mean_s": 0.784,
+   "reps": 6,
+   "speedup": 1.313,
+   "peak_normalized_full_vs_trimmed": 4.214229989994778e-15,
+   "max_abs_full_vs_trimmed": 1.3010426069826053e-18,
+   "max_abs_within_full": 9.215718466126788e-19,
+   "max_abs_within_trimmed": 1.260385025514399e-18
+  },
+  "finding": "The band kernel is compute-bound (82% SM, 0.5% DRAM) and evaluated 4253 nodes per row, 1936 of them with zero band weight. Ending rows at the last weighted node keeps thread node strides (bitwise in the CUDA unit test) and is 1.31x on the frozen batch; full-vs-trimmed differences (1.3e-18) match each arm's repeat spread from FP64 primary atomics. Remaining after the trim: bracketing ~0.10 s, angular gather ~0.08 s, per-call staging ~0.06 s, outside-element work ~0.26 s (row gathers, incident state, layer paths; 475 small H2D copies, 33 ms), grouping atomics ~0.04 s (contended, 1018 cycles/issue, but <4%). Kinematically forbidden cells (9.1% of full-grid cells) lie in the trimmed tail for this case. Absorption: 71% of cells have transmission <1e-3 (67% <1e-6); left to separate absorption-rejection work. FMA contraction (ncu: <=6%) would change FP32 results and is not pursued."
+ }
 }
