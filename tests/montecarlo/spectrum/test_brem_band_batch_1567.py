@@ -63,9 +63,13 @@ def test_invalid_rows(rows):
 def test_stopping_equivalence_flags_changed_decisions():
     harness = runpy.run_path(str(_HARNESS))
     values = np.random.default_rng(3).exponential(size=400)
-    policy = harness["stopping_policy"]('{"min_histories": 40, "target_rse": 0.08}', values.size)
+    (policy,) = harness["stopping_policies"](
+        '{"min_histories": 40, "target_rse": 0.08}', values.size
+    )
     same = harness["stopping_equivalence"](values, values * (1 + 1e-15), policy)
     assert same["identical_decisions"]
+    assert same["reference"]["stop_reason"] == "converged"
+    assert same["reference"]["realized_electrons"] < values.size
     assert same["max_statistic_relative_difference"] < 1e-12
     noisy = values.copy()
     noisy[::2] *= 25.0  # inflate the variance: the rule must run longer
@@ -122,20 +126,22 @@ def test_sweep_records_stopping_and_bounded_oom(tmp_path, monkeypatch):
         _fixture(values, 0),
         output,
         reps=2,
-        stopping='{"min_histories": 30}',
+        stopping='[{"min_histories": 30}, {"min_histories": 30, "target_rse": 0.01}]',
         oom_rows=131072,
     )
     report = json.loads(output.read_text())
     assert {arm["name"] for arm in report["arms"]} == {
         f"{rows}-{kind}" for rows, kind in itertools.product((32768, 131072), ("array", "fused"))
     }
-    assert all(arm["stopping"]["identical_decisions"] for arm in report["arms"])
+    assert [rule["target_rse"] for rule in report["stopping_policies"]] == [0.1, 0.01]
+    assert all(rule["identical_decisions"] for arm in report["arms"] for rule in arm["stopping"])
     peaks = {
         arm["name"]: arm["candidate"]["audit"]["batch"]["peak_pool_bytes"] for arm in report["arms"]
     }
     assert peaks["131072-array"] - peaks["32768-array"] == 131072 - 32768
     probe = report["oom_probe"]
-    assert probe["reference_growth_bytes"] == DEFAULT_BAND_ROWS
+    assert probe["candidate_peak_bytes"] - probe["default_peak_bytes"] == 131072 - DEFAULT_BAND_ROWS
     assert probe["oom"] and probe["retry_route_recognizes"]
-    assert probe["override_unwound"] and probe["rerun_bitwise_identical"]
+    assert probe["override_unwound"]
+    assert probe["default_under_cap"]["max_abs"] == 0.0
     assert band_batch_rows() == DEFAULT_BAND_ROWS

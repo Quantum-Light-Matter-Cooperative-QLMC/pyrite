@@ -148,16 +148,24 @@ def band_scope(rows, fused, pool_bytes=None):
     return scope()
 
 
-def stopping_policy(spec, histories):
-    """Brem-only :class:`~pyrite._precision.Precision` from JSON keyword text."""
+def stopping_policies(spec, histories):
+    """Brem-only :class:`~pyrite._precision.Precision` list from JSON keyword text.
+
+    ``spec`` is one JSON object of Precision keywords or a list of them; a
+    list sweeps targets so some policies stop inside the population.
+    """
     from pyrite._precision import Precision
 
     values = json.loads(spec)
-    if not isinstance(values, dict):
-        raise ValueError("stopping policy must be a JSON object")
-    values = {key: tuple(v) if isinstance(v, list) else v for key, v in values.items()}
+    items = values if isinstance(values, list) else [values]
+    if not items or not all(isinstance(item, dict) for item in items):
+        raise ValueError("stopping policy must be a JSON object or a list of objects")
     defaults = {"target_rse": 0.1, "observables": ("brem",), "max_histories": int(histories)}
-    return Precision(**{**defaults, **values})
+    return [Precision(**{**defaults, **_keywords(item)}) for item in items]
+
+
+def _keywords(item):
+    return {key: tuple(v) if isinstance(v, list) else v for key, v in item.items()}
 
 
 def stopping_equivalence(reference, candidate, policy):
@@ -185,38 +193,56 @@ def stopping_equivalence(reference, candidate, policy):
         if isinstance(value, float) and isinstance(other, float) and np.isfinite(value):
             worst = max(worst, abs(other - value) / max(abs(value), np.finfo(float).tiny))
     return {
+        "target_rse": policy.target_rse,
         "identical_decisions": all(ref[key] == cand[key] for key in decisions),
         "reference": {key: ref[key] for key in decisions},
         "candidate": {key: cand[key] for key in decisions},
+        "reference_relative_se": ref["statistics"]["brem"]["relative_se"],
         "statistics_identical": ref["statistics"] == cand["statistics"],
         "max_statistic_relative_difference": worst,
     }
 
 
-def oom_probe(fixture, rows, reference_values, reference_audit, margin=1.25):
+def oom_probe(fixture, rows, reference_values, reference_peak):
     """Force a device OOM in the ``rows`` arm and check bounded recovery.
 
-    The pool is capped at the reference arm's sampled launch peak scaled by
-    ``margin``. A larger batch must fail as an allocator OOM that the runner's
-    retry route recognizes; the override must unwind; and an uncapped rerun
-    at the default must reproduce the reference vector bit for bit.
+    An uncapped ``rows`` run measures that arm's launch peak; the pool is
+    then capped midway between it and the default arm's peak, after its
+    cached blocks are dropped. The ``rows`` arm must fail as an allocator
+    OOM that the runner's retry route recognizes, the override must unwind,
+    and the default arm must still complete under the same cap and match
+    the reference vector within reduction-order round-off (the band kernel
+    accumulates with atomics, so repeats are not bitwise identical).
     """
     from pyrite.montecarlo.runner import _is_gpu_oom
     from pyrite.montecarlo.spectrum._brem_band_batch import DEFAULT_BAND_ROWS, band_batch_rows
 
-    batch = reference_audit["batch"]
-    growth = batch["peak_pool_bytes"] - batch["entry_pool_bytes"]
-    limit = int(batch["entry_pool_bytes"] + margin * growth)
-    result = {"rows": rows, "limit_bytes": limit, "reference_growth_bytes": growth}
+    pool_bytes = fixture["pool_bytes"]
+    _, uncapped = score_once(fixture, band_scope(rows, False, pool_bytes))
+    peak = uncapped["audit"]["batch"]["peak_pool_bytes"]
+    limit = (reference_peak + peak) // 2
+    result = {
+        "rows": rows,
+        "limit_bytes": limit,
+        "default_peak_bytes": reference_peak,
+        "candidate_peak_bytes": peak,
+    }
+    if peak <= reference_peak:
+        result["skipped"] = "candidate peak does not exceed the default peak"
+        return result
     try:
         with fixture["pool_limit"](limit):
-            _, stats = score_once(fixture, band_scope(rows, False, fixture.get("pool_bytes")))
+            _, stats = score_once(fixture, band_scope(rows, False, pool_bytes))
         result.update(oom=False, audit=stats["audit"])
     except Exception as exc:
         result.update(oom=True, error=repr(exc), retry_route_recognizes=bool(_is_gpu_oom(exc)))
     result["override_unwound"] = band_batch_rows() == DEFAULT_BAND_ROWS
-    rerun, _ = score_once(fixture, band_scope(DEFAULT_BAND_ROWS, False))
-    result["rerun_bitwise_identical"] = bool(np.array_equal(rerun, reference_values))
+    try:
+        with fixture["pool_limit"](limit):
+            rerun, _ = score_once(fixture, band_scope(DEFAULT_BAND_ROWS, False, pool_bytes))
+        result["default_under_cap"] = errors(reference_values, rerun)
+    except Exception as exc:
+        result["default_under_cap"] = {"error": repr(exc)}
     return result
 
 
@@ -327,8 +353,8 @@ def run_sweep(
     # repeats to expose thermal/allocator drift. Persist each completed pair.
     warm, warm_stats = score_once(fixture, reference_scope())
     if stopping is not None:
-        stopping_rule = stopping_policy(stopping, warm.size)
-        report["stopping_policy"] = stopping_rule.to_dict()
+        stopping_rule = stopping_policies(stopping, warm.size)
+        report["stopping_policies"] = [rule.to_dict() for rule in stopping_rule]
     for name, scope in arms:
         try:
             score_once(fixture, scope())
@@ -350,9 +376,10 @@ def run_sweep(
                             {}
                             if stopping_rule is None
                             else {
-                                "stopping": stopping_equivalence(
-                                    reference, candidate, stopping_rule
-                                )
+                                "stopping": [
+                                    stopping_equivalence(reference, candidate, rule)
+                                    for rule in stopping_rule
+                                ]
                             }
                         ),
                     }
@@ -363,7 +390,8 @@ def run_sweep(
             output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
             raise
     if oom_rows is not None:
-        report["oom_probe"] = oom_probe(fixture, oom_rows, warm, warm_stats["audit"])
+        peak = warm_stats["audit"]["batch"]["peak_pool_bytes"]
+        report["oom_probe"] = oom_probe(fixture, oom_rows, warm, peak)
         output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
 
 
