@@ -267,12 +267,17 @@ def full_band_launch():
 
 
 def trim_pass(fixture, reps):
-    """Interleaved full-range vs trimmed launches on identical frozen inputs."""
+    """Interleaved full-range vs trimmed launches on identical frozen inputs.
+
+    FP64 primary atomics make repeated calls of one arm differ in the last
+    bits, so each arm's own spread is the floor the cross-arm gap is read
+    against; peak-normalized differences are reported for both.
+    """
     from pyrite._backend import _to_cpu
 
     fence = fixture["synchronize"]
     arms = {"full": [], "trimmed": []}
-    vectors = {}
+    vectors = {"full": [], "trimmed": []}
     for rep in range(reps):
         for arm in ("full", "trimmed") if rep % 2 == 0 else ("trimmed", "full"):
             scope = full_band_launch() if arm == "full" else nullcontext()
@@ -282,14 +287,24 @@ def trim_pass(fixture, reps):
                 values = fixture["score"]()
                 fence()
             arms[arm].append(perf_counter() - start)
-            vectors.setdefault(arm, np.array(_to_cpu(values), dtype=np.float64))
-    full, trimmed = vectors["full"], vectors["trimmed"]
+            vectors[arm].append(np.array(_to_cpu(values), dtype=np.float64))
+    reference = vectors["full"][0]
+    peak = float(np.max(np.abs(reference))) or 1.0
+
+    def spread(group):
+        return max(float(np.max(np.abs(v - w))) for v in group for w in group)
+
+    cross = max(float(np.max(np.abs(v - w))) for v in vectors["full"] for w in vectors["trimmed"])
     return {
         "wall_s": arms,
         "speedup": float(np.mean(arms["full"]) / np.mean(arms["trimmed"])),
-        "bitwise_equal": bool(np.array_equal(full, trimmed)),
-        "max_abs_difference": float(np.max(np.abs(full - trimmed))),
-        "primaries": int(full.size),
+        "bitwise_equal": all(np.array_equal(reference, v) for v in vectors["trimmed"]),
+        "peak": peak,
+        "max_abs_full_vs_trimmed": cross,
+        "max_abs_within_full": spread(vectors["full"]),
+        "max_abs_within_trimmed": spread(vectors["trimmed"]),
+        "peak_normalized_full_vs_trimmed": cross / peak,
+        "primaries": int(reference.size),
     }
 
 
