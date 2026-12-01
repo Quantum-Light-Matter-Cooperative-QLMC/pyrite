@@ -110,6 +110,7 @@ def test_preflight_rejects_missing_or_invalid_pool(resources, threads, message):
         gpu.require_worker_pools(client)
 
 
+@pytest.mark.timeout(180)
 def test_mixed_dask_placement_and_resume_on_labelled_cpu_workers(tmp_path, monkeypatch):
     distributed = pytest.importorskip("distributed")
     placements = []
@@ -132,7 +133,12 @@ def test_mixed_dask_placement_and_resume_on_labelled_cpu_workers(tmp_path, monke
     workers = {
         backend: {
             "cls": distributed.Worker,
-            "options": {"nthreads": 1, "resources": gpu.worker_resources(backend)},
+            "options": {
+                "nthreads": 1,
+                "resources": gpu.worker_resources(backend),
+                # Both workers share the pytest process and its RSS.
+                "memory_limit": 0,
+            },
         }
         for backend in ("cuda", "rocm")
     }
