@@ -56,16 +56,21 @@ def _production_limits(*, hip, band):
     return (1024, _MIN_CELLS) if hip else (4096, 5_000_000)
 
 
-def _early_dispatch_refusal(rows, grid, band, row_ids, stats, xp, *, production):
-    """Reject small calls before staging band weights or doing device reductions."""
+def _early_dispatch_refusal(rows, grid, band, row_ids, stats, xp, *, production, workload=None):
+    """Reject small calls before staging band weights or doing device reductions.
+
+    ``workload`` is the row count before absorption pruning, so pruning
+    shrinks a fused call instead of moving it to the slower portable route.
+    """
     if band is not None and row_ids is None:
         return "unsupported_estimator"
+    workload = rows[0].size if workload is None else workload
     if production:
         min_rows, min_cells = _production_limits(hip=xp.cuda.runtime.is_hip, band=band is not None)
         stats["min_cells"] = min_cells
-        if rows[0].size < min_rows:
+        if workload < min_rows:
             return "below_min_rows"
-    if rows[0].size * grid.size < stats["min_cells"]:
+    if workload * grid.size < stats["min_cells"]:
         return "below_min_cells"
     return None
 
@@ -253,14 +258,15 @@ def _band_weights(xp, band, grid):
     return q
 
 
-def _dispatch_refusal(rows, grid, q, row_ids, stats, xp):
+def _dispatch_refusal(rows, grid, q, row_ids, stats, xp, *, workload=None):
     if q is not None:
         if row_ids is None:
             return "unsupported_estimator"
         if not bool(xp.all(xp.isfinite(q) & (q >= 0) & (q < 1e100))):
             return "unsafe_band_weights"
     nodes = grid.size if q is None else int(xp.count_nonzero(q))
-    if rows[0].size * nodes < stats["min_cells"]:
+    workload = rows[0].size if workload is None else workload
+    if workload * nodes < stats["min_cells"]:
         return "below_min_cells"
     return None
 
@@ -283,9 +289,23 @@ def _finite_domain(rows, photons, xp):
 
 
 def try_fp64_spectrum(
-    comp, staged, covers, *, rows, photons, options, xp, row_ids=None, band_dtype=np.float64
+    comp,
+    staged,
+    covers,
+    *,
+    rows,
+    photons,
+    options,
+    xp,
+    row_ids=None,
+    band_dtype=np.float64,
+    dispatch_rows=None,
 ):
-    """Try exact-zero support, then trial or production FP64 fusion."""
+    """Try exact-zero support, then trial or production FP64 fusion.
+
+    ``dispatch_rows`` is the unpruned row count of this call (default: the
+    supplied rows); dispatch thresholds use it, never the pruned count.
+    """
     zero = zero_share_spectrum(
         comp, staged, covers, rows=rows, photons=photons, options=options, xp=xp
     )
@@ -302,14 +322,15 @@ def try_fp64_spectrum(
     if reason is not None:
         _refuse(stats, reason)
         return None
+    workload = max(int(rows[0].size), int(dispatch_rows or 0))
     reason = _early_dispatch_refusal(
-        rows, grid, options[2], row_ids, stats, xp, production=production
+        rows, grid, options[2], row_ids, stats, xp, production=production, workload=workload
     )
     if reason is not None:
         _refuse(stats, reason)
         return None
     q = _band_weights(xp, options[2], grid)
-    reason = _dispatch_refusal(rows, grid, q, row_ids, stats, xp)
+    reason = _dispatch_refusal(rows, grid, q, row_ids, stats, xp, workload=workload)
     if reason is not None:
         _refuse(stats, reason)
         return None

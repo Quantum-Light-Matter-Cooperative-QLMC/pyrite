@@ -12,11 +12,13 @@ to the escaping spectrum. No threshold is enabled by default.
 from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import dataclass, field
+from functools import partial
+from inspect import signature
 from math import isfinite, log
 
 import numpy as np
 
-from ..._backend import xp
+from ..._backend import REAL, xp
 
 
 @dataclass(slots=True)
@@ -25,12 +27,18 @@ class EscapePruning:
     photon_block: int | None
     characteristic_group: int | None
     route: str | None = None
+    admission: bool = False
     counts: dict[str, dict[str, int]] = field(default_factory=dict)
     bypasses: dict[str, int] = field(default_factory=dict)
+    admissions: dict[str, dict[str, int]] = field(default_factory=dict)
     dielectric_brem_calls: int = 0
 
     def bypass(self, reason: str) -> None:
         self.bypasses[reason] = self.bypasses.get(reason, 0) + 1
+
+    def record_admission(self, family: str, admitted: bool) -> None:
+        row = self.admissions.setdefault(family, {"admitted": 0, "refused": 0})
+        row["admitted" if admitted else "refused"] += 1
 
     def record(self, family: str, before: int, after: int, energies: int = 1) -> None:
         row = self.counts.setdefault(
@@ -43,7 +51,11 @@ class EscapePruning:
         row["kept_pairs"] += after * energies
 
 
+#: Matches the fused FP64 reducer's production cell floor (``_brem_fp64_fused``).
+BREM_ADMISSION_MIN_CELLS = 1_000_000
+
 _ACTIVE: ContextVar[EscapePruning | None] = ContextVar("escape_pruning", default=None)
+_ADMITTED: ContextVar[bool] = ContextVar("escape_pruning_admitted", default=False)
 
 
 @contextmanager
@@ -63,6 +75,7 @@ def escape_pruning_override(
     photon_block: int | None = None,
     characteristic_group: int | None = None,
     route: str | None = None,
+    admission: bool = False,
 ):
     """Enable an experimental transmission cutoff for final incoherent scoring.
 
@@ -76,11 +89,13 @@ def escape_pruning_override(
     for size in (photon_block, characteristic_group):
         if size is not None and (isinstance(size, bool) or not isinstance(size, int) or size < 1):
             raise ValueError("escape block sizes must be positive integers")
-    policy = EscapePruning(threshold, photon_block, characteristic_group, route)
+    policy = EscapePruning(threshold, photon_block, characteristic_group, route, admission)
     token = _ACTIVE.set(policy)
+    admitted = _ADMITTED.set(False)  # a new policy decides its own admission
     try:
         yield policy
     finally:
+        _ADMITTED.reset(admitted)
         _ACTIVE.reset(token)
 
 
@@ -116,6 +131,90 @@ def _policy_for(route: str) -> EscapePruning | None:
         policy.bypass(f"{route}:outside_policy_route")
         return None
     return policy
+
+
+@contextmanager
+def _admitted_call():
+    token = _ADMITTED.set(True)
+    try:
+        yield
+    finally:
+        _ADMITTED.reset(token)
+
+
+def brem_admission_scope(grid, electron_band_weights, *, model, segments):
+    """Decide admission once per top-level continuum call, or return None.
+
+    The returned scope covers that call and its photon blocks: analog scoring
+    on refusal, or one admitted decision that blocks do not re-evaluate
+    against their narrower grids. The row count is the call's segment count,
+    known before escape splitting; the fused dispatch re-judges real pieces.
+    """
+    policy = _ACTIVE.get()  # route mismatches are recorded by the scorer itself
+    if policy is None or policy.route not in (None, model):
+        return None
+    if not policy.admission or _ADMITTED.get():
+        return None
+    if electron_band_weights is not None:
+        return None  # pruning already bypasses per-primary band scoring
+    nodes = int(grid.size) if hasattr(grid, "size") else len(grid)
+    reason = brem_admission_refusal(len(segments["L_ang"]), nodes, xp=xp, real=REAL, model=model)
+    if reason is None:
+        policy.record_admission("brem", True)
+        return _admitted_call()
+    policy.bypass(reason)
+    policy.record_admission("brem", False)
+    return suspend_escape_pruning()
+
+
+def brem_call_plan(grid, photon_block, electron_band_weights, *, model, segments):
+    """Return how to rescore one continuum call, or None to score it directly.
+
+    ``model`` must be resolved (not ``"auto"``) so the policy route matches.
+    Admission is decided first, then the existing photon blocking runs inside
+    that decision.
+    """
+    scope = brem_admission_scope(grid, electron_band_weights, model=model, segments=segments)
+    if scope is not None:
+        return partial(_rescore_in_scope, scope)
+    block = brem_block_size(grid, photon_block, electron_band_weights, model=model)
+    return None if block is None else partial(_rescore_in_blocks, block)
+
+
+def _call_arguments(score, arguments):
+    return {name: arguments[name] for name in signature(score).parameters}
+
+
+def _rescore_in_scope(scope, score, arguments):
+    with scope:
+        return score(**_call_arguments(score, arguments))
+
+
+def _rescore_in_blocks(block, score, arguments):
+    from .brem_blocks import blocked_brem_spectrum
+
+    return blocked_brem_spectrum(
+        score, {**_call_arguments(score, arguments), "photon_block": block}
+    )
+
+
+def brem_admission_refusal(rows, nodes, *, xp, real, model="bremslib"):
+    """Workload admission (#1568), independent of the transmission threshold.
+
+    Blocking and pruning are applied only where retained qualification
+    measured a benefit: FP64 CuPy BremsLib with at least the fused reducer's
+    cell floor. Thin, CPU and FP32 calls run the analog scorer. A refusal
+    changes execution and omits the approximation; it never prunes more.
+    """
+    if xp.__name__ != "cupy":
+        return "brem:unadmitted_backend"
+    if np.dtype(real) != np.dtype(np.float64):
+        return "brem:unadmitted_precision"
+    if model != "bremslib":  # only the fused BremsLib reducer was measured
+        return "brem:unadmitted_model"
+    if rows * nodes < BREM_ADMISSION_MIN_CELLS:
+        return "brem:below_admission_cells"
+    return None
 
 
 def brem_block_size(grid, existing, electron_band_weights, *, model="bremslib"):

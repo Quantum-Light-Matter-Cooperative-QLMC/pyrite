@@ -140,12 +140,19 @@ def main():
     parser.add_argument("--threshold", type=float, default=1e-8)
     parser.add_argument("--photon-block", type=int)
     parser.add_argument("--characteristic-group", type=int)
+    parser.add_argument(
+        "--admission",
+        action="store_true",
+        help="also time the workload-admitted policy against the raw pruned arm",
+    )
     args = parser.parse_args()
     if min(args.reps, args.primaries) < 1:
         parser.error("reps and primaries must be positive")
     from pyrite.montecarlo.spectrum._escape_pruning_policy import EscapePruningPolicy
 
-    policy = EscapePruningPolicy(args.threshold, args.photon_block, args.characteristic_group)
+    policy = EscapePruningPolicy(
+        args.threshold, args.photon_block, args.characteristic_group, admission=args.admission
+    )
     run_sweep("escape", prepare(args), args.output, reps=args.reps, policy=policy)
 
 

@@ -219,6 +219,14 @@ def run_sweep(mode, fixture, output, *, reps=3, threshold=1e-8, policy=None):
         report["policy"] = policy.to_dict()
         reference_scope = partial(escape_scope, fixture, None)
         arms = [("pruned", partial(escape_scope, fixture, policy))]
+        if policy.admission:
+            from dataclasses import replace
+
+            raw = replace(policy, admission=False)
+            arms = [
+                ("pruned", partial(escape_scope, fixture, raw)),
+                ("admitted", partial(escape_scope, fixture, policy)),
+            ]
     # Warm each arm and interleave matched references. Reverse order on odd
     # repeats to expose thermal/allocator drift. Persist each completed pair.
     score_once(fixture, reference_scope())

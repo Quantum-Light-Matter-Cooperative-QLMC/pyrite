@@ -162,3 +162,106 @@ def test_continuum_photon_blocks_integration(monkeypatch):
     assert np.all(reference[2:] > 0)
     np.testing.assert_allclose(candidate[2:], reference[2:], rtol=1e-6, atol=0.0)
     assert policy.counts["brem"]["kept_pairs"] == 2
+
+
+def _photon_block_case(monkeypatch):
+    pytest.importorskip("endf_parserpy")
+    pytest.importorskip("xraydb")
+    from pyrite._backend import REAL, xp
+    from pyrite.montecarlo.spectrum import brem
+
+    def mu(_composition, energy):
+        return xp.where(energy < 3000, REAL(1.0), REAL(0.001))
+
+    monkeypatch.setattr(brem, "_mu_total_inv_ang", mu)
+    segments = {
+        "r_mid": np.array([[0.0, 0.0, 100.0]]),
+        "v_hat": np.array([[0.0, 0.0, 1.0]]),
+        "L_ang": np.ones(1),
+        "E_keV": np.array([30.0]),
+        "elec_id": np.zeros(1, dtype=int),
+        "layer": np.zeros(1, dtype=int),
+        "Ne": 1,
+        "thickness_ang": 200.0,
+    }
+    options = dict(
+        composition=[("C", 0.1)],
+        cross_section_model="bethe-heitler",
+        n_hat=np.array([0.0, 0.0, -1.0]),
+    )
+    grid = np.array([1000.0, 2000.0, 4000.0, 5000.0])
+    return brem, segments, grid, options
+
+
+def test_refused_admission_scores_the_analog_continuum(monkeypatch):
+    brem, segments, grid, options = _photon_block_case(monkeypatch)
+    reference = brem.mc_brem_spectrum(segments, grid, **options)
+    with pruning.escape_pruning_override(1e-8, photon_block=2, admission=True) as policy:
+        candidate = brem.mc_brem_spectrum(segments, grid, **options)
+    # The host backend is not an admitted pruning workload.
+    np.testing.assert_array_equal(candidate, reference)
+    assert "brem" not in policy.counts
+    assert policy.bypasses == {"brem:unadmitted_backend": 1}
+    assert policy.admissions == {"brem": {"admitted": 0, "refused": 1}}
+
+
+def test_admission_is_decided_once_per_call_not_per_photon_block(monkeypatch):
+    brem, segments, grid, options = _photon_block_case(monkeypatch)
+    with pruning.escape_pruning_override(1e-8, photon_block=2) as raw:
+        expected = brem.mc_brem_spectrum(segments, grid, **options)
+    calls = []
+
+    def admit(rows, nodes, **_):
+        calls.append((rows, nodes))
+
+    monkeypatch.setattr(pruning, "brem_admission_refusal", admit)
+    with pruning.escape_pruning_override(1e-8, photon_block=2, admission=True) as policy:
+        candidate = brem.mc_brem_spectrum(segments, grid, **options)
+    np.testing.assert_array_equal(candidate, expected)
+    assert calls == [(1, 4)]
+    assert policy.admissions == {"brem": {"admitted": 1, "refused": 0}}
+    assert policy.counts == raw.counts
+
+
+@pytest.mark.parametrize(
+    ("module", "real", "rows", "nodes", "reason"),
+    [
+        ("numpy", np.float64, 10**6, 10, "brem:unadmitted_backend"),
+        ("cupy", np.float32, 10**6, 10, "brem:unadmitted_precision"),
+        ("cupy", np.float64, 999, 1000, "brem:below_admission_cells"),
+        ("cupy", np.float64, 1000, 1000, None),
+    ],
+)
+def test_workload_admission_ignores_the_threshold(module, real, rows, nodes, reason):
+    xp = SimpleNamespace(__name__=module)
+    assert pruning.brem_admission_refusal(rows, nodes, xp=xp, real=real) == reason
+
+
+def test_admission_is_limited_to_the_bremslib_model():
+    xp = SimpleNamespace(__name__="cupy")
+    refusal = pruning.brem_admission_refusal(
+        1000, 1000, xp=xp, real=np.float64, model="bethe-heitler"
+    )
+    assert refusal == "brem:unadmitted_model"
+
+
+def test_nested_override_decides_its_own_admission():
+    with pruning._admitted_call():
+        with pruning.escape_pruning_override(1e-8, admission=True):
+            assert not pruning._ADMITTED.get()
+        assert pruning._ADMITTED.get()
+
+
+def test_pruned_rows_keep_the_unpruned_fused_dispatch():
+    from pyrite.montecarlo.spectrum import _brem_fp64_fused as fused
+
+    xp = SimpleNamespace(cuda=SimpleNamespace(runtime=SimpleNamespace(is_hip=False)))
+    grid = np.ones(100)
+    pruned = (np.ones(10),)
+    stats = fused._new_stats(65536, 0)
+    early = dict(band=None, row_ids=None, stats=stats, xp=xp, production=True)
+    assert fused._early_dispatch_refusal(pruned, grid, workload=10, **early) == "below_min_cells"
+    assert fused._early_dispatch_refusal(pruned, grid, workload=10**4, **early) is None
+    late = dict(q=None, row_ids=None, stats=stats, xp=xp)
+    assert fused._dispatch_refusal(pruned, grid, **late) == "below_min_cells"
+    assert fused._dispatch_refusal(pruned, grid, workload=10**4, **late) is None

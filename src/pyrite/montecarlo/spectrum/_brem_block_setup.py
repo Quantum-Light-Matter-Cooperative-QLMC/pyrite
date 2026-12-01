@@ -93,3 +93,68 @@ def cached_escape_geometry(evaluate, segments, rows, n_hat, layers, groove, xp):
     return cached_brem_setup(
         "geometry", geometry_reuse, evaluate, segments, rows, n_hat, layers, groove, xp
     )
+
+
+@dataclass(frozen=True, slots=True)
+class EscapeRows:
+    """Escape pieces after coverage staging and optional absorption pruning."""
+
+    pieces: tuple[Any, Any, Any, Any]
+    staged: Any
+    covers: Any
+    unpruned_rows: int
+
+
+def staged_escape_rows(
+    segments,
+    rows,
+    n_hat,
+    layers,
+    groove,
+    *,
+    xp,
+    model,
+    geometry,
+    stage,
+    attenuation,
+    electron_band_weights,
+):
+    """Split rows into escape pieces with ``geometry``, stage coverage on all, then prune.
+
+    Coverage is staged before pruning so opaque pieces cannot hide missing
+    tables. ``unpruned_rows`` lets dispatch ignore the pruned row count.
+    """
+    from ._escape_pruning import prune_brem_pieces, stage_brem_before_pruning
+
+    stage_tables, comp, tables, energy, plasma_eV = stage
+    mu, layer_mu = attenuation
+    owner, fraction, start, end = cached_escape_geometry(
+        geometry, segments, rows, n_hat, layers, groove, xp
+    )
+    staged, covers = cached_brem_setup(
+        "coverage",
+        stage_brem_before_pruning,
+        stage_tables,
+        model,
+        comp,
+        tables,
+        energy,
+        owner,
+        plasma_eV,
+    )
+    unpruned = int(owner.size)
+    pieces = timed_brem_setup(
+        "screen_and_compact",
+        prune_brem_pieces,
+        owner,
+        fraction,
+        start,
+        end,
+        mu,
+        layer_mu,
+        electron_band_weights,
+        xp=xp,
+        plasma_eV=plasma_eV,
+        model=model,
+    )
+    return EscapeRows(tuple(pieces), staged, covers, unpruned)

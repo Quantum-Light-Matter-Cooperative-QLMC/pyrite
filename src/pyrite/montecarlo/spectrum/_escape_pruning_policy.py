@@ -22,6 +22,9 @@ class EscapePruningPolicy:
     photon_block: int | None = None
     characteristic_group: int | None = None
     model: str = MODEL
+    #: Workload admission (FP64 CuPy BremsLib above a cell floor); see
+    #: ``_escape_pruning.brem_admission_refusal``. Off reproduces raw trials.
+    admission: bool = False
 
     def __post_init__(self):
         if self.model != MODEL:
@@ -37,6 +40,8 @@ class EscapePruningPolicy:
                 isinstance(size, bool) or not isinstance(size, int) or size < 1
             ):
                 raise ValueError("escape block sizes must be positive integers")
+        if not isinstance(self.admission, bool):
+            raise TypeError("escape pruning admission must be a bool")
 
     def to_dict(self):
         return {
@@ -44,13 +49,14 @@ class EscapePruningPolicy:
             "threshold": float(self.threshold),
             "photon_block": self.photon_block,
             "characteristic_group": self.characteristic_group,
+            "admission": self.admission,
         }
 
     @classmethod
     def from_dict(cls, value):
         if not isinstance(value, Mapping):
             raise TypeError("escape pruning policy must be a mapping")
-        if set(value) - {"model", "threshold", "photon_block", "characteristic_group"}:
+        if set(value) - {"model", "threshold", "photon_block", "characteristic_group", "admission"}:
             raise ValueError("unknown escape pruning policy field")
         if "model" not in value or "threshold" not in value:
             raise ValueError("escape pruning policy requires model and threshold")
@@ -67,6 +73,7 @@ class EscapePruningPolicy:
             photon_block=self.photon_block,
             characteristic_group=self.characteristic_group,
             route=route,
+            admission=self.admission,
         )
 
 
