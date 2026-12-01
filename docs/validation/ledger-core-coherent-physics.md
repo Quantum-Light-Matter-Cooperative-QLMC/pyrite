@@ -359,6 +359,16 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Anchor:** `checks/fiber_nonbasal_cxr_1480.py kinematics` (diagnostic, not a CI-green regression test)
 - **Notes:** Issue #1480 Phase I. Kinematics only: it says where non-basal lines sit, not how strong they are; yields are measured in the research note. Vacuum roots; the in-medium (Snell) correction is common to all reflections and not part of this claim. 2026-11-26 fresh-context verification ([write-up](radiation-physics/cxr-fiber-azimuthal-kinematics.md)): every item rederived; mutations M1, M2, M4 detected. Its findings applied: claim (ii) stated as fractions relative to `(00l)`; the check now asserts the shift (the earlier version only printed it, so a `Q.n` sign flip in both roots passed) and takes the degeneracy maximum over all observation angles (it was reset per angle). Human sign-off belongs to #277.
 
+## `cxr-nonbasal-single-flight-yield`
+
+- **Claim:** the independent spinless, plane-wave single-flight calculation and `mc_cxr_spectrum` agree within relative error 5e−4 on energy-integrated PXR, CBS, and their interfering sum for the positive-l (102), (112), and (101) hexagonal orbits of HOPG and h-BN, at 100 keV along c and a 119° detector with zero roll, vacuum dispersion and transparent escape. Material couplings and thermal inputs are shared.
+- **Code:** measurement only — no production code; `checks/nonbasal_single_flight_1486.py` against `montecarlo/spectrum/cxr/_spectrum.py::mc_cxr_spectrum`
+- **Source:** Shi et al. (2024), DOI 10.1038/s41467-024-52050-w, SI Eqs. (S8), (S14)–(S17), with the spinless convective transition current and the narrow-line integral. [Derivation and tolerance](radiation-physics/cxr-nonbasal-single-flight-yield.md).
+- **Status:** rederived
+- **Checks:** six family comparisons for each of CXR, PXR, and CBS. Worst relative error 1.004e−4, consistent with finite-window sinc tails.
+- **Anchor:** —
+- **Notes:** Independent evaluation from the source equations before inspection of the production amplitude body. Scope is the fixed orientation and the emission model conditional on the supplied material inputs. Issue #1486.
+
 ## `cxr-fiber-intensity-average`
 
 - **Claim:** for an ideal fiber texture (uniform crystallite roll `phi` about the reciprocal `(001)` axis, one roll per coherent region), the opt-in HOPG model scores `I = sum_{basal} I_g + (1/N) sum_i sum_{g not parallel c} I_g(phi_i)`, with `phi_i = phi_0 + (pi/3)(i + 1/2)/N`. This equals the uniform full-circle intensity average to quadrature error, because the finite domain is closed under 60-degree rolls (verified, refused otherwise). Each reflection carries the projected uniaxial factor `B(g) = 8 pi^2 (u_b + (u_c - u_b) cos^2(g, c))` in its PXR and CBS couplings and in its shell `|U_g|^2`. The BremsLib continuum loses the isotropically orientation-averaged CBS share of exactly the scored set, summed over all shells before the clamp. Distinct reflections add as intensities

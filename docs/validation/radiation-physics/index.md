@@ -76,6 +76,7 @@ tr-interface-energy-scale
 tr-line-cross-term
 cross-reflection-coherence
 cxr-fiber-azimuthal-kinematics
+cxr-nonbasal-single-flight-yield
 cxr-fiber-intensity-average
 epdl-photon-differential-data
 external-brem-subtraction

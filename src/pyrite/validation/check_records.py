@@ -85,6 +85,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
         "cxr-fiber-azimuthal-kinematics",
         "graphite-nonbasal-structure-factor",
     ),
+    "checks/nonbasal_single_flight_1486.py": ("cxr-nonbasal-single-flight-yield",),
     "checks/abtem_channeling_oracle.py": ("cr-density-matrix-split-operator",),
     "checks/dans_diffraction_oracle.py": ("dans-diffraction-oracle",),
     "checks/kephart_occupation.py": ("cr-dechanneling-collapse",),
