@@ -19,11 +19,14 @@ echo "code $(cat CODE_SHA 2>/dev/null || echo unknown)"
 pixi install --locked
 OUT=${OUT:-cone379_fom_out}
 mkdir -p "$OUT"
-printf '%s\n' "${SCENES:?set SCENES}" | while IFS= read -r line; do
+# Pass SCENES/EXTRA through the environment, not `sbatch --export=` (it splits on commas).
+failed=0
+while IFS= read -r line; do
   [ -z "$line" ] && continue
   read -r material energy thickness observables ne seeds <<<"$line"
   tag="$material-$energy-$thickness-${observables//,/+}-n$ne"
   pixi run --as-is python checks/detector_cone_fom_379.py --material "$material" \
     --energy-keV "$energy" --thickness-ang "$thickness" --observables ${observables//,/ } \
-    --ne "$ne" --seeds $seeds ${EXTRA:-} --out "$OUT/$tag${TAG:-}.json" || echo "scene failed: $line"
-done
+    --ne "$ne" --seeds $seeds ${EXTRA:-} --out "$OUT/$tag${TAG:-}.json" || { echo "scene failed: $line"; failed=1; }
+done < <(printf '%s\n' "${SCENES:?set SCENES}")
+exit "$failed"
