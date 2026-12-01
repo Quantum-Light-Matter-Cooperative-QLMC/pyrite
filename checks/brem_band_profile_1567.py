@@ -9,12 +9,15 @@ normalization. Stop after that sweep; do not run the remainder of the case.
 Select a BremsLib adaptive profile with the brem observable enabled.
 Run within a bounded serial GPU allocation. The audit must show nonzero
 preparations/launches before treating any arm as evidence of activation.
+--stopping applies the adaptive stopping rule to each matched pair of frozen
+per-primary vectors; --oom-rows caps the device pool just above the default
+arm's sampled batch peak and forces that row cap to fail (bounded failure).
 """
 
 import argparse
 import os
 import runpy
-from contextlib import suppress
+from contextlib import contextmanager, suppress
 from pathlib import Path
 from unittest.mock import patch
 
@@ -32,6 +35,19 @@ def memory_snapshot(cp):
         "pool_used_bytes": int(pool.used_bytes()),
         "pool_total_bytes": int(pool.total_bytes()),
     }
+
+
+@contextmanager
+def pool_limit(cp, limit):
+    """Cap the device pool at ``limit`` bytes after dropping its cached blocks."""
+    pool = cp.get_default_memory_pool()
+    previous = pool.get_limit()
+    pool.free_all_blocks()
+    pool.set_limit(size=int(limit))
+    try:
+        yield
+    finally:
+        pool.set_limit(size=previous)
 
 
 def run(args):
@@ -64,6 +80,8 @@ def run(args):
                 "score": lambda: original(adapter, batch, slot, native=native).values,
                 "synchronize": cp.cuda.Device().synchronize,
                 "memory": lambda: memory_snapshot(cp),
+                "pool_bytes": lambda: int(cp.get_default_memory_pool().used_bytes()),
+                "pool_limit": lambda limit: pool_limit(cp, limit),
                 "metadata": {
                     "profile": os.environ.get("PROFILE"),
                     "material": args.material,
@@ -77,7 +95,14 @@ def run(args):
                     "backend": "rocm" if cp.cuda.runtime.is_hip else "cuda",
                 },
             }
-            sweep("band", fixture, args.output, reps=args.reps)
+            sweep(
+                "band",
+                fixture,
+                args.output,
+                reps=args.reps,
+                stopping=args.stopping,
+                oom_rows=args.oom_rows,
+            )
             complete = True
             raise SweepFinished
         return original(adapter, batch, slot, native=native)
@@ -96,6 +121,8 @@ def main():
     parser.add_argument("block", type=int)
     parser.add_argument("output", type=Path)
     parser.add_argument("--reps", type=int, default=3)
+    parser.add_argument("--stopping", help="Precision keywords (JSON) for stopping checks")
+    parser.add_argument("--oom-rows", type=int, help="force a capped-pool OOM at this row cap")
     args = parser.parse_args()
     if args.block < 1 or args.reps < 1:
         parser.error("block and reps must be positive")

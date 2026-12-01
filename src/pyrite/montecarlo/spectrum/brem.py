@@ -830,6 +830,19 @@ def _jit_reduction_enabled() -> bool:
     return _USE_JIT_BREM_REDUCTION and BACKEND.name in CUPY_BACKENDS and fp32
 
 
+def _fused_band_launch(band_q, host_weights):
+    """Band weights and node range for the fused CUDA band kernel.
+
+    Trailing zero-weight nodes add exact zeros; ending each row at the last
+    weighted node keeps every thread's node stride, so each row's sum is
+    bitwise unchanged (#1567: 45% of the nodes for a 0.1-30 keV band on a
+    3 MeV grid). The end index comes from the host weights, so no device sync.
+    """
+    weighted = np.flatnonzero(_to_cpu(host_weights))
+    end = int(weighted[-1]) + 1 if weighted.size else 0
+    return band_q, xp.asarray([0, end], dtype=np.uint32)
+
+
 def mc_brem_spectrum(
     segments,
     E_grid_eV,
@@ -1058,6 +1071,7 @@ def mc_brem_spectrum(
         and BACKEND.name == "cuda"
         and len(bremslib_staged) == len(comp)
     )
+    band_launch = _fused_band_launch(band_q, electron_band_weights) if fused_band else None
     if fused_band or (not per_electron and _use_jit):
         from .brem_jit_kernel import (
             DEFAULT_BREM_KERNEL_CONFIG,
@@ -1109,7 +1123,7 @@ def mc_brem_spectrum(
                     number_density_ang3=n_i,
                     n_layers=n_abs_layers,
                     out=electron_sum if fused_band else spec,
-                    band_weights=band_q if fused_band else None,
+                    band_weights=band_launch,
                     row_electron=row_electron,
                     plasma_eV=plasma_eV,
                 )
