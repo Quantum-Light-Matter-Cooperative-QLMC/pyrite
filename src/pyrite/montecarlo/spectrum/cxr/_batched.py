@@ -18,7 +18,7 @@ from .._escape_pruning import cxr_batched_keep
 from ..segment_escape import piece_mean_transmission
 from . import _fused, _policy
 from ._attribution import record_cxr_attribution
-from ._band_mass import band_only_device_audit, sincsq_band_mass_units
+from ._band_mass import band_only_device_audit, sincsq_band_mass_masked
 from ._batched_finalize import _batched_coherent_finalize as _batched_coherent_finalize
 from ._bin_quadrature import (
     resolve_bin_reduction,
@@ -814,8 +814,8 @@ def _batched_incoherent_block(st, bt, blk, cxr_batch):
     # -- 6+7. Beer-Lambert escape factor + weights (fused prefactor) -----
     T_abs, pref, a_width, weight, good = _escape_weights(st, blk, A2, WM, bt.escape_mu)
     if band_only_device_audit(audit):
-        audit["band_mass"] = audit.get("band_mass", 0.0) + sincsq_band_mass_units(
-            a_width, E_res, weight, good, *audit["band_eV"], bt.seg_block
+        audit["band_mass"] = audit.get("band_mass", 0.0) + sincsq_band_mass_masked(
+            a_width, E_res, weight, good, *audit["band_eV"]
         )
         return
     # Resolve the mask once; integer gathers preserve flattened order.

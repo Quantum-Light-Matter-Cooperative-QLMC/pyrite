@@ -25,7 +25,7 @@ __all__ = [
     "BAND_ONLY_KEYS",
     "band_only_device_audit",
     "sincsq_band_mass",
-    "sincsq_band_mass_units",
+    "sincsq_band_mass_masked",
 ]
 
 #: Host block size in lines, bounding the float64 temporaries.
@@ -96,61 +96,56 @@ def _device_kernel(cp):
     return kernel
 
 
-def _masked_kernel(cp):
-    # The ``good`` mask folds in as a zero, so the block needs no compaction
-    # and no device-to-host size read (#1588).
+def _prefix_kernel(cp):
+    # Thread ``i`` scores the ``i``-th surviving line through its source index;
+    # threads past the device-held survivor count exit, so whole warps beyond
+    # the compacted prefix cost nothing and no host read sizes the launch (#1588).
     kernel = _MASKED_KERNEL.get(id(cp))
     if kernel is None:
         kernel = _MASKED_KERNEL[id(cp)] = cp.ElementwiseKernel(
-            "T e_r, T w, T a, bool good, float64 lo, float64 hi",
+            "int64 src, raw int64 count, raw T e_r, raw T w, raw T a, float64 lo, float64 hi",
             "float64 mass",
-            "mass = good ? pyrite_band_line_mass((double)e_r, (double)w, (double)a, lo, hi) : 0.0",
-            "pyrite_band_line_mass_masked_kernel",
+            "mass = i < count[0] ? pyrite_band_line_mass("
+            "(double)e_r[src], (double)w[src], (double)a[src], lo, hi) : 0.0",
+            "pyrite_band_line_mass_prefix_kernel",
             preamble=SINCSQ_BIN_PREAMBLE + _BAND_MASS_PREAMBLE,
             options=exact_rawkernel_options(cp),
         )
     return kernel
 
 
-def _host_masked_masses(a_width, E_res, weight, good, start_eV, stop_eV):
-    a, e, w, ok = (
-        np.asarray(_to_cpu(x)) for x in np.broadcast_arrays(a_width, E_res, weight, good)
-    )
-    a, e, w = (x.astype(np.float64) for x in (a, e, w))
-    with np.errstate(divide="ignore", invalid="ignore", over="ignore"):
-        whole = w * (np.pi / a)
-        ok = ok & np.isfinite(whole) & (whole > 0.0)
-        x_lo = a * (start_eV - e) / np.pi
-        x_hi = a * (stop_eV - e) / np.pi
-        frac = sincsq_tail(np.where(ok, x_hi, 0.0)) - sincsq_tail(np.where(ok, x_lo, 0.0))
-        frac = frac + ((x_lo < 0.0) & (x_hi >= 0.0))
-    return np.where(ok, whole * frac, 0.0)
+def sincsq_band_mass_masked(a_width, E_res, weight, good, start_eV, stop_eV):
+    """In-band ``sinc^2`` mass of the ``good`` lines of a broadcastable grid.
 
-
-def sincsq_band_mass_units(a_width, E_res, weight, good, start_eV, stop_eV, unit_rows):
-    """In-band ``sinc^2`` mass of the ``good`` lines on a ``(rows, N_g)`` grid.
-
-    The mask-folding twin of :func:`sincsq_band_mass` for the batched route's
-    band-only audit (#1588): masked lines contribute zero, so the grid is never
-    compacted. Each ``unit_rows``-row reduction unit is summed on its own and
-    the units are added in order, so the result does not depend on how many
-    units one launch spans. It equals the compacted sum to FP64 rounding.
-    On a device array the result stays on the device.
+    The batched route's band-only audit (#1588) calls this in place of
+    ``flatnonzero`` compaction, which waits on the host for each block's
+    survivor count. On a device the survivors are compacted by an inclusive
+    scan of ``good`` into a full-length index buffer (survivors first, in
+    flattened order) and the survivor count stays on the device; the line
+    masses are then summed over that buffer, zero past the count. The sum
+    equals :func:`sincsq_band_mass` of the compacted lines to FP64 rounding
+    and stays on the device. On the host it is that compacted sum.
 
     Validation: sinc-bin-integration
     """
     if not 0.0 <= float(start_eV) < float(stop_eV):
         raise ValueError("band must satisfy 0 <= start < stop")
-    if getattr(xp, "__name__", "") == "cupy" and isinstance(weight, xp.ndarray):
-        e, w, a = (xp.asarray(x, dtype=REAL) for x in (E_res, weight, a_width))
-        masses = _masked_kernel(xp)(e, w, a, good, float(start_eV), float(stop_eV))
-        total = xp.zeros((), dtype=xp.float64)
-    else:
-        masses = _host_masked_masses(a_width, E_res, weight, good, float(start_eV), float(stop_eV))
-        total = np.float64(0.0)
-    for r0 in range(0, masses.shape[0], int(unit_rows)):
-        total = total + masses[r0 : r0 + int(unit_rows)].sum(dtype=np.float64)
-    return total
+    if not (getattr(xp, "__name__", "") == "cupy" and isinstance(weight, xp.ndarray)):
+        a, e, w, ok = (np.asarray(_to_cpu(x)) for x in (a_width, E_res, weight, good))
+        a, e, w, ok = np.broadcast_arrays(a, e, w, ok)
+        return sincsq_band_mass(a[ok], e[ok], w[ok], start_eV, stop_eV)
+    a, e, w, ok = xp.broadcast_arrays(a_width, E_res, weight, good)
+    flat = [xp.ascontiguousarray(x, dtype=REAL).reshape(-1) for x in (e, w, a)]
+    keep = ok.reshape(-1)
+    n = keep.size
+    if n == 0:
+        return xp.zeros((), dtype=xp.float64)
+    rank = xp.cumsum(keep, dtype=xp.int64)  # survivors up to and including i
+    count = rank[-1:]  # device-held survivor count, never read back
+    src = xp.zeros(n + 1, dtype=xp.int64)  # slot n absorbs the non-survivors
+    src[xp.where(keep, rank - 1, n)] = xp.arange(n, dtype=xp.int64)
+    masses = _prefix_kernel(xp)(src[:n], count, *flat, float(start_eV), float(stop_eV))
+    return masses.sum(dtype=xp.float64)
 
 
 def sincsq_band_mass(a_width, E_res, weight, start_eV: float, stop_eV: float):
@@ -182,11 +177,10 @@ def band_only_device_audit(audit):
     """Whether ``audit`` only sums in-band line mass on a CuPy device (#1588).
 
     The reflection selector's ``mass_score`` pass records nothing but
-    ``band_mass``, so the batched route's blocks fold the line mask into a
-    device sum (:func:`sincsq_band_mass_units`) instead of compacting the survivors, a
-    device-to-host wait per block. Without compaction every pair's mass is
-    elementwise, so these blocks also group whole reduction units per launch
-    like the fused FP32 reduction.
+    ``band_mass``, so the batched route's blocks sum it with
+    :func:`sincsq_band_mass_masked`, which compacts on the device, instead of
+    gathering the survivors after ``flatnonzero``, a device-to-host wait per
+    block.
 
     Validation: line-scoring-roulette
     """

@@ -1,24 +1,20 @@
-"""Reduction units and launch grouping of the batched incoherent route (#906, #1588).
+"""Reduction units and launch grouping of the batched incoherent route (#906).
 
 ``seg_block`` rows are the reduction unit: the line batch is cut at unit
 boundaries, which fixes the order of every float sum in the spectrum. Launches
 may span several whole units when the per-pair work is elementwise.
 """
 
-import numpy as np
-
-from ...._backend import REAL, _to_cpu, xp
+from ...._backend import _to_cpu, xp
 from .._escape_pruning import queue_kept_lines
 from . import _policy
-from ._band_mass import band_only_device_audit
 from ._kernels import _accumulate_edge_truncation, _audit_skips_reduction
 
 __all__ = ["launch_rows", "queue_unit_lines", "reduction_unit_cuts"]
 
 
 def launch_rows(bt, cxr_batch, coherent, audit):
-    """Segment rows per launch of the incoherent fused-reduction path, or of
-    a band-only mass audit on the device (#1588), which sums each unit alone.
+    """Segment rows per launch of the incoherent fused-reduction path.
 
     ``bt.seg_block`` rows are the reduction unit: the line batch is cut at
     unit boundaries, which fixes the order of every float sum in the spectrum.
@@ -32,17 +28,14 @@ def launch_rows(bt, cxr_batch, coherent, audit):
     that re-blocks electrons. Line attribution ranks per launch, so it and
     every other route keep unit-sized launches.
     """
-    grouped = cxr_batch is not None or band_only_device_audit(audit)
-    if not grouped or coherent or (audit is not None and "attribute" in audit):
+    if cxr_batch is None or coherent or (audit is not None and "attribute" in audit):
         return bt.seg_block
     from ...runner.electron_blocks import device_headroom_bytes
 
     unit_pairs = bt.seg_block * bt.N_g
     budget = (device_headroom_bytes() or 0) * _policy._JIT_CXR_LAUNCH_HEADROOM_SHARE
-    # The per-pair budget was measured on FP32 temporaries; FP64 doubles it.
-    pair_bytes = _policy._JIT_CXR_LAUNCH_BYTES_PER_PAIR * max(1, np.dtype(REAL).itemsize // 4)
     units = min(
-        budget // (unit_pairs * pair_bytes),
+        budget // (unit_pairs * _policy._JIT_CXR_LAUNCH_BYTES_PER_PAIR),
         _policy._JIT_CXR_LAUNCH_PAIR_TARGET // unit_pairs,
     )
     return bt.seg_block * max(1, int(units))

@@ -1,11 +1,10 @@
-"""Mask-folded band mass of the batched selection pass (#1588).
+"""Sync-free band mass of the batched selection pass (#1588).
 
 The reflection selector's ``mass_score`` audit records only ``band_mass``. On a
-device the batched route folds the line mask into a per-unit sum instead of
-compacting each block's survivors (a device-to-host wait per block), and groups
-whole reduction units per launch. The sum must equal the compacted closed form
-to FP64 rounding, must not depend on the launch grouping, and must select the
-same reflections.
+device the batched route compacts each block's survivors by a prefix scan with
+the count held on the device, instead of ``flatnonzero`` (a device-to-host wait
+per block). The sum must equal the gathered closed form to FP64 rounding and
+must select the same reflections.
 
 Validation: sinc-bin-integration
 Validation: line-scoring-roulette
@@ -17,11 +16,11 @@ import numpy as np
 import pytest
 
 from pyrite._backend import REAL, xp
-from pyrite.montecarlo.spectrum.cxr import _band_mass, _batched, _launch_units, _policy
+from pyrite.montecarlo.spectrum.cxr import _band_mass, _batched
 from pyrite.montecarlo.spectrum.cxr._band_mass import (
     BAND_ONLY_KEYS,
     sincsq_band_mass,
-    sincsq_band_mass_units,
+    sincsq_band_mass_masked,
 )
 
 BAND = (500.0, 10000.0)
@@ -37,47 +36,40 @@ def _grid(seed=5, rows=37, n_g=11):
     return a_width, e_res, weight, good
 
 
-@pytest.mark.parametrize("unit_rows", [1, 6, 37, 100])
-def test_masked_units_equal_the_compacted_closed_form(unit_rows):
+def test_masked_sum_equals_the_compacted_closed_form():
     a, e, w, good = _grid()
     compact = sincsq_band_mass(a[good], e[good], w[good], *BAND)
-    masked = float(sincsq_band_mass_units(a, e, w, good, *BAND, unit_rows))
-    assert masked == pytest.approx(compact, rel=1e-13)
-
-
-def test_unit_sum_is_independent_of_the_launch_grouping():
-    """Units summed alone and in a grouped launch add up bit for bit."""
-    a, e, w, good = _grid(rows=30)
-    unit = 6
-    grouped = sincsq_band_mass_units(a, e, w, good, *BAND, unit)
-    alone = 0.0
-    for r0 in range(0, 30, unit):
-        rows = slice(r0, r0 + unit)
-        alone = alone + sincsq_band_mass_units(a[rows], e[rows], w[rows], good[rows], *BAND, unit)
-    assert float(grouped) == float(alone)
+    assert float(sincsq_band_mass_masked(a, e, w, good, *BAND)) == pytest.approx(compact, rel=1e-13)
 
 
 def test_broadcast_width_and_empty_mask():
     a, e, w, good = _grid()
     row_width = a[:, :1]  # one width per row, as a (rows, 1) column
-    full = sincsq_band_mass_units(np.broadcast_to(row_width, e.shape), e, w, good, *BAND, 4)
-    assert float(sincsq_band_mass_units(row_width, e, w, good, *BAND, 4)) == float(full)
-    assert float(sincsq_band_mass_units(a, e, w, np.zeros_like(good), *BAND, 4)) == 0.0
+    full = sincsq_band_mass_masked(np.broadcast_to(row_width, e.shape), e, w, good, *BAND)
+    assert float(sincsq_band_mass_masked(row_width, e, w, good, *BAND)) == float(full)
+    assert float(sincsq_band_mass_masked(a, e, w, np.zeros_like(good), *BAND)) == 0.0
     with pytest.raises(ValueError, match="band"):
-        sincsq_band_mass_units(a, e, w, good, 10.0, 10.0, 4)
+        sincsq_band_mass_masked(a, e, w, good, 10.0, 10.0)
 
 
 @pytest.mark.skipif(getattr(xp, "__name__", "") != "cupy", reason="device backend required")
-def test_device_kernel_matches_compaction_and_host_twin():
+@pytest.mark.parametrize("density", [0.0, 0.03, 0.6, 1.0])
+def test_device_prefix_compaction_matches_gathered_lines(density):
     a, e, w, good = _grid(rows=300, n_g=41)
-    w[0, :3] = 1.0  # keep the device inputs finite; the host tests cover the guards
+    good = np.random.default_rng(1).random(good.shape) < density
+    w[0, :3] = (np.nan, -1.0, 0.0)  # guards apply on the device too
     dev = [xp.asarray(x.astype(REAL)) for x in (a, e, w)]
-    masked = float(sincsq_band_mass_units(*dev, xp.asarray(good), *BAND, 64))
     sel = xp.asarray(good)
+    masked = float(sincsq_band_mass_masked(*dev, sel, *BAND))
     compact = float(sincsq_band_mass(dev[0][sel], dev[1][sel], dev[2][sel], *BAND))
-    host = float(sincsq_band_mass_units(*(x.astype(REAL) for x in (a, e, w)), good, *BAND, 64))
-    assert masked == pytest.approx(compact, rel=1e-13)
-    assert masked == pytest.approx(host, rel=1e-12)
+    assert masked == pytest.approx(compact, rel=1e-13, abs=0.0)
+    row_width = dev[0][:, :1]
+    assert float(sincsq_band_mass_masked(row_width, *dev[1:], sel, *BAND)) == pytest.approx(
+        float(
+            sincsq_band_mass_masked(xp.broadcast_to(row_width, dev[1].shape), *dev[1:], sel, *BAND)
+        ),
+        rel=0.0,
+    )
 
 
 def test_band_only_audit_is_the_selection_audit_alone(monkeypatch):
@@ -89,21 +81,6 @@ def test_band_only_audit_is_the_selection_audit_alone(monkeypatch):
     assert not only({"band_eV": BAND})  # not mass-only: the grid reduction still runs
     for extra in ("stop_eV", "n_electrons", "collect", "attribute", "tail_lattice_eV"):
         assert not only({"band_eV": BAND, "mass_only": True, extra: 1})
-
-
-def test_band_only_audit_groups_whole_units_per_launch(monkeypatch):
-    from pyrite.montecarlo.runner import electron_blocks
-
-    audit = {"band_eV": BAND, "mass_only": True}
-    bt = SimpleNamespace(seg_block=1000, N_g=5)
-    monkeypatch.setattr(_launch_units, "band_only_device_audit", lambda a: a is audit)
-    monkeypatch.setattr(electron_blocks, "device_headroom_bytes", lambda: 1 << 40)
-    cap = _policy._JIT_CXR_LAUNCH_PAIR_TARGET // 5000
-    assert _launch_units.launch_rows(bt, None, False, audit) == 1000 * cap
-    assert _launch_units.launch_rows(bt, None, True, audit) == 1000
-    assert _launch_units.launch_rows(bt, None, False, None) == 1000
-    monkeypatch.setattr(electron_blocks, "device_headroom_bytes", lambda: 0)
-    assert _launch_units.launch_rows(bt, None, False, audit) == 1000
 
 
 def test_selection_on_the_masked_route_matches_compaction(monkeypatch):
@@ -138,8 +115,7 @@ def test_selection_on_the_masked_route_matches_compaction(monkeypatch):
     )
     # Compaction everywhere, then the masked route on whichever backend runs
     # (the device kernel under ``PYRITE_TEST_BACKEND=cuda``, else the host twin).
-    for module in (_batched, _launch_units):
-        monkeypatch.setattr(module, "band_only_device_audit", lambda _audit: False)
+    monkeypatch.setattr(_batched, "band_only_device_audit", lambda _audit: False)
     compacted = runner._spectrum_case(selected, tp)
     assert compacted["reflection_selection"]["reference_quadrature"] == "band-mass"
 
@@ -155,8 +131,7 @@ def test_selection_on_the_masked_route_matches_compaction(monkeypatch):
         hits.append(ok)
         return ok
 
-    for module in (_batched, _launch_units):
-        monkeypatch.setattr(module, "band_only_device_audit", host_band_only)
+    monkeypatch.setattr(_batched, "band_only_device_audit", host_band_only)
     masked = runner._spectrum_case(selected, tp)
     assert any(hits), "the selection pass never reached the batched band-only route"
     (a,), (b,) = (r["reflection_selection"]["radiators"] for r in (masked, compacted))
