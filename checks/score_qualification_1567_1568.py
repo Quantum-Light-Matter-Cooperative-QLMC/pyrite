@@ -7,7 +7,10 @@ The fixture module exports prepare(), called exactly once. For band mode it
 returns a dict with score (zero-argument callable returning the complete
 per-primary band vector), metadata (JSON-serializable frozen input identity),
 and optionally synchronize (zero-argument device fence), memory (snapshot
-callback), and diagnostics (OOM/retry/fallback snapshot callback).
+callback), diagnostics (OOM/retry/fallback snapshot callback), pool_bytes
+(zero-argument device-pool used bytes, sampled at every band launch) and
+pool_limit (context manager factory capping the device pool at its byte
+argument, for --oom-rows).
 For escape mode it additionally supplies energy_eV, weights (integration
 weights of the *actual* quadrature), route, affine_escape=True and optional
 bands (mapping name -> [lo, hi] in eV) or band_weights (name -> quadrature vector). score must call only final additive
@@ -131,18 +134,90 @@ def score_once(fixture, scope):
     }
 
 
-def band_scope(rows, fused):
+def band_scope(rows, fused, pool_bytes=None):
     from pyrite.montecarlo.spectrum._brem_angular_gather import angular_gather_override
     from pyrite.montecarlo.spectrum._brem_band_batch import band_batch_override
 
     @contextmanager
     def scope():
         with ExitStack() as stack:
-            batch = stack.enter_context(band_batch_override(rows))
+            batch = stack.enter_context(band_batch_override(rows, pool_bytes=pool_bytes))
             gather = stack.enter_context(angular_gather_override() if fused else nullcontext())
             yield {"batch": batch, "gather": gather}
 
     return scope()
+
+
+def stopping_policy(spec, histories):
+    """Brem-only :class:`~pyrite._precision.Precision` from JSON keyword text."""
+    from pyrite._precision import Precision
+
+    values = json.loads(spec)
+    if not isinstance(values, dict):
+        raise ValueError("stopping policy must be a JSON object")
+    values = {key: tuple(v) if isinstance(v, list) else v for key, v in values.items()}
+    defaults = {"target_rse": 0.1, "observables": ("brem",), "max_histories": int(histories)}
+    return Precision(**{**defaults, **values})
+
+
+def stopping_equivalence(reference, candidate, policy):
+    """Apply the adaptive stopping rule to both frozen per-primary vectors.
+
+    The monitor's brem observable is exactly this per-primary band vector, so
+    its decisions are a function of the vector and the policy alone. The
+    frozen vectors share one normalization; RSE is scale-free, so decisions
+    match those of block-normalized monitor input.
+    """
+    from pyrite.montecarlo.runner.adaptive import run_stopping_rule, without_wall_clock
+
+    records = []
+    for values in (reference, candidate):
+
+        def measure(start, stop, _block, values=values):
+            return {"brem": values[start:stop]}
+
+        records.append(without_wall_clock(run_stopping_rule(policy, measure)))
+    ref, cand = records
+    decisions = ("realized_electrons", "stop_reason", "checks", "pilot")
+    worst = 0.0
+    for key, value in ref["statistics"]["brem"].items():
+        other = cand["statistics"]["brem"][key]
+        if isinstance(value, float) and isinstance(other, float) and np.isfinite(value):
+            worst = max(worst, abs(other - value) / max(abs(value), np.finfo(float).tiny))
+    return {
+        "identical_decisions": all(ref[key] == cand[key] for key in decisions),
+        "reference": {key: ref[key] for key in decisions},
+        "candidate": {key: cand[key] for key in decisions},
+        "statistics_identical": ref["statistics"] == cand["statistics"],
+        "max_statistic_relative_difference": worst,
+    }
+
+
+def oom_probe(fixture, rows, reference_values, reference_audit, margin=1.25):
+    """Force a device OOM in the ``rows`` arm and check bounded recovery.
+
+    The pool is capped at the reference arm's sampled launch peak scaled by
+    ``margin``. A larger batch must fail as an allocator OOM that the runner's
+    retry route recognizes; the override must unwind; and an uncapped rerun
+    at the default must reproduce the reference vector bit for bit.
+    """
+    from pyrite.montecarlo.runner import _is_gpu_oom
+    from pyrite.montecarlo.spectrum._brem_band_batch import DEFAULT_BAND_ROWS, band_batch_rows
+
+    batch = reference_audit["batch"]
+    growth = batch["peak_pool_bytes"] - batch["entry_pool_bytes"]
+    limit = int(batch["entry_pool_bytes"] + margin * growth)
+    result = {"rows": rows, "limit_bytes": limit, "reference_growth_bytes": growth}
+    try:
+        with fixture["pool_limit"](limit):
+            _, stats = score_once(fixture, band_scope(rows, False, fixture.get("pool_bytes")))
+        result.update(oom=False, audit=stats["audit"])
+    except Exception as exc:
+        result.update(oom=True, error=repr(exc), retry_route_recognizes=bool(_is_gpu_oom(exc)))
+    result["override_unwound"] = band_batch_rows() == DEFAULT_BAND_ROWS
+    rerun, _ = score_once(fixture, band_scope(DEFAULT_BAND_ROWS, False))
+    result["rerun_bitwise_identical"] = bool(np.array_equal(rerun, reference_values))
+    return result
 
 
 def escape_scope(fixture, policy):
@@ -196,22 +271,43 @@ def main():
     parser.add_argument("output", type=Path)
     parser.add_argument("--reps", type=int, default=3)
     parser.add_argument("--threshold", type=float, default=1e-8)
+    parser.add_argument("--stopping", help="band: Precision keywords (JSON) for stopping checks")
+    parser.add_argument("--oom-rows", type=int, help="band: force an OOM at this row cap")
     args = parser.parse_args()
     if args.reps < 1:
         parser.error("--reps must be positive")
     fixture = runpy.run_path(str(args.fixture))["prepare"]()
-    run_sweep(args.mode, fixture, args.output, reps=args.reps, threshold=args.threshold)
+    run_sweep(
+        args.mode,
+        fixture,
+        args.output,
+        reps=args.reps,
+        threshold=args.threshold,
+        stopping=args.stopping,
+        oom_rows=args.oom_rows,
+    )
 
 
-def run_sweep(mode, fixture, output, *, reps=3, threshold=1e-8, policy=None):
+def run_sweep(
+    mode, fixture, output, *, reps=3, threshold=1e-8, policy=None, stopping=None, oom_rows=None
+):
     report = {"mode": mode, "metadata": fixture["metadata"], "arms": []}
+    stopping_rule = None
     if mode == "band":
-        reference_scope = partial(band_scope, 65536, False)
+        pool_bytes = fixture.get("pool_bytes")
+        reference_scope = partial(band_scope, 65536, False, pool_bytes)
         arms = [
-            (f"{rows}-{'fused' if fused else 'array'}", partial(band_scope, rows, fused))
+            (
+                f"{rows}-{'fused' if fused else 'array'}",
+                partial(band_scope, rows, fused, pool_bytes),
+            )
             for rows in ROW_LIMITS
             for fused in (False, True)
         ]
+        if oom_rows is not None and not {"pool_bytes", "pool_limit"} <= set(fixture):
+            raise ValueError("--oom-rows needs fixture pool_bytes and pool_limit")
+    elif stopping is not None or oom_rows is not None:
+        raise ValueError("--stopping and --oom-rows apply to band mode only")
     else:
         from pyrite.montecarlo.spectrum._escape_pruning_policy import EscapePruningPolicy
 
@@ -229,7 +325,10 @@ def run_sweep(mode, fixture, output, *, reps=3, threshold=1e-8, policy=None):
             ]
     # Warm each arm and interleave matched references. Reverse order on odd
     # repeats to expose thermal/allocator drift. Persist each completed pair.
-    score_once(fixture, reference_scope())
+    warm, warm_stats = score_once(fixture, reference_scope())
+    if stopping is not None:
+        stopping_rule = stopping_policy(stopping, warm.size)
+        report["stopping_policy"] = stopping_rule.to_dict()
     for name, scope in arms:
         try:
             score_once(fixture, scope())
@@ -247,6 +346,15 @@ def run_sweep(mode, fixture, output, *, reps=3, threshold=1e-8, policy=None):
                         "reference": reference_stats,
                         "candidate": candidate_stats,
                         "errors": compare(mode, fixture, reference, candidate),
+                        **(
+                            {}
+                            if stopping_rule is None
+                            else {
+                                "stopping": stopping_equivalence(
+                                    reference, candidate, stopping_rule
+                                )
+                            }
+                        ),
                     }
                 )
                 output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
@@ -254,6 +362,9 @@ def run_sweep(mode, fixture, output, *, reps=3, threshold=1e-8, policy=None):
             report["arms"].append({"name": name, "error": repr(exc)})
             output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
             raise
+    if oom_rows is not None:
+        report["oom_probe"] = oom_probe(fixture, oom_rows, warm, warm_stats["audit"])
+        output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
 
 
 if __name__ == "__main__":
