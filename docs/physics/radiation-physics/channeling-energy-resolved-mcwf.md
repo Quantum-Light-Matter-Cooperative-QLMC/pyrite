@@ -78,6 +78,13 @@ scattering, local allocation tracing across 32×32 to 96×96 grids and one to
 nine projected cells measured 1.3–9.0 MiB retained per solver and 7.4–15.3 MiB
 with the level observer. Construction peaks are transient and can be larger.
 
+In the [1,000-history CPU audit](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1437)
+on a Ryzen 9 9950X3D at 1,000 Å depth, the automatic cache held all six assigned
+energies. It reduced solver builds from 308 to 6 and cut mean warm runtime from
+122.46 s to 66.43 s (1.84×) over two repeats. Peak RSS rose from 420.73 MiB to
+432.88 MiB. All 19 output arrays had identical digests across automatic,
+explicit two-entry, and explicit eight-entry caches on the same checkout.
+
 ## Validation status
 
 The isolated deterministic tests cover zero spread, explicit weights, Gaussian inverse-CDF statistics, exact chunk-size independence, restart equivalence, correlated entrance tilts, energy-conditioned probability accounting, energy-shifted photon binning, helicity and resource validation. A separate integration test with actual PyRITE TDS solver is supplied and is skipped if the `xraydb` dependency is unavailable.
