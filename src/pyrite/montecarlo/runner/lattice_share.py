@@ -540,11 +540,10 @@ class SelectionContinuum:
             )
         return self._background[layer]
 
-    def share(self, layer: int | None, hkls: list) -> float:
-        """In-band continuum yield the correction removes for ``hkls`` in ``layer``."""
+    def _share_tables(self, layer, hkls):
         from ._selection_profile import selection_call
 
-        tables = selection_call(
+        return selection_call(
             "share_tables",
             share_only_tables,
             self.case,
@@ -553,6 +552,12 @@ class SelectionContinuum:
             self._tables,
             list(hkls),
         )
+
+    def share(self, layer: int | None, hkls: list) -> float:
+        """In-band continuum yield the correction removes for ``hkls`` in ``layer``."""
+        from ._selection_profile import selection_call
+
+        tables = self._share_tables(layer, hkls)
         if tables is None:
             return 0.0
         return selection_call("share_scoring", self._yield, layer, tables, True)
@@ -560,7 +565,7 @@ class SelectionContinuum:
 
 def _block_yield(
     grid, weights, case, n_hat, abs_layers, layer, tables, tabled_only, groove, Ne, part
-) -> float:
+):
     """One staged block's in-band continuum yield for :meth:`SelectionContinuum._yield`."""
     import numpy as np
 
@@ -597,7 +602,11 @@ def _block_yield(
             # The line yields this share nets against fold copies too (#379).
             n_norm = int(part["Ne"] if Ne is None else Ne)
             values = values + fold_copies(part, n_norm, density)
-    return float(np.asarray(_to_cpu(values), dtype=float) @ weights)
+    values = np.asarray(_to_cpu(values), dtype=float)
+    if values.ndim == 2:
+        # Integrate each column in the same order as the scalar spectrum.
+        return np.array([float(column.copy() @ weights) for column in values.T])
+    return float(values @ weights)
 
 
 def lattice_share_record(case: Mapping[str, Any], n_layers: int) -> dict | None:

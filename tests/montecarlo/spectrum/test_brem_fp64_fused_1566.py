@@ -1,5 +1,6 @@
 """FP64 GPU fusion: covered cells, affine escape, and refusal semantics."""
 
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -39,17 +40,22 @@ def _staged_table(cp, rng):
     from pyrite.montecarlo.spectrum.brem_bremslib import _StagedBremsLib
 
     nominal = cp.linspace(0, 1, 18)
-    return _StagedBremsLib(
-        table=SimpleNamespace(
-            atomic_number=6, minimum_incident_energy_keV=1.0, maximum_incident_energy_keV=100.0
-        ),
+    host_ddcs = rng.uniform(0.1, 5, (3, 9, 18)).swapaxes(1, 2).copy()
+    host_table = SimpleNamespace(
+        atomic_number=6, minimum_incident_energy_keV=1.0, maximum_incident_energy_keV=100.0,
+        incident_energy_keV=np.array([1.0, 10.0, 100.0]), nominal_reduced_energy=cp.asnumpy(nominal),
+        top_reduced_energy=np.array([0.99, 0.995, 0.999]), theta_rad=np.linspace(0, np.pi, 9),
+        key="synthetic", digest="synthetic", scaled_ddcs_mb_sr=host_ddcs,
+    )  # fmt: skip
+    table = _StagedBremsLib(
+        table=host_table,
         log_incident_energy=cp.log(cp.array([1.0, 10.0, 100.0])),
         inner_reduced_energy=nominal[1:-1],
         nominal_reduced_energy=nominal,
         top_reduced_energy=cp.array([0.99, 0.995, 0.999]),
         scaled_sdcs_mb=cp.ones((3, 18)),
         theta_rad=cp.linspace(0, np.pi, 9),
-        scaled_ddcs_mb_sr=cp.asarray(rng.uniform(0.1, 5, (3, 9, 18))),
+        scaled_ddcs_mb_sr=cp.asarray(host_ddcs.swapaxes(1, 2).copy()),
         array_module=cp,
     )
 
@@ -125,6 +131,44 @@ def test_gpu_spectrum_matches_portable(plasma, layer_count):
     assert stats["scored_rows"] == 517
     assert stats["refusals"] == {"uncovered": 1, "unsupported_estimator": 1}
     np.testing.assert_allclose(cp.asnumpy(got), cp.asnumpy(expected), rtol=2e-12, atol=0)
+
+    from pyrite.montecarlo.spectrum._selection_share_batch import (
+        share_batch_scope,
+        shell_share_trial,
+    )
+    from pyrite.montecarlo.spectrum._selection_zero_share import (
+        selection_share_scope,
+        zero_share_trial,
+    )
+
+    second = SimpleNamespace(**vars(host_table))
+    second.scaled_ddcs_mb_sr = rng.uniform(0.1, 5, host_ddcs.shape)
+    second_staged = replace(
+        table,
+        table=second,
+        scaled_ddcs_mb_sr=cp.asarray(second.scaled_ddcs_mb_sr.swapaxes(1, 2).copy()),
+    )
+    with fp64_fused_trial(row_tile=128, min_cells=0):
+        expected_second = _call(cp, rows, photons, {"C": second_staged}, plasma=plasma)
+        with shell_share_trial() as pair_stats, share_batch_scope(lambda: {"C": second}):
+            paired = _call(cp, rows, photons, {"C": table}, plasma=plasma)
+    expected_pair = np.column_stack((cp.asnumpy(got), cp.asnumpy(expected_second)))
+    np.testing.assert_allclose(cp.asnumpy(paired), expected_pair, rtol=2e-12, atol=0)
+    assert pair_stats["launches"] == pair_stats["gather_launches"] == 5
+
+    if layer_count == 1:
+        second.scaled_ddcs_mb_sr.fill(0)
+        with (
+            fp64_fused_trial(row_tile=128, min_cells=0),
+            shell_share_trial() as pair_stats,
+            share_batch_scope(lambda: {"C": second}),
+            selection_share_scope(True),
+            zero_share_trial() as zero_stats,
+        ):
+            single = _call(cp, rows, photons, {"C": table}, plasma=plasma)
+        np.testing.assert_array_equal(cp.asnumpy(single), expected_pair[:, 0])
+        assert pair_stats["launches"] == 0
+        assert zero_stats["zero_support"] == 1
 
     q = cp.linspace(0, 1, grid.size)
     ids = cp.arange(t.size) % 2

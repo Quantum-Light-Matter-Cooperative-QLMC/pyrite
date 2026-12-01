@@ -443,11 +443,14 @@ def select_case_reflections(
             radiator["crystal"], float(radiator["B_ang2"]), g_max_invang, width_invang
         )
         if continuum is not None and continuum.applies(layer):
+            from ._selection_share_lookahead import shell_share_callbacks
+
+            shells, share_yield = shell_share_callbacks(continuum, layer, shells)
             result = select_reflection_cutoff(
                 shell_yield,
                 shells,
                 tolerance,
-                share_yield=lambda hkls, layer=layer: continuum.share(layer, hkls),
+                share_yield=share_yield,
                 background=continuum.background(layer),
             )
         else:
