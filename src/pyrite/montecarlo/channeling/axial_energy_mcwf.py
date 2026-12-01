@@ -87,9 +87,11 @@ class AxialEnergyMCWFOptions:
     ``work_limit`` bounds ``histories * pixels * split_steps``; the
     ``storage_limit_bytes`` bounds returned arrays and per-electron energies,
     not temporary solver allocations (which depend on the dissipator tables).
-    ``max_cached_solvers`` limits resident energy-dependent dissipators (on
-    CUDA also their device copies, which are reserved before admitting a
-    batch). ``memory_budget_bytes`` optionally caps CUDA device admission.
+    An explicit ``max_cached_solvers`` (1–8) limits resident energy setups.
+    With ``None``, CPU sizes the cache for recurring energies using a storage
+    budget estimate. CUDA defaults to two entries and reserves their device
+    copies before batch admission. ``memory_budget_bytes`` optionally caps
+    CUDA device admission.
     """
 
     histories: int = 64
@@ -97,7 +99,7 @@ class AxialEnergyMCWFOptions:
     sampling: Literal["binned", "continuous"] = "binned"
     chunk_size: int = 32
     max_bins: int = 32
-    max_cached_solvers: int = 2
+    max_cached_solvers: int | None = None
     max_distinct_energies: int = 2048
     checkpoint_every: int = 0
     work_limit: int = 100_000_000
@@ -116,12 +118,14 @@ def _check_backend(options: AxialEnergyMCWFOptions) -> None:
 
 def _check_options(options: AxialEnergyMCWFOptions, config: Any) -> None:
     _check_backend(options)
+    cache_limit = options.max_cached_solvers
+    if cache_limit is not None and (not isinstance(cache_limit, int) or not 1 <= cache_limit <= 8):
+        raise ValueError("max_cached_solvers must be an integer between 1 and 8 or None")
     for name, lo, hi in (
         ("histories", 1, 100_000),
         ("seed", 0, 2**63 - 1),
         ("chunk_size", 1, 10_000),
         ("max_bins", 1, 256),
-        ("max_cached_solvers", 1, 8),
         ("max_distinct_energies", 1, 100_000),
         ("work_limit", 1, 10**14),
         ("storage_limit_bytes", 1024, 2**40),
@@ -468,6 +472,25 @@ def _restore_checkpoint(cp, fingerprint, options, ids, nb, density_bins, surviva
     return additional_bins, [dict(b) for b in cp.jumps_by_bin], cp.processed_histories
 
 
+def _solver_cache_limit(
+    config, options, distinct_energies, *, radiation, solver_factory, radiation_factory
+):
+    if options.max_cached_solvers is not None:
+        return options.max_cached_solvers
+    if (
+        options.backend == "cuda"
+        or solver_factory is not None
+        or radiation_factory is not None
+        or distinct_energies == options.histories
+    ):
+        return 2
+    # Retained setup measurements for Si <001> motivate the base allowance
+    # and grid term. Construction scratch is separate from cache residency.
+    base_bytes = (12 if radiation else 8) * 1024**2
+    setup_bytes = base_bytes + 4096 * prod(config.shape)
+    return max(1, min(8, distinct_energies, options.storage_limit_bytes // setup_bytes))
+
+
 class _EnergySolvers:
     """Energy-matched MCWF solvers and level observers, least-recently-used first out."""
 
@@ -479,6 +502,7 @@ class _EnergySolvers:
         config,
         options,
         *,
+        cache_limit,
         history_columns,
         solver_factory,
         radiation_factory,
@@ -489,6 +513,7 @@ class _EnergySolvers:
         self._grid = grid
         self._config = config
         self._options = options
+        self._cache_limit = cache_limit
         self._history_columns = history_columns
         self._solver_factory = solver_factory
         self._radiation_factory = radiation_factory
@@ -507,7 +532,7 @@ class _EnergySolvers:
         if level_observer is not None:
             level_size = self._level_size(level_observer)
         cached[energy] = (solver, level_observer, level_size)
-        if len(cached) > self._options.max_cached_solvers:
+        if len(cached) > self._cache_limit:
             cached.popitem(last=False)
         return cached[energy]
 
@@ -742,12 +767,21 @@ def axial_energy_mcwf(
         if checkpoint_callback is not None:
             checkpoint_callback(snapshot)
 
+    cache_limit = _solver_cache_limit(
+        config,
+        options,
+        distinct_energies,
+        radiation=photon_edges is not None,
+        solver_factory=solver_factory,
+        radiation_factory=radiation_factory,
+    )
     solvers = _EnergySolvers(
         profile,
         potential,
         grid,
         config,
         options,
+        cache_limit=cache_limit,
         history_columns=npix + len(pairs),
         solver_factory=solver_factory,
         radiation_factory=radiation_factory,
@@ -833,7 +867,7 @@ def axial_energy_mcwf(
         for processed, groups in cuda_energy_groups(
             energies=energies,
             start_id=next_id,
-            options=options,
+            options=replace(options, max_cached_solvers=cache_limit),
             solvers=solvers,
             entry_for=entry_for,
             custom_for=custom_for,
@@ -942,7 +976,7 @@ def axial_energy_mcwf(
         seed=options.seed,
         sampling=options.sampling,
         chunk_size=options.chunk_size,
-        max_cached_solvers=options.max_cached_solvers,
+        max_cached_solvers=cache_limit,
         distinct_energies=distinct_energies,
         max_distinct_energies=options.max_distinct_energies,
         resumed_from_electron_id=next_id,

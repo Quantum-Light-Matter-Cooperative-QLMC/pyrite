@@ -206,6 +206,56 @@ def test_chunk_invariance_conservation_and_correlated_entrance(lib):
     assert any(x[1] != 0 for x in state.calls)
 
 
+def test_default_cpu_cache_reuses_discrete_energies_without_changing_results(lib):
+    base, mod, config, state = lib
+    distribution = base.IncidentEnergyEnsemble(
+        100.0, energy_nodes_eV=(90.0, 100.0, 110.0), node_weights=(1, 1, 1)
+    )
+    kwargs = {"coherence_pairs": [(0, 1)]}
+    default = mod.axial_energy_mcwf(
+        distribution,
+        config,
+        options=mod.AxialEnergyMCWFOptions(histories=30, seed=27),
+        **kwargs,
+    )
+    assert sorted(state.solvers) == [90.0, 100.0, 110.0]
+    assert default.provenance["max_cached_solvers"] == 3
+    state.solvers.clear()
+    calls = state.calls.copy()
+    state.calls.clear()
+
+    reference = mod.axial_energy_mcwf(
+        distribution,
+        config,
+        options=mod.AxialEnergyMCWFOptions(histories=30, seed=27, max_cached_solvers=1),
+        **kwargs,
+    )
+    assert len(state.solvers) > 3
+    assert state.calls == calls
+    for name, value in vars(default).items():
+        if isinstance(value, np.ndarray):
+            np.testing.assert_array_equal(value, getattr(reference, name), err_msg=name)
+    assert default.jumps_by_bin == reference.jumps_by_bin
+
+
+@pytest.mark.parametrize(("storage_limit", "capacity"), [(128 * 1024**2, 8), (1024**2, 1)])
+def test_default_cpu_cache_respects_capacity_bounds(lib, storage_limit, capacity):
+    base, mod, config, _ = lib
+    energies = tuple(range(96, 105))
+    distribution = base.IncidentEnergyEnsemble(
+        100.0, energy_nodes_eV=energies, node_weights=(1,) * len(energies)
+    )
+    result = mod.axial_energy_mcwf(
+        distribution,
+        config,
+        options=mod.AxialEnergyMCWFOptions(
+            histories=2 * len(energies), storage_limit_bytes=storage_limit
+        ),
+        electron_energies_eV=np.tile(energies, 2),
+    )
+    assert result.provenance["max_cached_solvers"] == capacity
+
+
 def test_fixed_energy_reference_and_oam_population(lib):
     base, mod, config, _ = lib
     config.oam_string = 0
@@ -367,7 +417,9 @@ def test_bounded_checkpoint_can_resume_with_different_chunk_admission(lib):
     resumed = mod.axial_energy_mcwf(
         d,
         config,
-        options=mod.AxialEnergyMCWFOptions(histories=15, seed=27, chunk_size=7),
+        options=mod.AxialEnergyMCWFOptions(
+            histories=15, seed=27, chunk_size=7, max_cached_solvers=1
+        ),
         resume_from=snapshots[1],
         coherence_pairs=[(0, 1)],
         observable_factory=lambda e: lambda phi, tilt: np.array([e]),

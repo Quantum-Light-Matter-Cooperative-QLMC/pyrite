@@ -35,6 +35,7 @@ CASES = (
     "pair",
     "axial",
     "axial-prod",
+    "axial-prod-cache2",
     "axial-prod-cache8",
     "eedl",
     "bh",
@@ -489,7 +490,7 @@ def axial_workload():
 AXIAL_PROD_HISTORIES = 1000
 
 
-def axial_production_workload(histories=AXIAL_PROD_HISTORIES, max_cached_solvers=2):
+def axial_production_workload(histories=AXIAL_PROD_HISTORIES, max_cached_solvers=None):
     """Documented energy-resolved example at production depth (1000 A, 5 A steps)."""
     from pyrite.montecarlo.channeling import (
         AxialEnergyMCWFOptions,
@@ -693,6 +694,8 @@ def measure(args):
         run, parameters = axial_workload()
     elif args.case == "axial-prod":
         run, parameters = axial_production_workload()
+    elif args.case == "axial-prod-cache2":
+        run, parameters = axial_production_workload(max_cached_solvers=2)
     elif args.case == "axial-prod-cache8":
         run, parameters = axial_production_workload(max_cached_solvers=8)
     elif args.case in ("eedl", "bh"):
