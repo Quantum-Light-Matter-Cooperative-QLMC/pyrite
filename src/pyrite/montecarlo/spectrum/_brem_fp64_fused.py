@@ -134,33 +134,46 @@ def fp64_fused_trial(
 
 
 _SOURCE = r"""
-__device__ double blend(const double* values, const double* nominal,
-                        const double top, const double reduced,
-                        const long long row, const long long n, const int nr) {
+// Both reduced-energy rows share the nominal grid, so one bracket serves
+// both; only the top interval's upper edge differs between them.
+__device__ int bracket(const double* __restrict__ nominal, const double reduced, const int nr) {
     int lo = 0, hi = nr - 2;
     while (lo < hi) {
         int mid = (lo + hi) / 2;
         if (nominal[mid + 1] <= reduced) lo = mid + 1;
         else hi = mid;
     }
-    const double x0 = nominal[lo];
-    const double x1 = lo == nr - 2 ? top : nominal[lo + 1];
-    const double f = fmin(1., fmax(0., (reduced - x0) / (x1 - x0)));
+    return lo;
+}
+__device__ double lerp_row(const double* __restrict__ values, const int lo, const double f,
+                           const long long row, const long long n) {
     const double v0 = values[(long long)lo * n + row];
     const double v1 = values[(long long)(lo + 1) * n + row];
     return v0 + f * (v1 - v0);
 }
 __device__ double weighted_cell(
-    const double* t, const double* start, const double* end,
-    const double* mu, const double* lower, const double* upper,
-    const double* fraction, const double* top_lo, const double* top_hi,
-    const double* nominal, const long long n, const int ne, const int nl,
+    const double* __restrict__ t, const double* __restrict__ start,
+    const double* __restrict__ end, const double* __restrict__ mu,
+    const double* __restrict__ lower, const double* __restrict__ upper,
+    const double* __restrict__ fraction, const double* __restrict__ top_lo,
+    const double* __restrict__ top_hi, const double* __restrict__ nominal,
+    const long long n, const int ne, const int nl,
     const int nr, const double z, const double plasma, const long long r,
     const int e, const double k) {
     const double reduced = k / fmax(t[r] * 1000., 1.e-30);
     if (k <= 0. || reduced > 1.) return 0.;
-    const double a = blend(lower, nominal, top_lo[r], reduced, r, n, nr);
-    const double b = blend(upper, nominal, top_hi[r], reduced, r, n, nr);
+    const int lo = bracket(nominal, reduced, nr);
+    const double x0 = nominal[lo];
+    double fa, fb;
+    if (lo == nr - 2) {
+        fa = fmin(1., fmax(0., (reduced - x0) / (top_lo[r] - x0)));
+        fb = fmin(1., fmax(0., (reduced - x0) / (top_hi[r] - x0)));
+    } else {
+        fa = fmin(1., fmax(0., (reduced - x0) / (nominal[lo + 1] - x0)));
+        fb = fa;
+    }
+    const double a = lerp_row(lower, lo, fa, r, n);
+    const double b = lerp_row(upper, lo, fb, r, n);
     const double scaled = a + fraction[r] * (b - a);
     double ds = (4. * 3.14159265358979323846) *
                 (scaled * 1.e-27 * z * z / fmax(k, 1.e-30));
