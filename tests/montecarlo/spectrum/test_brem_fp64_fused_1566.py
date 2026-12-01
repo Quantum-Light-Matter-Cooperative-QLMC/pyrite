@@ -47,7 +47,7 @@ def _staged_table(cp, rng):
         top_reduced_energy=np.array([0.99, 0.995, 0.999]), theta_rad=np.linspace(0, np.pi, 9),
         key="synthetic", digest="synthetic", scaled_ddcs_mb_sr=host_ddcs,
     )  # fmt: skip
-    table = _StagedBremsLib(
+    return _StagedBremsLib(
         table=host_table,
         log_incident_energy=cp.log(cp.array([1.0, 10.0, 100.0])),
         inner_reduced_energy=nominal[1:-1],
@@ -141,8 +141,8 @@ def test_gpu_spectrum_matches_portable(plasma, layer_count):
         zero_share_trial,
     )
 
-    second = SimpleNamespace(**vars(host_table))
-    second.scaled_ddcs_mb_sr = rng.uniform(0.1, 5, host_ddcs.shape)
+    second = SimpleNamespace(**vars(table.table))
+    second.scaled_ddcs_mb_sr = rng.uniform(0.1, 5, table.table.scaled_ddcs_mb_sr.shape)
     second_staged = replace(
         table,
         table=second,

@@ -543,8 +543,8 @@ def _score_share_pair(xp, comp, staged, extra, rows, photons, options, stats):
     trial = trial_stats()
     assert trial is not None
     for element, density in comp:
-        extra_ddcs = xp.ascontiguousarray(
-            extra[element].scaled_ddcs_mb_sr.swapaxes(1, 2), dtype=xp.float64
+        extra_ddcs = xp.asarray(
+            np.ascontiguousarray(extra[element].scaled_ddcs_mb_sr.swapaxes(1, 2)), dtype=xp.float64
         )
         # Four FP64 planes of reduced-energy nodes per row.
         row_bytes = 4 * 8 * extra_ddcs.shape[2]
@@ -652,7 +652,7 @@ def try_fp64_spectrum(
     reason = _route_refusal(comp, staged, covers, rows, options, xp)
     if reason is None:
         workload = max(int(rows[0].size), int(dispatch_rows or 0))
-    reason = _early_dispatch_refusal(
+        reason = _early_dispatch_refusal(
             rows, grid, options[2], row_ids, stats, xp, production=production, workload=workload
         )
     q = None
