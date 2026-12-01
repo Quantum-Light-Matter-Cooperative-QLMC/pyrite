@@ -155,6 +155,14 @@ def test_gpu_spectrum_matches_portable(plasma, layer_count):
     expected_pair = np.column_stack((cp.asnumpy(got), cp.asnumpy(expected_second)))
     np.testing.assert_allclose(cp.asnumpy(paired), expected_pair, rtol=2e-12, atol=0)
     assert pair_stats["launches"] == pair_stats["gather_launches"] == 5
+    # The paired kernel follows the scalar route's arithmetic variant.
+    with (
+        fp64_fused_trial(row_tile=128, min_cells=0, reciprocal=False),
+        shell_share_trial(),
+        share_batch_scope(lambda: {"C": second}),
+    ):
+        exact = _call(cp, rows, photons, {"C": table}, plasma=plasma)
+    np.testing.assert_allclose(cp.asnumpy(exact), expected_pair, rtol=2e-12, atol=0)
 
     if layer_count == 1:
         second.scaled_ddcs_mb_sr.fill(0)

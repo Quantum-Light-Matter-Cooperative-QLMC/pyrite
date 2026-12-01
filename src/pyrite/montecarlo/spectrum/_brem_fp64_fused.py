@@ -186,10 +186,14 @@ __device__ double lerp_row(const double* __restrict__ values, const int lo, cons
 }
 __device__ double node_fraction(
     const double* nominal, const double reduced, const double top,
-    const int lo, const int nr) {
+    const int lo, const int nr, const double* __restrict__ inv_dx) {
     const double x0 = nominal[lo];
-    const double x1 = lo == nr - 2 ? top : nominal[lo + 1];
-    return fmin(1., fmax(0., (reduced - x0) / (x1 - x0)));
+    if (lo == nr - 2) return fmin(1., fmax(0., (reduced - x0) / (top - x0)));
+#ifdef PYRITE_RECIPROCAL
+    return fmin(1., fmax(0., (reduced - x0) * inv_dx[lo]));
+#else
+    return fmin(1., fmax(0., (reduced - x0) / (nominal[lo + 1] - x0)));
+#endif
 }
 __device__ double escape_transmission(
     const double* start, const double* end, const double* mu,
@@ -357,7 +361,8 @@ extern "C" __global__ void fp64_share_pair(
     const double* mu, const double* grid, const double* values, const double* fraction,
     const double* top_lo, const double* top_hi, const double* nominal, double* out,
     const long long n, const int ne, const int nl, const int nr,
-    const double z, const double density, const double plasma) {
+    const double z, const double density, const double plasma,
+    const double* __restrict__ inv_dx, const double* __restrict__ node_scale) {
     __shared__ double first[128], second[128];
     const int e = blockIdx.x, tid = threadIdx.x;
     const double k = grid[e];
@@ -367,14 +372,20 @@ extern "C" __global__ void fp64_share_pair(
         const double reduced = k / fmax(t[r] * 1000., 1.e-30);
         if (k <= 0. || reduced > 1.) continue;
         const int lo = bracket(nominal, reduced, nr);
-        const double f0 = node_fraction(nominal, reduced, top_lo[r], lo, nr);
-        const double f1 = node_fraction(nominal, reduced, top_hi[r], lo, nr);
+        const double f0 = node_fraction(nominal, reduced, top_lo[r], lo, nr, inv_dx);
+        const double f1 = node_fraction(nominal, reduced, top_hi[r], lo, nr, inv_dx);
         const long long i = (long long)lo * n + r;
         double a = interpolate_pair_member(values, i, n, stride, f0, f1, fraction[r]);
         double b = interpolate_pair_member(
             values + 2 * stride, i, n, stride, f0, f1, fraction[r]);
+#ifdef PYRITE_RECIPROCAL
+        // Same per-node 1e-27 z^2 / k as the scalar reciprocal route.
+        a = (4. * 3.14159265358979323846) * (a * node_scale[e]);
+        b = (4. * 3.14159265358979323846) * (b * node_scale[e]);
+#else
         a = (4. * 3.14159265358979323846) * (a * 1.e-27 * z * z / fmax(k, 1.e-30));
         b = (4. * 3.14159265358979323846) * (b * 1.e-27 * z * z / fmax(k, 1.e-30));
+#endif
         if (plasma > 0.) {
             const double scale = (1. + t[r] * 1000. / 510998.95) * plasma;
             const double ratio = k / hypot(k, scale);
@@ -405,7 +416,7 @@ extern "C" __global__ void fp64_share_pair(
 """
 
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=16)
 def _kernel(xp, name, reciprocal=False):
     # CuPy maps RawKernel's default compiler to HIPRTC on ROCm. No fast math.
     options = ("-DPYRITE_RECIPROCAL",) if reciprocal else ()
@@ -504,11 +515,13 @@ def _score(xp, comp, staged, rows, photons, options, stats, q):
     return out / (4.0 * xp.pi) / n if q is None else out
 
 
-def _launch_share_pair(xp, table, extra_ddcs, rows, photons, out, density, plasma):
+def _launch_share_pair(xp, table, extra_ddcs, rows, photons, out, density, plasma, reciprocal):
     from .brem_bremslib import _angular_brackets
 
     energy, length, cosine, start, end = rows
-    grid, mu = photons
+    grid, mu, node_scale = photons
+    nominal = xp.ascontiguousarray(table.nominal_reduced_energy, xp.float64)
+    inv_dx = 1.0 / (nominal[1:] - nominal[:-1])
     _, _, row, fraction, angle, weight = _angular_brackets(table, energy, cosine)
     row_count = int(energy.size)
     angle_count, node_count = table.scaled_ddcs_mb_sr.shape[1:]
@@ -524,14 +537,14 @@ def _launch_share_pair(xp, table, extra_ddcs, rows, photons, out, density, plasm
          angle.astype(xp.int64, copy=False), weight, values, np.int64(row_count),
          np.int32(angle_count), np.int32(node_count)),
     )  # fmt: skip
-    _kernel(xp, "fp64_share_pair")(
+    _kernel(xp, "fp64_share_pair", reciprocal)(
         (int(grid.size),), (_THREADS,),
         (contiguous(energy), contiguous(length), contiguous(start), contiguous(end),
          mu, grid, values,
          fraction, table.top_reduced_energy[row], table.top_reduced_energy[row + 1],
-         table.nominal_reduced_energy, out, np.int64(row_count), np.int32(grid.size),
+         nominal, out, np.int64(row_count), np.int32(grid.size),
          np.int32(start.shape[1]), np.int32(node_count), np.float64(table.table.atomic_number),
-         np.float64(density), np.float64(plasma)),
+         np.float64(density), np.float64(plasma), inv_dx, node_scale),
     )  # fmt: skip
 
 
@@ -546,14 +559,17 @@ def _score_share_pair(xp, comp, staged, extra, rows, photons, options, stats):
         extra_ddcs = xp.asarray(
             np.ascontiguousarray(extra[element].scaled_ddcs_mb_sr.swapaxes(1, 2)), dtype=xp.float64
         )
+        z = float(staged[element].table.atomic_number)
+        node_scale = 1.0e-27 * z * z / xp.maximum(grid, 1.0e-30)
         # Four FP64 planes of reduced-energy nodes per row.
         row_bytes = 4 * 8 * extra_ddcs.shape[2]
         tile_size = min(stats["row_tile"], _SHARE_VALUE_BYTES // row_bytes)
         for first in range(0, rows[0].size, tile_size):
             tile = tuple(a[first : first + tile_size] for a in rows)
             _launch_share_pair(
-                xp, staged[element], extra_ddcs, tile, (grid, mu_by_layer), out, density, options[1]
-            )
+                xp, staged[element], extra_ddcs, tile, (grid, mu_by_layer, node_scale), out,
+                density, options[1], stats["reciprocal"],
+            )  # fmt: skip
             trial["launches"] += 1
             trial["gather_launches"] += 1
     return out / (4.0 * xp.pi) / options[4]
