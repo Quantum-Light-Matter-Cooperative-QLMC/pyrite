@@ -13,6 +13,7 @@ import numpy as np
 
 from .._cupy_jit import jit
 from .brem_jit_kernel import (
+    F32_ZERO,
     U32_TWO,
     U32_ZERO,
     _bremslib_or_fallback_weighted_scalar,
@@ -21,6 +22,11 @@ from .brem_jit_kernel import (
 
 ROW_ACCUMULATION_DTYPE = np.float32
 _ACCUM_REAL = np.float64
+# Exact absorption rejection (#1589): cells whose FP32 transmission is exactly
+# zero skip the cross section. Bitwise equal to evaluating them while the cross
+# section is finite (0 * inf would be NaN); ``True`` restores full evaluation
+# for A/B measurements and regression tests.
+_EVALUATE_ABSORBED = False
 
 
 def _bremslib_band_template(
@@ -65,36 +71,39 @@ def _bremslib_band_template(
     energy_index = band_offsets[band] + thread_idx
     while energy_index < band_offsets[band + 1]:
         photon_eV = energies_eV[energy_index]
-        weighted_cross_section = _bremslib_or_fallback_weighted_scalar(
-            kinetic_energies_keV[line_id],
-            photon_eV,
-            energy_index,
-            line_id,
-            incident_momenta[line_id],
-            bethe_heitler_prefactor[line_id],
-            eedl_weight[line_id],
-            eedl_lower_panel[line_id],
-            eedl_panel_fraction[line_id],
-            eedl_available[line_id],
-            panel_probability,
-            bremslib_weight[line_id],
-            bremslib_lower_top[line_id],
-            bremslib_upper_top[line_id],
-            bremslib_energy_fraction[line_id],
-            bremslib_available[line_id],
-            bremslib_lower_values,
-            bremslib_upper_values,
-            nominal_ratio,
-            n_energies,
-            atomic_number,
-            plasma_eV,
-        )
         transmission = _transmission_scalar(
             path_flat, mu_flat, line_id, energy_index, n_layers, n_energies
         )
-        spectrum_sum += _ACCUM_REAL(weighted_cross_section * transmission) * _ACCUM_REAL(
-            band_weights[energy_index]
-        )
+        # A zero transmission makes the cell an exact signed zero, which never
+        # changes ``spectrum_sum`` (it starts at +0); skip its cross section.
+        if _EVALUATE_ABSORBED or transmission != F32_ZERO:
+            weighted_cross_section = _bremslib_or_fallback_weighted_scalar(
+                kinetic_energies_keV[line_id],
+                photon_eV,
+                energy_index,
+                line_id,
+                incident_momenta[line_id],
+                bethe_heitler_prefactor[line_id],
+                eedl_weight[line_id],
+                eedl_lower_panel[line_id],
+                eedl_panel_fraction[line_id],
+                eedl_available[line_id],
+                panel_probability,
+                bremslib_weight[line_id],
+                bremslib_lower_top[line_id],
+                bremslib_upper_top[line_id],
+                bremslib_energy_fraction[line_id],
+                bremslib_available[line_id],
+                bremslib_lower_values,
+                bremslib_upper_values,
+                nominal_ratio,
+                n_energies,
+                atomic_number,
+                plasma_eV,
+            )
+            spectrum_sum += _ACCUM_REAL(weighted_cross_section * transmission) * _ACCUM_REAL(
+                band_weights[energy_index]
+            )
         energy_index += n_threads
 
     shared = jit.shared_memory(_ACCUM_REAL, None)
@@ -111,8 +120,12 @@ def _bremslib_band_template(
 
 
 @cache
-def _band_kernel(dtype):
-    namespace = dict(_bremslib_band_template.__globals__, _ACCUM_REAL=dtype)
+def _band_kernel(dtype, evaluate_absorbed=False):
+    namespace = dict(
+        _bremslib_band_template.__globals__,
+        _ACCUM_REAL=dtype,
+        _EVALUATE_ABSORBED=bool(evaluate_absorbed),
+    )
     template = FunctionType(
         _bremslib_band_template.__code__,
         namespace,
@@ -148,7 +161,7 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
     n_bands = int(offsets.size) - 1
     row_sum = xp.empty(n_rows * n_bands, dtype=ROW_ACCUMULATION_DTYPE)
     args = (*arguments[:19], row_sum, band_weights, offsets, np.uint32(n_bands), *arguments[20:])
-    _band_kernel(ROW_ACCUMULATION_DTYPE)(
+    _band_kernel(ROW_ACCUMULATION_DTYPE, _EVALUATE_ABSORBED)(
         (n_rows, n_bands),
         (n_threads,),
         args,
