@@ -1,14 +1,14 @@
-"""Bitwise parity of the fused CXR line kernels with their CuPy chains (#906).
+"""Bitwise parity of the fused CXR line kernels with their CuPy chains (#906, #1588).
 
-Each ``_fused`` kernel replaces a chain of float32 CuPy elementwise calls and
-claims bit-for-bit equality; NaN, infinity, zero and table-node inputs
-exercise the bracket, guard and select branches.
+Each ``_fused`` kernel replaces a chain of CuPy elementwise calls and claims
+bit-for-bit equality in float32 and float64; NaN, infinity, zero and
+table-node inputs exercise the bracket, guard and select branches.
 """
 
 import numpy as np
 import pytest
 
-from pyrite._backend import BACKEND, CUPY_BACKENDS
+from pyrite._backend import BACKEND, CUPY_BACKENDS, REAL
 from pyrite.materials.crystal import HBARC_EV_ANG
 from pyrite.montecarlo.spectrum import segment_escape
 from pyrite.montecarlo.spectrum.cxr import _fused, _kernels, _line_amplitude
@@ -29,18 +29,29 @@ pytestmark = [
 
 _N, _NG = 20_000, 6
 _RNG = np.random.default_rng(906)
-_E_TAB = np.unique(
-    np.concatenate([np.linspace(500.0, 2000.0, 1500), [1000.0, np.nextafter(1000.0, 2000.0)]])
-).astype(np.float32)
+_REAL = np.float32  # the working dtype, set per test by ``real``
+
+
+@pytest.fixture(autouse=True, params=[np.float32, np.float64], ids=["f32", "f64"])
+def real(request):
+    global _REAL
+    _REAL = request.param
+    yield request.param
+    _REAL = np.float32
+
+
+def _e_tab():
+    nodes = [1000.0, np.nextafter(_REAL(1000.0), _REAL(2000.0))]
+    return np.unique(np.concatenate([np.linspace(500.0, 2000.0, 1500), nodes])).astype(_REAL)
 
 
 def _f32(values):
-    return cp.asarray(np.asarray(values, dtype=np.float32))
+    return cp.asarray(np.asarray(values, dtype=_REAL))
 
 
 def _spiky(shape, lo, hi):
-    """Uniform float32 values with NaN, +inf, 0 and 1 sprinkled in."""
-    values = _RNG.uniform(lo, hi, shape).astype(np.float32)
+    """Uniform working-dtype values with NaN, +inf, 0 and 1 sprinkled in."""
+    values = _RNG.uniform(lo, hi, shape).astype(_REAL)
     flat = values.reshape(-1)
     k = max(1, flat.size // 50)
     for special in (np.nan, 0.0, np.inf, 1.0):
@@ -54,7 +65,8 @@ def _assert_bitwise(actual, expected):
     if actual.dtype.kind == "f":
         nan = np.isnan(expected)
         np.testing.assert_array_equal(np.isnan(actual), nan)
-        np.testing.assert_array_equal(actual[~nan].view(np.uint32), expected[~nan].view(np.uint32))
+        bits = np.uint32 if actual.dtype == np.float32 else np.uint64
+        np.testing.assert_array_equal(actual[~nan].view(bits), expected[~nan].view(bits))
     else:
         np.testing.assert_array_equal(actual, expected)
 
@@ -62,13 +74,16 @@ def _assert_bitwise(actual, expected):
 @pytest.fixture
 def chain(monkeypatch):
     """Force every ``_fused`` entry point onto its original CuPy chain."""
-    return lambda: monkeypatch.setattr(_fused, "_float32_cupy", lambda *a: False)
+    return lambda: monkeypatch.setattr(_fused, "_real_dtype", lambda *a: None)
 
 
 @pytest.mark.parametrize("with_grad2", [True, False])
 def test_in_medium_root_matches_chain(chain, with_grad2):
-    E_tab = cp.asarray(_E_TAB)
-    delta_tab = _f32(_RNG.uniform(1e-6, 5e-5, _E_TAB.size))
+    if _REAL == np.float32 and REAL == np.float64:
+        pytest.skip("the chain promotes its NaN fill to the float64 backend dtype")
+    e_tab = _e_tab()
+    E_tab = cp.asarray(e_tab)
+    delta_tab = _f32(_RNG.uniform(1e-6, 5e-5, e_tab.size))
     denom_vac = _f32(_RNG.uniform(1e-3, 0.5, (_N, 1)))
     v_dot_g = _spiky((_N, _NG), -0.15, 0.3)
     v_dot_grad = _f32(_RNG.uniform(-2.0, 2.0, (_N, 1)))
@@ -81,10 +96,11 @@ def test_in_medium_root_matches_chain(chain, with_grad2):
 
 
 def test_line_bracket_matches_chain():
-    E_tab = cp.asarray(_E_TAB)
+    e_tab = _e_tab()
+    E_tab = cp.asarray(e_tab)
     omega = cp.asnumpy(_spiky((_N, _NG), 0.0, 2200.0 / HBARC_EV_ANG))
     nodes = _RNG.integers(0, omega.size, omega.size // 10)
-    omega.reshape(-1)[nodes] = _RNG.choice(_E_TAB, nodes.size) / np.float32(HBARC_EV_ANG)
+    omega.reshape(-1)[nodes] = _RNG.choice(e_tab, nodes.size) / _REAL(HBARC_EV_ANG)
     omega = cp.asarray(omega)
     delta = _spiky((_N, _NG), -1e-4, 1e-4)
     grad2 = _f32(_RNG.uniform(0.0, 3.0, (_N, 1)))
@@ -133,7 +149,7 @@ def test_piece_transmission_matches_chain(n_pieces):
     fraction = _f32(_RNG.uniform(0.0, 1.0, (_N, n_pieces)))
     path_start = _spiky((_N, n_pieces, 1), 0.0, 1e5)
     path_end = _spiky((_N, n_pieces, 1), 0.0, 1e5)
-    path_end[::3] = path_start[::3] * np.float32(1.0000001)  # series branch
+    path_end[::3] = path_start[::3] * _REAL(1.0000001)  # series branch
     mu = _spiky((_N, _NG), 0.0, 1e-3)
     piece_fraction = _f32(_RNG.uniform(0.0, 1.0, (_N, 1)))
     fused = _fused.piece_transmission(fraction, path_start, path_end, mu, piece_fraction)
@@ -211,7 +227,37 @@ def test_amplitude_only_kernel_matches_full_kernel():
         "gamma",
     ]
     args = [_spiky((_N, _NG), 0.1, 3.0) for _ in names]
-    args += [_spiky((_N, _NG), -1.0, 1.0), _spiky((_N, _NG), -1.0, 1.0), np.float32(3.86e-3)]
+    args += [_spiky((_N, _NG), -1.0, 1.0), _spiky((_N, _NG), -1.0, 1.0), _REAL(3.86e-3)]
     alone = _line_amplitude._cxr_amp_sq_total_core(*args)
     full = _kernels._cxr_amp_sq_core(*args)
     _assert_bitwise(alone, full[0])
+
+
+@pytest.mark.parametrize("n_mu", [1, 2, 3])
+def test_interp_gather_matches_chain(n_mu, monkeypatch):
+    """The fused coupling/mu gather equals the per-table CuPy blends (#1588)."""
+    n_tab, n_rows = 400, 4
+    grid = _f32(np.linspace(500.0, 2000.0, n_tab))
+    E = _spiky((_N, _NG), 400.0, 2100.0)
+    idx, frac, below, above = _kernels._interp_index(E, grid)
+    log_frac = _kernels._log_interp_fraction(E, grid, idx)
+    tables = [_f32(_RNG.uniform(-1e-5, 1e-5, (n_rows, n_tab))) for _ in range(4)]
+    log_mu = _f32(_RNG.uniform(-12.0, -2.0, (n_mu, n_tab)))
+    table_row = cp.asarray(_RNG.integers(0, n_rows, _NG), dtype=cp.int32)
+    args = (idx, frac, log_frac, below, above, *tables, log_mu, table_row)
+    if _REAL == np.float64 and n_mu > 2:
+        # FP64 must keep the chain here; a kernel launch would fail the test.
+        def refuse(*_args, **_kwargs):
+            raise AssertionError("FP64 gather fused three or more mu elements")
+
+        monkeypatch.setitem(_kernels._INTERP_GATHER_CXR_TABLES, np.dtype(np.float64), refuse)
+    fused = _kernels._interp_gather_cxr_tables(*args)
+    monkeypatch.setattr(_kernels, "_INTERP_GATHER_CXR_TABLES", {})
+    chain = _kernels._interp_gather_cxr_tables(*args)
+    for actual, want in zip(fused[:4], chain[:4], strict=True):
+        _assert_bitwise(actual, want)
+    if _REAL == np.float32 and n_mu > 2:
+        # Accepted #906 FP32 rounding: the kernel sums mu elements in order.
+        cp.testing.assert_allclose(fused[4], chain[4], rtol=4 * np.finfo(np.float32).eps)
+    else:
+        _assert_bitwise(fused[4], chain[4])

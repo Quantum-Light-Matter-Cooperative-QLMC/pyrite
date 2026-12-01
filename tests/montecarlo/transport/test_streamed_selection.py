@@ -12,7 +12,7 @@ Validation: reflection-yield-tolerance-selector
 import numpy as np
 import pytest
 
-from pyrite._backend import _to_cpu
+from pyrite._backend import _to_cpu, xp
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner import reflection_cutoff
 from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed, streaming_refusal
@@ -241,8 +241,29 @@ def test_held_prefix_is_scored_block_by_block_on_host(automatic, retained, monke
 
     downloads = []
     monkeypatch.setattr(block_transport, "merge_electron_blocks", no_merge)
-    monkeypatch.setattr("pyrite._backend.is_device_array", lambda value: hasattr(value, "shape"))
-    monkeypatch.setattr(recovery, "_host_block", lambda block: downloads.append(1) or dict(block))
+    if getattr(xp, "__name__", "") == "cupy":
+        # Real device: transport may already hand host rows to the selection,
+        # so count held blocks and require each to be host-resident.
+        from pyrite._backend import is_device_array
+        from pyrite.montecarlo.runner import streamed_selection
+
+        held_copy = streamed_selection._held_copy
+
+        def held(segs):
+            out = held_copy(segs)
+            assert not any(is_device_array(value) for value in out.values())
+            downloads.append(1)
+            return out
+
+        monkeypatch.setattr(streamed_selection, "_held_copy", held)
+    else:
+        # Host blocks stand in for device blocks; a download is then a copy.
+        monkeypatch.setattr(
+            "pyrite._backend.is_device_array", lambda value: hasattr(value, "shape")
+        )
+        monkeypatch.setattr(
+            recovery, "_host_block", lambda block: downloads.append(1) or dict(block)
+        )
 
     streamed = run_case_streamed(automatic, 1, transport_core="per-electron")
 
