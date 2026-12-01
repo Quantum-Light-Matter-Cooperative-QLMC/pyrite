@@ -51,7 +51,7 @@ def test_small_band_refusal_before_device_work(hip):
 def test_environment_and_observer(monkeypatch):
     monkeypatch.delenv("PYRITE_BREM_FP64_FUSED", raising=False)
     with fp64_fused_observe() as stats:
-        assert _production_stats() is None
+        assert _production_stats() is stats
         monkeypatch.setenv("PYRITE_BREM_FP64_FUSED", "auto")
         assert _production_stats() is stats
         with fp64_fused_trial(min_cells=0) as trial:

@@ -194,7 +194,9 @@ def test_population_cutoff_clips_length_and_midpoint_but_not_start_state():
     # segment array is staged; the brem path still does it inline.
     expected_call = "segments = _clip_segments_to_cutoff(segments, E_cut_keV"
     assert expected_call in inspect.getsource(_prepare_spectrum)
-    assert expected_call in inspect.getsource(mc_brem_spectrum)
+    assert '"clip", _clip_segments_to_cutoff, segments, E_cut_keV' in inspect.getsource(
+        mc_brem_spectrum
+    )
 
 
 def test_population_cutoff_clip_uses_attached_sbethe_tables_per_layer():

@@ -16,6 +16,8 @@ from math import isfinite, log
 
 import numpy as np
 
+from ..._backend import xp
+
 
 @dataclass(slots=True)
 class EscapePruning:
@@ -149,8 +151,6 @@ def score_characteristic_groups(score, table, response, mu, seg_e, seg_l, start,
     policy = _ACTIVE.get()
     if policy is None:
         return score(table, response, mu, seg_e, seg_l, start, end, **kwargs)
-    from ..._backend import xp
-
     n = int(response.shape[1])
     group = policy.characteristic_group or max(1, n)
     out = xp.zeros(n, dtype=xp.float64)

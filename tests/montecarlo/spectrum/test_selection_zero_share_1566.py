@@ -1,4 +1,4 @@
-"""Exact-zero support is opt-in, covered and selection-only."""
+"""Exact-zero support is covered and selection-only."""
 
 from types import SimpleNamespace
 
@@ -12,7 +12,7 @@ from pyrite.montecarlo.spectrum._selection_zero_share import (
 )
 
 
-def _call(*, ddcs=None, covered=True, length=None, band=None, plasma=0.0, path=None):
+def _call(*, ddcs=None, covered=True, length=None, band=None, plasma=0.0, path=None, xp=np):
     energy = np.array([10.0, 20.0])
     length = np.ones(2) if length is None else length
     path = np.ones((2, 1)) if path is None else path
@@ -37,8 +37,24 @@ def _call(*, ddcs=None, covered=True, length=None, band=None, plasma=0.0, path=N
         rows=(energy, length, np.ones(2), path, path),
         photons=(grid, np.ones(2), []),
         options=("bremslib", plasma, band, None, 2, None),
-        xp=np,
+        xp=xp,
     )
+
+
+def test_gpu_selection_default_and_override(monkeypatch):
+    gpu = SimpleNamespace(
+        __name__="cupy",
+        **{
+            name: getattr(np, name)
+            for name in ("stack", "all", "isfinite", "abs", "zeros", "float64")
+        },
+    )
+    monkeypatch.delenv("PYRITE_BREM_ZERO_SHARE", raising=False)
+    assert _call(xp=gpu) is None
+    with selection_share_scope(True):
+        np.testing.assert_array_equal(_call(xp=gpu), np.zeros(2))
+        monkeypatch.setenv("PYRITE_BREM_ZERO_SHARE", "0")
+        assert _call(xp=gpu) is None
 
 
 def test_scope_and_exact_zero():
