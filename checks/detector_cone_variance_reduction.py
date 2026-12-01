@@ -30,7 +30,10 @@ import numpy as np
 MATERIAL = "hbn"
 
 
-def build(energy_keV, thickness_ang, tilt, azimuth, ne, seed, material=MATERIAL):
+def build(energy_keV, thickness_ang, tilt, azimuth, ne, seed, material=MATERIAL, adaptive=None):
+    """One case; ``adaptive`` (Precision JSON text or file) enables adaptive stopping."""
+    import runpy
+
     from pyrite.energy_grid.bandwidth_check import build_case
 
     config = {
@@ -39,7 +42,11 @@ def build(energy_keV, thickness_ang, tilt, azimuth, ne, seed, material=MATERIAL)
         "tilt_azim_deg": float(azimuth),
         "n_electrons": int(ne),
     }
-    return build_case(material, float(energy_keV), config, seed=int(seed), resolution="local")
+    case = build_case(material, float(energy_keV), config, seed=int(seed), resolution="local")
+    if adaptive is None:
+        return case
+    harness = runpy.run_path(str(Path(__file__).with_name("score_qualification_1567_1568.py")))
+    return harness["adaptive_case"](case, adaptive, ne)
 
 
 def split_case(

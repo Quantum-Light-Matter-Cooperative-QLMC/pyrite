@@ -183,7 +183,7 @@ def _with_line_resolution(
 
 
 def _with_run_options(cases: list[Case], numerics: Numerics) -> list[Case]:
-    """Apply the seed stream, line roulette/cone splitting, characteristic chunk and math mode.
+    """Apply the seed stream, line roulette/cone splitting, absorption pruning, chunk and math mode.
 
     Replacing re-runs case validation, which refuses non-additive line routes.
     """
@@ -200,6 +200,9 @@ def _with_run_options(cases: list[Case], numerics: Numerics) -> list[Case]:
     elif numerics.cone_split is not None:
         record = numerics.cone_split.to_dict()
         cases = [replace(case, cone_split=record) for case in cases]
+    if numerics.absorption_pruning is not None:  # #1568, scoring-only approximation
+        pruning = numerics.absorption_pruning.to_dict()
+        cases = [replace(case, absorption_pruning=pruning) for case in cases]
     # Execution-only (#1455): a case key, never in content or dataset identity.
     execution = numerics.resolved_execution
     chunk = execution.characteristic_chunk

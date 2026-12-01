@@ -490,6 +490,11 @@ def _case_result(
             **({"line_roulette": output["line_roulette"]} if "line_roulette" in output else {}),
             **({"cone_split": output["cone_split"]} if "cone_split" in output else {}),
             **(
+                {"absorption_pruning": output["absorption_pruning"]}
+                if "absorption_pruning" in output
+                else {}
+            ),
+            **(
                 {"reflection_selection": output["reflection_selection"]}
                 if "reflection_selection" in output
                 else {}

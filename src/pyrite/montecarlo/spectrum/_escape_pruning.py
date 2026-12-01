@@ -112,6 +112,8 @@ def piece_keep(path_start, path_end, mu, threshold, *, xp=np):
     Unknown/nonphysical inputs are retained. Use FP64 and a small optical
     depth margin to avoid pruning at a floating-point threshold boundary.
     Geometry has already been split at every escape-face/layer switch.
+
+    Validation: absorption-pruning-escape-bound
     """
     mu = xp.asarray(mu, dtype=xp.float64)
     start = xp.asarray(path_start, dtype=xp.float64)
@@ -149,6 +151,8 @@ def brem_admission_scope(grid, electron_band_weights, *, model, segments):
     on refusal, or one admitted decision that blocks do not re-evaluate
     against their narrower grids. The row count is the call's segment count,
     known before escape splitting; the fused dispatch re-judges real pieces.
+
+    Validation: absorption-pruning-escape-bound
     """
     policy = _ACTIVE.get()  # route mismatches are recorded by the scorer itself
     if policy is None or policy.route not in (None, model):
@@ -205,6 +209,8 @@ def brem_admission_refusal(rows, nodes, *, xp, real, model="bremslib"):
     measured a benefit: FP64 CuPy BremsLib with at least the fused reducer's
     cell floor. Thin, CPU and FP32 calls run the analog scorer. A refusal
     changes execution and omits the approximation; it never prunes more.
+
+    Validation: absorption-pruning-escape-bound
     """
     if xp.__name__ != "cupy":
         return "brem:unadmitted_backend"
@@ -251,6 +257,13 @@ def prune_brem_pieces(
     plasma_eV=0.0,
     model="bremslib",
 ):
+    """Drop continuum escape pieces opaque at every node of this call's grid.
+
+    ``mu``/``layer_mu`` are the attenuation the scorer applies at the same
+    nodes, so a dropped piece transmits at most the threshold everywhere.
+
+    Validation: absorption-pruning-escape-bound
+    """
     policy = _policy_for(model)
     if policy is None:
         return owner, fraction, start, end

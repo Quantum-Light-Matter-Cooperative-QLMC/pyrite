@@ -78,6 +78,7 @@ run through the collector.
 | `brem_band_stages_1567.py` | Fenced stage times, NVTX capture and skippable-cell census of CUDA FP32 BremsLib band scoring. |
 | `score_qualification_1567_1568.py` | Paired frozen-input BremsLib batch and additive escape-pruning comparisons with numerical and timing diagnostics. |
 | `escape_pruning_profile_1568.py` | Runs the paired pruning sweep on one retained production trajectory and its native grid. |
+| `absorption_pruning_production_1568.py` | Scores one production case with and without the public `absorption_pruning` record, joined and live-streamed, with continuum and absorption-edge band errors. |
 | `fp64_launch_geometry_1575.py` | FP64 fused BremsLib launch-geometry sweep (#1575): block size, row tile, blocks per photon node or band node chunks on one frozen trajectory, with matched current-reducer and portable timings, numerical differences and same-route replay. |
 | `reflection_selection_subsample_1281.py` | Reflection selection on an electron prefix (#1281): one profile case (default `cleo_sub_1281`) at a fixed population, transported once; each budget arm selects on that electron prefix with synchronized reference-selection and production-pass time, per-radiator cutoff, reflection count, tail and selected-set digest; `table` compares arms against the full-population arm. Wrapper `reflection_selection_subsample_1281.sbatch`. Set-stability evidence for `reflection-yield-tolerance-selector`; no accuracy verdict. |
 | `line_roulette_selection_1295.py` | Line roulette under automatic reflection selection (#1295): one profile case (default `cleo_sub_1281`) at a fixed population; at the selected set's production pass it times the analog pass, a mass-only screen of the selected set and the pass on one roulette arm's kept rows, saves per-primary exact line masses and rows, and predicts each `keep_fraction:floor` arm's yield variance, production cost and figure-of-merit gain (`predict`, `table`), with the #1339 moment diagnostics (RSE, VOV gate, SHIFT, tail slope, FOM) of the analog and rouletted per-history scores and a `verdict` at a 1.5× free-screen optimal bound; `PROBE_MASS_ONLY=1` skips the timed passes for hours-long production cases. Wrapper `line_roulette_selection_1295.sbatch`. Results in `line_roulette_selection_1295_results.json` (RTX 5080). On 500 nm films (mos2/ws2, 30 keV–30 MeV, 15°, N=8192) no arm gains and the optimal-probability bound is ≤1.02×. On 1 mm thick targets viewed at 45° at 1 and 5 MeV, the free-screen bound reaches 2.9× and 12×, and the timed 1 MeV arm gains 2.3–2.5× at N=256; follow-up in #1439. Engineering evidence; no physics-validation claim. |
@@ -277,6 +278,20 @@ retained work, and FP64 dispatch. Device and allocator figures are snapshots.
 This scope covers final additive scoring. Resolve adaptive stopping, reflection
 selection, grid certification, and roulette screens with unpruned scoring.
 
+`--adaptive POLICY` transports with adaptive stopping first and freezes the
+realized population. `POLICY` holds `Precision` keyword arguments as JSON text
+or a JSON file, for example
+`'{"target_rse": 0.05, "observables": ["cxr", "brem"], "brem_target_rse": 0.02, "brem_max_histories": 128}'`.
+An omitted `max_histories` defaults to `--primaries`. The stopping monitors
+finish before the pruning scope opens, so they score unpruned. The record
+stores the adaptive statistics and realized line and continuum populations.
+A case whose stopping selects streamed transport is refused, because the
+replay needs retained trajectories. The same policy argument is accepted by
+`detector_cone_variance_reduction.build(..., adaptive=POLICY)`, which builds
+the #1566 selection and #1567 band cases.
+`brem_band_profile_1567.py` already replays a monitor batch from an adaptive
+profile.
+
 The experimental BremsLib screen uses the minimum attenuation coefficient in
 each layer over all photon nodes in the block. The characteristic screen
 uses the same construction over line energies. Nonnegative paths and the
@@ -471,6 +486,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `brem_band_stages_1567.py` | Remote CUDA GPU; workload-dependent | Frozen-batch fixture | Measurement record (no gate) |
 | `score_qualification_1567_1568.py` | Workload-dependent; use remote for GPU sweeps | Frozen-input fixture | Measurement record (no gate) |
 | `escape_pruning_profile_1568.py` | Remote GPU for thick targets; one transport plus warm paired scores | Pinned catalog/tables | Measurement record (no gate) |
+| `absorption_pruning_production_1568.py` | Remote GPU for thick targets; one joined transport, warm paired spectra, two streamed transports | Pinned catalog/tables | Measurement record (no gate) |
 | `fp64_launch_geometry_1575.py` | Remote GPU; one transport plus about 100 warm arms of paired scores | Pinned catalog/tables | Measurement record (no gate) |
 | `reflection_selection_subsample_1281.py` | Remote GPU; one transport plus one selection per budget arm (MoS₂ full-population arms take minutes per 10k histories) | Pinned catalog/tables; shipped profile under `XDG_CONFIG_HOME` | Measurement record (no gate) |
 | `line_roulette_selection_1295.py` | Remote GPU; one transport, one prefix selection and three passes over the selected set (MoS₂ 30 keV analog pass ≈28 ms/history) | Pinned catalog/tables; shipped profile under `XDG_CONFIG_HOME` | Measurement record (no gate) |

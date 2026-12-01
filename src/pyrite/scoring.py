@@ -54,6 +54,7 @@ SCORING_ONLY_FIELDS = frozenset(
         "coherent_emission",
         "temporal_profile",
         "line_roulette",
+        "absorption_pruning",
         "theta_obs_rad",
         "dtheta_obs_rad",
         "domega_sr",

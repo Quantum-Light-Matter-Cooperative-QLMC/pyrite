@@ -7,6 +7,7 @@ from typing import TYPE_CHECKING, Any, Literal, Self, cast
 
 import numpy as np
 
+from ._absorption_pruning import AbsorptionPruning
 from ._cone_splitting import ConeSplitting
 from ._cxr_reflections import CxrReflections as CxrReflections
 from ._cxr_reflections import MosaicRoute as MosaicRoute
@@ -624,6 +625,10 @@ class Numerics:
     ``cone_split`` (experimental, #379) opts transport into detector-cone
     splitting toward the case's detector direction; ``None`` is analog
     transport and adds nothing to case identity.
+    ``absorption_pruning`` (experimental, #1568) drops final BremsLib
+    continuum escape pieces whose transmission is at most its threshold, on
+    the admitted FP64 GPU workload only; ``None`` is analog scoring and adds
+    nothing to case identity.
     ``line_resolution`` selects ``"sinc-oversampled"`` (default, sinc-Nyquist
     step / 8; converges peak/FWHM) or ``"sinc-nyquist"`` (8x fewer nodes, area
     only; over-budget opt-out). ``None`` adds no identity key; explicit values
@@ -646,6 +651,8 @@ class Numerics:
     line_roulette: LineRoulette | None = None
     # Opt-in transport estimator (#379); None must not add a key to a Case identity.
     cone_split: ConeSplitting | None = None
+    # Opt-in continuum approximation (#1568); None must not add a key to a Case identity.
+    absorption_pruning: AbsorptionPruning | None = None
     line_resolution: Literal["sinc-oversampled", "sinc-nyquist"] | None = None
     transport: "TransportNumerics | None" = None
     radiation: "RadiationNumerics | None" = None
@@ -683,6 +690,10 @@ class Numerics:
             raise TypeError("line_roulette must be a LineRoulette or None")
         if self.cone_split is not None and not isinstance(self.cone_split, ConeSplitting):
             raise TypeError("cone_split must be a ConeSplitting or None")
+        if self.absorption_pruning is not None and not isinstance(
+            self.absorption_pruning, AbsorptionPruning
+        ):
+            raise TypeError("absorption_pruning must be an AbsorptionPruning or None")
         if not isinstance(self.cxr_reflections, CxrReflections):
             raise TypeError("cxr_reflections must be a CxrReflections")
         if self.energy_bins is not None and not isinstance(self.energy_bins, EnergyBins):
@@ -833,6 +844,11 @@ class Numerics:
                     **(
                         {"line_roulette": self.line_roulette.to_dict()}
                         if self.line_roulette is not None
+                        else {}
+                    ),
+                    **(
+                        {"absorption_pruning": self.absorption_pruning.to_dict()}
+                        if self.absorption_pruning is not None
                         else {}
                     ),
                     **(

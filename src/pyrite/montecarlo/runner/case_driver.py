@@ -1129,12 +1129,16 @@ def _spectrum_case_impl(case, tp, record_timing=False):
     from .lattice_share import continuum_case, lattice_share_outputs
 
     brem_case = continuum_case(case, reflection_selection)
+    from .absorption_pruning import final_continuum_pruning, new_sink, pruning_output
+
+    pruning = new_sink()
     with _pkg._nsys_range("pyrite.brem"):
         try:
-            brem_wide = emission.continuum.evaluate(
-                batch_replace(batch, case=brem_case, energy_eV=E_brem, electron_limit=Ne_brem),
-                "brem_wide",
-            ).values
+            with final_continuum_pruning(case, pruning):
+                brem_wide = emission.continuum.evaluate(
+                    batch_replace(batch, case=brem_case, energy_eV=E_brem, electron_limit=Ne_brem),
+                    "brem_wide",
+                ).values
         except Exception as error:
             if not _pkg._is_gpu_oom(error):
                 raise
@@ -1214,6 +1218,7 @@ def _spectrum_case_impl(case, tp, record_timing=False):
     if reflection_selection is not None:
         out["reflection_selection"] = reflection_selection
     out.update(lattice_share_outputs(brem_case, int(segs.get("n_layers", 1))))
+    out.update(pruning_output(case, pruning))
     out.update(optional_line_components(case, tp))
     if coherent_yield_record is not None:
         out["line_grid_coherent_yield_audit"] = coherent_yield_record

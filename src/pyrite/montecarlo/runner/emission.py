@@ -405,10 +405,13 @@ def _brem_for_case(case, E_brem):
 
     A channeling case replays the live zone transport (zone rows plus native
     continuation, #1148); an amorphous re-transport would drop the zone.
+    An opted-in case prunes the replayed continuum as the live one does (#1568);
+    channeling cases refuse pruning at case validation.
 
     Validation: grazing-beam-projection
     """
     from .. import runner
+    from .absorption_pruning import final_continuum_pruning
 
     if case.get("channeling") is not None:
         segs, _E, n_hat, abs_layers, groove = runner._transport_cxr_for_case(case, E_brem)
@@ -471,14 +474,15 @@ def _brem_for_case(case, E_brem):
         ),
         **split_kw,
     )
-    return runner._brem_wide_from_segments(
-        segs_b,
-        E_brem,
-        case,
-        n_hat,
-        abs_layers,
-        groove=groove,
-    )
+    with final_continuum_pruning(case, None):  # transport above stays unscoped
+        return runner._brem_wide_from_segments(
+            segs_b,
+            E_brem,
+            case,
+            n_hat,
+            abs_layers,
+            groove=groove,
+        )
 
 
 def optional_line_components(case, tp) -> dict[str, Any]:

@@ -29,6 +29,13 @@ from typing import Any
 import numpy as np
 
 from ..._physics_fallback import FallbackAudit
+from .absorption_pruning import (
+    copy_sink,
+    final_continuum_pruning,
+    merge_sinks,
+    new_sink,
+    pruning_output,
+)
 from .fallbacks import measure_block_fallbacks
 
 #: Case keys whose spectra need every segment at once. A measured reflection
@@ -180,6 +187,7 @@ class BlockSpectrumScorer:
         from .cone_split_strata import SplitTally
 
         self.split = SplitTally(case) if case.get("cone_split") is not None else None
+        self.pruning = new_sink()
         self.totals: tuple | None = None
         self.n_segments = 0
         self.n_layers = 1
@@ -264,15 +272,16 @@ class BlockSpectrumScorer:
             from .oom import _drop_traceback_locals
 
             try:
-                brem = self.emission.continuum.evaluate(
-                    replace(
-                        brem_batch,
-                        case=self.brem_case,
-                        energy_eV=self.E_brem,
-                        segments={**block, "_stream_escape_recovery": self.escape_recovery},
-                    ),
-                    "brem_wide",
-                ).values
+                with final_continuum_pruning(case, self.pruning):
+                    brem = self.emission.continuum.evaluate(
+                        replace(
+                            brem_batch,
+                            case=self.brem_case,
+                            energy_eV=self.E_brem,
+                            segments={**block, "_stream_escape_recovery": self.escape_recovery},
+                        ),
+                        "brem_wide",
+                    ).values
             except Exception as error:
                 if not runner._is_gpu_oom(error):
                     raise
@@ -299,7 +308,8 @@ class BlockSpectrumScorer:
                 self.groove,
                 electron_limit=self.Ne_brem,
             )
-            brem = self.emission.continuum.evaluate(continuum, "brem_wide").values
+            with final_continuum_pruning(case, self.pruning):
+                brem = self.emission.continuum.evaluate(continuum, "brem_wide").values
         self._commit((spec, characteristic, brem, self._transition(segs)), segs, rows)
 
     def _commit(self, parts, segs, rows) -> None:
@@ -354,13 +364,21 @@ class BlockSpectrumScorer:
             ),
             self.fallbacks.snapshot(),
             None if self.split is None else self.split.snapshot(),
+            copy_sink(self.pruning),
         )
 
     def restore(self, state) -> None:
-        """Undo every :meth:`add` since ``state`` (:meth:`snapshot`)."""
+        """Undo every :meth:`add` since ``state`` (:meth:`snapshot`).
+
+        A durable state saved before #1568 has no pruning record; its run
+        cannot have opted in, so it restores an empty one.
+        """
         from .electron_blocks import restore_audit
 
-        totals, segments, layers, audit, diffracted, fallbacks, split = state
+        state = tuple(state)
+        pruning = state[7] if len(state) > 7 else new_sink()
+        totals, segments, layers, audit, diffracted, fallbacks, split = state[:7]
+        self.pruning = copy_sink(pruning)
         self.totals, self.n_segments, self.n_layers = totals, segments, layers
         restore_audit(self.audit, audit)
         self.diffracted.dbr, self.diffracted.lines, self.diffracted.edges = diffracted
@@ -389,6 +407,7 @@ class BlockSpectrumScorer:
             ),
             fallbacks=self.fallbacks.snapshot(),
             split=None if self.split is None else self.split.snapshot(),
+            absorption_pruning=copy_sink(self.pruning),
         )
 
     def absorb(self, partial: Mapping[str, Any]) -> None:
@@ -407,6 +426,8 @@ class BlockSpectrumScorer:
         self.fallbacks.absorb(partial["fallbacks"])
         if self.split is not None and partial.get("split") is not None:
             self.split.absorb(partial["split"])
+        if partial.get("absorption_pruning") is not None:
+            merge_sinks(self.pruning, partial["absorption_pruning"])
 
     def _renormalize(self, realized):
         """``x -> x * L / realized`` for the provisional count ``L`` (exact ``x * L``)."""
@@ -515,6 +536,7 @@ class BlockSpectrumScorer:
         from .lattice_share import lattice_share_outputs
 
         out.update(lattice_share_outputs(self.brem_case, self.n_layers))
+        out.update(pruning_output(case, self.pruning))
         if self.selection is not None:
             out["reflection_selection"] = self.selection
         if events := self.fallbacks.events():

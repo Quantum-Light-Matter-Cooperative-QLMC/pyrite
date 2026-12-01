@@ -270,6 +270,29 @@ channeling and planar detectors. Measure the gain against a long analog
 reference, not a short one. See
 [Detector-cone splitting](../computation/statistical-methods.md#detector-cone-splitting).
 
+## Skip opaque continuum escape (experimental)
+
+Thick, high-Z targets spend much of their FP64 GPU continuum time on emitters
+too deep to escape toward the detector. Drop those escape pieces from the
+final BremsLib continuum:
+
+```python
+from pyrite.config import AbsorptionPruning
+
+pruned = pr.Numerics(absorption_pruning=AbsorptionPruning(threshold=1e-8))
+# Inspect result.provenance.absorption_pruning for admissions and bypasses.
+```
+
+A dropped piece transmits at most `threshold` at every scored photon energy,
+so the continuum can only drop, by at most `threshold` times the omitted
+*unattenuated* source. This is not a relative or per-energy error bound.
+Pruning runs only where it was measured to help: FP64 CuPy BremsLib calls with
+at least 10⁶ row–photon cells. Other backends, FP32, EEDL and small calls score
+the analog continuum and record why. Lines, characteristic, adaptive monitors,
+reflection selection and grid certification are never pruned. The option
+enters case identity; channeling and photon transport are refused. See
+[Absorption-pruning escape bound](../validation/radiation-physics/absorption-pruning-escape-bound.md).
+
 ## Line-axis resolution
 
 The automatic CXR line axis defaults to `"sinc-oversampled"`: the measured

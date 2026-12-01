@@ -160,6 +160,7 @@ _CASE_KEY_ORDER = (
     "math",
     "cxr_fiber",
     "cxr_fiber_batch_size",
+    "absorption_pruning",
 )
 
 
@@ -336,6 +337,10 @@ class Case(Mapping[str, Any]):
         Opt-in detector-cone splitting (#379) as a
         :class:`pyrite._cone_splitting.ConeSplitting` record; absent is analog
         transport. Validation: detector-cone-variance-reduction
+    absorption_pruning
+        Opt-in final BremsLib continuum absorption pruning (#1568) as a
+        :class:`pyrite._absorption_pruning.AbsorptionPruning` record; absent
+        is analog scoring. Validation: absorption-pruning-escape-bound
     """
 
     # Producer-required fields. Their declaration order need not match the
@@ -464,13 +469,17 @@ class Case(Mapping[str, Any]):
     # is the catalog's basal-only domain, so existing case keys stay valid.
     cxr_fiber: dict[str, object] | _Absent = _ABSENT
     cxr_fiber_batch_size: int | _Absent = _ABSENT
+    # Opt-in final-continuum absorption pruning (#1568), appended for pickle
+    # offsets; absent is analog scoring, so existing case keys stay valid.
+    absorption_pruning: dict[str, object] | _Absent = _ABSENT
 
     def __getstate__(self) -> list[Any]:
         """Keep the historical frozen-slot pickle: drop trailing absent appended fields."""
         state = [getattr(self, field.name) for field in fields(self)]
-        # Only cxr_fiber(_batch_size), math, characteristic_chunk, cone_split and
-        # transport_realization postdate the legacy layout.
-        for _ in range(6):
+        # Only absorption_pruning, cxr_fiber(_batch_size), math,
+        # characteristic_chunk, cone_split and transport_realization postdate
+        # the legacy layout.
+        for _ in range(7):
             if state[-1] is not _ABSENT:
                 break
             state.pop()
@@ -615,6 +624,7 @@ class Case(Mapping[str, Any]):
         self._validate_photon_transport()
         self._validate_line_roulette()
         self._validate_cone_split()
+        self._validate_absorption_pruning()
         self._validate_node_support_cutoff()
         self._validate_reflection_selection()
         self._validate_cxr_source()
@@ -881,6 +891,16 @@ class Case(Mapping[str, Any]):
         policy.validate_case(self)
         # One identity per policy: a partial record stores its defaults and model.
         object.__setattr__(self, "cone_split", policy.to_dict())
+
+    def _validate_absorption_pruning(self) -> None:
+        if isinstance(self.absorption_pruning, _Absent):
+            return
+        from .._absorption_pruning import AbsorptionPruning
+
+        policy = AbsorptionPruning.from_dict(self.absorption_pruning)
+        policy.validate_case(self)
+        # One identity per policy: a partial record stores its defaults and model.
+        object.__setattr__(self, "absorption_pruning", policy.to_dict())
 
     def _validate_line_roulette(self) -> None:
         if isinstance(self.line_roulette, _Absent):

@@ -7,7 +7,7 @@ from time import perf_counter
 
 import numpy as np
 from brem_band_profile_1567 import memory_snapshot
-from score_qualification_1567_1568 import run_sweep
+from score_qualification_1567_1568 import adaptive_case, realized_transport, run_sweep
 
 
 def prepare(args):
@@ -40,6 +40,7 @@ def prepare(args):
         inelastic_model=args.inelastic_model,
         straggling=False if args.inelastic_model == "continuous" else None,
     )
+    case = adaptive_case(case, args.adaptive, args.primaries)
     if args.route == "bremslib" and case.get("bremsstrahlung_model") != "bremslib":
         raise ValueError("the selected case must use BremsLib")
     device = xp.cuda.Device() if xp.__name__ == "cupy" else None
@@ -48,6 +49,7 @@ def prepare(args):
     if device is not None:
         device.synchronize()
     transport_seconds = perf_counter() - start
+    adaptive = realized_transport(transport)
     line_grid = np.asarray(_to_cpu(transport["E_grid"]))
     n_lines, n_brem = (int(transport[name]) for name in ("Ne_lines", "Ne_brem"))
     segments = runner._segments_on_device(transport["segs"])
@@ -111,6 +113,8 @@ def prepare(args):
             "backend": ("rocm" if xp.cuda.runtime.is_hip else "cuda") if device else xp.__name__,
             "precision": np.dtype(REAL).name,
             "radiative_model": case.get("radiative_model"),
+            "adaptive_sampling": adaptive,
+            "realized_primaries": {"lines": n_lines, "brem": n_brem},
         },
     }
     if device is not None:
@@ -140,6 +144,12 @@ def main():
     parser.add_argument("--threshold", type=float, default=1e-8)
     parser.add_argument("--photon-block", type=int)
     parser.add_argument("--characteristic-group", type=int)
+    parser.add_argument(
+        "--adaptive",
+        metavar="POLICY",
+        help="adaptive stopping Precision as JSON text or a JSON file; "
+        "max_histories defaults to --primaries",
+    )
     parser.add_argument(
         "--admission",
         action="store_true",
