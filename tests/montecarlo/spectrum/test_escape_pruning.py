@@ -70,6 +70,8 @@ def test_characteristic_groups_preserve_line_order_and_shell_weights(monkeypatch
     from pyrite import _backend
 
     monkeypatch.setattr(_backend, "xp", np)
+    # The module bound the backend namespace at import; pin it to the host too.
+    monkeypatch.setattr(pruning, "xp", np)
     path = np.array([[100.0], [0.0]])
     mu = np.array([[1.0, 0.001]])
     energy = np.array([30.0, 40.0])
@@ -198,10 +200,19 @@ def test_refused_admission_scores_the_analog_continuum(monkeypatch):
     reference = brem.mc_brem_spectrum(segments, grid, **options)
     with pruning.escape_pruning_override(1e-8, photon_block=2, admission=True) as policy:
         candidate = brem.mc_brem_spectrum(segments, grid, **options)
-    # The host backend is not an admitted pruning workload.
+    # Bethe-Heitler is never admitted. Refusal reasons are checked in order,
+    # so the reported one depends on the test backend and precision.
+    from pyrite._backend import REAL, xp
+
+    if xp.__name__ != "cupy":
+        reason = "brem:unadmitted_backend"
+    elif np.dtype(REAL) != np.dtype(np.float64):
+        reason = "brem:unadmitted_precision"
+    else:
+        reason = "brem:unadmitted_model"
     np.testing.assert_array_equal(candidate, reference)
     assert "brem" not in policy.counts
-    assert policy.bypasses == {"brem:unadmitted_backend": 1}
+    assert policy.bypasses == {reason: 1}
     assert policy.admissions == {"brem": {"admitted": 0, "refused": 1}}
 
 
