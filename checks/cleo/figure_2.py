@@ -30,7 +30,9 @@ def _(Path, json, median, mo):
     for _scene in cone_timing["scenes"]:
         _thickness = _scene["thickness_um"]
         _energy = _scene["energy_keV"]
-        _thickness_label = f"{_thickness / 1000:g} mm" if _thickness >= 1000 else f"{_thickness:g} µm"
+        _thickness_label = (
+            f"{_thickness / 1000:g} mm" if _thickness >= 1000 else f"{_thickness:g} µm"
+        )
         _energy_label = f"{_energy / 1000:g} MeV" if _energy >= 1000 else f"{_energy:g} keV"
         _label = f"{_scene['material']}, {_thickness_label},\n{_energy_label}"
         for _engine, _arm in _scene["arms"].items():
@@ -119,7 +121,12 @@ def _(plt, rows):
 
     def draw_timing(target):
         with plt.rc_context(
-            {"font.size": 9, "axes.spines.top": False, "axes.spines.right": False, "pdf.fonttype": 42}
+            {
+                "font.size": 9,
+                "axes.spines.top": False,
+                "axes.spines.right": False,
+                "pdf.fonttype": 42,
+            }
         ):
             _axis = target.subplots()
             target.subplots_adjust(left=0.32, right=0.975, bottom=0.17, top=0.90)
@@ -133,7 +140,10 @@ def _(plt, rows):
                     _value, _times = _row["Median time (s)"], _row["Times (s)"]
                     _hatched = _row["Status"] != "met"
                     _axis.barh(
-                        _position, _value, height=0.34, color=_color,
+                        _position,
+                        _value,
+                        height=0.34,
+                        color=_color,
                         edgecolor=_hatch_edge if _hatched else _color,
                         hatch="xx" if _hatched else None,
                         xerr=[[_value - min(_times)], [max(_times) - _value]],
@@ -169,7 +179,12 @@ def _(plt, rows):
                 handles=[
                     Patch(facecolor=_purple, label="Geant4SS, 32-threads"),
                     Patch(facecolor=_teal, label="PyRITE, RTX 5080"),
-                    Patch(facecolor=_purple, edgecolor=_hatch_edge, hatch="xx", label="2% RSE not reached"),
+                    Patch(
+                        facecolor=_purple,
+                        edgecolor=_hatch_edge,
+                        hatch="xx",
+                        label="2% RSE not reached",
+                    ),
                 ],
                 loc="upper right",
                 frameon=True,
@@ -178,7 +193,6 @@ def _(plt, rows):
                 framealpha=1,
                 fancybox=False,
             )
-
 
     figure = plt.figure(figsize=(5, 4.45))
     draw_timing(figure)
@@ -207,7 +221,12 @@ def hopg_plot(hopg_spectra, hopg_tilts_deg, plt):
 
     def draw_spectra(target):
         with plt.rc_context(
-            {"font.size": 9, "axes.spines.top": False, "axes.spines.right": False, "pdf.fonttype": 42}
+            {
+                "font.size": 9,
+                "axes.spines.top": False,
+                "axes.spines.right": False,
+                "pdf.fonttype": 42,
+            }
         ):
             _axis = target.subplots()
             target.subplots_adjust(left=0.15, right=0.83, bottom=0.17, top=0.90)
@@ -219,8 +238,10 @@ def hopg_plot(hopg_spectra, hopg_tilts_deg, plt):
                     _energy, _intensity, _part["_line_grid"].to_numpy(), 6000, x_window=(_lo, _hi)
                 )
                 _axis.plot(
-                    _energy[_keep], _intensity[_keep],
-                    color=_tilt_map(_norm(_tilt)), linewidth=1.12,
+                    _energy[_keep],
+                    _intensity[_keep],
+                    color=_tilt_map(_norm(_tilt)),
+                    linewidth=1.12,
                 )
             _axis.set(
                 xlabel="Photon energy (eV)",
@@ -234,8 +255,13 @@ def hopg_plot(hopg_spectra, hopg_tilts_deg, plt):
             _axis.set_axisbelow(True)
             _axis.grid(axis="both", color="#e0e5eb", linewidth=0.65)
             _axis.text(
-                0.98, 0.97, "HOPG, 500 nm, 300 keV",
-                transform=_axis.transAxes, ha="right", va="top", fontsize=8,
+                0.98,
+                0.97,
+                "HOPG, 500 nm, 300 keV",
+                transform=_axis.transAxes,
+                ha="right",
+                va="top",
+                fontsize=8,
             )
             _bar = target.colorbar(
                 ScalarMappable(norm=_norm, cmap=_tilt_map),
@@ -245,7 +271,6 @@ def hopg_plot(hopg_spectra, hopg_tilts_deg, plt):
             _bar.set_label(r"$\theta_{\mathrm{tilt}}$ (°)", fontsize=11)
             _bar.outline.set_visible(False)
             _bar.ax.tick_params(length=0)
-
 
     spectrum_figure = plt.figure(figsize=(5, 4.45))
     draw_spectra(spectrum_figure)
