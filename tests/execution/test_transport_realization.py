@@ -3,7 +3,9 @@
 import hashlib
 import json
 import pickle
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import FrozenInstanceError, fields
+from threading import Barrier
 
 import pytest
 
@@ -21,6 +23,7 @@ from pyrite.montecarlo.realization import (
     realization_context,
 )
 from pyrite.montecarlo.runner.adaptive import case_transport_core
+from pyrite.montecarlo.runner.case_driver import _transport_case
 from pyrite.montecarlo.transport import resolve_transport_core
 from pyrite.results import store_result
 from pyrite.runs.run import run_sweep
@@ -156,6 +159,29 @@ def test_cone_split_case_pickles_with_and_without_a_realization():
     assert restored == marked
     assert restored["cone_split"] == split
     assert case_transport_core(restored, "auto") == "per-electron"
+
+
+@pytest.mark.slow
+def test_concurrent_transport_matches_serial_with_realization():
+    cases = (
+        {**_case(), "seed": 17},
+        bind_realization({**_case(), "seed": 42}, MARKER),
+    )
+
+    def digest(case):
+        payload = _transport_case(case, transport_core="per-electron")
+        return hashlib.sha256(pickle.dumps(payload, protocol=5)).hexdigest()
+
+    expected = [digest(case) for case in cases]
+    assert expected[0] != expected[1]
+    ready = Barrier(2, timeout=10)
+
+    def transport(case):
+        ready.wait()
+        return digest(case)
+
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        assert list(pool.map(transport, cases)) == expected
 
 
 @pytest.mark.parametrize("pin", ["", "auto", "per-electron"])
