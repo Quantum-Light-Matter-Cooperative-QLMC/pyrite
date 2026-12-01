@@ -1,0 +1,548 @@
+{
+  "issue": 1589,
+  "revision": "ea2df01c5af3daf999f410a60689af34297ab6c6",
+  "procedure": "checks/brem_band_absorption_1589.py run_absorption via a frozen monitor batch (probe.py absorption); qlmc RTX 5080, CUDA FP32 band scoring, 3 MeV W, 256 primaries, seed 11, band 100-30000 eV, reps 6; raw evidence ~/dev/pyrite-benches/1589-band-absorption",
+  "reference": "full evaluation of every launched cell (_EVALUATE_ABSORBED = True), interleaved per rep after one warm call per arm",
+  "census_definition": "kernel-faithful FP32: the census kernel calls the production _transmission_scalar and BremsLib/EEDL cell functions on every launched row-node cell; omitted-yield fractions are FP64 sums of band-weighted cells below each transmission floor over the total band yield",
+  "cases": {
+    "1 mm W": {
+      "job": 16813,
+      "launches": 228,
+      "launched_nodes": 2405,
+      "census": {
+        "cells": 35778453880,
+        "zero_cross_section_share": 0.0014910024110857414,
+        "zero_transmission_share": 0.9894176662504791,
+        "zero_product_share": 0.9933959279852481,
+        "below_1e-06_share": 0.9986898486123179,
+        "below_1e-03_share": 0.9993503858473607,
+        "nonfinite": 0,
+        "omitted_yield_below_1e-06_fraction": 2.175610564613708e-06,
+        "omitted_yield_below_1e-03_fraction": 0.00180376135877453
+      },
+      "ab": {
+        "speedup": 1.3311446644134193,
+        "row_sums_bitwise_equal": true,
+        "row_sum_launches": 228,
+        "max_abs_full_vs_rejected": 1.5449880957918438e-18,
+        "max_abs_within_full": 7.995991022080595e-19,
+        "max_abs_within_rejected": 1.5449880957918438e-18,
+        "peak_normalized_full_vs_rejected": 5.004398113118805e-15,
+        "cross_within_spread": true,
+        "primaries": 256
+      },
+      "wall_s": {
+        "full": [
+          0.7782018622383475,
+          0.7687229909934103,
+          0.7888756836764514,
+          0.7801751801744103,
+          0.7793281166814268,
+          0.7700702347792685
+        ],
+        "rejected": [
+          0.5897361040115356,
+          0.5689251469448209,
+          0.5883617666549981,
+          0.5803156848996878,
+          0.5933180660940707,
+          0.5841268911026418
+        ]
+      },
+      "mean_s": {
+        "full": 0.7775623447572192,
+        "rejected": 0.5841306099512925
+      },
+      "edge_clusters_eV": [
+        [
+          90.46572875976562,
+          197.34848022460938
+        ],
+        248.38279724121094,
+        261.1176452636719,
+        428.2139892578125,
+        495.20465087890625,
+        600.324951171875,
+        1812.5533447265625,
+        [
+          1877.19970703125,
+          1943.93798828125
+        ],
+        2284.1416015625,
+        2578.28857421875,
+        2828.4130859375,
+        10213.8095703125,
+        11550.8203125,
+        12108.9599609375
+      ],
+      "edge_intervals": [
+        {
+          "k_eV_min": 80.235900879,
+          "k_eV_max": 90.239845276,
+          "cells": 714081408,
+          "zero_transmission_share": 0.99980859,
+          "zero_product_share": 0.999853328,
+          "below_1e_06_share": 0.999954843,
+          "below_1e_03_share": 0.999967633,
+          "yield_share": 0.0,
+          "omitted_below_1e_06_fraction": 0.0,
+          "omitted_below_1e_03_fraction": 0.0
+        },
+        {
+          "k_eV_min": 90.46572876,
+          "k_eV_max": 247.762619019,
+          "cells": 6010185184,
+          "zero_transmission_share": 0.999858292,
+          "zero_product_share": 0.999888523,
+          "below_1e_06_share": 0.999961592,
+          "below_1e_03_share": 0.999970927,
+          "yield_share": 0.000244818,
+          "omitted_below_1e_06_fraction": 7.55e-07,
+          "omitted_below_1e_03_fraction": 0.000895785
+        },
+        {
+          "k_eV_min": 248.382797241,
+          "k_eV_max": 260.465667725,
+          "cells": 297533920,
+          "zero_transmission_share": 0.999876962,
+          "zero_product_share": 0.999901494,
+          "below_1e_06_share": 0.999964179,
+          "below_1e_03_share": 0.999972087,
+          "yield_share": 2.3845e-05,
+          "omitted_below_1e_06_fraction": 7.82e-07,
+          "omitted_below_1e_03_fraction": 0.000957693
+        },
+        {
+          "k_eV_min": 261.117645264,
+          "k_eV_max": 427.786010742,
+          "cells": 2990215896,
+          "zero_transmission_share": 0.999849673,
+          "zero_product_share": 0.999881381,
+          "below_1e_06_share": 0.99996038,
+          "below_1e_03_share": 0.999970364,
+          "yield_share": 0.000429471,
+          "omitted_below_1e_06_fraction": 8.84e-07,
+          "omitted_below_1e_03_fraction": 0.000825482
+        },
+        {
+          "k_eV_min": 428.213989258,
+          "k_eV_max": 493.968170166,
+          "cells": 892601760,
+          "zero_transmission_share": 0.999807582,
+          "zero_product_share": 0.999850495,
+          "below_1e_06_share": 0.999954584,
+          "below_1e_03_share": 0.999967631,
+          "yield_share": 0.000223488,
+          "omitted_below_1e_06_fraction": 8.68e-07,
+          "omitted_below_1e_03_fraction": 0.000883378
+        },
+        {
+          "k_eV_min": 495.204650879,
+          "k_eV_max": 598.82598877,
+          "cells": 1145505592,
+          "zero_transmission_share": 0.99976622,
+          "zero_product_share": 0.999818526,
+          "below_1e_06_share": 0.999947532,
+          "below_1e_03_share": 0.999964857,
+          "yield_share": 0.000422304,
+          "omitted_below_1e_06_fraction": 1.062e-06,
+          "omitted_below_1e_03_fraction": 0.000809717
+        },
+        {
+          "k_eV_min": 600.324951172,
+          "k_eV_max": 1809.446655273,
+          "cells": 6590376328,
+          "zero_transmission_share": 0.999183202,
+          "zero_product_share": 0.99938811,
+          "below_1e_06_share": 0.999859732,
+          "below_1e_03_share": 0.999921735,
+          "yield_share": 0.01260833,
+          "omitted_below_1e_06_fraction": 1.038e-06,
+          "omitted_below_1e_03_fraction": 0.001016314
+        },
+        {
+          "k_eV_min": 1812.553344727,
+          "k_eV_max": 1870.800292969,
+          "cells": 312410616,
+          "zero_transmission_share": 0.999285745,
+          "zero_product_share": 0.999467605,
+          "below_1e_06_share": 0.999874159,
+          "below_1e_03_share": 0.999928594,
+          "yield_share": 0.000372318,
+          "omitted_below_1e_06_fraction": 9.78e-07,
+          "omitted_below_1e_03_fraction": 0.001005009
+        },
+        {
+          "k_eV_min": 1877.199707031,
+          "k_eV_max": 2281.858398438,
+          "cells": 1190135680,
+          "zero_transmission_share": 0.999354916,
+          "zero_product_share": 0.999517045,
+          "below_1e_06_share": 0.999884148,
+          "below_1e_03_share": 0.999933356,
+          "yield_share": 0.001936644,
+          "omitted_below_1e_06_fraction": 9.83e-07,
+          "omitted_below_1e_03_fraction": 0.001162791
+        },
+        {
+          "k_eV_min": 2284.141601562,
+          "k_eV_max": 2575.711425781,
+          "cells": 788464888,
+          "zero_transmission_share": 0.999211709,
+          "zero_product_share": 0.999412508,
+          "below_1e_06_share": 0.999863187,
+          "below_1e_03_share": 0.999922716,
+          "yield_share": 0.001479247,
+          "omitted_below_1e_06_fraction": 1e-06,
+          "omitted_below_1e_03_fraction": 0.00098882
+        },
+        {
+          "k_eV_min": 2578.288574219,
+          "k_eV_max": 2821.350830078,
+          "cells": 580191144,
+          "zero_transmission_share": 0.999050787,
+          "zero_product_share": 0.999296318,
+          "below_1e_06_share": 0.999839387,
+          "below_1e_03_share": 0.999910886,
+          "yield_share": 0.001368973,
+          "omitted_below_1e_06_fraction": 1.02e-06,
+          "omitted_below_1e_03_fraction": 0.001076705
+        },
+        {
+          "k_eV_min": 2828.413085938,
+          "k_eV_max": 10204.190429688,
+          "cells": 7676375136,
+          "zero_transmission_share": 0.992124232,
+          "zero_product_share": 0.994333097,
+          "below_1e_06_share": 0.99881528,
+          "below_1e_03_share": 0.999416296,
+          "yield_share": 0.157292235,
+          "omitted_below_1e_06_fraction": 2.22e-06,
+          "omitted_below_1e_03_fraction": 0.002091416
+        },
+        {
+          "k_eV_min": 10213.809570312,
+          "k_eV_max": 11541.1796875,
+          "cells": 803341584,
+          "zero_transmission_share": 0.987938217,
+          "zero_product_share": 0.991318428,
+          "below_1e_06_share": 0.998170745,
+          "below_1e_03_share": 0.999109488,
+          "yield_share": 0.022884292,
+          "omitted_below_1e_06_fraction": 2.257e-06,
+          "omitted_below_1e_03_fraction": 0.001596934
+        },
+        {
+          "k_eV_min": 11550.8203125,
+          "k_eV_max": 12097.040039062,
+          "cells": 342164008,
+          "zero_transmission_share": 0.989167461,
+          "zero_product_share": 0.992239958,
+          "below_1e_06_share": 0.998357057,
+          "below_1e_03_share": 0.999200717,
+          "yield_share": 0.00785923,
+          "omitted_below_1e_06_fraction": 2.121e-06,
+          "omitted_below_1e_03_fraction": 0.001382056
+        },
+        {
+          "k_eV_min": 12108.959960938,
+          "k_eV_max": 30030.568359375,
+          "cells": 5444870736,
+          "zero_transmission_share": 0.945764412,
+          "zero_product_share": 0.967674625,
+          "below_1e_06_share": 0.993764106,
+          "below_1e_03_share": 0.996936822,
+          "yield_share": 0.792854805,
+          "omitted_below_1e_06_fraction": 2.193e-06,
+          "omitted_below_1e_03_fraction": 0.001775708
+        }
+      ]
+    },
+    "50 um W": {
+      "job": 16814,
+      "launches": 15,
+      "launched_nodes": 2405,
+      "census": {
+        "cells": 2254240170,
+        "zero_cross_section_share": 0.0,
+        "zero_transmission_share": 0.9079184646061914,
+        "zero_product_share": 0.9335466828275002,
+        "below_1e-06_share": 0.985467282751864,
+        "below_1e-03_share": 0.9927513562141872,
+        "nonfinite": 0,
+        "omitted_yield_below_1e-06_fraction": 2.8356304964919573e-06,
+        "omitted_yield_below_1e-03_fraction": 0.0021393753152125264
+      },
+      "ab": {
+        "speedup": 1.2529268482620974,
+        "row_sums_bitwise_equal": true,
+        "row_sum_launches": 15,
+        "max_abs_full_vs_rejected": 2.032879073410321e-18,
+        "max_abs_within_full": 2.1955093992831465e-18,
+        "max_abs_within_rejected": 1.328147661294743e-18,
+        "peak_normalized_full_vs_rejected": 6.584734359366849e-15,
+        "cross_within_spread": true,
+        "primaries": 256
+      },
+      "wall_s": {
+        "full": [
+          0.05794477043673396,
+          0.05230938270688057,
+          0.053888145834207535,
+          0.054338740184903145,
+          0.054268558975309134,
+          0.06386771099641919
+        ],
+        "rejected": [
+          0.042679350823163986,
+          0.04245281917974353,
+          0.04462535819038749,
+          0.0498614520765841,
+          0.04485169891268015,
+          0.04419409530237317
+        ]
+      },
+      "mean_s": {
+        "full": 0.056102884855742254,
+        "rejected": 0.0447774624141554
+      },
+      "edge_clusters_eV": [
+        [
+          90.46572875976562,
+          197.34848022460938
+        ],
+        248.38279724121094,
+        261.1176452636719,
+        428.2139892578125,
+        495.20465087890625,
+        600.324951171875,
+        1812.5533447265625,
+        [
+          1877.19970703125,
+          1943.93798828125
+        ],
+        2284.1416015625,
+        2578.28857421875,
+        2828.4130859375,
+        10213.8095703125,
+        11550.8203125,
+        12108.9599609375
+      ],
+      "edge_intervals": [
+        {
+          "k_eV_min": 80.235900879,
+          "k_eV_max": 90.239845276,
+          "cells": 44991072,
+          "zero_transmission_share": 0.997905007,
+          "zero_product_share": 0.998390859,
+          "below_1e_06_share": 0.99946745,
+          "below_1e_03_share": 0.999609878,
+          "yield_share": 0.0,
+          "omitted_below_1e_06_fraction": 0.0,
+          "omitted_below_1e_03_fraction": 0.0
+        },
+        {
+          "k_eV_min": 90.46572876,
+          "k_eV_max": 247.762619019,
+          "cells": 378674856,
+          "zero_transmission_share": 0.99842712,
+          "zero_product_share": 0.998758022,
+          "below_1e_06_share": 0.999543579,
+          "below_1e_03_share": 0.999645443,
+          "yield_share": 0.000144721,
+          "omitted_below_1e_06_fraction": 1.118e-06,
+          "omitted_below_1e_03_fraction": 0.001584255
+        },
+        {
+          "k_eV_min": 248.382797241,
+          "k_eV_max": 260.465667725,
+          "cells": 18746280,
+          "zero_transmission_share": 0.99862474,
+          "zero_product_share": 0.998897381,
+          "below_1e_06_share": 0.999571968,
+          "below_1e_03_share": 0.999657852,
+          "yield_share": 1.5679e-05,
+          "omitted_below_1e_06_fraction": 1.287e-06,
+          "omitted_below_1e_03_fraction": 0.001844431
+        },
+        {
+          "k_eV_min": 261.117645264,
+          "k_eV_max": 427.786010742,
+          "cells": 188400114,
+          "zero_transmission_share": 0.998339014,
+          "zero_product_share": 0.998680139,
+          "below_1e_06_share": 0.999530027,
+          "below_1e_03_share": 0.999638838,
+          "yield_share": 0.000311882,
+          "omitted_below_1e_06_fraction": 1.001e-06,
+          "omitted_below_1e_03_fraction": 0.001015562
+        },
+        {
+          "k_eV_min": 428.213989258,
+          "k_eV_max": 493.968170166,
+          "cells": 56238840,
+          "zero_transmission_share": 0.997894444,
+          "zero_product_share": 0.998356972,
+          "below_1e_06_share": 0.999465974,
+          "below_1e_03_share": 0.999609611,
+          "yield_share": 0.000176356,
+          "omitted_below_1e_06_fraction": 1.048e-06,
+          "omitted_below_1e_03_fraction": 0.000814421
+        },
+        {
+          "k_eV_min": 495.204650879,
+          "k_eV_max": 598.82598877,
+          "cells": 72173178,
+          "zero_transmission_share": 0.997429876,
+          "zero_product_share": 0.998023601,
+          "below_1e_06_share": 0.999396701,
+          "below_1e_03_share": 0.999581216,
+          "yield_share": 0.000348376,
+          "omitted_below_1e_06_fraction": 9.73e-07,
+          "omitted_below_1e_03_fraction": 0.000926335
+        },
+        {
+          "k_eV_min": 600.324951172,
+          "k_eV_max": 1809.446655273,
+          "cells": 415230102,
+          "zero_transmission_share": 0.990920564,
+          "zero_product_share": 0.993257931,
+          "below_1e_06_share": 0.998447601,
+          "below_1e_03_share": 0.999120719,
+          "yield_share": 0.011732205,
+          "omitted_below_1e_06_fraction": 1.018e-06,
+          "omitted_below_1e_03_fraction": 0.001004822
+        },
+        {
+          "k_eV_min": 1812.553344727,
+          "k_eV_max": 1870.800292969,
+          "cells": 19683594,
+          "zero_transmission_share": 0.992089554,
+          "zero_product_share": 0.994123837,
+          "below_1e_06_share": 0.998596953,
+          "below_1e_03_share": 0.999198368,
+          "yield_share": 0.000357247,
+          "omitted_below_1e_06_fraction": 9.62e-07,
+          "omitted_below_1e_03_fraction": 0.001092007
+        },
+        {
+          "k_eV_min": 1877.199707031,
+          "k_eV_max": 2281.858398438,
+          "cells": 74985120,
+          "zero_transmission_share": 0.992845287,
+          "zero_product_share": 0.994680918,
+          "below_1e_06_share": 0.998708517,
+          "below_1e_03_share": 0.999251331,
+          "yield_share": 0.001868442,
+          "omitted_below_1e_06_fraction": 1.046e-06,
+          "omitted_below_1e_03_fraction": 0.001043575
+        },
+        {
+          "k_eV_min": 2284.141601562,
+          "k_eV_max": 2575.711425781,
+          "cells": 49677642,
+          "zero_transmission_share": 0.991270661,
+          "zero_product_share": 0.993529504,
+          "below_1e_06_share": 0.99848777,
+          "below_1e_03_share": 0.999135265,
+          "yield_share": 0.001432513,
+          "omitted_below_1e_06_fraction": 9.69e-07,
+          "omitted_below_1e_03_fraction": 0.001101917
+        },
+        {
+          "k_eV_min": 2578.288574219,
+          "k_eV_max": 2821.350830078,
+          "cells": 36555246,
+          "zero_transmission_share": 0.989508866,
+          "zero_product_share": 0.992254108,
+          "below_1e_06_share": 0.998241648,
+          "below_1e_03_share": 0.999001238,
+          "yield_share": 0.00132753,
+          "omitted_below_1e_06_fraction": 9.64e-07,
+          "omitted_below_1e_03_fraction": 0.001072795
+        },
+        {
+          "k_eV_min": 2828.413085938,
+          "k_eV_max": 10204.190429688,
+          "cells": 483654024,
+          "zero_transmission_share": 0.914645174,
+          "zero_product_share": 0.937906341,
+          "below_1e_06_share": 0.986826354,
+          "below_1e_03_share": 0.993522853,
+          "yield_share": 0.14624812,
+          "omitted_below_1e_06_fraction": 3.13e-06,
+          "omitted_below_1e_03_fraction": 0.002691088
+        },
+        {
+          "k_eV_min": 10213.809570312,
+          "k_eV_max": 11541.1796875,
+          "cells": 50614956,
+          "zero_transmission_share": 0.86723764,
+          "zero_product_share": 0.904255572,
+          "below_1e_06_share": 0.979532018,
+          "below_1e_03_share": 0.99015299,
+          "yield_share": 0.021635548,
+          "omitted_below_1e_06_fraction": 2.686e-06,
+          "omitted_below_1e_03_fraction": 0.001564015
+        },
+        {
+          "k_eV_min": 11550.8203125,
+          "k_eV_max": 12097.040039062,
+          "cells": 21558222,
+          "zero_transmission_share": 0.880648924,
+          "zero_product_share": 0.914029274,
+          "below_1e_06_share": 0.981552096,
+          "below_1e_03_share": 0.991143611,
+          "yield_share": 0.007490388,
+          "omitted_below_1e_06_fraction": 2.628e-06,
+          "omitted_below_1e_03_fraction": 0.0011885
+        },
+        {
+          "k_eV_min": 12108.959960938,
+          "k_eV_max": 30030.568359375,
+          "cells": 343056924,
+          "zero_transmission_share": 0.561626598,
+          "zero_product_share": 0.684878201,
+          "below_1e_06_share": 0.930974552,
+          "below_1e_03_share": 0.965827214,
+          "yield_share": 0.806910993,
+          "omitted_below_1e_06_fraction": 2.828e-06,
+          "omitted_below_1e_03_fraction": 0.002088081
+        }
+      ]
+    }
+  },
+  "finding": "Exact rejection skips the cross section of cells whose FP32 transmission is exactly 0. On the frozen 3 MeV 1 mm W batch 98.9% of launched cells are exactly zero (99.87% < 1e-6, 99.94% < 1e-3); the 50 um W case has 90.8% exact zeros (98.5% < 1e-6). Every merged absorption-edge interval is >= 94.6% exact zero in 1 mm W; the share is lowest in the 12.1-30 keV interval above the W L1 edge, which carries 79% of the band yield. Matched warm score time: 1 mm W 0.778 -> 0.584 s (1.33x), 50 um W 0.056 -> 0.045 s (1.25x). FP32 row sums are bitwise equal in every launch (228 and 15) and the per-primary cross-arm gap is within each arm's repeat spread (FP64 primary atomics). No non-finite cross sections or transmissions occurred.",
+  "approximate_tier": "Not implemented. A T < 1e-6 tier would skip only 0.9 (1 mm) / 7.8 (50 um) percentage points more cells than the exact tier, while omitting 2-3e-6 of the band yield; T < 1e-3 omits ~2e-3. With exact zeros already ~99% of cells in thick W, the remaining kernel cost is the per-cell transmission and per-row work, so an approximate monitor tier is not worth a #1568-style policy.",
+  "negative_results": [
+    "e04ee80 (exact tier without the hoist): row sums differed in production (peak-normalized per-primary gap 3.75e-9, cross > within-arm spread) although the synthetic CUDA test was bitwise. NVRTC PTX showed the unconditional kernel (and main) hoisting the per-row Ter-Mikaelian scale*scale out of the node loop (mul + add), while the branched kernel contracted k**2 + scale*scale into an FMA. ea2df01 computes the squared scale before the loop; synthetic rows then match the pre-change kernel bitwise for plasma 0-2000 eV in both arms (jobs 16821-16824), while e04ee80 differed at plasma >= 300 eV."
+  ],
+  "jobs": {
+    "e04ee80": {
+      "install": 16798,
+      "cuda_pytest": 16799,
+      "1mm": 16800,
+      "50um": 16801,
+      "diag": 16804
+    },
+    "ea2df01": {
+      "install": 16809,
+      "cuda_pytest": 16812,
+      "1mm": 16813,
+      "50um": 16814,
+      "diag_old": [
+        16821,
+        16823
+      ],
+      "diag_new": [
+        16822,
+        16824
+      ],
+      "test_sensitivity": [
+        16825,
+        16826
+      ]
+    }
+  },
+  "regression_test": "tests/montecarlo/brem/test_brem_primary_band.py::test_band_zero_transmission_cells_are_skipped_bitwise asserts bitwise FP32 row sums (per-primary rtol 1e-12) with plasma 0 and 2000 eV; on e04ee80 the 2000 eV case fails (6/257 rows, job 16825) and on the final kernel both pass (job 16826)."
+}
