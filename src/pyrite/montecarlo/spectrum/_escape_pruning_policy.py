@@ -66,6 +66,7 @@ class EscapePruningPolicy:
             self.threshold,
             photon_block=self.photon_block,
             characteristic_group=self.characteristic_group,
+            route=route,
         )
 
 

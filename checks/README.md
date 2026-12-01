@@ -255,6 +255,43 @@ source files, preserves their contents, and evaluates the saved trajectories
 without generating a new transport. Use a distinct output and retain the source
 argument on every resumed slice. Run through the remote GPU workflow.
 
+## Absorption-pruning qualification
+
+Run paired retained-trajectory comparisons on an allocated GPU. Use the same
+pinned catalog, tables, backend, and precision for each arm. For example, on
+the NVIDIA allocation with FP64 scoring and the production BremsLib dispatch:
+
+```bash
+PYRITE_MC_BACKEND=cuda PYRITE_FP64=1 pixi run --as-is -e nvidia python \
+  checks/escape_pruning_profile_1568.py bremslib tungsten 1000 10000000 \
+  result.json --photon-block 512
+```
+
+The check freezes the realized trajectory, native photon grid, selected
+reflection domain, and component normalization. It warms each arm and
+alternates timed native and pruned evaluations. The JSON records the
+threshold, output differences on the native grid and in physical energy bands,
+retained work, and FP64 dispatch. Device and allocator figures are snapshots.
+This scope covers final additive scoring. Resolve adaptive stopping, reflection
+selection, grid certification, and roulette screens with unpruned scoring.
+
+The experimental BremsLib screen uses the minimum attenuation coefficient in
+each layer over all photon nodes in the block. The characteristic screen
+uses the same construction over line energies. Nonnegative paths and the
+[affine-piece escape model](../docs/validation/radiation-physics/segment-escape-average.md)
+make the smaller endpoint optical depth a lower bound throughout each piece.
+The incoherent CXR screen uses its piece-averaged Beer–Lambert intensity at
+the line resonance and retains the existing sinc-squared line shape. Its
+transmission test divides out the geometry-piece fraction conceptually, so
+small pieces alone cannot trigger rejection.
+
+For positive additive contributions whose transmission is bounded by a
+threshold $\epsilon$, the omitted yield is at most $\epsilon$ times their
+omitted **unattenuated** source yield. This is a conditional absolute bound
+for that source measure. Relative spectral error also depends on the escaped signal, including the
+strength of individual features.
+Coherent, temporal, and flight-grouped fields require their own treatment.
+
 ## Thick-target line roulette profiles
 
 The [#1295 fixture catalog](fixtures/line_roulette_1295/) preserves the

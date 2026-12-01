@@ -84,6 +84,18 @@ def _assert_monitor_matches_screen(out):
     )
 
 
+def _assert_roulette_spectrum(candidate, reference, *, streamed):
+    np.testing.assert_array_equal(candidate["E_grid"], reference["E_grid"])
+    # Streaming regroups positive sinc-squared contributions into block sums.
+    # Use the peak-scaled roundoff convention of the grouped line-reducer
+    # tests at weak nodes, while keeping the retained tolerance unchanged.
+    peak = float(np.max(reference["spec"]))
+    np.testing.assert_allclose(
+        candidate["spec"], reference["spec"], rtol=SUM_RTOL,
+        atol=1e-13 * peak if streamed else 0,
+    )  # fmt: skip
+
+
 @pytest.mark.slow
 def test_adaptive_kinematic_grid_retained_and_streamed_match_fixed():
     case = _automatic_case()
@@ -97,5 +109,5 @@ def test_adaptive_kinematic_grid_retained_and_streamed_match_fixed():
     for out in (retained, streamed):
         _assert_monitor_matches_screen(out)
         _assert_same_selection(out["line_roulette"], reference["line_roulette"])
-        np.testing.assert_allclose(out["spec"], reference["spec"], rtol=SUM_RTOL, atol=0)
+        _assert_roulette_spectrum(out, reference, streamed=out is streamed)
     assert streamed["_adaptive_route"]["scoring"] == "measure"

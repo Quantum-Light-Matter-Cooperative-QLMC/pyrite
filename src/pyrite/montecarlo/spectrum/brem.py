@@ -948,7 +948,9 @@ def mc_brem_spectrum(
     Validation: cr-zone-incoherent-flux-weight
     Validation: brem-lattice-share-isotropic
     """
-    photon_block = brem_block_size(E_grid_eV, photon_block, electron_band_weights)
+    photon_block = brem_block_size(
+        E_grid_eV, photon_block, electron_band_weights, model=cross_section_model
+    )
     if photon_block is not None:
         arguments = dict(locals())  # every parameter, so blocks rescore exactly this call
         from .brem_blocks import blocked_brem_spectrum
@@ -1017,6 +1019,7 @@ def mc_brem_spectrum(
         electron_band_weights,
         xp=xp,
         plasma_eV=plasma_eV,
+        model=cross_section_model,
     )
     seg_L = seg_L[owner] * fraction
     seg_E = seg_E[owner]
