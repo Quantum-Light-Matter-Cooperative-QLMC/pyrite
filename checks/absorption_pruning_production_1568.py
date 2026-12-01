@@ -192,6 +192,59 @@ def streamed(case, pruned_case, joined_outputs, args, synchronize):
     return out
 
 
+def production_case(args):
+    """The crystal case under the resonance-population line bandwidth."""
+    from pyrite.energy_grid.bandwidth_check import build_case
+
+    return dict(
+        build_case(
+            args.material,
+            args.energy,
+            dict(
+                thickness_ang=args.thickness,
+                tilt_deg=args.tilt,
+                tilt_azim_deg=args.azimuth,
+                n_electrons=args.primaries,
+            ),
+            seed=args.seed,
+            resolution="local",
+            inelastic_model=args.inelastic_model,
+            straggling=False if args.inelastic_model == "continuous" else None,
+        )
+    )
+
+
+def no_cxr_case(args):
+    """The same target lowered as ``Physics(cxr_source="none")`` lowers it.
+
+    That route carries no reflection selection or line-grid policy; setting
+    ``cxr_source`` on a crystal case instead keeps reflection selection,
+    which then enumerates every shell of an all-zero line yield.
+    """
+    from pyrite.campaign.config import material_sweep
+    from pyrite.campaign.sweep import build_cases
+
+    sweep = material_sweep(
+        args.material,
+        thickness_ang=args.thickness,
+        energy_keV=args.energy,
+        tilt_deg=args.tilt,
+        tilt_azim_deg=args.azimuth,
+    )
+    case = dict(
+        build_cases(
+            sweep,
+            n_electrons=args.primaries,
+            n_electrons_brem=args.primaries,
+            inelastic_model=args.inelastic_model,
+            straggling=False if args.inelastic_model == "continuous" else None,
+            cxr_source="none",
+        )[0]
+    )
+    case["seed"] = int(args.seed)
+    return case
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("material")
@@ -233,30 +286,12 @@ def main():
 
     from pyrite._absorption_pruning import AbsorptionPruning
     from pyrite._backend import REAL, xp
-    from pyrite.energy_grid.bandwidth_check import build_case
     from pyrite.validation.check_records import current_revision
 
-    case = dict(
-        build_case(
-            args.material,
-            args.energy,
-            dict(
-                thickness_ang=args.thickness,
-                tilt_deg=args.tilt,
-                tilt_azim_deg=args.azimuth,
-                n_electrons=args.primaries,
-            ),
-            seed=args.seed,
-            resolution="local",
-            inelastic_model=args.inelastic_model,
-            straggling=False if args.inelastic_model == "continuous" else None,
-        )
-    )
+    case = (no_cxr_case if args.no_cxr else production_case)(args)
     from score_qualification_1567_1568 import adaptive_case
 
     case = adaptive_case(case, args.adaptive, args.primaries)
-    if args.no_cxr:
-        case["cxr_source"] = "none"
     policy = AbsorptionPruning(threshold=args.threshold)
     pruned_case = {**case, "absorption_pruning": policy.to_dict()}
     gpu = xp.__name__ == "cupy"
