@@ -278,6 +278,20 @@ retained work, and FP64 dispatch. Device and allocator figures are snapshots.
 This scope covers final additive scoring. Resolve adaptive stopping, reflection
 selection, grid certification, and roulette screens with unpruned scoring.
 
+`--adaptive POLICY` transports with adaptive stopping first and freezes the
+realized population. `POLICY` holds `Precision` keyword arguments as JSON text
+or a JSON file, for example
+`'{"target_rse": 0.05, "observables": ["cxr", "brem"], "brem_target_rse": 0.02, "brem_max_histories": 128}'`.
+An omitted `max_histories` defaults to `--primaries`. The stopping monitors
+finish before the pruning scope opens, so they score unpruned. The record
+stores the adaptive statistics and realized line and continuum populations.
+A case whose stopping selects streamed transport is refused, because the
+replay needs retained trajectories. The same policy argument is accepted by
+`detector_cone_variance_reduction.build(..., adaptive=POLICY)`, which builds
+the #1566 selection and #1567 band cases.
+`brem_band_profile_1567.py` already replays a monitor batch from an adaptive
+profile.
+
 The experimental BremsLib screen uses the minimum attenuation coefficient in
 each layer over all photon nodes in the block. The characteristic screen
 uses the same construction over line energies. Nonnegative paths and the

@@ -36,6 +36,46 @@ import numpy as np
 ROW_LIMITS = (32768, 65536, 131072, 262144, 524288, 1048576)
 
 
+def adaptive_case(case, spec, max_histories):
+    """Return ``case`` with adaptive stopping, or unchanged when ``spec`` is None.
+
+    ``spec`` holds :class:`~pyrite._precision.Precision` keyword arguments
+    (public ``*_histories`` names) as JSON text or a JSON file path; an
+    omitted ``max_histories`` is the case population.
+    Transport then stops at the policy's realized population and frozen
+    replays score exactly those trajectories. Its monitors run before any
+    scoring scope here, so pruning trials never reach them.
+    """
+    if spec is None:
+        return case
+    from pyrite._precision import Precision
+
+    text = spec if spec.lstrip().startswith("{") else Path(spec).read_text()
+    values = json.loads(text)
+    if not isinstance(values, dict):
+        raise ValueError("adaptive policy must be a JSON object")
+    values = {key: tuple(v) if isinstance(v, list) else v for key, v in values.items()}
+    policy = Precision(**{"max_histories": int(max_histories), **values})
+    return {
+        **case,
+        "adaptive_precision": policy.to_dict(),
+        "Ne": policy.max_histories,
+        "Ne_brem": policy.brem_max_histories or policy.max_histories,
+    }
+
+
+def realized_transport(transport):
+    """Adaptive statistics of a retained transport; refuse the streamed route."""
+    from pyrite.montecarlo.runner.adaptive import STREAMED_ROUTE_KEY
+
+    if STREAMED_ROUTE_KEY in transport:
+        raise RuntimeError(
+            "adaptive stopping selected streamed transport; frozen replay needs "
+            "retained trajectories (lower max_histories or use a smaller case)"
+        )
+    return transport.get("adaptive_sampling")
+
+
 def vector(values):
     from pyrite._backend import _to_cpu
 
