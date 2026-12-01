@@ -67,10 +67,16 @@ def _timed(call, synchronize):
 
 
 def _lines_equal(reference, candidate):
-    return {
-        key: bool(np.array_equal(_host(reference[key]), _host(candidate[key])))
-        for key in ("spec", "spec_characteristic")
-    }
+    """Bit identity and peak-normalized difference of the unpruned line spectra."""
+    out = {}
+    for key in ("spec", "spec_characteristic"):
+        ref, cand = _host(reference[key]), _host(candidate[key])
+        peak = float(np.max(np.abs(ref))) or 1.0
+        out[key] = {
+            "bit_identical": bool(np.array_equal(ref, cand)),
+            "peak_normalized_max_abs": float(np.max(np.abs(ref - cand)) / peak),
+        }
+    return out
 
 
 def joined(case, pruned_case, args, synchronize):

@@ -26,8 +26,15 @@ from math import isfinite
 from typing import Any
 
 #: Versioned route contract: BremsLib final continuum, workload admission,
-#: block-minimum attenuation screen of ``additive-escape-pruning-v1``.
+#: block-minimum attenuation screen of ``additive-escape-pruning-v1`` over
+#: photon blocks of at most :data:`PHOTON_BLOCK` nodes.
 ABSORPTION_PRUNING_MODEL = "bremslib-final-continuum-pruning-v1"
+
+#: Photon nodes per attenuation-minimum block, as qualified (#1568). A
+#: whole-grid minimum reaches the near-transparent high-energy nodes and
+#: drops nothing. A smaller memory-budget block (``_brem_photon_block``)
+#: tightens the minimum further; the bound holds per block either way.
+PHOTON_BLOCK = 512
 
 #: Case keys naming routes outside the qualified continuum contract.
 _REFUSED_KEYS = {

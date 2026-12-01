@@ -11,7 +11,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
-from pyrite._absorption_pruning import ABSORPTION_PRUNING_MODEL, AbsorptionPruning
+from pyrite._absorption_pruning import ABSORPTION_PRUNING_MODEL, PHOTON_BLOCK, AbsorptionPruning
 from pyrite.montecarlo.runner import absorption_pruning as scope
 from pyrite.montecarlo.spectrum import _escape_pruning as pruning
 
@@ -107,7 +107,7 @@ def test_scope_opens_only_for_an_opted_in_case():
     with scope.final_continuum_pruning(case, sink):
         state = pruning._ACTIVE.get()
         assert (state.threshold, state.route, state.admission) == (1e-6, "bremslib", True)
-        assert state.photon_block is None
+        assert state.photon_block == PHOTON_BLOCK
         state.bypass("brem:unadmitted_backend")
         state.record_admission("brem", False)
     assert pruning._ACTIVE.get() is None
@@ -222,7 +222,12 @@ def test_live_case_refused_on_host_is_bit_identical():
 def test_live_case_admitted_prunes_only_the_continuum(monkeypatch):
     case = _base_case()
     reference = _run(case)
+    import pyrite._absorption_pruning as public
+
     monkeypatch.setattr(pruning, "brem_admission_refusal", lambda *a, **k: None)
+    # Thin HOPG is transparent over a 512-node block that reaches 30 keV; small
+    # blocks isolate its opaque soft nodes so the scope's blocking is exercised.
+    monkeypatch.setattr(public, "PHOTON_BLOCK", 4)
     # A threshold near one drops most pieces, so the omission is visible.
     opted = _run(replace(case, absorption_pruning={"threshold": 0.99}))
     for key in ("spec", "spec_characteristic"):
@@ -233,7 +238,9 @@ def test_live_case_admitted_prunes_only_the_continuum(monkeypatch):
     scale = float(np.max(reference["brem_wide"]))
     assert np.all(opted["brem_wide"] <= reference["brem_wide"] + 1e-12 * scale)
     counts = record["counts"]["brem"]
-    assert counts["kept"] <= counts["items"]
+    # The production 512-node blocks must actually drop pieces (#1568 job 16785).
+    assert counts["kept"] < counts["items"]
+    assert np.any(opted["brem_wide"] < reference["brem_wide"])
 
 
 def _streamable_case():

@@ -24,7 +24,7 @@ T_p(E)=\frac{1}{s_b-s_a}\int_{s_a}^{s_b}e^{-\tau_p(E,s)}\,ds,
 
 $S_p(E_k)\ge0$ is the piece's **unattenuated** source: density, piece length, the BremsLib DDCS toward $\hat{\mathbf n}$ and the energy normalization. It stays nonnegative under the multiplicative dielectric suppression factor in $[0,1]$ and under the lattice-share correction, whose DDCS is clamped at zero (`brem_lattice_share.py`).
 
-**Block-minimum attenuation.** Let $\mathcal B$ be the photon nodes scored in one call (the whole grid under admission, or one photon block). Define $m_i=\min_{E_k\in\mathcal B}\mu_i(E_k)$ per layer $i$, taken over the tabulated nodes themselves. Because $\ell_{p,i}(s)\ge0$ and $\mu_i(E_k)\ge m_i$,
+**Block-minimum attenuation.** Let $\mathcal B$ be the photon nodes scored in one call: one photon block of at most 512 nodes (`_absorption_pruning.PHOTON_BLOCK`, part of the `bremslib-final-continuum-pruning-v1` contract), or a smaller memory-budget block. A whole-grid minimum would reach the near-transparent high-energy nodes and drop nothing; production job 16785 measured exactly that before the block was fixed. Define $m_i=\min_{E_k\in\mathcal B}\mu_i(E_k)$ per layer $i$, taken over the tabulated nodes themselves. Because $\ell_{p,i}(s)\ge0$ and $\mu_i(E_k)\ge m_i$,
 
 ```{math}
 :label: eq-pruning-depth-lower
@@ -47,7 +47,7 @@ $\underline\tau_p$ is affine in $s$ on the piece, so its minimum is at an endpoi
 
 The error is one-sided: pruning can only lower the continuum. For any nonnegative weight $w_k$ (an energy band, the quadrature weights), $0\le\sum_k w_k\Delta Y(E_k)\le\epsilon\sum_k w_k\sum_{p\in\text{dropped}}S_p(E_k)$. The right-hand side is the omitted **unattenuated** source. It is not the escaping spectrum, so this is not a relative or per-energy bound on $Y$.
 
-**Admission.** Workload admission (`brem_admission_refusal`) is decided once per top-level continuum call, independently of $\epsilon$. A refused call (non-CuPy backend, non-FP64 precision, a non-BremsLib model, or fewer than $10^6$ row-node cells) scores the analog estimator and omits nothing. Admission changes execution, never the bound.
+**Admission.** Workload admission (`brem_admission_refusal`) is decided once per top-level continuum call, independently of $\epsilon$. A refused call (non-CuPy backend, non-FP64 precision, a non-BremsLib model, or fewer than $10^6$ row-node cells) scores the analog estimator and omits nothing. Admission changes execution, never the bound. Because a memory-budget block below 512 nodes tightens the minimum, the dropped set, and so the pruned output, can depend on the realized photon blocking; every realization obeys {eq}`eq-pruning-bound`.
 
 ## Limits and checks
 

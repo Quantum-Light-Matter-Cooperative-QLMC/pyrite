@@ -68,13 +68,13 @@ def final_continuum_pruning(case: Mapping[str, Any], sink: dict[str, Any] | None
     if record is None:
         yield
         return
-    from ..._absorption_pruning import AbsorptionPruning
+    from ..._absorption_pruning import PHOTON_BLOCK, AbsorptionPruning
     from ..spectrum._escape_pruning_policy import EscapePruningPolicy
 
     policy = AbsorptionPruning.from_dict(record)
-    scope = EscapePruningPolicy(policy.threshold, admission=True).final_scope(
-        route="bremslib", purpose="final-spectrum", affine_escape=True
-    )
+    scope = EscapePruningPolicy(
+        policy.threshold, photon_block=PHOTON_BLOCK, admission=True
+    ).final_scope(route="bremslib", purpose="final-spectrum", affine_escape=True)
     with scope as state:
         yield
     if sink is not None:
