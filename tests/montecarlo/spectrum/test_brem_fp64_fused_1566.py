@@ -150,7 +150,7 @@ def test_gpu_launch_geometry_parity_and_replay(threads, node_split, band_chunks)
         with fp64_fused_trial(row_tile=1024, min_cells=0, **geometry) as stats:
             spectrum = _call(cp, rows, photons, {"C": table})
             band = _call(cp, rows, photons, {"C": table}, band=q, row_ids=lambda: ids)
-        return cp.asnumpy(spectrum), np.asarray(band), stats
+        return cp.asnumpy(spectrum), cp.asnumpy(band), stats
 
     reference = run()
     got = run(threads=threads, node_split=node_split, band_chunks=band_chunks)
@@ -191,7 +191,7 @@ def test_gpu_band_kinematic_cutoff_matches_unsorted_grid():
                 cp, rows, photons, {"C": table}, band=cp.asarray(q[index]), row_ids=lambda: ids
             )
         assert stats["band_launches"] == 1
-        return np.asarray(got)
+        return cp.asnumpy(got)
 
     # Ascending grids stop each row at its kinematic limit; a permuted grid
     # scores every active node. Both must agree up to summation order.
