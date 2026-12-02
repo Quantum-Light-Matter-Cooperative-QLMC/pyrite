@@ -350,7 +350,10 @@ def _line_keep(transmission, fraction, threshold, xp):
 
 
 def cxr_batched_keep(st, blk, transmission, indices, n_g, *, xp):
-    """Line keep mask of a batched/per-hkl block. Validation: absorption-pruning-escape-bound"""
+    """Keep mask over a fused batched block's flat (piece, line) ``indices``.
+
+    Validation: absorption-pruning-escape-bound
+    """
     policy = _cxr_policy(st)
     if policy is None:
         return slice(None)
@@ -362,7 +365,10 @@ def cxr_batched_keep(st, blk, transmission, indices, n_g, *, xp):
 
 
 def cxr_per_hkl_keep(st, transmission, fraction, good, *, xp):
-    """Line keep mask of a batched/per-hkl block. Validation: absorption-pruning-escape-bound"""
+    """Keep mask over one reflection's rows on the per-hkl route, within ``good``.
+
+    Validation: absorption-pruning-escape-bound
+    """
     policy = _cxr_policy(st)
     if policy is None:
         return good

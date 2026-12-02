@@ -90,8 +90,11 @@ def test_enable_set_show_reset_disable_round_trip(catalog):
     ]
     assert_clean_result(_prune("set", "prune", "--lines"))
     assert _stored(catalog) == AbsorptionPruning(threshold=1e-10, lines=True)
+    assert _show()["lines_model"] == AbsorptionPruning(lines=True).lines_model
+    assert AbsorptionPruning(lines=True).lines_model in _prune("show", "prune").stdout
     assert_clean_result(_prune("reset", "prune", "lines"))
     assert _stored(catalog) == AbsorptionPruning(threshold=1e-10)
+    assert "lines_model" not in _show()
 
     assert_clean_result(_prune("reset", "prune"))
     assert _stored(catalog) == AbsorptionPruning()  # reset never turns pruning off

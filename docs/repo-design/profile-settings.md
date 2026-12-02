@@ -173,9 +173,9 @@ Behavior and refusals: [campaign configuration](../reference/campaign-configurat
 `pyrite profile numerics absorption-pruning show|enable|set|reset|disable NAME`
 owns `profiles.NAME.absorption_pruning` (experimental, off by default).
 `absorption_pruning = true` selects the qualified threshold;
-`absorption_pruning = { threshold = 1e-10 }` sets another. The route model
-(`bremslib-final-continuum-pruning-v1`) is versioned by PyRITE, not a profile
-field. The subcommands behave as for detector-cone splitting.
+`absorption_pruning = { threshold = 1e-10 }` sets another. The route models
+(`bremslib-final-continuum-pruning-v1`, and `incoherent-line-pruning-v1` with
+`lines`) are versioned by PyRITE, not profile fields. The subcommands behave as for detector-cone splitting.
 
 | TOML key | Default | Flag |
 |---|---|---|

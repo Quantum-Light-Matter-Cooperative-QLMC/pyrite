@@ -350,6 +350,8 @@ def main():
     args = parser.parse_args()
     if min(args.reps, args.primaries, args.block) < 1:
         parser.error("reps, primaries and block must be positive")
+    if args.lines and args.no_cxr:
+        parser.error("--lines needs CXR lines; drop --no-cxr")
     if args.adaptive is not None:
         args.no_streamed = True  # live streamed blocks do not consume a frozen adaptive population
 

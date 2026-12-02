@@ -98,10 +98,10 @@ at every node of a photon block are dropped, so the continuum can only drop,
 by at most `threshold` times the omitted *unattenuated* source. This is not a
 relative or per-energy error bound. Only FP64 GPU BremsLib calls above the
 workload admission floor prune; other calls score the analog continuum and
-`provenance.absorption_pruning` records why. Lines, characteristic X-rays,
+`provenance.absorption_pruning` records why. Characteristic X-rays,
 adaptive monitors, reflection selection and grid certification are never
-pruned. `--lines` (`lines = true`) also drops final incoherent CXR lines
-below the threshold. The line route is CuPy only, and selection metrics and
+pruned; CXR lines stay analog unless `--lines` (`lines = true`) also drops
+final incoherent CXR lines below the threshold. The line route is CuPy only, and selection metrics and
 line-yield audits stay analog. Catalog validation refuses channeling profiles,
 and with lines also coherent/`both` emission and temporal profiles; it writes
 nothing.

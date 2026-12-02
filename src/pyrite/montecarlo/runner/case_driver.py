@@ -1071,9 +1071,8 @@ def _spectrum_case_impl(case, tp, record_timing=False):
     line_screen = line_screen_for(case, Ne_lines)
     if phase_cache is not None and line_screen is not None:
         line_screen = phase_cache.setdefault("line_screen", line_screen)
-    from .absorption_pruning import case_sink, final_continuum_pruning, pruning_output
+    from .absorption_pruning import copy_sink, final_continuum_pruning, new_sink, pruning_output
 
-    pruning = case_sink(phase_cache)
     batch = EmissionBatch(
         segs_dev,
         E_grid,
@@ -1087,32 +1086,30 @@ def _spectrum_case_impl(case, tp, record_timing=False):
         temporal=temporal,
         line_screen=line_screen,
     )
+    line_args = (case, emission, batch, E_grid, Ne_lines, want_coherent)
+    line_audits = ((temporal, temporal_coherent), truncation_audit, coherent_audit, Ne_brem)
+
+    def line_attempt():
+        # Each attempt scores into a fresh sink, kept with the finished phase, so
+        # an allocation retry neither drops nor repeats the line diagnostics.
+        sink = new_sink()
+        return _line_phase(*line_args, *line_audits, sink), sink
+
     (
-        spec,
-        spec_coherent,
-        line_coverage,
-        truncation_record,
-        coherent_yield_record,
-        temporal,
-        temporal_coherent,
-        reflection_selection,
-    ) = _finished_or_run(
-        phase_cache,
-        "lines",
-        lambda: _line_phase(
-            case,
-            emission,
-            batch,
-            E_grid,
-            Ne_lines,
-            want_coherent,
-            (temporal, temporal_coherent),
-            truncation_audit,
-            coherent_audit,
-            Ne_brem,
-            pruning,
+        (
+            spec,
+            spec_coherent,
+            line_coverage,
+            truncation_record,
+            coherent_yield_record,
+            temporal,
+            temporal_coherent,
+            reflection_selection,
         ),
-    )
+        line_pruning,
+    ) = _finished_or_run(phase_cache, "lines", line_attempt)
+    # The uncached continuum reruns on a retry: it merges into this attempt's copy.
+    pruning = copy_sink(line_pruning)
     _spectrum_stage_done("lines")
 
     # CHARACTERISTIC: EEDL shell-ionization track-length estimator on the

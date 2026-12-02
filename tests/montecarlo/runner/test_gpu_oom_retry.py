@@ -740,3 +740,52 @@ def test_brem_oom_keeps_the_characteristic_chunk(monkeypatch):
     automatic = runner._admit_chunk(runner._adaptive_chunk(2000), 2000)
     assert out["_attempted_characteristic_chunk"] == automatic
     assert out["_effective_characteristic_chunk"] == automatic
+
+
+def test_allocation_retry_counts_pruning_diagnostics_once(monkeypatch):
+    """A retry after a finished continuum does not repeat its pruning record (#1600)."""
+    from pyrite.montecarlo.runner import diffracted_brem
+    from pyrite.montecarlo.spectrum import _escape_pruning
+    from tests.helpers.segments import runner_transport_payload
+
+    def scored(*_args, **_kwargs):
+        state = _escape_pruning._ACTIVE.get()
+        if state is not None:  # stand-in for a scorer's per-call diagnostics
+            state.record("brem", 4, 1)
+        return np.ones(2)
+
+    for name in ("_cxr_for_segments", "_characteristic_from_segments", "_brem_wide_from_segments"):
+        monkeypatch.setattr(runner, name, scored)
+    monkeypatch.setattr(runner._RESOURCE_POLICY, "gpu_oom", (DummyOOM,))
+    original = diffracted_brem.case_diffracted_brem
+    failures = []
+
+    def diffracted(*args, **kwargs):
+        if failures:
+            return original(*args, **kwargs)
+        failures.append(True)
+        raise DummyOOM
+
+    def transport():
+        return runner_transport_payload(
+            segs={"n_backscattered": 0, "n_missed": 0, "Ne": 1, "L_ang": np.array([1.0])},
+            E_grid=np.array([100.0, 200.0]),
+            E_brem=np.array([100.0, 200.0]),
+            n_hat=np.array([0.0, 0.0, 1.0]),
+            groove=None,
+        )
+
+    case = {
+        "name": "retry",
+        "crystal": "hopg",
+        "E0_keV": 30.0,
+        "brem_chunk": 100,
+        "absorption_pruning": {"threshold": 1e-8, "lines": True},
+    }
+    reference = recovery._spectrum_case_retry(dict(case), transport())
+    assert not failures
+    monkeypatch.setattr(diffracted_brem, "case_diffracted_brem", diffracted)
+    retried = recovery._spectrum_case_retry(dict(case), transport())
+    assert failures
+    assert reference["absorption_pruning"]["counts"]["brem"]["calls"] == 1
+    assert retried["absorption_pruning"] == reference["absorption_pruning"]

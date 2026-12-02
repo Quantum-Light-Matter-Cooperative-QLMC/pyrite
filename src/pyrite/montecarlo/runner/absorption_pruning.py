@@ -37,11 +37,6 @@ def _merge_counts(into: dict[str, dict[str, int]], rows: Mapping[str, Mapping[st
             target[key] = target.get(key, 0) + int(value)
 
 
-def case_sink(phase_cache: dict[str, Any] | None) -> dict[str, Any]:
-    """This case's sink; a retry that reuses cached phases keeps their diagnostics."""
-    return new_sink() if phase_cache is None else phase_cache.setdefault("pruning", new_sink())
-
-
 def merge_sinks(sink: dict[str, Any], other: Mapping[str, Any]) -> None:
     """Add ``other`` (a sink, e.g. a history shard's) into ``sink``."""
     _merge_counts(sink["admissions"], other["admissions"])

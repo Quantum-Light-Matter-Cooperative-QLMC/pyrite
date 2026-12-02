@@ -4,7 +4,7 @@ import click
 import tomlkit
 from tomlkit.exceptions import ParseError
 
-from pyrite._absorption_pruning import AbsorptionPruning
+from pyrite._absorption_pruning import LINE_PRUNING_MODEL, AbsorptionPruning
 from pyrite._absorption_pruning_profile import FIELDS, absorption_pruning_from_profile
 from pyrite.campaign._profile_document import existing_profile
 from pyrite.cli import _catalog_io
@@ -120,8 +120,9 @@ def command():
 
     Only FP64 GPU BremsLib calls above the workload admission floor prune;
     CPU, FP32, EEDL and small calls score the analog continuum and record why
-    in the run provenance. Lines, characteristic X-rays, adaptive monitors,
-    reflection selection and grid certification are never pruned. Channeling
+    in the run provenance. CXR lines prune only with --lines (CuPy only);
+    characteristic X-rays, adaptive monitors, reflection selection and grid
+    certification are never pruned. Channeling
     profiles are refused: validation fails and nothing is written.
 
     The record joins case and dataset identity: enabling or editing it gives
@@ -151,11 +152,16 @@ def show_command(name, json_output):
             emit_json_result(cli_json.failure(_SCHEMA, {}, str(exc)))
             return 1
         raise CLIError(str(exc)) from None
+    fields = _fields(explicit)
+    lines = explicit is not None and any(
+        row["key"] == "lines" and row["effective"] for row in fields
+    )
     payload = {
         "profile": name,
         "enabled": explicit is not None,
         "model": _DEFAULTS.model,
-        "fields": _fields(explicit),
+        **({"lines_model": LINE_PRUNING_MODEL} if lines else {}),
+        "fields": fields,
     }
     if json_output:
         emit_json_result(cli_json.JsonResult(_SCHEMA, payload))
@@ -164,7 +170,8 @@ def show_command(name, json_output):
         emit_result(f"[{name} absorption-pruning]  off (analog continuum)")
         emit_result(f"enable with: {_ENABLE.format(name=name)}")
         return 0
-    emit_result(f"[{name} absorption-pruning]  on  model: {_DEFAULTS.model}")
+    models = f"{_DEFAULTS.model}, {LINE_PRUNING_MODEL}" if lines else _DEFAULTS.model
+    emit_result(f"[{name} absorption-pruning]  on  model: {models}")
     emit_settings(
         None, [(row["key"], row["effective"], row["source"]) for row in payload["fields"]]
     )

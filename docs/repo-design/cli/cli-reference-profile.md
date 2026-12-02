@@ -1325,10 +1325,10 @@ Usage: pyrite profile numerics absorption-pruning [OPTIONS] COMMAND [ARGS]...
   default (analog scoring).
 
   Only FP64 GPU BremsLib calls above the workload admission floor prune; CPU, FP32, EEDL
-  and small calls score the analog continuum and record why in the run provenance.
-  Lines, characteristic X-rays, adaptive monitors, reflection selection and grid
-  certification are never pruned. Channeling profiles are refused: validation fails and
-  nothing is written.
+  and small calls score the analog continuum and record why in the run provenance. CXR
+  lines prune only with --lines (CuPy only); characteristic X-rays, adaptive monitors,
+  reflection selection and grid certification are never pruned. Channeling profiles are
+  refused: validation fails and nothing is written.
 
   The record joins case and dataset identity: enabling or editing it gives new
   checkpoints, and earlier results stay under their old identity.
