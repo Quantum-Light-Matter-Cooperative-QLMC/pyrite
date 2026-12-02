@@ -5,16 +5,23 @@ from functools import partial
 import numpy as np
 
 from ..._backend import BACKEND, REAL, xp
-from ..spectrum._selection_share_batch import ShareBatchRefused, share_batch_scope, trial_stats
+from ..spectrum._selection_share_batch import (
+    ShareBatchRefused,
+    pairing_enabled,
+    share_batch_scope,
+    share_stats,
+)
 from ._selection_profile import selection_call
 from .lattice_share import SelectionContinuum
 
 
 def shell_share_callbacks(continuum, layer, shells):
-    """Use scalar shares unless a retained FP64 single-slab trial was requested."""
+    """Pair shell shares on a retained FP64 single-slab device selection.
+
+    Every other route, including streamed selection, scores shells one at a time.
+    """
     share = partial(continuum.share, layer)
-    stats = trial_stats()
-    if stats is None or xp.__name__ != "cupy" or REAL != np.float64:
+    if not pairing_enabled() or xp.__name__ != "cupy" or REAL != np.float64:
         return shells, share
     if not isinstance(continuum, SelectionContinuum) or continuum._parts is not None:
         return shells, share
@@ -31,7 +38,7 @@ def shell_share_callbacks(continuum, layer, shells):
         shells,
         partial(continuum._share_tables, layer),
         partial(continuum._yield, layer, tabled_only=True),
-        stats,
+        share_stats(),
     )
     return pair, pair.share
 
@@ -81,7 +88,7 @@ class _ShellShareLookahead:
         if tables is None:
             return 0.0
         try:
-            with share_batch_scope(self._extra_tables):
+            with share_batch_scope(self._extra_tables, self.stats):
                 result = selection_call("share_scoring", self.score, tables)
         except ShareBatchRefused as error:
             if error.__cause__ is not None:

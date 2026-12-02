@@ -54,7 +54,10 @@ def run(workload, repeats, seed, revision, output):
     from pyrite.montecarlo.runner.lattice_share import continuum_case, lattice_share_outputs
     from pyrite.montecarlo.runner.reflection_cutoff import select_batch_reflections
     from pyrite.montecarlo.spectrum._brem_fp64_fused import fp64_fused_observe
-    from pyrite.montecarlo.spectrum._selection_share_batch import shell_share_trial
+    from pyrite.montecarlo.spectrum._selection_share_batch import (
+        scalar_shell_shares,
+        shell_share_observe,
+    )
 
     if BACKEND.xp.__name__ != "cupy" or REAL != np.float64:
         raise RuntimeError("benchmark requires CuPy FP64 scoring")
@@ -75,8 +78,8 @@ def run(workload, repeats, seed, revision, output):
         return select_batch_reflections(emission, batch, brem_count)
 
     def arm(paired):
-        scope = shell_share_trial() if paired else nullcontext({})
-        with scope as pair, fp64_fused_observe() as dispatch:
+        scope = nullcontext() if paired else scalar_shell_shares()
+        with scope, shell_share_observe() as pair, fp64_fused_observe() as dispatch:
             result, elapsed = timed(BACKEND, select)
         return result, dict(
             seconds=elapsed, batch=pair, dispatch=dispatch, pool=BACKEND.allocator_stats()

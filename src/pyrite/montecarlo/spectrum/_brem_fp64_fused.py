@@ -12,7 +12,7 @@ from functools import lru_cache
 
 import numpy as np
 
-from ._selection_share_batch import ShareBatchRefused, active_share_batch, trial_stats
+from ._selection_share_batch import ShareBatchRefused, active_share_batch
 from ._selection_zero_share import zero_share_spectrum
 
 _TRIAL: ContextVar[dict | None] = ContextVar("brem_fp64_fused_trial", default=None)
@@ -548,13 +548,11 @@ def _launch_share_pair(xp, table, extra_ddcs, rows, photons, out, density, plasm
     )  # fmt: skip
 
 
-def _score_share_pair(xp, comp, staged, extra, rows, photons, options, stats):
+def _score_share_pair(xp, comp, staged, extra, rows, photons, options, stats, counts):
     grid, mu, layer_mu = photons
     grid = xp.ascontiguousarray(grid, dtype=xp.float64)
     mu_by_layer = xp.ascontiguousarray(mu[None, :] if not layer_mu else xp.stack(layer_mu))
     out = xp.zeros((grid.size, 2), dtype=xp.float64)
-    trial = trial_stats()
-    assert trial is not None
     for element, density in comp:
         extra_ddcs = xp.asarray(
             np.ascontiguousarray(extra[element].scaled_ddcs_mb_sr.swapaxes(1, 2)), dtype=xp.float64
@@ -570,8 +568,8 @@ def _score_share_pair(xp, comp, staged, extra, rows, photons, options, stats):
                 xp, staged[element], extra_ddcs, tile, (grid, mu_by_layer, node_scale), out,
                 density, options[1], stats["reciprocal"],
             )  # fmt: skip
-            trial["launches"] += 1
-            trial["gather_launches"] += 1
+            counts["launches"] += 1
+            counts["gather_launches"] += 1
     return out / (4.0 * xp.pi) / options[4]
 
 
@@ -622,7 +620,9 @@ def _try_share_pair(batch, xp, comp, staged, covers, rows, photons, options, sta
             comp, staged, covers, rows=rows, photons=photons, options=options, xp=xp
         )
         if extra is not None:
-            return _score_share_pair(xp, comp, staged, extra, rows, photons, options, stats)
+            return _score_share_pair(
+                xp, comp, staged, extra, rows, photons, options, stats, batch.stats
+            )
     except Exception as error:
         if not BACKEND.is_oom_error(error):
             raise

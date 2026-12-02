@@ -134,7 +134,7 @@ def test_gpu_spectrum_matches_portable(plasma, layer_count):
 
     from pyrite.montecarlo.spectrum._selection_share_batch import (
         share_batch_scope,
-        shell_share_trial,
+        shell_share_observe,
     )
     from pyrite.montecarlo.spectrum._selection_zero_share import (
         selection_share_scope,
@@ -150,7 +150,7 @@ def test_gpu_spectrum_matches_portable(plasma, layer_count):
     )
     with fp64_fused_trial(row_tile=128, min_cells=0):
         expected_second = _call(cp, rows, photons, {"C": second_staged}, plasma=plasma)
-        with shell_share_trial() as pair_stats, share_batch_scope(lambda: {"C": second}):
+        with shell_share_observe() as pair_stats, share_batch_scope(lambda: {"C": second}):
             paired = _call(cp, rows, photons, {"C": table}, plasma=plasma)
     expected_pair = np.column_stack((cp.asnumpy(got), cp.asnumpy(expected_second)))
     np.testing.assert_allclose(cp.asnumpy(paired), expected_pair, rtol=2e-12, atol=0)
@@ -158,7 +158,7 @@ def test_gpu_spectrum_matches_portable(plasma, layer_count):
     # The paired kernel follows the scalar route's arithmetic variant.
     with (
         fp64_fused_trial(row_tile=128, min_cells=0, reciprocal=False),
-        shell_share_trial(),
+        shell_share_observe(),
         share_batch_scope(lambda: {"C": second}),
     ):
         exact = _call(cp, rows, photons, {"C": table}, plasma=plasma)
@@ -168,7 +168,7 @@ def test_gpu_spectrum_matches_portable(plasma, layer_count):
         second.scaled_ddcs_mb_sr.fill(0)
         with (
             fp64_fused_trial(row_tile=128, min_cells=0),
-            shell_share_trial() as pair_stats,
+            shell_share_observe() as pair_stats,
             share_batch_scope(lambda: {"C": second}),
             selection_share_scope(True),
             zero_share_trial() as zero_stats,

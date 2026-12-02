@@ -1,4 +1,4 @@
-"""Trial scope for two-shell FP64 selection scoring on a retained population."""
+"""Two-shell FP64 selection scoring on a retained population (#1576)."""
 
 from __future__ import annotations
 
@@ -10,7 +10,8 @@ import numpy as np
 
 from ._selection_zero_share import zero_share_spectrum
 
-_TRIAL: ContextVar[dict | None] = ContextVar("shell_share_trial", default=None)
+_OBSERVED: ContextVar[dict | None] = ContextVar("shell_share_observed", default=None)
+_SCALAR: ContextVar[bool] = ContextVar("shell_share_scalar", default=False)
 _ACTIVE: ContextVar[ShareBatch | None] = ContextVar("shell_share_batch", default=None)
 _MAX_EXTRA_TABLE_BYTES = 32 * 1024**2
 
@@ -19,24 +20,44 @@ class ShareBatchRefused(Exception):
     """An admitted batch could not score a later block; restart the current shell."""
 
 
+def new_share_stats():
+    return dict(launches=0, gather_launches=0, batches=0, retries=0)
+
+
 @contextmanager
-def shell_share_trial():
-    """Enable bounded lookahead and count successful launches and scalar retries."""
-    stats = dict(launches=0, gather_launches=0, batches=0, retries=0)
-    token = _TRIAL.set(stats)
+def shell_share_observe():
+    """Count paired launches, batches and scalar retries inside this scope."""
+    stats = new_share_stats()
+    token = _OBSERVED.set(stats)
     try:
         yield stats
     finally:
-        _TRIAL.reset(token)
-
-
-def trial_stats():
-    return _TRIAL.get()
+        _OBSERVED.reset(token)
 
 
 @contextmanager
-def share_batch_scope(extra_tables):
-    token = _ACTIVE.set(ShareBatch(extra_tables))
+def scalar_shell_shares():
+    """Score every shell share alone, as before pairing (benchmark baseline)."""
+    token = _SCALAR.set(True)
+    try:
+        yield
+    finally:
+        _SCALAR.reset(token)
+
+
+def pairing_enabled():
+    return not _SCALAR.get()
+
+
+def share_stats():
+    """Observed counters, or a fresh unobserved set."""
+    stats = _OBSERVED.get()
+    return new_share_stats() if stats is None else stats
+
+
+@contextmanager
+def share_batch_scope(extra_tables, stats=None):
+    token = _ACTIVE.set(ShareBatch(extra_tables, stats))
     try:
         yield
     finally:
@@ -68,8 +89,9 @@ def _matching_axes(first, second):
 
 
 class ShareBatch:
-    def __init__(self, extra_tables):
+    def __init__(self, extra_tables, stats=None):
         self.extra_tables = extra_tables
+        self.stats = share_stats() if stats is None else stats
         self.resolved = False
         self.tables = None
 

@@ -301,7 +301,7 @@ def test_two_shell_share_lookahead_preserves_stop_and_shell_evidence(retry, monk
     from pyrite.montecarlo.spectrum._selection_share_batch import (
         ShareBatchRefused,
         active_share_batch,
-        shell_share_trial,
+        shell_share_observe,
     )
 
     enumerated = []
@@ -345,7 +345,7 @@ def test_two_shell_share_lookahead_preserves_stop_and_shell_evidence(retry, monk
     expected_lines = lines.copy()
     lines.clear()
     enumerated.clear()
-    with shell_share_trial() as stats:
+    with shell_share_observe() as stats:
         lookahead = _ShellShareLookahead(shells(), tables, score, stats)
         got = select_reflection_cutoff(
             line, lookahead, 0.025, share_yield=lookahead.share, background=10.0
@@ -365,7 +365,7 @@ def test_two_shell_share_defers_failure_in_speculative_enumeration():
     from pyrite.montecarlo.runner._selection_share_lookahead import _ShellShareLookahead
     from pyrite.montecarlo.spectrum._selection_share_batch import (
         active_share_batch,
-        shell_share_trial,
+        shell_share_observe,
     )
 
     def shells():
@@ -376,9 +376,34 @@ def test_two_shell_share_defers_failure_in_speculative_enumeration():
         assert active_share_batch().extra_tables() is None
         return float(index)
 
-    with shell_share_trial() as stats:
+    with shell_share_observe() as stats:
         lookahead = _ShellShareLookahead(shells(), lambda hkls: hkls[0], score, stats)
         assert next(lookahead) == (1.0, [0])
         assert lookahead.share([0]) == 0.0
         with pytest.raises(ValueError, match="failed to enumerate"):
             next(lookahead)
+
+
+@pytest.mark.parametrize("route", ["device", "scalar_scope", "streamed", "cpu"])
+def test_shell_share_pairing_is_default_on_retained_device_selection(route, monkeypatch):
+    from types import SimpleNamespace
+
+    from pyrite.montecarlo.runner import _selection_share_lookahead as lookahead_module
+    from pyrite.montecarlo.runner.lattice_share import SelectionContinuum
+    from pyrite.montecarlo.spectrum._selection_share_batch import scalar_shell_shares
+
+    xp_name = "numpy" if route == "cpu" else "cupy"
+    monkeypatch.setattr(lookahead_module, "xp", SimpleNamespace(__name__=xp_name))
+    monkeypatch.setattr(lookahead_module, "REAL", np.float64)
+    continuum = object.__new__(SelectionContinuum)
+    continuum.case = {}
+    continuum._scene = ({"n_layers": 1}, None, None, None, None)
+    continuum._parts = object() if route == "streamed" else None
+    shells = iter([(1.0, [0])])
+    if route == "scalar_scope":
+        with scalar_shell_shares():
+            got, _ = lookahead_module.shell_share_callbacks(continuum, None, shells)
+    else:
+        got, _ = lookahead_module.shell_share_callbacks(continuum, None, shells)
+    paired = isinstance(got, lookahead_module._ShellShareLookahead)
+    assert paired is (route == "device")
