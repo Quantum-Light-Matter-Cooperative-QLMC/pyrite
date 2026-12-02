@@ -188,6 +188,16 @@ kernel was launched inside. Pair it with
 Instrumented timings diagnose phases; production speedups still come from
 uninstrumented paired runs.
 
+## Understand memory recovery
+
+When a profile slows down after an OOM or changes its effective chunks,
+inspect `gpu_oom_retry_count`, `recovery_events`, `recovery_path`,
+`backend_fallback_reason` and the resolved runtime plan. A resource
+admission rejection is not necessarily an allocator OOM. The
+[memory and scheduling contract](../computation/memory-and-scheduling.md#interpreting-recovery-in-performance-logs)
+explains when retries, host-resident replay or CPU scoring may occur and how
+these routes affect reproducibility.
+
 ## Capture a warmed GPU kernel window
 
 Whole-run `--nsys` traces include imports, table loading, transport and
@@ -235,16 +245,6 @@ SASS dumps. A workload can add facts by writing JSON with `phases`,
 
 Nsight replay and tracing perturb clocks and caches: use capture times to
 attribute cost, and uninstrumented paired runs for speedups.
-
-## Understand memory recovery
-
-When a profile slows down after an OOM or changes its effective chunks,
-inspect `gpu_oom_retry_count`, `recovery_events`, `recovery_path`,
-`backend_fallback_reason` and the resolved runtime plan. A resource
-admission rejection is not necessarily an allocator OOM. The
-[memory and scheduling contract](../computation/memory-and-scheduling.md#interpreting-recovery-in-performance-logs)
-explains when retries, host-resident replay or CPU scoring may occur and how
-these routes affect reproducibility.
 
 ## Record the conclusion
 
