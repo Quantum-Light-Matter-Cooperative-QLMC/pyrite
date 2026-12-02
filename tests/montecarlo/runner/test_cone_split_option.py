@@ -35,12 +35,12 @@ from tests.montecarlo.runner.test_adaptive_stopping import _case
 POLICY = ConeSplitting(cone_factor=1.0, min_energy_fraction=0.0, target_weight=0.05)
 
 
-def _base():
-    return {**_case(n_families=2, energy_bins=None), "elastic_model": "elsepa"}
+def _base(*, energy_bins=None):
+    return {**_case(n_families=2, energy_bins=energy_bins), "elastic_model": "elsepa"}
 
 
-def _split(policy=POLICY):
-    return {**_base(), "cone_split": policy.to_dict()}
+def _split(policy=POLICY, *, energy_bins=None):
+    return {**_base(energy_bins=energy_bins), "cone_split": policy.to_dict()}
 
 
 def _settings(n):
@@ -325,12 +325,15 @@ def test_monitor_scores_primary_plus_weighted_copies_per_history():
     assert parent.size > 0 and record["killed"].any()
     measure = case_measure(case, settings)
     got = measure(0, n, segs)
+    shared_measure = case_measure({**case, "_shared_strata_lines": True}, settings)
+    shared = shared_measure(0, n, segs)
     plain = {k: v for k, v in segs.items() if k != "cone_split"}
     primary = measure(0, n, plain)
     copies = measure(0, parent.size, record["copies"])
     for name in ("cxr", "brem"):
         expected = history_sums(primary[name], copies[name], parent, record["weight"], n)
         np.testing.assert_array_equal(got[name], expected)
+        np.testing.assert_array_equal(shared[name], expected)
         assert np.any(got[name] != primary[name])
 
 
@@ -566,19 +569,47 @@ def test_split_provenance_reaches_spectrum_output_and_numerics():
     assert "cone_split" not in Numerics().describe_numerics()["transport"]["effective"]
 
 
-def test_streamed_split_spectrum_matches_the_retained_path():
+@pytest.mark.parametrize("shared", [False, True], ids=["strata", "shared-fourier"])
+def test_streamed_split_spectrum_matches_the_retained_path(shared, monkeypatch):
     """Blocks of 8 stream the same weighted spectra and provenance as one join."""
+    from pyrite.detectors import EnergyBins
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
+    from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
+    from pyrite.montecarlo.spectrum.cxr._bin_queue import SharedLineSink
+    from pyrite.montecarlo.spectrum.cxr._cpu_reduce import numpy_backend
 
     n = 24
-    case = {**_split(), "Ne": n, "Ne_brem": n}
+    energy_bins = None
+    weighted_bindings = []
+    if shared:
+        if not numpy_backend():
+            pytest.skip("shared Fourier queues require the NumPy backend")
+        energy_bins = EnergyBins(cxr=np.arange(200.0, 3000.0, 40.0))
+        bind = SharedLineSink.bind
+
+        def record_bind(sink, state, queues):
+            if sink.weight != 1.0:
+                weighted_bindings.append(sink.weight)
+            return bind(sink, state, queues)
+
+        monkeypatch.setattr(SharedLineSink, "bind", record_bind)
+
+    case = {**_split(energy_bins=energy_bins), "Ne": n, "Ne_brem": n}
+    if shared:
+        case["line_quadrature"] = "bin-mean"
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConeSplitLowGainWarning)
         retained = runner._spectrum_case(case, runner._transport_case(case))
+        if shared:
+            case = {**case, "_shared_strata_lines": True}
         streamed = run_case_streamed(case, 8, transport_core="per-electron")
-    # Each block's strata carry their own W n_c / N factor: summation order only.
+    if shared:
+        assert weighted_bindings
+        assert float(np.max(retained["spec"])) > 0
     for key in ("spec", "brem_wide", "spec_characteristic"):
-        atol = 1e-10 * float(np.max(np.abs(retained[key])))
+        # Each Fourier flush chooses its image period from the lines it holds.
+        tolerance = FOURIER_RESIDUAL_TOL if shared and key == "spec" else 1e-10
+        atol = tolerance * float(np.max(np.abs(retained[key])))
         np.testing.assert_allclose(streamed[key], retained[key], rtol=1e-12, atol=atol, err_msg=key)
     assert streamed["cone_split"] == retained["cone_split"]
 
