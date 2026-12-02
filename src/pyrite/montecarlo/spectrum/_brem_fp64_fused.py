@@ -48,11 +48,24 @@ def _new_stats(
     node_split=1,
     band_chunks=_BAND_CHUNKS,
     reciprocal=_RECIPROCAL,
+    mixed_cells=False,
+    mixed_attenuation=False,
+    p0_cells=0,
+    p0_attenuation=False,
+    p0_inv_t=False,
+    p0_control=False,
 ):
     return dict(
         row_tile=int(row_tile), min_cells=int(min_cells), threads=int(threads),
         node_split=int(node_split), band_chunks=int(band_chunks),
         reciprocal=bool(reciprocal), launches=0,
+        mixed_cells=bool(mixed_cells), mixed_attenuation=bool(mixed_attenuation),
+        p0_cells=p0_cells, p0_attenuation=bool(p0_attenuation), p0_inv_t=bool(p0_inv_t),
+        p0_control=bool(p0_control), p0_launches=0, p0_cell_launches=0,
+        p0_gather_launches=0, p0_staged_bytes=0, p0_table_refusals=0,
+        p0_attenuation_launches=0, p0_attenuation_nodes=0, p0_attenuation_total_nodes=0,
+        p0_attenuation_refused_tiles=0, p0_inv_t_launches=0, p0_baseline_tiles=0,
+        p0_pair_baseline_calls=0,
         spectrum_launches=0, band_launches=0, reduce_launches=0, scored_rows=0, refusals={},
     )  # fmt: skip
 
@@ -133,6 +146,12 @@ def fp64_fused_trial(
     node_split=1,
     band_chunks=_BAND_CHUNKS,
     reciprocal=_RECIPROCAL,
+    mixed_cells=False,
+    mixed_attenuation=False,
+    p0_cells=0,
+    p0_attenuation=False,
+    p0_inv_t=False,
+    p0_control=False,
 ):
     """Scope a benchmark-only reducer; report actual launch and refusal counts.
 
@@ -144,8 +163,22 @@ def fp64_fused_trial(
     ``reciprocal`` (the production default) multiplies by precomputed
     reciprocals of the nominal interval widths and of each photon energy;
     ``False`` restores the per-cell divisions, which differ only by rounding.
-    Defaults match production geometry.
+    ``mixed_cells`` uses guarded FP32 DDCS interpolation and dielectric ratios;
+    ``mixed_attenuation`` uses guarded FP32 transmission evaluation after FP64
+    optical-depth contraction. Both retain FP64 support decisions, units and
+    accumulators. Neither changes production defaults or claims qualification.
+    P0 CUDA trials: ``p0_cells=1`` stages FP32 DDCS with FP64 interpolation;
+    ``2`` also uses FP32 interpolation. ``p0_attenuation`` qualifies shallow
+    nodes for FP32 contraction; ``p0_inv_t`` hoists incident reciprocals.
+    ``p0_control`` runs the new scalar kernel with no precision changes.
+    Defaults match production geometry. Shell-pair scoring stays on baseline.
     """
+    if p0_cells not in (0, 1, 2):
+        raise ValueError("p0_cells must be 0, 1 or 2")
+    if (p0_cells or p0_attenuation or p0_inv_t or p0_control) and (
+        mixed_cells or mixed_attenuation
+    ):
+        raise ValueError("P0 and first-round mixed trials cannot be combined")
     if not 1 <= row_tile <= 1048576:
         raise ValueError("FP64 fused row tile must be in [1, 1048576]")
     if min_cells < 0:
@@ -158,7 +191,9 @@ def fp64_fused_trial(
         raise ValueError(f"FP64 fused band chunks must be in [1, {_MAX_BAND_CHUNKS}]")
     stats = _new_stats(
         row_tile, min_cells, threads=threads, node_split=node_split, band_chunks=band_chunks,
-        reciprocal=reciprocal,
+        reciprocal=reciprocal, mixed_cells=mixed_cells, mixed_attenuation=mixed_attenuation,
+        p0_cells=p0_cells, p0_attenuation=p0_attenuation, p0_inv_t=p0_inv_t,
+        p0_control=p0_control,
     )  # fmt: skip
     token = _TRIAL.set(stats)
     try:
@@ -179,11 +214,38 @@ __device__ int bracket(const double* __restrict__ nominal, const double reduced,
     }
     return lo;
 }
+#ifdef PYRITE_MIXED_CELLS
+// Interpolate the scaled millibarn DDCS, never the cm^2 cell. Positive,
+// normal endpoints and interior weights make the convex blend well conditioned.
+// Round both weights independently: 1-f in float can erase the smaller weight.
+// Keep the original operation order for zero, extreme, or endpoint cells.
+__device__ __forceinline__ double mixed_blend(double a, double b, double f) {
+    const float af = (float)a, bf = (float)b, ff = (float)f;
+    if (af >= 1.e-25f && af <= 1.e25f && bf >= 1.e-25f && bf <= 1.e25f &&
+        ff >= 1.e-6f && ff <= 0.999999f) {
+        const float gf = (float)(1. - f);
+        return (double)(af * gf + bf * ff);
+    }
+    return a + f * (b - a);
+}
+__device__ __forceinline__ double mixed_dielectric_ratio(double k, double scale) {
+    const float kf = (float)k, sf = (float)scale;
+    // These bounds keep the norm and ratio normal even at opposite extremes.
+    // The ratio is squared in FP64 by the caller.
+    if (kf >= 1.e-15f && kf <= 1.e15f && sf >= 1.e-15f && sf <= 1.e15f)
+        return (double)(kf / hypotf(kf, sf));
+    return k / hypot(k, scale);
+}
+#endif
 __device__ double lerp_row(const double* __restrict__ values, const int lo, const double f,
                            const long long row, const long long n) {
     const double v0 = values[(long long)lo * n + row];
     const double v1 = values[(long long)(lo + 1) * n + row];
+#ifdef PYRITE_MIXED_CELLS
+    return mixed_blend(v0, v1, f);
+#else
     return v0 + f * (v1 - v0);
+#endif
 }
 __device__ double node_fraction(
     const double* nominal, const double reduced, const double top,
@@ -196,6 +258,22 @@ __device__ double node_fraction(
     return fmin(1., fmax(0., (reduced - x0) / (nominal[lo + 1] - x0)));
 #endif
 }
+#ifdef PYRITE_MIXED_ATTENUATION
+// Optical-depth subtraction is still FP64. For 0 <= lo <= 64, d <= 1e6,
+// exp(-lo) * (1-exp(-d))/d stays in the normal FP32 range (>= ~1.6e-34).
+// The rounding of lo contributes at most ~2e-6 relative transmission error.
+// Very deep paths and nonfinite optical depths retain the FP64 implementation.
+__device__ __forceinline__ double mixed_transmission(double lo, double d) {
+    if (lo >= 0. && lo <= 64. && d >= 0. && d <= 1.e6) {
+        const float x = (float)d;
+        const float ratio = x <= 0.01f ? 1.f - 0.5f*x + x*x/6.f
+                                      : -expm1f(-x) / x;
+        return (double)(expf(-(float)lo) * ratio);
+    }
+    const double ratio = d > 1.e-4 ? -expm1(-d) / d : 1. - .5*d + d*d/6.;
+    return exp(-lo) * ratio;
+}
+#endif
 __device__ double escape_transmission(
     const double* start, const double* end, const double* mu,
     const int nl, const int ne, const long long r, const int e) {
@@ -206,8 +284,12 @@ __device__ double escape_transmission(
         tau1 += end[r * nl + l] * mu[(long long)l * ne + e];
     }
     const double d = fabs(tau1 - tau0);
+#ifdef PYRITE_MIXED_ATTENUATION
+    return mixed_transmission(fmin(tau0, tau1), d);
+#else
     const double ratio = d > 1.e-4 ? -expm1(-d) / d : 1. - .5*d + d*d/6.;
     return exp(-fmin(tau0, tau1)) * ratio;
+#endif
 }
 __device__ double weighted_cell(
     const double* __restrict__ t, const double* __restrict__ start,
@@ -238,7 +320,11 @@ __device__ double weighted_cell(
     }
     const double a = lerp_row(lower, lo, fa, r, n);
     const double b = lerp_row(upper, lo, fb, r, n);
+#ifdef PYRITE_MIXED_CELLS
+    const double scaled = mixed_blend(a, b, fraction[r]);
+#else
     const double scaled = a + fraction[r] * (b - a);
+#endif
 #ifdef PYRITE_RECIPROCAL
     // Per-node 1e-27 z^2 / k, computed once per element.
     double ds = (4. * 3.14159265358979323846) * (scaled * node_scale[e]);
@@ -248,7 +334,11 @@ __device__ double weighted_cell(
 #endif
     if (plasma > 0.) {
         const double scale = (1. + t[r] * 1000. / 510998.95) * plasma;
+#ifdef PYRITE_MIXED_CELLS
+        const double ratio = mixed_dielectric_ratio(k, scale);
+#else
         const double ratio = k / hypot(k, scale);
+#endif
         ds *= ratio * ratio;
     }
     return ds * escape_transmission(start, end, mu, nl, ne, r, e);
@@ -353,9 +443,15 @@ __device__ double interpolate_pair_member(
     const double* values, const long long i, const long long n,
     const long long stride, const double f0, const double f1, const double fT) {
     const double left0 = values[i], left1 = values[i + stride];
+#ifdef PYRITE_MIXED_CELLS
+    const double a = mixed_blend(left0, values[i + n], f0);
+    const double b = mixed_blend(left1, values[i + stride + n], f1);
+    return mixed_blend(a, b, fT);
+#else
     const double a = left0 + f0 * (values[i + n] - left0);
     const double b = left1 + f1 * (values[i + stride + n] - left1);
     return a + fT * (b - a);
+#endif
 }
 extern "C" __global__ void fp64_share_pair(
     const double* t, const double* length, const double* start, const double* end,
@@ -389,7 +485,11 @@ extern "C" __global__ void fp64_share_pair(
 #endif
         if (plasma > 0.) {
             const double scale = (1. + t[r] * 1000. / 510998.95) * plasma;
+#ifdef PYRITE_MIXED_CELLS
+            const double ratio = mixed_dielectric_ratio(k, scale);
+#else
             const double ratio = k / hypot(k, scale);
+#endif
             a *= ratio * ratio;
             b *= ratio * ratio;
         }
@@ -417,11 +517,23 @@ extern "C" __global__ void fp64_share_pair(
 """
 
 
-@lru_cache(maxsize=16)
-def _kernel(xp, name, reciprocal=False):
+@lru_cache(maxsize=32)
+def _kernel(xp, name, reciprocal=False, mixed_cells=False, mixed_attenuation=False):
     # CuPy maps RawKernel's default compiler to HIPRTC on ROCm. No fast math.
-    options = ("-DPYRITE_RECIPROCAL",) if reciprocal else ()
+    options = tuple(
+        flag
+        for enabled, flag in (
+            (reciprocal, "-DPYRITE_RECIPROCAL"),
+            (mixed_cells, "-DPYRITE_MIXED_CELLS"),
+            (mixed_attenuation, "-DPYRITE_MIXED_ATTENUATION"),
+        )
+        if enabled
+    )
     return xp.RawKernel(_SOURCE, name, options=options)
+
+
+def _scoring_kernel(xp, name, stats):
+    return _kernel(xp, name, stats["reciprocal"], stats["mixed_cells"], stats["mixed_attenuation"])
 
 
 def _route_refusal(comp, staged, covers, rows, options, xp):
@@ -460,12 +572,12 @@ def _launch_tile(xp, table, rows, photons, out, density, plasma, band, first, st
         np.int32(grid.size), np.int32(start.shape[1]), np.int32(table.nominal_reduced_energy.size),
         np.float64(table.table.atomic_number), np.float64(density), np.float64(plasma),
     )  # fmt: skip
-    threads, reciprocal = stats["threads"], stats["reciprocal"]
+    threads = stats["threads"]
     extra = (inv_dx, node_scale)
     if band is None:
         parts, count = stats["node_split"], int(grid.size)
         partial = xp.empty(parts * count if parts > 1 else 1, dtype=xp.float64)
-        _kernel(xp, "fp64_spectrum", reciprocal)(
+        _scoring_kernel(xp, "fp64_spectrum", stats)(
             (count, parts), (threads,), (*args, partial, np.int32(parts), *extra),
             shared_mem=threads * 8,
         )  # fmt: skip
@@ -474,7 +586,7 @@ def _launch_tile(xp, table, rows, photons, out, density, plasma, band, first, st
         parts, count = min(stats["band_chunks"], max(1, int(active.size))), int(energy.size)
         partial = xp.empty(parts * count if parts > 1 else 1, dtype=xp.float64)
         blocks = (count + threads - 1) // threads
-        _kernel(xp, "fp64_band", reciprocal)(
+        _scoring_kernel(xp, "fp64_band", stats)(
             (blocks, parts), (threads,),
             (*args, partial, np.int32(parts), q, active, np.int32(active.size),
              np.int32(ascending), *extra),
@@ -497,26 +609,32 @@ def _score(xp, comp, staged, rows, photons, options, stats, q):
         active = xp.flatnonzero(q).astype(xp.int32)
         ascending = bool(xp.all(grid[active[1:]] > grid[active[:-1]]))
         band = (q, active, ascending)
+    from . import _brem_cuda_p0 as p0
+
     counter = "spectrum_launches" if q is None else "band_launches"
     for element, density in comp:
-        z = float(staged[element].table.atomic_number)
+        table = staged[element]
+        z = float(table.table.atomic_number)
         node_scale = 1.0e-27 * z * z / xp.maximum(grid, 1.0e-30)
+        plan = p0.prepare_element(xp, table, mu_by_layer, stats) if p0.enabled(stats) else None
         for first in range(0, rows[0].size, stats["row_tile"]):
             stop = first + stats["row_tile"]
             tile = tuple(a[first:stop] for a in rows)
             target = out if q is None else out[first:stop]
-            _launch_tile(
-                xp, staged[element], tile, (grid, mu_by_layer, node_scale), target, density,
-                plasma, band,
-                first, stats,
-            )  # fmt: skip
+            photon_args = (grid, mu_by_layer, node_scale)
+            if plan is None or not p0.launch_tile(
+                xp, table, tile, photon_args, target, density, plasma, band, first, stats, plan
+            ):
+                _launch_tile(
+                    xp, table, tile, photon_args, target, density, plasma, band, first, stats
+                )
             stats["launches"] += 1
             stats[counter] += 1
             stats["scored_rows"] += int(tile[0].size)
     return out / (4.0 * xp.pi) / n if q is None else out
 
 
-def _launch_share_pair(xp, table, extra_ddcs, rows, photons, out, density, plasma, reciprocal):
+def _launch_share_pair(xp, table, extra_ddcs, rows, photons, out, density, plasma, stats):
     from .brem_bremslib import _angular_brackets
 
     energy, length, cosine, start, end = rows
@@ -538,7 +656,7 @@ def _launch_share_pair(xp, table, extra_ddcs, rows, photons, out, density, plasm
          angle.astype(xp.int64, copy=False), weight, values, np.int64(row_count),
          np.int32(angle_count), np.int32(node_count)),
     )  # fmt: skip
-    _kernel(xp, "fp64_share_pair", reciprocal)(
+    _scoring_kernel(xp, "fp64_share_pair", stats)(
         (int(grid.size),), (_THREADS,),
         (contiguous(energy), contiguous(length), contiguous(start), contiguous(end),
          mu, grid, values,
@@ -567,7 +685,7 @@ def _score_share_pair(xp, comp, staged, extra, rows, photons, options, stats, co
             tile = tuple(a[first : first + tile_size] for a in rows)
             _launch_share_pair(
                 xp, staged[element], extra_ddcs, tile, (grid, mu_by_layer, node_scale), out,
-                density, options[1], stats["reciprocal"],
+                density, options[1], stats,
             )  # fmt: skip
             counts["launches"] += 1
             counts["gather_launches"] += 1
@@ -619,6 +737,10 @@ def _try_share_pair(batch, xp, comp, staged, covers, rows, photons, options, sta
             comp, staged, covers, rows=rows, photons=photons, options=options, xp=xp
         )
         if extra is not None:
+            from ._brem_cuda_p0 import enabled
+
+            if enabled(stats):
+                stats["p0_pair_baseline_calls"] += 1
             return _score_share_pair(
                 xp, comp, staged, extra, rows, photons, options, stats, batch.stats
             )

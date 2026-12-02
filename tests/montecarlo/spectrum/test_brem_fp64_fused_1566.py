@@ -294,3 +294,182 @@ def test_dispatch_threshold_counts_active_band_nodes():
     assert _dispatch_refusal(rows, grid, q, None, stats, np) == "unsupported_estimator"
     q[0] = np.nan
     assert _dispatch_refusal(rows, grid, q, ids, stats, np) == "unsafe_band_weights"
+
+
+@pytest.mark.parametrize(
+    ("mixed_cells", "mixed_attenuation"), [(True, False), (False, True), (True, True)]
+)
+def test_gpu_mixed_fusion(mixed_cells, mixed_attenuation):
+    cp = _cupy()
+    rng = np.random.default_rng(1616)
+    table = _staged_table(cp, rng)
+    t = cp.asarray(rng.uniform(1, 100, 513))
+    rows = (
+        t,
+        cp.asarray(rng.uniform(0, 1000, t.size)),
+        cp.asarray(rng.uniform(-1, 1, t.size)),
+        cp.asarray(rng.uniform(0, 5000, (t.size, 2))),
+        cp.asarray(rng.uniform(0, 5000, (t.size, 2))),
+    )
+    grid = cp.asarray(np.geomspace(10, 120000, 83))
+    mu = cp.asarray(rng.uniform(0, 0.02, (2, grid.size)))
+    photons = (grid, mu[0], list(mu))
+    q = cp.where(cp.arange(grid.size) % 3 == 0, 0.0, grid)
+    ids = cp.arange(t.size) % 2
+    second = SimpleNamespace(**vars(table.table))
+    second.scaled_ddcs_mb_sr = rng.uniform(0.1, 5, table.table.scaled_ddcs_mb_sr.shape)
+
+    from pyrite.montecarlo.spectrum._selection_share_batch import (
+        share_batch_scope,
+        shell_share_observe,
+    )
+
+    def run(**precision):
+        with fp64_fused_trial(row_tile=128, min_cells=0, **precision) as stats:
+            spectrum = _call(cp, rows, photons, {"C": table}, plasma=30.0)
+            band = _call(cp, rows, photons, {"C": table}, band=q, plasma=30.0, row_ids=lambda: ids)
+            with shell_share_observe() as pair_stats, share_batch_scope(lambda: {"C": second}):
+                pair = _call(cp, rows, photons, {"C": table}, plasma=30.0)
+        assert stats["spectrum_launches"] == stats["band_launches"] == 5
+        assert pair_stats["launches"] == 5
+        return tuple(cp.asnumpy(a) for a in (spectrum, band, pair))
+
+    ref = run()
+    flags = dict(mixed_cells=mixed_cells, mixed_attenuation=mixed_attenuation)
+    candidate = run(**flags)
+    replay = run(**flags)
+    for expected, actual, again in zip(ref, candidate, replay, strict=True):
+        np.testing.assert_array_equal(actual, again)
+        np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=0)
+
+
+def test_gpu_mixed_primitives_extremes():
+    from pyrite.montecarlo.spectrum._brem_fp64_fused import _SOURCE
+
+    cp = _cupy()
+    source = (
+        _SOURCE
+        + r"""
+extern "C" __global__ void test_mixed_primitives(const double* x, double* out, int n) {
+    const int i = blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n) return;
+    const double a = x[3*i], b = x[3*i+1], f = x[3*i+2];
+    out[3*i] = mixed_blend(a, b, f);
+    out[3*i+1] = mixed_transmission(a, b);
+    out[3*i+2] = mixed_dielectric_ratio(a, b);
+}
+"""
+    )
+    kernel = cp.RawKernel(
+        source,
+        "test_mixed_primitives",
+        options=("-DPYRITE_MIXED_CELLS", "-DPYRITE_MIXED_ATTENUATION"),
+    )
+    # Includes thin paths, polynomial boundary, deep-path fallback, a very
+    # small DDCS, and nearly coincident / exact interpolation endpoints.
+    x = np.array(
+        [
+            [1e-20, 0.0, 0.5],
+            [1e-40, 2e-40, 0.5],
+            [1e-25, 1e25, 0.5],
+            [1.0, 0.009999, 0.2],
+            [1.0, 0.010001, 0.2],
+            [63.99999, 1e6, 0.25],
+            [64.00001, 1e6, 0.75],
+            [100.0, 1e7, 1.0 - 1e-12],
+            [700.0, 0.01, 0.0],
+            [1e-20, 1e-10, 1.0],
+            [1e-15, 1e15, 0.5],
+        ]
+    )
+    out = cp.empty_like(cp.asarray(x))
+    kernel((1,), (32,), (cp.asarray(x), out, np.int32(len(x))))
+    a, b, f = x.T
+    ratio = np.ones_like(b)
+    np.divide(-np.expm1(-b), b, out=ratio, where=b != 0)
+    dielectric = np.zeros_like(a)
+    np.divide(a, np.hypot(a, b), out=dielectric, where=np.hypot(a, b) != 0)
+    expected = np.column_stack((a + f * (b - a), np.exp(-a) * ratio, dielectric))
+    np.testing.assert_allclose(cp.asnumpy(out), expected, rtol=5e-6, atol=0)
+
+
+@pytest.mark.parametrize(
+    "flags",
+    [
+        {"p0_control": True},
+        {"p0_cells": 1},
+        {"p0_cells": 2},
+        {"p0_attenuation": True},
+        {"p0_inv_t": True},
+        {"p0_cells": 2, "p0_attenuation": True, "p0_inv_t": True},
+    ],
+)
+def test_gpu_cuda_p0_fusion(flags):
+    cp = _cupy()
+    if cp.cuda.runtime.is_hip:
+        pytest.skip("CUDA-only P0 trial")
+    rng = np.random.default_rng(1625)
+    table = _staged_table(cp, rng)
+    t = cp.asarray(np.r_[10.0, rng.uniform(1, 100, 256)])
+    rows = (
+        t,
+        cp.asarray(rng.uniform(0, 1000, t.size)),
+        cp.asarray(rng.uniform(-1, 1, t.size)),
+        cp.asarray(rng.uniform(0, 1000, (t.size, 2))),
+        cp.asarray(rng.uniform(0, 1000, (t.size, 2))),
+    )
+    # Include exact and adjacent tip nodes and both shallow and deep paths.
+    host_grid = np.unique(
+        np.r_[np.geomspace(10, 120000, 63), np.nextafter(1e4, 0), 1e4, np.nextafter(1e4, np.inf)]
+    )
+    grid = cp.asarray(host_grid)
+    mu = cp.asarray(rng.uniform(0, 0.002, (2, grid.size)))
+    mu[:, ::3] = 0.1
+    photons = (grid, mu[0], list(mu))
+    q = cp.where(cp.arange(grid.size) % 4 == 0, 0.0, grid)
+    ids = cp.arange(t.size) % 2
+
+    def run(options):
+        with fp64_fused_trial(min_cells=0, row_tile=128, node_split=3, **options) as stats:
+            spec = _call(cp, rows, photons, {"C": table}, plasma=30.0)
+            band = _call(cp, rows, photons, {"C": table}, band=q, plasma=30.0, row_ids=lambda: ids)
+        return (cp.asnumpy(spec), cp.asnumpy(band)), stats
+
+    reference, _ = run({})
+    result, stats = run(flags)
+    replay, _ = run(flags)
+    assert stats["p0_launches"] == 6
+    if flags.get("p0_cells"):
+        assert stats["p0_cell_launches"] == stats["p0_gather_launches"] == 6
+        assert stats["p0_staged_bytes"] > 0
+    if flags.get("p0_attenuation"):
+        assert 0 < stats["p0_attenuation_nodes"] < stats["p0_attenuation_total_nodes"]
+        assert stats["p0_attenuation_launches"] == 6
+    if flags.get("p0_inv_t"):
+        assert stats["p0_inv_t_launches"] == 6
+    for expected, actual, again in zip(reference, result, replay, strict=True):
+        np.testing.assert_array_equal(actual, again)
+        np.testing.assert_array_equal(actual == 0, expected == 0)
+        np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=0)
+
+
+def test_gpu_cuda_p0_refusal():
+    cp = _cupy()
+    if cp.cuda.runtime.is_hip:
+        pytest.skip("CUDA-only P0 trial")
+    table = _staged_table(cp, np.random.default_rng(1626))
+    ddcs = table.scaled_ddcs_mb_sr.copy()
+    ddcs[0, 0, 0] = 0
+    table = replace(table, scaled_ddcs_mb_sr=ddcs)
+    t = cp.array([10.0, 20.0])
+    rows = (t, cp.ones_like(t), cp.zeros_like(t), cp.ones((2, 1)), cp.ones((2, 1)))
+    photons = (cp.array([100.0, 1000.0]), cp.array([100.0, 200.0]), [])
+    with fp64_fused_trial(min_cells=0):
+        expected = _call(cp, rows, photons, {"C": table})
+    with fp64_fused_trial(min_cells=0, p0_cells=2, p0_attenuation=True) as stats:
+        actual = _call(cp, rows, photons, {"C": table})
+    assert stats["p0_table_refusals"] == 1
+    assert stats["p0_attenuation_refused_tiles"] == 1
+    assert stats["p0_baseline_tiles"] == 1
+    assert stats["p0_launches"] == 0
+    np.testing.assert_array_equal(cp.asnumpy(actual), cp.asnumpy(expected))
