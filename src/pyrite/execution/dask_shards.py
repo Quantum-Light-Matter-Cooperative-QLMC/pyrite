@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from . import _dask_gpu
+from ._scoring_policy import PLAN_KEY, requested_scoring_policy, require_scoring_policy
 from .artifacts import ArtifactIntegrityError, CaseArtifactRef, CaseArtifactStore
 from .dask import DaskExecutor, single_native_thread
 from .inspection import run_provenance
@@ -90,6 +91,7 @@ def _staged(run_dir: str, case_index: int) -> tuple[dict[str, Any], dict[str, An
     plan = json.loads((root / "plan.json").read_text(encoding="utf-8"))
     if plan.get("format") != _PLAN_FORMAT or not 0 <= case_index < len(plan["cases"]):
         raise ValueError("invalid Dask staged shard plan")
+    require_scoring_policy(plan)
     entry = plan["cases"][case_index]
     (record,) = _checkpoint_io.load(str(root / "inputs" / f"{case_index}.h5"))["cases"]
     if record["index"] != entry["index"] or record["content_key"] != entry["content_key"]:
@@ -469,6 +471,7 @@ def _stage(executor, cases: Sequence[Any], keys: list[str]) -> tuple[Path, list[
             "transport_realization": dict(executor.transport_realization),
             "block_electrons": policy.block_electrons,
             "keep_shards": policy.keep_shards,
+            PLAN_KEY: requested_scoring_policy(),
             "cases": entries,
         },
     )

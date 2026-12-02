@@ -24,6 +24,7 @@ from threading import Event, Lock
 from typing import Any
 
 from ._collection import ArtifactCollection
+from ._scoring_policy import PLAN_KEY, requested_scoring_policy
 from .artifacts import (
     CaseArtifactStore,
     directional_content_key,
@@ -420,6 +421,7 @@ class SlurmArrayExecutor:
             work_dir / "plan.json",
             {
                 "format": "pyrite.slurm-array.v1",
+                PLAN_KEY: requested_scoring_policy(),
                 "tasks": unit_count,
                 "cases": n,
                 "cases_per_task": cfg.cases_per_task,
