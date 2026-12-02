@@ -121,10 +121,12 @@ Memory: segment rows still follow the block size, but the grid-pass evidence
 grows with the electron count. Above `GridSpillPolicy.threshold_bytes`
 (default `default_spill_threshold_bytes()`, #1453: a quarter of
 `host_memory.host_headroom_bytes()`, floor 2 GiB, 2 GiB if unreadable; evidence
-held, or projected over the run from the blocks so far), `runner/line_grid_spill.py` moves it to a per-run scratch directory
-under the output `cache/line-grid-spill/`, and later evidence is written there
-as it arrives (#1141). Host memory is then bounded independent of N; disk is
-not. `KernelTuning.stream_spill_dir` / `stream_spill_mib` (#1283) set the
+held, or projected over the run from the blocks so far),
+`runner/line_grid_spill.py` writes it to a per-run scratch directory as it
+arrives (#1141). The default parent is `pyrite-line-grid-spill/` under
+`tempfile.gettempdir()` (#1613). Host memory stays bounded as N grows. Scratch
+disk use grows with the evidence. `KernelTuning.stream_spill_dir` /
+`stream_spill_mib` (#1283) set the
 policy's directory and threshold from `pyrite.simulate`
 (`transport_options.stream_spill_policy`); unset, the default applies.
 

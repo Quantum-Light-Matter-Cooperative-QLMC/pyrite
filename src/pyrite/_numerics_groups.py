@@ -164,8 +164,9 @@ class ExecutionConfig:
     electron measured on a small first block, and scales any unset
     ``scratch_mib`` and ``electron_batch`` with the block. It excludes
     ``stream_block_electrons`` and never enters case identity.
-    ``stream_spill_dir`` (experimental, #1283; ``None``: the output
-    ``cache/line-grid-spill/``) and ``stream_spill_mib`` (experimental;
+    ``stream_spill_dir`` (experimental, #1283, defaults to
+    ``pyrite-line-grid-spill/`` under :func:`tempfile.gettempdir`) and
+    ``stream_spill_mib`` (experimental;
     ``None``: a quarter of host headroom, at least 2048 MiB, #1453; ``0``:
     always) choose where, and above how many MiB of
     held or projected evidence, the streamed automatic line-grid pass spills

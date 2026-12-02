@@ -52,9 +52,15 @@ moves to disk, so host memory stays bounded and the grid is unchanged. The
 default threshold is a quarter of the host memory available to the run (the
 tighter of `MemAvailable` and the cgroup limit, less a reserve), never below
 2 GiB, and 2 GiB where memory cannot be read; a host with room therefore sorts
-in memory and skips the disk. It goes under
-`<user cache>/line-grid-spill/` (`PYRITE_CACHE_DIR` moves it) and is deleted when the
-pass ends, however it ends. Peak disk use is about twice the line-segment data
+in memory and skips the disk. Each run spills to a subdirectory of
+`pyrite-line-grid-spill/` under the system temporary directory selected by
+`tempfile.gettempdir()`, which honors a usable `TMPDIR`. PyRITE removes the
+run's spill when the pass ends. Use a job-specific `TMPDIR` or an explicit
+spill directory on shared systems. Old spill files in the user cache can
+still be inspected with `pyrite cache status --backend line-grid-spill` and
+removed with `pyrite cache clear --backend line-grid-spill`.
+
+Peak disk use is about twice the line-segment data
 plus the production lines: roughly 170 kB per electron for h-BN at 5 MeV, 1 mm,
 so 10^6 primaries need about 170 GB free. If the projection does not fit, the
 run stops at the first block with a `LineGridSpillError` naming the space
