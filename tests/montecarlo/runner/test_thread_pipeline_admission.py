@@ -47,10 +47,18 @@ def test_candidate_passes(candidate):
     admission.validate_thread_pipeline_case(candidate)
 
 
+def test_cxr_off_accepts_empty_reflections_only(candidate):
+    admission.validate_thread_pipeline_case({**candidate, "cxr_source": "none", "hkl_list": []})
+    with pytest.raises(ValueError, match="empty reflection list"):
+        admission.validate_thread_pipeline_case({**candidate, "cxr_source": "none"})
+
+
 @pytest.mark.parametrize(
     "key,value",
     [
         ("new_physics_option", True),
+        ("cxr_source", "unknown"),
+        ("hkl_list", []),
         ("adaptive_precision", {}),
         ("Ne_brem", 11),
         ("E_cut_brem_keV", 1.0),

@@ -67,6 +67,7 @@ _OPTIONAL_FIELDS = frozenset(
         "radiative_moment_model",
         "E_cut_lines_keV",
         "E_cut_brem_keV",
+        "cxr_source",
         "line_quadrature",
         "node_support_cutoff",
         "sinc_cutoff",
@@ -156,8 +157,12 @@ def _validate_physics(case: Mapping[str, Any]) -> None:
         raise ValueError("thread pipeline requires ordinary straggling selection")
     if len(case["composition"]) != 1:
         raise ValueError("thread pipeline initially supports single-element slabs")
-    if not case["hkl_list"]:
-        raise ValueError("thread pipeline requires fixed crystalline reflections")
+    cxr_source = case.get("cxr_source", "mc")
+    if cxr_source == "none":
+        if case["hkl_list"]:
+            raise ValueError("thread pipeline requires an empty reflection list with CXR off")
+    elif cxr_source != "mc" or not case["hkl_list"]:
+        raise ValueError("thread pipeline requires CXR off or fixed crystalline reflections")
 
 
 def _validate_population(case: Mapping[str, Any]) -> None:

@@ -303,6 +303,7 @@ def _args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("arm", choices=("process", "process-warm", "thread"))
     parser.add_argument("--backend", choices=("rocm", "cuda"), default="rocm")
+    parser.add_argument("--material", choices=("hopg", "silicon"), default="hopg")
     parser.add_argument("--histories", type=int, default=64)
     parser.add_argument("--cases", type=int, default=4)
     parser.add_argument("--workers", type=int, default=2)
@@ -327,6 +328,7 @@ def _args():
 
 def _run_batch(cases, args, warm_pool):
     payloads, outputs, timings, handoffs, tables = {}, {}, [], {}, {}
+    nonzero_cxr_off = {}
     owner = get_ident()
 
     def on_payload(index, case, payload):
@@ -339,7 +341,15 @@ def _run_batch(cases, args, warm_pool):
     def callback(index, case, output):
         if get_ident() != owner or index != len(outputs):
             raise RuntimeError("qualification callback must deliver in order on the coordinator")
-        outputs[str(case["seed"])] = _digest(output)
+        seed = str(case["seed"])
+        if case.get("cxr_source") == "none":
+            if np.any(output["spec"]):
+                raise RuntimeError("CXR-off qualification produced a nonzero CXR spectrum")
+            nonzero_cxr_off[seed] = {
+                component: bool(np.any(output[component]))
+                for component in ("brem_wide", "spec_characteristic")
+            }
+        outputs[seed] = _digest(output)
 
     with _MemorySampler() as memory:
         start = perf_counter()
@@ -367,6 +377,7 @@ def _run_batch(cases, args, warm_pool):
         "spectrum_digests": outputs,
         "worker_return_to_payload_hook_s": handoffs,
         "bremslib_tables_by_seed": tables,
+        "nonzero_cxr_off_components_by_seed": nonzero_cxr_off,
         "timings": timings,
         "memory": memory.report(),
         "report": report,
@@ -463,14 +474,19 @@ def main():
     args = _args()
     build = runpy.run_path(str(ROOT / "checks/streamed_scoring_memory.py"))["_case"]
     cases = [
-        build("hopg", args.histories, 30.0, 1.0e4, i, point_spot=True, fixed_reflections=True)
+        build(
+            args.material, args.histories, 30.0, 1.0e4, i, point_spot=True, fixed_reflections=True
+        )
         for i in range(args.cases)
     ]
     for case in cases:
         validate_thread_pipeline_case(case)
+    cxr_source = cases[0].get("cxr_source", "mc")
     fixture = dict(
         beam="point",
-        reflection_families=4,
+        material=args.material,
+        cxr_source=cxr_source,
+        reflection_families=0 if cxr_source == "none" else 4,
         histories=args.histories,
         cases=args.cases,
         workers=args.workers,
