@@ -1089,20 +1089,30 @@ def _download_compacted_batch(xp, out_bufs, slots, keep, nseg, total, to_host):
     """Admit the destination and copy enabled compacted columns to host."""
     admit_batch_download(out_bufs, slots, nseg, total)
     dst = slice(nseg, nseg + total)
+    if xp is np and transport_reservation_active():
+        _copy_compacted_host_columns(out_bufs, dst, slots, keep, total)
+        return
     for buf, a in zip(out_bufs, slots, strict=True):
         if a is not None:
-            if xp is np and transport_reservation_active():
-                _copy_compacted_host_rows(buf, dst, a, keep, total)
-            else:
-                buf[dst] = to_host(a[keep])
+            buf[dst] = to_host(a[keep])
 
 
-def _copy_compacted_host_rows(buf, dst, rows, keep, total):
-    """Charge the temporary CPU compacted column until its last reference dies."""
-    size = total * rows.dtype.itemsize * int(np.prod(rows.shape[2:]))
-    with host_array_claims(size, "transport compacted host column") as track:
-        compact = track(rows[keep])
-        buf[dst] = compact
+def _copy_compacted_host_columns(out_bufs, dst, slots, keep, total):
+    """Preclaim all enabled compacted columns with one fresh ledger sample.
+
+    Copies remain sequential. The full byte sum is a conservative commitment
+    for this short group, even if a failed write retains an earlier column.
+    Register each owning gather before the destination write can raise.
+    """
+    size = sum(
+        total * rows.dtype.itemsize * int(np.prod(rows.shape[2:]))
+        for rows in slots
+        if rows is not None
+    )
+    with host_array_claims(size, "transport compacted host columns") as track:
+        for buf, rows in zip(out_bufs, slots, strict=True):
+            if rows is not None:
+                buf[dst] = track(rows[keep])
 
 
 def _alloc_batch_scratch(xp, m, cap, midpoint, inelastic, radiative, secondaries=None):

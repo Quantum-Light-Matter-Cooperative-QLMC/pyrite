@@ -323,7 +323,7 @@
     {
       "path": "src/pyrite/montecarlo/spectrum/brem.py",
       "name": "mc_brem_spectrum",
-      "cc": 44
+      "cc": 43
     },
     {
       "path": "src/pyrite/montecarlo/spectrum/brem_events.py",

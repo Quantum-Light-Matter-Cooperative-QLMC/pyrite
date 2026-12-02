@@ -18,6 +18,7 @@ from ..._numerics import DEFAULT_RADIATIVE_CUTOFF_EV
 from ..geometry import validate_transverse_dimensions
 from ._host_array_claims import (
     copy_host_array,
+    copy_host_arrays,
     gather_host_vector,
     midpoint_host_energy,
     zero_host_vector,
@@ -562,11 +563,12 @@ def _sample_entry(p, c, stack, launch, electron_start):
     # Snapshot before transport mutates ``pos``, ``dirs``, and ``E``. These
     # arrays describe incident phase space, including particles that miss a
     # finite footprint.
+    initial_pos, initial_dirs, initial_E = copy_host_arrays(
+        (pos, dirs, E_keV), "initial phase-space snapshots"
+    )
     entry = _Entry(
         pos, dirs, E_keV, alive, clock, n_missed, t0_electron, beam_entry,
-        copy_host_array(pos, "initial position snapshot"),
-        copy_host_array(dirs, "initial direction snapshot"),
-        copy_host_array(E_keV, "initial energy snapshot"),
+        initial_pos, initial_dirs, initial_E,
     )  # fmt: skip
     return entry, table_lo, table_hi, shell_tables, stopping, radiative_args
 

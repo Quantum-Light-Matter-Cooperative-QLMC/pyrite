@@ -126,21 +126,78 @@ def test_batch_scratch_exact_schema_and_overlapping_replay(
     ledger.close()
 
 
-def test_compacted_copy_is_charged_during_destination_write(ledger):
+def test_compacted_columns_use_one_fresh_read_and_charge_before_writes():
+    reads = []
+
+    def headroom():
+        reads.append(True)
+        return 100_000
+
+    ledger = HostReservationLedger(100_000, 0, headroom=headroom)
     token = ledger.reserve(128, "compact")
     rows = np.arange(12, dtype=np.float64).reshape(2, 2, 3)
+    scalar = np.arange(4, dtype=np.int16).reshape(2, 2)
     mask = np.array([[True, False], [False, True]])
-    expected = rows[mask]
+    expected = [rows[mask], scalar[mask]]
+    size = sum(a.nbytes for a in expected)
+    written = []
 
     class Destination:
         def __setitem__(self, index, value):
             assert index == slice(0, 2)
-            assert ledger.snapshot().claimed_bytes == value.nbytes == 48
-            assert np.array_equal(value, expected)
+            assert ledger.snapshot().claimed_bytes == size
+            assert np.array_equal(value, expected[len(written)])
+            written.append(True)
 
     with transport_reservation_scope(token):
-        batching._copy_compacted_host_rows(Destination(), slice(0, 2), rows, mask, 2)
+        before = len(reads)
+        batching._copy_compacted_host_columns(
+            (Destination(), None, Destination()), slice(0, 2), (rows, None, scalar), mask, 2
+        )
+        assert len(reads) - before == 1
         assert ledger.snapshot().claimed_bytes == 0
+    assert len(written) == 2
+    assert ledger.snapshot().claims_by_phase == {"transport compacted host columns": 1}
+    token.release()
+    ledger.close()
+
+
+def test_compacted_group_refuses_before_any_destination_write(ledger):
+    rows = np.arange(12, dtype=np.float64).reshape(2, 2, 3)
+    mask = np.array([[True, False], [False, True]])
+    token = ledger.reserve(95, "compact")  # two 48-byte columns
+    dest = np.full((2, 3), -1.0)
+    with transport_reservation_scope(token):
+        with pytest.raises(host_memory.HostMemoryResourceError, match="compacted host columns"):
+            batching._copy_compacted_host_columns((dest, dest), slice(0, 2), (rows, rows), mask, 2)
+    assert np.all(dest == -1.0)
+    assert token.claimed_bytes == 0
+    token.release()
+    ledger.close()
+
+
+def test_compacted_group_failure_retains_credit_until_traceback_dies(ledger):
+    rows = np.arange(12, dtype=np.float64).reshape(2, 2, 3)
+    mask = np.array([[True, False], [False, True]])
+    token = ledger.reserve(96, "compact")
+    first = np.empty((2, 3))
+
+    class FailedDestination:
+        def __setitem__(self, index, value):
+            raise MemoryError("injected destination failure")
+
+    with transport_reservation_scope(token):
+        with pytest.raises(
+            host_memory.HostMemoryResourceError, match="compacted host columns"
+        ) as error:
+            batching._copy_compacted_host_columns(
+                (first, FailedDestination()), slice(0, 2), (rows, rows), mask, 2
+            )
+        assert np.array_equal(first, rows[mask])
+        assert token.claimed_bytes == 96
+        del error
+        gc.collect()
+    assert token.claimed_bytes == 0
     token.release()
     ledger.close()
 

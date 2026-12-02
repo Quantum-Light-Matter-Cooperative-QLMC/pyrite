@@ -134,6 +134,15 @@ def copy_host_array(array: np.ndarray, phase: str) -> np.ndarray:
         return track(array.copy())
 
 
+def copy_host_arrays(arrays: tuple[np.ndarray, ...], phase: str) -> tuple[np.ndarray, ...]:
+    """Preclaim copies that form one retained payload group before copying any."""
+    if not transport_reservation_active():
+        return tuple(array.copy() for array in arrays)
+    size = sum(int(array.nbytes) for array in arrays)
+    with host_array_claims(size, phase) as track:
+        return tuple(track(array.copy()) for array in arrays)
+
+
 def zero_host_vector(length: int, phase: str, *, dtype=np.float64) -> np.ndarray:
     """Allocate a known-size host vector without charging input/shared arrays."""
     if not transport_reservation_active():
