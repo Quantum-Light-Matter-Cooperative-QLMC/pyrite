@@ -468,6 +468,26 @@ be connected before the run and available for its duration.
 Mixed scoring has its own case identity, including the shard size. Keep the
 same worker software and device models when resuming a run.
 
+#### Check network reachability before reserving GPUs
+
+Run a TCP probe in a short CPU-only allocation on the same nodes. Bind a test
+listener to the cluster address on each intended Dask port and connect from
+the peer node. Check both directions. A working Slurm accounting connection
+or a successful ping does not establish reachability on Dask's ports.
+
+On networks with inbound filtering, configure a fixed scheduler `--port`
+and fixed worker `--worker-port` and `--nanny-port` where needed. Have the
+site administrator restrict inbound access to those ports and the relevant
+cluster peers. For a worker or scheduler hosted in WSL2, check the Windows
+host's networking mode and inbound policy as well. See
+[Microsoft's WSL networking guide](https://learn.microsoft.com/en-us/windows/wsl/networking).
+
+If an allocation is running but a GPU is idle, check the scheduler log for
+registration from both worker pools and the worker logs for connection
+timeouts. The coordinator waits for both pools. An allocation may remain
+active after a worker exits, so arrange for the job launcher to exit when a
+required worker fails during startup.
+
 Run the opt-in hardware check from the coordinator with both worker pools
 connected. It compares a fixed-seed physical case on CUDA, ROCm and mixed
 workers using the same shard ranges and explicit grids. It requires equal
@@ -490,8 +510,10 @@ PYRITE_MIXED_GPU_ARTIFACT_ROOT=/shared/run \
   Keep `workers × cpu_cores` plus the coordinator within them.
 - **`sbatch` from compute nodes:** from a short allocation, run
   `sbatch --test-only --wrap=true`. If refused, use the existing-scheduler mode.
-- **Network:** workers must reach the scheduler port on the coordinator's
-  node. Set `interface` when the default interface is not the cluster network.
+- **Network:** workers must reach the node running the scheduler. Set
+  `interface` when the default interface is not the cluster network. For
+  fixed ports and preflight checks, see
+  [Check network reachability before reserving GPUs](#check-network-reachability-before-reserving-gpus).
 - **Local disk:** set `local-directory` to node-local storage, not shared home.
 - **Walltime:** match the partition's `MaxTime`; lifetimes derive from it.
 - **Shared paths and Python:** the checkout, `python`, physics tables and
