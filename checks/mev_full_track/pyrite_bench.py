@@ -2,12 +2,15 @@
 
 Usage:
   pyrite_bench.py CASE NE FIRST_BATCH OUT_NPZ [--elastic-npz TABLE_NPZ]
+                  [--transport-core per-electron|lockstep]
 
 Runs the production transport stack on one case of ``make_macros.CASES``:
 ELSEPA elastic scattering, SBETHE collision stopping, coupled BremsLib
 radiative loss at a 1 keV hard cutoff (dielectric suppression on, as in every
 coupled run), Kawrakow atomic-electron deflection, midpoint energy, no
-straggling, a 10 keV electron stop and the per-electron CPU core, on a
+straggling, a 10 keV electron stop and the per-electron CPU core (or
+``--transport-core lockstep``, whose step-major rows are regrouped per
+primary, #1618), on a
 1 cm x 1 cm footprint as in the macros (``setAbsYZ``). Like the Geant4
 reference, only the primary is transported.
 
@@ -65,7 +68,7 @@ def _composition(target):
     return key, key, rho * AVOGADRO / A / 1e24
 
 
-def run_case(case, ne, first_batch, elastic_npz=None):
+def run_case(case, ne, first_batch, elastic_npz=None, transport_core="per-electron"):
     target, E0_MeV = CASES[case]
     key, element, density = _composition(target)
     thickness = TARGETS[target][3]
@@ -93,7 +96,7 @@ def run_case(case, ne, first_batch, elastic_npz=None):
         E_cut_keV=10.0,
         crystal_width_mm=10.0,
         crystal_height_mm=10.0,
-        transport_core="per-electron",
+        transport_core=transport_core,
         max_steps=MAX_STEPS,
         transport_lut_config=TransportLUTConfig(enabled=False),
     )
@@ -114,12 +117,14 @@ def run_case(case, ne, first_batch, elastic_npz=None):
             **kwargs,
         )
         radiative = r["radiative"]
-        eid = np.asarray(r["electron_id"])
-        kind = np.asarray(r["event_kind"])
-        Es, Ee = np.asarray(r["E_start_keV"]), np.asarray(r["E_end_keV"])
-        v = np.asarray(r["v_hat"])
+        # Lockstep rows are step-major; a stable sort keeps each history's order.
+        order = np.argsort(np.asarray(r["electron_id"]), kind="stable")
+        eid = np.asarray(r["electron_id"])[order]
+        kind = np.asarray(r["event_kind"])[order]
+        Es, Ee = np.asarray(r["E_start_keV"])[order], np.asarray(r["E_end_keV"])[order]
+        v = np.asarray(r["v_hat"])[order]
         axis = np.asarray(r["initial_v_hat"])[0]
-        L = np.asarray(r["L_ang"])
+        L = np.asarray(r["L_ang"])[order]
         if np.any(np.diff(eid) < 0):
             raise RuntimeError("rows are not grouped by electron")
         last = np.r_[np.flatnonzero(np.diff(eid)), eid.size - 1]
@@ -136,8 +141,8 @@ def run_case(case, ne, first_batch, elastic_npz=None):
         E_exit.append(np.where(codes == 2, 0.0, Ee[last] * 1e3))
         cos_exit.append(v[last] @ axis)
         hard = np.flatnonzero(kind == EVENT_HARD_RADIATIVE)
-        k = np.asarray(r["hard_radiative_k_eV"])[hard]
-        n_hat = np.asarray(r["hard_radiative_direction"])[hard]
+        k = np.asarray(r["hard_radiative_k_eV"])[order][hard]
+        n_hat = np.asarray(r["hard_radiative_direction"])[order][hard]
         ph_primary.append(start + eid[hard] - eid[0])
         ph_k.append(k)
         ph_T.append(Ee[hard] * 1e3)  # hard rows end at the pre-emission energy
@@ -164,6 +169,7 @@ def run_case(case, ne, first_batch, elastic_npz=None):
                 sbethe=sbethe.key,
                 elsepa=[[t.key for t in e.tables] for e in elsepa],
                 elastic_override=None if elastic_npz is None else "point-nucleus",
+                transport_core=transport_core,
                 bremslib=brem[element].key,
                 radiative={k: v for k, v in radiative.items() if k != "bremslib_tables"},
                 runtime_s=time.perf_counter() - t0,
@@ -174,13 +180,17 @@ def run_case(case, ne, first_batch, elastic_npz=None):
 
 
 def main(argv):
-    elastic_npz = None
+    elastic_npz, transport_core = None, "per-electron"
+    if "--transport-core" in argv:
+        i = argv.index("--transport-core")
+        transport_core = argv[i + 1]
+        argv = argv[:i] + argv[i + 2 :]
     if "--elastic-npz" in argv:
         i = argv.index("--elastic-npz")
         elastic_npz = argv[i + 1]
         argv = argv[:i] + argv[i + 2 :]
     case, ne, first, out = argv[0], int(argv[1]), int(argv[2]), argv[3]
-    np.savez_compressed(out, **run_case(case, ne, first, elastic_npz))
+    np.savez_compressed(out, **run_case(case, ne, first, elastic_npz, transport_core))
 
 
 if __name__ == "__main__":
