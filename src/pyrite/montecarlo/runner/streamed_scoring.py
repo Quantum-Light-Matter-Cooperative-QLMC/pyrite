@@ -32,6 +32,8 @@ from ..._physics_fallback import FallbackAudit
 from .absorption_pruning import (
     copy_sink,
     final_continuum_pruning,
+    final_lines,
+    line_pruning_session,
     merge_sinks,
     new_sink,
     pruning_output,
@@ -441,17 +443,20 @@ class BlockSpectrumScorer:
         result adds host diffracted spectra to them (#1281, CUDA job 13652).
         """
         if self.selection is None:
-            return self.emission.cxr.evaluate(batch, "spec").values
+            with line_pruning_session(self.case, self.pruning), final_lines():
+                return self.emission.cxr.evaluate(batch, "spec").values
         from .reflection_cutoff import _selected_spectrum, roulette_selected_spectrum
 
         if batch.line_screen is not None:
             return roulette_selected_spectrum(self.line_case, batch, self.selection)
         evaluate = self.emission.cxr.evaluate
-        return _selected_spectrum(
-            self.line_case,
-            lambda pilot: evaluate(replace(batch, case=pilot, table_cache={}), "spec").values,
-            self.E_grid,
-        )
+        # Selection finished on its prefix before the blocks: this score is final.
+        with line_pruning_session(self.case, self.pruning), final_lines():
+            return _selected_spectrum(
+                self.line_case,
+                lambda pilot: evaluate(replace(batch, case=pilot, table_cache={}), "spec").values,
+                self.E_grid,
+            )
 
     def _transition(self, segs):
         """Per-history TR of one block, normalized by ``Ne_brem``; zeros when off."""

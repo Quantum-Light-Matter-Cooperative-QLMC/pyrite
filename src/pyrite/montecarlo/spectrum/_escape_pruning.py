@@ -334,6 +334,13 @@ def _cxr_policy(st, *, count_bypass: bool = True) -> EscapePruning | None:
 
 
 def _line_keep(transmission, fraction, threshold, xp):
+    """Keep lines whose escape transmission may reach ``threshold`` (#1600).
+
+    A line weight is linear in its piece-mean transmission, so a dropped line
+    loses less than ``threshold`` times its unattenuated weight.
+
+    Validation: absorption-pruning-escape-bound
+    """
     # CXR multiplies transmission by a geometry-piece fraction. Do not mistake
     # small fractions for strong attenuation. Leave uncertain rows untouched.
     t = transmission.astype(xp.float64)
@@ -343,6 +350,10 @@ def _line_keep(transmission, fraction, threshold, xp):
 
 
 def cxr_batched_keep(st, blk, transmission, indices, n_g, *, xp):
+    """Keep mask over a fused batched block's flat (piece, line) ``indices``.
+
+    Validation: absorption-pruning-escape-bound
+    """
     policy = _cxr_policy(st)
     if policy is None:
         return slice(None)
@@ -354,6 +365,10 @@ def cxr_batched_keep(st, blk, transmission, indices, n_g, *, xp):
 
 
 def cxr_per_hkl_keep(st, transmission, fraction, good, *, xp):
+    """Keep mask over one reflection's rows on the per-hkl route, within ``good``.
+
+    Validation: absorption-pruning-escape-bound
+    """
     policy = _cxr_policy(st)
     if policy is None:
         return good

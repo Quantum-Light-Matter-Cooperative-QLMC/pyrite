@@ -924,6 +924,7 @@ def _line_phase(
     truncation_audit,
     coherent_audit,
     Ne_brem=None,
+    pruning=None,
 ):
     """Score the line spectra and run their audits; tag an allocator OOM by phase.
 
@@ -932,9 +933,14 @@ def _line_phase(
     scores the continuum share on the ``Ne_brem`` continuum electrons, as the
     corrected continuum removes it.
 
+    An absorption-pruning record with ``lines`` (#1600) prunes only the final
+    incoherent evaluation and merges its diagnostics into ``pruning``.
+
     Validation: reflection-yield-tolerance-selector
     """
     from dataclasses import replace as batch_replace
+
+    from .absorption_pruning import final_lines, line_pruning_session
 
     temporal, temporal_coherent = temporal_profiles
     spec_coherent = selection = None
@@ -945,10 +951,15 @@ def _line_phase(
                 "emission and temporal profiles"
             )
         from .reflection_cutoff import selected_batch_spectrum
-    with _pkg._nsys_range("pyrite.lines"), collect_line_data_coverage() as line_coverage:
+    with (
+        _pkg._nsys_range("pyrite.lines"),
+        collect_line_data_coverage() as line_coverage,
+        line_pruning_session(case, pruning),
+    ):
         try:
             if case.get("reflection_selection") is None:
-                spec = emission.cxr.evaluate(batch, "spec").values
+                with final_lines():
+                    spec = emission.cxr.evaluate(batch, "spec").values
             else:
                 spec, selection = selected_batch_spectrum(emission, batch, Ne_brem)
 
@@ -1060,6 +1071,8 @@ def _spectrum_case_impl(case, tp, record_timing=False):
     line_screen = line_screen_for(case, Ne_lines)
     if phase_cache is not None and line_screen is not None:
         line_screen = phase_cache.setdefault("line_screen", line_screen)
+    from .absorption_pruning import copy_sink, final_continuum_pruning, new_sink, pruning_output
+
     batch = EmissionBatch(
         segs_dev,
         E_grid,
@@ -1073,31 +1086,30 @@ def _spectrum_case_impl(case, tp, record_timing=False):
         temporal=temporal,
         line_screen=line_screen,
     )
+    line_args = (case, emission, batch, E_grid, Ne_lines, want_coherent)
+    line_audits = ((temporal, temporal_coherent), truncation_audit, coherent_audit, Ne_brem)
+
+    def line_attempt():
+        # Each attempt scores into a fresh sink, kept with the finished phase, so
+        # an allocation retry neither drops nor repeats the line diagnostics.
+        sink = new_sink()
+        return _line_phase(*line_args, *line_audits, sink), sink
+
     (
-        spec,
-        spec_coherent,
-        line_coverage,
-        truncation_record,
-        coherent_yield_record,
-        temporal,
-        temporal_coherent,
-        reflection_selection,
-    ) = _finished_or_run(
-        phase_cache,
-        "lines",
-        lambda: _line_phase(
-            case,
-            emission,
-            batch,
-            E_grid,
-            Ne_lines,
-            want_coherent,
-            (temporal, temporal_coherent),
-            truncation_audit,
-            coherent_audit,
-            Ne_brem,
+        (
+            spec,
+            spec_coherent,
+            line_coverage,
+            truncation_record,
+            coherent_yield_record,
+            temporal,
+            temporal_coherent,
+            reflection_selection,
         ),
-    )
+        line_pruning,
+    ) = _finished_or_run(phase_cache, "lines", line_attempt)
+    # The uncached continuum reruns on a retry: it merges into this attempt's copy.
+    pruning = copy_sink(line_pruning)
     _spectrum_stage_done("lines")
 
     # CHARACTERISTIC: EEDL shell-ionization track-length estimator on the
@@ -1129,9 +1141,6 @@ def _spectrum_case_impl(case, tp, record_timing=False):
     from .lattice_share import continuum_case, lattice_share_outputs
 
     brem_case = continuum_case(case, reflection_selection)
-    from .absorption_pruning import final_continuum_pruning, new_sink, pruning_output
-
-    pruning = new_sink()
     with _pkg._nsys_range("pyrite.brem"):
         try:
             with final_continuum_pruning(case, pruning):

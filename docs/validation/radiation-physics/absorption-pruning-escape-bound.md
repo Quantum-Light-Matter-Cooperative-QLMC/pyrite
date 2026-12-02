@@ -139,6 +139,35 @@ was faster for W at 100 keV and 200 µm. Timings for the envelope exclude
 shared pruning setup. See the [qualification record](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1570)
 for the job revisions and case settings.
 
+## Incoherent CXR lines (#1600)
+
+A record with `lines = true` (`LINE_PRUNING_MODEL = incoherent-line-pruning-v1`) also screens final incoherent CXR lines. Each line $j$ (a segment row and reflection) is scored as a nonnegative profile $\phi_j(E)\ge0$ centred on its resonance energy $E_j$, with weight (`_cxr_weight_core`, `_fused.line_weights`)
+
+```{math}
+:label: eq-line-weight
+
+w_j=K_j\,T_j,\qquad
+K_j=\frac{\alpha\,\omega_j}{4\pi^2\hbar c}\,t_{L,j}^2\,|A_j|^2\,W_j\ge0,\qquad
+T_j=f_r\sum_q\phi_{r,q}\,\bar T_{r,q}(E_j).
+```
+
+$T_j$ (`T_abs`) is the row's piece-mean escape transmission (`segment-escape-average`), evaluated at the single energy $E_j$ in the admitted line attenuation model. It is weighted by the row's piece fraction $f_r\ge0$, and the sub-piece shares satisfy $\phi_{r,q}\ge0$ with $\sum_q\phi_{r,q}=1$. With $\mu\ge0$, $T_j\le f_r$; the unattenuated weight is $u_j=K_jf_r$.
+
+**Rule.** `_line_keep` keeps a line when $T_j\ge\epsilon f_r(1-10^{-5})$, or when $T_j$ or $f_r$ is non-finite, $T_j<0$ or $f_r\le0$. A dropped line therefore has $w_j<\epsilon u_j$.
+
+**Bound.** At any photon node or bin $k$ the omitted line spectrum is $\Delta L_k=\sum_{j\,\text{dropped}}w_j\phi_j(E_k)$, so
+
+```{math}
+:label: eq-line-pruning-bound
+
+0\le\Delta L_k\le\epsilon\sum_{j\,\text{dropped}}u_j\,\phi_j(E_k),
+```
+
+and likewise for any nonnegative band or quadrature weight. Integrated over the profile, each dropped line loses less than $\epsilon$ times its unattenuated area. This holds within the admitted attenuation model, which evaluates $\mu$ at $E_j$ for the whole line. It is not a bound on the physical attenuation of a line wider than an edge.
+
+**Scope.** Only the final incoherent line evaluation enters the scope (`runner/absorption_pruning.py::final_lines`). That covers the plain line score, the separate rescoring of a reflection-selected set, and each streamed block's lines. Selection metrics score inside the line session but outside `final_lines`, so they stay analog. A single-pass selection, whose production-axis shells are also the metric, scores analog and records `cxr:single_pass_selection`. Edge-truncation and line-yield audits accumulate every line before the keep mask. Coherent emission, temporal profiles and line roulette are refused at case validation. Components and collecting, mass-only or attributing audits bypass (`_cxr_policy`). Admission is per backend, CuPy only (`line_admission_refusal`).
+
+**Assumptions specific to lines.** $|A_j|^2\ge0$, $W_j\ge0$ and $t_{L,j}^2\ge0$ by construction. The reduced profile is nonnegative for node sampling and exact bin means. The Fourier bin-mean route approximates the nonnegative exact bin mean; its own approximation error (ledgered separately) is outside this bound.
 
 ## Limits and checks
 
@@ -154,7 +183,7 @@ for the job revisions and case settings.
 - The source of each piece is nonnegative and additive across pieces and histories.
 - Attenuation is evaluated at the same nodes the call scores; the block minimum is per layer.
 - Coverage of BremsLib tables and of the dielectric incident-energy range is staged on **all** pieces before pruning, so opaque pieces cannot hide missing data.
-- **Out of scope:** coherent and temporal line fields, flight-grouped reductions, channeling zones and photon transport (refused by `AbsorptionPruning.validate_case` or never in the scope); per-history band-weighted continuum scoring used by adaptive monitors (bypassed); CXR line and characteristic pruning (implemented as experimental qualification scopes only, not in this production claim).
+- **Out of scope:** coherent and temporal line fields (refused for lines), flight-grouped reductions, channeling zones and photon transport (refused by `AbsorptionPruning.validate_case` or never in the scope); per-history band-weighted continuum scoring used by adaptive monitors (bypassed); characteristic pruning (an experimental qualification scope only, not in this production claim). Incoherent CXR lines are in scope only with `lines = true` (#1600; see above).
 
 ## Evidence
 
@@ -284,3 +313,72 @@ The verifier scratch script (`scratch/verify_1570_certificates.py`, not committe
 ### Verdict
 
 `rederived` (audit-only). {eq}`eq-pruning-depth-certificate`, {eq}`eq-pruning-cell-envelope` and {eq}`eq-pruning-cell-certificate` follow from the existing derivation and the BremsLib interpolation structure. The check's depth-weighted hook computes exactly $\sum_{\text{dropped}}S_pe^{-\lambda_{p,\mathcal B}}$ with the pruning call's block minimum. No factor, sign, index range or convention diverges. Caveats 1–3 must be respected when the envelope is implemented (#1570). Caveat 4 is inherited from the escape bound.
+
+## Independent verification of the line extension (2026-12-01)
+
+Fresh-context verifier for the #1600 extension at commit `878c266cb`. The derivation below was written from the ledger row, the `segment-escape-average` piece model and the line-weight definition before the pruning code bodies (`_line_keep`, `cxr_batched_keep`, `cxr_per_hkl_keep`, `runner/absorption_pruning.py`) were read.
+
+### Independent derivation
+
+An incoherent line route first splits each parent segment of length $L$ into collinear rows $r$, the affine escape pieces of `segment-escape-average`, with row fraction $f_r=L_r/L\ge0$ and $\sum_rf_r\le1$. A row may again be cut into sub-pieces $q$ with shares $\phi_{r,q}\ge0$ and $\sum_q\phi_{r,q}\le1$, each with affine depth $\tau_{r,q}(E,s)=\sum_i\mu_i(E)\,\ell_{r,q,i}(s)$, $\ell\ge0$. For $\mu_i\ge0$ the sub-piece mean
+
+$$
+\bar T_{r,q}(E)=\int_0^1e^{-\tau_{r,q}(E,s)}\,ds
+=e^{-\min(\tau_a,\tau_b)}\,\frac{1-e^{-\Delta}}{\Delta}\in[0,1]
+$$
+
+is the exact Beer--Lambert average. Line $j$ (row $r$, reflection and orientation) is the finite-time PXR/CBS line of the parent segment, restricted to the row's share of its source length:
+
+$$
+w_j=\underbrace{\frac{\alpha\,\omega_j}{4\pi^2\hbar c}\,t_{L,j}^2\,|A_j|^2\,W_j}_{K_j\ge0}\;T_j,
+\qquad
+T_j=f_r\sum_q\phi_{r,q}\,\bar T_{r,q}(E_j),
+$$
+
+with $t_{L,j}=L/(\beta c)$ the parent time, $|A_j|^2\ge0$ the polarization-summed squared amplitude and $W_j\ge0$ the mosaic weight. The emitted spectrum at node or bin $k$ is $L_k=\sum_jw_j\,\varphi_j(E_k)$ with a profile $\varphi_j\ge0$ that does not depend on $w_j$ or on any other line's presence.
+
+1. $0\le T_j\le f_r\sum_q\phi_{r,q}\le f_r$, with equality at $\mu=0$ when the shares sum to one. So $u_j=K_jf_r$ is the unattenuated weight and $T_j/f_r$ is a transmission in $[0,1]$.
+2. Dropping line $j$ only when $T_j<\epsilon f_r$ gives $w_j=K_jT_j<\epsilon K_jf_r=\epsilon u_j$.
+3. Because $L_k$ is linear in the $w_j$ and every $\varphi_j\ge0$, $\Delta L_k=\sum_{j\,\text{dropped}}w_j\varphi_j(E_k)\in\left[0,\epsilon\sum_{j\,\text{dropped}}u_j\varphi_j(E_k)\right]$. Integrating $\varphi_j$ over energy gives the per-line area statement.
+
+Requirements: (i) the $T_j$ and $f_r$ in the test must be exactly the factors multiplied into $w_j$; (ii) the mask must remove a line from every reduction it feeds and from nothing else; (iii) audits and selection metrics, which describe the analog population, must see every line; (iv) coherent fields, whose omitted amplitude enters quadratically with cross terms, and any route that reweights lines (roulette) or sums unweighted boxes (temporal profiles) lie outside this bound.
+
+### Comparison with the implementation
+
+| Item | Independent | Code | Result |
+|---|---|---|---|
+| $T_j$, layered/per-hkl | $f_r\sum_q\phi_{r,q}\bar T_{r,q}(E_j)$ | `_batched._escape_weights`: `piece_mean_transmission(frac, path_start, path_end, mu)` then `T_abs *= piece_fraction`; `_per_hkl._accumulate_reflection`: the same, `[:, 0]`, times `st.piece_fraction[idx]` | matches |
+| $T_j$, fused single layer | same | `_fused._TRANSMISSION_BODY`: $\sum_p$ `fraction[p]`$\,e^{-\min\tau}(1-e^{-d})/d$ (series $1-d/2+d^2/6$ below $d=10^{-4}$), times `piece_fraction` | matches; the same formula as `mean_transmission` |
+| $f_r$ | row share of the parent | `expand_escape_pieces` sets `line_piece_fraction` to the cut fraction and `line_parent_L_ang` to $L$; `_setup` uses both only off the coherent/grouped routes, else `piece_fraction = 1` | matches |
+| $\sum_q\phi_{r,q}$ | $\le1$ | `_segment_escape_paths`: consecutive differences of sorted cuts in $[0,1]$, dropping pieces below $10^{-12}$; padding slots carry zero | $\le1$; the write-up's "$=1$" holds up to discarded $10^{-12}$ slivers, so $T_j\le f_r$ is unaffected |
+| weight | $K_jT_j$, $K_j\ge0$ | `_cxr_weight_core`: $\alpha\omega/(4\pi^2\hbar c)\,t_L^2\,$`T_abs`; `line_weights`/fallback: `pref * A2 * WM`; per-hkl: `pref * A2 * wm`; `good` requires finite $w>0$ | linear in `T_abs` with nonnegative cofactors |
+| test operands | the $T_j,f_r$ of the weight | `cxr_batched_keep`: `transmission.reshape(-1)[indices]` and `piece_fraction[blk.sb][indices // n_g]` for the row-major `(rows, N_g)` survivors `gm_idx`; per-hkl passes `T_abs` and `piece_fraction[idx]` | matches, same arrays |
+| rule | drop iff $T_j<\epsilon f_r$ | `_line_keep`: keep iff $T\ge\epsilon f(1-10^{-5})$, or $T$/$f$ non-finite, $T<0$, $f\le0$ | conservative: dropped $T<\epsilon f(1-10^{-5})$; the margin covers FP32 rounding of `pref` |
+| reductions | linear, $\varphi\ge0$ | CPU node/bin matmul and `accumulate_sincsq`, windowed tail (`node-support-window-tail`), Fourier bin-mean queue (`cxr-line-fourier-reduction`) and CUDA queue (`queue_kept_lines`) all take only the kept rows; per-hkl folds the mask into `good` before `_reduce_lineshapes` | matches; the Fourier route's own approximation error is outside this bound, as the write-up states |
+| audits before the mask | every line | batched: `_queue_unit_lines` runs `_accumulate_edge_truncation` per unit before `queue_kept_lines`; CPU fallback audits before `gm_idx[keep]`; per-hkl audits (and would add temporal boxes) before `cxr_per_hkl_keep`; attribution is recorded before the mask; joint-history tiles reuse `_batched_incoherent_block` | matches |
+| bypassed requests | coherent, temporal, components, collecting/mass-only/attributing audits | `_cxr_policy` returns `None` and records `cxr:coherent_temporal_components_or_audit` | matches |
+| case refusal | coherent, temporal, roulette | `AbsorptionPruning.validate_case` refuses `coherent_emission`, `temporal_profile`, `line_roulette` when `lines`; called from `MonteCarloCase._validate_absorption_pruning` | matches |
+| scope | final incoherent evaluations only | `_line_phase` wraps only the plain `cxr.evaluate(batch, "spec")` in `final_lines`; the coherent evaluation follows outside it. `selected_line_spectrum` wraps only the separate `_selected_spectrum` rescoring; `select_case_reflections`, reference and band-mass pilots run before and outside it, and a single production-axis pass records `cxr:single_pass_selection`. `BlockSpectrumScorer._lines` wraps the plain and the selected-set rescoring; `roulette_selected_spectrum` stays outside (and is refused). Inside the scope `_ACTIVE` carries route `cxr-incoherent`, so any continuum call there bypasses (`_policy_for`); the session is cleared within `final_lines`, so nesting cannot reopen it | matches |
+| admission | per backend | `line_admission_refusal` admits only CuPy; refusal scores analog and records `cxr:unadmitted_backend` | matches |
+
+**Observations (not discrepancies).** (a) The returned `spec` also contains the diffracted-bremsstrahlung line (`case_diffracted_brem`, added after the line phase). It is never pruned, so $\Delta L_k$ is unchanged by it; in the silicon check below the fully pruned `spec` equals that term to the bit. (b) Non-resonant reflections give `T_abs = NaN` where $\mu(E_{\rm res})$ is NaN; their weights are non-finite, so `good` excludes them before the mask, and `_line_keep` would keep them anyway. (c) The bound is relative to the admitted attenuation model, which takes $\mu$ at $E_j$ for the whole line, as the claim states.
+
+### Independent numerical check
+
+The verifier scratch script (not committed) runs fixed-$N$ cases (`Ne = Ne_brem = 4`, per-electron transport, CPU) with `line_admission_refusal` patched to admit the host. All decisions went through the batched route. For each threshold it scores four variants: analog $A$; pruned $P$; $D$, only the lines the rule drops (inverted mask, attenuated); and $U$, the same dropped set with $\mu=0$ inside the final scope (the mask decided on the true attenuated $T$). It checks $0\le A-P$, $A-P=D$, $A-P\le\epsilon U$, and $T_j<\epsilon f_r$ for every recorded dropped line.
+
+| Case | $\epsilon$ | lines | kept | max dropped $T/(\epsilon f)$ | $\min(A-P)/\text{peak}$ | $\max(A-P)/(\epsilon U)$ |
+|---|---|---|---|---|---|---|
+| HOPG 1 µm, 30° | 0.999, 0.99, 0.9 | 162 | 0, 4, 58 | 0.99897, 0.99940, 0.99926 | $4.4\times10^{-6}$ | 0.975 |
+| HOPG 30 µm, 75° | 0.5, 0.1, $10^{-2}$, $10^{-3}$ | 602 | 0, 0, 7, 17 | 0.057, 0.287, 0.971, 0.988 | $2.6\times10^{-8}$ | 0.809 |
+| Si 20 µm, 60° | 0.5, 0.1, $10^{-2}$, $10^{-3}$ | 12165 | 0, 362, 1277, 2079 | 0.454, 0.997, 0.999, 0.999 | $5.2\times10^{-8}$ | 0.837 |
+
+- **One-sidedness and bound:** $A-P\ge0$ at every node and $A-P\le\epsilon U$ everywhere, with ratios below one in every case.
+- **Linearity of the omission:** $|A-P-D|\le4.9\times10^{-16}$ of the peak for both HOPG cases. For Si, $A-P-D$ first equalled minus the unpruned diffracted-bremsstrahlung term exactly (observation (a)), about $1.9\times10^{-3}$ of the peak; with that term zeroed, $|A-P-D|\le3.0\times10^{-16}$ of the peak and the bound ratios are unchanged.
+- **Transmission:** an independent 64-point Gauss--Legendre quadrature of $\int_0^1e^{-\tau}ds$ on the scorer's own inputs agrees with `piece_mean_transmission` to $4.1\times10^{-14}$ relative, and $\max_r\sum_q\phi_{r,q}=1$. A separate random multilayer test (200 rows, 4 pieces, 3 layers, 256-point quadrature) agrees to $3.8\times10^{-14}$; $\mu=0$ returns $\sum_q\phi_{r,q}=1$ to $2.2\times10^{-16}$.
+- **Not exercised:** the CuPy fused kernels (`piece_transmission`, `line_weights`) and the CUDA line queue have no device here. They were compared symbolically above, and admission is CuPy-only, so GPU qualification remains the evidence for those kernels.
+- **Anchors:** `tests/montecarlo/spectrum/test_absorption_line_pruning.py` passes (10 tests).
+
+### Verdict
+
+`rederived`. The line extension matches the independent derivation: `T_abs` is $f_r\sum_q\phi_{r,q}\bar T_{r,q}(E_j)$ on every incoherent route, each line weight is $K_j\,$`T_abs` with $K_j\ge0$, the rule drops only lines with $T_j<\epsilon f_r(1-10^{-5})$, every reduction is linear with a nonnegative profile over the kept rows, audits see every line, and the scope contains only the final incoherent evaluations. No factor, sign or convention diverges. The non-blocking notes are that sub-piece shares sum to at most one, not exactly one (this only tightens $T_j\le f_r$), and that the device kernels were checked symbolically, not run.

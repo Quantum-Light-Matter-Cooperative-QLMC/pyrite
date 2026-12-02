@@ -659,13 +659,22 @@ def selected_line_spectrum(
     axis band; a radiator scored with it records ``metric="net"``, its
     ``background_yield`` and each shell's ``share``.
 
+    Under an absorption line-pruning session (#1600) only the separate
+    rescoring is final and may prune; a single production-axis pass is the
+    selection metric itself, so it stays analog and records why.
+
     Validation: reflection-yield-tolerance-selector
     """
+    from .absorption_pruning import final_lines, record_line_bypass
+
     pruned, record, spectrum, separate = _line_selection(
         case, evaluate, grid, continuum, reference_evaluate, histories, band_mass
     )
     if separate:
-        spectrum = _selected_spectrum(pruned, evaluate, grid)
+        with final_lines():
+            spectrum = _selected_spectrum(pruned, evaluate, grid)
+    else:
+        record_line_bypass("cxr:single_pass_selection")
     return spectrum, record
 
 

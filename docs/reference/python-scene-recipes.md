@@ -290,7 +290,18 @@ Pruning runs only where it was measured to help: FP64 CuPy BremsLib calls with
 at least 10⁶ row–photon cells. Other backends, FP32, EEDL and small calls score
 the analog continuum and record why. Lines, characteristic, adaptive monitors,
 reflection selection and grid certification are never pruned. The option
-enters case identity; channeling and photon transport are refused. See
+enters case identity; channeling and photon transport are refused.
+
+Crystal targets spend most of their GPU line time reducing lines that cannot
+escape. `AbsorptionPruning(threshold=1e-8, lines=True)` also drops final
+incoherent CXR lines whose escape transmission at their resonance energy is
+below `threshold`. #1569 measured 2.0–3.6× faster line scoring on 1 mm MoSe2
+and W. A dropped line loses less than `threshold` times its unattenuated
+area. Only the CuPy backend prunes lines. Selection and line-yield audits
+always see every line, and coherent emission, temporal profiles and line
+roulette are refused. Catalog
+profiles opt in with `pyrite profile numerics absorption-pruning enable
+PROFILE` ([campaign configuration](campaign-configuration.md#absorption-pruning)). See
 [Absorption-pruning escape bound](../validation/radiation-physics/absorption-pruning-escape-bound.md).
 
 ## Line-axis resolution

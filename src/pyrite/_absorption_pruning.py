@@ -1,4 +1,4 @@
-"""Opt-in absorption pruning of the final BremsLib continuum (#1568).
+"""Opt-in absorption pruning of the final BremsLib continuum (#1568) and lines (#1600).
 
 A case holding ``absorption_pruning`` drops escape pieces whose transmission
 toward the detector is at most ``threshold`` at every photon node, in the
@@ -9,7 +9,14 @@ Experimental. Only the qualified route is pruned: FP64 CuPy BremsLib above
 the workload admission floor (``montecarlo.spectrum._escape_pruning``).
 Other backends, precisions, models and small calls run the analog scorer and
 record why. Adaptive monitors, reflection selection, grid certification,
-roulette screens and line/characteristic scoring are never pruned.
+roulette screens and characteristic scoring are never pruned.
+
+With ``lines`` (#1600) the final incoherent CXR line score also drops lines
+whose piece-mean escape transmission at their resonance energy is below
+``threshold`` (relative to the piece fraction), on the CuPy backend only.
+Line yield audits see every line; selection metrics stay analog, and a
+selection that scores the production axis in one pass keeps it analog.
+Coherent, temporal and roulette line routes are refused.
 
 For the positive additive continuum source, the omitted yield is at most
 ``threshold`` times the omitted *unattenuated* source yield. That is a
@@ -21,7 +28,7 @@ Validation: absorption-pruning-escape-bound
 from __future__ import annotations
 
 from collections.abc import Mapping
-from dataclasses import asdict, dataclass
+from dataclasses import dataclass
 from math import isfinite
 from typing import Any
 
@@ -35,6 +42,18 @@ ABSORPTION_PRUNING_MODEL = "bremslib-final-continuum-pruning-v1"
 #: drops nothing. A smaller memory-budget block (``_brem_photon_block``)
 #: tightens the minimum further; the bound holds per block either way.
 PHOTON_BLOCK = 512
+
+#: Versioned line-route contract (#1600): final incoherent CXR lines whose
+#: piece-mean transmission at their resonance energy is below ``threshold``
+#: times the piece fraction are dropped after edge auditing, before reduction.
+LINE_PRUNING_MODEL = "incoherent-line-pruning-v1"
+
+#: Case keys naming routes outside the qualified line contract.
+_LINE_REFUSED_KEYS = {
+    "coherent_emission": "coherent line fields interfere; one line's transmission bounds nothing",
+    "temporal_profile": "temporal profiles accumulate unweighted line boxes",
+    "line_roulette": "line roulette screens and reweights lines; pruning is not qualified there",
+}
 
 #: Case keys naming routes outside the qualified continuum contract.
 _REFUSED_KEYS = {
@@ -54,15 +73,29 @@ class AbsorptionPruning:
     qualification measured 1.75-2.03x warm FP64 GPU scoring gains on thick
     tungsten at ``1e-8`` with peak-normalized errors below 5e-9.
 
+    ``lines`` (experimental, #1600) applies the same threshold to final
+    incoherent CXR lines: a dropped line's weight is linear in its escape
+    transmission, so the omitted line area is at most ``threshold`` times its
+    unattenuated area.
+
     Validation: absorption-pruning-escape-bound
     """
 
     threshold: float = 1e-8
     model: str = ABSORPTION_PRUNING_MODEL
+    #: Also prune final incoherent CXR lines (#1600). Off adds nothing to the record.
+    lines: bool = False
+    #: The line-route contract; set from ``lines``, never chosen independently.
+    lines_model: str | None = None
 
     def __post_init__(self) -> None:
         if self.model != ABSORPTION_PRUNING_MODEL:
             raise ValueError(f"unknown absorption pruning model {self.model!r}")
+        if not isinstance(self.lines, bool):
+            raise TypeError("absorption pruning lines must be a bool")
+        if self.lines_model not in (None, LINE_PRUNING_MODEL if self.lines else None):
+            raise ValueError(f"unknown absorption pruning lines_model {self.lines_model!r}")
+        object.__setattr__(self, "lines_model", LINE_PRUNING_MODEL if self.lines else None)
         value = self.threshold
         if (
             isinstance(value, bool)
@@ -74,7 +107,11 @@ class AbsorptionPruning:
         object.__setattr__(self, "threshold", float(value))
 
     def to_dict(self) -> dict[str, Any]:
-        return asdict(self)
+        """The case record; continuum-only policies keep their #1568 keys exactly."""
+        record: dict[str, Any] = {"threshold": self.threshold, "model": self.model}
+        if self.lines:
+            record.update(lines=True, lines_model=self.lines_model)
+        return record
 
     @classmethod
     def from_dict(cls, payload: Mapping[str, Any]) -> AbsorptionPruning:
@@ -86,7 +123,12 @@ class AbsorptionPruning:
         return cls(**payload)
 
     def validate_case(self, case: Mapping[str, Any]) -> None:
-        """Refuse routes outside the qualified final-continuum contract."""
+        """Refuse routes outside the qualified continuum (and line) contract."""
         for key, reason in _REFUSED_KEYS.items():
             if case.get(key) is not None:
                 raise ValueError(f"absorption pruning does not support {key}: {reason}")
+        if not self.lines:
+            return
+        for key, reason in _LINE_REFUSED_KEYS.items():
+            if case.get(key) is not None:
+                raise ValueError(f"absorption line pruning does not support {key}: {reason}")

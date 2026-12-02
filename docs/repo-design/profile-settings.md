@@ -168,6 +168,22 @@ their defaults and keeps splitting on, and `disable` removes the key.
 
 Behavior and refusals: [campaign configuration](../reference/campaign-configuration.md#detector-cone-splitting).
 
+## Absorption pruning
+
+`pyrite profile numerics absorption-pruning show|enable|set|reset|disable NAME`
+owns `profiles.NAME.absorption_pruning` (experimental, off by default).
+`absorption_pruning = true` selects the qualified threshold;
+`absorption_pruning = { threshold = 1e-10 }` sets another. The route models
+(`bremslib-final-continuum-pruning-v1`, and `incoherent-line-pruning-v1` with
+`lines`) are versioned by PyRITE, not profile fields. The subcommands behave as for detector-cone splitting.
+
+| TOML key | Default | Flag |
+|---|---|---|
+| `threshold` | `1e-8` (transmission, in (0, 1)) | `--threshold` |
+| `lines` | `false`; `true` also prunes final incoherent CXR lines | `--lines/--no-lines` |
+
+Behavior and refusals: [campaign configuration](../reference/campaign-configuration.md#absorption-pruning).
+
 ## Line-grid policy
 
 `pyrite profile numerics cxr-grid show|set|reset NAME` owns `[profiles.NAME.cxr_grid_policy]`.
