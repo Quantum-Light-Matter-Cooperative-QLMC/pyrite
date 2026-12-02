@@ -13,6 +13,7 @@ from functools import lru_cache
 import numpy as np
 
 from ..._backend import BACKEND
+from ..._gpu_phases import phase
 from ._selection_share_batch import ShareBatchRefused, active_share_batch
 from ._selection_zero_share import zero_share_spectrum
 
@@ -445,7 +446,8 @@ def _launch_tile(xp, table, rows, photons, out, density, plasma, band, first, st
     grid, mu, node_scale = photons
     nominal = xp.ascontiguousarray(table.nominal_reduced_energy, xp.float64)
     inv_dx = 1.0 / (nominal[1:] - nominal[:-1])
-    state = bremslib_segment_state(table, energy, cosine, bracket_slot=first)
+    with phase("brems.row_tile.angular_gather"):
+        state = bremslib_segment_state(table, energy, cosine, bracket_slot=first)
 
     def contiguous(value):
         return xp.ascontiguousarray(value, dtype=xp.float64)
@@ -465,24 +467,27 @@ def _launch_tile(xp, table, rows, photons, out, density, plasma, band, first, st
     if band is None:
         parts, count = stats["node_split"], int(grid.size)
         partial = xp.empty(parts * count if parts > 1 else 1, dtype=xp.float64)
-        _kernel(xp, "fp64_spectrum", reciprocal)(
-            (count, parts), (threads,), (*args, partial, np.int32(parts), *extra),
-            shared_mem=threads * 8,
-        )  # fmt: skip
+        with phase("brems.fused_kernel", kernel="fp64_spectrum"):
+            _kernel(xp, "fp64_spectrum", reciprocal)(
+                (count, parts), (threads,), (*args, partial, np.int32(parts), *extra),
+                shared_mem=threads * 8,
+            )  # fmt: skip
     else:
         q, active, ascending = band
         parts, count = min(stats["band_chunks"], max(1, int(active.size))), int(energy.size)
         partial = xp.empty(parts * count if parts > 1 else 1, dtype=xp.float64)
         blocks = (count + threads - 1) // threads
-        _kernel(xp, "fp64_band", reciprocal)(
-            (blocks, parts), (threads,),
-            (*args, partial, np.int32(parts), q, active, np.int32(active.size),
-             np.int32(ascending), *extra),
-        )  # fmt: skip
+        with phase("brems.fused_kernel", kernel="fp64_band"):
+            _kernel(xp, "fp64_band", reciprocal)(
+                (blocks, parts), (threads,),
+                (*args, partial, np.int32(parts), q, active, np.int32(active.size),
+                 np.int32(ascending), *extra),
+            )  # fmt: skip
     if parts > 1:
-        _kernel(xp, "ordered_partials")(
-            ((count + 255) // 256,), (256,), (partial, out, np.int64(count), np.int32(parts))
-        )
+        with phase("brems.partial_reduce", kernel="ordered_partials"):
+            _kernel(xp, "ordered_partials")(
+                ((count + 255) // 256,), (256,), (partial, out, np.int64(count), np.int32(parts))
+            )
         stats["reduce_launches"] += 1
 
 
@@ -499,17 +504,19 @@ def _score(xp, comp, staged, rows, photons, options, stats, q):
         band = (q, active, ascending)
     counter = "spectrum_launches" if q is None else "band_launches"
     for element, density in comp:
-        z = float(staged[element].table.atomic_number)
-        node_scale = 1.0e-27 * z * z / xp.maximum(grid, 1.0e-30)
+        with phase("brems.element_prep"):
+            z = float(staged[element].table.atomic_number)
+            node_scale = 1.0e-27 * z * z / xp.maximum(grid, 1.0e-30)
         for first in range(0, rows[0].size, stats["row_tile"]):
             stop = first + stats["row_tile"]
             tile = tuple(a[first:stop] for a in rows)
             target = out if q is None else out[first:stop]
-            _launch_tile(
-                xp, staged[element], tile, (grid, mu_by_layer, node_scale), target, density,
-                plasma, band,
-                first, stats,
-            )  # fmt: skip
+            with phase("brems.row_tile"):
+                _launch_tile(
+                    xp, staged[element], tile, (grid, mu_by_layer, node_scale), target, density,
+                    plasma, band,
+                    first, stats,
+                )  # fmt: skip
             stats["launches"] += 1
             stats[counter] += 1
             stats["scored_rows"] += int(tile[0].size)
@@ -532,21 +539,23 @@ def _launch_share_pair(xp, table, extra_ddcs, rows, photons, out, density, plasm
         return xp.ascontiguousarray(value, dtype=xp.float64)
 
     values = xp.empty(4 * cells, dtype=xp.float64)
-    _kernel(xp, "gather_share_pair")(
-        ((cells + _THREADS - 1) // _THREADS,), (_THREADS,),
-        (table.scaled_ddcs_mb_sr, extra_ddcs, row.astype(xp.int64, copy=False),
-         angle.astype(xp.int64, copy=False), weight, values, np.int64(row_count),
-         np.int32(angle_count), np.int32(node_count)),
-    )  # fmt: skip
-    _kernel(xp, "fp64_share_pair", reciprocal)(
-        (int(grid.size),), (_THREADS,),
-        (contiguous(energy), contiguous(length), contiguous(start), contiguous(end),
-         mu, grid, values,
-         fraction, table.top_reduced_energy[row], table.top_reduced_energy[row + 1],
-         nominal, out, np.int64(row_count), np.int32(grid.size),
-         np.int32(start.shape[1]), np.int32(node_count), np.float64(table.table.atomic_number),
-         np.float64(density), np.float64(plasma), inv_dx, node_scale),
-    )  # fmt: skip
+    with phase("brems.row_tile.angular_gather", kernel="gather_share_pair"):
+        _kernel(xp, "gather_share_pair")(
+            ((cells + _THREADS - 1) // _THREADS,), (_THREADS,),
+            (table.scaled_ddcs_mb_sr, extra_ddcs, row.astype(xp.int64, copy=False),
+             angle.astype(xp.int64, copy=False), weight, values, np.int64(row_count),
+             np.int32(angle_count), np.int32(node_count)),
+        )  # fmt: skip
+    with phase("brems.fused_kernel", kernel="fp64_share_pair"):
+        _kernel(xp, "fp64_share_pair", reciprocal)(
+            (int(grid.size),), (_THREADS,),
+            (contiguous(energy), contiguous(length), contiguous(start), contiguous(end),
+             mu, grid, values,
+             fraction, table.top_reduced_energy[row], table.top_reduced_energy[row + 1],
+             nominal, out, np.int64(row_count), np.int32(grid.size),
+             np.int32(start.shape[1]), np.int32(node_count), np.float64(table.table.atomic_number),
+             np.float64(density), np.float64(plasma), inv_dx, node_scale),
+        )  # fmt: skip
 
 
 def _score_share_pair(xp, comp, staged, extra, rows, photons, options, stats, counts):
@@ -565,10 +574,11 @@ def _score_share_pair(xp, comp, staged, extra, rows, photons, options, stats, co
         tile_size = max(1, min(stats["row_tile"], _SHARE_VALUE_BYTES // row_bytes))
         for first in range(0, rows[0].size, tile_size):
             tile = tuple(a[first : first + tile_size] for a in rows)
-            _launch_share_pair(
-                xp, staged[element], extra_ddcs, tile, (grid, mu_by_layer, node_scale), out,
-                density, options[1], stats["reciprocal"],
-            )  # fmt: skip
+            with phase("brems.row_tile"):
+                _launch_share_pair(
+                    xp, staged[element], extra_ddcs, tile, (grid, mu_by_layer, node_scale), out,
+                    density, options[1], stats["reciprocal"],
+                )  # fmt: skip
             counts["launches"] += 1
             counts["gather_launches"] += 1
     return out / (4.0 * xp.pi) / options[4]
@@ -682,14 +692,16 @@ def try_fp64_spectrum(
             batch.disallow()
         return None
     if batch is not None and q is None:
-        paired = _try_share_pair(batch, xp, comp, staged, covers, rows, photons, options, stats)
+        with phase("brems.fused_score"):
+            paired = _try_share_pair(batch, xp, comp, staged, covers, rows, photons, options, stats)
         if paired is not None:
             return paired
     elif batch is not None:
         # The band route returns one value per row, never a shell pair.
         batch.disallow()
     # Compiler/launch errors propagate; caller owns retries.
-    values = _score(xp, comp, staged, rows, photons, options, stats, q)
+    with phase("brems.fused_score"):
+        values = _score(xp, comp, staged, rows, photons, options, stats, q)
     if q is None:
         return values
     from ._ordered_bincount import ordered_bincount
@@ -697,6 +709,6 @@ def try_fp64_spectrum(
     # Keep one ordered sum over all rows, independent of tile boundaries.
     # Unlike the spectrum, primary values are not divided by population size.
     assert row_ids is not None
-    return ordered_bincount(row_ids(), values, minlength=int(options[4])).astype(band_dtype) / (
-        4.0 * np.pi
-    )
+    with phase("brems.ordered_accumulate"):
+        totals = ordered_bincount(row_ids(), values, minlength=int(options[4]))
+    return totals.astype(band_dtype) / (4.0 * np.pi)

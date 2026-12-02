@@ -44,6 +44,7 @@ from ..._bremslib_table import (
     solid_angle_integral,
     top_reduced_energy,
 )
+from ..._gpu_phases import phase
 from ..._physics_fallback import (
     PhysicsFallbackWarning,
     preflight_segment_fallbacks,
@@ -362,23 +363,24 @@ def stage_bremslib_elements(comp, tables, seg_E_keV, *, strict=False):
     that produced the segments used the suppressed BremsLib DCS throughout.
     """
     staged, covers = {}, {}
-    for element, _ in comp:
-        table = tables.get(element)
-        if table is None:
-            if strict:
-                raise ValueError("dielectric-coupled scoring requires all BremsLib tables")
-            _warn_bremslib_element_missing(element, stacklevel=3, energies=seg_E_keV)
-            continue
-        covered = not seg_E_keV.size or bool(
-            (float(_to_cpu(seg_E_keV.min())) >= table.minimum_incident_energy_keV)
-            and (float(_to_cpu(seg_E_keV.max())) <= table.maximum_incident_energy_keV)
-        )
-        if not covered:
-            if strict:
-                raise ValueError("dielectric-coupled BremsLib scorer cannot fall back to EEDL")
-        _warn_bremslib_out_of_range(table, stacklevel=3, element=element, energies=seg_E_keV)
-        staged[element] = stage_bremslib_table(table)
-        covers[element] = covered
+    with phase("brems.table_prep"):
+        for element, _ in comp:
+            table = tables.get(element)
+            if table is None:
+                if strict:
+                    raise ValueError("dielectric-coupled scoring requires all BremsLib tables")
+                _warn_bremslib_element_missing(element, stacklevel=3, energies=seg_E_keV)
+                continue
+            covered = not seg_E_keV.size or bool(
+                (float(_to_cpu(seg_E_keV.min())) >= table.minimum_incident_energy_keV)
+                and (float(_to_cpu(seg_E_keV.max())) <= table.maximum_incident_energy_keV)
+            )
+            if not covered:
+                if strict:
+                    raise ValueError("dielectric-coupled BremsLib scorer cannot fall back to EEDL")
+            _warn_bremslib_out_of_range(table, stacklevel=3, element=element, energies=seg_E_keV)
+            staged[element] = stage_bremslib_table(table)
+            covers[element] = covered
     return staged, covers
 
 
