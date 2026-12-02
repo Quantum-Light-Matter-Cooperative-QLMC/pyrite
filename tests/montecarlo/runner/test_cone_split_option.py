@@ -821,3 +821,102 @@ def test_split_record_survives_checkpoint_and_resume_shards(tmp_path, route):
     assert record["case"]["cone_split"] == POLICY.to_dict()
     for key in ("spec", "brem_wide"):
         np.testing.assert_array_equal(record[key], saved[key], err_msg=key)
+
+
+def _line_adapter(edges, flushes):
+    """A CXR adapter whose rows each emit one Lorentzian on a host Fourier queue.
+
+    Row energy, width and weight come from ``E_keV``, ``E_start_keV`` and
+    ``L_ang``; the call flushes its queue and returns the per-electron sum, the
+    host route's contract. ``flushes`` counts reductions.
+    """
+    from types import SimpleNamespace
+
+    from pyrite._physics_contract import BUILTIN_DESCRIPTORS
+    from pyrite.montecarlo.runner.emission_adapters import EmissionAdapter, EmissionOutput
+    from pyrite.montecarlo.spectrum.cxr import _bin_queue
+    from pyrite.montecarlo.spectrum.cxr._bin_quadrature import resolve_host_bin_reduction
+
+    descriptor = BUILTIN_DESCRIPTORS.get("emission.cxr", "cxr")
+
+    class Counted(_bin_queue.HostBinLineQueues):
+        def _reduce(self, E_r, a_width, w):
+            flushes.append(E_r.size)
+            return super()._reduce(E_r, a_width, w)
+
+    def score(batch):
+        rows = batch.segments
+        n = int(rows["Ne"] if batch.electron_limit is None else batch.electron_limit)
+        st = SimpleNamespace(
+            bin_edges=edges, Ne=n, request=SimpleNamespace(components=False, coherent=False)
+        )
+        target = np.zeros(edges.size - 1)
+        queues = _bin_queue._host_queues(st, Counted(*resolve_host_bin_reduction(edges)))
+        w = np.asarray(rows["L_ang"], dtype=np.float64)
+        queues.add([(w, target)], 1000.0 * rows["E_keV"], rows["E_start_keV"], slice(None))
+        queues.flush()
+        return EmissionOutput("spec", target / n)
+
+    return EmissionAdapter(descriptor, score)
+
+
+def _split_lines(rng, n_prim=6, n_copy=40):
+    """Primaries and power-of-two weighted copies with one line per row."""
+
+    def rows(n_el, per):
+        ids = np.repeat(np.arange(n_el), per)
+        return {
+            "elec_id": ids,
+            "L_ang": rng.uniform(0.5, 2.0, ids.size),
+            "E_keV": rng.uniform(5.2, 5.8, ids.size),
+            "E_start_keV": rng.uniform(0.2, 3.0, ids.size),
+            "Ne": n_el,
+        }
+
+    copies = rows(n_copy, 3)
+    record = {
+        "copies": copies,
+        "weight": 2.0 ** -rng.integers(0, 6, n_copy).astype(np.float64),
+        "parent": rng.integers(0, n_prim, n_copy),
+        "electron_start": 0,
+    }
+    return {**rows(n_prim, 4), "cone_split": record}
+
+
+def test_shared_strata_lines_match_the_stratum_fold():
+    """#1571 prototype: primaries and strata share one host Fourier flush.
+
+    Each copy line enters once at ``W`` and each primary line at one, so the
+    shared reduction equals the per-stratum fold up to the Fourier grouping
+    residual; the default never shares, and a call without copies is unchanged.
+    """
+    from pyrite.montecarlo.runner.emission_adapters import EmissionBatch
+
+    edges = 4000.0 + 0.5 * np.arange(8001)
+    segments = _split_lines(np.random.default_rng(1571))
+    n_strata = np.unique(segments["cone_split"]["weight"]).size
+    flushes = []
+    adapter = _line_adapter(edges, flushes)
+    batch = EmissionBatch(segments, 0.5 * (edges[1:] + edges[:-1]), {}, None)
+    folded = adapter.evaluate(batch, "spec").values
+    assert len(flushes) == 1 + n_strata > 2
+    flushes.clear()
+    case = {"_shared_strata_lines": True}
+    shared = adapter.evaluate(EmissionBatch(segments, batch.energy_eV, case, None), "spec").values
+    assert flushes == [segments["L_ang"].size + segments["cone_split"]["copies"]["L_ang"].size]
+    np.testing.assert_allclose(shared, folded, rtol=0.0, atol=1e-9 * np.max(folded))
+    # Weight once: one population whose copy rows carry W L (a native per-row
+    # weight) and whose normalization counts primaries only, in one flush.
+    record = segments["cone_split"]
+    copies = record["copies"]
+    native = {
+        "elec_id": np.concatenate([segments["elec_id"], segments["Ne"] + copies["elec_id"]]),
+        "L_ang": np.concatenate(
+            [segments["L_ang"], record["weight"][copies["elec_id"]] * copies["L_ang"]]
+        ),
+        **{k: np.concatenate([segments[k], copies[k]]) for k in ("E_keV", "E_start_keV")},
+        "Ne": segments["Ne"] + copies["Ne"],
+    }
+    batch = EmissionBatch(native, batch.energy_eV, {}, None, electron_limit=segments["Ne"])
+    reference = adapter.evaluate(batch, "spec").values
+    np.testing.assert_allclose(shared, reference, rtol=0.0, atol=1e-9 * np.max(reference))

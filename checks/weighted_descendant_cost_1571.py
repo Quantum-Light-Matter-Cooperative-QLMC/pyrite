@@ -16,6 +16,11 @@ without implementing it, on one frozen transport:
     ``strata`` arm scores, on the same grids, in one pass per component: the
     cost floor of a native weighted pass, which adds only a per-row multiply.
     Its values are not a weighted spectrum (copies count at weight one).
+``shared``
+    The ``strata`` arm with the internal ``_shared_strata_lines`` prototype:
+    the strata's host bin-mean CXR lines reduce in one shared Fourier flush at
+    their stratum weights (same estimator; only the Fourier grouping changes).
+    Its spectra are compared with ``strata`` as the #1564 peak error.
 ``primaries``
     The phase without copies, for the copy share of the cost.
 
@@ -42,8 +47,9 @@ from pathlib import Path
 
 import numpy as np
 
-ARMS = ("strata", "merged", "primaries")
+ARMS = ("strata", "shared", "merged", "primaries")
 SLOTS = ("spec", "spec_characteristic", "brem_wide")
+SPECTRA = ("spec", "spec_characteristic", "brem_wide")
 
 
 def capture(args):
@@ -143,6 +149,8 @@ def merged_transport(tp):
 def arm_inputs(name, case, tp):
     if name == "strata":
         return case, tp
+    if name == "shared":
+        return {**case, "_shared_strata_lines": True}, tp
     if name == "primaries":
         segs = {k: v for k, v in tp["segs"].items() if k != "cone_split"}
         return {k: v for k, v in case.items() if k != "cone_split"}, {**tp, "segs": segs}
@@ -198,7 +206,7 @@ def slot_timer(log):
 
 
 def replay_once(name, case, tp):
-    from pyrite._backend import BACKEND
+    from pyrite._backend import BACKEND, _to_cpu
     from pyrite.montecarlo import runner
 
     case, tp = arm_inputs(name, case, tp)
@@ -217,11 +225,19 @@ def replay_once(name, case, tp):
     }
     # Arms compare only if automatic selection kept the same reflections.
     log["selection"] = json.loads(json.dumps(out.get("reflection_selection"), default=str))
-    log["sums"] = {
-        k: float(np.sum(np.asarray(out[k]))) for k in ("spec", "spec_characteristic", "brem_wide")
-    }
+    spectra = {k: np.asarray(_to_cpu(out[k]), dtype=np.float64) for k in SPECTRA}
+    log["sums"] = {k: float(v.sum()) for k, v in spectra.items()}
     BACKEND.release_memory()
-    return log
+    return log, spectra
+
+
+def peak_differences(spectra, reference):
+    """``max |x - ref| / max |ref|`` per spectrum (the #1564 peak error)."""
+    out = {}
+    for key, ref in reference.items():
+        peak = float(np.max(np.abs(ref)))
+        out[key] = float(np.max(np.abs(spectra[key] - ref)) / peak) if peak else None
+    return out
 
 
 def replay(args):
@@ -240,12 +256,17 @@ def replay(args):
     }
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
+    reference = None
     for name in ARMS:  # warm JIT, tables and pools
-        report.setdefault("warm", {})[name] = replay_once(name, case, tp)
+        log, spectra = replay_once(name, case, tp)
+        reference = spectra if name == "strata" else reference
+        report.setdefault("warm", {})[name] = log
     for rep in range(args.reps):
-        order = ARMS[rep % 3 :] + ARMS[: rep % 3]
-        for name in order:
-            report["runs"][name].append(replay_once(name, case, tp))
+        shift = rep % len(ARMS)
+        for name in ARMS[shift:] + ARMS[:shift]:
+            log, spectra = replay_once(name, case, tp)
+            log["peak_difference_vs_strata"] = peak_differences(spectra, reference)
+            report["runs"][name].append(log)
         out.write_text(json.dumps(report, indent=2, default=float))
     report["summary"] = summarize(report["runs"])
     out.write_text(json.dumps(report, indent=2, default=float))
@@ -266,11 +287,19 @@ def summarize(runs):
         summary[slot] = {
             **{f"{name}_s": t for name, t in times.items()},
             "stratum_overhead_s": times["strata"] - times["merged"],
+            "shared_saving_s": times["strata"] - times["shared"],
             "overhead_share": (times["strata"] - times["merged"]) / times["strata"]
             if times["strata"]
             else None,
             "stratum_calls": runs["strata"][0]["nested"].get(slot, 0) if slot != "total" else None,
         }
+    summary["peak_difference_vs_strata"] = {
+        name: {
+            key: max(run["peak_difference_vs_strata"][key] or 0.0 for run in runs[name])
+            for key in SPECTRA
+        }
+        for name in ("strata", "shared")
+    }
     summary["selected_sets"] = {
         name: sorted({_selected_set(run) for run in runs[name]}, key=str) for name in ARMS
     }

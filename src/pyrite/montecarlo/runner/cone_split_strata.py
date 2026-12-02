@@ -65,16 +65,28 @@ def copy_strata(
 
 
 def fold_copies(
-    segments: Mapping[str, Any], n_norm: int, score: Callable[[dict[str, Any], int], Any]
+    segments: Mapping[str, Any],
+    n_norm: int,
+    score: Callable[[dict[str, Any], int], Any],
+    *,
+    sink: Any = None,
 ) -> Any:
     """``sum_W scale_W score(stratum, n_c)``, or ``0.0`` without copies.
 
     ``score(segments, n)`` must be a linear tally normalized by ``n`` electrons.
 
+    ``sink`` (internal prototype, #1571): an open
+    :class:`~pyrite.montecarlo.spectrum.cxr._bin_queue.SharedLineSink` whose
+    weight is set to each stratum's ``scale`` while it scores, so the strata's
+    host bin-mean lines join one deferred Fourier flush. The caller adds
+    ``sink.result``; the weights equal the per-stratum fold's.
+
     Validation: detector-cone-variance-reduction
     """
     total = None
     for scale, view, n_copies in copy_strata(segments, n_norm):
+        if sink is not None:
+            sink.weight = scale
         part = score(view, n_copies)
         if part is None:
             continue
