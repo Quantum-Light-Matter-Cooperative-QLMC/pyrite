@@ -85,7 +85,9 @@ def test_scope_and_common_edges(monkeypatch):
     assert stats["pairs_reduced"] == count
     with support.population_support_override(1e-3) as stats:
         run("segmented")
-    assert stats["reasons"] == {"unsupported_method": 1}
+        run("fourier")  # #1572: measured negative; Fourier routes keep the full axis
+    assert stats["reasons"] == {"unsupported_method": 2}
+    assert calls[-1][2] == "fourier" and len(calls[-1][1]) == inv.size
     run()
     assert len(calls[-1][1]) == inv.size
 

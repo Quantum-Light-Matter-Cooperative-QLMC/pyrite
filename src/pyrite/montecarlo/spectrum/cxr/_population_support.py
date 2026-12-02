@@ -11,6 +11,11 @@ No new nodes, altered bin edges, renormalization, resonance removal, or
 mass-screen pass. This bounds *omitted physical sinc mass*, not the numerical
 error of the existing near/far approximations or relative error in a weak bin.
 Private opt-in for fixed-domain replay; not a serialized physics policy yet.
+
+Fourier and segmented-Fourier flushes keep the full axis. #1572 measured no
+gain there: resonance-population grids (#1243) end below positive-weight
+centres, so no prefix is certified, and the Fourier period is set by the
+line-width clearance rather than the band span.
 """
 
 from contextlib import contextmanager

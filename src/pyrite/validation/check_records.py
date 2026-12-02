@@ -168,6 +168,8 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/fourier_host_1540.py": (),
     "checks/fourier_mode_cap_1320.py": (),
     "checks/fourier_reduction_phases_1296.py": (),
+    # Population-local Fourier CXR reduction reassessment (#1572): engineering evidence.
+    "checks/population_support_fourier_1572.py": (),
     "checks/adaptive_decision_cadence_1253.py": ("adaptive-sample-size-stopping",),
     "checks/adaptive_tail_1254.py": ("adaptive-sample-size-stopping",),
     "checks/adaptive_tail_attribution_1254.py": ("adaptive-sample-size-stopping",),
