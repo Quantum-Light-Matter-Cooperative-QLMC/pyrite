@@ -32,7 +32,10 @@ def absorption_pruning_from_profile(value: object) -> AbsorptionPruning:
     unknown = sorted(set(value) - set(FIELDS))
     if unknown:
         raise ValueError(f"unknown field(s) {unknown}; allowed: {sorted(FIELDS)}")
-    return AbsorptionPruning.from_dict(dict(value))
+    try:
+        return AbsorptionPruning.from_dict(dict(value))
+    except TypeError as exc:
+        raise ValueError(str(exc)) from None
 
 
 def profile_refusals(row: Mapping[str, object], lines: bool = False) -> list[str]:

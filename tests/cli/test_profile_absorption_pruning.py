@@ -142,6 +142,7 @@ def test_hand_written_key_is_validated_at_catalog_load(catalog):
         ('{ model = "other" }', "unknown field(s) ['model']"),
         ("false", "must be true (the qualified threshold) or a table"),
         ("{ threshold = 1.0 }", "threshold must lie in (0, 1)"),
+        ('{ lines = "yes" }', "lines must be a bool"),
     ):
         profile.write_text(f"{_PROFILE}absorption_pruning = {value}\n")
         load_material_catalog.cache_clear()

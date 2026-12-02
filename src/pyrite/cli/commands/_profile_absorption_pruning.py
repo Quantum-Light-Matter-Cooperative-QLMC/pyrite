@@ -77,7 +77,8 @@ def _updates(values):
 
 
 def _shown(value):
-    return str(value).lower() if isinstance(value, bool) else f"{value:g}"
+    # repr keeps every digit of the threshold that is stored and hashed.
+    return str(value).lower() if isinstance(value, bool) else repr(value)
 
 
 def _fields(explicit):

@@ -12,6 +12,8 @@
 # Case.radiative_moment_model persists approximation identity; absence replays exact.
 # Settings.allow_fallback and Case.allow_physics_fallback add explicit campaign
 # admission (#262); Case.physics_fallbacks carries preflight provenance to workers.
+# Settings.absorption_pruning (#1568) carries the experimental opt-in profile policy;
+# None, the default, keeps case/dataset identity and pickles unchanged.
 # Existing bindings/statuses and strict/default identity payloads are preserved.
 # #1007: Numerics takes history budgets only as sampling=FixedSampling|AdaptiveSampling;
 # cxr_trials, brem_trials, precision and positional arguments were removed (hard break).
