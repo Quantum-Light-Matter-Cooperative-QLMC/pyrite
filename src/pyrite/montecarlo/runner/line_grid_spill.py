@@ -19,10 +19,10 @@ one raw file (:class:`LineFile`) and served as views of a single read-only
 memory map, holding the same bits in the same block layout, so the population
 consumers read identical arrays.
 
-Files are raw native-endian arrays. The scratch
-directory lives under the output ``cache/`` (always safe to delete) and is
-removed on success, error and interrupt; directories of dead processes on the
-same host are pruned when a new one starts.
+Files are raw native-endian arrays. The per-run scratch directory defaults to
+a parent under the system temporary directory. It is removed on success,
+error and interrupt. Directories of dead processes on the same host are pruned
+when a new one starts.
 """
 
 import contextlib
@@ -55,7 +55,7 @@ CHUNK_ROWS = 1 << 22
 MAX_BUCKETS = 128
 #: Pivot sample size per partition pass.
 SAMPLE_ROWS = 1 << 16
-SPILL_DIRNAME = "line-grid-spill"
+SPILL_DIRNAME = "pyrite-line-grid-spill"
 
 
 def default_spill_threshold_bytes() -> int:
@@ -88,8 +88,8 @@ class GridSpillPolicy:
     ``threshold_bytes``: spill once the evidence held or projected over the
     run exceeds this; ``None`` never spills; ``0`` always does. Unset, it is
     :func:`default_spill_threshold_bytes`, probed when the policy is built.
-    ``directory``: parent of the
-    per-run scratch directory, default ``<output>/cache/line-grid-spill``.
+    ``directory``: parent of the per-run scratch directory. Defaults to
+    ``pyrite-line-grid-spill`` under :func:`tempfile.gettempdir`.
     """
 
     threshold_bytes: int | None = field(default_factory=default_spill_threshold_bytes)
@@ -99,9 +99,7 @@ class GridSpillPolicy:
         """The directory holding per-run scratch directories."""
         if self.directory is not None:
             return Path(self.directory)
-        from ...paths import cache_dir
-
-        return cache_dir() / SPILL_DIRNAME
+        return Path(tempfile.gettempdir()) / SPILL_DIRNAME
 
     def check_writable(self) -> None:
         """Create :meth:`parent` and refuse it with ``ValueError`` if unwritable."""
@@ -164,7 +162,7 @@ class SpillStore:
         prune_stale_spill_dirs(parent)
         name = f"{_host_tag()}-{os.getpid()}-{uuid.uuid4().hex[:8]}"
         self.root = parent / name
-        self.root.mkdir()
+        self.root.mkdir(mode=0o700)
         self.bytes = 0
         self.peak_bytes = 0
         self._names = itertools.count()

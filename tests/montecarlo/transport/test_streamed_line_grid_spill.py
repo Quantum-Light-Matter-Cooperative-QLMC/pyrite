@@ -8,6 +8,7 @@ production lines are the same arrays. Scratch files never outlive the pass.
 
 import os
 import subprocess
+import tempfile
 from functools import partial
 
 import numpy as np
@@ -30,7 +31,6 @@ from pyrite.montecarlo.runner.streamed_line_grid import (
 )
 from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
 from pyrite.montecarlo.spectrum.diagnostics import sinc_spacing_from_samples
-from pyrite.paths import cache_dir
 
 from .test_streamed_line_grid import (
     _assert_matches,
@@ -531,6 +531,32 @@ def test_explicit_spill_settings_override_the_memory_default(
     assert policy.directory == directory
 
 
+@pytest.fixture
+def tmp_spill_parent(monkeypatch, tmp_path):
+    node_tmp = tmp_path / "node-tmp"
+    node_tmp.mkdir()
+    monkeypatch.setenv("TMPDIR", str(node_tmp))
+    monkeypatch.setattr(tempfile, "tempdir", None)
+    return node_tmp / "pyrite-line-grid-spill"
+
+
+@pytest.mark.parametrize("override", [False, True])
+def test_spill_store_uses_node_tmp_by_default(tmp_spill_parent, monkeypatch, tmp_path, override):
+    persistent_cache = tmp_path / "persistent-cache"
+    monkeypatch.setenv("PYRITE_CACHE_DIR", str(persistent_cache))
+    directory = tmp_path / "explicit-spill" if override else None
+    policy = GridSpillPolicy(threshold_bytes=0, directory=directory)
+    expected_parent = directory if override else tmp_spill_parent
+    store = SpillStore(policy.parent())
+    try:
+        assert store.root.parent == expected_parent
+        assert store.root.is_dir()
+        assert not (persistent_cache / "line-grid-spill").exists()
+    finally:
+        store.close()
+    assert list(expected_parent.iterdir()) == []
+
+
 def test_no_spill_settings_keep_the_default_policy():
     import pyrite as pr
     from pyrite.montecarlo.runner.transport_options import stream_spill_policy
@@ -538,7 +564,7 @@ def test_no_spill_settings_keep_the_default_policy():
     assert stream_spill_policy(pr.Numerics(execution=pr.config.KernelTuning())) is None
 
 
-def test_default_spills_on_a_constrained_host_and_not_on_a_roomy_one(monkeypatch):
+def test_default_spills_on_a_constrained_host_and_not_on_a_roomy_one(monkeypatch, tmp_spill_parent):
     """Same evidence, same grid: it stays in memory only where the host has room.
 
     The floor is scaled down so a few kilobytes of evidence stand in for the
@@ -558,7 +584,7 @@ def test_default_spills_on_a_constrained_host_and_not_on_a_roomy_one(monkeypatch
 
     tight, tight_record, tight_pass = resolve(1 << 12)  # headroom below the floor
     assert tight_pass["spilled"] and tight_pass["evidence_bytes"] > 2048
-    assert list((cache_dir() / "line-grid-spill").iterdir()) == []  # removed on success
+    assert list(tmp_spill_parent.iterdir()) == []  # removed on success
     roomy, roomy_record, roomy_pass = resolve(64 * GIB)  # same evidence, held
     assert not roomy_pass["spilled"] and roomy_pass["spill_peak_bytes"] == 0
     assert roomy_pass["evidence_bytes"] == tight_pass["evidence_bytes"]
@@ -567,7 +593,7 @@ def test_default_spills_on_a_constrained_host_and_not_on_a_roomy_one(monkeypatch
     assert {k: v for k, v in tight_record.items() if k != "cache"} == {
         k: v for k, v in roomy_record.items() if k != "cache"
     }
-    assert not any((cache_dir() / "line-grid-spill").rglob("*"))
+    assert not any(tmp_spill_parent.rglob("*"))
 
 
 def test_forced_small_threshold_is_bitwise_the_in_memory_spacing(tmp_path, small_sort):
@@ -602,7 +628,7 @@ def _refuse_sort(monkeypatch):
     return asked
 
 
-def test_refused_sort_admission_spills_to_the_same_grid(monkeypatch):
+def test_refused_sort_admission_spills_to_the_same_grid(monkeypatch, tmp_spill_parent):
     from pyrite.montecarlo.spectrum.diagnostics import sinc_spacing_sort_bytes
 
     case = _case(_measured_policy(_case()))
@@ -623,7 +649,7 @@ def test_refused_sort_admission_spills_to_the_same_grid(monkeypatch):
     assert {k: v for k, v in record.items() if k != "cache"} == {
         k: v for k, v in held_record.items() if k != "cache"
     }
-    assert list((cache_dir() / "line-grid-spill").iterdir()) == []
+    assert list(tmp_spill_parent.iterdir()) == []
 
 
 def test_refused_sort_admission_cannot_spill_when_spilling_is_off(monkeypatch):
