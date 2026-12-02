@@ -138,9 +138,11 @@ def _amd_prelude() -> str:
     ``rocm_build_env.sh`` (synced with ``src``) fills the CuPy HIP build gaps
     a distribution ROCm leaves -- ROCm root, compiler, header layout, and
     roctracer -- and leaves a complete ROCm install untouched (#888).
+    ``rocm_provision.sh`` sources it and defines ``pyrite_rocm_provision``,
+    the AMD install step of ``_pixi_install_block`` (#1611).
     """
     checkout = config.shell_word(config.remote_dir())
-    env_script = config.shell_word(config.remote_path("src/pyrite/remote/rocm_build_env.sh"))
+    env_script = config.shell_word(config.remote_path("src/pyrite/remote/rocm_provision.sh"))
     return f". {env_script} && _pyrite_rocm_env {checkout}\nexport PYRITE_MC_BACKEND=rocm"
 
 

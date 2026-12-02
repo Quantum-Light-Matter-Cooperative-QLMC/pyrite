@@ -241,7 +241,7 @@ def test_setup_interactive_prompt_accept_writes_detected_backend(monkeypatch, tm
 
     assert not env_path.exists()
     assert _config.resolve("backend.default").value == "rocm"
-    assert "CUPY_INSTALL_USE_HIP=1 pixi install -e amd" in capsys.readouterr().out
+    assert "pixi install -e amd" in capsys.readouterr().out
 
 
 def test_setup_interactive_prompt_decline_defaults_to_cpu(monkeypatch, tmp_path):

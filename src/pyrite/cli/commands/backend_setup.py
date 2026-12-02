@@ -26,7 +26,7 @@ _ENV_KEY = "PYRITE_MC_BACKEND"
 # mutate the user's environment.
 _VENDOR_EXTRA_INSTALL = {
     "cuda": "pixi install -e nvidia",
-    "rocm": "CUPY_INSTALL_USE_HIP=1 pixi install -e amd",
+    "rocm": "pixi install -e amd",
     "sycl": "pixi install -e intel",
 }
 

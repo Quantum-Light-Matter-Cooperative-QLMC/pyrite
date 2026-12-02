@@ -72,7 +72,7 @@ def test_amd_slurm_batch_script_selects_rocm_target_without_nvidia_modules(monke
     assert "export PYRITE_MC_BACKEND=rocm" in script
     assert "UV_PROJECT_ENVIRONMENT" not in script  # pixi environments are separate dirs
     assert (
-        '. "/path/to/pyrite/src/pyrite/remote/rocm_build_env.sh" && _pyrite_rocm_env "/path/to/pyrite"'
+        '. "/path/to/pyrite/src/pyrite/remote/rocm_provision.sh" && _pyrite_rocm_env "/path/to/pyrite"'
         in script
     )
     assert 'echo "partition: gpu-amd"' in script
@@ -81,12 +81,28 @@ def test_amd_slurm_batch_script_selects_rocm_target_without_nvidia_modules(monke
     subprocess.run(["bash", "-n"], input=script, text=True, check=True)
 
 
-def test_amd_pixi_install_builds_cupy_against_hip(monkeypatch):
+def test_amd_pixi_install_runs_checked_rocm_provisioning(monkeypatch):
     _use_amd_target(monkeypatch)
 
     block = scripts._pixi_install_block()
 
-    assert 'CUPY_INSTALL_USE_HIP=1 "pixi" install --locked -e amd >>' in block
+    assert (
+        '{ . "/path/to/pyrite/src/pyrite/remote/rocm_provision.sh"'
+        ' && pyrite_rocm_provision "pixi" amd "/path/to/pyrite"; } >>'
+    ) in block
+    assert "PYRITE_PIXI_DETACHED_ENVS" not in block
+    subprocess.run(["bash", "-n"], input=block, text=True, check=True)
+
+
+def test_pinned_amd_deployment_places_environments_beside_the_pixi_cache(monkeypatch):
+    _use_amd_target(monkeypatch)
+    token = config.PINNED_REVISION.set("0123456789ab")
+    try:
+        block = scripts._pixi_install_block()
+    finally:
+        config.PINNED_REVISION.reset(token)
+
+    assert '&& PYRITE_PIXI_DETACHED_ENVS=1 pyrite_rocm_provision "pixi" amd' in block
 
 
 def test_nvidia_pixi_install_does_not_request_hip():
