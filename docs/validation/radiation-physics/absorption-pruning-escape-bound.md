@@ -102,7 +102,43 @@ The inner sum is one pass over the dropped pieces. The certificate then costs $O
 
 An implementation must reuse the scorer's own row and angle-cell indices (`lower_row`, `cell`) rather than re-binning $T$ and $\theta$, and should inflate $\bar v$ by about $10^{-12}$ relative, because a floating-point convex combination can exceed its node maximum by a few ulps.
 
-Routes whose source is not this factorized atomic DDCS are outside the envelope and need $W$ or the ledger bound. That covers lattice-share corrections, coupled soft–hard continua, and the EEDL or Bethe–Heitler fallbacks. Implementing and costing the envelope is open in #1570.
+Use the depth-weighted or threshold certificate wherever the envelope's atomic
+DDCS assumptions are unavailable. The envelope excludes lattice-share
+corrections, coupled soft–hard continua, and the EEDL or Bethe–Heitler fallbacks.
+The check script evaluates the envelope on the fused atomic BremsLib route and
+reports fallback calls. Its optional coarsening merges adjacent incident-row
+and angle cells and takes the maximum over every staged node those brackets
+can read.
+
+### Error budget and measured cost
+
+The certificates bound deterministic omission conditional on a fixed set of
+transport histories, a fixed scored axis, and the same source and attenuation
+models in the analog and pruned arms. They apply to nonnegative quadrature and
+band weights on that axis. Relative certificates use the retained observable
+as a lower bound on the analog observable when the retained value is positive.
+
+Four other terms have separate references or require separate measurements.
+
+| Error source | What to compare |
+| --- | --- |
+| Monte Carlo sampling | Estimate standard error across histories for the same scored observable. In the 32-primary qualification at $\epsilon=10^{-8}$, the band relative standard error was 0.16–0.33. The depth-weighted and cell certificates were at most $9\times10^{-7}$ of that measured band standard error. |
+| CXR Fourier bin integration | Compare the implemented CXR reducer with exact bin means at fixed line parameters. Signed numerical discrepancies in that reducer are outside the continuum certificates. See [Fourier evaluation of sinc² bin means](cxr-line-fourier-reduction.md). |
+| Finite spectral bandwidth | Compare the included band with the out-of-axis contribution. For CXR the [line-grid resonance bandwidth audit](../beam-transport/line-grid-resonance-bandwidth.md) measures or bounds the line mass outside the selected axis independently of the pruning threshold. |
+| Physical-model uncertainty | Compare source and attenuation models with independent reference data or alternatives under the same conditions. The certificate uses the chosen DDCS and attenuation tables as inputs. |
+
+CUDA jobs 16927, 16930 and 16934 and ROCm jobs 16928 and 16931 compared
+the certificates against direct scoring, including MoS₂ on sapphire and a
+thin HOPG control. The zero-omission control showed differences at the
+GPU reduction roundoff level. On thick targets, the unmerged envelope was
+1.04–1.10 times the depth-weighted certificate in the median node. Merging
+16 incident-row brackets by 16 angle brackets increased that ratio to
+1.47–1.77. In the CUDA 1 MeV, 1 mm W case the coarsened evaluation took
+0.16 s versus 0.46 s for exact depth-weighted rescoring. The exact evaluation
+was faster for W at 100 keV and 200 µm. Timings for the envelope exclude
+shared pruning setup. See the [qualification record](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1570)
+for the job revisions and case settings.
+
 
 ## Limits and checks
 
