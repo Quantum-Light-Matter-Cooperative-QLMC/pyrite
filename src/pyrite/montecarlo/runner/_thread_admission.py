@@ -201,14 +201,13 @@ def _prepare_case_tables(case: Mapping[str, Any]) -> None:
     from ..transport.layer_tables import build_layer_tables
     from ..transport.radiative_moment_transport import pack_transport_moments
     from ..transport.shell_transport import cached_shell_inelastic_tables
-    from ..transport.stopping import prepare_sbethe_stopping_tables
     from .case_tables import _case_bremslib_tables, _case_elastic_kwargs, _case_stopping_tables
 
     lo = float(case.get("E_cut_lines_keV", 5.0))
     hi = float(case["E0_keV"])
-    stopping = prepare_sbethe_stopping_tables(_case_stopping_tables(case), 1)
-    if stopping is None:
-        raise ValueError("thread pipeline requires prepared SBETHE stopping tables")
+    stopping = _case_stopping_tables(case)
+    if len(stopping) != 1:
+        raise ValueError("thread pipeline requires one prepared SBETHE stopping table")
     cached_shell_inelastic_tables(
         [str(case["crystal"])], float(case["inelastic_cutoff_eV"]), stopping, lo, hi
     )

@@ -122,16 +122,18 @@ def _case_stopping_table_records(case):
 
 
 def _case_stopping_tables(case):
-    """Load SBETHE stopping arrays for all transport layers."""
+    """Load SBETHE stopping arrays or return prepared logs from thread pins."""
     if not thread_tables_active():
         return _load_case_stopping_tables(case)
     key = (case["crystal"], _thread_composition_key(case))
     pinned = lookup_thread_table("sbethe", key)
     if pinned is not None:
         return pinned
-    return remember_thread_table(
-        "sbethe", key, _load_case_stopping_tables(case), freeze_thread_table
-    )
+    from ..transport.stopping import prepare_sbethe_stopping_tables
+
+    source = _load_case_stopping_tables(case)
+    prepared = prepare_sbethe_stopping_tables(source, len(source))
+    return remember_thread_table("sbethe", key, prepared, freeze_thread_table)
 
 
 def _load_case_stopping_tables(case):

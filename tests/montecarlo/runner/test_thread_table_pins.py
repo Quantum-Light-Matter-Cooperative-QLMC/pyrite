@@ -141,12 +141,19 @@ def test_shell_pins_snapshot_and_cold_refusal(monkeypatch):
 def test_case_source_snapshots_survive_loader_replacement(monkeypatch):
     from pyrite._bremslib_table import BremsLibBremsstrahlungTable
     from pyrite.montecarlo.runner import case_tables
+    from pyrite.montecarlo.transport import stopping
 
     case = {"crystal": "carbon", "composition": [("C", 0.1)], "bremsstrahlung_model": "bremslib"}
     source = np.arange(3.0)
+    stopping_source = source.copy() + 1.0
+    raw_stopping = {
+        "stopping_energy_eV": stopping_source,
+        "stopping_eV_per_angstrom": stopping_source,
+    }
+    expected_logs = stopping.prepare_sbethe_stopping_table(raw_stopping)
     brem = BremsLibBremsstrahlungTable(6, "key", "digest", *([source] * 6))
     readers = (
-        (case_tables._case_stopping_tables, "_load_case_stopping_tables", [{"energy": source}]),
+        (case_tables._case_stopping_tables, "_load_case_stopping_tables", [raw_stopping]),
         (
             case_tables._case_elastic_kwargs,
             "_load_case_elastic_kwargs",
@@ -165,13 +172,17 @@ def test_case_source_snapshots_survive_loader_replacement(monkeypatch):
             read(case)
             monkeypatch.setattr(case_tables, loader, refused)
         pins.seal()
+        monkeypatch.setattr(stopping, "prepare_sbethe_stopping_table", refused)
         source[:] = -1
+        stopping_source[:] = -1
 
         def read_all():
             with cpu_transport_worker_scope():
                 stop, elastic, radiative = (read(case) for read, _, _ in readers)
+                prepared = stopping.prepare_sbethe_stopping_tables(stop, 1)
+                assert prepared[0] is stop[0]
                 return (
-                    stop[0]["energy"],
+                    *prepared[0],
                     elastic["elastic_tables"][0][0]["energy"],
                     radiative["C"].incident_energy_keV,
                 )
@@ -179,8 +190,9 @@ def test_case_source_snapshots_survive_loader_replacement(monkeypatch):
         with ThreadPoolExecutor(max_workers=2) as pool:
             futures = [pool.submit(copy_context().run, read_all) for _ in range(2)]
             for future in futures:
-                for array in future.result(timeout=10):
-                    assert np.array_equal(array, np.arange(3.0))
+                expected = (*expected_logs, np.arange(3.0), np.arange(3.0))
+                for array, reference in zip(future.result(timeout=10), expected, strict=True):
+                    assert np.array_equal(array, reference)
                     assert not array.flags.writeable
         with cpu_transport_worker_scope():
             with pytest.raises(ReservationInvariantError, match=r"unprepared.*sbethe"):
