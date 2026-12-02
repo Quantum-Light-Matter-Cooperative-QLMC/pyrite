@@ -43,6 +43,13 @@ def _split(policy=POLICY, *, energy_bins=None):
     return {**_base(energy_bins=energy_bins), "cone_split": policy.to_dict()}
 
 
+def _fourier_split(n):
+    from pyrite.detectors import EnergyBins
+
+    bins = EnergyBins(cxr=np.arange(200.0, 3000.0, 40.0))
+    return {**_split(energy_bins=bins), "Ne": n, "Ne_brem": n, "line_quadrature": "bin-mean"}
+
+
 def _settings(n):
     return Precision(
         target_rse=0.01,
@@ -572,19 +579,17 @@ def test_split_provenance_reaches_spectrum_output_and_numerics():
 @pytest.mark.parametrize("shared", [False, True], ids=["strata", "shared-fourier"])
 def test_streamed_split_spectrum_matches_the_retained_path(shared, monkeypatch):
     """Blocks of 8 stream the same weighted spectra and provenance as one join."""
-    from pyrite.detectors import EnergyBins
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
     from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
     from pyrite.montecarlo.spectrum.cxr._bin_queue import SharedLineSink
     from pyrite.montecarlo.spectrum.cxr._cpu_reduce import numpy_backend
 
-    n = 24
-    energy_bins = None
+    case = {**_split(), "Ne": 24, "Ne_brem": 24}
     weighted_bindings = []
     if shared:
         if not numpy_backend():
             pytest.skip("shared Fourier queues require the NumPy backend")
-        energy_bins = EnergyBins(cxr=np.arange(200.0, 3000.0, 40.0))
+        case = _fourier_split(24)
         bind = SharedLineSink.bind
 
         def record_bind(sink, state, queues):
@@ -594,9 +599,6 @@ def test_streamed_split_spectrum_matches_the_retained_path(shared, monkeypatch):
 
         monkeypatch.setattr(SharedLineSink, "bind", record_bind)
 
-    case = {**_split(energy_bins=energy_bins), "Ne": n, "Ne_brem": n}
-    if shared:
-        case["line_quadrature"] = "bin-mean"
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConeSplitLowGainWarning)
         retained = runner._spectrum_case(case, runner._transport_case(case))
@@ -764,6 +766,100 @@ def test_sampled_mosaic_split_retries_a_nonzero_streamed_block(monkeypatch):
 
     assert attempts == [(0, 1000), (8, 1000), (8, 2000), (16, 1000)]
     _assert_same_streamed_split(retried, reference)
+
+
+@host_backend_only("shared Fourier queues require the NumPy backend")
+@pytest.mark.parametrize("streamed", [False, True], ids=["retained", "streamed"])
+def test_shared_strata_preserve_sampled_mosaic_realizations(monkeypatch, streamed):
+    from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
+    from pyrite.montecarlo.spectrum.cxr import _mosaic_sampled
+    from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
+
+    case = {
+        **_fourier_split(24),
+        "mosaic_mc_sampling": "history",
+        "mosaic_mc_fwhm_rad": np.deg2rad(3.5),
+        "mosaic_mc_nodes": 2,
+    }
+    realizations = []
+    draw = _mosaic_sampled.history_tilts
+
+    def record_draw(seed, ids, width, count):
+        tilts = draw(seed, ids, width, count)
+        realizations.append((ids.copy(), tilts))
+        return tilts
+
+    monkeypatch.setattr(_mosaic_sampled, "history_tilts", record_draw)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConeSplitLowGainWarning)
+        if not streamed:
+            frozen = runner._transport_case(case)
+        results, records = [], []
+        for shared in (False, True):
+            realizations.clear()
+            current = {**case, "_shared_strata_lines": shared}
+            result = (
+                run_case_streamed(current, 8, transport_core="per-electron")
+                if streamed
+                else runner._spectrum_case(current, frozen)
+            )
+            results.append(result)
+            records.append(realizations.copy())
+
+    reference, shared = results
+    assert reference["cone_split"]["copies"] > 0
+    assert shared["cone_split"] == reference["cone_split"]
+    assert records[0]
+    for (ref_ids, ref_tilts), (ids, tilts) in zip(*records, strict=True):
+        np.testing.assert_array_equal(ids, ref_ids)
+        np.testing.assert_array_equal(tilts, ref_tilts)
+    peak = float(np.max(reference["spec"]))
+    assert peak > 0
+    np.testing.assert_allclose(
+        shared["spec"], reference["spec"], rtol=0, atol=FOURIER_RESIDUAL_TOL * peak
+    )
+
+
+@host_backend_only("shared Fourier queues require the NumPy backend")
+def test_shared_strata_preserve_adaptive_uncertainty():
+    from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
+
+    settings = Precision(
+        target_rse=0.5,
+        min_histories=24,
+        max_histories=32,
+        observables=("cxr",),
+        batch_means_band_eV=(200.0, 3000.0),
+        max_history_share=1.0,
+        min_effective_histories=0.0,
+        max_variance_of_variance=1.0,
+        stability_checks=0,
+    )
+    case = {**_fourier_split(32), "adaptive_precision": settings.to_dict()}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConeSplitLowGainWarning)
+        results = []
+        for shared in (False, True):
+            current = {**case, "_shared_strata_lines": shared}
+            results.append(runner._spectrum_case(current, runner._transport_case(current)))
+
+    reference, shared = results
+    assert reference["cone_split"]["copies"] > 0
+    assert shared["cone_split"] == reference["cone_split"]
+    ref_sampling = without_wall_clock(reference["adaptive_sampling"])
+    sampling = without_wall_clock(shared["adaptive_sampling"])
+    ref_batches, batches = ref_sampling.pop("batch_means"), sampling.pop("batch_means")
+    assert sampling == ref_sampling
+    assert batches["n_batches"] == ref_batches["n_batches"] > 1
+    for slot in ("spec", "brem_wide"):
+        np.testing.assert_array_equal(batches[slot]["E_eV"], ref_batches[slot]["E_eV"])
+        peak = float(np.max(ref_batches[slot]["mean"]))
+        assert peak > 0
+        tolerance = FOURIER_RESIDUAL_TOL * peak if slot == "spec" else 0.0
+        for key in ("mean", "standard_error"):
+            np.testing.assert_allclose(
+                batches[slot][key], ref_batches[slot][key], rtol=0, atol=tolerance
+            )
 
 
 def test_independent_stopping_with_split_matches_fixed_pair_and_batch_means():
