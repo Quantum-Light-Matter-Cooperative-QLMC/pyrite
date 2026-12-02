@@ -1,0 +1,35 @@
+{
+  "issue": 1585,
+  "revision": "46c4381ab8a7709c971a61df2c6933401770962c",
+  "procedure": "frozen monitor batch (probe.py in ~/dev/pyrite-benches/1585-rocm-band/46c4381) on qlmc-ace Radeon 8060S, ROCm FP32 band scoring, FP64 transport, 3 MeV 1 mm W, 128 primaries, seed 11, band 100-30000 eV, 7298561 segment rows; generic chunked array path (brem._USE_JIT_BREM_REDUCTION = False, the pre-#1585 ROCm route) vs fused CuPy JIT band kernel, interleaved after one warm call per arm, 3 reps; stopping equivalence from checks/score_qualification_1567_1568.py",
+  "job": 16955,
+  "pytest": "tests/montecarlo/brem/test_brem_primary_band.py on ROCm FP32: 24 passed, 0 skipped",
+  "wall_s": {
+    "generic": [106.54343981994316, 106.36104786605574, 106.41508624097332],
+    "fused": [1.0269919160054997, 1.0178555990569293, 1.0417520030168816]
+  },
+  "speedup": [103.74, 104.50, 102.15],
+  "per_primary": {
+    "max_relative": 6.414174909875692e-08,
+    "max_peak_normalized": 2.8170123891299352e-08,
+    "sum_relative": 2.94346045014645e-08,
+    "zero_pattern_equal": true,
+    "nonzero_primaries": 128
+  },
+  "stopping": [
+    {"target_rse": 0.03, "identical_decisions": true, "realized": 128, "stop_reason": "max_electrons"},
+    {"target_rse": 0.1, "identical_decisions": true, "realized": 128, "stop_reason": "max_electrons"},
+    {"target_rse": 0.35, "identical_decisions": true, "realized": 128, "stop_reason": "max_electrons"},
+    {"target_rse": 0.5, "relaxed": "max_history_share 1, min_effective_histories 0, max_variance_of_variance 1, stability_checks 0", "identical_decisions": true, "realized": 81, "stop_reason": "converged"}
+  ],
+  "generic_stage_split_s": {
+    "fenced_wall": 112.6798529579537,
+    "bremslib_cells": 62.16041725385003,
+    "mean_transmission": 41.73475192906335,
+    "layer_depth": 2.043227865593508,
+    "dense_band_reduction_and_other": 6.406475008348934,
+    "escape_and_setup": 0.2703,
+    "chunks": 14805
+  },
+  "finding": "The CuPy JIT band kernel was gated to CUDA only; it uses the same primitives (shared memory, syncthreads, FP64 atomic_add) as the ROCm BremsLib reduction already in production and runs unchanged under HIP. ROCm FP32 per-primary band scoring drops from 106.4 s to 1.03 s per call (102-104x); CUDA RTX 5080 takes 0.51 s on the same case (#1567 job 16682). Per-primary vectors differ by <= 6.4e-8 relative (FP32 tree vs dense reduction order), the zero pattern is identical, and the adaptive stopping rule reaches identical decisions for all four policies in every rep. The #1567 angular-gather fallbacks were the opt-in NVRTC --fmad=false experiment, which rejects HIP and is not a production path."
+}

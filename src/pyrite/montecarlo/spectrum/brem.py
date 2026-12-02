@@ -388,7 +388,7 @@ def _brem_incident_state(T_keV):
     """Return incident momentum ``p/(m_e c)`` and beta for segment energies.
 
     These depend only on the emitting segment energy, not on photon energy or
-    composition element, so the CUDA reduction path computes them once per
+    composition element, so the GPU (CUDA/ROCm) reduction path computes them once per
     spectrum instead of once per ``(segment, energy-block, element)``.
     """
     T = xp.asarray(T_keV, dtype=REAL)
@@ -400,7 +400,7 @@ def _brem_incident_state(T_keV):
 def _brem_incident_prefactor_core(L_ang, p_i, beta_i, Z, density_cm3):
     """Energy-independent part of ``n L dsigma/dk`` for one element.
 
-    The remaining CUDA-cell work depends on the final-state momentum/beta and
+    The remaining GPU-cell work depends on the final-state momentum/beta and
     therefore still depends on photon energy. Hoisting this factor removes the
     incident-side Elwert exponential and ``1/p_i**2`` work from every energy
     block while preserving the Bethe-Heitler + Elwert expression algebraically.
@@ -831,7 +831,7 @@ def _jit_reduction_enabled() -> bool:
 
 
 def _fused_band_launch(band_q, host_weights):
-    """Band weights and node range for the fused CUDA band kernel.
+    """Band weights and node range for the fused GPU band kernel.
 
     Trailing zero-weight nodes add exact zeros; ending each row at the last
     weighted node keeps every thread's node stride, so each row's sum is
@@ -920,7 +920,7 @@ def mc_brem_spectrum(
         given, the call instead returns each of the ``Ne`` electrons' own
         in-band integral ``sum_E q_E dN_e/dE dOmega`` (photons per sr), whose
         mean over electrons is the band integral of the returned density. It
-        uses fused CUDA FP32 cells/photon partials and FP64 primary sums for staged BremsLib
+        uses fused GPU (CUDA/ROCm) FP32 cells/photon partials and FP64 primary sums for staged BremsLib
         elements. Other backends/models retain the chunked path. Reduction
         order differs at floating-point rounding level.
     photon_block
@@ -1065,12 +1065,8 @@ def mc_brem_spectrum(
         totals = ordered_bincount(row_electron, row_band, minlength=int(Ne))
         return _to_cpu(totals.astype(_BAND_PRIMARY_DTYPE) / (4.0 * np.pi))
 
-    fused_band = (
-        per_electron
-        and _use_bremslib_jit
-        and BACKEND.name == "cuda"
-        and len(bremslib_staged) == len(comp)
-    )
+    # CuPy JIT band kernel; the backend/FP32 gate is _jit_reduction_enabled (#939, #1585).
+    fused_band = per_electron and _use_bremslib_jit and len(bremslib_staged) == len(comp)
     band_launch = _fused_band_launch(band_q, electron_band_weights) if fused_band else None
     if fused_band or (not per_electron and _use_jit):
         from .brem_jit_kernel import (

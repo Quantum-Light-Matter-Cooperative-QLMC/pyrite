@@ -1,4 +1,4 @@
-"""CUDA per-primary band scoring, without segment × photon matrices.
+"""CuPy JIT (CUDA/ROCm) per-primary band scoring, without segment × photon matrices.
 
 Cell physics and per-row photon quadrature use FP32; original-ID primary
 accumulation uses FP64. Reduction order differs from the portable FP32 GEMV.
@@ -248,7 +248,7 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
         args,
         shared_mem=n_threads * np.dtype(ROW_ACCUMULATION_DTYPE).itemsize,
     )
-    # Match the atomic value type to the output (CUDA atomicAdd overload).
+    # Match the atomic value type to the output (atomicAdd overload).
     values = row_sum.astype(out.dtype, copy=False)
     cells = n_rows * n_bands
     _group_rows(
