@@ -9,6 +9,7 @@ allocation size. Grow physical host output from emitted rows instead of reservin
 from __future__ import annotations
 
 from contextlib import contextmanager
+from functools import lru_cache
 from pathlib import Path
 from typing import Any
 
@@ -40,34 +41,48 @@ _CGROUP_ROOT = "/sys/fs/cgroup"
 _PROC_SELF_CGROUP = "/proc/self/cgroup"
 
 
+@lru_cache(maxsize=8)
+def _cgroup_candidate_dirs(root: str, membership: str) -> tuple[tuple[Path, str], ...]:
+    """Root and ancestors of this cgroup with their ``memory.max`` paths, cached.
+
+    The topology walk is pure-Python ``pathlib`` work that dominated each
+    headroom sample, and threaded admission samples headroom on every claim.
+    Only the topology is cached: limits and usage are re-read every call.
+    """
+    top = Path(root)
+    # Most containerized/HPC processes see their current cgroup mounted at
+    # /sys/fs/cgroup; on other hosts the /proc/self/cgroup suffix is visible.
+    bases = [top]
+    for line in membership.splitlines():
+        if line.startswith("0::"):
+            child = top / line.split("::", 1)[1].lstrip("/")
+            if child.is_dir():
+                bases.insert(0, child)
+    candidate_dirs = set()
+    for base in bases:
+        current = base
+        while current == top or top in current.parents:
+            candidate_dirs.add(current)
+            if current == top:
+                break
+            current = current.parent
+    return tuple((folder, str(folder / "memory.max")) for folder in candidate_dirs)
+
+
 def _cgroup_limits() -> list[tuple[int, Path]]:
     """``(memory.max, folder)`` for each limited visible cgroup v2 ancestor."""
     root = Path(_CGROUP_ROOT)
     if not root.exists():
         return []
-    # Most containerized/HPC processes see their current cgroup mounted at
-    # /sys/fs/cgroup; on other hosts the /proc/self/cgroup suffix is visible.
-    bases = [root]
     try:
-        for line in Path(_PROC_SELF_CGROUP).read_text().splitlines():
-            if line.startswith("0::"):
-                child = root / line.split("::", 1)[1].lstrip("/")
-                if child.is_dir():
-                    bases.insert(0, child)
+        membership = Path(_PROC_SELF_CGROUP).read_text()
     except OSError:
-        pass
-    candidate_dirs = set()
-    for base in bases:
-        current = base
-        while current == root or root in current.parents:
-            candidate_dirs.add(current)
-            if current == root:
-                break
-            current = current.parent
+        membership = ""
     limits = []
-    for folder in candidate_dirs:
+    for folder, max_file in _cgroup_candidate_dirs(str(root), membership):
         try:
-            raw = (folder / "memory.max").read_text().strip()
+            with open(max_file) as handle:
+                raw = handle.read().strip()
             if raw != "max":
                 limits.append((int(raw), folder))
         except (OSError, ValueError):

@@ -56,6 +56,11 @@ class HostReservationLedger:
     other reservations and this token's existing claims from fresh headroom:
     claims may include uncommitted pages and RSS cannot identify them. This
     can double-count resident bytes, but cannot credit them prematurely.
+    The fresh sample is taken *before* the lock: it is several file reads,
+    and holding the lock across them serialized workers. A sample that
+    predates a concurrent claim cannot over-admit, because that claim's
+    token capacity (or this token's claimed bytes) is subtracted under the
+    lock regardless of whether its pages are resident yet.
 
     This is an application bound, not an enforced OS allocation limit. It
     assumes a single run lease and a complete allocation inventory, both
@@ -111,9 +116,10 @@ class HostReservationLedger:
         """Admit one whole task envelope before submit, or raise without waiting."""
         self._require_coordinator()
         size = _bytes(size)
+        headroom = _bytes(self._headroom())
         with self._lock:
             self._require_open()
-            available = max(0, min(self._budget, _bytes(self._headroom())) - self._reserved)
+            available = max(0, min(self._budget, headroom) - self._reserved)
             if size > available:
                 raise HostMemoryResourceError(phase, size, available)
             token = self._new_token(size, phase, self._next_id)
@@ -122,6 +128,7 @@ class HostReservationLedger:
 
     def _claim(self, token: HostReservation, size: int, phase: str) -> HostAllocationClaim:
         size = _bytes(size)
+        headroom = _bytes(self._headroom())
         with self._lock:
             self._require_open()
             if self._tokens.get(token.id) is not token:
@@ -131,7 +138,7 @@ class HostReservationLedger:
             other = self._reserved - token.capacity_bytes
             available = max(
                 0,
-                min(token.capacity_bytes, _bytes(self._headroom()) - other) - token._claimed,
+                min(token.capacity_bytes, headroom - other) - token._claimed,
             )
             if size > available:
                 raise HostMemoryResourceError(phase, size, available)

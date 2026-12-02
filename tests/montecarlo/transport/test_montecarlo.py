@@ -781,6 +781,18 @@ def test_cgroup_headroom_does_not_count_reclaimable_page_cache(monkeypatch, tmp_
     assert host_memory._cgroup_headroom_bytes() == 101 * _GIB
 
 
+def test_cgroup_limits_are_reread_after_topology_is_cached(monkeypatch, tmp_path):
+    """Only the ancestor walk is cached; a lowered memory.max applies at once."""
+    from pyrite.montecarlo.transport import host_memory
+
+    _fake_cgroup(monkeypatch, tmp_path, 120 * _GIB)
+    assert host_memory._cgroup_limit_bytes() == 120 * _GIB
+    (tmp_path / "cgroup" / "job" / "memory.max").write_text(f"{60 * _GIB}\n")
+    assert host_memory._cgroup_limit_bytes() == 60 * _GIB
+    (tmp_path / "cgroup" / "memory.max").write_text(f"{30 * _GIB}\n")
+    assert host_memory._cgroup_limit_bytes() == 30 * _GIB
+
+
 def test_mem_worker_cap_unlimited_cgroup_keeps_host_figures(monkeypatch, tmp_path):
     runner = _fake_cgroup(monkeypatch, tmp_path, "max")
     expected = min(480 * _GIB // 1_000_000, int(500 * _GIB // 1_000_000 * 0.9)) // 6_144
