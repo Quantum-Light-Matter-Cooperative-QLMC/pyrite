@@ -36,7 +36,6 @@ import argparse
 import json
 from dataclasses import replace
 from pathlib import Path
-from statistics import median
 from time import perf_counter
 
 import numpy as np
@@ -160,14 +159,27 @@ def measure(backend, call):
 
 
 def summarize(pairs):
-    times = [t for pair in pairs for t in pair]
+    """Spread of one stage's warm calls.
+
+    ``resolves_5pct`` (strict) needs the whole min-max range under 5% of the
+    median. ``resolves_5pct_se`` asks whether two equal-size runs could tell
+    a 5% shift from noise: twice the standard error of a difference of two
+    medians, 2 * sqrt(2) * 1.2533 * sd / sqrt(n), relative to the median.
+    """
+    times = np.array([t for pair in pairs for t in pair])
     ratios = [a / b for a, b in pairs]
-    mid = median(times)
+    mid = float(np.median(times))
+    rel_sd = float(times.std(ddof=1) / mid) if times.size > 1 else float("nan")
+    rel_se_diff = 2.0 * np.sqrt(2.0) * 1.2533 * rel_sd / np.sqrt(times.size)
     return dict(
-        median_s=mid, min_s=min(times), max_s=max(times),
-        relative_range=(max(times) - min(times)) / mid,
+        median_s=mid, min_s=float(times.min()), max_s=float(times.max()), calls=int(times.size),
+        relative_range=float((times.max() - times.min()) / mid),
+        relative_sd=rel_sd,
+        relative_mad=float(np.median(np.abs(times - mid)) / mid),
+        two_se_of_median_difference=float(rel_se_diff),
         pair_ratio_max_dev=max(abs(r - 1.0) for r in ratios),
-        resolves_5pct=bool((max(times) - min(times)) / mid < 0.05),
+        resolves_5pct=bool((times.max() - times.min()) / mid < 0.05),
+        resolves_5pct_se=bool(rel_se_diff < 0.05),
     )  # fmt: skip
 
 
