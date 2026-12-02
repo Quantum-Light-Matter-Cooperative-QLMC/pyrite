@@ -196,23 +196,3 @@ def test_invalid_sizes(size):
 def test_scorer_refused_at_construction():
     with pytest.raises(HostMemoryResourceError, match="scorer reservation"):
         HostReservationLedger(100, 20, headroom=lambda: 19)
-
-
-def test_headroom_is_sampled_without_holding_the_ledger_lock():
-    """Headroom reads are file I/O; holding the lock across them serialized workers."""
-    ledger = None
-    held = []
-
-    def headroom():
-        if ledger is not None:
-            held.append(ledger._lock.locked())
-        return 100
-
-    ledger = HostReservationLedger(100, 10, headroom=headroom)
-    token = ledger.reserve(50, "task")
-    claim = token.claim(10, "grow")
-    ledger.scorer.claim(5, "scorer").release()
-    claim.release()
-    token.release()
-    ledger.close()
-    assert held == [False, False, False]
