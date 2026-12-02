@@ -59,6 +59,7 @@ from ._characteristic_profiles import (
 )
 from ._characteristic_profiles import _lorentzian_bin_weights as _lorentzian_bin_weights
 from ._escape_pruning import score_characteristic_groups
+from ._ordered_bincount import ordered_bincount
 from .cxr import (
     _clip_segments_to_cutoff,
     _observation_direction,
@@ -847,7 +848,7 @@ def _accumulate_line_yields(
             else:
                 ids, mass, totals = history_band
                 row_mass = xp.sum(weighted * mass[None, lines], axis=1, dtype=xp.float64)
-                xp.add.at(totals, ids[sl], row_mass)
+                totals += ordered_bincount(ids[sl], row_mass, minlength=totals.size)
     return line_yields
 
 
