@@ -76,6 +76,7 @@ run through the collector.
 | `adaptive_block_size_1252.py` | Adaptive-sampling block size (#1252): one `cleo_sub` profile case per process at a chosen transport-chunk floor through the production serial CUDA path; synchronized per-block simulate/measure, join and spectrum splits, CUDA-event kernel time, pool and whole-card VRAM peaks by phase, host peak RSS, realized electrons and stop reason; saves per-electron stopping values and replays the stopping rule for other block sizes (`replay`). Wrapper `adaptive_block_size_1252.sbatch`. Summary of the RTX 5080 matrix and CPU stopping replays: `adaptive_block_size_1252_results.json`. Engineering evidence, no physics-validation claim. |
 | `brem_band_profile_1567.py` | Matched BremsLib band-scoring phase profiles for a production case. |
 | `brem_band_stages_1567.py` | Fenced stage times, NVTX capture and skippable-cell census of CUDA FP32 BremsLib band scoring. |
+| `brem_band_absorption_1589.py` | Kernel-faithful exact-zero transmission census, per-edge omitted yield, and exact absorption-rejection A/B for CUDA FP32 BremsLib band scoring. |
 | `score_qualification_1567_1568.py` | Paired frozen-input BremsLib batch and additive escape-pruning comparisons with numerical and timing diagnostics. |
 | `escape_pruning_profile_1568.py` | Runs the paired pruning sweep on one retained production trajectory and its native grid. |
 | `absorption_pruning_production_1568.py` | Scores one production case with and without the public `absorption_pruning` record, joined and live-streamed, with continuum and absorption-edge band errors. |
@@ -484,6 +485,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `cxr_selection_profile_1200.py` | Remote GPU or CPU; one warm-up plus one selection per arm and pass (Si ~0.5 min, layered ~3 min per GPU selection) | Pinned catalog/tables; trusted private trajectory pickle | Measurement record (no gate) |
 | `brem_band_profile_1567.py` | Remote GPU; workload-dependent | Configured case and tables | Measurement record (no gate) |
 | `brem_band_stages_1567.py` | Remote CUDA GPU; workload-dependent | Frozen-batch fixture | Measurement record (no gate) |
+| `brem_band_absorption_1589.py` | Remote CUDA GPU; workload-dependent | Frozen-batch fixture | Measurement record (no gate) |
 | `score_qualification_1567_1568.py` | Workload-dependent; use remote for GPU sweeps | Frozen-input fixture | Measurement record (no gate) |
 | `escape_pruning_profile_1568.py` | Remote GPU for thick targets; one transport plus warm paired scores | Pinned catalog/tables | Measurement record (no gate) |
 | `absorption_pruning_production_1568.py` | Remote GPU for thick targets; one joined transport, warm paired spectra, two streamed transports | Pinned catalog/tables | Measurement record (no gate) |

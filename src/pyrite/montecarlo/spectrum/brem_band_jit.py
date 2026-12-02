@@ -13,14 +13,92 @@ import numpy as np
 
 from .._cupy_jit import jit
 from .brem_jit_kernel import (
+    F32_1E3,
+    F32_MC2_EV,
+    F32_ONE,
+    F32_ZERO,
     U32_TWO,
     U32_ZERO,
-    _bremslib_or_fallback_weighted_scalar,
+    _bremslib_scaled_scalar,
+    _eedl_or_bh_weighted_scalar,
     _transmission_scalar,
 )
 
 ROW_ACCUMULATION_DTYPE = np.float32
 _ACCUM_REAL = np.float64
+# Exact absorption rejection (#1589): cells whose FP32 transmission is exactly
+# zero skip the cross section. Bitwise equal to evaluating them while the cross
+# section is finite (0 * inf would be NaN); ``True`` restores full evaluation
+# for A/B measurements and regression tests.
+_EVALUATE_ABSORBED = False
+
+
+@jit.rawkernel(device=True)
+def _band_cell_scalar(
+    incident_energy_keV,
+    photon_energy_eV,
+    k_index,
+    line_id,
+    incident_momentum,
+    bethe_heitler_prefactor,
+    eedl_weight,
+    eedl_lower_panel,
+    eedl_panel_fraction,
+    eedl_available,
+    panel_probability,
+    bremslib_weight,
+    bremslib_lower_top,
+    bremslib_upper_top,
+    bremslib_energy_fraction,
+    bremslib_available,
+    bremslib_lower_values,
+    bremslib_upper_values,
+    nominal_ratio,
+    n_energies,
+    atomic_number,
+    plasma_eV,
+    dielectric_scale_squared,
+):
+    """``_bremslib_or_fallback_weighted_scalar`` with a per-row dielectric scale.
+
+    The row's squared Ter--Mikaelian scale ``((1 + T/mc^2) * plasma_eV)**2`` is
+    computed once before the node loop. With the scale inside the loop body,
+    NVRTC may contract ``k**2 + scale*scale`` into an FMA or not, depending on
+    whether it hoists the product, so exact absorption rejection (#1589)
+    changed low-``k`` cells by one ulp. A precomputed square keeps one
+    rounding for every launch configuration, matching the hoisted product.
+
+    Validation: bremslib-angular-model, dielectric-suppression
+    """
+    if bremslib_available > F32_ZERO:
+        if photon_energy_eV <= F32_ZERO or photon_energy_eV > incident_energy_keV * F32_1E3:
+            return F32_ZERO
+        reduced = photon_energy_eV / (incident_energy_keV * F32_1E3)
+        lower = _bremslib_scaled_scalar(
+            reduced, bremslib_lower_top, line_id, bremslib_lower_values, nominal_ratio
+        )
+        upper = _bremslib_scaled_scalar(
+            reduced, bremslib_upper_top, line_id, bremslib_upper_values, nominal_ratio
+        )
+        scaled = lower + bremslib_energy_fraction * (upper - lower)
+        if plasma_eV > F32_ZERO:
+            k2 = photon_energy_eV * photon_energy_eV
+            scaled = scaled * (k2 / (k2 + dielectric_scale_squared))
+        return bremslib_weight * scaled / photon_energy_eV
+    return _eedl_or_bh_weighted_scalar(
+        incident_energy_keV,
+        photon_energy_eV,
+        k_index,
+        incident_momentum,
+        bethe_heitler_prefactor,
+        eedl_weight,
+        eedl_lower_panel,
+        eedl_panel_fraction,
+        eedl_available,
+        panel_probability,
+        n_energies,
+        atomic_number,
+    )
 
 
 def _bremslib_band_template(
@@ -55,46 +133,58 @@ def _bremslib_band_template(
 ):
     """One block per escaped row; configurable photon/shared reduction dtype.
 
-    Validation: bremslib-angular-model
+    Validation: bremslib-angular-model, dielectric-suppression
     """
     line_id = jit.blockIdx.x
     band = jit.blockIdx.y
     thread_idx = jit.threadIdx.x
     n_threads = jit.blockDim.x
     spectrum_sum = _ACCUM_REAL(0.0)
+    dielectric_scale_squared = F32_ZERO
+    if plasma_eV > F32_ZERO:
+        dielectric_scale = (
+            F32_ONE + kinetic_energies_keV[line_id] * F32_1E3 / F32_MC2_EV
+        ) * plasma_eV
+        dielectric_scale_squared = dielectric_scale * dielectric_scale
     energy_index = band_offsets[band] + thread_idx
     while energy_index < band_offsets[band + 1]:
         photon_eV = energies_eV[energy_index]
-        weighted_cross_section = _bremslib_or_fallback_weighted_scalar(
-            kinetic_energies_keV[line_id],
-            photon_eV,
-            energy_index,
-            line_id,
-            incident_momenta[line_id],
-            bethe_heitler_prefactor[line_id],
-            eedl_weight[line_id],
-            eedl_lower_panel[line_id],
-            eedl_panel_fraction[line_id],
-            eedl_available[line_id],
-            panel_probability,
-            bremslib_weight[line_id],
-            bremslib_lower_top[line_id],
-            bremslib_upper_top[line_id],
-            bremslib_energy_fraction[line_id],
-            bremslib_available[line_id],
-            bremslib_lower_values,
-            bremslib_upper_values,
-            nominal_ratio,
-            n_energies,
-            atomic_number,
-            plasma_eV,
-        )
         transmission = _transmission_scalar(
             path_flat, mu_flat, line_id, energy_index, n_layers, n_energies
         )
-        spectrum_sum += _ACCUM_REAL(weighted_cross_section * transmission) * _ACCUM_REAL(
-            band_weights[energy_index]
-        )
+        # With a finite cross section, a zero transmission makes the cell an
+        # exact signed zero, which never changes ``spectrum_sum`` (it starts at
+        # +0); skip its cross section. A non-finite table value in such a cell
+        # no longer poisons the row (inf * 0 = NaN) once skipped.
+        if _EVALUATE_ABSORBED or transmission != F32_ZERO:
+            weighted_cross_section = _band_cell_scalar(
+                kinetic_energies_keV[line_id],
+                photon_eV,
+                energy_index,
+                line_id,
+                incident_momenta[line_id],
+                bethe_heitler_prefactor[line_id],
+                eedl_weight[line_id],
+                eedl_lower_panel[line_id],
+                eedl_panel_fraction[line_id],
+                eedl_available[line_id],
+                panel_probability,
+                bremslib_weight[line_id],
+                bremslib_lower_top[line_id],
+                bremslib_upper_top[line_id],
+                bremslib_energy_fraction[line_id],
+                bremslib_available[line_id],
+                bremslib_lower_values,
+                bremslib_upper_values,
+                nominal_ratio,
+                n_energies,
+                atomic_number,
+                plasma_eV,
+                dielectric_scale_squared,
+            )
+            spectrum_sum += _ACCUM_REAL(weighted_cross_section * transmission) * _ACCUM_REAL(
+                band_weights[energy_index]
+            )
         energy_index += n_threads
 
     shared = jit.shared_memory(_ACCUM_REAL, None)
@@ -111,8 +201,12 @@ def _bremslib_band_template(
 
 
 @cache
-def _band_kernel(dtype):
-    namespace = dict(_bremslib_band_template.__globals__, _ACCUM_REAL=dtype)
+def _band_kernel(dtype, evaluate_absorbed=False):
+    namespace = dict(
+        _bremslib_band_template.__globals__,
+        _ACCUM_REAL=dtype,
+        _EVALUATE_ABSORBED=bool(evaluate_absorbed),
+    )
     template = FunctionType(
         _bremslib_band_template.__code__,
         namespace,
@@ -148,7 +242,7 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
     n_bands = int(offsets.size) - 1
     row_sum = xp.empty(n_rows * n_bands, dtype=ROW_ACCUMULATION_DTYPE)
     args = (*arguments[:19], row_sum, band_weights, offsets, np.uint32(n_bands), *arguments[20:])
-    _band_kernel(ROW_ACCUMULATION_DTYPE)(
+    _band_kernel(ROW_ACCUMULATION_DTYPE, _EVALUATE_ABSORBED)(
         (n_rows, n_bands),
         (n_threads,),
         args,

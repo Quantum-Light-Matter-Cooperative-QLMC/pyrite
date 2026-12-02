@@ -236,3 +236,69 @@ def test_band_trailing_zero_nodes_are_skipped_bitwise(monkeypatch, table, tail):
     assert np.any(candidate)
     # Row sums are bitwise equal; the FP64 per-primary atomics are unordered.
     np.testing.assert_allclose(candidate, reference, rtol=1e-12, atol=0.0)
+
+
+@pytest.mark.parametrize("plasma", [0.0, 2000.0])
+def test_band_zero_transmission_cells_are_skipped_bitwise(monkeypatch, table, plasma):
+    """Skipping exactly absorbed cells keeps FP32 row sums bitwise (#1589).
+
+    A 100 um W absorber drives the FP32 escape factor of soft, deep cells to
+    exact zero (optical depth > 110, beyond FP32 ``expf`` underflow) while
+    hard or shallow cells still escape, so both kernel branches run. Half the
+    rows sit within 0.2 um of the surface so soft cells also escape. The large
+    plasma energy stands in for the multi-MeV dielectric scale of production W
+    (the synthetic table stops near 200 keV): there an unhoisted
+    ``k**2 + scale**2`` FMA changed escaping soft cells by one ulp.
+    """
+    if BACKEND.name != "cuda" or np.dtype(REAL) != np.dtype(np.float32):
+        pytest.skip("fused band kernel is CUDA FP32 only")
+    from pyrite.montecarlo.spectrum import brem_band_jit
+
+    thickness = 1.0e6
+    segments = _segments(n=257, n_electrons=7, thickness=thickness)
+    segments["layer"] = np.zeros(257, dtype=int)
+    segments["r_mid"][::2, 2] *= 2e-3
+    grid = np.geomspace(100.0, 190000.0, 496)
+    kwargs = dict(
+        composition=[("C", 0.1)],
+        cross_section_model="bremslib",
+        bremslib_tables={"C": table},
+        electron_band_weights=np.gradient(grid),
+        layers=[(0.0, thickness, [("W", 0.0632)])],
+        dielectric_plasma_eV=plasma,
+        electron_limit=7,
+    )
+    monkeypatch.setattr(brem, "_USE_JIT_BREM_REDUCTION", True)
+    original = brem_band_jit.run_bremslib_band_kernel
+    absorbed = []
+
+    def launch(arguments, band_weights, row_electron, out, n_threads):
+        xp = brem_band_jit.xp
+        n_layers, n_energies = int(arguments[24]), int(arguments[9].size)
+        paths = arguments[7].reshape(-1, 2, n_layers).astype(np.float64)
+        mu = arguments[8].reshape(n_layers, n_energies).astype(np.float64)
+        tau = xp.minimum(paths[:, 0, :] @ mu, paths[:, 1, :] @ mu)
+        absorbed.append((int((tau > 110.0).sum()), int(tau.size)))
+        return original(arguments, band_weights, row_electron, out, n_threads)
+
+    group_rows = brem_band_jit._group_rows
+    row_sums = []
+
+    def grouped(grid_dim, block_dim, args):
+        row_sums.append(brem_band_jit.xp.asnumpy(args[0]).copy())
+        return group_rows(grid_dim, block_dim, args)
+
+    monkeypatch.setattr(brem_band_jit, "run_bremslib_band_kernel", launch)
+    monkeypatch.setattr(brem_band_jit, "_group_rows", grouped)
+    monkeypatch.setattr(brem_band_jit, "_EVALUATE_ABSORBED", True)
+    reference = brem.mc_brem_spectrum(segments, grid, **kwargs)
+    reference_rows, row_sums[:] = list(row_sums), []
+    monkeypatch.setattr(brem_band_jit, "_EVALUATE_ABSORBED", False)
+    candidate = brem.mc_brem_spectrum(segments, grid, **kwargs)
+    assert absorbed and all(0 < zero < cells for zero, cells in absorbed)
+    assert np.all(np.isfinite(reference)) and np.any(reference)
+    # Row sums are bitwise equal; the FP64 per-primary atomics are unordered.
+    assert len(row_sums) == len(reference_rows) > 0
+    for rows, expected in zip(row_sums, reference_rows, strict=True):
+        np.testing.assert_array_equal(rows, expected)
+    np.testing.assert_allclose(candidate, reference, rtol=1e-12, atol=0.0)

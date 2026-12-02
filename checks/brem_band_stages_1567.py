@@ -107,11 +107,16 @@ def _instrumented(wrap):
             stack.enter_context(
                 patch.object(owner, attribute, wrap(label, getattr(owner, attribute)))
             )
-        # _band_kernel is a cached factory; wrap the kernel it returns.
+        # _band_kernel is a cached factory (dtype, evaluate_absorbed); wrap the
+        # kernel it returns.
         band = _module("pyrite.montecarlo.spectrum.brem_band_jit")
         factory = band._band_kernel
         stack.enter_context(
-            patch.object(band, "_band_kernel", lambda dtype: wrap("band_kernel", factory(dtype)))
+            patch.object(
+                band,
+                "_band_kernel",
+                lambda *args: wrap("band_kernel", factory(*args)),
+            )
         )
         yield
 
