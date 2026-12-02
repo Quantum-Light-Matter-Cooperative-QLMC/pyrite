@@ -100,11 +100,14 @@ def _range_max(values):
     return out
 
 
-def cell_envelope(staged, T_keV, cos_theta, weight, k_eV):
+def cell_envelope(staged, T_keV, cos_theta, weight, k_eV, coarsen=(1, 1)):
     """``sum_c 1[k <= T+_c] vbar_c(k) sum_{p in c} w_p`` for one staged element [mb/sr].
 
     ``weight`` is the depth-weighted path weight per piece. Cells are the
-    scorer's own brackets (``_angular_brackets``), never a re-binning.
+    scorer's own brackets (``_angular_brackets``), never a re-binning;
+    ``coarsen = (R, A)`` merges ``R`` incident rows by ``A`` angle cells into
+    one super-cell whose node maximum spans every bracket its pieces read
+    (rows ``r0 .. r0 + R``, angles ``a0 .. a0 + A``): fewer cells, looser bound.
 
     Validation: absorption-pruning-escape-bound
     """
@@ -112,18 +115,22 @@ def cell_envelope(staged, T_keV, cos_theta, weight, k_eV):
 
     _, _, row, _, cell, _ = _angular_brackets(staged, T_keV, cos_theta)
     values = _host(staged.scaled_ddcs_mb_sr).astype(np.float64)  # (rows, angles, k/T nodes)
-    n_angles = values.shape[1]
-    key = _host(row).astype(np.int64) * n_angles + _host(cell).astype(np.int64)
+    n_rows, n_angles = values.shape[:2]
+    R, A = coarsen
+    super_angles = -(-n_angles // A)
+    key = (_host(row).astype(np.int64) // R) * super_angles + _host(cell).astype(np.int64) // A
     order = np.argsort(key, kind="stable")
     cells, first = np.unique(key[order], return_index=True)
     T_eV = _host(T_keV).astype(np.float64)[order] * 1e3
     w_sum = np.add.reduceat(_host(weight).astype(np.float64)[order], first)
     t_min = np.minimum.reduceat(T_eV, first)
     t_max = np.maximum.reduceat(T_eV, first)
-    r, a = cells // n_angles, cells % n_angles
-    corners = np.maximum.reduce(
-        [values[r, a], values[r + 1, a], values[r, a + 1], values[r + 1, a + 1]]
-    )
+    r, a = (cells // super_angles) * R, (cells % super_angles) * A
+    corners = np.zeros((cells.size, values.shape[2]))
+    for dr in range(R + 1):
+        for da in range(A + 1):
+            rr, aa = np.minimum(r + dr, n_rows - 1), np.minimum(a + da, n_angles - 1)
+            corners = np.maximum(corners, values[rr, aa])
     inner = _host(staged.nominal_reduced_energy).astype(np.float64)[1:-1]
     top = corners.shape[1] - 1
     lo = np.searchsorted(inner, k_eV[None, :] / t_max[:, None], side="right")
@@ -136,7 +143,7 @@ def cell_envelope(staged, T_keV, cos_theta, weight, k_eV):
 
 
 @contextmanager
-def cell_certificate(stats):
+def cell_certificate(stats, coarsen=(1, 1)):
     """Replace exact rescoring of the (depth-weighted, dropped) pieces by the cell envelope.
 
     Use inside :func:`dropped_unattenuated` with ``depth_weighted=True``.
@@ -170,7 +177,7 @@ def cell_certificate(stats):
         out = np.zeros_like(k)
         for el, density in comp if int(seg_E.size) else ():
             table = staged[el]
-            mb_sr, cells = cell_envelope(table, seg_E, cos_theta, seg_L, k)
+            mb_sr, cells = cell_envelope(table, seg_E, cos_theta, seg_L, k, coarsen)
             stats["cells"] += cells
             Z = float(table.table.atomic_number)
             # cm^2/eV/sr with the path in angstrom -> cm and atoms/A^3 -> atoms/cm^3.
@@ -220,8 +227,8 @@ def depth_scope(stats):
 
 
 @contextmanager
-def cell_scope(stats):
-    with dropped_unattenuated(depth_weighted=True), cell_certificate(stats):
+def cell_scope(stats, coarsen=(1, 1)):
+    with dropped_unattenuated(depth_weighted=True), cell_certificate(stats, coarsen):
         yield
 
 
@@ -351,6 +358,12 @@ def main():
     parser.add_argument("--photon-block", type=int, default=512)
     parser.add_argument("--reps", type=int, default=2)
     parser.add_argument(
+        "--cell-coarsen",
+        action="append",
+        metavar="RxA",
+        help="extra coarse cell-certificate pass merging R rows x A angle cells; repeatable",
+    )
+    parser.add_argument(
         "--mc-variance",
         action="store_true",
         help="per-band Monte Carlo relative standard error from per-electron band integrals",
@@ -411,6 +424,24 @@ def main():
             else None,
             "compare_cell": compare(analog, pruned, cell, unattenuated, weights, bands),
         }
+        row["coarse_cells"] = {}
+        for spec in args.cell_coarsen or ():
+            factors = tuple(int(v) for v in spec.lower().split("x"))
+            stats = {"calls": 0, "fallback_calls": 0, "pieces": 0, "cells": 0, "seconds": 0.0}
+            coarse, coarse_seconds, _cert = _score(
+                fixture, policy, lambda factors=factors, stats=stats: cell_scope(stats, factors)
+            )
+            positive = weighted > 0
+            row["coarse_cells"][spec] = {
+                "stats": stats,
+                "pass_seconds": coarse_seconds,
+                "envelope_over_depth_scorer_time": _ratio(stats["seconds"], depth_stats["seconds"]),
+                "below_depth_over_peak": float(np.max(weighted - coarse) / float(analog.max())),
+                "over_depth_median": float(np.median(coarse[positive] / weighted[positive]))
+                if positive.any()
+                else None,
+                "compare": compare(analog, pruned, coarse, unattenuated, weights, bands),
+            }
         if args.mc_variance:
             row["band_over_mc_error"] = band_over_mc_error(row, report["mc_variance"])
         report["thresholds"].append(row)
