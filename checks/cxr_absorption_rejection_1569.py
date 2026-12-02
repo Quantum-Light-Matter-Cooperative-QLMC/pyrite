@@ -208,9 +208,20 @@ def main():
     stats_before = dict(STATS)
     _, compact_values = _timed_score(xp, score, compacted)
     host = xp.asnumpy if xp.__name__ == "cupy" else np.asarray
+    _, late_again = _timed_score(xp, score, late)
     report["compaction_rows"] = {k: STATS[k] - stats_before[k] for k in STATS}
+    late_host, peak = host(late_values), float(np.max(np.abs(host(late_values)))) or 1.0
     report["compaction_bit_identical_to_late"] = bool(
-        np.array_equal(host(compact_values), host(late_values))
+        np.array_equal(host(compact_values), late_host)
+    )
+    # GPU atomic line reductions are not run-to-run deterministic: compare against
+    # the late arm's own repeat, peak-normalized.
+    report["late_repeat_bit_identical"] = bool(np.array_equal(host(late_again), late_host))
+    report["late_repeat_max_abs_over_peak"] = float(
+        np.max(np.abs(host(late_again) - late_host)) / peak
+    )
+    report["compaction_max_abs_over_peak"] = float(
+        np.max(np.abs(host(compact_values) - late_host)) / peak
     )
     analog, pruned, compact = [], [], []
     for rep in range(args.reps):
