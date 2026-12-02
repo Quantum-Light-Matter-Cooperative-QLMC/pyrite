@@ -246,7 +246,7 @@ def test_cubin_payload_strips_cupy_cache_prefix_and_extract_reports_missing_tool
     (cache / "other.cubin").write_bytes(b"0" * 32 + b"\x7fELF other")
     monkeypatch.setattr(binaries, "find_tool", lambda name: None)
 
-    index = binaries.extract(cache, tmp_path / "bin", "pyrite_capture_probe")
+    index = binaries.extract(cache, tmp_path / "bin", "^pyrite_capture_probe$")
 
     (entry,) = index["entries"]
     assert entry["cubin"] == "abc.cubin" and entry["source"] == "abc.cubin.cu"

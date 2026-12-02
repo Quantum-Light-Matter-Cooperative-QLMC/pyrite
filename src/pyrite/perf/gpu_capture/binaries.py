@@ -47,8 +47,10 @@ def extract(cache_dir: Path, out_dir: Path, kernel_regex: str | None = None) -> 
     entries = []
     for path in sorted(p for p in cache_dir.iterdir() if p.is_file() and p.suffix != ".cu"):
         cubin = cubin_payload(path.read_bytes())
-        if cubin is None or (pattern is not None and not pattern.search(cubin)):
-            continue
+        if cubin is None or (
+            pattern is not None and not any(pattern.search(s) for s in cubin.split(b"\0"))
+        ):
+            continue  # the regex is matched against each NUL-terminated cubin string
         stem = out_dir / path.name.split(".")[0]
         stem.with_suffix(".cubin").write_bytes(cubin)
         entry = {"cubin": stem.with_suffix(".cubin").name, "sass": None, "line_sass": None}

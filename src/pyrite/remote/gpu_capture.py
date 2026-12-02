@@ -123,6 +123,10 @@ def start_gpu_capture(
                 ("Monitor", f"pyrite remote job attach {jobid}"),
                 ("Logs", f"pyrite remote job logs {jobid}"),
                 ("Pull", f"pyrite remote performance pull {name}  (after completion)"),
+                (
+                    "Bundle",
+                    config.remote_output_path("performance", jobid, name, f"{name}{BUNDLE_SUFFIX}"),
+                ),
                 ("Report", f"pyrite-dev performance report PATH/{name}{REPORT_SUFFIX}"),
             ]
         )
