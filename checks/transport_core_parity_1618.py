@@ -8,7 +8,9 @@ grid is resolved and no CXR is scored: the observables are transport moments,
 the path length heading into cones about the detector direction ``n_hat``
 (the tail that drives the directional bremsstrahlung and line yields of a
 sideways detector) and, with ``--brem-stride``, the production bremsstrahlung
-scorer on every ``stride``-th node of the case's brem grid.
+scorer on every ``stride``-th node of the case's brem grid; ``--characteristic``
+adds the production characteristic scorer's line area on a 0.5 eV grid over
+50-1000 eV (light-element K lines; Kossel gain omitted).
 
 Modes:
 
@@ -127,6 +129,14 @@ def task(job):
         grid = E_brem[:: args.brem_stride]
         brem = _brem_wide_from_segments(r, grid, case, n_hat, case.get("abs_layers"), None, args.ne)
         row["brem"] = float(np.trapezoid(np.asarray(brem, dtype=float), grid))
+    if args.characteristic:
+        from pyrite.montecarlo.runner.emission import _characteristic_from_segments
+
+        grid = np.arange(50.0, 1000.0, 0.5)  # B/N K lines; line area, not shape
+        spec = _characteristic_from_segments(
+            r, grid, case, n_hat, case.get("abs_layers"), None, args.ne
+        )
+        row["characteristic"] = float(np.trapezoid(np.asarray(spec, dtype=float), grid))
     return row
 
 
@@ -218,6 +228,11 @@ def main(argv=None):
     p.add_argument("--cores", type=lambda s: tuple(s.split(",")), default=CORES)
     p.add_argument("--workers", type=int, default=1)
     p.add_argument("--brem-stride", type=int, default=0, help="score brem on every Nth node; 0 off")
+    p.add_argument(
+        "--characteristic",
+        action="store_true",
+        help="score characteristic K-line area on a 0.5 eV grid over 50-1000 eV",
+    )
     p.add_argument("--out", required=True)
     s = sub.add_parser("summary")
     s.add_argument("files", nargs="+")
