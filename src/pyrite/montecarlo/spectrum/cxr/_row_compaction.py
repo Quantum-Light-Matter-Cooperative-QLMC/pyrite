@@ -5,12 +5,11 @@ step 5 (``|A|^2``) and step 6/7 weights are computed for every (row, g) pair.
 The step-6 transmission needs only step-3 ``mu(E_res)``, so a row whose every
 pair fails the same keep rule can leave the block before step 5. Rows keep
 their order and their original reduction-unit membership, so the retained
-lines reach the fused reduction in the same units and order: the spectrum is
-bit-identical to late rejection. Census counts differ (dropped rows are not
-counted as items). The plain edge-truncation audit no longer sees the
-dropped rows' lines, each weighing less than ``threshold`` times its
-unattenuated weight; collecting, mass-only and attributing audits bypass
-(``_cxr_policy``), as does a non-slice block.
+lines reach the fused reduction in the same units and order. GPU atomic
+reductions still vary at roundoff level. Census item counts exclude compacted
+rows. Calls carrying a truncation or line-mass audit keep all source rows
+through amplitude evaluation so the audit sees the same lines as analog
+scoring.
 
 Off unless :func:`row_compaction_override` is open.
 
@@ -55,13 +54,15 @@ def block_transmission(st, blk, mu_tables=None):
     return T_abs
 
 
-def compact_block(st, bt, blk, cxr_batch):
+def compact_block(st, bt, blk):
     """``(blk, T_abs, rows)``: ``rows`` maps compacted to block-local rows, or ``None``.
 
     A block with no keepable row compacts to zero rows; its empty survivor
     set returns before the reduction.
     """
     if not _ENABLED.get() or not isinstance(blk.sb, slice):
+        return blk, None, None
+    if st.request.truncation_audit is not None:
         return blk, None, None
     policy = _cxr_policy(st)
     if policy is None:

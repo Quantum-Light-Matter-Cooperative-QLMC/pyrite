@@ -841,7 +841,7 @@ def _batched_incoherent_block(st, bt, blk, cxr_batch):
     # runner imports this module, so a top-level import would be circular.
     from ...runner import _nsys_pop, _nsys_push
 
-    blk, T_pre, rows = compact_block(st, bt, blk, cxr_batch)
+    blk, T_pre, rows = compact_block(st, bt, blk)
     req = st.request
     chunk = req.chunk
     components = req.components

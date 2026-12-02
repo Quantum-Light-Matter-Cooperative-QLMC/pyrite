@@ -49,3 +49,54 @@ def test_unit_cuts_follow_original_rows():
     gm_idx = np.array([0, 1, 2, 5])  # compacted rows 0, 0, 1, 2
     assert compaction.unit_cuts(bt, gm_idx, rows) == [(0, 2), (2, 3), (3, 4)]
     assert compaction.unit_cuts(bt, np.array([], dtype=int), rows) == []
+
+
+def test_layered_compaction_preserves_edge_audit():
+    from pyrite.montecarlo import mc_cxr_spectrum
+    from tests.montecarlo.spectrum.test_layered_batched_route import (
+        HKLS,
+        LAYERS,
+        TILTED_N_HAT,
+        _segments,
+    )
+
+    # The axis spans the Si K edge and the escape path crosses multiple layers.
+    grid = np.arange(500.0, 4000.0, 2.0)
+    segments = _segments()
+
+    def score(audit):
+        return mc_cxr_spectrum(
+            segments,
+            grid,
+            crystal="hopg",
+            hkl_list=HKLS,
+            B_ang2=0.8,
+            layers=LAYERS,
+            n_hat=TILTED_N_HAT,
+            truncation_audit=audit,
+        )
+
+    reference_audit = {"start_eV": grid[0], "stop_eV": grid[-1], "n_electrons": 4}
+    compact_audit = reference_audit.copy()
+    # An out-of-axis resonance can overflow the intermediate tail estimate.
+    # The audit clips that estimate to the full line mass.
+    with np.errstate(over="ignore"):
+        score(reference_audit)
+    with pruning.escape_pruning_override(0.99, route="cxr-incoherent"):
+        late = score(None)
+        before = compaction.STATS.copy()
+        with compaction.row_compaction_override():
+            compact = score(None)
+            with np.errstate(over="ignore"):
+                score(compact_audit)
+        dropped = (
+            compaction.STATS["rows"]
+            - before["rows"]
+            - (compaction.STATS["kept_rows"] - before["kept_rows"])
+        )
+    assert dropped > 0
+    np.testing.assert_array_equal(compact, late)
+    assert reference_audit["line_mass"] > 0
+    assert compact_audit.keys() == reference_audit.keys()
+    for key in reference_audit:
+        np.testing.assert_array_equal(compact_audit[key], reference_audit[key])

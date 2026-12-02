@@ -183,11 +183,18 @@ def main():
     from pyrite.montecarlo.spectrum._escape_pruning import escape_pruning_override
 
     fixture = prepare(args)
-    score = fixture["score"]
+
+    def score():
+        return fixture["score"](audit_lines=False)
+
+    # Preserve the case's unpruned audit, when configured, in a separate pass.
+    audit_pass_seconds, _ = _timed_score(xp, fixture["score"])
+
     report = {
         "issue": 1569,
         "metadata": fixture["metadata"],
         "threshold": args.threshold,
+        "analog_score_with_case_audit_seconds": audit_pass_seconds,
         "note": "stage seconds are synchronized per call; compare shares, not totals",
     }
 
