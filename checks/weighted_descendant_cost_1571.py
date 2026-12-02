@@ -2,10 +2,9 @@
 
 Detector-cone copies carry power-of-two weights, and every production scorer
 folds them one weight stratum at a time (:mod:`pyrite.montecarlo.runner.
-cone_split_strata`): each stratum repeats preparation, queue construction and
-kernel launches. A native per-row-weight scorer would score all copy rows in
-one pass. This check measures the largest saving such a scorer could reach
-without implementing it, on one frozen transport:
+cone_split_strata`). This check measures preparation and scoring together on
+one frozen transport and uses a unit-weight pass as a timing proxy for native
+per-row weights:
 
 ``strata``
     The production spectrum phase on the split transport (primaries plus
@@ -14,8 +13,9 @@ without implementing it, on one frozen transport:
     The same phase on primaries and all copy rows joined as one unit-weight
     population (no ``cone_split`` record). It scores exactly the rows the
     ``strata`` arm scores, on the same grids, in one pass per component: the
-    cost floor of a native weighted pass, which adds only a per-row multiply.
-    Its values are not a weighted spectrum (copies count at weight one).
+    timing proxy for preparing and scoring one combined population. Copies
+    count at weight one, which can change reflection selection and line
+    reduction work.
 ``shared``
     The ``strata`` arm with the internal ``_shared_strata_lines`` prototype:
     the strata's host bin-mean CXR lines reduce in one shared Fourier flush at
@@ -24,12 +24,12 @@ without implementing it, on one frozen transport:
 ``primaries``
     The phase without copies, for the copy share of the cost.
 
-``strata - merged`` per component bounds the native-weight saving. Each arm is
-warmed once (JIT, tables), then replayed ``--reps`` times in rotating order;
-times are medians of synchronized walls. Nested emission-adapter calls per slot
-count the stratum calls (automatic reflection selection scores every shell per
-stratum too). Each run records its reflection-selection record: arms compare
-only where the selections agree. Measurement only; no ledger verdict.
+Each arm is warmed once (JIT, tables), then replayed ``--reps`` times in
+rotating order. Times are medians of synchronized walls. Nested
+emission-adapter calls per slot count stratum calls and include shell trials
+during automatic reflection selection. Each run records its selected set.
+The summary reports the unit-weight timing delta only when the selected
+sets agree across all repeats. Measurement only; no ledger verdict.
 
     python checks/weighted_descendant_cost_1571.py capture --out cap.pkl \\
         --energy-keV 5000 --thickness-ang 1e7 --ne 512 --target-weight 1.25e-4
@@ -249,6 +249,7 @@ def replay(args):
     report = {
         "args": vars(args),
         "capture_args": frozen["args"],
+        "capture_transport_s": frozen["transport_s"],
         "device": BACKEND.device.name,
         "backend": BACKEND.name,
         "population": population(tp),
@@ -277,7 +278,13 @@ def summarize(runs):
     def median(name, pick):
         return statistics.median(pick(run) for run in runs[name])
 
-    summary = {}
+    selected_sets = {
+        name: sorted({_selected_set(run) for run in runs[name]}, key=str) for name in ARMS
+    }
+    merged_matches_selection = (
+        len(selected_sets["strata"]) == 1 and selected_sets["strata"] == selected_sets["merged"]
+    )
+    summary = {"merged_matches_selection": merged_matches_selection}
     for slot in (*SLOTS, "total"):
         if slot == "total":
             pick = lambda run: run["total_s"]  # noqa: E731
@@ -286,11 +293,10 @@ def summarize(runs):
         times = {name: median(name, pick) for name in ARMS}
         summary[slot] = {
             **{f"{name}_s": t for name, t in times.items()},
-            "stratum_overhead_s": times["strata"] - times["merged"],
+            "unit_weight_proxy_delta_s": (
+                times["strata"] - times["merged"] if merged_matches_selection else None
+            ),
             "shared_saving_s": times["strata"] - times["shared"],
-            "overhead_share": (times["strata"] - times["merged"]) / times["strata"]
-            if times["strata"]
-            else None,
             "stratum_calls": runs["strata"][0]["nested"].get(slot, 0) if slot != "total" else None,
         }
     summary["peak_difference_vs_strata"] = {
@@ -300,12 +306,20 @@ def summarize(runs):
         }
         for name in ("strata", "shared")
     }
-    summary["selected_sets"] = {
-        name: sorted({_selected_set(run) for run in runs[name]}, key=str) for name in ARMS
-    }
-    summary["allocator_peak_mib"] = {
-        name: max((run["counters"].get("_allocator_peak_mib") or 0.0) for run in runs[name])
+    summary["selected_sets"] = selected_sets
+    summary["allocator_process_peak_mib"] = max(
+        (
+            run["counters"]["_allocator_peak_mib"]
+            for arm in runs.values()
+            for run in arm
+            if "_allocator_peak_mib" in run["counters"]
+        ),
+        default=None,
+    )
+    summary["allocator_reserved_end_mib"] = {
+        name: median(name, lambda run: run["counters"]["_allocator_reserved_mib"])
         for name in ARMS
+        if all("_allocator_reserved_mib" in run["counters"] for run in runs[name])
     }
     return summary
 
@@ -337,7 +351,10 @@ def parse_args():
     rep.add_argument("--capture", required=True)
     rep.add_argument("--out", required=True)
     rep.add_argument("--reps", type=int, default=3)
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.command == "replay" and args.reps < 1:
+        rep.error("--reps must be positive")
+    return args
 
 
 if __name__ == "__main__":
