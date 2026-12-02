@@ -1,0 +1,1731 @@
+{
+ "issue": 1587,
+ "procedure": "checks/no_cxr_scoring_1587.py (raw evidence ~/dev/pyrite-benches/1587-no-cxr-scoring)",
+ "method": "one cxr_source='none' transport per workload (FP64 transport, PYRITE_MATH=reproducible); per stage 1 warm call then N back-to-back pairs, stage order reversed on odd repeats; production FP64 fused dispatch (no trial overrides)",
+ "trials": [
+  {
+   "job": 17019,
+   "workload": "alpha-quartz",
+   "material": "alpha_quartz",
+   "backend": "cuda",
+   "device": "NVIDIA GeForce RTX 5080",
+   "precision": "float32",
+   "inelastic_model": "continuous",
+   "energy_keV": 1000.0,
+   "thickness_ang": 10000000.0,
+   "histories": 128,
+   "rows": 1235529,
+   "brem_nodes": 4157,
+   "line_grid_eV": [
+    50.0,
+    100.0
+   ],
+   "cxr_adapter": "_no_cxr",
+   "cxr_max_abs": 0.0,
+   "repeats": 5,
+   "transport_s": 2.233,
+   "cold_brem_spectrum_s": 0.521,
+   "stages": {
+    "brem_spectrum": {
+     "median_s": 0.25965,
+     "range_s": [
+      0.25942,
+      0.26579
+     ],
+     "relative_range": 0.0245,
+     "pair_ratio_max_dev": 0.0246,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {
+      "backend_or_precision": 1
+     },
+     "pool_used_mib_after": 144.6103515625
+    },
+    "brem_band": {
+     "median_s": 0.13299,
+     "range_s": [
+      0.12814,
+      0.13825
+     ],
+     "relative_range": 0.076,
+     "pair_ratio_max_dev": 0.0609,
+     "resolves_5pct": false,
+     "replay_bitwise": false,
+     "fused_launches": 0,
+     "fused_refusals": {
+      "backend_or_precision": 1
+     },
+     "pool_used_mib_after": 144.6103515625
+    },
+    "characteristic_case_grid": {
+     "median_s": 0.01611,
+     "range_s": [
+      0.01593,
+      0.02318
+     ],
+     "relative_range": 0.4501,
+     "pair_ratio_max_dev": 0.411,
+     "resolves_5pct": false,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 144.6103515625
+    },
+    "characteristic_brem_grid": {
+     "median_s": 0.01606,
+     "range_s": [
+      0.01576,
+      0.0164
+     ],
+     "relative_range": 0.0395,
+     "pair_ratio_max_dev": 0.0266,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 144.6103515625
+    },
+    "characteristic_band": {
+     "median_s": 0.02732,
+     "range_s": [
+      0.02725,
+      0.0337
+     ],
+     "relative_range": 0.2362,
+     "pair_ratio_max_dev": 0.2267,
+     "resolves_5pct": false,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 144.6103515625
+    }
+   },
+   "dominant_stage": "brem_spectrum",
+   "continuum_share_of_spectrum_emission": 0.9418,
+   "output_totals": {
+    "brem_spectrum": 0.002003324917428369,
+    "brem_band": 0.2564255893309436,
+    "characteristic_case_grid": 1.6976501755582159e-09,
+    "characteristic_brem_grid": 3.0034389782616176e-06,
+    "characteristic_band": 0.00038444020222516077
+   },
+   "revision": "3aff0144a4bdd6e37abe2b35f90ee86fe444b5f3"
+  },
+  {
+   "job": 17019,
+   "workload": "alpha-quartz",
+   "material": "alpha_quartz",
+   "backend": "cuda",
+   "device": "NVIDIA GeForce RTX 5080",
+   "precision": "float64",
+   "inelastic_model": "continuous",
+   "energy_keV": 1000.0,
+   "thickness_ang": 10000000.0,
+   "histories": 128,
+   "rows": 1235529,
+   "brem_nodes": 4157,
+   "line_grid_eV": [
+    50.0,
+    100.0
+   ],
+   "cxr_adapter": "_no_cxr",
+   "cxr_max_abs": 0.0,
+   "repeats": 5,
+   "transport_s": 2.414,
+   "cold_brem_spectrum_s": 3.011,
+   "stages": {
+    "brem_spectrum": {
+     "median_s": 2.78163,
+     "range_s": [
+      2.78036,
+      2.78769
+     ],
+     "relative_range": 0.0026,
+     "pair_ratio_max_dev": 0.0021,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 38,
+     "fused_refusals": {},
+     "pool_used_mib_after": 247.88916015625
+    },
+    "brem_band": {
+     "median_s": 2.46203,
+     "range_s": [
+      2.46071,
+      2.46595
+     ],
+     "relative_range": 0.0021,
+     "pair_ratio_max_dev": 0.0021,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 38,
+     "fused_refusals": {},
+     "pool_used_mib_after": 247.88916015625
+    },
+    "characteristic_case_grid": {
+     "median_s": 0.02133,
+     "range_s": [
+      0.02107,
+      0.02604
+     ],
+     "relative_range": 0.2332,
+     "pair_ratio_max_dev": 0.169,
+     "resolves_5pct": false,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 247.88916015625
+    },
+    "characteristic_brem_grid": {
+     "median_s": 0.02122,
+     "range_s": [
+      0.021,
+      0.02161
+     ],
+     "relative_range": 0.0285,
+     "pair_ratio_max_dev": 0.0174,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 247.88916015625
+    },
+    "characteristic_band": {
+     "median_s": 0.02759,
+     "range_s": [
+      0.02744,
+      0.03485
+     ],
+     "relative_range": 0.2685,
+     "pair_ratio_max_dev": 0.2615,
+     "resolves_5pct": false,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 247.88916015625
+    }
+   },
+   "dominant_stage": "brem_spectrum",
+   "continuum_share_of_spectrum_emission": 0.9924,
+   "output_totals": {
+    "brem_spectrum": 0.0020033248910700592,
+    "brem_band": 0.2564255860569676,
+    "characteristic_case_grid": 1.6976523821845804e-09,
+    "characteristic_brem_grid": 3.0034389536465683e-06,
+    "characteristic_band": 0.00038444018606687626
+   },
+   "revision": "3aff0144a4bdd6e37abe2b35f90ee86fe444b5f3"
+  },
+  {
+   "job": 17019,
+   "workload": "au",
+   "material": "au",
+   "backend": "cuda",
+   "device": "NVIDIA GeForce RTX 5080",
+   "precision": "float32",
+   "inelastic_model": "continuous",
+   "energy_keV": 1000.0,
+   "thickness_ang": 10000000.0,
+   "histories": 128,
+   "rows": 2174548,
+   "brem_nodes": 3813,
+   "line_grid_eV": [
+    50.0,
+    100.0
+   ],
+   "cxr_adapter": "_no_cxr",
+   "cxr_max_abs": 0.0,
+   "repeats": 5,
+   "transport_s": 2.716,
+   "cold_brem_spectrum_s": 0.457,
+   "stages": {
+    "brem_spectrum": {
+     "median_s": 0.21934,
+     "range_s": [
+      0.21881,
+      0.22565
+     ],
+     "relative_range": 0.0312,
+     "pair_ratio_max_dev": 0.0243,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {
+      "backend_or_precision": 1
+     },
+     "pool_used_mib_after": 218.92333984375
+    },
+    "brem_band": {
+     "median_s": 0.11106,
+     "range_s": [
+      0.10781,
+      0.11602
+     ],
+     "relative_range": 0.074,
+     "pair_ratio_max_dev": 0.0608,
+     "resolves_5pct": false,
+     "replay_bitwise": false,
+     "fused_launches": 0,
+     "fused_refusals": {
+      "backend_or_precision": 1
+     },
+     "pool_used_mib_after": 218.92333984375
+    },
+    "characteristic_case_grid": {
+     "median_s": 0.09274,
+     "range_s": [
+      0.09222,
+      0.0992
+     ],
+     "relative_range": 0.0753,
+     "pair_ratio_max_dev": 0.0695,
+     "resolves_5pct": false,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 218.92333984375
+    },
+    "characteristic_brem_grid": {
+     "median_s": 0.0928,
+     "range_s": [
+      0.09254,
+      0.09321
+     ],
+     "relative_range": 0.0073,
+     "pair_ratio_max_dev": 0.0037,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 218.92333984375
+    },
+    "characteristic_band": {
+     "median_s": 0.32354,
+     "range_s": [
+      0.31672,
+      0.33033
+     ],
+     "relative_range": 0.0421,
+     "pair_ratio_max_dev": 0.043,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 218.92333984375
+    }
+   },
+   "dominant_stage": "characteristic_band",
+   "continuum_share_of_spectrum_emission": 0.7027,
+   "output_totals": {
+    "brem_spectrum": 0.002720091564767588,
+    "brem_band": 0.3481717201985806,
+    "characteristic_case_grid": 2.709683093368438e-10,
+    "characteristic_brem_grid": 9.003820945543624e-05,
+    "characteristic_band": 0.011524890848349637
+   },
+   "revision": "3aff0144a4bdd6e37abe2b35f90ee86fe444b5f3"
+  },
+  {
+   "job": 17019,
+   "workload": "au",
+   "material": "au",
+   "backend": "cuda",
+   "device": "NVIDIA GeForce RTX 5080",
+   "precision": "float64",
+   "inelastic_model": "continuous",
+   "energy_keV": 1000.0,
+   "thickness_ang": 10000000.0,
+   "histories": 128,
+   "rows": 2174548,
+   "brem_nodes": 3813,
+   "line_grid_eV": [
+    50.0,
+    100.0
+   ],
+   "cxr_adapter": "_no_cxr",
+   "cxr_max_abs": 0.0,
+   "repeats": 5,
+   "transport_s": 8.139,
+   "cold_brem_spectrum_s": 2.765,
+   "stages": {
+    "brem_spectrum": {
+     "median_s": 2.33613,
+     "range_s": [
+      2.33561,
+      2.34276
+     ],
+     "relative_range": 0.0031,
+     "pair_ratio_max_dev": 0.003,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 34,
+     "fused_refusals": {},
+     "pool_used_mib_after": 364.4951171875
+    },
+    "brem_band": {
+     "median_s": 2.08962,
+     "range_s": [
+      2.08669,
+      2.0979
+     ],
+     "relative_range": 0.0054,
+     "pair_ratio_max_dev": 0.0039,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 34,
+     "fused_refusals": {},
+     "pool_used_mib_after": 364.4951171875
+    },
+    "characteristic_case_grid": {
+     "median_s": 0.2419,
+     "range_s": [
+      0.24155,
+      0.24254
+     ],
+     "relative_range": 0.0041,
+     "pair_ratio_max_dev": 0.0041,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 364.4951171875
+    },
+    "characteristic_brem_grid": {
+     "median_s": 0.2424,
+     "range_s": [
+      0.24208,
+      0.24367
+     ],
+     "relative_range": 0.0066,
+     "pair_ratio_max_dev": 0.0035,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 364.4951171875
+    },
+    "characteristic_band": {
+     "median_s": 0.33418,
+     "range_s": [
+      0.3302,
+      0.34606
+     ],
+     "relative_range": 0.0475,
+     "pair_ratio_max_dev": 0.0425,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 364.4951171875
+    }
+   },
+   "dominant_stage": "brem_spectrum",
+   "continuum_share_of_spectrum_emission": 0.906,
+   "output_totals": {
+    "brem_spectrum": 0.002720091515974443,
+    "brem_band": 0.3481717140447288,
+    "characteristic_case_grid": 2.709683716822697e-10,
+    "characteristic_brem_grid": 9.003821194364236e-05,
+    "characteristic_band": 0.011524891129239202
+   },
+   "revision": "3aff0144a4bdd6e37abe2b35f90ee86fe444b5f3"
+  },
+  {
+   "job": 17019,
+   "workload": "cu",
+   "material": "cu",
+   "backend": "cuda",
+   "device": "NVIDIA GeForce RTX 5080",
+   "precision": "float32",
+   "inelastic_model": "continuous",
+   "energy_keV": 1000.0,
+   "thickness_ang": 10000000.0,
+   "histories": 128,
+   "rows": 1811799,
+   "brem_nodes": 3936,
+   "line_grid_eV": [
+    50.0,
+    100.0
+   ],
+   "cxr_adapter": "_no_cxr",
+   "cxr_max_abs": 0.0,
+   "repeats": 5,
+   "transport_s": 2.337,
+   "cold_brem_spectrum_s": 0.408,
+   "stages": {
+    "brem_spectrum": {
+     "median_s": 0.18662,
+     "range_s": [
+      0.18561,
+      0.20052
+     ],
+     "relative_range": 0.0799,
+     "pair_ratio_max_dev": 0.0744,
+     "resolves_5pct": false,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {
+      "backend_or_precision": 1
+     },
+     "pool_used_mib_after": 186.05908203125
+    },
+    "brem_band": {
+     "median_s": 0.09337,
+     "range_s": [
+      0.09216,
+      0.10518
+     ],
+     "relative_range": 0.1395,
+     "pair_ratio_max_dev": 0.1228,
+     "resolves_5pct": false,
+     "replay_bitwise": false,
+     "fused_launches": 0,
+     "fused_refusals": {
+      "backend_or_precision": 1
+     },
+     "pool_used_mib_after": 186.05908203125
+    },
+    "characteristic_case_grid": {
+     "median_s": 0.02968,
+     "range_s": [
+      0.02937,
+      0.03027
+     ],
+     "relative_range": 0.0303,
+     "pair_ratio_max_dev": 0.0204,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 186.05908203125
+    },
+    "characteristic_brem_grid": {
+     "median_s": 0.02977,
+     "range_s": [
+      0.02958,
+      0.02987
+     ],
+     "relative_range": 0.0096,
+     "pair_ratio_max_dev": 0.0092,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 186.05908203125
+    },
+    "characteristic_band": {
+     "median_s": 0.06158,
+     "range_s": [
+      0.06104,
+      0.06787
+     ],
+     "relative_range": 0.1108,
+     "pair_ratio_max_dev": 0.106,
+     "resolves_5pct": false,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 186.05908203125
+    }
+   },
+   "dominant_stage": "brem_spectrum",
+   "continuum_share_of_spectrum_emission": 0.8624,
+   "output_totals": {
+    "brem_spectrum": 0.0024038269971837787,
+    "brem_band": 0.30768985578041685,
+    "characteristic_case_grid": 3.1352498514203647e-10,
+    "characteristic_brem_grid": 5.423272980685582e-05,
+    "characteristic_band": 0.006941789401559965
+   },
+   "revision": "3aff0144a4bdd6e37abe2b35f90ee86fe444b5f3"
+  },
+  {
+   "job": 17019,
+   "workload": "cu",
+   "material": "cu",
+   "backend": "cuda",
+   "device": "NVIDIA GeForce RTX 5080",
+   "precision": "float64",
+   "inelastic_model": "continuous",
+   "energy_keV": 1000.0,
+   "thickness_ang": 10000000.0,
+   "histories": 128,
+   "rows": 1811799,
+   "brem_nodes": 3936,
+   "line_grid_eV": [
+    50.0,
+    100.0
+   ],
+   "cxr_adapter": "_no_cxr",
+   "cxr_max_abs": 0.0,
+   "repeats": 5,
+   "transport_s": 2.442,
+   "cold_brem_spectrum_s": 2.156,
+   "stages": {
+    "brem_spectrum": {
+     "median_s": 1.94843,
+     "range_s": [
+      1.94784,
+      1.94908
+     ],
+     "relative_range": 0.0006,
+     "pair_ratio_max_dev": 0.0005,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 28,
+     "fused_refusals": {},
+     "pool_used_mib_after": 310.8740234375
+    },
+    "brem_band": {
+     "median_s": 1.74395,
+     "range_s": [
+      1.74111,
+      1.74608
+     ],
+     "relative_range": 0.0028,
+     "pair_ratio_max_dev": 0.0027,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 28,
+     "fused_refusals": {},
+     "pool_used_mib_after": 310.8740234375
+    },
+    "characteristic_case_grid": {
+     "median_s": 0.04755,
+     "range_s": [
+      0.04722,
+      0.05481
+     ],
+     "relative_range": 0.1596,
+     "pair_ratio_max_dev": 0.1325,
+     "resolves_5pct": false,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 310.8740234375
+    },
+    "characteristic_brem_grid": {
+     "median_s": 0.04753,
+     "range_s": [
+      0.04743,
+      0.04795
+     ],
+     "relative_range": 0.011,
+     "pair_ratio_max_dev": 0.0083,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 310.8740234375
+    },
+    "characteristic_band": {
+     "median_s": 0.06322,
+     "range_s": [
+      0.06283,
+      0.07373
+     ],
+     "relative_range": 0.1724,
+     "pair_ratio_max_dev": 0.1582,
+     "resolves_5pct": false,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 310.8740234375
+    }
+   },
+   "dominant_stage": "brem_spectrum",
+   "continuum_share_of_spectrum_emission": 0.9762,
+   "output_totals": {
+    "brem_spectrum": 0.0024038270016536138,
+    "brem_band": 0.30768985621166245,
+    "characteristic_case_grid": 3.13525415452785e-10,
+    "characteristic_brem_grid": 5.4232729841681426e-05,
+    "characteristic_band": 0.00694178941981777
+   },
+   "revision": "3aff0144a4bdd6e37abe2b35f90ee86fe444b5f3"
+  },
+  {
+   "job": 17019,
+   "workload": "thick-w",
+   "material": "tungsten",
+   "backend": "cuda",
+   "device": "NVIDIA GeForce RTX 5080",
+   "precision": "float32",
+   "inelastic_model": "shell-soft-hard",
+   "energy_keV": 1000.0,
+   "thickness_ang": 10000000.0,
+   "histories": 128,
+   "rows": 2274242,
+   "brem_nodes": 3814,
+   "line_grid_eV": [
+    50.0,
+    100.0
+   ],
+   "cxr_adapter": "_no_cxr",
+   "cxr_max_abs": 0.0,
+   "repeats": 5,
+   "transport_s": 3.742,
+   "cold_brem_spectrum_s": 2.864,
+   "stages": {
+    "brem_spectrum": {
+     "median_s": 0.22759,
+     "range_s": [
+      0.22699,
+      0.23137
+     ],
+     "relative_range": 0.0193,
+     "pair_ratio_max_dev": 0.0169,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {
+      "backend_or_precision": 1
+     },
+     "pool_used_mib_after": 240.97021484375
+    },
+    "brem_band": {
+     "median_s": 0.11529,
+     "range_s": [
+      0.11265,
+      0.1203
+     ],
+     "relative_range": 0.0663,
+     "pair_ratio_max_dev": 0.0518,
+     "resolves_5pct": false,
+     "replay_bitwise": false,
+     "fused_launches": 0,
+     "fused_refusals": {
+      "backend_or_precision": 1
+     },
+     "pool_used_mib_after": 240.97021484375
+    },
+    "characteristic_case_grid": {
+     "median_s": 0.08506,
+     "range_s": [
+      0.08435,
+      0.09025
+     ],
+     "relative_range": 0.0694,
+     "pair_ratio_max_dev": 0.0609,
+     "resolves_5pct": false,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 240.97021484375
+    },
+    "characteristic_brem_grid": {
+     "median_s": 0.08495,
+     "range_s": [
+      0.08469,
+      0.09077
+     ],
+     "relative_range": 0.0716,
+     "pair_ratio_max_dev": 0.0695,
+     "resolves_5pct": false,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 240.97021484375
+    },
+    "characteristic_band": {
+     "median_s": 0.23845,
+     "range_s": [
+      0.23271,
+      0.23937
+     ],
+     "relative_range": 0.0279,
+     "pair_ratio_max_dev": 0.028,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 240.97021484375
+    }
+   },
+   "dominant_stage": "characteristic_band",
+   "continuum_share_of_spectrum_emission": 0.7282,
+   "output_totals": {
+    "brem_spectrum": 0.0025404376121811708,
+    "brem_band": 0.3251760145434404,
+    "characteristic_case_grid": 1.691691431765294e-10,
+    "characteristic_brem_grid": 9.345224142212234e-05,
+    "characteristic_band": 0.011961886719003566
+   },
+   "revision": "3aff0144a4bdd6e37abe2b35f90ee86fe444b5f3"
+  },
+  {
+   "job": 17019,
+   "workload": "thick-w",
+   "material": "tungsten",
+   "backend": "cuda",
+   "device": "NVIDIA GeForce RTX 5080",
+   "precision": "float64",
+   "inelastic_model": "shell-soft-hard",
+   "energy_keV": 1000.0,
+   "thickness_ang": 10000000.0,
+   "histories": 128,
+   "rows": 2274242,
+   "brem_nodes": 3814,
+   "line_grid_eV": [
+    50.0,
+    100.0
+   ],
+   "cxr_adapter": "_no_cxr",
+   "cxr_max_abs": 0.0,
+   "repeats": 5,
+   "transport_s": 16.916,
+   "cold_brem_spectrum_s": 16.461,
+   "stages": {
+    "brem_spectrum": {
+     "median_s": 2.44956,
+     "range_s": [
+      2.44836,
+      2.45524
+     ],
+     "relative_range": 0.0028,
+     "pair_ratio_max_dev": 0.0024,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 35,
+     "fused_refusals": {},
+     "pool_used_mib_after": 400.92333984375
+    },
+    "brem_band": {
+     "median_s": 2.19094,
+     "range_s": [
+      2.18862,
+      2.19413
+     ],
+     "relative_range": 0.0025,
+     "pair_ratio_max_dev": 0.0019,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 35,
+     "fused_refusals": {},
+     "pool_used_mib_after": 400.92333984375
+    },
+    "characteristic_case_grid": {
+     "median_s": 0.15833,
+     "range_s": [
+      0.1577,
+      0.16474
+     ],
+     "relative_range": 0.0445,
+     "pair_ratio_max_dev": 0.038,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 400.92333984375
+    },
+    "characteristic_brem_grid": {
+     "median_s": 0.15841,
+     "range_s": [
+      0.15802,
+      0.15901
+     ],
+     "relative_range": 0.0062,
+     "pair_ratio_max_dev": 0.0029,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 400.92333984375
+    },
+    "characteristic_band": {
+     "median_s": 0.25256,
+     "range_s": [
+      0.24641,
+      0.26125
+     ],
+     "relative_range": 0.0587,
+     "pair_ratio_max_dev": 0.0493,
+     "resolves_5pct": false,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 400.92333984375
+    }
+   },
+   "dominant_stage": "brem_spectrum",
+   "continuum_share_of_spectrum_emission": 0.9393,
+   "output_totals": {
+    "brem_spectrum": 0.00254043747520057,
+    "brem_band": 0.325175996825673,
+    "characteristic_case_grid": 1.6916917333275264e-10,
+    "characteristic_brem_grid": 9.345223851900141e-05,
+    "characteristic_band": 0.011961886530517522
+   },
+   "revision": "3aff0144a4bdd6e37abe2b35f90ee86fe444b5f3"
+  },
+  {
+   "job": 17020,
+   "workload": "alpha-quartz",
+   "material": "alpha_quartz",
+   "backend": "rocm",
+   "device": "Radeon 8060S Graphics",
+   "precision": "float32",
+   "inelastic_model": "continuous",
+   "energy_keV": 1000.0,
+   "thickness_ang": 10000000.0,
+   "histories": 128,
+   "rows": 1235529,
+   "brem_nodes": 4157,
+   "line_grid_eV": [
+    50.0,
+    100.0
+   ],
+   "cxr_adapter": "_no_cxr",
+   "cxr_max_abs": 0.0,
+   "repeats": 5,
+   "transport_s": 5.917,
+   "cold_brem_spectrum_s": 5.245,
+   "stages": {
+    "brem_spectrum": {
+     "median_s": 4.36037,
+     "range_s": [
+      4.04967,
+      4.92255
+     ],
+     "relative_range": 0.2002,
+     "pair_ratio_max_dev": 0.1773,
+     "resolves_5pct": false,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {
+      "backend_or_precision": 1
+     },
+     "pool_used_mib_after": 144.6103515625
+    },
+    "brem_band": {
+     "median_s": 1.54828,
+     "range_s": [
+      1.53847,
+      1.55378
+     ],
+     "relative_range": 0.0099,
+     "pair_ratio_max_dev": 0.0081,
+     "resolves_5pct": true,
+     "replay_bitwise": false,
+     "fused_launches": 0,
+     "fused_refusals": {
+      "backend_or_precision": 1
+     },
+     "pool_used_mib_after": 144.6103515625
+    },
+    "characteristic_case_grid": {
+     "median_s": 0.04966,
+     "range_s": [
+      0.0496,
+      0.05011
+     ],
+     "relative_range": 0.0103,
+     "pair_ratio_max_dev": 0.0101,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 144.6103515625
+    },
+    "characteristic_brem_grid": {
+     "median_s": 0.04972,
+     "range_s": [
+      0.04963,
+      0.04978
+     ],
+     "relative_range": 0.0029,
+     "pair_ratio_max_dev": 0.0014,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 144.6103515625
+    },
+    "characteristic_band": {
+     "median_s": 0.08831,
+     "range_s": [
+      0.08796,
+      0.08896
+     ],
+     "relative_range": 0.0113,
+     "pair_ratio_max_dev": 0.0113,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 144.6103515625
+    }
+   },
+   "dominant_stage": "brem_spectrum",
+   "continuum_share_of_spectrum_emission": 0.9887,
+   "output_totals": {
+    "brem_spectrum": 0.0020033251948245313,
+    "brem_band": 0.25642562464206964,
+    "characteristic_case_grid": 1.6976501755582159e-09,
+    "characteristic_brem_grid": 3.0034389782616176e-06,
+    "characteristic_band": 0.00038444020222516077
+   },
+   "revision": "3aff0144a4bdd6e37abe2b35f90ee86fe444b5f3"
+  },
+  {
+   "job": 17020,
+   "workload": "alpha-quartz",
+   "material": "alpha_quartz",
+   "backend": "rocm",
+   "device": "Radeon 8060S Graphics",
+   "precision": "float64",
+   "inelastic_model": "continuous",
+   "energy_keV": 1000.0,
+   "thickness_ang": 10000000.0,
+   "histories": 128,
+   "rows": 1235529,
+   "brem_nodes": 4157,
+   "line_grid_eV": [
+    50.0,
+    100.0
+   ],
+   "cxr_adapter": "_no_cxr",
+   "cxr_max_abs": 0.0,
+   "repeats": 5,
+   "transport_s": 5.8,
+   "cold_brem_spectrum_s": 5.949,
+   "stages": {
+    "brem_spectrum": {
+     "median_s": 5.53886,
+     "range_s": [
+      5.52742,
+      5.5433
+     ],
+     "relative_range": 0.0029,
+     "pair_ratio_max_dev": 0.0008,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 38,
+     "fused_refusals": {},
+     "pool_used_mib_after": 247.88916015625
+    },
+    "brem_band": {
+     "median_s": 4.85158,
+     "range_s": [
+      4.84176,
+      4.87746
+     ],
+     "relative_range": 0.0074,
+     "pair_ratio_max_dev": 0.0039,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 38,
+     "fused_refusals": {},
+     "pool_used_mib_after": 247.88916015625
+    },
+    "characteristic_case_grid": {
+     "median_s": 0.51612,
+     "range_s": [
+      0.51595,
+      0.5192
+     ],
+     "relative_range": 0.0063,
+     "pair_ratio_max_dev": 0.0044,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 247.88916015625
+    },
+    "characteristic_brem_grid": {
+     "median_s": 0.51607,
+     "range_s": [
+      0.51584,
+      0.5256
+     ],
+     "relative_range": 0.0189,
+     "pair_ratio_max_dev": 0.0131,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 247.88916015625
+    },
+    "characteristic_band": {
+     "median_s": 0.09179,
+     "range_s": [
+      0.0917,
+      0.09441
+     ],
+     "relative_range": 0.0296,
+     "pair_ratio_max_dev": 0.0281,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 247.88916015625
+    }
+   },
+   "dominant_stage": "brem_spectrum",
+   "continuum_share_of_spectrum_emission": 0.9148,
+   "output_totals": {
+    "brem_spectrum": 0.0020033248910700592,
+    "brem_band": 0.2564255860569676,
+    "characteristic_case_grid": 1.6976523821845758e-09,
+    "characteristic_brem_grid": 3.003438953646562e-06,
+    "characteristic_band": 0.0003844401860668762
+   },
+   "revision": "3aff0144a4bdd6e37abe2b35f90ee86fe444b5f3"
+  },
+  {
+   "job": 17020,
+   "workload": "au",
+   "material": "au",
+   "backend": "rocm",
+   "device": "Radeon 8060S Graphics",
+   "precision": "float32",
+   "inelastic_model": "continuous",
+   "energy_keV": 1000.0,
+   "thickness_ang": 10000000.0,
+   "histories": 128,
+   "rows": 2174548,
+   "brem_nodes": 3813,
+   "line_grid_eV": [
+    50.0,
+    100.0
+   ],
+   "cxr_adapter": "_no_cxr",
+   "cxr_max_abs": 0.0,
+   "repeats": 5,
+   "transport_s": 6.293,
+   "cold_brem_spectrum_s": 4.724,
+   "stages": {
+    "brem_spectrum": {
+     "median_s": 3.86054,
+     "range_s": [
+      3.66245,
+      4.00411
+     ],
+     "relative_range": 0.0885,
+     "pair_ratio_max_dev": 0.0571,
+     "resolves_5pct": false,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {
+      "backend_or_precision": 1
+     },
+     "pool_used_mib_after": 218.92333984375
+    },
+    "brem_band": {
+     "median_s": 2.07507,
+     "range_s": [
+      2.06395,
+      2.08823
+     ],
+     "relative_range": 0.0117,
+     "pair_ratio_max_dev": 0.0061,
+     "resolves_5pct": true,
+     "replay_bitwise": false,
+     "fused_launches": 0,
+     "fused_refusals": {
+      "backend_or_precision": 1
+     },
+     "pool_used_mib_after": 218.92333984375
+    },
+    "characteristic_case_grid": {
+     "median_s": 0.20665,
+     "range_s": [
+      0.20637,
+      0.20765
+     ],
+     "relative_range": 0.0062,
+     "pair_ratio_max_dev": 0.0062,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 218.92333984375
+    },
+    "characteristic_brem_grid": {
+     "median_s": 0.20694,
+     "range_s": [
+      0.20671,
+      0.20743
+     ],
+     "relative_range": 0.0035,
+     "pair_ratio_max_dev": 0.0032,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 218.92333984375
+    },
+    "characteristic_band": {
+     "median_s": 0.86864,
+     "range_s": [
+      0.86308,
+      0.86977
+     ],
+     "relative_range": 0.0077,
+     "pair_ratio_max_dev": 0.0077,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 218.92333984375
+    }
+   },
+   "dominant_stage": "brem_spectrum",
+   "continuum_share_of_spectrum_emission": 0.9491,
+   "output_totals": {
+    "brem_spectrum": 0.0027200919605903815,
+    "brem_band": 0.3481717709614954,
+    "characteristic_case_grid": 2.709683093368438e-10,
+    "characteristic_brem_grid": 9.003820945543621e-05,
+    "characteristic_band": 0.011524890848349637
+   },
+   "revision": "3aff0144a4bdd6e37abe2b35f90ee86fe444b5f3"
+  },
+  {
+   "job": 17020,
+   "workload": "au",
+   "material": "au",
+   "backend": "rocm",
+   "device": "Radeon 8060S Graphics",
+   "precision": "float64",
+   "inelastic_model": "continuous",
+   "energy_keV": 1000.0,
+   "thickness_ang": 10000000.0,
+   "histories": 128,
+   "rows": 2174548,
+   "brem_nodes": 3813,
+   "line_grid_eV": [
+    50.0,
+    100.0
+   ],
+   "cxr_adapter": "_no_cxr",
+   "cxr_max_abs": 0.0,
+   "repeats": 5,
+   "transport_s": 8.153,
+   "cold_brem_spectrum_s": 5.025,
+   "stages": {
+    "brem_spectrum": {
+     "median_s": 4.64423,
+     "range_s": [
+      4.6419,
+      4.64764
+     ],
+     "relative_range": 0.0012,
+     "pair_ratio_max_dev": 0.0012,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 34,
+     "fused_refusals": {},
+     "pool_used_mib_after": 364.4951171875
+    },
+    "brem_band": {
+     "median_s": 4.11149,
+     "range_s": [
+      4.10936,
+      4.11811
+     ],
+     "relative_range": 0.0021,
+     "pair_ratio_max_dev": 0.0009,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 34,
+     "fused_refusals": {},
+     "pool_used_mib_after": 364.4951171875
+    },
+    "characteristic_case_grid": {
+     "median_s": 6.06963,
+     "range_s": [
+      6.068,
+      6.07127
+     ],
+     "relative_range": 0.0005,
+     "pair_ratio_max_dev": 0.0002,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 364.4951171875
+    },
+    "characteristic_brem_grid": {
+     "median_s": 6.0699,
+     "range_s": [
+      6.06921,
+      6.07835
+     ],
+     "relative_range": 0.0015,
+     "pair_ratio_max_dev": 0.0004,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 364.4951171875
+    },
+    "characteristic_band": {
+     "median_s": 0.89779,
+     "range_s": [
+      0.89725,
+      0.89896
+     ],
+     "relative_range": 0.0019,
+     "pair_ratio_max_dev": 0.001,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 364.4951171875
+    }
+   },
+   "dominant_stage": "characteristic_brem_grid",
+   "continuum_share_of_spectrum_emission": 0.4335,
+   "output_totals": {
+    "brem_spectrum": 0.0027200915159744437,
+    "brem_band": 0.34817171404472885,
+    "characteristic_case_grid": 2.709683716822693e-10,
+    "characteristic_brem_grid": 9.003821194364279e-05,
+    "characteristic_band": 0.011524891129239202
+   },
+   "revision": "3aff0144a4bdd6e37abe2b35f90ee86fe444b5f3"
+  },
+  {
+   "job": 17020,
+   "workload": "cu",
+   "material": "cu",
+   "backend": "rocm",
+   "device": "Radeon 8060S Graphics",
+   "precision": "float32",
+   "inelastic_model": "continuous",
+   "energy_keV": 1000.0,
+   "thickness_ang": 10000000.0,
+   "histories": 128,
+   "rows": 1811799,
+   "brem_nodes": 3936,
+   "line_grid_eV": [
+    50.0,
+    100.0
+   ],
+   "cxr_adapter": "_no_cxr",
+   "cxr_max_abs": 0.0,
+   "repeats": 5,
+   "transport_s": 5.642,
+   "cold_brem_spectrum_s": 3.91,
+   "stages": {
+    "brem_spectrum": {
+     "median_s": 3.11875,
+     "range_s": [
+      2.9137,
+      3.59681
+     ],
+     "relative_range": 0.219,
+     "pair_ratio_max_dev": 0.1593,
+     "resolves_5pct": false,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {
+      "backend_or_precision": 1
+     },
+     "pool_used_mib_after": 186.05908203125
+    },
+    "brem_band": {
+     "median_s": 1.39551,
+     "range_s": [
+      1.38678,
+      1.40989
+     ],
+     "relative_range": 0.0166,
+     "pair_ratio_max_dev": 0.0164,
+     "resolves_5pct": true,
+     "replay_bitwise": false,
+     "fused_launches": 0,
+     "fused_refusals": {
+      "backend_or_precision": 1
+     },
+     "pool_used_mib_after": 186.05908203125
+    },
+    "characteristic_case_grid": {
+     "median_s": 0.08494,
+     "range_s": [
+      0.08469,
+      0.08534
+     ],
+     "relative_range": 0.0076,
+     "pair_ratio_max_dev": 0.0054,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 186.05908203125
+    },
+    "characteristic_brem_grid": {
+     "median_s": 0.08495,
+     "range_s": [
+      0.08482,
+      0.08531
+     ],
+     "relative_range": 0.0057,
+     "pair_ratio_max_dev": 0.0057,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 186.05908203125
+    },
+    "characteristic_band": {
+     "median_s": 0.19891,
+     "range_s": [
+      0.19868,
+      0.19983
+     ],
+     "relative_range": 0.0058,
+     "pair_ratio_max_dev": 0.0058,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 186.05908203125
+    }
+   },
+   "dominant_stage": "brem_spectrum",
+   "continuum_share_of_spectrum_emission": 0.9735,
+   "output_totals": {
+    "brem_spectrum": 0.0024038273643760136,
+    "brem_band": 0.307689903053204,
+    "characteristic_case_grid": 3.1352498514203647e-10,
+    "characteristic_brem_grid": 5.423272980685581e-05,
+    "characteristic_band": 0.006941789401559965
+   },
+   "revision": "3aff0144a4bdd6e37abe2b35f90ee86fe444b5f3"
+  },
+  {
+   "job": 17020,
+   "workload": "cu",
+   "material": "cu",
+   "backend": "rocm",
+   "device": "Radeon 8060S Graphics",
+   "precision": "float64",
+   "inelastic_model": "continuous",
+   "energy_keV": 1000.0,
+   "thickness_ang": 10000000.0,
+   "histories": 128,
+   "rows": 1811799,
+   "brem_nodes": 3936,
+   "line_grid_eV": [
+    50.0,
+    100.0
+   ],
+   "cxr_adapter": "_no_cxr",
+   "cxr_max_abs": 0.0,
+   "repeats": 5,
+   "transport_s": 3.35,
+   "cold_brem_spectrum_s": 4.277,
+   "stages": {
+    "brem_spectrum": {
+     "median_s": 3.89724,
+     "range_s": [
+      3.89431,
+      3.90471
+     ],
+     "relative_range": 0.0027,
+     "pair_ratio_max_dev": 0.0022,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 28,
+     "fused_refusals": {},
+     "pool_used_mib_after": 310.8740234375
+    },
+    "brem_band": {
+     "median_s": 3.42713,
+     "range_s": [
+      3.42367,
+      3.43286
+     ],
+     "relative_range": 0.0027,
+     "pair_ratio_max_dev": 0.0024,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 28,
+     "fused_refusals": {},
+     "pool_used_mib_after": 310.8740234375
+    },
+    "characteristic_case_grid": {
+     "median_s": 1.2303,
+     "range_s": [
+      1.23001,
+      1.23057
+     ],
+     "relative_range": 0.0005,
+     "pair_ratio_max_dev": 0.0003,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 310.8740234375
+    },
+    "characteristic_brem_grid": {
+     "median_s": 1.23036,
+     "range_s": [
+      1.23026,
+      1.23057
+     ],
+     "relative_range": 0.0003,
+     "pair_ratio_max_dev": 0.0002,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 310.8740234375
+    },
+    "characteristic_band": {
+     "median_s": 0.20792,
+     "range_s": [
+      0.20764,
+      0.20873
+     ],
+     "relative_range": 0.0052,
+     "pair_ratio_max_dev": 0.0041,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 310.8740234375
+    }
+   },
+   "dominant_stage": "brem_spectrum",
+   "continuum_share_of_spectrum_emission": 0.7601,
+   "output_totals": {
+    "brem_spectrum": 0.0024038270016536138,
+    "brem_band": 0.30768985621166245,
+    "characteristic_case_grid": 3.1352541545278424e-10,
+    "characteristic_brem_grid": 5.423272984167872e-05,
+    "characteristic_band": 0.006941789419817771
+   },
+   "revision": "3aff0144a4bdd6e37abe2b35f90ee86fe444b5f3"
+  },
+  {
+   "job": 17020,
+   "workload": "thick-w",
+   "material": "tungsten",
+   "backend": "rocm",
+   "device": "Radeon 8060S Graphics",
+   "precision": "float32",
+   "inelastic_model": "shell-soft-hard",
+   "energy_keV": 1000.0,
+   "thickness_ang": 10000000.0,
+   "histories": 128,
+   "rows": 2274242,
+   "brem_nodes": 3814,
+   "line_grid_eV": [
+    50.0,
+    100.0
+   ],
+   "cxr_adapter": "_no_cxr",
+   "cxr_max_abs": 0.0,
+   "repeats": 5,
+   "transport_s": 9.907,
+   "cold_brem_spectrum_s": 8.02,
+   "stages": {
+    "brem_spectrum": {
+     "median_s": 4.13905,
+     "range_s": [
+      3.67872,
+      4.31115
+     ],
+     "relative_range": 0.1528,
+     "pair_ratio_max_dev": 0.1719,
+     "resolves_5pct": false,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {
+      "backend_or_precision": 1
+     },
+     "pool_used_mib_after": 240.97021484375
+    },
+    "brem_band": {
+     "median_s": 2.38065,
+     "range_s": [
+      2.36605,
+      2.39438
+     ],
+     "relative_range": 0.0119,
+     "pair_ratio_max_dev": 0.012,
+     "resolves_5pct": true,
+     "replay_bitwise": false,
+     "fused_launches": 0,
+     "fused_refusals": {
+      "backend_or_precision": 1
+     },
+     "pool_used_mib_after": 240.97021484375
+    },
+    "characteristic_case_grid": {
+     "median_s": 0.19537,
+     "range_s": [
+      0.19524,
+      0.1964
+     ],
+     "relative_range": 0.0059,
+     "pair_ratio_max_dev": 0.0056,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 240.97021484375
+    },
+    "characteristic_brem_grid": {
+     "median_s": 0.19582,
+     "range_s": [
+      0.19556,
+      0.19623
+     ],
+     "relative_range": 0.0034,
+     "pair_ratio_max_dev": 0.0034,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 240.97021484375
+    },
+    "characteristic_band": {
+     "median_s": 0.8061,
+     "range_s": [
+      0.80501,
+      0.83977
+     ],
+     "relative_range": 0.0431,
+     "pair_ratio_max_dev": 0.0417,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 240.97021484375
+    }
+   },
+   "dominant_stage": "brem_spectrum",
+   "continuum_share_of_spectrum_emission": 0.9548,
+   "output_totals": {
+    "brem_spectrum": 0.0025404379784306473,
+    "brem_band": 0.32517606128064036,
+    "characteristic_case_grid": 1.691691431765294e-10,
+    "characteristic_brem_grid": 9.345224142212234e-05,
+    "characteristic_band": 0.011961886719003566
+   },
+   "revision": "3aff0144a4bdd6e37abe2b35f90ee86fe444b5f3"
+  },
+  {
+   "job": 17020,
+   "workload": "thick-w",
+   "material": "tungsten",
+   "backend": "rocm",
+   "device": "Radeon 8060S Graphics",
+   "precision": "float64",
+   "inelastic_model": "shell-soft-hard",
+   "energy_keV": 1000.0,
+   "thickness_ang": 10000000.0,
+   "histories": 128,
+   "rows": 2274242,
+   "brem_nodes": 3814,
+   "line_grid_eV": [
+    50.0,
+    100.0
+   ],
+   "cxr_adapter": "_no_cxr",
+   "cxr_max_abs": 0.0,
+   "repeats": 5,
+   "transport_s": 24.715,
+   "cold_brem_spectrum_s": 10.966,
+   "stages": {
+    "brem_spectrum": {
+     "median_s": 4.85787,
+     "range_s": [
+      4.85464,
+      4.86155
+     ],
+     "relative_range": 0.0014,
+     "pair_ratio_max_dev": 0.0014,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 35,
+     "fused_refusals": {},
+     "pool_used_mib_after": 400.92333984375
+    },
+    "brem_band": {
+     "median_s": 4.29809,
+     "range_s": [
+      4.29498,
+      4.31446
+     ],
+     "relative_range": 0.0045,
+     "pair_ratio_max_dev": 0.0043,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 35,
+     "fused_refusals": {},
+     "pool_used_mib_after": 400.92333984375
+    },
+    "characteristic_case_grid": {
+     "median_s": 5.4658,
+     "range_s": [
+      5.46399,
+      5.48696
+     ],
+     "relative_range": 0.0042,
+     "pair_ratio_max_dev": 0.0036,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 400.92333984375
+    },
+    "characteristic_brem_grid": {
+     "median_s": 5.46595,
+     "range_s": [
+      5.46383,
+      5.47009
+     ],
+     "relative_range": 0.0011,
+     "pair_ratio_max_dev": 0.0005,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 400.92333984375
+    },
+    "characteristic_band": {
+     "median_s": 0.82316,
+     "range_s": [
+      0.82191,
+      0.82476
+     ],
+     "relative_range": 0.0035,
+     "pair_ratio_max_dev": 0.002,
+     "resolves_5pct": true,
+     "replay_bitwise": true,
+     "fused_launches": 0,
+     "fused_refusals": {},
+     "pool_used_mib_after": 400.92333984375
+    }
+   },
+   "dominant_stage": "characteristic_brem_grid",
+   "continuum_share_of_spectrum_emission": 0.4705,
+   "output_totals": {
+    "brem_spectrum": 0.0025404374752005703,
+    "brem_band": 0.32517599682567305,
+    "characteristic_case_grid": 1.6916917333275215e-10,
+    "characteristic_brem_grid": 9.345223851900153e-05,
+    "characteristic_band": 0.01196188653051752
+   },
+   "revision": "3aff0144a4bdd6e37abe2b35f90ee86fe444b5f3"
+  }
+ ],
+ "findings": {
+  "dominant_cost": {
+   "cuda_fp64": "continuum: brem_spectrum 1.9-2.8 s and brem_band 1.7-2.5 s (fused FP64, 28-38 launches/call) are 91-99% of spectrum-form emission; characteristic 0.02-0.24 s",
+   "cuda_fp32": "brem_spectrum 0.19-0.26 s (portable, fused refused as backend_or_precision); characteristic_band 0.24-0.32 s dominates Au and W",
+   "rocm_fp64": "characteristic lines dominate Au (6.07 s) and W (5.47 s), above brem_spectrum (4.6-4.9 s); continuum dominates Cu (3.9 s vs 1.23 s) and alpha-quartz (5.5 s vs 0.52 s). ROCm FP64 characteristic is 25-35x CUDA FP64 on Au/W",
+   "rocm_fp32": "brem_spectrum 3.1-4.4 s, 15-20x CUDA FP32 and only 1.2-1.4x faster than ROCm FP64"
+  },
+  "characteristic_grid": "characteristic time is identical on the 2-node case line grid and the ~3800-node continuum grid (per-row cost); on the case grid the lines are effectively not scored (integral ~1e-5 of the continuum-grid value), see #1616",
+  "spread": "FP64 continuum stages resolve 5% everywhere (range <=0.7% over 10 calls). Not resolved: FP32 brem_band on CUDA (7-14%), FP32 brem_spectrum on ROCm (9-22%), and several sub-0.1 s CUDA characteristic stages (up to 45%)",
+  "determinism": "every stage replays bitwise except FP32 brem_band on both backends",
+  "zero_cxr": "all 16 trials select _no_cxr, carry no reflections and score an all-zero CXR slot"
+ }
+}
