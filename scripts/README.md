@@ -42,3 +42,10 @@ workflow owners.
   PSS/USS, an optional stop/drain trial and HOPG, layered or channeling case
   families (#1423 audit, see `docs/repo-design/compute/concurrent-case-audit.md`);
   measurement only.
+- `thread_fed_pipeline_probe.py` runs the unmodified `run_cases(engine="gpu")`
+  pipeline with a fresh process pool, a warmed reused process pool or a
+  disposable CPU-pinned thread pool feeding the one GPU scoring owner. It
+  separates startup, CPU transport, handoff/IPC, driver wait, scoring and peak
+  PSS, checks payload and spectrum digests by seed, and runs bounded-submission,
+  cancellation and worker-failure trials (#1595, see
+  `docs/repo-design/compute/concurrent-case-audit.md`); measurement only.
