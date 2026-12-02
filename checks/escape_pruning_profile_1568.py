@@ -102,6 +102,7 @@ def prepare(args):
         )
 
     fixture = {
+        "case": case,
         "route": args.route,
         "affine_escape": True,
         "score": score,

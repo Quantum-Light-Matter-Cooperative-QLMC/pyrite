@@ -20,7 +20,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import fields, replace
 
-from ...._backend import xp
+from ...._backend import _to_cpu, xp
 from .._escape_pruning import _cxr_policy, _line_keep
 from ..segment_escape import piece_mean_transmission
 from . import _fused
@@ -72,13 +72,21 @@ def compact_block(st, bt, blk):
     candidate = blk.keep & _line_keep(T_abs, fraction, policy.threshold, xp)
     row_any = candidate.any(axis=1)
     n_rows = blk.sb.stop - blk.sb.start
-    rows = xp.flatnonzero(row_any)
+    rows = _surviving_rows(row_any)
     kept = int(rows.size)
     STATS["blocks"] += 1
     STATS["rows"] += n_rows
     STATS["kept_rows"] += kept
     if kept == n_rows:
         return blk, T_abs, None
+    return _gather_rows(blk, T_abs, rows, n_rows)
+
+
+def _surviving_rows(row_any):
+    return xp.flatnonzero(row_any)
+
+
+def _gather_rows(blk, T_abs, rows, n_rows):
     changes = {"sb": blk.sb.start + rows}
     for f in fields(blk):
         value = getattr(blk, f.name)
@@ -92,8 +100,6 @@ def unit_cuts(bt, gm_idx, rows):
     unit = rows[gm_idx // bt.N_g] // bt.seg_block
     if unit.size == 0:
         return []
-    from ...._backend import _to_cpu
-
     first, last = (int(v) for v in _to_cpu(unit[xp.asarray([0, -1])]))
     edges = xp.arange(first + 1, last + 1, dtype=unit.dtype)
     cuts = [0, *(int(c) for c in _to_cpu(xp.searchsorted(unit, edges))), int(gm_idx.size)]

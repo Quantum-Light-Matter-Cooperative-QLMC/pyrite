@@ -14,8 +14,12 @@ On one frozen production trajectory this reports, for incoherent CXR scoring:
   away before amplitudes, and splits rejected pairs by resonance-energy band;
 * matched warm totals for analog scoring, the existing late rejection and
   late rejection plus row compaction before amplitudes
-  (``cxr._row_compaction``), with the compacted spectrum's bit identity to
+  (``cxr._row_compaction``), with the compacted spectrum's difference from
   late rejection and its row census.
+
+With --whole-case, also time the native joined case and two trial workflows
+that retain the full native analog line pass and replay only final CXR scoring.
+Separate passes measure CuPy pool peaks and isolated compaction indexing costs.
 
 The stage wrappers synchronize the device, so their totals exceed an
 unwrapped run. Use the matched totals for speed and the stages for shares.
@@ -23,9 +27,12 @@ unwrapped run. Use the matched totals for speed and the stages for shares.
 
 import argparse
 import json
-from contextlib import contextmanager
+from contextlib import ExitStack, contextmanager, nullcontext
+from dataclasses import replace
+from functools import partial
 from pathlib import Path
 from time import perf_counter
+from unittest.mock import patch
 
 import numpy as np
 from escape_pruning_profile_1568 import prepare
@@ -159,6 +166,127 @@ def _timed_score(xp, score, scope=None):
     return perf_counter() - start, values
 
 
+def _whole_case(case, scope):
+    """Time a joined run, with a second final line pass for the trial arms."""
+    from pyrite.montecarlo.runner import case_driver, reflection_cutoff
+
+    original = case_driver._line_phase
+    selected_spectrum = reflection_cutoff._selected_spectrum
+
+    def line_phase(case, emission, batch, grid, *args):
+        selected = []
+
+        def capture(part, evaluate, axis):
+            selected.append(part)
+            return selected_spectrum(part, evaluate, axis)
+
+        # Native analog selection and certification precede the final replay.
+        with patch.object(reflection_cutoff, "_selected_spectrum", capture):
+            analog = original(case, emission, batch, grid, *args)
+        if case.get("reflection_selection") is not None and len(selected) != 1:
+            raise ValueError("whole-case trial requires separate final reflection scoring")
+
+        def evaluate(part):
+            replay = replace(batch, case=part, truncation_audit=None, table_cache={})
+            return emission.cxr.evaluate(replay, "spec").values
+
+        with scope():
+            final = selected_spectrum(selected[0], evaluate, grid) if selected else evaluate(case)
+        return (final, *analog[1:])
+
+    context = patch.object(case_driver, "_line_phase", line_phase) if scope else nullcontext()
+    with context:
+        return case_driver.run_case(case, transport_core="per-electron")
+
+
+def _pool_peak(xp, score, scope):
+    """Count peak live and reserved CuPy pool bytes at allocation time."""
+    pool = xp.get_default_memory_pool()
+    _sync(xp)
+    pool.free_all_blocks()
+    baseline = pool.used_bytes()
+    peak_used, peak_reserved = baseline, pool.total_bytes()
+
+    def allocate(size):
+        nonlocal peak_used, peak_reserved
+        pointer = pool.malloc(size)
+        peak_used = max(peak_used, pool.used_bytes())
+        peak_reserved = max(peak_reserved, pool.total_bytes())
+        return pointer
+
+    with xp.cuda.using_allocator(allocate):
+        _timed_score(xp, score, scope)
+    return dict(baseline_live=baseline, peak_live=peak_used, peak_reserved=peak_reserved)
+
+
+def _index_costs(xp, score, scope):
+    from pyrite.montecarlo.spectrum.cxr import _row_compaction as compaction
+
+    totals = {}
+
+    def timed(name):
+        def wrap(function):
+            def call(*args):
+                _sync(xp)
+                start = perf_counter()
+                result = function(*args)
+                submitted = perf_counter()
+                _sync(xp)
+                end = perf_counter()
+                row = totals.setdefault(name, dict(calls=0, call_seconds=0.0, drain_seconds=0.0))
+                row["calls"] += 1
+                row["call_seconds"] += submitted - start
+                row["drain_seconds"] += end - submitted
+                return result
+
+            return call
+
+        return wrap
+
+    with ExitStack() as stack:
+        for name in ("_surviving_rows", "_gather_rows", "_to_cpu"):
+            stack.enter_context(_patched(compaction, name, timed(name)))
+        _timed_score(xp, score, scope)
+    return totals
+
+
+def _whole_case_trials(xp, fixture, score, late, compacted, reps):
+    arms = {"analog": None, "late_rejection": late, "row_compaction": compacted}
+    whole = {name: partial(_whole_case, fixture["case"], scope) for name, scope in arms.items()}
+    host = xp.asnumpy if xp.__name__ == "cupy" else np.asarray
+    warm = {name: _timed_score(xp, run)[1] for name, run in whole.items()}
+    for out in warm.values():
+        if out["n_segments"] != fixture["metadata"]["rows"]:
+            raise ValueError("whole-case trajectory row count differs from frozen score")
+        for key in ("E_grid", "E_grid_brem"):
+            np.testing.assert_array_equal(host(out[key]), host(warm["analog"][key]))
+    reference = host(warm["late_rejection"]["spec"])
+    peak = max(float(np.max(np.abs(reference))), np.finfo(float).tiny)
+    delta = float(np.max(np.abs(host(warm["row_compaction"]["spec"]) - reference)) / peak)
+    del warm
+    seconds = {name: [] for name in arms}
+    for rep in range(reps):
+        order = list(whole)
+        for name in order if rep % 2 == 0 else order[::-1]:
+            seconds[name].append(_timed_score(xp, whole[name])[0])
+    result = {
+        "whole_case_seconds": seconds,
+        "whole_compact_vs_late_over_peak": delta,
+        "whole_case_trial": "native analog case with an additional final CXR replay",
+    }
+    if xp.__name__ == "cupy":
+        result["frozen_score_pool_bytes"] = {
+            name: _pool_peak(xp, score, scope) for name, scope in arms.items()
+        }
+        result["whole_case_pool_bytes"] = {
+            name: _pool_peak(xp, run, None) for name, run in whole.items()
+        }
+        result["compaction_index_seconds"] = [
+            _index_costs(xp, score, compacted) for _ in range(reps)
+        ]
+    return result
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("material")
@@ -173,6 +301,7 @@ def main():
         "--inelastic-model", choices=("shell-soft-hard", "continuous"), default="shell-soft-hard"
     )
     parser.add_argument("--reps", type=int, default=3)
+    parser.add_argument("--whole-case", action="store_true", help="also time joined runs")
     parser.add_argument("--threshold", type=float, default=1e-8)
     args = parser.parse_args()
     if min(args.reps, args.primaries) < 1:
@@ -243,6 +372,9 @@ def main():
     report["late_speedup"] = float(np.median(analog) / np.median(pruned))
     report["compaction_speedup"] = float(np.median(analog) / np.median(compact))
     report["compaction_over_late"] = float(np.median(pruned) / np.median(compact))
+
+    if args.whole_case:
+        report.update(_whole_case_trials(xp, fixture, score, late, compacted, args.reps))
 
     stages = []
     for _ in range(args.reps):
