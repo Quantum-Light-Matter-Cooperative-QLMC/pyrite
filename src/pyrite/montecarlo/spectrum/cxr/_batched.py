@@ -15,7 +15,6 @@ import numpy as np
 from ...._backend import REAL, _to_cpu, xp
 from ....materials.crystal import ALPHA_FS, HBARC_EV_ANG, reciprocal_g_vector
 from .._escape_pruning import cxr_batched_keep, queue_kept_lines
-from ..segment_escape import piece_mean_transmission
 from . import _fused, _policy
 from ._attribution import record_cxr_attribution
 from ._batched_finalize import _batched_coherent_finalize as _batched_coherent_finalize
@@ -28,7 +27,7 @@ from ._bin_queue import flush_bin_line_queues, open_batched_bin_line_queues
 from ._block_prologue import block_n_dot_g, block_recoil_pair, block_slope_keep
 from ._cpu_reduce import accumulate_sincsq
 from ._cpu_reduce import numpy_backend as _numpy_backend
-from ._escape_mu import escape_mu, escape_mu_tables
+from ._escape_mu import escape_mu_tables
 from ._formation import formation_coefficients
 from ._kernels import (
     _PREF_C1,
@@ -64,6 +63,7 @@ from ._recoil import (
     _recoil_formation_line,
     _recoil_inverse_energy,
 )
+from ._row_compaction import block_transmission, compact_block, unit_cuts
 
 
 @dataclass
@@ -703,7 +703,7 @@ def _polarization_terms(st, blk, ex, ey, ez):
     return v_dot_e, omega_res * delta * (g0 * ex + g1 * ey + g2 * ez)
 
 
-def _escape_weights(st, blk, A2, WM, mu_tables=None):
+def _escape_weights(st, blk, A2, WM, mu_tables=None, T_abs=None):
     """Steps 6+7: ``(T_abs, pref, a_width, weight, good)`` for the block.
 
     mu(E_res) reuses the step-3 interp bracket (no fresh searchsorted) on a
@@ -711,17 +711,12 @@ def _escape_weights(st, blk, A2, WM, mu_tables=None):
     exact per-point mu per layer, as the per-hkl loop evaluates it.
     T_abs is the segment mean of exp(-L_esc(s) mu) over the linear escape
     pieces, not its midpoint value: exact integrated line yield, sinc^2
-    shape kept (issue #181). Validation: segment-escape-average
+    shape kept (issue #181). ``T_abs`` is the precomputed step-6 transmission
+    for exactly the rows of ``blk`` (row compaction); ``None`` computes it.
+    Validation: segment-escape-average
     """
-    frac, path_start, path_end = (a[blk.sb] for a in st.escape_pieces)
-    piece_fraction = st.piece_fraction[blk.sb][:, None]
-    mu = blk.mu[..., None] if mu_tables is None else escape_mu(mu_tables, blk.E_res)
-    T_abs = None
-    if mu.shape[-1] == 1:
-        T_abs = _fused.piece_transmission(frac, path_start, path_end, mu[..., 0], piece_fraction)
     if T_abs is None:
-        T_abs = piece_mean_transmission(frac, path_start, path_end, mu, xp=xp)
-        T_abs *= piece_fraction
+        T_abs = block_transmission(st, blk, mu_tables)
     denom, t_L, keep = blk.slope, blk.t_L, blk.keep
     pref = _cxr_weight_core(blk.omega_res, t_L, T_abs, ALPHA_FS, _PREF_C1)
     fused = _fused.line_weights(denom, t_L, pref, A2, WM, keep, two_hbarc=2.0 * HBARC_EV_ANG)
@@ -760,14 +755,15 @@ def _launch_rows(bt, cxr_batch, coherent, audit):
     return bt.seg_block * max(1, int(units))
 
 
-def _reduction_unit_cuts(bt, blk, gm_idx):
+def _reduction_unit_cuts(bt, blk, gm_idx, rows=None):
     """``(start, stop)`` survivor ranges of each reduction unit in ``blk``.
 
-    ``gm_idx`` indexes the block's row-major ``(rows, N_g)`` pairs in ascending
-    order, so unit ``u`` owns the survivors below ``(u + 1) * seg_block * N_g``;
-    one small readback locates every boundary. Empty units are dropped, as the
-    unit-sized loop skipped them.
+    ``gm_idx`` indexes row-major ``(rows, N_g)`` pairs in ascending order.
+    One readback locates the boundaries; empty units are dropped. When rows
+    are compacted, ``rows`` maps them to their original block-local positions.
     """
+    if rows is not None:
+        return unit_cuts(bt, gm_idx, rows)
     n_rows = blk.sb.stop - blk.sb.start
     cuts = [0, int(gm_idx.size)]
     if n_rows > bt.seg_block:
@@ -776,9 +772,9 @@ def _reduction_unit_cuts(bt, blk, gm_idx):
     return [(lo, hi) for lo, hi in zip(cuts[:-1], cuts[1:], strict=True) if hi > lo]
 
 
-def _queue_unit_lines(audit, cxr_batch, bt, blk, gm_idx, lines, electron, keep):
+def _queue_unit_lines(audit, cxr_batch, bt, blk, gm_idx, lines, electron, keep, rows=None):
     """Audit all surviving lines and queue retained lines in reduction units."""
-    for lo, hi in _reduction_unit_cuts(bt, blk, gm_idx):
+    for lo, hi in _reduction_unit_cuts(bt, blk, gm_idx, rows):
         unit = slice(lo, hi)
         E_r, aw, w = (a[unit] for a in lines)
         _accumulate_edge_truncation(audit, E_r, aw, w, None if electron is None else electron[unit])
@@ -846,6 +842,9 @@ def _batched_incoherent_block(st, bt, blk, cxr_batch):
     # runner imports this module, so a top-level import would be circular.
     from ...runner import _nsys_pop, _nsys_push
 
+    blk, T_pre, rows = compact_block(st, bt, blk)
+    if rows is not None and rows.size == 0:
+        return
     req = st.request
     chunk = req.chunk
     components = req.components
@@ -862,7 +861,7 @@ def _batched_incoherent_block(st, bt, blk, cxr_batch):
     A2, A2_pxr, A2_cbs = _line_amplitudes(st, bt, blk, with_components)
 
     # -- 6+7. Beer-Lambert escape factor + weights (fused prefactor) -----
-    T_abs, pref, a_width, weight, good = _escape_weights(st, blk, A2, WM, bt.escape_mu)
+    T_abs, pref, a_width, weight, good = _escape_weights(st, blk, A2, WM, bt.escape_mu, T_pre)
     # Resolve the mask once; integer gathers preserve flattened order.
     gm_idx = xp.flatnonzero(good.reshape(-1))
     if gm_idx.size == 0:
@@ -884,7 +883,9 @@ def _batched_incoherent_block(st, bt, blk, cxr_batch):
     electron = None if audit is None else st.seg_elec_id[blk.sb][gm_idx // bt.N_g]
     keep = cxr_batched_keep(st, blk, T_abs, gm_idx, bt.N_g, xp=xp)
     if cxr_batch is not None:
-        _queue_unit_lines(audit, cxr_batch, bt, blk, gm_idx, (E_r_f, aw_f, w_f), electron, keep)
+        _queue_unit_lines(
+            audit, cxr_batch, bt, blk, gm_idx, (E_r_f, aw_f, w_f), electron, keep, rows
+        )
         return
     _accumulate_edge_truncation(audit, E_r_f, aw_f, w_f, electron)
     if _audit_skips_reduction(audit):

@@ -71,13 +71,13 @@ def prepare(args):
         edges, weights = node_bin_edges_and_widths(grid)
         edges, weights = np.asarray(_to_cpu(edges)), np.asarray(_to_cpu(weights))
 
-    def score():
+    def score(*, audit_lines=True):
         loc = replace(batch, table_cache={}, electron_limit=n_brem)
         if args.route == "bremslib":
             return emission.continuum.evaluate(loc, "brem_wide").values
         if args.route == "characteristic":
             return emission.characteristic.evaluate(loc, "spec_characteristic").values
-        audit = cxr_truncation_audit(case, grid, n_electrons=n_lines)
+        audit = cxr_truncation_audit(case, grid, n_electrons=n_lines) if audit_lines else None
         loc = replace(loc, electron_limit=n_lines, truncation_audit=audit)
 
         def evaluate(part):
@@ -102,6 +102,7 @@ def prepare(args):
         )
 
     fixture = {
+        "case": case,
         "route": args.route,
         "affine_escape": True,
         "score": score,

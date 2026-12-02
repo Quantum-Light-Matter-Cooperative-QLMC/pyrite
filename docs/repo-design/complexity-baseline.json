@@ -421,6 +421,11 @@
       "cc": 24
     },
     {
+      "path": "src/pyrite/montecarlo/spectrum/cxr/_batched.py",
+      "name": "_batched_incoherent_block",
+      "cc": 22
+    },
+    {
       "path": "src/pyrite/montecarlo/spectrum/cxr/_batched_finalize.py",
       "name": "_batched_coherent_finalize",
       "cc": 31

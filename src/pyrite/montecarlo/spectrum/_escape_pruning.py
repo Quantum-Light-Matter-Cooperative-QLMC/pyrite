@@ -311,7 +311,7 @@ def score_characteristic_groups(score, table, response, mu, seg_e, seg_l, start,
     return out
 
 
-def _cxr_policy(st) -> EscapePruning | None:
+def _cxr_policy(st, *, count_bypass: bool = True) -> EscapePruning | None:
     policy = _policy_for("cxr-incoherent")
     if policy is None:
         return None
@@ -323,7 +323,8 @@ def _cxr_policy(st) -> EscapePruning | None:
         or req.components
         or any(key in audit for key in ("collect", "mass_only", "attribute"))
     ):
-        policy.bypass("cxr:coherent_temporal_components_or_audit")
+        if count_bypass:
+            policy.bypass("cxr:coherent_temporal_components_or_audit")
         return None
     return policy
 
