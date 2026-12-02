@@ -831,7 +831,7 @@ def _jit_reduction_enabled() -> bool:
 
 
 def _fused_band_launch(band_q, host_weights):
-    """Band weights and node range for the fused CUDA band kernel.
+    """Band weights and node range for the fused GPU band kernel.
 
     Trailing zero-weight nodes add exact zeros; ending each row at the last
     weighted node keeps every thread's node stride, so each row's sum is
@@ -1065,12 +1065,8 @@ def mc_brem_spectrum(
         totals = ordered_bincount(row_electron, row_band, minlength=int(Ne))
         return _to_cpu(totals.astype(_BAND_PRIMARY_DTYPE) / (4.0 * np.pi))
 
-    fused_band = (
-        per_electron
-        and _use_bremslib_jit
-        and BACKEND.name == "cuda"
-        and len(bremslib_staged) == len(comp)
-    )
+    # CuPy JIT band kernel on CUDA and ROCm FP32 (#939, #1585).
+    fused_band = per_electron and _use_bremslib_jit and len(bremslib_staged) == len(comp)
     band_launch = _fused_band_launch(band_q, electron_band_weights) if fused_band else None
     if fused_band or (not per_electron and _use_jit):
         from .brem_jit_kernel import (

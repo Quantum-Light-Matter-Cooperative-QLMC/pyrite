@@ -6,7 +6,7 @@ import warnings
 import numpy as np
 import pytest
 
-from pyrite._backend import BACKEND, REAL
+from pyrite._backend import BACKEND, CUPY_BACKENDS, REAL
 from pyrite.montecarlo.spectrum import brem
 from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
 from pyrite.montecarlo.spectrum.brem_events import mc_coupled_brem_spectrum
@@ -22,7 +22,7 @@ _RTOL = 128 * np.finfo(np.float32).eps
 def test_requested_backend_precision():
     requested = os.environ.get("PYRITE_TEST_BACKEND", "cpu")
     assert BACKEND.name == requested
-    if requested == "cuda":
+    if requested in CUPY_BACKENDS:
         expected = np.float64 if os.environ.get("PYRITE_FP64") == "1" else np.float32
         assert np.dtype(REAL) == np.dtype(expected)
         from pyrite.montecarlo.spectrum import brem_band_jit
@@ -60,7 +60,7 @@ def test_band_primary_parity_and_moments(monkeypatch, table, nodes, layered, pla
     monkeypatch.setattr(brem, "_USE_JIT_BREM_REDUCTION", False)
     reference = brem.mc_brem_spectrum(segments, grid, **kwargs)
     monkeypatch.setattr(brem, "_USE_JIT_BREM_REDUCTION", True)
-    if BACKEND.name == "cuda" and np.dtype(REAL) == np.dtype(np.float32):
+    if BACKEND.name in CUPY_BACKENDS and np.dtype(REAL) == np.dtype(np.float32):
 
         def dense_forbidden(*args, **kwargs):
             raise AssertionError("supported fused band path allocated dense cells")
@@ -198,8 +198,8 @@ def test_band_primary_value_of_a_one_row_call(monkeypatch, table, layered):
 @pytest.mark.parametrize("tail", [0, 1, 300])
 def test_band_trailing_zero_nodes_are_skipped_bitwise(monkeypatch, table, tail):
     """Ending rows at the last weighted node keeps each row sum bitwise (#1567)."""
-    if BACKEND.name != "cuda" or np.dtype(REAL) != np.dtype(np.float32):
-        pytest.skip("fused band kernel is CUDA FP32 only")
+    if BACKEND.name not in CUPY_BACKENDS or np.dtype(REAL) != np.dtype(np.float32):
+        pytest.skip("fused band kernel is GPU FP32 only")
     from pyrite.montecarlo.spectrum import brem_band_jit
 
     segments = _segments(n=257, n_electrons=7)
@@ -250,8 +250,8 @@ def test_band_zero_transmission_cells_are_skipped_bitwise(monkeypatch, table, pl
     (the synthetic table stops near 200 keV): there an unhoisted
     ``k**2 + scale**2`` FMA changed escaping soft cells by one ulp.
     """
-    if BACKEND.name != "cuda" or np.dtype(REAL) != np.dtype(np.float32):
-        pytest.skip("fused band kernel is CUDA FP32 only")
+    if BACKEND.name not in CUPY_BACKENDS or np.dtype(REAL) != np.dtype(np.float32):
+        pytest.skip("fused band kernel is GPU FP32 only")
     from pyrite.montecarlo.spectrum import brem_band_jit
 
     thickness = 1.0e6
