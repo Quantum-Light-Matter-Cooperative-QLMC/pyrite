@@ -87,6 +87,11 @@ def prepare(args):
             evaluate(selected) if record is None else _selected_spectrum(selected, evaluate, grid)
         )
 
+    def band_score(q):
+        """Per-electron in-band continuum integrals ``(Ne,)`` (unpruned unless scoped)."""
+        loc = replace(batch, table_cache={}, electron_limit=n_brem, electron_band_weights=q)
+        return emission.continuum.evaluate(loc, "brem_wide").values
+
     bands = {}
     intervals = (0, 1e3, 5e3, 1e4, 2e4, 4e4, 1e5, 1e6, 1e7)
     for lo, hi in zip(intervals[:-1], intervals[1:], strict=True):
@@ -100,6 +105,7 @@ def prepare(args):
         "route": args.route,
         "affine_escape": True,
         "score": score,
+        "band_score": band_score if args.route == "bremslib" else None,
         "energy_eV": grid,
         "weights": weights,
         "band_weights": bands,

@@ -49,6 +49,97 @@ The error is one-sided: pruning can only lower the continuum. For any nonnegativ
 
 **Admission.** Workload admission (`brem_admission_refusal`) is decided once per top-level continuum call, independently of $\epsilon$. A refused call (non-CuPy backend, non-FP64 precision, a non-BremsLib model, or fewer than $10^6$ row-node cells) scores the analog estimator and omits nothing. Admission changes execution, never the bound. Because a memory-budget block below 512 nodes tightens the minimum, the dropped set, and so the pruned output, can depend on the realized photon blocking; every realization obeys {eq}`eq-pruning-bound`.
 
+## Audit certificates (#1570)
+
+The bound {eq}`eq-pruning-bound` is valid but loose: qualification measured $\epsilon\sum S_p$ at $10^3$–$10^4$ times the observed omission, because thick targets drop far more unattenuated source than they let escape. Two sharper certificates follow from the same derivation. Both are audit quantities, not production pruning rules.
+
+**Depth-weighted certificate.** The derivation already gives $T_p(E_k)\le e^{-\lambda_p}$ per node of the piece's photon block, not just $<\epsilon$. Hence, at every node $E_k$ of block $\mathcal B$,
+
+```{math}
+:label: eq-pruning-depth-certificate
+
+0\le\Delta Y(E_k)\le W(E_k)\equiv\sum_{p\in\text{dropped}(\mathcal B)}S_p(E_k)\,e^{-\lambda_{p,\mathcal B}}\le\epsilon\sum_{p\in\text{dropped}(\mathcal B)}S_p(E_k).
+```
+
+$\lambda_{p,\mathcal B}$ belongs to the block in which $p$ was dropped. $W$ is evaluated by rescoring the dropped pieces at zero escape path with their fraction scaled by $e^{-\lambda_{p,\mathcal B}}$ (`checks/absorption_pruning_budget_1570.py`). That costs about one analog score (0.71–1.12× in jobs 16913/16914), so it serves audits, not acceleration.
+
+**Table-cell envelope.** For the atomic BremsLib DDCS route, the unattenuated piece source factorizes as $S_p(E_k)=\sum_{e}w_{p,e}\,\sigma_e(T_p,\theta_p,E_k)$. Here $w_{p,e}\ge0$ is the element row weight (number density, path, piece fraction, electron-band weight, and the estimator's $1/(4\pi N_e)$ normalization), and
+
+$$
+\sigma_e(T,\theta,k)=\frac{4\pi\,10^{-27}Z_e^2}{k}\,F(T,k)\,\tilde\sigma_e(T,\theta,k/T)\,\mathbb 1[0<k\le T],
+\qquad 0\le F\le1,
+$$
+
+where $F$ is the Ter-Mikaelian factor (or 1). The scaled DDCS $\tilde\sigma_e$ is a convex combination of staged node values $v_e[r,a,j]$:
+
+- linear in $\ln T$ between incident rows $r$ and $r+1$, with fraction clipped to $[0,1]$ (`_incident_bracket`);
+- linear in $\theta$ between angle cells $a$ and $a+1$, weight clipped to $[0,1]$ (`_angular_brackets`);
+- linear in $x=k/T$ between nodes $j$ and $j+1$, with $j=L(x)$ the monotone bracket index (`searchsorted(inner, x, side="right")`), fraction clipped and the top node held up to $x=1$ (`_along_reduced_energy`).
+
+Group the dropped pieces of block $\mathcal B$ into cells $c=(r,a)$, and let $T^-_c\le T_p\le T^+_c$ bound the incident energies of the cell's pieces. For $k$ in the block, $x_p=k/T_p\in[k/T^+_c,\,k/T^-_c]$. Since $L$ is monotone, every bracket used lies in $J_c(k)=[L(k/T^+_c),\,L(k/T^-_c)+1]$, so
+
+```{math}
+:label: eq-pruning-cell-envelope
+
+\tilde\sigma_e(T_p,\theta_p,x_p)\le\bar v_{e,c}(k)\equiv\max_{r'\in\{r,r+1\},\,a'\in\{a,a+1\},\,j\in J_c(k)}v_e[r',a',j],
+```
+
+with the held top node included when $J_c(k)$ reaches it. Combining with {eq}`eq-pruning-depth-certificate`,
+
+```{math}
+:label: eq-pruning-cell-certificate
+
+\Delta Y(E_k)\le W(E_k)\le\sum_c\mathbb 1[k\le T^+_c]\sum_e\frac{4\pi\,10^{-27}Z_e^2}{k}\,\bar v_{e,c}(k)\sum_{p\in c}w_{p,e}\,e^{-\lambda_{p,\mathcal B}}.
+```
+
+The inner sum is one pass over the dropped pieces. The certificate then costs $O(\text{cells}\times\text{elements}\times\text{nodes}\times|J_c|)$ instead of $O(\text{pieces}\times\text{nodes})$.
+
+**Assumptions specific to the envelope:**
+
+- node values $v_e\ge0$ (as the escape bound already requires), so the maximum also bounds every convex combination;
+- the cell bounds $T^\pm_c$ are taken from the pieces themselves, not the row grid, so out-of-grid clipping of $\ln T$ cannot place a piece outside its cell's $x$ range;
+- each piece's emission angle lies in its cell, as clipping guarantees.
+
+An implementation must reuse the scorer's own row and angle-cell indices (`lower_row`, `cell`) rather than re-binning $T$ and $\theta$, and should inflate $\bar v$ by about $10^{-12}$ relative, because a floating-point convex combination can exceed its node maximum by a few ulps.
+
+Use the depth-weighted or threshold certificate wherever the envelope's atomic
+DDCS assumptions are unavailable. The envelope excludes lattice-share
+corrections, coupled soft–hard continua, and the EEDL or Bethe–Heitler fallbacks.
+The check script evaluates the envelope on the fused atomic BremsLib route and
+reports fallback calls. Its optional coarsening merges adjacent incident-row
+and angle cells and takes the maximum over every staged node those brackets
+can read.
+
+### Error budget and measured cost
+
+The certificates bound deterministic omission conditional on a fixed set of
+transport histories, a fixed scored axis, and the same source and attenuation
+models in the analog and pruned arms. They apply to nonnegative quadrature and
+band weights on that axis. Relative certificates use the retained observable
+as a lower bound on the analog observable when the retained value is positive.
+
+Four other terms have separate references or require separate measurements.
+
+| Error source | What to compare |
+| --- | --- |
+| Monte Carlo sampling | Estimate standard error across histories for the same scored observable. In the 32-primary qualification at $\epsilon=10^{-8}$, the band relative standard error was 0.16–0.33. The depth-weighted and cell certificates were at most $9\times10^{-7}$ of that measured band standard error. |
+| CXR Fourier bin integration | Compare the implemented CXR reducer with exact bin means at fixed line parameters. Signed numerical discrepancies in that reducer are outside the continuum certificates. See [Fourier evaluation of sinc² bin means](cxr-line-fourier-reduction.md). |
+| Finite spectral bandwidth | Compare the included band with the out-of-axis contribution. For CXR the [line-grid resonance bandwidth audit](../beam-transport/line-grid-resonance-bandwidth.md) measures or bounds the line mass outside the selected axis independently of the pruning threshold. |
+| Physical-model uncertainty | Compare source and attenuation models with independent reference data or alternatives under the same conditions. The certificate uses the chosen DDCS and attenuation tables as inputs. |
+
+CUDA jobs 16927, 16930 and 16934 and ROCm jobs 16928 and 16931 compared
+the certificates against direct scoring, including MoS₂ on sapphire and a
+thin HOPG control. The zero-omission control showed differences at the
+GPU reduction roundoff level. On thick targets, the unmerged envelope was
+1.04–1.10 times the depth-weighted certificate in the median node. Merging
+16 incident-row brackets by 16 angle brackets increased that ratio to
+1.47–1.77. In the CUDA 1 MeV, 1 mm W case the coarsened evaluation took
+0.16 s versus 0.46 s for exact depth-weighted rescoring. The exact evaluation
+was faster for W at 100 keV and 200 µm. Timings for the envelope exclude
+shared pruning setup. See the [qualification record](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1570)
+for the job revisions and case settings.
+
+
 ## Limits and checks
 
 - **Units:** $\mu$ [Å$^{-1}$] × $\ell$ [Å] gives dimensionless $\lambda_p$; $\epsilon$ is a dimensionless transmission.
@@ -118,3 +209,78 @@ The script (verifier scratch, not committed) uses no implementation helper for t
 ### Verdict
 
 `rederived`. The implementation matches the independent derivation; no factor, sign, unit or convention diverges. The non-blocking caveat is that the nonnegativity of raw BremsLib DDCS is assumed, not enforced; it holds for the installed release.
+
+## Independent verification of the audit certificates (2026-12-01)
+
+Fresh-context verifier, covering {eq}`eq-pruning-depth-certificate`, {eq}`eq-pruning-cell-envelope` and {eq}`eq-pruning-cell-certificate`. The derivation below was written from the existing derivation and the stated interpolation scheme before the evaluation kernels and the check were read.
+
+### Independent derivation
+
+**Depth-weighted certificate.** Keep the notation of the first verification: piece $p$ has nonnegative affine layer paths $\ell_{p,i}(s)$, and block $\mathcal B$ has per-layer node minima $m_i=\min_{E_k\in\mathcal B}\mu_i(E_k)$. For every $E_k\in\mathcal B$ and every $s$, $\tau_p(E_k,s)\ge\sum_im_i\ell_{p,i}(s)\ge\lambda_{p,\mathcal B}$, so
+
+$$
+\bar T_p(E_k)=\int_0^1e^{-\tau_p(E_k,s)}\,ds\le e^{-\lambda_{p,\mathcal B}} .
+$$
+
+With $S_p(E_k)\ge0$, $\Delta Y(E_k)=\sum_{p\in\text{dropped}(\mathcal B)}S_p\bar T_p\le\sum S_pe^{-\lambda_{p,\mathcal B}}=W(E_k)$. A dropped piece has $\lambda_{p,\mathcal B}>-\ln\epsilon\,(1+10^{-5})+10^{-8}>-\ln\epsilon$, so $e^{-\lambda_{p,\mathcal B}}<\epsilon$ and $W\le\epsilon\sum S_p$. The certificate is exact when a piece has constant depth and the node is the block's minimum-$\mu$ node, so it cannot be tightened without piece-specific information.
+
+For $W$ to be measurable by rescoring, $S_p$ must be linear in a per-piece weight, and the rescoring must apply transmission exactly 1. The estimator scores $n_e\,L\,f_p\,\sigma_e\,\bar T_p/(4\pi N_e)$, linear in the piece fraction $f_p$, so scaling $f_p$ by $e^{-\lambda_{p,\mathcal B}}$ at zero path gives $S_pe^{-\lambda_{p,\mathcal B}}$.
+
+**Table-cell envelope.** Suppose the scaled DDCS is a tensor-product interpolation with clipped fractions $f_r,w_a,g\in[0,1]$:
+
+$$
+\tilde\sigma=\sum_{r'\in\{r,r+1\}}\sum_{a'\in\{a,a+1\}}\sum_{j'\in\{j,j+1\}}c_{r'}(f_r)\,c_{a'}(w_a)\,c_{j'}(g_{r'})\,v[r',a',j'],
+$$
+
+where every coefficient set is nonnegative and sums to 1. The $k/T$ fraction $g_{r'}$ may depend on the row through the held top node, but the bracket $j$ must not. Then $\tilde\sigma$ is a convex combination of the eight node values, so $\tilde\sigma\le\max v[r',a',j']$ over those nodes. The bracket index $j=L(x)$, with $L$ nondecreasing in $x$, satisfies $L(k/T^+_c)\le L(x_p)\le L(k/T^-_c)$ for $T_p\in[T^-_c,T^+_c]$. The nodes used are therefore $j\in[L(k/T^+_c),\,L(k/T^-_c)+1]=J_c(k)$. This needs $x_p=k/T_p$ computed with the same $T_p$ the bound uses, and $(r,a)$ equal to the indices the code actually selects. The physical factor $4\pi\,10^{-27}Z^2/k$ is common to the cell, the dielectric factor satisfies $0<F\le1$, and the physical mask $0<k\le T_p$ implies $k\le T^+_c$. Multiplying by $w_{p,e}e^{-\lambda_{p,\mathcal B}}\ge0$ and summing gives {eq}`eq-pruning-cell-certificate`, provided every $v\ge0$.
+
+### Comparison with the implementation
+
+| Item | Independent requirement | Code | Result |
+|---|---|---|---|
+| $\lambda_p$ in the check | the pruning call's block minimum | `dropped_unattenuated` rebuilds `coeff` exactly as `prune_brem_pieces` does (`stack(layer_mu)` else `mu[None, :]`), reruns `piece_keep` with the active `threshold`, and takes `xp.min(float64 coeff, axis=1)` and `_piece_depth_lower`, the functions `piece_keep` uses | matches |
+| dropped set | the call's dropped pieces | complement of the same deterministic `piece_keep` mask, checked to partition the call; an unpruned or bypassed call returns no pieces | matches |
+| hook reach | every block | `staged_escape_rows` imports `prune_brem_pieces` at call time, so the patched attribute is used; photon blocks re-enter `mc_brem_spectrum` with their own `mu` | matches |
+| zero-path rescoring | $\bar T=1$ exactly; same normalization | zero `start`/`end` give $\tau_0=\tau_1=0$, so $d=0$, the series is 1 and $e^{0}=1$, in the portable `mean_transmission`, the CPU fused `_transmission` and the CUDA `weighted_cell`; `seg_L = seg_L[owner] * fraction` is linear; dispatch uses `unpruned_rows`, and the result keeps the same `/(4 pi)/Ne` | matches: the score is $\sum S_pe^{-\lambda_p}$ |
+| $\ln T$ bracket | convex, clipped | `_incident_bracket`: row from `searchsorted(log_grid, log_T, "right") - 1`, clipped; fraction clipped to $[0,1]$ | matches |
+| $\theta$ bracket | convex, clipped, independent of $T$ | `_angular_brackets`: one common `theta_rad` grid, cell and weight clipped; `_brem_angular_gather` blends cells $a$, $a+1$ for rows $r$, $r+1$ | matches |
+| $k/T$ bracket | one monotone $L$ for both rows | `_along_reduced_energy`: `searchsorted(inner, reduced, "right")` with `inner = nominal[1:-1]`, giving $L\in[0,16]$ and nodes $L$, $L+1$; the CPU `_lower_node` and CUDA `bracket` bisect the same predicate `nominal[mid+1] <= reduced`; the FP32 JIT scan `reduced >= nominal[lower+1]` is equivalent | matches |
+| held top node | indices shared, top per row | for $L=16$ the upper abscissa is `top[row]` or `top[row+1]`, which changes only the clipped fraction; node 17 is in $J_c$ whenever $L(k/T^-_c)=16$; staged `top` exceeds `nominal[16]` by at least 0.015 | matches |
+| $x$ | actual $T$ | `reduced = photon_eV / T_eV` uses the unclipped `incident_energy_keV`, so the envelope must use piece $T^\pm_c$, as the doc states | matches |
+| scaling | $4\pi\,10^{-27}Z^2/k$ | portable: `4 pi * scaled * 1e-27 * Z * Z / k` (with `unit_cm2 = 1` in FP64); CPU fused and CUDA identical (`node_scale` precomputes $10^{-27}Z^2/k$) | matches |
+| $F$ | $0<F\le1$ | `(k / hypot(k, gamma Ep))**2` | matches |
+| mask | $0<k\le T$ | `(photon_eV > 0) & (reduced <= 1)`, `k <= 0 or reduced > 1` returns 0 | matches |
+| node sign | $v\ge0$ | not enforced by the loader for DDCS; data scan below | holds empirically |
+
+**Routes and exclusions.** Covered BremsLib rows use this factorized form in all three FP64 paths (portable, CPU fused, CUDA `fp64_spectrum`). The electron–electron factor and the incident-grid refinement are baked into the staged nodes, so they are covered by $v$. The excluded routes are the following:
+
+- Rows with `available` false or uncovered elements use EEDL or Bethe–Heitler, which have no BremsLib nodes.
+- `without_isotropic_share` applies only to elements without a staged table, so it never alters a BremsLib cell. Its exclusion is conservative.
+- Coupled radiative segments are refused by `mc_brem_spectrum` and routed through `mc_coupled_brem_spectrum`. Excluding them is also conservative.
+
+The channeling flux weight would only rescale $w_{p,e}$ by a nonnegative factor, and that scope is refused. No in-scope route breaks the factorization without being named. The exclusion list is complete.
+
+**Caveats (not discrepancies).**
+
+1. **Cell assignment.** The bound requires $(r,a)$ to be the indices the scorer selects (`lower_row`, `cell` from `_angular_brackets`), not a separate assignment of $T$ and $\theta$ to the grid. With the code's indices, the angle cell is correct by construction. With $T^\pm_c$ from the pieces, near-node rounding of $\ln T$ is harmless. An implementation should reuse the bracket outputs.
+2. **Normalization of $w_{p,e}$.** To compare with the spectrum, $w_{p,e}$ must carry $n_e\cdot10^{24}\cdot L_p[\mathrm{cm}]\cdot f_p/(4\pi N_e)$. The doc's list of factors omits the $1/(4\pi N_e)$ estimator normalization, which cancels the $4\pi$ in $\sigma_e$. This is a wording point, not a different bound.
+3. **Floating point.** $v_0+f(v_1-v_0)$ in floating point can exceed $\max(v_0,v_1)$ by a few ulps. A strict implementation should inflate $\bar v$ by a relative $10^{-12}$ or so. No excursion was observed (below).
+4. **Node sign.** $v\ge0$ is an empirical property of the installed release, as the first verification noted. The minimum staged node over H, C, Al, Si, Cu, W, Au and Pb is $2.2\times10^{-12}$ mb/sr.
+5. **Unchecked evidence.** The 0.71–1.12× cost from jobs 16913/16914 is not re-checked here.
+
+### Independent numerical check
+
+The verifier scratch script (`scratch/verify_1570_certificates.py`, not committed) builds envelopes directly from the raw `scaled_ddcs_mb_sr` array with its own `searchsorted` brackets:
+
+- **Interpolation rebuild.** An independent trilinear evaluation from the raw $(T_1,k/T,\theta)$ array reproduces `evaluate_bremslib` to a relative $1.1\times10^{-11}$ at worst, over the eight elements. This confirms the convex tensor-product structure with a shared $k/T$ bracket.
+- **Cell envelope.** There are 400 random cells per element, each holding 64 pieces with $T$ in a random sub-interval of the row (grid endpoints included) and $\theta$ in the angle cell (edges included). Photon energies are random, at $k/T$ nodes, in the top band $(0.99T,T]$, at $k=T$ and beyond $T^+_c$. Pieces are grouped by the code's own (`lower_row`, `cell`). Over $1.92\times10^6$ evaluations per element (about $1.68\times10^6$ positive), the largest ratio of evaluated DDCS to envelope was $0.99999998$ (H). The other elements reached $0.99995$–$0.999999$. No positive value had a zero envelope.
+- **End to end.** CPU FP64 `mc_brem_spectrum`, BremsLib W, on 600 random 2 Å segments in a 300 µm slab with isotropic directions, $T\in[15,60]$ keV and $N_e=50$, exiting at 0.5 rad. Grids were 1–59 keV (300 nodes) and 1–9 keV (120 nodes), with $\epsilon\in\{10^{-3},10^{-6},10^{-8}\}$ and whole-grid or 37-node blocks, all through the check's `dropped_unattenuated` hook. The cell certificate {eq}`eq-pruning-cell-certificate` was computed independently per block, with an analytic escape depth.
+  - The code's dropped counts equal the independent prediction in every case (for example 3582 and 2296 pieces).
+  - At every node, $0\le A-P\le W\le\epsilon U$ and $W\le$ cell certificate, with no violation at any precision printed.
+  - The largest ratio $(A-P)/W$ was $0.999998$, so the depth certificate is tight where a piece has near-constant depth.
+  - The median $W/(\epsilon U)$ was $2\times10^{-3}$–$2\times10^{-2}$ on the thick cases, and the cell certificate exceeded $W$ by only 2–5 %.
+  - With the 1–59 keV whole-grid block nothing was dropped, the transparent-node effect the derivation describes.
+
+### Verdict
+
+`rederived` (audit-only). {eq}`eq-pruning-depth-certificate`, {eq}`eq-pruning-cell-envelope` and {eq}`eq-pruning-cell-certificate` follow from the existing derivation and the BremsLib interpolation structure. The check's depth-weighted hook computes exactly $\sum_{\text{dropped}}S_pe^{-\lambda_{p,\mathcal B}}$ with the pruning call's block minimum. No factor, sign, index range or convention diverges. Caveats 1–3 must be respected when the envelope is implemented (#1570). Caveat 4 is inherited from the escape bound.
