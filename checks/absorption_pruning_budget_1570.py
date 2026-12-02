@@ -18,6 +18,14 @@ where the certified per-node relative error stays below fixed tolerances, and
 the cost of pass 3 relative to analog scoring. Pass 3 is the exact-fallback
 certificate: it costs as much as scoring the dropped pieces, so it measures
 what a cheaper conservative envelope must beat.
+
+Pass 4 replaces that rescoring with the table-cell DDCS envelope
+(``eq-pruning-cell-certificate``): the depth-weighted dropped pieces are
+grouped by the scorer's own ``(ln T row, angle cell)`` brackets and each
+cell is bounded by its staged node maximum over the cell's ``k/T`` range,
+at ``O(cells x nodes)`` cost. Calls outside the atomic BremsLib spectrum
+route (band integrals, lattice shares, uncovered elements) fall back to
+exact rescoring and are counted.
 """
 
 import argparse
@@ -77,6 +85,144 @@ def dropped_unattenuated(depth_weighted=False):
         yield
     finally:
         _escape_pruning.prune_brem_pieces = original
+
+
+def _host(a):
+    return np.asarray(a.get() if hasattr(a, "get") else a)
+
+
+def _range_max(values):
+    """``(C, n, n)`` maxima of ``values[:, lo:hi + 1]`` (zero below the diagonal)."""
+    n_cells, n = values.shape
+    out = np.zeros((n_cells, n, n), dtype=np.float64)
+    for lo in range(n):
+        out[:, lo, lo:] = np.maximum.accumulate(values[:, lo:], axis=1)
+    return out
+
+
+def cell_envelope(staged, T_keV, cos_theta, weight, k_eV):
+    """``sum_c 1[k <= T+_c] vbar_c(k) sum_{p in c} w_p`` for one staged element [mb/sr].
+
+    ``weight`` is the depth-weighted path weight per piece. Cells are the
+    scorer's own brackets (``_angular_brackets``), never a re-binning.
+
+    Validation: absorption-pruning-escape-bound
+    """
+    from pyrite.montecarlo.spectrum.brem_bremslib import _angular_brackets
+
+    _, _, row, _, cell, _ = _angular_brackets(staged, T_keV, cos_theta)
+    values = _host(staged.scaled_ddcs_mb_sr).astype(np.float64)  # (rows, angles, k/T nodes)
+    n_angles = values.shape[1]
+    key = _host(row).astype(np.int64) * n_angles + _host(cell).astype(np.int64)
+    order = np.argsort(key, kind="stable")
+    cells, first = np.unique(key[order], return_index=True)
+    T_eV = _host(T_keV).astype(np.float64)[order] * 1e3
+    w_sum = np.add.reduceat(_host(weight).astype(np.float64)[order], first)
+    t_min = np.minimum.reduceat(T_eV, first)
+    t_max = np.maximum.reduceat(T_eV, first)
+    r, a = cells // n_angles, cells % n_angles
+    corners = np.maximum.reduce(
+        [values[r, a], values[r + 1, a], values[r, a + 1], values[r + 1, a + 1]]
+    )
+    inner = _host(staged.nominal_reduced_energy).astype(np.float64)[1:-1]
+    top = corners.shape[1] - 1
+    lo = np.searchsorted(inner, k_eV[None, :] / t_max[:, None], side="right")
+    hi = np.minimum(np.searchsorted(inner, k_eV[None, :] / t_min[:, None], side="right") + 1, top)
+    envelope = _range_max(corners)[np.arange(cells.size)[:, None], lo, hi]
+    physical = k_eV[None, :] <= t_max[:, None]
+    # A floating-point convex combination may exceed its node maximum by ulps.
+    slack = 1.0 + 4.0 * float(np.finfo(_host(staged.scaled_ddcs_mb_sr).dtype).eps)
+    return slack * np.sum(w_sum[:, None] * envelope * physical, axis=0), int(cells.size)
+
+
+@contextmanager
+def cell_certificate(stats):
+    """Replace exact rescoring of the (depth-weighted, dropped) pieces by the cell envelope.
+
+    Use inside :func:`dropped_unattenuated` with ``depth_weighted=True``.
+    """
+    from pyrite.montecarlo.spectrum import brem
+
+    original = brem.try_fp64_spectrum
+
+    def envelope(comp, staged, covers, *, rows, photons, options, xp, **kwargs):
+        seg_E, seg_L, cos_theta = rows[:3]
+        model, _plasma, band, shares, Ne, _groove = options
+        refused = (
+            model != "bremslib"
+            or band is not None
+            or bool(shares)
+            or cos_theta is None
+            or any(el not in staged or not covers.get(el, False) for el, _ in comp)
+        )
+        if refused:
+            stats["fallback_calls"] += 1
+            return original(
+                comp, staged, covers, rows=rows, photons=photons, options=options, xp=xp, **kwargs
+            )
+        sync = getattr(getattr(xp, "cuda", None), "Device", None)
+        sync = sync().synchronize if sync is not None else (lambda: None)
+        sync()
+        start = perf_counter()
+        stats["calls"] += 1
+        stats["pieces"] += int(seg_E.size)
+        k = _host(photons[0]).astype(np.float64)
+        out = np.zeros_like(k)
+        for el, density in comp if int(seg_E.size) else ():
+            table = staged[el]
+            mb_sr, cells = cell_envelope(table, seg_E, cos_theta, seg_L, k)
+            stats["cells"] += cells
+            Z = float(table.table.atomic_number)
+            # cm^2/eV/sr with the path in angstrom -> cm and atoms/A^3 -> atoms/cm^3.
+            out += 4.0 * np.pi * 1e-27 * Z * Z / k * mb_sr * (density * 1e24 * 1e-8)
+        result = xp.asarray(out / (4.0 * np.pi * float(Ne)))
+        sync()
+        stats["seconds"] += perf_counter() - start
+        return result
+
+    brem.try_fp64_spectrum = envelope
+    try:
+        yield
+    finally:
+        brem.try_fp64_spectrum = original
+
+
+@contextmanager
+def scorer_timer(stats):
+    """Time the exact FP64 rescoring of the dropped pieces (the part the envelope replaces)."""
+    from pyrite.montecarlo.spectrum import brem
+
+    original = brem.try_fp64_spectrum
+
+    def timed(*args, xp, **kwargs):
+        sync = getattr(getattr(xp, "cuda", None), "Device", None)
+        sync = sync().synchronize if sync is not None else (lambda: None)
+        sync()
+        start = perf_counter()
+        out = original(*args, xp=xp, **kwargs)
+        sync()
+        stats["seconds"] += perf_counter() - start
+        stats["calls"] += 1
+        stats["handled"] += int(out is not None)
+        return out
+
+    brem.try_fp64_spectrum = timed
+    try:
+        yield
+    finally:
+        brem.try_fp64_spectrum = original
+
+
+@contextmanager
+def depth_scope(stats):
+    with dropped_unattenuated(depth_weighted=True), scorer_timer(stats):
+        yield
+
+
+@contextmanager
+def cell_scope(stats):
+    with dropped_unattenuated(depth_weighted=True), cell_certificate(stats):
+        yield
 
 
 def _score(fixture, policy, scope=None):
@@ -188,9 +334,10 @@ def main():
         policy = EscapePruningPolicy(eps, args.photon_block)
         pruned, pruned_seconds, audit = _score(fixture, policy)
         unattenuated, cert_seconds, _cert = _score(fixture, policy, dropped_unattenuated)
-        weighted, depth_seconds, _cert = _score(
-            fixture, policy, lambda: dropped_unattenuated(depth_weighted=True)
-        )
+        depth_stats = {"calls": 0, "handled": 0, "seconds": 0.0}
+        weighted, depth_seconds, _cert = _score(fixture, policy, lambda: depth_scope(depth_stats))
+        cell_stats = {"calls": 0, "fallback_calls": 0, "pieces": 0, "cells": 0, "seconds": 0.0}
+        cell, cell_seconds, _cert = _score(fixture, policy, lambda: cell_scope(cell_stats))
         bands = fixture["band_weights"]
         row = {
             "threshold": eps,
@@ -203,9 +350,25 @@ def main():
             "compare": compare(analog, pruned, eps * unattenuated, unattenuated, weights, bands),
             # Certificate 2: per-piece exp(-lambda_p) x unattenuated source.
             "compare_depth": compare(analog, pruned, weighted, unattenuated, weights, bands),
+            # Certificate 3: table-cell envelope of certificate 2.
+            "cell_certificate_seconds": cell_seconds,
+            "cell_over_depth_time": cell_seconds / depth_seconds,
+            "cell_over_analog_time": cell_seconds / float(np.median(analog_seconds)),
+            "cell_stats": cell_stats,
+            # Exact fused rescoring time inside the depth pass (``handled`` calls only;
+            # unhandled calls score on the chunked path outside this timer).
+            "depth_scorer_stats": depth_stats,
+            "cell_over_depth_scorer_time": _ratio(cell_stats["seconds"], depth_stats["seconds"])
+            if depth_stats["handled"] == depth_stats["calls"]
+            else None,
+            "cell_below_depth": float(np.max(weighted - cell) / max(float(analog.max()), 1e-300)),
+            "cell_over_depth_median": float(np.median(cell[weighted > 0] / weighted[weighted > 0]))
+            if np.any(weighted > 0)
+            else None,
+            "compare_cell": compare(analog, pruned, cell, unattenuated, weights, bands),
         }
         report["thresholds"].append(row)
-        for key in ("compare", "compare_depth"):
+        for key in ("compare", "compare_depth", "compare_cell"):
             print(json.dumps({"threshold": eps, "certificate": key, **row[key]["integrated"]}))
     args.output.parent.mkdir(parents=True, exist_ok=True)
     args.output.write_text(json.dumps(report, indent=2, sort_keys=True))
