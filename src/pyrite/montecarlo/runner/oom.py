@@ -5,6 +5,7 @@ from typing import Any
 from weakref import WeakValueDictionary
 
 from ..._backend import BACKEND
+from ..._device_access import require_device_access
 from .chunking import _RESOURCE_POLICY
 
 #: Set to ``1`` to keep terminal-OOM traceback frames (and the device memory
@@ -17,11 +18,13 @@ _EVICTABLE: WeakValueDictionary[int, Any] = WeakValueDictionary()
 
 def _register_evictable(cache):
     """Track ``cache`` weakly; :func:`_evict_caches` calls its ``evict()``."""
+    require_device_access("register a device eviction cache")
     _EVICTABLE[id(cache)] = cache
 
 
 def _evict_caches():
     """Free what registered caches hold: pool release cannot free live arrays."""
+    require_device_access("evict device caches")
     for cache in list(_EVICTABLE.values()):
         cache.evict()
 
@@ -96,6 +99,7 @@ def _maybe_free_pool():
     never trip -- ``total_bytes()`` is the footprint that actually grows. Default
     (1 / off) reproduces the original per-case free exactly. Driver-process only,
     so the module counter needs no lock."""
+    require_device_access("maintain the GPU pool")
     stats = BACKEND.allocator_stats()
     reserved = int((stats["reserved_mib"] or 0) * (1 << 20))
     if reserved > _RESOURCE_POLICY.pool_peak_bytes:
@@ -137,6 +141,7 @@ def _ensure_pool_limit():
     one GPU sum to _RESOURCE_POLICY.gpu_pool_fraction rather than
     oversubscribing it. Lowering the cap after the transport ceiling keeps the
     cached blocks; the pool returns them when an allocation crosses the cap."""
+    require_device_access("set the spectrum pool limit")
     if not _RESOURCE_POLICY.gpu or _RESOURCE_POLICY.gpu_pool_fraction <= 0:
         return
     if _RESOURCE_POLICY.pool_limit_phase == "budget" or not _pool_cap_owned():
@@ -172,6 +177,7 @@ def _ensure_transport_pool_limit():
     Without a cap, CuPy keeps every freed block cached: streamed adaptive
     transport reserved 3.5x its use and oversubscribed the card (#1303). Same
     no-op and scoped-cap rules as :func:`_ensure_pool_limit`."""
+    require_device_access("set the transport pool limit")
     if not _RESOURCE_POLICY.gpu or _RESOURCE_POLICY.gpu_pool_fraction <= 0:
         return
     if _RESOURCE_POLICY.pool_limit_phase == "transport" or not _pool_cap_owned():

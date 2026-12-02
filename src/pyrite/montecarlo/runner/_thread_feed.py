@@ -1,0 +1,424 @@
+"""Bounded, ordered thread feed with coordinator-owned payload slots (#1602).
+
+Internal state machine only: no production runner selects it yet. The caller
+must establish the exclusive run lease, immutable cases/table pins and a
+qualified memory envelope. Scoring/delivery must not retain payloads or
+outputs beyond the call, and synchronize must drain *all* device readers.
+"""
+
+from __future__ import annotations
+
+from collections.abc import Callable, Sequence
+from concurrent.futures import BrokenExecutor, Future, ThreadPoolExecutor
+from dataclasses import dataclass
+from threading import Lock
+from traceback import clear_frames
+from typing import Any
+
+from ..._device_access import DeviceOwnershipError, require_device_access
+from ..transport._host_reservations import (
+    HostReservation,
+    HostReservationLedger,
+    ReservationInvariantError,
+)
+from ..transport._scorer_host_claims import ScorerHostClaims
+from ..transport.host_memory import HostMemoryResourceError
+
+
+def _fatal(error: BaseException) -> bool:
+    # A resource-bound violation is terminal, even with a case-error hook.
+    if isinstance(error, BaseExceptionGroup):
+        return any(_fatal(child) for child in error.exceptions)
+    return not isinstance(error, Exception) or isinstance(
+        error,
+        (
+            BrokenExecutor,
+            DeviceOwnershipError,
+            ReservationInvariantError,
+            HostMemoryResourceError,
+            MemoryError,
+        ),
+    )
+
+
+def _clear_error_frames(error: BaseException | None) -> None:
+    """Preserve diagnostic chains and line numbers, not array-bearing frame locals."""
+    seen: set[int] = set()
+    pending = [error] if error is not None else []
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if current.__traceback__ is not None:
+            clear_frames(current.__traceback__)
+        pending.extend(e for e in (current.__cause__, current.__context__) if e is not None)
+        if isinstance(current, BaseExceptionGroup):
+            pending.extend(current.exceptions)
+
+
+class _StartGate:
+    """Linearize task starts and publication authorization against stop/abort."""
+
+    def __init__(self) -> None:
+        self._lock = Lock()
+        self._stopped = False
+        self._failure: BaseException | None = None
+
+    def start(self, slot: _Slot) -> bool:
+        with self._lock:
+            if self._stopped:
+                return False
+            slot.started = True
+            return True
+
+    def stop(self) -> None:
+        with self._lock:
+            self._stopped = True
+
+    def abort(self, error: BaseException) -> None:
+        with self._lock:
+            self._stopped = True
+            if self._failure is None:
+                self._failure = error
+
+    def raise_if_failed(self) -> None:
+        with self._lock:
+            error = self._failure
+        if error is not None:
+            raise error
+
+    def accepting(self) -> bool:
+        with self._lock:
+            return not self._stopped
+
+
+@dataclass
+class _Slot:
+    index: int
+    reservation: HostReservation
+    future: Future[None] | None = None
+    started: bool = False
+    payload: Any = None
+    error: BaseException | None = None
+    output: Any = None
+    scorer: ScorerHostClaims | None = None
+    synchronized: bool = False
+
+    def run(self, gate: _StartGate, task: Callable[[], Any]) -> None:
+        # A Future stores only None, never the payload or worker exception.
+        # The coordinator reads the slot after Future.result() or pool join.
+        if not gate.start(self):
+            return
+        try:
+            self.payload = task()
+        except BaseException as error:
+            self.error = error
+            if _fatal(error):
+                gate.abort(error)
+
+
+@dataclass(frozen=True, slots=True)
+class ThreadFeedStats:
+    submitted: int
+    started: int
+    delivered: int
+    skipped: int
+    peak_slots: int
+    stopped: bool
+
+
+class _ThreadFeed:
+    def __init__(
+        self,
+        ledger: HostReservationLedger,
+        task_bytes: Sequence[int],
+        depth: int,
+        prepare: Callable[[int, HostReservation], Callable[[], Any]],
+        score: Callable[[int, Any], Any],
+        deliver: Callable[[int, Any], None],
+        synchronize: Callable[[], None],
+        should_stop: Callable[[], bool] | None,
+        on_case_error: Callable[[int, Exception], bool] | None,
+        check_environment: Callable[[], None] | None,
+    ) -> None:
+        self.ledger = ledger
+        self.task_bytes = task_bytes
+        self.depth = depth
+        self.prepare = prepare
+        self.score = score
+        self.deliver = deliver
+        self.synchronize = synchronize
+        self.should_stop = should_stop
+        self.on_case_error = on_case_error
+        self.check_environment = check_environment
+        self.gate = _StartGate()
+        self.slots: dict[int, _Slot] = {}
+        self.submitted = self.started = self.delivered = self.skipped = self.peak_slots = 0
+        self.stopped = False
+
+    def check(self) -> None:
+        self.gate.raise_if_failed()
+        if self.check_environment is not None:
+            self.check_environment()
+        # Authorize publication after the environment check, not before it.
+        self.gate.raise_if_failed()
+
+    def observe_stop(self) -> None:
+        self.check()
+        if not self.stopped and self.should_stop is not None and self.should_stop():
+            self.stopped = True
+            self.gate.stop()
+            self.cancel_queued()
+
+    def cancel_queued(self) -> None:
+        for slot in self.slots.values():
+            if slot.future is not None:
+                slot.future.cancel()
+
+    def fill(self, pool: ThreadPoolExecutor) -> None:
+        while self.submitted < len(self.task_bytes) and len(self.slots) < self.depth:
+            self.observe_stop()
+            if not self.gate.accepting():
+                return
+            index = self.submitted
+            try:
+                token = self.ledger.reserve(
+                    self.task_bytes[index], f"thread transport case {index}"
+                )
+            except HostMemoryResourceError:
+                # Drain in order before retrying admission; never spin when empty.
+                if not self.slots:
+                    raise
+                return
+            slot = _Slot(index, token)
+            # Insert before prepare/submit: even a partially failed submit is
+            # accounted until shutdown has joined any work it may have started.
+            self.slots[index] = slot
+            self.peak_slots = max(self.peak_slots, len(self.slots))
+            self.check()
+            task = self.prepare(index, token)
+            self.check()
+            slot.future = pool.submit(slot.run, self.gate, task)
+            self.submitted += 1
+
+    def case_failure(self, slot: _Slot) -> None:
+        error = slot.error
+        assert error is not None
+        self.check()
+        if not isinstance(error, Exception) or _fatal(error):
+            raise error
+        if self.on_case_error is None or not self.on_case_error(slot.index, error):
+            raise error
+        self.skipped += 1
+
+    def sync_score(self, slot: _Slot) -> None:
+        if slot.scorer is None or slot.synchronized:
+            return
+        self.synchronize()
+        slot.synchronized = True
+
+    def score_slot(self, slot: _Slot) -> None:
+        slot.scorer = ScorerHostClaims(self.ledger.scorer)
+        with slot.scorer.activate():
+            try:
+                slot.output = self.score(slot.index, slot.payload)
+            except BaseException as error:
+                slot.error = error
+                if _fatal(error):
+                    self.gate.abort(error)
+        # Even failed scoring may have asynchronous host readers. A failed
+        # synchronization is fatal, never sent to the case-error hook.
+        try:
+            self.sync_score(slot)
+        except BaseException as error:
+            if slot.error is None:
+                raise
+            slot.error.add_note(f"scorer synchronization failed: {error!r}")
+        if not slot.synchronized:
+            assert slot.error is not None
+            raise slot.error
+
+    def consume(self, slot: _Slot) -> None:
+        future = slot.future
+        assert future is not None
+        if not future.cancelled():
+            future.result()
+        self.check()
+        if not slot.started:
+            return
+        self.started += 1
+        if slot.error is None:
+            self.score_slot(slot)
+        if slot.error is not None:
+            self.case_failure(slot)
+            return
+        # This check linearizes publication before a concurrent fatal latch.
+        # An already-authorized callback may finish; no subsequent one starts.
+        self.check()
+        self.deliver(slot.index, slot.output)
+        self.delivered += 1
+
+    def release(self, slot: _Slot) -> None:
+        """Drop array references only after a successful device drain."""
+
+        def drop() -> None:
+            self.sync_score(slot)
+            _clear_error_frames(slot.error)
+            slot.error = None
+            slot.payload = slot.output = None
+            slot.future = None
+
+        if slot.scorer is None:
+            drop()
+        else:
+            slot.scorer.finish(drop)
+            slot.scorer = None
+        # Live tracked aliases are a fatal invariant, not released by fiat.
+        slot.reservation.release()
+        del self.slots[slot.index]
+
+    def drain(self, pool: ThreadPoolExecutor) -> None:
+        self.fill(pool)
+        while self.slots:
+            slot = next(iter(self.slots.values()))
+            self.consume(slot)
+            self.release(slot)
+            self.observe_stop()
+            self.fill(pool)
+        self.check()
+
+    def cleanup(self, pool: ThreadPoolExecutor | None, primary: BaseException | None) -> None:
+        """Cancel, join, then discard; attach secondary failures to the primary."""
+        errors: list[BaseException] = []
+        self.gate.stop()
+        try:
+            self.cancel_queued()
+        except BaseException as error:
+            errors.append(error)
+        if pool is not None:
+            try:
+                pool.shutdown(wait=True, cancel_futures=True)
+            except BaseException as error:
+                errors.append(error)
+                # Retry the drain once (e.g. an interrupted shutdown). Never
+                # release outstanding reservations if the join still fails.
+                try:
+                    pool.shutdown(wait=True, cancel_futures=True)
+                except BaseException as retry_error:
+                    errors.append(retry_error)
+                    _quarantine(self, pool, primary, errors)
+                    _raise_cleanup(primary, errors)
+                    return
+        # A failed score may keep active DMA inputs solely in the primary
+        # traceback. Retry synchronization BEFORE clearing any such frames.
+        for slot in self.slots.values():
+            try:
+                self.sync_score(slot)
+            except BaseException as error:
+                errors.append(error)
+                _quarantine(self, pool, primary, errors)
+                _raise_cleanup(primary, errors)
+                return
+        _clear_error_frames(primary)
+        for slot in list(self.slots.values()):
+            try:
+                self.release(slot)
+            except BaseException as error:
+                errors.append(error)
+        try:
+            self.ledger.close()
+        except BaseException as error:
+            errors.append(error)
+            _quarantine(self, pool, primary, errors)
+        _raise_cleanup(primary, errors)
+
+
+# An unrecoverable drain must retain input storage even if the raised exception
+# is discarded. There is intentionally no in-process reset. Integration must
+# also leave the exclusive runner lease poisoned; this module alone cannot
+# guard unrelated legacy or external device consumers.
+_QUARANTINED: list[
+    tuple[_ThreadFeed, ThreadPoolExecutor | None, BaseException | None, tuple[BaseException, ...]]
+] = []
+_QUARANTINE_LOCK = Lock()
+
+
+def _quarantine(feed, pool, primary, errors) -> None:
+    with _QUARANTINE_LOCK:
+        _QUARANTINED.append((feed, pool, primary, tuple(errors)))
+
+
+def thread_feed_poisoned() -> bool:
+    """Whether an unresolved drain requires process restart before reuse."""
+    with _QUARANTINE_LOCK:
+        return bool(_QUARANTINED)
+
+
+def _raise_cleanup(primary: BaseException | None, errors: list[BaseException]) -> None:
+    if not errors:
+        return
+    if primary is None:
+        primary, *errors = errors
+        for error in errors:
+            primary.add_note(f"thread feed cleanup failed: {error!r}")
+        raise primary
+    for error in errors:
+        primary.add_note(f"thread feed cleanup failed: {error!r}")
+
+
+def run_thread_feed(
+    ledger: HostReservationLedger,
+    task_bytes: Sequence[int],
+    *,
+    workers: int,
+    depth: int,
+    prepare: Callable[[int, HostReservation], Callable[[], Any]],
+    score: Callable[[int, Any], Any],
+    deliver: Callable[[int, Any], None],
+    synchronize: Callable[[], None],
+    should_stop: Callable[[], bool] | None = None,
+    on_case_error: Callable[[int, Exception], bool] | None = None,
+    check_environment: Callable[[], None] | None = None,
+) -> ThreadFeedStats:
+    """Consume a feed in index order, with at most depth live task tokens.
+
+    A stop predicate forces depth one, as in the bounded process path. The
+    coordinator calls every hook except the prepared worker callable. Once
+    arguments are accepted, this function owns closing the ledger. A failed
+    drain or retained alias leaves accounting open and must poison the run
+    at integration: a caller must not reuse the device after such a failure.
+    """
+    require_device_access("coordinate a thread feed")
+    if thread_feed_poisoned():
+        raise ReservationInvariantError("thread feed has an unresolved drain; restart process")
+    if workers < 1 or depth < 1:
+        raise ValueError("thread feed workers and depth must be positive")
+    feed = _ThreadFeed(
+        ledger,
+        task_bytes,
+        1 if should_stop is not None else depth,
+        prepare,
+        score,
+        deliver,
+        synchronize,
+        should_stop,
+        on_case_error,
+        check_environment,
+    )
+    pool = None
+    primary = None
+    try:
+        feed.observe_stop()
+        if task_bytes and not feed.stopped:
+            pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="pyrite-transport")
+            feed.drain(pool)
+    except BaseException as error:
+        primary = error
+        feed.gate.abort(error)
+        raise
+    finally:
+        feed.cleanup(pool, primary)
+    return ThreadFeedStats(
+        feed.submitted, feed.started, feed.delivered, feed.skipped, feed.peak_slots, feed.stopped
+    )

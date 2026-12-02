@@ -1,0 +1,138 @@
+"""Prepared table identity, cold-miss refusal and real concurrent reads."""
+
+from concurrent.futures import ThreadPoolExecutor
+from contextvars import copy_context
+from threading import Barrier
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from pyrite._device_access import cpu_transport_worker_scope
+from pyrite.montecarlo.transport import radiative_moment_transport as moments
+from pyrite.montecarlo.transport._host_reservations import ReservationInvariantError
+from pyrite.montecarlo.transport._thread_table_pins import (
+    ThreadTablePins,
+    lookup_thread_table,
+    remember_thread_table,
+)
+
+
+def _read(family, key):
+    with cpu_transport_worker_scope():
+        return lookup_thread_table(family, key)
+
+
+def test_pins_require_preparation_and_seal():
+    pins = ThreadTablePins()
+    with pins.activate():
+        assert lookup_thread_table("shell", 1) is None
+        original = np.ones(2)
+        remembered = remember_thread_table("shell", 1, original, lambda x: x.copy())
+        with pytest.raises(ReservationInvariantError, match="unsealed"):
+            _read("shell", 1)
+        pins.seal()
+        assert _read("shell", 1) is remembered
+        with pytest.raises(ReservationInvariantError, match="unprepared"):
+            _read("shell", 2)
+        with pytest.raises(ReservationInvariantError, match="sealed"):
+            remember_thread_table("shell", 2, original, lambda x: x)
+    assert lookup_thread_table("shell", 1) is None
+    with pytest.raises(ReservationInvariantError, match="missing thread transport table pins"):
+        _read("shell", 1)
+
+
+def test_concurrent_moments_survive_lru_eviction(monkeypatch):
+    monkeypatch.setattr(moments, "_cache", moments.OrderedDict())
+    prepared = SimpleNamespace(
+        energy_eV=[np.array([1000.0, 2000.0])],
+        log_energy=[np.log([1000.0, 2000.0])],
+        moments=[np.ones((2, 3))],
+    )
+    calls = []
+
+    def build(*args, **kwargs):
+        calls.append(1)
+        return prepared
+
+    monkeypatch.setattr(moments, "prepare_radiative_moments", build)
+    tables = {
+        "C": SimpleNamespace(
+            key="table",
+            digest="content",
+            minimum_incident_energy_keV=1.0,
+            maximum_incident_energy_keV=30.0,
+        )
+    }
+    args = ([[("C", 1.0)]], tables, 1000.0, 2000.0, 500.0, (np.array([20.0]),))
+    pins = ThreadTablePins()
+    with pins.activate():
+        original = moments.pack_transport_moments(*args)
+        pins.seal()
+        moments._cache.clear()
+        barrier = Barrier(2, timeout=10)
+
+        def read():
+            with cpu_transport_worker_scope():
+                barrier.wait()
+                return moments.pack_transport_moments(*args)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(copy_context().run, read) for _ in range(2)]
+            assert all(future.result(timeout=10) is original for future in futures)
+        assert not original.flags.writeable
+        assert calls == [1]
+        with cpu_transport_worker_scope():
+            with pytest.raises(ReservationInvariantError, match="unprepared"):
+                moments.pack_transport_moments(*args[:-1], (np.array([21.0]),))
+    assert not moments._cache
+
+
+def test_key_hash_matches_legacy_bytes():
+    import hashlib
+
+    arrays = [np.arange(9).reshape(3, 3), np.zeros((0, 3)), np.arange(8)[::2]]
+    for array in arrays:
+        contiguous = np.ascontiguousarray(array)
+        assert (
+            hashlib.sha256(memoryview(contiguous)).digest()
+            == hashlib.sha256(contiguous.tobytes()).digest()
+        )
+
+
+def test_shell_pins_snapshot_and_cold_refusal(monkeypatch):
+    from collections import OrderedDict
+    from dataclasses import dataclass
+
+    from pyrite.montecarlo.transport import shell_transport as shell
+
+    @dataclass(frozen=True)
+    class Tables:
+        soft_stopping_tables: tuple
+        n_grid: np.ndarray
+
+    source = Tables(((np.ones(2), np.ones(2)),), np.array([2]))
+    monkeypatch.setenv("PYRITE_PREPARED_SHELL_CACHE", "")
+    monkeypatch.setattr(shell, "_table_cache", OrderedDict())
+    calls = []
+
+    def build(*args, **kwargs):
+        calls.append(1)
+        return source
+
+    monkeypatch.setattr(shell, "build_shell_inelastic_tables", build)
+    args = (["carbon"], 100.0, [(np.array([1.0, 2.0]), np.array([3.0, 4.0]))], 1.0, 2.0)
+    pins = ThreadTablePins()
+    with pins.activate():
+        table = shell.cached_shell_inelastic_tables(*args)
+        pins.seal()
+        assert table is not source
+        assert source.n_grid.flags.writeable
+        assert not table.n_grid.flags.writeable
+        assert not table.soft_stopping_tables[0][0].flags.writeable
+        shell._table_cache.clear()
+        with cpu_transport_worker_scope():
+            assert shell.cached_shell_inelastic_tables(*args) is table
+            with pytest.raises(ReservationInvariantError, match="unprepared"):
+                shell.cached_shell_inelastic_tables(*args[:-1], 3.0)
+    assert calls == [1]

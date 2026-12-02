@@ -507,7 +507,7 @@
     {
       "path": "src/pyrite/montecarlo/transport/kinematics.py",
       "name": "_sample_bunch_offsets",
-      "cc": 28
+      "cc": 30
     },
     {
       "path": "src/pyrite/montecarlo/transport/lut.py",

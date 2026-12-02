@@ -8,6 +8,7 @@ from time import perf_counter
 from typing import Any
 
 from ..._backend import BACKEND, BackendResourceError, BackendUnavailableError
+from ..._device_access import guard_runner_entry
 from ..._energy_grid_encoding import decode_energy_grid
 from ..._util.env import env_value
 from ...quantum._admission import is_axial_channeling as _is_axial
@@ -102,6 +103,7 @@ def _cuda_transport_run(cases):
     return bool(cases) and all(_case_transport_core(case) == "cuda" for case in cases)
 
 
+@guard_runner_entry
 def runtime_plan(cases, max_workers=None, engine="auto"):
     """Resolve execution topology and representative chunk sizing for profiling."""
     n = len(cases)
@@ -288,6 +290,7 @@ class _TransportProgress:
             self._bar = None
 
 
+@guard_runner_entry
 def run_cases(
     cases,
     max_workers=None,

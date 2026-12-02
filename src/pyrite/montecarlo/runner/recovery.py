@@ -8,6 +8,7 @@ from time import perf_counter
 import numpy as np
 
 from ..._backend import BackendResourceError
+from ..._device_access import require_device_access
 from ..._util.env import env_value
 
 _ENGINE = ContextVar("runner_recovery_engine", default="auto")
@@ -55,6 +56,8 @@ def transport_with_recovery(transport, resident, *, blockwise=False):
     from .oom import _drop_traceback_locals
     from .pool import _admit_host_segments
 
+    if resident:
+        require_device_access("transport resident GPU rows")
     if blockwise:
         counts = transport(resident)
         return counts, _pop_recovery(counts)
@@ -65,6 +68,7 @@ def transport_with_recovery(transport, resident, *, blockwise=False):
     except Exception as error:
         if not runner._is_gpu_oom(error):
             raise
+        require_device_access("recover a GPU transport allocation")
         if not resident:
             _drop_traceback_locals(error)
             runner.BACKEND.release_memory()
@@ -342,6 +346,7 @@ def _spectrum_with_recovery(
     from .adaptive import STREAMED_ROUTE_KEY
     from .oom import _drop_traceback_locals
 
+    require_device_access("enter spectrum recovery")
     require_scoring_backend(case)
     if case_reduction(case) is not None:
         # Joined scoring would store joined numbers under a shard-sum identity.

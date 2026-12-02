@@ -83,6 +83,10 @@ def stage_bremslib_table(
     """
     module = xp if array_module is None else array_module
     real = REAL if array_module is None else module.float64
+    if module is not np:
+        from ..._device_access import require_device_access
+
+        require_device_access("stage BremsLib tables on the device")
 
     def staged(values):
         return module.ascontiguousarray(module.asarray(values, dtype=real))

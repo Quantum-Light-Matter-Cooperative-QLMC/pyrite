@@ -963,6 +963,9 @@ def _segments_on_device(segments):
 
     On the CPU backend `xp` is NumPy and the arrays already carry the kernels'
     dtype, so nothing is copied at all."""
+    from ...._device_access import require_device_access
+
+    require_device_access("stage spectrum rows")
     out = dict(with_position_twins(segments))
     with _RowStager() as stage:
         for k in _SEG_ARRAYS:

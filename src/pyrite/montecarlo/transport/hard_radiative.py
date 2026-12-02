@@ -480,12 +480,23 @@ def complete_hard_radiative_events(segments, tables, seed: int, *, track_keys=No
 
     Validation: bremslib-radiative-partition
     """
+    from ..._device_access import require_device_access
+    from ._scorer_host_claims import (
+        admit_hard_photon_chunk,
+        admit_hard_photon_host_rows,
+        admit_hard_photon_population,
+        admit_hard_photon_table,
+    )
+
+    require_device_access("complete hard radiative photons")
     require_supported_host_allocation(True, "hard photon completion backend and scratch")
+    admit_hard_photon_host_rows(segments["hard_radiative_k_eV"], track_keys)
     cupy = _device_module(segments["hard_radiative_k_eV"])
     xp = np if cupy is None else cupy
     energies = xp.asarray(segments["hard_radiative_k_eV"])
     rows_xp = xp.flatnonzero(energies > 0.0)
     photon_rows = rows_xp if cupy is None else cupy.asnumpy(rows_xp)
+    admit_hard_photon_population(photon_rows.size)
 
     def gathered(name):
         # Gather the photon rows before any float cast: a cast of a narrower
@@ -510,6 +521,7 @@ def complete_hard_radiative_events(segments, tables, seed: int, *, track_keys=No
     photon_energy = gathered("hard_radiative_k_eV").astype(float, copy=False)
     incoming = gathered("v_hat").astype(float, copy=False)
     for z in dict.fromkeys(element.tolist()):
+        admit_hard_photon_table(by_z[int(z)])
         staged = stage_bremslib_table(by_z[int(z)])
         selected = np.flatnonzero(element == z)
         max_photons = max(
@@ -518,6 +530,7 @@ def complete_hard_radiative_events(segments, tables, seed: int, *, track_keys=No
         )
         for start in range(0, selected.size, max_photons):
             offsets = selected[start : start + max_photons]
+            admit_hard_photon_chunk(offsets.size, staged.table.theta_rad.size)
             completed, target = _complete_hard_radiative_chunk(
                 staged,
                 incident[offsets],

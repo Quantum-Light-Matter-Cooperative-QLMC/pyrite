@@ -23,6 +23,7 @@ from typing import Any
 
 import numpy as np
 
+from ._device_access import require_device_access
 from ._util.env import env_value
 
 logger = logging.getLogger(__name__)
@@ -140,6 +141,7 @@ class CuPyBackend(ArrayBackend):
     """CuPy adapter for either CUDA or a ROCm/HIP build."""
 
     def __init__(self, module: ModuleType, *, expected: str | None = None):
+        require_device_access("initialize a CuPy device")
         self.cp = module
         is_hip = bool(getattr(module.cuda.runtime, "is_hip", False))
         self.name = "rocm" if is_hip else "cuda"
@@ -174,7 +176,10 @@ class CuPyBackend(ArrayBackend):
         _configure_cuda_pch(module)
 
     def to_cpu(self, value: Any) -> np.ndarray:
-        return self.cp.asnumpy(value) if self.is_array(value) else np.asarray(value)
+        if self.is_array(value):
+            require_device_access("download a device array")
+            return self.cp.asnumpy(value)
+        return np.asarray(value)
 
     def is_oom_error(self, error: BaseException) -> bool:
         """Recognize pool OOMs and delayed CUDA/HIP allocation failures.
@@ -201,26 +206,33 @@ class CuPyBackend(ArrayBackend):
         return "errormemoryallocation" in message or "out of memory" in message
 
     def synchronize(self) -> None:
+        require_device_access("synchronize the GPU stream")
         self.cp.cuda.get_current_stream().synchronize()
 
     def set_memory_limit(self, fraction: float) -> None:
+        require_device_access("change the GPU pool limit")
         if fraction > 0:
             self.cp.get_default_memory_pool().set_limit(fraction=fraction)
 
     def release_memory(self) -> None:
+        require_device_access("release the GPU pool")
         self.cp.get_default_memory_pool().free_all_blocks()
 
     def memory_limit_bytes(self) -> int | None:
+        require_device_access("query the GPU pool limit")
         return int(self.cp.get_default_memory_pool().get_limit())
 
     def set_memory_limit_bytes(self, size: int) -> None:
+        require_device_access("change the GPU pool limit")
         self.cp.get_default_memory_pool().set_limit(size=int(size))
 
     def device_bytes_outside_pool(self) -> int | None:
+        require_device_access("query device memory")
         free, total = self.cp.cuda.runtime.memGetInfo()
         return max(0, int(total - free) - int(self.cp.get_default_memory_pool().total_bytes()))
 
     def allocator_stats(self) -> dict[str, float | None]:
+        require_device_access("query the GPU allocator")
         pool = self.cp.get_default_memory_pool()
         used = int(pool.used_bytes())
         reserved = int(pool.total_bytes())
@@ -331,6 +343,7 @@ class SyclBackend(ArrayBackend):
 
 
 def _load_cupy(expected: str | None = None) -> CuPyBackend:
+    require_device_access("probe a CuPy device")
     try:
         with warnings.catch_warnings():
             warnings.filterwarnings("ignore", message=".*CUDA path could not be detected.*")
@@ -344,6 +357,7 @@ def _load_cupy(expected: str | None = None) -> CuPyBackend:
 
 
 def _load_sycl() -> SyclBackend:
+    require_device_access("probe a SYCL device")
     try:
         dpctl = import_module("dpctl")
         dpnp = import_module("dpnp")

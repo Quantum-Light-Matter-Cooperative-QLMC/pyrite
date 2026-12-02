@@ -25,6 +25,7 @@ from typing import Any
 import numpy as np
 
 from ..._backend import BACKEND
+from ..._device_access import guard_runner_entry, guard_scoring_entry, guard_transport_entry
 from ..._math_mode import with_case_math_mode
 from ..._physics_fallback import collect_physics_fallbacks
 from ..case import (
@@ -96,6 +97,7 @@ def _spectrum_stage_done(stage):
         sink(stage, SPECTRUM_STAGES.index(stage) + 1, len(SPECTRUM_STAGES))
 
 
+@guard_runner_entry
 @with_case_math_mode
 @with_realization
 @route_shard_sum
@@ -167,6 +169,7 @@ def _directional_outputs(case, transport, n_hats, spectrum=None) -> dict[str, An
     )
 
 
+@guard_runner_entry
 @with_case_math_mode
 @with_realization
 def run_case_directions(
@@ -194,6 +197,7 @@ def run_case_directions(
     return _directional_outputs(case, transport, directions)
 
 
+@guard_transport_entry
 @with_case_math_mode
 @with_realization
 def _transport_case(
@@ -781,6 +785,7 @@ def _transport_cxr_for_case(case, E_grid=None):
     )
 
 
+@guard_runner_entry
 def _cxr_for_case(case, E_grid, *, coherent=None):
     """Regenerate a case's CXR spectrum on ``E_grid`` from scratch (re-transport
     + per-layer line kernel via :func:`_cxr_for_segments`). Returns one
@@ -812,6 +817,7 @@ def _cxr_for_case(case, E_grid, *, coherent=None):
     ).values
 
 
+@guard_runner_entry
 @with_case_math_mode
 @with_realization
 def _cxr_pair_for_case(
@@ -871,6 +877,7 @@ def _cxr_pair_for_case(
     return spec, spec_coherent, characteristic, case_transition_spectrum(case, transport)
 
 
+@guard_scoring_entry
 @with_case_math_mode
 @with_realization
 def _spectrum_case(case, tp, record_timing=False):
