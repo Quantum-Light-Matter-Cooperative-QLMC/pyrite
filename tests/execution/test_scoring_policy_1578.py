@@ -72,3 +72,9 @@ def test_every_worker_entry_refuses_a_different_policy_before_reading_inputs(
     # No inputs are staged: reaching them would raise a different error.
     with pytest.raises(RuntimeError, match=r"submitter's \{'brem_fp64_fused': 'portable'"):
         run(tmp_path)
+
+
+def test_scattered_selection_worker_refuses_a_different_policy():
+    policy = {**requested_scoring_policy(), "brem_zero_share": False}
+    with pytest.raises(RuntimeError, match="differs from the submitter"):
+        dask_shards._selection_part(None, None, None, None, None, policy)

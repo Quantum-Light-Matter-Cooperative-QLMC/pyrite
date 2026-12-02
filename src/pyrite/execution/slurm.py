@@ -417,11 +417,12 @@ class SlurmArrayExecutor:
                     expected_directions[index] = requested
                 records.append(row)
             _save_input(work_dir / "inputs" / f"{unit.start // cfg.cases_per_task}.h5", records)
+        scoring_policy = {PLAN_KEY: requested_scoring_policy()}
         _atomic_json(
             work_dir / "plan.json",
             {
                 "format": "pyrite.slurm-array.v1",
-                PLAN_KEY: requested_scoring_policy(),
+                **scoring_policy,
                 "tasks": unit_count,
                 "cases": n,
                 "cases_per_task": cfg.cases_per_task,
@@ -440,7 +441,7 @@ class SlurmArrayExecutor:
         script.write_text(script_text, encoding="utf-8")
         _atomic_json(
             work_dir / "execution.json",
-            run_provenance("slurm", resources=self.resources, config=cfg),
+            run_provenance("slurm", resources=self.resources, config=cfg) | scoring_policy,
         )
         if self._executing.is_set():
             raise RuntimeError("the SLURM executor is already running")
@@ -476,7 +477,8 @@ class SlurmArrayExecutor:
                         config=cfg,
                         submitted_job_ids=self.submitted_job_ids,
                         state="cancelled" if self._cancel_requested.is_set() else state,
-                    ),
+                    )
+                    | scoring_policy,
                 )
             finally:
                 self._executing.clear()

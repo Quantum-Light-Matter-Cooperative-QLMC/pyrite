@@ -194,6 +194,7 @@ def test_dask_futures_callback_refs_and_resume(tmp_path, monkeypatch, fake_runne
     module = types.ModuleType("distributed")
     module.as_completed = ReadyQueue
     monkeypatch.setitem(sys.modules, "distributed", module)
+    monkeypatch.setenv("PYRITE_BREM_FP64_FUSED", "portable")
     store = CaseArtifactStore(tmp_path)
     client = SynchronousClient()
     executor = DaskExecutor(
@@ -218,7 +219,10 @@ def test_dask_futures_callback_refs_and_resume(tmp_path, monkeypatch, fake_runne
     assert returned == [None] * 3
     assert len(client.submitted) == 2
     assert client.submitted[0][1]["resources"] == {}
-    assert json.loads((executor.last_run_dir / "execution.json").read_text())["backend"] == "dask"
+    provenance = json.loads((executor.last_run_dir / "execution.json").read_text())
+    plan = json.loads((executor.last_run_dir / "plan.json").read_text())
+    assert provenance["backend"] == "dask"
+    assert provenance[PLAN_KEY] == plan[PLAN_KEY] == requested_scoring_policy()
     collected2 = []
     executor.execute(inputs, callback=lambda i, c, ref: collected2.append(i))
     assert sorted(collected2) == [0, 1, 2]
