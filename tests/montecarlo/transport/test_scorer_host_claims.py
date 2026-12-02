@@ -160,3 +160,42 @@ def test_row_stager_drains_unrecorded_upload(monkeypatch, failure, drain):
         assert buffers[0] is host and buffers[1] is scratch and buffers[2] is output
     else:
         assert quarantined == []
+
+
+@pytest.mark.parametrize("fits", [True, False])
+def test_joined_rows_reserve_as_one_group_before_upload(monkeypatch, fits):
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from pyrite.montecarlo.spectrum.cxr import _kernels
+
+    base = np.arange(8.0)
+    rows = {"E_keV": base[::2], "elec_id": np.arange(4, dtype=np.int32)}
+    size = 2 * rows["E_keV"].nbytes + rows["elec_id"].nbytes
+    ledger = HostReservationLedger(256, size - int(not fits), headroom=lambda: 256)
+    owner = ScorerHostClaims(ledger.scorer)
+    uploads = []
+
+    def asarray(row, **kwargs):
+        assert ledger.snapshot().claimed_bytes == size
+        uploads.append(row)
+        return row
+
+    monkeypatch.setattr(
+        _kernels, "xp", SimpleNamespace(cuda=object(), float32=np.float32, asarray=asarray)
+    )
+    monkeypatch.setattr(_kernels, "REAL", np.float64)
+    with owner.activate():
+        if fits:
+            result = _kernels._segments_on_device(rows)
+            assert all(result[key] is row for key, row in rows.items())
+        else:
+            with pytest.raises(HostMemoryResourceError, match="segment row staging"):
+                _kernels._segments_on_device(rows)
+    assert len(uploads) == (len(rows) if fits else 0)
+    report = ledger.snapshot()
+    assert report.claimed_bytes == (size if fits else 0)
+    assert report.claims_by_phase == ({"segment row staging": 1} if fits else {})
+    owner.finish(lambda: None)
+    ledger.close()

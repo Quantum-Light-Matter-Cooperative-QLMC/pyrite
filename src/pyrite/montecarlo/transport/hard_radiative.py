@@ -25,6 +25,7 @@ from ..spectrum.brem_bremslib import (
 from ._host_array_claims import (
     claimed_host_array,
     claimed_zeros,
+    host_array_claims,
     require_supported_host_allocation,
 )
 from .dielectric_radiative import dielectric_cell_moments, dielectric_scale_eV
@@ -682,25 +683,23 @@ def pack_radiative_layer_tables(
         plasma_by_layer = claimed_zeros(n_layers, "radiative plasma table")
     max_incident = max(table.incident_energy_keV.size for layer in selected for table, _ in layer)
     n_reduced = selected[0][0][0].nominal_reduced_energy.size
-    n_elements = claimed_host_array(
-        n_layers,
-        np.int32,
-        "radiative element counts",
-        lambda: np.array([len(layer) for layer in selected], dtype=np.int32),
-    )
-    n_incident = claimed_zeros((n_layers, max_elements), "radiative n_incident", dtype=np.int32)
-    atomic_number = claimed_zeros(
-        (n_layers, max_elements), "radiative atomic_number", dtype=np.int32
-    )
-    density_cm3 = claimed_zeros((n_layers, max_elements), "radiative density_cm3", dtype=float)
-    incident_keV = claimed_zeros(
-        (n_layers, max_elements, max_incident), "radiative incident energies"
-    )
-    nominal = claimed_zeros((n_layers, max_elements, n_reduced), "radiative nominal", dtype=float)
-    top = claimed_zeros(incident_keV.shape, "radiative top energies", dtype=incident_keV.dtype)
-    scaled_sdcs = claimed_zeros(
-        (n_layers, max_elements, max_incident, n_reduced), "radiative scaled SDCS"
-    )
+    layers = (n_layers, max_elements)
+    incident_shape = (*layers, max_incident)
+    nominal_shape = (*layers, n_reduced)
+    sdcs_shape = (*incident_shape, n_reduced)
+    element_slots = n_layers * max_elements
+    count_bytes = (n_layers + 2 * element_slots) * np.dtype(np.int32).itemsize
+    data_values = element_slots * (1 + 2 * max_incident + n_reduced + max_incident * n_reduced)
+    table_bytes = count_bytes + data_values * np.dtype(float).itemsize
+    with host_array_claims(table_bytes, "radiative layer tables") as track:
+        n_elements = track(np.array([len(layer) for layer in selected], dtype=np.int32))
+        n_incident = track(np.zeros(layers, dtype=np.int32))
+        atomic_number = track(np.zeros(layers, dtype=np.int32))
+        density_cm3 = track(np.zeros(layers))
+        incident_keV = track(np.zeros(incident_shape))
+        nominal = track(np.zeros(nominal_shape))
+        top = track(np.zeros(incident_shape))
+        scaled_sdcs = track(np.zeros(sdcs_shape))
     for layer_index, layer in enumerate(selected):
         for element_index, (table, density) in enumerate(layer):
             nT = table.incident_energy_keV.size

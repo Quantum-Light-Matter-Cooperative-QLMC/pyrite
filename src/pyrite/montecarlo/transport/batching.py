@@ -12,7 +12,6 @@ from ..._util.arrays import host_array
 from ..._util.env import env_value
 from ._host_array_claims import (
     active_transport_reservation,
-    claimed_zeros,
     host_array_claims,
     transport_reservation_active,
 )
@@ -59,18 +58,22 @@ def pack_layer_tables(
     """
     n_layers = len(L_Zs)
     max_el = max(arr.size for arr in L_Zs)
-    Js = claimed_zeros((n_layers, max_el), "packed transport layer table")
-    Zs = claimed_zeros((n_layers, max_el), "packed transport layer table")
-    ks = claimed_zeros((n_layers, max_el), "packed transport layer table")
-    coeffs = claimed_zeros((n_layers, max_el), "packed transport layer table")
-    E_cross = claimed_zeros((n_layers, max_el), "packed transport layer table")
-    ncm3 = claimed_zeros((n_layers, max_el), "packed transport layer table")
-    sr_rate_numers = claimed_zeros((n_layers, max_el), "packed transport layer table")
-    mott_numers = claimed_zeros((n_layers, max_el), "packed transport layer table")
-    mott_denom1s = claimed_zeros((n_layers, max_el), "packed transport layer table")
-    mott_denom2s = claimed_zeros((n_layers, max_el), "packed transport layer table")
-    sr_joy_numers = claimed_zeros((n_layers, max_el), "packed transport layer table")
-    nel = claimed_zeros(n_layers, "packed transport element counts", dtype=np.int32)
+    size = n_layers * (11 * max_el * np.dtype(float).itemsize + np.dtype(np.int32).itemsize)
+    with host_array_claims(size, "packed transport layer tables") as track:
+        (
+            Js,
+            Zs,
+            ks,
+            coeffs,
+            E_cross,
+            ncm3,
+            sr_rate_numers,
+            mott_numers,
+            mott_denom1s,
+            mott_denom2s,
+            sr_joy_numers,
+        ) = (track(np.zeros((n_layers, max_el))) for _ in range(11))
+        nel = track(np.zeros(n_layers, dtype=np.int32))
     for L in range(n_layers):
         n = L_Zs[L].size
         nel[L] = n
@@ -605,11 +608,12 @@ def _drive_per_electron_batches(
         _nsys_pop()
 
         _nsys_push("pyrite.transport.exitcodes")
-        n_back += _batch_exit_count(xp, exit_code, EXIT_BACKSCATTERED)
-        n_trans += _batch_exit_count(xp, exit_code, EXIT_TRANSMITTED)
-        n_side += _batch_exit_count(xp, exit_code, EXIT_SIDE)
-        n_cutoff += _batch_exit_count(xp, exit_code, EXIT_CUTOFF_STOPPED)
-        n_step_limited += _batch_exit_count(xp, exit_code, EXIT_STEP_LIMITED)
+        back, transmitted, side, cutoff, step_limited = _batch_exit_counts(xp, exit_code)
+        n_back += back
+        n_trans += transmitted
+        n_side += side
+        n_cutoff += cutoff
+        n_step_limited += step_limited
         _nsys_pop()
         e += m
         if seen_max > 0:
@@ -1060,13 +1064,25 @@ def _batch_compaction_mask(xp, cap, seg_count):
         return track(axis[None, :] < seg_count[:, None])
 
 
-def _batch_exit_count(xp, exit_code, code):
-    """Count one exit class, holding its temporary mask until the reduction ends."""
+def _batch_exit_counts(xp, exit_code):
+    """Reuse one admitted host comparison mask for the batch's exit classes."""
+    codes = (
+        EXIT_BACKSCATTERED,
+        EXIT_TRANSMITTED,
+        EXIT_SIDE,
+        EXIT_CUTOFF_STOPPED,
+        EXIT_STEP_LIMITED,
+    )
     if xp is not np or not transport_reservation_active():
-        return int((exit_code == code).sum())
+        return tuple(int((exit_code == code).sum()) for code in codes)
+
     with host_array_claims(int(exit_code.size), "transport exit count mask") as track:
-        mask = track(exit_code == code)
-        return int(mask.sum())
+        mask = track(np.empty(exit_code.shape, dtype=bool))
+        counts = []
+        for code in codes:
+            np.equal(exit_code, code, out=mask)
+            counts.append(int(mask.sum()))
+        return tuple(counts)
 
 
 def _download_compacted_batch(xp, out_bufs, slots, keep, nseg, total, to_host):

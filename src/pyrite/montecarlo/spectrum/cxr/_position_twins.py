@@ -47,6 +47,29 @@ def stage_row(key, row, stage):
     return xp.asarray(row) if key in F64_TWINS else stage(row)
 
 
+def uses_f32_staging(a, xp, real):
+    return (
+        hasattr(xp, "cuda")
+        and real is xp.float32
+        and isinstance(a, np.ndarray)
+        and a.size > 0
+        and (a.dtype.kind != "f" or a.dtype == np.float64)
+    )
+
+
+def row_staging_bytes(a, xp, real, chunk_bytes, *, f64_twin=False):
+    """Host rows and pageable upload storage, with pinned ring growth separate."""
+    if not isinstance(a, np.ndarray):
+        return 0
+    size = int(a.nbytes)
+    contiguous_copy = 0 if a.flags.c_contiguous else size
+    if not hasattr(xp, "cuda"):
+        return contiguous_copy
+    if not f64_twin and uses_f32_staging(a, xp, real) and size > chunk_bytes:
+        return contiguous_copy
+    return contiguous_copy + size
+
+
 def shorten_position_twin(out, old_L, new_L, direction):
     """Move the midpoint twin of rows the cutoff shortened (same start, new length)."""
     if "r_mid_f64" in out:

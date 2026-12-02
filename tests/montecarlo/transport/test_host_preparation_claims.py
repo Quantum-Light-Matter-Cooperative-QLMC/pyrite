@@ -91,7 +91,9 @@ def test_packed_layer_tables_are_owned_and_charged():
         actual = batching.pack_layer_tables(*args)
         for a, b in zip(actual, expected, strict=True):
             assert np.array_equal(a, b) and a.dtype == b.dtype
-        assert ledger.snapshot().claimed_bytes == sum(a.nbytes for a in actual)
+        report = ledger.snapshot()
+        assert report.claimed_bytes == sum(a.nbytes for a in actual)
+        assert report.claims_by_phase == {"packed transport layer tables": 1}
         # The loop's last array remains alive even after dropping the tuple.
         del actual, a
     gc.collect()

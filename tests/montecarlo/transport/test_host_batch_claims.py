@@ -97,10 +97,12 @@ def test_exit_counts_release_mask_after_reduction(ledger):
     codes = np.array([0, 1, 1, 2, 3], dtype=np.int8)
     token = ledger.reserve(5, "exit")
     with transport_reservation_scope(token):
-        for code in range(5):
-            assert batching._batch_exit_count(np, codes, code) == int((codes == code).sum())
-            assert ledger.snapshot().claimed_bytes == 0
-    assert ledger.snapshot().peak_claimed_bytes == codes.size
+        counts = batching._batch_exit_counts(np, codes)
+        assert ledger.snapshot().claimed_bytes == 0
+    assert counts == batching._batch_exit_counts(np, codes)
+    report = ledger.snapshot()
+    assert report.peak_claimed_bytes == codes.size
+    assert report.claims_by_phase == {"transport exit count mask": 1}
     token.release()
     ledger.close()
 

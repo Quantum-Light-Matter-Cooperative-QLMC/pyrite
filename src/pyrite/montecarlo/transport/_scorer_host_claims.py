@@ -79,6 +79,11 @@ class ScorerHostClaims:
         self._finished = True
 
 
+def scorer_host_claims_active() -> bool:
+    """Whether the coordinator is accounting for this scoring phase."""
+    return _ACTIVE.get() is not None
+
+
 def charge_scorer_host_staging(size: int, phase: str) -> None:
     """Pre-admit a known host upload commitment, or no-op on legacy paths."""
     active = _ACTIVE.get()

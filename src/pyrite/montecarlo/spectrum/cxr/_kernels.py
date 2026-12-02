@@ -37,7 +37,14 @@ from ._chunk_slices import (
     _flight_blocks as _flight_blocks,
 )
 from ._line_tables import fill_tables_in_batches
-from ._position_twins import shorten_position_twin, stage_row, with_position_twins
+from ._position_twins import (
+    F64_TWINS,
+    row_staging_bytes,
+    shorten_position_twin,
+    stage_row,
+    uses_f32_staging,
+    with_position_twins,
+)
 from ._recoil import _quantum_line_factors
 from ._tabulation_mesh import (  # noqa: F401 - kernel-facing re-exports
     _LINE_TAB_EDGE_WINDOW,
@@ -965,10 +972,22 @@ def _segments_on_device(segments):
     On the CPU backend `xp` is NumPy and the arrays already carry the kernels'
     dtype, so nothing is copied at all."""
     from ...._device_access import require_device_access
+    from ...transport._scorer_host_claims import (
+        charge_scorer_host_staging,
+        scorer_host_claims_active,
+    )
 
     require_device_access("stage spectrum rows")
     out = dict(with_position_twins(segments))
-    with _RowStager() as stage:
+    admitted = scorer_host_claims_active()
+    if admitted:
+        size = sum(
+            row_staging_bytes(out.get(key), xp, REAL, _STAGE_CHUNK_BYTES, f64_twin=key in F64_TWINS)
+            for key in _SEG_ARRAYS
+        )
+        if size:
+            charge_scorer_host_staging(size, "segment row staging")
+    with _RowStager(rows_admitted=admitted) as stage:
         for k in _SEG_ARRAYS:
             a = out.get(k)
             if a is None:
@@ -1050,7 +1069,8 @@ class _RowStager:
     plain ``asarray`` path.
     """
 
-    def __init__(self):
+    def __init__(self, *, rows_admitted=False):
+        self._rows_admitted = rows_admitted
         self._host = self._dev = None
         self._events = [None] * _STAGE_DEPTH
         self._slot = 0
@@ -1066,27 +1086,21 @@ class _RowStager:
         self._events = [None] * _STAGE_DEPTH
 
     def __call__(self, a):
-        from ...transport._scorer_host_claims import charge_scorer_host_staging
+        from ...transport._scorer_host_claims import (
+            charge_scorer_host_staging,
+            scorer_host_claims_active,
+        )
 
-        if isinstance(a, np.ndarray) and not a.flags.c_contiguous:
-            charge_scorer_host_staging(int(a.nbytes), "row staging contiguous copy")
-        if (
-            not hasattr(xp, "cuda")
-            or REAL is not xp.float32
-            or not isinstance(a, np.ndarray)
-            or a.size == 0
-        ):
-            if hasattr(xp, "cuda") and isinstance(a, np.ndarray):
-                charge_scorer_host_staging(int(a.nbytes), "pageable row upload allowance")
+        if not self._rows_admitted and scorer_host_claims_active():
+            size = row_staging_bytes(a, xp, REAL, _STAGE_CHUNK_BYTES)
+            if size:
+                charge_scorer_host_staging(size, "segment row staging")
+        if not uses_f32_staging(a, xp, REAL):
             return xp.asarray(a, dtype=REAL) if a.dtype.kind == "f" else xp.asarray(a)
-        if a.dtype.kind == "f" and a.dtype != np.float64:
-            charge_scorer_host_staging(int(a.nbytes), "pageable row upload allowance")
-            return xp.asarray(a, dtype=REAL)
         cast = a.dtype == np.float64
         flat = np.ascontiguousarray(a).reshape(-1)
         out = xp.empty(flat.size, xp.float32 if cast else a.dtype)
         if flat.nbytes <= _STAGE_CHUNK_BYTES:
-            charge_scorer_host_staging(int(flat.nbytes), "pageable row upload allowance")
             if cast:
                 _f64_to_f32_kernel()(xp.asarray(flat), out)
             else:
