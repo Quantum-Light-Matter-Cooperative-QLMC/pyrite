@@ -31,6 +31,7 @@ exact rescoring and are counted.
 import argparse
 import json
 from contextlib import contextmanager
+from functools import partial
 from pathlib import Path
 from time import perf_counter
 
@@ -392,9 +393,9 @@ def main():
         pruned, pruned_seconds, audit = _score(fixture, policy)
         unattenuated, cert_seconds, _cert = _score(fixture, policy, dropped_unattenuated)
         depth_stats = {"calls": 0, "handled": 0, "seconds": 0.0}
-        weighted, depth_seconds, _cert = _score(fixture, policy, lambda: depth_scope(depth_stats))
+        weighted, depth_seconds, _cert = _score(fixture, policy, partial(depth_scope, depth_stats))
         cell_stats = {"calls": 0, "fallback_calls": 0, "pieces": 0, "cells": 0, "seconds": 0.0}
-        cell, cell_seconds, _cert = _score(fixture, policy, lambda: cell_scope(cell_stats))
+        cell, cell_seconds, _cert = _score(fixture, policy, partial(cell_scope, cell_stats))
         bands = fixture["band_weights"]
         row = {
             "threshold": eps,
