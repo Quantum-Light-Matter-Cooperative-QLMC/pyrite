@@ -12,10 +12,11 @@ in production form:
 - ``brem_spectrum``: final continuum on the continuum grid;
 - ``brem_band``: per-primary continuum band over the whole continuum grid;
 - ``characteristic_case_grid``: characteristic lines on the case line grid
-  (what production scores; with ``cxr_source="none"`` that is the
-  50-150 eV placeholder axis);
+  (what production scores). Before #1616 that was the 50-150 eV
+  placeholder axis; since then it is the continuum grid, so this stage
+  repeats the next one;
 - ``characteristic_brem_grid``: characteristic lines on the continuum grid,
-  where K/L lines of the target fall;
+  where the target's K/L lines fall;
 - ``characteristic_band``: per-primary characteristic band over that grid.
 
 Each stage is warmed once (its output kept as the replay reference), then

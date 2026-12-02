@@ -1723,7 +1723,7 @@
    "rocm_fp64": "characteristic lines dominate Au (6.07 s) and W (5.47 s), above brem_spectrum (4.6-4.9 s); continuum dominates Cu (3.9 s vs 1.23 s) and alpha-quartz (5.5 s vs 0.52 s). ROCm FP64 characteristic is 25-35x CUDA FP64 on Au/W",
    "rocm_fp32": "brem_spectrum 3.1-4.4 s, 15-20x CUDA FP32 and only 1.2-1.4x faster than ROCm FP64"
   },
-  "characteristic_grid": "characteristic time is identical on the 2-node case line grid and the ~3800-node continuum grid (per-row cost); on the case grid the lines are effectively not scored (integral ~1e-5 of the continuum-grid value), see #1616",
+  "characteristic_grid": "measured at 3aff0144a, before #1616: characteristic time is identical on the 2-node placeholder case grid and the ~3800-node continuum grid (per-row cost), while the placeholder grid lost the lines (integral ~1e-5 of the continuum-grid value). #1616 (PR #1619) moved the no-CXR case grid to the continuum grid, so characteristic_brem_grid is the production cost from then on",
   "spread": "FP64 continuum stages resolve 5% everywhere (range <=0.7% over 10 calls). Not resolved: FP32 brem_band on CUDA (7-14%), FP32 brem_spectrum on ROCm (9-22%), and several sub-0.1 s CUDA characteristic stages (up to 45%)",
   "determinism": "every stage replays bitwise except FP32 brem_band on both backends",
   "zero_cxr": "all 16 trials select _no_cxr, carry no reflections and score an all-zero CXR slot"
