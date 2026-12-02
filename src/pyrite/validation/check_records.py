@@ -161,6 +161,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/brem_mixed_precision.py": (),
     # One-arm-per-process phase timing and profiler capture of those variants (#1625).
     "checks/brem_variant_profile_1625.py": (),
+    "checks/no_cxr_scoring_1587.py": (),
     "checks/reflection_selection_subsample_1281.py": ("reflection-yield-tolerance-selector",),
     # Formerly pinned family share of the automatic selection (#1302).
     "checks/reference_pins_1302.py": ("reflection-yield-tolerance-selector",),
