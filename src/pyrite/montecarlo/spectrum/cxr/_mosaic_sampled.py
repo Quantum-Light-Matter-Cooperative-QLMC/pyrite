@@ -266,16 +266,24 @@ def orientation_primary_ids(ids, audit):
     return ids + offset if offset else ids
 
 
-def mosaic_orientations(request, seg_elec_id_host):
+def mosaic_orientations(request, seg_elec_id_host, *, copy_parents=None):
     """``(mosaic_quad, mosaic_sampled)`` of one spectrum call; at most one set.
+
+    Cone-split alternatives share the incident primary's crystallite draws
+    (#1535). Keep the copy ID in the scoring rows for weights and reduction.
 
     Validation: mosaic-mc, mosaic-mc-sampled
     """
     from ...geometry import _mosaic_quadrature
 
     if request.mosaic_sampling == "history" and request.mosaic_fwhm_rad:
+        ids = (
+            orientation_primary_ids(seg_elec_id_host, request.truncation_audit)
+            if copy_parents is None
+            else copy_parents[seg_elec_id_host]
+        )
         sampled = sampled_mosaic(
-            orientation_primary_ids(seg_elec_id_host, request.truncation_audit),
+            ids,
             request.mosaic_seed,
             request.mosaic_fwhm_rad,
             request.mosaic_nodes,

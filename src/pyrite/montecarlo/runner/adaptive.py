@@ -764,6 +764,7 @@ def case_measure(case, settings: AdaptiveSettings, *, characteristic=False) -> M
 
     Validation: adaptive-sample-size-stopping
     """
+    from ..._cone_splitting import sampled_cone_split
     from .emission_adapters import EmissionBatch, select_emission
 
     emission = select_emission(case)
@@ -783,6 +784,7 @@ def case_measure(case, settings: AdaptiveSettings, *, characteristic=False) -> M
 
     characteristic_cache: dict = {}
     history_roll = (case.get("cxr_fiber") or {}).get("roll_sampling") == "history"
+    sampled_split = sampled_cone_split(case)
 
     def measure(start, stop, block):
         record = block.get("cone_split")
@@ -791,8 +793,10 @@ def case_measure(case, settings: AdaptiveSettings, *, characteristic=False) -> M
         # Primaries alone, then copies per history: the spectrum-side stratum
         # fold must not also reach the monitor's line-mass audit.
         primaries = {key: value for key, value in block.items() if key != "cone_split"}
-        values = measure_rows(stop - start, primaries)
-        return split_history_values(values, record, measure_rows, stop - start)
+        values = measure_rows(stop - start, primaries, primary_offset=start)
+        return split_history_values(
+            values, record, measure_rows, stop - start, sampled_mosaic=sampled_split
+        )
 
     def measure_rows(n, block, *, primary_offset=0):
         values = {}
@@ -805,7 +809,7 @@ def case_measure(case, settings: AdaptiveSettings, *, characteristic=False) -> M
                 "n_electrons": n,
                 "mass_only": True,
             }
-            if history_roll:
+            if history_roll or sampled_split:
                 audit["_orientation_primary_offset"] = primary_offset
             spectral.configure(audit)
             with np.errstate(over="ignore", divide="ignore"):
@@ -861,7 +865,9 @@ def case_measure(case, settings: AdaptiveSettings, *, characteristic=False) -> M
     return measure
 
 
-def split_history_values(values, record, measure_rows, n: int) -> dict[str, Any]:
+def split_history_values(
+    values, record, measure_rows, n: int, *, sampled_mosaic=False
+) -> dict[str, Any]:
     """Per-history samples of a split block: each primary plus its weighted copies (#379).
 
     ``record`` is the block's ``cone_split`` record; its ``parent`` indexes the
@@ -875,7 +881,13 @@ def split_history_values(values, record, measure_rows, n: int) -> dict[str, Any]
     parent = np.asarray(record["parent"], dtype=np.int64)
     if parent.size == 0:
         return values
-    copies = measure_rows(int(parent.size), record["copies"])
+    copy_rows = record["copies"]
+    if sampled_mosaic:
+        copy_rows = {
+            **copy_rows,
+            "_mosaic_copy_parents": int(record["electron_start"]) + parent,
+        }
+    copies = measure_rows(int(parent.size), copy_rows)
     weight = np.asarray(record["weight"], dtype=np.float64)
     return {
         name: history_sums(

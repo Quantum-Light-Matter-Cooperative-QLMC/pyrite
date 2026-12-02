@@ -10,6 +10,8 @@ quadrature within statistical error, its draws depend only on
 Validation: mosaic-mc-sampled
 """
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -21,6 +23,7 @@ from pyrite.montecarlo.spectrum.cxr._mosaic_sampled import (
     MOSAIC_CHILD,
     history_tilts,
     lattice_points,
+    mosaic_orientations,
     polarization_pairs,
     tilt_rotate,
 )
@@ -62,6 +65,17 @@ def test_tilts_depend_only_on_seed_and_history_id():
     np.testing.assert_array_equal(history_tilts(3, ids, FWHM, 4), full[ids])
     np.testing.assert_array_equal(history_tilts(3, np.arange(400, 1000), FWHM, 4), full[400:])
     assert not np.array_equal(history_tilts(4, np.arange(1000), FWHM, 4), full)
+
+
+def test_copy_rows_reuse_parent_crystallite_draws():
+    request = SimpleNamespace(
+        mosaic_sampling="history", mosaic_fwhm_rad=FWHM, mosaic_seed=3, mosaic_nodes=4
+    )
+    copy_ids = np.array([2, 0, 2, 1])
+    copy_parents = np.array([30, 17, 30])
+    _, sampled = mosaic_orientations(request, copy_ids, copy_parents=copy_parents)
+    expected = history_tilts(3, np.array([30, 30, 30, 17]), FWHM, 4)
+    np.testing.assert_array_equal(sampled.tilts[sampled.row_history], expected)
 
 
 def test_draws_are_a_shifted_lattice():

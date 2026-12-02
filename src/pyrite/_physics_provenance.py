@@ -11,6 +11,7 @@ from collections.abc import Mapping
 from pathlib import PurePath
 from typing import TYPE_CHECKING, Any
 
+from ._cone_splitting import cone_split_mosaic_markers
 from ._hard_loss_policy import hard_loss_markers
 from ._mixed_elastic_policy import mixed_provenance_markers
 from ._physics_contract import (
@@ -135,6 +136,7 @@ def resolved_physics_view(
         )
     )
     markers.update(_bin_reduction_markers(resolved))
+    markers.update(cone_split_mosaic_markers(resolved))
     markers.update(
         _brem_band_reduction_markers(
             resolved.get("adaptive_precision"), selections["emission.continuum"]

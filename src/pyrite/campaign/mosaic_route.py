@@ -13,6 +13,7 @@ from typing import TYPE_CHECKING, Any
 
 import numpy as np
 
+from .._cone_splitting import CONE_SPLIT_MOSAIC_MODEL
 from ..materials import CATALOG
 
 if TYPE_CHECKING:
@@ -44,7 +45,12 @@ def _sweep_mosaic_fwhm_rad(sweep: Sweep, crystal: str) -> float | None:
 
 
 def project_mosaic_identity(
-    sweep_payload: dict[str, Any], sweep: Sweep, crystal: str, coherent_emission: bool
+    sweep_payload: dict[str, Any],
+    sweep: Sweep,
+    crystal: str,
+    coherent_emission: bool,
+    *,
+    cone_split: bool = False,
 ) -> None:
     """Hash the mosaic route its cases run, so ``"auto"`` moves only sampled digests.
 
@@ -64,6 +70,8 @@ def project_mosaic_identity(
         sweep_payload["mosaic_route"] = route
         if sampled:
             sweep_payload["mosaic_route_model"] = MOSAIC_ROUTE_DEFAULT_MODEL
+    if sampled and cone_split:
+        sweep_payload["cone_split_mosaic_model"] = CONE_SPLIT_MOSAIC_MODEL
 
 
 def _resolved_mosaic_route(

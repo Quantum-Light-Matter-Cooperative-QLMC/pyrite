@@ -10,6 +10,7 @@ from time import perf_counter
 import numpy as np
 
 from ..._backend import REAL, _to_cpu
+from ..._cone_splitting import cone_split_mosaic_markers
 from ..._cxr_grid_policy import (
     BANDWIDTH_PROXY_SAFETY,
     COHERENT_JUMP_CLUSTER_SEPARATION,
@@ -761,6 +762,7 @@ def _policy_cache_key(payload, case, n_hats, *, observation):
     )
     inputs = {key: case[key] for key in keys if case.get(key, None) is not None}
     inputs.update(_split_population_cache_markers(case, measured=measured, local=local))
+    inputs.update(cone_split_mosaic_markers(case))
     if "transport_realization" in case:
         inputs["transport_realization"] = dict(case["transport_realization"])
     inputs["backend_dtype"] = np.dtype(REAL).name

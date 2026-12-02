@@ -582,6 +582,50 @@ def test_streamed_split_spectrum_matches_the_retained_path():
     assert streamed["cone_split"] == retained["cone_split"]
 
 
+def _sampled_mosaic_split(n):
+    from pyrite.detectors import EnergyBins
+
+    return {
+        **_case(n_families=2, energy_bins=EnergyBins(cxr=np.arange(200.0, 3000.0, 40.0))),
+        "elastic_model": "elsepa",
+        "cone_split": POLICY.to_dict(),
+        "Ne": n,
+        "Ne_brem": n,
+        "line_quadrature": "bin-mean",
+        "mosaic_mc_sampling": "history",
+        "mosaic_mc_fwhm_rad": np.deg2rad(3.5),
+        "mosaic_mc_nodes": 2,
+    }
+
+
+def test_sampled_mosaic_split_spectra_are_invariant_to_live_blocking():
+    from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
+    from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
+
+    case = _sampled_mosaic_split(24)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConeSplitLowGainWarning)
+        transport = runner._transport_case(case, transport_core="per-electron")
+        retained = runner._spectrum_case(case, transport)
+        streamed = run_case_streamed(case, 8, transport_core="per-electron")
+
+    split = transport["segs"]["cone_split"]
+    assert np.any(split["parent"] >= 8)
+    assert streamed["cone_split"] == retained["cone_split"]
+    peak = float(np.max(retained["spec"]))
+    assert peak > 0
+    np.testing.assert_allclose(
+        streamed["spec"], retained["spec"], rtol=0.0, atol=FOURIER_RESIDUAL_TOL * peak
+    )
+
+
+def test_sampled_mosaic_split_monitor_is_chunk_invariant():
+    case = _sampled_mosaic_split(48)
+    one = _monitor(case, 48, 48)
+    blocks = _monitor(case, 48, 8)
+    assert without_wall_clock(one) == without_wall_clock(blocks)
+
+
 def test_independent_stopping_with_split_matches_fixed_pair_and_batch_means():
     """#366 brem-prefix stopping on a split case: realized pair equals the fixed run.
 
