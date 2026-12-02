@@ -9,6 +9,77 @@ SHIFT/tail and precision gates alone do not qualify a speed headline.
 `analyze.py --plan` retains their verdicts but emits `headline=false` with
 an explicit `numerical_convergence` record for every ratio.
 
+## Narrow-beam escaping cone tally (#1601)
+
+The v3 cone observable counts photons at creation (unit transmission). The
+CLEO Figure 2 comparison instead uses a tally that includes absorption in both
+engines, `cone_escape_photons_ge10kev` (bands 10–50, 50–100, ≥100 keV). It is the
+number of ≥10 keV bremsstrahlung photons per primary electron created in the
+cone of half-angle 3° about polar 45° (downstream, in the x–z plane), counted
+only if they leave the 10 × 10 mm slab through any face without interacting.
+The reported yield is integrated over the cone, in photons per primary.
+Dividing it by the cone solid angle, 2π(1 − cos 3°) ≈ 0.008611 sr, gives
+the cone-average density in photons per primary per sr.
+The target is 5% RSE for both engines (`scenes.json` `absorbing_cone`). The
+owner moved the cone from 90° on 2026-12-01: 90° grazes the slab plane, where
+only 5–75% of in-cone photons escape (5% for W 1 MeV) and forward-peaked
+bremsstrahlung is near its minimum. A Geant4 pilot predicted 1.3–5 h per
+repeat per scene there.
+
+- **Geant4** (`geant4_bench.py --tally absorbing`; `g4bench --absorbing 1`)
+  registers Livermore (EPICS2014) photoelectric, Compton, Rayleigh and
+  conversion models. It tracks only ≥10 keV photons the primary creates inside the
+  cone. Each photon is killed, unscored, at its first non-transport step. It is
+  counted when a transport step takes it out of the slab, still in its creation
+  direction. Every other secondary is killed at stacking, as before. The electron
+  physics and timers are unchanged. The adapter audits the effective photon
+  process list, the cone and the record size.
+- **PyRITE** (`pyrite_bench.py --estimator continuous --tally absorbing`) integrates
+  the continuous estimator over the same cone. The estimator is BremsLib DDCS by
+  track length, attenuated along each ray's exact exit path through a face or
+  the finite footprint's side by the EPDL2025 total coefficient
+  (photoelectric + coherent + incoherent + pair). The 45° cone stays on one
+  side of the slab plane and uses the ordinary `cone_rule`. A cone crossing
+  the plane must be centred on it and uses
+  `pyrite.perf.comparison.slab_split_cone_rule`: Gauss–Legendre on each side,
+  because the exit face, and so the path, changes there.
+  Adaptive mode doubles the order until the primary sums and sums of squares
+  change by at most `--cone-rtol`. The single-direction `point` mode is
+  refused.
+
+Caveats: removal-only (narrow-beam) survival on both sides. Scattered-in
+photons, fluorescence and build-up are excluded by construction. Attenuation
+data differ (EPDL2025 against Geant4's Livermore/EPICS2014 tables).
+Cross-engine equivalence must be recorded per scene before any timing claim.
+Numerical convergence stays open (#1041).
+
+Rare primaries dominate the tally: electrons scattered toward or near the
+cone radiate into it within about 1/γ (about 29° at 1 MeV, 8° at 3 MeV), so
+the per-primary score is heavy-tailed in both engines. Before its timing
+counts, each engine's population is accepted only when its timed runs meet
+the RSE target with VOV ≤ 0.1, falling about as 1/N. A pooled accuracy-only
+run of at least 50,000 primaries must also have a Hill tail slope of at least
+3 and |SHIFT/SE| ≤ 0.1 (`analyze.py`), and a mean that agrees with the timed
+runs.
+
+### Absorbing-cone pilot and run plan
+
+Jobs 16947 (Geant4 SS, 1 million primaries per scene) and 16944 (PyRITE CUDA,
+2,000 per scene) populated [the 5% RSE plan](absorbing-plan-v1.json) from pinned
+deployment `c3864e96c1b2`. Regenerate it with
+`pixi run --locked python checks/geant4_performance/absorbing_plan.py PILOT_DIR --output PLAN`.
+It uses a 25% variance margin and v3's held-out seeds 104–106. The PyRITE pilot
+selected angular order 4 for W at 1 and 3 MeV and order 8 elsewhere.
+The 50,000-primary minimum applies separately to the accuracy-only tail run.
+
+For Geant4, submit `absorbing_geant4.sbatch PLAN SCENE` from the pinned
+deployment. The launcher uses 32 threads on qlmc-queen's 30 allocated CPUs.
+Si 300 keV yielded two escapes in the pilot. Its preliminary 250-million-primary
+forecast exceeds the adapter's in-memory run envelope. Use a larger
+accuracy-only pilot before freezing its repeat count. The pilot mean differences
+for Si at 300 keV and 3 MeV were 3.72 and 2.91 combined standard errors,
+respectively. Held-out equivalence and numerical convergence remain open.
+
 ## Accuracy-only CPU references (#1041)
 
 `accuracy-reference-plan-v1.json` derives the two missing Si cone populations

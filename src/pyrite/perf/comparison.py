@@ -296,6 +296,41 @@ def cone_rule(
     return dirs, weights
 
 
+def slab_split_cone_rule(
+    half_angle_rad: float, n_elevation: int, n_azimuth: int
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Cone rule about ``+x`` split at the slab plane ``z = 0`` [sr].
+
+    Escape attenuation through a slab normal to ``z`` is not smooth across
+    ``n_z = 0`` (the exit face changes there), so each half is integrated
+    separately. With elevation ``psi`` (``sin psi = n_z``) and in-plane azimuth
+    ``phi``, ``n = (cos psi cos phi, cos psi sin phi, sin psi)``, the cone is
+    ``cos psi cos phi >= cos alpha`` and ``dOmega = cos psi dpsi dphi``.
+    ``psi = +-alpha sin t`` (``t`` in ``[0, pi/2]``) removes the square-root
+    edge of ``phi_max = arccos(cos alpha / cos psi)``; both coordinates use
+    Gauss-Legendre nodes. Weights sum to the exact cone solid angle as the
+    orders grow.
+    """
+    if not 0.0 < half_angle_rad < 0.5 * math.pi or n_elevation < 1 or n_azimuth < 1:
+        raise ValueError("invalid cone or quadrature order")
+    x, wx = np.polynomial.legendre.leggauss(n_elevation)
+    t = 0.25 * math.pi * (x + 1.0)
+    psi = half_angle_rad * np.sin(t)
+    w_psi = 0.25 * math.pi * wx * half_angle_rad * np.cos(t)
+    phi_max = np.arccos(np.clip(math.cos(half_angle_rad) / np.cos(psi), -1.0, 1.0))
+    y, wy = np.polynomial.legendre.leggauss(n_azimuth)
+    phi = phi_max[:, None] * y[None, :]
+    weight = (w_psi * np.cos(psi) * phi_max)[:, None] * wy[None, :]
+    dirs, weights = [], []
+    for sign in (1.0, -1.0):
+        p = sign * psi[:, None] * np.ones_like(phi)
+        dirs.append(
+            np.stack((np.cos(p) * np.cos(phi), np.cos(p) * np.sin(phi), np.sin(p)), axis=-1)
+        )
+        weights.append(weight)
+    return np.concatenate(dirs).reshape(-1, 3), np.concatenate(weights).reshape(-1)
+
+
 def converged_cone_integral(
     f: Callable[[NDArray[np.float64]], NDArray[np.float64]],
     axis: Any,
@@ -336,6 +371,7 @@ def converged_cone_scores(
     exact_zero: Any = (),
     start: int = 2,
     max_order: int = 32,
+    rule: Callable[[int], tuple[NDArray[np.float64], NDArray[np.float64]]] | None = None,
 ) -> dict[str, Any]:
     """Cone-integrate per-primary scores, refining until their moments converge.
 
@@ -348,14 +384,18 @@ def converged_cone_scores(
     ``rtol``. A field whose sums stay zero is unresolved unless listed in
     ``exact_zero`` (structurally zero, e.g. a band above the endpoint), which
     must then be zero at every order. Unconverged results are returned with
-    ``converged = False``, never raised.
+    ``converged = False``, never raised. ``rule(order)`` replaces the angular
+    rule (for example :func:`slab_split_cone_rule`); ``axis`` and the half
+    angle are then the caller's responsibility.
     """
     if start < 1 or 2 * start > max_order or not rtol > 0.0:
         raise ValueError("need a positive rtol and room for one order doubling")
     exact = np.asarray(exact_zero, dtype=bool)
 
     def evaluate(order: int) -> NDArray[np.float64]:
-        dirs, weights = cone_rule(axis, half_angle_rad, order, 2 * order)
+        dirs, weights = (
+            cone_rule(axis, half_angle_rad, order, 2 * order) if rule is None else rule(order)
+        )
         values = np.asarray(f(dirs, order), dtype=np.float64)
         if values.ndim != 3 or values.shape[0] != dirs.shape[0]:
             raise ValueError("f must return (directions, primaries, fields) values")

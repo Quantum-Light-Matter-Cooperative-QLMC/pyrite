@@ -148,15 +148,28 @@ def continuous_cone_scores(r, n, cone, ctx):
     the cone solid angle (production point-detector convention).
     An explicit ``ctx["energy_order"]`` freezes energy quadrature independently
     for fixed/point accuracy studies; omission preserves the coupled rule.
+
+    ``ctx["tally"] == "absorbing"`` (#1601) scores the narrow-beam escaping
+    yield instead: the slab attenuates each ray along its exact exit path
+    (faces or the finite footprint's sides). A cone that crosses the slab
+    plane must be centred on it (``+x``) and uses :func:`slab_split_cone_rule`,
+    since the exit face changes at ``n_z = 0``; any other cone stays on one
+    side and keeps :func:`cone_rule`.
     """
     import numpy as np
 
     from pyrite.montecarlo.spectrum.brem_events import mc_coupled_brem_spectrum
-    from pyrite.perf.comparison import cone_rule, cone_solid_angle, converged_cone_scores
+    from pyrite.perf.comparison import (
+        cone_rule,
+        cone_solid_angle,
+        converged_cone_scores,
+        slab_split_cone_rule,
+    )
     from pyrite.perf.detector_scoring import ENERGY_NODES_PER_ORDER, band_panels, band_rule
 
     comp, e0 = ctx["composition"], ctx["energy_keV"]
-    layers = [(0.0, ctx["thickness_ang"], [(el, 0.0) for el, _ in comp])]
+    absorbing = ctx.get("tally") == "absorbing"
+    layers = [(0.0, ctx["thickness_ang"], comp if absorbing else [(el, 0.0) for el, _ in comp])]
     bands = [
         band_panels(lo, min(hi, e0), ctx["edges"]) if lo < e0 else None
         for lo, hi in ((10.0, 50.0), (50.0, 100.0), (100.0, math.inf))
@@ -189,21 +202,40 @@ def continuous_cone_scores(r, n, cone, ctx):
 
     axis = cone_axis(cone)
     half = math.radians(cone["half_angle_deg"])
+    crosses = abs(cone["center_deg"] - 90.0) < cone["half_angle_deg"]
+    if absorbing and (
+        ctx["mode"] == "point" or (crosses and not np.allclose(axis, [1.0, 0.0, 0.0]))
+    ):
+        raise ValueError(
+            "the absorbing tally integrates its cone; one crossing the slab plane must be centred on it"
+        )
+    rule = None
+    if absorbing and crosses:
+        rule = lambda order: slab_split_cone_rule(half, order, order)  # noqa: E731
     if ctx["mode"] == "adaptive":
         res = converged_cone_scores(
-            f, axis, half, rtol=ctx["rtol"], exact_zero=[p is None for p in bands], max_order=32
+            f,
+            axis,
+            half,
+            rtol=ctx["rtol"],
+            exact_zero=[p is None for p in bands],
+            max_order=32,
+            rule=rule,
         )
         if not res["converged"]:
             raise RuntimeError(f"cone quadrature unconverged at order {res['order']}")
         ctx["orders"].append(res["order"])
         values = res["scores"]
     elif ctx["mode"] == "fixed":
-        dirs, weights = cone_rule(axis, half, ctx["order"], 2 * ctx["order"])
+        dirs, weights = (
+            rule(ctx["order"]) if rule else cone_rule(axis, half, ctx["order"], 2 * ctx["order"])
+        )
         values = np.tensordot(weights, f(dirs, ctx["order"]), axes=1)
     else:
         values = f(axis[None, :], ctx["order"])[0] * cone_solid_angle(half)
-    out = {f"cone_source_photons_{b}": values[:, j] for j, b in enumerate(CONE_BANDS)}
-    out["cone_source_photons_ge10kev"] = values.sum(axis=1)
+    stage = "escape" if absorbing else "source"
+    out = {f"cone_{stage}_photons_{b}": values[:, j] for j, b in enumerate(CONE_BANDS)}
+    out[f"cone_{stage}_photons_ge10kev"] = values.sum(axis=1)
     return out
 
 
@@ -662,6 +694,13 @@ def main():
         default=None,
         help="write a cProfile dump of the warm request (#825 host-phase attribution)",
     )
+    parser.add_argument(
+        "--tally",
+        choices=("source", "absorbing"),
+        default="source",
+        help="source: cone yield at creation, unit transmission (#821); absorbing: "
+        "narrow-beam escaping yield over the #1601 absorbing_cone",
+    )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.capture_tracks is not None and (
@@ -687,6 +726,16 @@ def main():
         parser.error(
             "--transport-core per-electron supports discrete fp64 transport scoring only, "
             "without CUDA kernels, capture or spectrum grids"
+        )
+    if args.tally == "absorbing" and (
+        args.estimator != "continuous"
+        or args.cone_mode == "point"
+        or args.spectrum_geometric_nodes
+        or args.spectrum_step_ev
+    ):
+        parser.error(
+            "--tally absorbing needs the continuous estimator with adaptive or fixed cone "
+            "quadrature and no unit-transmission spectrum grids"
         )
     if args.cone_energy_order is not None and (
         args.estimator != "continuous" or args.cone_mode == "adaptive" or args.tables_only
@@ -856,8 +905,9 @@ def main():
         )
     from pyrite.perf.detector_scoring import absorption_edges_keV
 
-    cone = spec["cone"]
+    cone = spec["absorbing_cone"] if args.tally == "absorbing" else spec["cone"]
     ctx = dict(
+        tally=args.tally,
         mode=args.cone_mode,
         order=args.cone_order,
         energy_order=args.cone_energy_order,
@@ -1078,6 +1128,7 @@ def main():
         schema="pyrite.geant4-performance.sample.v1",
         engine="pyrite-cuda" if cp is not None else "pyrite-cpu",
         estimator=args.estimator,
+        tally=args.tally,
         cone=cone,
         cone_scoring=dict(
             mode=args.cone_mode if args.estimator == "continuous" else "sampled-photons",

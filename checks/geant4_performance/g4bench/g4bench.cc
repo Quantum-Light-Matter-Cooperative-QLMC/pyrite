@@ -10,7 +10,7 @@
 // its first slab exit or below the selected cutoff (nominally 10 keV).
 //
 // --absorbing 1 (#1601) adds the matched narrow-beam photon tally: gamma
-// physics (Livermore photoelectric/Compton/Rayleigh, Bethe-Heitler 5D pair) is
+// physics (Livermore photoelectric, Compton, Rayleigh and conversion) is
 // registered; a >=10 keV photon created by the primary in the detector cone is
 // tracked, killed unscored at its first non-transport interaction and scored
 // when it leaves the slab through any face (its direction is still the
@@ -62,7 +62,7 @@
 #include "G4MscStepLimitType.hh"
 #include "G4WentzelVIModel.hh"
 #include "G4eIonisation.hh"
-#include "G4BetheHeitler5D.hh"
+#include "G4LivermoreGammaConversionModel.hh"
 #include "G4ComptonScattering.hh"
 #include "G4GammaConversion.hh"
 #include "G4LivermoreComptonModel.hh"
@@ -201,7 +201,7 @@ class ElectronOnlyPhysics : public G4VPhysicsConstructor
       auto* rayl = new G4RayleighScattering();
       rayl->SetEmModel(new G4LivermoreRayleighModel());
       auto* conv = new G4GammaConversion();
-      conv->SetEmModel(new G4BetheHeitler5D());
+      conv->SetEmModel(new G4LivermoreGammaConversionModel());
       ph->RegisterProcess(phot, g);
       ph->RegisterProcess(compt, g);
       ph->RegisterProcess(rayl, g);

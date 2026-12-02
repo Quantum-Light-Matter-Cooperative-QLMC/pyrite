@@ -1,4 +1,16 @@
-# CLEO Figure 2 · time to 2% RSE
+# CLEO Figure 2 timing
+
+## Matched absorbing tally (#1601)
+
+The replacement comparison targets 5% RSE on ≥10 keV bremsstrahlung
+created in the 45° downstream cone of half-angle 3° and escaping any slab
+face without an interaction. Both engines report the cone-integrated yield
+per incident primary. Dividing by 0.008611 sr gives the cone-average
+yield per primary per sr. The comparison uses narrow-beam removal with
+EPDL2025 in PyRITE and Livermore/EPICS2014 in Geant4. The tally definition
+and pilot plan are in the [Geant4 benchmark README](../../geant4_performance/README.md#narrow-beam-escaping-cone-tally-1601).
+
+## Archived time to 2% RSE
 
 Both engines use the 1 MeV, 100 µm tungsten scene. Each arm must achieve
 ≤2% relative standard error (RSE) on all three timed repeats at a fixed
