@@ -107,4 +107,8 @@ def _population(name: str, status: Mapping[str, Any], record: Mapping[str, Any])
 def limit_summary(record: Mapping[str, Any]) -> str:
     """One clause per population, naming only the criteria that failed."""
     statistics = record["statistics"]
-    return " | ".join(_population(name, statistics[name], record) for name in statistics)
+    return " | ".join(
+        _population(name, statistics[name], record)
+        for name in statistics
+        if not statistics[name].get("monitored_only", False)
+    )

@@ -85,6 +85,8 @@ def adaptive_snapshot(monitor, plan, block_histories):
     record = monitor.record()
     populations = {}
     for name, status in record["statistics"].items():
+        if name not in ("cxr", "brem"):
+            continue  # monitored-only diagnostics have no stopping policy of their own
         # Independent brem uses its own target, projection and decision grid.
         scalar = getattr(monitor, name, monitor)
         settings = scalar.settings

@@ -135,12 +135,27 @@ The phase-sensitive straggling checks and their scope are recorded under `energy
 
 An adaptive case chooses its own electron count from a target relative standard error instead of a fixed `Ne`. Catalog profiles that set no fixed counts run it by default (target 0.05, 200–20,000 electrons; see [adaptive campaign sampling](../reference/campaign-configuration.md#adaptive-electron-counts)). Select it with `Numerics(sampling=AdaptiveSampling(...))` in the [Python API](../reference/python-api/config.md), or with `pyrite profile numerics adaptive-sampling set` on a catalog profile ([adaptive campaign sampling](../reference/campaign-configuration.md#adaptive-electron-counts)). `run_case` and both phases of `run_cases` retain the policy and report realized statistics under `adaptive_sampling`. The implementation is ledgered as `adaptive-sample-size-stopping`.
 
-**What is watched.** Transport runs in chunks (`montecarlo/runner/block_transport.py`), and at each decision point (below) the runner folds a per-electron scalar $m_i$ into running moments for each watched observable. The shared stop watches `"cxr"` only (stored policies spell this observable `"line"` for identity stability, and `"line"` stays accepted as an alias); bremsstrahlung stops separately (see *Independent brem stopping*) and never enters this test. A `cxr_source="none"` run has no CXR lines, so `observables=("brem",)` applies the shared rule to brem:
+**What is watched.** Transport runs in chunks (`montecarlo/runner/block_transport.py`), and at each decision point (below) the runner folds a per-electron scalar $m_i$ into running moments for each watched observable. The shared stop watches `"cxr"` by default. Stored policies use `"line"` for this observable, and `"line"` remains accepted as an alias. Requesting both CXR and brem enables independent brem stopping (see *Independent brem stopping*). With `cxr_source="none"`, the shared rule can watch brem or characteristic fluorescence.
 
 * `"cxr"` — the electron's line mass $m_i = \sum_{\ell \in i} w_\ell \pi / a_\ell$ over the lines the kernel keeps for a fixed monitor band. This is the quantity of the #201 line-yield audit. Its mean is the band's line yield per electron.
 * `"brem"` — the electron's bremsstrahlung integral over the same band, $m_i = \sum_E q_E\, \mathrm{d}N_i/\mathrm{d}E\,\mathrm{d}\Omega$, with trapezoid weights $q_E$ on the fixed bremsstrahlung grid. Band edges between nodes use linear interpolation; the integral includes the partial intervals at both edges and assumes no density outside the grid.
+* `"characteristic"` — the total characteristic fluorescence photons per sr
+  from one history in the same band. The scorer integrates the natural
+  Lorentzian of each emitted line between the band edges, with the usual
+  segment escape transmission. Each history contributes one value, including
+  zero if it produces no yield.
 
-Both are grid-independent. The monitor band is the case's line-policy bandwidth, else the end points of its line grid. Neither quantity needs the final line grid, which an automatic policy resolves from the transport distribution. The stop therefore never compares spectra on different grids. After the stop, the line grid is resolved once from every realized electron and the spectrum is reduced once, exactly as in a fixed-$N$ run.
+The monitor scalars are independent of the resolved line grid. The monitor band is the case's line-policy bandwidth, else the end points of its line grid. None needs the final line grid, which an automatic policy resolves from the transport distribution. The stop therefore never compares spectra on different grids. After the stop, the line grid is resolved once from every realized electron and the spectrum is reduced once, exactly as in a fixed-$N$ run.
+
+Characteristic RSE, VOV and VOV trend slope appear in
+`adaptive_sampling["statistics"]["characteristic"]` on the same
+`Ne_brem` histories used to score the characteristic spectrum. They are
+diagnostic by default. Add `"characteristic"` to `AdaptiveSampling.observables`
+to enforce the guards. With a separate brem prefix, both brem and
+characteristic must pass at the same prefix decision point, using the
+`brem_*` budget and target. Otherwise characteristic joins the shared
+rule and uses its budget and target. Reaching the relevant cap with
+a failed guard marks the case `statistics_limited`.
 
 **Estimator.** The mean and its relative standard error after $n$ electrons are those of {eq}`eq-statistics-sample-se`:
 
@@ -164,7 +179,7 @@ d_0 = n_{\min},\qquad d_{j+1} = \min\!\left(n_{\max},\ \max\!\left(d_j + 1,\ \lc
 
 ending at $n_{\max}$, plus the pilot count and its projection when a pilot is set. The default growth is $\delta = 0.1$ (`decision_growth`). A stop overshoots the last refused point by at most $\delta$ relative, and a run makes $O(\log(n_{\max}/n_{\min})/\delta)$ checks.
 
-**Stopping rule.** Stop at the first decision point $n$ at which, for the shared stop's watched observable (line; brem for a brem-only run), the error target and the guards below hold, together with the CXR variance-sampling gate. Here $d_{J-j}$, $j = 1..k$, are the $k$ points before $n = d_J$:
+**Stopping rule.** Stop at the first decision point $n$ at which, the error target and guards below hold for every requested observable in the shared population. The variance-sampling gate applies to CXR and characteristic fluorescence. Here $d_{J-j}$, $j = 1..k$, are the $k$ points before $n = d_J$:
 
 ```{math}
 :label: eq-statistics-adaptive-stop

@@ -68,5 +68,5 @@ def test_numerics_refuse_line_only_settings():
     with pytest.raises(ValueError, match="temporal_profile"):
         api.build_case(scene(physics=off), pr.Numerics(temporal_profile=True))
     adaptive = pr.Numerics(sampling=pr.config.AdaptiveSampling(target_rse=0.05, max_histories=200))
-    with pytest.raises(ValueError, match="brem adaptive-precision"):
+    with pytest.raises(ValueError, match="brem and characteristic adaptive-precision"):
         api.build_case(scene(physics=off), adaptive)

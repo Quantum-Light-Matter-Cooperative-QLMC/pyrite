@@ -36,6 +36,7 @@ class EmissionBatch:
     chunk: int | None = None
     electron_band_weights: Any = None
     line_screen: Any = None
+    characteristic_band_eV: tuple[float, float] | None = None
 
 
 @dataclass(frozen=True, slots=True)
@@ -102,7 +103,10 @@ class EmissionAdapter:
         ):
             raise ValueError("producer returned an incompatible spectral component")
         expected = batch.energy_eV.shape
-        if batch.electron_band_weights is not None:
+        history_output = (
+            batch.electron_band_weights is not None or batch.characteristic_band_eV is not None
+        )
+        if history_output:
             expected = (
                 int(batch.segments["Ne"] if batch.electron_limit is None else batch.electron_limit),
             )
@@ -114,7 +118,7 @@ class EmissionAdapter:
         # The combined CXR screen already folds all copies before its one draw.
         if slot == "spec" and getattr(batch.line_screen, "split_primary", False):
             return output
-        if self.from_segments is None and batch.electron_band_weights is None:
+        if self.from_segments is None and not history_output:
             record = batch.segments.get("cone_split")
             if record is not None and record.get("copies") is not None:
                 values = output.values + _copy_strata(self, batch, slot, native)
@@ -182,7 +186,11 @@ class EmissionSelection:
                 if "no temporal profile" in requirements and case.get("temporal_profile"):
                     raise ValueError("temporal profile does not support streaming")
         for observable in adaptive_observables:
-            adapter = {"cxr": self.cxr, "brem": self.continuum}.get(observable)
+            adapter = {
+                "cxr": self.cxr,
+                "brem": self.continuum,
+                "characteristic": self.characteristic,
+            }.get(observable)
             if adapter is None or observable not in adapter.descriptor.adaptive_observables:
                 raise ValueError(
                     f"selected emission does not support adaptive observable {observable}"
@@ -328,6 +336,11 @@ def _characteristic(batch: EmissionBatch) -> EmissionOutput:
         groove=batch.groove,
         Ne=batch.electron_limit,
         table_cache=batch.table_cache,
+        **(
+            {"electron_band_eV": batch.characteristic_band_eV}
+            if batch.characteristic_band_eV is not None
+            else {}
+        ),
     )
     return EmissionOutput("spec_characteristic", values)
 

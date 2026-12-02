@@ -1607,3 +1607,58 @@ retained route at CPU fp64 `rtol = 1e-12` and the `adaptive_sampling`
 records are equal without wall-clock fields. Status of the extension:
 `anchored`; no fresh-context verification yet.
 
+
+## Characteristic fluorescence on the brem prefix (#1456)
+
+Use the same expected-value photon yield as
+[characteristic radiation](../../physics/radiation-physics/characteristic-radiation.md).
+For primary history $i$, sum its rows (including descendants attributed to
+that history) and the emitted transitions $\ell$ over the monitor band $[a,b]$.
+
+$$
+m_i^{\rm ch}
+= \frac{1}{4\pi} \sum_{s\in i,\ell}
+  Y_{s\ell}\,\overline{T}_{s\ell}\,
+  \left[
+  \frac{1}{\pi}\arctan\!\left(\frac{b-E_\ell}{\gamma_\ell}\right)
+  -\frac{1}{\pi}\arctan\!\left(\frac{a-E_\ell}{\gamma_\ell}\right)
+  \right].
+$$
+
+Here $Y_{s\ell}$ is the unattenuated expected number of photons on a segment,
+$\overline{T}_{s\ell}$ is its mean escape transmission, and $\gamma_\ell$ is the
+natural half width in eV. The bracket is the dimensionless Lorentzian band
+mass. A zero path contributes zero and widening the band to the full line
+recovers its entire escaping yield. The units of $m_i^{\rm ch}$ are photons
+per sr per history. For cone splitting, combine the primary and weighted
+copies before folding moments. This scalar measures fluorescence alone.
+Diffracted characteristic radiation (Kossel emission) has a separate scorer.
+
+Evaluate the same RSE and VOV predicates as for CXR, with the prefix target.
+For an independent brem policy, both prefix observables must pass at one of
+the brem decision points. The cap still ends the prefix and a failed predicate
+sets `statistics_limited` on the case. CXR still uses its own live checks and
+can end at or after that prefix. With a shared population, requested
+characteristic joins that population's conjunction. A diagnostic-only series
+feeds the report on the same committed decision prefixes and does not
+participate in the pilot projection or stopping predicate.
+
+### Independent #1456 verification
+
+A fresh verifier derived the history estimator before inspecting the
+implementation at `06f5ee597`. The factors are number density times length
+(times cross section, yielding an expected vacancy count), photons per
+vacancy, escape transmission, and the Lorentzian band probability. The
+isotropic factor gives photons per sr. The band probability is nonnegative,
+vanishes for a zero-width band, equals one half over
+$[E_\ell-\gamma_\ell,E_\ell+\gamma_\ell]$, and tends to one over the full
+real line. Zero-length paths give zero yield. Each primary, its descendants,
+and its weighted split copies enter one sample before moments are formed.
+
+Source-to-code comparison matched the estimator and the stopping rule.
+Realized-energy replay resets both monitors, evaluates the prefix conjunction
+again, then rechecks the CXR or shared stop at the replay endpoint. The driver
+accepts a replay when the monitor realizes that endpoint. A failed prefix cap
+remains a failure even if CXR later passes. A prefix that passes all gates
+at the cap can converge there. A diagnostic-only series never contributes
+to the pilot or stopping predicate. Verdict for the extension: `rederived`.

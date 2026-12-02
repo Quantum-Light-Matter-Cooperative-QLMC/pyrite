@@ -184,3 +184,36 @@ def test_transport_pass_needs_valid_counts():
     )
     parsed = parse_progress_records(json.dumps(record))["hopg"]
     assert not any(key.startswith("transport_") for key in parsed)
+
+
+def test_snapshot_skips_monitored_only_characteristic_diagnostic():
+    """An independent monitor has no ``.characteristic`` scalar to read policy from."""
+    scalar = SimpleNamespace(
+        settings=SimpleNamespace(
+            target_rse=0.05,
+            min_histories=100,
+            max_histories=1000,
+            max_variance_of_variance=0.1,
+            max_history_share=0.05,
+            min_effective_histories=20,
+        ),
+        checks=2,
+        projected=800,
+        next_point=lambda: 500,
+        stop_reason=None,
+    )
+    monitor = SimpleNamespace(
+        cxr=scalar,
+        brem=scalar,
+        settings=SimpleNamespace(decision_growth=0.1, stability_checks=3, stability_fraction=1),
+        record=lambda: {
+            "statistics": {
+                "cxr": {"n_electrons": 300},
+                "brem": {"n_electrons": 200},
+                "characteristic": {"n_electrons": 200},
+            }
+        },
+    )
+    plan = SimpleNamespace(floor=128, budget_bytes=2**30, rows_per_electron=4)
+    snapshot = adaptive_snapshot(monitor, plan, 256)
+    assert set(snapshot["populations"]) == {"cxr", "brem"}

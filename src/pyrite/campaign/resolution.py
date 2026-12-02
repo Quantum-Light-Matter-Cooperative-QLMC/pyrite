@@ -98,8 +98,13 @@ def _validate_cxr_off(numerics: Numerics, channeling: Channeling | None) -> None
             "cxr_source='none' scores no lines; it refuses temporal_profile/line_roulette"
         )
     sampling = numerics.sampling
-    if isinstance(sampling, AdaptiveSampling) and set(sampling.observables) - {"brem"}:
-        raise ValueError("cxr_source='none' admits only brem adaptive-precision observables")
+    if isinstance(sampling, AdaptiveSampling) and set(sampling.observables) - {
+        "brem",
+        "characteristic",
+    }:
+        raise ValueError(
+            "cxr_source='none' admits only brem and characteristic adaptive-precision observables"
+        )
 
 
 def _bind_scene_observation(

@@ -134,11 +134,14 @@ def test_limit_remains_visible_if_roulette_variance_cannot_pass():
 def test_independent_brem_monitor_is_not_inflated(monkeypatch):
     from pyrite.montecarlo.runner import independent
 
-    def measure(_case, settings):
+    def measure(_case, settings, *, characteristic=False):
         name = settings.observables[0]
         if name == "cxr":
             return _low_after_pilot
-        return lambda start, stop, _block: {name: np.ones(stop - start)}
+        return lambda start, stop, _block: {
+            name: np.ones(stop - start),
+            "characteristic": np.ones(stop - start),
+        }
 
     monkeypatch.setattr(independent, "case_measure", measure)
     settings = _settings(

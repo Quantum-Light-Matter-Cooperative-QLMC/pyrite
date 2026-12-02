@@ -164,10 +164,13 @@ def test_adaptive_numerics_lower_both_policies_atomically():
 def test_independent_brem_stop_uses_no_line_roulette(monkeypatch):
     from pyrite.montecarlo.runner import independent
 
-    def measure(_case, settings):
+    def measure(_case, settings, *, characteristic=False):
         if settings.observables == ("cxr",):
             return lambda start, stop, _: {"cxr": np.where(np.arange(start, stop) < 2, 4.0, 1.0)}
-        return lambda start, stop, _: {"brem": np.ones(stop - start)}
+        return lambda start, stop, _: {
+            "brem": np.ones(stop - start),
+            "characteristic": np.ones(stop - start),
+        }
 
     monkeypatch.setattr(independent, "case_measure", measure)
     case, _ = _frozen(0.25)

@@ -11,7 +11,7 @@ from functools import wraps
 from pathlib import Path
 from typing import Any, Self
 
-OBSERVABLES = ("cxr", "brem")
+OBSERVABLES = ("cxr", "brem", "characteristic")
 
 #: Field name -> serialized key. Stored ``adaptive_precision`` payloads, case and
 #: dataset identities, and internal catalog tables keep the historical
@@ -125,11 +125,14 @@ class Precision:
         ``max_histories``), and the count at which it stops regardless,
         flagged ``statistics_limited``.
     observables
-        Non-empty subset of ``('cxr', 'brem')``; a single name such as ``"cxr"``
-        is accepted. The shared stop (``target_rse``, ``min_histories``,
-        ``max_histories``) is the CXR rule. Listing ``"brem"`` next to ``"cxr"``
-        requests independent brem stopping (see ``brem_target_rse``); ``("brem",)``
-        alone (``cxr_source="none"``) applies the shared rule to brem.
+        Non-empty subset of ``('cxr', 'brem', 'characteristic')``; a single name
+        such as ``"cxr"`` is accepted. Listing ``"brem"`` next to ``"cxr"`` requests
+        independent brem-prefix stopping (see ``brem_target_rse``). Listing
+        ``"characteristic"`` requires the total in-band fluorescence yield to
+        pass the same guards on that prefix, or under the shared policy
+        (``target_rse``, ``min_histories``, ``max_histories``) when there is no
+        separate brem prefix. By default characteristic precision is reported
+        without affecting the stop.
     max_history_share
         Guard: the largest single-electron value may hold at most this share
         of the observable's sum.
@@ -137,7 +140,7 @@ class Precision:
         Guard: the effective sample size ``(sum m)**2 / sum m**2`` must reach
         this floor; zero disables it.
     max_variance_of_variance
-        CXR guard: ``VOV + 1/n = M4/M2**2`` (central sums) must be at most
+        CXR and characteristic guard: ``VOV + 1/n = M4/M2**2`` (central sums) must be at most
         this value, unless empirical ``s/abs(mean)`` is at most
         ``target_rse``. The default 0.01 estimates the variance to about 10 %
         (the RSE to about 5 %); 0.1 is the looser MCNP/Geant4 convention.
@@ -303,14 +306,18 @@ class Precision:
         """Normalize a brem stopping request to explicit keys (identity and runner agree)."""
         names = set(self.observables)
         keyed = [key for key in BREM_KEYS if getattr(self, key) is not None]
-        if not keyed and names != set(OBSERVABLES):
+        if not keyed and not {"cxr", "brem"} <= names:
             return  # CXR-only (brem scored, not monitored) or brem-only shared rule
         if "cxr" not in names:
             raise ValueError(
                 f"{', '.join(keyed)} need the cxr observable; brem-only adaptive sampling "
                 "stops on target_rse and max_histories"
             )
-        object.__setattr__(self, "observables", OBSERVABLES)
+        object.__setattr__(
+            self,
+            "observables",
+            tuple(name for name in OBSERVABLES if name in names or name == "brem"),
+        )
         missing = [key for key in BREM_REQUIRED if getattr(self, key) is None]
         if missing:
             self._inherit_cxr_stopping(missing)
@@ -385,7 +392,7 @@ class Precision:
             target_rse=self.brem_target_rse,
             min_histories=minimum,
             max_histories=maximum,
-            observables=("brem",),
+            observables=tuple(name for name in self.observables if name != "cxr"),
             spectral_bands_eV=None,
             spectral_resolution_eV=None,
             spectral_range_eV=None,
@@ -500,7 +507,7 @@ def requests_brem_stopping(policy: Mapping[str, Any]) -> bool:
         STORED_KEYS.get(key, key) in policy and policy[STORED_KEYS.get(key, key)] is not None
         for key in BREM_KEYS
     )
-    return keyed or {"brem"} < observables
+    return keyed or ("brem" in observables and bool(observables & {"line", "cxr"}))
 
 
 def sampling_model(policy: Mapping[str, Any] | Precision) -> str:

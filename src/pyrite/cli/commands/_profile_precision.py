@@ -125,10 +125,10 @@ def _policy_options(function):
             type=click.Choice((*OBSERVABLES, "line")),
             multiple=True,
             help=(
-                "Yield to monitor; repeat for both. Replaces the set. cxr is the shared "
-                "stop; cxr with brem requests independent brem stopping (a new policy "
-                "requests it); cxr alone scores brem on every history; brem alone "
-                "applies the shared rule to brem (no cxr). line is an alias of cxr."
+                "Yield to enforce. Repeat to replace the set with multiple observables. "
+                "cxr with brem requests independent brem-prefix stopping. characteristic "
+                "enforces in-band fluorescence precision on that prefix, or on the shared "
+                "population when there is no separate prefix. line is an alias of cxr."
             ),
         ),
         click.option(
