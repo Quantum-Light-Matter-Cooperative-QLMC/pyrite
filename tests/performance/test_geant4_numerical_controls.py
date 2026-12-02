@@ -138,3 +138,41 @@ def test_nominal_settings_preserve_explicit_accuracy_only_flag(elastic):
     nominal = controls(elastic=elastic)
     assert not accuracy_only(nominal, elastic)
     assert accuracy_only(nominal, elastic, requested=True)
+
+
+TALLY = runpy.run_path(str(HARNESS / "geant4_bench.py"))
+CONE = {"center_deg": 90.0, "half_angle_deg": 3.0}
+
+
+def tally_log(absorbing=True, half=3.0, gammas=None, record_bytes=None):
+    gammas = gammas or (
+        ["Transportation", "phot", "compt", "Rayl", "conv"] if absorbing else ["Transportation"]
+    )
+    size = TALLY["RECORD"].itemsize if record_bytes is None else record_bytes
+    return "\n".join(
+        [f"G4BENCH_PROCESS gamma {g}" for g in gammas]
+        + [
+            f"G4BENCH_TALLY absorbing={int(absorbing)} cone_center_deg=90 cone_half_deg={half}",
+            f"G4BENCH_RECORD_BYTES {size}",
+        ]
+    )
+
+
+@pytest.mark.parametrize("absorbing", [True, False])
+def test_effective_photon_tally_is_audited(absorbing):
+    processes = TALLY["audit_tally"](tally_log(absorbing), absorbing, CONE)
+    assert ("phot" in processes) is absorbing
+
+
+@pytest.mark.parametrize(
+    "text,match",
+    [
+        (tally_log(gammas=["Transportation", "phot", "compt", "conv"]), "photon processes"),
+        (tally_log(half=10.0), "effective tally"),
+        (tally_log(absorbing=False), "photon processes"),
+        (tally_log(record_bytes=104), "rebuild"),
+    ],
+)
+def test_mismatched_photon_tally_is_rejected(text, match):
+    with pytest.raises(RuntimeError, match=match):
+        TALLY["audit_tally"](text, True, CONE)

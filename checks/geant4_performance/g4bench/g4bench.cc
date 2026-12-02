@@ -9,6 +9,13 @@
 // Every secondary is scored at creation and killed; the primary is killed on
 // its first slab exit or below the selected cutoff (nominally 10 keV).
 //
+// --absorbing 1 (#1601) adds the matched narrow-beam photon tally: gamma
+// physics (Livermore photoelectric/Compton/Rayleigh, Bethe-Heitler 5D pair) is
+// registered; a >=10 keV photon created by the primary in the detector cone is
+// tracked, killed unscored at its first non-transport interaction and scored
+// when it leaves the slab through any face (its direction is still the
+// creation direction). Every other secondary is killed at stacking.
+//
 // Per-primary records live in per-thread memory and are written once after the
 // timed run, so no logging enters the event loop. main() times
 // /run/initialize, an untimed-for-ranking warmup run (seed + 1000000) and the
@@ -55,6 +62,14 @@
 #include "G4MscStepLimitType.hh"
 #include "G4WentzelVIModel.hh"
 #include "G4eIonisation.hh"
+#include "G4BetheHeitler5D.hh"
+#include "G4ComptonScattering.hh"
+#include "G4GammaConversion.hh"
+#include "G4LivermoreComptonModel.hh"
+#include "G4LivermorePhotoElectricModel.hh"
+#include "G4LivermoreRayleighModel.hh"
+#include "G4PhotoElectricEffect.hh"
+#include "G4RayleighScattering.hh"
 #include "Randomize.hh"
 
 #include <chrono>
@@ -74,6 +89,7 @@ namespace
 struct Config
 {
   bool spectral = false;
+  bool absorbing = false;  // #1601 narrow-beam escaping cone tally
   std::string material = "Si";
   double energy_keV = 300.;
   double thickness_um = 100.;
@@ -111,6 +127,7 @@ struct Record
   int32_t steps_brem;
   int32_t steps_other;
   int32_t cone_photons[3];  // at creation into the cone: [10,50), [50,100), [100,inf) keV
+  int32_t escape_photons[3];  // cone photons leaving the slab uninteracted (--absorbing 1)
 };
 #pragma pack(pop)
 
@@ -174,6 +191,22 @@ class ElectronOnlyPhysics : public G4VPhysicsConstructor
   {
     auto* ph = G4PhysicsListHelper::GetPhysicsListHelper();
     auto* e = G4Electron::Electron();
+    if (gConfig.absorbing) {
+      // Narrow-beam removal channels of PyRITE's EPDL2025 total attenuation.
+      auto* g = G4Gamma::Gamma();
+      auto* phot = new G4PhotoElectricEffect();
+      phot->SetEmModel(new G4LivermorePhotoElectricModel());
+      auto* compt = new G4ComptonScattering();
+      compt->SetEmModel(new G4LivermoreComptonModel());
+      auto* rayl = new G4RayleighScattering();
+      rayl->SetEmModel(new G4LivermoreRayleighModel());
+      auto* conv = new G4GammaConversion();
+      conv->SetEmModel(new G4BetheHeitler5D());
+      ph->RegisterProcess(phot, g);
+      ph->RegisterProcess(compt, g);
+      ph->RegisterProcess(rayl, g);
+      ph->RegisterProcess(conv, g);
+    }
     ph->RegisterProcess(new G4eIonisation(), e);
     ph->RegisterProcess(new G4eBremsstrahlung(), e);
     // As G4EmStandardPhysicsSS with Mott correction: DPWA over all angles,
@@ -276,7 +309,23 @@ class Stepping : public G4UserSteppingAction
   void UserSteppingAction(const G4Step* step) override
   {
     auto* track = step->GetTrack();
-    if (track->GetTrackID() != 1) return;
+    if (track->GetTrackID() != 1) {
+      // Only admitted cone photons reach here (Stacking kills the rest).
+      if (!gConfig.absorbing) return;
+      const auto* post = step->GetPostStepPoint();
+      const G4VProcess* proc = post->GetProcessDefinedStep();
+      if (proc == nullptr || proc->GetProcessName() != "Transportation") {
+        track->SetTrackStatus(fStopAndKill);  // removed from the narrow beam
+        return;
+      }
+      if (post->GetStepStatus() == fGeomBoundary
+          && step->GetPreStepPoint()->GetPhysicalVolume() == Detector::fSlab) {
+        const double k = track->GetKineticEnergy() / keV;
+        ++fRec->current.escape_photons[k < 50. ? 0 : k < 100. ? 1 : 2];
+        track->SetTrackStatus(fStopAndKill);
+      }
+      return;
+    }
     const auto* pre = step->GetPreStepPoint();
     if (pre->GetPhysicalVolume() != Detector::fSlab) return;
     const auto* post = step->GetPostStepPoint();
@@ -331,10 +380,25 @@ class Stepping : public G4UserSteppingAction
 class Stacking : public G4UserStackingAction
 {
  public:
+  Stacking()
+    : fAxis(std::sin(gConfig.cone_center_deg * deg), 0., std::cos(gConfig.cone_center_deg * deg)),
+      fCosHalf(std::cos(gConfig.cone_half_deg * deg))
+  {}
   G4ClassificationOfNewTrack ClassifyNewTrack(const G4Track* t) override
   {
-    return t->GetParentID() == 0 ? fUrgent : fKill;
+    if (t->GetParentID() == 0) return fUrgent;
+    // #1601: track only >=10 keV primary photons created in the cone.
+    if (gConfig.absorbing && t->GetParentID() == 1
+        && t->GetParticleDefinition() == G4Gamma::Gamma()
+        && t->GetKineticEnergy() >= 10. * keV
+        && t->GetMomentumDirection().dot(fAxis) >= fCosHalf)
+      return fUrgent;
+    return fKill;
   }
+
+ private:
+  G4ThreeVector fAxis;
+  double fCosHalf;
 };
 
 class Events : public G4UserEventAction
@@ -417,6 +481,7 @@ int main(int argc, char** argv)
   for (int i = 1; i + 1 < argc; i += 2) {
     const std::string k = argv[i], v = argv[i + 1];
     if (k == "--spectral") gConfig.spectral = std::stoi(v) != 0;
+    else if (k == "--absorbing") gConfig.absorbing = std::stoi(v) != 0;
     else if (k == "--material") gConfig.material = v;
     else if (k == "--energy-kev") gConfig.energy_keV = std::stod(v);
     else if (k == "--thickness-um") gConfig.thickness_um = std::stod(v);
@@ -470,6 +535,12 @@ int main(int argc, char** argv)
   for (std::size_t i = 0; i < processes->size(); ++i) {
     std::printf("G4BENCH_PROCESS e- %s\n", (*processes)[i]->GetProcessName().c_str());
   }
+  const auto* gamma_processes = G4Gamma::Gamma()->GetProcessManager()->GetProcessList();
+  for (std::size_t i = 0; i < gamma_processes->size(); ++i) {
+    std::printf("G4BENCH_PROCESS gamma %s\n", (*gamma_processes)[i]->GetProcessName().c_str());
+  }
+  std::printf("G4BENCH_TALLY absorbing=%d cone_center_deg=%.17g cone_half_deg=%.17g\n",
+              gConfig.absorbing ? 1 : 0, gConfig.cone_center_deg, gConfig.cone_half_deg);
   const auto* em = G4EmParameters::Instance();
   // Read back effective parameters after initialization; never echo requests.
   std::printf("G4BENCH_NUMERICS electron_cutoff_keV=%.17g bins_per_decade=%d "
