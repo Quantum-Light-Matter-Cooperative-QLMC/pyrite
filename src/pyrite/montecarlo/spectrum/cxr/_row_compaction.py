@@ -57,14 +57,18 @@ def block_transmission(st, blk, mu_tables=None):
 def compact_block(st, bt, blk):
     """``(blk, T_abs, rows)``: ``rows`` maps compacted to block-local rows, or ``None``.
 
-    A block with no keepable row compacts to zero rows; its empty survivor
-    set returns before the reduction.
+    A block with no keepable row compacts to zero rows (``rows.size == 0``);
+    the caller returns before any amplitude work.
     """
     if not _ENABLED.get() or not isinstance(blk.sb, slice):
         return blk, None, None
+    # The history-batched route gathers polarization and g.e per row, shaped
+    # (rows, N_g[, 3]); only the per-electron route shares (N_g,) tables.
+    if bt.ES.ndim == 3:
+        return blk, None, None
     if st.request.truncation_audit is not None:
         return blk, None, None
-    policy = _cxr_policy(st)
+    policy = _cxr_policy(st, count_bypass=False)
     if policy is None:
         return blk, None, None
     T_abs = block_transmission(st, blk, bt.escape_mu)

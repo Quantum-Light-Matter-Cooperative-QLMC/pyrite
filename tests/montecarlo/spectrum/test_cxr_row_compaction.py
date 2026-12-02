@@ -51,6 +51,15 @@ def test_unit_cuts_follow_original_rows():
     assert compaction.unit_cuts(bt, np.array([], dtype=int), rows) == []
 
 
+def test_history_route_blocks_are_not_compacted():
+    from types import SimpleNamespace
+
+    blk = SimpleNamespace(sb=slice(0, 4))
+    bt = SimpleNamespace(ES=np.zeros((4, 2, 3)))
+    with compaction.row_compaction_override():
+        assert compaction.compact_block(None, bt, blk) == (blk, None, None)
+
+
 def test_layered_compaction_preserves_edge_audit():
     from pyrite.montecarlo import mc_cxr_spectrum
     from tests.montecarlo.spectrum.test_layered_batched_route import (

@@ -711,7 +711,9 @@ def _escape_weights(st, blk, A2, WM, mu_tables=None, T_abs=None):
     exact per-point mu per layer, as the per-hkl loop evaluates it.
     T_abs is the segment mean of exp(-L_esc(s) mu) over the linear escape
     pieces, not its midpoint value: exact integrated line yield, sinc^2
-    shape kept (issue #181). Validation: segment-escape-average
+    shape kept (issue #181). ``T_abs`` is the precomputed step-6 transmission
+    for exactly the rows of ``blk`` (row compaction); ``None`` computes it.
+    Validation: segment-escape-average
     """
     if T_abs is None:
         T_abs = block_transmission(st, blk, mu_tables)
@@ -759,7 +761,9 @@ def _reduction_unit_cuts(bt, blk, gm_idx, rows=None):
     ``gm_idx`` indexes the block's row-major ``(rows, N_g)`` pairs in ascending
     order, so unit ``u`` owns the survivors below ``(u + 1) * seg_block * N_g``;
     one small readback locates every boundary. Empty units are dropped, as the
-    unit-sized loop skipped them.
+    unit-sized loop skipped them. ``rows`` (row compaction) holds the
+    block-local original row of each compacted row; cuts then follow the
+    original units.
     """
     if rows is not None:
         return unit_cuts(bt, gm_idx, rows)
@@ -842,6 +846,8 @@ def _batched_incoherent_block(st, bt, blk, cxr_batch):
     from ...runner import _nsys_pop, _nsys_push
 
     blk, T_pre, rows = compact_block(st, bt, blk)
+    if rows is not None and rows.size == 0:
+        return
     req = st.request
     chunk = req.chunk
     components = req.components
