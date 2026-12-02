@@ -155,6 +155,8 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/absorption_pruning_budget_1570.py": ("absorption-pruning-escape-bound",),
     "checks/cxr_absorption_rejection_1569.py": (),
     "checks/fp64_launch_geometry_1575.py": (),
+    # GPU phase instrumentation overhead and capture window (#1623): engineering evidence.
+    "checks/gpu_phases_1623.py": (),
     "checks/reflection_selection_subsample_1281.py": ("reflection-yield-tolerance-selector",),
     # Formerly pinned family share of the automatic selection (#1302).
     "checks/reference_pins_1302.py": ("reflection-yield-tolerance-selector",),

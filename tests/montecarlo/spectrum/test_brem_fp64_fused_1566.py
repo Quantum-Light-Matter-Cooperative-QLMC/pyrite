@@ -294,3 +294,56 @@ def test_dispatch_threshold_counts_active_band_nodes():
     assert _dispatch_refusal(rows, grid, q, None, stats, np) == "unsupported_estimator"
     q[0] = np.nan
     assert _dispatch_refusal(rows, grid, q, ids, stats, np) == "unsafe_band_weights"
+
+
+@pytest.mark.parametrize("band", [False, True])
+def test_gpu_phase_instrumentation_is_bitwise_inert(monkeypatch, band):
+    """#1623: NVTX, events and the capture window leave fused scores unchanged."""
+    cp = _cupy()
+    from pyrite import _gpu_phases as gp
+
+    if gp.backend_name() != "cuda":
+        pytest.skip("needs PYRITE_TEST_BACKEND=cuda")
+    rng = np.random.default_rng(1623)
+    table = _staged_table(cp, rng)
+    t = cp.asarray(rng.uniform(1, 100, 517))
+    rows = (
+        t,
+        cp.asarray(rng.uniform(0, 1000, t.size)),
+        cp.asarray(rng.uniform(-1, 1, t.size)),
+        cp.asarray(rng.uniform(0, 1000, (t.size, 1))),
+        cp.asarray(rng.uniform(0, 1000, (t.size, 1))),
+    )
+    grid = cp.asarray(np.geomspace(10, 120000, 41))
+    photons = (grid, cp.asarray(rng.uniform(0, 0.01, grid.size)), [])
+    ids = cp.arange(t.size) % 2
+    q = cp.linspace(0, 1, grid.size) if band else None
+    kernel = "fp64_band" if band else "fp64_spectrum"
+
+    def score():
+        with fp64_fused_trial(row_tile=128, min_cells=0, node_split=2, band_chunks=2):
+            values = _call(cp, rows, photons, {"C": table}, band=q, row_ids=lambda: ids)
+        return cp.asnumpy(values)
+
+    try:
+        monkeypatch.delenv(gp.PHASES_ENV, raising=False)
+        monkeypatch.delenv(gp.NSYS_ENV, raising=False)
+        gp.refresh_from_environment()
+        off = score()
+        np.testing.assert_array_equal(score(), off)  # same-route replay
+        monkeypatch.setenv(gp.PHASES_ENV, "1")
+        gp.refresh_from_environment()
+        with gp.phase_timing() as recorder, gp.phase_arm("cand", "test"):
+            on = score()
+        records = recorder.resolve()
+        np.testing.assert_array_equal(on, off)
+        assert recorder.launches[kernel] == 5 and recorder.launches["ordered_partials"] == 5
+        names = {r.name for r in records}
+        assert {"cand.test/brems.fused_kernel", "cand.test/brems.row_tile"} <= names
+        assert all(r.gpu_ms is not None and r.gpu_ms >= 0 for r in records)
+        report = gp.capture_window(score, reps=2, kernels=(kernel,), events=True)
+        assert report.kernels[kernel] == 10 and len(report.wall_s) == 2
+        np.testing.assert_array_equal(score(), off)
+    finally:
+        monkeypatch.delenv(gp.PHASES_ENV, raising=False)
+        gp.refresh_from_environment()

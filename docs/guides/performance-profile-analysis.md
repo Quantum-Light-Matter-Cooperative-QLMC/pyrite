@@ -149,6 +149,45 @@ pool workers are silently missing from the output. Tachyon only covers a
 serial `--workers 0` run, and Python 3.15 is not yet a supported PyRITE
 interpreter. Neither sampler shows CUDA/ROCm device time; use Nsight for that.
 
+### Time GPU scoring phases on a frozen workload
+
+BremsLib continuum scoring carries opt-in `brems.*` NVTX ranges
+(`pyrite._gpu_phases`, #1623). They are off by default and cost one shared
+no-op object per range. `PYRITE_GPU_PHASES=1` turns them on for a process;
+the `--nsys` routes above already set `PYRITE_MC_NSYS=1`, which does the same.
+
+| Range | Brackets |
+| --- | --- |
+| `brems.table_prep` | Staging each element's BremsLib table for one scoring call. |
+| `brems.fused_score` | One FP64 fused scoring call (all elements and row tiles). |
+| `brems.element_prep` | Per-element photon-node scale. |
+| `brems.row_tile` | One row tile: segment state, kernel and partial reduction. |
+| `brems.row_tile.angular_gather` | Incident/angle brackets and DDCS row gather of the tile (kernel `gather_share_pair` on the shell-pair route). |
+| `brems.fused_kernel` | Launch of `fp64_spectrum`, `fp64_band` or `fp64_share_pair`. |
+| `brems.partial_reduce` | Ordered reduction of split partial sums (`ordered_partials`). |
+| `brems.ordered_accumulate` | Fixed-order per-primary accumulation of band rows. |
+| `brems.angular_gather_kernel` | Experimental fused angular gather (`pyrite_bremslib_angular_gather`). |
+
+`ordered_bincount.device_sum` and `ordered_bincount.host_sum` mark the shared
+ordered reducer. A comparison harness prefixes every range with its arm via
+`phase_arm("ref")` or `phase_arm("cand", "p0_all")`, giving names such as
+`cand.p0_all/brems.fused_kernel`; `RANGE_NAME` is the grammar. For device time
+without Nsight, wrap a warmed score in `phase_timing()`, run the harness's
+usual end-of-score synchronization, then call `recorder.resolve()`: each range
+reports GPU ms from an event pair on the launching stream and CPU submission
+ms separately. Ranges are inclusive and nested, so compare one phase across
+arms and never add phases together; `PhaseRecorder.summary` gives per-phase
+totals and the only non-overlapping total, `top_level`.
+
+For a kernel capture, `capture_window(score, reps=N, kernels=("fp64_band",))`
+runs warmups first, then brackets exactly `N` synchronized calls with
+`cudaProfilerStart`/`cudaProfilerStop` (CUDA only), and raises unless the named
+kernel was launched inside. Pair it with
+`nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop`.
+`checks/gpu_phases_1623.py` drives all three on the frozen W control.
+Instrumented timings diagnose phases; production speedups still come from
+uninstrumented paired runs.
+
 ## Understand memory recovery
 
 When a profile slows down after an OOM or changes its effective chunks,
