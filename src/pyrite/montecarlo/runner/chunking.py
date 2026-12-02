@@ -304,6 +304,7 @@ _SPECTRUM_BACKEND_MODULES = (
     "cxr._population_support",
     "cxr._position_twins",
     "cxr._recoil",
+    "cxr._row_compaction",
     "cxr._setup",
     "cxr._spectrum",
     "cxr._temporal",

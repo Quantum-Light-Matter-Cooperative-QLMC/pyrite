@@ -758,12 +758,9 @@ def _launch_rows(bt, cxr_batch, coherent, audit):
 def _reduction_unit_cuts(bt, blk, gm_idx, rows=None):
     """``(start, stop)`` survivor ranges of each reduction unit in ``blk``.
 
-    ``gm_idx`` indexes the block's row-major ``(rows, N_g)`` pairs in ascending
-    order, so unit ``u`` owns the survivors below ``(u + 1) * seg_block * N_g``;
-    one small readback locates every boundary. Empty units are dropped, as the
-    unit-sized loop skipped them. ``rows`` (row compaction) holds the
-    block-local original row of each compacted row; cuts then follow the
-    original units.
+    ``gm_idx`` indexes row-major ``(rows, N_g)`` pairs in ascending order.
+    One readback locates the boundaries; empty units are dropped. When rows
+    are compacted, ``rows`` maps them to their original block-local positions.
     """
     if rows is not None:
         return unit_cuts(bt, gm_idx, rows)
