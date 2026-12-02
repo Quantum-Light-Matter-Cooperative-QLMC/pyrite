@@ -22,6 +22,7 @@ from pyrite.execution import (
     inspect_execution,
     load_directional_result,
 )
+from pyrite.execution._scoring_policy import PLAN_KEY, requested_scoring_policy
 from pyrite.execution.profiles import execution_profile_from_dict
 from pyrite.execution.slurm_worker import execute_unit
 from tests.execution.test_dask_lifecycle import ReadyQueue, TrackedFuture
@@ -154,6 +155,7 @@ def test_slurm_worker_publishes_separate_directions_and_reuses(monkeypatch, tmp_
         tmp_path / "plan.json",
         {
             "format": "pyrite.slurm-array.v1",
+            PLAN_KEY: requested_scoring_policy(),
             "tasks": 1,
             "cases_per_task": 1,
             "artifact_root": str(tmp_path),

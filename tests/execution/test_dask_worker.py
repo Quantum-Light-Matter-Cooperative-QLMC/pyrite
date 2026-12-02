@@ -9,6 +9,7 @@ import pytest
 
 from pyrite.execution import CaseArtifactStore, directional_content_key
 from pyrite.execution import dask as backend
+from pyrite.execution._scoring_policy import PLAN_KEY, requested_scoring_policy
 from pyrite.execution.artifacts import ArtifactIntegrityError, directional_store
 from pyrite.execution.slurm import _atomic_json, _save_input
 
@@ -19,6 +20,7 @@ def _stage(tmp_path, monkeypatch, records):
         tmp_path / "plan.json",
         {
             "format": "pyrite.dask.v1",
+            PLAN_KEY: requested_scoring_policy(),
             "tasks": 1,
             "cases_per_task": len(records),
             "artifact_root": str(tmp_path / "store"),

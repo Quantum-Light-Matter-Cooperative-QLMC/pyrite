@@ -9,6 +9,7 @@ from types import ModuleType
 import pytest
 
 from pyrite.execution import dask, slurm_worker
+from pyrite.execution._scoring_policy import PLAN_KEY, requested_scoring_policy
 from pyrite.execution.artifacts import (
     ArtifactIntegrityError,
     CaseArtifactStore,
@@ -42,6 +43,7 @@ def _run(backend, store, root):
         root / "plan.json",
         {
             "format": "pyrite.dask.v1" if backend == "dask" else "pyrite.slurm-array.v1",
+            PLAN_KEY: requested_scoring_policy(),
             "tasks": 1,
             "cases_per_task": 3,
             "artifact_root": str(store.root),

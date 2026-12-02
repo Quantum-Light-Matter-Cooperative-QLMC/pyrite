@@ -21,6 +21,7 @@ from typing import Any, Literal
 from . import _dask_slurm
 from ._collection import ArtifactCollection
 from ._memory import local_worker_memory
+from ._scoring_policy import PLAN_KEY, requested_scoring_policy, require_scoring_policy
 from ._worker_artifacts import publish_worker_case, recover_worker_case
 from .artifacts import (
     CaseArtifactStore,
@@ -178,6 +179,7 @@ def _worker_run_unit(run_dir: str, unit_index: int) -> list[dict[str, Any]]:
     plan = __import__("json").loads((root / "plan.json").read_text(encoding="utf-8"))
     if plan.get("format") != "pyrite.dask.v1" or not 0 <= unit_index < plan["tasks"]:
         raise ValueError("invalid Dask staged unit")
+    require_scoring_policy(plan)
     records = _checkpoint_io.load(str(root / "inputs" / f"{unit_index}.h5"))["cases"]
     expected_start = unit_index * plan["cases_per_task"]
     if not records or [r["index"] for r in records] != list(
@@ -491,6 +493,7 @@ class DaskExecutor:
                 "artifact_root": str(self.store.root),
                 "resources": asdict(self.resources),
                 "local_workers": 0,
+                PLAN_KEY: requested_scoring_policy(),
             },
         )
         _atomic_json(

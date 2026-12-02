@@ -173,7 +173,7 @@ owner states it.
 | `PYRITE_MC_NSYS` | `runs.scan` and remote queue scripts set `1` for an Nsight child. | `runner.chunking` enables NVTX ranges, and `_gpu_phases` the `brems.*` ranges; unset disables them. |
 | `PYRITE_LOCAL_DASHBOARD` | `runs.scan` sets `1` while its local dashboard runs, then clears it. | `runner.scheduling` enables dashboard progress only for `1`. |
 | `PYRITE_MC_CXR_CHUNK`, `PYRITE_MC_BREM_CHUNK`, `PYRITE_MC_GPU_SHARE` | CLI and remote scripts may write these runtime overrides. | See the diagnostic table above. |
-| `PYRITE_MC_TRANSPORT_CORE`, `PYRITE_MC_RESOURCE_POLICY`, `PYRITE_MC_MIN_CHUNK`, `PYRITE_MC_CHARACTERISTIC_CHUNK`, `PYRITE_BREM_FP64_FUSED`, `PYRITE_BREM_ZERO_SHARE` | Remote queue scripts copy the submitter's values into the job, validated before submission. | See the tables above. |
+| `PYRITE_MC_TRANSPORT_CORE`, `PYRITE_MC_RESOURCE_POLICY`, `PYRITE_MC_MIN_CHUNK`, `PYRITE_MC_CHARACTERISTIC_CHUNK`, `PYRITE_BREM_FP64_FUSED`, `PYRITE_BREM_ZERO_SHARE` | Remote queue scripts copy the submitter's values into the job, validated before submission. Dask and SLURM-array plans also record the submitter's `PYRITE_BREM_FP64_FUSED`/`PYRITE_BREM_ZERO_SHARE` request, and each worker task refuses to score under a different one (#1578). | See the tables above. |
 
 ### Validation, documentation, and test controls
 
