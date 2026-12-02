@@ -43,6 +43,7 @@ import os
 import runpy
 import sys
 import time
+from functools import partial
 from pathlib import Path
 
 import numpy as np
@@ -379,7 +380,7 @@ def bench(out_dir, repeats=3):
             )
             return spec
 
-        full, full_s, full_bytes = _timed(lambda: reduce(n, f["method"], f["axis"]), repeats)
+        full, full_s, full_bytes = _timed(partial(reduce, n, f["method"], f["axis"]), repeats)
         full = cp.asnumpy(full)
         row = dict(
             flush=path.name,
@@ -391,9 +392,7 @@ def bench(out_dir, repeats=3):
             tols=[],
         )
         for tol in TOLS:
-            plan, cert_s, _ = _timed(
-                lambda tol=tol: plan_prefix(e, a, w, edges, tol, xp=cp), repeats
-            )
+            plan, cert_s, _ = _timed(partial(plan_prefix, e, a, w, edges, tol, xp=cp), repeats)
             entry = dict(
                 tol=tol,
                 bins=plan.bins,
