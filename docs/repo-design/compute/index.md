@@ -30,6 +30,7 @@ math-mode
 startup-latency
 slow-test-audit
 concurrent-case-audit
+thread-fed-gpu-pipeline
 phase-retention
 transport-precision-experiment
 bremslib-precision-profile
