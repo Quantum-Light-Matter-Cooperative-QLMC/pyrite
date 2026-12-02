@@ -274,7 +274,6 @@ _SPECTRUM_BACKEND_MODULES = (
     "brem_bremslib",
     "brem_events",
     "brem_fallbacks",
-    "brem_prepared",
     "channeling_flux",
     "characteristic",
     "coherent_population",

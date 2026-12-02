@@ -137,8 +137,7 @@ COMPATIBILITY_ANCHORS = {
         "test_host_reduction_matches_exact_bin_means_and_reference",
     ),
     "bremsstrahlung": (
-        "montecarlo/brem/test_brem_prepared_bands.py::"
-        "test_prepared_cone_bands_match_scalar_primary_scores",
+        "montecarlo/brem/test_brem_primary_band.py::test_band_primary_parity_and_moments",
     ),
     "characteristic": (
         "montecarlo/spectrum/test_characteristic.py::"
