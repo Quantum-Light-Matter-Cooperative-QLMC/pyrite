@@ -51,10 +51,21 @@ def install_line_info_hook(record: list) -> bool:
     return True
 
 
+def _nvrtc_version() -> str | None:
+    try:
+        from cupy.cuda import nvrtc
+
+        major, minor = nvrtc.getVersion()
+    except Exception:  # noqa: BLE001 - CuPy/NVRTC absent: version unknown
+        return None
+    return f"{major}.{minor}"
+
+
 def _write_build_log(path: str, record: list, hooked: bool) -> None:
     payload = {
         "line_info": True,
         "hook_installed": hooked,
+        "nvrtc_version": _nvrtc_version(),
         "compiles": len(record),
         "option_sets": sorted(set(record)),
         "cupy_cache_dir": os.environ.get("CUPY_CACHE_DIR"),

@@ -176,6 +176,11 @@ def import_csv_command(ncu: str, report: Path) -> list[str]:
     return [ncu, "--import", str(report), "--page", "raw", "--csv", "--print-units", "base"]
 
 
+def import_source_command(ncu: str, report: Path) -> list[str]:
+    """``ncu --import`` argv printing per-instruction SASS (with source lines) as CSV."""
+    return [ncu, "--import", str(report), "--page", "source", "--print-source", "sass", "--csv"]
+
+
 def _number(text: str):
     cleaned = text.replace(",", "").strip()
     if cleaned in ("", "n/a", "N/A", "nan"):

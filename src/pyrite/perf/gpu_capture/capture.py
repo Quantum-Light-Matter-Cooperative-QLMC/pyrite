@@ -275,8 +275,24 @@ class _Capture:
             entry["import_returncode"] = imported.returncode
             if imported.returncode == 0:
                 artifacts["csv"] = "ncu/raw.csv"
+            if self.config.sass:
+                artifacts.update(self._source_sass(ncu, report, entry))
         entry["artifacts"] = artifacts
         return entry
+
+    def _source_sass(self, ncu: str, report: Path, entry: dict) -> dict:
+        """Per-instruction SASS of the profiled kernels, read back by ncu itself."""
+        path = self.run_dir / "ncu" / "source-sass.csv"
+        with path.open("w", encoding="utf-8") as handle:
+            result = subprocess.run(
+                ncu_driver.import_source_command(ncu, report),
+                stdout=handle,
+                stderr=subprocess.PIPE,
+                text=True,
+                check=False,
+            )
+        entry["source_import_returncode"] = result.returncode
+        return {"source_sass": "ncu/source-sass.csv"} if result.returncode == 0 else {}
 
     def build(self) -> dict | None:
         if not self.config.line_info:
@@ -295,8 +311,12 @@ class _Capture:
         if self.config.sass:
             from .binaries import extract
 
+            nvrtc = next((log.get("nvrtc_version") for log in logs.values()), None)
             build["binaries"] = extract(
-                self.run_dir / "kernel-cache", self.run_dir / "binaries", self.config.kernel_regex
+                self.run_dir / "kernel-cache",
+                self.run_dir / "binaries",
+                self.config.kernel_regex,
+                nvrtc_version=nvrtc,
             )
         return build
 

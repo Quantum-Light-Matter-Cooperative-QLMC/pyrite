@@ -180,6 +180,26 @@ def test_find_tool_searches_cuda_roots_when_not_on_path(tmp_path, monkeypatch):
     assert record["ok"] and record["version"] == "2025.2.1.0"
 
 
+def test_find_tool_prefers_the_active_environment(tmp_path, monkeypatch):
+    (tmp_path / "bin").mkdir()
+    own = tmp_path / "bin" / "cuobjdump"
+    own.write_text("#!/bin/sh\n")
+    own.chmod(0o755)
+    monkeypatch.setattr(sys, "prefix", str(tmp_path))
+
+    assert tools.find_tool("cuobjdump") == str(own)
+
+
+def test_tool_older_than_nvrtc_gets_a_mismatch_hint(monkeypatch):
+    monkeypatch.setattr(binaries, "tool_version", lambda _path: "13.2")
+
+    hint = binaries._mismatch_hint("/usr/local/cuda/bin/cuobjdump", "13.5")
+
+    assert "CUDA 13.2" in hint and "NVRTC 13.5" in hint
+    assert binaries._mismatch_hint("/x/cuobjdump", "13.2") == ""
+    assert binaries._mismatch_hint(None, "13.5") == ""
+
+
 def test_doctor_reports_missing_tools_as_failure(tmp_path, monkeypatch):
     monkeypatch.setenv("PATH", str(tmp_path))
     monkeypatch.setenv("CUDA_HOME", str(tmp_path))

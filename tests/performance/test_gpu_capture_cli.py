@@ -123,6 +123,17 @@ def test_line_info_build_uses_separate_kernel_cache(fakes, workload, tmp_path):
     assert result["build"]["options"] == ["--generate-line-info"]
 
 
+def test_sass_build_reads_instruction_sass_back_through_ncu(fakes, workload, tmp_path):
+    run = tmp_path / "run"
+
+    capture.run_capture(_config(workload, line_info=True, sass=True), run)
+
+    manifest = json.loads((run / "manifest.json").read_text())
+    assert manifest["passes"]["ncu"]["artifacts"]["source_sass"] == "ncu/source-sass.csv"
+    assert (run / "ncu" / "source-sass.csv").stat().st_size > 0
+    assert manifest["build"]["binaries"]["reason"].startswith("profiling kernel cache")
+
+
 @pytest.mark.parametrize(
     ("overrides", "message"),
     [

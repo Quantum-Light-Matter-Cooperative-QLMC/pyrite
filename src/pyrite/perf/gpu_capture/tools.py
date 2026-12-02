@@ -59,7 +59,16 @@ def _candidates(name: str) -> list[str]:
 
 
 def find_tool(name: str) -> str | None:
-    """Absolute path of ``name`` on PATH or in a standard install root, else None."""
+    """Absolute path of ``name``: the active environment, PATH, then install roots.
+
+    The environment's own binary wins so ``cuobjdump``/``nvdisasm`` match the
+    environment's NVRTC (an older system toolkit cannot read newer cubins).
+    """
+    import sys
+
+    own = os.path.join(sys.prefix, "bin", name)
+    if os.path.isfile(own) and os.access(own, os.X_OK):
+        return own
     found = shutil.which(name)
     if found:
         return found
