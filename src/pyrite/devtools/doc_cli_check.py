@@ -237,6 +237,8 @@ def check_bash_block(block: FencedBlock) -> list[str]:
             continue
         command_str = " ".join(path)
         for token in rest:
+            if token == "--":
+                break  # end of options: the rest (e.g. a wrapped workload) is positional
             if not token.startswith("-"):
                 continue
             flag = token.split("=", 1)[0]
