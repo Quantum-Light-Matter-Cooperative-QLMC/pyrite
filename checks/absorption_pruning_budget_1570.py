@@ -225,6 +225,43 @@ def cell_scope(stats):
         yield
 
 
+def mc_variance(fixture):
+    """Relative standard error of each analog band integral over the primaries.
+
+    The omission is deterministic given the transport; this is the
+    statistical uncertainty it should be compared with.
+    """
+    out = {}
+    for name, q in fixture["band_weights"].items():
+        values = _host(fixture["band_score"](np.asarray(q, dtype=np.float64)))
+        values = np.asarray(values, dtype=np.float64)
+        mean = float(values.mean())
+        se = float(values.std(ddof=1) / np.sqrt(values.size)) if values.size > 1 else None
+        out[name] = {
+            "electrons": int(values.size),
+            "mean": mean,
+            "relative_standard_error": _ratio(se, mean) if se is not None else None,
+        }
+    return out
+
+
+def band_over_mc_error(row, variance):
+    """Observed and certified (W, cell) band omissions in units of the band's MC error."""
+    out = {}
+    for name, stat in variance.items():
+        rse = stat["relative_standard_error"]
+        if not rse:
+            continue
+        entry = {}
+        for key, label in (("compare", "eps_U"), ("compare_depth", "W"), ("compare_cell", "cell")):
+            band = row[key]["bands"].get(name, {})
+            if key == "compare":
+                entry["observed"] = _ratio(band.get("observed_relative") or 0.0, rse)
+            entry[label] = _ratio(band.get("certified_relative") or 0.0, rse)
+        out[name] = entry
+    return out
+
+
 def _score(fixture, policy, scope=None):
     sync = fixture.get("synchronize", lambda: None)
     sync()
@@ -313,6 +350,11 @@ def main():
     parser.add_argument("--threshold", type=float, action="append", help="repeatable; default 1e-8")
     parser.add_argument("--photon-block", type=int, default=512)
     parser.add_argument("--reps", type=int, default=2)
+    parser.add_argument(
+        "--mc-variance",
+        action="store_true",
+        help="per-band Monte Carlo relative standard error from per-electron band integrals",
+    )
     args = parser.parse_args()
     thresholds = args.threshold or [1e-8]
     args.route, args.adaptive, args.characteristic_group = "bremslib", None, None
@@ -329,6 +371,8 @@ def main():
         if not np.array_equal(values, analog):
             report["analog_repeat_differs"] = True
     report["analog_seconds"] = analog_seconds
+    if args.mc_variance:
+        report["mc_variance"] = mc_variance(fixture)
     report["thresholds"] = []
     for eps in thresholds:
         policy = EscapePruningPolicy(eps, args.photon_block)
@@ -367,6 +411,8 @@ def main():
             else None,
             "compare_cell": compare(analog, pruned, cell, unattenuated, weights, bands),
         }
+        if args.mc_variance:
+            row["band_over_mc_error"] = band_over_mc_error(row, report["mc_variance"])
         report["thresholds"].append(row)
         for key in ("compare", "compare_depth", "compare_cell"):
             print(json.dumps({"threshold": eps, "certificate": key, **row[key]["integrated"]}))
