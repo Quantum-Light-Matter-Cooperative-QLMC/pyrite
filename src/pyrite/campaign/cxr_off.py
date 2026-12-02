@@ -47,7 +47,11 @@ def _off_sweep(sweep: Sweep, coherent_emission: bool, temporal_profile: bool) ->
 
 
 def _off_line_grids(sweep: Sweep, energies: Any) -> tuple[tuple[np.ndarray, None], ...]:
-    """One final ``(grid, None)`` line grid per beam energy."""
+    """One ``(grid, None)`` line grid per beam energy.
+
+    Without an explicit ``EnergyBins.cxr`` this is only a start anchor for the continuum
+    grid; :func:`_off_cases` replaces the case line grid with that continuum grid.
+    """
     explicit = sweep.energy_bins.cxr
     if explicit is not None:
         return tuple((np.asarray(explicit, dtype=float), None) for _ in energies)

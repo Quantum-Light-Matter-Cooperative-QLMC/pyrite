@@ -1,6 +1,6 @@
 """Validation of the characteristic-line opt-out ``Physics(cxr_source="none")`` (#1327).
 
-``"none"`` scores no CXR lines: no reflection selection, no line grid, and no
+``"none"`` scores no CXR lines: no reflection selection, no line-grid resolution, and no
 line, coherent, diffracted-bremsstrahlung or Kossel pass. ``Result.cxr`` is an
 explicit zero spectrum on the case's continuum grid (or the explicit
 ``EnergyBins.cxr``). Characteristic (atomic fluorescence) lines are still

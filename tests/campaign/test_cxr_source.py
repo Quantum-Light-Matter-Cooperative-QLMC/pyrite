@@ -83,3 +83,4 @@ def test_off_line_grid_is_the_continuum_grid_unless_explicit():
         pr.Numerics(energy_bins=pr.detectors.EnergyBins(cxr=line)),
     )
     assert np.array_equal(np.asarray(explicit["E_grid"], dtype=float), line)
+    assert np.array_equal(np.asarray(explicit["E_grid_line"], dtype=float), line)
