@@ -8,6 +8,7 @@ claim until all aliases and asynchronous readers have finished with storage.
 
 from __future__ import annotations
 
+from collections import Counter
 from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
@@ -42,6 +43,8 @@ class ReservationSnapshot:
     peak_claimed_bytes: int
     active_tasks: int
     closed: bool
+    peak_claimed_bytes_by_phase: dict[str, int]
+    claims_by_phase: dict[str, int]
 
 
 class HostReservationLedger:
@@ -76,6 +79,9 @@ class HostReservationLedger:
         self._claimed = 0
         self._peak_reserved = 0
         self._peak_claimed = 0
+        self._claimed_by_phase: Counter[str] = Counter()
+        self._peak_by_phase: Counter[str] = Counter()
+        self._claims_by_phase: Counter[str] = Counter()
         self._closed = False
         scorer_bytes = _bytes(scorer_bytes)
         if scorer_bytes > self._budget:
@@ -129,10 +135,15 @@ class HostReservationLedger:
             )
             if size > available:
                 raise HostMemoryResourceError(phase, size, available)
-            claim = HostAllocationClaim(token, size)
+            claim = HostAllocationClaim(token, size, phase)
             token._claims.add(claim)
             token._claimed += size
             self._claimed += size
+            self._claimed_by_phase[phase] += size
+            self._peak_by_phase[phase] = max(
+                self._peak_by_phase[phase], self._claimed_by_phase[phase]
+            )
+            self._claims_by_phase[phase] += 1
             self._peak_claimed = max(self._peak_claimed, self._claimed)
             return claim
 
@@ -146,6 +157,7 @@ class HostReservationLedger:
             token._claims.remove(claim)
             token._claimed -= claim.size_bytes
             self._claimed -= claim.size_bytes
+            self._claimed_by_phase[claim.phase] -= claim.size_bytes
 
     def _release(self, token: HostReservation) -> None:
         self._require_coordinator()
@@ -158,7 +170,12 @@ class HostReservationLedger:
 
     def _release_locked(self, token: HostReservation) -> None:
         if token._claims:
-            raise ReservationInvariantError(f"reservation {token.id} has live allocation claims")
+            by_phase = token._claim_bytes_by_phase_locked()
+            details = ", ".join(f"{phase}={size} B" for phase, size in sorted(by_phase.items()))
+            raise ReservationInvariantError(
+                f"reservation {token.id} has live allocation claims "
+                f"({len(token._claims)} claims, {token._claimed} B): {details}"
+            )
         del self._tokens[token.id]
         self._reserved -= token.capacity_bytes
 
@@ -183,6 +200,8 @@ class HostReservationLedger:
                 peak_claimed_bytes=self._peak_claimed,
                 active_tasks=len(self._tokens) - int(not self._closed),
                 closed=self._closed,
+                peak_claimed_bytes_by_phase=dict(self._peak_by_phase),
+                claims_by_phase=dict(self._claims_by_phase),
             )
 
 
@@ -210,6 +229,23 @@ class HostReservation:
     @property
     def label(self) -> str:
         return self._label
+
+    @property
+    def claimed_bytes(self) -> int:
+        """Live logical bytes; inspect under the ledger lock without releasing them."""
+        with self._ledger._lock:
+            return self._claimed
+
+    def _claim_bytes_by_phase_locked(self) -> Counter[str]:
+        totals: Counter[str] = Counter()
+        for claim in self._claims:
+            totals[claim.phase] += claim.size_bytes
+        return totals
+
+    def claim_bytes_by_phase(self) -> Counter[str]:
+        """Snapshot allocation categories without retaining any tracked array."""
+        with self._ledger._lock:
+            return self._claim_bytes_by_phase_locked()
 
     def claim(self, size: int, phase: str) -> HostAllocationClaim:
         """Claim before allocating; overlapping claims charge old + new storage."""
@@ -241,13 +277,18 @@ class HostReservation:
 class HostAllocationClaim:
     """One storage lifetime, transferable with the payload, released once."""
 
-    def __init__(self, token: HostReservation, size: int) -> None:
+    def __init__(self, token: HostReservation, size: int, phase: str) -> None:
         self._token = token
         self._size = size
+        self._phase = phase
 
     @property
     def size_bytes(self) -> int:
         return self._size
+
+    @property
+    def phase(self) -> str:
+        return self._phase
 
     def release(self) -> None:
         """Drop accounting only after the allocation and its aliases are dead."""

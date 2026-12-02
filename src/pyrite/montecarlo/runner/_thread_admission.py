@@ -193,6 +193,7 @@ def validate_thread_pipeline_case(case: Mapping[str, Any]) -> None:
 def _prepare_case_tables(case: Mapping[str, Any]) -> None:
     """Resolve the exact monoenergetic shell/moment requests on the coordinator."""
     from ..transport.hard_radiative import pack_radiative_layer_tables
+    from ..transport.layer_tables import build_layer_tables
     from ..transport.radiative_moment_transport import pack_transport_moments
     from ..transport.shell_transport import cached_shell_inelastic_tables
     from ..transport.stopping import prepare_sbethe_stopping_tables
@@ -206,7 +207,14 @@ def _prepare_case_tables(case: Mapping[str, Any]) -> None:
     cached_shell_inelastic_tables(
         [str(case["crystal"])], float(case["inelastic_cutoff_eV"]), stopping, lo, hi
     )
-    _case_elastic_kwargs(case)
+    elastic = _case_elastic_kwargs(case)
+    build_layer_tables(
+        [(0.0, float(case["thickness_ang"]), case["composition"])],
+        elastic["elastic_model"],
+        elastic["elastic_tables"],
+        elastic["atomic_electron_deflection"],
+        float(case["inelastic_cutoff_eV"]),
+    )
     tables = _case_bremslib_tables(case)
     if tables is None:
         raise ValueError("thread pipeline requires BremsLib tables")

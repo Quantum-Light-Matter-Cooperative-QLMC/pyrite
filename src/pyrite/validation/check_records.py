@@ -137,6 +137,10 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/photon_first_flight_cuda.py": (),
     # Live streamed scoring memory/wall benchmark (#611): engineering evidence.
     "checks/streamed_scoring_memory.py": (),
+    # Private thread-fed ROCm pipeline qualification (#1602).
+    "checks/thread_pipeline_integration.py": (),
+    "checks/thread_pipeline_native.py": (),
+    "checks/thread_pipeline_prepare.py": (),
     # Bin-mean reducer profile and A/B replay (#1003, #286): engineering evidence.
     "checks/cxr_bin_mean_profile_1003.py": (),
     # Fixed-line population/shape qualification (#944, #945, #1230): measurements.

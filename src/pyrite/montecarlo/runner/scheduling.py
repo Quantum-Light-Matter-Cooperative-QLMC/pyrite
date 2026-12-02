@@ -37,6 +37,7 @@ from . import (
     _worker_init,
     run_case,
 )
+from ._lazy_device_imports import _complete_lazy_device_imports
 from .adaptive import _run_adaptive_case_worker, _transport_adaptive_case_worker
 from .recovery import RECOVERY_KEYS, recovery_engine
 
@@ -813,6 +814,7 @@ class _CaseRun:
         prefetch = 1 if bounded else _gpu_pipeline_prefetch(nw, n)
         if self.stop_requested():
             return self.results
+        _complete_lazy_device_imports()
         # Transport-only workers select the CPU backend before importing the
         # runner: auto selection queries the device (#1644), and each worker then
         # held a context on the driver's card and ran BremsLib hard-radiative

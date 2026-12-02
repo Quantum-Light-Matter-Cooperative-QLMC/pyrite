@@ -136,3 +136,52 @@ def test_shell_pins_snapshot_and_cold_refusal(monkeypatch):
             with pytest.raises(ReservationInvariantError, match="unprepared"):
                 shell.cached_shell_inelastic_tables(*args[:-1], 3.0)
     assert calls == [1]
+
+
+def test_case_source_snapshots_survive_loader_replacement(monkeypatch):
+    from pyrite._bremslib_table import BremsLibBremsstrahlungTable
+    from pyrite.montecarlo.runner import case_tables
+
+    case = {"crystal": "carbon", "composition": [("C", 0.1)], "bremsstrahlung_model": "bremslib"}
+    source = np.arange(3.0)
+    brem = BremsLibBremsstrahlungTable(6, "key", "digest", *([source] * 6))
+    readers = (
+        (case_tables._case_stopping_tables, "_load_case_stopping_tables", [{"energy": source}]),
+        (
+            case_tables._case_elastic_kwargs,
+            "_load_case_elastic_kwargs",
+            {"elastic_tables": [[{"energy": source}]]},
+        ),
+        (case_tables._case_bremslib_tables, "_load_case_bremslib_tables", {"C": brem}),
+    )
+
+    def refused(_):
+        pytest.fail("an admitted worker attempted source-table resolution")
+
+    pins = ThreadTablePins()
+    with pins.activate():
+        for read, loader, value in readers:
+            monkeypatch.setattr(case_tables, loader, lambda _, value=value: value)
+            read(case)
+            monkeypatch.setattr(case_tables, loader, refused)
+        pins.seal()
+        source[:] = -1
+
+        def read_all():
+            with cpu_transport_worker_scope():
+                stop, elastic, radiative = (read(case) for read, _, _ in readers)
+                return (
+                    stop[0]["energy"],
+                    elastic["elastic_tables"][0][0]["energy"],
+                    radiative["C"].incident_energy_keV,
+                )
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [pool.submit(copy_context().run, read_all) for _ in range(2)]
+            for future in futures:
+                for array in future.result(timeout=10):
+                    assert np.array_equal(array, np.arange(3.0))
+                    assert not array.flags.writeable
+        with cpu_transport_worker_scope():
+            with pytest.raises(ReservationInvariantError, match=r"unprepared.*sbethe"):
+                case_tables._case_stopping_tables({**case, "crystal": "different"})

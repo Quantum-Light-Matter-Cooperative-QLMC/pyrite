@@ -1044,7 +1044,6 @@ def _spectrum_case_impl(case, tp, record_timing=False):
     segs_dev = _segments_on_device(segs)
     Ne_lines = tp["Ne_lines"]
     Ne_brem = tp["Ne_brem"]
-    # optional film-on-substrate stack (None -> single slab, unchanged)
     abs_layers = case.get("abs_layers")
 
     # LINES: each CRYSTALLINE layer radiates its own PXR/CBS lines, summed

@@ -1,5 +1,8 @@
 """``run_cases(on_case_error=...)``: skip a failed case and keep running the rest."""
 
+import importlib.util
+import sys
+import weakref
 from concurrent.futures import Future
 
 import numpy as np
@@ -127,3 +130,34 @@ def test_broken_pool_is_never_absorbed(monkeypatch):
 
     with pytest.raises(BrokenProcessPool):
         runner.run_cases(CASES, progress=False, on_case_error=lambda *_a: True)
+
+
+def test_process_pipeline_releases_first_payload_after_lazy_device_import(tmp_path, monkeypatch):
+    source = tmp_path / "cupyx.py"
+    source.write_text(
+        "try:\n"
+        "    import pyrite_missing_optional_dependency_1602\n"
+        "except ImportError as error:\n"
+        "    deferred = error\n"
+    )
+    spec = importlib.util.spec_from_file_location("cupyx", source)
+    loader = importlib.util.LazyLoader(spec.loader)
+    spec.loader = loader
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    monkeypatch.setitem(sys.modules, "cupyx", module)
+    _branch(monkeypatch, "pipeline-spectrum")
+    payloads = []
+
+    def spectrum(case, tp, **_kwargs):
+        payloads.append(weakref.ref(tp["E_grid"]))
+        assert isinstance(module.deferred, ImportError)
+        return {"name": case["name"]}
+
+    monkeypatch.setattr(scheduling, "_spectrum_with_recovery", spectrum)
+
+    def delivered(index, _case, _out):
+        assert payloads[index]() is None
+
+    runner.run_cases(CASES, progress=False, callback=delivered)
+    assert len(payloads) == len(CASES)

@@ -1,10 +1,12 @@
 # Opt-in thread-fed GPU scoring pipeline (proposal)
 
-Status: **proposed, not implemented or approved**. Design for
-[#1602](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1602),
-reviewed against source `934b1a1f5cbd34ffa262172b8bfb562798e0c18f`.
-This is a reviewable implementation contract, not a change to the default,
-public API, numerical realization, physics or checkpoint schema.
+Status: **design for review, with a private qualification implementation**.
+Tracked in [#1602](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1602).
+The proposal used source `934b1a1f5cbd34ffa262172b8bfb562798e0c18f`. The branch
+audit below starts at `2ca07691882b` and includes the subsequent qualification
+changes. The process-fed runner is the
+production baseline. The private branch entry point takes caller-supplied
+experimental byte envelopes and has no public executor selection.
 
 ## Decision and evidence
 
@@ -279,6 +281,34 @@ Use an idempotent, observable terminal release keyed by token ID and assert
 zero live tokens (including scorer allowance) on every return/raise. Never
 hold the lock across Future.result, GPU operations, callback or join.
 
+### Native allocation inventory
+
+This source inventory covers the private ROCm qualification route, from
+`_thread_pipeline.run_thread_pipeline_qualification` through the exact CPU
+per-electron core and joined GPU scoring. Here `N` is the entire case's
+history count and `m` is the current batch size. Byte counts describe
+array data and exclude allocator
+metadata, page rounding and pages retained after a free.
+
+| Owner and allocation site | Lifetime and current accounting | Required production evidence |
+| --- | --- | --- |
+| `transport/batching.py`, `host_pass.py`, `host_memory.py`, and `_host_array_claims.py` | CPU row scratch scales with batch width and row capacity. Replay snapshots, status vectors, compaction masks/copies, growing output columns, time-offset gather and representative energy use explicit claims. Old and new storage can overlap during replacement. Published row storage keeps its claim through future ownership and scoring drain. | Keep the owning-allocation tests. Force capacity replay and a step-budget retry with overlapping workers, then check low-budget refusal, ordered retirement and zero live claims on success and failure. |
+| `transport/cores.py::make_cpu_transport_core`, called by `batching._drive_per_electron_batches` | Native scratch is allocated per launch, including every capacity replay. `Ne = alive.size` is **N**, even when `m < N`. Six base vectors total `44N` B, shell depth/counter add `16N` B, and radiative depth/counter add `16N` B. Two float64 rate vectors add `16 * rad_Z.shape[1]` B, the cutoff bound `8 * n_layers` B, and the exact elastic rate vector `8 * mott_has_table.shape[1]` B. This is the explicit source subtotal before compiler optimization. The private route preclaims this source-counted subtotal before each launch, overlapping live replay and row storage. | Attribute the measured native bound to the actual specialization and its helpers, including allocator metadata and retention. Refuse before launch when the claim fails. Exercise `m < N` and repeated launches, and distinguish native allocation lifetime from allocator retention. |
+| `runner/case_tables.py`, `xsgen/store.py`, `transport/layer_tables.py`, `scattering.pack_elsepa_tables`, and `stopping.py` | The coordinator resolves and snapshots source arrays and packs ELSEPA before sampling the resident baseline. Cold preparation can overlap decompression, PDF/CDF construction and snapshot copies. Workers still make SBETHE log arrays and packed copies. Packed radiative arrays have explicit claims. | Bound remaining per-pass conversion and packing by verified table dimensions. Include cold coordinator preparation in the run budget. |
+| `runner/_case_geometry.py`, `case_driver.case_spectrum_inputs`, `host_pass._sample_entry`, and `_energy_grid_encoding.py` | Large point-entry vectors and stream keys have claim paths. Fixed grid decoding can still allocate twice per case (geometry and payload preparation). Encoded ranges allocate with `arange`, while exact arrays can alias case inputs. The finite-footprint mask uses NumPy temporaries. | Bound decoded grid lengths before materializing them. Prepare immutable axes on the coordinator or charge copies and temporary masks on the task. Verify the result grid ownership rule, since the joined scorer returns the payload axes. |
+| `runner/_thread_runtime.py`, `transport/core_specializations.py`, Numba/LLVM and native allocators | Runtime preflight initializes the threading layer. The scientific dispatcher still specializes on first use. JIT build or disk-cache load, worker stacks/TLS, native pools and allocator arenas can contribute bytes outside the task claims. A disk-cache hit can still load native code and allocate process state. | Warm the exact admitted signatures before the baseline, including readonly table argument types. Verify no new worker-side compile/load after admission. Measure remaining native/thread overhead in a fresh interpreter and assign a bounded run allowance with margin. |
+| `transport/hard_radiative.py`, `_scorer_host_claims.py`, and `spectrum/cxr/_kernels.py::_RowStager` | The scorer claims hard-photon sparse vectors at full logical size, row masks/indices, population and chunk workspace, and explicit table/row staging, including the pinned upload ring. A claim persists through synchronization and reference drop. Implicit CuPy transfer storage and allocator/driver overhead can outlive that logical claim. | Attribute live and cached pinned bytes, pageable upload/download buffers and driver memory. Test allocation and event-record failures while other workers hold tokens. Confirm successful drain permits reuse and failed drain preserves quarantine. |
+| `case_driver._spectrum_case_impl` and CXR, characteristic and BremsLib scoring owners | Joined scoring uses host grid/table construction, downloads, normalization and `np.interp`, phase-cache arrays, output metadata and result arrays. These coexist with the currently scoring payload and queued/ready cases. General spectrum host allocations are outside explicit staging claims. | Charge by verified maxima for grid length, reflection count, bounded row/photon chunks and live output phases. Include scorer cold starts and cached pool growth. Prove bounded callbacks and separate any caller-owned retention. |
+
+The native gate requires attribution on the actual route, using fresh
+cold-cache and matched warmed runs. Record admitted dimensions, launch/replay
+counts, allocation high-water by owner, pinned pool usage and job cgroup
+`memory.current`, `memory.peak` and `memory.events`. Use allocation traces
+for short-lived native peaks and OS measurements for retained pages. Reconcile
+overlap against the simultaneous reserved task and scorer envelopes. Any
+unexplained growth or allocation outside an approved bound keeps production
+admission closed. The smoke's closed ledger only verifies its recorded claims.
+
 ## Stop, errors and shutdown
 
 The coordinator alone calls `should_stop`, timing/activity, `on_case_error`
@@ -343,11 +373,35 @@ passed them. Named owners are source modules, not assigned individuals.
 | 18 ownership | `runner/case_driver.py`, `_CaseRun.deliver`, checkpoint coordinator | Transfer owned payload, immutable shared inputs, synchronized release, independent output; alias checks and mutation isolation; callback persistence unchanged. |
 | 19 concurrent tests | `tests/montecarlo/runner/`, `tests/materials/`, execution tests | Real concurrent threads with deterministic barriers and subprocess timeout, not synchronous fake only; remote device qualification below. |
 
+### Shared-cache audit of the qualification route
+
+The exclusive runner lease rejects competing guarded runner entries.
+Direct callers and administrative mutation of process globals or table files
+require caller exclusivity. A cache reached by both workers and coordinator
+needs its own ownership proof even with the lease.
+
+| Cache or initialization owner | Branch behavior | Gate and verification |
+| --- | --- | --- |
+| `shell_transport.cached_shell_inelastic_tables`, `radiative_moment_transport.pack_transport_moments`, `_thread_table_pins.ThreadTablePins` (#1423 rows 7 and 9) | Coordinator prepares one signature, then seals pins. Shell pins freeze an independent snapshot; moment pins retain the read-only packed array. Workers compute keys and use the sealed view before ordinary LRU lookup. Unknown keys raise an invariant error before a cold build, disk-cache access or eviction. | Keep `test_thread_table_pins.py` tests for miss/refusal, read-only values and eviction survival. With real workers, force ordinary LRU eviction after sealing and verify identical payloads with zero worker misses/builds. Key construction and radiative exact re-packing still belong in the allocation inventory. |
+| `runner/case_tables.py` and `xsgen/{store,elsepa/catalog,sbethe/catalog}.py` (rows 6, 7 and 9) | Preflight resolves verified SBETHE and ELSEPA records once and stores read-only snapshots. Workers look up the sealed inputs and the coordinator-packed layer tables before consulting any loader. | Verify paired parity after replacing a source file or clearing the ordinary cache. Record resolver and cache access during real overlapping transport. |
+| `xsgen/bremslib/tables.py::_prepared` and `_prepared_cache.py` (rows 7 and 9) | The coordinator snapshots each prepared BremsLib table, including arrays returned by the in-memory builder fallback. Worker transport and coordinator completion/scoring use that snapshot. Photon completion also verifies the payload table identity. | Exercise cold and warm paths, forced process-cache eviction and persistent-cache failure. |
+| `transport/stopping.py::_CROSSOVER_CACHE` and `materials/catalog.py` (rows 6–8) | The coordinator calculates the stopping crossover values when packing the immutable layer inputs. The default catalog has an initialization lock. Refresh can clear the reciprocal-basis cache and rebind catalog views. | Freeze catalog selection/revision from preflight through drain. Test cold entry and require a run guard or explicit refusal for administrative catalog refresh during a run. No SRD64 Mott or energy LUT build for this exact ELSEPA shell/radiative path. |
+| `materials/atomic.py`, `materials/photon_cross_sections.py`, `materials/crystal.py`, `runner/lattice_share.py`, and `spectrum/characteristic.py` (rows 5–9) | Fixed-grid worker transport bypasses policy/reflection selection. Joined scoring owns the Henke/attenuation memos, reciprocal basis, lattice-share preparation, and packaged characteristic tables. Per-case CXR and phase caches are owned by the coordinator's score call. | Keep existing memo locks and eviction coverage. Assert scorer-only use for reachable scoring cache operations while workers are active. Attribute cold fill and resident bytes to scorer/run budget. Reject automatic grid/reflection paths that would change this ownership. |
+| `transport/core_specializations.py`, Numba dispatcher, and `runner/_lazy_device_imports.py` (rows 1, 8 and 11) | CPU specialization objects exist before submission, but first scientific call can compile/load. CuPy lazy `cupyx` loading is forced on a helper before payload creation. Prior ROCm and CUDA diagnostic smokes linked first-score imports to retained transport frames. | Assert no worker compilation after warm-up and test simultaneous real launches of the admitted signature. Keep the lazy-import and pinned-transfer retirement regressions, and verify from a cold ROCm process. Use the standard runtime guard to refuse unqualified layers. |
+
+Run the source-table and dispatch tests with overlapping real transport
+workers and the actual scoring path. Compare per-seed scientific digests
+against the matched process route while recording table identity, disk reads,
+cache builds/evictions and their calling thread. Inject an unknown signature
+and an initialization failure. Both must abort before workers can
+publish a payload, with the normal lease and reservation cleanup.
+
 ## Implementation slices and test plan
 
-Review this document before opening implementation PRs. Each slice has an
-independent deliverable and a negative test; do not enable the option until
-all slices land. Suggested follow-up issue boundaries (not yet filed):
+Review this document before production integration. Each slice has an
+independent deliverable and a negative test. The branch has private
+prototypes of the ledger, worker isolation and bounded feed. The inventory
+and cache audit identify what those prototypes still need to enforce.
 
 1. **Host admission and ownership:** add ledger and explicit allocation
    claims under `transport/host_memory.py`, integrate the supported fixed-N
@@ -407,12 +461,12 @@ committed probe/qualification driver and its fixture explicitly, log hashes,
 and execute it in the deployed environment. Do not compare a modified or
 unqualified runtime with historical measurements as if paired.
 
-Reference workload: use `scripts/thread_fed_pipeline_probe.py::build_cases`,
-which builds `_case("hopg", ne, 30.0, 1.0e4, seed)` from
-`checks/streamed_scoring_memory.py`; seeds `0..count-1`, 30 keV and 1 µm,
-identical physics/table data and fixed grids. Reproduce #1595 40,000 histories,
-8 and 32 cases, 2 and 4 workers. Add 1,024 histories, 8 and 32 cases, 2 and 4
-workers to assess a much smaller payload (same admitted family). Measure each
+Use `checks/streamed_scoring_memory.py::_case` with `point_spot=True` and
+`fixed_reflections=True` for both arms. Use seeds `0..count-1`, 30 keV, 1 µm,
+and identical physics, table data and fixed grids. Repeat the #1595 matrix of
+40,000 histories, 8 and 32 cases, and 2 and 4 workers on this fixture. Add the
+same case and worker counts at 1,024 histories to assess a much smaller
+payload in the admitted family. Measure each
 configuration against fresh production process, warmed reused process and
 thread-fed arms. Warm both reusable arms and prove all workers initialized;
 measure real fresh process startup separately. The warm process arm may use
@@ -435,8 +489,39 @@ pixi run --locked -e amd python scripts/thread_fed_pipeline_probe.py procs-cold 
 pixi run --locked -e amd python scripts/thread_fed_pipeline_probe.py trials 1024 8 2
 ```
 
-The future qualification harness must take equivalent explicit workload,
-worker/depth, sample and arm arguments and call the real thread option.
+The maintained comparison driver is `checks/thread_pipeline_integration.py`.
+Run it after the pinned deployment preflight with the same explicit backend,
+math, core and native-thread settings above, using the job's AMD environment.
+A representative matched configuration uses eight cases and two workers:
+
+```bash
+common=(--histories 1024 --cases 8 --workers 2 --depth 4 --samples 4 --match-depth)
+pixi run --as-is -e amd python checks/thread_pipeline_integration.py process "${common[@]}" --json process.json
+pixi run --as-is -e amd python checks/thread_pipeline_integration.py process-warm "${common[@]}" --json warm.json --reference process.json
+pixi run --as-is -e amd python checks/thread_pipeline_integration.py thread "${common[@]}" --task-mib 1536 --scorer-mib 2048 --json thread.json --reference process.json
+```
+
+The matched process arm adjusts only prefetch. Its scoring payload occupies
+one slot in addition to queued transports when the runner refills before scoring.
+Both arms report the observed maximum live slots. Omit `--match-depth` on the
+process arm to measure its production admission and prefetch. Run
+`--evict-tables` on the thread arm in a separate parity trial to clear the
+ordinary shell, radiative, BremsLib and crossover caches after sealing.
+Run the thread arm with `--trial stop`, `--trial score-failure` or
+`--trial low-budget` as separate correctness trials. These check depth-one
+stop after one callback, cleanup when scoring fails after device photon
+completion, and refusal when a worker has a one-byte reservation. Pair a
+retry trial with the same seeds and fixed grids using
+`PYRITE_MC_TRANSPORT_INITIAL_MAX_STEPS` and `PYRITE_MC_ELECTRON_BATCH_MAX` to
+exercise step-budget retries and subcase launches. Verify repeated native
+scratch claims and zero residual claims.
+The sample records include bitwise digests, process-tree RSS/PSS/USS, cgroup
+snapshots where visible, and per-phase claim counts and peaks on the thread
+arm. The time from worker return to the coordinator payload hook includes
+waiting for earlier cases. The task and scorer MiB options are experimental
+test inputs. Published qualification still requires the allocation attribution
+and failure cases specified above.
+
 Use two passes with reversed arm order (rotate the middle arm between
 configurations), at least four batches per arm/pass; discard and report the
 first batch separately, giving six steady-state samples. Keep identical
@@ -495,9 +580,7 @@ measured results or claims of universal superiority.
 - [ ] Approve the matched qualification matrix and decision thresholds.
 - [ ] After implementation, review actual remote evidence and decide go/no-go.
 
-Current recommendation: **go for the isolated implementation slices after
-review; no-go for production opt-in until qualification; no default switch**.
-The existing process path remains usable throughout. The independent ledger,
-worker isolation and feed integration boundaries are justified by distinct
-risk/ownership and can be tracked separately after design approval; no new
-issue or implementation is implied to be complete here.
+Current recommendation: **keep the thread route private for qualification**.
+First review the native memory and shared-cache gates, then close the named
+accounting and ownership gaps before running the matched ROCm matrix.
+The process-fed path remains the production default.

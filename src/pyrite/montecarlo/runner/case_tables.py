@@ -7,6 +7,12 @@ from types import MappingProxyType
 
 from ..._mixed_elastic_policy import MixedElasticParameters
 from ..._physics_contract import BUILTIN_DESCRIPTORS
+from ..transport._thread_table_pins import (
+    freeze_thread_table,
+    lookup_thread_table,
+    remember_thread_table,
+    thread_tables_active,
+)
 
 
 def _elastic_descriptor(case):
@@ -117,6 +123,18 @@ def _case_stopping_table_records(case):
 
 def _case_stopping_tables(case):
     """Load SBETHE stopping arrays for all transport layers."""
+    if not thread_tables_active():
+        return _load_case_stopping_tables(case)
+    key = (case["crystal"], _thread_composition_key(case))
+    pinned = lookup_thread_table("sbethe", key)
+    if pinned is not None:
+        return pinned
+    return remember_thread_table(
+        "sbethe", key, _load_case_stopping_tables(case), freeze_thread_table
+    )
+
+
+def _load_case_stopping_tables(case):
     return [table.arrays() for table in _case_stopping_table_records(case)]
 
 
@@ -144,6 +162,26 @@ def _case_elastic_kwargs(case):
     deflection (#317) rides here because it scales the elastic rate; absent
     keeps elastic-only deflection.
     """
+    if not thread_tables_active():
+        return _load_case_elastic_kwargs(case)
+    key = (
+        _thread_composition_key(case),
+        _elastic_descriptor(case).id,
+        case.get("atomic_electron_deflection"),
+    )
+    pinned = lookup_thread_table("elsepa", key)
+    if pinned is not None:
+        return pinned
+    return remember_thread_table(
+        "elsepa", key, _load_case_elastic_kwargs(case), freeze_thread_table
+    )
+
+
+def _thread_composition_key(case):
+    return tuple(tuple(row) for row in case["composition"])
+
+
+def _load_case_elastic_kwargs(case):
     atomic = case.get("atomic_electron_deflection")
     extra = {} if atomic is None else {"atomic_electron_deflection": atomic}
     if case.get("transport_mode") == "mixed":
@@ -171,6 +209,18 @@ def _case_bremslib_tables(case):
     """
     if case.get("bremsstrahlung_model") != "bremslib":
         return None
+    if not thread_tables_active():
+        return _load_case_bremslib_tables(case)
+    key = tuple(str(element) for element in _composition_elements(case["composition"]))
+    pinned = lookup_thread_table("bremslib", key)
+    if pinned is not None:
+        return pinned
+    return remember_thread_table(
+        "bremslib", key, _load_case_bremslib_tables(case), freeze_thread_table
+    )
+
+
+def _load_case_bremslib_tables(case):
     from ...xsgen.bremslib.tables import load_bremsstrahlung_tables
 
     elements = [

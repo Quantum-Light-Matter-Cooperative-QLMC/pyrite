@@ -95,3 +95,68 @@ def test_row_stager_refuses_pinned_ring_before_allocating(monkeypatch):
     assert ledger.snapshot().claimed_bytes == 0
     owner.finish(lambda: None)
     ledger.close()
+
+
+@pytest.mark.parametrize("failure", ["copy", "cast", "record"])
+@pytest.mark.parametrize("drain", ["stream", "device", "unresolved"])
+def test_row_stager_drains_unrecorded_upload(monkeypatch, failure, drain):
+    from types import SimpleNamespace
+
+    import numpy as np
+
+    from pyrite.montecarlo.spectrum.cxr import _kernels
+
+    calls = []
+
+    def step(name, *, fail=False):
+        calls.append(name)
+        if fail:
+            raise RuntimeError(name)
+
+    stream = SimpleNamespace(
+        ptr=0,
+        record=lambda: step("record", fail=failure == "record"),
+        synchronize=lambda: step("stream", fail=drain != "stream"),
+    )
+    runtime = SimpleNamespace(
+        memcpyHostToDevice=0,
+        memcpyAsync=lambda *_: step("copy", fail=failure == "copy"),
+        deviceSynchronize=lambda: step("device", fail=drain == "unresolved"),
+    )
+    cuda = SimpleNamespace(get_current_stream=lambda: stream, runtime=runtime)
+    monkeypatch.setattr(_kernels, "xp", SimpleNamespace(cuda=cuda, float64=np.float64))
+    monkeypatch.setattr(_kernels, "_copy_bytes", np.copyto)
+    monkeypatch.setattr(
+        _kernels, "_f64_to_f32_kernel", lambda: lambda *_: step("cast", fail=failure == "cast")
+    )
+    stager = _kernels._RowStager()
+    host = [np.empty(8, dtype=np.uint8)]
+    device = np.empty(8, dtype=np.uint8)
+
+    # Supply NumPy-backed views for the cast and a fake pointer for the DMA.
+    class Scratch:
+        data = SimpleNamespace(ptr=0)
+
+        def __getitem__(self, key):
+            return device[key]
+
+    scratch = [Scratch()]
+    stager._host, stager._dev = host, scratch
+    output = np.empty(1, dtype=np.float32)
+    expected = ["copy", "cast", "record"]
+    expected = expected[: expected.index(failure) + 1] + ["stream"]
+    if drain != "stream":
+        expected.append("device")
+
+    quarantined = []
+    monkeypatch.setattr(_kernels, "_UNDRAINED_ROW_UPLOADS", quarantined)
+    message = "unresolved row staging upload" if drain == "unresolved" else failure
+    with pytest.raises(RuntimeError, match=message) as caught, stager:
+        stager._upload(np.zeros(8, dtype=np.uint8), output, True)
+    assert calls == expected
+    if drain == "unresolved":
+        assert str(caught.value.__cause__) == failure
+        (buffers,) = quarantined
+        assert buffers[0] is host and buffers[1] is scratch and buffers[2] is output
+    else:
+        assert quarantined == []

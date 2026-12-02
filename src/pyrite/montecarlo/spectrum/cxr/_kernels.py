@@ -10,6 +10,7 @@ directly.
 import numpy as np
 
 from ...._backend import REAL, _to_cpu, array_namespace, xp
+from ...._device_access import DeviceOwnershipError
 from ....materials.attenuation import _mu_total_inv_ang
 from ....materials.crystal import HBARC_EV_ANG, M_E_EV, emission_coupling_tables
 from ...geometry import first_prism_exit
@@ -1021,6 +1022,8 @@ _cast_kernel = None
 # 16 MiB x 2 beat 8/32/64 MiB and deeper rings; the host copy, not PCIe, bounds it.
 _STAGE_CHUNK_BYTES = 16 << 20
 _STAGE_DEPTH = 2
+# Keep DMA storage alive even if recovery or the caller discards the exception.
+_UNDRAINED_ROW_UPLOADS: list[tuple[object, object, object]] = []
 
 
 def _f64_to_f32_kernel():
@@ -1121,10 +1124,28 @@ class _RowStager:
                 event.synchronize()
             _copy_bytes(host[s][:n], src[off : off + n])
             dst = dev[s].data.ptr if cast else out.data.ptr + off
-            xp.cuda.runtime.memcpyAsync(dst, host[s].ctypes.data, n, h2d, stream.ptr)
-            if cast:
-                kernel(dev[s][:n].view(xp.float64), out[off // 8 : (off + n) // 8])
-            self._events[s] = stream.record()
+            try:
+                xp.cuda.runtime.memcpyAsync(dst, host[s].ctypes.data, n, h2d, stream.ptr)
+                if cast:
+                    kernel(dev[s][:n].view(xp.float64), out[off // 8 : (off + n) // 8])
+                self._events[s] = stream.record()
+            except BaseException as error:
+                # The old slot event cannot cover a copy submitted after it.
+                self._drain_unrecorded_upload(stream, out, error)
+                raise
+
+    def _drain_unrecorded_upload(self, stream, out, error):
+        try:
+            stream.synchronize()
+        except BaseException as stream_error:
+            try:
+                xp.cuda.runtime.deviceSynchronize()
+            except BaseException as device_error:
+                _UNDRAINED_ROW_UPLOADS.append((self._host, self._dev, out))
+                fatal = DeviceOwnershipError("unresolved row staging upload; restart process")
+                fatal.add_note(f"stream drain failed: {stream_error!r}")
+                fatal.add_note(f"device drain failed: {device_error!r}")
+                raise fatal from error
 
 
 def _polarization_pair(k_hat, g_vec):

@@ -7,9 +7,16 @@ from functools import cache
 
 import numpy as np
 
+from ..._device_access import cpu_transport_worker_active
 from ..._util.arrays import host_array
 from ..._util.env import env_value
-from ._host_array_claims import claimed_zeros, host_array_claims, transport_reservation_active
+from ._host_array_claims import (
+    active_transport_reservation,
+    claimed_zeros,
+    host_array_claims,
+    transport_reservation_active,
+)
+from ._host_reservations import ReservationInvariantError
 from .continuation import (
     TransportContinuationConfig,
     _drive_continuation_rounds,
@@ -919,6 +926,9 @@ def _run_per_electron_transport(
         radiative_args = tuple(to_dev(a) if isinstance(a, np.ndarray) else a for a in radiative[0])
         out_bufs += radiative[1:]
     core_args = (control, geometry, d_materials, d_mott, state)
+    core = _accounted_thread_core(
+        core, core_args, inelastic_args, radiative_args, split_args, on_device, config.continuation
+    )
     if config.continuation is not None:
         _check_continuation_support(xp)
         midpoint = energy_model_code == 1
@@ -977,6 +987,35 @@ def _run_per_electron_transport(
         on_batch=on_batch,
         split_args=split_args,
     )
+
+
+def _accounted_thread_core(
+    core, core_args, inelastic_args, radiative_args, split_args, on_device, continuation
+):
+    if not cpu_transport_worker_active():
+        return core
+    reservation = active_transport_reservation()
+    if reservation is None:
+        raise ReservationInvariantError("native transport launch needs a task reservation")
+    if (
+        on_device
+        or split_args is not None
+        or continuation is not None
+        or not inelastic_args
+        or not radiative_args
+    ):
+        raise ReservationInvariantError("thread transport requires the accounted native core")
+    _, geometry, _, mott, state = core_args
+    # The exact shell + radiative core uses alive.size, even when its current
+    # batch is smaller. Charge its array data anew on every launch and replay.
+    alive, mott_has_table, rad_Z = state[0], mott[0], radiative_args[4]
+    size = 76 * alive.size + 8 * (geometry[0] + mott_has_table.shape[1] + 2 * rad_Z.shape[1])
+
+    def launch(*args):
+        with reservation.temporary(size, "native transport launch"):
+            return core(*args)
+
+    return launch
 
 
 def _optional_core_args(inelastic_args, radiative_args, split_args):

@@ -8,10 +8,13 @@ outputs beyond the call, and synchronize must drain *all* device readers.
 
 from __future__ import annotations
 
+import gc
+from collections import Counter
 from collections.abc import Callable, Sequence
 from concurrent.futures import BrokenExecutor, Future, ThreadPoolExecutor
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from threading import Lock
+from time import perf_counter
 from traceback import clear_frames
 from typing import Any
 
@@ -104,6 +107,7 @@ class _Slot:
     output: Any = None
     scorer: ScorerHostClaims | None = None
     synchronized: bool = False
+    collected_cycles: bool = False
 
     def run(self, gate: _StartGate, task: Callable[[], Any]) -> None:
         # A Future stores only None, never the payload or worker exception.
@@ -126,6 +130,10 @@ class ThreadFeedStats:
     skipped: int
     peak_slots: int
     stopped: bool
+    gc_collections: int = 0
+    gc_reclaimed_bytes: int = 0
+    gc_seconds: float = 0.0
+    gc_reclaimed_by_phase: dict[str, int] = field(default_factory=dict)
 
 
 class _ThreadFeed:
@@ -156,6 +164,9 @@ class _ThreadFeed:
         self.slots: dict[int, _Slot] = {}
         self.submitted = self.started = self.delivered = self.skipped = self.peak_slots = 0
         self.stopped = False
+        self.gc_collections = self.gc_reclaimed_bytes = 0
+        self.gc_seconds = 0.0
+        self.gc_reclaimed_by_phase: Counter[str] = Counter()
 
     def check(self) -> None:
         self.gate.raise_if_failed()
@@ -274,9 +285,30 @@ class _ThreadFeed:
         else:
             slot.scorer.finish(drop)
             slot.scorer = None
+        self.collect_retired_cycles(slot)
         # Live tracked aliases are a fatal invariant, not released by fiat.
         slot.reservation.release()
         del self.slots[slot.index]
+
+    def collect_retired_cycles(self, slot: _Slot) -> None:
+        """Try once to collect unreachable cyclic storage after the device drain.
+
+        This is a qualification diagnostic, not a relaxation of the bound:
+        only the normal array finalizers can return allocation credit. A
+        reachable alias still fails release and poisons the run. Record cost
+        so qualification cannot hide a GC pause in the measured wall time.
+        """
+        if slot.collected_cycles or not slot.reservation.claimed_bytes:
+            return
+        before = slot.reservation.claim_bytes_by_phase()
+        slot.collected_cycles = True
+        start = perf_counter()
+        gc.collect()
+        self.gc_seconds += perf_counter() - start
+        self.gc_collections += 1
+        reclaimed = before - slot.reservation.claim_bytes_by_phase()
+        self.gc_reclaimed_bytes += reclaimed.total()
+        self.gc_reclaimed_by_phase.update(reclaimed)
 
     def drain(self, pool: ThreadPoolExecutor) -> None:
         self.fill(pool)
@@ -420,5 +452,14 @@ def run_thread_feed(
     finally:
         feed.cleanup(pool, primary)
     return ThreadFeedStats(
-        feed.submitted, feed.started, feed.delivered, feed.skipped, feed.peak_slots, feed.stopped
+        feed.submitted,
+        feed.started,
+        feed.delivered,
+        feed.skipped,
+        feed.peak_slots,
+        feed.stopped,
+        feed.gc_collections,
+        feed.gc_reclaimed_bytes,
+        feed.gc_seconds,
+        dict(feed.gc_reclaimed_by_phase),
     )

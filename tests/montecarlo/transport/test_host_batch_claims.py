@@ -264,3 +264,51 @@ def test_real_batch_loop_replay_and_retained_output_accounting(ledger, monkeypat
     del payload
     token.release()
     ledger.close()
+
+
+@pytest.mark.parametrize("short_budget", [False, True])
+def test_native_launch_claim_includes_full_case_and_retires_after_failure(ledger, short_budget):
+    from pyrite._device_access import cpu_transport_worker_scope
+
+    histories = 16
+    layers = 2
+    elastic_width = 3
+    radiative_width = 4
+    size = 76 * histories + 8 * (layers + elastic_width + 2 * radiative_width)
+    token = ledger.reserve(size + 16 - short_budget, "task")
+    core_args = (
+        (),
+        (layers,),
+        (),
+        (np.empty((layers, elastic_width)),),
+        (np.empty(histories, dtype=bool),),
+    )
+    radiative = (0, 0, 0, 0, np.empty((layers, radiative_width)))
+    calls = []
+
+    def kernel(launch):
+        assert launch[1] < histories
+        assert token.claim_bytes_by_phase()["native transport launch"] == size
+        calls.append(launch)
+        if len(calls) == 2:
+            raise MemoryError("injected native allocation failure")
+
+    with cpu_transport_worker_scope(), transport_reservation_scope(token):
+        run = batching._accounted_thread_core(kernel, core_args, (1,), radiative, None, False, None)
+        with token.temporary(16, "live replay scratch"):
+            if not short_budget:
+                run((0, 3, 1))
+                assert token.claimed_bytes == 16
+            with pytest.raises(
+                host_memory.HostMemoryResourceError, match="native transport launch"
+            ):
+                run((0, 3, 2))
+            assert token.claimed_bytes == 16
+    assert len(calls) == (0 if short_budget else 2)
+    token.release()
+    ledger.close()
+    report = ledger.snapshot()
+    assert report.peak_claimed_bytes_by_phase.get("native transport launch", 0) == (
+        0 if short_budget else size
+    )
+    assert report.claims_by_phase.get("native transport launch", 0) == len(calls)

@@ -1,5 +1,6 @@
 """Real-thread lifecycle tests for the internal bounded feed, without a GPU."""
 
+import gc
 from concurrent.futures import ThreadPoolExecutor
 from threading import Barrier, Event, get_ident
 from typing import Any
@@ -105,6 +106,7 @@ def test_ordered_delivery_and_bounded_live_payloads():
     assert stats.submitted == stats.started == stats.delivered == 8
     assert stats.peak_slots == 3
     assert stats.skipped == 0
+    assert stats.gc_collections == 0
     assert all(watcher() is None for watcher in refs)
     assert ledger.snapshot().peak_reserved_bytes == 256 + 3 * 64
     _assert_closed(ledger)
@@ -405,6 +407,39 @@ def test_persistent_sync_failure_retains_claims(monkeypatch):
     another.close()
 
 
+def test_unreachable_cycle_is_collected_only_after_synchronization():
+    ledger = _ledger()
+    owners = []
+    synchronized = []
+
+    def score(index, rows):
+        # A recursive container (or a recursive closure) can keep an owning
+        # array alive after all normal handoff references have been dropped.
+        cycle = [rows]
+        cycle.append(cycle)
+        owners.append(ref(rows))
+        return int(rows[0])
+
+    def synchronize():
+        assert owners[-1]() is not None
+        synchronized.append(True)
+
+    enabled = gc.isenabled()
+    gc.disable()
+    try:
+        stats = _run(ledger, [64], score=score, synchronize=synchronize)
+    finally:
+        if enabled:
+            gc.enable()
+    assert synchronized == [True]
+    assert stats.gc_collections == 1
+    assert stats.gc_reclaimed_bytes == 32
+    assert stats.gc_reclaimed_by_phase == {"test rows": 32}
+    assert stats.gc_seconds >= 0
+    assert owners[0]() is None
+    _assert_closed(ledger)
+
+
 def test_retained_tracked_alias_prevents_token_release(monkeypatch):
     monkeypatch.setattr(feed, "_QUARANTINED", [])
     ledger = _ledger()
@@ -416,7 +451,7 @@ def test_retained_tracked_alias_prevents_token_release(monkeypatch):
     def deliver(index, output):
         retained.append(output)
 
-    with pytest.raises(ReservationInvariantError, match="live allocation claims"):
+    with pytest.raises(ReservationInvariantError, match=r"live allocation claims.*test rows=32 B"):
         _run(ledger, [64], score=score, deliver=deliver)
     assert ledger.snapshot().active_tasks == 1
     assert not ledger.snapshot().closed

@@ -1,7 +1,7 @@
 """Role guard for CPU transport in a shared accelerator interpreter.
 
 This is a targeted guard at PyRITE-owned device seams, not a sandbox for
-arbitrary CuPy calls. No existing execution path installs the worker role.
+arbitrary CuPy calls. Only the internal qualification route installs this role.
 """
 
 import os
@@ -29,6 +29,7 @@ _lock = Lock()
 _entries: dict[int, int] = {}
 _owner: int | None = None
 _lease: object | None = None
+_poisoned = False
 
 
 def _after_fork() -> None:
@@ -54,6 +55,8 @@ def require_device_access(operation: str) -> None:
     if _CPU_TRANSPORT.get():
         raise DeviceOwnershipError(f"CPU transport worker cannot {operation}")
     with _lock:
+        if _poisoned:
+            raise DeviceOwnershipError("unresolved thread pipeline drain; restart process")
         if _owner is not None and (get_ident() != _owner or _LEASE_CONTEXT.get() is not _lease):
             raise DeviceOwnershipError(f"exclusive GPU coordinator owns {operation}")
 
@@ -103,9 +106,24 @@ def exclusive_runner_scope() -> Generator[None]:
         _LEASE_CONTEXT.reset(reset)
 
 
+def poison_exclusive_runner() -> None:
+    """Fail closed after a feed could not prove its workers/device drained.
+
+    Only the active coordinator can poison its lease. There is no reset; even
+    a fork child inherits the refusal (an accelerator context is not fork-safe).
+    """
+    global _poisoned
+    with _lock:
+        if _lease is None or get_ident() != _owner or _LEASE_CONTEXT.get() is not _lease:
+            raise DeviceOwnershipError("only the exclusive coordinator can poison its lease")
+        _poisoned = True
+
+
 def _release_exclusive(owner: int, depth: int) -> None:
     global _owner, _lease
     with _lock:
+        if _poisoned:
+            raise DeviceOwnershipError("unresolved thread pipeline drain; restart process")
         if _entries != ({owner: depth} if depth else {}):
             raise DeviceOwnershipError("exclusive runner lease exited with live runner entries")
         _owner = _lease = None
@@ -113,6 +131,8 @@ def _release_exclusive(owner: int, depth: int) -> None:
 
 def _check_entry(kind: _EntryKind, thread: int) -> None:
     """Called under the ownership lock before an entry is registered."""
+    if _poisoned:
+        raise DeviceOwnershipError("unresolved thread pipeline drain; restart process")
     worker = cpu_transport_worker_active()
     if worker and kind != "transport":
         raise DeviceOwnershipError("CPU transport worker cannot enter a non-transport runner")

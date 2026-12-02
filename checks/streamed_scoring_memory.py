@@ -80,7 +80,7 @@ from pathlib import Path
 
 import numpy as np
 
-from pyrite.config import FixedSampling
+from pyrite.config import CxrReflections, FixedSampling
 
 SPECTRA = ("spec", "spec_characteristic", "brem_wide")
 GRID = os.environ.get("STREAM_GRID", "final")
@@ -88,7 +88,18 @@ NVTX = os.environ.get("STREAM_NVTX") == "1"
 CXR_SOURCE = os.environ.get("STREAM_CXR", "mc")
 
 
-def _case(material, ne, e0_kev, thickness_ang=1.0e4, seed=None, tilt_deg=30.0, azim_deg=0.0):
+def _case(
+    material,
+    ne,
+    e0_kev,
+    thickness_ang=1.0e4,
+    seed=None,
+    tilt_deg=30.0,
+    azim_deg=0.0,
+    *,
+    point_spot=False,
+    fixed_reflections=False,
+):
     import pyrite as pr
     from pyrite import api
     from pyrite.detectors import EnergyBins
@@ -97,6 +108,7 @@ def _case(material, ne, e0_kev, thickness_ang=1.0e4, seed=None, tilt_deg=30.0, a
     numerics = pr.Numerics(
         sampling=FixedSampling(cxr_histories=ne, brem_histories=ne),
         energy_model="midpoint",
+        cxr_reflections=CxrReflections(n_families=4 if fixed_reflections else None),
         energy_bins=EnergyBins(cxr=cxr, brem=np.arange(1000.0, e0_kev * 1e3, 1000.0)),
     )
     physics = pr.Physics(
@@ -112,8 +124,9 @@ def _case(material, ne, e0_kev, thickness_ang=1.0e4, seed=None, tilt_deg=30.0, a
         tilt_azim_deg=azim_deg,
         footprint=pr.geometry.Footprint(5.0, 5.0),
     )
+    transverse = pr.beams.PointSpot() if point_spot else pr.beams.Spot()
     scene = pr.Scene(
-        pr.Beam(energy_keV=e0_kev, transverse=pr.beams.Spot(), longitudinal=pr.beams.PointBunch()),
+        pr.Beam(energy_keV=e0_kev, transverse=transverse, longitudinal=pr.beams.PointBunch()),
         target,
         pr.Detector(),
         physics=physics,

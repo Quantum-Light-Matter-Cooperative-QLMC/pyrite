@@ -8,12 +8,15 @@ The ordinary process path does not install this scope.
 
 from __future__ import annotations
 
-from collections.abc import Callable, Generator
+from collections.abc import Callable, Generator, Mapping
 from contextlib import contextmanager
 from contextvars import ContextVar
+from dataclasses import fields, is_dataclass, replace
 from threading import get_ident
 from types import MappingProxyType
 from typing import Any
+
+import numpy as np
 
 from ..._device_access import cpu_transport_worker_active, require_device_access
 from ._host_reservations import ReservationInvariantError
@@ -85,3 +88,29 @@ def lookup_thread_table(family: str, key: Any) -> Any:
 def remember_thread_table(family: str, key: Any, value: Any, freeze: Callable[[Any], Any]) -> Any:
     pins = _ACTIVE.get()
     return value if pins is None else pins.remember(family, key, value, freeze)
+
+
+def thread_tables_active() -> bool:
+    """Include worker entry without a scope so missing pins fail closed."""
+    return _ACTIVE.get() is not None or cpu_transport_worker_active()
+
+
+def freeze_thread_table(value: Any) -> Any:
+    """Copy scientific input data without changing ordinary cache objects."""
+    if isinstance(value, np.ndarray):
+        snapshot = value.copy()
+        snapshot.flags.writeable = False
+        return snapshot
+    if isinstance(value, Mapping):
+        return MappingProxyType({key: freeze_thread_table(item) for key, item in value.items()})
+    if isinstance(value, (list, tuple)):
+        return tuple(freeze_thread_table(item) for item in value)
+    if is_dataclass(value):
+        return replace(
+            value,
+            **{
+                field.name: freeze_thread_table(getattr(value, field.name))
+                for field in fields(value)
+            },
+        )
+    return value
