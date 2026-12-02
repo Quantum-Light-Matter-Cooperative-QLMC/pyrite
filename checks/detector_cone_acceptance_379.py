@@ -21,7 +21,10 @@ Modes:
   alternating by seed. Integrated line, brem and characteristic yields per arm
   and seed; per-observable split/analog ratio and a seed-level z (SE from the
   spread of seed values). Agreement at 1-2 MeV, where analog resolves the cone
-  population.
+  population. ``--arms analog`` with ``--analog-core lockstep|per-electron``
+  scores the analog arm alone on a pinned transport core: under ``auto`` a CPU
+  analog arm runs ``lockstep`` while a split arm always runs ``per-electron``,
+  so the two cores' analog references can be compared on the same seeds (#1533).
 
 Measurement only; no ledger verdict.
 
@@ -112,13 +115,13 @@ def _small(value, depth=0):
     return repr(value)[:200]
 
 
-def run_one(case):
+def run_one(case, transport_core="auto"):
     from pyrite.montecarlo.runner import run_case
 
     started = time.perf_counter()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        out = run_case(case, transport_core="auto")
+        out = run_case(case, transport_core=transport_core)
     wall = time.perf_counter() - started
     records = {
         key: _small(value)
@@ -201,13 +204,16 @@ def adaptive_summary(args, report):
 
 
 def fixed(args, report, save):
-    for split in (False, True):
-        run_one(build(args, args.warmup, args.seeds[0], split))
+    arms = {"both": (False, True), "analog": (False,), "split": (True,)}[args.arms]
+    # A split case always runs per-electron; the pin applies to the analog arm only.
+    core = {False: args.analog_core, True: "auto"}
+    for split in arms:
+        run_one(build(args, args.warmup, args.seeds[0], split), core[split])
     rows = report.setdefault("rows", [])
     for index, seed in enumerate(args.seeds):
-        for split in (False, True) if index % 2 == 0 else (True, False):
-            row = run_one(build(args, args.ne, seed, split))
-            rows.append({"split": split, "seed": seed, "ne": args.ne, **row})
+        for split in arms if index % 2 == 0 else arms[::-1]:
+            row = run_one(build(args, args.ne, seed, split), core[split])
+            rows.append({"split": split, "seed": seed, "ne": args.ne, "core": core[split], **row})
             print(json.dumps({"seed": seed, "split": split, **row["yields"]}), flush=True)
             save()
     report["summary"] = agreement(rows)
@@ -219,6 +225,8 @@ def agreement(rows):
         arm = {}
         for label, split in (("analog", False), ("split", True)):
             values = np.array([r["yields"][name] for r in rows if r["split"] is split])
+            if values.size == 0:
+                continue
             se = values.std(ddof=1) / math.sqrt(values.size) if values.size > 1 else math.nan
             arm[label] = {
                 "mean": float(values.mean()),
@@ -226,6 +234,9 @@ def agreement(rows):
                 "seed_values": values.tolist(),
                 "wall_s": float(sum(r["wall_s"] for r in rows if r["split"] is split)),
             }
+        if len(arm) < 2:
+            out[name] = arm
+            continue
         a, b = arm["analog"], arm["split"]
         diff = math.hypot(a["se"], b["se"])
         out[name] = {
@@ -251,6 +262,13 @@ def parse_args():
     parser.add_argument("--min-histories", type=int, default=1000)
     parser.add_argument("--max-histories", type=int, default=40000)
     parser.add_argument("--observables", nargs="+", default=["cxr", "brem"])
+    parser.add_argument("--arms", choices=["both", "analog", "split"], default="both")
+    parser.add_argument(
+        "--analog-core",
+        choices=["auto", "lockstep", "per-electron"],
+        default="auto",
+        help="fixed mode: transport core of the analog arm (split arms always run per-electron)",
+    )
     parser.add_argument("--analog-ne", type=int, default=0, help="adaptive: analog timing arm")
     parser.add_argument("--reference", action="append", default=[], metavar="NAME=MEAN,CV2")
     parser.add_argument("--cone-factor", type=float, default=8.0)
