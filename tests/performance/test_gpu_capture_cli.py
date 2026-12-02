@@ -100,6 +100,18 @@ def test_closed_capture_window_and_missing_tool_are_explained(
     assert result["passes"]["ncu"]["status"] == "unavailable"
 
 
+def test_crashing_workload_is_reported_with_its_exit_code(fakes, tmp_path, monkeypatch):
+    monkeypatch.setenv("FAKE_NSYS_NO_REPORT", "1")
+    crash = tmp_path / "crash.py"
+    crash.write_text("raise SystemExit(3)\n")
+
+    result = capture.run_capture(_config(crash), tmp_path / "run")
+
+    assert "workload exited 3" in result["passes"]["nsys"]["reason"]
+    assert result["passes"]["ncu"]["status"] == "failed"
+    assert not result["verification"]["ok"]
+
+
 def test_line_info_build_uses_separate_kernel_cache(fakes, workload, tmp_path):
     run = tmp_path / "run"
 

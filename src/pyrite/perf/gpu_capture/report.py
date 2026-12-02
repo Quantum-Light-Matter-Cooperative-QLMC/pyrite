@@ -90,7 +90,12 @@ def _ncu_pass(run_dir: Path, entry: dict, kernel_regex: str | None) -> dict:
         parse_raw_csv(raw.read_text(encoding="utf-8", errors="replace")) if raw.is_file() else []
     )
     if not raw.is_file() and failure is None:
-        failure = "ncu produced no report to import"
+        code = entry.get("returncode")
+        failure = (
+            f"workload under ncu exited {code} and ncu produced no report (see logs/ncu.log)"
+            if code not in (0, None)
+            else "ncu produced no report: no kernel matched inside the capture range"
+        )
     withheld = entry.get("withheld_metrics", {})
     if entry.get("metric_query_reason"):
         withheld = {

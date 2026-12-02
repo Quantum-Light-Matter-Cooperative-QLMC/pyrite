@@ -216,6 +216,11 @@ class _Capture:
             entry["export"] = export
             if export["returncode"] == 0 and sqlite.is_file():
                 artifacts["sqlite"] = "nsys/capture.sqlite"
+        elif entry["returncode"] not in (0, None):
+            entry["reason"] = (
+                f"workload exited {entry['returncode']} and nsys wrote no report "
+                "(see logs/nsys.log)"
+            )
         elif entry["status"] == "ran":
             entry["reason"] = (
                 "nsys wrote no report: the capture range never opened "

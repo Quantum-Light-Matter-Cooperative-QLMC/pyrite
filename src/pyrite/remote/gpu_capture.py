@@ -45,7 +45,9 @@ fi
 mkdir -p "$TMPDIR" "$OUTDIR"
 echo "running gpu capture {name} since $(date -Is)" > "$JOBDIR/state"
 capture_rc=0
-{config.shell_job_python()} -u -m pyrite._dev performance capture {name} \\
+# Activated environment (CUDA_PATH etc.): a profiling build compiles kernels
+# cold into its own cache, so NVRTC needs the toolkit headers activation exposes.
+{config.shell_job_run()} python -u -m pyrite._dev performance capture {name} \\
   --output-dir "$OUTDIR/run" {words} >> "$JOBDIR/log" 2>&1 || capture_rc=$?
 if [ -d "$OUTDIR/run" ]; then
   (cd "$OUTDIR/run" && find . -type f ! -name SHA256SUMS -print0 | sort -z \\

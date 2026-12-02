@@ -12,7 +12,7 @@ ARGS = ["--ncu", "--kernel", "^brems_", "--env", "PYRITE_X=a b; rm -rf /", "--",
 def test_capture_payload_forwards_quoted_args_scratch_tmpdir_and_bundle():
     script = gpu_capture.capture_payload("j", "probe", ARGS)
 
-    assert "-m pyrite._dev performance capture probe" in script
+    assert f"{config.shell_job_run()} python -u -m pyrite._dev performance capture probe" in script
     assert '--output-dir "$OUTDIR/run"' in script
     assert config.shell_word("PYRITE_X=a b; rm -rf /") in script
     assert 'scratch_root="/scratch/${USER:-$(id -un)}"' in script
