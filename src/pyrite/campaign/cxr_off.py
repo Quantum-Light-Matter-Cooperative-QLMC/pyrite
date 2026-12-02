@@ -4,9 +4,12 @@ A case that scores no lines needs no reflection set, no automatic line grid and
 no separate line histories. This module owns those three substitutions so
 :func:`pyrite.campaign.sweep.build_cases` only branches on the setting:
 
-* the line grid is an explicit two-point placeholder at the line-grid start, or
-  the user's explicit ``EnergyBins.cxr``; the continuum grid, which starts where
-  the line grids do, is therefore the grid a default run builds;
+* the line grid is the case's continuum grid, or the user's explicit
+  ``EnergyBins.cxr``. No CXR line is scored on it (``Result.cxr`` is zero), but
+  the characteristic (atomic fluorescence) component is, and the continuum grid
+  spans the target's K/L/M lines where the CXR placeholder did not (#1616). The
+  continuum grid itself starts where a default run's line grids do, so it is
+  the grid a default run builds;
 * the line electron count equals the continuum count (no line-only histories);
 * ``hkl_list`` and every layer radiator's reflections are empty, so the
   diffracted-brem and Kossel terms and the lattice-share continuum correction
@@ -29,7 +32,8 @@ if TYPE_CHECKING:
 
 __all__ = ["cxr_source_cases", "cxr_source_grids", "cxr_source_pairs", "cxr_source_sweep"]
 
-#: Placeholder line-grid span above its start [eV]; ``Result.cxr`` is zero on it.
+#: Placeholder line-grid span above its start [eV]. It only anchors the continuum
+#: grid's start; each case then scores on its continuum grid (#1616).
 _PLACEHOLDER_SPAN_EV = 50.0
 
 
@@ -59,12 +63,18 @@ def _off_history_pairs(pairs: list[tuple[int, int]]) -> list[tuple[int, int]]:
     return [(brem, brem) for brem in dict.fromkeys(brem for _line, brem in pairs)]
 
 
-def _off_cases(cases: list[Case]) -> list[Case]:
-    """Mark ``cases`` line-free and drop their reflection sets."""
+def _off_cases(cases: list[Case], explicit_line_grid: bool) -> list[Case]:
+    """Mark ``cases`` line-free and drop their reflection sets.
+
+    Without an explicit ``EnergyBins.cxr`` the line grid becomes the case's
+    continuum grid, where the characteristic component keeps its lines (#1616).
+    """
     out = []
     for case in cases:
         radiators = case.get("layer_radiators")
         changes: dict[str, Any] = {"hkl_list": [], "cxr_source": "none"}
+        if not explicit_line_grid:
+            changes["E_grid"] = changes["E_grid_line"] = case["E_grid_brem"]
         if radiators is not None:
             changes["layer_radiators"] = [
                 None if radiator is None else {**radiator, "hkl_list": []} for radiator in radiators
@@ -103,6 +113,8 @@ def cxr_source_pairs(
     return _off_history_pairs(pairs) if cxr_source == "none" else pairs
 
 
-def cxr_source_cases(cxr_source: str, cases: list[Case]) -> list[Case]:
+def cxr_source_cases(cxr_source: str, sweep: Sweep, cases: list[Case]) -> list[Case]:
     """``cases`` marked line-free when ``cxr_source`` is ``"none"``."""
-    return _off_cases(cases) if cxr_source == "none" else cases
+    if cxr_source != "none":
+        return cases
+    return _off_cases(cases, explicit_line_grid=sweep.energy_bins.cxr is not None)

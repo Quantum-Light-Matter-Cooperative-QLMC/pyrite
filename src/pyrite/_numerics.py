@@ -223,7 +223,9 @@ class Physics:
         ``"mc"`` (default) or ``None``/``"none"``: ``"none"`` opts out of
         characteristic-line scoring entirely (no reflection selection, line
         grid or line pass; ``Result.cxr`` is zero) for continuum-only studies,
-        symmetric with ``brem_source``. See :mod:`pyrite._cxr_source`.
+        symmetric with ``brem_source``. Characteristic (atomic fluorescence)
+        lines are still scored, on the continuum grid unless
+        ``EnergyBins.cxr`` is explicit. See :mod:`pyrite._cxr_source`.
     straggling
         Stochastic soft energy-loss straggling. ``None`` (default) selects the
         model default: on (restricted soft-loss fluctuations) for
