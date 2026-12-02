@@ -108,8 +108,9 @@ class Settings:
     brem_source
         ``"mc"``, ``"external"``, or ``"none"`` background selection.
     cxr_source
-        ``"mc"`` or ``"none"``: ``"none"`` skips characteristic-line scoring
-        (reflection selection, line grid and line passes) at run time.
+        ``"mc"`` or ``"none"``: ``"none"`` skips CXR line scoring
+        (reflection selection, line grid and line passes) at run time;
+        characteristic fluorescence is scored on the continuum grid.
     allow_fallback
         ``False`` (default) refuses missing-data substitutions in campaign
         preflight and workers. ``True`` permits measured surrogate events;

@@ -1,9 +1,11 @@
 """Validation of the characteristic-line opt-out ``Physics(cxr_source="none")`` (#1327).
 
-``"none"`` scores no CXR lines: no reflection selection, no line grid, and no
+``"none"`` scores no CXR lines: no reflection selection, no line-grid resolution, and no
 line, coherent, diffracted-bremsstrahlung or Kossel pass. ``Result.cxr`` is an
-explicit zero spectrum on a two-point placeholder grid (or the explicit
-``EnergyBins.cxr``). The lattice-share correction (#1250) is switched off: no
+explicit zero spectrum on the case's continuum grid (or the explicit
+``EnergyBins.cxr``). Characteristic (atomic fluorescence) lines are still
+scored on that grid, so ``Result.characteristic`` carries the target's K/L/M
+lines (#1616). The lattice-share correction (#1250) is switched off: no
 CBS lines score the share it removes, so the continuum is the standard full
 BremsLib one. It therefore differs from a default run's continuum by that
 share and equals a lines-on run with the correction disabled. Fixed

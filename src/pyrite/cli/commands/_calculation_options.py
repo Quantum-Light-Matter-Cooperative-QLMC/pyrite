@@ -346,8 +346,8 @@ class ChannelingSectionCommand(click.Command):
     type=click.Choice(_CXR_SOURCE_VALUES),
     help=(
         "Characteristic-line (CXR) scoring: mc (default) or none, which skips reflection "
-        "selection, the line grid and every line pass for continuum-only studies. none "
-        "refuses coherent emission, temporal profiles, line roulette, channeling and "
+        "selection, the line grid and every line pass for continuum-only studies; atomic "
+        "fluorescence is still scored on the continuum grid. none refuses coherent emission, temporal profiles, line roulette, channeling and "
         "transition radiation."
     ),
 )

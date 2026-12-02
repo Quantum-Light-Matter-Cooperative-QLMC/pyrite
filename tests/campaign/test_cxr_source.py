@@ -70,3 +70,17 @@ def test_numerics_refuse_line_only_settings():
     adaptive = pr.Numerics(sampling=pr.config.AdaptiveSampling(target_rse=0.05, max_histories=200))
     with pytest.raises(ValueError, match="brem and characteristic adaptive-precision"):
         api.build_case(scene(physics=off), adaptive)
+
+
+def test_off_line_grid_is_the_continuum_grid_unless_explicit():
+    """Characteristic lines need a grid that spans them (#1616)."""
+    off = api.build_case(scene(physics=pr.Physics(cxr_source="none")))
+    assert np.array_equal(off["E_grid"], off["E_grid_brem"])
+    assert np.array_equal(off["E_grid_line"], off["E_grid_brem"])
+    line = np.linspace(1.0e3, 6.0e3, 50)
+    explicit = api.build_case(
+        scene(physics=pr.Physics(cxr_source="none")),
+        pr.Numerics(energy_bins=pr.detectors.EnergyBins(cxr=line)),
+    )
+    assert np.array_equal(np.asarray(explicit["E_grid"], dtype=float), line)
+    assert np.array_equal(np.asarray(explicit["E_grid_line"], dtype=float), line)

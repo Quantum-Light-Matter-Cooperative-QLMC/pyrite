@@ -1217,7 +1217,7 @@ def build_cases(
                     )
                 )
     return _resolve_case_models(
-        cxr_source_cases(cxr_source, cases),
+        cxr_source_cases(cxr_source, sweep, cases),
         inelastic_model=inelastic_model,
         inelastic_cutoff_eV=inelastic_cutoff_eV,
         energy_model=energy_model,

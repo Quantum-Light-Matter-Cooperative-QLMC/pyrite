@@ -8,6 +8,7 @@ from pyrite import api
 from pyrite.config import FixedSampling
 from pyrite.montecarlo import run_case
 from pyrite.montecarlo.runner import emission_adapters
+from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
 
 HISTORIES = 8
 LINE_GRID = np.linspace(1.0e3, 6.0e3, 120)
@@ -90,3 +91,22 @@ def test_case_refuses_line_only_keys(key):
     case = dict(api.build_case(scene(), numerics(), physics=pr.Physics(cxr_source="none")))
     with pytest.raises(ValueError, match="cxr_source"):
         pr.montecarlo.Case(**{**case, key: True})
+
+
+def test_cxr_off_keeps_copper_k_alpha_on_its_output_grid():
+    """Lines-off fluorescence lands on the continuum grid, not a 50-150 eV placeholder (#1616)."""
+    cu = pr.Scene(
+        pr.Beam(30.0, transverse=pr.beams.PointSpot(), longitudinal=pr.beams.PointBunch()),
+        pr.geometry.Slab("cu", thickness_ang=1.0e4, tilt_deg=30.0, width=None, height=None),
+    )
+    sampling = pr.Numerics(sampling=FixedSampling(cxr_histories=4, brem_histories=4), seed=7)
+    physics = pr.Physics(cxr_source="none", inelastic_model="continuous", straggling=False)
+    case = api.build_case(cu, sampling, physics=physics)
+    for out in (run_case(case), run_case_streamed(case, 2, transport_core="per-electron")):
+        energy = np.asarray(out["E_grid"], dtype=float)
+        assert energy[0] < 8.0e3 < 8.1e3 < energy[-1]
+        k_alpha = (energy > 7.9e3) & (energy < 8.2e3)
+        characteristic = np.asarray(out["spec_characteristic"])
+        assert characteristic.shape == energy.shape
+        assert np.trapezoid(characteristic[k_alpha], energy[k_alpha]) > 0
+        assert not np.any(out["spec"])
