@@ -338,6 +338,8 @@ install with `--locked`, so a manifest edit without `pixi lock` fails fast.
 | `runtime-cpu` | linux-64, linux-aarch64, osx-arm64, win-64 | Core, Dask, optimization; shares the `py313` solve |
 | `runtime-nvidia` | linux-64 (CUDA 13 driver) | Core, Dask, optimization, conda-forge CUDA stack; shares the `nvidia` solve |
 | `runtime-amd` | linux-64 | Core, Dask, optimization, ROCm CuPy source build; shares the `amd` solve |
+| `rocm-wheel-gfx1151` | linux-64 | ROCm 7.14.1 wheel SDK and CuPy-HIP wheel build tools for gfx1151 |
+| `rocm-profiler` | linux-64 | ROCm Compute Profiler 3.7.0 from AMD's ROCm 7.14.1 wheel, with its own Python 3.12 and NumPy 1.26.4 solve |
 | `runtime-intel` | linux-64 | Core, Dask, optimization, Intel SYCL; shares the `intel` solve |
 
 Production environments omit test, lint, documentation, notebook, browser and
@@ -402,6 +404,18 @@ Design decisions (#1462):
   therefore set pixi `detached-environments` in their own
   `.pixi/config.toml` when checkout and cache are on different
   filesystems, which places their environments in the node's pixi cache.
+- **ROCm wheel build.** Run
+  `pixi run --locked -e rocm-wheel-gfx1151 rocm-build-wheel /path/to/wheel-cache`
+  on a Linux x86-64 build node to produce the CuPy 14.2.0 HIP wheel. The command
+  prints the wheel path. Its cache entry includes the source digest, ROCm and
+  GPU target, Python ABI, compiler identity, and wheel checksum. The wheel
+  requires the matching ROCm SDK libraries on the runtime loader path.
+- **ROCm Compute Profiler.** The `rocm-profiler` environment pins the
+  application and the Python requirements listed in its wheel. Verify the
+  installation with `pixi run --locked -e rocm-profiler rocprof-compute --version`.
+  To stage the tool offline, package that environment with
+  `pixi-pack -e rocm-profiler -p linux-64`. GPU collection also needs a
+  matching ROCm SDK on the node and scheduler access to the GPU devices.
 - **GPU versions.** Each GPU family has its own solve-group shared by its
   runtime and developer environments, separate from `default`. The
   `gpu-stack` feature pins numpy and numba to `default`'s minor releases.

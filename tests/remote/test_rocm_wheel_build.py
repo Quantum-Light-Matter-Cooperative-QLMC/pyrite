@@ -1,0 +1,75 @@
+"""The ROCm wheel build cache only accepts matching, intact artifacts."""
+
+import hashlib
+import os
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+SCRIPT = Path(__file__).resolve().parents[2] / "src/pyrite/remote/rocm_wheel_build.sh"
+pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux ROCm build tools")
+
+
+def _executable(path, text):
+    path.write_text(f"#!/bin/bash\n{text}\n")
+    path.chmod(0o755)
+
+
+@pytest.mark.parametrize(
+    ("identity", "tampered", "expected"),
+    [
+        ("7.14.1 gfx1151 cp313", False, "wheel"),
+        ("7.14.1 gfx1201 cp313", False, "cache miss"),
+        ("7.14.0 gfx1151 cp313", False, "cache miss"),
+        ("7.14.1 gfx1151 cp313", True, "checksum mismatch"),
+    ],
+)
+def test_wheel_cache_identity(tmp_path, identity, tampered, expected):
+    sdk = tmp_path / "sdk"
+    sdk_bin = sdk / "bin"
+    tools = tmp_path / "bin"
+    sdk_bin.mkdir(parents=True)
+    tools.mkdir()
+    _executable(sdk_bin / "hipcc", "exit 1")
+    compiler = sdk_bin / "amdclang++"
+    _executable(compiler, "echo AMD clang version test")
+    _executable(tools / "rocm-sdk", 'printf "%s\\n" "$TEST_SDK"')
+    _executable(tools / "python", 'printf "%s\\n" "$TEST_IDENTITY"')
+    _executable(tools / "curl", "echo 'cache miss' >&2; exit 1")
+    compiler_hash = hashlib.sha256(compiler.read_bytes()).hexdigest()
+    fingerprint = (
+        "schema=1; hip=1; rpath=0\n"
+        "cupy=14.2.0\n"
+        "sdist=cfed725e612178cfbdbf62f4a3a598b60edecbbca718c0d4580c21a16ae4a62c\n"
+        "rocm=7.14.1\narch=gfx1151\nabi=cp313\n"
+        f"compiler=AMD clang version test\ncompiler_sha256={compiler_hash}\n"
+    )
+    cache = tmp_path / "cache"
+    artifact = cache / hashlib.sha256(fingerprint.encode()).hexdigest()
+    artifact.mkdir(parents=True)
+    wheel = artifact / "cupy-14.2.0-cp313-cp313-linux_x86_64.whl"
+    wheel.write_bytes(b"modified" if tampered else b"wheel")
+    (artifact / "toolchain.txt").write_text(fingerprint)
+    wheel_hash = hashlib.sha256(b"wheel").hexdigest()
+    (artifact / "SHA256SUMS").write_text(f"{wheel_hash}  ./{wheel.name}\n")
+    result = subprocess.run(
+        ["/bin/bash", str(SCRIPT), str(cache)],
+        env={
+            **os.environ,
+            "CONDA_PREFIX": str(tmp_path),
+            "PATH": f"{tools}:{os.environ['PATH']}",
+            "TEST_SDK": str(sdk),
+            "TEST_IDENTITY": identity,
+        },
+        text=True,
+        capture_output=True,
+        check=False,
+    )
+    if expected == "wheel":
+        assert result.returncode == 0, result.stderr
+        assert result.stdout.strip() == str(wheel)
+    else:
+        assert result.returncode != 0
+        assert expected in result.stderr
