@@ -54,6 +54,8 @@ def _new_stats(
     p0_attenuation=False,
     p0_inv_t=False,
     p0_control=False,
+    p0_depth_limit=16.0,
+    p0_restrict=False,
 ):
     return dict(
         row_tile=int(row_tile), min_cells=int(min_cells), threads=int(threads),
@@ -66,6 +68,9 @@ def _new_stats(
         p0_attenuation_launches=0, p0_attenuation_nodes=0, p0_attenuation_total_nodes=0,
         p0_attenuation_refused_tiles=0, p0_inv_t_launches=0, p0_baseline_tiles=0,
         p0_pair_baseline_calls=0,
+        p0_depth_limit=float(p0_depth_limit), p0_restrict=bool(p0_restrict),
+        p0_table_diagnostics=[], p0_cell_rows=0, p0_exception_rows=0, p0_split_tiles=0,
+        p0_kernel_variants={},
         spectrum_launches=0, band_launches=0, reduce_launches=0, scored_rows=0, refusals={},
     )  # fmt: skip
 
@@ -152,6 +157,8 @@ def fp64_fused_trial(
     p0_attenuation=False,
     p0_inv_t=False,
     p0_control=False,
+    p0_depth_limit=16.0,
+    p0_restrict=False,
 ):
     """Scope a benchmark-only reducer; report actual launch and refusal counts.
 
@@ -171,10 +178,17 @@ def fp64_fused_trial(
     ``2`` also uses FP32 interpolation. ``p0_attenuation`` qualifies shallow
     nodes for FP32 contraction; ``p0_inv_t`` hoists incident reciprocals.
     ``p0_control`` runs the new scalar kernel with no precision changes.
+    ``p0_depth_limit`` sweeps shallow-node bounds (default 16, maximum 32).
+    ``p0_restrict`` tests read-only alias annotations independently of precision.
+    Unsafe DDCS stencils fall back on disjoint row subsets.
     Defaults match production geometry. Shell-pair scoring stays on baseline.
     """
     if p0_cells not in (0, 1, 2):
         raise ValueError("p0_cells must be 0, 1 or 2")
+    if not 0 < p0_depth_limit <= 32:
+        raise ValueError("P0 depth limit must be in (0, 32]")
+    if p0_restrict and not (p0_control or p0_cells or p0_attenuation or p0_inv_t):
+        raise ValueError("P0 restrict requires an enabled P0 trial")
     if (p0_cells or p0_attenuation or p0_inv_t or p0_control) and (
         mixed_cells or mixed_attenuation
     ):
@@ -193,7 +207,7 @@ def fp64_fused_trial(
         row_tile, min_cells, threads=threads, node_split=node_split, band_chunks=band_chunks,
         reciprocal=reciprocal, mixed_cells=mixed_cells, mixed_attenuation=mixed_attenuation,
         p0_cells=p0_cells, p0_attenuation=p0_attenuation, p0_inv_t=p0_inv_t,
-        p0_control=p0_control,
+        p0_control=p0_control, p0_depth_limit=p0_depth_limit, p0_restrict=p0_restrict,
     )  # fmt: skip
     token = _TRIAL.set(stats)
     try:
