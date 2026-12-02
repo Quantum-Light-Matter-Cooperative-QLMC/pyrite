@@ -12,6 +12,8 @@ from functools import lru_cache
 
 import numpy as np
 
+from ..._backend import BACKEND
+from ._selection_share_batch import ShareBatchRefused, active_share_batch
 from ._selection_zero_share import zero_share_spectrum
 
 _TRIAL: ContextVar[dict | None] = ContextVar("brem_fp64_fused_trial", default=None)
@@ -35,6 +37,7 @@ _RECIPROCAL = True
 # Launch geometry bounds keep every partial-sum buffer small and fixed-order.
 _MAX_NODE_SPLIT = 256
 _MAX_BAND_CHUNKS = 16
+_SHARE_VALUE_BYTES = 36 * 1024**2
 
 
 def _new_stats(
@@ -170,7 +173,7 @@ _SOURCE = r"""
 __device__ int bracket(const double* __restrict__ nominal, const double reduced, const int nr) {
     int lo = 0, hi = nr - 2;
     while (lo < hi) {
-        int mid = (lo + hi) / 2;
+        const int mid = (lo + hi) / 2;
         if (nominal[mid + 1] <= reduced) lo = mid + 1;
         else hi = mid;
     }
@@ -181,6 +184,30 @@ __device__ double lerp_row(const double* __restrict__ values, const int lo, cons
     const double v0 = values[(long long)lo * n + row];
     const double v1 = values[(long long)(lo + 1) * n + row];
     return v0 + f * (v1 - v0);
+}
+__device__ double node_fraction(
+    const double* nominal, const double reduced, const double top,
+    const int lo, const int nr, const double* __restrict__ inv_dx) {
+    const double x0 = nominal[lo];
+    if (lo == nr - 2) return fmin(1., fmax(0., (reduced - x0) / (top - x0)));
+#ifdef PYRITE_RECIPROCAL
+    return fmin(1., fmax(0., (reduced - x0) * inv_dx[lo]));
+#else
+    return fmin(1., fmax(0., (reduced - x0) / (nominal[lo + 1] - x0)));
+#endif
+}
+__device__ double escape_transmission(
+    const double* start, const double* end, const double* mu,
+    const int nl, const int ne, const long long r, const int e) {
+    double tau0 = start[r * nl] * mu[e];
+    double tau1 = end[r * nl] * mu[e];
+    for (int l = 1; l < nl; ++l) {
+        tau0 += start[r * nl + l] * mu[(long long)l * ne + e];
+        tau1 += end[r * nl + l] * mu[(long long)l * ne + e];
+    }
+    const double d = fabs(tau1 - tau0);
+    const double ratio = d > 1.e-4 ? -expm1(-d) / d : 1. - .5*d + d*d/6.;
+    return exp(-fmin(tau0, tau1)) * ratio;
 }
 __device__ double weighted_cell(
     const double* __restrict__ t, const double* __restrict__ start,
@@ -224,16 +251,7 @@ __device__ double weighted_cell(
         const double ratio = k / hypot(k, scale);
         ds *= ratio * ratio;
     }
-    double tau0 = start[r * nl] * mu[e];
-    double tau1 = end[r * nl] * mu[e];
-    for (int l = 1; l < nl; ++l) {
-        tau0 += start[r * nl + l] * mu[(long long)l * ne + e];
-        tau1 += end[r * nl + l] * mu[(long long)l * ne + e];
-    }
-    const double d = fabs(tau1 - tau0);
-    const double ratio = d > 1.e-4 ? -expm1(-d) / d : 1. - .5*d + d*d/6.;
-    const double transmission = exp(-fmin(tau0, tau1)) * ratio;
-    return ds * transmission;
+    return ds * escape_transmission(start, end, mu, nl, ne, r, e);
 }
 extern "C" __global__ void fp64_spectrum(
     const double* t, const double* length, const double* start, const double* end,
@@ -313,10 +331,93 @@ extern "C" __global__ void ordered_partials(
     for (int p = 0; p < parts; ++p) acc += partial[(long long)p * count + i];
     out[i] += acc;
 }
+// The two shells share the same incident and angular grids. Write node-major
+// buffers directly, avoiding separate advanced-index gathers and transposes.
+extern "C" __global__ void gather_share_pair(
+    const double* first, const double* second, const long long* row,
+    const long long* angle, const double* weight, double* values,
+    const long long n, const int angles, const int nr) {
+    const long long i = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (i >= n * nr) return;
+    const long long r = i % n;
+    const long long lower = (row[r] * angles + angle[r]) * nr + i / n;
+    const long long upper = lower + (long long)angles * nr;
+    const double f = weight[r];
+    const long long stride = n * nr;
+    values[i] = first[lower] + f * (first[lower + nr] - first[lower]);
+    values[i + stride] = first[upper] + f * (first[upper + nr] - first[upper]);
+    values[i + 2 * stride] = second[lower] + f * (second[lower + nr] - second[lower]);
+    values[i + 3 * stride] = second[upper] + f * (second[upper + nr] - second[upper]);
+}
+__device__ double interpolate_pair_member(
+    const double* values, const long long i, const long long n,
+    const long long stride, const double f0, const double f1, const double fT) {
+    const double left0 = values[i], left1 = values[i + stride];
+    const double a = left0 + f0 * (values[i + n] - left0);
+    const double b = left1 + f1 * (values[i + stride + n] - left1);
+    return a + fT * (b - a);
+}
+extern "C" __global__ void fp64_share_pair(
+    const double* t, const double* length, const double* start, const double* end,
+    const double* mu, const double* grid, const double* values, const double* fraction,
+    const double* top_lo, const double* top_hi, const double* nominal, double* out,
+    const long long n, const int ne, const int nl, const int nr,
+    const double z, const double density, const double plasma,
+    const double* __restrict__ inv_dx, const double* __restrict__ node_scale) {
+    __shared__ double first[128], second[128];
+    const int e = blockIdx.x, tid = threadIdx.x;
+    const double k = grid[e];
+    double acc0 = 0., acc1 = 0.;
+    const long long stride = n * nr;
+    for (long long r = tid; r < n; r += blockDim.x) {
+        const double reduced = k / fmax(t[r] * 1000., 1.e-30);
+        if (k <= 0. || reduced > 1.) continue;
+        const int lo = bracket(nominal, reduced, nr);
+        const double f0 = node_fraction(nominal, reduced, top_lo[r], lo, nr, inv_dx);
+        const double f1 = node_fraction(nominal, reduced, top_hi[r], lo, nr, inv_dx);
+        const long long i = (long long)lo * n + r;
+        double a = interpolate_pair_member(values, i, n, stride, f0, f1, fraction[r]);
+        double b = interpolate_pair_member(
+            values + 2 * stride, i, n, stride, f0, f1, fraction[r]);
+#ifdef PYRITE_RECIPROCAL
+        // Same per-node 1e-27 z^2 / k as the scalar reciprocal route.
+        a = (4. * 3.14159265358979323846) * (a * node_scale[e]);
+        b = (4. * 3.14159265358979323846) * (b * node_scale[e]);
+#else
+        a = (4. * 3.14159265358979323846) * (a * 1.e-27 * z * z / fmax(k, 1.e-30));
+        b = (4. * 3.14159265358979323846) * (b * 1.e-27 * z * z / fmax(k, 1.e-30));
+#endif
+        if (plasma > 0.) {
+            const double scale = (1. + t[r] * 1000. / 510998.95) * plasma;
+            const double ratio = k / hypot(k, scale);
+            a *= ratio * ratio;
+            b *= ratio * ratio;
+        }
+        const double transmission = escape_transmission(start, end, mu, nl, ne, r, e);
+        const double track = density * 1.e24 * (length[r] * 1.e-8);
+        acc0 += track * (a * transmission);
+        acc1 += track * (b * transmission);
+    }
+    first[tid] = acc0;
+    second[tid] = acc1;
+    __syncthreads();
+    for (int stride = blockDim.x / 2; stride > 0; stride /= 2) {
+        if (tid < stride) {
+            first[tid] += first[tid + stride];
+            second[tid] += second[tid + stride];
+        }
+        __syncthreads();
+    }
+    if (tid == 0) {
+        out[2LL * e] += first[0];
+        out[2LL * e + 1] += second[0];
+    }
+}
+
 """
 
 
-@lru_cache(maxsize=8)
+@lru_cache(maxsize=16)
 def _kernel(xp, name, reciprocal=False):
     # CuPy maps RawKernel's default compiler to HIPRTC on ROCm. No fast math.
     options = ("-DPYRITE_RECIPROCAL",) if reciprocal else ()
@@ -415,6 +516,64 @@ def _score(xp, comp, staged, rows, photons, options, stats, q):
     return out / (4.0 * xp.pi) / n if q is None else out
 
 
+def _launch_share_pair(xp, table, extra_ddcs, rows, photons, out, density, plasma, reciprocal):
+    from .brem_bremslib import _angular_brackets
+
+    energy, length, cosine, start, end = rows
+    grid, mu, node_scale = photons
+    nominal = xp.ascontiguousarray(table.nominal_reduced_energy, xp.float64)
+    inv_dx = 1.0 / (nominal[1:] - nominal[:-1])
+    _, _, row, fraction, angle, weight = _angular_brackets(table, energy, cosine)
+    row_count = int(energy.size)
+    angle_count, node_count = table.scaled_ddcs_mb_sr.shape[1:]
+    cells = row_count * node_count
+
+    def contiguous(value):
+        return xp.ascontiguousarray(value, dtype=xp.float64)
+
+    values = xp.empty(4 * cells, dtype=xp.float64)
+    _kernel(xp, "gather_share_pair")(
+        ((cells + _THREADS - 1) // _THREADS,), (_THREADS,),
+        (table.scaled_ddcs_mb_sr, extra_ddcs, row.astype(xp.int64, copy=False),
+         angle.astype(xp.int64, copy=False), weight, values, np.int64(row_count),
+         np.int32(angle_count), np.int32(node_count)),
+    )  # fmt: skip
+    _kernel(xp, "fp64_share_pair", reciprocal)(
+        (int(grid.size),), (_THREADS,),
+        (contiguous(energy), contiguous(length), contiguous(start), contiguous(end),
+         mu, grid, values,
+         fraction, table.top_reduced_energy[row], table.top_reduced_energy[row + 1],
+         nominal, out, np.int64(row_count), np.int32(grid.size),
+         np.int32(start.shape[1]), np.int32(node_count), np.float64(table.table.atomic_number),
+         np.float64(density), np.float64(plasma), inv_dx, node_scale),
+    )  # fmt: skip
+
+
+def _score_share_pair(xp, comp, staged, extra, rows, photons, options, stats, counts):
+    grid, mu, layer_mu = photons
+    grid = xp.ascontiguousarray(grid, dtype=xp.float64)
+    mu_by_layer = xp.ascontiguousarray(mu[None, :] if not layer_mu else xp.stack(layer_mu))
+    out = xp.zeros((grid.size, 2), dtype=xp.float64)
+    for element, density in comp:
+        extra_ddcs = xp.asarray(
+            np.ascontiguousarray(extra[element].scaled_ddcs_mb_sr.swapaxes(1, 2)), dtype=xp.float64
+        )
+        z = float(staged[element].table.atomic_number)
+        node_scale = 1.0e-27 * z * z / xp.maximum(grid, 1.0e-30)
+        # Four FP64 planes of reduced-energy nodes per row.
+        row_bytes = 4 * 8 * extra_ddcs.shape[2]
+        tile_size = max(1, min(stats["row_tile"], _SHARE_VALUE_BYTES // row_bytes))
+        for first in range(0, rows[0].size, tile_size):
+            tile = tuple(a[first : first + tile_size] for a in rows)
+            _launch_share_pair(
+                xp, staged[element], extra_ddcs, tile, (grid, mu_by_layer, node_scale), out,
+                density, options[1], stats["reciprocal"],
+            )  # fmt: skip
+            counts["launches"] += 1
+            counts["gather_launches"] += 1
+    return out / (4.0 * xp.pi) / options[4]
+
+
 def _band_weights(xp, band, grid):
     if band is None:
         return None
@@ -454,6 +613,22 @@ def _finite_domain(rows, photons, xp):
     )
 
 
+def _try_share_pair(batch, xp, comp, staged, covers, rows, photons, options, stats):
+    try:
+        extra = batch.candidate(
+            comp, staged, covers, rows=rows, photons=photons, options=options, xp=xp
+        )
+        if extra is not None:
+            return _score_share_pair(
+                xp, comp, staged, extra, rows, photons, options, stats, batch.stats
+            )
+    except Exception as error:
+        if not BACKEND.is_oom_error(error):
+            raise
+        raise ShareBatchRefused from error
+    return None
+
+
 def try_fp64_spectrum(
     comp,
     staged,
@@ -472,37 +647,47 @@ def try_fp64_spectrum(
     ``dispatch_rows`` is the unpruned row count of this call (default: the
     supplied rows); dispatch thresholds use it, never the pruned count.
     """
+    batch = active_share_batch()
     zero = zero_share_spectrum(
         comp, staged, covers, rows=rows, photons=photons, options=options, xp=xp
     )
     stats = _TRIAL.get()
     if zero is not None:
+        if batch is not None:
+            batch.disallow()
         return zero
     production = stats is None
     if production:
         stats = _production_stats()
     if stats is None:
+        if batch is not None:
+            batch.disallow()
         return None
-    reason = _route_refusal(comp, staged, covers, rows, options, xp)
     grid, mu, layer_mu = photons
+    reason = _route_refusal(comp, staged, covers, rows, options, xp)
+    if reason is None:
+        workload = max(int(rows[0].size), int(dispatch_rows or 0))
+        reason = _early_dispatch_refusal(
+            rows, grid, options[2], row_ids, stats, xp, production=production, workload=workload
+        )
+    q = None
+    if reason is None:
+        q = _band_weights(xp, options[2], grid)
+        reason = _dispatch_refusal(rows, grid, q, row_ids, stats, xp, workload=workload)
+    if reason is None and not _finite_domain(rows, (grid, mu, *layer_mu), xp):
+        reason = "unsafe_domain"
     if reason is not None:
         _refuse(stats, reason)
+        if batch is not None:
+            batch.disallow()
         return None
-    workload = max(int(rows[0].size), int(dispatch_rows or 0))
-    reason = _early_dispatch_refusal(
-        rows, grid, options[2], row_ids, stats, xp, production=production, workload=workload
-    )
-    if reason is not None:
-        _refuse(stats, reason)
-        return None
-    q = _band_weights(xp, options[2], grid)
-    reason = _dispatch_refusal(rows, grid, q, row_ids, stats, xp, workload=workload)
-    if reason is not None:
-        _refuse(stats, reason)
-        return None
-    if not _finite_domain(rows, (grid, mu, *layer_mu), xp):
-        _refuse(stats, "unsafe_domain")
-        return None
+    if batch is not None and q is None:
+        paired = _try_share_pair(batch, xp, comp, staged, covers, rows, photons, options, stats)
+        if paired is not None:
+            return paired
+    elif batch is not None:
+        # The band route returns one value per row, never a shell pair.
+        batch.disallow()
     # Compiler/launch errors propagate; caller owns retries.
     values = _score(xp, comp, staged, rows, photons, options, stats, q)
     if q is None:

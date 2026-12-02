@@ -291,3 +291,119 @@ def test_shell_mass_is_the_decision_yield_and_density_is_the_spectrum():
     assert [row[2] for row in outcome.shells] == pytest.approx([1.0, 0.3, 0.09])
     assert outcome.converged and len(outcome.shells) == 3
     np.testing.assert_array_equal(total, np.full(4, float(sum(sizes))))
+
+
+@pytest.mark.parametrize("retry", [False, True])
+def test_two_shell_share_lookahead_preserves_stop_and_shell_evidence(retry, monkeypatch):
+    from pyrite.montecarlo import runner
+    from pyrite.montecarlo.runner import _selection_share_lookahead as lookahead_module
+    from pyrite.montecarlo.runner._selection_share_lookahead import _ShellShareLookahead
+    from pyrite.montecarlo.spectrum._selection_share_batch import (
+        ShareBatchRefused,
+        active_share_batch,
+        shell_share_observe,
+    )
+
+    enumerated = []
+    tabled = []
+    lines = []
+    recovered = []
+    released = []
+    monkeypatch.setattr(runner, "_is_gpu_oom", recovered.append)
+    monkeypatch.setattr(lookahead_module.BACKEND, "release_memory", lambda: released.append(True))
+    yielded = [8.0, 2.0, 0.5, 0.125, 0.03]
+
+    def shells():
+        for index in range(len(yielded)):
+            enumerated.append(index)
+            yield index + 1.0, [index]
+
+    def tables(hkls):
+        tabled.append(hkls[0])
+        return hkls[0]
+
+    def score(index):
+        batch = active_share_batch()
+        if batch is not None:
+            following = batch.extra_tables()
+            if following is not None:
+                if retry:
+                    raise ShareBatchRefused from MemoryError("paired allocation")
+                return np.array([yielded[index], yielded[following]])
+        return yielded[index]
+
+    def line(hkls):
+        lines.append(hkls[0])
+        return 2 * yielded[hkls[0]]
+
+    from pyrite.montecarlo.runner.reflection_cutoff import select_reflection_cutoff
+
+    expected = select_reflection_cutoff(
+        line, shells(), 0.025, share_yield=lambda hkls: yielded[hkls[0]], background=10.0
+    )
+    assert expected.converged
+    expected_lines = lines.copy()
+    lines.clear()
+    enumerated.clear()
+    with shell_share_observe() as stats:
+        lookahead = _ShellShareLookahead(shells(), tables, score, stats)
+        got = select_reflection_cutoff(
+            line, lookahead, 0.025, share_yield=lookahead.share, background=10.0
+        )
+    assert got == expected
+    assert lines == expected_lines
+    assert len(enumerated) <= len(lines) + 1
+    if retry:
+        assert stats["retries"] == len(recovered) == len(released) == len(lines)
+        assert all(isinstance(error, MemoryError) for error in recovered)
+    else:
+        assert len(tabled) == len(set(tabled))
+        assert not recovered and not released
+
+
+def test_two_shell_share_defers_failure_in_speculative_enumeration():
+    from pyrite.montecarlo.runner._selection_share_lookahead import _ShellShareLookahead
+    from pyrite.montecarlo.spectrum._selection_share_batch import (
+        active_share_batch,
+        shell_share_observe,
+    )
+
+    def shells():
+        yield 1.0, [0]
+        raise ValueError("failed to enumerate")
+
+    def score(index):
+        assert active_share_batch().extra_tables() is None
+        return float(index)
+
+    with shell_share_observe() as stats:
+        lookahead = _ShellShareLookahead(shells(), lambda hkls: hkls[0], score, stats)
+        assert next(lookahead) == (1.0, [0])
+        assert lookahead.share([0]) == 0.0
+        with pytest.raises(ValueError, match="failed to enumerate"):
+            next(lookahead)
+
+
+@pytest.mark.parametrize("route", ["device", "scalar_scope", "streamed", "cpu"])
+def test_shell_share_pairing_is_default_on_retained_device_selection(route, monkeypatch):
+    from types import SimpleNamespace
+
+    from pyrite.montecarlo.runner import _selection_share_lookahead as lookahead_module
+    from pyrite.montecarlo.runner.lattice_share import SelectionContinuum
+    from pyrite.montecarlo.spectrum._selection_share_batch import scalar_shell_shares
+
+    xp_name = "numpy" if route == "cpu" else "cupy"
+    monkeypatch.setattr(lookahead_module, "xp", SimpleNamespace(__name__=xp_name))
+    monkeypatch.setattr(lookahead_module, "REAL", np.float64)
+    continuum = object.__new__(SelectionContinuum)
+    continuum.case = {}
+    continuum._scene = ({"n_layers": 1}, None, None, None, None)
+    continuum._parts = object() if route == "streamed" else None
+    shells = iter([(1.0, [0])])
+    if route == "scalar_scope":
+        with scalar_shell_shares():
+            got, _ = lookahead_module.shell_share_callbacks(continuum, None, shells)
+    else:
+        got, _ = lookahead_module.shell_share_callbacks(continuum, None, shells)
+    paired = isinstance(got, lookahead_module._ShellShareLookahead)
+    assert paired is (route == "device")

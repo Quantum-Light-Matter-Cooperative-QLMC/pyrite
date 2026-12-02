@@ -148,6 +148,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/brem_band_profile_1567.py": (),
     "checks/brem_band_stages_1567.py": (),
     "checks/brem_band_absorption_1589.py": (),
+    "checks/reflection_share_batch_1576.py": (),
     "checks/score_qualification_1567_1568.py": (),
     "checks/escape_pruning_profile_1568.py": (),
     "checks/absorption_pruning_production_1568.py": ("absorption-pruning-escape-bound",),
