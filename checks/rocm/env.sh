@@ -11,8 +11,8 @@ mkdir -p "$XDG_CONFIG_HOME" "$PYRITE_USER_CATALOG"
 if [ -e /dev/kfd ] && command -v rocminfo >/dev/null 2>&1; then
     export PYRITE_GPU_VENDOR=amd PYRITE_MC_BACKEND=rocm
     export CUPY_INSTALL_USE_HIP=1 CUPY_NUM_BUILD_JOBS="${SLURM_CPUS_PER_TASK:-8}"
-    # shellcheck source=src/pyrite/remote/rocm_build_env.sh
-    . src/pyrite/remote/rocm_build_env.sh && _pyrite_rocm_env "$PWD"
+    # shellcheck source=src/pyrite/remote/rocm_provision.sh
+    . src/pyrite/remote/rocm_provision.sh && _pyrite_rocm_env "$PWD"
 else
     export PYRITE_GPU_VENDOR=nvidia PYRITE_MC_BACKEND=cuda
 fi
@@ -21,7 +21,13 @@ fi
 export PYRITE_PIXI_ENV="$PYRITE_GPU_VENDOR"
 
 pyrite_gpu_sync() {
-    pixi install --locked -e "$PYRITE_PIXI_ENV" "$@"
+    # AMD: ROCm preflight, toolchain-keyed CuPy cache, HIP smoke test (#1611);
+    # pixi install options (e.g. -q) apply to NVIDIA only.
+    if [ "$PYRITE_GPU_VENDOR" = amd ]; then
+        pyrite_rocm_provision pixi "$PYRITE_PIXI_ENV" "$PWD"
+    else
+        pixi install --locked -e "$PYRITE_PIXI_ENV" "$@"
+    fi
 }
 
 pyrite_gpu_info() {

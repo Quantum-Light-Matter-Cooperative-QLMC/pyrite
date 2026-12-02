@@ -1,6 +1,7 @@
 # shellcheck shell=bash
-# Sourced by the AMD SLURM prelude (pyrite.remote.scripts._amd_prelude) before
-# `pixi install -e amd` builds CuPy from source with CUPY_INSTALL_USE_HIP=1.
+# Sourced by the AMD SLURM prelude (pyrite.remote.scripts._amd_prelude) and by
+# the pixi activation of the `amd` feature (rocm_activate.sh) before CuPy builds
+# from source with CUPY_INSTALL_USE_HIP=1.
 #
 # Every step only detects and fills a gap, so a node with AMD's full ROCm under
 # /opt/rocm and a host C++ compiler passes through unchanged. The gaps are the
@@ -18,8 +19,11 @@
 #    cudaProfilerStart/Stop inert. Compute is unaffected either way.
 #
 # Wrappers and stubs live in $PYRITE_ROCM_SHIM (default: <checkout>/.rocm-shim),
-# are rebuilt only when missing, and are announced on stderr. Stale roctx stubs
-# are removed once a real roctx is installed, so they can never shadow it.
+# are rebuilt only when missing, and are announced on stderr unless
+# PYRITE_ROCM_ENV_QUIET is set (pixi activation, rocm_activate.sh). Stale roctx
+# stubs are removed once a real roctx is installed, so they can never shadow it.
+# PYRITE_ROCM_SHIM_STATE records which gaps were filled; it is part of the
+# CuPy build fingerprint (rocm_provision.sh, #1611).
 
 _pyrite_rocm_lib() {
   # Print the first unversioned link library $1 under the ROCm root, if any.
@@ -92,7 +96,10 @@ _pyrite_rocm_env() {
     # A shim built before roctx was installed must not shadow the real one.
     rm -f "$shim/lib/libroctx64.so" "$shim/include/roctx.h" "$shim/include/roctracer/roctx.h"
   fi
-  [ "$need_flat$stub_roctx$stub_roctracer" = "000" ] && [ -z "$wrap_roctx" ] && return 0
+  if [ "$need_flat$stub_roctx$stub_roctracer" = "000" ] && [ -z "$wrap_roctx" ]; then
+    export PYRITE_ROCM_SHIM_STATE=none
+    return 0
+  fi
   mkdir -p "$shim/include/roctracer" "$shim/lib" "$shim/src" || return 1
   if [ "$need_flat" = 1 ]; then
     for lib in hipblas hipsparse hipfft rocsolver; do
@@ -142,9 +149,18 @@ H
     _pyrite_rocm_stub "$cc" "$shim" roctracer \
       "$(printf '%s\n' 'void roctracer_start(void){}' 'void roctracer_stop(void){}')" || return 1
   fi
-  export CPATH="$shim/include${CPATH:+:$CPATH}"
-  export LIBRARY_PATH="$shim/lib${LIBRARY_PATH:+:$LIBRARY_PATH}"
-  export LD_LIBRARY_PATH="$shim/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+  # Sourcing twice (job prelude, then pixi activation) must not stack entries.
+  case ":${CPATH:-}:" in *":$shim/include:"*) ;; *) export CPATH="$shim/include${CPATH:+:$CPATH}" ;; esac
+  case ":${LIBRARY_PATH:-}:" in
+    *":$shim/lib:"*) ;; *) export LIBRARY_PATH="$shim/lib${LIBRARY_PATH:+:$LIBRARY_PATH}" ;;
+  esac
+  case ":${LD_LIBRARY_PATH:-}:" in
+    *":$shim/lib:"*) ;; *) export LD_LIBRARY_PATH="$shim/lib${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}" ;;
+  esac
+  PYRITE_ROCM_SHIM_STATE="flat=$need_flat roctx-wrap=${wrap_roctx:-none} roctx-stub=$stub_roctx"
+  PYRITE_ROCM_SHIM_STATE="$PYRITE_ROCM_SHIM_STATE roctracer-stub=$stub_roctracer"
+  export PYRITE_ROCM_SHIM_STATE
+  [ -n "${PYRITE_ROCM_ENV_QUIET:-}" ] && return 0
   echo "rocm-env: using evaluation shim $shim (flat headers=$need_flat," \
     "no-op roctx=$stub_roctx, no-op roctracer=$stub_roctracer)" >&2
 }

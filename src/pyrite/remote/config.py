@@ -713,6 +713,24 @@ def shell_remote_run() -> str:
     return f"{shell_remote_pixi()} run --as-is -e {remote_environment()}"
 
 
+def shell_remote_install() -> str:
+    """Install the job environment exactly as ``pixi.lock`` records it.
+
+    AMD targets go through ``pyrite_rocm_provision`` (``rocm_provision.sh``,
+    #1611): ROCm preflight, a toolchain-keyed CuPy build cache, and a HIP
+    smoke test once per environment. A revision-pinned deployment belongs to
+    the queue, so its environments may live beside the node's pixi cache,
+    where installs hardlink instead of copying across filesystems.
+    """
+    pixi, environment = shell_remote_pixi(), remote_environment()
+    if remote_gpu_vendor() != "amd":
+        return f"{pixi} install --locked -e {environment}"
+    detached = "PYRITE_PIXI_DETACHED_ENVS=1 " if PINNED_REVISION.get() else ""
+    script = shell_remote_path("src/pyrite/remote/rocm_provision.sh")
+    provision = f"pyrite_rocm_provision {pixi} {environment} {shell_word(remote_dir())}"
+    return f"{{ . {script} && {detached}{provision}; }}"
+
+
 def remote_env_transfer() -> str:
     """Environment provisioning policy for the selected target."""
     return _target_field("env_transfer", "install")

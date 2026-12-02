@@ -780,6 +780,15 @@ numba = "0.68.*"
 [tool.pixi.feature.amd]
 platforms = ["linux-64"]
 
+# Pixi applies activation to PyPI source builds too, so every install of `amd`
+# or `runtime-amd` builds CuPy for HIP against the host ROCm (#1611); checked,
+# cache-guarded provisioning: src/pyrite/remote/rocm_provision.sh.
+[tool.pixi.feature.amd.activation]
+scripts = ["src/pyrite/remote/rocm_activate.sh"]
+
+[tool.pixi.feature.amd.activation.env]
+CUPY_INSTALL_USE_HIP = "1"
+
 [tool.pixi.feature.intel]
 platforms = ["linux-64"]
 

@@ -140,3 +140,36 @@ def test_real_roctx_is_kept_and_stale_roctx_stubs_are_removed(tmp_path):
     assert (shim / "lib" / "libroctracer64.so").exists()
     assert (shim / "include" / "roctracer" / "roctracer_ext.h").exists()
     assert "no-op roctx=0, no-op roctracer=1" in stderr
+
+
+@pytest.mark.skipif(shutil.which("cc") is None, reason="needs a C compiler for the stub libraries")
+def test_repeated_quiet_activation_neither_stacks_paths_nor_announces(tmp_path):
+    # The job prelude and pixi activation (rocm_activate.sh) both source it.
+    rocm = tmp_path / "usr"
+    (rocm / "include").mkdir(parents=True)
+    path = _bin_with(tmp_path, "bin", **{"c++": "true", "cc": Path(shutil.which("cc"))})
+    path = f"{path}:{Path(shutil.which('as')).parent}"
+    _source(tmp_path, rocm, path=path)  # builds the shim
+
+    script = (
+        '. "$1" && PYRITE_ROCM_ENV_QUIET=1 _pyrite_rocm_env "$2"'
+        ' && PYRITE_ROCM_ENV_QUIET=1 _pyrite_rocm_env "$2"'
+        ' && echo "CPATH=$CPATH" && echo "STATE=$PYRITE_ROCM_SHIM_STATE"'
+    )
+    completed = subprocess.run(  # noqa: S603
+        ["/bin/bash", "-uc", script, "_", str(SCRIPT), str(tmp_path / "checkout")],
+        capture_output=True,
+        text=True,
+        env={
+            "PATH": path,
+            "HOME": str(tmp_path),
+            "ROCM_HOME": str(rocm),
+            "HCC_AMDGPU_TARGET": "gfx1151",
+        },
+        check=True,
+    )
+
+    shim = tmp_path / "checkout" / ".rocm-shim"
+    assert f"CPATH={shim}/include\n" in completed.stdout
+    assert "STATE=flat=0 roctx-wrap=none roctx-stub=1 roctracer-stub=1" in completed.stdout
+    assert completed.stderr == ""

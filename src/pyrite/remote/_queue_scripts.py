@@ -238,19 +238,14 @@ def _pixi_install_block(once: bool = False) -> str:
     ``$JOBDIR/.synced`` to force a reinstall (e.g. after a mid-chain dependency
     bump).
 
-    Each environment is its own ``.pixi/envs/<name>`` directory, so NVIDIA and
-    AMD jobs sharing one checkout never rebuild each other's packages. AMD
-    targets build CuPy from source against the node's ROCm toolchain, which
-    ``CUPY_INSTALL_USE_HIP=1`` selects."""
+    ``config.shell_remote_install`` owns the per-vendor install command."""
     if config.remote_env_transfer() == "pack":
         from ._environment_pack import unpack_block
 
         return unpack_block()
-    build_env = "CUPY_INSTALL_USE_HIP=1 " if config.remote_gpu_vendor() == "amd" else ""
-    environment = config.remote_environment()
     sync = f"""pixi_install_start_ns=$(date +%s%N)
 pixi_install_rc=0
-{build_env}{config.shell_remote_pixi()} install --locked -e {environment} >> "$JOBDIR/log" 2>&1 || pixi_install_rc=$?
+{config.shell_remote_install()} >> "$JOBDIR/log" 2>&1 || pixi_install_rc=$?
 pixi_install_elapsed_ms=$((($(date +%s%N) - pixi_install_start_ns) / 1000000))
 printf 'timing: pixi install %d.%03d s\\n' \
   "$((pixi_install_elapsed_ms / 1000))" "$((pixi_install_elapsed_ms % 1000))" >> "$JOBDIR/log"

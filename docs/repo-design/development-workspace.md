@@ -376,11 +376,32 @@ Design decisions (#1462):
   not rocBLAS, rocRAND, rocSPARSE, rocSOLVER, rocPRIM, hipCUB or rocThrust,
   which CuPy's HIP build needs; CuPy's prebuilt ROCm wheels do not target
   every GPU (on qlmc-ace's Radeon 8060S, gfx1151, the `cupy-rocm-7-0` wheel
-  segfaulted). The `amd` job prelude sources `rocm_build_env.sh`, which
-  locates the ROCm root, picks the HIP compiler when the node has no host
-  C++, and detects the GPU architecture, so `pixi install --locked -e amd`
-  builds CuPy for that GPU. On qlmc-ace (Ubuntu 26.04 ROCm 7.1 under `/usr`)
-  the first build takes about 11 minutes; the built wheel is cached.
+  segfaulted). The `amd` feature's activation sets `CUPY_INSTALL_USE_HIP=1`
+  and sources `rocm_build_env.sh`, which locates the ROCm root, picks the
+  HIP compiler when the node has no host C++, and detects the GPU
+  architecture. Pixi applies activation to PyPI source builds, so a plain
+  `pixi install --locked -e amd` or `-e runtime-amd` builds CuPy for that
+  GPU. On qlmc-ace (Ubuntu 26.04 ROCm 7.1 under `/usr`, gfx1151) the first
+  build takes about 5 minutes; uv caches the built wheel for every later
+  install.
+- **ROCm provisioning.** uv keys a built wheel on its sdist, never on
+  ROCm, GPU architecture or compiler, so a toolchain upgrade would reuse a
+  stale CuPy. Remote AMD jobs and `checks/rocm/env.sh` therefore install
+  through `pyrite_rocm_provision` (`src/pyrite/remote/rocm_provision.sh`):
+  it fails before building when HIP headers, `hipcc`, a C++ compiler or
+  the GPU architecture is missing; stamps a toolchain fingerprint beside
+  pixi's uv cache and discards cached CuPy builds when it changes; runs
+  `pixi install --locked` under a per-cache `flock`; and checks
+  `cupy.cuda.runtime.is_hip` plus a small kernel smoke test once per
+  environment and fingerprint. Run it by hand with
+  `. src/pyrite/remote/rocm_provision.sh && pyrite_rocm_provision pixi runtime-amd`.
+  Install time is dominated by where environments live, not by CuPy: an
+  NFS checkout with node-local caches copies every file (about 90 s for
+  `runtime-amd`, 200 s for `amd` on qlmc-ace), while the same install
+  beside the cache hardlinks in seconds. Revision-pinned deployments
+  therefore set pixi `detached-environments` in their own
+  `.pixi/config.toml` when checkout and cache are on different
+  filesystems, which places their environments in the node's pixi cache.
 - **GPU versions.** Each GPU family has its own solve-group shared by its
   runtime and developer environments, separate from `default`. The
   `gpu-stack` feature pins numpy and numba to `default`'s minor releases.
