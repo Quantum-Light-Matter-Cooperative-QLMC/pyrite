@@ -10,7 +10,7 @@ from . import config, state, transport
 
 
 def pull_performance_profile(profile: str) -> list[Path]:
-    """Pull performance NDJSON plus any Nsight, CPU-profile, and py-spy artifacts."""
+    """Pull performance NDJSON plus any Nsight, GPU-capture, CPU-profile, and py-spy artifacts."""
     transport._check_shell_tokens([profile])
     jobs = config.remote_output_path("performance")
     listing = transport._ssh_capture(
@@ -23,12 +23,15 @@ def pull_performance_profile(profile: str) -> list[Path]:
         'find "$p" -maxdepth 1 -type f '
         "\\( -name '*.ndjson' -o -name '*.nsys-rep' -o -name '*.sqlite' "
         "-o -name '*.nsys-stats.txt' -o -name '*.cpu.prof' -o -name '*.cpu.txt' "
-        "-o -name '*.py-spy.json' \\) "
+        "-o -name '*.py-spy.json' -o -name '*.gpu-report.json' "
+        "-o -name '*.gpu-capture.tar.gz' \\) "
         "-printf '%f\\n' | while IFS= read -r f; do "
         'printf "%s\\t%s\\n" "$(basename "$d")" "$f"; done; done'
     )
     artifacts = []
     suffixes = (
+        ".gpu-capture.tar.gz",
+        ".gpu-report.json",
         ".nsys-stats.txt",
         ".py-spy.json",
         ".cpu.prof",

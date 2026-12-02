@@ -97,6 +97,8 @@ Click layer for `pyrite checkpoint gc` (`gc_command`) and `pyrite checkpoint rm`
 
 ## `perf/`
 Performance sample collection and analysis. `performance_profile.py` owns the append-only runtime logger; `performance_analysis.py` owns artifact loading, summaries, and comparisons.
+
+`perf/gpu_capture/` owns GPU profiler captures (#1624): tool discovery and `doctor` (`tools`), the `nsys` capture-range command and SQLite summary (`nsys`), bounded `ncu` runs with queried metrics and null-with-reason normalization (`ncu`), the child launcher and profiling-only `--generate-line-info` build (`launch`), SASS/PTX dumps (`binaries`), NVML telemetry (`telemetry`), orchestration (`capture`) and schema v1 report/compare (`report`). Vendor-namespaced metrics leave room for ROCm tools (#1626). CuPy is imported only by the launched workload.
 Opt-in cross-engine benchmark helpers (#510, driven from `checks/equal_precision/`): `precision.py` primary-history moments, `geant4.py` TestEm5 log parsing, `benchmark_matrix.py` frozen matrix expansion, `comparison.py` common per-primary comparison schema and cone acceptance quadrature.
 `perf/_benchmark_tables.py` owns read-only benchmark table admission (#1041): invocation-local exact-request ELSEPA refinements, native-grid SBETHE selections, payload/manifest/source identities and coverage audits; unsupported meshes remain explicit. No generation or convergence verdict.
 `perf/_track_capture.py` owns bounded whole-primary source-cone benchmark captures (#1041): completion markers, source/table identity retention, payload/incident-ID checks and replay admission. `checks/geant4_performance/replay_cone.py` reuses the existing scorer on those saved rows; it never launches transport or qualifies a numerical gate.
