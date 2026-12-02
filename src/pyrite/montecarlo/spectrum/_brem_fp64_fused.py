@@ -12,6 +12,7 @@ from functools import lru_cache
 
 import numpy as np
 
+from ..._backend import BACKEND
 from ._selection_share_batch import ShareBatchRefused, active_share_batch
 from ._selection_zero_share import zero_share_spectrum
 
@@ -561,7 +562,7 @@ def _score_share_pair(xp, comp, staged, extra, rows, photons, options, stats, co
         node_scale = 1.0e-27 * z * z / xp.maximum(grid, 1.0e-30)
         # Four FP64 planes of reduced-energy nodes per row.
         row_bytes = 4 * 8 * extra_ddcs.shape[2]
-        tile_size = min(stats["row_tile"], _SHARE_VALUE_BYTES // row_bytes)
+        tile_size = max(1, min(stats["row_tile"], _SHARE_VALUE_BYTES // row_bytes))
         for first in range(0, rows[0].size, tile_size):
             tile = tuple(a[first : first + tile_size] for a in rows)
             _launch_share_pair(
@@ -613,8 +614,6 @@ def _finite_domain(rows, photons, xp):
 
 
 def _try_share_pair(batch, xp, comp, staged, covers, rows, photons, options, stats):
-    from ..._backend import BACKEND
-
     try:
         extra = batch.candidate(
             comp, staged, covers, rows=rows, photons=photons, options=options, xp=xp
@@ -686,6 +685,9 @@ def try_fp64_spectrum(
         paired = _try_share_pair(batch, xp, comp, staged, covers, rows, photons, options, stats)
         if paired is not None:
             return paired
+    elif batch is not None:
+        # The band route returns one value per row, never a shell pair.
+        batch.disallow()
     # Compiler/launch errors propagate; caller owns retries.
     values = _score(xp, comp, staged, rows, photons, options, stats, q)
     if q is None:
