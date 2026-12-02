@@ -35,6 +35,7 @@ Instrumentation never changes a computed value.
 
 import os
 import re
+import threading
 import time
 from collections.abc import Callable, Iterable
 from contextlib import contextmanager
@@ -277,6 +278,8 @@ class PhaseRecorder:
     ``capacity`` ranges are recorded per resolve; further ranges still emit
     NVTX but are counted in ``dropped`` instead of allocating events.
     ``events`` is ``False`` when the backend has none (CPU, ROCm for now).
+    Only the thread that opened the recorder is recorded; ranges from other
+    threads (pipelined scorers) still emit NVTX, which is per thread.
     """
 
     capacity: int = 512
@@ -288,6 +291,7 @@ class PhaseRecorder:
     _pool: list = field(default_factory=list, repr=False)
     _rows: list = field(default_factory=list, repr=False)
     _stack: list = field(default_factory=list, repr=False)
+    _thread: int = field(default_factory=threading.get_ident, repr=False)
 
     def __post_init__(self):
         if self.capacity < 1:
@@ -299,6 +303,8 @@ class PhaseRecorder:
             self._pool = [self._tracer.event_pair() for _ in range(self.capacity)]
 
     def _open(self, name, kernel):
+        if threading.get_ident() != self._thread:
+            return None
         if kernel is not None:
             self.launches[kernel] = self.launches.get(kernel, 0) + 1
         index = len(self._rows)

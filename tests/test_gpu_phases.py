@@ -270,3 +270,16 @@ def test_capture_window_fails_loudly_without_named_kernel():
         gp.capture_window(score, reps=0, kernels=("fp64_band",))
     with pytest.raises(ValueError, match="kernel name"):
         gp.capture_window(score, reps=1, kernels=())
+
+
+def test_recorder_ignores_other_threads():
+    import threading
+
+    _install(_FakeCuda(ranges=False))
+    with gp.phase_timing() as recorder:
+        worker = threading.Thread(target=lambda: gp.phase("brems.row_tile").__enter__())
+        worker.start()
+        worker.join()
+        with gp.phase("brems.fused_kernel"):
+            pass
+    assert [r.name for r in recorder.resolve()] == ["brems.fused_kernel"]
