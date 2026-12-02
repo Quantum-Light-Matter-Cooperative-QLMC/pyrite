@@ -6,6 +6,24 @@ from ..._backend import BackendResourceError
 from .chunking import _RESOURCE_POLICY
 
 
+def _pipeline_host_ledger(*, resident_bytes: int, scorer_bytes: int):
+    """Create a run ledger from the existing host policy and measured baseline.
+
+    The fraction/reserve limit is a total policy budget; subtract the resident
+    baseline there, but not from live system/cgroup headroom (already net of
+    resident memory). The ledger samples that headroom at every admission.
+    Call only after shared runtime/table warmup and exclusive run admission.
+    """
+    from ..transport._host_reservations import HostReservationLedger
+
+    if resident_bytes < 0:
+        raise ValueError("resident host baseline must be nonnegative")
+    policy = _RESOURCE_POLICY
+    policy_bytes = int(policy.total_mem_mb * 1_000_000 * policy.host_fraction)
+    incremental = max(0, policy_bytes - policy.host_reserve_bytes - resident_bytes)
+    return HostReservationLedger(incremental, scorer_bytes)
+
+
 def _available_mem_mb():
     """Return available system memory in MB"""
     return _RESOURCE_POLICY.available_mem_mb()

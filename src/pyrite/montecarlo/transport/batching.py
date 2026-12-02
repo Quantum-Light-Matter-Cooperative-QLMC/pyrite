@@ -9,6 +9,7 @@ import numpy as np
 
 from ..._util.arrays import host_array
 from ..._util.env import env_value
+from ._host_array_claims import claimed_zeros, host_array_claims, transport_reservation_active
 from .continuation import (
     TransportContinuationConfig,
     _drive_continuation_rounds,
@@ -51,18 +52,18 @@ def pack_layer_tables(
     """
     n_layers = len(L_Zs)
     max_el = max(arr.size for arr in L_Zs)
-    Js = np.zeros((n_layers, max_el), dtype=np.float64)
-    Zs = np.zeros((n_layers, max_el), dtype=np.float64)
-    ks = np.zeros((n_layers, max_el), dtype=np.float64)
-    coeffs = np.zeros((n_layers, max_el), dtype=np.float64)
-    E_cross = np.zeros((n_layers, max_el), dtype=np.float64)
-    ncm3 = np.zeros((n_layers, max_el), dtype=np.float64)
-    sr_rate_numers = np.zeros((n_layers, max_el), dtype=np.float64)
-    mott_numers = np.zeros((n_layers, max_el), dtype=np.float64)
-    mott_denom1s = np.zeros((n_layers, max_el), dtype=np.float64)
-    mott_denom2s = np.zeros((n_layers, max_el), dtype=np.float64)
-    sr_joy_numers = np.zeros((n_layers, max_el), dtype=np.float64)
-    nel = np.zeros(n_layers, dtype=np.int32)
+    Js = claimed_zeros((n_layers, max_el), "packed transport layer table")
+    Zs = claimed_zeros((n_layers, max_el), "packed transport layer table")
+    ks = claimed_zeros((n_layers, max_el), "packed transport layer table")
+    coeffs = claimed_zeros((n_layers, max_el), "packed transport layer table")
+    E_cross = claimed_zeros((n_layers, max_el), "packed transport layer table")
+    ncm3 = claimed_zeros((n_layers, max_el), "packed transport layer table")
+    sr_rate_numers = claimed_zeros((n_layers, max_el), "packed transport layer table")
+    mott_numers = claimed_zeros((n_layers, max_el), "packed transport layer table")
+    mott_denom1s = claimed_zeros((n_layers, max_el), "packed transport layer table")
+    mott_denom2s = claimed_zeros((n_layers, max_el), "packed transport layer table")
+    sr_joy_numers = claimed_zeros((n_layers, max_el), "packed transport layer table")
+    nel = claimed_zeros(n_layers, "packed transport element counts", dtype=np.int32)
     for L in range(n_layers):
         n = L_Zs[L].size
         nel[L] = n
@@ -535,13 +536,12 @@ def _drive_per_electron_batches(
         sl = slice(e, e + m)
         # The core mutates these arrays in place. Counter-addressed streams make
         # restoring this snapshot sufficient for an exact capacity replay.
-        snap = (d_pos[sl].copy(), d_dirs[sl].copy(), d_E[sl].copy(), d_clock[sl].copy())
+        snap = _batch_replay_snapshot(xp, d_pos[sl], d_dirs[sl], d_E[sl], d_clock[sl])
 
         while True:
             _nsys_push("pyrite.transport.scratch")
             scratch = _alloc_batch_scratch(xp, m, cap, midpoint, inelastic, radiative, secondaries)
-            seg_count = xp.zeros(m, dtype=xp.int64)
-            exit_code = xp.zeros(m, dtype=xp.int8)
+            seg_count, exit_code = _batch_status_vectors(xp, m)
             _nsys_pop()
             _nsys_push("pyrite.transport.launch")
             core(
@@ -572,7 +572,7 @@ def _drive_per_electron_batches(
         if nseg + total > max_segments:
             raise RuntimeError("segment buffer exhausted")
         _nsys_push("pyrite.transport.compact")
-        keep = xp.arange(cap)[None, :] < seg_count[:, None]
+        keep = _batch_compaction_mask(xp, cap, seg_count)
         s_dir, s_mid, s_len, s_E, s_t0, s_id, s_lay = scratch[:7]
         slots = (
             s_dir.reshape(m, cap, 3),
@@ -593,20 +593,16 @@ def _drive_per_electron_batches(
                 tuple(a[keep] if a is not None else b for a, b in zip(slots, scratch, strict=False))
             )
         else:
-            admit_batch_download(out_bufs, slots, nseg, total)
-            dst = slice(nseg, nseg + total)
-            for buf, a in zip(out_bufs, slots, strict=True):
-                if a is not None:
-                    buf[dst] = to_host(a[keep])
+            _download_compacted_batch(xp, out_bufs, slots, keep, nseg, total, to_host)
         nseg += total
         _nsys_pop()
 
         _nsys_push("pyrite.transport.exitcodes")
-        n_back += int((exit_code == EXIT_BACKSCATTERED).sum())
-        n_trans += int((exit_code == EXIT_TRANSMITTED).sum())
-        n_side += int((exit_code == EXIT_SIDE).sum())
-        n_cutoff += int((exit_code == EXIT_CUTOFF_STOPPED).sum())
-        n_step_limited += int((exit_code == EXIT_STEP_LIMITED).sum())
+        n_back += _batch_exit_count(xp, exit_code, EXIT_BACKSCATTERED)
+        n_trans += _batch_exit_count(xp, exit_code, EXIT_TRANSMITTED)
+        n_side += _batch_exit_count(xp, exit_code, EXIT_SIDE)
+        n_cutoff += _batch_exit_count(xp, exit_code, EXIT_CUTOFF_STOPPED)
+        n_step_limited += _batch_exit_count(xp, exit_code, EXIT_STEP_LIMITED)
         _nsys_pop()
         e += m
         if seen_max > 0:
@@ -998,17 +994,85 @@ def _optional_core_args(inelastic_args, radiative_args, split_args):
     return () if inelastic_args is None else (inelastic_args,)
 
 
+def _batch_replay_snapshot(xp, *arrays):
+    """Preclaim the complete replay state; sliced snapshots retain their bases."""
+    if xp is not np or not transport_reservation_active():
+        return tuple(a.copy() for a in arrays)
+    size = sum(int(a.nbytes) for a in arrays)
+    with host_array_claims(size, "transport batch replay snapshot") as track:
+        return tuple(track(a.copy()) for a in arrays)
+
+
+def _batch_status_vectors(xp, m):
+    """Charge the count and exit vectors, including overlapping capacity retries."""
+    if xp is not np or not transport_reservation_active():
+        return xp.zeros(m, dtype=xp.int64), xp.zeros(m, dtype=xp.int8)
+    with host_array_claims(9 * m, "transport batch status") as track:
+        return track(np.zeros(m, dtype=np.int64)), track(np.zeros(m, dtype=np.int8))
+
+
+def _batch_compaction_mask(xp, cap, seg_count):
+    """Account for the broadcast axis and the owning boolean mask separately."""
+    if xp is not np or not transport_reservation_active():
+        return xp.arange(cap)[None, :] < seg_count[:, None]
+    with host_array_claims(cap * np.dtype(np.intp).itemsize, "transport compaction axis") as track:
+        axis = track(np.arange(cap, dtype=np.intp))
+    with host_array_claims(cap * int(seg_count.size), "transport compaction mask") as track:
+        return track(axis[None, :] < seg_count[:, None])
+
+
+def _batch_exit_count(xp, exit_code, code):
+    """Count one exit class, holding its temporary mask until the reduction ends."""
+    if xp is not np or not transport_reservation_active():
+        return int((exit_code == code).sum())
+    with host_array_claims(int(exit_code.size), "transport exit count mask") as track:
+        mask = track(exit_code == code)
+        return int(mask.sum())
+
+
+def _download_compacted_batch(xp, out_bufs, slots, keep, nseg, total, to_host):
+    """Admit the destination and copy enabled compacted columns to host."""
+    admit_batch_download(out_bufs, slots, nseg, total)
+    dst = slice(nseg, nseg + total)
+    for buf, a in zip(out_bufs, slots, strict=True):
+        if a is not None:
+            if xp is np and transport_reservation_active():
+                _copy_compacted_host_rows(buf, dst, a, keep, total)
+            else:
+                buf[dst] = to_host(a[keep])
+
+
+def _copy_compacted_host_rows(buf, dst, rows, keep, total):
+    """Charge the temporary CPU compacted column until its last reference dies."""
+    size = total * rows.dtype.itemsize * int(np.prod(rows.shape[2:]))
+    with host_array_claims(size, "transport compacted host column") as track:
+        compact = track(rows[keep])
+        buf[dst] = compact
+
+
 def _alloc_batch_scratch(xp, m, cap, midpoint, inelastic, radiative, secondaries=None):
     """Every scratch column of the enabled schema, in core argument order."""
-    scratch = _alloc_scratch(xp, m, cap, midpoint)
+    if xp is not np or not transport_reservation_active():
+        return _scratch_columns(xp, m, cap, midpoint, inelastic, radiative, secondaries)
+    size = m * cap * _scratch_row_bytes(midpoint, inelastic, radiative, secondaries)
+    with host_array_claims(size, "per-electron host batch scratch") as track:
+
+        def empty(shape, dtype):
+            return track(np.empty(shape, dtype=dtype))
+
+        return _scratch_columns(xp, m, cap, midpoint, inelastic, radiative, secondaries, empty)
+
+
+def _scratch_columns(xp, m, cap, midpoint, inelastic, radiative, secondaries, empty=None):
+    scratch = _alloc_scratch(xp, m, cap, midpoint, empty=empty)
     if inelastic:
-        scratch += _alloc_hard_scratch(xp, m, cap, secondaries)
+        scratch += _alloc_hard_scratch(xp, m, cap, secondaries, empty=empty)
     if radiative:
-        scratch += _alloc_hard_scratch(xp, m, cap)
+        scratch += _alloc_hard_scratch(xp, m, cap, empty=empty)
     return scratch
 
 
-def _alloc_hard_scratch(xp, m, cap, secondaries=None):
+def _alloc_hard_scratch(xp, m, cap, secondaries=None, *, empty=None):
     """Hard-event row columns (float64 value, int16 code) for one batch.
 
     The shell soft/hard and coupled radiative modes each append one pair. Both
@@ -1017,14 +1081,16 @@ def _alloc_hard_scratch(xp, m, cap, secondaries=None):
     None) adds the ``(n, 3)`` secondary-direction column, with zero rows unless
     secondaries are transported.
     """
+    if empty is None:
+        empty = xp.empty
     n = m * cap
-    out = (xp.empty(n, dtype=xp.float64), xp.empty(n, dtype=xp.int16))
+    out = (empty(n, dtype=xp.float64), empty(n, dtype=xp.int16))
     if secondaries is not None:
-        out += (xp.empty((n if secondaries else 0, 3), dtype=xp.float64),)
+        out += (empty((n if secondaries else 0, 3), dtype=xp.float64),)
     return out
 
 
-def _alloc_scratch(xp, m, cap, midpoint=False):
+def _alloc_scratch(xp, m, cap, midpoint=False, *, empty=None):
     """Slot buffers for one batch, in the segment field order.
 
     The five flight end-state/identity/event buffers exist only under the
@@ -1032,19 +1098,21 @@ def _alloc_scratch(xp, m, cap, midpoint=False):
     signature stays fixed while the frozen row schema stays exactly seven fields
     wide.
     """
+    if empty is None:
+        empty = xp.empty
     n = m * cap
     n_end = n if midpoint else 0
     return (
-        xp.empty((n, 3), dtype=xp.float64),
-        xp.empty((n, 3), dtype=xp.float64),
-        xp.empty(n, dtype=xp.float64),
-        xp.empty(n, dtype=xp.float64),
-        xp.empty(n, dtype=xp.float64),
-        xp.empty(n, dtype=xp.int64),
-        xp.empty(n, dtype=xp.int16),
-        xp.empty(n_end, dtype=xp.float64),
-        xp.empty(n_end, dtype=xp.float64),
-        xp.empty(n_end, dtype=xp.int64),
-        xp.empty(n_end, dtype=xp.int64),
-        xp.empty(n_end, dtype=xp.int8),
+        empty((n, 3), dtype=xp.float64),
+        empty((n, 3), dtype=xp.float64),
+        empty(n, dtype=xp.float64),
+        empty(n, dtype=xp.float64),
+        empty(n, dtype=xp.float64),
+        empty(n, dtype=xp.int64),
+        empty(n, dtype=xp.int16),
+        empty(n_end, dtype=xp.float64),
+        empty(n_end, dtype=xp.float64),
+        empty(n_end, dtype=xp.int64),
+        empty(n_end, dtype=xp.int64),
+        empty(n_end, dtype=xp.int8),
     )

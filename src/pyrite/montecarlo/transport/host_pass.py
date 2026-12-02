@@ -16,6 +16,12 @@ import numpy as np
 
 from ..._numerics import DEFAULT_RADIATIVE_CUTOFF_EV
 from ..geometry import validate_transverse_dimensions
+from ._host_array_claims import (
+    copy_host_array,
+    gather_host_vector,
+    midpoint_host_energy,
+    zero_host_vector,
+)
 from .arguments import TransportInputs, resolve_cutoffs_by_electron, resolve_layers_and_elastic
 from .batching import (
     _flight_diagnostic_summary,
@@ -298,7 +304,7 @@ def _run_validated_pass(p, launch, electron_start, c):
         sec_on,
         inelastic_args,
         straggle_on,
-        np.zeros(p.Ne) if straggle_on else np.zeros(0),
+        zero_host_vector(p.Ne if straggle_on else 0, "transport straggling loss"),
         block_keys if straggle_on else np.zeros(1, dtype=np.uint64),
         stragg_layer_tables,
     )
@@ -539,7 +545,7 @@ def _sample_entry(p, c, stack, launch, electron_start):
     # same unit as the radiation interaction time t_L. Recorded at each segment's
     # START so a segment carries (depth, energy, age) -- consumed by the
     # penetration / electron-lifetime plots (-> fs via c = 2997.92 Ang/fs).
-    clock = np.zeros(p.Ne)
+    clock = zero_host_vector(p.Ne, "transport entry clock")
     # per-electron bunch arrival [Ang, c=1], SEPARATE from the relative-age clock
     # (t_abs = t_ang + t0_ang); None/None -> all-zero point bunch, bit-for-bit.
     t0_electron = _sample_bunch_offsets(
@@ -558,7 +564,9 @@ def _sample_entry(p, c, stack, launch, electron_start):
     # finite footprint.
     entry = _Entry(
         pos, dirs, E_keV, alive, clock, n_missed, t0_electron, beam_entry,
-        pos.copy(), dirs.copy(), E_keV.copy(),
+        copy_host_array(pos, "initial position snapshot"),
+        copy_host_array(dirs, "initial direction snapshot"),
+        copy_host_array(E_keV, "initial energy snapshot"),
     )  # fmt: skip
     return entry, table_lo, table_hi, shell_tables, stopping, radiative_args
 
@@ -1061,8 +1069,10 @@ def _assemble_result(t, o):
     t0_by_electron = t0_electron if seg_xp is np else seg_xp.asarray(t0_electron)
     if seg_xp is np:
         admit_host_allocation(int(elec_id.size) * 8, "trajectory time-offset gather")
-    t0_ang = t0_by_electron[elec_id] if elec_id.size else seg_xp.empty(0, dtype=float)
-    vacuum_t0_ang = t0_electron[vacuum_elec_id] if vacuum_elec_id.size else np.empty(0, dtype=float)
+        t0_ang = gather_host_vector(t0_by_electron, elec_id, "trajectory time-offset gather")
+    else:
+        t0_ang = t0_by_electron[elec_id] if elec_id.size else seg_xp.empty(0, dtype=float)
+    vacuum_t0_ang = gather_host_vector(t0_electron, vacuum_elec_id, "vacuum time-offset gather")
     _nsys_pop()
 
     result = {
@@ -1072,7 +1082,7 @@ def _assemble_result(t, o):
         "initial_r_ang": e.initial_r_ang,
         "initial_v_hat": e.initial_v_hat,
         "initial_E_keV": e.initial_E_keV,
-        "initial_t0_ang": t0_electron.copy(),
+        "initial_t0_ang": copy_host_array(t0_electron, "initial time-offset snapshot"),
         "r_mid": rows["seg_mid"],
         "v_hat": rows["seg_dir"],
         "L_ang": rows["seg_len"],
@@ -1138,7 +1148,9 @@ def _add_optional_fields(t, o, rows, result):
         # The explicit RK2 stopping update itself uses (E_start + E_pred)/2.
         if o.seg_xp is np:
             admit_host_allocation(2 * int(E_end.nbytes), "representative-energy temporary/output")
-        result["E_repr_keV"] = 0.5 * (rows["seg_E"] + E_end)
+            result["E_repr_keV"] = midpoint_host_energy(rows["seg_E"], E_end)
+        else:
+            result["E_repr_keV"] = 0.5 * (rows["seg_E"] + E_end)
         # `(electron_id, flight_id)` is the stable physical key; `substep_id`
         # indexes numerical rows inside one flight and is integration detail.
         result["flight_id"] = rows["seg_flight"]

@@ -1,0 +1,266 @@
+"""Allocation claims for replay bookkeeping and final host output arrays."""
+
+import gc
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from pyrite.montecarlo.transport import batching, host_memory
+from pyrite.montecarlo.transport._host_array_claims import (
+    copy_host_array,
+    gather_host_vector,
+    midpoint_host_energy,
+    transport_reservation_scope,
+    zero_host_vector,
+)
+from pyrite.montecarlo.transport._host_reservations import (
+    HostReservationLedger,
+    ReservationInvariantError,
+)
+
+
+@pytest.fixture
+def ledger():
+    return HostReservationLedger(100_000, 0, headroom=lambda: 100_000)
+
+
+def test_replay_snapshot_tracks_all_base_storage(ledger):
+    token = ledger.reserve(256, "replay")
+    pos = np.arange(12, dtype=np.float64).reshape(4, 3)
+    energy = np.arange(4, dtype=np.float64)
+    with transport_reservation_scope(token):
+        snapshot = batching._batch_replay_snapshot(np, pos, energy)
+        size = pos.nbytes + energy.nbytes
+        assert ledger.snapshot().claimed_bytes == size
+        assert not np.shares_memory(snapshot[0], pos)
+        retained = tuple(a[:1] for a in snapshot)
+        del snapshot
+        pos.fill(-1)
+        assert np.array_equal(retained[0], [[0, 1, 2]])
+        assert ledger.snapshot().claimed_bytes == size
+        del retained
+    assert ledger.snapshot().claimed_bytes == 0
+    token.release()
+    ledger.close()
+
+
+def test_status_vectors_overlap_during_retry(ledger):
+    token = ledger.reserve(100, "status")
+    with transport_reservation_scope(token):
+        first = batching._batch_status_vectors(np, 4)
+        second = batching._batch_status_vectors(np, 2)
+        assert ledger.snapshot().claimed_bytes == 54
+        assert all(not a.any() for a in first + second)
+        assert first[0].dtype == np.int64 and first[1].dtype == np.int8
+        del first
+        assert ledger.snapshot().claimed_bytes == 18
+        del second
+    token.release()
+    ledger.close()
+
+
+def test_compaction_mask_axis_peak_and_mask_lifetime(ledger):
+    cap = 5
+    counts = np.array([0, 2, 5], dtype=np.int64)
+    token = ledger.reserve(100, "compaction")
+    with transport_reservation_scope(token):
+        mask = batching._batch_compaction_mask(np, cap, counts)
+        assert np.array_equal(mask, np.arange(cap)[None, :] < counts[:, None])
+        assert ledger.snapshot().claimed_bytes == 15
+        assert ledger.snapshot().peak_claimed_bytes == 15 + cap * np.dtype(np.intp).itemsize
+    with pytest.raises(ReservationInvariantError, match="live allocation"):
+        token.release()
+    del mask
+    token.release()
+    ledger.close()
+
+
+def test_mask_refuses_before_broadcast_allocation(ledger):
+    cap = 5
+    counts = np.array([1, 2, 5], dtype=np.int64)
+    token = ledger.reserve(cap * np.dtype(np.intp).itemsize + 14, "compaction")
+    with transport_reservation_scope(token):
+        with pytest.raises(host_memory.HostMemoryResourceError, match="compaction mask") as error:
+            batching._batch_compaction_mask(np, cap, counts)
+        assert error.value.required_bytes == 15
+        # The axis is still owned by the failed frame.
+        assert ledger.snapshot().claimed_bytes == cap * np.dtype(np.intp).itemsize
+        del error
+        gc.collect()
+    assert ledger.snapshot().claimed_bytes == 0
+    token.release()
+    ledger.close()
+
+
+def test_exit_counts_release_mask_after_reduction(ledger):
+    codes = np.array([0, 1, 1, 2, 3], dtype=np.int8)
+    token = ledger.reserve(5, "exit")
+    with transport_reservation_scope(token):
+        for code in range(5):
+            assert batching._batch_exit_count(np, codes, code) == int((codes == code).sum())
+            assert ledger.snapshot().claimed_bytes == 0
+    assert ledger.snapshot().peak_claimed_bytes == codes.size
+    token.release()
+    ledger.close()
+
+
+def test_assembly_copy_gather_and_zeros_follow_payload(ledger):
+    token = ledger.reserve(200, "assembly")
+    original = np.array([0.25, 1.5, -0.5], dtype=np.float64)
+    with transport_reservation_scope(token):
+        copied = copy_host_array(original[::-1], "snapshot")
+        gathered = gather_host_vector(original, np.array([2, 0, 2, 1]), "gather")
+        zeros = zero_host_vector(3, "clock")
+        empty = gather_host_vector(original, np.empty(0, dtype=np.int64), "empty")
+        assert ledger.snapshot().claimed_bytes == 24 + 32 + 24
+        assert np.array_equal(copied, original[::-1])
+        assert not np.shares_memory(copied, original)
+        assert np.array_equal(gathered, [-0.5, 0.25, -0.5, 1.5])
+        assert not zeros.any() and empty.size == 0
+        del empty, copied, zeros
+    assert ledger.snapshot().claimed_bytes == 32
+    del gathered
+    token.release()
+    ledger.close()
+
+
+def test_midpoint_arithmetic_and_temporary_peak(ledger):
+    start = np.array([30.0, 1e-100, -0.0, 7.125])
+    end = np.array([29.99, 2e-100, -0.0, 2.25])
+    token = ledger.reserve(2 * start.nbytes, "midpoint")
+    with transport_reservation_scope(token):
+        out = midpoint_host_energy(start, end)
+        assert out.tobytes() == (0.5 * (start + end)).tobytes()
+        assert ledger.snapshot().claimed_bytes == out.nbytes
+        assert ledger.snapshot().peak_claimed_bytes == 2 * out.nbytes
+    del out
+    token.release()
+    ledger.close()
+
+
+def test_midpoint_output_refusal_holds_sum_until_traceback_dies(ledger):
+    start = np.ones(4)
+    token = ledger.reserve(63, "midpoint")
+    with transport_reservation_scope(token):
+        with pytest.raises(
+            host_memory.HostMemoryResourceError, match="representative-energy output"
+        ) as error:
+            midpoint_host_energy(start, start)
+        assert ledger.snapshot().claimed_bytes == 32
+        del error
+        gc.collect()
+    assert ledger.snapshot().claimed_bytes == 0
+    token.release()
+    ledger.close()
+
+
+def test_legacy_paths_do_not_claim_or_change_values(ledger):
+    vals = np.arange(5, dtype=float)
+    indices = np.array([4, 0, 2])
+    assert np.array_equal(copy_host_array(vals, "copy"), vals)
+    assert np.array_equal(gather_host_vector(vals, indices, "gather"), vals[indices])
+    assert np.array_equal(midpoint_host_energy(vals, vals), vals)
+    assert np.array_equal(zero_host_vector(5, "zeros"), np.zeros(5))
+    assert np.array_equal(
+        batching._batch_compaction_mask(np, 5, indices), np.arange(5)[None, :] < indices[:, None]
+    )
+    assert ledger.snapshot().peak_claimed_bytes == 0
+    ledger.close()
+
+
+def test_zero_vector_refuses_before_allocation(ledger, monkeypatch):
+    token = ledger.reserve(15, "clock")
+
+    def unexpected(*args, **kwargs):
+        pytest.fail("allocation happened before admission")
+
+    with transport_reservation_scope(token):
+        with monkeypatch.context() as patch:
+            patch.setattr(np, "zeros", unexpected)
+            with pytest.raises(host_memory.HostMemoryResourceError, match="clock"):
+                zero_host_vector(2, "clock")
+    token.release()
+    ledger.close()
+
+
+def _replay_fixture():
+    """Real batch loop, deterministic core requiring two rows per electron."""
+    pos = np.zeros((3, 3))
+    dirs = np.zeros((3, 3))
+    energy = np.full(3, 30.0)
+    clock = np.zeros(3)
+    calls = []
+    progress = []
+    specs = {
+        "dir": ((3,), np.float64),
+        "mid": ((3,), np.float64),
+        "length": ((), np.float64),
+        "energy": ((), np.float64),
+        "time": ((), np.float64),
+        "id": ((), np.int64),
+        "layer": ((), np.int16),
+    }
+    owner = host_memory.GrowingHostRows(specs)
+    columns = tuple(owner.column(name) for name in specs)
+
+    def core(launch, scratch, status, straggling):
+        e, m, cap, _ = launch
+        calls.append((e, m, cap))
+        counts, exits = status
+        pos[e : e + m] += 1  # must be restored on the first capacity replay
+        counts.fill(2)
+        exits.fill(batching.EXIT_TRANSMITTED)
+        if cap < 2:
+            return
+        for electron in range(m):
+            rows = slice(electron * cap, electron * cap + 2)
+            for j, column in enumerate(scratch[:7]):
+                column[rows] = 10 * (e + electron) + j
+
+    config = SimpleNamespace(
+        seg_capacity=1,
+        scratch_budget_bytes=10_000,
+        capacity_headroom=1.0,
+        max_batch=2,
+        probe_electrons=0,
+    )
+    stats = batching._drive_per_electron_batches(
+        core,
+        (),
+        np,
+        3,
+        6,
+        0,
+        np.arange(3, dtype=np.uint64),
+        pos,
+        dirs,
+        energy,
+        clock,
+        np.empty(0),
+        (),
+        columns,
+        lambda a: a,
+        config,
+        False,
+        on_batch=lambda done, total: progress.append((done, total)),
+    )
+    assert calls == [(0, 2, 1), (0, 2, 2), (2, 1, 2)]
+    assert progress == [(2, 3), (3, 3)]
+    assert np.all(pos == 1)
+    assert stats[:6] == (6, 0, 3, 0, 0, 0)
+    return tuple(col[:6] for col in columns)
+
+
+def test_real_batch_loop_replay_and_retained_output_accounting(ledger, monkeypatch):
+    monkeypatch.setattr(host_memory, "host_headroom_bytes", lambda: 100_000)
+    reference = _replay_fixture()
+    token = ledger.reserve(10_000, "batch driver")
+    with transport_reservation_scope(token):
+        payload = _replay_fixture()
+        assert all(np.array_equal(a, b) for a, b in zip(reference, payload, strict=True))
+        assert ledger.snapshot().claimed_bytes == 6 * batching._scratch_row_bytes()
+        assert ledger.snapshot().peak_claimed_bytes > ledger.snapshot().claimed_bytes
+    del payload
+    token.release()
+    ledger.close()

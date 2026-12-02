@@ -1060,19 +1060,27 @@ class _RowStager:
         self._events = [None] * _STAGE_DEPTH
 
     def __call__(self, a):
+        from ...transport._scorer_host_claims import charge_scorer_host_staging
+
+        if isinstance(a, np.ndarray) and not a.flags.c_contiguous:
+            charge_scorer_host_staging(int(a.nbytes), "row staging contiguous copy")
         if (
             not hasattr(xp, "cuda")
             or REAL is not xp.float32
             or not isinstance(a, np.ndarray)
             or a.size == 0
         ):
+            if hasattr(xp, "cuda") and isinstance(a, np.ndarray):
+                charge_scorer_host_staging(int(a.nbytes), "pageable row upload allowance")
             return xp.asarray(a, dtype=REAL) if a.dtype.kind == "f" else xp.asarray(a)
         if a.dtype.kind == "f" and a.dtype != np.float64:
+            charge_scorer_host_staging(int(a.nbytes), "pageable row upload allowance")
             return xp.asarray(a, dtype=REAL)
         cast = a.dtype == np.float64
         flat = np.ascontiguousarray(a).reshape(-1)
         out = xp.empty(flat.size, xp.float32 if cast else a.dtype)
         if flat.nbytes <= _STAGE_CHUNK_BYTES:
+            charge_scorer_host_staging(int(flat.nbytes), "pageable row upload allowance")
             if cast:
                 _f64_to_f32_kernel()(xp.asarray(flat), out)
             else:
@@ -1085,6 +1093,9 @@ class _RowStager:
         """Push ``src`` bytes through the ring into ``out`` (cast if float64)."""
         host, dev = self._host, self._dev
         if host is None or dev is None:
+            from ...transport._scorer_host_claims import charge_scorer_host_staging
+
+            charge_scorer_host_staging(_STAGE_DEPTH * _STAGE_CHUNK_BYTES, "pinned row upload ring")
             host = [
                 np.frombuffer(
                     xp.cuda.PinnedMemoryPointer(xp.cuda.PinnedMemory(_STAGE_CHUNK_BYTES), 0),

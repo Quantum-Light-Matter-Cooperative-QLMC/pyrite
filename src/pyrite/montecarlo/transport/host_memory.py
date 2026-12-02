@@ -208,6 +208,9 @@ class GrowingHostRows:
     """
 
     def __init__(self, specs: dict[str, tuple[tuple[int, ...], Any]]):
+        from ._host_array_claims import active_transport_reservation
+
+        self._reservation = active_transport_reservation()
         self.specs = specs
         self.capacity = 0
         self.arrays = {
@@ -218,6 +221,9 @@ class GrowingHostRows:
         return _GrowingColumn(self, name)
 
     def reserve(self, rows: int) -> None:
+        from ._host_array_claims import host_array_claims, require_transport_reservation
+
+        require_transport_reservation(self._reservation)
         if rows <= self.capacity:
             return
         capacity = max(int(rows), self.capacity + max(1, self.capacity // 2))
@@ -227,14 +233,16 @@ class GrowingHostRows:
         )
         # All old arrays and staged rounds are *still live* while new buffers
         # are allocated and copied. Charge their entire replacement payload.
-        admit_host_allocation(new_bytes, "retained transport output grow/assembly")
+        phase = "retained transport output grow/assembly"
+        admit_host_allocation(new_bytes, phase)
         arrays = {}
         try:
-            for name, (tail, dtype) in self.specs.items():
-                new = np.empty((capacity, *tail), dtype=dtype)
-                if self.capacity:
-                    new[: self.capacity] = self.arrays[name]
-                arrays[name] = new
+            with host_array_claims(new_bytes, phase) as track:
+                for name, (tail, dtype) in self.specs.items():
+                    new = track(np.empty((capacity, *tail), dtype=dtype))
+                    if self.capacity:
+                        new[: self.capacity] = self.arrays[name]
+                    arrays[name] = new
         except MemoryError as error:
             # Do not replay the same impossible allocation. Any staged arrays
             # are dropped as the local mapping goes out of scope.
