@@ -209,11 +209,12 @@ tool, keeps the native reports and writes a normalized `report.json`
 
 ```bash
 pyrite-dev performance doctor --probe          # tools, versions, counter permission
-pyrite-dev performance capture brems_w1mev --ncu --kernel '^brems_' \
-    --launch-count 8 --telemetry -R --target qlmc -- checks/<frozen_benchmark>.py ARGS
+pyrite-dev performance capture brems_w1mev_band --ncu --kernel '^fp64_band$' \
+    --launch-count 10 --telemetry --env PYRITE_GPU_PHASES=1 --env PYRITE_FP64=1 -R \
+    -- checks/gpu_phases_1623.py capture band tungsten 1000 1e7 brems_w1mev_band.capture.json
 # After the job finishes:
-pyrite remote performance pull brems_w1mev
-pyrite-dev performance report pyrite-output/performance/brems_w1mev/<job>/brems_w1mev.gpu-report.json
+pyrite remote performance pull brems_w1mev_band
+pyrite-dev performance report pyrite-output/performance/brems_w1mev_band/<job>/brems_w1mev_band.gpu-report.json
 pyrite-dev performance compare BASE_REPORT CANDIDATE_REPORT
 ```
 
