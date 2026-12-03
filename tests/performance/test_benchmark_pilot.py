@@ -1,0 +1,83 @@
+"""Check deterministic #1661 plans and fail-closed shard resume."""
+
+import json
+import runpy
+from pathlib import Path
+
+import pytest
+
+HARNESS = Path(__file__).resolve().parents[2] / "checks/geant4_performance"
+PILOT = runpy.run_path(str(HARNESS / "benchmark_pilot.py"))
+
+
+def test_pilot_uses_bounded_populations_and_unique_seeds(tmp_path):
+    freeze = PILOT["freeze"]
+    arms = [
+        ("pyrite-cpu", "cpu", None),
+        ("geant4", "cpu", "b" * 64),
+        ("pyrite-cuda", "a100-40", None),
+        ("pyrite-cuda", "a100-80", None),
+        ("pyrite-cuda", "h200", None),
+    ]
+    plans = [freeze(arm, device, "a" * 40, str(tmp_path), g4) for arm, device, g4 in arms]
+    seeds = [task["seed"] for plan in plans for task in plan["tasks"]]
+    assert len(set(seeds)) == 15
+    for plan in plans:
+        arm = plan["arm"]
+        assert plan["resources"]["minutes"] == 10
+        assert plan["resources"]["concurrency"] == 1
+        assert plan["resources"]["gpus"] == (arm == "pyrite-cuda")
+        assert [task["histories"] for task in plan["tasks"]] == [
+            1000 if arm == "geant4" else 256
+        ] * 3
+    with pytest.raises(ValueError, match="specific GPU"):
+        freeze("pyrite-cuda", "cpu", "a" * 40, str(tmp_path))
+
+
+def test_completed_shard_is_preserved_and_corruption_refuses_resume(tmp_path):
+    plan = PILOT["freeze"]("pyrite-cpu", "cpu", "a" * 40, str(tmp_path))
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(PILOT["encode"](plan))
+    assert PILOT["load"](plan_path) == plan
+    assert "--array=0%1" in PILOT["dry_run"](plan_path, plan, indices=[0])
+
+    task = plan["tasks"][0]
+    digest = PILOT["digest"]
+    shard = PILOT["output_root"](plan, plan_path) / task["id"]
+    shard.mkdir(parents=True)
+    scores = shard / "sample.npz"
+    scores.write_bytes(b"retained scores")
+    (shard / "preflight.json").write_text("{}")
+    (shard / "sample.json").write_text(
+        json.dumps(
+            dict(
+                engine=plan["arm"],
+                scene={"id": task["scene"]},
+                seed=task["seed"],
+                histories=task["histories"],
+                warmup_histories=task["warmup_histories"],
+                purpose="accuracy-only",
+                observables={"terminal": {"n": task["histories"]}},
+                raw_scores_sha256=digest(scores),
+            )
+        )
+    )
+    files = {path.name: digest(path) for path in shard.iterdir()}
+    (shard / "receipt.json").write_text(
+        PILOT["encode"](dict(plan_sha256=digest(plan_path), shard=task["id"], files=files))
+    )
+
+    assert PILOT["pending"](plan, plan_path, range(3)) == [1, 2]
+    assert PILOT["dry_run"](plan_path, plan, indices=[0]) == []
+    assert "--array=1,2%1" in PILOT["dry_run"](plan_path, plan, indices=range(3))
+    scores.write_bytes(b"tampered scores")
+    with pytest.raises(ValueError, match="checksum mismatch"):
+        PILOT["pending"](plan, plan_path, range(3))
+
+
+def test_unexpected_affinity_refuses_execution(monkeypatch, tmp_path):
+    plan = PILOT["freeze"]("pyrite-cpu", "cpu", "a" * 40, str(tmp_path))
+    monkeypatch.setenv("SLURM_CPUS_PER_TASK", "1")
+    monkeypatch.setattr("os.sched_getaffinity", lambda _: {3, 4})
+    with pytest.raises(ValueError, match="CPU affinity"):
+        PILOT["hardware_evidence"](plan)
