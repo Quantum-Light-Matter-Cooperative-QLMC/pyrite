@@ -10,6 +10,12 @@ import logging
 import numpy as np
 
 from ...materials._transport_data import TRANSPORT_ELEMENTS
+from ._thread_table_pins import (
+    freeze_thread_table,
+    lookup_thread_table,
+    remember_thread_table,
+    thread_tables_active,
+)
 from .atomic_electrons import (
     atomic_electron_xi,
     elastic_rate_scale,
@@ -40,6 +46,27 @@ def build_layer_tables(
 
     Validation: inelastic-angular-deflection
     """
+    args = (layers, elastic_model, elastic_tables, atomic_electron_deflection, hard_cutoff_eV)
+    if not thread_tables_active():
+        return _build_layer_tables(*args)
+    # The packing below uses layer compositions, never their geometric bounds.
+    key = (
+        tuple(tuple(tuple(row) for row in composition) for _, _, composition in layers),
+        elastic_model,
+        atomic_electron_deflection,
+        hard_cutoff_eV,
+    )
+    pinned = lookup_thread_table("packed elastic", key)
+    if pinned is not None:
+        return pinned
+    return remember_thread_table(
+        "packed elastic", key, _build_layer_tables(*args), freeze_thread_table
+    )
+
+
+def _build_layer_tables(
+    layers, elastic_model, elastic_tables, atomic_electron_deflection, hard_cutoff_eV
+):
     atomic_electrons = validate_atomic_electron_deflection(atomic_electron_deflection)
     if atomic_electrons and hard_cutoff_eV is not None and elastic_model != "elsepa":
         raise ValueError(

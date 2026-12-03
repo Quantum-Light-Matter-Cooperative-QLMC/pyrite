@@ -71,7 +71,11 @@ def _sample_bunch_offsets(
 
     Validation: longitudinal-bunch-sampling
     """
+    from ._host_array_claims import claimed_zeros, require_supported_host_allocation
+
+    # Each non-point branch refuses before allocating under a task reservation.
     if longitudinal_distribution is not None:
+        require_supported_host_allocation(True, "non-point longitudinal beam")
         if bunch_length_fs is not None or long_offsets_fs is not None or long_shape != "gaussian":
             raise ValueError("longitudinal_distribution is incompatible with legacy bunch fields")
         kind = longitudinal_distribution.get("kind")
@@ -121,6 +125,7 @@ def _sample_bunch_offsets(
             raise ValueError(f"unknown resolved longitudinal kind {kind!r}")
         dt = dt * C_ANG_PER_FS
     elif long_offsets_fs is not None:
+        require_supported_host_allocation(True, "non-point longitudinal beam")
         dt = np.asarray(long_offsets_fs, dtype=float)
         if dt.ndim != 1:
             raise ValueError("long_offsets_fs must be one-dimensional")
@@ -133,6 +138,7 @@ def _sample_bunch_offsets(
             raise ValueError("long_offsets_fs must contain only finite values")
         dt = dt * C_ANG_PER_FS
     elif bunch_length_fs is not None:
+        require_supported_host_allocation(True, "non-point longitudinal beam")
         sigma_fs = float(bunch_length_fs)
         if not np.isfinite(sigma_fs) or sigma_fs < 0.0:
             raise ValueError("bunch_length_fs must be finite and non-negative")
@@ -149,7 +155,7 @@ def _sample_bunch_offsets(
                 f"long_offsets_fs), got {long_shape!r}"
             )
     else:
-        return np.zeros(Ne)
+        return claimed_zeros(Ne, "point bunch offsets")
     return dt - dt.mean()  # center on the bunch centroid (t=0 == centroid)
 
 
@@ -238,11 +244,40 @@ def stream_keys(seed, Ne, *, start=0):
     integer casts in device code, and so both cores provably address the same
     streams.
     """
+    from ._host_array_claims import transport_reservation_active
+
     start = int(start)
     if start < 0 or Ne < 0:
         raise ValueError("stream_keys needs a non-negative start and count")
+    if transport_reservation_active():
+        return _reserved_stream_keys(seed, Ne, start)
     e = np.arange(start, start + Ne, dtype=np.uint64)
     return _splitmix64_array(np.uint64(seed) + _SM64_GOLDEN * (e + _SM64_ONE))
+
+
+def _reserved_stream_keys(seed, Ne, start):
+    """Same uint64 hash, with both output and shift scratch preclaimed."""
+    from ._host_array_claims import claimed_host_array
+
+    keys = claimed_host_array(
+        Ne,
+        np.uint64,
+        "transport stream keys",
+        lambda: np.arange(start, start + Ne, dtype=np.uint64),
+    )
+    work = claimed_host_array(
+        Ne, np.uint64, "stream hash scratch", lambda: np.empty(Ne, dtype=np.uint64)
+    )
+    np.add(keys, _SM64_ONE, out=keys)
+    np.multiply(keys, _SM64_GOLDEN, out=keys)
+    np.add(np.uint64(seed), keys, out=keys)
+    for shift, multiplier in ((_SM64_S30, _SM64_MIX1), (_SM64_S27, _SM64_MIX2)):
+        np.right_shift(keys, shift, out=work)
+        np.bitwise_xor(keys, work, out=keys)
+        np.multiply(keys, multiplier, out=keys)
+    np.right_shift(keys, _SM64_S31, out=work)
+    np.bitwise_xor(keys, work, out=keys)
+    return keys
 
 
 # 2**-52: counter uniforms keep 52 bits so ``(m + 0.5) * 2**-52`` is exact and

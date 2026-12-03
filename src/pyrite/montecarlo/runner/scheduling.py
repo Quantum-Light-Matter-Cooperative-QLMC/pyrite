@@ -8,6 +8,7 @@ from time import perf_counter
 from typing import Any
 
 from ..._backend import BACKEND, BackendResourceError, BackendUnavailableError
+from ..._device_access import guard_runner_entry
 from ..._energy_grid_encoding import decode_energy_grid
 from ..._util.env import env_value
 from ...quantum._admission import is_axial_channeling as _is_axial
@@ -36,6 +37,7 @@ from . import (
     _worker_init,
     run_case,
 )
+from ._lazy_device_imports import _complete_lazy_device_imports
 from .adaptive import _run_adaptive_case_worker, _transport_adaptive_case_worker
 from .recovery import RECOVERY_KEYS, recovery_engine
 
@@ -102,6 +104,7 @@ def _cuda_transport_run(cases):
     return bool(cases) and all(_case_transport_core(case) == "cuda" for case in cases)
 
 
+@guard_runner_entry
 def runtime_plan(cases, max_workers=None, engine="auto"):
     """Resolve execution topology and representative chunk sizing for profiling."""
     n = len(cases)
@@ -288,6 +291,7 @@ class _TransportProgress:
             self._bar = None
 
 
+@guard_runner_entry
 def run_cases(
     cases,
     max_workers=None,
@@ -815,6 +819,7 @@ class _CaseRun:
         # held a context on the driver's card and ran BremsLib hard-radiative
         # completion there. They now match CPU-backend transport, so a serial run
         # on a device backend can differ at float32 rounding (#1647).
+        _complete_lazy_device_imports(strict=False)
         with ProcessPoolExecutor(
             max_workers=nw,
             initializer=_worker_init,

@@ -17,6 +17,7 @@ from dataclasses import asdict
 import numpy as np
 
 from ..._radiative_moment_policy import RADIATIVE_MOMENT_MODEL
+from ._thread_table_pins import lookup_thread_table, remember_thread_table
 from .radiative_moments import MomentPolicy, prepare_radiative_moments
 
 _CACHE_SIZE = 8
@@ -52,8 +53,16 @@ def _cache_key(compositions, tables, lo, hi, cutoff, exact, policy):
         )
     for array in exact:
         digest.update(str((array.shape, array.dtype.str)).encode())
-        digest.update(np.ascontiguousarray(array).tobytes())
+        digest.update(memoryview(np.ascontiguousarray(array)))
     return digest.hexdigest()
+
+
+def _readonly_moments(value: np.ndarray) -> np.ndarray:
+    # The ordinary moment cache already publishes owning read-only arrays.
+    if value.flags.writeable:
+        value = value.copy()
+        value.flags.writeable = False
+    return value
 
 
 def pack_transport_moments(compositions, tables, lo, hi, cutoff, exact, *, policy=None):
@@ -65,10 +74,13 @@ def pack_transport_moments(compositions, tables, lo, hi, cutoff, exact, *, polic
     """
     policy = MomentPolicy() if policy is None else policy
     key = _cache_key(compositions, tables, float(lo), float(hi), float(cutoff), exact, policy)
+    pinned = lookup_thread_table("radiative moments", key)
+    if pinned is not None:
+        return pinned
     with _cache_lock:
         if key in _cache:
             _cache.move_to_end(key)
-            return _cache[key]
+            return remember_thread_table("radiative moments", key, _cache[key], _readonly_moments)
     prepared = prepare_radiative_moments(
         compositions, tables, lo, hi, cutoff, policy=policy, source_admission="exact-reference"
     )
@@ -90,7 +102,7 @@ def pack_transport_moments(compositions, tables, lo, hi, cutoff, exact, *, polic
         _cache[key] = packed
         while len(_cache) > _CACHE_SIZE:
             _cache.popitem(last=False)
-    return packed
+    return remember_thread_table("radiative moments", key, packed, _readonly_moments)
 
 
 def add_moment_identity(result, arguments, policy=None):
@@ -100,7 +112,9 @@ def add_moment_identity(result, arguments, policy=None):
     table = packed.size > layers
     result["radiative"]["moment_model"] = RADIATIVE_MOMENT_MODEL if table else "exact"
     if table:
-        result["radiative"]["moment_table_sha256"] = hashlib.sha256(packed.tobytes()).hexdigest()
+        result["radiative"]["moment_table_sha256"] = hashlib.sha256(
+            memoryview(np.ascontiguousarray(packed))
+        ).hexdigest()
     if policy is not None:
         # Diagnostic policies must never masquerade as the released approximation.
         result["radiative"]["moment_model"] = "diagnostic-radiative-moments-v1"

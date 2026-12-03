@@ -28,6 +28,7 @@ from typing import Any
 
 import numpy as np
 
+from ..._device_access import guard_runner_entry
 from ..._physics_fallback import FallbackAudit
 from .absorption_pruning import (
     copy_sink,
@@ -549,6 +550,7 @@ class BlockSpectrumScorer:
         return out
 
 
+@guard_runner_entry
 def run_case_streamed(
     case,
     block_electrons: Any,

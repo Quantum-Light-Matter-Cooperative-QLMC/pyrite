@@ -11,6 +11,7 @@ from typing import Any
 
 import numpy as np
 
+from ..._device_access import guard_runner_entry
 from ..case import Case, refuse_axial_channeling
 from ..trajectories import (
     TrajectoryArtifact,
@@ -34,6 +35,7 @@ from .streamed_selection import block_scorer
 STREAM_MAX_SEGMENTS = 1 << 20
 
 
+@guard_runner_entry
 def spectrum_from_artifact(
     artifact: TrajectoryArtifact,
     case: Case | Mapping[str, Any] | None = None,
@@ -78,6 +80,7 @@ def _check_streamable(case, path) -> None:
         raise TrajectoryArtifactError(f"{reason}; score {path} with spectrum_from_artifact instead")
 
 
+@guard_runner_entry
 def stream_spectrum_from_artifact(
     path: str | PathLike[str],
     case: Case | Mapping[str, Any] | None = None,

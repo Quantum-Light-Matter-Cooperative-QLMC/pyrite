@@ -10,6 +10,7 @@ directly.
 import numpy as np
 
 from ...._backend import REAL, _to_cpu, array_namespace, xp
+from ...._device_access import DeviceOwnershipError
 from ....materials.attenuation import _mu_total_inv_ang
 from ....materials.crystal import HBARC_EV_ANG, M_E_EV, emission_coupling_tables
 from ...geometry import first_prism_exit
@@ -36,7 +37,14 @@ from ._chunk_slices import (
     _flight_blocks as _flight_blocks,
 )
 from ._line_tables import fill_tables_in_batches
-from ._position_twins import shorten_position_twin, stage_row, with_position_twins
+from ._position_twins import (
+    F64_TWINS,
+    row_staging_bytes,
+    shorten_position_twin,
+    stage_row,
+    uses_f32_staging,
+    with_position_twins,
+)
 from ._recoil import _quantum_line_factors
 from ._tabulation_mesh import (  # noqa: F401 - kernel-facing re-exports
     _LINE_TAB_EDGE_WINDOW,
@@ -963,8 +971,23 @@ def _segments_on_device(segments):
 
     On the CPU backend `xp` is NumPy and the arrays already carry the kernels'
     dtype, so nothing is copied at all."""
+    from ...._device_access import require_device_access
+    from ...transport._scorer_host_claims import (
+        charge_scorer_host_staging,
+        scorer_host_claims_active,
+    )
+
+    require_device_access("stage spectrum rows")
     out = dict(with_position_twins(segments))
-    with _RowStager() as stage:
+    admitted = scorer_host_claims_active()
+    if admitted:
+        size = sum(
+            row_staging_bytes(out.get(key), xp, REAL, _STAGE_CHUNK_BYTES, f64_twin=key in F64_TWINS)
+            for key in _SEG_ARRAYS
+        )
+        if size:
+            charge_scorer_host_staging(size, "segment row staging")
+    with _RowStager(rows_admitted=admitted) as stage:
         for k in _SEG_ARRAYS:
             a = out.get(k)
             if a is None:
@@ -1018,6 +1041,8 @@ _cast_kernel = None
 # 16 MiB x 2 beat 8/32/64 MiB and deeper rings; the host copy, not PCIe, bounds it.
 _STAGE_CHUNK_BYTES = 16 << 20
 _STAGE_DEPTH = 2
+# Keep DMA storage alive even if recovery or the caller discards the exception.
+_UNDRAINED_ROW_UPLOADS: list[tuple[object, object, object]] = []
 
 
 def _f64_to_f32_kernel():
@@ -1044,7 +1069,8 @@ class _RowStager:
     plain ``asarray`` path.
     """
 
-    def __init__(self):
+    def __init__(self, *, rows_admitted=False):
+        self._rows_admitted = rows_admitted
         self._host = self._dev = None
         self._events = [None] * _STAGE_DEPTH
         self._slot = 0
@@ -1060,15 +1086,17 @@ class _RowStager:
         self._events = [None] * _STAGE_DEPTH
 
     def __call__(self, a):
-        if (
-            not hasattr(xp, "cuda")
-            or REAL is not xp.float32
-            or not isinstance(a, np.ndarray)
-            or a.size == 0
-        ):
+        from ...transport._scorer_host_claims import (
+            charge_scorer_host_staging,
+            scorer_host_claims_active,
+        )
+
+        if not self._rows_admitted and scorer_host_claims_active():
+            size = row_staging_bytes(a, xp, REAL, _STAGE_CHUNK_BYTES)
+            if size:
+                charge_scorer_host_staging(size, "segment row staging")
+        if not uses_f32_staging(a, xp, REAL):
             return xp.asarray(a, dtype=REAL) if a.dtype.kind == "f" else xp.asarray(a)
-        if a.dtype.kind == "f" and a.dtype != np.float64:
-            return xp.asarray(a, dtype=REAL)
         cast = a.dtype == np.float64
         flat = np.ascontiguousarray(a).reshape(-1)
         out = xp.empty(flat.size, xp.float32 if cast else a.dtype)
@@ -1085,6 +1113,9 @@ class _RowStager:
         """Push ``src`` bytes through the ring into ``out`` (cast if float64)."""
         host, dev = self._host, self._dev
         if host is None or dev is None:
+            from ...transport._scorer_host_claims import charge_scorer_host_staging
+
+            charge_scorer_host_staging(_STAGE_DEPTH * _STAGE_CHUNK_BYTES, "pinned row upload ring")
             host = [
                 np.frombuffer(
                     xp.cuda.PinnedMemoryPointer(xp.cuda.PinnedMemory(_STAGE_CHUNK_BYTES), 0),
@@ -1107,10 +1138,28 @@ class _RowStager:
                 event.synchronize()
             _copy_bytes(host[s][:n], src[off : off + n])
             dst = dev[s].data.ptr if cast else out.data.ptr + off
-            xp.cuda.runtime.memcpyAsync(dst, host[s].ctypes.data, n, h2d, stream.ptr)
-            if cast:
-                kernel(dev[s][:n].view(xp.float64), out[off // 8 : (off + n) // 8])
-            self._events[s] = stream.record()
+            try:
+                xp.cuda.runtime.memcpyAsync(dst, host[s].ctypes.data, n, h2d, stream.ptr)
+                if cast:
+                    kernel(dev[s][:n].view(xp.float64), out[off // 8 : (off + n) // 8])
+                self._events[s] = stream.record()
+            except BaseException as error:
+                # The old slot event cannot cover a copy submitted after it.
+                self._drain_unrecorded_upload(stream, out, error)
+                raise
+
+    def _drain_unrecorded_upload(self, stream, out, error):
+        try:
+            stream.synchronize()
+        except BaseException as stream_error:
+            try:
+                xp.cuda.runtime.deviceSynchronize()
+            except BaseException as device_error:
+                _UNDRAINED_ROW_UPLOADS.append((self._host, self._dev, out))
+                fatal = DeviceOwnershipError("unresolved row staging upload; restart process")
+                fatal.add_note(f"stream drain failed: {stream_error!r}")
+                fatal.add_note(f"device drain failed: {device_error!r}")
+                raise fatal from error
 
 
 def _polarization_pair(k_hat, g_vec):

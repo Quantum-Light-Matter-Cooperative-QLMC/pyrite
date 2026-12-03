@@ -1066,6 +1066,10 @@ def resolve_cxr_grid(case, segments, n_hat, Ne, E_grid, abs_layers=None, groove=
     """
     diagnostic_grid = case.get("_diagnostic_line_grid")
     policy_payload = case.get("line_grid_policy")
+    if diagnostic_grid is not None or policy_payload is not None:
+        from ..._device_access import require_device_access
+
+        require_device_access("resolve a transport-dependent line grid")
     if diagnostic_grid is not None and policy_payload is not None:
         raise ValueError(
             "a case carries both _diagnostic_line_grid and line_grid_policy; "

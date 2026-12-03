@@ -379,6 +379,8 @@ def cached_shell_inelastic_tables(
     of every stopping-table value, so a hit returns exactly the tables a fresh
     build would. The cores only read the arrays; callers must not mutate them.
     """
+    from ._thread_table_pins import freeze_thread_table, lookup_thread_table, remember_thread_table
+
     keys = _material_keys(materials)
     digest = hashlib.sha256()
     for log_e, log_s in stopping_tables:
@@ -386,7 +388,7 @@ def cached_shell_inelastic_tables(
             array = np.ascontiguousarray(array)
             digest.update(array.dtype.str.encode())
             digest.update(str(array.shape).encode())
-            digest.update(array.tobytes())
+            digest.update(memoryview(array))
     key = (
         keys,
         float(cutoff_eV),
@@ -397,11 +399,14 @@ def cached_shell_inelastic_tables(
     )
     root = env_value("PYRITE_PREPARED_SHELL_CACHE", "managed")
     process_key = (*key, root)
+    pinned = lookup_thread_table("shell inelastic", process_key)
+    if pinned is not None:
+        return pinned
     with _table_cache_lock:
         hit = _table_cache.get(process_key)
         if hit is not None:
             _table_cache.move_to_end(process_key)
-            return hit
+            return remember_thread_table("shell inelastic", process_key, hit, freeze_thread_table)
 
     def build():
         return build_shell_inelastic_tables(
@@ -418,7 +423,7 @@ def cached_shell_inelastic_tables(
         _table_cache[process_key] = tables
         while len(_table_cache) > _TABLE_CACHE_SIZE:
             _table_cache.popitem(last=False)
-    return tables
+    return remember_thread_table("shell inelastic", process_key, tables, freeze_thread_table)
 
 
 def hard_event_energy_accounting(result: dict, *, production_threshold_eV: float = 0.0) -> dict:

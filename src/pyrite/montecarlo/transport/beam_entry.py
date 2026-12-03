@@ -17,6 +17,12 @@ from ..geometry import (
 )
 from ..groove import entry_points
 from ..transverse import resolved_from_mapping, sample_transverse
+from ._host_array_claims import (
+    claimed_host_array,
+    claimed_zeros,
+    require_supported_host_allocation,
+    transport_reservation_active,
+)
 from .kinematics import beta_from_keV, child_stream_root, counter_normals, counter_uniforms
 
 
@@ -51,7 +57,14 @@ def initial_beam_positions(
     ``simulate_trajectories`` for the beam-spot, Twiss and groove-phase
     conventions.
     """
-    pos = np.zeros((Ne, 3))
+    require_supported_host_allocation(
+        transverse_distribution is not None
+        or bool(beam_fwhm_mm or beam_fwhm_y_mm)
+        or groove is not None
+        or bunch_front_tilt is not None,
+        "non-point transverse beam",
+    )
+    pos = claimed_zeros((Ne, 3), "beam entrance positions")
     transverse_slopes = None
     if transverse_distribution is not None:
         if beam_fwhm_mm or beam_fwhm_y_mm:
@@ -192,7 +205,8 @@ def bunch_front_delay_ang(record, initial_r_ang):
     """
     positions = np.asarray(initial_r_ang, dtype=float)
     if not record or "bunch_front_gradient" not in record:
-        return np.zeros(positions.shape[0])
+        return claimed_zeros(positions.shape[0], "bunch front delay")
+    require_supported_host_allocation(True, "tilted bunch front")
     J = beam_entry_jacobian(record["tilt_polar_rad"], record["tilt_azim_rad"])
     gradient_face = np.linalg.solve(J.T, np.asarray(record["bunch_front_gradient"]))
     return positions[:, :2] @ gradient_face
@@ -215,7 +229,8 @@ def face_arrival_delay_ang(record, initial_r_ang, initial_E_keV):
     initial_r_ang = np.asarray(initial_r_ang, dtype=float)
     n_electrons = initial_r_ang.shape[0]
     if not record or not record["face_arrival_delay"] or not record["tilt_polar_rad"]:
-        return np.zeros(n_electrons)
+        return claimed_zeros(n_electrons, "face arrival delay")
+    require_supported_host_allocation(True, "analytic spot face arrival")
     path = face_arrival_path_ang(
         initial_r_ang[:, :2], record["tilt_polar_rad"], record["tilt_azim_rad"]
     )
@@ -231,10 +246,24 @@ def resolve_bunch_times(t0_ang, clock, record, pos, E_keV, *, gdf_t0=None, launc
 
     Validation: transverse-bunch-form-factor
     """
+    require_supported_host_allocation(gdf_t0 is not None or launch is not None, "external beam")
     if gdf_t0 is not None:
         return gdf_t0, clock, None
     if launch is not None:
         return launch.t0_ang.copy(), launch.t_ang.copy(), None
+    if transport_reservation_active():
+        front = bunch_front_delay_ang(record, pos)
+        summed = claimed_host_array(
+            t0_ang.shape, t0_ang.dtype, "bunch time sum", lambda: t0_ang + front
+        )
+        face = face_arrival_delay_ang(record, pos, E_keV)
+        return (
+            claimed_host_array(
+                summed.shape, summed.dtype, "bunch arrival times", lambda: summed + face
+            ),
+            clock,
+            record,
+        )
     return (
         (t0_ang + bunch_front_delay_ang(record, pos) + face_arrival_delay_ang(record, pos, E_keV)),
         clock,
@@ -275,7 +304,10 @@ def initial_energies_keV(E0_keV, Ne, seed, energy_spread_frac, *, start=0):
 
     Validation: beam-energy-spread-injection
     """
-    E_keV = np.full(Ne, float(E0_keV))
+    require_supported_host_allocation(bool(energy_spread_frac), "beam energy spread")
+    E_keV = claimed_host_array(
+        Ne, np.float64, "initial beam energies", lambda: np.full(Ne, float(E0_keV))
+    )
     if energy_spread_frac:
         spread = counter_normals(child_stream_root(seed, 6, 5), Ne, 1, start=start)
         z = np.clip(spread[:, 0], -ENERGY_SPREAD_CLAMP_SIGMA, ENERGY_SPREAD_CLAMP_SIGMA)
@@ -346,7 +378,15 @@ def normalized_beam_dir(beam_dir):
 
 def primary_directions(beam_dir, transverse_slopes, Ne):
     """Per-electron incident directions ``(Ne, 3)`` about the unit ``beam_dir``."""
+    require_supported_host_allocation(transverse_slopes is not None, "beam angular slopes")
     if transverse_slopes is None:
+        if transport_reservation_active():
+            return claimed_host_array(
+                (Ne, 3),
+                beam_dir.dtype,
+                "initial beam directions",
+                lambda: np.broadcast_to(beam_dir, (Ne, 3)).copy(),
+            )
         return np.tile(beam_dir, (Ne, 1))
     # Slopes are dx/dz, dy/dz about the beam axis, so the per-electron
     # direction is (x', y', 1) in the beam frame. Zero emittance gives

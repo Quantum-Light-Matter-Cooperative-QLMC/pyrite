@@ -22,6 +22,12 @@ from ..spectrum.brem_bremslib import (
     evaluate_bremslib_rows,
     stage_bremslib_table,
 )
+from ._host_array_claims import (
+    claimed_host_array,
+    claimed_zeros,
+    host_array_claims,
+    require_supported_host_allocation,
+)
 from .dielectric_radiative import dielectric_cell_moments, dielectric_scale_eV
 
 _MB_CM2 = 1.0e-27
@@ -475,11 +481,23 @@ def complete_hard_radiative_events(segments, tables, seed: int, *, track_keys=No
 
     Validation: bremslib-radiative-partition
     """
+    from ..._device_access import require_device_access
+    from ._scorer_host_claims import (
+        admit_hard_photon_chunk,
+        admit_hard_photon_host_rows,
+        admit_hard_photon_population,
+        admit_hard_photon_table,
+    )
+
+    require_device_access("complete hard radiative photons")
+    require_supported_host_allocation(True, "hard photon completion backend and scratch")
+    admit_hard_photon_host_rows(segments["hard_radiative_k_eV"], track_keys)
     cupy = _device_module(segments["hard_radiative_k_eV"])
     xp = np if cupy is None else cupy
     energies = xp.asarray(segments["hard_radiative_k_eV"])
     rows_xp = xp.flatnonzero(energies > 0.0)
     photon_rows = rows_xp if cupy is None else cupy.asnumpy(rows_xp)
+    admit_hard_photon_population(photon_rows.size)
 
     def gathered(name):
         # Gather the photon rows before any float cast: a cast of a narrower
@@ -504,6 +522,7 @@ def complete_hard_radiative_events(segments, tables, seed: int, *, track_keys=No
     photon_energy = gathered("hard_radiative_k_eV").astype(float, copy=False)
     incoming = gathered("v_hat").astype(float, copy=False)
     for z in dict.fromkeys(element.tolist()):
+        admit_hard_photon_table(by_z[int(z)])
         staged = stage_bremslib_table(by_z[int(z)])
         selected = np.flatnonzero(element == z)
         max_photons = max(
@@ -512,6 +531,7 @@ def complete_hard_radiative_events(segments, tables, seed: int, *, track_keys=No
         )
         for start in range(0, selected.size, max_photons):
             offsets = selected[start : start + max_photons]
+            admit_hard_photon_chunk(offsets.size, staged.table.theta_rad.size)
             completed, target = _complete_hard_radiative_chunk(
                 staged,
                 incident[offsets],
@@ -647,25 +667,39 @@ def pack_radiative_layer_tables(
         from ...materials import MediumSpec
         from ...materials.attenuation import plasma_energy_eV
 
-        plasma_by_layer = np.array(
-            [
-                plasma_energy_eV(MediumSpec(f"radiative-layer-{i}", tuple(composition)))
-                for i, composition in enumerate(compositions)
-            ],
-            dtype=float,
+        plasma_by_layer = claimed_host_array(
+            n_layers,
+            float,
+            "radiative plasma table",
+            lambda: np.array(
+                [
+                    plasma_energy_eV(MediumSpec(f"radiative-layer-{i}", tuple(composition)))
+                    for i, composition in enumerate(compositions)
+                ],
+                dtype=float,
+            ),
         )
     else:
-        plasma_by_layer = np.zeros(n_layers, dtype=float)
+        plasma_by_layer = claimed_zeros(n_layers, "radiative plasma table")
     max_incident = max(table.incident_energy_keV.size for layer in selected for table, _ in layer)
     n_reduced = selected[0][0][0].nominal_reduced_energy.size
-    n_elements = np.array([len(layer) for layer in selected], dtype=np.int32)
-    n_incident = np.zeros((n_layers, max_elements), dtype=np.int32)
-    atomic_number = np.zeros((n_layers, max_elements), dtype=np.int32)
-    density_cm3 = np.zeros((n_layers, max_elements), dtype=float)
-    incident_keV = np.zeros((n_layers, max_elements, max_incident), dtype=float)
-    nominal = np.zeros((n_layers, max_elements, n_reduced), dtype=float)
-    top = np.zeros_like(incident_keV)
-    scaled_sdcs = np.zeros((n_layers, max_elements, max_incident, n_reduced), dtype=float)
+    layers = (n_layers, max_elements)
+    incident_shape = (*layers, max_incident)
+    nominal_shape = (*layers, n_reduced)
+    sdcs_shape = (*incident_shape, n_reduced)
+    element_slots = n_layers * max_elements
+    count_bytes = (n_layers + 2 * element_slots) * np.dtype(np.int32).itemsize
+    data_values = element_slots * (1 + 2 * max_incident + n_reduced + max_incident * n_reduced)
+    table_bytes = count_bytes + data_values * np.dtype(float).itemsize
+    with host_array_claims(table_bytes, "radiative layer tables") as track:
+        n_elements = track(np.array([len(layer) for layer in selected], dtype=np.int32))
+        n_incident = track(np.zeros(layers, dtype=np.int32))
+        atomic_number = track(np.zeros(layers, dtype=np.int32))
+        density_cm3 = track(np.zeros(layers))
+        incident_keV = track(np.zeros(incident_shape))
+        nominal = track(np.zeros(nominal_shape))
+        top = track(np.zeros(incident_shape))
+        scaled_sdcs = track(np.zeros(sdcs_shape))
     for layer_index, layer in enumerate(selected):
         for element_index, (table, density) in enumerate(layer):
             nT = table.incident_energy_keV.size

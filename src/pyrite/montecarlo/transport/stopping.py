@@ -6,6 +6,7 @@ import numpy as np
 from numba import njit
 
 from ...materials._transport_data import STERNHEIMER_DENSITY_EFFECT, TRANSPORT_ELEMENTS
+from ._host_array_claims import host_array_claims
 
 
 def prepare_sbethe_stopping_table(arrays):
@@ -61,13 +62,18 @@ def pack_sbethe_stopping_tables(tables, n_layers):
         )
     if len(tables) != n_layers:
         raise ValueError("one SBETHE stopping table is required per material layer")
-    counts = np.asarray([len(table[0]) for table in tables], dtype=np.int32)
-    width = int(np.max(counts))
-    log_energy = np.zeros((n_layers, width), dtype=np.float64)
-    log_stopping = np.zeros((n_layers, width), dtype=np.float64)
-    for layer, ((energy_row, stopping_row), count) in enumerate(zip(tables, counts, strict=True)):
-        log_energy[layer, :count] = energy_row
-        log_stopping[layer, :count] = stopping_row
+    row_counts = [len(table[0]) for table in tables]
+    width = max(row_counts)
+    size = n_layers * (np.dtype(np.int32).itemsize + 2 * width * np.dtype(np.float64).itemsize)
+    with host_array_claims(size, "packed SBETHE stopping tables") as track:
+        counts = track(np.asarray(row_counts, dtype=np.int32))
+        log_energy = track(np.zeros((n_layers, width), dtype=np.float64))
+        log_stopping = track(np.zeros((n_layers, width), dtype=np.float64))
+        for layer, ((energy_row, stopping_row), count) in enumerate(
+            zip(tables, counts, strict=True)
+        ):
+            log_energy[layer, :count] = energy_row
+            log_stopping[layer, :count] = stopping_row
     return True, counts, log_energy, log_stopping
 
 

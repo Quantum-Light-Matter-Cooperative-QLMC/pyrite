@@ -323,6 +323,14 @@ def _cpu_spectrum_backend():
     Kernels remain lazy; CPU dispatch never
     enters their device caches. Transport keeps its original backend.
     """
+    from ..._device_access import require_device_access, runner_entry_scope
+
+    require_device_access("switch process-wide spectrum backends")
+    with runner_entry_scope():
+        yield from _cpu_spectrum_backend_impl()
+
+
+def _cpu_spectrum_backend_impl():
     modules = [_spectrum_mod]
     modules.extend(
         import_module(_spectrum_mod.__name__ + "." + name) for name in _SPECTRUM_BACKEND_MODULES
