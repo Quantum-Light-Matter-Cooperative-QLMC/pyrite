@@ -139,6 +139,7 @@ def pack_identity() -> PackIdentity:
         build_digest = hashlib.sha256(
             (scripts / "rocm_wheel_build.sh").read_bytes()
             + (scripts / "rocm_wheel_env.sh").read_bytes()
+            + Path(__file__).read_bytes()
         ).hexdigest()
     return PackIdentity(lock_hash, environment, platform, code_digest, build_digest)
 
@@ -188,7 +189,9 @@ def _build_dependencies(identity: PackIdentity, output: Path) -> None:
             "pack mode requires pixi-pack on the submitter's PATH; "
             "install it with `pixi global install pixi-pack`"
         )
-    inject = ["--inject", *_rocm_wheels(identity.rocm_arch)] if identity.rocm_arch else []
+    arch = identity.rocm_arch
+    wheels = _rocm_wheels(arch) if arch else []
+    inject = ["--inject", *wheels] if wheels else []
     downloads = _local_cache("downloads")
     downloads.mkdir(parents=True, exist_ok=True)
     subprocess.run(
@@ -208,9 +211,26 @@ def _build_dependencies(identity: PackIdentity, output: Path) -> None:
         ],
         check=True,
     )
+    if wheels:
+        _verify_injected_wheels(output, wheels)
     actual_hash = hashlib.sha256((config.LOCAL_ROOT / "pixi.lock").read_bytes()).hexdigest()
     if actual_hash != identity.lock_hash:
         raise SystemExit("pixi.lock changed while packing; retry submission")
+
+
+def _verify_injected_wheels(archive: Path, wheels: list[str]) -> None:
+    with tarfile.open(archive) as pack:
+        for source in map(Path, wheels):
+            try:
+                member = pack.extractfile(f"pypi/{source.name}")
+            except KeyError as exc:
+                raise SystemExit(f"pack is missing injected wheel {source.name}") from exc
+            if member is None:
+                raise SystemExit(f"pack has no wheel data for {source.name}")
+            with member:
+                digest = hashlib.file_digest(member, "sha256").hexdigest()
+            if digest != transport._local_sha256(source):
+                raise SystemExit(f"pack embedded a different wheel for {source.name}")
 
 
 def _build_wheel(identity: PackIdentity, output: Path) -> None:

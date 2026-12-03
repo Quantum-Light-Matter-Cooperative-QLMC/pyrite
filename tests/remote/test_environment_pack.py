@@ -3,6 +3,7 @@
 import hashlib
 import shutil
 import subprocess
+import tarfile
 from dataclasses import replace
 from pathlib import Path
 
@@ -236,19 +237,36 @@ def test_pack_amd_uses_the_sdk_and_profiler_without_host_setup(monkeypatch):
             config.shell_remote_install()
 
 
-def test_amd_dependency_pack_injects_both_verified_wheels(monkeypatch, tmp_path):
+@pytest.mark.parametrize("stale_wheel", [False, True])
+def test_amd_dependency_pack_injects_both_verified_wheels(monkeypatch, tmp_path, stale_wheel):
     lock = (config.LOCAL_ROOT / "pixi.lock").read_bytes()
     digest, platform = pack.lock_selection(lock, "runtime-amd-gfx1151")
     identity = pack.PackIdentity(digest, "runtime-amd-gfx1151", platform, "a" * 64)
-    monkeypatch.setattr(pack, "_local_cache", lambda name: tmp_path / name)
+    monkeypatch.setattr(pack, "_local_cache", lambda *parts: tmp_path.joinpath(*parts))
     monkeypatch.setattr(pack.shutil, "which", lambda name: name)
     build_args = []
+    wheels = [tmp_path / name for name in ("cupy-hip.whl", "rocm-helper.whl")]
+    for wheel in wheels:
+        wheel.write_bytes(b"verified wheel")
+    old = tmp_path / "old.whl"
+    old.write_bytes(b"other architecture")
+    output = tmp_path / "dependencies.tar"
 
     def rocm_wheels(arch):
         assert arch == "gfx1151"
-        return ["cupy-hip.whl", "rocm-helper.whl"]
+        return [str(wheel) for wheel in wheels]
+
+    def pixi_pack(args, **_):
+        build_args.extend(args)
+        with tarfile.open(output, "w") as archive:
+            archive.add(old if stale_wheel else wheels[0], arcname=f"pypi/{wheels[0].name}")
+            archive.add(wheels[1], arcname=f"pypi/{wheels[1].name}")
 
     monkeypatch.setattr(pack, "_rocm_wheels", rocm_wheels)
-    monkeypatch.setattr(pack.subprocess, "run", lambda args, **_: build_args.extend(args))
-    pack._build_dependencies(identity, tmp_path / "dependencies.tar")
-    assert build_args[-3:] == ["--inject", "cupy-hip.whl", "rocm-helper.whl"]
+    monkeypatch.setattr(pack.subprocess, "run", pixi_pack)
+    if stale_wheel:
+        with pytest.raises(SystemExit, match="embedded a different wheel for cupy"):
+            pack._build_dependencies(identity, output)
+    else:
+        pack._build_dependencies(identity, output)
+    assert build_args[-3:] == ["--inject", *map(str, wheels)]
