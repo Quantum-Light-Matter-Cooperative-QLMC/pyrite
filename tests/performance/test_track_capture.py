@@ -229,6 +229,8 @@ def test_spectral_replay_command_preserves_paired_bins_and_legacy_capture(tmp_pa
         "electron-relative",
         "--escape-angle-tile",
         "3",
+        "--warm-repeats",
+        "2",
     ]
     monkeypatch.setattr(sys, "argv", argv + ["--max-score-bytes", "1"])
     with pytest.raises(ValueError, match="score storage exceeds byte ceiling"):
@@ -239,6 +241,9 @@ def test_spectral_replay_command_preserves_paired_bins_and_legacy_capture(tmp_pa
     REPLAY["main"]()
     result = json.loads(output.read_text())
     assert result["schema"] == "pyrite.geant4-performance.spectral-replay.v1"
+    assert len(result["warm_replays"]) == 2
+    for repeat in result["warm_replays"]:
+        assert repeat["request_s"] >= repeat["score_s"] + repeat["shard_read_s"] > 0
     assert result["observables"]["source_photons"]["total"]["sum"] == 9
     assert result["observables"]["escape_photons"]["bins"][0]["sum"] == 1.5
     with np.load(output.with_suffix(".npz")) as raw:
@@ -312,10 +317,8 @@ def test_invalid_capture_requests_fail_before_tables_or_cuda(tmp_path, monkeypat
     assert not (tmp_path / "tracks").exists()
 
 
-@pytest.mark.parametrize("capture_only", [False, True])
-def test_harness_captures_only_warm_request_with_global_block_ids(
-    tmp_path, monkeypatch, capture_only
-):
+@pytest.mark.parametrize("mode", ["capture", "capture-only", "clear", "persistent"])
+def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch, mode):
     """Fake transport exercises the actual benchmark loop; no GPU or histories run."""
     from pyrite.montecarlo import transport
     from pyrite.perf import _benchmark_tables, detector_scoring
@@ -340,7 +343,8 @@ def test_harness_captures_only_warm_request_with_global_block_ids(
     def no_op(*a, **kw):
         pass
 
-    pool = SimpleNamespace(set_limit=no_op, free_all_blocks=no_op)
+    pool_clears = []
+    pool = SimpleNamespace(set_limit=no_op, free_all_blocks=lambda: pool_clears.append(True))
     cuda = SimpleNamespace(
         Device=lambda: SimpleNamespace(synchronize=no_op),
         runtime=SimpleNamespace(
@@ -386,6 +390,46 @@ def test_harness_captures_only_warm_request_with_global_block_ids(
     monkeypatch.setitem(main.__globals__, "spectrum_grids", lambda *a: {})
     output = tmp_path / "sample.json"
     root = tmp_path / "tracks"
+    forward = mode in ("clear", "persistent")
+    if forward:
+        path = tmp_path / "rule.json"
+        path.write_text(
+            json.dumps(
+                dict(
+                    schema="pyrite.geant4-performance.spectral-replay.v1",
+                    spectral_rule=dict(
+                        bin_edges_eV=[1000.0, 10_000.0, 300_000.0],
+                        source_angular_frame="electron-relative",
+                        center_deg=0.0,
+                        half_angle_deg=30.0,
+                        angular_order=6,
+                        energy_order=4,
+                        escape_angle_tile=8,
+                        photon_tile=16,
+                        chunk=100,
+                    ),
+                )
+            )
+        )
+
+        def score_forward(rows, **kwargs):
+            assert kwargs["escape_angle_tile"] == 8
+            return {"source_photons": np.outer(rows["L_ang"], [1.0, 2.0])}
+
+        monkeypatch.setattr(detector_scoring, "replay_cone_spectrum", score_forward)
+        monkeypatch.setenv("PYRITE_MC_BACKEND", "cuda")
+        monkeypatch.setenv("PYRITE_FP64", "1")
+        mode_args = [
+            "--forward-rule",
+            str(path),
+            "--forward-pool",
+            mode,
+            "--transport-precision",
+            "fp64",
+        ]
+    else:
+        mode_args = ["--capture-tracks", str(root)]
+        mode_args += ["--capture-only"] if mode == "capture-only" else ["--estimator", "continuous"]
     monkeypatch.setattr(
         sys,
         "argv",
@@ -400,26 +444,35 @@ def test_harness_captures_only_warm_request_with_global_block_ids(
             "2",
             "--score-rows",
             "1",
-            *(["--capture-only"] if capture_only else ["--estimator", "continuous"]),
-            "--capture-tracks",
-            str(root),
+            *mode_args,
             "--output",
             str(output),
         ],
     )
     main()
-    index = load_index(root, 1_000_000)
     assert {301, 1000301, 2000301} == set(seeds)
+    result = json.loads(output.read_text())
+    if forward:
+        assert not root.exists()
+        assert not cone_calls
+        assert result["schema"] == "pyrite.geant4-performance.forward-sample.v1"
+        assert result["forward_pool"] == mode
+        assert bool(pool_clears) == (mode == "clear")
+        assert not result["timing_comparison_eligible"]
+        assert result["observables"]["source_photons"]["total"]["sum"] == 4515
+        with np.load(output.with_suffix(".npz")) as raw:
+            np.testing.assert_array_equal(raw["source_photons"], [[301, 602]] * 5)
+        return
+    index = load_index(root, 1_000_000)
     assert index["metadata"]["seed"] == 301
     assert index["histories"] == len(index["shards"]) == 5
     assert [s["offset"] for s in index["shards"]] == list(range(5))
     for shard in index["shards"]:
         row, _ = read_shard(root, shard)
         np.testing.assert_array_equal(row["L_ang"], [301])
-    result = json.loads(output.read_text())
     assert result["purpose"] == "accuracy-only"
     assert result["track_capture"]["manifest_sha256"] == index["manifest_sha256"]
-    if capture_only:
+    if mode == "capture-only":
         assert result["schema"] == "pyrite.geant4-performance.capture-sample.v1"
         assert not result["timing_comparison_eligible"]
         assert result["cone_scoring"] is None

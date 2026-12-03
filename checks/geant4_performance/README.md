@@ -604,6 +604,26 @@ on the host. CUDA out-of-memory errors identify the effective ray, photon
 and row tile sizes. CUDA timing and parity qualification are separate from
 this accuracy study.
 
+Add `--warm-repeats 3` to time replay after one warmup, with separate capture
+read and scoring times. Replay reuses the captured trajectories for every
+repeat.
+
+To time fresh transport and forward scoring together, pass a replay JSON
+with both batched routes to the CUDA harness. Use the same scene and choose
+the pool policy explicitly for each timing arm.
+
+```bash
+PYRITE_MC_BACKEND=cuda PYRITE_FP64=1 pixi run --locked python \
+    checks/geant4_performance/pyrite_bench.py si-300keV-100um \
+    --histories 16 --seed 301 --transport-precision fp64 \
+    --forward-rule scratch/forward-batched-replay.json --forward-pool persistent \
+    --output scratch/forward-request.json
+```
+
+Use `--forward-pool clear` for the paired pool screen. Both arms use the
+same configured pool cap. The forward sample records full warm request,
+transport and scoring time plus per-primary bins, under its own schema.
+
 ## ELSEPA regeneration preparation (#1041)
 
 `elsepa-refinement-plan-v1.json` retains the exact nine L1/L2/L3 requests for

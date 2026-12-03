@@ -7,7 +7,9 @@ No timing ratio, confidence gate or numerical qualification is produced.
 
 import argparse
 import json
+import resource
 import runpy
+import time
 from pathlib import Path
 
 import numpy as np
@@ -77,7 +79,7 @@ def replay(root, index, tables, scorer, chunk, max_score_bytes):
     return dict(primary_ids=np.arange(n, dtype=np.int64), **values, **differences)
 
 
-def spectral_replay(root, index, tables, settings, max_score_bytes):
+def spectral_replay(root, index, tables, settings, max_score_bytes, timing=None):
     """Replay explicit forward bins and retain paired C/D count and energy arrays."""
     from pyrite.perf.detector_scoring import replay_cone_spectrum, spectral_bin_edges
 
@@ -97,7 +99,9 @@ def spectral_replay(root, index, tables, settings, max_score_bytes):
         for field in ("photons", "energy_eV")
     }
     for shard in index["shards"]:
+        started = time.perf_counter()
         segments, _ = read_shard(root, shard)
+        loaded = time.perf_counter()
         scores = replay_cone_spectrum(
             segments,
             composition=context["composition"],
@@ -105,6 +109,9 @@ def spectral_replay(root, index, tables, settings, max_score_bytes):
             bremslib_tables=tables,
             **settings,
         )
+        if timing is not None:
+            timing["shard_read_s"] += loaded - started
+            timing["score_s"] += time.perf_counter() - loaded
         first = shard["offset"]
         for name, array in scores.items():
             if not np.all(np.isfinite(array)) or np.any(array < 0):
@@ -112,6 +119,19 @@ def spectral_replay(root, index, tables, settings, max_score_bytes):
             values[name][first : first + shard["count"]] = array
         del scores  # Retain only the request outputs while loading the next shard.
     return dict(primary_ids=np.arange(n, dtype=np.int64), **values)
+
+
+def _measure_spectral_replay(root, index, tables, settings, max_score_bytes, warm_repeats):
+    args = root, index, tables, settings, max_score_bytes
+    arrays = spectral_replay(*args)
+    timings = []
+    for _ in range(warm_repeats):
+        del arrays
+        phase = dict(shard_read_s=0.0, score_s=0.0)
+        start = time.perf_counter()
+        arrays = spectral_replay(*args, timing=phase)
+        timings.append(dict(request_s=time.perf_counter() - start, **phase))
+    return arrays, timings
 
 
 def spectral_settings(parser, args):
@@ -169,8 +189,16 @@ def main():
     parser.add_argument(
         "--escape-angle-tile", type=int, help="rays per bounded D packet for spectral replay"
     )
+    parser.add_argument(
+        "--warm-repeats",
+        type=int,
+        default=0,
+        help="repeat spectral replay after warmup, before writing score artifacts",
+    )
     args = parser.parse_args()
     spectral = spectral_settings(parser, args)
+    if args.warm_repeats < 0 or (args.warm_repeats and spectral is None):
+        parser.error("--warm-repeats is a nonnegative count for spectral replay")
     if args.output.exists() or args.output.with_suffix(".npz").exists():
         parser.error("output JSON/NPZ must be new")
     index = audit(args.capture, args.max_capture_bytes)
@@ -215,12 +243,19 @@ def main():
             arrays = replay(args.capture, index, tables, scorer, args.chunk, args.max_score_bytes)
             result.update(rules=rules(), contrasts=contrasts())
         else:
-            arrays = spectral_replay(args.capture, index, tables, spectral, args.max_score_bytes)
+            arrays, timings = _measure_spectral_replay(
+                args.capture, index, tables, spectral, args.max_score_bytes, args.warm_repeats
+            )
             result.update(
                 schema="pyrite.geant4-performance.spectral-replay.v1",
                 spectral_rule=spectral,
                 physics_fallbacks=[],
             )
+            if timings:
+                result.update(
+                    warm_replays=timings,
+                    replay_peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         raw = args.output.with_suffix(".npz")
         with raw.open("xb") as stream:
