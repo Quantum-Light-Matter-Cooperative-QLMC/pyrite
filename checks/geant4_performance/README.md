@@ -73,7 +73,11 @@ selected angular order 4 for W at 1 and 3 MeV and order 8 elsewhere.
 The 50,000-primary minimum applies separately to the accuracy-only tail run.
 
 For Geant4, submit `absorbing_geant4.sbatch PLAN SCENE` from the pinned
-deployment. The launcher uses 32 threads on qlmc-queen's 30 allocated CPUs.
+deployment. The launcher uses 28 threads on qlmc-queen's 28 schedulable CPUs. The
+committed plan predates this: its pilot (job 16947) ran 32 threads on 30 CPUs,
+so its Geant4 `pilot_warm_s` and `predicted_warm_s` do not describe 28-thread
+runs. Regenerating the plan, and accuracy evaluation, require 28-thread Geant4
+records.
 Si 300 keV yielded two escapes in the pilot. Its preliminary 250-million-primary
 forecast exceeds the adapter's in-memory run envelope. Use a larger
 accuracy-only pilot before freezing its repeat count. The pilot mean differences
@@ -166,8 +170,8 @@ moves by the same relative amount. Both values are recorded under
 Shards are independent processes with their own seed and global primary range
 (`--first-primary`, `--shard-index`). `geant4_spectral.py merge` adds shard
 tallies without raw concatenation. It refuses gaps, overlaps, duplicate shard
-indices, reused seeds, request-digest drift, tally checksum mismatch and
-identity checksums that disagree with the declared range. Geant4 event counts
+indices, reused seeds, request-digest drift, shards from different `g4bench`
+binaries, sources or Geant4 data, tally checksum mismatch and identity checksums that disagree with the declared range. Geant4 event counts
 are signed 32-bit: each shard has at most 2³¹ − 1 primaries, and global IDs
 stay below 2⁵².
 
@@ -179,7 +183,7 @@ CPU and affinity size. It refuses any build other than an optimized
 Release+MT build. Timings are separate intervals: `init`, `warmup_run`,
 `transport` (measured `BeamOn` with per-primary reduction), `reduce` (worker
 merge in memory) and `output` (serialization). `warm_request` is transport
-plus reduce. `cold_serialized_request` is init + transport + reduce + output,
+plus reduce, reported only when `--warmup` is positive. `cold_serialized_request` is init + transport + reduce + output,
 and it is reported only when `--warmup 0`. Peak RSS, the per-worker
 reservation and tally bytes are recorded with them.
 

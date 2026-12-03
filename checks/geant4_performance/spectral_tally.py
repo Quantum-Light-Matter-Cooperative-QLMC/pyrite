@@ -160,9 +160,14 @@ def check_identity(tally: dict[str, Any]) -> None:
     if h["counters"]["overflow"]:
         raise ValueError("photon above the endpoint or nonpositive energy was produced")
     if h["workload"] == "D":
-        tracked = h["counters"]["escaped"] + h["counters"]["removed"]
+        c = h["counters"]
+        tracked = c["escaped"] + c["removed"]
+        # Counters give the admitted population even without the source co-tally.
+        admitted = c["created"] - c["below_floor"] - c["outside_acceptance"] - c["overflow"]
         source = tally["cov_sum"][AGGREGATES.index("source_count")]
-        if h["source_cotally"] and not np.isclose(tracked, source, rtol=0, atol=0.5):
+        if tracked != admitted or (
+            h["source_cotally"] and not np.isclose(tracked, source, rtol=0, atol=0.5)
+        ):
             raise ValueError("admitted forward photons are neither escaped nor removed")
 
 

@@ -29,8 +29,8 @@ def load_reference(path, spec, engine):
     timed_seeds = spec["precision"]["equivalence"]["amendment_v3"]["held_out_seeds"]
     if record["seed"] in (*pilot_seeds, *timed_seeds):
         raise ValueError(f"{path}: pilot or timed seed reused for accuracy reference")
-    if engine == "geant4" and (record["threads"], record["elastic"]) != (32, "ss"):
-        raise ValueError(f"{path}: expected Geant4 SS on 32 threads")
+    if engine == "geant4" and (record["threads"], record["elastic"]) != (28, "ss"):
+        raise ValueError(f"{path}: expected Geant4 SS on 28 threads")
     if engine == "pyrite-cuda" and record["estimator"] != "continuous":
         raise ValueError(f"{path}: expected continuous cone integration")
     with path.with_suffix(".npz").open("rb") as stream:

@@ -453,7 +453,9 @@ class Stepping : public G4UserSteppingAction
       const double cosine = track->GetMomentumDirection().z();
       const G4VProcess* proc = post->GetProcessDefinedStep();
       if (proc == nullptr || proc->GetProcessName() != "Transportation") {
-        tally.Removed(k, cosine);  // first interaction removes it from the beam
+        // First interaction removes it from the beam. The track now holds the
+        // outcome, so record the photon as it was before the interaction.
+        tally.Removed(pre->GetKineticEnergy() / keV, pre->GetMomentumDirection().z());
         track->SetTrackStatus(fStopAndKill);
         return;
       }

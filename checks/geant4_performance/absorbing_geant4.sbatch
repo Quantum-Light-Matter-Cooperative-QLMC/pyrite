@@ -4,7 +4,7 @@
 #SBATCH --job-name=g4-absorb-1601
 #SBATCH --partition=cpu-dedicated
 #SBATCH --nodelist=qlmc-queen
-#SBATCH --cpus-per-task=30
+#SBATCH --cpus-per-task=28
 #SBATCH --mem=20G
 #SBATCH --time=04:00:00
 #SBATCH --output=g4-absorb-1601-%j.log
@@ -46,7 +46,7 @@ fi
 }
 for seed in "${repeat_seeds[@]}"; do
     pixi run --as-is -e default python checks/geant4_performance/geant4_bench.py "$scene" \
-        --histories "$n" --warmup $(( n / 100 )) --seed "$seed" --threads 32 \
+        --histories "$n" --warmup $(( n / 100 )) --seed "$seed" --threads 28 \
         --executable "$G4BENCH" --tally absorbing "${extra[@]}" \
         --output "$out/$scene-$seed.json"
 done

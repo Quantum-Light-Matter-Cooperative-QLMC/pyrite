@@ -241,6 +241,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         electron_cutoff_keV=request["physics"]["electron_tracking_cutoff_keV"],
         bins_per_decade=request["engines"]["geant4"]["em_table_bins_per_decade"],
     )
+    if request["elastic"].get("geant4_msc_range_factor") is not None:
+        numerics["msc_range_factor"] = request["elastic"]["geant4_msc_range_factor"]
     elastic = request["elastic"]["geant4_elastic"]
     bounds, _ = geant4_bench.audit_log(text, "Spectral", elastic, expected=numerics)
     bounds["runtime"] = audit_spectral(text, request, args.threads)
@@ -282,10 +284,12 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         transport=timing["transport_s"],
         reduce=timing["reduce_s"],
         output=timing["output_s"],
-        warm_request=timing["transport_s"] + timing["reduce_s"],
         process_wall=wall,
     )
-    if args.warmup == 0:
+    # Without a warm-up BeamOn the measured run is cold: no warm interval exists.
+    if args.warmup > 0:
+        timings["warm_request"] = timing["transport_s"] + timing["reduce_s"]
+    else:
         timings["cold_serialized_request"] = (
             timing["init_s"] + timing["transport_s"] + timing["reduce_s"] + timing["output_s"]
         )
@@ -313,7 +317,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         warmup_histories=args.warmup,
         threads=args.threads,
         shard=shard,
-        tally=str(tally_path),
+        tally=str(tally_path.relative_to(args.output.parent)),  # relative to the record
         tally_header={k: v for k, v in tally["header"].items() if k != "edges_keV"},
         bounds=bounds,
         raw_audit=raw_audit,
@@ -345,11 +349,25 @@ def load_shard(record_path: Path) -> dict[str, Any]:
         raise ValueError(f"{tally_path}: tally checksum mismatch")
     tally = spectral_tally.read_tally(tally_path)
     tally["shard"] = record["shard"]
+    tally["build_identity"] = build_identity(record)
     return tally
+
+
+def build_identity(record: dict[str, Any]) -> dict[str, Any]:
+    """Binary, source and Geant4 runtime that shards must share; thread layout may differ."""
+    build = record["bounds"]["runtime"]["build"]
+    return dict(
+        executable_sha256=record["executable_sha256"],
+        source_sha256=record["source_sha256"],
+        build={k: v for k, v in build.items() if k not in ("workers", "run_manager_type")},
+    )
 
 
 def merge(args: argparse.Namespace) -> dict[str, Any]:
     shards = [load_shard(p) for p in args.records]
+    identity = shards[0]["build_identity"]
+    if any(s["build_identity"] != identity for s in shards):
+        raise ValueError("shards were produced by different g4bench builds or Geant4 data")
     merged = spectral_tally.merge_tallies(shards)
     if (
         args.expected_histories is not None
@@ -368,6 +386,7 @@ def merge(args: argparse.Namespace) -> dict[str, Any]:
     record = dict(
         schema="pyrite.geant4-performance.spectral-merge.v1",
         header=header,
+        build_identity=identity,
         observables=summary["aggregates"],
         merged_sha256=hashlib.sha256(args.output.with_suffix(".npz").read_bytes()).hexdigest(),
     )

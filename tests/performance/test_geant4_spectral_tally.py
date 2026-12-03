@@ -4,6 +4,7 @@ The C++ tally core is compiled without Geant4 through a small driver, so these
 known-event tests exercise the same reduction code g4bench runs.
 """
 
+import hashlib
 import json
 import shutil
 import subprocess
@@ -246,6 +247,50 @@ def test_worker_and_shard_merges_equal_single_run(modules, driver, tmp_path):
     lying = dict(shards[1], header=dict(shards[1]["header"], first_primary=split - 1))
     with pytest.raises(ValueError, match="checksum"):
         modules.tally.merge_tallies([shards[0], lying])
+
+
+def test_unaccounted_admitted_photon_is_refused_without_cotally(modules, driver, tmp_path):
+    req = request("D", 1, 30)
+    lines = header(req, "D", n=2, cotally=0) + ["W 0", "P 0", "C 20 1.0", "T 7 0", "END"]
+    done, stem = run_driver(driver, tmp_path, lines + ["P 1", "T 7 0", "END"], "lost")
+    assert done.returncode == 0, done.stderr
+    with pytest.raises(ValueError, match="neither escaped nor removed"):
+        modules.tally.check_identity(modules.tally.read_tally(f"{stem}.tally"))
+
+
+def test_adapter_merge_reads_relative_records_and_refuses_build_drift(
+    modules, driver, tmp_path, monkeypatch
+):
+    req = request("B", 1)
+    (tmp_path / "out").mkdir()
+    for index in range(2):
+        lines = header(req, "B", n=2, first=2 * index) + ["W 0"]
+        lines += ["P 0", "T 7 0", "END", "P 1", "T 7 0", "END"]
+        done, stem = run_driver(driver, tmp_path / "out", lines, f"s{index}")
+        assert done.returncode == 0, done.stderr
+        tally = Path(f"{stem}.tally")
+        record = dict(
+            tally=tally.name,
+            shard=dict(
+                index=index,
+                seed=index,
+                first_primary=2 * index,
+                histories=2,
+                request_sha256=req["request_sha256"],
+                tally_sha256=hashlib.sha256(tally.read_bytes()).hexdigest(),
+            ),
+            executable_sha256="a" * 64,
+            source_sha256={},
+            bounds=dict(runtime=dict(build=dict(g4version="1142", workers=str(index + 1)))),
+        )
+        (tmp_path / "out" / f"s{index}.json").write_text(json.dumps(record))
+    monkeypatch.chdir(tmp_path)
+    argv = ["merge", "out/s0.json", "out/s1.json", "--output", "out/merged.json"]
+    modules.adapter.main(argv)  # thread layout may differ between shards
+    drifted = dict(record, executable_sha256="b" * 64)
+    (tmp_path / "out/s1.json").write_text(json.dumps(drifted))
+    with pytest.raises(ValueError, match="different g4bench builds"):
+        modules.adapter.main(argv)
 
 
 def test_missing_primary_and_overflow_are_refused(modules, driver, tmp_path):

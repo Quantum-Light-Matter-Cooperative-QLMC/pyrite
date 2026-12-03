@@ -49,8 +49,8 @@ def make_plan(pilots, spec, margin):
                 or record.get("purpose") != "accuracy-only"
             ):
                 raise ValueError(f"{path}: expected a matched absorbing-cone pilot")
-            if engine == "geant4" and (record["threads"], record["elastic"]) != (32, "ss"):
-                raise ValueError(f"{path}: expected Geant4 SS on 32 threads")
+            if engine == "geant4" and (record["threads"], record["elastic"]) != (28, "ss"):
+                raise ValueError(f"{path}: expected Geant4 SS on 28 threads")
             arms[engine] = forecast(record, target, margin)
             arms[engine]["pilot_seed"] = record["seed"]
             if engine == "pyrite-cuda":
