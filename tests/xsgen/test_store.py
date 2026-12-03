@@ -255,6 +255,48 @@ def test_cached_digest_is_invalidated_by_file_changes(change, monkeypatch):
         require(table.key).arrays()
 
 
+def _during_read(monkeypatch, action):
+    """Run ``action`` after the payload is opened and stamped, before it is read."""
+    load = getattr(np.load, "real", np.load)
+
+    def racing_load(*args, **kwargs):
+        action()
+        return load(*args, **kwargs)
+
+    racing_load.real = load
+    monkeypatch.setattr(np, "load", racing_load)
+
+
+@pytest.mark.parametrize("cached", [False, True])
+def test_hard_link_changes_during_a_read_are_not_corruption(cached, monkeypatch, tmp_path):
+    table = store(_request(), _arrays())
+    if cached:
+        table.arrays()
+    link = tmp_path / "pinned.npz"
+    ctime = table.path.stat().st_ctime_ns
+
+    _during_read(monkeypatch, lambda: os.link(table.path, link))
+    loaded = table.arrays()
+    assert link.exists() and table.path.stat().st_ctime_ns != ctime
+    np.testing.assert_array_equal(loaded["theta_deg"], _arrays()["theta_deg"])
+
+    _during_read(monkeypatch, link.unlink)
+    np.testing.assert_array_equal(table.arrays()["theta_deg"], _arrays()["theta_deg"])
+    assert not link.exists()
+
+
+def test_an_in_place_rewrite_during_a_read_is_still_corruption(monkeypatch):
+    table = store(_request(), _arrays())
+
+    def append():
+        with table.path.open("ab") as stream:
+            stream.write(b"\0")
+
+    _during_read(monkeypatch, append)
+    with pytest.raises(TableCorruptError, match="file changed while reading"):
+        table.arrays()
+
+
 def test_a_missing_payload_digest_fails_closed():
     table = store(_request(), _arrays())
     manifest = dict(table.manifest)

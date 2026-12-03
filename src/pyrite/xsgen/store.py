@@ -36,7 +36,7 @@ from zlib import error as ZlibError
 import numpy as np
 
 from .. import __version__
-from .._util.hashing import file_stamp
+from .._util.hashing import file_stamp, unchanged_while_reading
 from ..paths import data_dir
 from ._errors import TableCorruptError, TableNotFoundError
 
@@ -460,7 +460,7 @@ class StoredTable:
                 with np.load(stream, allow_pickle=False) as loaded:
                     arrays = {name: loaded[name] for name in loaded.files}
                 after = file_stamp(os.fstat(stream.fileno()))
-            if stamp != after:
+            if not unchanged_while_reading(stamp, after):
                 raise TableCorruptError(f"{remedy} (file changed while reading)")
             cached = _PAYLOAD_DIGESTS.get(path)
             digest = (

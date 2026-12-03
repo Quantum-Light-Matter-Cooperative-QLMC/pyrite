@@ -25,7 +25,7 @@ from zipfile import ZipFile
 import numpy as np
 
 from ..._util.env import env_value
-from ..._util.hashing import file_sha256, file_stamp
+from ..._util.hashing import file_sha256, file_stamp, unchanged_while_reading
 from ..._util.io import atomic_write_json
 from ...datasets import PDATCONF_SHA256
 from ...paths import cache_dir
@@ -87,7 +87,7 @@ def _source_hash(path: Path, stamp: list[int], previous: object) -> str:
             except ValueError:
                 pass
     digest = file_sha256(path)
-    if list(file_stamp(path.stat())) != stamp:
+    if not unchanged_while_reading(stamp, file_stamp(path.stat())):
         raise ValueError(f"implementation source changed while hashing: {path}")
     return digest
 
@@ -139,7 +139,7 @@ def _checked_hash(path: Path, stamp: tuple, expected: str) -> str:
     actual = file_sha256(path)
     if actual != expected:
         raise ValueError(f"scientific source checksum mismatch: {path}")
-    if file_stamp(path.stat()) != stamp:
+    if not unchanged_while_reading(stamp, file_stamp(path.stat())):
         raise ValueError(f"scientific source changed while hashing: {path}")
     return actual
 
