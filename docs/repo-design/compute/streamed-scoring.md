@@ -358,6 +358,14 @@ hits (#1461):
   measure route's warm rerun, and spectra agree to summation order
   (`test_pair_memo_*`). Unaligned chunks fail that record equality. Chunk
   bounds never change decisions, counts or output.
+  On CUDA, a block the fixed route would overlap (`overlap_requested`, #862)
+  is scored on a worker stream while the monitored transport continues
+  (`stream_overlap.OverlappedScorer`, one block in flight, in order, so the
+  totals are bit for bit the serial ones). A worker OOM restores the scorer
+  and rescores that block serially. Without it the predicted pass ran its
+  transport serially under scoring, and a warm rerun was only about 5 % faster
+  than the measure route, whose scoring pass hides its transport (#1461 job
+  17295, RTX 5080, HOPG stand-in: 52.7 / 47.8 s against 53.6 / 52.8 s).
   Memory-sized blocks (`MemoryBlockSizer`), block restart
   (`PYRITE_STREAM_CHECKPOINT_DIR`) and cone splitting keep the measure route
   (`pair_memo: "off"`).

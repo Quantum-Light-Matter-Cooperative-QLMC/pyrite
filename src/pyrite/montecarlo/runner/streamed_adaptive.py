@@ -214,6 +214,13 @@ class PredictedScoringSink:
     block's chunks (:func:`.block_transport.merge_electron_blocks`) before
     scoring it. Chunks past ``n`` (a realized count above the prediction) are
     dropped; that run is a mismatch and rescored.
+
+    On CUDA, when the fixed route would overlap its blocks
+    (:func:`.stream_overlap.overlap_requested`), a completed block is scored
+    on a worker stream while the monitored transport continues
+    (:class:`.stream_overlap.OverlappedScorer`): the fixed route's #862
+    overlap, bit for bit the serial totals. Call :meth:`drain` before reading
+    the scorer and :meth:`close` however the pass ends.
     """
 
     def __init__(self, fixed, E_grid, grid_record, block_electrons):
@@ -236,16 +243,32 @@ class PredictedScoringSink:
         self.passes = 0
         self._buffer: list = []
         self._seen = 0
+        self._overlap: Any = None
 
     def begin_pass(self, monitor) -> None:
+        from .stream_overlap import OverlappedScorer, overlap_requested
         from .streamed_selection import block_scorer
 
         del monitor  # exact counts: no provisional brem freeze to read
+        self.close()  # an energy-range replay discards the earlier pass
         self.scorer = block_scorer(self.case, self.inputs)
         self.passes += 1
         self._buffer, self._seen = [], 0
         if self.coverage is not None:
             self.coverage.clear()
+        if overlap_requested(None, None, self.n, self.span):
+            self._overlap = OverlappedScorer(_collected(self.scorer), self.scorer, commit_once)
+
+    def drain(self) -> None:
+        """Wait for the block being scored, if any."""
+        if self._overlap is not None:
+            self._overlap.drain()
+
+    def close(self) -> None:
+        """Stop the scoring worker, dropping a block still in flight."""
+        if self._overlap is not None:
+            overlap, self._overlap = self._overlap, None
+            overlap.close()
 
     def chunk_bound(self, start: int) -> int:
         """The end of the fixed-route block holding electron ``start``."""
@@ -268,19 +291,15 @@ class PredictedScoringSink:
             self._flush()
 
     def _flush(self) -> None:
-        from ..spectrum.cxr._coverage import collect_line_data_coverage
         from .block_transport import merge_electron_blocks
 
         blocks, self._buffer = self._buffer, []
         block = blocks[0] if len(blocks) == 1 else merge_electron_blocks(blocks)
         del blocks
-
-        def add(rows):
-            # One transactional collector per attempt, as the fixed route.
-            with collect_line_data_coverage():
-                self.scorer.add(rows)
-
-        commit_once(add, block, self.scorer)
+        if self._overlap is not None:
+            self._overlap.submit(block)
+        else:
+            commit_once(_collected(self.scorer), block, self.scorer)
 
     def result(self, counts, line_coverage) -> dict[str, Any]:
         return self.scorer.result(
@@ -290,6 +309,18 @@ class PredictedScoringSink:
             line_coverage=line_coverage,
             diagnostic_grid=self.grid_record,
         )
+
+
+def _collected(scorer):
+    """``scorer.add`` under one transactional coverage collector per attempt."""
+
+    def add(rows):
+        from ..spectrum.cxr._coverage import collect_line_data_coverage
+
+        with collect_line_data_coverage():
+            scorer.add(rows)
+
+    return add
 
 
 class _MeasureOnly:
@@ -453,7 +484,11 @@ def _predicted_pass(case, transport_core, block_electrons, predicted, E_grid, gr
     out, memo = None, "mismatch"
     with collect_line_data_coverage() as line_coverage:
         sink.coverage = line_coverage
-        fixed, sampling, tp = _monitored_pass(case, transport_core, sink, block_electrons)
+        try:
+            fixed, sampling, tp = _monitored_pass(case, transport_core, sink, block_electrons)
+            sink.drain()
+        finally:
+            sink.close()
         pair = (fixed["Ne"], fixed["Ne_brem"])
         if pair == (predicted["Ne"], predicted["Ne_brem"]) and sink.complete:
             try:

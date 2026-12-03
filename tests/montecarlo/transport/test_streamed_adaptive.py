@@ -606,6 +606,54 @@ def test_pair_memo_truncation_refusal_rescores_on_the_fixed_route(monkeypatch):
     _assert_same_case(out, reference)
 
 
+@pytest.mark.slow
+@pytest.mark.parametrize("oom", [False, True], ids=["overlapped", "worker-oom"])
+def test_predicted_scoring_overlaps_bit_for_bit(monkeypatch, oom):
+    """Scoring on a (fake) CUDA worker stream equals serial predicted scoring exactly."""
+    import threading
+
+    from pyrite.montecarlo.runner import stream_overlap
+    from tests.montecarlo.runner.test_stream_overlap import FakeBackend, FakeOOM
+
+    case = _measured(_requested())
+    _clear_grid_cache()
+    run_case_streamed(case, 13, transport_core="per-electron")  # memo and grid
+    monkeypatch.setenv("PYRITE_STREAM_OVERLAP", "0")
+    serial = run_case_streamed(case, 13, transport_core="per-electron")
+    assert serial["_adaptive_route"]["pair_memo"] == "hit"
+
+    monkeypatch.setattr(stream_overlap, "BACKEND", FakeBackend())
+    monkeypatch.setattr(runner, "_is_gpu_oom", lambda error: isinstance(error, FakeOOM))
+    monkeypatch.setenv("PYRITE_STREAM_OVERLAP", "1")
+    sink_type = streamed_adaptive.PredictedScoringSink
+    threads, failed = set(), []
+    begin = sink_type.begin_pass
+
+    def watched_begin(self, monitor):
+        begin(self, monitor)
+        add = self._overlap.add
+
+        def watched(rows):
+            threads.add(threading.get_ident())
+            if oom and not failed:
+                failed.append(True)
+                raise FakeOOM("worker scoring OOM")
+            add(rows)
+
+        self._overlap.add = watched
+
+    monkeypatch.setattr(sink_type, "begin_pass", watched_begin)
+    overlapped = run_case_streamed(case, 13, transport_core="per-electron")
+    assert threading.get_ident() not in threads or oom  # the OOM retry is serial
+    assert threads - {threading.get_ident()}
+    assert failed == ([True] if oom else [])
+    assert overlapped["_adaptive_route"] == serial["_adaptive_route"]
+    for key in (*SPECTRA, "E_grid"):
+        np.testing.assert_array_equal(overlapped[key], serial[key], err_msg=key)
+    assert overlapped["line_grid_resolved"] == serial["line_grid_resolved"]
+    assert overlapped["n_segments"] == serial["n_segments"]
+
+
 def test_pair_memo_round_trips_and_ignores_corrupt_entries():
     from pyrite.montecarlo.runner import adaptive_pair_memo as memo
 
