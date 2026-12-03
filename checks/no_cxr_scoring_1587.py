@@ -24,11 +24,13 @@ timed in ``--repeats`` matched pairs of two back-to-back calls, stage order
 reversed on odd repeats. Every call is fenced by device synchronization and
 records the fused FP64 dispatch counters (``fp64_fused_observe``, with
 refusals) and allocator snapshots. Pair ratios bound run-to-run spread.
-The amorphous workloads use the elemental crystal keys with no lines
-scored: the public scene API refuses amorphous entrance media, and with no
-CXR the transport and scorers see only composition and density. Their
-inelastic model is continuous with Urban straggling (no conduction-band
-data); the thick-W bridge keeps the #1576 shell-soft-hard default.
+The catalog keys (au, cu, alpha_quartz, tungsten) are crystalline entries
+used only as composition and density proxies for amorphous-like targets: the
+public scene API refuses amorphous entrance media, and with no CXR (no lines
+scored) the transport and scorers see only composition and density. The Au,
+Cu and alpha-quartz workloads use the continuous inelastic model with Urban
+straggling (no conduction-band data); the thick-W bridge keeps the #1576
+shell-soft-hard default.
 Measurement record only; no gate and no physics claim.
 """
 
@@ -47,6 +49,7 @@ WORKLOADS = {
     "alpha-quartz": ("alpha_quartz", 1000.0, 1e7, 128, "continuous"),
     "thick-w": ("tungsten", 1000.0, 1e7, 128, "shell-soft-hard"),
 }
+TRANSPORT_CORE = "per-electron"  # recorded in the report; not the "auto" default
 STAGES = (
     "brem_spectrum",
     "brem_band",
@@ -165,6 +168,9 @@ def summarize(pairs):
     median. ``resolves_5pct_se`` asks whether two equal-size runs could tell
     a 5% shift from noise: twice the standard error of a difference of two
     medians, 2 * sqrt(2) * 1.2533 * sd / sqrt(n), relative to the median.
+    It treats all ``2 * repeats`` calls as independent, but they come in
+    back-to-back pairs on one warm state, so it is an optimistic (lower)
+    bound on the error; ``pair_ratio_max_dev`` shows the within-pair spread.
     """
     times = np.array([t for pair in pairs for t in pair])
     ratios = [a / b for a, b in pairs]
@@ -192,14 +198,14 @@ def run(args):
     case, workload = build(args.workload, args.histories, args.seed, args.thickness)
     BACKEND.synchronize()
     start = perf_counter()
-    transport = runner._transport_case(case, transport_core="per-electron")
+    transport = runner._transport_case(case, transport_core=TRANSPORT_CORE)
     segments = runner._segments_on_device(transport["segs"])
     BACKEND.synchronize()
     transport_s = perf_counter() - start
     calls, shape, grids = stages(case, transport, segments)
     report = dict(
         issue=1587, procedure="checks/no_cxr_scoring_1587.py", revision=current_revision(),
-        workload=args.workload, **workload, seed=args.seed, repeats=args.repeats,
+        workload=args.workload, transport_core=TRANSPORT_CORE, **workload, seed=args.seed, repeats=args.repeats,
         backend=BACKEND.name, device=BACKEND.device.name, precision=np.dtype(REAL).name,
         bremsstrahlung_model=case.get("bremsstrahlung_model"),
         continuum_policy=continuum_scoring_provenance(),
@@ -219,6 +225,10 @@ def run(args):
     grids = {"brem_spectrum": report_grids["brem_grid"],
              "characteristic_case_grid": report_grids["line_grid"],
              "characteristic_brem_grid": report_grids["brem_grid"]}  # fmt: skip
+    # Reductions differ by stage: trapezoid integral over the stage grid for
+    # the three spectrum stages, plain node sum for the two band stages (which
+    # are per-primary band weights, not spectra). Totals are comparable only
+    # within a stage across runs, not across stages.
     report["output_totals"] = {
         name: float(np.trapezoid(values, grids[name]) if name in grids else values.sum())
         for name, values in reference.items()
