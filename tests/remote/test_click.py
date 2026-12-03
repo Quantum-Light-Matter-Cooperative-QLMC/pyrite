@@ -707,3 +707,13 @@ def test_pull_material_option_rejects_material_outside_profile(monkeypatch):
 
     assert result.exit_code == 2
     assert "profile 'sub_100keV' does not include hbn" in result.stderr
+
+
+def test_performance_pull_exits_zero_when_artifacts_are_pulled(monkeypatch, tmp_path):
+    """The console script exits with main()'s value; a returned path list meant exit 1."""
+    from pyrite.cli import main
+
+    pulled = [tmp_path / "job" / "baseline.ndjson"]
+    monkeypatch.setattr(lifecycle, "pull_performance_profile", lambda *a, **k: pulled)
+
+    assert not main(["remote", "performance", "pull", "baseline"])

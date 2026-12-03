@@ -583,7 +583,8 @@ def _cli_stack(*, jobid, wait_seconds):
 def _cli_profile_pull(*, profile, revision=None):
     from ...remote import lifecycle
 
-    return lifecycle.pull_performance_profile(profile, revision=revision)
+    # The pulled paths are printed per file; returning them would become the exit status.
+    lifecycle.pull_performance_profile(profile, revision=revision)
 
 
 def _cli_performance_list():
