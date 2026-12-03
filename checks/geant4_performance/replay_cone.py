@@ -210,6 +210,8 @@ def main():
     if args.output.exists() or args.output.with_suffix(".npz").exists():
         parser.error("output JSON/NPZ must be new")
     index = audit(args.capture, args.max_capture_bytes)
+    if not args.audit_only and spectral is None and index["metadata"].get("forward_request"):
+        parser.error("a matched forward capture requires spectral replay options")
     result = dict(
         schema="pyrite.geant4-performance.cone-replay.v1",
         purpose="accuracy-only",

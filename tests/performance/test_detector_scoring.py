@@ -209,6 +209,12 @@ def test_replay_with_bremslib_and_epdl_is_invariant_to_energy_tiles():
     masked = detector_scoring.replay_cone_spectrum(
         rows, **kwargs, photon_tile=1, escape_angle_tile=2, score_floor_eV=72e3
     )
+    escape_only = detector_scoring.replay_cone_spectrum(
+        rows, **kwargs, photon_tile=1, escape_angle_tile=2, workload="D"
+    )
+    assert set(escape_only) == {"escape_photons", "escape_energy_eV"}
+    for name, values in escape_only.items():
+        np.testing.assert_array_equal(values, batched[name])
     for name in reference:
         np.testing.assert_allclose(tiled[name], reference[name], rtol=1e-13, atol=0.0)
         np.testing.assert_allclose(batched[name], reference[name], rtol=1e-13, atol=0.0)

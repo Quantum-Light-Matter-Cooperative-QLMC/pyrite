@@ -158,6 +158,23 @@ def _score_lab_cone(score, outputs, absorbers, directions, solid_angles, rules, 
                                 )
 
 
+def _admit_spectral_replay(source_frame, escape_tile, workload):
+    """Select covered FP64 routes for each requested stage."""
+    from pyrite._backend import BACKEND, REAL
+
+    stages = {"C": ("source",), "D": ("escape",), "CD": ("source", "escape")}.get(workload)
+    if stages is None or source_frame not in ("lab", "electron-relative"):
+        raise ValueError("unknown spectral replay workload or source frame")
+    cuda_batch = (
+        BACKEND.name == "cuda"
+        and ("source" not in stages or source_frame == "electron-relative")
+        and ("escape" not in stages or escape_tile is not None)
+    )
+    if np.dtype(REAL) != np.dtype(np.float64) or (BACKEND.name != "cpu" and not cuda_batch):
+        raise ValueError("spectral replay needs FP64 CPU or CUDA with the batched routes")
+    return stages
+
+
 def replay_cone_spectrum(
     segments: Mapping[str, Any],
     *,
@@ -174,6 +191,7 @@ def replay_cone_spectrum(
     source_angular_frame: Literal["lab", "electron-relative"] = "lab",
     escape_angle_tile: int | None = None,
     score_floor_eV: float | None = None,
+    workload: Literal["C", "D", "CD"] = "CD",
 ) -> dict[str, NDArray[np.float64]]:
     """Score C/D cone spectra on the same captured single-slab rows.
 
@@ -185,7 +203,6 @@ def replay_cone_spectrum(
     D uses the lab-frame quadrature to retain each ray's survival.
     An escape angle tile selects bounded D batching, with fused band scoring on CUDA.
     """
-    from pyrite._backend import BACKEND, REAL
     from pyrite._physics_fallback import collect_physics_fallbacks
     from pyrite.montecarlo.spectrum._escape_pruning import suspend_escape_pruning
     from pyrite.montecarlo.spectrum.brem_events import mc_coupled_brem_spectrum
@@ -193,26 +210,19 @@ def replay_cone_spectrum(
     from ._escape_cone import score_escape_cone
     from ._source_cone import score_source_cone
 
-    cuda_batch = (
-        BACKEND.name == "cuda"
-        and source_angular_frame == "electron-relative"
-        and escape_angle_tile is not None
-    )
-    if np.dtype(REAL) != np.dtype(np.float64) or (BACKEND.name != "cpu" and not cuda_batch):
-        raise ValueError("spectral replay needs FP64 CPU or CUDA with both batched routes")
+    stages = _admit_spectral_replay(source_angular_frame, escape_angle_tile, workload)
     if min(angular_order, energy_order, photon_tile, chunk) < 1:
         raise ValueError("replay orders and tile sizes must be positive")
     if escape_angle_tile is not None and escape_angle_tile < 1:
         raise ValueError("escape angle tile size must be positive")
     if not math.isfinite(energy_keV) or energy_keV <= 0 or not math.isfinite(center_deg):
         raise ValueError("invalid incident energy or cone axis")
-    if source_angular_frame not in ("lab", "electron-relative"):
-        raise ValueError("unknown source angular frame")
     edges = spectral_bin_edges(bin_edges_eV)
     axis = detector_axis(center_deg)
     half_angle = math.radians(half_angle_deg)
     directions, solid_angles = cone_rule(axis, half_angle, angular_order, 2 * angular_order)
     comp, absorbers, cutoff_eV = _coupled_slab(segments, composition)
+    absorbers = {stage: absorbers[stage] for stage in stages}
     scores = {
         f"{stage}_{field}": np.zeros((int(segments["Ne"]), edges.size - 1), dtype=np.float64)
         for stage in absorbers
@@ -229,7 +239,7 @@ def replay_cone_spectrum(
         chunk=chunk,
     )
     with collect_physics_fallbacks(), suspend_escape_pruning():
-        if source_angular_frame == "electron-relative":
+        if "source" in absorbers and source_angular_frame == "electron-relative":
             score_source_cone(
                 segments,
                 comp,
@@ -242,7 +252,7 @@ def replay_cone_spectrum(
                 (angular_order, photon_tile, chunk),
             )
             absorbers.pop("source")
-        if escape_angle_tile is not None:
+        if "escape" in absorbers and escape_angle_tile is not None:
             score_escape_cone(
                 segments,
                 comp,

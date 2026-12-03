@@ -265,6 +265,20 @@ def test_audit_only_needs_no_scorer_tables_or_cuda(tmp_path, monkeypatch):
     assert not output.with_suffix(".npz").exists()
 
 
+def test_matched_forward_capture_refuses_the_legacy_replay_scoring_rule(tmp_path, monkeypatch):
+    root = tmp_path / "tracks"
+    writer = TrackCapture(root, 3, {"forward_request": {"workload": "D"}}, 1_000_000)
+    writer.append(tracks(), 0, 3)
+    writer.finish()
+    output = tmp_path / "replay.json"
+    monkeypatch.setitem(sys.modules, "cupy", None)
+    monkeypatch.setattr(sys, "argv", ["replay_cone.py", str(root), "--output", str(output)])
+    with pytest.raises(SystemExit) as error:
+        REPLAY["main"]()
+    assert error.value.code == 2
+    assert not output.exists()
+
+
 def test_changed_payload_after_preflight_and_reordered_ids_are_rejected(tmp_path):
     root = capture(tmp_path)
     index = load_index(root, 1_000_000)
@@ -315,6 +329,70 @@ def test_invalid_capture_requests_fail_before_tables_or_cuda(tmp_path, monkeypat
         runpy.run_path(str(harness))["main"]()
     assert error.value.code == 2
     assert not (tmp_path / "tracks").exists()
+
+
+def test_forward_request_admits_declared_geometry_and_rejects_tampering(tmp_path):
+    harness = runpy.run_path(str(HERE / "pyrite_bench.py"))
+    source = dict(
+        id="spectral-v1-tungsten-300kev-tr0.1-0deg",
+        material="tungsten",
+        thickness_um=8.364023522791898,
+        energy_keV=300,
+        composition=[dict(element="W", number_density_ang3=0.06309445392134924)],
+    )
+    request = dict(
+        schema="pyrite.forward-spectral.request.v1",
+        workload="D",
+        scene=source,
+        arm="ss",
+        elastic=dict(pyrite_model="elsepa"),
+        geometry=dict(
+            shape="box",
+            exterior="vacuum",
+            center_xy_mm=[0, 0],
+            z_min_mm=0.0,
+            z_max_mm=source["thickness_um"] / 1000,
+            width_x_mm=40,
+            width_y_mm=40,
+            beam=dict(
+                direction=[0, 0, 1],
+                entrance_xy_mm=[0, 0],
+                particle="electron",
+                energy_keV=300,
+                distribution="monoenergetic-pencil",
+            ),
+        ),
+        acceptance=dict(axis=[0, 0, 1], half_angle_deg=15),
+        fine_edges_keV=[1.0, 10.0, 300.0],
+        score_floor_keV=10,
+        physics=dict(
+            termination="first slab exit or electron tracking cutoff",
+            electron_tracking_cutoff_keV=10,
+            coupled_radiative_loss=True,
+            collisional_straggling=False,
+            charged_secondary_transport=False,
+            secondary_emission_scores=False,
+            atomic_relaxation=False,
+            pxr=False,
+            cbs=False,
+        ),
+        engines=dict(
+            pyrite=dict(stopping="SBETHE", radiative="bremslib-soft-hard", fallbacks_allowed=False)
+        ),
+    )
+    path = tmp_path / "request.json"
+    digest = canonical_json_digest(request)
+    path.write_text(json.dumps(request | {"request_sha256": digest}))
+    resolved = harness["load_forward_request"](path, source["id"])
+    legacy = json.loads((HERE / "scenes.json").read_text())
+    scene, comp = harness["forward_scene_inputs"](resolved, legacy["scenes"])
+    assert scene["thickness_um"] == source["thickness_um"]
+    assert scene["material"] == "W"
+    assert comp == [("W", 0.06309445392134924)]
+    request["geometry"]["width_x_mm"] = 10
+    path.write_text(json.dumps(request | {"request_sha256": digest}))
+    with pytest.raises(ValueError, match="digest"):
+        harness["load_forward_request"](path, source["id"])
 
 
 @pytest.mark.parametrize("mode", ["capture", "capture-only", "clear", "persistent"])
@@ -457,6 +535,7 @@ def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch,
         assert not cone_calls
         assert result["schema"] == "pyrite.geant4-performance.forward-sample.v1"
         assert result["forward_pool"] == mode
+        assert result["forward_rule_sha256"] == file_sha256(path)
         assert bool(pool_clears) == (mode == "clear")
         assert not result["timing_comparison_eligible"]
         assert result["observables"]["source_photons"]["total"]["sum"] == 4515

@@ -626,6 +626,13 @@ Use `--forward-pool clear` for the paired pool screen. Both arms use the
 same configured pool cap. The forward sample records full warm request,
 transport and scoring time plus per-primary bins, under its own schema.
 
+For a matched scene, pass the resolved #1660 request JSON as
+`--forward-request` and use its scene ID. The request supplies transport
+geometry, composition, acquisition cone, score floor, bin edges and the
+individual C or D workload. The replay rule supplies the quadrature and
+batch sizes. Capture-only mode also accepts the resolved request and records
+its identity with the tracks.
+
 ## ELSEPA regeneration preparation (#1041)
 
 `elsepa-refinement-plan-v1.json` retains the exact nine L1/L2/L3 requests for
