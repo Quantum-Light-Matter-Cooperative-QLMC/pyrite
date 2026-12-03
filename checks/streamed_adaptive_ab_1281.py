@@ -20,6 +20,9 @@ through ``run_cases`` (production serial path). ROUTE:
 - ``measure``: ``auto`` on the #1280 measure-only streamed route
   (``streamed_adaptive.MONITORED_PASS = False``): the same-revision arm of the
   #1397 single-pass comparison against ``auto``.
+- ``streamed-measure``: ``streamed`` with ``MONITORED_PASS = False``, which
+  also turns off the #1461 realized-pair memo: the same-revision old-route arm
+  of the #1461 comparison against ``streamed``.
 
 ``PROBE_FRESH_GRID=1`` removes the line-grid speed cache (``cache_dir() /
 "line-grids"``; point ``PYRITE_CACHE_DIR`` at a scratch directory) before the
@@ -121,7 +124,7 @@ if PROFILE in STANDINS:
         (_catalog / _name).write_text(_text)
     os.environ["PYRITE_USER_CATALOG"] = str(_catalog)
 HELPER = runpy.run_path(str(Path(__file__).with_name("adaptive_block_size_1252.py")))
-ROUTES = ("retained", "auto", "streamed", "measure")
+ROUTES = ("retained", "auto", "streamed", "measure", "streamed-measure")
 
 
 def _json_default(value):
@@ -209,9 +212,9 @@ def run(route, material, e0_kev, tilt_deg, max_histories, out_prefix):
         raise SystemExit(f"ROUTE must be one of {ROUTES}")
     if route == "retained":
         os.environ["PYRITE_STREAMED_ADAPTIVE"] = "off"
-    elif route == "streamed":
+    elif route in ("streamed", "streamed-measure"):
         _force_stream(int(float(os.environ.get("PROBE_STREAM_BLOCK_MIB", "2048")) * 1024**2))
-    elif route == "measure":
+    if route in ("measure", "streamed-measure"):
         from pyrite.montecarlo.runner import streamed_adaptive
 
         streamed_adaptive.MONITORED_PASS = False
