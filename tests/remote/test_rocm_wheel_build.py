@@ -9,12 +9,61 @@ from pathlib import Path
 import pytest
 
 SCRIPT = Path(__file__).resolve().parents[2] / "src/pyrite/remote/rocm_wheel_build.sh"
+ACTIVATION = SCRIPT.with_name("rocm_activate.sh")
 pytestmark = pytest.mark.skipif(sys.platform != "linux", reason="Linux ROCm build tools")
 
 
 def _executable(path, text):
     path.write_text(f"#!/bin/bash\n{text}\n")
     path.chmod(0o755)
+
+
+def _wheel_environment(prefix):
+    sdk = prefix / "sdk"
+    sdk_bin = sdk / "bin"
+    tools = prefix / "bin"
+    sdk_bin.mkdir(parents=True)
+    tools.mkdir()
+    _executable(sdk_bin / "hipcc", "exit 1")
+    _executable(sdk_bin / "amdclang++", "echo AMD clang version test")
+    _executable(tools / "rocm-sdk", 'printf "%s\\n" "$TEST_SDK"')
+    _executable(tools / "python", 'printf "%s\\n" "$TEST_IDENTITY"')
+    return {
+        **os.environ,
+        "CONDA_PREFIX": str(prefix),
+        "PATH": f"{tools}:{os.environ['PATH']}",
+        "TEST_SDK": str(sdk),
+        "TEST_IDENTITY": "7.14.1 gfx1151 cp313",
+    }
+
+
+def test_pixi_activation_uses_the_sdk_from_the_prefix(tmp_path):
+    env = _wheel_environment(tmp_path)
+    env["PIXI_PROJECT_ROOT"] = str(ACTIVATION.parents[3])
+    env["PYRITE_ROCM_USE_HOST"] = "0"
+    env["LD_LIBRARY_PATH"] = "/legacy"
+    result = subprocess.run(
+        [
+            "/bin/bash",
+            "-c",
+            '. "$1"; . "$1"; printf "%s\\n" "$ROCM_PATH" "$CXX" "$HCC_AMDGPU_TARGET" '
+            '"$LD_LIBRARY_PATH" "$PYRITE_ROCM_SHIM_STATE"',
+            "_",
+            str(ACTIVATION),
+        ],
+        env=env,
+        text=True,
+        capture_output=True,
+        check=True,
+    )
+    sdk = Path(env["TEST_SDK"])
+    assert result.stdout.splitlines() == [
+        str(sdk),
+        str(sdk / "bin/amdclang++"),
+        "gfx1151",
+        f"{sdk}/lib:/legacy",
+        "none",
+    ]
 
 
 @pytest.mark.parametrize(
@@ -27,20 +76,13 @@ def _executable(path, text):
     ],
 )
 def test_wheel_cache_identity(tmp_path, identity, tampered, expected):
-    sdk = tmp_path / "sdk"
-    sdk_bin = sdk / "bin"
-    tools = tmp_path / "bin"
-    sdk_bin.mkdir(parents=True)
-    tools.mkdir()
-    _executable(sdk_bin / "hipcc", "exit 1")
-    compiler = sdk_bin / "amdclang++"
-    _executable(compiler, "echo AMD clang version test")
-    _executable(tools / "rocm-sdk", 'printf "%s\\n" "$TEST_SDK"')
-    _executable(tools / "python", 'printf "%s\\n" "$TEST_IDENTITY"')
-    _executable(tools / "curl", "echo 'cache miss' >&2; exit 1")
+    env = _wheel_environment(tmp_path)
+    env["TEST_IDENTITY"] = identity
+    compiler = Path(env["TEST_SDK"]) / "bin/amdclang++"
+    _executable(tmp_path / "bin/curl", "echo 'cache miss' >&2; exit 1")
     compiler_hash = hashlib.sha256(compiler.read_bytes()).hexdigest()
     fingerprint = (
-        "schema=1; hip=1; rpath=0\n"
+        "schema=2; hip=1; rpath=0\n"
         "cupy=14.2.0\n"
         "sdist=cfed725e612178cfbdbf62f4a3a598b60edecbbca718c0d4580c21a16ae4a62c\n"
         "rocm=7.14.1\narch=gfx1151\nabi=cp313\n"
@@ -56,13 +98,7 @@ def test_wheel_cache_identity(tmp_path, identity, tampered, expected):
     (artifact / "SHA256SUMS").write_text(f"{wheel_hash}  ./{wheel.name}\n")
     result = subprocess.run(
         ["/bin/bash", str(SCRIPT), str(cache)],
-        env={
-            **os.environ,
-            "CONDA_PREFIX": str(tmp_path),
-            "PATH": f"{tools}:{os.environ['PATH']}",
-            "TEST_SDK": str(sdk),
-            "TEST_IDENTITY": identity,
-        },
+        env=env,
         text=True,
         capture_output=True,
         check=False,
