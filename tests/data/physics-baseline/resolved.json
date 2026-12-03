@@ -1245,8 +1245,8 @@
       "dtheta_obs_rad": 0.0351963661580141,
       "domega_sr": 0.0012390399999999998
     },
-    "case_content_key": "ffe8b9f0196c4a7fdaf6fcd0cac36eaa231e0d1b7f06c58e8bd6743753b7fc13",
-    "parameter_sha256": "f08ca3cb2b3dc1aca39c39e261c1d86eccd196e6cb203faf74d567d05bdda034"
+    "case_content_key": "116378850cae9a91cbf9ad8acf33b69af4b248676350c2cca2f8e647a01d6d3c",
+    "parameter_sha256": "8e17d430a8e0f3c317b16a12305d5b378a4d3ed6ce8858d9bd64bb3ba6047ac5"
   },
   "multilayer": {
     "case": {
@@ -2480,7 +2480,7 @@
       "dtheta_obs_rad": 0.0351963661580141,
       "domega_sr": 0.0012390399999999998
     },
-    "case_content_key": "bef4b46b7e11a90c3f53dc700cd07faee78a3e972a32b5459dc40d86aafc56f4",
-    "parameter_sha256": "65a0c033c17a075381f119c2e077876bd03ed56a772d8e4cac3db30a03ceca16"
+    "case_content_key": "d32a57a43f14fa18847538db6357a6c55f38dd76cf87a3ff643b1694767ecc2b",
+    "parameter_sha256": "bc64f53e314fc07738854a3f48e329b82ad8a7425d4706272e342be46275c7db"
   }
 }

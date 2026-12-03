@@ -139,6 +139,7 @@ def test_typed_case_content_key_matches_pre_case_golden(identity_pin):
     # #1019: fp32-cell-mb-v1 forms FP32 BremsLib cells in millibarn.
     # #1305: fp64-segment-sum-v1 sums CUDA brem cells in FP64 (both brem markers).
     # #1429: cpu-fused-f64-v1 scores covered CPU BremsLib with a fused reducer.
+    # #1633: cuda-fused-algebra-v1 (one division per fused CUDA BremsLib cell).
     # #1173: measured-shell-cutoff-v2 identifies the approved selection policy.
     # #1200: measured-shell-cutoff-v3 sizes selection calls from the table length.
     # #1243: the default line bandwidth is resonance-population (policy payload).

@@ -635,3 +635,13 @@ SDCS spline for that row. In v2.0.8 this changes only Z = 5 at 3 MeV.
 `channeling.json` and `identity-pins.json` were re-pinned
 (`pyrite-dev test-suite identity-pins --update-pins`); no fixture uses boron,
 so `outputs.json` is unchanged.
+
+## Fused CUDA BremsLib algebra (#1633)
+
+The FP64 CUDA fused BremsLib scorers now hoist row invariants, use the exact
+cutoff `k > T` and evaluate the dielectric factor as `k²/(k²+s²)`, sharing one
+division with the escape factor. `BREMSSTRAHLUNG_BREMSLIB_MODEL` gains
+`/cuda-fused-algebra-v1`. CUDA output moves by rounding only (6e-16 relative);
+CPU output is unchanged. Only identity hashes were re-pinned
+(`pyrite-dev test-suite identity-pins --update-pins`); every recorded output
+keeps its expectation and tolerance.
