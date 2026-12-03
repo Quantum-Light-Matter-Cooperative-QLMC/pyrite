@@ -20,6 +20,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/geant4_performance/geant4_spectral.py": (),  # #1663 tally adapter, no claim
     "checks/geant4_performance/spectral_tally.py": (),  # #1663 tally reader and merge
     "checks/code_duplication.py": (),  # #1467 code-health report, no physics claim
+    "checks/geant4_performance/benchmark_pilot.py": (),  # #1661 engineering smoke only
     "checks/geant4_performance/generate_convergence_table.py": (),  # #1041 retained generation only
     "checks/geant4_performance/prepare_convergence_resources.py": (),  # #1041 planning only
     "checks/geant4_performance/summarize_convergence_pilot.py": (),  # #1041 planning only
