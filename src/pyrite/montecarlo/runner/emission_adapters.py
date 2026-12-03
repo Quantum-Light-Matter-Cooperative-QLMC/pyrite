@@ -95,35 +95,48 @@ class EmissionAdapter:
             coupled = batch.case.get("radiative_model") is not None
             if coupled != (self.route == "coupled"):
                 raise ValueError("coupled tracks require the coupled continuum adapter")
-        output = producer(batch)
-        if (
-            not isinstance(output, EmissionOutput)
-            or output.slot != slot
-            or slot not in self.descriptor.output_slots
-        ):
-            raise ValueError("producer returned an incompatible spectral component")
-        expected = batch.energy_eV.shape
         history_output = (
             batch.electron_band_weights is not None or batch.characteristic_band_eV is not None
         )
-        if history_output:
-            expected = (
-                int(batch.segments["Ne"] if batch.electron_limit is None else batch.electron_limit),
-            )
-        if output.values.shape != expected:
-            raise ValueError("producer output must match its native grid or electron population")
         # A continuum adapter's batch score re-enters its native producer
         # through ``_brem_wide_from_segments``, which folds copies once,
         # outside its electron blocks (#379); other families fold here.
         # The combined CXR screen already folds all copies before its one draw.
-        if slot == "spec" and getattr(batch.line_screen, "split_primary", False):
-            return output
-        if self.from_segments is None and not history_output:
-            record = batch.segments.get("cone_split")
-            if record is not None and record.get("copies") is not None:
-                values = output.values + _copy_strata(self, batch, slot, native)
-                return EmissionOutput(slot, values)
-        return output
+        record = batch.segments.get("cone_split")
+        folds = (
+            self.from_segments is None
+            and not history_output
+            and not (slot == "spec" and getattr(batch.line_screen, "split_primary", False))
+            and record is not None
+            and record.get("copies") is not None
+        )
+        with _strata_line_sink(batch, folds) as sink:
+            output = producer(batch)
+            if (
+                not isinstance(output, EmissionOutput)
+                or output.slot != slot
+                or slot not in self.descriptor.output_slots
+            ):
+                raise ValueError("producer returned an incompatible spectral component")
+            expected = batch.energy_eV.shape
+            if history_output:
+                expected = (
+                    int(
+                        batch.segments["Ne"]
+                        if batch.electron_limit is None
+                        else batch.electron_limit
+                    ),
+                )
+            if output.values.shape != expected:
+                raise ValueError(
+                    "producer output must match its native grid or electron population"
+                )
+            if not folds:
+                return output
+            values = output.values + _copy_strata(self, batch, slot, native, sink)
+            if sink is not None and sink.target is not None:
+                values = values + sink.result(values.shape)
+            return EmissionOutput(slot, values)
 
 
 @dataclass(frozen=True, slots=True)
@@ -203,7 +216,26 @@ _COPY_AUDIT_SETTINGS = ("start_eV", "stop_eV", "band_eV", "ceiling_eV", "extensi
 _COPY_AUDIT_SUMS = ("line_mass", "mass_above", "mass_below", "band_mass", "mass_above_extension")
 
 
-def _copy_strata(adapter, batch: EmissionBatch, slot: str, native: bool) -> Any:
+def _strata_line_sink(batch: EmissionBatch, folds: bool):
+    """One shared host line sink for a split call's primaries and strata (#1571).
+
+    Internal prototype, opted into by the ``_shared_strata_lines`` case key:
+    host bin-mean CXR lines of the primaries (weight one) and of every copy
+    stratum (weight ``W n_c / N``) reduce in one Fourier flush. Otherwise, or
+    when the call folds no copies, a null context yielding ``None``.
+
+    Validation: detector-cone-variance-reduction, cxr-line-fourier-reduction
+    """
+    from contextlib import nullcontext
+
+    if not (folds and batch.case.get("_shared_strata_lines")):
+        return nullcontext()
+    from ..spectrum.cxr._bin_queue import shared_bin_lines
+
+    return shared_bin_lines()
+
+
+def _copy_strata(adapter, batch: EmissionBatch, slot: str, native: bool, sink=None) -> Any:
     """Detector-cone copies' spectrum, per power-of-two weight stratum (#379).
 
     A caller's truncation audit gets each stratum's line-mass sums at weight
@@ -245,7 +277,7 @@ def _copy_strata(adapter, batch: EmissionBatch, slot: str, native: bool) -> Any:
             _fold_copy_audit(caller, audit, record, segments)
         return values
 
-    return fold_copies(batch.segments, n_norm, score)
+    return fold_copies(batch.segments, n_norm, score, sink=sink)
 
 
 def _fold_copy_audit(caller: dict, audit: dict, record, segments) -> None:

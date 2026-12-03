@@ -35,12 +35,19 @@ from tests.montecarlo.runner.test_adaptive_stopping import _case
 POLICY = ConeSplitting(cone_factor=1.0, min_energy_fraction=0.0, target_weight=0.05)
 
 
-def _base():
-    return {**_case(n_families=2, energy_bins=None), "elastic_model": "elsepa"}
+def _base(*, energy_bins=None):
+    return {**_case(n_families=2, energy_bins=energy_bins), "elastic_model": "elsepa"}
 
 
-def _split(policy=POLICY):
-    return {**_base(), "cone_split": policy.to_dict()}
+def _split(policy=POLICY, *, energy_bins=None):
+    return {**_base(energy_bins=energy_bins), "cone_split": policy.to_dict()}
+
+
+def _fourier_split(n):
+    from pyrite.detectors import EnergyBins
+
+    bins = EnergyBins(cxr=np.arange(200.0, 3000.0, 40.0))
+    return {**_split(energy_bins=bins), "Ne": n, "Ne_brem": n, "line_quadrature": "bin-mean"}
 
 
 def _settings(n):
@@ -325,12 +332,15 @@ def test_monitor_scores_primary_plus_weighted_copies_per_history():
     assert parent.size > 0 and record["killed"].any()
     measure = case_measure(case, settings)
     got = measure(0, n, segs)
+    shared_measure = case_measure({**case, "_shared_strata_lines": True}, settings)
+    shared = shared_measure(0, n, segs)
     plain = {k: v for k, v in segs.items() if k != "cone_split"}
     primary = measure(0, n, plain)
     copies = measure(0, parent.size, record["copies"])
     for name in ("cxr", "brem"):
         expected = history_sums(primary[name], copies[name], parent, record["weight"], n)
         np.testing.assert_array_equal(got[name], expected)
+        np.testing.assert_array_equal(shared[name], expected)
         assert np.any(got[name] != primary[name])
 
 
@@ -566,19 +576,42 @@ def test_split_provenance_reaches_spectrum_output_and_numerics():
     assert "cone_split" not in Numerics().describe_numerics()["transport"]["effective"]
 
 
-def test_streamed_split_spectrum_matches_the_retained_path():
+@pytest.mark.parametrize("shared", [False, True], ids=["strata", "shared-fourier"])
+def test_streamed_split_spectrum_matches_the_retained_path(shared, monkeypatch):
     """Blocks of 8 stream the same weighted spectra and provenance as one join."""
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
+    from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
+    from pyrite.montecarlo.spectrum.cxr._bin_queue import SharedLineSink
+    from pyrite.montecarlo.spectrum.cxr._cpu_reduce import numpy_backend
 
-    n = 24
-    case = {**_split(), "Ne": n, "Ne_brem": n}
+    case = {**_split(), "Ne": 24, "Ne_brem": 24}
+    weighted_bindings = []
+    if shared:
+        if not numpy_backend():
+            pytest.skip("shared Fourier queues require the NumPy backend")
+        case = _fourier_split(24)
+        bind = SharedLineSink.bind
+
+        def record_bind(sink, state, queues):
+            if sink.weight != 1.0:
+                weighted_bindings.append(sink.weight)
+            return bind(sink, state, queues)
+
+        monkeypatch.setattr(SharedLineSink, "bind", record_bind)
+
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConeSplitLowGainWarning)
         retained = runner._spectrum_case(case, runner._transport_case(case))
+        if shared:
+            case = {**case, "_shared_strata_lines": True}
         streamed = run_case_streamed(case, 8, transport_core="per-electron")
-    # Each block's strata carry their own W n_c / N factor: summation order only.
+    if shared:
+        assert weighted_bindings
+        assert float(np.max(retained["spec"])) > 0
     for key in ("spec", "brem_wide", "spec_characteristic"):
-        atol = 1e-10 * float(np.max(np.abs(retained[key])))
+        # Each Fourier flush chooses its image period from the lines it holds.
+        tolerance = FOURIER_RESIDUAL_TOL if shared and key == "spec" else 1e-10
+        atol = tolerance * float(np.max(np.abs(retained[key])))
         np.testing.assert_allclose(streamed[key], retained[key], rtol=1e-12, atol=atol, err_msg=key)
     assert streamed["cone_split"] == retained["cone_split"]
 
@@ -735,6 +768,100 @@ def test_sampled_mosaic_split_retries_a_nonzero_streamed_block(monkeypatch):
     _assert_same_streamed_split(retried, reference)
 
 
+@host_backend_only("shared Fourier queues require the NumPy backend")
+@pytest.mark.parametrize("streamed", [False, True], ids=["retained", "streamed"])
+def test_shared_strata_preserve_sampled_mosaic_realizations(monkeypatch, streamed):
+    from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
+    from pyrite.montecarlo.spectrum.cxr import _mosaic_sampled
+    from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
+
+    case = {
+        **_fourier_split(24),
+        "mosaic_mc_sampling": "history",
+        "mosaic_mc_fwhm_rad": np.deg2rad(3.5),
+        "mosaic_mc_nodes": 2,
+    }
+    realizations = []
+    draw = _mosaic_sampled.history_tilts
+
+    def record_draw(seed, ids, width, count):
+        tilts = draw(seed, ids, width, count)
+        realizations.append((ids.copy(), tilts))
+        return tilts
+
+    monkeypatch.setattr(_mosaic_sampled, "history_tilts", record_draw)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConeSplitLowGainWarning)
+        if not streamed:
+            frozen = runner._transport_case(case)
+        results, records = [], []
+        for shared in (False, True):
+            realizations.clear()
+            current = {**case, "_shared_strata_lines": shared}
+            result = (
+                run_case_streamed(current, 8, transport_core="per-electron")
+                if streamed
+                else runner._spectrum_case(current, frozen)
+            )
+            results.append(result)
+            records.append(realizations.copy())
+
+    reference, shared = results
+    assert reference["cone_split"]["copies"] > 0
+    assert shared["cone_split"] == reference["cone_split"]
+    assert records[0]
+    for (ref_ids, ref_tilts), (ids, tilts) in zip(*records, strict=True):
+        np.testing.assert_array_equal(ids, ref_ids)
+        np.testing.assert_array_equal(tilts, ref_tilts)
+    peak = float(np.max(reference["spec"]))
+    assert peak > 0
+    np.testing.assert_allclose(
+        shared["spec"], reference["spec"], rtol=0, atol=FOURIER_RESIDUAL_TOL * peak
+    )
+
+
+@host_backend_only("shared Fourier queues require the NumPy backend")
+def test_shared_strata_preserve_adaptive_uncertainty():
+    from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
+
+    settings = Precision(
+        target_rse=0.5,
+        min_histories=24,
+        max_histories=32,
+        observables=("cxr",),
+        batch_means_band_eV=(200.0, 3000.0),
+        max_history_share=1.0,
+        min_effective_histories=0.0,
+        max_variance_of_variance=1.0,
+        stability_checks=0,
+    )
+    case = {**_fourier_split(32), "adaptive_precision": settings.to_dict()}
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConeSplitLowGainWarning)
+        results = []
+        for shared in (False, True):
+            current = {**case, "_shared_strata_lines": shared}
+            results.append(runner._spectrum_case(current, runner._transport_case(current)))
+
+    reference, shared = results
+    assert reference["cone_split"]["copies"] > 0
+    assert shared["cone_split"] == reference["cone_split"]
+    ref_sampling = without_wall_clock(reference["adaptive_sampling"])
+    sampling = without_wall_clock(shared["adaptive_sampling"])
+    ref_batches, batches = ref_sampling.pop("batch_means"), sampling.pop("batch_means")
+    assert sampling == ref_sampling
+    assert batches["n_batches"] == ref_batches["n_batches"] > 1
+    for slot in ("spec", "brem_wide"):
+        np.testing.assert_array_equal(batches[slot]["E_eV"], ref_batches[slot]["E_eV"])
+        peak = float(np.max(ref_batches[slot]["mean"]))
+        assert peak > 0
+        tolerance = FOURIER_RESIDUAL_TOL * peak if slot == "spec" else 0.0
+        for key in ("mean", "standard_error"):
+            np.testing.assert_allclose(
+                batches[slot][key], ref_batches[slot][key], rtol=0, atol=tolerance
+            )
+
+
 def test_independent_stopping_with_split_matches_fixed_pair_and_batch_means():
     """#366 brem-prefix stopping on a split case: realized pair equals the fixed run.
 
@@ -821,3 +948,118 @@ def test_split_record_survives_checkpoint_and_resume_shards(tmp_path, route):
     assert record["case"]["cone_split"] == POLICY.to_dict()
     for key in ("spec", "brem_wide"):
         np.testing.assert_array_equal(record[key], saved[key], err_msg=key)
+
+
+def _line_adapter(edges, flushes):
+    """A CXR adapter whose rows each emit one Lorentzian on a host Fourier queue.
+
+    Row energy, width and weight come from ``E_keV``, ``E_start_keV`` and
+    ``L_ang``; the call flushes its queue and returns the per-electron sum, the
+    host route's contract. ``flushes`` counts reductions.
+    """
+    from types import SimpleNamespace
+
+    from pyrite._physics_contract import BUILTIN_DESCRIPTORS
+    from pyrite.montecarlo.runner.emission_adapters import EmissionAdapter, EmissionOutput
+    from pyrite.montecarlo.spectrum.cxr import _bin_queue
+    from pyrite.montecarlo.spectrum.cxr._bin_quadrature import resolve_host_bin_reduction
+
+    descriptor = BUILTIN_DESCRIPTORS.get("emission.cxr", "cxr")
+
+    class Counted(_bin_queue.HostBinLineQueues):
+        def _reduce(self, E_r, a_width, w):
+            flushes.append(E_r.size)
+            return super()._reduce(E_r, a_width, w)
+
+    def score(batch):
+        rows = batch.segments
+        n = int(rows["Ne"] if batch.electron_limit is None else batch.electron_limit)
+        st = SimpleNamespace(
+            bin_edges=edges, Ne=n, request=SimpleNamespace(components=False, coherent=False)
+        )
+        target = np.zeros(edges.size - 1)
+        queues = _bin_queue._host_queues(st, Counted(*resolve_host_bin_reduction(edges)))
+        w = np.asarray(rows["L_ang"], dtype=np.float64)
+        queues.add([(w, target)], 1000.0 * rows["E_keV"], rows["E_start_keV"], slice(None))
+        queues.flush()
+        return EmissionOutput("spec", target / n)
+
+    return EmissionAdapter(descriptor, score)
+
+
+def _split_lines(rng, n_prim=6, n_copy=40):
+    """Primaries and power-of-two weighted copies with one line per row."""
+
+    def rows(n_el, per):
+        ids = np.repeat(np.arange(n_el), per)
+        return {
+            "elec_id": ids,
+            "L_ang": rng.uniform(0.5, 2.0, ids.size),
+            "E_keV": rng.uniform(5.2, 5.8, ids.size),
+            "E_start_keV": rng.uniform(0.2, 3.0, ids.size),
+            "Ne": n_el,
+        }
+
+    copies = rows(n_copy, 3)
+    record = {
+        "copies": copies,
+        "weight": 2.0 ** -rng.integers(0, 6, n_copy).astype(np.float64),
+        "parent": rng.integers(0, n_prim, n_copy),
+        "electron_start": 0,
+    }
+    return {**rows(n_prim, 4), "cone_split": record}
+
+
+@pytest.mark.parametrize("primary", [None, 0, 5])
+def test_shared_strata_lines_match_the_stratum_fold(primary):
+    """#1571 prototype: primaries and strata share one host Fourier flush.
+
+    Each copy line enters once at ``W`` and each primary line at one, so the
+    shared reduction equals the per-stratum fold up to the Fourier grouping
+    residual, for the retained population and for individual streamed blocks
+    whose parent IDs have a nonzero global offset.
+    """
+    from pyrite.montecarlo.runner.electron_blocks import iter_sized_electron_blocks
+    from pyrite.montecarlo.runner.emission_adapters import EmissionBatch
+
+    edges = 4000.0 + 0.5 * np.arange(8001)
+    segments = _split_lines(np.random.default_rng(1571))
+    record = segments["cone_split"]
+    start = 23
+    segments["elec_id"] += start
+    segments["Ne"] += start
+    record["electron_start"] = start
+    members = np.ones(record["parent"].size, dtype=bool)
+    if primary is not None:
+        segments = list(iter_sized_electron_blocks(segments, lambda: 4))[primary]
+        np.testing.assert_array_equal(segments["elec_id"], np.full(4, start + primary))
+        members = record["parent"] == primary
+    n_strata = np.unique(record["weight"][members]).size
+    copies = record["copies"]
+    copy_rows = members[copies["elec_id"]]
+    flushes = []
+    adapter = _line_adapter(edges, flushes)
+    batch = EmissionBatch(segments, 0.5 * (edges[1:] + edges[:-1]), {}, None)
+    folded = adapter.evaluate(batch, "spec").values
+    assert len(flushes) == 1 + n_strata > 1
+    flushes.clear()
+    case = {"_shared_strata_lines": True}
+    shared = adapter.evaluate(EmissionBatch(segments, batch.energy_eV, case, None), "spec").values
+    assert flushes == [segments["L_ang"].size + np.count_nonzero(copy_rows)]
+    np.testing.assert_allclose(shared, folded, rtol=0.0, atol=1e-9 * np.max(folded))
+    # Weight once: one population whose copy rows carry W L (a native per-row
+    # weight) and whose normalization counts primaries only, in one flush.
+    copy_ids = copies["elec_id"][copy_rows]
+    native = {
+        "elec_id": np.concatenate([segments["elec_id"], segments["Ne"] + copy_ids]),
+        "L_ang": np.concatenate(
+            [segments["L_ang"], record["weight"][copy_ids] * copies["L_ang"][copy_rows]]
+        ),
+        **{
+            k: np.concatenate([segments[k], copies[k][copy_rows]]) for k in ("E_keV", "E_start_keV")
+        },
+        "Ne": segments["Ne"] + copies["Ne"],
+    }
+    batch = EmissionBatch(native, batch.energy_eV, {}, None, electron_limit=segments["Ne"])
+    reference = adapter.evaluate(batch, "spec").values
+    np.testing.assert_allclose(shared, reference, rtol=0.0, atol=1e-9 * np.max(reference))
