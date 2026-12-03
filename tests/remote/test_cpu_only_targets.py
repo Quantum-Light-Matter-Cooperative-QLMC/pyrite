@@ -153,3 +153,23 @@ def test_gpu_only_commands_fail_with_a_usage_error_on_a_cpu_target(monkeypatch):
         with pytest.raises(click.UsageError, match="gpu capture needs a GPU") as capture:
             gpu_capture.start_gpu_capture("probe", [], dry_run=True)
     assert nsys.value.exit_code == capture.value.exit_code == 2
+
+
+def test_named_cpu_target_ignores_a_flat_store_gres(configured, monkeypatch):
+    """A flat ``[remote] gres`` is the GPU default; it must not break a CPU-only target."""
+    store.set_stored("remote.gres", "gpu:1")
+    targets.save_target("cpu", {"host": "box", "gpu_vendor": "none", "partition": "cpu"})
+    assert targets.resolve_target("cpu").gres == ""
+    assert_clean_result(invoke(remote_targets.command, ["show", "cpu"]), stdout=None)
+    assert targets.save_target("t", {"host": "box"}).gres == "gpu:1"
+    # An explicit per-call (environment) gres is still checked.
+    monkeypatch.setenv("PYRITE_REMOTE_GRES", "gpu:1")
+    with pytest.raises(ValueError, match="requests a GPU"):
+        targets.save_target("cpu2", {"host": "box", "gpu_vendor": "none"})
+
+
+def test_flat_cpu_vendor_with_a_flat_store_gres_is_a_conflict(configured, monkeypatch):
+    monkeypatch.setattr(config, "REMOTE_GPU_VENDOR", "none")
+    store.set_stored("remote.gres", "gpu:1")
+    with pytest.raises(SystemExit, match="requests a GPU but gpu_vendor is none"):
+        config.slurm_gres()

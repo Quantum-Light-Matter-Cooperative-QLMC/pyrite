@@ -174,14 +174,16 @@ def _fallback_values(exclude=()):
             if field not in exclude
         },
     }
-    # A CPU-only target does not inherit the built-in ``gpu:1`` request.
-    vendor = (exclude.get("gpu_vendor") if isinstance(exclude, dict) else None) or values.get(
-        "gpu_vendor", ""
-    )
+    # A CPU-only target does not inherit the built-in ``gpu:1`` request. A named target
+    # (EXCLUDE is its stored mapping) also ignores a flat config-store gres, which
+    # describes the GPU default; an environment or command-line gres stays explicit.
+    named = isinstance(exclude, dict)
+    vendor = (exclude.get("gpu_vendor") if named else None) or values.get("gpu_vendor", "")
+    ignored = ("built-in default", "config store") if named else ("built-in default",)
     if (
         vendor.strip().lower() == config.NO_GPU
         and "gres" not in exclude
-        and store.resolve("remote.gres", config.SLURM_GRES).source == "built-in default"
+        and store.resolve("remote.gres", config.SLURM_GRES).source in ignored
     ):
         del values["gres"]
     return values
