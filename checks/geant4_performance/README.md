@@ -80,6 +80,54 @@ accuracy-only pilot before freezing its repeat count. The pilot mean differences
 for Si at 300 keV and 3 MeV were 3.72 and 2.91 combined standard errors,
 respectively. Held-out equivalence and numerical convergence remain open.
 
+## Forward spectral design (#1660)
+
+[The forward manifest](forward-spectral-v1.json) freezes 32 normal-incidence
+Si/W candidates at 0.10 and 0.30 of the pinned ESTAR mass range. Slabs are
+specified in millimetres in an entrance-at-zero frame. Catalog W uses
+19.261064912240354 g/cm³. The legacy v3 and #1601 evidence families retain their
+own inputs, including W at 19.3 g/cm³.
+
+Use `pyrite.perf.comparison.resolve_spectral_request` to resolve an A–D workload,
+scene, SS or mixed/MSC arm, width, cone and score floor into a hashed request.
+The resolved request supplies both adapters with absolute geometry and
+binary64 edges. At 300 keV, 10 keV is edge 64 of the master grid and belongs
+to the bin above it. The
+10 keV floor leaves bins below that edge exactly zero at every resolution.
+Coarse bins sum groups of four or eight master bins. Energy sums use each
+photon's actual energy. Forward acceptance is inclusive in momentum cosine
+and applies at every escape face. The pilot retains exit-face attribution
+and uses the same rays for source and escape co-tallies.
+
+Rebuild the design and audit the installed PyRITE tables with:
+
+```bash
+pixi run --locked python checks/equal_precision/build_matrix.py --forward-spectral
+pixi run --locked python checks/equal_precision/build_matrix.py --forward-spectral \
+    --audit-pyrite --output /tmp/forward-spectral-pyrite-table-audit.json
+```
+
+[The PyRITE audit](forward-spectral-pyrite-table-audit-v1.json) records the Si
+and W payloads, the 1–1.25 MeV ELSEPA join, the staged photon grids, held-out
+radiative-moment checks and EPDL2025 probes on both sides of each in-band edge.
+It covers the nominal table envelope. Each runtime must still disclose its
+actual table and numerical identities.
+
+The legacy Geant4 harness fixes a 10 mm width and the historical W density.
+Its optional spectrum uses 24 bins above 10 keV. Its dump exposes effective
+cut-table energies, electron tracking cutoff, EM grid, step and MSC parameters.
+[#1663](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1663)
+owns the matched request path and the expanded effective-process audit.
+[#1662](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1662)
+and [#1664](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1664)
+own the PyRITE scoring paths needed to measure this pilot.
+
+The planned pilot compares 15°, 30°, 45° and 90° cones and 10 versus 40 mm
+slabs for deep Si at 10 MeV and W at 30 keV. Suitability uses absolute accepted
+yield, occupancy, batch variance and projected cost. Use
+`validate_spectral_amendment` to carry forward all candidate IDs with a
+disposition, reason, and evidence digests where applicable.
+
 ## Accuracy-only CPU references (#1041)
 
 `accuracy-reference-plan-v1.json` derives the two missing Si cone populations

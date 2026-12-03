@@ -1,0 +1,129 @@
+{
+  "issue": 1660,
+  "submission_ready": false,
+  "legacy": {
+    "v3_manifest": "checks/geant4_performance/precision-plan-v3.json",
+    "off_axis_issue": 1601,
+    "w_density_g_cm3": 19.3
+  },
+  "pinned_estar_input_sha256": {
+    "silicon": "ac02e55f68576901068169864dc0ff88ad24e4a6c4f26337002afd94f24f0dec",
+    "tungsten": "6b50749e1e5ecdc49b84ada9142b64691299e963b4032c83190f0e581e228a3d"
+  },
+  "physics": {
+    "termination": "first slab exit or electron tracking cutoff",
+    "surface_priority_for_exact_edge_tie": ["entrance", "downstream", "side"],
+    "electron_tracking_cutoff_keV": 10,
+    "coupled_radiative_loss": true,
+    "transport_only_coupling": "A retains coupled radiative loss and reports only electron terminal observables.",
+    "collisional_straggling": false,
+    "charged_secondary_transport": false,
+    "secondary_emission_scores": false,
+    "atomic_relaxation": false,
+    "pxr": false,
+    "cbs": false,
+    "photon_escape": "removal at first scattering, absorption or conversion; no scattered or secondary photons"
+  },
+  "arms": {
+    "ss": {
+      "pyrite_model": "elsepa",
+      "pyrite_transport_mode": "single-scattering",
+      "geant4_model": "DPWA",
+      "geant4_elastic": "ss"
+    },
+    "mixed-msc": {
+      "pyrite_model": "elsepa",
+      "pyrite_transport_mode": "mixed",
+      "pyrite_mixed_c1": 0.05,
+      "pyrite_mixed_c2": 0.05,
+      "pyrite_mixed_max_step_over_thickness": 0.1,
+      "geant4_model": "Goudsmit-Saunderson",
+      "geant4_elastic": "gs",
+      "geant4_msc_range_factor": 0.08,
+      "geant4_msc_skin": 3,
+      "geant4_msc_step_limit": "safety-plus"
+    }
+  },
+  "engines": {
+    "pyrite": {
+      "stopping": "SBETHE",
+      "max_fractional_energy_loss_per_step": 0.05,
+      "radiative": "bremslib-soft-hard",
+      "hard_soft_separator_keV": 1,
+      "gamma_production_threshold_keV": null,
+      "production_threshold_note": "Explicit photons are sampled by the hard process; continuous scoring has no production cut.",
+      "native_bremslib": "required through 30 MeV",
+      "above_30_MeV_extension": "separate gated model identity",
+      "fallbacks_allowed": false,
+      "required_table_audit": ["ELSEPA free-atom and muffin-tin payloads, effective join nodes and interpolation", "SBETHE payload, interpolation and full electron grid", "BremsLib SDCS/DDCS source payload and electron, photon-fraction and angular support", "derived radiative moments, error policy and separator knot", "D only: EPDL2025 removal coefficients, absorption edges and interpolation"]
+    },
+    "geant4": {
+      "version": "11.4.2",
+      "runtime_admission": "pending #1663 matched adapter",
+      "stopping": "eIoni",
+      "em_table_bins_per_decade": 7,
+      "ionization_step_dr_over_range": 0.2,
+      "ionization_step_final_range_um": 1000,
+      "radiative": "eBrem: Seltzer-Berger",
+      "hard_soft_separator_keV": null,
+      "gamma_production_threshold_keV": 1,
+      "production_threshold_note": "Requested effective material threshold; audit converted range cut and the model's restricted-loss split separately.",
+      "required_runtime_audit": ["material Z, A, density and slab dimensions", "electron and gamma processes and model limits", "first-exit and explicit electron tracking cutoff", "effective gamma and charged production thresholds in energy units", "restricted radiative loss, fluctuations, deexcitation and secondary exclusions", "EM grid and step parameters, SS or MSC settings", "D only: enabled photon removal channels and data versions"]
+    }
+  },
+  "observables": {
+    "A": {"status": "defined", "scoring": "terminal fractions and transmitted energy", "fields": ["transmitted", "backscattered", "side_exited", "stopped", "transmitted_energy_keV"]},
+    "B": {"status": "defined", "scoring": "4pi creation", "fields": ["photon_count", "photon_energy_sum_keV"]},
+    "C": {"status": "defined", "scoring": "forward creation", "fields": ["photon_count", "photon_energy_sum_keV"]},
+    "D": {"status": "defined", "scoring": "forward uncollided escape", "fields": ["photon_count", "photon_energy_sum_keV"]},
+    "E": {"status": "deferred", "scoring": "joint photon energy and polar cosine from the same forward coordinate frame, with solid angle per angular bin"},
+    "F": {"status": "historical", "scoring": "off-axis v3 source and #1601 CLEO narrow-beam evidence under their own scenes, gates and readers"}
+  },
+  "spectral_semantics": {
+    "source_escape_pairing": "For co-tallies use the same incident primary, creation state, ray, acceptance, floor and bin. Source includes removed rays; escape weights are a subset or the same ray weighted by its removal-only survival.",
+    "escape_faces": ["entrance", "downstream", "side"],
+    "acceptance_coordinate": "unit photon momentum dotted with the incident beam axis (+z), evaluated at creation and unchanged for uncollided escape",
+    "cone_boundary": "inclusive",
+    "interior_edge": "higher bin",
+    "endpoint": "last bin includes the exact incident kinetic energy",
+    "underflow": "exclude photons below the score floor and retain exact zeros in masked bins",
+    "overflow": "reject energy above the beam endpoint or nonfinite or nonpositive photon energy",
+    "nested_bins": {"256": 1, "64": 4, "32": 8},
+    "normalization": "sum each field over all incident primaries including zeros, then divide by their count; integrated per bin",
+    "angular_normalization": "raw yields are integrated over acceptance; divide by the pinned solid angle only when reporting an angular average",
+    "energy_sum": "sum actual photon energies weighted by the same count contributions"
+  },
+  "pilot": {
+    "state": "planned-awaiting-adapters",
+    "nominal_width_mm": 10,
+    "wider_width_mm": 40,
+    "initial_nominal_energies_keV": [100, 1000, 5000],
+    "initial_nominal_materials": ["silicon", "tungsten"],
+    "initial_nominal_t_over_r": [0.10, 0.30],
+    "nominal_half_angle_deg": 30,
+    "screen_half_angles_deg": [15, 30, 45, 90],
+    "width_pairs": ["spectral-v1-silicon-10000kev-tr0.3-0deg", "spectral-v1-tungsten-30kev-tr0.3-0deg"],
+    "floor_overlap_energy_keV": 300,
+    "record": ["terminal side-exit fraction", "escape counts and energy by exit face", "paired C/D count and energy spectra", "independent batch moments and top-primary variance share"],
+    "width_comparison": "Run otherwise identical nominal/wider requests for each width-pair scene. Compare A terminal and C/D yield and energy differences with primary-level uncertainty, retaining the escape face breakdown.",
+    "floor_comparison": "Compare both floors at 300 keV using the common master bins at and above 10 keV. Keep lower bins exactly zero in the 10 keV request.",
+    "angle_comparison": "Score nested 15, 30, 45 and 90 degree acceptances on the same primary populations; report accepted count and energy, occupancy and projected resources at each angle.",
+    "suitability": {
+      "min_discrete_accepted_yield_per_primary": 0.001,
+      "preferred_discrete_accepted_yield_per_primary": 0.01,
+      "min_expected_discrete_nonzero_primaries_per_core_bin_at_forecast_n": 100,
+      "core_coverage_of_both_yield_and_energy": 0.95,
+      "max_vov_where_estimable": 0.05,
+      "min_independent_batches": 3,
+      "wall_budget_s_by_integrated_relative_se": {"0.05": 900, "0.02": 3600},
+      "forecast": "Use pilot primary variance and independent batch stability to forecast fixed N for each arm, then apply its own absolute wall, memory and charged cost forecast. No relative speed ranking enters suitability.",
+      "amendments": "Retain every original candidate ID with a disposition and reason; include base contract digest, evidence digests, and any proposed replacements as additional IDs. Freeze before confirmation."
+    }
+  },
+  "gates": {
+    "candidate_10_MeV": "screen-only pending native table and runtime audit",
+    "extension_energies_MeV": [10, 20, 30],
+    "extension_materials": ["C", "Al", "Cu"],
+    "above_30_MeV": "separate modeled extension; no native admission"
+  }
+}

@@ -198,3 +198,122 @@ def _thickness(scene: Mapping[str, Any], table: Mapping[str, Any] | None) -> dic
 
 def _number(value: Any) -> str:
     return f"{float(value):g}"
+
+
+SPECTRAL_MATRIX_SCHEMA = "pyrite.forward-spectral.matrix.v1"
+SPECTRAL_ENERGIES_KEV = (30, 50, 100, 300, 1000, 3000, 5000, 10000)
+_SPECTRAL_ELEMENTS = {"silicon": ("Si", 14, 28.085), "tungsten": ("W", 74, 183.84)}
+SPECTRAL_WIDTHS_MM = (10, 40)
+
+
+def expand_spectral_scenes(
+    legacy_spec: Mapping[str, Any], ranges: Mapping[str, Mapping[str, Any]]
+) -> list[dict[str, Any]]:
+    """Resolve the #1660 candidate product from the pinned Si/W range tables."""
+    from scipy.constants import Avogadro
+
+    from ..materials.radiation_length import radiation_length_ang
+
+    materials = {row["key"]: row for row in legacy_spec["materials"]}
+    cases = []
+    for key, (symbol, atomic_number, weight) in _SPECTRAL_ELEMENTS.items():
+        if key not in ranges:
+            raise ValueError(f"missing pinned ESTAR range table for {key}")
+        density = materials[key]["density_g_cm3"]
+        number_density = density * Avogadro / weight * 1e-24
+        radiation_length_mm = radiation_length_ang([(symbol, number_density)]) * 1e-7
+        for energy_keV in SPECTRAL_ENERGIES_KEV:
+            for fraction in (0.10, 0.30):
+                scene = {
+                    "material": key,
+                    "energy_keV": energy_keV,
+                    "t_over_r": fraction,
+                    "angle_deg": 0,
+                    "density_g_cm3": density,
+                    "composition": [
+                        {
+                            "element": symbol,
+                            "atomic_number": atomic_number,
+                            "atomic_weight_g_mol": weight,
+                            "mass_fraction": 1.0,
+                            "number_density_ang3": number_density,
+                        }
+                    ],
+                }
+                table = ranges[key]
+                row = np.searchsorted(table["energy_MeV"], energy_keV / 1000)
+                if row == len(table["energy_MeV"]) or table["energy_MeV"][row] != energy_keV / 1000:
+                    raise ValueError(f"no exact ESTAR knot for {key} at {energy_keV} keV")
+                csda = float(table["range_g_cm2"][row])
+                scene.update(
+                    thickness_um=fraction * csda / density * 1e4,
+                    csda_range_g_cm2=csda,
+                    range_source=table["sha256"],
+                    status="frozen",
+                )
+                scene.update(
+                    id=f"spectral-v1-{case_id(scene)}",
+                    radiation_length_mm=radiation_length_mm,
+                    radiation_length_g_cm2=radiation_length_mm * density / 10,
+                    t_over_x0=scene["thickness_um"] / (1000 * radiation_length_mm),
+                    score_floors_keV=[1, 10]
+                    if energy_keV == 300
+                    else [1 if energy_keV < 300 else 10],
+                )
+                cases.append(scene)
+    return cases
+
+
+def spectral_geometry(scene: Mapping[str, Any], width_mm: int) -> dict[str, Any]:
+    """Resolve one vacuum-box scene in the shared entrance-at-z=0 frame."""
+    if width_mm not in SPECTRAL_WIDTHS_MM:
+        raise ValueError(f"unsupported spectral slab width {width_mm!r}")
+    return {
+        "shape": "box",
+        "width_x_mm": width_mm,
+        "width_y_mm": width_mm,
+        "center_xy_mm": [0, 0],
+        "z_min_mm": 0.0,
+        "z_max_mm": scene["thickness_um"] / 1000,
+        "exterior": "vacuum",
+        "beam": {
+            "particle": "electron",
+            "entrance_xy_mm": [0, 0],
+            "direction": [0, 0, 1],
+            "energy_keV": scene["energy_keV"],
+            "distribution": "monoenergetic-pencil",
+        },
+    }
+
+
+def validate_spectral_amendment(manifest: Mapping[str, Any], amendment: Mapping[str, Any]) -> None:
+    """Require a disposition and reason for every frozen candidate in a pilot amendment."""
+    from .._util.hashing import canonical_json_digest
+
+    if manifest.get("schema") != SPECTRAL_MATRIX_SCHEMA:
+        raise ValueError("unsupported forward spectral manifest schema")
+    if amendment.get("schema") != "pyrite.forward-spectral.pilot-amendment.v1" or amendment.get(
+        "contract_sha256"
+    ) != canonical_json_digest(manifest):
+        raise ValueError("pilot amendment schema or base contract digest mismatch")
+    rows = amendment["candidates"]
+    candidate_ids = {case["id"] for case in manifest["cases"]}
+    decided_ids = {row["id"] for row in rows}
+    if not candidate_ids <= decided_ids or len(decided_ids) != len(rows):
+        raise ValueError("pilot amendment dropped a frozen candidate or duplicated a decision")
+    allowed = {
+        "suitable",
+        "unsuitable",
+        "unresolved",
+        "unsupported",
+        "over-budget",
+        "scientific-exception",
+    }
+    for row in rows:
+        if row["disposition"] not in allowed or not row["reason"].strip():
+            raise ValueError(f"pilot amendment lacks a valid decision and reason for {row['id']}")
+        evidence = row.get("evidence_sha256", [])
+        if any(len(pin) != 64 or set(pin) - set("0123456789abcdef") for pin in evidence):
+            raise ValueError(f"invalid pilot evidence digest for {row['id']}")
+        if not evidence and row["disposition"] in {"suitable", "unsuitable", "over-budget"}:
+            raise ValueError(f"missing pilot evidence for {row['id']}")
