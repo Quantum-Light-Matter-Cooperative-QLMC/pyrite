@@ -108,6 +108,16 @@ def _assert_host_payload(value: Any) -> None:
         raise DeviceOwnershipError("thread transport returned a device array")
 
 
+def thread_payload_bytes(payload: Mapping[str, Any]) -> int:
+    """Logical bytes of the transport row columns before photon completion."""
+    return sum(
+        column.nbytes
+        for field, column in payload["segs"].items()
+        if isinstance(column, np.ndarray)
+        and field not in ("hard_radiative_direction", "hard_radiative_target_momentum_eV_c")
+    )
+
+
 class PendingThreadTransport:
     """A single-use handoff, deliberately not a spectrum-ready mapping.
 
@@ -121,6 +131,14 @@ class PendingThreadTransport:
         self._case = case
         self._payload = payload
         self._owner = owner
+
+    def check_payload_bytes(self, bounds: tuple[int, int]) -> None:
+        if self._payload is None:
+            raise ReservationInvariantError("thread transport handoff already consumed")
+        low, high = bounds
+        size = thread_payload_bytes(self._payload)
+        if not low <= size <= high:
+            raise ValueError(f"thread transport payload {size} bytes is outside [{low}, {high}]")
 
     def finish(self):
         """Complete deferred hard photons on the original scoring owner."""
@@ -153,7 +171,8 @@ def _complete_photons(case, segments) -> None:
         )
         if identity != segments["radiative"]["bremslib_tables"]:
             raise ReservationInvariantError("thread transport BremsLib table identity changed")
-        complete_hard_radiative_events(segments, tables, case["seed"])
+        # Match the CPU-only process worker's binary64 DDCS staging.
+        complete_hard_radiative_events(segments, tables, case["seed"], _array_module=np)
 
 
 def _run_transport_task(case, reservation, owner, record_timing):

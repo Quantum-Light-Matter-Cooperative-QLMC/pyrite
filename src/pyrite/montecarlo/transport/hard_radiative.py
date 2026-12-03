@@ -7,6 +7,7 @@ import mmap
 import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
+from functools import partial
 
 import numpy as np
 
@@ -462,7 +463,9 @@ def _device_module(array):
     return cupy
 
 
-def complete_hard_radiative_events(segments, tables, seed: int, *, track_keys=None) -> None:
+def complete_hard_radiative_events(
+    segments, tables, seed: int, *, track_keys=None, _array_module=None
+) -> None:
     """Attach photon directions and recoil momenta without changing RNG order.
 
     Draw (polar, azimuth) in canonical positive-photon row order, then group
@@ -521,9 +524,12 @@ def complete_hard_radiative_events(segments, tables, seed: int, *, track_keys=No
     incident = gathered("E_end_keV").astype(float, copy=False) * 1e3
     photon_energy = gathered("hard_radiative_k_eV").astype(float, copy=False)
     incoming = gathered("v_hat").astype(float, copy=False)
+    stage = stage_bremslib_table
+    if _array_module is not None:
+        stage = partial(stage, array_module=_array_module)
     for z in dict.fromkeys(element.tolist()):
         admit_hard_photon_table(by_z[int(z)])
-        staged = stage_bremslib_table(by_z[int(z)])
+        staged = stage(by_z[int(z)])
         selected = np.flatnonzero(element == z)
         max_photons = max(
             1,

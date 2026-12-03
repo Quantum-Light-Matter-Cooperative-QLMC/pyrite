@@ -1,7 +1,8 @@
 # Opt-in thread-fed GPU scoring pipeline (proposal)
 
-Status: **design for review, with a private qualification implementation**.
-Tracked in [#1602](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1602).
+Status: **private qualification only**. Production gate closure is tracked in
+[#1645](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1645).
+The initial design is tracked in [#1602](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1602).
 The proposal used source `934b1a1f5cbd34ffa262172b8bfb562798e0c18f`. The branch
 audit below starts at `2ca07691882b` and includes the subsequent qualification
 changes. The process-fed runner is the
@@ -113,6 +114,122 @@ a step-budget retry at 1,024 histories. The normal batches matched their
 process references. This qualifies the dispatcher warm-up technique for
 that fixture. Production still needs a bounded warm-up before the resident
 baseline and verification across the admitted signatures and environments.
+
+### Production-gate qualification (#1645)
+
+The repeated comparison uses the current process runner's CPU-only worker
+initialization in both fresh and warmed configurations. The thread coordinator
+also stages hard-photon completion on NumPy in binary64, matching that reference
+after [#1644](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1644).
+GPU spectrum scoring stays on the coordinator.
+
+The focused trials at `d6a80d71e5a6` used eight cases of 1,024 HOPG histories
+with two transport workers (ROCm job 17279, CUDA job 17280). Payload and spectrum
+digests matched across fresh-process, warm-process and thread arms on each
+device. With an initial step budget of 8 and a sub-batch maximum of 257, each
+thread run made 199 native launch claims, compared with 8 normally, and matched
+the unretried reference. Both devices passed depth-one stop, a failure after
+joined GPU scoring, and a one-byte task-budget refusal. Thread ledgers closed
+with no live claims in those trials. The kernel cgroup peak across the thread
+runs and trials was 1.083 GiB on ROCm and 1.060 GiB on CUDA. The 24 GiB cgroup
+limits were active throughout and cgroup memory event counters stayed flat.
+
+Jobs 17287 (Radeon 8060S) and 17288 (RTX 5080) ran the matched matrix at
+`e9d85962efef`. Both used eight allocated CPUs, one Numba thread per worker,
+a 24 GiB cgroup v2 `memory.max`, and the 16 MiB glibc mmap threshold from
+process startup. Each device ran 72 matrix reports with four batches each.
+The first batch was kept for startup evidence. The other three in each arm
+order supplied six steady samples. All payload and spectrum digests matched
+within each device, and the ledger, ownership and device recovery checks
+passed. ROCm logged a `SharedSignalPool` warning at process-arm shutdown on
+large workloads. The thread arm had no such warning in this matrix.
+
+The memory policy for this fixture is an enforced 24 GiB host cgroup limit.
+That limit covers transport, joined scorer outputs and buffers, and
+allocator retention collectively. It does not depend on a complete inventory
+of scorer allocations. The largest thread-arm kernel memory peaks were
+5.064 GiB on ROCm and 4.908 GiB on CUDA, leaving 18.936 and 19.092 GiB of
+measured headroom under the enforced limit. The warmed process arms reached
+5.674 and 5.820 GiB. No cgroup limit or OOM events occurred. ROCm measured
+transport overlap during scoring for up to 31 of 32 cases. The re-run
+1,024-history retry overlapped for seven of eight cases. At 40,000 histories,
+the ROCm scorer-failure and one-byte refusal trials peaked at 2.798 and
+0.353 GiB and closed all claims. Post-batch thread PSS in the 40,000-history
+steady samples ranged from 1.07 to 2.38 GiB on ROCm and 1.07 to 2.14 GiB
+on CUDA. The repeated runs qualify the 16 MiB threshold for this protocol.
+Longer-run ROCm live-heap growth remains tracked in
+[#1550](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1550).
+
+| Histories per case | Observed logical row bytes per case, both devices |
+| ---: | ---: |
+| 1,024 | 3,819,078–4,095,053 |
+| 20,000 | 77,489,575–78,903,225 |
+| 40,000 | 155,358,200–157,197,275 |
+
+Both devices passed a 40,000-history run with scorer admission restricted to
+the combined observed large-payload interval, 77,489,575–157,197,275 bytes.
+That interval is a guard for the HOPG fixture with the recorded grids,
+reflections, seeds and transport settings. The matrix measured the two
+large history counts individually. Intermediate counts and other fixtures
+need their own evidence.
+
+Deltas are thread relative to the warmed process arm, forward / reverse order.
+Each is the ratio of medians of the steady (non-first-batch) samples in that
+order, minus one. The ROCm 40,000-history four-worker cells also pool the seven
+steady samples of repeat job 17289 (same source, policy and protocol); all other
+cells use three. Raw reports and the recomputation script (`summarize.py`)
+are in the run evidence archive. Negative is better.
+
+Median wall time:
+
+| Histories | Device | 8 cases / 2 workers | 8 / 4 | 32 / 2 | 32 / 4 |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 20,000 | ROCm | −14.0% / −15.3% | −3.4% / −4.0% | −18.7% / −19.6% | −7.4% / −7.1% |
+| 20,000 | CUDA | −19.3% / −25.5% | −15.5% / −13.5% | −22.7% / −23.6% | −15.7% / −14.8% |
+| 40,000 | ROCm | −16.3% / −15.8% | −8.5% / −8.0% | −22.8% / −20.5% | −9.0% / −8.4% |
+| 40,000 | CUDA | −22.2% / −23.1% | −25.6% / −24.1% | −27.5% / −27.6% | −23.4% / −23.7% |
+
+Median peak tree PSS:
+
+| Histories | Device | 8 cases / 2 workers | 8 / 4 | 32 / 2 | 32 / 4 |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 20,000 | ROCm | −4.7% / +3.3% | −9.2% / −12.2% | −9.1% / −4.2% | −14.5% / −5.7% |
+| 20,000 | CUDA | −6.2% / −10.1% | −10.2% / −9.8% | −6.0% / −8.9% | −9.3% / −17.4% |
+| 40,000 | ROCm | −5.6% / −3.5% | −9.3% / −9.2% | −7.3% / −4.0% | −3.0% / −10.7% |
+| 40,000 | CUDA | −5.5% / −5.4% | −17.8% / −19.2% | −6.3% / −2.6% | −13.8% / −15.8% |
+
+Against the proposed gate (at least 10% median wall or 15% median peak PSS
+reduction in at least three of four configurations, the other metric within
+5%), CUDA passes at 20,000 and 40,000 histories: every cell clears the 10%
+wall threshold in both orders and no PSS cell regresses. ROCm passes only the
+two-worker configurations. Every ROCm four-worker cell misses the wall
+threshold, and the one PSS cell near 15% (20,000 histories, 32 cases, forward)
+reverses to −5.7%. That is two of four configurations, so ROCm does not pass.
+Repeat job 17289 resolved the near-threshold 40,000-history four-worker cells:
+they sit at −8% to −9% wall, not at the threshold. At 1,024 histories, wall
+time regresses by 4–14% on ROCm and 64–92% on CUDA in every cell, which is
+the no-go side of the small-workload gate. PSS reductions at 1,024 histories
+do not offset that.
+
+### Decision (#1645, 2026-12-03)
+
+- **CUDA: conditional go** for an opt-in limited to the qualified HOPG fixture at
+  the measured 20,000 and 40,000 histories per case (intermediate and larger
+  counts are unqualified), with scorer admission restricted to the measured
+  logical payload interval 77,489,575–157,197,275 bytes per case,
+  under an enforced host cgroup limit. Memory bound: the cgroup limit, not
+  ledger claims. Retention: 16 MiB glibc mmap threshold set at process startup.
+  Warm-up: same-interpreter calibration before the resident sample, with
+  worker-side compilation refused after admission.
+- **ROCm: no-go for now.** All correctness, memory, retention, warm-up and
+  envelope gates pass, but the performance gate fails at four workers. It can
+  be requalified for a narrowed worker-count envelope (two workers) as a
+  separate pre-declared protocol; the envelope must not be invented from these
+  results. ROCm live-heap growth stays under
+  [#1550](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1550).
+- **No-go at 4,096 histories and below** on both devices.
+- The process-fed pipeline remains the default and the reference. This
+  decision exposes nothing: a public opt-in needs its own reviewed change.
 
 ## Current contracts and insertion point
 
@@ -428,9 +545,11 @@ relative to the unset default at the same worker count.
 | 16 MiB | +6.9% / +4.2% | 1.81–2.05 / 1.59–1.79 GiB |
 | 64 MiB | +1.2% / −0.4% | 2.6–3.9 / 2.5–2.6 GiB |
 
-No setting removes retention for free, so none is adopted here. The sweep did
-not rerun the process-fed arm under these settings; a policy that changes the
-allocator needs a new matched comparison. Retention matters for a long-lived
+The original sweep used the default allocator for the process reference.
+The #1645 qualification uses `MALLOC_MMAP_THRESHOLD_=16777216` from process
+start for both arms. This setting is a candidate for long-lived coordinators
+based on the measured resident reduction at the 16 MiB threshold. A matched
+comparison under that threshold is required for a release decision. Retention matters for a long-lived
 coordinator. In the ROCm `MALLOC_ARENA_MAX=2` arm, once a batch started at
 4.9 GiB resident, admission could no longer fill the matched depth. The next
 run's baseline includes retained pages, so the ledger stays conservative and
@@ -644,15 +763,20 @@ process arm to measure its production admission and prefetch. Run
 ordinary shell, radiative, BremsLib and crossover caches after sealing.
 Run the thread arm with `--trial stop`, `--trial score-failure` or
 `--trial low-budget` as separate correctness trials. These check depth-one
-stop after one callback, cleanup when scoring fails after device photon
-completion, and refusal when a worker has a one-byte reservation. Pair a
+stop after one callback, cleanup after failure in the joined GPU scorer,
+and refusal when a worker has a one-byte reservation. Pair a
 retry trial with the same seeds and fixed grids using
 `PYRITE_MC_TRANSPORT_INITIAL_MAX_STEPS` and `PYRITE_MC_ELECTRON_BATCH_MAX` to
 exercise step-budget retries and subcase launches. Verify repeated native
 scratch claims and zero residual claims.
-The sample records include bitwise digests, process-tree RSS/PSS/USS, cgroup
-snapshots where visible, and per-phase claim counts and peaks on the thread
-arm. The time from worker return to the coordinator payload hook includes
+The sample records include bitwise digests, logical payload bytes,
+transport and scoring overlap counts, process-tree RSS/PSS/USS, and
+per-phase claim counts and peaks on the thread arm. For the enforced-bound
+trial, allocate 24 GiB and pass `--max-cgroup-mib 24576` to every arm. The
+driver records the tightest visible cgroup limit, kernel memory peak and event
+counts. It checks those events for both successful batches and failure trials.
+The cap governs aggregate cgroup memory, including the allocator and joined
+scorer output. PSS and reservation peaks describe different quantities. The time from worker return to the coordinator payload hook includes
 waiting for earlier cases. The task and scorer MiB options are experimental
 test inputs. Published qualification still requires the allocation attribution
 and failure cases specified above.
@@ -715,27 +839,39 @@ measured results or claims of universal superiority.
 - [ ] Approve the matched qualification matrix and decision thresholds.
 - [ ] After implementation, review actual remote evidence and decide go/no-go.
 
-Current recommendation (2026-12-02): **conditional go for large payloads,
-no-go for small ones, and keep the route private until the gates below close**.
-The process-fed path remains the production default.
+Current recommendation (2026-12-03, after #1645): **CUDA conditional go for
+20,000 and 40,000 histories per case (as measured) on the qualified HOPG
+fixture; ROCm no-go
+until requalified; no-go at 4,096 histories and below; the route stays private
+and the process-fed path remains the production default**. See the decision
+under "Production-gate qualification (#1645)". The earlier 2026-12-02
+recommendation (conditional go for large payloads on both devices) is superseded:
+repeat measurements did not clear the four-worker ROCm gate.
 
-- Go: continue to staged implementation for the qualified HOPG family at
-  20,000 histories per case and above. Both devices meet the proposed gate
-  there in every matrix and crossover configuration.
+- Go: continue to staged implementation on CUDA only, within the envelope in
+  the decision above.
 - No-go: 4,096 histories and below. 10,000 histories is borderline and stays
   outside the envelope.
 
-The four gates below are tracked in
-[#1645](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1645).
+The four gates below were tracked in
+[#1645](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1645)
+and are resolved as stated in each item and in the decision above.
 
-- Gate, memory: ledger claims do not bound process memory. Either claim the
-  joined scorer's outputs and attribute the native remainder, or state an
-  enforced cgroup limit with a measured allowance as the bound.
-- Gate, retention: choose a policy for long-lived coordinators and requalify
-  both arms under it.
-- Gate, dispatch warm-up: the same-interpreter warm-up was shown by a
-  diagnostic driver (job 17172) and is not yet part of the private route. The
-  route must warm the admitted signature before its resident sample and
-  refuse any worker compilation.
-- Gate, envelope predicate: express the size limit in a measured quantity such
-  as payload bytes before admitting anything beyond this fixture.
+- Gate, memory: ledger claims do not bound process memory. The bound is an
+  enforced 24 GiB host cgroup limit; the largest thread-arm kernel peaks were
+  5.064 GiB (ROCm) and 4.908 GiB (CUDA).
+- Gate, retention: long-lived coordinators set
+  `MALLOC_MMAP_THRESHOLD_=16777216` at process start. Both arms were
+  requalified under it.
+- Gate, dispatch warm-up: the private route calibrates one task of at most
+  64 histories with a 64 MiB transport reservation in the same interpreter
+  before sampling resident RSS. Admitted CPU transport refuses a dispatcher
+  miss before Numba can compile or load an overload. The calibration runs
+  with the same table pins, per-electron core and initial step-budget settings.
+- Gate, envelope predicate: the qualification driver records the sum of
+  logical NumPy row-column bytes per case. This excludes metadata and the two
+  hard-photon completion fields. The private runner can enforce a byte
+  interval against the completed worker payload before entering photon
+  completion or spectrum scoring. Transport allocation before handoff is
+  subject to the task reservation and the cgroup cap. The byte interval and
+  fixture scope are qualified together.

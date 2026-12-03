@@ -6,7 +6,8 @@ not every native allocation. Keep this entry point out of checkpointed runs
 until the full scientific, native-memory and failure gates have passed.
 """
 
-from collections.abc import Callable, Mapping, Sequence
+from collections.abc import Callable, Generator, Mapping, Sequence
+from contextlib import contextmanager
 from dataclasses import dataclass
 from time import perf_counter
 from typing import Any
@@ -16,6 +17,7 @@ import psutil
 from ..._backend import BACKEND, CuPyBackend
 from ..._device_access import (
     DeviceOwnershipError,
+    cpu_transport_worker_active,
     guard_runner_entry,
     poison_exclusive_runner,
     require_device_access,
@@ -36,12 +38,17 @@ class ThreadPipelineBudget:
 
     task_bytes: int
     scorer_bytes: int
+    payload_bytes: tuple[int, int] | None = None
 
     def __post_init__(self) -> None:
         for name in ("task_bytes", "scorer_bytes"):
             value = getattr(self, name)
             if type(value) is not int or value <= 0:
                 raise ValueError(f"thread pipeline requires positive integer {name}")
+        if self.payload_bytes is not None:
+            low, high = self.payload_bytes
+            if type(low) is not int or type(high) is not int or not 0 < low <= high:
+                raise ValueError("thread pipeline requires ordered positive payload byte bounds")
 
 
 @dataclass(frozen=True, slots=True)
@@ -98,6 +105,65 @@ def _validate_options(cases, workers, depth, callback) -> None:
         raise ValueError("thread pipeline requires a non-retaining coordinator callback")
 
 
+@contextmanager
+def _freeze_worker_dispatch() -> Generator[None]:
+    """Reject dispatcher misses before Numba can load or compile an overload."""
+    from numba.core.dispatcher import Dispatcher
+
+    compile_signature = Dispatcher.compile
+    add_overload = Dispatcher.add_overload
+    # add_overload is inherited: restoring must not leave a shadow behind.
+    inherited = "add_overload" not in vars(Dispatcher)
+
+    def check(dispatcher):
+        if cpu_transport_worker_active():
+            raise DeviceOwnershipError(
+                f"thread transport reached a cold Numba dispatcher: {dispatcher.py_func.__qualname__}"
+            )
+
+    def guarded_compile(self, sig):
+        check(self)
+        return compile_signature(self, sig)
+
+    def guarded_add_overload(self, cres):
+        check(self)
+        add_overload(self, cres)
+
+    # The exclusive lease surrounds this process-wide patch. Other threads,
+    # including unrelated direct Numba callers, keep ordinary dispatch.
+    Dispatcher.compile = guarded_compile
+    Dispatcher.add_overload = guarded_add_overload
+    try:
+        yield
+    finally:
+        if inherited:
+            del Dispatcher.add_overload
+        else:
+            Dispatcher.add_overload = add_overload
+        Dispatcher.compile = compile_signature
+
+
+def _warm_worker_dispatch(case, check_environment):
+    """Calibrate the actual worker path once, with one 64-history task."""
+    histories = min(int(case["Ne"]), 64)
+    calibration = dict(case, Ne=histories, Ne_brem=histories)
+    task_bytes = 64 << 20
+    ledger = _pipeline_host_ledger(
+        resident_bytes=int(psutil.Process().memory_info().rss), scorer_bytes=1
+    )
+    run_thread_feed(
+        ledger,
+        (task_bytes,),
+        workers=1,
+        depth=1,
+        prepare=lambda _, token: prepare_thread_transport(calibration, token),
+        score=lambda *_: None,
+        deliver=lambda *_: None,
+        synchronize=lambda: None,
+        check_environment=check_environment,
+    )
+
+
 class _ScoringHandoff:
     """Keep the completed mapping alive until the feed drains device readers."""
 
@@ -113,7 +179,7 @@ class _ScoringHandoff:
 class _QualificationDriver:
     """Adapt the existing joined scorer and timing/delivery semantics."""
 
-    def __init__(self, cases, callback, on_timing, on_payload):
+    def __init__(self, cases, callback, on_timing, on_payload, payload_bytes):
         from .scheduling import _CaseRun
 
         self.run = _CaseRun(
@@ -133,6 +199,7 @@ class _QualificationDriver:
             fallback_reason=None,
         )
         self.on_payload = on_payload
+        self.payload_bytes = payload_bytes
         self.completion_seconds = 0.0
 
     def prepare(self, index, reservation):
@@ -150,6 +217,8 @@ class _QualificationDriver:
 
         case = self.run.cases[index]
         start = perf_counter()
+        if self.payload_bytes is not None:
+            handoff.pending.check_payload_bytes(self.payload_bytes)
         transport = handoff.complete()
         self.completion_seconds += perf_counter() - start
         if self.on_payload is not None:
@@ -207,16 +276,18 @@ def run_thread_pipeline_qualification(
         _ensure_pool_limit()
         _synchronize_device(backend)
         check_environment()
-        driver = _QualificationDriver(cases, callback, on_timing, on_payload)
-        # Shared tables and native preflight are resident before this sample.
-        resident = int(psutil.Process().memory_info().rss)
+        driver = _QualificationDriver(cases, callback, on_timing, on_payload, budget.payload_bytes)
         task_bytes = (budget.task_bytes,) * len(cases)
-        with pins.activate():
-            ledger = _pipeline_host_ledger(
-                resident_bytes=resident, scorer_bytes=budget.scorer_bytes
-            )
-            ready = perf_counter()
-            try:
+        try:
+            with pins.activate():
+                _warm_worker_dispatch(cases[0], check_environment)
+            # Include the installed dispatcher and shared runtime in the baseline.
+            resident = int(psutil.Process().memory_info().rss)
+            with pins.activate(), _freeze_worker_dispatch():
+                ledger = _pipeline_host_ledger(
+                    resident_bytes=resident, scorer_bytes=budget.scorer_bytes
+                )
+                ready = perf_counter()
                 stats = run_thread_feed(
                     ledger,
                     task_bytes,
@@ -229,11 +300,11 @@ def run_thread_pipeline_qualification(
                     should_stop=should_stop,
                     check_environment=check_environment,
                 )
-            finally:
-                # The feed retains its quarantine storage. Poison guarded
-                # legacy entries too, before the exclusive lease unwinds.
-                if thread_feed_poisoned():
-                    poison_exclusive_runner()
+        finally:
+            # The feed retains its quarantine storage. Poison guarded
+            # legacy entries too, before the exclusive lease unwinds.
+            if thread_feed_poisoned():
+                poison_exclusive_runner()
         report = ThreadPipelineReport(
             workers,
             1 if should_stop is not None else depth,
