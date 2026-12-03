@@ -5,7 +5,7 @@ import gc
 import numpy as np
 import pytest
 
-from pyrite.montecarlo.transport import batching, beam_entry, host_memory, kinematics
+from pyrite.montecarlo.transport import batching, beam_entry, host_memory, kinematics, stopping
 from pyrite.montecarlo.transport._host_array_claims import (
     claimed_host_array,
     transport_reservation_scope,
@@ -97,5 +97,40 @@ def test_packed_layer_tables_are_owned_and_charged():
         # The loop's last array remains alive even after dropping the tuple.
         del actual, a
     gc.collect()
+    token.release()
+    ledger.close()
+
+
+def test_packed_sbethe_refuses_over_budget_and_charges_retained_arrays(monkeypatch):
+    tables = [(np.array([1.0, 2.0]), np.array([-3.0, -4.0]))]
+    expected = (np.array([2], dtype=np.int32), np.array([[1.0, 2.0]]), np.array([[-3.0, -4.0]]))
+    size = sum(array.nbytes for array in expected)
+    ledger = HostReservationLedger(2 * size, 0, headroom=lambda: 2 * size)
+    undersized = ledger.reserve(size - 1, "stopping table")
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("packing allocated before admitting the complete table group")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(stopping.np, "zeros", forbidden)
+        patch.setattr(stopping.np, "asarray", forbidden)
+        with transport_reservation_scope(undersized):
+            with pytest.raises(host_memory.HostMemoryResourceError, match="packed SBETHE"):
+                stopping.pack_sbethe_stopping_tables(tables, 1)
+    assert ledger.snapshot().claimed_bytes == 0
+    undersized.release()
+
+    token = ledger.reserve(size, "stopping table")
+    with transport_reservation_scope(token):
+        enabled, *arrays = stopping.pack_sbethe_stopping_tables(tables, 1)
+        assert enabled
+        for actual, reference in zip(arrays, expected, strict=True):
+            np.testing.assert_array_equal(actual, reference, strict=True)
+        assert ledger.snapshot().claimed_bytes == size
+        view = arrays[1][0]
+        del arrays, actual
+        assert ledger.snapshot().claimed_bytes == size
+        del view
+    assert ledger.snapshot().claimed_bytes == 0
     token.release()
     ledger.close()
