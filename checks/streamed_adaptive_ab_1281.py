@@ -47,6 +47,18 @@ PYRITE_CACHE_DIR and block checkpoints disabled. Each pass reports its
 successful block calls, transported history spans, and generated rows
 before dropping any block that is repeated at a stopping boundary.
 Pass "profile" for MAX_HISTORIES to keep the profile's stopping limits.
+Each entry of ``transport_passes`` carries ``wall_s``, measured from that pass's
+announcement to the next one (the last pass ends with the arm). The scoring
+pass's wall therefore includes its scoring.
+
+``PROFILE=issue1461_hopg_perf1`` runs the stand-in for the #1397 profile
+``cleo_sub_perf1``: hopg 500 nm, 300 keV, 15 deg tilt, 180 deg azimuth,
+``target_rse=1e-3``, resonance-population + sinc-oversampled grid. That profile
+lived only in remote user catalogs. ``STANDINS`` embeds it byte for byte
+(sha256 ``e778f466…``), together with its ``timepix_aper_45deg`` detector
+(sha256 ``32bce64a…``). The harness writes both to a fresh temporary
+``PYRITE_USER_CATALOG`` before pyrite loads. The beam is the bundled
+``example``.
 """
 
 import dataclasses
@@ -55,6 +67,7 @@ import os
 import resource
 import runpy
 import sys
+import tempfile
 import time
 import traceback
 import warnings
@@ -62,8 +75,51 @@ from pathlib import Path
 
 import numpy as np
 
+STANDINS = {
+    "issue1461_hopg_perf1": {
+        "profiles/issue1461_hopg_perf1.toml": """\
+beam = "example"
+detector = "timepix_aper_45deg"
+materials = ["hopg"]
+thickness_ang = {values = [5000.0]}
+energy_keV = {values = [300.0]}
+tilt_deg = {values = [15.0]}
+tilt_azim_deg = {values = [180.0]}
+
+[adaptive_sampling]
+target_rse = 0.001
+min_histories = 3000
+max_histories = 100000000
+observables = ["cxr", "brem"]
+brem_target_rse = 0.001
+brem_min_histories = 3000
+brem_max_histories = 100000000
+pilot_histories = 3000
+
+[cxr_grid_policy]
+bandwidth = "resonance-population"
+resolution = "sinc-oversampled"
+quadrature = "bin-mean"
+""",
+        "detectors/timepix_aper_45deg.toml": """\
+# Timepix3 chip aperture at 400 mm, integrated as one scalar detector.
+# Ideal response: checkpoint spectra remain raw source spectra.
+label = "Timepix3 aperture, single ideal scalar detector"
+observation_angle_deg = 45.0
+polar_acceptance_deg = 2.016603235051288
+solid_angle_sr = 0.0012390399999999998
+""",
+    },
+}
+
 os.environ.setdefault("PROFILE", "cleo_sub")
 PROFILE = os.environ["PROFILE"]
+if PROFILE in STANDINS:
+    _catalog = Path(tempfile.mkdtemp(prefix=f"{PROFILE}-catalog-"))
+    for _name, _text in STANDINS[PROFILE].items():
+        (_catalog / _name).parent.mkdir(parents=True, exist_ok=True)
+        (_catalog / _name).write_text(_text)
+    os.environ["PYRITE_USER_CATALOG"] = str(_catalog)
 HELPER = runpy.run_path(str(Path(__file__).with_name("adaptive_block_size_1252.py")))
 ROUTES = ("retained", "auto", "streamed", "measure")
 
@@ -125,7 +181,7 @@ def _instrument(timers):
     passes = []
 
     def start_pass(label):
-        passes.append(dict(label=label, blocks=0, histories=0, rows=0))
+        passes.append(dict(label=label, blocks=0, histories=0, rows=0, t0=time.perf_counter()))
         announce(label)
 
     def count_block(*args, start, stop, **kwargs):
@@ -198,7 +254,12 @@ def run(route, material, e0_kev, tilt_deg, max_histories, out_prefix):
         except Exception as exc:  # record OOM/failure as evidence, never mask it
             error = f"{type(exc).__name__}: {exc}"
             record["traceback"] = traceback.format_exc()[-4000:]
-    wall = time.perf_counter() - t0
+    t_end = time.perf_counter()
+    wall = t_end - t0
+    for current, following in zip(passes, [*passes[1:], None], strict=True):
+        current["wall_s"] = (following["t0"] if following else t_end) - current["t0"]
+    for current in passes:
+        del current["t0"]
     sampling = (out or {}).get("adaptive_sampling") or {}
     record.update(
         stub=False,
