@@ -276,9 +276,9 @@ where every coefficient set is nonnegative and sums to 1. The $k/T$ fraction $g_
 | $k/T$ bracket | one monotone $L$ for both rows | `_along_reduced_energy`: `searchsorted(inner, reduced, "right")` with `inner = nominal[1:-1]`, giving $L\in[0,16]$ and nodes $L$, $L+1$; the CPU `_lower_node` and CUDA `bracket` bisect the same predicate `nominal[mid+1] <= reduced`; the FP32 JIT scan `reduced >= nominal[lower+1]` is equivalent | matches |
 | held top node | indices shared, top per row | for $L=16$ the upper abscissa is `top[row]` or `top[row+1]`, which changes only the clipped fraction; node 17 is in $J_c$ whenever $L(k/T^-_c)=16$; staged `top` exceeds `nominal[16]` by at least 0.015 | matches |
 | $x$ | actual $T$ | `reduced = photon_eV / T_eV` uses the unclipped `incident_energy_keV`, so the envelope must use piece $T^\pm_c$, as the doc states | matches |
-| scaling | $4\pi\,10^{-27}Z^2/k$ | portable: `4 pi * scaled * 1e-27 * Z * Z / k` (with `unit_cm2 = 1` in FP64); CPU fused and CUDA identical (`node_scale` precomputes $10^{-27}Z^2/k$) | matches |
-| $F$ | $0<F\le1$ | `(k / hypot(k, gamma Ep))**2` | matches |
-| mask | $0<k\le T$ | `(photon_eV > 0) & (reduced <= 1)`, `k <= 0 or reduced > 1` returns 0 | matches |
+| scaling | $4\pi\,10^{-27}Z^2/k$ | portable: `4 pi * scaled * 1e-27 * Z * Z / k` (with `unit_cm2 = 1` in FP64); CPU fused identical; CUDA `node_scale` precomputes $4\pi\,10^{-27}Z^2/k$ (#1633) | matches |
+| $F$ | $0<F\le1$ | portable and CPU fused: `(k / hypot(k, gamma Ep))**2`; CUDA (#1633): $k^2/(k^2+s^2)$ with $s=\gamma E_p$, sharing one division with the escape factor | matches; the same ratio, rounded differently |
+| mask | $0<k\le T$ | portable and CPU fused: `(photon_eV > 0) & (reduced <= 1)`, `k <= 0 or reduced > 1` returns 0; CUDA (#1633): `k <= 0 or k > T` returns 0, the exact form of the mask | matches; the routes can differ only for $k$ within one ulp above $T$ |
 | node sign | $v\ge0$ | not enforced by the loader for DDCS; data scan below | holds empirically |
 
 **Routes and exclusions.** Covered BremsLib rows use this factorized form in all three FP64 paths (portable, CPU fused, CUDA `fp64_spectrum`). The electron–electron factor and the incident-grid refinement are baked into the staged nodes, so they are covered by $v$. The excluded routes are the following:

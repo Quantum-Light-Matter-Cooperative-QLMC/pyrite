@@ -35,12 +35,12 @@ import numpy as np
 
 HERE = Path(__file__).parent
 _DEPTH32 = {"p0_attenuation": True, "p0_inv_t": True, "p0_depth_limit": 32}
-#: The six #1625 variants; ``original`` is the production FP64 fused scorer.
+#: The #1625 variants; ``original`` is the production FP64 fused scorer. The
+#: FP32 DDCS arms (fp32_storage, fp32_chain) were removed in #1635; ``inv_t``
+#: equals ``control`` on the reciprocal route since #1633.
 ARMS = {
     "original": {},
     "control": {"p0_control": True},
-    "fp32_storage": {"p0_cells": 1},
-    "fp32_chain": {"p0_cells": 2},
     "inv_t": {"p0_inv_t": True},
     "depth32_inv": _DEPTH32,
 }

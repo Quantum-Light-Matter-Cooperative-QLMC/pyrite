@@ -393,16 +393,37 @@ extern "C" __global__ void test_mixed_primitives(const double* x, double* out, i
     np.testing.assert_allclose(cp.asnumpy(out), expected, rtol=5e-6, atol=0)
 
 
+@pytest.mark.parametrize("plasma", [0.0, 31.2])
+def test_gpu_row_invariants(plasma):
+    """#1633: per-row cutoff, reciprocal, squared dielectric scale and track factor."""
+    from pyrite.montecarlo.spectrum._brem_fp64_fused import row_invariants
+
+    cp = _cupy()
+    rng = np.random.default_rng(1633)
+    special = [0.0, 5e-324, 1e-33, 1e-30, 1e-27, 0.5, 510.99895, 1e6]
+    t = np.concatenate((special, 10.0 ** rng.uniform(-6, 7, 4096)))
+    length = rng.uniform(0, 1e7, t.size)
+    density = 0.0634
+    tm, inv_tm, s2, track = map(
+        cp.asnumpy, row_invariants(cp, cp.asarray(t), cp.asarray(length), plasma, density)
+    )
+    # The cutoff is exact; the rest differ from the former per-cell forms by rounding.
+    np.testing.assert_array_equal(tm, np.maximum(t * 1000.0, 1e-30))
+    np.testing.assert_allclose(inv_tm, 1.0 / tm, rtol=4e-15, atol=0)
+    # Same constant form as the kernel; the tolerance allows FMA contraction.
+    scale = (1.0 + t * (1.0 / 510.99895)) * plasma
+    np.testing.assert_allclose(s2, scale * scale, rtol=4e-15, atol=0)
+    np.testing.assert_allclose(track, density * 1e24 * (length * 1e-8), rtol=4e-15, atol=0)
+
+
 @pytest.mark.parametrize(
     "flags",
     [
         {"p0_control": True},
         {"p0_control": True, "p0_restrict": True},
-        {"p0_cells": 1},
-        {"p0_cells": 2},
         {"p0_attenuation": True},
         {"p0_inv_t": True},
-        {"p0_cells": 2, "p0_attenuation": True, "p0_inv_t": True},
+        {"p0_attenuation": True, "p0_inv_t": True},
     ],
 )
 def test_gpu_cuda_p0_fusion(flags):
@@ -440,9 +461,6 @@ def test_gpu_cuda_p0_fusion(flags):
     result, stats = run(flags)
     replay, _ = run(flags)
     assert stats["p0_launches"] == 6
-    if flags.get("p0_cells"):
-        assert stats["p0_cell_launches"] == stats["p0_gather_launches"] == 6
-        assert stats["p0_staged_bytes"] > 0
     if flags.get("p0_attenuation"):
         assert 0 < stats["p0_attenuation_nodes"] < stats["p0_attenuation_total_nodes"]
         assert stats["p0_attenuation_launches"] == 6
@@ -459,17 +477,13 @@ def test_gpu_cuda_p0_refusal():
     if cp.cuda.runtime.is_hip:
         pytest.skip("CUDA-only P0 trial")
     table = _staged_table(cp, np.random.default_rng(1626))
-    ddcs = table.scaled_ddcs_mb_sr.copy()
-    ddcs.fill(1e-100)
-    table = replace(table, scaled_ddcs_mb_sr=ddcs)
     t = cp.array([10.0, 20.0])
     rows = (t, cp.ones_like(t), cp.zeros_like(t), cp.ones((2, 1)), cp.ones((2, 1)))
     photons = (cp.array([100.0, 1000.0]), cp.array([100.0, 200.0]), [])
     with fp64_fused_trial(min_cells=0):
         expected = _call(cp, rows, photons, {"C": table})
-    with fp64_fused_trial(min_cells=0, p0_cells=2, p0_attenuation=True) as stats:
+    with fp64_fused_trial(min_cells=0, p0_attenuation=True) as stats:
         actual = _call(cp, rows, photons, {"C": table})
-    assert stats["p0_table_refusals"] == 1
     assert stats["p0_attenuation_refused_tiles"] == 1
     assert stats["p0_baseline_tiles"] == 1
     assert stats["p0_launches"] == 0
@@ -480,81 +494,6 @@ def test_gpu_cuda_p0_refusal():
 def test_p0_depth_limit_refusal(limit):
     with pytest.raises(ValueError, match="depth limit"), fp64_fused_trial(p0_depth_limit=limit):
         pass
-
-
-def test_p0_stencil_admission_cpu():
-    from pyrite.montecarlo.spectrum._brem_cuda_p0 import _stage_cells
-
-    table = np.ones((4, 4, 5))
-    table[0, 0, 0] = 0.0
-    table[0, 0, 1] = 1e-100
-    table[0, 0, 2] = np.inf
-    table[0, 0, 3] = 1e40
-    staged, mask, diagnostics = _stage_cells(np, table)
-    assert staged.dtype == np.float32
-    assert not mask[0, 0]
-    assert mask[1:, :].all() and mask[:, 1:].all()
-    assert diagnostics["zero_entries"] == 1
-    assert diagnostics["tiny_entries"] == 1
-    assert diagnostics["large_entries"] == 1
-    assert diagnostics["invalid_entries"] == 1
-    assert diagnostics["eligible_stencils"] == 8
-    staged, mask, diagnostics = _stage_cells(np, np.zeros_like(table))
-    assert not staged.any() and mask.all()
-    assert diagnostics["zero_intervals"] == diagnostics["intervals"]
-
-
-@pytest.mark.parametrize("cells", [1, 2])
-def test_gpu_p0_localized_exceptions(cells):
-    cp = _cupy()
-    if cp.cuda.runtime.is_hip:
-        pytest.skip("CUDA-only P0 trial")
-    table = _staged_table(cp, np.random.default_rng(1627))
-    ddcs = table.scaled_ddcs_mb_sr.copy()
-    # The first incident/angle stencil is unsafe; the second incident
-    # interval and distant angles do not touch the tiny or zero entries.
-    ddcs[0, 0, 0] = 0.0
-    ddcs[0, 0, 1] = 1e-100
-    table = replace(table, scaled_ddcs_mb_sr=ddcs)
-    t = cp.array([2.0, 20.0, 2.0, 20.0])
-    rows = (t, cp.ones_like(t), cp.array([1.0, 1.0, -1.0, -1.0]), cp.ones((4, 1)), cp.ones((4, 1)))
-    grid = cp.array([100.0, 1000.0, 2000.0, 3000.0, 20000.0, 21000.0])
-    photons = (grid, cp.ones_like(grid), [])
-    ids = cp.array([0, 1, 0, 1])
-
-    def score(options):
-        with fp64_fused_trial(min_cells=0, **options) as stats:
-            spec = _call(cp, rows, photons, {"C": table})
-            band = _call(cp, rows, photons, {"C": table}, band=grid, row_ids=lambda: ids)
-        return (cp.asnumpy(spec), cp.asnumpy(band)), stats
-
-    reference, _ = score({})
-    candidate, stats = score({"p0_cells": cells})
-    replay, _ = score({"p0_cells": cells})
-    assert stats["p0_table_refusals"] == 0
-    assert stats["p0_cell_rows"] == 6
-    assert stats["p0_exception_rows"] == stats["p0_split_tiles"] == 2
-    assert stats["p0_cell_launches"] == stats["p0_baseline_tiles"] == 2
-    for expected, actual, again in zip(reference, candidate, replay, strict=True):
-        np.testing.assert_array_equal(actual, again)
-        np.testing.assert_array_equal(actual == 0, expected == 0)
-        np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=0)
-
-
-def test_gpu_p0_zero_table():
-    cp = _cupy()
-    if cp.cuda.runtime.is_hip:
-        pytest.skip("CUDA-only P0 trial")
-    table = _staged_table(cp, np.random.default_rng(1628))
-    table = replace(table, scaled_ddcs_mb_sr=cp.zeros_like(table.scaled_ddcs_mb_sr))
-    t = cp.array([2.0, 20.0])
-    rows = (t, cp.ones_like(t), cp.ones_like(t), cp.ones((2, 1)), cp.ones((2, 1)))
-    photons = (cp.array([100.0, 1000.0]), cp.ones(2), [])
-    with fp64_fused_trial(min_cells=0, p0_cells=2) as stats:
-        actual = _call(cp, rows, photons, {"C": table})
-    assert stats["p0_cell_rows"] == 2 and stats["p0_exception_rows"] == 0
-    assert stats["p0_cell_launches"] == 1
-    np.testing.assert_array_equal(cp.asnumpy(actual), np.zeros(2))
 
 
 @pytest.mark.parametrize("limit, count", [(8, 1), (16, 2), (24, 3), (32, 4)])

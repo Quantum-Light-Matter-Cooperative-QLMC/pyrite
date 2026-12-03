@@ -21,20 +21,17 @@ ARMS = {
 
 P0_ARMS = {
     "p0_control": {"p0_control": True},
-    "p0_storage": {"p0_cells": 1},
-    "p0_chain": {"p0_cells": 2},
     "p0_depth": {"p0_attenuation": True},
     "p0_inv_t": {"p0_inv_t": True},
-    "p0_all": {"p0_cells": 2, "p0_attenuation": True, "p0_inv_t": True},
 }
+# The FP32 DDCS arms (p0_storage, p0_chain, p0_all) were removed in #1635. Since
+# #1633 the reciprocal production route includes incident reciprocals, so
+# p0_inv_t matches p0_control unless the trial passes reciprocal=False.
 
 
 _DEPTH_INV = {"p0_attenuation": True, "p0_inv_t": True}
 FOLLOWUP_ARMS = {
-    "p0_storage": P0_ARMS["p0_storage"],
-    "p0_chain": P0_ARMS["p0_chain"],
     "p0_depth_inv": _DEPTH_INV,
-    "p0_all": P0_ARMS["p0_all"],
     **{f"depth_{depth}": {**_DEPTH_INV, "p0_depth_limit": depth} for depth in (8, 24, 32)},
     **{f"tile_{size}k": {**_DEPTH_INV, "row_tile": size * 1024} for size in (8, 16, 32)},
 }
@@ -49,8 +46,6 @@ BAND_CONTROL_ARMS = {
 # #1625 profiling matrix; the reference is the original FP64 scorer.
 PROFILE_ARMS = {
     "p0_control": P0_ARMS["p0_control"],
-    "p0_storage": P0_ARMS["p0_storage"],
-    "p0_chain": P0_ARMS["p0_chain"],
     "p0_inv_t": P0_ARMS["p0_inv_t"],
     "depth_32": FOLLOWUP_ARMS["depth_32"],
 }
@@ -79,11 +74,10 @@ def _kernel_resources(mode, audit):
         return {}
     kernels = {"reference": reference_kernel(xp, f"fp64_{mode}", True)}
     for key in audit["p0_kernel_variants"]:
-        name, cells, depth, inverse, reciprocal, restrict = key.split(":")
+        name, depth, inverse, reciprocal, restrict = key.split(":")
         kernels[key] = p0_kernel(
             xp,
             name,
-            int(cells),
             bool(int(depth)),
             bool(int(inverse)),
             bool(int(reciprocal)),
@@ -173,9 +167,6 @@ def run(args):
         )
         print(name, entry["median_speedup"], "replay", entry["replay_bitwise"],
               "accuracy", passed, "P0 launches", audit.get("p0_launches", 0),
-              "cells", audit.get("p0_cell_launches", 0),
-              "cell rows", audit.get("p0_cell_rows", 0),
-              "exception rows", audit.get("p0_exception_rows", 0),
               "depth nodes", audit.get("p0_attenuation_nodes", 0),
               "/", audit.get("p0_attenuation_total_nodes", 0),
               "inv_t", audit.get("p0_inv_t_launches", 0), flush=True)  # fmt: skip

@@ -102,6 +102,14 @@ cells repeat the portable expressions; only the summation order changes
 CPU BremsLib output moves by at most a few ulps (4.5 eps observed on the
 synthetic-table agreement tests, which assert 1e-12 relative). FP32 CUDA output
 is unchanged.
+The `cuda-fused-algebra-v1` suffix (#1633, #1636) records that the FP64 CUDA
+fused scorers rearrange each cell's algebra. They hoist the row invariants
+(`T`, `1/T`, `s²`, the track factor), cut off at the exact test `k > T`, fold
+4π into the per-node scale and evaluate the dielectric factor as `k²/(k²+s²)`,
+sharing one division with the escape factor. The cells model the same physics;
+default CUDA BremsLib output moves by rounding only (6e-16 relative on the
+frozen W 1 MeV case; see `docs/repo-design/compute/bremslib-precision-profile.md`).
+CPU output is unchanged.
 
 `mc_brem_spectrum` evaluates the angle per segment, preserves EEDL as the warned isotropic fallback for a missing element table or uncovered incident energy, applies attenuation, and divides by the incident-electron count. The portable path and the fused CUDA mirror use the same staged rows, interpolation fractions, tip rule, unit conversion, fallback state, and $4\pi$ cancellation. This derivation is a static source-to-code comparison. Separately, the hardware-gated CUDA comparison passed on an RTX 5080 on 2026-09-22; the full neighboring CUDA spectrum regression file passed (7 tests, SLURM job 1796).
 
