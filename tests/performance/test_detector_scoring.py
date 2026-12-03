@@ -5,6 +5,7 @@ import math
 import numpy as np
 import pytest
 
+from pyrite._backend import BACKEND
 from pyrite.perf import detector_scoring
 from pyrite.perf.comparison import cone_solid_angle, validate_primary_scores
 
@@ -108,3 +109,97 @@ def test_uncoupled_or_layered_rows_are_refused(fake_estimator):
     with pytest.raises(ValueError, match="coupled single-layer"):
         detector_scoring.cone_detector_scores(segments() | {"n_layers": 2}, **kwargs)
     assert not fake_estimator
+
+
+@pytest.mark.skipif(BACKEND.name != "cpu", reason="FP64 CPU replay oracle")
+def test_replay_integrates_ray_dependent_survival_and_energy_moments(monkeypatch):
+    """Separately integrate polynomials in photon energy and ray cosine."""
+    from pyrite.montecarlo.spectrum import brem_events
+
+    def score(rows, energies, *, layers, electron_band_weights, n_hat, **kwargs):
+        assert energies.size == 1  # Force even a two-node panel to cross tile boundaries.
+        mu = n_hat[2]
+        survival = mu / 2 if layers[0][2][0][1] else 1
+        by_row = rows["density"] * ((energies / 1e3) @ electron_band_weights)
+        return survival * (1 + mu) * np.bincount(rows["elec_id"], by_row, minlength=rows["Ne"])
+
+    monkeypatch.setattr(brem_events, "mc_coupled_brem_spectrum", score)
+    monkeypatch.setattr(detector_scoring, "absorption_edges_keV", lambda _: [15.0])
+    kwargs = dict(
+        composition=[("Si", 0.05)],
+        energy_keV=30.0,
+        center_deg=0.0,
+        half_angle_deg=60.0,
+        bin_edges_eV=[10e3, 20e3, 40e3, 50e3],
+        bremslib_tables={},
+        photon_tile=1,
+        chunk=4,
+    )
+    actual = detector_scoring.replay_cone_spectrum(
+        segments(), **kwargs, angular_order=2, energy_order=2
+    )
+    density = np.array([2e-6, 0, 3e-6])
+    counts = np.array([20**2 - 10**2, 30**2 - 20**2, 0]) * 500
+    energy = np.array([20**3 - 10**3, 30**3 - 20**3, 0]) * (1e6 / 3)
+    c = 0.5
+    source_omega = 2 * math.pi * ((1 - c) + (1 - c**2) / 2)
+    escape_omega = math.pi * ((1 - c**2) / 2 + (1 - c**3) / 3)
+    for stage, omega in (("source", source_omega), ("escape", escape_omega)):
+        np.testing.assert_allclose(actual[f"{stage}_photons"], omega * np.outer(density, counts))
+        np.testing.assert_allclose(actual[f"{stage}_energy_eV"], omega * np.outer(density, energy))
+
+    # One angular node preserves the linear source but misses quadratic escape.
+    coarse_angular = detector_scoring.replay_cone_spectrum(
+        segments(), **kwargs, angular_order=1, energy_order=2
+    )
+    np.testing.assert_allclose(coarse_angular["source_photons"], actual["source_photons"])
+    assert coarse_angular["escape_photons"][0, 0] < actual["escape_photons"][0, 0]
+    # One energy node per panel preserves counts but misses the energy moment.
+    coarse_energy = detector_scoring.replay_cone_spectrum(
+        segments(), **kwargs, angular_order=2, energy_order=1
+    )
+    np.testing.assert_allclose(coarse_energy["escape_photons"], actual["escape_photons"])
+    assert coarse_energy["escape_energy_eV"][0, 0] < actual["escape_energy_eV"][0, 0]
+
+
+@pytest.mark.skipif(BACKEND.name != "cpu", reason="FP64 CPU replay oracle")
+def test_replay_with_bremslib_and_epdl_is_invariant_to_energy_tiles():
+    """The production scorer keeps the same escaped spectrum across an edge."""
+    from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
+    from tests.helpers.bremslib import synthetic_bremslib_arrays
+
+    table = prepare_bremslib_table(synthetic_bremslib_arrays(), atomic_number=74)
+    rows = segments() | dict(
+        E_keV=np.array([120.0, 80.0, 65.0, 50.0, 100.0]),
+        L_ang=np.array([10.0, 1.0, 0.5, 0.0, 1.0]),
+        r_mid=np.array([[0.0, 0.0, 50_000.0]] * 5),
+        v_hat=np.array([[0.0, 0.0, 1.0]] * 5),
+        crystal_width_ang=1e7,
+        crystal_height_ang=1e7,
+        radiative={
+            "model": "bremslib-soft-hard",
+            "cutoff_eV": 1000.0,
+            "bremslib_tables": (("W", 74, table.key, table.digest),),
+        },
+    )
+    kwargs = dict(
+        composition=[("W", 0.0631)],
+        energy_keV=120.0,
+        center_deg=0.0,
+        half_angle_deg=30.0,
+        bin_edges_eV=[65e3, 72e3, 80e3, 120e3, 130e3],
+        bremslib_tables={"W": table},
+        angular_order=1,
+        energy_order=2,
+        chunk=2,
+    )
+    assert any(65 < edge < 72 for edge in detector_scoring.absorption_edges_keV([("W", 0.0631)]))
+    reference = detector_scoring.replay_cone_spectrum(rows, **kwargs, photon_tile=128)
+    tiled = detector_scoring.replay_cone_spectrum(rows, **kwargs, photon_tile=1)
+    for name in reference:
+        np.testing.assert_allclose(tiled[name], reference[name], rtol=1e-13, atol=0.0)
+        assert np.all(tiled[name][1, :] == 0.0)
+        assert np.all(tiled[name][:, -1] == 0.0)
+    assert 0 < tiled["escape_photons"][0, 0] < tiled["source_photons"][0, 0]
+    mean_eV = tiled["escape_energy_eV"][0, 0] / tiled["escape_photons"][0, 0]
+    assert 65e3 < mean_eV < 72e3

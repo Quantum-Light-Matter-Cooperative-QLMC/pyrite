@@ -33,6 +33,7 @@ from numpy.typing import NDArray
 from .comparison import (
     DETECTOR_BANDS_KEV,
     DETECTOR_STAGES,
+    cone_rule,
     cone_solid_angle,
     converged_cone_scores,
     detector_field,
@@ -90,6 +91,113 @@ def absorption_edges_keV(composition: Sequence[tuple[str, float]]) -> list[float
     )
 
 
+def _coupled_slab(segments: Mapping[str, Any], composition: Sequence[tuple[str, float]]):
+    radiative = segments.get("radiative") or {}
+    if radiative.get("model") != "bremslib-soft-hard" or int(segments.get("n_layers", 1)) != 1:
+        raise ValueError("the detector arm needs coupled single-layer transport rows")
+    comp = [(str(element), float(n)) for element, n in composition]
+    thickness = float(segments["thickness_ang"])
+    absorbers = {
+        "source": [(0.0, thickness, [(element, 0.0) for element, _ in comp])],
+        "escape": [(0.0, thickness, comp)],
+    }
+    return comp, absorbers, float(radiative["cutoff_eV"])
+
+
+def spectral_bin_edges(bin_edges_eV: Sequence[float]) -> NDArray[np.float64]:
+    """Validate explicit bin edges for the continuous spectral replay."""
+    edges = np.asarray(bin_edges_eV, dtype=np.float64)
+    if (
+        edges.ndim != 1
+        or edges.size < 2
+        or not np.all(np.isfinite(edges))
+        or edges[0] <= 0
+        or np.any(edges[1:] <= edges[:-1])
+    ):
+        raise ValueError("spectral replay needs positive, finite, strictly increasing eV edges")
+    return edges
+
+
+def replay_cone_spectrum(
+    segments: Mapping[str, Any],
+    *,
+    composition: Sequence[tuple[str, float]],
+    energy_keV: float,
+    center_deg: float,
+    half_angle_deg: float,
+    bin_edges_eV: Sequence[float],
+    bremslib_tables: Mapping[str, Any],
+    angular_order: int,
+    energy_order: int,
+    photon_tile: int,
+    chunk: int,
+) -> dict[str, NDArray[np.float64]]:
+    """Score C/D by lab-frame quadrature on the same captured single-slab rows.
+
+    The four (primary, bin) arrays hold photon counts and summed photon
+    energies in eV. The reference reuses production point-direction physics
+    and applies positive quadrature weights in eV and sr. Energy refinement
+    controls Gauss nodes per panel independently of the number of rays.
+    """
+    from pyrite._backend import BACKEND, REAL
+    from pyrite._physics_fallback import collect_physics_fallbacks
+    from pyrite.montecarlo.spectrum._brem_block_setup import brem_block_scope, brem_setup_override
+    from pyrite.montecarlo.spectrum._escape_pruning import suspend_escape_pruning
+    from pyrite.montecarlo.spectrum.brem_events import mc_coupled_brem_spectrum
+
+    if BACKEND.name != "cpu" or np.dtype(REAL) != np.dtype(np.float64):
+        raise ValueError("spectral replay requires the FP64 CPU backend")
+    if min(angular_order, energy_order, photon_tile, chunk) < 1:
+        raise ValueError("replay orders and tile sizes must be positive")
+    if not math.isfinite(energy_keV) or energy_keV <= 0 or not math.isfinite(center_deg):
+        raise ValueError("invalid incident energy or cone axis")
+    edges = spectral_bin_edges(bin_edges_eV)
+    axis = detector_axis(center_deg)
+    directions, solid_angles = cone_rule(
+        axis, math.radians(half_angle_deg), angular_order, 2 * angular_order
+    )
+    comp, absorbers, cutoff_eV = _coupled_slab(segments, composition)
+    scores = {
+        f"{stage}_{field}": np.zeros((int(segments["Ne"]), edges.size - 1), dtype=np.float64)
+        for stage in absorbers
+        for field in ("photons", "energy_eV")
+    }
+    absorption_edges = absorption_edges_keV(comp)
+    bins_keV: list[float] = (edges / 1e3).tolist()
+    rules = [
+        band_rule(band_panels(lo, min(hi, energy_keV), absorption_edges), energy_order)
+        for lo, hi in zip(bins_keV[:-1], bins_keV[1:], strict=True)
+        if lo < energy_keV
+    ]
+    with collect_physics_fallbacks(), suspend_escape_pruning(), brem_setup_override():
+        for ray, omega in zip(directions, solid_angles, strict=True):
+            for stage, layers in absorbers.items():
+                # Photon-independent setup is valid only for this ray and slab.
+                with brem_block_scope():
+                    for col, (energies, weights) in enumerate(rules):
+                        for start in range(0, energies.size, photon_tile):
+                            tile = slice(start, start + photon_tile)
+                            nodes = energies[tile]
+                            for field, q in (
+                                ("photons", weights[tile]),
+                                ("energy_eV", weights[tile] * nodes),
+                            ):
+                                scores[f"{stage}_{field}"][:, col] += omega * (
+                                    mc_coupled_brem_spectrum(
+                                        segments,
+                                        nodes,
+                                        cutoff_eV=cutoff_eV,
+                                        bremslib_tables=bremslib_tables,
+                                        composition=comp,
+                                        n_hat=ray,
+                                        layers=layers,
+                                        electron_band_weights=q,
+                                        chunk=chunk,
+                                    )
+                                )
+    return scores
+
+
 def cone_detector_scores(
     segments: Mapping[str, Any],
     *,
@@ -112,22 +220,13 @@ def cone_detector_scores(
     """
     from pyrite.montecarlo.spectrum.brem_events import mc_coupled_brem_spectrum
 
-    radiative = segments.get("radiative") or {}
-    if radiative.get("model") != "bremslib-soft-hard" or int(segments.get("n_layers", 1)) != 1:
-        raise ValueError("the detector arm needs coupled single-layer transport rows")
-    comp = [(str(element), float(n)) for element, n in composition]
-    thickness = float(segments["thickness_ang"])
-    absorbers = {
-        "source": [(0.0, thickness, [(element, 0.0) for element, _ in comp])],
-        "escape": [(0.0, thickness, comp)],
-    }
+    comp, absorbers, cutoff_eV = _coupled_slab(segments, composition)
     edges = absorption_edges_keV(comp)
     bands = [
         (band, band_panels(low, min(high, energy_keV), edges) if low < energy_keV else None)
         for band, low, high in DETECTOR_BANDS_KEV
     ]
     n_primaries = int(segments["Ne"])
-    cutoff_eV = float(radiative["cutoff_eV"])
 
     def integrand(directions: NDArray[np.float64], order: int) -> NDArray[np.float64]:
         out = np.zeros((directions.shape[0], n_primaries, len(DETECTOR_STAGES) * len(bands)))
