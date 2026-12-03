@@ -115,6 +115,14 @@
       ]
     ]
   },
+  "absorbing_cone": {
+    "issue": 1601,
+    "center_deg": 45.0,
+    "half_angle_deg": 3.0,
+    "stage": "escape: >=10 keV photons created in the cone that leave the slab through any face without interacting (narrow-beam survival); per primary, integrated over the cone",
+    "target_rse": 0.05,
+    "bands_keV": [[10, 50], [50, 100], [100, null]]
+  },
   "precision": {
     "protocol": "#510 time-to-precision T(eps): warm wall time at which every headline observable of a set meets its target RSE, at each arm's own history count, verified on held-out seeds",
     "targets_rse": [0.05, 0.02],

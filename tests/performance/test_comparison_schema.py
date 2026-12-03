@@ -13,6 +13,7 @@ from pyrite.perf.comparison import (
     converged_cone_integral,
     converged_cone_scores,
     integrate_cone,
+    slab_split_cone_rule,
     transmitted_energy_moments,
     validate_primary_scores,
 )
@@ -246,3 +247,33 @@ def test_per_primary_cone_scores_report_unresolved_and_unconverged():
     assert rough["converged"] is False and rough["order"] == 8
     with pytest.raises(ValueError, match=r"need a positive rtol and room for one order doubling"):
         converged_cone_scores(spike, [1, 0, 0], 0.1, rtol=0.0)
+
+
+@pytest.mark.parametrize("half_deg", [3.0, 10.0])
+def test_slab_split_cone_rule_integrates_smooth_and_half_plane_kinks(half_deg):
+    alpha = math.radians(half_deg)
+    c = math.cos(alpha)
+    dirs, weights = slab_split_cone_rule(alpha, 16, 16)
+    assert np.allclose(np.linalg.norm(dirs, axis=1), 1.0)
+    assert np.all(dirs @ np.array([1.0, 0.0, 0.0]) >= c - 1e-12)
+    assert weights.sum() == pytest.approx(cone_solid_angle(alpha), rel=1e-10)
+    moment = math.pi * ((1 - c) - (1 - c**3) / 3)
+    assert weights @ dirs[:, 2] ** 2 == pytest.approx(moment, rel=1e-10)
+    # |n_z| has a kink across the slab plane; each half integrates it exactly.
+    upper = dirs[:, 2] > 0
+    assert weights[upper] @ dirs[upper, 2] == pytest.approx(
+        weights[~upper] @ -dirs[~upper, 2], rel=1e-12
+    )
+
+
+def test_converged_cone_scores_accepts_a_split_rule():
+    alpha = math.radians(3.0)
+    exact = cone_solid_angle(alpha)
+    result = converged_cone_scores(
+        lambda d, n: np.ones((len(d), 1, 1)),
+        None,
+        alpha,
+        rtol=1e-12,
+        rule=lambda order: slab_split_cone_rule(alpha, order, order),
+    )
+    assert result["converged"] and result["scores"][0, 0] == pytest.approx(exact, rel=1e-12)

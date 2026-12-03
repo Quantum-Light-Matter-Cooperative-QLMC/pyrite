@@ -1,0 +1,208 @@
+{
+  "schema": "pyrite.geant4-performance.absorbing-plan.v1",
+  "cone": {
+    "issue": 1601,
+    "center_deg": 45.0,
+    "half_angle_deg": 3.0,
+    "stage": "escape: >=10 keV photons created in the cone that leave the slab through any face without interacting (narrow-beam survival); per primary, integrated over the cone",
+    "target_rse": 0.05,
+    "bands_keV": [
+      [
+        10,
+        50
+      ],
+      [
+        50,
+        100
+      ],
+      [
+        100,
+        null
+      ]
+    ]
+  },
+  "observable": "cone_escape_photons_ge10kev",
+  "variance_margin": 1.25,
+  "held_out_seeds": [
+    104,
+    105,
+    106
+  ],
+  "minimum_accuracy_only_histories": 50000,
+  "runs": [
+    {
+      "scene": "si-300keV-100um",
+      "arms": {
+        "geant4": {
+          "pilot_histories": 1000000,
+          "pilot_mean": 2e-06,
+          "pilot_rse": 0.7071064276327153,
+          "pilot_warm_s": 30.723392,
+          "pilot_scores_sha256": "00424b4a83d23fb41d97840ce6ab5d11d032b931e24dc27ec9663de89fe0dbc5",
+          "histories": 249999750,
+          "predicted_warm_s": 7680.840319152,
+          "pilot_seed": 11
+        },
+        "pyrite-cuda": {
+          "pilot_histories": 2000,
+          "pilot_mean": 7.271107734627828e-06,
+          "pilot_rse": 0.013801654429430123,
+          "pilot_warm_s": 37.57597683696076,
+          "pilot_scores_sha256": "a9d9cb342fb8aefb4314037d7aa5f0538e39674c0a0af8b2b75d77bc5ec38680",
+          "histories": 191,
+          "predicted_warm_s": 3.588505787929753,
+          "pilot_seed": 11,
+          "pilot_angular_orders": [
+            8
+          ]
+        }
+      },
+      "pilot_difference_over_combined_se": 3.7178891133570238
+    },
+    {
+      "scene": "w-300keV-10um",
+      "arms": {
+        "geant4": {
+          "pilot_histories": 1000000,
+          "pilot_mean": 2.4e-05,
+          "pilot_rse": 0.204121797788416,
+          "pilot_warm_s": 38.62233,
+          "pilot_scores_sha256": "f18779e345de8e0d5c5d53ed3514a398dbab15a057dd5a6324d91594e624b0c9",
+          "histories": 20832855,
+          "predicted_warm_s": 804.61340065215,
+          "pilot_seed": 11
+        },
+        "pyrite-cuda": {
+          "pilot_histories": 2000,
+          "pilot_mean": 2.3475099240132704e-05,
+          "pilot_rse": 0.01581468277816856,
+          "pilot_warm_s": 75.0479025868699,
+          "pilot_scores_sha256": "a531cfae03602b28226cfbb74bcf011bc5a3c26a3aa3639be3d4fdd2c80c0ebf",
+          "histories": 251,
+          "predicted_warm_s": 9.418511774652172,
+          "pilot_seed": 11,
+          "pilot_angular_orders": [
+            8
+          ]
+        }
+      },
+      "pilot_difference_over_combined_se": -0.10683980282519094
+    },
+    {
+      "scene": "si-1MeV-1mm",
+      "arms": {
+        "geant4": {
+          "pilot_histories": 1000000,
+          "pilot_mean": 6.4e-05,
+          "pilot_rse": 0.1249960624340448,
+          "pilot_warm_s": 212.133386,
+          "pilot_scores_sha256": "a9d90a20d15c9043f97d033b42da1c7637167d66939c4f7e566a8e57764528bb",
+          "histories": 7812008,
+          "predicted_warm_s": 1657.187708499088,
+          "pilot_seed": 11
+        },
+        "pyrite-cuda": {
+          "pilot_histories": 2000,
+          "pilot_mean": 6.421353596366519e-05,
+          "pilot_rse": 0.018935385955086488,
+          "pilot_warm_s": 285.1315444498323,
+          "pilot_scores_sha256": "39075343ca1316352dc07da9d0ee1db20cace5a9728e4147d987fd42851889fb",
+          "histories": 359,
+          "predicted_warm_s": 51.181112228744894,
+          "pilot_seed": 11,
+          "pilot_angular_orders": [
+            8
+          ]
+        }
+      },
+      "pilot_difference_over_combined_se": 0.02638974927426318
+    },
+    {
+      "scene": "w-1MeV-100um",
+      "arms": {
+        "geant4": {
+          "pilot_histories": 1000000,
+          "pilot_mean": 0.000116,
+          "pilot_rse": 0.09284233018871665,
+          "pilot_warm_s": 277.373564,
+          "pilot_scores_sha256": "16049713d087853327c3c86ccd04d6b3e0202e72ffa326d3a5df911f8e220c58",
+          "histories": 4309850,
+          "predicted_warm_s": 1195.4384548054,
+          "pilot_seed": 11
+        },
+        "pyrite-cuda": {
+          "pilot_histories": 2000,
+          "pilot_mean": 0.00012965866732702038,
+          "pilot_rse": 0.018064382043106116,
+          "pilot_warm_s": 137.32676903391257,
+          "pilot_scores_sha256": "500c6cbbb49b21c9120ca6ba779b2f93be37b10dc4d23e077bc969dc349f3d40",
+          "histories": 327,
+          "predicted_warm_s": 22.452926737044706,
+          "pilot_seed": 11,
+          "pilot_angular_orders": [
+            4
+          ]
+        }
+      },
+      "pilot_difference_over_combined_se": 1.2392793205202017
+    },
+    {
+      "scene": "si-3MeV-1mm",
+      "arms": {
+        "geant4": {
+          "pilot_histories": 1000000,
+          "pilot_mean": 3.4e-05,
+          "pilot_rse": 0.17149575538967854,
+          "pilot_warm_s": 100.220368,
+          "pilot_scores_sha256": "ba51f892a41ba88be3899993578a5e4c17625bc602ece56f085fb1a58286660d",
+          "histories": 14705398,
+          "predicted_warm_s": 1473.7803991464639,
+          "pilot_seed": 11
+        },
+        "pyrite-cuda": {
+          "pilot_histories": 2000,
+          "pilot_mean": 5.400932568544761e-05,
+          "pilot_rse": 0.06725260691608939,
+          "pilot_warm_s": 197.69387334631756,
+          "pilot_scores_sha256": "1552c0049b356cd426e5ab2c917d18c655d853d77762e17b6a6e522166eec48b",
+          "histories": 4523,
+          "predicted_warm_s": 447.0846945726972,
+          "pilot_seed": 11,
+          "pilot_angular_orders": [
+            8
+          ]
+        }
+      },
+      "pilot_difference_over_combined_se": 2.912709138034564
+    },
+    {
+      "scene": "w-3MeV-100um",
+      "arms": {
+        "geant4": {
+          "pilot_histories": 1000000,
+          "pilot_mean": 0.00019,
+          "pilot_rse": 0.07254076892961639,
+          "pilot_warm_s": 148.962992,
+          "pilot_scores_sha256": "d6da6e7215c195d749f9e568a379b7b091832c2050b9a5f415fe4ea90b96850e",
+          "histories": 2631082,
+          "predicted_warm_s": 391.93384691734406,
+          "pilot_seed": 11
+        },
+        "pyrite-cuda": {
+          "pilot_histories": 2000,
+          "pilot_mean": 0.00020040274502382055,
+          "pilot_rse": 0.042250809092358045,
+          "pilot_warm_s": 71.82708517694846,
+          "pilot_scores_sha256": "f665fe861283e5ff211183bf861a3765dcd8544cb0df0b62e80c3e363a02940b",
+          "histories": 1786,
+          "predicted_warm_s": 64.14158706301497,
+          "pilot_seed": 11,
+          "pilot_angular_orders": [
+            4
+          ]
+        }
+      },
+      "pilot_difference_over_combined_se": 0.6431045953967248
+    }
+  ]
+}

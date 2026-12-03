@@ -9,6 +9,186 @@ SHIFT/tail and precision gates alone do not qualify a speed headline.
 `analyze.py --plan` retains their verdicts but emits `headline=false` with
 an explicit `numerical_convergence` record for every ratio.
 
+## Narrow-beam escaping cone tally (#1601)
+
+The v3 cone observable counts photons at creation (unit transmission). The
+CLEO Figure 2 comparison instead uses a tally that includes absorption in both
+engines, `cone_escape_photons_ge10kev` (bands 10–50, 50–100, ≥100 keV). It is the
+number of ≥10 keV bremsstrahlung photons per primary electron created in the
+cone of half-angle 3° about polar 45° (downstream, in the x–z plane), counted
+only if they leave the 10 × 10 mm slab through any face without interacting.
+The reported yield is integrated over the cone, in photons per primary.
+Dividing it by the cone solid angle, 2π(1 − cos 3°) ≈ 0.008611 sr, gives
+the cone-average density in photons per primary per sr.
+The target is 5% RSE for both engines (`scenes.json` `absorbing_cone`). The
+owner moved the cone from 90° on 2026-12-01: 90° grazes the slab plane, where
+only 5–75% of in-cone photons escape (5% for W 1 MeV) and forward-peaked
+bremsstrahlung is near its minimum. A Geant4 pilot predicted 1.3–5 h per
+repeat per scene there.
+
+- **Geant4** (`geant4_bench.py --tally absorbing`; `g4bench --absorbing 1`)
+  registers Livermore (EPICS2014) photoelectric, Compton, Rayleigh and
+  conversion models. It tracks only ≥10 keV photons the primary creates inside the
+  cone. Each photon is killed, unscored, at its first non-transport step. It is
+  counted when a transport step takes it out of the slab, still in its creation
+  direction. Every other secondary is killed at stacking, as before. The electron
+  physics and timers are unchanged. The adapter audits the effective photon
+  process list, the cone and the record size.
+- **PyRITE** (`pyrite_bench.py --estimator continuous --tally absorbing`) integrates
+  the continuous estimator over the same cone. The estimator is BremsLib DDCS by
+  track length, attenuated along each ray's exact exit path through a face or
+  the finite footprint's side by the EPDL2025 total coefficient
+  (photoelectric + coherent + incoherent + pair). The 45° cone stays on one
+  side of the slab plane and uses the ordinary `cone_rule`. A cone crossing
+  the plane must be centred on it and uses
+  `pyrite.perf.comparison.slab_split_cone_rule`: Gauss–Legendre on each side,
+  because the exit face, and so the path, changes there.
+  Adaptive mode doubles the order until the primary sums and sums of squares
+  change by at most `--cone-rtol`. The single-direction `point` mode is
+  refused.
+
+Caveats: removal-only (narrow-beam) survival on both sides. Scattered-in
+photons, fluorescence and build-up are excluded by construction. Attenuation
+data differ (EPDL2025 against Geant4's Livermore/EPICS2014 tables).
+Cross-engine equivalence must be recorded per scene before any timing claim.
+Numerical convergence stays open (#1041).
+
+Rare primaries dominate the tally: electrons scattered toward or near the
+cone radiate into it within about 1/γ (about 29° at 1 MeV, 8° at 3 MeV), so
+the per-primary score is heavy-tailed in both engines. Before its timing
+counts, each engine's population is accepted only when its timed runs meet
+the RSE target with VOV ≤ 0.1, falling about as 1/N. A pooled accuracy-only
+run of at least 50,000 primaries must also have a Hill tail slope of at least
+3 and |SHIFT/SE| ≤ 0.1 (`analyze.py`), and a mean that agrees with the timed
+runs.
+
+### Absorbing-cone pilot and run plan
+
+Jobs 16947 (Geant4 SS, 1 million primaries per scene) and 16944 (PyRITE CUDA,
+2,000 per scene) populated [the 5% RSE plan](absorbing-plan-v1.json) from pinned
+deployment `c3864e96c1b2`. Regenerate it with
+`pixi run --locked python checks/geant4_performance/absorbing_plan.py PILOT_DIR --output PLAN`.
+It uses a 25% variance margin and v3's held-out seeds 104–106. The PyRITE pilot
+selected angular order 4 for W at 1 and 3 MeV and order 8 elsewhere.
+The 50,000-primary minimum applies separately to the accuracy-only tail run.
+
+Run the Geant4 pilot with `absorbing_geant4_pilot.sbatch`. For the timed
+repeats, submit `absorbing_geant4.sbatch PLAN SCENE` from the pinned
+deployment. All three launchers write under `~/runs/1601/`, outside the
+deployment. The launcher uses 28 threads on qlmc-queen's 28 schedulable CPUs. The
+committed plan predates this: its pilot (job 16947) ran 32 threads on 30 CPUs,
+so its Geant4 `pilot_warm_s` and `predicted_warm_s` do not describe 28-thread
+runs. Regenerating the plan, and accuracy evaluation, require 28-thread Geant4
+records.
+Si 300 keV yielded two escapes in the pilot. Its preliminary 250-million-primary
+forecast exceeds the adapter's in-memory run envelope. Use a larger
+accuracy-only pilot before freezing its repeat count. The pilot mean differences
+for Si at 300 keV and 3 MeV were 3.72 and 2.91 combined standard errors,
+respectively. Held-out equivalence and numerical convergence remain open.
+
+## Forward spectral design (#1660)
+
+[The forward manifest](forward-spectral-v1.json) freezes 32 normal-incidence
+Si/W candidates at 0.10 and 0.30 of the pinned ESTAR mass range. Slabs are
+specified in millimetres in an entrance-at-zero frame. Catalog W uses
+19.261064912240354 g/cm³. The legacy v3 and #1601 evidence families retain their
+own inputs, including W at 19.3 g/cm³.
+
+Use `pyrite.perf.comparison.resolve_spectral_request` to resolve an A–D workload,
+scene, SS or mixed/MSC arm, width, cone and score floor into a hashed request.
+The resolved request supplies both adapters with absolute geometry and
+binary64 edges. At 300 keV, 10 keV is edge 64 of the master grid and belongs
+to the bin above it. The
+10 keV floor leaves bins below that edge exactly zero at every resolution.
+Coarse bins sum groups of four or eight master bins. Energy sums use each
+photon's actual energy. Forward acceptance is inclusive in momentum cosine
+and applies at every escape face. The pilot retains exit-face attribution
+and uses the same rays for source and escape co-tallies.
+
+Rebuild the design and audit the installed PyRITE tables with:
+
+```bash
+pixi run --locked python checks/equal_precision/build_matrix.py --forward-spectral
+pixi run --locked python checks/equal_precision/build_matrix.py --forward-spectral \
+    --audit-pyrite --output /tmp/forward-spectral-pyrite-table-audit.json
+```
+
+[The PyRITE audit](forward-spectral-pyrite-table-audit-v1.json) records the Si
+and W payloads, the 1–1.25 MeV ELSEPA join, the staged photon grids, held-out
+radiative-moment checks and EPDL2025 probes on both sides of each in-band edge.
+It covers the nominal table envelope. Each runtime must still disclose its
+actual table and numerical identities.
+
+The legacy Geant4 harness fixes a 10 mm width and the historical W density.
+Its optional spectrum uses 24 bins above 10 keV. Its dump exposes effective
+cut-table energies, electron tracking cutoff, EM grid, step and MSC parameters.
+[#1663](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1663)
+owns the matched request path and the expanded effective-process audit.
+[#1662](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1662)
+and [#1664](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1664)
+own the PyRITE scoring paths needed to measure this pilot.
+
+The planned pilot compares 15°, 30°, 45° and 90° cones and 10 versus 40 mm
+slabs for deep Si at 10 MeV and W at 30 keV. Suitability uses absolute accepted
+yield, occupancy, batch variance and projected cost. Use
+`validate_spectral_amendment` to carry forward all candidate IDs with a
+disposition, reason, and evidence digests where applicable.
+
+## Bounded spectral recording (#1663)
+
+`geant4_spectral.py run CASE --workload A|B|C|D` lowers one resolved #1660
+request to `g4bench --workload`: single-element material from Z, A and
+density, the requested slab width, the 257 binary64 edges, the score floor and
+the acceptance cosine. A keeps coupled radiative loss (`eBrem`) and scores only
+electron terminals. B and C score primary photons at creation and kill them at
+birth. D tracks the admitted forward photons, removes each at its first
+non-transport interaction and scores it on leaving the slab, with the face
+(entrance, downstream, side; exact ties in that order). Reference purposes
+co-tally the D source on the same rays; timing purposes (`tuning`,
+`confirmation`, `profiling`) run only the declared escape request.
+
+Each worker reduces every primary at end of event into a fixed-size tally
+(`g4bench/spectral_tally.hh`): 15 aggregates, nested 32-bin and 256-bin count
+and actual-energy fields, exact covariance over aggregates and coarse bins,
+fine power sums and nonzero counts, `id mod batches` batch sums, fourth-order
+aggregate moments, top primaries and order-independent identity and score
+checksums. Memory is fixed per worker and independent of N; nothing is written
+inside `BeamOn`. `--raw-audit` adds bounded per-worker raw rows (created,
+escaped and removed photons and terminals). The adapter recomputes every
+accumulator from them with `spectral_bin_indices` and refuses on any
+difference or on a capacity overflow. Use it for small N only.
+
+Workload D removes photons through Geant4's Livermore photoelectric, Compton,
+Rayleigh and conversion models on the `G4LEDATA` tables (EMLOW 8.8, EPICS2014
+lineage). PyRITE's escape weight is the EPDL2025 narrow-beam total. The two
+libraries differ, and the audit does not separately identify the
+electron-field pair term in Geant4's conversion model. Channel-level
+differences are reported, not reconciled. Geant4 also replaces the requested
+atomic weight with its natural-isotope value (W: 183.8416 vs 183.84). The
+adapter holds the contract's atom number density, so the effective mass density
+moves by the same relative amount. Both values are recorded under
+`material_deviation`.
+
+Shards are independent processes with their own seed and global primary range
+(`--first-primary`, `--shard-index`). `geant4_spectral.py merge` adds shard
+tallies without raw concatenation. It refuses gaps, overlaps, duplicate shard
+indices, reused seeds, request-digest drift, shards from different `g4bench`
+binaries, sources or Geant4 data, tally checksum mismatch and identity checksums that disagree with the declared range. Geant4 event counts
+are signed 32-bit: each shard has at most 2³¹ − 1 primaries, and global IDs
+stay below 2⁵².
+
+The audit reads back the material, slab half-lengths, EM flags, the electron
+and photon processes and their models with energy limits, production
+thresholds, step and grid parameters, `G4LEDATA`, the build (Geant4 version,
+`G4MULTITHREADED`, `NDEBUG`, optimization), the worker count and each worker's
+CPU and affinity size. It refuses any build other than an optimized
+Release+MT build. Timings are separate intervals: `init`, `warmup_run`,
+`transport` (measured `BeamOn` with per-primary reduction), `reduce` (worker
+merge in memory) and `output` (serialization). `warm_request` is transport
+plus reduce, reported only when `--warmup` is positive. `cold_serialized_request` is init + transport + reduce + output,
+and it is reported only when `--warmup 0`. Peak RSS, the per-worker
+reservation and tally bytes are recorded with them.
+
 ## Accuracy-only CPU references (#1041)
 
 `accuracy-reference-plan-v1.json` derives the two missing Si cone populations

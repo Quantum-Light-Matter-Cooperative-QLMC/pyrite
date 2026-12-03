@@ -14,6 +14,7 @@ cone, at creation and after uncollided escape).
 
 import math
 from collections.abc import Callable, Mapping
+from copy import deepcopy
 from typing import Any
 
 import numpy as np
@@ -296,6 +297,41 @@ def cone_rule(
     return dirs, weights
 
 
+def slab_split_cone_rule(
+    half_angle_rad: float, n_elevation: int, n_azimuth: int
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Cone rule about ``+x`` split at the slab plane ``z = 0`` [sr].
+
+    Escape attenuation through a slab normal to ``z`` is not smooth across
+    ``n_z = 0`` (the exit face changes there), so each half is integrated
+    separately. With elevation ``psi`` (``sin psi = n_z``) and in-plane azimuth
+    ``phi``, ``n = (cos psi cos phi, cos psi sin phi, sin psi)``, the cone is
+    ``cos psi cos phi >= cos alpha`` and ``dOmega = cos psi dpsi dphi``.
+    ``psi = +-alpha sin t`` (``t`` in ``[0, pi/2]``) removes the square-root
+    edge of ``phi_max = arccos(cos alpha / cos psi)``; both coordinates use
+    Gauss-Legendre nodes. Weights sum to the exact cone solid angle as the
+    orders grow.
+    """
+    if not 0.0 < half_angle_rad < 0.5 * math.pi or n_elevation < 1 or n_azimuth < 1:
+        raise ValueError("invalid cone or quadrature order")
+    x, wx = np.polynomial.legendre.leggauss(n_elevation)
+    t = 0.25 * math.pi * (x + 1.0)
+    psi = half_angle_rad * np.sin(t)
+    w_psi = 0.25 * math.pi * wx * half_angle_rad * np.cos(t)
+    phi_max = np.arccos(np.clip(math.cos(half_angle_rad) / np.cos(psi), -1.0, 1.0))
+    y, wy = np.polynomial.legendre.leggauss(n_azimuth)
+    phi = phi_max[:, None] * y[None, :]
+    weight = (w_psi * np.cos(psi) * phi_max)[:, None] * wy[None, :]
+    dirs, weights = [], []
+    for sign in (1.0, -1.0):
+        p = sign * psi[:, None] * np.ones_like(phi)
+        dirs.append(
+            np.stack((np.cos(p) * np.cos(phi), np.cos(p) * np.sin(phi), np.sin(p)), axis=-1)
+        )
+        weights.append(weight)
+    return np.concatenate(dirs).reshape(-1, 3), np.concatenate(weights).reshape(-1)
+
+
 def converged_cone_integral(
     f: Callable[[NDArray[np.float64]], NDArray[np.float64]],
     axis: Any,
@@ -336,6 +372,7 @@ def converged_cone_scores(
     exact_zero: Any = (),
     start: int = 2,
     max_order: int = 32,
+    rule: Callable[[int], tuple[NDArray[np.float64], NDArray[np.float64]]] | None = None,
 ) -> dict[str, Any]:
     """Cone-integrate per-primary scores, refining until their moments converge.
 
@@ -348,14 +385,18 @@ def converged_cone_scores(
     ``rtol``. A field whose sums stay zero is unresolved unless listed in
     ``exact_zero`` (structurally zero, e.g. a band above the endpoint), which
     must then be zero at every order. Unconverged results are returned with
-    ``converged = False``, never raised.
+    ``converged = False``, never raised. ``rule(order)`` replaces the angular
+    rule (for example :func:`slab_split_cone_rule`); ``axis`` and the half
+    angle are then the caller's responsibility.
     """
     if start < 1 or 2 * start > max_order or not rtol > 0.0:
         raise ValueError("need a positive rtol and room for one order doubling")
     exact = np.asarray(exact_zero, dtype=bool)
 
     def evaluate(order: int) -> NDArray[np.float64]:
-        dirs, weights = cone_rule(axis, half_angle_rad, order, 2 * order)
+        dirs, weights = (
+            cone_rule(axis, half_angle_rad, order, 2 * order) if rule is None else rule(order)
+        )
         values = np.asarray(f(dirs, order), dtype=np.float64)
         if values.ndim != 3 or values.shape[0] != dirs.shape[0]:
             raise ValueError("f must return (directions, primaries, fields) values")
@@ -405,3 +446,155 @@ def _moment_changes(
             }
         )
     return out
+
+
+def _log_spectral_segment(lo: int, hi: int, bins: int) -> list[float]:
+    from decimal import Decimal, localcontext
+
+    # Decimal pins the rounded binary64 edges independently of platform libm.
+    with localcontext() as context:
+        context.prec = 40
+        lower = Decimal(lo).ln()
+        span = Decimal(hi).ln() - lower
+        return [float(lo), *[float((lower + span * i / bins).exp()) for i in range(1, bins)]]
+
+
+def spectral_edges_keV(endpoint_keV: int) -> list[float]:
+    """Build the 256-bin master grid, with 10 keV a nested edge at 300 keV."""
+    if endpoint_keV == 300:
+        return [
+            *_log_spectral_segment(1, 10, 64),
+            *_log_spectral_segment(10, 300, 192),
+            300.0,
+        ]
+    floor = 1 if endpoint_keV < 300 else 10
+    return [*_log_spectral_segment(floor, endpoint_keV, 256), float(endpoint_keV)]
+
+
+def resolve_spectral_request(
+    manifest: Mapping[str, Any],
+    case_id: str,
+    workload: str,
+    arm: str,
+    *,
+    half_angle_deg: int | None = None,
+    width_mm: int | None = None,
+    score_floor_keV: int | None = None,
+) -> dict[str, Any]:
+    """Lower one #1660 request to common geometry/semantics and engine controls."""
+    from .._util.hashing import canonical_json_digest
+    from .benchmark_matrix import SPECTRAL_MATRIX_SCHEMA, spectral_geometry
+
+    if manifest.get("schema") != SPECTRAL_MATRIX_SCHEMA:
+        raise ValueError("unsupported forward spectral manifest schema")
+    observable = manifest["observables"].get(workload, {})
+    if observable.get("status") != "defined" or arm not in manifest["arms"]:
+        raise ValueError(f"unsupported spectral workload or arm: {workload!r}, {arm!r}")
+    scene = next((row for row in manifest["cases"] if row["id"] == case_id), None)
+    if scene is None:
+        raise ValueError(f"unsupported spectral scene {case_id!r}")
+    pilot = manifest["pilot"]
+    if width_mm is None:
+        width_mm = pilot["nominal_width_mm"]
+    geometry = spectral_geometry(scene, width_mm)
+    acceptance = _spectral_acceptance(manifest, workload, half_angle_deg)
+    edges, floor = _spectral_grid(manifest, scene, workload, score_floor_keV)
+    elastic = dict(manifest["arms"][arm])
+    if arm == "mixed-msc":
+        elastic["pyrite_mixed_max_step_um"] = (
+            scene["thickness_um"] * elastic["pyrite_mixed_max_step_over_thickness"]
+        )
+    payload = {
+        "schema": "pyrite.forward-spectral.request.v1",
+        "contract_sha256": canonical_json_digest(manifest),
+        "scene": scene,
+        "observable": observable,
+        "workload": workload,
+        "arm": arm,
+        "elastic": elastic,
+        "geometry": geometry,
+        "acceptance": acceptance,
+        "fine_edges_keV": edges,
+        "score_floor_keV": floor,
+        "spectral_semantics": manifest["spectral_semantics"],
+        "physics": manifest["physics"],
+        "engines": manifest["engines"],
+    }
+    return {**deepcopy(payload), "request_sha256": canonical_json_digest(payload)}
+
+
+def _spectral_acceptance(manifest, workload, half_angle_deg):
+    if workload in ("A", "B"):
+        if half_angle_deg is not None:
+            raise ValueError(f"unsupported half-angle for spectral workload {workload}")
+        if workload == "A":
+            return None
+        return {
+            "axis": [0, 0, 1],
+            "half_angle_deg": 180,
+            "min_cosine": -1.0,
+            "solid_angle_sr": 4 * math.pi,
+        }
+    pilot = manifest["pilot"]
+    angle = pilot["nominal_half_angle_deg"] if half_angle_deg is None else half_angle_deg
+    if angle not in pilot["screen_half_angles_deg"]:
+        raise ValueError(f"unsupported spectral half-angle {angle!r}")
+    return manifest["forward_acceptances"][str(int(angle))]
+
+
+def _spectral_grid(manifest, scene, workload, score_floor_keV):
+    if workload == "A":
+        if score_floor_keV is not None:
+            raise ValueError("unsupported score floor for transport-only workload")
+        return None, None
+    floors = scene["score_floors_keV"]
+    floor = floors[0] if score_floor_keV is None else score_floor_keV
+    if floor not in floors:
+        raise ValueError(f"unsupported spectral score floor {floor!r}")
+    return manifest["fine_edges_keV"][str(scene["energy_keV"])], floor
+
+
+def spectral_bin_indices(request: Mapping[str, Any], energies_keV: Any) -> NDArray[np.intp]:
+    """Return fine-bin indices, with -1 for underflow and a closed last bin."""
+    if request["fine_edges_keV"] is None:
+        raise ValueError("unsupported spectral binning for transport-only workload")
+    edges = np.asarray(request["fine_edges_keV"], dtype=np.float64)
+    energies = np.asarray(energies_keV, dtype=np.float64)
+    if np.any(~np.isfinite(energies) | (energies <= 0) | (energies > edges[-1])):
+        raise ValueError("invalid photon energy or photon above the incident endpoint")
+    indices = np.minimum(np.searchsorted(edges, energies, side="right") - 1, 255)
+    return np.asarray(np.where(energies >= request["score_floor_keV"], indices, -1), dtype=np.intp)
+
+
+def spectral_bin_sums(
+    request: Mapping[str, Any],
+    energies_keV: Any,
+    cosines: Any,
+    *,
+    weights: Any = None,
+    bins: int = 256,
+) -> tuple[NDArray[np.float64], NDArray[np.float64]]:
+    """Reduce one primary's accepted photons or weighted rays to count and energy.
+
+    Supply survival weights for D or a discrete subset at uncollided escape.
+    Use the same ray inputs with creation weights for a paired C score.
+    """
+    stride = request["spectral_semantics"]["nested_bins"].get(str(bins))
+    if stride is None:
+        raise ValueError(f"unsupported spectral bin count {bins}")
+    energies = np.asarray(energies_keV, dtype=np.float64)
+    mu = np.asarray(cosines, dtype=np.float64)
+    weight = np.ones_like(energies) if weights is None else np.asarray(weights, dtype=np.float64)
+    if not (energies.ndim == 1 and energies.shape == mu.shape == weight.shape):
+        raise ValueError("expected aligned one-dimensional photon energies, cosines and weights")
+    if np.any(~np.isfinite(mu) | (np.abs(mu) > 1)) or np.any(~np.isfinite(weight) | (weight < 0)):
+        raise ValueError("invalid photon momentum cosine or weight")
+    indices = spectral_bin_indices(request, energies)
+    accepted = (indices >= 0) & (mu >= request["acceptance"]["min_cosine"])
+    i = indices[accepted]
+    w = weight[accepted]
+    counts = np.bincount(i, weights=w, minlength=256).astype(np.float64, copy=False)
+    energy = np.bincount(i, weights=w * energies[accepted], minlength=256).astype(
+        np.float64, copy=False
+    )
+    return counts.reshape(bins, stride).sum(axis=1), energy.reshape(bins, stride).sum(axis=1)

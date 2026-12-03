@@ -1,4 +1,16 @@
-# CLEO Figure 2 · time to 2% RSE
+# CLEO Figure 2 timing
+
+## Matched absorbing tally (#1601)
+
+The replacement comparison targets 5% RSE on ≥10 keV bremsstrahlung
+created in the 45° downstream cone of half-angle 3° and escaping any slab
+face without an interaction. Both engines report the cone-integrated yield
+per incident primary. Dividing by 0.008611 sr gives the cone-average
+yield per primary per sr. The comparison uses narrow-beam removal with
+EPDL2025 in PyRITE and Livermore/EPICS2014 in Geant4. The tally definition
+and pilot plan are in the [Geant4 benchmark README](../../geant4_performance/README.md#narrow-beam-escaping-cone-tally-1601).
+
+## Archived time to 2% RSE
 
 Both engines use the 1 MeV, 100 µm tungsten scene. Each arm must achieve
 ≤2% relative standard error (RSE) on all three timed repeats at a fixed
@@ -12,8 +24,14 @@ counts ≥10 keV photons at creation into the 90°-centered, 10° half-angle
 cone with unit transmission. The plan fixed 1,056,189 primaries per run.
 The three records carry the same Geant4 executable digest.
 
-**PyRITE** uses QLMC job 16649 on the RTX 5080, source revision
-`6975189d6`, FP64 CUDA transport and scoring, and reproducible math.
+**PyRITE** tungsten arm uses QLMC job 16905 on the RTX 5080, source revision
+`ae8ad855d`, FP64 CUDA transport and scoring, and reproducible math.
+Its record's `revision` field (`d41d77b3…`) is not that revision: the driver
+reports the box checkout's git `HEAD` ahead of the sync stamp. The synced
+source is the one in [`sync.txt`](ae8ad855/pruned-16905/sync.txt) (clean
+`ae8ad855d`), and the driver and lockfile hashes in
+[`source.sha256`](ae8ad855/pruned-16905/source.sha256) match that commit.
+(The archived job 16649 at `6975189d6` gave a 52.13 s median.)
 It integrates the escaping ≥10 keV BremsLib yield at 90° on the native
 3,814-node grid. The [warm-request screening](../warm-timing/) selected
 escape pruning with a transmission cutoff of 10⁻⁸ and 512 photon nodes per
@@ -37,7 +55,11 @@ in Fig. 2. Its 20 batches per seed reproduce the first 20 of the earlier
 | Arm | Primaries per repeat | Achieved RSE | Median warm time | Observed time range |
 |---|---:|---:|---:|---:|
 | Geant4 SS, 32 threads | 1,056,189 | 1.89–1.91% | 278.91 s | 277.72–280.33 s |
-| PyRITE RTX 5080, pruned | 5,000 | 1.15–1.60% | 52.13 s | 51.88–52.19 s |
+| PyRITE RTX 5080, pruned (job 16905) | 5,000 | 1.15–1.60% | 46.10 s | 46.07–46.11 s |
+
+The other five PyRITE cases are unpruned source-cone runs from job array
+16906 (revision `ae8ad855d`, seeds 107–109, same primary counts as before;
+records under [`ae8ad855/`](ae8ad855/), without the raw `.npz` score arrays).
 
 The timings apply to each engine's stated photon score. The study's
 cross-engine equivalence and numerical convergence gates remain open.

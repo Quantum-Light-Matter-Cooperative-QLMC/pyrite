@@ -1,0 +1,6 @@
+code_digest: 4252245f089d80008ab558c17158a84be9f7d66d57f7e9bb274aa153aeafaba0
+code_revision: ae8ad855d43f69ef55ae804cf2ae3021fd91536b
+code_dirty: False
+code_synced_at: 2026-12-01T22:03:18+00:00
+code_source: alex-XPS-15-9530:/home/alex/dev/pyrite
+code_tables_digest: d642892b4ce283bdc555fd1dfbff741d3d366476f9c3f00773b84a2a882ffcf6

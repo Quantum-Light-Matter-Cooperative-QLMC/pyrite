@@ -9,7 +9,24 @@
 // Every secondary is scored at creation and killed; the primary is killed on
 // its first slab exit or below the selected cutoff (nominally 10 keV).
 //
-// Per-primary records live in per-thread memory and are written once after the
+// --absorbing 1 (#1601) adds the matched narrow-beam photon tally: gamma
+// physics (Livermore photoelectric, Compton, Rayleigh and conversion) is
+// registered; a >=10 keV photon created by the primary in the detector cone is
+// tracked, killed unscored at its first non-transport interaction and scored
+// when it leaves the slab through any face (its direction is still the
+// creation direction). Every other secondary is killed at stacking.
+//
+// --workload A|B|C|D (#1663) selects the contract-driven spectral mode instead:
+// material, slab, bins, floor and acceptance come from a #1660 request lowered
+// by geant4_spectral.py. A keeps coupled radiative loss with no photon score;
+// B/C score primary photons at creation (4pi / forward) and kill them at birth;
+// D tracks admitted forward photons, scores them on boundary escape before any
+// interaction (face recorded) and co-tallies their creation. Each worker
+// reduces every primary into a fixed-size SpectralTally at end of event; the
+// workers are merged and serialized after the measured run (see
+// spectral_tally.hh). No per-primary storage grows with N.
+//
+// Legacy per-primary records live in per-thread memory and are written once after the
 // timed run, so no logging enters the event loop. main() times
 // /run/initialize, an untimed-for-ranking warmup run (seed + 1000000) and the
 // measured run separately with a steady clock.
@@ -46,6 +63,11 @@
 #include "G4VUserActionInitialization.hh"
 #include "G4VUserDetectorConstruction.hh"
 #include "G4VUserPrimaryGeneratorAction.hh"
+#include "G4VEmModel.hh"
+#include "G4VEmProcess.hh"
+#include "G4VEnergyLossProcess.hh"
+#include "G4VMultipleScattering.hh"
+#include "G4Version.hh"
 #include "G4CoulombScattering.hh"
 #include "G4eBremsstrahlung.hh"
 #include "G4eDPWACoulombScatteringModel.hh"
@@ -55,7 +77,19 @@
 #include "G4MscStepLimitType.hh"
 #include "G4WentzelVIModel.hh"
 #include "G4eIonisation.hh"
+#include "G4LivermoreGammaConversionModel.hh"
+#include "G4ComptonScattering.hh"
+#include "G4GammaConversion.hh"
+#include "G4LivermoreComptonModel.hh"
+#include "G4LivermorePhotoElectricModel.hh"
+#include "G4LivermoreRayleighModel.hh"
+#include "G4PhotoElectricEffect.hh"
+#include "G4RayleighScattering.hh"
 #include "Randomize.hh"
+#include "spectral_tally.hh"
+
+#include <sched.h>
+#include <sys/resource.h>
 
 #include <chrono>
 #include <cmath>
@@ -66,6 +100,10 @@
 #include <fstream>
 #include <map>
 #include <mutex>
+#include <atomic>
+#include <limits>
+#include <memory>
+#include <set>
 #include <string>
 #include <vector>
 
@@ -74,6 +112,7 @@ namespace
 struct Config
 {
   bool spectral = false;
+  bool absorbing = false;  // #1601 narrow-beam escaping cone tally
   std::string material = "Si";
   double energy_keV = 300.;
   double thickness_um = 100.;
@@ -93,6 +132,20 @@ struct Config
   // Detector cone (polar centre from +z in the x-z plane, half-angle).
   double cone_center_deg = 90.;
   double cone_half_deg = 10.;
+  // #1663 spectral mode (workload != 0).
+  char workload = 0;
+  double z = 0., a_g_mole = 0., density_g_cm3 = 0.;
+  double width_mm = 10.;
+  std::string edges_file;
+  double floor_keV = 1.;
+  double min_cosine = -1.;
+  bool source_cotally = true;
+  int batches = 16;
+  int top_k = 8;
+  long long first_primary = 0;
+  long raw_photon_capacity = 0;
+  long raw_terminal_capacity = 0;
+  std::vector<double> edges;
 };
 Config gConfig;
 
@@ -111,6 +164,7 @@ struct Record
   int32_t steps_brem;
   int32_t steps_other;
   int32_t cone_photons[3];  // at creation into the cone: [10,50), [50,100), [100,inf) keV
+  int32_t escape_photons[3];  // cone photons leaving the slab uninteracted (--absorbing 1)
 };
 #pragma pack(pop)
 
@@ -123,6 +177,8 @@ class Recorder
   Record current{};
   SpectrumRecord spectrum{};
   std::vector<SpectrumRecord> spectra;
+  std::unique_ptr<g4spectral::SpectralTally> tally;  // #1663 spectral mode
+  std::set<const G4Track*> tracked;  // D: photons admitted at creation
   bool done = false;
   void Reset(int event)
   {
@@ -143,25 +199,40 @@ class Detector : public G4VUserDetectorConstruction
   G4VPhysicalVolume* Construct() override
   {
     // Frozen #510 compositions: exact catalog Si number density, W 19.3 g/cm3.
-    G4Material* slab = gConfig.material == "Si"
+    G4Material* slab = gConfig.workload ? SpectralMaterial()
+                         : gConfig.material == "Si"
                          ? new G4Material("BenchSi", 14., 28.085 * g / mole,
                                           2.3291534103942357 * g / cm3)
                          : new G4Material("BenchW", 74., 183.84 * g / mole, 19.3 * g / cm3);
-    if (gConfig.material == "C")
+    if (!gConfig.workload && gConfig.material == "C")
       slab = new G4Material("BenchC", 6., 12.011 * g / mole,
                             (0.11363677327755675 * 1.e24 / 6.02214076e23 * 12.011) * g / cm3);
     G4Material* vacuum = G4NistManager::Instance()->FindOrBuildMaterial("G4_Galactic");
     const double half_z = 0.5 * gConfig.thickness_um * um;
-    auto* world_box = new G4Box("World", 1. * cm, 1. * cm, half_z + 1. * mm);
+    const double half_xy = 0.5 * gConfig.width_mm * mm;
+    auto* world_box = new G4Box("World", half_xy + 5. * mm, half_xy + 5. * mm, half_z + 1. * mm);
     auto* world_lv = new G4LogicalVolume(world_box, vacuum, "World");
     auto* world = new G4PVPlacement(nullptr, {}, world_lv, "World", nullptr, false, 0);
-    auto* slab_box = new G4Box("Slab", 5. * mm, 5. * mm, half_z);
+    auto* slab_box = new G4Box("Slab", half_xy, half_xy, half_z);
     fSlabLV = new G4LogicalVolume(slab_box, slab, "Slab");
     fSlab = new G4PVPlacement(nullptr, {}, fSlabLV, "Slab", world_lv, false, 0);
     return world;
   }
   static G4VPhysicalVolume* fSlab;
   G4LogicalVolume* fSlabLV = nullptr;
+
+ private:
+  // #1663: G4Element with integer Z adopts NIST natural isotopes and so its own
+  // effective A. Scale the mass density so the atom number density equals the
+  // contract's (density * N_A / A_requested); the audit reports both.
+  static G4Material* SpectralMaterial()
+  {
+    auto* element = new G4Element("BenchSpectralEl", "Bx", gConfig.z, gConfig.a_g_mole * g / mole);
+    const double a_eff = element->GetA() / (g / mole);
+    auto* m = new G4Material("BenchSpectral", gConfig.density_g_cm3 * a_eff / gConfig.a_g_mole * g / cm3, 1);
+    m->AddElement(element, 1);
+    return m;
+  }
 };
 G4VPhysicalVolume* Detector::fSlab = nullptr;
 
@@ -174,6 +245,22 @@ class ElectronOnlyPhysics : public G4VPhysicsConstructor
   {
     auto* ph = G4PhysicsListHelper::GetPhysicsListHelper();
     auto* e = G4Electron::Electron();
+    if (gConfig.absorbing || gConfig.workload == 'D') {
+      // Narrow-beam removal channels of PyRITE's EPDL2025 total attenuation.
+      auto* g = G4Gamma::Gamma();
+      auto* phot = new G4PhotoElectricEffect();
+      phot->SetEmModel(new G4LivermorePhotoElectricModel());
+      auto* compt = new G4ComptonScattering();
+      compt->SetEmModel(new G4LivermoreComptonModel());
+      auto* rayl = new G4RayleighScattering();
+      rayl->SetEmModel(new G4LivermoreRayleighModel());
+      auto* conv = new G4GammaConversion();
+      conv->SetEmModel(new G4LivermoreGammaConversionModel());
+      ph->RegisterProcess(phot, g);
+      ph->RegisterProcess(compt, g);
+      ph->RegisterProcess(rayl, g);
+      ph->RegisterProcess(conv, g);
+    }
     ph->RegisterProcess(new G4eIonisation(), e);
     ph->RegisterProcess(new G4eBremsstrahlung(), e);
     // As G4EmStandardPhysicsSS with Mott correction: DPWA over all angles,
@@ -275,8 +362,28 @@ class Stepping : public G4UserSteppingAction
   {}
   void UserSteppingAction(const G4Step* step) override
   {
+    if (gConfig.workload) {
+      SpectralStep(step);
+      return;
+    }
     auto* track = step->GetTrack();
-    if (track->GetTrackID() != 1) return;
+    if (track->GetTrackID() != 1) {
+      // Only admitted cone photons reach here (Stacking kills the rest).
+      if (!gConfig.absorbing) return;
+      const auto* post = step->GetPostStepPoint();
+      const G4VProcess* proc = post->GetProcessDefinedStep();
+      if (proc == nullptr || proc->GetProcessName() != "Transportation") {
+        track->SetTrackStatus(fStopAndKill);  // removed from the narrow beam
+        return;
+      }
+      if (post->GetStepStatus() == fGeomBoundary
+          && step->GetPreStepPoint()->GetPhysicalVolume() == Detector::fSlab) {
+        const double k = track->GetKineticEnergy() / keV;
+        ++fRec->current.escape_photons[k < 50. ? 0 : k < 100. ? 1 : 2];
+        track->SetTrackStatus(fStopAndKill);
+      }
+      return;
+    }
     const auto* pre = step->GetPreStepPoint();
     if (pre->GetPhysicalVolume() != Detector::fSlab) return;
     const auto* post = step->GetPostStepPoint();
@@ -323,6 +430,63 @@ class Stepping : public G4UserSteppingAction
   }
 
  private:
+  // Contract face priority for exact ties: entrance, downstream, side.
+  static int Face(const G4ThreeVector& x)
+  {
+    const double half = 0.5 * gConfig.thickness_um * um;
+    const double tol = 1e-6 * mm;
+    return std::abs(x.z() + half) < tol ? g4spectral::kEntrance
+           : std::abs(x.z() - half) < tol ? g4spectral::kDownstream
+                                          : g4spectral::kSideFace;
+  }
+
+  void SpectralStep(const G4Step* step)
+  {
+    auto* track = step->GetTrack();
+    auto& tally = *fRec->tally;
+    const auto* pre = step->GetPreStepPoint();
+    const auto* post = step->GetPostStepPoint();
+    if (track->GetTrackID() != 1) {
+      // Only D photons admitted at creation are stacked (Stacking kills the rest).
+      ++tally.photon_steps;
+      const double k = track->GetKineticEnergy() / keV;
+      const double cosine = track->GetMomentumDirection().z();
+      const G4VProcess* proc = post->GetProcessDefinedStep();
+      if (proc == nullptr || proc->GetProcessName() != "Transportation") {
+        // First interaction removes it from the beam. The track now holds the
+        // outcome, so record the photon as it was before the interaction.
+        tally.Removed(pre->GetKineticEnergy() / keV, pre->GetMomentumDirection().z());
+        track->SetTrackStatus(fStopAndKill);
+        return;
+      }
+      if (post->GetStepStatus() == fGeomBoundary && pre->GetPhysicalVolume() == Detector::fSlab) {
+        tally.Escaped(k, cosine, Face(post->GetPosition()));
+        track->SetTrackStatus(fStopAndKill);
+      }
+      return;
+    }
+    if (pre->GetPhysicalVolume() != Detector::fSlab) return;
+    ++tally.electron_steps;
+    for (const G4Track* s : *step->GetSecondaryInCurrentStep()) {
+      if (s->GetParticleDefinition() != G4Gamma::Gamma()) continue;
+      if (tally.Created(s->GetKineticEnergy() / keV, s->GetMomentumDirection().z()))
+        fRec->tracked.insert(s);
+    }
+    const bool exit = post->GetStepStatus() == fGeomBoundary;
+    const bool stopped = track->GetTrackStatus() == fStopAndKill || post->GetKineticEnergy() <= 0.;
+    if (!(exit || stopped) || fRec->done) return;
+    int terminal = g4spectral::kStopped;
+    if (exit) {
+      const int face = Face(post->GetPosition());
+      terminal = face == g4spectral::kEntrance     ? g4spectral::kBack
+                 : face == g4spectral::kDownstream ? g4spectral::kTransmitted
+                                                   : g4spectral::kSide;
+    }
+    tally.Terminal(terminal, terminal == g4spectral::kStopped ? 0. : post->GetKineticEnergy() / keV);
+    fRec->done = true;
+    track->SetTrackStatus(fStopAndKill);
+  }
+
   Recorder* fRec;
   G4ThreeVector fAxis;
   double fCosHalf;
@@ -331,18 +495,46 @@ class Stepping : public G4UserSteppingAction
 class Stacking : public G4UserStackingAction
 {
  public:
+  explicit Stacking(Recorder* r)
+    : fRec(r),
+      fAxis(std::sin(gConfig.cone_center_deg * deg), 0., std::cos(gConfig.cone_center_deg * deg)),
+      fCosHalf(std::cos(gConfig.cone_half_deg * deg))
+  {}
   G4ClassificationOfNewTrack ClassifyNewTrack(const G4Track* t) override
   {
-    return t->GetParentID() == 0 ? fUrgent : fKill;
+    if (t->GetParentID() == 0) return fUrgent;
+    // #1663: D keeps exactly the photons the tally admitted at creation.
+    if (gConfig.workload) return fRec->tracked.erase(t) ? fUrgent : fKill;
+    // #1601: track only >=10 keV primary photons created in the cone.
+    if (gConfig.absorbing && t->GetParentID() == 1
+        && t->GetParticleDefinition() == G4Gamma::Gamma()
+        && t->GetKineticEnergy() >= 10. * keV
+        && t->GetMomentumDirection().dot(fAxis) >= fCosHalf)
+      return fUrgent;
+    return fKill;
   }
+
+ private:
+  Recorder* fRec;
+  G4ThreeVector fAxis;
+  double fCosHalf;
 };
 
 class Events : public G4UserEventAction
 {
  public:
   explicit Events(Recorder* r) : fRec(r) {}
-  void BeginOfEventAction(const G4Event* e) override { fRec->Reset(e->GetEventID()); }
+  void BeginOfEventAction(const G4Event* e) override
+  {
+    fRec->Reset(e->GetEventID());
+    if (gConfig.workload) fRec->tally->BeginPrimary(e->GetEventID());
+  }
   void EndOfEventAction(const G4Event*) override {
+    if (gConfig.workload) {
+      if (!fRec->tracked.empty()) throw std::logic_error("admitted photon was never stacked");
+      fRec->tally->EndPrimary();
+      return;
+    }
     fRec->records.push_back(fRec->current);
     if (gConfig.spectral) fRec->spectra.push_back(fRec->spectrum);
   }
@@ -352,6 +544,28 @@ class Events : public G4UserEventAction
 };
 
 std::mutex gWriteMutex;
+// #1663: one tally owner per worker; main merges them after the measured run.
+std::mutex gRegistryMutex;
+std::vector<Recorder*> gRecorders;
+std::atomic<bool> gMeasuredRun{false};
+
+g4spectral::Request SpectralRequest(long long histories)
+{
+  g4spectral::Request r;
+  r.workload = gConfig.workload;
+  r.edges = gConfig.edges;
+  r.floor_keV = gConfig.floor_keV;
+  r.min_cosine = gConfig.min_cosine;
+  r.source_cotally = gConfig.source_cotally;
+  r.batches = gConfig.batches;
+  r.top_k = gConfig.top_k;
+  r.first_primary = gConfig.first_primary;
+  r.histories = histories;
+  // Raw audit rows only in the measured run; warm-up reserves nothing.
+  r.raw_photon_capacity = gMeasuredRun ? gConfig.raw_photon_capacity : 0;
+  r.raw_terminal_capacity = gMeasuredRun ? gConfig.raw_terminal_capacity : 0;
+  return r;
+}
 
 class Runs : public G4UserRunAction
 {
@@ -360,6 +574,21 @@ class Runs : public G4UserRunAction
   void BeginOfRunAction(const G4Run*) override
   {
     if (!fRec) return;
+    if (gConfig.workload) {
+      // Worker event IDs span the whole run, so the bound is the run's total.
+      fRec->tally = std::make_unique<g4spectral::SpectralTally>(
+        SpectralRequest(gMeasuredRun ? gConfig.histories : gConfig.warmup));
+      fRec->tracked.clear();
+      if (gMeasuredRun) {
+        cpu_set_t mask;
+        CPU_ZERO(&mask);
+        const int allowed = sched_getaffinity(0, sizeof mask, &mask) == 0 ? CPU_COUNT(&mask) : -1;
+        std::lock_guard<std::mutex> lock(gWriteMutex);
+        std::printf("G4BENCH_WORKER tid=%d cpu=%d allowed_cpus=%d\n",
+                    G4Threading::G4GetThreadId(), sched_getcpu(), allowed);
+      }
+      return;
+    }
     fRec->records.clear();
     fRec->spectra.clear();
     fRec->records.reserve(static_cast<std::size_t>(gConfig.histories));
@@ -367,7 +596,7 @@ class Runs : public G4UserRunAction
   void EndOfRunAction(const G4Run* run) override
   {
     // Run 0 is the warmup; only the measured run (1) is written.
-    if (!fRec || run->GetRunID() != 1) return;
+    if (!fRec || gConfig.workload || run->GetRunID() != 1) return;
     const int tid = std::max(0, G4Threading::G4GetThreadId());
     const std::string path = gConfig.output + ".t" + std::to_string(tid) + ".bin";
     std::lock_guard<std::mutex> lock(gWriteMutex);
@@ -392,9 +621,13 @@ class Actions : public G4VUserActionInitialization
   void Build() const override
   {
     auto* rec = new Recorder();  // one per worker (or the serial thread)
+    {
+      std::lock_guard<std::mutex> lock(gRegistryMutex);
+      gRecorders.push_back(rec);
+    }
     SetUserAction(new Gun());
     SetUserAction(new Stepping(rec));
-    SetUserAction(new Stacking());
+    SetUserAction(new Stacking(rec));
     SetUserAction(new Events(rec));
     SetUserAction(new Runs(rec));
   }
@@ -403,6 +636,71 @@ class Actions : public G4VUserActionInitialization
 double Seconds(std::chrono::steady_clock::time_point a, std::chrono::steady_clock::time_point b)
 {
   return std::chrono::duration<double>(b - a).count();
+}
+
+// #1663 runtime audit: read back what Geant4 actually built and runs.
+void PrintModels(const G4ParticleDefinition* particle)
+{
+  const auto* list = particle->GetProcessManager()->GetProcessList();
+  for (std::size_t i = 0; i < list->size(); ++i) {
+    G4VProcess* proc = (*list)[i];
+    std::vector<G4VEmModel*> models;
+    if (auto* p = dynamic_cast<G4VEnergyLossProcess*>(proc))
+      for (int m = 0; m < static_cast<int>(p->NumberOfModels()); ++m) models.push_back(p->GetModelByIndex(m, true));
+    else if (auto* p = dynamic_cast<G4VEmProcess*>(proc))
+      for (int m = 0; m < static_cast<int>(p->NumberOfModels()); ++m) models.push_back(p->GetModelByIndex(m, true));
+    else if (auto* p = dynamic_cast<G4VMultipleScattering*>(proc))
+      for (int m = 0; m < static_cast<int>(p->NumberOfModels()); ++m) models.push_back(p->GetModelByIndex(m, true));
+    for (const auto* model : models)
+      if (model)
+        std::printf("G4BENCH_MODEL %s %s %s emin_keV=%.17g emax_keV=%.17g\n",
+                    particle->GetParticleName().c_str(), proc->GetProcessName().c_str(),
+                    model->GetName().c_str(), model->LowEnergyLimit() / keV,
+                    model->HighEnergyLimit() / keV);
+  }
+}
+
+void AuditSpectral(const G4RunManager& rm)
+{
+  const auto* box = static_cast<const G4Box*>(Detector::fSlab->GetLogicalVolume()->GetSolid());
+  const auto* mat = Detector::fSlab->GetLogicalVolume()->GetMaterial();
+  const auto* element = mat->GetElement(0);
+  std::printf("G4BENCH_GEOMETRY z=%.17g a_g_mol=%.17g density_g_cm3=%.17g "
+              "atoms_per_ang3=%.17g elements=%zu isotopes=%zu "
+              "half_x_mm=%.17g half_y_mm=%.17g half_z_um=%.17g\n",
+              element->GetZ(), element->GetA() / (g / mole), mat->GetDensity() / (g / cm3),
+              mat->GetTotNbOfAtomsPerVolume() * (1e-30 * m3), mat->GetNumberOfElements(),
+              element->GetNumberOfIsotopes(), box->GetXHalfLength() / mm,
+              box->GetYHalfLength() / mm, box->GetZHalfLength() / um);
+  const auto* em = G4EmParameters::Instance();
+  std::printf("G4BENCH_EMFLAGS fluo=%d auger=%d pixe=%d loss_fluctuations=%d\n", em->Fluo() ? 1 : 0,
+              em->Auger() ? 1 : 0, em->Pixe() ? 1 : 0, em->LossFluctuation() ? 1 : 0);
+  PrintModels(G4Electron::Electron());
+  PrintModels(G4Gamma::Gamma());
+#ifdef G4MULTITHREADED
+  const int mt = 1;
+#else
+  const int mt = 0;
+#endif
+#ifdef NDEBUG
+  const int ndebug = 1;
+#else
+  const int ndebug = 0;
+#endif
+#ifdef __OPTIMIZE__
+  const int optimized = 1;
+#else
+  const int optimized = 0;
+#endif
+  const char* ledata = std::getenv("G4LEDATA");
+  std::printf("G4BENCH_BUILD g4version=%d multithreaded=%d ndebug=%d optimized=%d "
+              "run_manager_type=%d workers=%zu g4ledata=%s\n",
+              G4VERSION_NUMBER, mt, ndebug, optimized, static_cast<int>(rm.GetRunManagerType()),
+              gRecorders.size(), ledata ? ledata : "unset");
+  std::printf("G4BENCH_SPECTRAL workload=%c floor_keV=%.17g min_cosine=%.17g source_cotally=%d "
+              "first_primary=%lld histories=%ld\n",
+              gConfig.workload, gConfig.floor_keV, gConfig.min_cosine,
+              gConfig.source_cotally ? 1 : 0, gConfig.first_primary, gConfig.histories);
 }
 
 void SetSeeds(long seed)
@@ -417,6 +715,7 @@ int main(int argc, char** argv)
   for (int i = 1; i + 1 < argc; i += 2) {
     const std::string k = argv[i], v = argv[i + 1];
     if (k == "--spectral") gConfig.spectral = std::stoi(v) != 0;
+    else if (k == "--absorbing") gConfig.absorbing = std::stoi(v) != 0;
     else if (k == "--material") gConfig.material = v;
     else if (k == "--energy-kev") gConfig.energy_keV = std::stod(v);
     else if (k == "--thickness-um") gConfig.thickness_um = std::stod(v);
@@ -434,12 +733,57 @@ int main(int argc, char** argv)
     else if (k == "--bins-per-decade") gConfig.bins_per_decade = std::stoi(v);
     else if (k == "--msc-range-factor") gConfig.msc_range_factor = std::stod(v);
     else if (k == "--elastic") gConfig.elastic = v;
+    else if (k == "--workload") gConfig.workload = v.size() == 1 ? v[0] : '?';
+    else if (k == "--z") gConfig.z = std::stod(v);
+    else if (k == "--a-g-mol") gConfig.a_g_mole = std::stod(v);
+    else if (k == "--density-g-cm3") gConfig.density_g_cm3 = std::stod(v);
+    else if (k == "--width-mm") gConfig.width_mm = std::stod(v);
+    else if (k == "--edges-file") gConfig.edges_file = v;
+    else if (k == "--floor-kev") gConfig.floor_keV = std::stod(v);
+    else if (k == "--min-cosine") gConfig.min_cosine = std::stod(v);
+    else if (k == "--source-cotally") gConfig.source_cotally = std::stoi(v) != 0;
+    else if (k == "--batches") gConfig.batches = std::stoi(v);
+    else if (k == "--top-k") gConfig.top_k = std::stoi(v);
+    else if (k == "--first-primary") gConfig.first_primary = std::stoll(v);
+    else if (k == "--raw-photon-capacity") gConfig.raw_photon_capacity = std::stol(v);
+    else if (k == "--raw-terminal-capacity") gConfig.raw_terminal_capacity = std::stol(v);
     else {
       std::fprintf(stderr, "unknown option %s\n", k.c_str());
       return 2;
     }
   }
   if (gConfig.material != "Si" && gConfig.material != "W" && gConfig.material != "C") return 2;
+  // Geant4 event IDs and BeamOn counts are signed 32-bit.
+  constexpr long kMaxEvents = std::numeric_limits<G4int>::max();
+  if (gConfig.histories < 1 || gConfig.histories > kMaxEvents || gConfig.warmup < 0
+      || gConfig.warmup > kMaxEvents) {
+    std::fprintf(stderr, "histories must be in [1, %ld] and warmup in [0, %ld]\n", kMaxEvents,
+                 kMaxEvents);
+    return 2;
+  }
+  if (gConfig.workload) {
+    if (std::string("ABCD").find(gConfig.workload) == std::string::npos || gConfig.absorbing
+        || gConfig.spectral || !(gConfig.z >= 1.) || !(gConfig.a_g_mole > 0.)
+        || !(gConfig.density_g_cm3 > 0.) || !(gConfig.width_mm > 0.) || gConfig.batches < 1
+        || gConfig.top_k < 1 || gConfig.first_primary < 0
+        || gConfig.first_primary > (1LL << 52) - gConfig.histories
+        || gConfig.raw_photon_capacity < 0 || gConfig.raw_terminal_capacity < 0
+        || !(gConfig.min_cosine >= -1. && gConfig.min_cosine <= 1.)) {
+      std::fprintf(stderr, "invalid spectral request\n");
+      return 2;
+    }
+    std::ifstream edges(gConfig.edges_file, std::ios::binary);
+    gConfig.edges.resize(g4spectral::kFine + 1);
+    edges.read(reinterpret_cast<char*>(gConfig.edges.data()),
+               static_cast<std::streamsize>(gConfig.edges.size() * sizeof(double)));
+    if (!edges || edges.peek() != EOF
+        || std::abs(gConfig.edges.back() - gConfig.energy_keV) > 1e-12 * gConfig.energy_keV
+        || !(gConfig.floor_keV >= gConfig.edges.front() && gConfig.floor_keV < gConfig.edges.back())) {
+      std::fprintf(stderr, "edges file must hold 257 float64 edges ending at the beam energy\n");
+      return 2;
+    }
+    g4spectral::SpectralTally probe(SpectralRequest(gConfig.histories));  // validates edges
+  }
   if (gConfig.elastic != "ss" && gConfig.elastic != "wvi" && gConfig.elastic != "gs") return 2;
   if (!(gConfig.electron_cutoff_keV > 0. && gConfig.electron_cutoff_keV < gConfig.energy_keV)
       || gConfig.bins_per_decade < 5 || gConfig.bins_per_decade >= 1000000
@@ -459,17 +803,52 @@ int main(int argc, char** argv)
   rm->Initialize();
   const auto t1 = std::chrono::steady_clock::now();
   SetSeeds(gConfig.seed + 1000000);
-  rm->BeamOn(static_cast<G4int>(gConfig.warmup));
+  if (!gConfig.workload || gConfig.warmup > 0) rm->BeamOn(static_cast<G4int>(gConfig.warmup));
   const auto t2 = std::chrono::steady_clock::now();
   SetSeeds(gConfig.seed);
+  gMeasuredRun = true;
   rm->BeamOn(static_cast<G4int>(gConfig.histories));
   const auto t3 = std::chrono::steady_clock::now();
+  if (gConfig.workload) {
+    // In-memory reduction of the worker tallies (no I/O), then serialization.
+    std::vector<Recorder*> workers;
+    for (Recorder* r : gRecorders)
+      if (r->tally) workers.push_back(r);
+    if (workers.empty()) throw std::runtime_error("no worker tallies");
+    auto total = g4spectral::SpectralTally::Empty(workers.front()->tally->request());
+    std::size_t reserved = 0;
+    for (Recorder* w : workers) {
+      total.Merge(*w->tally);
+      reserved += w->tally->ReservedBytes();
+    }
+    const auto t4 = std::chrono::steady_clock::now();
+    total.Write(gConfig.output + ".tally",
+                "\"seed\":" + std::to_string(gConfig.seed) + ",\"workers\":"
+                  + std::to_string(workers.size()) + ",\"reserved_bytes\":" + std::to_string(reserved));
+    if (gConfig.raw_photon_capacity > 0 || gConfig.raw_terminal_capacity > 0)
+      for (std::size_t i = 0; i < workers.size(); ++i)
+        workers[i]->tally->WriteRaw(gConfig.output + ".w" + std::to_string(i));
+    const auto t5 = std::chrono::steady_clock::now();
+    rusage usage{};
+    getrusage(RUSAGE_SELF, &usage);
+    std::printf("G4BENCH_SPECTRAL_TIMING init_s=%.6f warmup_s=%.6f transport_s=%.6f "
+                "reduce_s=%.6f output_s=%.6f\n",
+                Seconds(t0, t1), Seconds(t1, t2), Seconds(t2, t3), Seconds(t3, t4), Seconds(t4, t5));
+    std::printf("G4BENCH_MEMORY peak_rss_kib=%ld reserved_bytes=%zu workers=%zu\n", usage.ru_maxrss,
+                reserved, workers.size());
+  }
   // Cuts and process list for the bounds audit (outside every timer).
   G4ProductionCutsTable::GetProductionCutsTable()->DumpCouples();
   const auto* processes = G4Electron::Electron()->GetProcessManager()->GetProcessList();
   for (std::size_t i = 0; i < processes->size(); ++i) {
     std::printf("G4BENCH_PROCESS e- %s\n", (*processes)[i]->GetProcessName().c_str());
   }
+  const auto* gamma_processes = G4Gamma::Gamma()->GetProcessManager()->GetProcessList();
+  for (std::size_t i = 0; i < gamma_processes->size(); ++i) {
+    std::printf("G4BENCH_PROCESS gamma %s\n", (*gamma_processes)[i]->GetProcessName().c_str());
+  }
+  std::printf("G4BENCH_TALLY absorbing=%d cone_center_deg=%.17g cone_half_deg=%.17g\n",
+              gConfig.absorbing ? 1 : 0, gConfig.cone_center_deg, gConfig.cone_half_deg);
   const auto* em = G4EmParameters::Instance();
   // Read back effective parameters after initialization; never echo requests.
   std::printf("G4BENCH_NUMERICS electron_cutoff_keV=%.17g bins_per_decade=%d "
@@ -479,6 +858,7 @@ int main(int argc, char** argv)
   std::printf("G4BENCH_TIMING init_s=%.6f warmup_s=%.6f measured_s=%.6f threads=%d\n",
               Seconds(t0, t1), Seconds(t1, t2), Seconds(t2, t3), gConfig.threads);
   std::printf("G4BENCH_RECORD_BYTES %zu\n", sizeof(Record));
+  if (gConfig.workload) AuditSpectral(*rm);
   delete rm;
   return 0;
 }

@@ -1,0 +1,432 @@
+{
+  "schema": "pyrite.forward-spectral.pyrite-table-audit.v1",
+  "contract_sha256": "41db4940172e5f155d5d99d6ef615bc6bca1ebe136b74446e9996a8be0926e5b",
+  "status": "nominal-table-coverage-verified",
+  "electron_range_keV": [
+    10,
+    10000
+  ],
+  "hard_soft_separator_keV": 1,
+  "bremslib_model": "bremslib-v2.0-sdcs-ddcs/idcs-x18-born-v2-geo4-ln-t-lin-theta-v2/tm-coupled-v2/ee-sb85-v2/angle-f64-v1/fp32-cell-mb-v1/fp64-segment-sum-v1/cpu-fused-f64-v1/cuda-fused-algebra-v1",
+  "epdl_payload_sha256": "fcc2f00c5bb969e99bc84cac16762f13e939f071d585c433a5c0f420913fcfc9",
+  "interpolation": {
+    "elsepa": "log rate in log energy across all nodes, including the muffin-tin/free-atom join",
+    "sbethe": "log-log on the native stopping grid",
+    "bremslib": "linear in log electron energy, reduced photon energy and polar angle, with endpoint treatment",
+    "radiative_moments": "linear in log electron energy, seeded at supported separator crossings",
+    "epdl": "linear in photon energy, right-continuous at photoelectric jumps"
+  },
+  "materials": {
+    "silicon": {
+      "elsepa": {
+        "sources": [
+          {
+            "key": "240a6150bdcf027eac2d9c13171f33776cc96556c258ab8277342d9b83dad860",
+            "manifest_sha256": "9efa28ecaf839767de6b369eb87ff89694049c16dbb1988fbfd2a2293bc343ae",
+            "payload_sha256": "4ce1c3875661567ccf89ea77299d12c430ad2927d9b983decd06443be3b2255a",
+            "grids": {
+              "energy_eV": {
+                "nodes": 61,
+                "limits": [
+                  100.0,
+                  100000000.0
+                ],
+                "sha256": "5e67ca147f4a4cc14a93549d9b5d3d1e455f166cf1e45c717548547b1187ba69"
+              },
+              "mu": {
+                "nodes": 606,
+                "limits": [
+                  0.0,
+                  1.0
+                ],
+                "sha256": "7d72254d13163e2a0aa26e23c2a826969d8ea3f0615f7e089bc8d49bc668b5ed"
+              }
+            }
+          },
+          {
+            "key": "47fa2c31dd413cb42b6569105e85862d1a141b35be26d54d8e5a679b8765d1be",
+            "manifest_sha256": "42a70d18f3f1a622cf7fdb98747199b9a8c1ee4eb29bfae32027a1d835cc166f",
+            "payload_sha256": "689b70925dc586bd2c7842edd167cfa629a1006f8ba723fbdc577d73f9639791",
+            "grids": {
+              "energy_eV": {
+                "nodes": 41,
+                "limits": [
+                  100.0,
+                  1000000.0
+                ],
+                "sha256": "08870efc57e4e90b736c940fd8da537cf11964bd56cd6eafb5d9774035571ea3"
+              },
+              "mu": {
+                "nodes": 606,
+                "limits": [
+                  0.0,
+                  1.0
+                ],
+                "sha256": "7d72254d13163e2a0aa26e23c2a826969d8ea3f0615f7e089bc8d49bc668b5ed"
+              }
+            }
+          }
+        ],
+        "joined_energy_eV": {
+          "nodes": 61,
+          "limits": [
+            100.0,
+            100000000.0
+          ],
+          "sha256": "5e67ca147f4a4cc14a93549d9b5d3d1e455f166cf1e45c717548547b1187ba69"
+        },
+        "join_eV": [
+          1000000.0,
+          1250000.0
+        ]
+      },
+      "sbethe": {
+        "key": "86c73cd7a10433ce547de2ae9458e3fd7c09da3c394e8e07e5f7f9415bfaff32",
+        "manifest_sha256": "cd6144893da65f70656bd7880c6083642862cd6068b34aaeb0d36bf73e7fe20f",
+        "payload_sha256": "37e5c688721ebdc0aea0c548b90b2e072e1732cf76ee4f6e140871a708fd4cd5",
+        "grids": {
+          "stopping_energy_eV": {
+            "nodes": 391,
+            "limits": [
+              1000.0,
+              1000000000.0
+            ],
+            "sha256": "bde770ac2c36c3cdc3c7c68fa954574ffed8244682978c71ed924c9c5549990c"
+          },
+          "integrated_energy_eV": {
+            "nodes": 521,
+            "limits": [
+              10.0,
+              1000000000.0
+            ],
+            "sha256": "f341c8bf7f7e9c1cd27a04088a92c155740895133512839f13d547e057066f1d"
+          }
+        }
+      },
+      "bremslib": {
+        "key": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+        "manifest_sha256": "07e5423a92f371aba21dac396d5978e7e38fd2cbe17b5be707b5cc1535eda46e",
+        "payload_sha256": "e14434fef02e2a6d87769198184302c7d200c40603649c82968d58c3a1a297d3",
+        "grids": {
+          "t1_MeV": {
+            "nodes": 70,
+            "limits": [
+              1e-05,
+              100.0
+            ],
+            "sha256": "b3c0928a1be0a634bcb52d7f2fa17ce63b49d251b8bc8b10d5d2d381efcdf3ef"
+          },
+          "k_over_t1": {
+            "nodes": 13,
+            "limits": [
+              0.0,
+              1.0
+            ],
+            "sha256": "dc970a6db31277b78bc1ca13f5dbd3f25a96f382cf960ff7a5212e5f61c37613"
+          }
+        },
+        "staged_incident_keV": {
+          "nodes": 277,
+          "limits": [
+            0.009999999999999997,
+            100000.0
+          ],
+          "sha256": "b57058ddb7f9256d23f7410e0c1ae212e4de71ec196e3e13372318c9d3a9fa52"
+        },
+        "staged_reduced_photon_energy": {
+          "nodes": 18,
+          "limits": [
+            0.0,
+            1.0
+          ],
+          "sha256": "c2c3f257c80643ff29f15d4b42a15d082c68aaab4c7ac7c17e58a9e8d487387d"
+        },
+        "staged_top_reduced_energy": [
+          0.99,
+          0.9999
+        ],
+        "staged_theta_rad": {
+          "nodes": 841,
+          "limits": [
+            0.0,
+            3.141592653589793
+          ],
+          "sha256": "5e1eaa6c524bd14a5b237bf7a3dd5d80ca01df19af0c9a99f8468f677fc8a596"
+        }
+      },
+      "radiative_moments": {
+        "sha256": "4f6da8816c5e1a6e8a3b9acdecb625c352ab25513b984c97dfb1c0bba56706bb",
+        "policy": {
+          "atol": [
+            1e-10,
+            1e-14,
+            1e-10
+          ],
+          "composition": [
+            [
+              [
+                "Si",
+                0.049942993373787194
+              ]
+            ]
+          ],
+          "coverage_eV": [
+            10000.0,
+            10000000.0
+          ],
+          "cutoff_eV": 1000.0,
+          "held_out_count": 8191,
+          "max_nodes": 32768,
+          "plasma_eV": [
+            31.049785193007793
+          ],
+          "policy": "positive-linear-log-energy-v1",
+          "projectile": "electron",
+          "reference": "bremslib-v2.0-sdcs-ddcs/idcs-x18-born-v2-geo4-ln-t-lin-theta-v2/tm-coupled-v2/ee-sb85-v2/angle-f64-v1/fp32-cell-mb-v1/fp64-segment-sum-v1/cpu-fused-f64-v1/cuda-fused-algebra-v1",
+          "rtol": 0.0002,
+          "sources": [
+            [
+              "Si",
+              "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+              "07e5423a92f371aba21dac396d5978e7e38fd2cbe17b5be707b5cc1535eda46e"
+            ]
+          ]
+        },
+        "energy_eV": {
+          "nodes": 582,
+          "limits": [
+            10000.0,
+            10000000.0
+          ],
+          "sha256": "5a6326d35c6f46085f63d5312fbbcd4a2d7e81e8eaec0a0aa998b920d83db107"
+        },
+        "max_held_out_error_fraction": 0.23399699462498416
+      },
+      "epdl": {
+        "tested_band_eV": [
+          1000.0,
+          10000000
+        ],
+        "photoionization_edges_eV": [
+          1844.0
+        ]
+      },
+      "numerical_limitations": {
+        "sbethe_energy_grid": "unsupported: current generator has no independent density control",
+        "elsepa_angular_grid": "unresolved: native angular/inverse-CDF grid held fixed",
+        "bremslib_source_mesh": "unresolved: staged refinement adds no independent source information",
+        "moment_tolerance_ladder": "unmeasured: --moment-level 0..3 available; no numerical gate"
+      }
+    },
+    "tungsten": {
+      "elsepa": {
+        "sources": [
+          {
+            "key": "016589c75e4b80a0737fedab58d71817c45159b6f5b18c9216ab335b9a38dd63",
+            "manifest_sha256": "eb6d7b04ae7ae3d427b59212204e7732f176a405b1b779ae4cc0707938354168",
+            "payload_sha256": "5defd9579d9841e2a25acea7392c13016b268e82966e427c2ccccddb38c19151",
+            "grids": {
+              "energy_eV": {
+                "nodes": 61,
+                "limits": [
+                  100.0,
+                  100000000.0
+                ],
+                "sha256": "5e67ca147f4a4cc14a93549d9b5d3d1e455f166cf1e45c717548547b1187ba69"
+              },
+              "mu": {
+                "nodes": 606,
+                "limits": [
+                  0.0,
+                  1.0
+                ],
+                "sha256": "7d72254d13163e2a0aa26e23c2a826969d8ea3f0615f7e089bc8d49bc668b5ed"
+              }
+            }
+          },
+          {
+            "key": "7a56b372e99d5fb2689e7b18fb256979fa2af15b2437c2c5c8a3adf8b7a2071c",
+            "manifest_sha256": "25aca83933a89a62e9733f64c2f58862344fb907caec1ade74f9e404eff764a3",
+            "payload_sha256": "9cdd02d024cc4f33c97ade3f80c8192aeda15ffdc64906524fcf11729f87ab63",
+            "grids": {
+              "energy_eV": {
+                "nodes": 41,
+                "limits": [
+                  100.0,
+                  1000000.0
+                ],
+                "sha256": "08870efc57e4e90b736c940fd8da537cf11964bd56cd6eafb5d9774035571ea3"
+              },
+              "mu": {
+                "nodes": 606,
+                "limits": [
+                  0.0,
+                  1.0
+                ],
+                "sha256": "7d72254d13163e2a0aa26e23c2a826969d8ea3f0615f7e089bc8d49bc668b5ed"
+              }
+            }
+          }
+        ],
+        "joined_energy_eV": {
+          "nodes": 61,
+          "limits": [
+            100.0,
+            100000000.0
+          ],
+          "sha256": "5e67ca147f4a4cc14a93549d9b5d3d1e455f166cf1e45c717548547b1187ba69"
+        },
+        "join_eV": [
+          1000000.0,
+          1250000.0
+        ]
+      },
+      "sbethe": {
+        "key": "a72fecd59690721f52992b5fc5e14d5c558bfb7744d7066a66ab7cd6b2ad7710",
+        "manifest_sha256": "55319eb5e872d2b468f3be604cbe4ebc48df4af576c9574f5c59cb059354458d",
+        "payload_sha256": "c606e2294765a68b38c774cba87831083f95ae725ae975fdd2a698a80d099eb5",
+        "grids": {
+          "stopping_energy_eV": {
+            "nodes": 391,
+            "limits": [
+              1000.0,
+              1000000000.0
+            ],
+            "sha256": "bde770ac2c36c3cdc3c7c68fa954574ffed8244682978c71ed924c9c5549990c"
+          },
+          "integrated_energy_eV": {
+            "nodes": 521,
+            "limits": [
+              10.0,
+              1000000000.0
+            ],
+            "sha256": "f341c8bf7f7e9c1cd27a04088a92c155740895133512839f13d547e057066f1d"
+          }
+        }
+      },
+      "bremslib": {
+        "key": "3d31cdff91ec6ac4e237a6780d9fc6216a42961a992372224097adfcebb383e8",
+        "manifest_sha256": "c4f30ce1a1cf33c9617ebe0eeaf966930bfe2a7d679af5abd0d7837d46471df2",
+        "payload_sha256": "18092d5ac6b83afab6813c622fc4ed3cdc2fdd4d960f611a44df6f45c10606f1",
+        "grids": {
+          "t1_MeV": {
+            "nodes": 70,
+            "limits": [
+              1e-05,
+              100.0
+            ],
+            "sha256": "b3c0928a1be0a634bcb52d7f2fa17ce63b49d251b8bc8b10d5d2d381efcdf3ef"
+          },
+          "k_over_t1": {
+            "nodes": 13,
+            "limits": [
+              0.0,
+              1.0
+            ],
+            "sha256": "dc970a6db31277b78bc1ca13f5dbd3f25a96f382cf960ff7a5212e5f61c37613"
+          }
+        },
+        "staged_incident_keV": {
+          "nodes": 277,
+          "limits": [
+            0.009999999999999997,
+            100000.0
+          ],
+          "sha256": "b57058ddb7f9256d23f7410e0c1ae212e4de71ec196e3e13372318c9d3a9fa52"
+        },
+        "staged_reduced_photon_energy": {
+          "nodes": 18,
+          "limits": [
+            0.0,
+            1.0
+          ],
+          "sha256": "c2c3f257c80643ff29f15d4b42a15d082c68aaab4c7ac7c17e58a9e8d487387d"
+        },
+        "staged_top_reduced_energy": [
+          0.99,
+          0.9999
+        ],
+        "staged_theta_rad": {
+          "nodes": 841,
+          "limits": [
+            0.0,
+            3.141592653589793
+          ],
+          "sha256": "5e1eaa6c524bd14a5b237bf7a3dd5d80ca01df19af0c9a99f8468f677fc8a596"
+        }
+      },
+      "radiative_moments": {
+        "sha256": "d71debb10583a22b6925ba12a127ec74304fbe4d3575cb91921dc33c37359d7c",
+        "policy": {
+          "atol": [
+            1e-10,
+            1e-14,
+            1e-10
+          ],
+          "composition": [
+            [
+              [
+                "W",
+                0.06309445392134924
+              ]
+            ]
+          ],
+          "coverage_eV": [
+            10000.0,
+            10000000.0
+          ],
+          "cutoff_eV": 1000.0,
+          "held_out_count": 8191,
+          "max_nodes": 32768,
+          "plasma_eV": [
+            80.23590411486404
+          ],
+          "policy": "positive-linear-log-energy-v1",
+          "projectile": "electron",
+          "reference": "bremslib-v2.0-sdcs-ddcs/idcs-x18-born-v2-geo4-ln-t-lin-theta-v2/tm-coupled-v2/ee-sb85-v2/angle-f64-v1/fp32-cell-mb-v1/fp64-segment-sum-v1/cpu-fused-f64-v1/cuda-fused-algebra-v1",
+          "rtol": 0.0002,
+          "sources": [
+            [
+              "W",
+              "3d31cdff91ec6ac4e237a6780d9fc6216a42961a992372224097adfcebb383e8",
+              "c4f30ce1a1cf33c9617ebe0eeaf966930bfe2a7d679af5abd0d7837d46471df2"
+            ]
+          ]
+        },
+        "energy_eV": {
+          "nodes": 474,
+          "limits": [
+            10000.0,
+            10000000.0
+          ],
+          "sha256": "9d7821aeec83e31f7732aa1c1dc0f866898379e39c91e01593d715974c7acac1"
+        },
+        "max_held_out_error_fraction": 0.24331757898098272
+      },
+      "epdl": {
+        "tested_band_eV": [
+          1000.0,
+          10000000
+        ],
+        "photoionization_edges_eV": [
+          1811.0,
+          1874.0,
+          2283.0,
+          2577.0,
+          2823.0,
+          10209.0,
+          11546.0,
+          12103.0,
+          69529.0
+        ]
+      },
+      "numerical_limitations": {
+        "sbethe_energy_grid": "unsupported: current generator has no independent density control",
+        "elsepa_angular_grid": "unresolved: native angular/inverse-CDF grid held fixed",
+        "bremslib_source_mesh": "unresolved: staged refinement adds no independent source information",
+        "moment_tolerance_ladder": "unmeasured: --moment-level 0..3 available; no numerical gate"
+      }
+    }
+  },
+  "runtime_admission": "unmeasured"
+}

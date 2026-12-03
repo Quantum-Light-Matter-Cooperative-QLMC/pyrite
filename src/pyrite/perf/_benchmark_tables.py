@@ -275,3 +275,127 @@ def benchmark_table_audit(entries, stopping, brem, cutoff_keV: float, energy_keV
             "moment_tolerance_ladder": "unmeasured: --moment-level 0..3 available; no numerical gate",
         },
     )
+
+
+def _grid_summary(values) -> dict:
+    grid = np.asarray(values, dtype=float)
+    nodes = grid.tolist()
+    return dict(nodes=len(nodes), limits=[nodes[0], nodes[-1]], sha256=canonical_json_digest(nodes))
+
+
+def _compact_table(record) -> dict:
+    return {
+        "key": record["key"],
+        "manifest_sha256": record["manifest_sha256"],
+        "payload_sha256": record["payload_sha256"],
+        "grids": {name: _grid_summary(grid) for name, grid in record["grids"].items()},
+    }
+
+
+def spectral_table_audit(manifest: Mapping[str, Any]) -> dict:
+    """Check full nominal Si/W table envelopes without running any histories."""
+    from .._bremslib_table import BREMSSTRAHLUNG_BREMSLIB_MODEL
+    from ..materials.photon_cross_sections import EPDL_TABLE_SHA256
+    from ..xsgen.bremslib.tables import load_bremsstrahlung_tables
+    from ..xsgen.elsepa.catalog import resolve_layer_tables
+    from ..xsgen.sbethe.catalog import resolve_composition_table
+    from .benchmark_matrix import SPECTRAL_MATRIX_SCHEMA
+
+    if manifest.get("schema") != SPECTRAL_MATRIX_SCHEMA:
+        raise ValueError("unsupported forward spectral manifest schema")
+    cutoff = manifest["physics"]["electron_tracking_cutoff_keV"]
+    separator = manifest["engines"]["pyrite"]["hard_soft_separator_keV"]
+    endpoint = max(row["energy_keV"] for row in manifest["cases"])
+    widest_energy_range = {
+        row["material"]: row for row in manifest["cases"] if row["energy_keV"] == endpoint
+    }
+    reports = {}
+    for material, case in widest_energy_range.items():
+        entry = case["composition"][0]
+        symbol = entry["element"]
+        comp = [(symbol, entry["number_density_ang3"])]
+        elastic = resolve_layer_tables(comp)
+        stopping = resolve_composition_table(material, comp)
+        brem = load_bremsstrahlung_tables([symbol], allow_fallback=False)
+        raw = benchmark_table_audit(elastic, stopping, brem, cutoff, endpoint)
+        reports[material] = _spectral_material_summary(
+            raw, elastic[0], brem[symbol], comp, cutoff, endpoint, separator
+        )
+    return {
+        "schema": "pyrite.forward-spectral.pyrite-table-audit.v1",
+        "contract_sha256": canonical_json_digest(manifest),
+        "status": "nominal-table-coverage-verified",
+        "electron_range_keV": [cutoff, endpoint],
+        "hard_soft_separator_keV": separator,
+        "bremslib_model": BREMSSTRAHLUNG_BREMSLIB_MODEL,
+        "epdl_payload_sha256": EPDL_TABLE_SHA256,
+        "interpolation": {
+            "elsepa": "log rate in log energy across all nodes, including the muffin-tin/free-atom join",
+            "sbethe": "log-log on the native stopping grid",
+            "bremslib": "linear in log electron energy, reduced photon energy and polar angle, with endpoint treatment",
+            "radiative_moments": "linear in log electron energy, seeded at supported separator crossings",
+            "epdl": "linear in photon energy, right-continuous at photoelectric jumps",
+        },
+        "materials": reports,
+        "runtime_admission": "unmeasured",
+    }
+
+
+def _spectral_material_summary(raw, elastic, brem, comp, cutoff, endpoint, separator) -> dict:
+    import json
+    import math
+
+    from ..materials.photon_cross_sections import (
+        photoelectric_edges,
+        total_photon_cross_section_ang2,
+    )
+    from ..montecarlo.transport.radiative_moments import prepare_radiative_moments
+    from ..xsgen.elsepa.catalog import MUFFIN_TIN_CEILING_EV
+
+    if len(elastic.tables) != 2:
+        raise ValueError(f"{elastic.element}: missing matched ELSEPA muffin-tin/free-atom join")
+    joined = elastic.arrays["energy_eV"]
+    join = np.searchsorted(joined, MUFFIN_TIN_CEILING_EV, side="right")
+    if not 0 < join < len(joined):
+        raise ValueError(f"{elastic.element}: ELSEPA join lacks an adjacent node")
+    if endpoint > 30000:
+        raise ValueError("native BremsLib admission ends at 30 MeV")
+    if brem.theta_rad[0] != 0 or not math.isclose(brem.theta_rad[-1], math.pi):
+        raise ValueError(f"{elastic.element}: staged BremsLib angles do not span [0, pi]")
+    moments = prepare_radiative_moments(
+        [comp], {elastic.element: brem}, cutoff * 1000, endpoint * 1000, separator * 1000
+    )
+    photon_band = (1e3, endpoint * 1000)
+    edges = [
+        e for e, _ in photoelectric_edges(elastic.element) if photon_band[0] <= e <= photon_band[1]
+    ]
+    probe = np.asarray([*photon_band, *edges, *np.nextafter(edges, 0.0)])
+    removal = total_photon_cross_section_ang2(elastic.element, probe)
+    if not np.all(np.isfinite(removal) & (removal >= 0)):
+        raise ValueError(f"{elastic.element}: invalid EPDL removal coefficients")
+    return {
+        "elsepa": {
+            "sources": [_compact_table(t) for t in raw["elsepa"][0]["tables"]],
+            "joined_energy_eV": _grid_summary(joined),
+            "join_eV": joined[join - 1 : join + 1].tolist(),
+        },
+        "sbethe": _compact_table(raw["sbethe"]),
+        "bremslib": {
+            **_compact_table(raw["bremslib"][0]),
+            "staged_incident_keV": _grid_summary(brem.incident_energy_keV),
+            "staged_reduced_photon_energy": _grid_summary(brem.nominal_reduced_energy),
+            "staged_top_reduced_energy": [
+                float(brem.top_reduced_energy.min()),
+                float(brem.top_reduced_energy.max()),
+            ],
+            "staged_theta_rad": _grid_summary(brem.theta_rad),
+        },
+        "radiative_moments": {
+            "sha256": moments.digest,
+            "policy": json.loads(moments.identity_json),
+            "energy_eV": _grid_summary(moments.energy_eV[0]),
+            "max_held_out_error_fraction": moments.max_error_fraction[0],
+        },
+        "epdl": {"tested_band_eV": list(photon_band), "photoionization_edges_eV": edges},
+        "numerical_limitations": raw["unresolved"],
+    }

@@ -36,6 +36,7 @@ RECORD = np.dtype(
         ("steps_brem", "<i4"),
         ("steps_other", "<i4"),
         ("cone_photons", "<i4", (3,)),
+        ("escape_photons", "<i4", (3,)),
     ]
 )
 BASE_PROCESSES = {"Transportation", "eIoni", "eBrem"}
@@ -44,8 +45,30 @@ EXPECTED_PROCESSES = {
     "wvi": BASE_PROCESSES | {"msc", "CoulombScat"},
     "gs": BASE_PROCESSES | {"msc"},
 }
+GAMMA_PROCESSES = {"Transportation", "phot", "compt", "Rayl", "conv"}
 CONE_BANDS = tuple(f"cone_source_photons_{b}" for b in ("10_50kev", "50_100kev", "ge100kev"))
+ESCAPE_BANDS = tuple(f"cone_escape_photons_{b}" for b in ("10_50kev", "50_100kev", "ge100kev"))
 BANDS = ("photons_1_10keV", "photons_10_50keV", "photons_50_100keV", "photons_ge100keV")
+
+
+def audit_tally(text, absorbing, cone):
+    """Check the photon physics and cone the app actually used (#1601)."""
+    record_bytes = re.findall(r"^G4BENCH_RECORD_BYTES (\d+)$", text, re.MULTILINE)
+    if record_bytes != [str(RECORD.itemsize)]:
+        raise RuntimeError(f"record size {record_bytes} != {RECORD.itemsize}; rebuild g4bench")
+    gammas = set(re.findall(r"^G4BENCH_PROCESS gamma (\S+)$", text, re.MULTILINE))
+    if gammas != (GAMMA_PROCESSES if absorbing else {"Transportation"}):
+        raise RuntimeError(f"unexpected photon processes {sorted(gammas)}")
+    tally = re.findall(r"^G4BENCH_TALLY (.+)$", text, re.MULTILINE)
+    if len(tally) != 1:
+        raise RuntimeError("missing or duplicate tally audit")
+    values = {k: float(v) for k, v in re.findall(r"(\w+)=([^ ]+)", tally[0])}
+    if values.get("absorbing") != float(absorbing) or not all(
+        math.isclose(values.get(k, math.nan), cone[c], rel_tol=1e-12)
+        for k, c in (("cone_center_deg", "center_deg"), ("cone_half_deg", "half_angle_deg"))
+    ):
+        raise RuntimeError(f"effective tally {values} differs from the request")
+    return sorted(gammas)
 
 
 def audit_log(text, material, elastic="ss", expected=None):
@@ -162,6 +185,13 @@ def main():
         help="ss: DPWA single scattering (#821); wvi: WentzelVI plus single Coulomb; "
         "gs: Goudsmit-Saunderson (#894 mixed-scheme arms)",
     )
+    parser.add_argument(
+        "--tally",
+        choices=("source", "absorbing"),
+        default="source",
+        help="source: cone photons at creation, unit transmission (#821, frozen cone); "
+        "absorbing: cone photons escaping the slab uninteracted (#1601 narrow-beam cone)",
+    )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
         "--accuracy-only", action="store_true", help="exclude this sample from T(eps)"
@@ -170,6 +200,8 @@ def main():
     spec = json.loads((HERE / "scenes.json").read_text())
     scene = next(s for s in spec["scenes"] if s["id"] == args.scene)
     controls = numerical_controls(args, scene["energy_keV"])
+    absorbing = args.tally == "absorbing"
+    cone = spec["absorbing_cone"] if absorbing else spec["cone"]
     work = args.output.with_suffix("")
     work.mkdir(parents=True, exist_ok=False)
     cmd = [
@@ -191,9 +223,11 @@ def main():
         "--output",
         str(work / "rec"),
         "--cone-center-deg",
-        str(spec["cone"]["center_deg"]),
+        repr(float(cone["center_deg"])),
         "--cone-half-deg",
-        str(spec["cone"]["half_angle_deg"]),
+        repr(float(cone["half_angle_deg"])),
+        "--absorbing",
+        str(int(absorbing)),
     ]
     cmd += ["--elastic", args.elastic]
     for option, value in controls.items():
@@ -206,6 +240,7 @@ def main():
     if done.returncode:
         raise RuntimeError(f"g4bench exit {done.returncode}; see {work / 'raw.log'}")
     bounds, timing = audit_log(text, scene["material"], args.elastic, expected=controls)
+    bounds["photon_processes"] = audit_tally(text, absorbing, cone)
     rec = np.concatenate([np.fromfile(p, dtype=RECORD) for p in sorted(work.glob("rec.t*.bin"))])
     rec = rec[np.argsort(rec["event"], kind="stable")]
     if not np.array_equal(rec["event"], np.arange(args.histories)) or np.any(rec["terminal"] < 4):
@@ -232,6 +267,12 @@ def main():
     for i, name in enumerate(CONE_BANDS):
         scores[name] = rec["cone_photons"][:, i].astype(float)
     scores["cone_source_photons_ge10kev"] = rec["cone_photons"].sum(axis=1).astype(float)
+    if absorbing:
+        for i, name in enumerate(ESCAPE_BANDS):
+            scores[name] = rec["escape_photons"][:, i].astype(float)
+        scores["cone_escape_photons_ge10kev"] = rec["escape_photons"].sum(axis=1).astype(float)
+    elif rec["escape_photons"].any():
+        raise RuntimeError("escape tally populated without photon transport")
     npz = args.output.with_suffix(".npz")
     np.savez_compressed(npz, **scores)
     for p in work.glob("rec.t*.bin"):
@@ -245,7 +286,8 @@ def main():
         seed=args.seed,
         threads=args.threads,
         elastic=args.elastic,
-        cone=spec["cone"],
+        tally=args.tally,
+        cone=cone,
         bounds=bounds,
         timings_s=dict(
             init=timing["init_s"],

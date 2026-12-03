@@ -9,8 +9,8 @@ export G4ENSDFSTATEDATA="$G4_PREFIX/share/Geant4/data/ENSDFSTATE3.0"
 export LD_LIBRARY_PATH="$G4_PREFIX/lib:${LD_LIBRARY_PATH:-}"
 G4BENCH="$PWD/g4bench-build/g4bench"
 if ! command -v cmake > /dev/null; then
-    # No cmake on the CPU host (qlmc-queen): reuse the GPU host's build on the
-    # shared home, refusing a binary older than its sources.
+    # A host without cmake reuses a build from the shared home, refusing a
+    # binary older than its sources (qlmc-queen has had cmake since 2026-12-01).
     newer=$(find checks/geant4_performance/g4bench -newer "$G4BENCH" -type f 2>/dev/null | head -1)
     [[ -x $G4BENCH && -z $newer ]] || { echo "g4bench missing or stale; build it on the GPU host"; exit 1; }
 elif [[ ! -f g4bench-build/CMakeCache.txt ]]; then

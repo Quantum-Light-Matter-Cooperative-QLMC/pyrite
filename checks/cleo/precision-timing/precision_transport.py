@@ -25,11 +25,11 @@ SEEDS = (105, 106, 107)
 POLICY = EscapePruningPolicy(1e-8, photon_block=512)
 
 
-def make_case():
+def make_case(material="tungsten", energy_keV=1000.0, thickness_um=100.0):
     case = build_case(
-        "tungsten",
-        1000.0,
-        dict(thickness_ang=1e6, tilt_deg=10.0, tilt_azim_deg=0.0, n_electrons=BLOCK),
+        material,
+        energy_keV,
+        dict(thickness_ang=thickness_um * 1e4, tilt_deg=10.0, tilt_azim_deg=0.0, n_electrons=BLOCK),
         seed=0,
         inelastic_model="continuous",
         straggling=False,

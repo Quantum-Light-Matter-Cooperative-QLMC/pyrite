@@ -14,6 +14,11 @@ Verdict = Literal["pass", "fail", "skip"]
 
 CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/cleo/figure_2.py": (),  # #1041 plots archived measurements only
+    "checks/cleo/precision-timing/pruned_scene.py": (),  # #1041 timing only
+    "checks/geant4_performance/absorbing_accuracy.py": (),  # #1601 accuracy reference, no claim
+    "checks/geant4_performance/absorbing_plan.py": (),  # #1601 planning only
+    "checks/geant4_performance/geant4_spectral.py": (),  # #1663 tally adapter, no claim
+    "checks/geant4_performance/spectral_tally.py": (),  # #1663 tally reader and merge
     "checks/code_duplication.py": (),  # #1467 code-health report, no physics claim
     "checks/geant4_performance/generate_convergence_table.py": (),  # #1041 retained generation only
     "checks/geant4_performance/prepare_convergence_resources.py": (),  # #1041 planning only

@@ -1,0 +1,4 @@
+c664d218060680b0468ef43921979784d7f869274dd4a9e5d814ddf49c62e442  pixi.lock
+67ca32f79090a29353113a89c369b7ba4ea6b1a20d5b2405230cdf543c5345c1  checks/cleo/precision-timing/precision_transport.py
+588aa48f0ff99bdd670f91c2a7a56aae76a26970a3951d70857fd744e7e7acc6  checks/cleo/precision-timing/precision_score.py
+4668db935c283dbf86aa4e002ad558d5dbfb6d88cb7da71e3148fdf5b0a83b74  checks/cleo/precision-timing/fixed-5000/fixed_5000.py

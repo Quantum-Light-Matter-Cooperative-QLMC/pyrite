@@ -77,6 +77,8 @@ cover/
 
 # Django stuff:
 *.log
+# Archived run logs listed in committed evidence checksums.
+!checks/cleo/precision-timing/ae8ad855/**/*.log
 local_settings.py
 db.sqlite3
 db.sqlite3-journal
