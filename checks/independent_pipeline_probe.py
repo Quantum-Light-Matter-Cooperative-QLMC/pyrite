@@ -359,6 +359,8 @@ class Pipeline:
                     break
         pool_start = now() - start
         row = self.batch(parity=False)
+        if row["error"]:
+            raise RuntimeError(f"warm batch failed: {row['error']}")
         return {"pool_start_s": pool_start, "warm_batch_s": row["end"] - row["start"]}
 
     def batch(self, parity, inject=None):
@@ -411,15 +413,18 @@ class Pipeline:
         run._pipeline_spectrum = timed_score
         error = None
         start = now()
+        pool = {}
         try:
             run.gpu_pipeline(self.workers)
+            if runner._RESOURCE_POLICY.gpu:
+                runner.BACKEND.synchronize()
         except Exception as exc:
-            if inject is None:
-                raise
             error = f"{type(exc).__name__}: {exc}"
         end = now()
-        if runner._RESOURCE_POLICY.gpu:
-            runner.BACKEND.synchronize()
+        try:  # a lost device context also fails the allocator queries
+            pool = pool_record()
+        except Exception as exc:
+            error = error or f"{type(exc).__name__}: {exc}"
         retries = [
             {k: row[k] for k in ("gpu_oom_retry_count", "backend_fallback_reason") if row.get(k)}
             for row in timing
@@ -441,12 +446,10 @@ class Pipeline:
             "spectrum_digests": spectra,
             "records": self.feed.records,
             "retries": [r for r in retries if r],
-            "pool": pool_record(),
+            "pool": pool,
         }
         if parity:
             row["payload_digests"] = self.feed.payload_digests
-        elif error is None and len(delivered) != count:
-            raise RuntimeError(f"queue did not drain: {len(delivered)}/{count}")
         return row
 
     def overbudget(self, args):
@@ -842,6 +845,12 @@ def run_arm(args, arm, shards, workdir, tag, sampler, parity):
             with sampler as sample:
                 rows = together(children, "batch", cmd="batch", parity=is_parity)
             parity.check(rows, f"{tag}/{arm}")
+            for row in rows:
+                if row["error"] or row["undrained"] or row["delivered"] != row["cases"]:
+                    raise RuntimeError(
+                        f"{arm}: {row['delivered']}/{row['cases']} delivered, "
+                        f"{row['undrained']} undrained, error={row['error']}"
+                    )
             out = summarise(rows)
             out["memory"] = sample.report()
             out["pools"] = [r["pool"] for r in rows]
@@ -892,8 +901,22 @@ def bench(args):
     print(f"parity ok: {parity.checked}", flush=True)
 
 
+def _ask(child, event, **command):
+    """One request; a dead or silent pipeline becomes ``{"error": ...}``."""
+    try:
+        child.command(**command)
+        return child.expect(event, timeout=300)
+    except (OSError, RuntimeError, queue.Empty) as error:
+        return {"event": event, "error": f"{type(error).__name__}: {error}"}
+
+
+def _brief(row):
+    keys = ("start", "end", "delivered", "cases", "error", "undrained")
+    return {k: row.get(k) for k in keys}
+
+
 def overbudget(args):
-    """Fail one shard allocation under load; the peer must complete unchanged."""
+    """Fail one shard allocation under load and record what the peer does."""
     out = Path(args.out)
     workdir = out.parent / (out.stem + "-logs")
     workdir.mkdir(parents=True, exist_ok=True)
@@ -906,39 +929,46 @@ def overbudget(args):
     try:
         report["ready"] = [child.expect("ready") for child in children]
         parity.check(together(children, "batch", cmd="batch", parity=True), "before")
+        ceiling = args.victim_shards * args.shard_mib * MIB + args.margin_mib * MIB
+        if args.no_fill:  # control: the same sequence with nothing held
+            ceiling = 0
         with sampler as sample:
-            ceiling = args.victim_shards * args.shard_mib * MIB + args.margin_mib * MIB
             victim.command(cmd="overbudget", ceiling_bytes=ceiling)
             during = []
             while victim.rows.empty():
-                peer.command(cmd="batch", parity=True)
-                during.append(peer.expect("batch"))
+                during.append(_ask(peer, "batch", cmd="batch", parity=True))
+                if during[-1]["error"]:
+                    break
             failed = victim.expect("overbudget")
         report["memory"] = sample.report()
-        parity.check(during, "peer-during")
         report["victim"] = failed
-        completed = failed["batch"]
-        parity.check([completed], "victim-partial")
         # The failed pipeline still holds its cap while the peer runs again.
         held = []
         for _ in range(2):
-            peer.command(cmd="batch", parity=True)
-            held.append(peer.expect("batch"))
-        parity.check(held, "peer-while-held")
+            if any(r["error"] for r in during + held):
+                break
+            held.append(_ask(peer, "batch", cmd="batch", parity=True))
         report["held_sample"] = sampler.baseline()
-        victim.command(cmd="release", ceiling_bytes=ceiling)
-        report["release"] = victim.expect("release")
-        keys = ("start", "end", "delivered", "cases", "error", "undrained")
-        report["peer_batches"] = [{k: r[k] for k in keys} for r in during]
-        report["peer_batches_while_held"] = [{k: r[k] for k in keys} for r in held]
-        report["after_failure"] = []
-        for name, child in (("victim", victim), ("peer", peer)):
-            child.command(cmd="batch", parity=True)
-            row = child.expect("batch")
+        report["release"] = _ask(victim, "release", cmd="release", ceiling_bytes=ceiling)
+        after = {
+            name: _ask(child, "batch", cmd="batch", parity=True)
+            for name, child in (("victim", victim), ("peer", peer))
+        }
+        parity.check(during, "peer-during")
+        parity.check(held, "peer-while-held")
+        parity.check([failed["batch"]], "victim-partial")
+        for name, row in after.items():
             parity.check([row], f"{name}-after")
-            report["after_failure"].append(
-                {"pipeline": name, "delivered": row["delivered"], "cases": row["cases"]}
-            )
+        report["peer_batches"] = [_brief(r) for r in during]
+        report["peer_batches_while_held"] = [_brief(r) for r in held]
+        report["after_failure"] = {name: _brief(row) for name, row in after.items()}
+        report["exit_codes"] = []
+        for child in children:
+            try:
+                report["exit_codes"].append(child.close())
+            except (OSError, RuntimeError, queue.Empty, subprocess.TimeoutExpired) as error:
+                child.process.kill()
+                report["exit_codes"].append(f"{type(error).__name__}: {error}")
     except BaseException as error:
         report["driver_error"] = f"{type(error).__name__}: {error}"
         report["parity_mismatches"] = parity.mismatches
@@ -946,14 +976,16 @@ def overbudget(args):
         for child in children:
             child.process.kill()
         raise
-    report["exit_codes"] = [child.close() for child in children]
     report["after_exit"] = sampler.baseline()
     report["parity_checked"] = parity.checked
     report["parity_mismatches"] = parity.mismatches
     out.write_text(json.dumps(report, default=float))
+    peer_errors = [r["error"] for r in during + held + [after["peer"]] if r["error"]]
     print(
-        f"victim error={completed.get('error')} delivered={completed.get('delivered')}; "
-        f"peer batches during={len(during)}; mismatches={len(parity.mismatches)}"
+        f"victim error={failed['batch'].get('error')} delivered={failed['batch'].get('delivered')}; "
+        f"peer batches={len(during)}+{len(held)} peer error={peer_errors[:1]} "
+        f"exit={report['exit_codes']} mismatches={len(parity.mismatches)}",
+        flush=True,
     )
 
 
@@ -1031,6 +1063,7 @@ def main():
             mode.add_argument("--victim-shards", type=int, default=4)
             mode.add_argument("--shard-mib", type=int, default=1024)
             mode.add_argument("--margin-mib", type=int, default=1024)
+            mode.add_argument("--no-fill", action="store_true")
 
     probe = sub.add_parser("limits")
     probe.add_argument("--allocate-mib", type=int, default=0)

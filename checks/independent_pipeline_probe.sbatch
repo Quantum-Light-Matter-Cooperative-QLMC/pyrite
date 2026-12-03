@@ -11,6 +11,7 @@
 #   sbatch --gres=gpu:radeon8060s:1    ...probe.sbatch DEPLOYMENT OUT_DIR full
 #   sbatch --gres=shard:radeon8060s:32 ...probe.sbatch DEPLOYMENT OUT_DIR shards REFERENCE_DIR
 #   sbatch --gres=shard:radeon8060s:4  ...probe.sbatch DEPLOYMENT OUT_DIR preflight
+#   sbatch --gres=shard:radeon8060s:32 ...probe.sbatch DEPLOYMENT OUT_DIR isolation REFERENCE_DIR
 set -euo pipefail
 DEPLOYMENT=$1 OUT=$2 MODE=$3 REFERENCE=${4:-}
 cd "$DEPLOYMENT"
@@ -72,6 +73,22 @@ shards)
     for arm in pair-local pair-proc; do
         probe overbudget --histories 40000 --cases 8 --shards 16 --arms "$arm" \
             --reference "$REFERENCE/full-40000.json" --out "$OUT/overbudget-$arm.json"
+    done
+    ;;
+isolation)
+    # Does one pipeline's failed allocation affect the other? Alternate the
+    # trial with a no-ballast control, in fresh processes each time.
+    for repeat in 1 2 3; do
+        for arm in pair-local pair-proc; do
+            for variant in fill control; do
+                extra=()
+                [[ $variant == control ]] && extra=(--no-fill)
+                echo "--- $arm $variant $repeat $(date +%T)"
+                probe overbudget --histories 40000 --cases 8 --shards 16 --arms "$arm" \
+                    "${extra[@]}" --reference "$REFERENCE/full-40000.json" \
+                    --out "$OUT/$arm-$variant-$repeat.json" || echo "driver failed rc=$?"
+            done
+        done
     done
     ;;
 *)
