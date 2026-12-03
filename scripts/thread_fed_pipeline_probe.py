@@ -15,6 +15,7 @@ owner are identical in every arm:
     in a copy of the submitting context, sets one Numba thread and pins the
     transport core with ``realization.core_pin_override`` (the per-context
     form of ``_worker_init``'s environment pin). Scoring stays on the driver.
+    Unlike the process arms, threads transport on the driver's array backend.
 
 Every task records its CPU transport interval and resolved core; the driver
 records handoff (transport end to driver receipt: pickling, the pipe and
@@ -151,14 +152,14 @@ def thread_transport(fn, fail_seed, pin, case, *args, **kwargs):
         return timed_transport(fn, fail_seed, case, *args, **kwargs)
 
 
-def probe_worker_init():
+def probe_worker_init(*initargs):
     """``_worker_init`` plus a timed result pickler."""
     global _PROCESS_WORKER
     import psutil
 
     from pyrite.montecarlo._worker_bootstrap import _worker_init
 
-    _worker_init()
+    _worker_init(*initargs)
     _PROCESS_WORKER = True
     process = psutil.Process()
 
@@ -207,10 +208,13 @@ def inherited_pin():
 
 
 def new_process_pool(workers):
-    from pyrite.montecarlo.runner import _process_pool_kwargs
+    from pyrite.montecarlo.runner import _process_pool_kwargs, _transport_worker_initargs
 
     return _REAL_PROCESS_POOL(
-        max_workers=workers, initializer=probe_worker_init, **_process_pool_kwargs()
+        max_workers=workers,
+        initializer=probe_worker_init,
+        initargs=_transport_worker_initargs(),
+        **_process_pool_kwargs(),
     )
 
 

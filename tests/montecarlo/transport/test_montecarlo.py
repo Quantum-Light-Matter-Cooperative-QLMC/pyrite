@@ -544,7 +544,7 @@ def test_run_cases_engine_auto_uses_cpu_pool_when_no_gpu(monkeypatch):
 
     assert [r["name"] for r in results] == ["c0", "c1", "c2"]
     assert _SyncProcessPoolExecutor.captured["initializer"] is runner._worker_init
-    assert _SyncProcessPoolExecutor.captured["initargs"] == (False,)
+    assert _SyncProcessPoolExecutor.captured["initargs"] == (False, None)
 
 
 def test_run_cases_nsys_uses_spawn_processes(monkeypatch):
@@ -579,7 +579,7 @@ def test_run_cases_engine_cpu_forces_cpu_pool_when_gpu_present(monkeypatch):
 
     assert [r["name"] for r in results] == ["c0", "c1", "c2"]
     assert _SyncProcessPoolExecutor.captured["initializer"] is runner._worker_init
-    assert _SyncProcessPoolExecutor.captured["initargs"] == (True,)
+    assert _SyncProcessPoolExecutor.captured["initargs"] == (True, None)
 
 
 def test_run_cases_engine_gpu_errors_when_accelerator_unavailable(monkeypatch):
