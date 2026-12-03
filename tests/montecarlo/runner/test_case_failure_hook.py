@@ -161,3 +161,22 @@ def test_process_pipeline_releases_first_payload_after_lazy_device_import(tmp_pa
 
     runner.run_cases(CASES, progress=False, callback=delivered)
     assert len(payloads) == len(CASES)
+
+
+def test_process_pipeline_warns_on_lazy_device_import_failure(tmp_path, monkeypatch):
+    # The default pipeline must not refuse a run whose scoring never touches cupyx.
+    source = tmp_path / "cupyx.py"
+    source.write_text("raise RuntimeError('broken optional import')\n")
+    spec = importlib.util.spec_from_file_location("cupyx", source)
+    loader = importlib.util.LazyLoader(spec.loader)
+    spec.loader = loader
+    module = importlib.util.module_from_spec(spec)
+    loader.exec_module(module)
+    monkeypatch.setitem(sys.modules, "cupyx", module)
+    _branch(monkeypatch, "pipeline-spectrum")
+    monkeypatch.setattr(
+        scheduling, "_spectrum_with_recovery", lambda case, tp, **_kw: {"name": case["name"]}
+    )
+    with pytest.warns(RuntimeWarning, match="broken optional import"):
+        out = runner.run_cases(CASES, progress=False)
+    assert len(out) == len(CASES)

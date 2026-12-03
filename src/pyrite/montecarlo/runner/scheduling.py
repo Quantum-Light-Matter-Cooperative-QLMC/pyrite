@@ -814,12 +814,12 @@ class _CaseRun:
         prefetch = 1 if bounded else _gpu_pipeline_prefetch(nw, n)
         if self.stop_requested():
             return self.results
-        _complete_lazy_device_imports()
         # Transport-only workers select the CPU backend before importing the
         # runner: auto selection queries the device (#1644), and each worker then
         # held a context on the driver's card and ran BremsLib hard-radiative
         # completion there. They now match CPU-backend transport, so a serial run
         # on a device backend can differ at float32 rounding (#1647).
+        _complete_lazy_device_imports(strict=False)
         with ProcessPoolExecutor(
             max_workers=nw,
             initializer=_worker_init,
