@@ -162,9 +162,22 @@ zero support, bitwise replay.
 | control | 1.239 (1.231–1.268) | 1.262 (1.254–1.274) |
 | fp32_chain, weights converted once (#1635) | 1.264 (1.250–1.289) | 1.280 (1.272–1.308) |
 
+SLURM 17188 isolates one more exact change. Band kernels walk the reduced-energy
+bracket forward from the previous node's interval instead of running a fresh
+binary search: the band visits nodes in ascending order, so the reduced energy
+never decreases. Against `944b9f0a206f`, band speeds up 1.029 (1.023–1.040) with
+bitwise-identical output, about 1.18× over `main` in total.
+
+ncu (SLURM 17175–17179, 10 launches) attributes the gain to FP64 work: executed
+FP64 instructions fall from 1.98e10 to 1.54e10 (band) and from 2.31e10 to
+1.54e10 (spectrum). The FP64 pipe stays about 86% busy. Control now executes the
+same FP64 instructions as production.
+
 Within the new code (`--phase profile`), control is at parity with production
 (1.010 band, 1.016 spectrum). FP32 storage (0.959, 0.970) and the FP32 chain
-(0.953, 0.942) still lose, even after converting each weight once.
+(0.953, 0.942) still lose, even after converting each weight once. The chain cuts
+FP64 instructions 6% below production, but it still executes 1.1e9
+conversions, against 1.5e9 before #1635.
 Recommendation 3 is therefore closed: the `p0_cells` trials were removed in
 #1635. Above, `fp32_storage` and `fp32_chain` refer to those removed trials.
 `p0_inv_t` is now part of the reciprocal production route. `depth_32` remains
