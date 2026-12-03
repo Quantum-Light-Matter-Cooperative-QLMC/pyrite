@@ -24,7 +24,7 @@ export NUMBA_THREADING_LAYER=threadsafe NUMBA_NUM_THREADS=1 OMP_NUM_THREADS=1
 export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 pyrite_gpu_sync
 
-probe() { pixi run --as-is -e "$PYRITE_PIXI_ENV" python scripts/independent_pipeline_probe.py "$@"; }
+probe() { pixi run --as-is -e "$PYRITE_PIXI_ENV" python checks/independent_pipeline_probe.py "$@"; }
 
 echo "mode=$MODE job=$SLURM_JOB_ID host=$(hostname) deployment=$DEPLOYMENT"
 squeue -w "$(hostname)" -o "%i %j %T %b %C %m"
@@ -37,7 +37,7 @@ preflight)
     echo "--- one-shard step"
     srun --exact -n 1 -c 2 --mem=4G --gres=shard:radeon8060s:1 \
         pixi run --as-is -e "$PYRITE_PIXI_ENV" \
-        python scripts/independent_pipeline_probe.py limits --allocate-mib 2048
+        python checks/independent_pipeline_probe.py limits --allocate-mib 2048
     echo "--- two-shard job allocation"
     probe limits --allocate-mib 3072
     ;;
@@ -49,7 +49,7 @@ full)
 shards)
     srun --exact -n 1 -c 4 --mem=10G --gres=shard:radeon8060s:16 \
         pixi run --as-is -e "$PYRITE_PIXI_ENV" \
-        python scripts/independent_pipeline_probe.py limits >"$OUT/limits.json"
+        python checks/independent_pipeline_probe.py limits >"$OUT/limits.json"
     for size in "1024 16" "40000 8"; do
         read -r histories cases <<<"$size"
         probe bench --histories "$histories" --cases "$cases" --samples 6 --shards 16 \

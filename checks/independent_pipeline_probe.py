@@ -31,7 +31,7 @@ also digest the transport payload at receipt, which is too costly to time.
 the other pipeline keeps scoring. ``limits`` prints the device and cgroup
 limits seen by this process.
 
-    python scripts/independent_pipeline_probe.py bench --histories 1024 \\
+    python checks/independent_pipeline_probe.py bench --histories 1024 \\
         --cases 16 --samples 6 --out report.json [--shards 16]
 
 Cases are the #1602 HOPG fixture (``checks/streamed_scoring_memory.py``, 30 keV,
