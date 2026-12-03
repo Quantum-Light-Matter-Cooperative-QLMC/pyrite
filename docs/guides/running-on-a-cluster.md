@@ -174,7 +174,10 @@ on its compute node, and `pyrite remote sync` ships your local tables.
    Each job installs the target's pixi environment: by default the GPU
    vendor's (`nvidia` or `amd`), which already carries the Dask and
    optimization extras. `--environment NAME` selects another environment
-   from the workspace's `[tool.pixi.environments]`.
+   from the workspace's `[tool.pixi.environments]`. A CPU-only partition takes
+   `--gpu-vendor none`: its jobs request no GPU (`--gres` is omitted), run on the CPU
+   backend and install `runtime-cpu`. `none` refuses a GPU `--gres`, and
+   GPU-only options (`--nsys`, `performance capture --remote`) fail with a usage error.
 
    Simulations always run as `sbatch` jobs. Sync, job status, logs and stop
    are file and scheduler operations on the login node. `pull`, `remote gc`

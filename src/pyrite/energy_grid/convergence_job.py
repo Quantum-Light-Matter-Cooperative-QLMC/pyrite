@@ -443,6 +443,7 @@ def start_precision(args: argparse.Namespace) -> str:
     from ..remote.scripts import _pixi_install_block
     from .job import _validate_remote_output_name
 
+    remote.config.require_gpu_target("the line-grid precision job")
     _validate_remote_output_name(args.json_out)
     if not args.material.isalnum():
         raise SystemExit("--material must be a catalog key of letters and digits")
@@ -493,6 +494,7 @@ def start_bandwidth(args: argparse.Namespace) -> str:
     from ..remote.scripts import _pixi_install_block
     from .job import _validate_remote_output_name
 
+    remote.config.require_gpu_target("the line-grid bandwidth job")
     _validate_remote_output_name(args.json_out)
     mem = args.mem_per_cpu
     if mem is not None and (not mem[:-1].isdigit() or mem[-1] not in "KMGTP"):
