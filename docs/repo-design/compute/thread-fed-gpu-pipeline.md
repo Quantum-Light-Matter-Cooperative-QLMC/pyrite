@@ -35,6 +35,26 @@ serialization/deserialization. Overlapping intervals are not additive wall
 time. PSS is not a hard allocator limit. No speed, memory or thread-safety
 claim follows for smaller cases, different physics or other devices.
 
+The private integration route was measured separately on an RTX 5080 at
+`964ea8e792fb` (job 17109). Each of the four case/worker combinations above
+used matched depths of four and six for two and four workers, respectively.
+Fresh and warmed process controls, reversed passes and six steady batches
+per arm gave bitwise payload and spectrum parity. At 40,000 histories,
+thread-fed wall time fell 25.1–30.5% versus warmed processes across both
+orders. Sampled peak PSS fell 13.9–30.4%. At 1,024 histories, wall time
+increased 68.1–107.4% despite a 32.8–49.8% reduction in sampled peak PSS.
+The CUDA evidence supports continuing qualification for the large HOPG
+fixture. All four small cases miss the proposed wall-time threshold.
+
+A separate CUDA trace at the same revision (job 17158) recorded 79 Numba
+compile events in transport workers with an empty disk cache. In a fresh
+interpreter using the populated cache, workers compiled zero signatures and
+still installed the transport adapter overload with three read-only array
+arguments. The two batches matched bit for bit. Warm the actual dispatcher
+in the same process before a production run measures resident memory. Verify
+both zero worker compile events and zero worker overload installations after
+that warm-up.
+
 ## Current contracts and insertion point
 
 The owning layer is `montecarlo.runner`, not a new distributed executor.
