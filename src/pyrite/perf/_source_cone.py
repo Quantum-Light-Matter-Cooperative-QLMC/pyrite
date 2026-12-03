@@ -76,7 +76,9 @@ def _accumulate_source_tiles(state, table, rules, weights, ids, outputs, plasma,
             nodes = energies[tile]
             cells = evaluate_bremslib(table, state, nodes)
             if plasma:
-                cells *= dielectric_scoring_factor(state.incident_energy_keV, nodes, plasma)
+                cells *= dielectric_scoring_factor(
+                    state.incident_energy_keV, nodes, plasma, array_module=np
+                )
             count += cells @ quadrature[tile]
             energy += cells @ (nodes * quadrature[tile])
         np.add.at(outputs["source_photons"][:, col], ids, weights * count)
@@ -104,7 +106,7 @@ def score_source_cone(
     plasma = _scoring_plasma_eV(segments, {"composition": comp})
     ids, rows, length, energy = prepare_brem_rows(segments, segments["Ne"], xp=np, real=np.float64)
     directions = np.asarray(segments["v_hat"])
-    staged, _ = stage_bremslib_elements(comp, tables, energy, strict=bool(plasma))
+    staged, _ = stage_bremslib_elements(comp, tables, energy, strict=bool(plasma), array_module=np)
     for element, density in comp:
         table = staged[element]
         # Bound the temporary incident-row gathers of the angular DDCS tables.

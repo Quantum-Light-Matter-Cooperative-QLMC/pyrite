@@ -594,6 +594,16 @@ polar angle and splits the integral at cone tangencies and BremsLib angular
 knots. The angular order then sets Gauss nodes per C angular panel. D retains
 its detector-frame ray quadrature and the two arms share the same energy rule.
 
+Use `--escape-angle-tile 8` to batch D across up to eight rays per packet.
+On CPU this runs a portable comparison route. On CUDA, run with
+`PYRITE_MC_BACKEND=cuda PYRITE_FP64=1` and select both the electron-relative
+source and the escape angle tile. The fused band kernel scores the prepared
+ray pieces and the ordered primary reduction holds count and energy sums on
+device until the end of each capture shard. The geometry and EPDL lookups run
+on the host. CUDA out-of-memory errors identify the effective ray, photon
+and row tile sizes. CUDA timing and parity qualification are separate from
+this accuracy study.
+
 ## ELSEPA regeneration preparation (#1041)
 
 `elsepa-refinement-plan-v1.json` retains the exact nine L1/L2/L3 requests for

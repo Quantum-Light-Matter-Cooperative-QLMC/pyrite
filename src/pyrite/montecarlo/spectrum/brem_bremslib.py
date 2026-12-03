@@ -369,7 +369,7 @@ def _warn_bremslib_out_of_range(
         )
 
 
-def stage_bremslib_elements(comp, tables, seg_E_keV, *, strict=False):
+def stage_bremslib_elements(comp, tables, seg_E_keV, *, strict=False, array_module=None):
     """Stage each composition element's table and whether it covers ``seg_E_keV``.
 
     An element without a table, or a table not covering every segment energy,
@@ -394,7 +394,7 @@ def stage_bremslib_elements(comp, tables, seg_E_keV, *, strict=False):
                 if strict:
                     raise ValueError("dielectric-coupled BremsLib scorer cannot fall back to EEDL")
             _warn_bremslib_out_of_range(table, stacklevel=3, element=element, energies=seg_E_keV)
-            staged[element] = stage_bremslib_table(table)
+            staged[element] = stage_bremslib_table(table, array_module=array_module)
             covers[element] = covered
     return staged, covers
 
@@ -409,7 +409,7 @@ def dielectric_scoring_plasma(plasma_eV, cross_section_model) -> float:
     return plasma
 
 
-def dielectric_scoring_factor(T_keV, photon_eV, plasma_eV):
+def dielectric_scoring_factor(T_keV, photon_eV, plasma_eV, *, array_module=None):
     """Ter--Mikaelian ``k**2/(k**2 + (gamma*Ep)**2)`` on a (segment, photon) grid.
 
     The factor is isotropic at fixed ``(T, k)``, so it scales the DDCS without
@@ -418,8 +418,9 @@ def dielectric_scoring_factor(T_keV, photon_eV, plasma_eV):
 
     Validation: dielectric-suppression
     """
+    module = xp if array_module is None else array_module
     scale = (1.0 + T_keV[:, None] * 1e3 / _ELECTRON_REST_EV) * plasma_eV
-    return xp.square(photon_eV[None, :] / xp.hypot(photon_eV[None, :], scale))
+    return module.square(photon_eV[None, :] / module.hypot(photon_eV[None, :], scale))
 
 
 def resolve_auto_model(segments, comp, bremslib_tables):

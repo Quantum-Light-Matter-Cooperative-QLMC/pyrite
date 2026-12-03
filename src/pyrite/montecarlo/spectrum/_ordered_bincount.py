@@ -74,6 +74,13 @@ def _route(xp, index, n_bins, route):
     return "host" if longest * _DEVICE_TO_HOST_CHAIN_RATIO > index.size else "device"
 
 
+def _sum_prepared_bins(xp, weights, order, bounds):
+    """Apply a prevalidated ordered gather and bin-run plan on device."""
+    out = xp.empty(bounds.size - 1, dtype=xp.float64)
+    _kernel(xp)(bounds, weights[order], out)
+    return out
+
+
 def ordered_bincount(index, weights, minlength=0, *, route=None):
     """``np.bincount(index, weights, minlength)`` summed in input order.
 
@@ -109,6 +116,4 @@ def ordered_bincount(index, weights, minlength=0, *, route=None):
     with phase("ordered_bincount.device_sum", kernel="pyrite_ordered_bincount"):
         order = xp.argsort(index, kind="stable").astype(xp.int64, copy=False)
         bounds = xp.searchsorted(index[order], xp.arange(n_bins + 1, dtype=xp.int64), side="left")
-        out = xp.empty(n_bins, dtype=xp.float64)
-        _kernel(xp)(bounds.astype(xp.int64, copy=False), weights[order], out)
-    return out
+        return _sum_prepared_bins(xp, weights, order, bounds.astype(xp.int64, copy=False))

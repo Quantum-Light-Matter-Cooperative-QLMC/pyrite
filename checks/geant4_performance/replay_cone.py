@@ -116,7 +116,9 @@ def spectral_replay(root, index, tables, settings, max_score_bytes):
 
 def spectral_settings(parser, args):
     options = (args.bin_edges, args.half_angle_deg, args.angular_order, args.energy_order)
-    if all(option is None for option in options) and args.source_angular_frame is None:
+    if all(
+        option is None for option in (*options, args.source_angular_frame, args.escape_angle_tile)
+    ):
         return None
     if args.audit_only or any(option is None for option in options):
         parser.error("spectral replay requires all four bin edge, angle and order options")
@@ -137,6 +139,7 @@ def spectral_settings(parser, args):
         photon_tile=args.photon_tile,
         chunk=args.chunk,
         source_angular_frame=args.source_angular_frame or "lab",
+        escape_angle_tile=args.escape_angle_tile,
     )
 
 
@@ -162,6 +165,9 @@ def main():
         "--source-angular-frame",
         choices=["lab", "electron-relative"],
         help="source C angular rule for spectral replay (default: lab)",
+    )
+    parser.add_argument(
+        "--escape-angle-tile", type=int, help="rays per bounded D packet for spectral replay"
     )
     args = parser.parse_args()
     spectral = spectral_settings(parser, args)

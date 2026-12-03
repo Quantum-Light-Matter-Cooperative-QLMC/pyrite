@@ -157,6 +157,7 @@ def replay_cone_spectrum(
     photon_tile: int,
     chunk: int,
     source_angular_frame: Literal["lab", "electron-relative"] = "lab",
+    escape_angle_tile: int | None = None,
 ) -> dict[str, NDArray[np.float64]]:
     """Score C/D cone spectra on the same captured single-slab rows.
 
@@ -166,18 +167,27 @@ def replay_cone_spectrum(
     controls Gauss nodes per panel independently of the number of rays.
     The optional electron-relative C route integrates azimuthal acceptance first.
     D uses the lab-frame quadrature to retain each ray's survival.
+    An escape angle tile selects bounded D batching, with fused band scoring on CUDA.
     """
     from pyrite._backend import BACKEND, REAL
     from pyrite._physics_fallback import collect_physics_fallbacks
     from pyrite.montecarlo.spectrum._escape_pruning import suspend_escape_pruning
     from pyrite.montecarlo.spectrum.brem_events import mc_coupled_brem_spectrum
 
+    from ._escape_cone import score_escape_cone
     from ._source_cone import score_source_cone
 
-    if BACKEND.name != "cpu" or np.dtype(REAL) != np.dtype(np.float64):
-        raise ValueError("spectral replay requires the FP64 CPU backend")
+    cuda_batch = (
+        BACKEND.name == "cuda"
+        and source_angular_frame == "electron-relative"
+        and escape_angle_tile is not None
+    )
+    if np.dtype(REAL) != np.dtype(np.float64) or (BACKEND.name != "cpu" and not cuda_batch):
+        raise ValueError("spectral replay needs FP64 CPU or CUDA with both batched routes")
     if min(angular_order, energy_order, photon_tile, chunk) < 1:
         raise ValueError("replay orders and tile sizes must be positive")
+    if escape_angle_tile is not None and escape_angle_tile < 1:
+        raise ValueError("escape angle tile size must be positive")
     if not math.isfinite(energy_keV) or energy_keV <= 0 or not math.isfinite(center_deg):
         raise ValueError("invalid incident energy or cone axis")
     if source_angular_frame not in ("lab", "electron-relative"):
@@ -221,15 +231,29 @@ def replay_cone_spectrum(
                 (angular_order, photon_tile, chunk),
             )
             absorbers.pop("source")
-        _score_lab_cone(
-            point_score,
-            scores,
-            absorbers,
-            directions,
-            solid_angles,
-            rules,
-            photon_tile,
-        )
+        if escape_angle_tile is not None:
+            score_escape_cone(
+                segments,
+                comp,
+                bremslib_tables,
+                cutoff_eV,
+                absorbers.pop("escape"),
+                directions,
+                solid_angles,
+                rules,
+                scores,
+                (escape_angle_tile, photon_tile, chunk),
+            )
+        if absorbers:
+            _score_lab_cone(
+                point_score,
+                scores,
+                absorbers,
+                directions,
+                solid_angles,
+                rules,
+                photon_tile,
+            )
     return scores
 
 

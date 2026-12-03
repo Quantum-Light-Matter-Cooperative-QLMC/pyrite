@@ -171,10 +171,10 @@ def test_replay_with_bremslib_and_epdl_is_invariant_to_energy_tiles():
     table = prepare_bremslib_table(synthetic_bremslib_arrays(), atomic_number=74)
     rows = segments() | dict(
         E_keV=np.array([120.0, 80.0, 65.0, 50.0, 100.0]),
-        L_ang=np.array([10.0, 1.0, 0.5, 0.0, 1.0]),
-        r_mid=np.array([[0.0, 0.0, 50_000.0]] * 5),
+        L_ang=np.array([10_000.0, 1.0, 0.5, 0.0, 1.0]),
+        r_mid=np.array([[20_700.0, 0.0, 50_000.0]] + [[0.0, 0.0, 50_000.0]] * 4),
         v_hat=np.array([[0.0, 0.0, 1.0]] * 5),
-        crystal_width_ang=1e7,
+        crystal_width_ang=8e4,
         crystal_height_ang=1e7,
         radiative={
             "model": "bremslib-soft-hard",
@@ -196,8 +196,12 @@ def test_replay_with_bremslib_and_epdl_is_invariant_to_energy_tiles():
     assert any(65 < edge < 72 for edge in detector_scoring.absorption_edges_keV([("W", 0.0631)]))
     reference = detector_scoring.replay_cone_spectrum(rows, **kwargs, photon_tile=128)
     tiled = detector_scoring.replay_cone_spectrum(rows, **kwargs, photon_tile=1)
+    batched = detector_scoring.replay_cone_spectrum(
+        rows, **kwargs, photon_tile=1, escape_angle_tile=2
+    )
     for name in reference:
         np.testing.assert_allclose(tiled[name], reference[name], rtol=1e-13, atol=0.0)
+        np.testing.assert_allclose(batched[name], reference[name], rtol=1e-13, atol=0.0)
         assert np.all(tiled[name][1, :] == 0.0)
         assert np.all(tiled[name][:, -1] == 0.0)
     assert 0 < tiled["escape_photons"][0, 0] < tiled["source_photons"][0, 0]

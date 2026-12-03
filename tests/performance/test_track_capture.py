@@ -198,6 +198,7 @@ def test_spectral_replay_command_preserves_paired_bins_and_legacy_capture(tmp_pa
         assert settings["half_angle_deg"] == 30
         assert settings["angular_order"] == 4 and settings["energy_order"] == 2
         assert settings["source_angular_frame"] == "electron-relative"
+        assert settings["escape_angle_tile"] == 3
         assert settings["bin_edges_eV"] == [1000, 10000, 100000]
         photons = np.outer(np.bincount(rows["elec_id"], minlength=rows["Ne"]), [1.0, 2.0])
         return dict(
@@ -226,6 +227,8 @@ def test_spectral_replay_command_preserves_paired_bins_and_legacy_capture(tmp_pa
         "2",
         "--source-angular-frame",
         "electron-relative",
+        "--escape-angle-tile",
+        "3",
     ]
     monkeypatch.setattr(sys, "argv", argv + ["--max-score-bytes", "1"])
     with pytest.raises(ValueError, match="score storage exceeds byte ceiling"):
