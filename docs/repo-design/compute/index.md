@@ -32,6 +32,7 @@ slow-test-audit
 concurrent-case-audit
 phase-retention
 transport-precision-experiment
+bremslib-precision-profile
 physics-adapter-overhead
 cxr-launch-benchmarks
 continuum-grid-benchmarks

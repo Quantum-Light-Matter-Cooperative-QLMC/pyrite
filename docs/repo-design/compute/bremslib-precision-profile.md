@@ -1,0 +1,139 @@
+# Fused BremsLib precision-variant profile
+
+Nsight measurements of the experimental fused BremsLib scoring variants for
+[issue #1625](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1625),
+2026-12-02. These results are evidence only: no production default, precision
+policy, physics model or `*_MODEL` marker changed. Every variant is CUDA-only
+and remains opt-in through `fp64_fused_trial`.
+
+**Result:** the fused kernel is limited by FP64 pipe throughput (about 86% active
+in every arm). Its time tracks the number of executed FP64 instructions. The
+specialized FP64 band control is slower because it repeats a row-invariant
+FP64 division for every photon node. The FP32 DDCS variants are slower because
+their FP32↔FP64 conversions add more FP64-pipe work than they remove.
+
+## Protocol
+
+- **Workload:** frozen tungsten trajectory, 1 MeV electrons, 1 mm (10⁷ Å),
+  16 primaries, seed 11, tilt 10°, azimuth 100°; about 318,000 segments and 3,814
+  photon nodes. Spectrum and per-primary band estimators. Transport runs once
+  per process (`checks/fp64_launch_geometry_1575.py`).
+- **Code and hardware:** deployment `4419bfa07757` (branch
+  `perf-mixed-bremslib-attenuation`) on qlmc-king, RTX 5080. Driver 610.47,
+  CUDA runtime 13.4, NVRTC 13.5, CuPy 14.2.0. Nsight Systems 2025.6.3,
+  Nsight Compute 2026.1.1. Clocks were not pinned.
+- **Uninstrumented speedups:** SLURM 17159.
+  `checks/brem_mixed_precision.py --phase profile` runs seven alternating
+  reference/candidate pairs per arm in one process.
+- **Phase attribution:** SLURM 17159. `checks/brem_variant_profile_1625.py phases`
+  runs one arm per process with NVTX and event timers on the `brems.*` ranges.
+- **Profiler captures:** SLURM 17160–17171, one arm per job.
+  `pyrite-dev performance capture` runs nsys over three warmed scores in a
+  `cudaProfilerStart/Stop` window, ncu over 10 launches of the arm's scoring
+  kernel, plus a line-info build and NVML telemetry. Every capture passed
+  verification.
+- **Numerics:** the reference is scored before the window in every process.
+  All 24 profiled processes matched the original FP64 scorer at
+  `rtol=1e-5`, with equal zero support, bitwise same-route replay and
+  bitwise-identical scores inside the window. The specialized control is
+  bitwise equal to the original.
+
+Raw evidence (`.nsys-rep`, `.ncu-rep`, per-instruction SASS, JSON and logs with
+`SHA256SUMS.all`) is in `~/dev/pyrite-benches/issue-1625-brem-variant-profile/`.
+Profiled durations are diagnostic only. Speedups come from the uninstrumented
+pairs.
+
+## Arms and measurements
+
+| Arm | Trial flags | Band speedup | Spectrum speedup |
+| --- | --- | --- | --- |
+| original | production FP64 fused scorer | 1 | 1 |
+| control | `p0_control` (specialized FP64) | 0.933 (0.901–0.938) | 1.006 (0.992–1.010) |
+| fp32_storage | `p0_cells=1` | 0.900 (0.890–0.918) | 0.971 (0.946–0.984) |
+| fp32_chain | `p0_cells=2` | 0.857 (0.840–0.870) | 0.929 (0.899–0.945) |
+| inv_t | `p0_inv_t` | 1.029 (1.019–1.050) | 1.042 (1.028–1.057) |
+| depth32_inv | `p0_attenuation`, `p0_inv_t`, `p0_depth_limit=32` | 1.120 (1.110–1.145) | 1.089 (1.069–1.111) |
+
+Speedup is reference time divided by candidate time: the median and range of
+seven pairs. Reference scores take about 0.51 s (band) and 0.55 s (spectrum).
+
+Hardware counters per scoring-kernel launch (ncu, mean over 10 launches), with
+FP64 counts summed over those launches:
+
+| Band kernel | FP64 add+mul+fma | Conversions | ncu ms | Occupancy | FP64 pipe | Registers |
+| --- | --- | --- | --- | --- | --- | --- |
+| original | 19.83e9 | 0.002e9 | 62.9 | 63.0% | 86.3% | 64 |
+| control | 22.47e9 | 0.002e9 | 70.3 | 63.1% | 86.3% | 64 |
+| fp32_storage | 22.47e9 | 0.88e9 | 72.9 | 63.1% | 86.1% | 64 |
+| fp32_chain | 21.80e9 | 1.55e9 | 76.4 | 63.1% | 85.8% | 64 |
+| inv_t | 18.28e9 | 0.002e9 | 60.4 | 63.0% | 85.8% | 64 |
+| depth32_inv | 16.19e9 | 0.05e9 | 52.7 | 56.1% | 85.8% | 72 |
+
+| Spectrum kernel | FP64 add+mul+fma | Conversions | ncu ms | Occupancy | FP64 pipe | Registers |
+| --- | --- | --- | --- | --- | --- | --- |
+| original | 23.12e9 | 0 | 70.8 | 73.3% | 86.3% | 56 |
+| control | 23.12e9 | 0 | 70.8 | 65.6% | 86.3% | 64 |
+| fp32_storage | 23.12e9 | 0.88e9 | 73.1 | 65.6% | 86.2% | 64 |
+| fp32_chain | 22.46e9 | 1.54e9 | 76.8 | 65.6% | 85.9% | 64 |
+| inv_t | 21.58e9 | 0 | 68.3 | 65.6% | 86.0% | 62 |
+| depth32_inv | 19.73e9 | 0.05e9 | 61.6 | 73.8% | 85.9% | 56 |
+
+No arm uses local memory (zero local loads and stores). Branch uniformity is
+98–99% in every arm. DRAM throughput stays below 0.1% of peak. The CPU submit
+time of a scoring kernel is about 0.1 ms. In the phase timers, the scoring
+kernel accounts for 97–99% of device time in every arm.
+
+## Band-control gap
+
+The original and control kernels have the same C++ arithmetic for each cell.
+Per-line SASS attribution from the line-info builds shows that control executes
+`scale = (1 + T·1000/510998.95)·plasma` once per (row, node) cell: 2.34e9 FP64
+instructions per 10 launches, including one full FP64 division. In the original
+`fp64_band`, the compiler hoists that row-invariant expression out of the
+photon-node loop. This accounts for about 71% of control's extra 3.28e9 FP64
+instructions. An extra multiply on the return line accounts for most of the
+rest. The opcode histograms differ by about one FP64 division sequence per cell:
+7 DFMA, 3 DMUL, 2 DADD and one FFMA/FSETP slow-path test. Control also performs
+one more generic 64-bit global load per cell: the original reads three of those
+values through `LDG.CONSTANT`, and control reads four through plain `LDG`.
+
+The spectrum kernel iterates rows inside each node, so the expression cannot be
+hoisted in either kernel. Spectrum control therefore executes the same FP64
+instruction counts as the original and runs at parity.
+
+## Hypothesis verdicts
+
+| ID | Hypothesis | Verdict | Evidence |
+| --- | --- | --- | --- |
+| H1 | FP32 interpolation does not cut executed FP64 instructions | Supported | FP64 counts for fp32_storage equal control (22.47e9). fp32_chain removes only 3% (0.67e9), about three DFMA per cell. |
+| H2 | FP32↔FP64 conversions offset the savings | Supported | fp32_chain adds about 6 `F2F.F32.F64`, 6 `DSETP.GEU` and 1 `F2F.F64.F32` per cell, from `(Blend)` casts of FP64 fractions in `blend()`. On this GPU they compete for the FP64 pipe. Kernel time rises 3.7% (storage) and 8.7% (chain) over control. |
+| H3 | DDCS staging or row qualification adds prep overhead | Rejected as primary cause; minor contributor | `brems.p0.stage_cells` takes 2.5 ms and the FP32 gather 3.5 ms GPU per score, against 16–37 ms of extra scoring-kernel time over control (62–83 ms over the original). The 27 exception rows add two `fp64_band` launches per score. The `count_nonzero` eligibility test is a host synchronization. |
+| H4 | Register use lowers occupancy | Rejected | Band arms have equal occupancy at 64 registers. depth32_inv uses 72 registers and reaches only 56% occupancy, yet it is fastest. Spectrum control loses 8 occupancy points with no time change. |
+| H5 | Compiler instructions differ between FP64 original and control | Supported | See [band-control gap](#band-control-gap): the plasma-scale division is not hoisted and runs once per cell. |
+| H6 | FP64 division, exp and dielectric terms dominate | Supported | In original band, the transmission ratio `-expm1(-d)/d` uses 30% of FP64 instructions, `exp` 20%, `k/hypot(k, scale)` 22%, and `k/T` 9%: together 81%. In spectrum, the per-cell plasma-scale division adds another 10%. |
+| H7 | The original benefits from a memory-access or cache pattern that control loses | Rejected | L1 hit rate is 97.5% vs 94.9% and L2 92.5% vs 96.5% (original vs control). DRAM use is about 0.03% of peak. The FP64 pipe is equally saturated in both. |
+| H8 | Mixed attenuation causes warp divergence | Rejected | Branch uniformity is highest in depth32_inv (98.9%). That arm is the fastest. |
+| H9 | Latency or dependency chains limit the kernel, not throughput | Rejected | The FP64 pipe is about 86% active in every arm. Across arms, kernel time scales with FP64 work. Short-scoreboard stalls reflect queueing on the saturated FP64 unit. |
+| H10 | Launch and synchronization overhead explain the regression | Rejected | The control gap is entirely device time. Kernel submit costs about 0.1 ms per launch. The FP32 arms' host synchronization delays submission but does not add device work. |
+
+## Recommendations
+
+Ranked by expected gain. Each item needs its own issue, numerical
+qualification and uninstrumented paired measurement before any production
+change.
+
+1. **Hoist row-invariant terms explicitly in band kernels, and precompute them
+   per row tile for spectrum.** Compute the plasma scale (and `T·1000`) once per
+   row instead of once per cell. Band control should then recover parity with
+   the original. In spectrum, the change removes about 10% of FP64 instructions
+   and keeps the result bitwise equal if the expression is unchanged.
+2. **Keep FP32 attenuation with depth admission plus incident reciprocals
+   (depth32_inv) as the candidate for qualification.** It is the only arm with
+   a substantial gain (1.12× band, 1.09× spectrum) and passes the
+   `rtol=1e-5` screen.
+3. **Rewrite the FP32 DDCS chain to convert each fraction once,** or drop it.
+   As written, it executes about 13 conversion and compare instructions per cell
+   to save three DFMAs. Storage-only FP32 has no upside on an FP64-bound kernel.
+4. **Fold the dielectric factor into a single division,**
+   `ratio² = k²/(k² + scale²)` instead of `k/hypot(k, scale)` squared. This
+   changes rounding and needs numerical qualification.
