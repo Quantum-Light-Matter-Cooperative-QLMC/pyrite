@@ -152,6 +152,17 @@ escaped and removed photons and terminals). The adapter recomputes every
 accumulator from them with `spectral_bin_indices` and refuses on any
 difference or on a capacity overflow. Use it for small N only.
 
+Workload D removes photons through Geant4's Livermore photoelectric, Compton,
+Rayleigh and conversion models on the `G4LEDATA` tables (EMLOW 8.8, EPICS2014
+lineage). PyRITE's escape weight is the EPDL2025 narrow-beam total. The two
+libraries differ, and the audit does not separately identify the
+electron-field pair term in Geant4's conversion model. Channel-level
+differences are reported, not reconciled. Geant4 also replaces the requested
+atomic weight with its natural-isotope value (W: 183.8416 vs 183.84). The
+adapter holds the contract's atom number density, so the effective mass density
+moves by the same relative amount. Both values are recorded under
+`material_deviation`.
+
 Shards are independent processes with their own seed and global primary range
 (`--first-primary`, `--shard-index`). `geant4_spectral.py merge` adds shard
 tallies without raw concatenation. It refuses gaps, overlaps, duplicate shard
