@@ -49,7 +49,7 @@ def _branch(monkeypatch, branch):
     """Route ``run_cases`` onto ``branch`` with ``bad`` failing in the named phase."""
     monkeypatch.setattr(scheduling, "case_runtime_plan", lambda case: {})
     monkeypatch.setattr(scheduling, "_ensure_pool_limit", lambda: None)
-    monkeypatch.setattr(scheduling, "_process_pool_kwargs", lambda: {})
+    monkeypatch.setattr(scheduling, "_process_pool_kwargs", lambda **_: {})
     monkeypatch.setattr("concurrent.futures.ProcessPoolExecutor", _SyncPool)
     gpu = branch != "cpu-pool"
     monkeypatch.setattr(runner._RESOURCE_POLICY, "gpu", gpu)

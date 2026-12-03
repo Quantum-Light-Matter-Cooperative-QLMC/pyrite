@@ -25,8 +25,8 @@ from ..._backend import BACKEND, REAL
 from ..._energy_grid_encoding import decode_energy_grid as decode_energy_grid
 from ..._util.env import env_value
 from .. import spectrum as _spectrum_mod
+from .._worker_bootstrap import CpuBackendSpawnContext, _worker_settings
 from .._worker_bootstrap import _worker_init as _worker_init
-from .._worker_bootstrap import _worker_settings
 from ..case import Case as Case
 from ..case import refuse_axial_channeling as refuse_axial_channeling
 from ..geometry import tilted_geometry as tilted_geometry
@@ -197,7 +197,7 @@ def _nsys_pop():
     cast(Any, nvtx).RangePop()
 
 
-def _process_pool_kwargs():
+def _process_pool_kwargs(*, cpu_backend: bool = False):
     """Never ``fork`` worker pools: the parent may already own an OpenMP/numba thread pool.
 
     Fork after a parallel numba kernel ran (GNU OpenMP threading layer) aborts
@@ -205,9 +205,17 @@ def _process_pool_kwargs():
     surfaces as ``BrokenProcessPool``. Python 3.14 already defaults to
     ``forkserver`` on Linux; select it explicitly so 3.13 matches. Under Nsight
     use exec-based ``spawn`` workers: forkserver can deadlock its injection.
+
+    ``cpu_backend`` pools (workers started with ``force_cpu``) spawn each worker
+    with ``PYRITE_MC_BACKEND=cpu`` already set. The child imports the driver
+    script before the pool initializer runs, and a script that imports the
+    runner at top level would otherwise select, and open, the device there; a
+    forkserver would also open it once in the server (#1651).
     """
     import multiprocessing
 
+    if cpu_backend:
+        return {"mp_context": CpuBackendSpawnContext()}
     if _RESOURCE_POLICY.nsys:
         return {"mp_context": multiprocessing.get_context("spawn")}
     if "forkserver" in multiprocessing.get_all_start_methods():

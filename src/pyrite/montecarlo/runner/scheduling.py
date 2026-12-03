@@ -818,13 +818,15 @@ class _CaseRun:
         # runner: auto selection queries the device (#1644), and each worker then
         # held a context on the driver's card and ran BremsLib hard-radiative
         # completion there. They now match CPU-backend transport, so a serial run
-        # on a device backend can differ at float32 rounding (#1647).
+        # on a device backend can differ at float32 rounding (#1647). They are
+        # spawned with the CPU backend already selected, so a driver script that
+        # imports the runner at top level does not open the device in them (#1651).
         _complete_lazy_device_imports(strict=False)
         with ProcessPoolExecutor(
             max_workers=nw,
             initializer=_worker_init,
             initargs=_transport_worker_initargs(),
-            **_process_pool_kwargs(),
+            **_process_pool_kwargs(cpu_backend=True),
         ) as ex:
             submit = partial(self._submit_transport, ex)
             learned_spec_chunk = None
@@ -926,11 +928,12 @@ class _CaseRun:
         _single_thread_blas()
         from concurrent.futures import ProcessPoolExecutor
 
+        force_cpu = not self.use_gpu and _RESOURCE_POLICY.gpu
         with ProcessPoolExecutor(
             max_workers=max_workers,
             initializer=_worker_init,
-            initargs=(not self.use_gpu and _RESOURCE_POLICY.gpu, None),
-            **_process_pool_kwargs(),
+            initargs=(force_cpu, None),
+            **_process_pool_kwargs(cpu_backend=force_cpu),
         ) as ex:
             pending = {}
 

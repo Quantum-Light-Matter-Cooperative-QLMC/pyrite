@@ -6,7 +6,7 @@ prefetch window, submission order, in-flight limit and the single scoring
 owner are identical in every arm:
 
 ``procs-cold``
-    A fresh ``forkserver`` process pool per batch, as production builds it.
+    A fresh process pool per batch, as production builds it.
 ``procs-warm``
     One process pool warmed before the timed batches and reused by them, so
     the batches exclude pool startup.
@@ -214,7 +214,7 @@ def new_process_pool(workers):
         max_workers=workers,
         initializer=probe_worker_init,
         initargs=_transport_worker_initargs(),
-        **_process_pool_kwargs(),
+        **_process_pool_kwargs(cpu_backend=True),
     )
 
 

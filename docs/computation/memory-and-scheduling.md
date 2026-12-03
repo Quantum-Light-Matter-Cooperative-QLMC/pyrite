@@ -161,6 +161,10 @@ A sweep resolves to one of three topologies.
 
 `gpu-pipeline` : A pool of **transport-only** workers feeding a driver process that owns all device state and runs every spectrum kernel. Its premise is that CPU transport can be hidden behind GPU work, so it needs at least two workers to be worth choosing over `serial`.
 
+### Worker processes and driver scripts
+
+Worker pools never fork the driver. Workers that must stay off the device, the `gpu-pipeline` transport workers and `cpu-pool` workers behind a driver that selected an accelerator, are spawned with `PYRITE_MC_BACKEND=cpu` already set. A spawned worker re-imports the driver script before it runs a case, so a script that imports PyRITE at module top level still gets CPU-backend workers that hold no device memory. Keep the code that starts the sweep under `if __name__ == "__main__":`; the imports may stay at top level. A worker started by a pool built outside `run_cases` that has already selected an accelerator when its initializer runs emits a `RuntimeWarning` naming the backend.
+
 ### Why device transport forces serial
 
 When transport runs on the device, it shares that device with the spectrum kernels. A CPU transport pool cannot overlap those stages. Keeping execution in the driver also avoids additional CUDA contexts and lets spectrum kernels read resident segments without transferring them between processes.

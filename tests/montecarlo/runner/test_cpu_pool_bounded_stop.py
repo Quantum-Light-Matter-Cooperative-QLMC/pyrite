@@ -63,7 +63,7 @@ class _LazyPool:
 def pool(monkeypatch):
     _LazyPool.instances = []
     monkeypatch.setattr(runner._RESOURCE_POLICY, "gpu", False)
-    monkeypatch.setattr(scheduling, "_process_pool_kwargs", lambda: {})
+    monkeypatch.setattr(scheduling, "_process_pool_kwargs", lambda **_: {})
     # The window under test must not shrink with the host's free memory.
     monkeypatch.setattr(scheduling, "_cpu_pool_workers", min)
     monkeypatch.setattr("concurrent.futures.ProcessPoolExecutor", _LazyPool)
