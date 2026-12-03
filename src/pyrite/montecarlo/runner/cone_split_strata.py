@@ -59,6 +59,8 @@ def copy_strata(
             if field in view:
                 view[field] = _take(view[field], rows)
         view.update(extra)
+        # Indexed by copy ID even when rows are filtered to one weight stratum.
+        view["_mosaic_copy_parents"] = parent
         yield float(ladder) * n_copies / int(n_norm), view, n_copies
 
 

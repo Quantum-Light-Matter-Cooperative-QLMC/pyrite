@@ -18,6 +18,7 @@ from typing import Any, Literal
 
 import numpy as np
 
+from .._cone_splitting import cone_split_mosaic_markers
 from .._hard_loss_policy import hard_loss_markers
 from .._numerics import (
     CHANNELING_KEYS,
@@ -411,7 +412,11 @@ def _identity_v1(
             sweep_payload.pop(key, None)
     project_fiber_identity(sweep_payload, sweep)
     project_mosaic_identity(
-        sweep_payload, sweep, crystallography["crystal"], settings.coherent_emission
+        sweep_payload,
+        sweep,
+        crystallography["crystal"],
+        settings.coherent_emission,
+        cone_split=resolved["settings"].get("cone_split") is not None,
     )
     # Same compatibility rule for catalog_profile (Phase 3 decision 2): only
     # join the hashed payload when it diverges from "standard", so every
@@ -649,6 +654,7 @@ def case_content_key(
     )
     payload.update(hard_loss_markers(case.get("inelastic_model")))  # #916
     payload.update(_bin_reduction_markers(case))
+    payload.update(cone_split_mosaic_markers(case))
     payload.update(_structure_factor_identity(_case_crystals(case)))
     payload.update(
         _brem_band_reduction_markers(

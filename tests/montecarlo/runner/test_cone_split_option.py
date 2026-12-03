@@ -26,6 +26,7 @@ from pyrite.montecarlo.runner.adaptive import (
 )
 from pyrite.montecarlo.runner.transport_options import split_transport_kwargs
 from pyrite.montecarlo.transport.cone_split import ConeSplit, history_sums
+from tests.helpers import host_backend_only
 from tests.helpers.chunks import set_chunk_floor
 from tests.montecarlo.runner.test_adaptive_stopping import _case
 
@@ -580,6 +581,158 @@ def test_streamed_split_spectrum_matches_the_retained_path():
         atol = 1e-10 * float(np.max(np.abs(retained[key])))
         np.testing.assert_allclose(streamed[key], retained[key], rtol=1e-12, atol=atol, err_msg=key)
     assert streamed["cone_split"] == retained["cone_split"]
+
+
+def _sampled_mosaic_split(n):
+    from pyrite.detectors import EnergyBins
+
+    return {
+        **_case(n_families=2, energy_bins=EnergyBins(cxr=np.arange(200.0, 3000.0, 40.0))),
+        "elastic_model": "elsepa",
+        "cone_split": POLICY.to_dict(),
+        "Ne": n,
+        "Ne_brem": n,
+        "line_quadrature": "bin-mean",
+        "mosaic_mc_sampling": "history",
+        "mosaic_mc_fwhm_rad": np.deg2rad(3.5),
+        "mosaic_mc_nodes": 2,
+    }
+
+
+def test_sampled_mosaic_split_spectra_are_invariant_to_live_blocking():
+    from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
+    from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
+
+    case = _sampled_mosaic_split(24)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConeSplitLowGainWarning)
+        transport = runner._transport_case(case, transport_core="per-electron")
+        retained = runner._spectrum_case(case, transport)
+        streamed = run_case_streamed(case, 8, transport_core="per-electron")
+
+    split = transport["segs"]["cone_split"]
+    assert np.any(split["parent"] >= 8)
+    assert streamed["cone_split"] == retained["cone_split"]
+    peak = float(np.max(retained["spec"]))
+    assert peak > 0
+    np.testing.assert_allclose(
+        streamed["spec"], retained["spec"], rtol=0.0, atol=FOURIER_RESIDUAL_TOL * peak
+    )
+
+
+def test_sampled_mosaic_split_monitor_is_chunk_invariant():
+    case = _sampled_mosaic_split(48)
+    one = _monitor(case, 48, 48)
+    blocks = _monitor(case, 48, 8)
+    assert without_wall_clock(one) == without_wall_clock(blocks)
+
+
+def _assert_same_streamed_split(actual, reference):
+    assert reference["cone_split"]["copies"] > 0
+    for key in ("cone_split", "n_segments"):
+        assert actual[key] == reference[key]
+    for key in ("spec", "spec_characteristic", "brem", "brem_wide", "E_grid", "E_grid_brem"):
+        np.testing.assert_array_equal(actual[key], reference[key], err_msg=key)
+
+
+@host_backend_only("bitwise restart comparison uses deterministic host reductions")
+@pytest.mark.parametrize(
+    "phase_to_interrupt", ["scoring", pytest.param("stopping", marks=pytest.mark.slow), "grid"]
+)
+def test_sampled_mosaic_split_resumes_a_committed_streamed_prefix(
+    monkeypatch, tmp_path, phase_to_interrupt
+):
+    from pyrite._cxr_grid_policy import resolve_cxr_grid_policy
+    from pyrite.montecarlo.runner import block_transport, cxr_grid
+    from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
+
+    adaptive = phase_to_interrupt != "scoring"
+    case = _sampled_mosaic_split(24 if adaptive else 16)
+    monkeypatch.delenv("PYRITE_STREAM_CHECKPOINT_DIR", raising=False)
+    if adaptive:
+        case["line_grid_policy"] = resolve_cxr_grid_policy(
+            start_eV=200.0,
+            stop_eV=3700.0,
+            bandwidth_policy="kinematic-ceiling",
+            per_call={"quadrature": "bin-mean", "resolution": "sinc-nyquist"},
+        ).payload()
+        case["adaptive_precision"] = Precision(
+            target_rse=0.5,
+            min_histories=24,
+            max_histories=32,
+            observables=("cxr",),
+            max_history_share=1.0,
+            min_effective_histories=0.0,
+            max_variance_of_variance=1.0,
+            stability_checks=0,
+        ).to_dict()
+        set_chunk_floor(monkeypatch, 8)
+        monkeypatch.setattr(cxr_grid, "_cached_policy_grid", lambda _: None)
+        monkeypatch.setattr(cxr_grid, "store_coordinates", lambda *_: None)
+
+    transport = block_transport.retry_step_budget
+    announce = runner._announce_transport_pass
+    phase = None
+    starts = []
+
+    def announced(name):
+        nonlocal phase
+        phase = name
+        return announce(name)
+
+    def interrupt(*args, start, **kwargs):
+        if phase == phase_to_interrupt:
+            starts.append(start)
+            if starts == [0, 8]:
+                raise InterruptedError("second block interrupted")
+        return transport(*args, start=start, **kwargs)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConeSplitLowGainWarning)
+        reference = run_case_streamed(case, 8, transport_core="per-electron")
+        monkeypatch.setattr(runner, "_announce_transport_pass", announced)
+        monkeypatch.setattr(block_transport, "retry_step_budget", interrupt)
+        with pytest.raises(InterruptedError, match="second block interrupted"):
+            run_case_streamed(case, 8, transport_core="per-electron", checkpoint_dir=tmp_path)
+        assert list(tmp_path.rglob("state.pkl"))
+        resumed = run_case_streamed(case, 8, transport_core="per-electron", checkpoint_dir=tmp_path)
+
+    assert starts == ([0, 8, 8, 16] if adaptive else [0, 8, 8])
+    assert not list(tmp_path.rglob("state.pkl"))
+    _assert_same_streamed_split(resumed, reference)
+    if adaptive:
+        assert resumed["adaptive_sampling"]["stop_reason"] == "converged"
+        assert resumed["adaptive_sampling"]["realized_electrons"] == 24
+        assert without_wall_clock(resumed["adaptive_sampling"]) == without_wall_clock(
+            reference["adaptive_sampling"]
+        )
+
+
+@host_backend_only("bitwise retry comparison uses deterministic host reductions")
+def test_sampled_mosaic_split_retries_a_nonzero_streamed_block(monkeypatch):
+    from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
+    from pyrite.montecarlo.transport import TransportStepLimitError
+
+    case = _sampled_mosaic_split(24)
+    simulate = runner.case_driver.simulate_trajectories
+    attempts = []
+
+    def fail_initial_budget(*args, max_steps, **kwargs):
+        start = kwargs["_electron_start"]
+        attempts.append((start, max_steps))
+        if start == 8 and max_steps == 1000:
+            raise TransportStepLimitError(1, args[1], max_steps)
+        return simulate(*args, max_steps=max_steps, **kwargs)
+
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConeSplitLowGainWarning)
+        reference = run_case_streamed(case, 8, transport_core="per-electron")
+        monkeypatch.setenv("PYRITE_MC_TRANSPORT_INITIAL_MAX_STEPS", "1000")
+        monkeypatch.setattr(runner.case_driver, "simulate_trajectories", fail_initial_budget)
+        retried = run_case_streamed(case, 8, transport_core="per-electron")
+
+    assert attempts == [(0, 1000), (8, 1000), (8, 2000), (16, 1000)]
+    _assert_same_streamed_split(retried, reference)
 
 
 def test_independent_stopping_with_split_matches_fixed_pair_and_batch_means():

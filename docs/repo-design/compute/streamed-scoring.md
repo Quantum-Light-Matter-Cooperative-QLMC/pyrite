@@ -168,13 +168,14 @@ Successful return removes partial state, leaving reusable lock files. These
 private pickle records must stay in trusted storage; they are neither portable
 artifacts nor completed result checkpoints.
 
-Initial support covers fixed reflection sets and analog primary transport,
-including adaptive policy-grid full-fiber runs. Automatic reflection selection,
-roulette, cascades, adaptive single-pass explicit-grid scoring, and grid paths
-requiring individual lines are refused with restart enabled. Without a restart
-directory, existing routes retain their behavior. Regression tests interrupt
-the monitored, grid and scoring passes and compare resumed spectra bit for bit
-with an uninterrupted CPU fiber run.
+Restart supports fixed reflection sets, including cone-split sampled mosaic
+and adaptive policy-grid full-fiber runs. With cone splitting, restart restores
+the committed copy tallies. Remaining draws are regenerated from the seed and
+global primary ID. Automatic reflection selection, line-scoring roulette,
+cascades, adaptive single-pass explicit-grid scoring, and grid paths requiring
+individual lines are refused with restart enabled. CPU regression tests
+interrupt the stopping, grid and scoring passes and compare resumed spectra
+bit for bit with uninterrupted runs.
 
 - **Line slices (#1527).** Transport blocks are sized by their rows, but a
   block's line population can be far larger: a full-fiber HOPG case holds

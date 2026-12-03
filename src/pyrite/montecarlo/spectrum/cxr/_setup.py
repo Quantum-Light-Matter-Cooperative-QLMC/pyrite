@@ -1069,7 +1069,9 @@ def _prepare_spectrum(request):
     # incoherently below (docs/physics/materials/crystal-mosaicity.md route 2).
     # Or, under ``mosaic_sampling="history"``, one crystallite per history:
     # K = mosaic_nodes draws, weight 1/K each. Validation: mosaic-mc-sampled
-    mosaic_quad, mosaic_sampled = mosaic_orientations(request, _to_cpu(seg_elec_id))
+    mosaic_quad, mosaic_sampled = mosaic_orientations(
+        request, _to_cpu(seg_elec_id), copy_parents=segments.get("_mosaic_copy_parents")
+    )
 
     # Finite transverse dimensions make the escape distance a nearest-face
     # query rather than the plain slab path. It is g-independent either way,
