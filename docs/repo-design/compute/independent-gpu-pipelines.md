@@ -111,7 +111,15 @@ the share of wall each producer or scorer was busy.
 
 Median per-case latency at 1,024 histories fell from 0.35–0.45 s to
 0.22–0.24 s. At 40,000 histories with thread handoff it rose, from 1.53–1.59 s
-to 1.64–1.68 s.
+to 1.64–1.68 s; with process handoff it was 1.88–1.93 s for one scorer and
+1.97–2.03 s for two.
+
+In aggregate histories per second, 1,024-history batches ran at about 11,000 to
+14,000 with one scorer and 23,500 to 25,000 with two. At 40,000 histories,
+process handoff gave about 80,000 to 83,000 and thread handoff 94,000 to
+102,000. There the two scorers overlapped for only 0.08 to 0.30 s of a 3.1 to
+3.9 s batch, and mean GPU utilization followed handoff, not scorer count: 38–39%
+with processes and 44–47% with threads.
 
 ## Memory and startup
 
