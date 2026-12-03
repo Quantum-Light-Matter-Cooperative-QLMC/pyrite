@@ -66,6 +66,7 @@ electron-transport
 equal-precision-pilot
 completion-795
 transport-precision-equivalence
+gpu-transport-core
 cheap-numerical-validation
 equal-precision-protocol
 energy-controlled-propagation
