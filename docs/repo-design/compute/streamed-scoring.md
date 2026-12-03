@@ -279,7 +279,9 @@ transport with a block consumer (#1397,
 `runner/streamed_adaptive.py::run_adaptive_streamed`). The stopping monitor
 reads each chunk, and the driver's stop-inside-a-chunk and brem-freeze
 replays (`[start, cut)`) and the energy-range replay run as on the retained
-route. The consumer sees only the chunks the driver keeps, which are the
+route. Since #1461 an analytic beam's tables span its clamped-spread bound
+`E0 (1 + 6 f)` rather than the energies a prefix drew, so energy spread alone
+no longer triggers that replay; it remains for a prefix-dependent cutoff floor. The consumer sees only the chunks the driver keeps, which are the
 realized population. Counter-addressed streams make that the population the
 retained route scores, so the result equals retained adaptive within
 streamed-vs-joined summation order, and `adaptive_sampling` is the same record

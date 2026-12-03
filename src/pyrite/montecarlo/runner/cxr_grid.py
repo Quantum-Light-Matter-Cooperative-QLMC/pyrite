@@ -48,6 +48,7 @@ from ..spectrum.cxr_seeds import (
     local_spacing_seeds,
 )
 from ..spectrum.diagnostics import coherent_fringe_spacing, sinc_feature_spacing
+from ..transport.beam_entry import beam_table_markers
 from ._grid_cache_inputs import (
     _RESOLUTION_INPUT_KEYS,
     _WEIGHT_INPUT_KEYS,
@@ -766,6 +767,7 @@ def _policy_cache_key(payload, case, n_hats, *, observation):
     if "transport_realization" in case:
         inputs["transport_realization"] = dict(case["transport_realization"])
     inputs["backend_dtype"] = np.dtype(REAL).name
+    inputs.update(beam_table_markers(case))  # #1461
     if case.get("cxr_fiber") is not None:
         from ..spectrum.cxr._history_tuning import history_execution_identity
 

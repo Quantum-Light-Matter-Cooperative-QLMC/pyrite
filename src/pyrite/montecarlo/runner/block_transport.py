@@ -35,11 +35,7 @@ from typing import Any
 import numpy as np
 
 from ..._backend import BACKEND
-from ..transport.beam_entry import (
-    bunch_front_delay_ang,
-    face_arrival_delay_ang,
-    initial_energies_keV,
-)
+from ..transport.beam_entry import bunch_front_delay_ang, face_arrival_delay_ang
 from ..transport.beam_prefetch import BeamEntryPrefetch
 from ..transport.kinematics import _sample_bunch_offsets
 from .case_tables import _case_radiative_kwargs
@@ -546,39 +542,20 @@ class _TrackBudget:
         return consume_block
 
 
-_ENERGY_SCAN_CHUNK = 1 << 20
-
-
 def _prefix_max_energy(E0_keV, seed, beam_kw):
-    """``max_energy(n)``: the largest incident energy of electrons ``[0, n)``.
+    """``max_energy(n)``: the table ``hi`` [keV] of electrons ``[0, n)``.
 
-    Energies are counter-addressed, so scanning chunks reproduces the dense
-    ``initial_energies_keV(.., n_electrons)`` values bit for bit while the
-    host holds one chunk, not a ``max_histories`` array (#1452). A monoenergetic
-    beam needs no draws. Chunk maxima are cached across the replay calls.
+    The beam's strict upper bound :func:`.beam_entry.upper_beam_energy_keV`
+    for every ``n`` (#1461), as a single beam-sampled call takes it: the
+    tables do not depend on which energies a prefix realized, so an adaptive
+    stop needs no energy-range replay for the beam. ``seed`` is unused, kept
+    for the replay hook's signature.
     """
-    spread = beam_kw.get("energy_spread_frac")
-    if not spread:
-        return lambda n: float(E0_keV)
-    chunk_max: dict[int, float] = {}
+    from ..transport.beam_entry import upper_beam_energy_keV
 
-    def block_max(start, stop):
-        return float(np.max(initial_energies_keV(E0_keV, stop - start, seed, spread, start=start)))
-
-    def max_energy(n):
-        best, start = -np.inf, 0
-        while start < n:
-            stop = min(start + _ENERGY_SCAN_CHUNK, n)
-            if stop - start == _ENERGY_SCAN_CHUNK:
-                if start not in chunk_max:
-                    chunk_max[start] = block_max(start, stop)
-                best = max(best, chunk_max[start])
-            else:
-                best = max(best, block_max(start, stop))
-            start = stop
-        return best
-
-    return max_energy
+    del seed
+    upper = upper_beam_energy_keV(E0_keV, beam_kw.get("energy_spread_frac"))
+    return lambda n: upper
 
 
 def transport_case_blocks(

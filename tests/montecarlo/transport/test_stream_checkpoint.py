@@ -187,7 +187,13 @@ def test_adaptive_fiber_restart_matches_uninterrupted_spectra(
     case = dict(_lower(histories=12))
     case["line_grid_policy"]["bandwidth"]["truncation_limit"] = 0.01
     if interrupted_phase == "energy-range replay":
+        from pyrite.montecarlo.transport.beam_entry import upper_beam_energy_keV
+
         case.update(energy_spread_frac=0.001, seed=8, Ne=120, Ne_brem=120)
+        # A prefix-dependent table range, as uneven cutoffs give; a spread beam
+        # alone spans its clamped bound and no longer replays (#1461).
+        bound = upper_beam_energy_keV(case["E0_keV"], 0.001)
+        monkeypatch.setattr(bt, "_prefix_max_energy", lambda *_: lambda n: bound + 1e-9 * n)
     settings = replace(_settings(), target_rse=1.0, min_histories=8, max_histories=12)
     if interrupted_phase == "energy-range replay":
         settings = replace(settings, max_histories=120)

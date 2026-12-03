@@ -461,9 +461,10 @@ def _cascade_table_range(kw, launch: LaunchState | None, lo):
     Fixed before transport from the population (#923): ``lo`` (the smaller of
     the minimum cutoff and ``T_s``) and the largest of ``E0`` and every
     primary's initial energy. A primary block supplies its population's range
-    as ``_energy_range_keV``; a single call samples the same energies here
-    (they are pure functions of ``(seed, e)``). Shell, radiative and LUT tables
-    are therefore identical in a block and in the joined run.
+    as ``_energy_range_keV``. A beam-sampled single call takes the beam's
+    strict upper bound :func:`.beam_entry.upper_beam_energy_keV`, as a block
+    does (#1461). Shell, radiative and LUT tables are therefore identical in a
+    block and in the joined run.
     """
     population = kw.get("_energy_range_keV")
     if population is not None:
@@ -471,16 +472,9 @@ def _cascade_table_range(kw, launch: LaunchState | None, lo):
     elif launch is not None:
         hi = float(np.max(launch.E_keV))
     elif kw.get("gdf_source") is None:
-        from .beam_entry import initial_energies_keV
+        from .beam_entry import upper_beam_energy_keV
 
-        energies = initial_energies_keV(
-            kw["E0_keV"],
-            int(kw["Ne"]),
-            kw["seed"],
-            kw.get("energy_spread_frac"),
-            start=int(kw.get("_electron_start", 0)),
-        )
-        hi = float(np.max(energies))
+        hi = upper_beam_energy_keV(kw["E0_keV"], kw.get("energy_spread_frac"))
     else:
         return None
     return (lo, max(hi, float(kw["E0_keV"])))

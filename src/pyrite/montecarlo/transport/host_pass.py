@@ -38,6 +38,7 @@ from .beam_entry import (
     primary_directions,
     resolve_bunch_times,
     table_energy_range,
+    upper_beam_energy_keV,
 )
 from .beam_prefetch import sample_beam_positions
 from .continuation import effective_schedule, resolve_schedule
@@ -514,8 +515,10 @@ def _sample_entry(p, c, stack, launch, electron_start):
     E_cut = c.E_cut
     if not np.all(E_cut < E_keV):
         raise ValueError("each electron cutoff energy must be below its initial energy")
-    table_lo, table_hi = table_energy_range(E_cut, E_keV, p._energy_range_keV)
-    _check_table_coverage(p, c, stack, E_keV)
+    table_lo, table_hi = table_energy_range(
+        E_cut, E_keV, p._energy_range_keV, upper_keV=_beam_upper_keV(p, launch)
+    )
+    _check_table_coverage(p, c, stack, table_hi)
     shell_tables, stopping = _shell_tables(p, c, stack, table_lo, table_hi)
     radiative_args = None
     if c.radiative_mode:
@@ -573,6 +576,16 @@ def _sample_entry(p, c, stack, launch, electron_start):
     return entry, table_lo, table_hi, shell_tables, stopping, radiative_args
 
 
+def _beam_upper_keV(p, launch):
+    """The table ``hi`` of a beam-sampled population (#1461), else ``None``.
+
+    GDF records and explicit launches carry their own energies.
+    """
+    if p.gdf_source is not None or launch is not None:
+        return None
+    return upper_beam_energy_keV(p.E0_keV, p.energy_spread_frac)
+
+
 def _gdf_entry(p):
     """GPT/GDF records replacing the analytic entrance state."""
     from ..gdf import load_gdf_beam
@@ -609,10 +622,15 @@ def _gdf_entry(p):
     )
 
 
-def _check_table_coverage(p, c, stack, E_keV):
-    """Reject transport energies outside the SBETHE/ELSEPA/Mott tables."""
+def _check_table_coverage(p, c, stack, table_hi):
+    """Reject transport energies outside the SBETHE/ELSEPA/Mott tables.
+
+    The top is the table range's ``hi``, which bounds every drawn energy: the
+    tables are built up to it, so a spread beam whose clamped bound leaves a
+    table is refused whatever its population drew (#1461).
+    """
     E_min = float(np.min(c.E_cut))
-    E_max = float(np.max(E_keV))
+    E_max = float(table_hi)
     for prepared in stack.stopping_tables or ():
         lower = float(np.nextafter(np.exp(prepared[0][0]), -np.inf))
         upper = float(np.nextafter(np.exp(prepared[0][-1]), np.inf))
@@ -1124,7 +1142,7 @@ def _assemble_result(t, o):
         result["cone_split"] = o.cone_split
         result["initial_E_cut_keV"] = np.asarray(c.E_cut, dtype=float).copy()
         result["table_range_keV"] = table_energy_range(
-            c.E_cut, e.initial_E_keV, p._energy_range_keV
+            c.E_cut, e.initial_E_keV, p._energy_range_keV, upper_keV=_beam_upper_keV(p, None)
         )
     return result
 

@@ -379,7 +379,12 @@ cutoffs; subsequent electrons require the line cutoff only. Whole-population
 energy tables must match those of the realized fixed-count case. With energy
 spread, changing realized counts can change the interpolation table range, hence
 the contributions themselves. Replay with realized-population tables and recheck
-both policies is required before accepting a tentative stop. These are numerical
+both policies is required before accepting a tentative stop. Since #1461 an
+analytic beam's tables span the clamped-spread bound
+$E_0(1 + 6\sigma_\delta)$ (`beam_entry.upper_beam_energy_keV`, model marker
+`beam_energy_table_model = clamped-spread-bound-v1`), which is independent of
+the count, so the requirement holds without a replay for spread; the replay
+remains for a cutoff floor that depends on the prefix. These are numerical
 identity requirements, not an additional independent-electron theorem. Finite
 variance, incoherent linear reduction, and the existing unsupported-route
 restrictions remain necessary. Units, zero-signal and equal-fixed-bound limits,

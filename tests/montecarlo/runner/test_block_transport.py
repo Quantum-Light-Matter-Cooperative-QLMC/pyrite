@@ -26,7 +26,10 @@ from pyrite.montecarlo.runner.block_transport import (
 from pyrite.montecarlo.transport import _sample_bunch_offsets, stream_keys
 from pyrite.montecarlo.transport import _simulate_trajectories as simulate_trajectories
 from pyrite.montecarlo.transport._jit_radiative import radiative_stream_keys
-from pyrite.montecarlo.transport.beam_entry import initial_beam_positions, initial_energies_keV
+from pyrite.montecarlo.transport.beam_entry import (
+    initial_beam_positions,
+    upper_beam_energy_keV,
+)
 from pyrite.montecarlo.transport.hard_inelastic import hard_stream_keys
 from pyrite.montecarlo.transport.kinematics import (
     child_stream_root,
@@ -238,9 +241,9 @@ def test_block_transport_equals_one_fixed_n_call(elastic_model, beam, bunch):
     ref = simulate_trajectories(Ne=n, **kw, **bunch)
     assert ref["n_missed"] > 0  # the finite footprint is exercised
 
-    # The population's table range, as the runner's block path supplies it.
-    energies = initial_energies_keV(kw["E0_keV"], n, kw["seed"], kw["energy_spread_frac"])
-    energy_range = (5.0, float(energies.max()))  # 5 keV: the default cutoff
+    # The population's table range, as the runner's block path supplies it:
+    # the beam's clamped-spread bound (#1461).
+    energy_range = (5.0, upper_beam_energy_keV(kw["E0_keV"], kw["energy_spread_frac"]))
     for block in (7, 16, 50, 64):
 
         def simulate_block(start, stop):

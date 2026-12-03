@@ -58,6 +58,7 @@ from ..montecarlo.spectrum.cxr._bin_quadrature import _bin_reduction_markers
 from ..montecarlo.spectrum.diffracted_brem import DIFFRACTED_BREM_MODEL
 from ..montecarlo.spectrum.transition_radiation_crossings import TRANSITION_MODEL
 from ..montecarlo.transport import STOPPING_MODEL
+from ..montecarlo.transport.beam_entry import beam_table_markers
 from ..montecarlo.transport.precision import TRANSPORT_PRECISION_MODEL
 from ..quantum._axial_spec import AXIAL_FIBRE_MODEL_MARKER, AXIAL_MODEL_MARKER, resolve_axial_spec
 from ..quantum._channeling import CHANNELING_OFF_FIELDS
@@ -656,6 +657,7 @@ def case_content_key(
     payload.update(_bin_reduction_markers(case))
     payload.update(cone_split_mosaic_markers(case))
     payload.update(_structure_factor_identity(_case_crystals(case)))
+    payload.update(beam_table_markers(case))  # #1461
     payload.update(
         _brem_band_reduction_markers(
             case.get("adaptive_precision"),

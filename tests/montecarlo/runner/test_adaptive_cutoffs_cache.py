@@ -25,7 +25,7 @@ from pyrite.montecarlo.runner.cutoffs import (
     electron_cutoffs,
 )
 from pyrite.montecarlo.transport import host_memory, shell_transport
-from pyrite.montecarlo.transport.beam_entry import initial_energies_keV
+from pyrite.montecarlo.transport.beam_entry import initial_energies_keV, upper_beam_energy_keV
 from tests.helpers.chunks import set_chunk_floor
 
 from .test_adaptive_stopping import _SETTINGS, _assert_identical, _case, _fixed
@@ -88,15 +88,13 @@ def test_huge_population_slices_without_a_dense_array():
 
 
 @pytest.mark.parametrize("n", [1, 5, 7, 64])
-def test_chunked_energy_maximum_equals_the_dense_maximum(monkeypatch, n):
-    monkeypatch.setattr(block_transport, "_ENERGY_SCAN_CHUNK", 8)
+def test_prefix_table_energy_is_the_beam_bound(n):
+    """Every prefix's table ``hi`` is the clamped-spread bound (#1461): no replay."""
     spread = {"energy_spread_frac": 1e-2}
     dense = initial_energies_keV(30.0, 64, 5, 1e-2)
     max_energy = block_transport._prefix_max_energy(30.0, 5, spread)
-    assert max_energy(n) == float(np.max(dense[:n]))
-    assert max_energy(n) == float(np.max(dense[:n]))  # cached chunks
-    mono = block_transport._prefix_max_energy(30.0, 5, {})
-    assert mono(n) == 30.0
+    assert max_energy(n) == upper_beam_energy_keV(30.0, 1e-2) >= float(np.max(dense))
+    assert block_transport._prefix_max_energy(30.0, 5, {})(n) == 30.0
 
 
 def test_adaptive_transport_allocates_nothing_sized_by_max_histories(monkeypatch):

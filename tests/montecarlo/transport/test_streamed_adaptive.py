@@ -19,6 +19,7 @@ from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner import block_transport, streamed_adaptive
 from pyrite.montecarlo.runner.adaptive import without_wall_clock
 from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed, streaming_refusal
+from pyrite.montecarlo.transport.beam_entry import upper_beam_energy_keV
 from tests.montecarlo.runner.test_adaptive_stopping import _RULE_ONLY, _case
 
 SPECTRA = ("spec", "spec_characteristic", "brem_wide", "brem")
@@ -28,8 +29,8 @@ def _requested(spread=None, *, brem=True, **policy):
     case = {
         # Fixed families: streaming, not measured selection, is under test (#1301).
         **_case(n_families=2, energy_bins=None, energy_spread_frac=spread),
-        # Seed 8 puts the maximum initial energy past the realized population,
-        # forcing the energy-range replay (see test_independent_stopping).
+        # Seed 8 puts the maximum initial energy past the realized population;
+        # tables span the beam's clamped-spread bound, so no replay (#1461).
         "seed": 8 if spread is not None else 1,
         "E_cut_lines_keV": 29.0,
         "E_cut_brem_keV": 1.0,
@@ -78,7 +79,7 @@ def test_streamed_adaptive_matches_retained(monkeypatch, spread, brem):
         assert record["realized_electrons_brem"] < record["realized_electrons"]
     else:
         assert set(record["statistics"]) == {"cxr", "characteristic"}
-    assert record["replayed_transport"] is (spread is not None)
+    assert record["replayed_transport"] is False  # the beam bound fixes the tables (#1461)
     assert without_wall_clock(record) == without_wall_clock(expected)
     np.testing.assert_array_equal(streamed["E_grid"], reference["E_grid"])
     np.testing.assert_array_equal(streamed["E_grid_brem"], reference["E_grid_brem"])
@@ -254,7 +255,7 @@ def _explicit(case):
 @pytest.mark.slow
 @pytest.mark.parametrize("spread", [None, 0.001])
 def test_explicit_grid_scores_in_the_monitored_pass(monkeypatch, spread):
-    """A stop inside a chunk, a brem freeze and (spread) the energy-range replay."""
+    """A stop inside a chunk and a brem freeze; a spread beam needs no replay (#1461)."""
     case = _explicit(_requested(spread))
     assert streamed_adaptive.adaptive_route(case) == "single"
     reference = _retained(case)
@@ -262,7 +263,7 @@ def test_explicit_grid_scores_in_the_monitored_pass(monkeypatch, spread):
     counts = _passes(monkeypatch)
     streamed = run_case_streamed(case, 13, transport_core="per-electron")
 
-    replays = int(spread is not None)
+    replays = 0
     assert counts == {"monitored": 1 + replays, "fixed": 0}
     assert streamed["_adaptive_route"] == {
         "route": "streamed",
@@ -505,9 +506,9 @@ def _assert_same_case(out, reference):
 
 @pytest.mark.slow
 @pytest.mark.parametrize("automatic", [False, True], ids=["fixed-set", "automatic-selection"])
-@pytest.mark.parametrize("spread", [None, 0.001], ids=["no-replay", "range-replay"])
+@pytest.mark.parametrize("spread", [None, 0.001], ids=["mono", "spread"])
 def test_pair_memo_scores_the_policy_grid_in_one_pass(monkeypatch, spread, automatic):
-    """Fresh: 3 transports (+ replay); memo hit: the monitored pass only (#1461)."""
+    """Fresh: 3 transports; memo hit: the monitored pass only (#1461)."""
     case = _measured(_requested(spread))
     if automatic:
         case = _automatic(case)
@@ -515,7 +516,7 @@ def test_pair_memo_scores_the_policy_grid_in_one_pass(monkeypatch, spread, autom
     counts = _passes(monkeypatch)
     fresh = run_case_streamed(case, 13, transport_core="per-electron")
     replays = int(fresh["adaptive_sampling"]["replayed_transport"])
-    assert replays == (spread is not None)
+    assert replays == 0  # spread tables span the beam bound
     assert fresh["_adaptive_route"]["pair_memo"] == "miss"
     assert fresh["_adaptive_route"]["transports"] == 3 + replays
     reference = _measure_route(monkeypatch, case, 13)  # today's warm rerun
@@ -628,7 +629,7 @@ def test_predicted_sink_bounds_chunks_to_fixed_blocks():
 
 
 @pytest.mark.slow
-def test_measure_route_names_each_transport_pass():
+def test_measure_route_names_each_transport_pass(monkeypatch):
     """Live progress names every full-population pass, energy-range replay included."""
     from pyrite.montecarlo.runner import scheduling
 
@@ -642,6 +643,12 @@ def test_measure_route_names_each_transport_pass():
             self.labels.append(label)
 
     case = _measured(_requested(0.001))
+    # Force the replay: a table range that grows with the prefix, as uneven
+    # per-electron cutoffs can; spread beams alone no longer replay (#1461).
+    bound = upper_beam_energy_keV(case["E0_keV"], 0.001)
+    monkeypatch.setattr(
+        block_transport, "_prefix_max_energy", lambda *_: lambda n: bound + 1e-9 * n
+    )
     _clear_grid_cache()
     for expected in (
         ["stopping", "energy-range replay", "grid", "scoring"],
