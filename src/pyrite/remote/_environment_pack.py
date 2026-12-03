@@ -32,8 +32,11 @@ class PackIdentity:
 
     @property
     def key(self) -> str:
-        base = f"v1/{self.lock_hash}/{self.environment}/{self.platform}"
-        return f"{base}/build/{self.build_digest}" if self.build_digest else base
+        digest = self.lock_hash
+        if self.build_digest:
+            # Conda's binary relocation has a fixed-size prefix placeholder.
+            digest = hashlib.sha256(f"{digest}:{self.build_digest}".encode()).hexdigest()
+        return f"v1/{digest}/{self.environment}/{self.platform}"
 
     @property
     def rocm_arch(self) -> str | None:

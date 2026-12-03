@@ -41,6 +41,9 @@ def test_pack_selection_and_keys():
     assert identity.key == changed.key
     assert identity.wheel_key != changed.wheel_key
     assert identity.key != replace(identity, lock_hash="c" * 64).key
+    rebuilt = replace(identity, build_digest="d" * 64)
+    assert rebuilt.key != identity.key
+    assert len(rebuilt.key) == len(identity.key)
     assert identity.dependency_prefix_key == changed.dependency_prefix_key
     assert identity.project_prefix_key != changed.project_prefix_key
     for other in (
