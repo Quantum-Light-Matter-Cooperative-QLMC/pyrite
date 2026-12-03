@@ -46,8 +46,17 @@ BAND_CONTROL_ARMS = {
     **{f"control_t{threads}": {"p0_control": True, "threads": threads} for threads in (64, 256)},
     **{f"control_c{chunks}": {"p0_control": True, "band_chunks": chunks} for chunks in (4, 16)},
 }
+# #1625 profiling matrix; the reference is the original FP64 scorer.
+PROFILE_ARMS = {
+    "p0_control": P0_ARMS["p0_control"],
+    "p0_storage": P0_ARMS["p0_storage"],
+    "p0_chain": P0_ARMS["p0_chain"],
+    "p0_inv_t": P0_ARMS["p0_inv_t"],
+    "depth_32": FOLLOWUP_ARMS["depth_32"],
+}
 PHASES = {
     "first": ARMS,
+    "profile": PROFILE_ARMS,
     "p0": P0_ARMS,
     "followup": FOLLOWUP_ARMS,
     "band-control": BAND_CONTROL_ARMS,

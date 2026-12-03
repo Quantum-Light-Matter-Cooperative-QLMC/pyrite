@@ -157,6 +157,10 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/fp64_launch_geometry_1575.py": (),
     # GPU phase instrumentation overhead and capture window (#1623): engineering evidence.
     "checks/gpu_phases_1623.py": (),
+    # Guarded mixed-precision fused BremsLib trials (#1616/#1625): engineering evidence.
+    "checks/brem_mixed_precision.py": (),
+    # One-arm-per-process phase timing and profiler capture of those variants (#1625).
+    "checks/brem_variant_profile_1625.py": (),
     "checks/reflection_selection_subsample_1281.py": ("reflection-yield-tolerance-selector",),
     # Formerly pinned family share of the automatic selection (#1302).
     "checks/reference_pins_1302.py": ("reflection-yield-tolerance-selector",),

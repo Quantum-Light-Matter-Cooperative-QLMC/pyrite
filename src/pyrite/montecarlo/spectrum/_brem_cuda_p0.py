@@ -9,6 +9,8 @@ from typing import Any, NamedTuple
 
 import numpy as np
 
+from ..._gpu_phases import phase
+
 _SOURCE = r"""
 #ifdef P0_CELLS
 using Cell = float;
@@ -306,7 +308,8 @@ def prepare_element(xp, table, mu, stats):
     cells = stats["p0_cells"]
     ddcs = eligible = None
     if cells:
-        ddcs, eligible, diagnostics = _stage_cells(xp, table.scaled_ddcs_mb_sr)
+        with phase("brems.p0.stage_cells"):
+            ddcs, eligible, diagnostics = _stage_cells(xp, table.scaled_ddcs_mb_sr)
         diagnostics["atomic_number"] = int(table.table.atomic_number)
         stats["p0_table_diagnostics"].append(diagnostics)
         count = diagnostics["eligible_stencils"]
@@ -475,12 +478,14 @@ def _launch_group(xp, table, rows, photons, out, density, plasma, band, first, s
     cells, mu32 = plan.cells, plan.mu32
     attenuation, extra = False, (start, end, mu, mu)
     if stats["p0_attenuation"]:
-        attenuation, extra = _attenuation_inputs(xp, start, end, mu, mu32, stats)
+        with phase("brems.p0.depth_admission"):
+            attenuation, extra = _attenuation_inputs(xp, start, end, mu, mu32, stats)
     inv_t = stats["p0_inv_t"]
     if not (cells or attenuation or inv_t or stats["p0_control"] or stats["p0_restrict"]):
         stats["p0_baseline_tiles"] += 1
         return False
-    row, fraction, values = _gather(xp, table, energy, cosine, first, plan, stats)
+    with phase("brems.row_tile.angular_gather", kernel="gather" if plan.cells else None):
+        row, fraction, values = _gather(xp, table, energy, cosine, first, plan, stats)
     nominal = xp.ascontiguousarray(table.nominal_reduced_energy, dtype=xp.float64)
     inv_dx = 1.0 / (nominal[1:] - nominal[:-1])
     inverse = xp.ascontiguousarray(1.0 / xp.maximum(energy * 1000.0, 1e-30)) if inv_t else energy
@@ -521,20 +526,24 @@ def _launch_reduction(
     if band is None:
         parts, count = stats["node_split"], int(grid.size)
         partial = xp.empty(parts * count if parts > 1 else 1, dtype=xp.float64)
-        _kernel(xp, "spectrum", *flags)(
-            (count, parts), (threads,), (*args, partial, np.int32(parts)),
-            shared_mem=threads * 8,
-        )  # fmt: skip
+        with phase("brems.fused_kernel", kernel="spectrum"):
+            _kernel(xp, "spectrum", *flags)(
+                (count, parts), (threads,), (*args, partial, np.int32(parts)),
+                shared_mem=threads * 8,
+            )  # fmt: skip
     else:
         q, active, ascending = band
         parts, count = min(stats["band_chunks"], max(1, int(active.size))), int(energy.size)
         partial = xp.empty(parts * count if parts > 1 else 1, dtype=xp.float64)
-        _kernel(xp, "band", *flags)(
-            ((count + threads - 1) // threads, parts), (threads,),
-            (*args, partial, np.int32(parts), q, active, np.int32(active.size), np.int32(ascending)),
-        )  # fmt: skip
+        with phase("brems.fused_kernel", kernel="band"):
+            _kernel(xp, "band", *flags)(
+                ((count + threads - 1) // threads, parts), (threads,),
+                (*args, partial, np.int32(parts), q, active, np.int32(active.size),
+                 np.int32(ascending)),
+            )  # fmt: skip
     if parts > 1:
-        reference_kernel(xp, "ordered_partials")(
-            ((count + 255) // 256,), (256,), (partial, out, np.int64(count), np.int32(parts))
-        )
+        with phase("brems.partial_reduce", kernel="ordered_partials"):
+            reference_kernel(xp, "ordered_partials")(
+                ((count + 255) // 256,), (256,), (partial, out, np.int64(count), np.int32(parts))
+            )
         stats["reduce_launches"] += 1
