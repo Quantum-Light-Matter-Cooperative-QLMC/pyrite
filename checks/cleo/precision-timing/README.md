@@ -26,6 +26,11 @@ The three records carry the same Geant4 executable digest.
 
 **PyRITE** tungsten arm uses QLMC job 16905 on the RTX 5080, source revision
 `ae8ad855d`, FP64 CUDA transport and scoring, and reproducible math.
+Its record's `revision` field (`d41d77b3…`) is not that revision: the driver
+reports the box checkout's git `HEAD` ahead of the sync stamp. The synced
+source is the one in [`sync.txt`](ae8ad855/pruned-16905/sync.txt) (clean
+`ae8ad855d`), and the driver and lockfile hashes in
+[`source.sha256`](ae8ad855/pruned-16905/source.sha256) match that commit.
 (The archived job 16649 at `6975189d6` gave a 52.13 s median.)
 It integrates the escaping ≥10 keV BremsLib yield at 90° on the native
 3,814-node grid. The [warm-request screening](../warm-timing/) selected
