@@ -8,8 +8,8 @@ claim until all aliases and asynchronous readers have finished with storage.
 
 from __future__ import annotations
 
-from collections import Counter
-from collections.abc import Callable, Generator
+from collections import Counter, deque
+from collections.abc import Callable, Generator, Iterator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from operator import index
@@ -63,6 +63,11 @@ class HostReservationLedger:
     This is an application bound, not an enforced OS allocation limit. It
     assumes a single run lease and a complete allocation inventory, both
     required at integration. No wait for another task occurs under the lock.
+
+    Array-claim finalizers can run during garbage collection triggered by an
+    allocation made under the lock, on the thread that holds it. Such a
+    release is queued and applied before that thread leaves the lock, so a
+    finalizer never waits on a lock its own thread holds.
     """
 
     def __init__(
@@ -74,6 +79,8 @@ class HostReservationLedger:
     ) -> None:
         self._headroom = host_headroom_bytes if headroom is None else headroom
         self._lock = Lock()
+        self._lock_owner: int | None = None
+        self._deferred: deque[HostAllocationClaim] = deque()
         self._coordinator = get_ident()
         self._budget = min(_bytes(budget_bytes), _bytes(self._headroom()))
         self._tokens: dict[int, HostReservation] = {}
@@ -90,6 +97,24 @@ class HostReservationLedger:
         if scorer_bytes > self._budget:
             raise HostMemoryResourceError("scorer reservation", scorer_bytes, self._budget)
         self._scorer = self._new_token(scorer_bytes, "scorer", 0)
+
+    @contextmanager
+    def _locked(self) -> Iterator[None]:
+        self._lock.acquire()
+        self._lock_owner = get_ident()
+        try:
+            self._drain_deferred_locked()
+            yield
+        finally:
+            try:
+                self._drain_deferred_locked()
+            finally:
+                self._lock_owner = None
+                self._lock.release()
+
+    def _drain_deferred_locked(self) -> None:
+        while self._deferred:
+            self._release_claim_locked(self._deferred.popleft())
 
     @property
     def scorer(self) -> HostReservation:
@@ -114,7 +139,7 @@ class HostReservationLedger:
         """Admit one whole task envelope before submit, or raise without waiting."""
         self._require_coordinator()
         size = _bytes(size)
-        with self._lock:
+        with self._locked():
             self._require_open()
             available = max(0, min(self._budget, _bytes(self._headroom())) - self._reserved)
             if size > available:
@@ -125,7 +150,7 @@ class HostReservationLedger:
 
     def _claim(self, token: HostReservation, size: int, phase: str) -> HostAllocationClaim:
         size = _bytes(size)
-        with self._lock:
+        with self._locked():
             self._require_open()
             if self._tokens.get(token.id) is not token:
                 raise ReservationInvariantError("cannot claim against a released reservation")
@@ -151,20 +176,27 @@ class HostReservationLedger:
             return claim
 
     def _release_claim(self, claim: HostAllocationClaim) -> None:
+        if self._lock_owner == get_ident():
+            # Re-entered from a GC finalizer under this thread's own lock.
+            self._deferred.append(claim)
+            return
+        with self._locked():
+            self._release_claim_locked(claim)
+
+    def _release_claim_locked(self, claim: HostAllocationClaim) -> None:
         token = claim._token
-        with self._lock:
-            if claim not in token._claims:
-                return
-            if token is self._scorer:
-                self._require_coordinator()
-            token._claims.remove(claim)
-            token._claimed -= claim.size_bytes
-            self._claimed -= claim.size_bytes
-            self._claimed_by_phase[claim.phase] -= claim.size_bytes
+        if claim not in token._claims:
+            return
+        if token is self._scorer:
+            self._require_coordinator()
+        token._claims.remove(claim)
+        token._claimed -= claim.size_bytes
+        self._claimed -= claim.size_bytes
+        self._claimed_by_phase[claim.phase] -= claim.size_bytes
 
     def _release(self, token: HostReservation) -> None:
         self._require_coordinator()
-        with self._lock:
+        with self._locked():
             if token is self._scorer:
                 raise ReservationInvariantError("scorer reservation lasts until ledger close")
             if self._tokens.get(token.id) is not token:
@@ -185,7 +217,7 @@ class HostReservationLedger:
     def close(self) -> None:
         """Assert tasks have drained; release the scorer allowance exactly once."""
         self._require_coordinator()
-        with self._lock:
+        with self._locked():
             if self._closed:
                 return
             if len(self._tokens) != 1:
@@ -194,7 +226,7 @@ class HostReservationLedger:
             self._closed = True
 
     def snapshot(self) -> ReservationSnapshot:
-        with self._lock:
+        with self._locked():
             return ReservationSnapshot(
                 budget_bytes=self._budget,
                 reserved_bytes=self._reserved,
@@ -236,7 +268,7 @@ class HostReservation:
     @property
     def claimed_bytes(self) -> int:
         """Live logical bytes; inspect under the ledger lock without releasing them."""
-        with self._ledger._lock:
+        with self._ledger._locked():
             return self._claimed
 
     def _claim_bytes_by_phase_locked(self) -> Counter[str]:
@@ -247,7 +279,7 @@ class HostReservation:
 
     def claim_bytes_by_phase(self) -> Counter[str]:
         """Snapshot allocation categories without retaining any tracked array."""
-        with self._ledger._lock:
+        with self._ledger._locked():
             return self._claim_bytes_by_phase_locked()
 
     def claim(self, size: int, phase: str) -> HostAllocationClaim:

@@ -1,7 +1,7 @@
 """Deterministic shared-interpreter admission tests (no GPU or native kernels)."""
 
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier
+from threading import Barrier, Thread
 
 import pytest
 
@@ -196,3 +196,33 @@ def test_invalid_sizes(size):
 def test_scorer_refused_at_construction():
     with pytest.raises(HostMemoryResourceError, match="scorer reservation"):
         HostReservationLedger(100, 20, headroom=lambda: 19)
+
+
+def test_claim_release_reentered_under_ledger_lock_is_deferred():
+    """A GC finalizer can release a claim on the thread holding the ledger lock."""
+    pending = []
+
+    def headroom():
+        # Runs under the ledger lock, like a finalizer triggered by an allocation there.
+        while pending:
+            pending.pop().release()
+        return 100
+
+    ledger = HostReservationLedger(100, 10, headroom=headroom)
+    token = ledger.reserve(80, "task")
+    earlier = token.claim(30, "earlier")
+    pending.append(earlier)
+    claims = []
+    # A daemon thread, so a reentrancy deadlock fails the test instead of hanging it.
+    worker = Thread(target=lambda: claims.append(token.claim(40, "later")), daemon=True)
+    worker.start()
+    worker.join(timeout=5)
+    assert not worker.is_alive(), "claim release deadlocked under the ledger lock"
+    (later,) = claims
+    assert token.claimed_bytes == 40
+    assert ledger.snapshot().claimed_bytes == 40
+    later.release()
+    earlier.release()
+    token.release()
+    ledger.close()
+    assert ledger.snapshot().claimed_bytes == 0
