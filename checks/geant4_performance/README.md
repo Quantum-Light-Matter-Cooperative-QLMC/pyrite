@@ -72,7 +72,9 @@ It uses a 25% variance margin and v3's held-out seeds 104–106. The PyRITE pilo
 selected angular order 4 for W at 1 and 3 MeV and order 8 elsewhere.
 The 50,000-primary minimum applies separately to the accuracy-only tail run.
 
-For Geant4, submit `absorbing_geant4.sbatch PLAN SCENE` from the pinned
+Run the Geant4 pilot with `absorbing_geant4_pilot.sbatch`. For the timed
+repeats, submit `absorbing_geant4.sbatch PLAN SCENE` from the pinned
+deployment. All three launchers write under `~/runs/1601/`, outside the
 deployment. The launcher uses 28 threads on qlmc-queen's 28 schedulable CPUs. The
 committed plan predates this: its pilot (job 16947) ran 32 threads on 30 CPUs,
 so its Geant4 `pilot_warm_s` and `predicted_warm_s` do not describe 28-thread

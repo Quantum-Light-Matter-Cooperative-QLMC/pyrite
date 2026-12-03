@@ -1,7 +1,8 @@
 #!/bin/bash
 # Submit from the pinned deployment on qlmc-king: sbatch SCRIPT SCENE
+# Outputs go to $OUT_ROOT/JOBID (default ~/runs/1601), outside the deployment.
 #SBATCH --job-name=py-absorb-1601
-#SBATCH --partition=gpu-nvidia
+#SBATCH --partition=gpu-cuda
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=32G
@@ -13,7 +14,7 @@ cd "$SLURM_SUBMIT_DIR"
 scene=$1
 export PATH="$HOME/.pixi/bin:$PATH" PYRITE_HOME="$PWD" PYRITE_CATALOG="$PWD/src/pyrite/data/catalog"
 export PYRITE_USER_CATALOG="$PWD/user-catalog" XDG_CONFIG_HOME="$PWD/.xdg-config"
-out="evidence/absorbing1601/$SLURM_JOB_ID"
+out="${OUT_ROOT:-$HOME/runs/1601}/$SLURM_JOB_ID"
 mkdir -p "$out" "$PYRITE_USER_CATALOG" "$XDG_CONFIG_HOME"
 cp .pyrite-sync "$out/sync.json"
 scontrol show job "$SLURM_JOB_ID" > "$out/slurm.txt"

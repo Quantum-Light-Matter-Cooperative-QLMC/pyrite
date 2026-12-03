@@ -1,6 +1,7 @@
 #!/bin/bash
 # Submit from a pinned deployment on qlmc-queen with an absolute plan path.
 # Usage: sbatch absorbing_geant4.sbatch PLAN SCENE [PILOT_HISTORIES]
+# Outputs go to $OUT_ROOT/JOBID (default ~/runs/1601), outside the deployment.
 #SBATCH --job-name=g4-absorb-1601
 #SBATCH --partition=cpu-dedicated
 #SBATCH --nodelist=qlmc-queen
@@ -14,7 +15,7 @@ cd "$SLURM_SUBMIT_DIR"
 plan=$1 scene=$2 pilot_histories=${3:-0}
 source checks/geant4_performance/env.sh
 pixi install --locked -e default
-out="evidence/absorbing1601/$SLURM_JOB_ID"
+out="${OUT_ROOT:-$HOME/runs/1601}/$SLURM_JOB_ID"
 mkdir -p "$out"
 cp "$plan" "$out/plan.json"
 cp .pyrite-sync "$out/sync.json"
