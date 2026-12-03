@@ -33,5 +33,5 @@ Hard-collision, radiative and straggling draws use the same per-electron keys in
 
 - cxr yields are not TOST-bounded directly; only the sideways-path tail and the characteristic line area are;
 - the MeV evidence is h-BN plus lockstep si_3mev; other materials rest on the code-structure argument;
-- on 192 seeds the 18°–37° cones and `hard_radiative_keV` lack a TOST verdict;
+- some observables lack a TOST verdict (all with |z| < 1.7): backscatter, cutoff stops and the 18° cone at 2 MeV 1 mm on 512 seeds; the 18°–37° cones, `hard_radiative_keV` and the outcome counts other than transmission on 192 seeds; side exits at 1 MeV; and at 10 µm backscatter, the hard-radiative tallies and the 18°–60° cones;
 - the CUDA core was not re-examined.

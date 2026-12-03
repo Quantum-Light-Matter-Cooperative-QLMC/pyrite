@@ -15,8 +15,9 @@ adds the production characteristic scorer's line area on a 0.5 eV grid over
 Modes:
 
 * ``run``: tasks for ``--cores`` x ``--seeds`` on ``--workers`` processes, one
-  JSON row per task (appended to ``--out`` as JSON lines, so a killed job keeps
-  its finished rows and a rerun skips them).
+  JSON row per task (appended to ``--out`` as JSON lines as each task finishes,
+  so a killed job keeps its finished rows and a rerun with the same case
+  settings skips them).
 * ``summary``: per observable, mean and seed-spread SE per core, the
   per-electron/lockstep ratio with a seed-bootstrap 90 % interval, a delta-method
   z, and the two one-sided test at ``--margin`` (the #1533 +-5 % margin by
@@ -31,11 +32,12 @@ Measurement only; the verdict is recorded in ledger ``gpu-transport-core``.
 """
 
 import argparse
+import fcntl
 import json
 import os
 import sys
 import time
-from concurrent.futures import ProcessPoolExecutor
+from concurrent.futures import ProcessPoolExecutor, as_completed
 from contextlib import suppress
 from pathlib import Path
 
@@ -44,6 +46,17 @@ import numpy as np
 CORES = ("lockstep", "per-electron")
 CONE_COS = (0.0, 0.5, 0.8, 0.9, 0.95)
 COUNTS = ("n_transmitted", "n_backscattered", "n_side_exited", "n_cutoff_stopped")
+#: Arguments that define a row's case; rows differing in any of them never mix.
+CONFIG = (
+    "material",
+    "thickness_um",
+    "energy_keV",
+    "tilt",
+    "azimuth",
+    "ne",
+    "brem_stride",
+    "characteristic",
+)
 
 
 def build_case(args, seed):
@@ -120,7 +133,7 @@ def task(job):
     _, E_brem, _, n_hat, _ = _case_geometry(case)
     t0 = time.perf_counter()
     r = simulate_trajectories(*a, **kw)
-    row = {"core": core, "seed": int(seed), "ne": int(args.ne)}
+    row = {"core": core, "seed": int(seed), "ne": int(args.ne), "config": case_config(args)}
     row["t_transport_s"] = time.perf_counter() - t0
     row.update(observe(r, n_hat))
     if args.brem_stride:
@@ -147,10 +160,26 @@ def seeds_from(text):
     return [int(x) for x in text.split(",")]
 
 
-def done_keys(path):
-    if not path.exists():
-        return set()
-    return {(r["core"], r["seed"]) for r in map(json.loads, path.read_text().splitlines()) if r}
+def case_config(args):
+    return {k: getattr(args, k) for k in CONFIG}
+
+
+def read_rows(path):
+    """Rows of the complete lines of ``path``, and that prefix's size in bytes.
+
+    A job killed mid-write leaves a last line without its newline.
+    """
+    data = path.read_bytes()
+    complete = data[: data.rfind(b"\n") + 1]
+    return [json.loads(line) for line in complete.splitlines() if line.strip()], len(complete)
+
+
+def done_keys(path, output, config):
+    rows, size = read_rows(path)
+    if any(r.get("config") != config for r in rows):
+        sys.exit(f"{path} holds rows of other or unrecorded case settings; use a new --out")
+    output.truncate(size)  # drop a partial last line before appending
+    return {(r["core"], r["seed"]) for r in rows}
 
 
 def run(args):
@@ -159,20 +188,39 @@ def run(args):
         sys.exit("unset PYRITE_MC_TRANSPORT_CORE: it overrides the core under test")
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
-    finished = done_keys(out)
+    with out.open("a") as output:
+        try:
+            fcntl.flock(output, fcntl.LOCK_EX | fcntl.LOCK_NB)
+        except BlockingIOError:
+            sys.exit(f"{out} already has a running writer")
+        run_pending(args, out, output)
+
+
+def run_pending(args, out, output):
+    finished = done_keys(out, output, case_config(args))
     # Seed-major, core order alternating by seed, so a partial run stays paired.
     jobs = [
         (args, core, seed)
-        for seed in seeds_from(args.seeds)
-        for core in (args.cores if seed % 2 == 0 else args.cores[::-1])
+        for seed in dict.fromkeys(seeds_from(args.seeds))
+        for core in dict.fromkeys(args.cores if seed % 2 == 0 else args.cores[::-1])
         if (core, seed) not in finished
     ]
     print(f"code {os.environ.get('CODE_SHA', 'unknown')}; {len(jobs)} tasks", flush=True)
-    with ProcessPoolExecutor(args.workers) as pool, out.open("a") as fh:
-        for row in pool.map(task, jobs):
-            fh.write(json.dumps(row) + "\n")
-            fh.flush()
+    failed = 0
+    with ProcessPoolExecutor(args.workers) as pool:
+        futures = {pool.submit(task, job): job[1:] for job in jobs}
+        for future in as_completed(futures):
+            try:
+                row = future.result()
+            except Exception as exc:  # keep writing the tasks that did finish
+                failed += 1
+                print("FAILED", *futures[future], repr(exc), flush=True)
+                continue
+            output.write(json.dumps(row) + "\n")
+            output.flush()
             print(row["core"], row["seed"], f"{row['t_transport_s']:.1f}s", flush=True)
+    if failed:
+        sys.exit(f"{failed} tasks failed; rerun to retry them")
 
 
 def _ratio_stats(x, y, rng, n_boot=20000):
@@ -186,9 +234,15 @@ def _ratio_stats(x, y, rng, n_boot=20000):
 
 
 def summary(args):
-    rows = [
-        json.loads(line) for p in args.files for line in Path(p).read_text().splitlines() if line
-    ]
+    rows = [row for p in args.files for row in read_rows(Path(p))[0]]
+    # Key names also separate rows written before "config" was recorded.
+    signatures = {
+        (json.dumps(r.get("config"), sort_keys=True), r["ne"], tuple(sorted(r))) for r in rows
+    }
+    if len(signatures) > 1:
+        sys.exit("summary: the files mix case settings or scored observables")
+    if len({(r["core"], r["seed"]) for r in rows}) != len(rows):
+        sys.exit("summary: the files contain duplicate core/seed rows")
     by_core = {core: {r["seed"]: r for r in rows if r["core"] == core} for core in CORES}
     seeds = sorted(set(by_core[CORES[0]]) & set(by_core[CORES[1]]))
     if len(seeds) < 3:
@@ -196,7 +250,7 @@ def summary(args):
     keys = [
         k
         for k in by_core[CORES[1]][seeds[0]]
-        if k not in ("core", "seed", "ne") and not k.startswith("t_")
+        if k not in ("core", "seed", "ne", "config") and not k.startswith("t_")
     ]
     rng = np.random.default_rng(0)
     np.seterr(divide="ignore", invalid="ignore")
@@ -208,6 +262,8 @@ def summary(args):
         x = np.array([by_core["lockstep"][s][k] for s in seeds], dtype=float)
         y = np.array([by_core["per-electron"][s][k] for s in seeds], dtype=float)
         if x.mean() == 0.0:
+            if y.mean() != 0.0:
+                print(f"{k:22s} {0.0:12.5g} {y.mean():12.5g}  undefined ratio (zero lockstep mean)")
             continue
         ratio, se, lo, hi = _ratio_stats(x, y, rng)
         z = (ratio - 1.0) / se if se > 0 else float("nan")

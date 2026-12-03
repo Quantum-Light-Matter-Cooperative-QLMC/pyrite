@@ -38,6 +38,7 @@ import numpy as np
 from pyrite.materials import CATALOG
 from pyrite.montecarlo.transport import TransportLUTConfig
 from pyrite.montecarlo.transport import _simulate_trajectories as simulate_trajectories
+from pyrite.montecarlo.transport.batching import resolve_transport_core
 from pyrite.montecarlo.transport.events import (
     EVENT_CUTOFF,
     EVENT_EXIT_BOTTOM,
@@ -69,6 +70,9 @@ def _composition(target):
 
 
 def run_case(case, ne, first_batch, elastic_npz=None, transport_core="per-electron"):
+    resolved = resolve_transport_core(transport_core, BATCH)
+    if resolved != transport_core:  # PYRITE_MC_TRANSPORT_CORE overrides the request
+        raise RuntimeError(f"requested core {transport_core!r} resolves to {resolved!r}")
     target, E0_MeV = CASES[case]
     key, element, density = _composition(target)
     thickness = TARGETS[target][3]

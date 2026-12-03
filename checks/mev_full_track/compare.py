@@ -199,6 +199,11 @@ def reduce_pyrite(raw_dir, variant="pyrite"):
         keep = ("sbethe", "elsepa", "bremslib", "radiative", "density_per_ang3", "thickness_ang")
         record["meta"] = {k: metas[0][k] for k in keep}
         record["meta"]["elastic_override"] = metas[0].get("elastic_override")
+        # Shards written before the key existed ran the per-electron core.
+        cores = {m.get("transport_core", "per-electron") for m in metas}
+        if len(cores) != 1:
+            raise RuntimeError(f"{case}: shards mix transport cores {sorted(cores)}")
+        record["meta"]["transport_core"] = cores.pop()
         record["runtime_s"] = sum(m["runtime_s"] for m in metas)
         _result_path(case, variant).write_text(json.dumps(record) + "\n")
         print(f"{case}: {fate.size} primaries from {len(shards)} shards")

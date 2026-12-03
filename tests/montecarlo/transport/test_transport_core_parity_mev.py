@@ -64,9 +64,11 @@ def _observables(r):
 
 
 @pytest.mark.slow
-def test_cores_agree_on_the_production_mev_stack():
+def test_cores_agree_on_the_production_mev_stack(monkeypatch):
     from pyrite.xsgen._errors import TableNotFoundError
 
+    # An ambient pin would override the core each run requests.
+    monkeypatch.delenv("PYRITE_MC_TRANSPORT_CORE", raising=False)
     rows = {}
     for core in ("lockstep", "per-electron"):
         for seed in SEEDS:
