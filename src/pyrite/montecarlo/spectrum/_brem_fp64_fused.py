@@ -28,7 +28,10 @@ _THREADS = 128
 _MIN_CELLS = 250_000
 _BAND_MIN_CELLS = 1_000_000
 #: ``PYRITE_BREM_FP64_FUSED`` values; ``auto`` (the default) dispatches eligible calls.
-FUSED_MODES = ("auto", "portable")
+#: ``fp32-attenuation`` is the #1634 opt-in: ``auto`` plus FP32 depth contraction for
+#: admitted shallow nodes on CUDA (depth limit 32, capped by layer count).
+FUSED_MODES = ("auto", "portable", "fp32-attenuation")
+_OPT_IN_DEPTH_LIMIT = 32.0
 _BAND_MIN_ROWS_CUDA = 1024
 _BAND_MIN_ROWS_ROCM = 256
 # #1575: eight photon-node chunks per band row and precomputed reciprocals are
@@ -56,6 +59,7 @@ def _new_stats(
     p0_control=False,
     p0_depth_limit=16.0,
     p0_restrict=False,
+    p0_optional=False,
 ):
     return dict(
         row_tile=int(row_tile), min_cells=int(min_cells), threads=int(threads),
@@ -68,7 +72,7 @@ def _new_stats(
         p0_attenuation_refused_tiles=0, p0_inv_t_launches=0, p0_baseline_tiles=0,
         p0_pair_baseline_calls=0,
         p0_depth_limit=float(p0_depth_limit), p0_restrict=bool(p0_restrict),
-        p0_kernel_variants={},
+        p0_kernel_variants={}, p0_optional=bool(p0_optional),
         spectrum_launches=0, band_launches=0, reduce_launches=0, scored_rows=0, refusals={},
     )  # fmt: skip
 
@@ -109,9 +113,13 @@ def _production_stats():
     if mode == "portable":
         return None
     if mode not in FUSED_MODES:
-        raise ValueError("PYRITE_BREM_FP64_FUSED must be auto or portable")
+        raise ValueError("PYRITE_BREM_FP64_FUSED must be one of " + ", ".join(FUSED_MODES))
     stats = _OBSERVE.get()
-    return _new_stats(_ROW_TILE, _MIN_CELLS) if stats is None else stats
+    stats = _new_stats(_ROW_TILE, _MIN_CELLS) if stats is None else stats
+    if mode == "fp32-attenuation":
+        # Optional: HIP and uncovered calls keep the FP64 route instead of raising.
+        stats.update(p0_attenuation=True, p0_depth_limit=_OPT_IN_DEPTH_LIMIT, p0_optional=True)
+    return stats
 
 
 def _production_limits(*, hip, band):
@@ -716,7 +724,9 @@ def _score(xp, comp, staged, rows, photons, options, stats, q, *, dense_positive
         with phase("brems.element_prep"):
             z = float(table.table.atomic_number)
             node_scale = _node_scale(xp, grid, z)
-            plan = p0.prepare_element(xp, table, mu_by_layer, stats) if p0.enabled(stats) else None
+            plan = (
+                p0.prepare_element(xp, table, mu_by_layer, stats) if p0.active(xp, stats) else None
+            )
         for first in range(0, rows[0].size, stats["row_tile"]):
             stop = first + stats["row_tile"]
             tile = tuple(a[first:stop] for a in rows)

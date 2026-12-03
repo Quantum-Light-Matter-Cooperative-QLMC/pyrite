@@ -204,6 +204,13 @@ def enabled(stats):
     return bool(stats["p0_attenuation"] or stats["p0_inv_t"] or stats["p0_control"])
 
 
+def active(xp, stats):
+    """Whether this call runs P0; the production opt-in skips it on HIP (#1634)."""
+    if not enabled(stats):
+        return False
+    return not (stats.get("p0_optional") and xp.cuda.runtime.is_hip)
+
+
 class _ElementPlan(NamedTuple):
     mu32: Any
 

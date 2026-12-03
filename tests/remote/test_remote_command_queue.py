@@ -147,6 +147,7 @@ def test_zero_share_pin_resolves_like_its_remote_forwarding(monkeypatch, raw, en
         ("Auto", "auto"),
         ("PORTABLE", "portable"),
         (" portable ", "portable"),
+        ("FP32-Attenuation", "fp32-attenuation"),
     ],
 )
 def test_fused_pin_resolves_like_its_remote_forwarding(monkeypatch, raw, mode):
@@ -161,7 +162,7 @@ def test_fused_pin_rejects_unknown_mode_locally_and_remotely(monkeypatch):
     from pyrite.montecarlo.spectrum import _brem_fp64_fused
 
     monkeypatch.setenv("PYRITE_BREM_FP64_FUSED", "fused")
-    with pytest.raises(ValueError, match="auto or portable"):
+    with pytest.raises(ValueError, match="must be one of auto, portable, fp32-attenuation"):
         _brem_fp64_fused._production_stats()
     with pytest.raises(ValueError, match="PYRITE_BREM_FP64_FUSED must be one of"):
         _forwarded_value(monkeypatch, "PYRITE_BREM_FP64_FUSED")
