@@ -1,84 +1,132 @@
 """Remote performance-artifact lifecycle."""
 
+import re
 import uuid
 from pathlib import Path
 
 from ..console import dashboard as presentation
 from ..console import output as _cli_core
-from ..console.outputs import output_dir
-from . import config, state, transport
+from ..console.outputs import OUTPUT_DIRNAME, output_dir
+from . import _deployments, config, state, transport
+
+BASE_SOURCE = "base"
+_SUFFIXES = (
+    ".gpu-capture.tar.gz",
+    ".gpu-report.json",
+    ".nsys-stats.txt",
+    ".py-spy.json",
+    ".cpu.prof",
+    ".cpu.txt",
+    ".nsys-rep",
+    ".ndjson",
+    ".sqlite",
+)
 
 
-def pull_performance_profile(profile: str) -> list[Path]:
-    """Pull performance NDJSON plus any Nsight, GPU-capture, CPU-profile, and py-spy artifacts."""
-    transport._check_shell_tokens([profile])
-    jobs = config.remote_output_path("performance")
-    listing = transport._ssh_capture(
-        f"cd {config.shell_remote_dir()} || exit $?; "
+def _performance_dir(source: str) -> str:
+    """Remote performance directory of the base checkout or one pinned deployment."""
+    root = (
+        _deployments.deployment_base()
+        if source == BASE_SOURCE
+        else _deployments.deployment_root(source)
+    )
+    return f"{root.rstrip('/')}/{OUTPUT_DIRNAME}/performance"
+
+
+def _listing_command(profile: str) -> str:
+    """One shell script listing ``source<TAB>job<TAB>file`` across base and deployments.
+
+    Deployment roots come from ``_deployments.deployment_root_glob``; that glob
+    never matches ``.stage-*`` or ``.objects``. Read-only apart from the existing
+    legacy-output migration of the base checkout.
+    """
+    names = " -o ".join(f"-name '*{suffix}'" for suffix in _SUFFIXES)
+    return (
+        f"cd {config.shell_word(_deployments.deployment_base())} || exit $?; "
         f"{config.remote_output_migration_command()}; "
-        f"JOBS={config.shell_word(jobs)}; "
-        '[ -d "$JOBS" ] || exit 0; '
+        "_pyrite_list() { "
+        f'JOBS="$1/{OUTPUT_DIRNAME}/performance"; '
+        '[ -d "$JOBS" ] || return 0; '
         'for d in "$JOBS"/*/; do [ -d "$d" ] || continue; '
         f'p="$d/{profile}"; [ -d "$p" ] || continue; '
-        'find "$p" -maxdepth 1 -type f '
-        "\\( -name '*.ndjson' -o -name '*.nsys-rep' -o -name '*.sqlite' "
-        "-o -name '*.nsys-stats.txt' -o -name '*.cpu.prof' -o -name '*.cpu.txt' "
-        "-o -name '*.py-spy.json' -o -name '*.gpu-report.json' "
-        "-o -name '*.gpu-capture.tar.gz' \\) "
+        f'find "$p" -maxdepth 1 -type f \\( {names} \\) '
         "-printf '%f\\n' | while IFS= read -r f; do "
-        'printf "%s\\t%s\\n" "$(basename "$d")" "$f"; done; done'
+        'printf "%s\\t%s\\t%s\\n" "$2" "$(basename "$d")" "$f"; done; done; }; '
+        f"_pyrite_list . {BASE_SOURCE}; "
+        f'for r in {_deployments.deployment_root_glob()}; do [ -d "$r" ] || continue; '
+        '_pyrite_list "$r" "${r##*/}"; done'
     )
+
+
+def _parse_listing(listing: str, revision: str | None) -> list[tuple[str, str, str]]:
+    """Return validated ``(source, job, filename)`` rows; malformed rows are skipped."""
     artifacts = []
-    suffixes = (
-        ".gpu-capture.tar.gz",
-        ".gpu-report.json",
-        ".nsys-stats.txt",
-        ".py-spy.json",
-        ".cpu.prof",
-        ".cpu.txt",
-        ".nsys-rep",
-        ".ndjson",
-        ".sqlite",
-    )
     for line in listing.splitlines():
-        jobid, separator, filename = line.partition("\t")
-        suffix = next((item for item in suffixes if filename.endswith(item)), "")
+        fields = line.split("\t")
+        if len(fields) != 3:
+            continue
+        source, jobid, filename = fields
+        suffix = next((item for item in _SUFFIXES if filename.endswith(item)), "")
         material = filename[: -len(suffix)] if suffix else ""
         if (
-            not separator
-            or not suffix
+            not suffix
+            or (source != BASE_SOURCE and _deployments.REVISION_RE.fullmatch(source) is None)
             or presentation.SHELL_TOKEN_RE.fullmatch(jobid) is None
             or presentation.SHELL_TOKEN_RE.fullmatch(material) is None
+            or (revision is not None and source != revision)
         ):
             continue
-        artifacts.append((jobid, filename))
+        artifacts.append((source, jobid, filename))
+    return artifacts
+
+
+def normalize_revision(value: str) -> str:
+    """Validate ``--revision``: ``base`` or a Git SHA of at least twelve hex digits."""
+    text = value.strip().lower()
+    if text == BASE_SOURCE:
+        return text
+    if re.fullmatch(r"[0-9a-f]{12,64}", text) is None:
+        raise ValueError(f"expected 'base' or a Git SHA of at least 12 hex digits, got {value!r}")
+    return text[: _deployments.REVISION_LENGTH]
+
+
+def pull_performance_profile(profile: str, revision: str | None = None) -> list[Path]:
+    """Pull performance NDJSON plus any Nsight, GPU-capture, CPU-profile, and py-spy artifacts.
+
+    Searches the base checkout and every pinned deployment (#1630). Base files land
+    in ``<profile>/<job>/``; deployment files in ``<profile>/<sha12>/<job>/`` so the
+    same job or file name from two revisions never collides. ``revision`` (``base``
+    or a SHA) restricts the pull to one source.
+    """
+    transport._check_shell_tokens([profile])
+    if revision is not None:
+        revision = normalize_revision(revision)
+    listing = transport._ssh_capture(_listing_command(profile))
+    artifacts = _parse_listing(listing, revision)
     if not artifacts:
-        raise SystemExit(f"no remote performance artifacts found for profile {profile!r}")
+        scope = f" at revision {revision!r}" if revision else ""
+        raise SystemExit(f"no remote performance artifacts found for profile {profile!r}{scope}")
 
     local_root = output_dir("performance") / profile
     pulled = []
-    for jobid, filename in artifacts:
-        destination = local_root / jobid / filename
+    for source, jobid, filename in artifacts:
+        label = f"{jobid}/{filename}" if source == BASE_SOURCE else f"{source}/{jobid}/{filename}"
+        destination = local_root / label
         destination.parent.mkdir(parents=True, exist_ok=True)
         temporary = destination.with_name(f".{destination.name}.{uuid.uuid4().hex}.part")
-        remote = config.remote_output_path(
-            "performance",
-            jobid,
-            profile,
-            filename,
-        )
+        remote = f"{_performance_dir(source)}/{jobid}/{profile}/{filename}"
         try:
             transport._ssh_download(
                 f"cat {config.shell_arg(remote)}",
                 temporary,
-                label=f"Pulling {jobid}/{filename}...",
+                label=f"Pulling {label}...",
                 host=config.transfer_host(),
             )
             temporary.replace(destination)
         finally:
             temporary.unlink(missing_ok=True)
         pulled.append(destination)
-        print(f"pulled {jobid}/{filename} -> {destination}")
+        print(f"pulled {label} -> {destination}")
     return pulled
 
 

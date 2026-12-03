@@ -104,6 +104,17 @@ def _performance_profile_name(ctx, param, value):
     return value
 
 
+def _performance_revision(ctx, param, value):
+    if value is None:
+        return None
+    from ...remote.performance import normalize_revision
+
+    try:
+        return normalize_revision(value)
+    except ValueError as error:
+        raise click.BadParameter(str(error), ctx=ctx, param=param) from None
+
+
 def _selected_materials(remote_command, all_, explicit):
     """Resolve explicit material arguments or standard-profile membership."""
     if all_:
@@ -556,10 +567,10 @@ def _cli_stack(*, jobid, wait_seconds):
     return viewer.stack_dump(jobid, wait_seconds)
 
 
-def _cli_profile_pull(*, profile):
+def _cli_profile_pull(*, profile, revision=None):
     from ...remote import lifecycle
 
-    return lifecycle.pull_performance_profile(profile)
+    return lifecycle.pull_performance_profile(profile, revision=revision)
 
 
 def _cli_performance_list():

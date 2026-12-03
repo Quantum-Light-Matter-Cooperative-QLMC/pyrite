@@ -7,7 +7,8 @@ keeps session files there, and a shared ``/tmp/nvidia`` may belong to another
 user, #1396). The capture directory is checksummed and bundled as
 ``<NAME>.gpu-capture.tar.gz`` next to a copy of its ``report.json``
 (``<NAME>.gpu-report.json``) under the job's performance directory, where
-``pyrite remote performance pull NAME`` finds both. A capture writes no
+``pyrite remote performance pull NAME`` finds both, in the base checkout or any
+pinned deployment (#1630). A capture writes no
 checkpoints and reserves none.
 """
 

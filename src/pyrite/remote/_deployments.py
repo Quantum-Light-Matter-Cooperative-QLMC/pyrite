@@ -13,6 +13,34 @@ from . import config, transport
 from .reporting import report
 
 _PREFLIGHT = Path(__file__).with_name("_deployment_files.py")
+DEPLOYMENTS_DIRNAME = "deployments"
+REVISION_LENGTH = 12
+REVISION_RE = re.compile(rf"[0-9a-f]{{{REVISION_LENGTH}}}")
+_DEPLOYMENT_ROOT_RE = re.compile(
+    rf"(?P<base>.+)/{DEPLOYMENTS_DIRNAME}/[0-9a-f]{{{REVISION_LENGTH}}}/*"
+)
+
+
+def deployment_base() -> str:
+    """Return the base checkout holding ``deployments/``, even when a deployment is active."""
+    root = config.remote_dir()
+    match = _DEPLOYMENT_ROOT_RE.fullmatch(root)
+    return match["base"] if match else root
+
+
+def deployment_root(revision: str, base: str | None = None) -> str:
+    """Return the remote directory of the deployment pinned to ``revision[:12]``."""
+    base = deployment_base() if base is None else base
+    return f"{base.rstrip('/')}/{DEPLOYMENTS_DIRNAME}/{revision[:REVISION_LENGTH]}"
+
+
+def deployment_root_glob() -> str:
+    """Shell glob, relative to the base checkout, matching published deployments only.
+
+    Staging directories (``.stage-*``) and the shared ``.objects`` store start with a
+    dot and are not twelve hex digits, so the glob never selects them.
+    """
+    return f"{DEPLOYMENTS_DIRNAME}/" + "[0-9a-f]" * REVISION_LENGTH
 
 
 def _science_inventory():
@@ -65,8 +93,8 @@ def _remote_operation(action, base, stage, revision, *args):
 
 def _deploy(directory, revision, code, science):
     base = config.remote_dir()
-    destination = config.remote_path("deployments", revision[:12])
-    stage = config.remote_path("deployments", f".stage-{uuid.uuid4().hex}")
+    destination = config.remote_path(DEPLOYMENTS_DIRNAME, revision[:REVISION_LENGTH])
+    stage = config.remote_path(DEPLOYMENTS_DIRNAME, f".stage-{uuid.uuid4().hex}")
     archive = f"{stage}.tgz"
     code_digests = {name: transport._entry_digest(path) for name, path in code.items()}
     manifest = {
@@ -128,9 +156,7 @@ def use_pinned(revision):
 
     base = config.remote_dir()
     target = config._selected_target() or resolve_target()
-    with config.use_target(
-        replace(target, remote_dir=f"{base.rstrip('/')}/deployments/{revision}")
-    ):
+    with config.use_target(replace(target, remote_dir=deployment_root(revision, base))):
         token = config.PINNED_REVISION.set(revision)
         try:
             yield

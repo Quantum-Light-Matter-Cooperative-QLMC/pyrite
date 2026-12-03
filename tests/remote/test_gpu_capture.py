@@ -93,7 +93,9 @@ def test_performance_pull_fetches_capture_bundle_and_report(monkeypatch, tmp_pat
     monkeypatch.setattr(
         transport,
         "_ssh_capture",
-        lambda _command: "job-9\tprobe.gpu-capture.tar.gz\njob-9\tprobe.gpu-report.json\n",
+        lambda _command: (
+            "base\tjob-9\tprobe.gpu-capture.tar.gz\nbase\tjob-9\tprobe.gpu-report.json\n"
+        ),
     )
     monkeypatch.setattr(
         transport, "_ssh_download", lambda _c, destination, **_k: destination.write_bytes(b"x")

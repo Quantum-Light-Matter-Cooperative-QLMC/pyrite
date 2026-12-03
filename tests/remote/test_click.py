@@ -65,7 +65,7 @@ def test_remote_performance_commands_dispatch(monkeypatch):
     monkeypatch.setattr(
         lifecycle,
         "pull_performance_profile",
-        lambda profile: calls.append(("pull", profile)),
+        lambda profile, revision=None: calls.append(("pull", profile, revision)),
     )
     monkeypatch.setattr(
         lifecycle,
@@ -79,7 +79,7 @@ def test_remote_performance_commands_dispatch(monkeypatch):
 
     assert calls == [
         ("list",),
-        ("pull", "baseline"),
+        ("pull", "baseline", None),
         ("prune", ["baseline"], {"all_profiles": False, "yes": True}),
     ]
 

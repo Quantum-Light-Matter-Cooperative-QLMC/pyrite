@@ -27,6 +27,15 @@ profile; finish the previous job before submitting another. Repeat each
 configuration at least three times. Use `--performance-dir PATH` with the
 analysis command if the logs are outside the default performance directory.
 
+`pyrite remote performance pull PROFILE` searches the base checkout and every
+revision-pinned deployment (`pyrite remote sync --pin`, `--deployment SHA12`)
+over one SSH listing. Base-checkout artifacts land in
+`pyrite-output/performance/PROFILE/<job>/` as before; deployment artifacts land
+in `pyrite-output/performance/PROFILE/<sha12>/<job>/`, so a job or file name
+repeated across revisions is never overwritten. Each `pulled ...` line names its
+source revision, and `--revision SHA` (12 or more hex digits, or `base`)
+restricts the pull to one source.
+
 The analyzer writes to `pyrite-output/performance/<profile>/analysis/`:
 
 | File | Purpose |
