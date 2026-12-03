@@ -62,7 +62,7 @@ def _validate_device(expected_backend: str = "rocm") -> CuPyBackend:
         raise ValueError("thread pipeline checks require ROCm or CUDA")
     if not isinstance(BACKEND, CuPyBackend) or BACKEND.name != expected_backend:
         raise ValueError(f"thread pipeline check requires CuPy backend {expected_backend!r}")
-    if env_value("PYRITE_MC_BACKEND", "auto") != expected_backend:
+    if env_value("PYRITE_MC_BACKEND", "auto").strip().lower() != expected_backend:
         raise ValueError(
             f"thread pipeline check requires explicit PYRITE_MC_BACKEND={expected_backend}"
         )

@@ -75,7 +75,11 @@ def cpu_transport_worker_scope() -> Generator[None]:
 
 @contextmanager
 def exclusive_runner_scope() -> Generator[None]:
-    """Acquire one thread-pipeline lease, optionally inside outer run_cases.
+    """Acquire one thread-pipeline lease in an otherwise idle interpreter.
+
+    At most one guarded runner entry may be active, and only on this thread:
+    the qualification entry itself. Acquiring the lease inside another
+    ``run_cases`` (for example from its callback) is refused.
 
     Never wait on another run. Leave the lease held on a broken drain contract
     rather than allow a competing run to modify the backend under live work.

@@ -73,13 +73,9 @@ def _sample_bunch_offsets(
     """
     from ._host_array_claims import claimed_zeros, require_supported_host_allocation
 
-    require_supported_host_allocation(
-        longitudinal_distribution is not None
-        or bunch_length_fs is not None
-        or long_offsets_fs is not None,
-        "non-point longitudinal beam",
-    )
+    # Each non-point branch refuses before allocating under a task reservation.
     if longitudinal_distribution is not None:
+        require_supported_host_allocation(True, "non-point longitudinal beam")
         if bunch_length_fs is not None or long_offsets_fs is not None or long_shape != "gaussian":
             raise ValueError("longitudinal_distribution is incompatible with legacy bunch fields")
         kind = longitudinal_distribution.get("kind")
@@ -129,6 +125,7 @@ def _sample_bunch_offsets(
             raise ValueError(f"unknown resolved longitudinal kind {kind!r}")
         dt = dt * C_ANG_PER_FS
     elif long_offsets_fs is not None:
+        require_supported_host_allocation(True, "non-point longitudinal beam")
         dt = np.asarray(long_offsets_fs, dtype=float)
         if dt.ndim != 1:
             raise ValueError("long_offsets_fs must be one-dimensional")
@@ -141,6 +138,7 @@ def _sample_bunch_offsets(
             raise ValueError("long_offsets_fs must contain only finite values")
         dt = dt * C_ANG_PER_FS
     elif bunch_length_fs is not None:
+        require_supported_host_allocation(True, "non-point longitudinal beam")
         sigma_fs = float(bunch_length_fs)
         if not np.isfinite(sigma_fs) or sigma_fs < 0.0:
             raise ValueError("bunch_length_fs must be finite and non-negative")
