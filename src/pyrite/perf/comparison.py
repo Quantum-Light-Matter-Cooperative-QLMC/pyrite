@@ -229,6 +229,23 @@ def comparison_record(
     return record
 
 
+def spectral_comparison_record(population, *, shards=None, status="ok", reason=None):
+    """Common forward-spectral adapter output from one frozen population.
+
+    Adapters send complete-primary block summaries through
+    `pyrite.perf._spectral_primary.reduce_block` and `finish_shard`. Successful
+    evidence requires the complete shard list. Other outcomes retain the
+    frozen population and the reason the evidence was unavailable.
+    """
+    from ._spectral_primary import merge_population, population_outcome
+
+    if status == "ok" and shards is not None and reason is None:
+        return merge_population(population, shards)
+    if status != "ok" and shards is None:
+        return population_outcome(population, status, reason)
+    raise ValueError("spectral outcomes require either complete shards or a failure reason")
+
+
 def cone_solid_angle(half_angle_rad: float) -> float:
     """Solid angle of a circular cone, ``2 pi (1 - cos alpha) = 4 pi sin^2(alpha/2)``."""
     return 4.0 * math.pi * math.sin(0.5 * half_angle_rad) ** 2

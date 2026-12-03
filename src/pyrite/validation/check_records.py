@@ -18,6 +18,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/geant4_performance/generate_convergence_table.py": (),  # #1041 retained generation only
     "checks/geant4_performance/prepare_convergence_resources.py": (),  # #1041 planning only
     "checks/geant4_performance/summarize_convergence_pilot.py": (),  # #1041 planning only
+    "checks/geant4_performance/benchmark_spectral_covariance.py": (),  # #1665 CPU benchmark
     "checks/geant4_performance/audit_primary_pairing.py": (),  # #1041 planning only
     "checks/geant4_performance/amend_convergence_design.py": (),  # #1041 planning only
     "checks/native_cpu_audit.py": (),  # #1432 performance inventory, no physics claim

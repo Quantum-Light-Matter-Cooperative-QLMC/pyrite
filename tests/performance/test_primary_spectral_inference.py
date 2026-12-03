@@ -1,0 +1,406 @@
+"""Direct-array anchors for the forward benchmark's incident-primary statistics."""
+
+import json
+from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor
+from multiprocessing import get_context
+
+import numpy as np
+import pytest
+
+from pyrite.perf._spectral_equivalence import freeze_spectral_comparison, spectral_equivalence
+from pyrite.perf._spectral_primary import (
+    TOP,
+    admit_populations,
+    finish_shard,
+    freeze_population,
+    merge_population,
+    population_outcome,
+    population_statistics,
+    reduce_block,
+)
+from pyrite.perf._spectral_resources import analyze_spectral_confirmation, plan_spectral_resources
+from pyrite.perf.comparison import spectral_comparison_record
+from pyrite.perf.precision import freeze_spectral_core, grouped_scores, spectral_precision
+
+# Correlated emissions, structural zeros, two actual photon energies in the
+# first bin and zero-score incident primaries.
+EXACT = ("integrated_yield", "integrated_energy_keV", "source", "low", "endpoint")
+FINE = ("yield", "energy")
+PROJECTIONS = {
+    "integrated_yield": dict(fine="yield", bins=[0, 3]),
+    "integrated_energy_keV": dict(fine="energy", bins=[0, 3]),
+    "low": dict(fine="yield", bins=[0, 2]),
+}
+
+
+def _population(arm, role, namespace, batch_n, *, split=False):
+    step = batch_n // 2 if split else batch_n
+    shards = [
+        dict(id=str(i), batch=str(start // batch_n), stream=str(i), start=start, count=step)
+        for i, start in enumerate(range(0, 4 * batch_n, step))
+    ]
+    return freeze_population(
+        scene="scene-with-explicit-endpoint",
+        arm=arm,
+        role=role,
+        namespace=namespace,
+        edges_keV=[1, 3, 6, 10],
+        exact=EXACT,
+        fine=FINE,
+        shards=shards,
+        projections=PROJECTIONS,
+    )
+
+
+def _scores(n, seed=722, scale=1.0):
+    rng = np.random.default_rng(seed)
+    counts = rng.poisson(0.8, n).clip(max=6)
+    ids = np.repeat(np.arange(n), counts)
+    grouped = grouped_scores(ids, np.ones(ids.size), n)
+    fine = np.column_stack([grouped, 2 * grouped, rng.poisson(0.2, n).clip(max=5)]) * scale
+    energy = fine * [2.14, 5.03, 9.2]
+    exact = dict(source=2 * fine.sum(axis=1) + rng.poisson(0.8, n), endpoint=np.zeros(n))
+    return exact, {"yield": fine, "energy": energy}
+
+
+def _evidence(pop, *, seed=722, scale=1.0, chunk=29, executor=None):
+    n = sum(row["count"] for row in pop["shards"])
+    exact, fine = _scores(n, seed, scale)
+    shards = []
+    for shard in pop["shards"]:
+        start, stop = shard["start"], shard["start"] + shard["count"]
+        blocks = []
+        for offset in range(start, stop, chunk):
+            sl = slice(offset, min(stop, offset + chunk))
+            submit = (
+                executor.submit if executor else lambda function, *args, **kw: function(*args, **kw)
+            )
+            blocks.append(
+                submit(
+                    reduce_block,
+                    pop,
+                    shard["id"],
+                    offset,
+                    exact={k: v[sl] for k, v in exact.items()},
+                    fine={k: fine[k][sl] for k in FINE},
+                )
+            )
+        results = [job.result() for job in blocks] if executor else blocks
+        # Restart a worker from serialized block evidence.
+        restored = json.loads(json.dumps(results))
+        shards.append(finish_shard(pop, shard["id"], list(reversed(restored))))
+    return spectral_comparison_record(pop, shards=list(reversed(shards))), shards
+
+
+def test_thread_block_distributed_restart_match_direct_primary_arrays():
+    serial = _population("pyrite", "pilot", "serial", 400)
+    split = _population("pyrite", "pilot", "split", 400, split=True)
+    exact, fine = _scores(1600)
+    y, energy = fine["yield"], fine["energy"]
+    matrix = np.column_stack(
+        [y.sum(1), energy.sum(1), exact["source"], y[:, :2].sum(1), exact["endpoint"], y, energy]
+    )
+    centered = matrix - matrix.mean(0)
+    serial_result, _ = _evidence(serial, chunk=400)
+    with ThreadPoolExecutor(max_workers=2) as workers:
+        threaded, _ = _evidence(split, chunk=23, executor=workers)
+    with ProcessPoolExecutor(max_workers=2, mp_context=get_context("spawn")) as workers:
+        distributed, _ = _evidence(split, chunk=800, executor=workers)
+    for ev in (serial_result, threaded, distributed):
+        statistics = population_statistics(ev, elapsed_s=2.0)
+        assert statistics["n"] == len(matrix)
+        np.testing.assert_allclose(statistics["mean"], matrix.mean(0), rtol=1e-13, atol=1e-14)
+        for order in range(2, 5):
+            np.testing.assert_allclose(
+                ev["moments"][f"m{order}"],
+                (centered**order).sum(0),
+                rtol=2e-13,
+                atol=1e-13,
+            )
+        np.testing.assert_array_equal(ev["moments"]["zeros"], (matrix == 0).sum(0))
+        np.testing.assert_array_equal(ev["moments"]["top"], np.sort(matrix, axis=0)[-TOP:])
+        np.testing.assert_allclose(
+            statistics["covariance_mean"],
+            np.cov(matrix[:, :5], rowvar=False) / len(matrix),
+            rtol=1e-13,
+            atol=1e-14,
+        )
+        np.testing.assert_allclose(
+            [b["mean"] for b in ev["batches"]],
+            matrix.reshape(4, 400, -1).mean(1),
+            rtol=1e-13,
+            atol=1e-14,
+        )
+        diagnostic = statistics["diagnostics"]["integrated_yield"]
+        x = matrix[:, 0]
+        d = x - x.mean()
+        assert [point[0] for point in ev["vov_prefixes"]] == [800, 1200, 1600]
+        prefixes = [x[:end] - x[:end].mean() for end in (800, 1200, 1600)]
+        prefix_vov = [(z**4).sum() / (z @ z) ** 2 - 1 / len(z) for z in prefixes]
+        slope = np.polyfit(np.log([800, 1200, 1600]), np.log(prefix_vov), 1)[0]
+        assert diagnostic["vov_trend_slope"] == pytest.approx(slope, abs=1e-12)
+        assert diagnostic["vov"] == pytest.approx((d**4).sum() / (d @ d) ** 2 - 1 / len(x))
+        assert diagnostic["shift"] == pytest.approx(
+            (d**3).sum() / (2 * (d @ d) * len(x) * x.mean())
+        )
+        assert diagnostic["effective_count"] == pytest.approx(x.sum() ** 2 / (x @ x))
+        assert diagnostic["largest_yield_share"] == pytest.approx(x.max() / x.sum())
+        assert diagnostic["fom"] == pytest.approx(len(x) * x.mean() ** 2 / (2 * x.var(ddof=1)))
+
+
+def test_frozen_shard_admission_rejects_missing_duplicate_and_reused_streams():
+    pop = _population("a", "pilot", "same", 20, split=True)
+    ev, shards = _evidence(pop, chunk=3)
+    with pytest.raises(ValueError, match="missing, duplicate"):
+        merge_population(pop, shards[1:])
+    with pytest.raises(ValueError, match="missing, duplicate"):
+        merge_population(pop, [*shards, shards[0]])
+    tampered = dict(shards[0], start=4)
+    with pytest.raises(ValueError, match="digest"):
+        merge_population(pop, [tampered, *shards[1:]])
+    with pytest.raises(ValueError, match="reused"):
+        admit_populations(pop, _population("b", "confirmation", "same", 20))
+    with pytest.raises(ValueError, match="reused"):
+        admit_populations(ev["population"], ev["population"])
+    with pytest.raises(ValueError, match="incomplete"):
+        finish_shard(pop, "0", [])
+
+
+def _core(pilots):
+    return freeze_spectral_core(
+        pilots, yield_field="yield", energy_field="energy", groups=[[0, 2], [2, 3]]
+    )
+
+
+TARGETS = dict(integrated=0.35, spectrum=0.35, core=0.45, energy=0.35)
+
+
+def test_primary_precision_targets_match_norm_trace_and_merged_batch_variance():
+    pilot, _ = _evidence(_population("a", "pilot", "p", 100))
+    core = _core([pilot])
+    assert core["core"] == [0, 1]
+    assert all(v >= 0.95 for v in core["coverage_achieved"][0].values())
+    forecast = spectral_precision(pilot, core, TARGETS, pilot_alpha=0.05)
+    assert forecast["status"] == "forecast"
+    held = spectral_precision(pilot, core, TARGETS)
+    _, fine = _scores(400)
+    scores = fine["yield"]
+    expected = np.linalg.norm(scores.std(0, ddof=1)) / (20 * np.linalg.norm(scores.mean(0)))
+    assert held["metrics"]["spectrum"]["rse"] == pytest.approx(expected)
+    batch = scores[:, :2].sum(1).reshape(4, 100).mean(1)
+    assert held["metrics"]["core:0:2"]["rse"] == pytest.approx(
+        batch.std(ddof=1) / (2 * batch.mean())
+    )
+    assert all(forecast["metrics"][k]["rse"] >= row["rse"] for k, row in held["metrics"].items())
+
+
+def _tests():
+    return [
+        dict(id="yield", kind="linear", weights={"integrated_yield": 1}, margin=0.22),
+        dict(id="cumulative", kind="linear", weights={"low": 1}, margin=0.22),
+        dict(id="energy", kind="linear", weights={"integrated_energy_keV": 1}, margin=1.5),
+        dict(
+            id="survival",
+            kind="ratio",
+            numerator="integrated_yield",
+            denominator="source",
+            margin=0.05,
+        ),
+        dict(id="l1", kind="l1", field="yield", support=[6, 12, 5], margin=1.0),
+        dict(id="tv", kind="tv", field="yield", support=[6, 12, 5], margin=0.2),
+        dict(id="endpoint", kind="exact-zero", field="endpoint"),
+    ]
+
+
+def test_predeclared_tost_ratio_and_bounded_fine_distances():
+    a = _population("a", "confirmation", "held-a", 10000)
+    b = _population("b", "confirmation", "held-b", 10000)
+    plan = freeze_spectral_comparison(a, b, _tests())
+    av, _ = _evidence(a, chunk=10000)
+    bv, _ = _evidence(b, seed=723, chunk=10000)
+    comparisons = spectral_equivalence(plan, av, bv)
+    assert comparisons["endpoint"]["status"] == "exact-zero"
+    tiny = dict(_tests()[4], margin=1e-6)
+    uncertain = spectral_equivalence(freeze_spectral_comparison(a, b, [tiny]), av, bv)
+    assert uncertain["l1"]["status"] == "unresolved"
+    assert uncertain["l1"]["interval"][0] == 0
+    assert all(row["status"] == "equivalent" for k, row in comparisons.items() if k != "endpoint")
+    exact, fine = _scores(40000)
+    y, source = fine["yield"].sum(1), exact["source"]
+    ratio = y.mean() / source.mean()
+    assert comparisons["survival"]["arm_estimates"][0] == pytest.approx(ratio)
+    first_var = (y - ratio * source).var(ddof=1) / (len(y) * source.mean() ** 2)
+    exact, fine = _scores(40000, 723)
+    y, source = fine["yield"].sum(1), exact["source"]
+    ratio = y.mean() / source.mean()
+    second_var = (y - ratio * source).var(ddof=1) / (len(y) * source.mean() ** 2)
+    assert comparisons["survival"]["se"] ** 2 == pytest.approx(first_var + second_var)
+    small_bound = [dict(id="l1", kind="l1", field="yield", support=[1, 2, 1], margin=1.0)]
+    invalid = freeze_spectral_comparison(a, b, small_bound)
+    with pytest.raises(ValueError, match="predeclared support"):
+        spectral_equivalence(invalid, av, bv)
+    altered, _ = _evidence(b, seed=723, scale=2.0, chunk=10000)
+    linear = freeze_spectral_comparison(a, b, _tests()[:3])
+    assert spectral_equivalence(linear, av, altered)["yield"]["status"] == "disagreement"
+    failed = population_outcome(a, "unsupported", "runtime cannot score this field")
+    assert (
+        spectral_equivalence(plan, failed, bv)["yield"]["arms"]["left"]["status"] == "unsupported"
+    )
+
+
+def _timing(arm, scale=1):
+    return dict(
+        timing_boundary=dict(
+            start="first shard launch",
+            stop="last output close",
+            synchronized=True,
+            included_phases=["setup", "transport", "scoring", "reduction", "output"],
+            excluded_phases=["warmup"],
+        ),
+        timing_repeats=[
+            dict(
+                id=f"r{r}",
+                status="ok",
+                n=500,
+                population=_population(arm, "profiling", f"profile-{arm}-{r}", 125),
+                elapsed_s=0.5 * scale * r,
+                peak_memory_bytes=100,
+                peak_device_bytes=0,
+            )
+            for r in (1, 2)
+        ],
+        saturation_n=10,
+        memory_margin=1.2,
+        hardware="cpu",
+        runtime="test",
+    )
+
+
+def test_planner_freezes_scenarios_and_keeps_missing_and_failed_repeats():
+    a, _ = _evidence(_population("a", "pilot", "pilot-a", 100))
+    b, _ = _evidence(_population("b", "pilot", "pilot-b", 100), seed=723)
+    options = dict(
+        targets=TARGETS,
+        fixed_n=400,
+        repeats=2,
+        batches=4,
+        alpha=0.1,
+        confirmation_namespace="held",
+        limits=dict(
+            budget_s=4.0,
+            max_n=2000,
+            max_host_bytes=200,
+            max_device_bytes=0,
+        ),
+    )
+    config = dict(left="a", right="b", scenario="fixed_n", alpha=0.05, tests=_tests()[:1])
+    plan = plan_spectral_resources(
+        [a, b],
+        _core([a, b]),
+        options,
+        {"a": _timing("a"), "b": _timing("b", 2)},
+        [config],
+    )
+    forecast = plan["arms"]["a"]
+    assert forecast["scenarios"]["fixed_n"]["n"] == 400
+    assert forecast["scenarios"]["fixed_budget"]["n"] == 1000
+    assert len(forecast["timing"]["timing_repeats"]) == 2
+    assert plan["relative_rates"]["seconds_per_primary_ratio_right_over_left"] == 2
+    assert forecast["scenarios"]["equal_precision"]["binding"] in forecast["precision"]["metrics"]
+    limited = dict(options, limits=dict(options["limits"], max_host_bytes=100))
+    constrained = plan_spectral_resources([a], _core([a]), limited, {"a": _timing("a")})
+    assert constrained["arms"]["a"]["scenarios"]["fixed_n"]["status"] == "over-budget"
+    assert constrained["arms"]["a"]["confirmation"] == {}
+    a_pop, a_fail = forecast["confirmation"]["fixed_n"]
+    b_pop = plan["arms"]["b"]["confirmation"]["fixed_n"][0]
+    a_ev, _ = _evidence(a_pop, seed=912)
+    b_ev, _ = _evidence(b_pop, seed=913)
+    boundary = forecast["timing"]["timing_boundary"]
+    submissions = [
+        dict(evidence=ev, elapsed_s=0.81, timing_boundary=boundary) for ev in (a_ev, b_ev)
+    ]
+    submissions.append(dict(evidence=population_outcome(a_fail, "failed", "timeout")))
+    report = analyze_spectral_confirmation(plan, submissions)
+    repeats = report["arms"]["a"]["fixed_n"]["repeats"]
+    assert repeats[0]["metrics"]["integrated"]["rse"] > 0
+    assert repeats[0]["diagnostics"]["integrated_yield"]["fom"] > 0
+    assert repeats[1]["status"] == "failed"
+    assert report["arms"]["b"]["fixed_n"]["repeats"][1]["status"] == "missing"
+    assert report["comparisons"][0]["repeats"][1]["yield"]["status"] == "missing"
+    with pytest.raises(ValueError, match="duplicate"):
+        analyze_spectral_confirmation(plan, [*submissions, submissions[0]])
+
+
+def test_spectral_scripts_plan_and_analyze_without_legacy_inputs(tmp_path):
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    pilot, _ = _evidence(_population("a", "pilot", "cli-pilot", 100))
+    pilot_path = tmp_path / "pilot.json"
+    pilot_path.write_text(json.dumps(pilot))
+    options = dict(
+        targets=TARGETS,
+        fixed_n=400,
+        repeats=1,
+        batches=4,
+        alpha=0.1,
+        confirmation_namespace="cli-held",
+        limits=dict(budget_s=3.0, max_n=2000, max_host_bytes=200, max_device_bytes=0),
+    )
+    spec = dict(
+        core=dict(yield_field="yield", energy_field="energy", groups=[[0, 2], [2, 3]]),
+        options=options,
+        timings={"a": _timing("a")},
+    )
+    scripts = Path(__file__).resolve().parents[2] / "checks" / "geant4_performance"
+    spec_path, plan_path, report_path = (
+        tmp_path / f"{name}.json" for name in ("spec", "plan", "report")
+    )
+    spec_path.write_text(json.dumps(spec))
+    subprocess.run(
+        [
+            sys.executable,
+            scripts / "precision_plan.py",
+            "--spectral",
+            spec_path,
+            pilot_path,
+            "--output",
+            plan_path,
+        ],
+        check=True,
+    )
+    pop = json.loads(plan_path.read_text())["arms"]["a"]["confirmation"]["fixed_n"][0]
+    held, _ = _evidence(pop, seed=621)
+    held_path = tmp_path / "held.json"
+    held_path.write_text(
+        json.dumps(
+            dict(
+                evidence=held,
+                elapsed_s=0.9,
+                timing_boundary=spec["timings"]["a"]["timing_boundary"],
+            )
+        )
+    )
+    subprocess.run(
+        [
+            sys.executable,
+            scripts / "analyze.py",
+            "--spectral",
+            "--plan",
+            plan_path,
+            held_path,
+            "--output",
+            report_path,
+        ],
+        check=True,
+    )
+    out = json.loads(report_path.read_text())["arms"]["a"]["fixed_n"]["repeats"][0]
+    assert out["n"] == 400 and out["status"] == "met"
+
+    # A profiling repeat cannot reuse a pilot's underlying declared stream.
+    reused = _population("a", "profiling", "cli-pilot", 100)
+    run = spec["timings"]["a"]["timing_repeats"][0]
+    run.update(population=reused, n=400)
+    with pytest.raises(ValueError, match="reused"):
+        plan_spectral_resources([pilot], _core([pilot]), options, spec["timings"])

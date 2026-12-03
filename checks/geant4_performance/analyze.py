@@ -559,12 +559,34 @@ def equivalence(samples, plan, spec, ttp, amendment=None):
     return dict(target_rse=eps, ci_level=spec["ci_level"], groups=groups)
 
 
+def _spectral_analysis(plan, evidence, output):
+    from pyrite.perf._spectral_resources import analyze_spectral_confirmation
+
+    result = analyze_spectral_confirmation(
+        json.loads(plan.read_text()),
+        [json.loads(path.read_text()) for path in evidence],
+    )
+    text = json.dumps(result, indent=1, allow_nan=False) + "\n"
+    if output:
+        output.write_text(text)
+    else:
+        print(text, end="")
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("evidence", nargs="+", type=Path)
+    parser.add_argument("evidence", nargs="*", type=Path)
     parser.add_argument("--plan", type=Path, help="precision_plan.py plan: report T(eps)")
+    parser.add_argument("--spectral", action="store_true", help="read forward spectral submissions")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.spectral:
+        if args.plan is None:
+            parser.error("--spectral requires --plan")
+        _spectral_analysis(args.plan, args.evidence, args.output)
+        return
+    if not args.evidence:
+        parser.error("legacy analysis requires at least one evidence path")
     samples = load(args.evidence)
     summary = summarize(samples)
     if args.plan:
