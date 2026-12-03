@@ -118,10 +118,40 @@ def selected_name() -> str | None:
     return value
 
 
+#: Per-call environment overrides that outrank a named target's stored value, so a
+#: single job can pick another partition or node without editing the target (#1637).
+#: ``PYRITE_REMOTE_NODELIST=any`` drops the target's node restriction. Empty is unset.
+_ENV_OVERRIDES = (("partition", "PYRITE_REMOTE_PARTITION"), ("nodelist", "PYRITE_REMOTE_NODELIST"))
+
+
+def is_named_target(name: str) -> bool:
+    """Whether ``name`` is a stored target, so ``-R=NAME`` can mean the target, not a host."""
+    try:
+        return _NAME.fullmatch(name) is not None and name in _target_table()
+    except store.ConfigError:
+        return False
+
+
+def _apply_env_overrides(target: RemoteTarget) -> RemoteTarget:
+    values = {
+        field: os.environ[variable]
+        for field, variable in _ENV_OVERRIDES
+        if os.environ.get(variable)
+    }
+    if not values:
+        return target
+    try:
+        return replace(target, **values)
+    except ValueError as exc:
+        raise ValueError(f"invalid environment override for target {target.name!r}: {exc}") from exc
+
+
 def resolve_target(target: str | RemoteTarget | None = None) -> RemoteTarget:
     """Resolve explicit value/name > selected name > environment > flat keys > defaults.
 
-    Stored named fields override per-field environment variables; omitted fields
+    Stored named fields override per-field environment variables, except
+    ``PYRITE_REMOTE_PARTITION`` and ``PYRITE_REMOTE_NODELIST``, which override the
+    named target's ``partition``/``nodelist`` when set and non-empty. Omitted fields
     fall back to environment, flat keys, then defaults. Unknown names raise ``ValueError``.
     """
     if isinstance(target, RemoteTarget):
@@ -132,7 +162,7 @@ def resolve_target(target: str | RemoteTarget | None = None) -> RemoteTarget:
     if name is not None:
         validate_name(name)
         try:
-            return _load_target(name, _target_table()[name])
+            return _apply_env_overrides(_load_target(name, _target_table()[name]))
         except KeyError as exc:
             raise ValueError(
                 f"unknown remote target {name!r}; use pyrite remote target list"

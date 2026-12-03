@@ -47,7 +47,7 @@ def target_option(function):
 
     @wraps(function)
     def invoke(*args, **kwargs):
-        from ..remote.targets import selected
+        from ..remote.targets import is_named_target, selected
 
         target = kwargs.pop("target", None)
         if target is not None and "remote_target" in kwargs:
@@ -57,6 +57,10 @@ def target_option(function):
                 raise click.UsageError(
                     "use --remote --target NAME, not --remote=HOST with --target"
                 )
+        remote = kwargs.get("remote_target")
+        if target is None and remote not in (None, "__configured__") and is_named_target(remote):
+            # -R=NAME names a stored target: same destination as --target NAME (#1637).
+            target, kwargs["remote_target"] = remote, "__configured__"
         with ExitStack() as scope:
             try:
                 scope.enter_context(selected(target, jobid=kwargs.get("jobid")))

@@ -115,8 +115,8 @@ output.
 | `PYRITE_REMOTE_PIXI` | Executable name, absolute POSIX path, or `~/...` path for `pixi` on the remote host; unset is `~/.pixi/bin/pixi`. | `remote.config` | remote execution |
 | `PYRITE_SYNC_TRANSPORT` | `auto`, `rsync`, or `tar`; unset is `auto`. `auto` uses rsync when both ends have it and the tree is LF-clean, else tar+scp; `rsync` fails instead of falling back. | `remote.transport` | remote transfer |
 | `PYRITE_REMOTE_GPU_VENDOR` | `nvidia`, `amd`, `intel`, or `none`; unset is `nvidia`. Selects the batch-script prelude and default pixi environment; `intel` fails before batch-script generation. `none` marks a CPU-only target: no `#SBATCH --gres` (a GPU `remote.gres` is refused; `gpu:0` is dropped), `PYRITE_MC_BACKEND=cpu`, default environment `runtime-cpu`, and GPU-only commands (`nsys`, `performance capture -R`) exit 2. | Environment > config store (`remote.gpu_vendor`); `console.config`, `remote.config`. | remote resources |
-| `PYRITE_REMOTE_PARTITION` | SLURM partition name for new jobs; unset is `gpu`. | Environment > config store (`remote.partition`); `console.config`, `remote.config`. | remote resources |
-| `PYRITE_REMOTE_NODELIST` | SLURM node list for `#SBATCH --nodelist`, or `any`; unset is `any`. | Environment > config store (`remote.nodelist`); `console.config`, `remote.config`. | remote resources |
+| `PYRITE_REMOTE_PARTITION` | SLURM partition name for new jobs; unset is `gpu`. Also overrides a selected named target's `partition`. | Environment > config store (`remote.partition`); `console.config`, `remote.config`. | remote resources |
+| `PYRITE_REMOTE_NODELIST` | SLURM node list for `#SBATCH --nodelist`, or `any`; unset is `any`. Also overrides a selected named target's `nodelist` (`any` drops it). | Environment > config store (`remote.nodelist`); `console.config`, `remote.config`. | remote resources |
 | `PYRITE_REMOTE_GRES` | SLURM gres string for `#SBATCH --gres`, such as `gpu:radeon8060s:1`; unset is `gpu:1`. | Environment > config store (`remote.gres`); `console.config`, `remote.config`. | remote resources |
 | `PYRITE_REMOTE_ACCOUNT` | SLURM account for `#SBATCH --account`; unset omits the directive. | Environment > config store (`remote.account`); `console.config`, `remote.config`. | remote resources |
 | `PYRITE_REMOTE_CONSTRAINT` | SLURM node-feature expression for `#SBATCH --constraint`, such as `A100\|H200`; unset omits the directive. | Environment > config store (`remote.constraint`); `console.config`, `remote.config`. | remote resources |
@@ -318,9 +318,13 @@ keys are dropped with a warning. Names follow execution-profile identifiers (let
 
 Selection: explicit `--target NAME` > `PYRITE_REMOTE_TARGET` >
 `remote.default_target` > implicit unnamed target. Stored named fields outrank per-field
-environment overrides; omitted fields fall back through environment > flat keys >
-defaults. `--remote=HOST` remains the legacy per-call host override; use
-`--remote --target NAME` for named destinations. Paths with `~/` resolve against
+environment overrides, with one exception: a non-empty `PYRITE_REMOTE_PARTITION` or
+`PYRITE_REMOTE_NODELIST` overrides the selected target's `partition`/`nodelist`
+(`PYRITE_REMOTE_NODELIST=any` drops its node restriction). Omitted fields fall back
+through environment > flat keys > defaults. `-R=NAME` where `NAME` is a stored target
+selects that target, exactly like `--remote --target NAME` (same `remote_dir`,
+partition and pixi environment); any other `-R=HOST` remains the legacy per-call
+SSH host override. `--remote=HOST --target NAME` is a usage error. Paths with `~/` resolve against
 the remote login home when used. Separate directories avoid cross-vendor job
 bookkeeping collisions; configuring a shared directory emits a warning.
 

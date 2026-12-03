@@ -39,6 +39,9 @@ def configured(monkeypatch, tmp_path):
 def test_named_precedence_and_context_restoration(configured, monkeypatch):
     monkeypatch.setenv("PYRITE_REMOTE_PARTITION", "environment")
     monkeypatch.setenv("PYRITE_REMOTE_TARGET", "nvidia")
+    # Only partition/nodelist environment variables outrank stored target fields (#1637).
+    assert targets.resolve_target().partition == "environment"
+    monkeypatch.delenv("PYRITE_REMOTE_PARTITION")
     assert targets.resolve_target().partition == "gpu"
     with config.use_target("amd"):
         assert config.remote_dir() == "/srv/amd"
@@ -47,6 +50,81 @@ def test_named_precedence_and_context_restoration(configured, monkeypatch):
             assert config.remote_host() == "other"
         assert config.remote_host() == "box"
     assert config.remote_dir() == "/srv/nvidia"
+
+
+def test_environment_overrides_target_partition_and_nodelist(configured, monkeypatch):
+    monkeypatch.setenv("PYRITE_REMOTE_DIR", "/ignored")
+    monkeypatch.setenv("PYRITE_REMOTE_GRES", "gpu:9")
+    monkeypatch.setenv("PYRITE_REMOTE_PARTITION", "gpu-nvidia")
+    monkeypatch.setenv("PYRITE_REMOTE_NODELIST", "king")
+    with config.use_target("amd"):
+        script = scripts._slurm_batch_script("j", "true", job_name="n")
+        assert "#SBATCH --partition=gpu-nvidia\n#SBATCH --nodelist=king\n" in script
+        assert config.remote_dir() == "/srv/amd"
+        assert config.slurm_gres() == "gpu:amd:1"
+    monkeypatch.setenv("PYRITE_REMOTE_NODELIST", "any")
+    with config.use_target("amd"):
+        assert "--nodelist" not in scripts._slurm_batch_script("j", "true", job_name="n")
+    # Empty variables are unset; stored targets are listed without overrides.
+    monkeypatch.setenv("PYRITE_REMOTE_PARTITION", "")
+    monkeypatch.setenv("PYRITE_REMOTE_NODELIST", "")
+    assert targets.resolve_target("amd").partition == "gpu-amd"
+    assert targets.resolve_target("amd").nodelist == "ace"
+    monkeypatch.setenv("PYRITE_REMOTE_PARTITION", "gpu-nvidia")
+    assert targets.named_targets()["amd"].partition == "gpu-amd"
+    monkeypatch.setenv("PYRITE_REMOTE_PARTITION", "bad\ntext")
+    with pytest.raises(ValueError, match="invalid environment override for target 'amd'"):
+        targets.resolve_target("amd")
+
+
+def test_remote_equals_named_target_matches_target_option(configured, monkeypatch):
+    seen = []
+    monkeypatch.setattr(
+        remote_cli,
+        "_cli_start",
+        lambda **kw: seen.append(
+            (config.remote_host(), config.remote_dir(), config.slurm_partition())
+        ),
+    )
+    base = ["standard", "-m", "hopg", "--dry-run"]
+    assert_clean_result(invoke(scan.command, [*base, "--remote", "--target", "amd"]))
+    assert_clean_result(invoke(scan.command, [*base, "--remote=amd"]))
+    assert seen[0] == seen[1] == ("box", "/srv/amd", "gpu-amd")
+    # A name that is not a stored target stays a legacy SSH host override.
+    assert_clean_result(invoke(scan.command, [*base, "--remote=other-host"]))
+    assert seen[2][0] == "other-host"
+    assert targets.is_named_target("amd") and not targets.is_named_target("other-host")
+    mixed = invoke(scan.command, [*base, "--remote=amd", "--target", "nvidia"])
+    assert mixed.exit_code == 2
+    assert "not --remote=HOST with --target" in mixed.stderr
+
+
+def test_capture_dry_run_resolves_pinned_target_like_sync_pin(configured, monkeypatch):
+    from pyrite.cli.commands import gpu_capture
+    from pyrite.remote import _deployments
+
+    monkeypatch.setenv("PYRITE_REMOTE_PARTITION", "gpu-nvidia")
+    targets.save_target(
+        "cuda",
+        {
+            "host": "box",
+            "remote_dir": "/srv/cuda",
+            "pixi": "pixi",
+            "partition": "gpu-cuda",
+            "nodelist": "queen",
+        },
+    )
+    monkeypatch.setattr(_deployments, "preflight_command", lambda: "true")
+    args = ["probe", "--dry-run", "--deployment", "abc123def456", "--", "-m", "m"]
+    outputs = []
+    for extra in (["--remote", "--target", "cuda"], ["--remote=cuda"]):
+        result = invoke(gpu_capture.capture_command, [*args[:1], *extra, *args[1:]])
+        assert_clean_result(result)
+        outputs.append(result.stdout)
+    for out in outputs:
+        assert 'cd "/srv/cuda/deployments/abc123def456" || exit 1' in out
+        assert "#SBATCH --partition=gpu-nvidia" in out
+        assert "#SBATCH --nodelist=queen" in out
 
 
 def test_legacy_selection(configured, monkeypatch):
