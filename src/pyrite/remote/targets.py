@@ -144,6 +144,11 @@ def resolve_target(target: str | RemoteTarget | None = None) -> RemoteTarget:
     return RemoteTarget(host=host, **_fallback_values())
 
 
+def _is_cpu_only(vendor) -> bool:
+    """Whether VENDOR spells ``none``; a non-string is left for ``RemoteTarget`` to reject."""
+    return isinstance(vendor, str) and vendor.strip().lower() == config.NO_GPU
+
+
 def _fallback_values(exclude=()):
     """Flat ``remote.*`` values for fields not in EXCLUDE (a mapping of explicit fields)."""
     if "PYRITE_REMOTE_UV" in os.environ:
@@ -181,7 +186,7 @@ def _fallback_values(exclude=()):
     vendor = (exclude.get("gpu_vendor") if named else None) or values.get("gpu_vendor", "")
     ignored = ("built-in default", "config store") if named else ("built-in default",)
     if (
-        vendor.strip().lower() == config.NO_GPU
+        _is_cpu_only(vendor)
         and "gres" not in exclude
         and store.resolve("remote.gres", config.SLURM_GRES).source in ignored
     ):
@@ -202,7 +207,7 @@ def save_target(name: str, values: dict, *, edit: bool = False) -> RemoteTarget:
             f"target {name!r} {'does not exist' if edit else 'already exists'}; {hint}"
         )
     # A CPU-only target never inherits the flat ``gpu:1`` default; an explicit gres is checked.
-    cpu_only = values.get("gpu_vendor", "").strip().lower() == config.NO_GPU
+    cpu_only = _is_cpu_only(values.get("gpu_vendor", ""))
     if edit:
         unset = cpu_only and "gres" not in _target_table().get(name, {})
         target = replace(targets[name], **({"gres": ""} if unset else {}) | values)

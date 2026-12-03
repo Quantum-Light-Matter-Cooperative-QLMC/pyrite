@@ -105,3 +105,15 @@ def test_bandwidth_attribution_runs_alone(options):
     args = job.build_parser().parse_args(["start-bandwidth", "--attribute", *options])
     with pytest.raises(SystemExit, match="--attribute"):
         job.start_bandwidth(args)
+
+
+@pytest.mark.parametrize("submit", ["start_precision", "start_bandwidth"])
+def test_cuda_jobs_refuse_a_cpu_only_target(submit):
+    import click
+
+    from pyrite.remote import config
+
+    args = _args() if submit == "start_precision" else _args(mem_per_cpu=None)
+    target = config.RemoteTarget(host="cluster", gpu_vendor="none", partition="cpu")
+    with config.use_target(target), pytest.raises(click.UsageError, match="needs a GPU"):
+        getattr(job, submit)(args)

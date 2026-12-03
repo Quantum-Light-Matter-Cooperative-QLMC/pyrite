@@ -66,7 +66,9 @@ def test_invalid_vendor_names_the_none_choice():
         config.validate_slurm_setting("remote.gpu_vendor", "cpu")
 
 
-@pytest.mark.parametrize("gres", ["gpu:1", "gpu", "gpu:a100:2", "lscratch:1,gpu:1"])
+@pytest.mark.parametrize(
+    "gres", ["gpu:1", "gpu", "gpu:a100:2", "lscratch:1,gpu:1", "shard:1", "mps:50"]
+)
 def test_cpu_target_refuses_a_gpu_gres(gres):
     with pytest.raises(ValueError, match="requests a GPU but gpu_vendor is none"):
         _cpu_target(gres=gres)
@@ -173,3 +175,14 @@ def test_flat_cpu_vendor_with_a_flat_store_gres_is_a_conflict(configured, monkey
     store.set_stored("remote.gres", "gpu:1")
     with pytest.raises(SystemExit, match="requests a GPU but gpu_vendor is none"):
         config.slurm_gres()
+
+
+def test_stored_non_string_vendor_is_a_config_error(configured):
+    document = store._load_document()
+    document.setdefault("remote", {}).setdefault("targets", {})["bad"] = {
+        "host": "box",
+        "gpu_vendor": 1,
+    }
+    store._write_document(document)
+    with pytest.raises(store.ConfigError, match="invalid remote.targets.bad"):
+        targets.named_targets()

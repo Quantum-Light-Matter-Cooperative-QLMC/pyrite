@@ -540,7 +540,8 @@ def slurm_gres() -> str:
 def cpu_only_gres(gres: str) -> str:
     """Return the non-GPU items of GRES; refuse a GPU request on a CPU-only target."""
     items = [item for item in gres.split(",") if item]
-    gpu = [item for item in items if item.split(":", 1)[0] == "gpu"]
+    # ``shard`` and ``mps`` reserve a share of a GPU, so they count as GPU requests.
+    gpu = [item for item in items if item.split(":", 1)[0] in ("gpu", "shard", "mps")]
     if any(item.rsplit(":", 1)[-1] != "0" for item in gpu):
         raise ValueError(
             f"gres {gres!r} requests a GPU but gpu_vendor is none (a CPU-only target); "
