@@ -149,6 +149,45 @@ pool workers are silently missing from the output. Tachyon only covers a
 serial `--workers 0` run, and Python 3.15 is not yet a supported PyRITE
 interpreter. Neither sampler shows CUDA/ROCm device time; use Nsight for that.
 
+### Time GPU scoring phases on a frozen workload
+
+BremsLib continuum scoring carries opt-in `brems.*` NVTX ranges
+(`pyrite._gpu_phases`, #1623). They are off by default and cost one shared
+no-op object per range. `PYRITE_GPU_PHASES=1` turns them on for a process;
+the `--nsys` routes above already set `PYRITE_MC_NSYS=1`, which does the same.
+
+| Range | Brackets |
+| --- | --- |
+| `brems.table_prep` | Staging each element's BremsLib table for one scoring call. |
+| `brems.fused_score` | One FP64 fused scoring call (all elements and row tiles). |
+| `brems.element_prep` | Per-element photon-node scale. |
+| `brems.row_tile` | One row tile: segment state, kernel and partial reduction. |
+| `brems.row_tile.angular_gather` | Incident/angle brackets and DDCS row gather of the tile (kernel `gather_share_pair` on the shell-pair route). |
+| `brems.fused_kernel` | Launch of `fp64_spectrum`, `fp64_band` or `fp64_share_pair`. |
+| `brems.partial_reduce` | Ordered reduction of split partial sums (`ordered_partials`). |
+| `brems.ordered_accumulate` | Fixed-order per-primary accumulation of band rows. |
+| `brems.angular_gather_kernel` | Experimental fused angular gather (`pyrite_bremslib_angular_gather`). |
+
+`ordered_bincount.device_sum` and `ordered_bincount.host_sum` mark the shared
+ordered reducer. A comparison harness prefixes every range with its arm via
+`phase_arm("ref")` or `phase_arm("cand", "p0_all")`, giving names such as
+`cand.p0_all/brems.fused_kernel`; `RANGE_NAME` is the grammar. For device time
+without Nsight, wrap a warmed score in `phase_timing()`, run the harness's
+usual end-of-score synchronization, then call `recorder.resolve()`: each range
+reports GPU ms from an event pair on the launching stream and CPU submission
+ms separately. Ranges are inclusive and nested, so compare one phase across
+arms and never add phases together; `PhaseRecorder.summary` gives per-phase
+totals and the only non-overlapping total, `top_level`.
+
+For a kernel capture, `capture_window(score, reps=N, kernels=("fp64_band",))`
+runs warmups first, then brackets exactly `N` synchronized calls with
+`cudaProfilerStart`/`cudaProfilerStop` (CUDA only), and raises unless the named
+kernel was launched inside. Pair it with
+`nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop`.
+`checks/gpu_phases_1623.py` drives all three on the frozen W control.
+Instrumented timings diagnose phases; production speedups still come from
+uninstrumented paired runs.
+
 ## Understand memory recovery
 
 When a profile slows down after an OOM or changes its effective chunks,
@@ -158,6 +197,55 @@ admission rejection is not necessarily an allocator OOM. The
 [memory and scheduling contract](../computation/memory-and-scheduling.md#interpreting-recovery-in-performance-logs)
 explains when retries, host-resident replay or CPU scoring may occur and how
 these routes affect reproducibility.
+
+## Capture a warmed GPU kernel window
+
+Whole-run `--nsys` traces include imports, table loading, transport and
+compilation. To attribute device time to one kernel, run a frozen benchmark
+that brackets its warmed repetitions with `cudaProfilerStart/Stop` under
+`pyrite-dev performance capture`. It runs the workload once per requested
+tool, keeps the native reports and writes a normalized `report.json`
+(schema `pyrite.gpu-capture.v1`):
+
+```bash
+pyrite-dev performance doctor --probe          # tools, versions, counter permission
+pyrite-dev performance capture brems_w1mev_band --ncu --kernel '^fp64_band$' \
+    --launch-count 10 --telemetry --env PYRITE_GPU_PHASES=1 --env PYRITE_FP64=1 -R \
+    -- checks/gpu_phases_1623.py capture band tungsten 1000 1e7 brems_w1mev_band.capture.json
+# After the job finishes:
+pyrite remote performance pull brems_w1mev_band
+pyrite-dev performance report pyrite-output/performance/brems_w1mev_band/<job>/brems_w1mev_band.gpu-report.json
+pyrite-dev performance compare BASE_REPORT CANDIDATE_REPORT
+```
+
+The workload follows `--` as `-m MODULE ARGS` or `SCRIPT.py ARGS`.
+`python -m pyrite.perf.gpu_capture.probe` is a built-in smoke workload. The
+default `--capture-range cudaProfilerApi` records only the profiler window;
+`nvtx` starts at `--nvtx-capture RANGE`, and `none` records the whole
+process. `--kernel REGEX` filters ncu launches and is a requirement: the
+command exits 1 unless a matching kernel ran inside the capture in each pass.
+`--launch-skip`/`--launch-count` bound ncu replay. `--env KEY=VALUE` passes
+an instrumentation switch to the workload.
+
+A local capture writes to `pyrite-output/performance/NAME/gpu-capture/<time>/`:
+`nsys/capture.nsys-rep` with its SQLite export and `kernels.csv`/`nvtx.csv`
+(per-range host time and GPU-busy time of kernels launched inside it),
+`ncu/capture.ncu-rep` with its raw CSV, `manifest.json` (every command, tool
+version, environment override and exit status) and `report.json`. A remote
+capture bundles the same directory as `NAME.gpu-capture.tar.gz` with
+`SHA256SUMS`, next to `NAME.gpu-report.json`.
+
+ncu metrics are queried for the device first (`ncu --query-metrics`). A
+metric the device lacks, a refused counter permission (`ERR_NVGPUCTRPERM`) or
+a value the run did not produce is `null` with a reason in the report, never
+0. `--line-info` compiles every NVRTC kernel of the workload with
+`--generate-line-info` into a capture-local CuPy cache, so production kernel
+cache entries never carry it; `--sass` adds cubin, SASS and line-annotated
+SASS dumps. A workload can add facts by writing JSON with `phases`,
+`dispatch` or `qualification` keys to `$PYRITE_GPU_CAPTURE_RECORD`.
+
+Nsight replay and tracing perturb clocks and caches: use capture times to
+attribute cost, and uninstrumented paired runs for speedups.
 
 ## Record the conclusion
 

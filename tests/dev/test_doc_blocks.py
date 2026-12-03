@@ -225,6 +225,14 @@ def test_checker_catches_renamed_commands_and_removed_flags(body: str, expected_
     assert expected_fragment in errors[0]
 
 
+def test_checker_stops_option_checks_at_double_dash():
+    clean = _synthetic_block("pyrite-dev performance capture p --ncu -- -m pkg.mod --n 3")
+    bad = _synthetic_block("pyrite-dev performance capture p --bogus -- -m pkg.mod")
+
+    assert check_bash_block(clean) == []
+    assert "unknown option '--bogus'" in check_bash_block(bad)[0]
+
+
 def test_block_with_no_checkable_command_and_no_skip_marker_fails():
     block = _synthetic_block("git clone https://example.invalid/repo.git")
 

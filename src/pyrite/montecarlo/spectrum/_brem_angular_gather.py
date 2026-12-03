@@ -11,6 +11,8 @@ from functools import cache
 
 import numpy as np
 
+from ..._gpu_phases import phase
+
 _ACTIVE: ContextVar[dict[str, int] | None] = ContextVar("brem_angular_gather", default=None)
 
 
@@ -65,9 +67,10 @@ def gather_angular_values(xp, ddcs, row, cell, weight):
         stats["fallbacks"] += 1
         return _array_gather(ddcs, row, cell, weight)
     angles, ratios = ddcs.shape[1:]
-    lower, upper = _cuda_kernel()(
-        ddcs, row, cell, weight, np.int64(angles), np.int64(ratios), size=int(row.size) * ratios
-    )
+    with phase("brems.angular_gather_kernel", kernel="pyrite_bremslib_angular_gather"):
+        lower, upper = _cuda_kernel()(
+            ddcs, row, cell, weight, np.int64(angles), np.int64(ratios), size=int(row.size) * ratios
+        )
     stats["calls"] += 1
     stats["rows"] += int(row.size)
     return lower.reshape(-1, ratios), upper.reshape(-1, ratios)

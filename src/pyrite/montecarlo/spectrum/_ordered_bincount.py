@@ -17,6 +17,7 @@ therefore summed on the host (#1402).
 import numpy as np
 
 from ..._backend import _to_cpu, array_namespace
+from ..._gpu_phases import phase
 
 _KERNELS: dict[int, object] = {}
 
@@ -103,9 +104,11 @@ def ordered_bincount(index, weights, minlength=0, *, route=None):
             raise ValueError("bincount index must be non-negative")
         n_bins = max(n_bins, hi + 1)
     if index.size and _route(xp, index, n_bins, route) == "host":
-        return _host_bincount(xp, index, weights, n_bins)
-    order = xp.argsort(index, kind="stable").astype(xp.int64, copy=False)
-    bounds = xp.searchsorted(index[order], xp.arange(n_bins + 1, dtype=xp.int64), side="left")
-    out = xp.empty(n_bins, dtype=xp.float64)
-    _kernel(xp)(bounds.astype(xp.int64, copy=False), weights[order], out)
+        with phase("ordered_bincount.host_sum"):
+            return _host_bincount(xp, index, weights, n_bins)
+    with phase("ordered_bincount.device_sum", kernel="pyrite_ordered_bincount"):
+        order = xp.argsort(index, kind="stable").astype(xp.int64, copy=False)
+        bounds = xp.searchsorted(index[order], xp.arange(n_bins + 1, dtype=xp.int64), side="left")
+        out = xp.empty(n_bins, dtype=xp.float64)
+        _kernel(xp)(bounds.astype(xp.int64, copy=False), weights[order], out)
     return out

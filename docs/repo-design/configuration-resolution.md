@@ -159,6 +159,7 @@ chunking or a backend can alter floating-point reduction order.
 | `PYRITE_LINE_DATA_COVERAGE` | Any nonempty value other than `0` runs the CXR line optical-data screen (`LineOpticalDataWarning`, `line_data_coverage` provenance); unset skips it. | `spectrum.cxr._coverage` | diagnostics |
 | `PYRITE_MC_TIMING` | Any nonempty value other than `0` enables phase-timing reports; unset disables them. | `runner` | profiling |
 | `PYRITE_MC_DEBUG` | Any nonempty value enables PyRITE debug logging; unset is silent. | package initialization | diagnostics |
+| `PYRITE_GPU_PHASES` | Any nonempty value other than `0` emits the opt-in `brems.*` NVTX phase ranges on CUDA (#1623); unset emits none and every range is a shared no-op. Read once at import. Never changes computed values. | `_gpu_phases` | profiling |
 | `PYRITE_MC_NSYS_PYSTACK` | Any nonempty value asks generated Nsight scripts for Python stacks/backtraces; unset omits them. Use only with a supported Python/Nsight pair. | `remote._queue_scripts` | profiling |
 
 ### Internal handoffs written by PyRITE
@@ -169,7 +170,7 @@ owner states it.
 
 | variable | writer and scope | reader / unset behavior |
 |---|---|---|
-| `PYRITE_MC_NSYS` | `runs.scan` and remote queue scripts set `1` for an Nsight child. | `runner.chunking` enables NVTX ranges; unset disables them. |
+| `PYRITE_MC_NSYS` | `runs.scan` and remote queue scripts set `1` for an Nsight child. | `runner.chunking` enables NVTX ranges, and `_gpu_phases` the `brems.*` ranges; unset disables them. |
 | `PYRITE_LOCAL_DASHBOARD` | `runs.scan` sets `1` while its local dashboard runs, then clears it. | `runner.scheduling` enables dashboard progress only for `1`. |
 | `PYRITE_MC_CXR_CHUNK`, `PYRITE_MC_BREM_CHUNK`, `PYRITE_MC_GPU_SHARE` | CLI and remote scripts may write these runtime overrides. | See the diagnostic table above. |
 | `PYRITE_MC_TRANSPORT_CORE`, `PYRITE_MC_RESOURCE_POLICY`, `PYRITE_MC_MIN_CHUNK`, `PYRITE_MC_CHARACTERISTIC_CHUNK`, `PYRITE_BREM_FP64_FUSED`, `PYRITE_BREM_ZERO_SHARE` | Remote queue scripts copy the submitter's values into the job, validated before submission. | See the tables above. |
