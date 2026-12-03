@@ -1632,7 +1632,7 @@ selection: one monitored pass per pass and no fixed pass; realized pair,
 audit equal the measure route's warm rerun exactly; spectra at CPU fp64
 `rtol = 1e-12`), `test_pair_memo_mismatch_rescores_on_the_fixed_route` (a
 wrong prediction with a cached grid: one extra scoring pass, output equal to
-the measure route) and `test_predicted_sink_bounds_chunks_to_fixed_blocks`.
+the measure route), `test_pair_memo_truncation_refusal_rescores_on_the_fixed_route` (a forced audit refusal on the predicted axis: one fixed-route rescore, output equal to the measure route) and `test_predicted_sink_bounds_chunks_to_fixed_blocks`.
 Without the block alignment the truncation audit differs in the last ULP,
 and the equality anchor fails. Status of the extension: `anchored`; no
 fresh-context verification yet.

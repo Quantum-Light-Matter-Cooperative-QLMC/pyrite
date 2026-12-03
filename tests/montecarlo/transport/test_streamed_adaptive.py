@@ -573,6 +573,39 @@ def test_pair_memo_mismatch_rescores_on_the_fixed_route(monkeypatch):
     _assert_same_case(out, reference)
 
 
+@pytest.mark.slow
+def test_pair_memo_truncation_refusal_rescores_on_the_fixed_route(monkeypatch):
+    """An audit refusal on the predicted axis defers to the fixed route's handling."""
+    from pyrite._cxr_grid_policy import CxrGridToleranceError
+    from pyrite.montecarlo.runner import cxr_grid
+
+    case = _measured(_requested())
+    _clear_grid_cache()
+    run_case_streamed(case, 13, transport_core="per-electron")  # memo and grid
+    reference = _measure_route(monkeypatch, case, 13)
+    check = cxr_grid.check_cxr_truncation
+    refusals = []
+
+    def refuse_once(*args, **kwargs):
+        if not refusals:
+            refusals.append(True)
+            raise CxrGridToleranceError("forced refusal on the predicted axis")
+        return check(*args, **kwargs)
+
+    monkeypatch.setattr(cxr_grid, "check_cxr_truncation", refuse_once)
+    counts = _passes(monkeypatch)
+    out = run_case_streamed(case, 13, transport_core="per-electron")
+    assert refusals
+    assert counts == {"monitored": 1, "fixed": 1}
+    assert out["_adaptive_route"] == {
+        "route": "streamed",
+        "scoring": "predicted",
+        "transports": 2,
+        "pair_memo": "refused",
+    }
+    _assert_same_case(out, reference)
+
+
 def test_pair_memo_round_trips_and_ignores_corrupt_entries():
     from pyrite.montecarlo.runner import adaptive_pair_memo as memo
 
