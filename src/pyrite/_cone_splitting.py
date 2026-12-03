@@ -26,6 +26,22 @@ from typing import Any
 #: Versioned estimator: event partition, roulettes, power-of-two weight ladder
 #: and copy streams.
 CONE_SPLIT_MODEL = "elastic-cone-split-ladder-v1"
+CONE_SPLIT_MOSAIC_MODEL = "cone-split-parent-crystallite-v1"
+
+
+def sampled_cone_split(case: Mapping[str, Any]) -> bool:
+    """Whether emission samples one crystallite realization per incident history."""
+    return (
+        case.get("cone_split") is not None
+        and case.get("mosaic_mc_sampling") == "history"
+        and bool(case.get("mosaic_mc_fwhm_rad"))
+    )
+
+
+def cone_split_mosaic_markers(case: Mapping[str, Any]) -> dict[str, str]:
+    """Identify the parent-addressed sampled mosaic rule only on combined cases."""
+    return {"cone_split_mosaic_model": CONE_SPLIT_MOSAIC_MODEL} if sampled_cone_split(case) else {}
+
 
 #: Below this beam energy #203 measured near-unit gain (1-2 MeV h-BN).
 LOW_GAIN_ENERGY_KEV = 3000.0

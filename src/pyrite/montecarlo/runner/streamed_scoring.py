@@ -584,9 +584,9 @@ def run_case_streamed(
     ``PYRITE_STREAM_CHECKPOINT_DIR`` supplies its default. Repeating the same
     request resumes committed blocks of the adaptive, bounded-grid and scoring
     passes. Successful completion removes partial state. Currently requires
-    fixed reflections, analog primaries, a grid needing no individual lines,
-    and a policy grid for adaptive cases. Files are trusted local restart
-    state, not portable result artifacts. See the streamed-scoring design.
+    fixed reflections, a grid needing no individual lines, and a policy grid
+    for adaptive cases. Line-scoring roulette and cascades are refused.
+    Use a trusted local directory for restart state. See the streamed-scoring design.
 
     Validation: adaptive-sample-size-stopping
     """

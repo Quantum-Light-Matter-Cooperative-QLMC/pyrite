@@ -130,7 +130,9 @@ def checkpoint_run(case, block_electrons, transport_core, directory=None):
     # These owners have additional mutable/prefix state outside snapshot().
     unsupported = ("reflection_selection", "line_roulette", "secondary_threshold_eV")
     if any(case.get(key) is not None for key in unsupported):
-        raise ValueError("block restart currently requires fixed reflections and analog primaries")
+        raise ValueError(
+            "block restart requires fixed reflections without line-scoring roulette or cascades"
+        )
     if case.get("adaptive_precision") is not None and adaptive_route(case) != "measure":
         raise ValueError("adaptive block restart currently requires a line_grid_policy")
     sizing = (
