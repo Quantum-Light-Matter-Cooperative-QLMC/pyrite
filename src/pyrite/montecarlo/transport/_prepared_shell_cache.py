@@ -87,7 +87,11 @@ def _source_hash(path: Path, stamp: list[int], previous: object) -> str:
             except ValueError:
                 pass
     digest = file_sha256(path)
-    if not unchanged_while_reading(stamp, file_stamp(path.stat())):
+    after = list(file_stamp(path.stat()))
+    # No pinned digest to check against: confirm a ctime-only change by rehashing.
+    if after != stamp and (
+        not unchanged_while_reading(stamp, after) or file_sha256(path) != digest
+    ):
         raise ValueError(f"implementation source changed while hashing: {path}")
     return digest
 

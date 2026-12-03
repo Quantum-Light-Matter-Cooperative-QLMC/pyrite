@@ -41,8 +41,10 @@ def unchanged_while_reading(before: Sequence[int], after: Sequence[int]) -> bool
     """Compare two :func:`file_stamp` values for an in-flight read guard.
 
     Ignores ``st_ctime_ns``: adding or removing a hard link to the inode, as
-    pinned deployments do, bumps ctime without touching the bytes. An in-place
-    rewrite still changes mtime or size, and an atomic replace changes the
-    inode. Cache keys keep using the full :func:`file_stamp`.
+    pinned deployments do, bumps ctime without touching the bytes. So a
+    same-size in-place rewrite with restored mtime passes this check; callers
+    must also verify content, and cache keys keep using the full
+    :func:`file_stamp`. An atomic replace shows as a new inode only when both
+    stamps come from the path, not from one open descriptor.
     """
     return (*before[:2], *before[3:]) == (*after[:2], *after[3:])

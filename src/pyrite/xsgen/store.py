@@ -463,9 +463,9 @@ class StoredTable:
             if not unchanged_while_reading(stamp, after):
                 raise TableCorruptError(f"{remedy} (file changed while reading)")
             cached = _PAYLOAD_DIGESTS.get(path)
-            digest = (
-                cached[1] if cached is not None and cached[0] == stamp else arrays_digest(arrays)
-            )
+            # Any stamp change during the read, ctime included, forces a rehash.
+            reusable = cached is not None and cached[0] == stamp == after
+            digest = cached[1] if reusable else arrays_digest(arrays)
             if digest != self.manifest["arrays_sha256"]:
                 raise TableCorruptError(f"{remedy} (arrays_sha256 mismatch)")
         except (OSError, ValueError, KeyError, TypeError, EOFError, BadZipFile, ZlibError) as exc:

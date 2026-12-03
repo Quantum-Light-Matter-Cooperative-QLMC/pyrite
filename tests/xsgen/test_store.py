@@ -267,6 +267,14 @@ def _during_read(monkeypatch, action):
     monkeypatch.setattr(np, "load", racing_load)
 
 
+def _await_new_ctime(path, probe):
+    """Wait until a further change to ``path`` is sure to move its coarse ctime."""
+    ctime = path.stat().st_ctime_ns
+    probe.write_bytes(b"x")
+    while probe.stat().st_ctime_ns <= ctime:
+        probe.write_bytes(b"x")
+
+
 @pytest.mark.parametrize("cached", [False, True])
 def test_hard_link_changes_during_a_read_are_not_corruption(cached, monkeypatch, tmp_path):
     table = store(_request(), _arrays())
@@ -275,12 +283,20 @@ def test_hard_link_changes_during_a_read_are_not_corruption(cached, monkeypatch,
     link = tmp_path / "pinned.npz"
     ctime = table.path.stat().st_ctime_ns
 
-    _during_read(monkeypatch, lambda: os.link(table.path, link))
+    def add_link():
+        _await_new_ctime(table.path, tmp_path / "probe")
+        os.link(table.path, link)
+
+    def remove_link():
+        _await_new_ctime(table.path, tmp_path / "probe")
+        link.unlink()
+
+    _during_read(monkeypatch, add_link)
     loaded = table.arrays()
     assert link.exists() and table.path.stat().st_ctime_ns != ctime
     np.testing.assert_array_equal(loaded["theta_deg"], _arrays()["theta_deg"])
 
-    _during_read(monkeypatch, link.unlink)
+    _during_read(monkeypatch, remove_link)
     np.testing.assert_array_equal(table.arrays()["theta_deg"], _arrays()["theta_deg"])
     assert not link.exists()
 
@@ -294,6 +310,25 @@ def test_an_in_place_rewrite_during_a_read_is_still_corruption(monkeypatch):
 
     _during_read(monkeypatch, append)
     with pytest.raises(TableCorruptError, match="file changed while reading"):
+        table.arrays()
+
+
+def test_a_restored_mtime_rewrite_during_a_cached_read_is_rehashed(monkeypatch, tmp_path):
+    table = store(_request(), _arrays())
+    table.arrays()
+    before = table.path.stat()
+    other = tmp_path / "other.npz"
+    np.savez_compressed(other, mu=np.linspace(0.0, 1.0, 5))
+    payload = other.read_bytes().ljust(before.st_size, b"\0")
+    assert len(payload) == before.st_size
+
+    def rewrite():
+        _await_new_ctime(table.path, tmp_path / "probe")
+        table.path.write_bytes(payload)
+        os.utime(table.path, ns=(before.st_atime_ns, before.st_mtime_ns))
+
+    _during_read(monkeypatch, rewrite)
+    with pytest.raises(TableCorruptError, match="arrays_sha256 mismatch"):
         table.arrays()
 
 
