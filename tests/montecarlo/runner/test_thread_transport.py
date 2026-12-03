@@ -210,8 +210,9 @@ def test_handoff_completes_only_on_coordinator(monkeypatch):
     owner = get_ident()
     completed = []
 
-    def complete(rows, tables, seed):
+    def complete(rows, tables, seed, *, _array_module):
         assert get_ident() == owner
+        assert _array_module is np
         assert tables["C"] is table and seed == 9
         rows["hard_radiative_direction"] = np.zeros((1, 3))
         completed.append(seed)

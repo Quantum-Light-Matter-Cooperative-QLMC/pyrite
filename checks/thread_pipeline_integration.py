@@ -274,6 +274,7 @@ class _MemorySampler:
             totals["cgroup_current"] = int((self.cgroup / "memory.current").read_text())
         for field, value in totals.items():
             self.peak[field] = max(self.peak[field], value)
+        return totals
 
     def _run(self):
         try:
@@ -300,7 +301,7 @@ class _MemorySampler:
 
     def __enter__(self):
         self.before = self._cgroup_record()
-        self._sample()
+        self.start_bytes = self._sample()
         self.thread.start()
         return self
 
@@ -310,7 +311,7 @@ class _MemorySampler:
         if kind is None:
             if self.error is not None:
                 raise self.error
-            self._sample()
+            self.end_bytes = self._sample()
             self.after = self._cgroup_record()
             self.check_events()
 
@@ -318,6 +319,8 @@ class _MemorySampler:
         return {
             "sample_interval_s": self.interval_seconds,
             "peak_bytes": self.peak,
+            "start_bytes": self.start_bytes,
+            "end_bytes": self.end_bytes,
             "cgroup_before": self.before,
             "cgroup_after": self.after,
         }
@@ -357,19 +360,24 @@ def _run_batch(cases, args, warm_pool):
 
     payloads, outputs, timings, handoffs, tables, sizes = {}, {}, [], {}, {}, {}
     nonzero_cxr_off = {}
+    transport_spans, scorer_starts, scorer_spans = {}, {}, []
     owner = get_ident()
 
     def on_payload(index, case, payload):
         assert get_ident() == owner
         seed = str(case["seed"])
-        handoffs[seed] = perf_counter() - payload["_t_worker_return"]
+        returned = payload["_t_worker_return"]
+        handoffs[seed] = perf_counter() - returned
+        transport_spans[index] = (returned - payload["_t_transport"], returned)
         sizes[seed] = thread_payload_bytes(payload)
         payloads[seed] = _digest(payload)
         tables[seed] = payload["segs"]["radiative"]["bremslib_tables"]
+        scorer_starts[index] = perf_counter()
 
     def callback(index, case, output):
         if get_ident() != owner or index != len(outputs):
             raise RuntimeError("qualification callback must deliver in order on the coordinator")
+        scorer_spans.append((index, scorer_starts[index], perf_counter()))
         seed = str(case["seed"])
         if case.get("cxr_source") == "none":
             if np.any(output["spec"]):
@@ -395,8 +403,16 @@ def _run_batch(cases, args, warm_pool):
         raise RuntimeError("qualification did not deliver all cases in order")
     if any(row["gpu_oom_retry_count"] or row.get("backend_fallback_reason") for row in timings):
         raise RuntimeError("qualification must finish without GPU OOM or backend fallback")
+    overlaps = sum(
+        any(
+            worker_index != index and max(start, worker_start) < min(stop, worker_stop)
+            for worker_index, (worker_start, worker_stop) in transport_spans.items()
+        )
+        for index, start, stop in scorer_spans
+    )
     return {
         "wall_s": wall,
+        "scorer_cases_overlapping_transport": overlaps,
         "payload_digests": payloads,
         "payload_bytes_by_seed": sizes,
         "spectrum_digests": outputs,
@@ -434,8 +450,8 @@ def _run_trial(cases, args):
     score = runner._spectrum_case
 
     def fail_after_scoring(*args, **kwargs):
-        score(*args, **kwargs)
-        raise _InjectedScorerFailure("failure after joined GPU scoring")
+        output = score(*args, **kwargs)
+        raise _InjectedScorerFailure(f"failure after joined GPU scoring ({len(output)} fields)")
 
     if args.trial == "stop":
         report = _thread_arm(cases, args, callback, None, None, lambda: bool(delivered))
@@ -554,9 +570,11 @@ def main():
     with ExitStack() as scope:
         warm = None
         if args.arm == "process-warm":
-            start = perf_counter()
-            warm = _warm_process_pool(scope, dict(cases[0], Ne=64, Ne_brem=64), args.workers)
-            result["process_pool_warmup_s"] = perf_counter() - start
+            with _MemorySampler(args.max_cgroup_mib) as memory:
+                start = perf_counter()
+                warm = _warm_process_pool(scope, dict(cases[0], Ne=64, Ne_brem=64), args.workers)
+                result["process_pool_warmup_s"] = perf_counter() - start
+            result["process_pool_warmup_memory"] = memory.report()
         for index in range(args.samples):
             sample = _run_batch(cases, args, warm)
             result["samples"].append(dict(first_batch=index == 0, **sample))
