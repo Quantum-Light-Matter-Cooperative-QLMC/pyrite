@@ -95,10 +95,23 @@ layout does not yet implement automatic retention. Compute nodes unpack and
 activate without contacting package indexes. Job logs report dependency and
 project provisioning timings separately, plus the existing combined timing.
 A missing pack, mismatched checkout/lock, or unsupported non-wheel dependency
-fails closed. AMD source-build environments and py-spy's network-capable
-launcher are not supported in this mode. Leave `env_transfer = "install"`
-(the default) for existing sites such as qlmc. This setting affects SSH
-queue payloads and host helpers, not standalone execution profiles.
+fails closed. Use install mode for AMD host-ROCm source builds or py-spy's
+network-capable launcher. This setting applies to SSH queue payloads and host
+helpers.
+
+For a Linux x86-64 gfx1151 target with a compatible amdgpu kernel driver, use
+
+```bash
+pyrite remote target edit lab-amd --env-transfer pack --environment runtime-amd-gfx1151
+```
+
+With `gpu_vendor = "amd"`, the submitter's first pack builds CuPy-HIP against
+the locked ROCm 7.14.1 SDK. The build host needs enough disk for the SDK and
+`readelf` on PATH. Compute jobs activate the SDK from the unpacked prefix and
+run the CuPy-HIP smoke before simulation. The pack also stages a separate
+locked `rocprof-compute` prefix alongside the SDK's `rocprofv3`, ROCTx and
+`amd-smi`. The target still needs access to `/dev/kfd` and the render device
+inside the scheduler allocation.
 
 Checkpoint `remote pull` (including transfer-node pulls), checkpoint `remote gc`,
 and trajectory inventory/export stage the current pack and reuse the same locked

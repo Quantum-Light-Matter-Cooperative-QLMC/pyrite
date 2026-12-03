@@ -3,6 +3,7 @@
 import hashlib
 import shutil
 import subprocess
+import tarfile
 from dataclasses import replace
 from pathlib import Path
 
@@ -41,6 +42,9 @@ def test_pack_selection_and_keys():
     assert identity.key == changed.key
     assert identity.wheel_key != changed.wheel_key
     assert identity.key != replace(identity, lock_hash="c" * 64).key
+    rebuilt = replace(identity, build_digest="d" * 64)
+    assert rebuilt.key != identity.key
+    assert len(rebuilt.key) == len(identity.key)
     assert identity.dependency_prefix_key == changed.dependency_prefix_key
     assert identity.project_prefix_key != changed.project_prefix_key
     for other in (
@@ -191,3 +195,78 @@ def test_local_cache_reuses_completed_archive(tmp_path):
     pack._cache_file(archive, build)
     assert archive.read_bytes() == b"pack"
     assert len(calls) == 1
+
+
+def test_rocm_pack_selects_matching_locked_sdk():
+    lock = (config.LOCAL_ROOT / "pixi.lock").read_bytes()
+    selection = pack.lock_selection(lock, "runtime-amd-gfx1151")
+    assert selection[1] == "linux-64"
+    with pytest.raises(SystemExit, match="matching single-target"):
+        pack.lock_selection(
+            lock.replace(b"runtime-amd-gfx1151:", b"runtime-amd-gfx1201:"),
+            "runtime-amd-gfx1201",
+        )
+    with pytest.raises(SystemExit, match="non-wheel dependencies: cupy"):
+        pack.lock_selection(lock, "runtime-amd")
+
+
+def test_pack_amd_uses_the_sdk_and_profiler_without_host_setup(monkeypatch):
+    identity = pack.PackIdentity("a" * 64, "runtime-amd-gfx1151", "linux-64", "b" * 64, "c" * 64)
+    target = config.RemoteTarget(
+        host="box",
+        remote_dir="/shared/pyrite",
+        gpu_vendor="amd",
+        environment=identity.environment,
+        env_transfer="pack",
+    )
+    monkeypatch.setattr(pack, "pack_identity", lambda: identity)
+    with config.use_target(target):
+        assert scripts._amd_prelude() == "export PYRITE_MC_BACKEND=rocm"
+        unpack = scripts._pixi_install_block(once=True)
+        helper = pack.unpack_block()
+    assert identity.profiler.dependency_prefix_key in unpack
+    assert identity.dependency_prefix_key in unpack
+    assert "_pyrite_rocm_activate_wheels" in unpack
+    assert "PYRITE_ROCM_EXPECTED_ARCH=gfx1151" in unpack
+    assert "rocm_provision.sh" not in unpack
+    assert "_pyrite_rocm_smoke" not in helper
+    subprocess.run(["bash", "-n"], input=unpack, text=True, check=True)
+
+    with config.use_target(replace(target, env_transfer="install")):
+        with pytest.raises(SystemExit, match="requires env_transfer=pack"):
+            config.shell_remote_install()
+
+
+@pytest.mark.parametrize("stale_wheel", [False, True])
+def test_amd_dependency_pack_injects_both_verified_wheels(monkeypatch, tmp_path, stale_wheel):
+    lock = (config.LOCAL_ROOT / "pixi.lock").read_bytes()
+    digest, platform = pack.lock_selection(lock, "runtime-amd-gfx1151")
+    identity = pack.PackIdentity(digest, "runtime-amd-gfx1151", platform, "a" * 64)
+    monkeypatch.setattr(pack, "_local_cache", lambda *parts: tmp_path.joinpath(*parts))
+    monkeypatch.setattr(pack.shutil, "which", lambda name: name)
+    build_args = []
+    wheels = [tmp_path / name for name in ("cupy-hip.whl", "rocm-helper.whl")]
+    for wheel in wheels:
+        wheel.write_bytes(b"verified wheel")
+    old = tmp_path / "old.whl"
+    old.write_bytes(b"other architecture")
+    output = tmp_path / "dependencies.tar"
+
+    def rocm_wheels(arch):
+        assert arch == "gfx1151"
+        return [str(wheel) for wheel in wheels]
+
+    def pixi_pack(args, **_):
+        build_args.extend(args)
+        with tarfile.open(output, "w") as archive:
+            archive.add(old if stale_wheel else wheels[0], arcname=f"pypi/{wheels[0].name}")
+            archive.add(wheels[1], arcname=f"pypi/{wheels[1].name}")
+
+    monkeypatch.setattr(pack, "_rocm_wheels", rocm_wheels)
+    monkeypatch.setattr(pack.subprocess, "run", pixi_pack)
+    if stale_wheel:
+        with pytest.raises(SystemExit, match="embedded a different wheel for cupy"):
+            pack._build_dependencies(identity, output)
+    else:
+        pack._build_dependencies(identity, output)
+    assert build_args[-3:] == ["--inject", *map(str, wheels)]

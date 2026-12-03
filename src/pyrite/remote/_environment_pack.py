@@ -21,6 +21,12 @@ from ..paths import cache_dir
 from . import config, transport
 from .reporting import report
 
+# Bump when this module changes what a ROCm dependency pack contains (pixi-pack
+# flags, injected wheels or their verification). The wheel build and SDK
+# activation scripts are hashed directly; hashing this whole module rebuilt
+# multi-GB AMD packs for unrelated edits.
+_ROCM_PACK_SCHEMA = b"rocm-pack-schema=1\n"
+
 
 @dataclass(frozen=True)
 class PackIdentity:
@@ -28,10 +34,25 @@ class PackIdentity:
     environment: str
     platform: str
     code_digest: str
+    build_digest: str = ""
 
     @property
     def key(self) -> str:
-        return f"v1/{self.lock_hash}/{self.environment}/{self.platform}"
+        digest = self.lock_hash
+        if self.build_digest:
+            # Conda's binary relocation has a fixed-size prefix placeholder.
+            digest = hashlib.sha256(f"{digest}:{self.build_digest}".encode()).hexdigest()
+        return f"v1/{digest}/{self.environment}/{self.platform}"
+
+    @property
+    def rocm_arch(self) -> str | None:
+        if self.environment.startswith("runtime-amd-gfx"):
+            return self.environment.removeprefix("runtime-amd-")
+        return None
+
+    @property
+    def profiler(self) -> PackIdentity:
+        return PackIdentity(self.lock_hash, "rocm-profiler", self.platform, self.code_digest)
 
     @property
     def wheel_key(self) -> str:
@@ -64,21 +85,44 @@ def lock_selection(lock_bytes: bytes, environment: str) -> tuple[str, str]:
         raise SystemExit(f"pack mode needs one Linux x86-64 lock row for {environment!r}")
     platform = platforms[0]
     pypi_index = {p["pypi"]: p for p in lock["packages"] if "pypi" in p}
-    skipped = []
-    for entry in rows[platform]:
-        if "pypi" not in entry:
-            continue
-        location = entry["pypi"]
-        package = pypi_index[location]
-        if package["name"] == "pyrite-mc" and location in (".", "./"):
-            continue
-        if not urlsplit(location).path.endswith(".whl"):
-            skipped.append(f"{package['name']} ({location})")
+    packages = {
+        pypi_index[row["pypi"]]["name"]: pypi_index[row["pypi"]]
+        for row in rows[platform]
+        if "pypi" in row
+    }
+    local_project = packages.get("pyrite-mc", {}).get("pypi") in (".", "./")
+    replaced = {"pyrite-mc"} if local_project else set()
+    if environment.startswith("runtime-amd-gfx"):
+        _validate_rocm_lock(environment, packages)
+        replaced.add("rocm")
+    skipped = [
+        f"{name} ({package['pypi']})"
+        for name, package in packages.items()
+        if name not in replaced and not urlsplit(package["pypi"]).path.endswith(".whl")
+    ]
     if skipped:
         raise SystemExit(
             "pack mode cannot omit locked non-wheel dependencies: " + ", ".join(skipped)
         )
     return hashlib.sha256(lock_bytes).hexdigest(), platform
+
+
+def _validate_rocm_lock(environment: str, packages: dict) -> None:
+    rocm = packages.get("rocm", {})
+    version = rocm.get("version")
+    source = f"https://repo.amd.com/rocm/whl-multi-arch/rocm-{version}.tar.gz"
+    device = environment.removeprefix("runtime-amd-")
+    sdk_packages = {
+        name: package["version"]
+        for name, package in packages.items()
+        if name.startswith("rocm-sdk-")
+    }
+    expected = dict.fromkeys(
+        ("rocm-sdk-core", "rocm-sdk-devel", "rocm-sdk-libraries", f"rocm-sdk-device-{device}"),
+        version,
+    )
+    if rocm.get("pypi", "").removeprefix("direct+") != source or sdk_packages != expected:
+        raise SystemExit(f"{environment!r} needs the matching single-target ROCm SDK lock")
 
 
 def pack_identity() -> PackIdentity:
@@ -93,7 +137,17 @@ def pack_identity() -> PackIdentity:
         else transport._sync_entries()
     )
     code_digest = transport._payload_digest(entries)
-    return PackIdentity(lock_hash, environment, platform, code_digest)
+    build_digest = ""
+    if environment.startswith("runtime-amd-gfx"):
+        if config.remote_gpu_vendor() != "amd":
+            raise SystemExit(f"{environment!r} requires gpu_vendor=amd")
+        scripts = config.LOCAL_ROOT / "src/pyrite/remote"
+        build_digest = hashlib.sha256(
+            (scripts / "rocm_wheel_build.sh").read_bytes()
+            + (scripts / "rocm_wheel_env.sh").read_bytes()
+            + _ROCM_PACK_SCHEMA
+        ).hexdigest()
+    return PackIdentity(lock_hash, environment, platform, code_digest, build_digest)
 
 
 def _remote_cache(*parts: str) -> str:
@@ -104,12 +158,52 @@ def _local_cache(*parts: str) -> Path:
     return cache_dir() / "environment-packs" / Path(*parts)
 
 
+def _rocm_wheels(arch: str) -> list[str]:
+    cache = _local_cache("rocm-wheels").resolve()
+    # Use the same single-target SDK feature and Python minor as the runtime lock.
+    try:
+        result = subprocess.run(
+            [
+                "pixi",
+                "run",
+                "--locked",
+                "-e",
+                f"rocm-wheel-{arch}",
+                "rocm-build-wheel",
+                str(cache),
+                "--pack",
+            ],
+            cwd=config.LOCAL_ROOT,
+            stdout=subprocess.PIPE,
+            text=True,
+            check=True,
+        )
+    except subprocess.CalledProcessError as exc:
+        raise SystemExit(
+            f"pack mode: rocm-build-wheel for {arch} failed with exit code {exc.returncode}; "
+            "see its stderr above"
+        ) from exc
+    wheels = [Path(line) for line in result.stdout.splitlines()]
+    if len(wheels) != 2 or any(
+        not wheel.name.startswith(prefix)
+        or wheel.suffix != ".whl"
+        or not wheel.is_relative_to(cache)
+        or not wheel.is_file()
+        for wheel, prefix in zip(wheels, ("cupy-", "rocm-"), strict=True)
+    ):
+        raise SystemExit("expected a verified CuPy-HIP wheel and ROCm SDK helper wheel")
+    return [str(wheel) for wheel in wheels]
+
+
 def _build_dependencies(identity: PackIdentity, output: Path) -> None:
     if shutil.which("pixi-pack") is None:
         raise SystemExit(
             "pack mode requires pixi-pack on the submitter's PATH; "
             "install it with `pixi global install pixi-pack`"
         )
+    arch = identity.rocm_arch
+    wheels = _rocm_wheels(arch) if arch else []
+    inject = ["--inject", *wheels] if wheels else []
     downloads = _local_cache("downloads")
     downloads.mkdir(parents=True, exist_ok=True)
     subprocess.run(
@@ -125,12 +219,33 @@ def _build_dependencies(identity: PackIdentity, output: Path) -> None:
             "--output-file",
             str(output),
             str(config.LOCAL_ROOT / "pyproject.toml"),
+            *inject,
         ],
         check=True,
     )
+    if wheels:
+        _verify_injected_wheels(output, wheels)
     actual_hash = hashlib.sha256((config.LOCAL_ROOT / "pixi.lock").read_bytes()).hexdigest()
     if actual_hash != identity.lock_hash:
         raise SystemExit("pixi.lock changed while packing; retry submission")
+
+
+def _verify_injected_wheels(archive: Path, wheels: list[str]) -> None:
+    with tarfile.open(archive) as pack:
+        for source in map(Path, wheels):
+            try:
+                member = pack.extractfile(f"pypi/{source.name}")
+            except KeyError as exc:
+                raise SystemExit(f"pack is missing injected wheel {source.name}") from exc
+            if member is None:
+                raise SystemExit(f"pack has no wheel data for {source.name}")
+            hasher = hashlib.sha256()
+            with member:
+                while chunk := member.read(1 << 20):
+                    hasher.update(chunk)
+            digest = hasher.hexdigest()
+            if digest != transport._local_sha256(source):
+                raise SystemExit(f"pack embedded a different wheel for {source.name}")
 
 
 def _build_wheel(identity: PackIdentity, output: Path) -> None:
@@ -239,14 +354,20 @@ def stage_pack() -> None:
         f' && test "$(sha256sum {lock} | cut -d " " -f 1)" = {identity.lock_hash}'
         ' || { echo "pack mode requires the matching synced checkout; run remote sync" >&2; exit 1; }'
     )
-    for key, name, builder in (
-        (identity.key, "dependencies.tar", _build_dependencies),
-        (identity.wheel_key, "project-wheel.tar", _build_wheel),
-    ):
+    layers = [
+        (identity, identity.key, "dependencies.tar", _build_dependencies),
+        (identity, identity.wheel_key, "project-wheel.tar", _build_wheel),
+    ]
+    if identity.rocm_arch:
+        profiler = identity.profiler
+        # pixi-pack drops sdists silently; fail before packing the profiler too.
+        lock_selection((config.LOCAL_ROOT / "pixi.lock").read_bytes(), profiler.environment)
+        layers.append((profiler, profiler.key, "dependencies.tar", _build_dependencies))
+    for layer, key, name, builder in layers:
         _stage_artifact(
             _local_cache(key, name),
             _remote_cache(key, name),
-            lambda output, builder=builder: builder(identity, output),
+            lambda output, builder=builder, layer=layer: builder(layer, output),
         )
 
 
@@ -270,7 +391,7 @@ fi; rm -rf -- "$JOBDIR"; exit "$rc"' EXIT
     return f"bash -c {config.shell_arg(bootstrap)} pyrite-host"
 
 
-def unpack_block() -> str:
+def unpack_block(*, verify_gpu: bool = False) -> str:
     """Render shared-prefix creation and activation, with no online fallback."""
     identity = pack_identity()
     archive = config.shell_word(_remote_cache(identity.key, "dependencies.tar"))
@@ -279,6 +400,14 @@ def unpack_block() -> str:
     prefix = config.shell_word(_remote_cache(identity.project_prefix_key))
     stamp = config.shell_remote_path(config.SYNC_STAMP_NAME)
     lock = config.shell_remote_path("pixi.lock")
+    rocm = _rocm_unpack(identity, verify_gpu) if identity.rocm_arch else ""
+    rocm_timing = (
+        "printf 'timing: pack rocm %d ms\\n' "
+        '"$((($(date +%s%N) - rocm_start_ns) / 1000000))" >> "$JOBDIR/log"\n'
+        if rocm
+        else ""
+    )
+    dependencies = _unpack_layer(archive, "PYRITE_PACK_DEPENDENCY_PREFIX")
     return f'''export PYRITE_PACK_PREFIX={prefix}
 export PYRITE_PACK_DEPENDENCY_PREFIX={dependency}
 pyrite_pack_failed() {{
@@ -289,34 +418,19 @@ pyrite_pack_failed() {{
 [ "$(sha256sum {lock} | cut -d ' ' -f 1)" = {identity.lock_hash} ] || pyrite_pack_failed "lock hash mismatch"
 [ "$(sed -n 's/^code_digest: //p' {stamp})" = {identity.code_digest} ] || pyrite_pack_failed "synced code mismatch"
 [ -s {archive} ] && [ -s {wheel} ] || pyrite_pack_failed "missing dependency pack or project wheel"
-mkdir -p "$(dirname "$PYRITE_PACK_PREFIX")" "$(dirname "$PYRITE_PACK_DEPENDENCY_PREFIX")" || pyrite_pack_failed "cache directory"
+mkdir -p "$(dirname "$PYRITE_PACK_PREFIX")" || pyrite_pack_failed "cache directory"
 pack_start_ns=$(date +%s%N)
 unset PYTHONPATH PYTHONHOME VIRTUAL_ENV
 export PYTHONNOUSERSITE=1
 # Pixi global binaries are user-local; SLURM need not inherit interactive PATH.
 export PATH="$PATH:$HOME/.pixi/bin"
-(
-  flock -w 3600 -x 9 || exit 1
-  if [ ! -f "$PYRITE_PACK_DEPENDENCY_PREFIX/.ready" ]; then
-    command -v pixi-unpack >/dev/null || {{ echo "pixi-unpack is not on PATH"; exit 1; }}
-    rm -rf -- "$PYRITE_PACK_DEPENDENCY_PREFIX" || exit 1
-    mkdir -p "$PYRITE_PACK_DEPENDENCY_PREFIX" || exit 1
-    work=$(mktemp -d "${{SLURM_TMPDIR:-${{TMPDIR:-/tmp}}}}/pyrite-pack.XXXXXXXX") || exit 1
-    trap 'rm -rf -- "$work"' EXIT
-    tar -xf {archive} -C "$work" || exit 1
-    pixi-unpack --shell bash --output-directory "$PYRITE_PACK_DEPENDENCY_PREFIX" "$work" || exit 1
-    [ -x "$PYRITE_PACK_DEPENDENCY_PREFIX/env/bin/python" ] || exit 1
-    [ -f "$PYRITE_PACK_DEPENDENCY_PREFIX/activate.sh" ] || exit 1
-    : > "$PYRITE_PACK_DEPENDENCY_PREFIX/.ready" || exit 1
-  else
-    echo "reusing unpacked dependency prefix"
-  fi
-) 9>"$PYRITE_PACK_DEPENDENCY_PREFIX.lock" >> "$JOBDIR/log" 2>&1 || pyrite_pack_failed "dependency unpack failed; see log"
+{dependencies}
 printf 'timing: pack dependencies %d ms\\n' "$((($(date +%s%N) - pack_start_ns) / 1000000))" >> "$JOBDIR/log"
 set +u
 source "$PYRITE_PACK_DEPENDENCY_PREFIX/activate.sh" >> "$JOBDIR/log" 2>&1 || pyrite_pack_failed "activation failed"
 set -u
-project_start_ns=$(date +%s%N)
+rocm_start_ns=$(date +%s%N)
+{rocm}{rocm_timing}project_start_ns=$(date +%s%N)
 (
   flock -w 3600 -x 9 || exit 1
   if [ ! -f "$PYRITE_PACK_PREFIX/.ready" ]; then
@@ -342,3 +456,45 @@ export PATH="$VIRTUAL_ENV/bin:$PATH"
 "$PYRITE_PACK_PREFIX/env/bin/python" -I -c 'import pyrite, pathlib, sys; assert pathlib.Path(pyrite.__file__).resolve().is_relative_to(pathlib.Path(sys.prefix).resolve())' >> "$JOBDIR/log" 2>&1 || pyrite_pack_failed "project import failed"
 printf 'environment: pack lock=%s env=%s platform=%s code=%s\\n' {identity.lock_hash} {identity.environment} {identity.platform} {identity.code_digest} >> "$JOBDIR/log"
 printf 'timing: pixi unpack %d ms\\n' "$((($(date +%s%N) - pack_start_ns) / 1000000))" >> "$JOBDIR/log"'''
+
+
+def _unpack_layer(archive: str, variable: str) -> str:
+    prefix = f"${variable}"
+    return f'''mkdir -p "$(dirname "{prefix}")" || pyrite_pack_failed "cache directory"
+(
+  flock -w 3600 -x 9 || exit 1
+  if [ ! -f "{prefix}/.ready" ]; then
+    [ -s {archive} ] || {{ echo "missing dependency archive {archive}"; exit 1; }}
+    command -v pixi-unpack >/dev/null || {{ echo "pixi-unpack is not on PATH"; exit 1; }}
+    rm -rf -- "{prefix}" || exit 1
+    mkdir -p "{prefix}" || exit 1
+    work=$(mktemp -d "${{SLURM_TMPDIR:-${{TMPDIR:-/tmp}}}}/pyrite-pack.XXXXXXXX") || exit 1
+    trap 'rm -rf -- "$work"' EXIT
+    tar -xf {archive} -C "$work" || exit 1
+    pixi-unpack --shell bash --output-directory "{prefix}" "$work" || exit 1
+    [ -x "{prefix}/env/bin/python" ] || exit 1
+    [ -f "{prefix}/activate.sh" ] || exit 1
+    : > "{prefix}/.ready" || exit 1
+  else
+    echo "reusing unpacked dependency prefix {prefix}"
+  fi
+) 9>"{prefix}.lock" >> "$JOBDIR/log" 2>&1 || pyrite_pack_failed "unpack failed for {prefix}; see log"'''
+
+
+def _rocm_unpack(identity: PackIdentity, verify_gpu: bool) -> str:
+    archive = config.shell_word(_remote_cache(identity.profiler.key, "dependencies.tar"))
+    prefix = config.shell_word(_remote_cache(identity.profiler.dependency_prefix_key))
+    sdk = config.shell_remote_path("src/pyrite/remote/rocm_wheel_env.sh")
+    smoke = config.shell_remote_path("src/pyrite/remote/rocm_smoke.sh")
+    block = f"""export PYRITE_PACK_PROFILER_PREFIX={prefix}
+{_unpack_layer(archive, "PYRITE_PACK_PROFILER_PREFIX")}
+. {sdk} && _pyrite_rocm_activate_wheels "$PYRITE_PACK_DEPENDENCY_PREFIX/env" \
+  >> "$JOBDIR/log" 2>&1 || pyrite_pack_failed "ROCm wheel SDK activation failed"
+export PATH="$PYRITE_PACK_DEPENDENCY_PREFIX/env/bin:$PYRITE_PACK_PROFILER_PREFIX/env/bin:$PATH"
+"""
+    if verify_gpu:
+        block += f""". {smoke} && PYRITE_ROCM_EXPECTED_ARCH={identity.rocm_arch} \
+  _pyrite_rocm_smoke "$PYRITE_PACK_DEPENDENCY_PREFIX/env/bin/python" -I \
+  >> "$JOBDIR/log" 2>&1 || pyrite_pack_failed "CuPy HIP smoke failed"
+"""
+    return block

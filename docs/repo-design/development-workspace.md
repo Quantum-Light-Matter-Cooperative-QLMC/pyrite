@@ -338,6 +338,9 @@ install with `--locked`, so a manifest edit without `pixi lock` fails fast.
 | `runtime-cpu` | linux-64, linux-aarch64, osx-arm64, win-64 | Core, Dask, optimization; shares the `py313` solve |
 | `runtime-nvidia` | linux-64 (CUDA 13 driver) | Core, Dask, optimization, conda-forge CUDA stack; shares the `nvidia` solve |
 | `runtime-amd` | linux-64 | Core, Dask, optimization, ROCm CuPy source build; shares the `amd` solve |
+| `runtime-amd-gfx1151` | linux-64 | Locked ROCm SDK and production dependencies for gfx1151, with CuPy-HIP injected when packed |
+| `rocm-wheel-gfx1151` | linux-64 | ROCm 7.14.1 wheel SDK and CuPy-HIP wheel build tools for gfx1151 |
+| `rocm-profiler` | linux-64 | ROCm Compute Profiler 3.7.0 from AMD's ROCm 7.14.1 wheel, with its own Python 3.12 and NumPy 1.26.4 solve |
 | `runtime-intel` | linux-64 | Core, Dask, optimization, Intel SYCL; shares the `intel` solve |
 
 Production environments omit test, lint, documentation, notebook, browser and
@@ -402,6 +405,28 @@ Design decisions (#1462):
   therefore set pixi `detached-environments` in their own
   `.pixi/config.toml` when checkout and cache are on different
   filesystems, which places their environments in the node's pixi cache.
+- **ROCm wheel runtime.** `runtime-amd-gfx1151` locks AMD ROCm 7.14.1
+  for one GPU target. AMD returns HTTP 403 for unrelated packages at its wheel
+  index, so the SDK uses direct AMD URLs and the rest of the solve uses the
+  regular Pixi indexes. Each supported architecture needs its own SDK and
+  runtime lock rows. The host provides the amdgpu driver and access to
+  `/dev/kfd` and the render device. The initial qualification used gfx1151 on
+  kernel 7.0.0-43-generic. For other hosts, see the
+  [AMD ROCm 7.14.1 compatibility matrix](https://rocm.docs.amd.com/en/docs-7.14.1/compatibility/compatibility-matrix.html).
+- **CuPy-HIP wheels.** On a Linux x86-64 build host with `readelf`, run
+  `pixi run --locked -e rocm-wheel-gfx1151 rocm-build-wheel /path/to/wheel-cache`
+  to build or find a relocatable CuPy 14.2.0 wheel. The command prints the
+  verified wheel path. The cache key includes the source digest, ROCm version,
+  GPU target, Python ABI and compiler identity. The remote pack builder also
+  injects a wheel built from the digest-verified AMD SDK helper sdist.
+  CuPy is added at pack time because committing a local wheel path would
+  make the shared lock depend on that file. Use the
+  [offline target workflow](../reference/cluster-execution.md#offline-environments-for-ssh-remote-targets)
+  to run the complete wheel runtime.
+- **ROCm profiling.** The SDK supplies ROCTx, `rocprofv3` and `amd-smi`.
+  The AMD pack stages `rocm-profiler` as a separate prefix so
+  `rocprof-compute` can run with its upstream Python 3.12 and NumPy 1.26.4
+  requirements. GPU collection needs scheduler access to the GPU devices.
 - **GPU versions.** Each GPU family has its own solve-group shared by its
   runtime and developer environments, separate from `default`. The
   `gpu-stack` feature pins numpy and numba to `default`'s minor releases.

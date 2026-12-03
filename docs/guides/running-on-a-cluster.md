@@ -276,7 +276,10 @@ Use distinct remote directories when GPU vendors differ; shared directories also
 share job bookkeeping. New jobs record their target remotely and locally; job
 commands recover it by ID. If an ID exists on multiple targets, pass `--target`.
 
-AMD jobs use the `amd` pixi environment (`.pixi/envs/amd`), build CuPy for HIP on the first install (about
+For `gfx1151`, you can use AMD's locked ROCm wheels and a prebuilt CuPy-HIP
+wheel through the [offline target workflow](../reference/cluster-execution.md#offline-environments-for-ssh-remote-targets).
+
+In install mode, AMD jobs use the `amd` pixi environment (`.pixi/envs/amd`), build CuPy for HIP on the first install (about
 9 minutes on `qlmc-ace`), and pin `PYRITE_MC_BACKEND=rocm` so a broken HIP stack fails
 instead of running on the CPU. The prelude finds the ROCm root and the GPU
 architecture itself. On a distribution ROCm without a host C++ compiler it

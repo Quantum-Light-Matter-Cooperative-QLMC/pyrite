@@ -141,6 +141,8 @@ def _amd_prelude() -> str:
     ``rocm_provision.sh`` sources it and defines ``pyrite_rocm_provision``,
     the AMD install step of ``_pixi_install_block`` (#1611).
     """
+    if config.remote_env_transfer() == "pack":
+        return "export PYRITE_MC_BACKEND=rocm"
     checkout = config.shell_word(config.remote_dir())
     env_script = config.shell_word(config.remote_path("src/pyrite/remote/rocm_provision.sh"))
     return f". {env_script} && _pyrite_rocm_env {checkout}\nexport PYRITE_MC_BACKEND=rocm"
@@ -294,6 +296,9 @@ def _slurm_batch_script(
 
     preflight = preflight_command()
     early_check = f'{preflight} >> "$JOBDIR/log" 2>&1 || exit 1\n' if preflight else ""
+    log_probe = _VENDOR_LOG_PROBES.get(vendor, "")
+    if vendor == "amd" and config.remote_env_transfer() == "pack":
+        log_probe = '  echo "gpu_vendor: amd"\n  echo "backend: $PYRITE_MC_BACKEND"\n'
     return f"""#!/usr/bin/env bash
 #SBATCH --job-name={job_name}
 #SBATCH --partition={partition}
@@ -366,7 +371,7 @@ echo "running $(date -Is)" > "$JOBDIR/state"
   echo "host: $(hostname)"
   echo "gpus: {config.SLURM_GPUS}"
   echo "partition: {partition}"
-{_VENDOR_LOG_PROBES.get(vendor, "")}  echo "started: $(date -Is)"
+{log_probe}  echo "started: $(date -Is)"
 }} >> "$JOBDIR/log"
 
 # Wait out any in-flight `pyrite remote sync` (it holds this lock exclusively), so

@@ -722,7 +722,10 @@ def shell_remote_install() -> str:
     the queue, so its environments may live beside the node's pixi cache,
     where installs hardlink instead of copying across filesystems.
     """
-    pixi, environment = shell_remote_pixi(), remote_environment()
+    environment = remote_environment()
+    if environment.startswith("runtime-amd-gfx"):
+        raise SystemExit(f"{environment!r} requires env_transfer=pack to provision CuPy-HIP")
+    pixi = shell_remote_pixi()
     if remote_gpu_vendor() != "amd":
         return f"{pixi} install --locked -e {environment}"
     detached = "PYRITE_PIXI_DETACHED_ENVS=1 " if PINNED_REVISION.get() else ""
