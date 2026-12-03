@@ -12,6 +12,7 @@
 #   sbatch --gres=shard:radeon8060s:32 ...probe.sbatch DEPLOYMENT OUT_DIR shards REFERENCE_DIR
 #   sbatch --gres=shard:radeon8060s:4  ...probe.sbatch DEPLOYMENT OUT_DIR preflight
 #   sbatch --gres=shard:radeon8060s:32 ...probe.sbatch DEPLOYMENT OUT_DIR isolation REFERENCE_DIR
+#   sbatch --gres=gpu:radeon8060s:1    ...probe.sbatch DEPLOYMENT OUT_DIR audit REFERENCE_DIR
 set -euo pipefail
 DEPLOYMENT=$1 OUT=$2 MODE=$3 REFERENCE=${4:-}
 cd "$DEPLOYMENT"
@@ -73,6 +74,15 @@ shards)
     for arm in pair-local pair-proc; do
         probe overbudget --histories 40000 --cases 8 --shards 16 --arms "$arm" \
             --reference "$REFERENCE/full-40000.json" --out "$OUT/overbudget-$arm.json"
+    done
+    ;;
+audit)
+    # Payload and spectrum digests for every delivered case of every batch,
+    # against the full-GPU reference. Not a throughput run.
+    for size in "1024 16" "40000 8"; do
+        read -r histories cases <<<"$size"
+        probe bench --histories "$histories" --cases "$cases" --samples 3 --parity-all \
+            --reference "$REFERENCE/full-$histories.json" --out "$OUT/audit-$histories.json"
     done
     ;;
 isolation)

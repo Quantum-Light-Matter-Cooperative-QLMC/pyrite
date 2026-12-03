@@ -27,6 +27,7 @@ process-tree PSS, cgroup memory, device memory and utilization. Each arm and
 order runs one untimed warm batch, one parity batch, ``--samples`` timed
 batches and one more parity batch. Timed batches digest spectra; parity batches
 also digest the transport payload at receipt, which is too costly to time.
+``--parity-all`` makes every batch a parity batch: an untimed digest audit.
 ``overbudget`` fills one shard allocation until a device allocation fails while
 the other pipeline keeps scoring. ``limits`` prints the device and cgroup
 limits seen by this process.
@@ -858,7 +859,7 @@ def run_arm(args, arm, shards, workdir, tag, sampler, parity):
             return out
 
         report["parity"].append(batch(True))
-        report["timed"] = [batch(False) for _ in range(args.samples)]
+        report["timed"] = [batch(args.parity_all) for _ in range(args.samples)]
         report["parity"].append(batch(True))
     except BaseException:
         for child in children:
@@ -883,6 +884,7 @@ def bench(args):
     if shards and any(ARMS[a][0] != 2 for a in arms):
         raise SystemExit("--shards applies to the pair arms")
     report = environment(args)
+    report["parity_all"] = args.parity_all
     report["runs"] = []
     for order in args.orders.split(","):
         for arm in arms if order == "forward" else arms[::-1]:
@@ -1058,6 +1060,11 @@ def main():
             mode.add_argument("--samples", type=int, default=6)
             mode.add_argument("--arms", default=",".join(ARMS))
             mode.add_argument("--orders", default="forward,reverse")
+            mode.add_argument(
+                "--parity-all",
+                action="store_true",
+                help="digest payloads in every batch too; walls are then not rates",
+            )
         else:
             mode.add_argument("--arms", default="pair-local", choices=("pair-local", "pair-proc"))
             mode.add_argument("--victim-shards", type=int, default=4)
