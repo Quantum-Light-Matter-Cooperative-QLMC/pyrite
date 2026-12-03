@@ -555,6 +555,39 @@ computed. Same-byte deterministic scorer pairing does not establish transport
 common-random-number pairing or CPU/GPU parity. No capture or real replay
 measurement is supplied by the implementation tests.
 
+### Forward source and escape replay (#1664)
+
+On a CUDA compute node, capture the coupled transport rows for an accuracy
+study. Capture-only mode records the audited tracks under a separate sample
+schema and skips cone scoring.
+
+```bash
+pixi run --locked python checks/geant4_performance/pyrite_bench.py si-300keV-100um \
+    --histories 16 --seed 301 --capture-only \
+    --capture-tracks scratch/forward-tracks --output scratch/forward-capture.json
+```
+
+In the matching checkout, replay a cone centered on the incident beam (+z).
+Supply the bin edges in eV as a JSON array. This example uses three diagnostic
+bins.
+
+```bash
+printf '%s\n' '[1000, 10000, 100000, 300000]' > scratch/forward-edges.json
+PYRITE_MC_BACKEND=cpu pixi run --locked python checks/geant4_performance/replay_cone.py \
+    scratch/forward-tracks --bin-edges scratch/forward-edges.json \
+    --half-angle-deg 30 --angular-order 8 --energy-order 6 --photon-tile 128 \
+    --output scratch/forward-replay.json
+```
+
+Refine one order at a time on the same capture. The angular order sets the
+Gauss rule in detector polar cosine and twice as many azimuths. The energy
+order sets the Gauss nodes per panel, with cuts at EPDL2025 edges and the
+incident endpoint. The FP64 scorer refuses physics fallbacks. It writes paired
+count and energy sums (eV) per primary and bin, with source (C) and ray-dependent
+uncollided escape (D) evaluated on the same nodes. The JSON contains binwise
+and aggregate primary moments. The accuracy-only output remains outside
+warm-request timing and cross-engine precision gates.
+
 ## ELSEPA regeneration preparation (#1041)
 
 `elsepa-refinement-plan-v1.json` retains the exact nine L1/L2/L3 requests for

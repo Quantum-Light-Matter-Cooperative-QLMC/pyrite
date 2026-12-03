@@ -587,6 +587,11 @@ def main():
         help="accuracy-only whole-primary source-cone capture; new directory required",
     )
     parser.add_argument(
+        "--capture-only",
+        action="store_true",
+        help="prepare whole-primary tracks for spectral replay without cone scoring",
+    )
+    parser.add_argument(
         "--capture-max-bytes",
         type=int,
         default=512 * 1024**2,
@@ -703,8 +708,15 @@ def main():
     )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.capture_only and (
+        args.capture_tracks is None
+        or args.spectrum_step_ev
+        or args.spectrum_geometric_nodes
+        or args.cone_energy_order is not None
+    ):
+        parser.error("--capture-only needs --capture-tracks and excludes spectral diagnostics")
     if args.capture_tracks is not None and (
-        args.estimator != "continuous"
+        (args.estimator != "continuous" and not args.capture_only)
         or args.tables_only
         or args.no_audit
         or args.capture_max_bytes <= 0
@@ -713,7 +725,8 @@ def main():
         or args.score_rows <= 0
     ):
         parser.error(
-            "--capture-tracks requires continuous audited scoring, a new directory and positive byte ceiling"
+            "--capture-tracks requires continuous or capture-only mode, "
+            "an audit, a new directory and a positive byte ceiling"
         )
     if args.transport_core != "cuda" and (
         args.transport_precision != "fp64"
@@ -959,10 +972,10 @@ def main():
             t2 = time.perf_counter()
             free()
             block = block_scores(r, n, kwargs["E0_keV"])
-            if args.estimator == "continuous":
-                if capture is not None:
-                    for first, count, sub in electron_groups(r, n, args.score_rows):
-                        capture.append(sub, offset + first, count)
+            if capture is not None:
+                for first, count, sub in electron_groups(r, n, args.score_rows):
+                    capture.append(sub, offset + first, count)
+            if not args.capture_only and args.estimator == "continuous":
                 parts = [
                     (first, continuous_cone_scores(sub, count, cone, ctx))
                     for first, count, sub in electron_groups(r, n, args.score_rows)
@@ -972,7 +985,7 @@ def main():
                     for first, part in parts:
                         v[first : first + part[key].size] = part[key]
                     block[key] = v
-            else:
+            elif not args.capture_only:
                 block |= discrete_cone_scores(r, n, cone)
             sync()
             scoring_s += time.perf_counter() - t2
@@ -1211,6 +1224,13 @@ def main():
         record["purpose"] = "accuracy-only"
     if capture_record is not None:
         record["track_capture"] = dict(manifest_sha256=capture_record["manifest_sha256"])
+    if args.capture_only:
+        record.update(
+            schema="pyrite.geant4-performance.capture-sample.v1",
+            estimator="capture-only",
+            cone_scoring=None,
+            timing_comparison_eligible=False,
+        )
     args.output.write_text(json.dumps(record, indent=1, allow_nan=False) + "\n")
     print(
         json.dumps(

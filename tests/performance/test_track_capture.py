@@ -274,6 +274,7 @@ def test_changed_payload_after_preflight_and_reordered_ids_are_rejected(tmp_path
     "extra",
     [
         [],
+        ["--capture-only", "--spectrum-step-ev", "25"],
         ["--estimator", "continuous", "--no-audit"],
         ["--estimator", "continuous", "--tables-only"],
         ["--estimator", "continuous", "--capture-max-bytes", "0"],
@@ -305,7 +306,10 @@ def test_invalid_capture_requests_fail_before_tables_or_cuda(tmp_path, monkeypat
     assert not (tmp_path / "tracks").exists()
 
 
-def test_harness_captures_only_warm_request_with_global_block_ids(tmp_path, monkeypatch):
+@pytest.mark.parametrize("capture_only", [False, True])
+def test_harness_captures_only_warm_request_with_global_block_ids(
+    tmp_path, monkeypatch, capture_only
+):
     """Fake transport exercises the actual benchmark loop; no GPU or histories run."""
     from pyrite.montecarlo import transport
     from pyrite.perf import _benchmark_tables, detector_scoring
@@ -362,10 +366,16 @@ def test_harness_captures_only_warm_request_with_global_block_ids(tmp_path, monk
     monkeypatch.setitem(
         main.__globals__, "block_scores", lambda r, n, e: dict(transmitted=np.ones(n))
     )
+    cone_calls = []
+
+    def cone_score(r, n, cone, ctx):
+        cone_calls.append(n)
+        return dict(cone_source_photons_ge10kev=np.zeros(n))
+
     monkeypatch.setitem(
         main.__globals__,
         "continuous_cone_scores",
-        lambda r, n, cone, ctx: dict(cone_source_photons_ge10kev=np.zeros(n)),
+        cone_score,
     )
     monkeypatch.setitem(main.__globals__, "spectrum_grids", lambda *a: {})
     output = tmp_path / "sample.json"
@@ -384,8 +394,7 @@ def test_harness_captures_only_warm_request_with_global_block_ids(tmp_path, monk
             "2",
             "--score-rows",
             "1",
-            "--estimator",
-            "continuous",
+            *(["--capture-only"] if capture_only else ["--estimator", "continuous"]),
             "--capture-tracks",
             str(root),
             "--output",
@@ -404,6 +413,13 @@ def test_harness_captures_only_warm_request_with_global_block_ids(tmp_path, monk
     result = json.loads(output.read_text())
     assert result["purpose"] == "accuracy-only"
     assert result["track_capture"]["manifest_sha256"] == index["manifest_sha256"]
+    if capture_only:
+        assert result["schema"] == "pyrite.geant4-performance.capture-sample.v1"
+        assert not result["timing_comparison_eligible"]
+        assert result["cone_scoring"] is None
+        assert not cone_calls
+    else:
+        assert len(cone_calls) == 15
 
 
 @pytest.mark.parametrize("damage", [None, "sources", "tables"])
