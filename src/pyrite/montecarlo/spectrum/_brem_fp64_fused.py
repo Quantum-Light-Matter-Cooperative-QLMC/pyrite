@@ -232,6 +232,15 @@ __device__ int bracket(const double* __restrict__ nominal, const double reduced,
     }
     return lo;
 }
+// Band rows visit ascending nodes, so the reduced energy is nondecreasing and
+// the interval can be walked forward from the previous node's (#1633). The
+// result equals bracket(): the count of interior nodes <= reduced.
+__device__ __forceinline__ int bracket_from(
+    const double* __restrict__ nominal, const double reduced, const int nr, int lo) {
+    if (lo < 0) return bracket(nominal, reduced, nr);
+    while (lo < nr - 2 && nominal[lo + 1] <= reduced) ++lo;
+    return lo;
+}
 #ifdef PYRITE_MIXED_CELLS
 // Interpolate the scaled millibarn DDCS, never the cm^2 cell. Positive,
 // normal endpoints and interior weights make the convex blend well conditioned.
@@ -379,10 +388,11 @@ __device__ double weighted_cell(
     const long long n, const int ne, const int nl,
     const int nr, const double z, const double plasma, const long long r,
     const int e, const double k, const double* __restrict__ inv_dx,
-    const double* __restrict__ node_scale) {
+    const double* __restrict__ node_scale, int& hint) {
     const double reduced = reduced_energy(k, row);
     if (reduced < 0.) return 0.;
-    const int lo = bracket(nominal, reduced, nr);
+    const int lo = bracket_from(nominal, reduced, nr, hint);
+    hint = lo;
     const double x0 = nominal[lo];
     double fa, fb;
     if (lo == nr - 2) {
@@ -432,9 +442,10 @@ extern "C" __global__ void fp64_spectrum(
     const long long step = (long long)blockDim.x * split;
     double acc = 0.;
     for (long long r = (long long)part * blockDim.x + tid; r < n; r += step) {
+        int hint = -1;  // rows vary here: always a fresh binary search
         const double cell = weighted_cell(load_row(tms, inv_tms, s2s, r), start, end, mu,
             lower, upper, fraction, top_lo, top_hi, nominal, n, ne, nl, nr, z, plasma, r, e,
-            k, inv_dx, node_scale);
+            k, inv_dx, node_scale, hint);
         acc += track[r] * cell;
     }
     sums[tid] = acc;
@@ -476,11 +487,13 @@ extern "C" __global__ void fp64_band(
     const int first = (int)(((long long)cut * c) / chunks);
     const int stop = (int)(((long long)cut * (c + 1)) / chunks);
     double acc = 0.;
+    int hint = -1;
     for (int i = first; i < stop; ++i) {
         const int e = active[i];
+        if (!ascending) hint = -1;
         const double cell = weighted_cell(row, start, end, mu, lower, upper, fraction,
             top_lo, top_hi, nominal, n, ne, nl, nr, z, plasma, r, e, grid[e], inv_dx,
-            node_scale);
+            node_scale, hint);
         acc += cell * q[e];
     }
     // Keep the unsplit update as one expression: HIPRTC contracts it into an

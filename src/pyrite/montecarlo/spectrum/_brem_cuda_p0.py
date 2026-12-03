@@ -61,6 +61,12 @@ __device__ __forceinline__ int bracket(const double* nominal, double x, int nr) 
     }
     return lo;
 }
+// Forward walk for ascending band nodes; equals bracket() (#1633).
+__device__ __forceinline__ int bracket_from(const double* nominal, double x, int nr, int lo) {
+    if (lo < 0) return bracket(nominal,x,nr);
+    while (lo < nr-2 && nominal[lo+1] <= x) ++lo;
+    return lo;
+}
 #ifdef P0_CHAIN
 __device__ __forceinline__ Blend interp(const Cell* v, long long i, long long n, Weights w) {
     return blend(v[i], v[i+n], w);
@@ -130,14 +136,15 @@ __device__ __forceinline__ Row row_values(double t, double plasma) {
 // weights of fraction[r]; only the chain build reads it. The exact cutoff
 // k > tm matches the reference; P0_INV_T is now the reciprocal route.
 __device__ __forceinline__ double cell(CELL_ARGS, long long r, int e, double k,
-    Row row, Weights w) {
+    Row row, Weights w, int& hint) {
     if (k <= 0. || k > row.tm) return 0.;
 #if defined(P0_FIXED_RECIP) || defined(P0_INV_T)
     const double x = fmin(1., k*row.inv_tm);
 #else
     const double x = fmin(1., k/row.tm);
 #endif
-    const int lo = bracket(nominal,x,nr);
+    const int lo = bracket_from(nominal,x,nr,hint);
+    hint = lo;
     const double x0 = nominal[lo];
     double fa, fb;
     if (lo == nr-2) {
@@ -190,7 +197,8 @@ extern "C" __global__ void spectrum(CELL_ARGS, const double* length,
         const Weights w = {0.f, 0.f};
 #endif
         const Row row = {tms[r], inv_tms[r], s2s[r]};
-        acc += track[r]*cell(CELL_PASS,r,e,grid[e],row,w);
+        int hint = -1;
+        acc += track[r]*cell(CELL_PASS,r,e,grid[e],row,w,hint);
     }
     sums[tid] = acc;
     __syncthreads();
@@ -228,9 +236,11 @@ extern "C" __global__ void band(CELL_ARGS, const double* length,
     const int first = (int)(((long long)cut*c)/chunks);
     const int stop = (int)(((long long)cut*(c+1))/chunks);
     double acc = 0.;
+    int hint = -1;
     for (int i = first; i < stop; ++i) {
         const int e = active[i];
-        acc += cell(CELL_PASS,r,e,grid[e],row,w)*q[e];
+        if (!ascending) hint = -1;
+        acc += cell(CELL_PASS,r,e,grid[e],row,w,hint)*q[e];
     }
     // Same track factor expression as the reference row_invariants kernel.
     if (chunks == 1) out[r] += (density*1.e24*(length[r]*1.e-8))*acc;
