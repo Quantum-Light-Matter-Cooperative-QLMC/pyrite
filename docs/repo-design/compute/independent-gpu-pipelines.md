@@ -56,12 +56,21 @@ handoff. Wall time for a pair is first start to last finish.
 | 17216 | 32 shards, two 16-shard steps | `e3d03d1e34d3` | pair arms, both orders and sizes; failure trials |
 | 17214 | 4 shards | `b7d112292e40` | limits and rehearsal |
 | 17223 | 32 shards, two 16-shard steps | `0905881566e7` | repeated failure trials with controls |
+| 17244 | full GPU | `29d6f2aad2ca` | digest audit: four arms, both orders and sizes, payloads digested in every batch |
 
 ## Throughput
 
 All completed cases matched the reference digests by seed, payload digests in
 the parity batches and spectrum digests in every batch. Jobs 17216 and 17217
 also matched job 17213's digests. Both queues drained in every throughput batch.
+Audit job 17244 repeated every arm and order with three batches between the
+parity batches and digested the payload of every case in every batch. All 640
+cases at 1,024 histories and all 320 at 40,000 matched job 17213's payload and
+spectrum digests; every case was delivered and no queue was left undrained.
+Its walls include payload hashing, so they are not used as rates.
+An earlier attempt, job 17243, passed at 1,024 histories and failed at 40,000
+with a false `TableCorruptError` when another deployment hard-linked the shared
+tables during the run (#1646).
 Medians of six timed batches, forward and reverse order:
 
 | Histories | Arm | Job 17213 wall (s) | Job 17217 wall (s) | Shard job 17216 wall (s) |
