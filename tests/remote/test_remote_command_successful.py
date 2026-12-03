@@ -115,7 +115,7 @@ def test_successful_performance_run_auto_pulls_artifacts(monkeypatch):
     monkeypatch.setattr(
         lifecycle,
         "pull_performance_profile",
-        lambda profile: pulled.append(("performance", profile)),
+        lambda profile, revision=None: pulled.append(("performance", profile, revision)),
     )
     monkeypatch.setattr(
         lifecycle,
@@ -127,4 +127,7 @@ def test_successful_performance_run_auto_pulls_artifacts(monkeypatch):
 
     _remote_main(["run", "standard", "-m", "hopg", "--perf", "--no-sync"])
 
-    assert pulled == [("performance", "standard"), ("checkpoint", [named_profile_stem("hopg")])]
+    assert pulled == [
+        ("performance", "standard", "base"),
+        ("checkpoint", [named_profile_stem("hopg")]),
+    ]

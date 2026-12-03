@@ -1,5 +1,6 @@
 """Performance pull across the base checkout and pinned deployments (#1630)."""
 
+import shutil
 import subprocess
 
 import pytest
@@ -82,6 +83,22 @@ def test_listing_without_deployments_matches_base_only_pull(remote):
 
 def test_listing_with_no_output_tree_is_empty(remote):
     assert _rows(remote[0]) == []
+
+
+@pytest.mark.skipif(shutil.which("zsh") is None, reason="zsh not installed")
+def test_listing_survives_zsh_login_shell_without_deployments(remote):
+    base, _commands = remote
+    _artifact(base, "job-1", "p", "x.ndjson")
+
+    result = subprocess.run(
+        ["zsh", "-f", "-c", performance._listing_command("p")],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == "base\tjob-1\tx.ndjson\n"
 
 
 def test_pinned_context_still_lists_the_base_checkout_and_siblings(remote):
@@ -192,3 +209,76 @@ def test_pull_rejects_shell_tokens_before_any_ssh(monkeypatch):
 
 def test_gpu_capture_suffixes_are_allowlisted():
     assert {".gpu-report.json", ".gpu-capture.tar.gz"} <= set(performance._SUFFIXES)
+
+
+def test_inventory_and_list_cover_deployments(remote, capsys):
+    base, _commands = remote
+    _artifact(base, "job-1", "p", "x.ndjson")
+    _artifact(base, "job-1", "p", "y.ndjson", deployment=SHA_A)
+    _artifact(base, "job-2", "p", "z.ndjson", deployment=".stage-1")
+
+    inventory = lifecycle.remote_performance_inventory()
+
+    assert [(r.source, r.job, r.profile, r.files) for r in inventory] == [
+        ("base", "job-1", "p", 1),
+        (SHA_A, "job-1", "p", 1),
+    ]
+    lifecycle.list_remote_performance()
+    out = capsys.readouterr().out
+    assert "p/job-1: 1 artifact(s)" in out
+    assert f"p/{SHA_A}/job-1: 1 artifact(s)" in out
+
+
+@pytest.mark.skipif(shutil.which("zsh") is None, reason="zsh not installed")
+def test_inventory_survives_zsh_login_shell_without_deployments(remote):
+    base, _commands = remote
+    _artifact(base, "job-1", "p", "x.ndjson")
+
+    result = subprocess.run(
+        ["zsh", "-f", "-c", performance._inventory_command()],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+
+    assert result.returncode == 0, result.stderr
+    assert result.stdout.startswith("base\tjob-1\tp\t1\t")
+
+
+def test_prune_removes_deployment_artifacts_only_for_terminal_jobs(remote, monkeypatch, capsys):
+    base, _commands = remote
+    kept = _artifact(base, "job-1", "p", "x.ndjson", deployment=SHA_A)
+    gone = _artifact(base, "job-1", "q", "x.ndjson", deployment=SHA_A)
+    base_file = _artifact(base, "job-1", "p", "x.ndjson")
+    scopes = []
+
+    def live():
+        scopes.append(config.remote_dir())
+        return []
+
+    def job_state(jobid):
+        scopes.append(config.remote_dir())
+        return "FAILED (exit 1)" if config.PINNED_REVISION.get() == SHA_A else "done [1/1]"
+
+    monkeypatch.setattr(performance.state, "_live_jobs", live)
+    monkeypatch.setattr(performance.state, "_job_state", job_state)
+
+    lifecycle.prune_remote_performance(["q"], yes=True)
+
+    assert not gone.exists() and kept.exists() and base_file.exists()
+    assert f"{base}/deployments/{SHA_A}" in scopes
+    assert f"p/{SHA_A}/job-1" not in capsys.readouterr().out
+
+
+def test_prune_blocks_when_deployment_job_is_live(remote, monkeypatch):
+    base, _commands = remote
+    artifact = _artifact(base, "job-1", "p", "x.ndjson", deployment=SHA_A)
+    monkeypatch.setattr(
+        performance.state,
+        "_live_jobs",
+        lambda: [("job-1", False, [])] if config.PINNED_REVISION.get() == SHA_A else [],
+    )
+
+    with pytest.raises(SystemExit, match=f"live job.*{SHA_A}/job-1"):
+        lifecycle.prune_remote_performance(["p"], yes=True)
+    assert artifact.exists()

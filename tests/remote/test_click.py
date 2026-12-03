@@ -189,7 +189,7 @@ def test_combined_cpu_failure_pulls_retained_primary_performance_artifacts(monke
     monkeypatch.setattr(
         lifecycle,
         "pull_performance_profile",
-        lambda profile: pulled.append(profile),
+        lambda profile, revision=None: pulled.append(profile),
     )
 
     result = invoke(remote_cli.start_command, ["standard", "-m", "hopg", "--cpu"])
@@ -219,7 +219,7 @@ def test_run_perf_flags_and_level9_reach_workflow(monkeypatch):
     monkeypatch.setattr(
         lifecycle,
         "pull_performance_profile",
-        lambda profile: performance_pulled.append(profile),
+        lambda profile, revision=None: performance_pulled.append(profile),
     )
     monkeypatch.setattr(
         lifecycle,

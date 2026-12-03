@@ -34,7 +34,17 @@ over one SSH listing. Base-checkout artifacts land in
 in `pyrite-output/performance/PROFILE/<sha12>/<job>/`, so a job or file name
 repeated across revisions is never overwritten. Each `pulled ...` line names its
 source revision, and `--revision SHA` (12 or more hex digits, or `base`)
-restricts the pull to one source.
+restricts the pull to one source. The automatic pull after an attached run
+fetches only the source that run used.
+
+`pyrite remote performance list` and `rm` cover the same sources and print
+deployment directories as `PROFILE/<sha12>/<job>`. `rm` checks each job's state
+in the checkout that owns it and still previews unless `--yes` is given.
+
+The analyzer reads the source revision from that layout: `sessions.csv` has a
+`revision` column, and `summary.md` warns when successful sessions come from
+more than one. A flat `<job>/` log identical to a `<sha12>/<job>/` log is
+counted once.
 
 The analyzer writes to `pyrite-output/performance/<profile>/analysis/`:
 

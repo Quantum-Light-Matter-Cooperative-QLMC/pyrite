@@ -239,3 +239,30 @@ def test_performance_analyze_cli(tmp_path):
 
     assert_clean_result(result)
     assert "analyzed 1 sessions (2 intervals)" in result.stdout
+
+
+def test_analyze_separates_deployment_revision_from_job(tmp_path):
+    root = tmp_path / "performance-profiles"
+    log = "".join(
+        json.dumps(record) + "\n"
+        for record in [_record(0, "start"), _record(5, "tick"), _record(10, "done")]
+    )
+    flat = _write_profile(tmp_path, [])
+    flat.write_text(log)
+    deployed = root / "baseline" / ("a" * 12) / "job-7" / "hopg.ndjson"
+    deployed.parent.mkdir(parents=True)
+    deployed.write_text(log)
+    other = root / "baseline" / ("b" * 12) / "job-7" / "hopg.ndjson"
+    other.parent.mkdir(parents=True)
+    other.write_text(log.replace("session123", "session456"))
+
+    result = performance_analysis.analyze_performance_profile("baseline", root)
+
+    assert result["sessions"] == 2
+    analysis = root / "baseline" / "analysis"
+    sessions = list(csv.DictReader((analysis / "sessions.csv").open()))
+    assert {(row["revision"], row["job"]) for row in sessions} == {
+        ("a" * 12, "job-7"),
+        ("b" * 12, "job-7"),
+    }
+    assert "multiple code revisions" in (analysis / "summary.md").read_text()

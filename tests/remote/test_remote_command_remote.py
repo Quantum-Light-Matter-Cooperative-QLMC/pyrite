@@ -160,21 +160,24 @@ def test_remote_performance_inventory_parses_artifact_totals(monkeypatch):
         transport,
         "_ssh_capture",
         lambda command: (
-            commands.append(command) or "job-2\tbaseline\t3\t120\njob-1\tbaseline\t2\t80\n"
+            commands.append(command)
+            or "base\tjob-2\tbaseline\t3\t120\nbase\tjob-1\tbaseline\t2\t80\n"
+            "aaaaaaaaaaaa\tjob-1\tbaseline\t1\t5\n"
         ),
     )
 
     inventory = lifecycle.remote_performance_inventory()
 
     assert inventory == [
-        ("job-1", "baseline", 2, 80),
-        ("job-2", "baseline", 3, 120),
+        ("job-1", "baseline", 1, 5, "aaaaaaaaaaaa"),
+        ("job-1", "baseline", 2, 80, "base"),
+        ("job-2", "baseline", 3, 120, "base"),
     ]
     assert '"$JOBS"/*/*/' in commands[0]
 
 
 def test_remote_performance_inventory_rejects_malformed_output(monkeypatch):
-    monkeypatch.setattr(transport, "_ssh_capture", lambda _command: "job\t../bad\t2\t80\n")
+    monkeypatch.setattr(transport, "_ssh_capture", lambda _command: "base\tjob\t../bad\t2\t80\n")
 
     with pytest.raises(SystemExit, match="remote inventory was malformed"):
         lifecycle.remote_performance_inventory()
