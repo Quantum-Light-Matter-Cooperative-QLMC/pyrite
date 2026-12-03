@@ -22,9 +22,15 @@ using Blend = float;
 #else
 using Blend = double;
 #endif
-__device__ __forceinline__ Blend blend(Blend a, Blend b, double f) {
-    // Round the complement independently, including near the upper endpoint.
-    return a * (Blend)(1. - f) + b * (Blend)f;
+// FP32 interpolation weights (1-f, f). Round the complement independently in
+// FP64, including near the upper endpoint: 1-(float)f can erase the smaller
+// weight. #1635: convert each FP64 fraction once per cell (fa, fb) or once
+// per row (fraction[r]) and reuse it, so the FP64 pipe sees no repeated
+// F2F/DADD work inside blend().
+struct Weights { float g, f; };
+__device__ __forceinline__ Weights weights(double f) { return {(float)(1. - f), (float)f}; }
+__device__ __forceinline__ Blend blend(Blend a, Blend b, Weights w) {
+    return a * (Blend)w.g + b * (Blend)w.f;
 }
 extern "C" __global__ void gather(
     const float* ddcs, const long long* row, const long long* angle,
@@ -36,9 +42,10 @@ extern "C" __global__ void gather(
     const long long j = (row[r] * na + angle[r]) * nr + i / n;
     const long long u = j + (long long)na * nr;
     const double f = weight[r];
-    #ifdef P0_CHAIN
-    lower[i] = blend(ddcs[j], ddcs[j + nr], f);
-    upper[i] = blend(ddcs[u], ddcs[u + nr], f);
+#ifdef P0_CHAIN
+    const Weights w = weights(f);
+    lower[i] = blend(ddcs[j], ddcs[j + nr], w);
+    upper[i] = blend(ddcs[u], ddcs[u + nr], w);
 #else
     const double a = ddcs[j], b = ddcs[u];
     lower[i] = (float)(a + f * ((double)ddcs[j + nr] - a));
@@ -54,15 +61,16 @@ __device__ __forceinline__ int bracket(const double* nominal, double x, int nr) 
     }
     return lo;
 }
-__device__ __forceinline__ Blend interp(
-    const Cell* v, long long i, long long n, double f) {
 #ifdef P0_CHAIN
-    return blend(v[i], v[i+n], f);
+__device__ __forceinline__ Blend interp(const Cell* v, long long i, long long n, Weights w) {
+    return blend(v[i], v[i+n], w);
+}
 #else
+__device__ __forceinline__ Blend interp(const Cell* v, long long i, long long n, double f) {
     const double a = v[i], b = v[i+n];
     return a + f * (b - a);
-#endif
 }
+#endif
 __device__ __forceinline__ double transmission(
     const double* start, const double* end, const double* mu,
     const float* start32, const float* end32, const float* mu32,
@@ -111,8 +119,9 @@ __device__ __forceinline__ double transmission(
 // tm = max(T*1000, 1e-30) and scale = (1+T*1000/m_e c^2)*plasma are row
 // invariants (#1633): band computes them per thread, spectrum reads row arrays
 // from the reference row_invariants kernel (same expressions, bitwise equal).
+// ``row`` holds FP32 weights of fraction[r]; only the chain build reads it.
 __device__ __forceinline__ double cell(CELL_ARGS, long long r, int e, double k,
-    double tm, double scale) {
+    double tm, double scale, Weights row) {
     if (k <= 0.) return 0.;
 #ifdef P0_INV_T
     // Keep the reference's correctly rounded division at/above the tip.
@@ -137,10 +146,13 @@ __device__ __forceinline__ double cell(CELL_ARGS, long long r, int e, double k,
         fb = fa;
     }
     const long long i = (long long)lo*n+r;
-    const Blend a = interp(lower,i,n,fa), b = interp(upper,i,n,fb);
 #ifdef P0_CHAIN
-    const double scaled = (double)blend(a,b,fraction[r]);
+    const Weights wa = weights(fa);
+    const Weights wb = lo == nr-2 ? weights(fb) : wa;
+    const Blend a = interp(lower,i,n,wa), b = interp(upper,i,n,wb);
+    const double scaled = (double)blend(a,b,row);
 #else
+    const Blend a = interp(lower,i,n,fa), b = interp(upper,i,n,fb);
     const double scaled = a + fraction[r]*(b-a);
 #endif
 #ifdef P0_FIXED_RECIP
@@ -156,13 +168,19 @@ __device__ __forceinline__ double cell(CELL_ARGS, long long r, int e, double k,
 }
 extern "C" __global__ void spectrum(CELL_ARGS, const double* length,
     const double* grid, double* out, double density, double* partial, int split,
-    const double* R tms, const double* R scales) {
+    const double* R tms, const double* R scales, const float* R row_g,
+    const float* R row_f) {
     extern __shared__ double sums[];
     const int e = blockIdx.x, part = blockIdx.y, tid = threadIdx.x;
     const long long step = (long long)blockDim.x*split;
     double acc = 0.;
     for (long long r = (long long)part*blockDim.x+tid; r < n; r += step) {
-        const double v = cell(CELL_PASS,r,e,grid[e],tms[r],scales[r]);
+#ifdef P0_CHAIN
+        const Weights row = {row_g[r], row_f[r]};
+#else
+        const Weights row = {0.f, 0.f};
+#endif
+        const double v = cell(CELL_PASS,r,e,grid[e],tms[r],scales[r],row);
         acc += (density*1.e24*(length[r]*1.e-8))*v;
     }
     sums[tid] = acc;
@@ -183,6 +201,11 @@ extern "C" __global__ void band(CELL_ARGS, const double* length,
     if (r >= n) return;
     const double tm = fmax(t[r]*1000.,1.e-30);
     const double scale = (1.+t[r]*1000./510998.95)*plasma;
+#ifdef P0_CHAIN
+    const Weights row = weights(fraction[r]);
+#else
+    const Weights row = {0.f, 0.f};
+#endif
     int cut = na;
     if (ascending) {
         int lo = 0, hi = na;
@@ -199,7 +222,7 @@ extern "C" __global__ void band(CELL_ARGS, const double* length,
     double acc = 0.;
     for (int i = first; i < stop; ++i) {
         const int e = active[i];
-        acc += cell(CELL_PASS,r,e,grid[e],tm,scale)*q[e];
+        acc += cell(CELL_PASS,r,e,grid[e],tm,scale,row)*q[e];
     }
     if (chunks == 1) out[r] += (density*1.e24*(length[r]*1.e-8))*acc;
     else partial[(long long)c*n+r] = (density*1.e24*(length[r]*1.e-8))*acc;
@@ -476,7 +499,6 @@ def launch_tile(xp, table, rows, photons, out, density, plasma, band, first, sta
 def _launch_group(xp, table, rows, photons, out, density, plasma, band, first, stats, plan):
     """Score a homogeneous group with no per-cell DDCS precision test."""
     from ._brem_fp64_fused import _kernel as reference_kernel
-    from ._brem_fp64_fused import row_invariants
 
     energy, length, cosine, start, end = rows
     grid, mu, node_scale = photons
@@ -506,7 +528,7 @@ def _launch_group(xp, table, rows, photons, out, density, plasma, band, first, s
         np.int32(start.shape[1]), np.int32(nominal.size), np.float64(table.table.atomic_number),
         np.float64(plasma), contiguous(length), grid, out, np.float64(density),
     )  # fmt: skip
-    rows = () if band is not None else row_invariants(xp, args[0], plasma)
+    rows = () if band is not None else _spectrum_rows(xp, energy, fraction, plasma, cells)
     _launch_reduction(
         xp, args, rows, energy, grid, band, out, cells, attenuation, inv_t, stats, reference_kernel
     )
@@ -518,6 +540,19 @@ def _launch_group(xp, table, rows, photons, out, density, plasma, band, first, s
     if inv_t:
         stats["p0_inv_t_launches"] += 1
     return True
+
+
+def _spectrum_rows(xp, energy, fraction, plasma, cells):
+    """Per-row spectrum operands: T invariants (#1633), FP32 chain weights (#1635)."""
+    from ._brem_fp64_fused import row_invariants
+
+    tm, scale = row_invariants(xp, xp.ascontiguousarray(energy, dtype=xp.float64), plasma)
+    if cells != 2:
+        placeholder = xp.empty(1, dtype=xp.float32)
+        return tm, scale, placeholder, placeholder
+    # Same roundings as the device weights(): FP64 complement, then RN to FP32.
+    fraction = xp.ascontiguousarray(fraction, dtype=xp.float64)
+    return tm, scale, (1.0 - fraction).astype(xp.float32), fraction.astype(xp.float32)
 
 
 def _launch_reduction(
