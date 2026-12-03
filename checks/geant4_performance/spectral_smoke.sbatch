@@ -7,8 +7,8 @@
 #SBATCH --job-name=g4-spectral-1663
 #SBATCH --partition=cpu-dedicated
 #SBATCH --nodelist=qlmc-queen
-#SBATCH --cpus-per-task=30
-#SBATCH --mem=24G
+#SBATCH --cpus-per-task=28
+#SBATCH --mem=20G
 #SBATCH --time=02:00:00
 #SBATCH --output=g4-spectral-1663-%j.log
 set -euo pipefail
@@ -48,23 +48,23 @@ if py "$adapter" merge "$out"/shard-{0,2}.json --output "$out/gap.json" 2> "$out
     exit 1
 fi
 
-# 3. memory/timing across N at 30 threads
+# 3. memory/timing across N at 28 threads (queen CPUEfctv=28)
 for n in 10000 100000 1000000; do
     # Whole adapter process tree (Python reduction included) for both recorders.
     /usr/bin/time -v pixi run --as-is -e default python checks/geant4_performance/geant4_bench.py \
         w-1MeV-100um \
-        --histories "$n" --warmup $(( n / 100 )) --seed 41 --threads 30 \
+        --histories "$n" --warmup $(( n / 100 )) --seed 41 --threads 28 \
         --executable "$G4BENCH" --tally absorbing --accuracy-only \
         --output "$out/legacy-$n.json" 2> "$out/legacy-$n.time"
     /usr/bin/time -v pixi run --as-is -e default python "$adapter" run \
         spectral-v1-tungsten-1000kev-tr0.3-0deg --workload D --half-angle 30 \
-        --floor 10 --histories "$n" --warmup $(( n / 100 )) --seed 41 --threads 30 \
+        --floor 10 --histories "$n" --warmup $(( n / 100 )) --seed 41 --threads 28 \
         --purpose profiling --executable "$G4BENCH" --output "$out/stream-$n.json" \
         2> "$out/stream-$n.time"
 done
 for n in 10000 100000; do
     py "$adapter" run spectral-v1-tungsten-1000kev-tr0.3-0deg --workload D --half-angle 30 \
-        --floor 10 --histories "$n" --warmup $(( n / 100 )) --seed 41 --threads 30 \
+        --floor 10 --histories "$n" --warmup $(( n / 100 )) --seed 41 --threads 28 \
         --purpose stress-test --raw-audit --raw-photon-capacity 200000 \
         --executable "$G4BENCH" --output "$out/rawaudit-$n.json"
 done
