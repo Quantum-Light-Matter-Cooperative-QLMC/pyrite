@@ -82,7 +82,7 @@ def test_wheel_cache_identity(tmp_path, identity, tampered, expected):
     _executable(tmp_path / "bin/curl", "echo 'cache miss' >&2; exit 1")
     compiler_hash = hashlib.sha256(compiler.read_bytes()).hexdigest()
     fingerprint = (
-        "schema=3; hip=1; rpath=0\n"
+        "schema=4; hip=1; rpath=0\n"
         "cupy=14.2.0\n"
         "sdist=cfed725e612178cfbdbf62f4a3a598b60edecbbca718c0d4580c21a16ae4a62c\n"
         "rocm=7.14.1\n"

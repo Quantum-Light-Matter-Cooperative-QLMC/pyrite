@@ -32,7 +32,7 @@ rocm_url="https://repo.amd.com/rocm/whl-multi-arch/rocm-$rocm_version.tar.gz"
 compiler_version=$("$sdk/bin/amdclang++" --version | sed -n '1p')
 compiler_hash=$(sha256sum "$sdk/bin/amdclang++")
 fingerprint=$(printf '%s\n' \
-    'schema=3; hip=1; rpath=0' "cupy=$cupy_version" "sdist=$cupy_sha256" \
+    'schema=4; hip=1; rpath=0' "cupy=$cupy_version" "sdist=$cupy_sha256" \
     "rocm=$rocm_version" "rocm_sdist=$rocm_sha256" "arch=$arch" "abi=$python_abi" \
     "compiler=$compiler_version" "compiler_sha256=${compiler_hash%% *}")
 key=$(printf '%s\n' "$fingerprint" | sha256sum)
@@ -47,11 +47,14 @@ if [[ ! -e "$artifact" ]]; then
     mkdir "$tmp/wheels"
     curl --retry 2 --max-time 120 -fLsS "$cupy_url" -o "$tmp/$cupy_sdist"
     printf '%s  %s\n' "$cupy_sha256" "$tmp/$cupy_sdist" | sha256sum -c --status
+    # Conda Python embeds its own prefix RPATH in both shared-linker commands.
     env -u CPATH -u C_INCLUDE_PATH -u CPLUS_INCLUDE_PATH -u HIP_PATH -u HIP_DEVICE_LIB_PATH \
+        -u CFLAGS -u CXXFLAGS -u CPPFLAGS -u LDFLAGS \
         PATH="$sdk/bin:$PATH" ROCM_HOME="$sdk" ROCM_PATH="$sdk" HIPCC="$sdk/bin/hipcc" \
         LD_LIBRARY_PATH="$sdk/lib:$prefix/lib" LIBRARY_PATH="$sdk/lib" \
         CC="$sdk/bin/amdclang" CXX="$sdk/bin/amdclang++" HCC_AMDGPU_TARGET="$arch" \
-        LDFLAGS= CUPY_INSTALL_USE_HIP=1 CUPY_INSTALL_NO_RPATH=1 CUPY_NUM_NVCC_THREADS=1 CUPY_NUM_BUILD_JOBS=4 \
+        LDSHARED="$sdk/bin/amdclang -shared" LDCXXSHARED="$sdk/bin/amdclang++ -shared" \
+        CUPY_INSTALL_USE_HIP=1 CUPY_INSTALL_NO_RPATH=1 CUPY_NUM_NVCC_THREADS=1 CUPY_NUM_BUILD_JOBS=4 \
         PIP_NO_CACHE_DIR=1 TMPDIR="$tmp" \
         python -m pip wheel --no-deps --no-build-isolation --wheel-dir "$tmp/wheels" \
         "$tmp/$cupy_sdist" >&2
