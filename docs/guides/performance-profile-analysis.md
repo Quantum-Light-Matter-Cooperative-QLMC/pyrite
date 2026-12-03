@@ -198,6 +198,55 @@ admission rejection is not necessarily an allocator OOM. The
 explains when retries, host-resident replay or CPU scoring may occur and how
 these routes affect reproducibility.
 
+## Capture a warmed GPU kernel window
+
+Whole-run `--nsys` traces include imports, table loading, transport and
+compilation. To attribute device time to one kernel, run a frozen benchmark
+that brackets its warmed repetitions with `cudaProfilerStart/Stop` under
+`pyrite-dev performance capture`. It runs the workload once per requested
+tool, keeps the native reports and writes a normalized `report.json`
+(schema `pyrite.gpu-capture.v1`):
+
+```bash
+pyrite-dev performance doctor --probe          # tools, versions, counter permission
+pyrite-dev performance capture brems_w1mev_band --ncu --kernel '^fp64_band$' \
+    --launch-count 10 --telemetry --env PYRITE_GPU_PHASES=1 --env PYRITE_FP64=1 -R \
+    -- checks/gpu_phases_1623.py capture band tungsten 1000 1e7 brems_w1mev_band.capture.json
+# After the job finishes:
+pyrite remote performance pull brems_w1mev_band
+pyrite-dev performance report pyrite-output/performance/brems_w1mev_band/<job>/brems_w1mev_band.gpu-report.json
+pyrite-dev performance compare BASE_REPORT CANDIDATE_REPORT
+```
+
+The workload follows `--` as `-m MODULE ARGS` or `SCRIPT.py ARGS`.
+`python -m pyrite.perf.gpu_capture.probe` is a built-in smoke workload. The
+default `--capture-range cudaProfilerApi` records only the profiler window;
+`nvtx` starts at `--nvtx-capture RANGE`, and `none` records the whole
+process. `--kernel REGEX` filters ncu launches and is a requirement: the
+command exits 1 unless a matching kernel ran inside the capture in each pass.
+`--launch-skip`/`--launch-count` bound ncu replay. `--env KEY=VALUE` passes
+an instrumentation switch to the workload.
+
+A local capture writes to `pyrite-output/performance/NAME/gpu-capture/<time>/`:
+`nsys/capture.nsys-rep` with its SQLite export and `kernels.csv`/`nvtx.csv`
+(per-range host time and GPU-busy time of kernels launched inside it),
+`ncu/capture.ncu-rep` with its raw CSV, `manifest.json` (every command, tool
+version, environment override and exit status) and `report.json`. A remote
+capture bundles the same directory as `NAME.gpu-capture.tar.gz` with
+`SHA256SUMS`, next to `NAME.gpu-report.json`.
+
+ncu metrics are queried for the device first (`ncu --query-metrics`). A
+metric the device lacks, a refused counter permission (`ERR_NVGPUCTRPERM`) or
+a value the run did not produce is `null` with a reason in the report, never
+0. `--line-info` compiles every NVRTC kernel of the workload with
+`--generate-line-info` into a capture-local CuPy cache, so production kernel
+cache entries never carry it; `--sass` adds cubin, SASS and line-annotated
+SASS dumps. A workload can add facts by writing JSON with `phases`,
+`dispatch` or `qualification` keys to `$PYRITE_GPU_CAPTURE_RECORD`.
+
+Nsight replay and tracing perturb clocks and caches: use capture times to
+attribute cost, and uninstrumented paired runs for speedups.
+
 ## Record the conclusion
 
 In `summary.md`, record the profile and commit, fixed scientific inputs,

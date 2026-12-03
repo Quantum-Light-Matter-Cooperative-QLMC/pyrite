@@ -906,7 +906,7 @@ def build_parser(prog_name: str = "pyrite-dev") -> argparse.ArgumentParser:
     performance = sub.add_parser(
         "performance",
         add_help=False,
-        help="list, analyze, or delete compute-performance artifacts",
+        help="list, analyze, capture, or delete compute-performance artifacts",
     )
     performance.add_argument("command_args", nargs=argparse.REMAINDER)
     performance.set_defaults(func=cmd_performance)
