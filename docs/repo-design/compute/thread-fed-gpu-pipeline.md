@@ -73,6 +73,30 @@ claim. ROCm job 17156 matched process results after cold and disk-warm table
 preparation with ordinary caches evicted, and passed the score-failure and
 low-budget trials with no residual claims.
 
+Jobs 17202 (CUDA) and 17211 (ROCm), pinned to `23df61492c28`, located the
+crossover with the same fixture, case and worker counts, matched depths and
+reversed passes. Each report holds three steady batches, half the sampling of
+the matrices above. All 96 reports matched bit for bit, with closed ledgers.
+Thread wall time relative to warmed processes, range over both orders:
+
+| Histories | Device | 8 / 2 | 8 / 4 | 32 / 2 | 32 / 4 |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 4,096 | CUDA | +44 to +45% | +38 to +40% | +63 to +66% | +64% |
+| 4,096 | ROCm | −5 to −2% | +10 to +16% | −11 to −10% | +13 to +14% |
+| 10,000 | CUDA | −15 to −13% | −3 to +6% | −20% | −2 to −1% |
+| 10,000 | ROCm | −21% | +3 to +7% | −27 to −26% | −3 to +2% |
+| 20,000 | CUDA | −22 to −16% | −22 to −18% | −24% | −22 to −13% |
+| 20,000 | ROCm | −17 to −14% | −6 to −4% | −20 to −19% | −7 to −6% |
+
+Peak PSS fell in all of these, by 10% to 42%. At 20,000 histories every
+configuration on both devices meets the large-workload gate in both orders.
+Where wall time fell by less than 10% there (ROCm, four workers), peak PSS
+fell by 21 to 24%. At 10,000 histories the 8 / 4 forward cell exceeds the 5%
+wall limit on both devices. At 4,096 the route fails on both. The measured
+envelope for this fixture is therefore at least 20,000 histories per case. It
+says nothing about other materials, geometries or energies; a production
+predicate expressed in payload bytes needs its own measurement.
+
 A separate CUDA trace at the same revision (job 17158) recorded 79 Numba
 compile events in transport workers with an empty disk cache. In a fresh
 interpreter using the populated cache, workers compiled zero signatures and
@@ -384,15 +408,33 @@ Jobs 17201 (ROCm) and 17202 (CUDA), pinned to `23df61492c28`, repeated
 | `malloc_trim` after the last batch | 1.0–1.1 GiB | 2.4–2.8 GiB remain |
 | `malloc_trim` between batches | holds 1.04–1.09 GiB | does not hold; 2.8–3.0 GiB after trim |
 | `MALLOC_ARENA_MAX=2` | no improvement | worse: 5.7 GiB by batch 7 |
-| Warm-process coordinator | flat 1.61 GiB | not reached |
+| Warm-process coordinator | flat 1.61 GiB | 1.52 rising to a 2.08 GiB plateau (job 17211) |
 
-On CUDA the growth is allocator retention, not a leak. The ROCm run has a
-small live growth and a part that `malloc_trim` does not release; neither is
-attributed. Retention reduces admission: in the ROCm `MALLOC_ARENA_MAX=2` arm,
-once a batch started at 4.9 GiB resident, admission could no longer fill the
-matched depth. A long-lived coordinator therefore needs a retention policy before a
-production envelope can be approved. The next run's baseline includes retained
-pages, so the ledger stays conservative; throughput is what degrades.
+Retained pages are glibc allocator retention on both devices. A fixed
+`MALLOC_MMAP_THRESHOLD_` of 1 MiB holds ROCm resident memory at 1.03–1.09 GiB
+(job 17211), including the part `malloc_trim` had left. The small ROCm live
+growth also appears in the process-fed coordinator, so it is not specific to
+threads; its owner is not identified.
+
+Job 17215 swept the threshold on ROCm in one allocation, eight batches per
+arm with 32 cases of 40,000 histories. Wall time is the median of seven batches
+relative to the unset default at the same worker count.
+
+| Threshold | Wall, 4 / 2 workers | Resident after a batch, 4 / 2 workers |
+| --- | --- | --- |
+| unset | 10.56 s / 11.87 s | 2.6–4.5 / 1.9–2.5 GiB |
+| 1 MiB | +15.6% / +16.5% | 1.04–1.09 / 1.02–1.05 GiB |
+| 4 MiB | +10.5% / +10.8% | 1.23–1.26 / 1.12–1.18 GiB |
+| 16 MiB | +6.9% / +4.2% | 1.81–2.05 / 1.59–1.79 GiB |
+| 64 MiB | +1.2% / −0.4% | 2.6–3.9 / 2.5–2.6 GiB |
+
+No setting removes retention for free, so none is adopted here. The sweep did
+not rerun the process-fed arm under these settings; a policy that changes the
+allocator needs a new matched comparison. Retention matters for a long-lived
+coordinator. In the ROCm `MALLOC_ARENA_MAX=2` arm, once a batch started at
+4.9 GiB resident, admission could no longer fill the matched depth. The next
+run's baseline includes retained pages, so the ledger stays conservative and
+throughput is what degrades.
 
 The same jobs ran a Python audit hook on the transport worker threads, with
 ordinary table caches evicted after sealing. In both warm batches on each
@@ -673,7 +715,23 @@ measured results or claims of universal superiority.
 - [ ] Approve the matched qualification matrix and decision thresholds.
 - [ ] After implementation, review actual remote evidence and decide go/no-go.
 
-Current recommendation: **keep the thread route private for qualification**.
-First review the native memory and shared-cache gates, then close the named
-accounting and ownership gaps before running the matched ROCm matrix.
+Current recommendation (2026-12-02): **conditional go for large payloads,
+no-go for small ones, and keep the route private until the gates below close**.
 The process-fed path remains the production default.
+
+- Go: continue to staged implementation for the qualified HOPG family at
+  20,000 histories per case and above. Both devices meet the proposed gate
+  there in every matrix and crossover configuration.
+- No-go: 4,096 histories and below. 10,000 histories is borderline and stays
+  outside the envelope.
+- Gate, memory: ledger claims do not bound process memory. Either claim the
+  joined scorer's outputs and attribute the native remainder, or state an
+  enforced cgroup limit with a measured allowance as the bound.
+- Gate, retention: choose a policy for long-lived coordinators and requalify
+  both arms under it.
+- Gate, dispatch warm-up: the same-interpreter warm-up was shown by a
+  diagnostic driver (job 17172) and is not yet part of the private route. The
+  route must warm the admitted signature before its resident sample and
+  refuse any worker compilation.
+- Gate, envelope predicate: express the size limit in a measured quantity such
+  as payload bytes before admitting anything beyond this fixture.
