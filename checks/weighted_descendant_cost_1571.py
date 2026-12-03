@@ -85,6 +85,8 @@ def capture(args):
 def _to_host(value, host):
     if isinstance(value, dict):
         return {k: _to_host(v, host) for k, v in value.items()}
+    if isinstance(value, (list, tuple)):
+        return type(value)(_to_host(v, host) for v in value)
     if hasattr(value, "__cuda_array_interface__") or type(value).__module__.startswith("cupy"):
         return host(value)
     return value

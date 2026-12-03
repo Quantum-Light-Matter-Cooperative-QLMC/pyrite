@@ -84,14 +84,19 @@ def fold_copies(
     Validation: detector-cone-variance-reduction
     """
     total = None
-    for scale, view, n_copies in copy_strata(segments, n_norm):
+    weight = None if sink is None else sink.weight
+    try:
+        for scale, view, n_copies in copy_strata(segments, n_norm):
+            if sink is not None:
+                sink.weight = scale
+            part = score(view, n_copies)
+            if part is None:
+                continue
+            part = part * scale
+            total = part if total is None else total + part
+    finally:
         if sink is not None:
-            sink.weight = scale
-        part = score(view, n_copies)
-        if part is None:
-            continue
-        part = part * scale
-        total = part if total is None else total + part
+            sink.weight = weight  # later binds keep the caller's weight, not the last stratum's
     return 0.0 if total is None else total
 
 
