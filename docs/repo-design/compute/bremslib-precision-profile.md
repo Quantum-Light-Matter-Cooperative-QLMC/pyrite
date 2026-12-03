@@ -137,3 +137,36 @@ change.
 4. **Fold the dielectric factor into a single division,**
    `ratio² = k²/(k² + scale²)` instead of `k/hypot(k, scale)` squared. This
    changes rounding and needs numerical qualification.
+
+## Follow-up: production algebra (#1633, #1635, #1636)
+
+Same workload and GPU. SLURM 17174 compares `main` (`3a30738f9f50`) with
+`944b9f0a206f` in seven alternating process pairs per arm. Raw evidence is in
+`~/dev/pyrite-benches/issue-1633-1635-brem-algebra/`.
+
+The production FP64 fused route now:
+
+- computes the cutoff `T`, its reciprocal, `s²` and the track factor once per
+  row;
+- cuts off at the exact comparison `k > T`, then multiplies by `1/T`;
+- folds 4π into the per-node scale;
+- uses the dielectric ratio `k²/(k²+s²)` (no `hypot`), sharing a single division
+  with the escape factor `exp(-lo)(1-exp(-d))/d`.
+
+The output changes only by rounding: maximum relative difference 6e-16, equal
+zero support, bitwise replay.
+
+| Arm (new vs main) | Band speedup | Spectrum speedup |
+| --- | --- | --- |
+| original (production) | 1.147 (1.145–1.151) | 1.261 (1.248–1.266) |
+| control | 1.239 (1.231–1.268) | 1.262 (1.254–1.274) |
+| fp32_chain, weights converted once (#1635) | 1.264 (1.250–1.289) | 1.280 (1.272–1.308) |
+
+Within the new code (`--phase profile`), control is at parity with production
+(1.010 band, 1.016 spectrum). FP32 storage (0.959, 0.970) and the FP32 chain
+(0.953, 0.942) still lose, even after converting each weight once.
+Recommendation 3 is therefore closed: the `p0_cells` trials were removed in
+#1635. Above, `fp32_storage` and `fp32_chain` refer to those removed trials.
+`p0_inv_t` is now part of the reciprocal production route. `depth_32` remains
+1.10× over the new production route (#1634).
+

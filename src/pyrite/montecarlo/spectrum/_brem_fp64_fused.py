@@ -51,7 +51,6 @@ def _new_stats(
     reciprocal=_RECIPROCAL,
     mixed_cells=False,
     mixed_attenuation=False,
-    p0_cells=0,
     p0_attenuation=False,
     p0_inv_t=False,
     p0_control=False,
@@ -63,14 +62,12 @@ def _new_stats(
         node_split=int(node_split), band_chunks=int(band_chunks),
         reciprocal=bool(reciprocal), launches=0,
         mixed_cells=bool(mixed_cells), mixed_attenuation=bool(mixed_attenuation),
-        p0_cells=p0_cells, p0_attenuation=bool(p0_attenuation), p0_inv_t=bool(p0_inv_t),
-        p0_control=bool(p0_control), p0_launches=0, p0_cell_launches=0,
-        p0_gather_launches=0, p0_staged_bytes=0, p0_table_refusals=0,
+        p0_attenuation=bool(p0_attenuation), p0_inv_t=bool(p0_inv_t),
+        p0_control=bool(p0_control), p0_launches=0,
         p0_attenuation_launches=0, p0_attenuation_nodes=0, p0_attenuation_total_nodes=0,
         p0_attenuation_refused_tiles=0, p0_inv_t_launches=0, p0_baseline_tiles=0,
         p0_pair_baseline_calls=0,
         p0_depth_limit=float(p0_depth_limit), p0_restrict=bool(p0_restrict),
-        p0_table_diagnostics=[], p0_cell_rows=0, p0_exception_rows=0, p0_split_tiles=0,
         p0_kernel_variants={},
         spectrum_launches=0, band_launches=0, reduce_launches=0, scored_rows=0, refusals={},
     )  # fmt: skip
@@ -154,7 +151,6 @@ def fp64_fused_trial(
     reciprocal=_RECIPROCAL,
     mixed_cells=False,
     mixed_attenuation=False,
-    p0_cells=0,
     p0_attenuation=False,
     p0_inv_t=False,
     p0_control=False,
@@ -178,24 +174,19 @@ def fp64_fused_trial(
     ``mixed_attenuation`` uses guarded FP32 transmission evaluation after FP64
     optical-depth contraction. Both retain FP64 support decisions, units and
     accumulators. Neither changes production defaults or claims qualification.
-    P0 CUDA trials: ``p0_cells=1`` stages FP32 DDCS with FP64 interpolation;
-    ``2`` also uses FP32 interpolation. ``p0_attenuation`` qualifies shallow
-    nodes for FP32 contraction; ``p0_inv_t`` (#1625) is now part of the reciprocal route.
+    P0 CUDA trials: ``p0_attenuation`` qualifies shallow nodes for FP32
+    contraction (the FP32 DDCS ``p0_cells`` trials were dropped in #1635);
+    ``p0_inv_t`` (#1625) is now part of the reciprocal route.
     ``p0_control`` runs the new scalar kernel with no precision changes.
     ``p0_depth_limit`` sweeps shallow-node bounds (default 16, maximum 32).
     ``p0_restrict`` tests read-only alias annotations independently of precision.
-    Unsafe DDCS stencils fall back on disjoint row subsets.
     Defaults match production geometry. Shell-pair scoring stays on baseline.
     """
-    if p0_cells not in (0, 1, 2):
-        raise ValueError("p0_cells must be 0, 1 or 2")
     if not 0 < p0_depth_limit <= 32:
         raise ValueError("P0 depth limit must be in (0, 32]")
-    if p0_restrict and not (p0_control or p0_cells or p0_attenuation or p0_inv_t):
+    if p0_restrict and not (p0_control or p0_attenuation or p0_inv_t):
         raise ValueError("P0 restrict requires an enabled P0 trial")
-    if (p0_cells or p0_attenuation or p0_inv_t or p0_control) and (
-        mixed_cells or mixed_attenuation
-    ):
+    if (p0_attenuation or p0_inv_t or p0_control) and (mixed_cells or mixed_attenuation):
         raise ValueError("P0 and first-round mixed trials cannot be combined")
     if not 1 <= row_tile <= 1048576:
         raise ValueError("FP64 fused row tile must be in [1, 1048576]")
@@ -210,7 +201,7 @@ def fp64_fused_trial(
     stats = _new_stats(
         row_tile, min_cells, threads=threads, node_split=node_split, band_chunks=band_chunks,
         reciprocal=reciprocal, mixed_cells=mixed_cells, mixed_attenuation=mixed_attenuation,
-        p0_cells=p0_cells, p0_attenuation=p0_attenuation, p0_inv_t=p0_inv_t,
+        p0_attenuation=p0_attenuation, p0_inv_t=p0_inv_t,
         p0_control=p0_control, p0_depth_limit=p0_depth_limit, p0_restrict=p0_restrict,
     )  # fmt: skip
     token = _TRIAL.set(stats)
