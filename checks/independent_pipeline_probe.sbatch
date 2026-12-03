@@ -15,6 +15,9 @@ set -euo pipefail
 DEPLOYMENT=$1 OUT=$2 MODE=$3 REFERENCE=${4:-}
 cd "$DEPLOYMENT"
 ./preflight || exit 1
+# Reports record the deployed revision.
+CODE_SHA=$(sed -n 's/^code_revision: //p' .pyrite-sync)
+export CODE_SHA
 mkdir -p "$OUT"
 . checks/rocm/env.sh
 [[ $PYRITE_GPU_VENDOR == amd ]] || { echo "no ROCm device" >&2; exit 1; }

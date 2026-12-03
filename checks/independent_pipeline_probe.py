@@ -450,18 +450,21 @@ class Pipeline:
         return row
 
     def overbudget(self, args):
-        """Hold device memory up to the allocation failure, then let scoring meet it."""
+        """Hold device memory up to the allocation failure, then let scoring meet it.
+
+        The blocks stay held after the failed batch until ``release``.
+        """
         from pyrite.montecarlo.runner import BACKEND
 
         cp = BACKEND.cp
-        held, report = [], {"ceiling_bytes": args["ceiling_bytes"]}
+        self.held, report = [], {"ceiling_bytes": args["ceiling_bytes"]}
 
         def inject(i):
             if i != 1:
                 return
             cp.get_default_memory_pool().free_all_blocks()
             report["dmem_before"] = cgroup_levels()
-            report.update(fill_device(held, args["ceiling_bytes"]))
+            report.update(fill_device(self.held, args["ceiling_bytes"]))
             report["dmem_at_limit"] = cgroup_levels()
             report["pool_at_limit"] = pool_record()
             report["filled_at"] = now()
@@ -470,12 +473,24 @@ class Pipeline:
             row = self.batch(parity=True, inject=inject)
         except Exception as exc:  # the failure may escape the pipeline's own guard
             row = {"error": f"{type(exc).__name__}: {exc}"}
-        held.clear()
+        report["batch"] = row
+        return report
+
+    def release(self, args):
+        """Drop the held blocks, then show the same bytes can be allocated again."""
+        from pyrite.montecarlo.runner import BACKEND
+
+        cp = BACKEND.cp
+        report = {"dmem_still_held": cgroup_levels()}
+        self.held.clear()
         cp.get_default_memory_pool().free_all_blocks()
         cp.cuda.get_current_stream().synchronize()
         report["dmem_after_release"] = cgroup_levels()
         report["pool_after_release"] = pool_record()
-        report["batch"] = row
+        again = []
+        report["refill"] = fill_device(again, args["ceiling_bytes"])
+        again.clear()
+        cp.cuda.get_current_stream().synchronize()
         return report
 
 
@@ -529,6 +544,8 @@ def pipeline_main(args):
             send(event="batch", **pipeline.batch(parity=command["parity"]))
         elif command["cmd"] == "overbudget":
             send(event="overbudget", **pipeline.overbudget(command))
+        elif command["cmd"] == "release":
+            send(event="release", **pipeline.release(command))
     pipeline.feed.inner.shutdown(wait=True)
     send(event="exit", cgroup=cgroup_levels())
 
@@ -902,9 +919,18 @@ def overbudget(args):
         report["victim"] = failed
         completed = failed["batch"]
         parity.check([completed], "victim-partial")
-        report["peer_batches"] = [
-            {k: r[k] for k in ("start", "end", "delivered", "cases", "error")} for r in during
-        ]
+        # The failed pipeline still holds its cap while the peer runs again.
+        held = []
+        for _ in range(2):
+            peer.command(cmd="batch", parity=True)
+            held.append(peer.expect("batch"))
+        parity.check(held, "peer-while-held")
+        report["held_sample"] = sampler.baseline()
+        victim.command(cmd="release", ceiling_bytes=ceiling)
+        report["release"] = victim.expect("release")
+        keys = ("start", "end", "delivered", "cases", "error", "undrained")
+        report["peer_batches"] = [{k: r[k] for k in keys} for r in during]
+        report["peer_batches_while_held"] = [{k: r[k] for k in keys} for r in held]
         report["after_failure"] = []
         for name, child in (("victim", victim), ("peer", peer)):
             child.command(cmd="batch", parity=True)
