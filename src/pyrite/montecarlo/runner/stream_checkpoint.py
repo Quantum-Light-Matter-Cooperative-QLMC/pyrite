@@ -261,6 +261,11 @@ def current_pass():
     return _PASS.get()
 
 
+def checkpointing() -> bool:
+    """Whether a :func:`checkpoint_run` with restart state is active."""
+    return _RUN.get() is not None
+
+
 class CheckpointCursor:
     """Optional monitored-prefix lifecycle shared by retained and streamed drivers."""
 

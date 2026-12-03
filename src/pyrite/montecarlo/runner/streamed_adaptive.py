@@ -20,6 +20,18 @@ transports. Two routes (:func:`adaptive_route`):
   streamed route with its own grid pass: two or three transports. Folding
   the policy grid's evidence into the monitored pass was measured slower
   than its separate grid pass on an RTX 5080 (#1397, jobs 15587-15598).
+- ``predicted`` (#1461): a ``measure`` case whose only reason is its policy
+  grid, run in integer blocks without block restart. If the realized-pair
+  memo (:mod:`.adaptive_pair_memo`) predicts the pair and the speed cache
+  holds that pair's grid, the monitored pass scores its kept chunks on that
+  grid at the predicted fixed counts. Chunks are capped at the fixed route's
+  block boundaries (``chunk_bound``) and joined into exactly its blocks, so
+  the scorer, its truncation audit and any prefix selection see the fixed
+  route's blocks. At the stop the realized pair must equal the prediction.
+  If it does not, or the axis's truncation audit refuses, the fixed route
+  runs as under ``measure``, one scoring pass more. One transport on a hit.
+  ``_adaptive_route["pair_memo"]`` reports ``hit``, ``miss`` (no memo entry),
+  ``grid-miss`` (no cached grid), ``mismatch``, ``refused`` or ``off``.
 
 Every sink commits a kept chunk once: a fresh sink state per pass
 (``begin_pass``), and a scoring allocator OOM rolls the sink back and
@@ -191,6 +203,95 @@ class MonitoredScoringSink:
         return self.scorer.result(**kwargs)
 
 
+class PredictedScoringSink:
+    """Score the monitored pass's kept chunks as the fixed route's blocks (``predicted``).
+
+    ``fixed`` is the requested case at the predicted ``(Ne, Ne_brem)`` and
+    ``E_grid``/``grid_record`` its cached policy grid. The fixed route scores
+    ``[0, n)``, ``n = max(Ne, Ne_brem)``, in blocks ``[kB, (k + 1)B)`` of the
+    integer ``block_electrons`` ``B``. :meth:`chunk_bound` keeps every
+    monitored chunk inside one of those blocks, and :meth:`__call__` joins a
+    block's chunks (:func:`.block_transport.merge_electron_blocks`) before
+    scoring it. Chunks past ``n`` (a realized count above the prediction) are
+    dropped; that run is a mismatch and rescored.
+    """
+
+    def __init__(self, fixed, E_grid, grid_record, block_electrons):
+        from .artifacts import _case_geometry
+
+        self.case, self.grid_record = fixed, grid_record
+        _, E_brem, _, n_hat, groove = _case_geometry(fixed)
+        self.inputs = dict(
+            E_grid=E_grid,
+            E_brem=E_brem,
+            n_hat=n_hat,
+            groove=groove,
+            Ne_lines=int(fixed["Ne"]),
+            Ne_brem=int(fixed["Ne_brem"]),
+        )
+        self.span = int(block_electrons)
+        self.n = max(self.inputs["Ne_lines"], self.inputs["Ne_brem"])
+        self.coverage: list | None = None
+        self.scorer: Any = None
+        self.passes = 0
+        self._buffer: list = []
+        self._seen = 0
+
+    def begin_pass(self, monitor) -> None:
+        from .streamed_selection import block_scorer
+
+        del monitor  # exact counts: no provisional brem freeze to read
+        self.scorer = block_scorer(self.case, self.inputs)
+        self.passes += 1
+        self._buffer, self._seen = [], 0
+        if self.coverage is not None:
+            self.coverage.clear()
+
+    def chunk_bound(self, start: int) -> int:
+        """The end of the fixed-route block holding electron ``start``."""
+        if start >= self.n:
+            return start + self.span
+        return min((start // self.span + 1) * self.span, self.n)
+
+    @property
+    def complete(self) -> bool:
+        """Whether exactly the fixed route's ``[0, n)`` has been scored."""
+        return self._seen == self.n and not self._buffer
+
+    def __call__(self, block) -> None:
+        start = self._seen
+        self._seen += int(block["Ne"])
+        if start >= self.n:
+            return
+        self._buffer.append(block)
+        if self._seen % self.span == 0 or self._seen == self.n:
+            self._flush()
+
+    def _flush(self) -> None:
+        from ..spectrum.cxr._coverage import collect_line_data_coverage
+        from .block_transport import merge_electron_blocks
+
+        blocks, self._buffer = self._buffer, []
+        block = blocks[0] if len(blocks) == 1 else merge_electron_blocks(blocks)
+        del blocks
+
+        def add(rows):
+            # One transactional collector per attempt, as the fixed route.
+            with collect_line_data_coverage():
+                self.scorer.add(rows)
+
+        commit_once(add, block, self.scorer)
+
+    def result(self, counts, line_coverage) -> dict[str, Any]:
+        return self.scorer.result(
+            Ne=int(counts["Ne"]),
+            n_backscattered=int(counts["n_backscattered"]),
+            n_missed=int(counts["n_missed"]),
+            line_coverage=line_coverage,
+            diagnostic_grid=self.grid_record,
+        )
+
+
 class _MeasureOnly:
     """The #1280 measure-only sink: keeps nothing, counts the monitored passes."""
 
@@ -239,7 +340,7 @@ def run_adaptive_streamed(case, block_electrons, *, transport_core="auto", spill
     from .recovery import RECOVERY_KEYS
     from .streamed_scoring import score_fixed_streamed
 
-    route = adaptive_route(case)
+    route, memo = adaptive_route(case), None
     if route == "single":
         from ..spectrum.cxr._coverage import collect_line_data_coverage
         from .oom import _ensure_pool_limit
@@ -259,19 +360,26 @@ def run_adaptive_streamed(case, block_electrons, *, transport_core="auto", spill
         out.update({key: tp[key] for key in RECOVERY_KEYS if key in tp})
         transports = sink.passes
     else:
-        sink = _MeasureOnly()
-        fixed, sampling, tp = _monitored_pass(case, transport_core, sink, block_electrons)
-        out = score_fixed_streamed(
-            fixed, block_electrons, transport_core=sampling["transport_core"], spill=spill
-        )
-        grid_pass = out.get("_streamed_line_grid_pass") or {}
-        transports = (
-            sink.passes
-            + 1
-            + grid_pass.get("grid_transports", bool(grid_pass.get("transported")))
-            # A refused default axis reruns its passes on the extension (#1243).
-            + grid_pass.get("fallback_transports", 0)
-        )
+        memo = _memo_state(case, block_electrons, transport_core)
+        out = None
+        if isinstance(memo, tuple):
+            route = "predicted"
+            out, fixed, sampling, transports, memo = _predicted_pass(
+                case, transport_core, block_electrons, *memo
+            )
+        else:
+            sink = _MeasureOnly()
+            fixed, sampling, tp = _monitored_pass(case, transport_core, sink, block_electrons)
+            transports = sink.passes
+        if out is None:
+            out = score_fixed_streamed(
+                fixed, block_electrons, transport_core=sampling["transport_core"], spill=spill
+            )
+            transports += _fixed_transports(out)
+        if memo is not None:
+            from .adaptive_pair_memo import record_pair
+
+            record_pair(case, transport_core, fixed["Ne"], fixed["Ne_brem"])
     from .adaptive_roulette import reconcile_roulette_precision
 
     out["adaptive_sampling"] = reconcile_roulette_precision(sampling, out, case=case)
@@ -281,4 +389,86 @@ def run_adaptive_streamed(case, block_electrons, *, transport_core="auto", spill
         # Full-population transports; each energy-range replay is a pass.
         "transports": transports,
     }
+    if memo is not None:
+        out["_adaptive_route"]["pair_memo"] = memo
     return out
+
+
+def _fixed_transports(out) -> int:
+    """Transports :func:`.streamed_scoring.score_fixed_streamed` ran for ``out``."""
+    grid_pass = out.get("_streamed_line_grid_pass") or {}
+    return (
+        1
+        + grid_pass.get("grid_transports", bool(grid_pass.get("transported")))
+        # A refused default axis reruns its passes on the extension (#1243).
+        + grid_pass.get("fallback_transports", 0)
+    )
+
+
+def _memo_state(case, block_electrons, transport_core):
+    """The ``predicted`` route's ``(fixed, E_grid, grid_record)``, or its memo state.
+
+    ``None`` when the case is outside the memo (not a policy-grid-only
+    ``measure`` case); else ``"off"`` (memory-sized blocks or block restart),
+    ``"miss"`` or ``"grid-miss"``.
+    """
+    from .stream_checkpoint import checkpointing
+
+    if (
+        adaptive_route(case) != "measure"
+        or not MONITORED_PASS
+        or case.get("line_grid_policy") is None
+        or case.get("cone_split") is not None
+    ):
+        return None
+    if not isinstance(block_electrons, Integral) or checkpointing():
+        return "off"
+    from .adaptive_pair_memo import predicted_pair
+    from .cxr_grid import cached_policy_cxr_grid
+
+    pair = predicted_pair(case, transport_core)
+    if pair is None:
+        return "miss"
+    fixed = {key: value for key, value in case.items() if key != "adaptive_precision"}
+    fixed.update(Ne=pair[0], Ne_brem=pair[1])
+    hit = cached_policy_cxr_grid(fixed)
+    return "grid-miss" if hit is None else (fixed, *hit)
+
+
+def _predicted_pass(case, transport_core, block_electrons, predicted, E_grid, grid_record):
+    """Score the monitored pass on the predicted grid: ``(out, fixed, sampling, transports, memo)``.
+
+    ``out`` is ``None`` on a mismatch or truncation refusal; the caller then
+    scores the realized ``fixed`` case on the fixed route.
+
+    Validation: adaptive-sample-size-stopping
+    """
+    from ..._cxr_grid_policy import CxrGridToleranceError
+    from ..spectrum.cxr._coverage import collect_line_data_coverage
+    from .oom import _ensure_pool_limit
+    from .recovery import RECOVERY_KEYS
+
+    _ensure_pool_limit()
+    sink = PredictedScoringSink(predicted, E_grid, grid_record, block_electrons)
+    out, memo = None, "mismatch"
+    with collect_line_data_coverage() as line_coverage:
+        sink.coverage = line_coverage
+        fixed, sampling, tp = _monitored_pass(case, transport_core, sink, block_electrons)
+        pair = (fixed["Ne"], fixed["Ne_brem"])
+        if pair == (predicted["Ne"], predicted["Ne_brem"]) and sink.complete:
+            try:
+                out, memo = sink.result(tp["segs"], line_coverage), "hit"
+            except CxrGridToleranceError:
+                memo = "refused"  # the fixed route extends the axis (#1243)
+        if out is None:
+            line_coverage.clear()  # the rescore publishes its own records
+    if out is not None:
+        out["_streamed_line_grid_pass"] = {
+            "transported": False,
+            "evidence_bytes": 0,
+            "spilled": False,
+            "spill_peak_bytes": 0,
+            "fallback_transports": 0,
+        }
+        out.update({key: tp[key] for key in RECOVERY_KEYS if key in tp})
+    return out, fixed, sampling, sink.passes, memo

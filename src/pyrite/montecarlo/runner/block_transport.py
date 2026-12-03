@@ -429,7 +429,8 @@ def transport_monitored_blocks(
     With ``recheck`` (realized-range replay) the run covers all of
     ``[0, limit)`` and the rule is applied at ``limit`` only. With
     ``consume`` each kept chunk is streamed and only the additive counts are
-    returned, as in :func:`transport_electron_blocks`.
+    returned, as in :func:`transport_electron_blocks`. A ``consume`` with a
+    ``chunk_bound(start)`` method (> ``start``) caps each chunk's end there.
 
     ``recovery`` (optional, :class:`.recovery.ResidentBlockRecovery`) runs
     each chunk and the join, so a resident allocator OOM moves the kept chunks
@@ -467,7 +468,7 @@ def transport_monitored_blocks(
         return counts
     while start < limit:
         point = monitor.next_point()
-        stop = plan.next_stop(start, point, limit)
+        stop = _chunk_stop(plan, consume, start, point, limit)
         if consume is None:
             admission.check(blocks, start)
         block = simulate(start, stop)
@@ -513,6 +514,13 @@ def transport_monitored_blocks(
     return finalize_population_fields(
         merged, seed=seed, bunch=bunch, bremslib_tables=bremslib_tables
     )
+
+
+def _chunk_stop(plan, consume, start, point, limit):
+    """The plan's chunk end, capped by a sink scoring in fixed-route blocks (#1461)."""
+    stop = plan.next_stop(start, point, limit)
+    bound = getattr(consume, "chunk_bound", None)
+    return stop if bound is None else min(stop, bound(start))
 
 
 class _TrackBudget:

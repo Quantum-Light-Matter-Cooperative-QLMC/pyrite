@@ -236,7 +236,10 @@ def test_adaptive_fiber_restart_matches_uninterrupted_spectra(
     assert out["n_segments"] == reference["n_segments"]
     assert out["_streamed_line_grid_pass"]["pilot_certified"]
     assert out["_streamed_line_grid_pass"]["line_population_bytes"] == 0
-    assert out["_adaptive_route"] == reference["_adaptive_route"]
+    # Block restart keeps the measure route: the #1461 pair memo is off.
+    route = dict(out["_adaptive_route"])
+    assert route.pop("pair_memo") == "off"
+    assert route == {k: v for k, v in reference["_adaptive_route"].items() if k != "pair_memo"}
     if interrupted_phase == "spacing refinement":
         record = out["_streamed_line_grid_pass"]
         assert record["spacing_evidence_mode"] == "bounded-bracket"

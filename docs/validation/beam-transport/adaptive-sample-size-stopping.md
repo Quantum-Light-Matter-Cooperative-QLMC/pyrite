@@ -1607,6 +1607,36 @@ retained route at CPU fp64 `rtol = 1e-12` and the `adaptive_sampling`
 records are equal without wall-clock fields. Status of the extension:
 `anchored`; no fresh-context verification yet.
 
+**Predicted policy grids (#1461).** Runner plumbing only; no estimator,
+stopping rule, grid record or cache key changes. A speed-cache memo maps the
+requested case to the pair it last realized (`runner/adaptive_pair_memo.py`).
+When that pair's policy grid is cached, the monitored pass scores its kept
+chunks on that grid at the predicted fixed counts `(N, N_b)`, and
+`n = max(N, N_b)`. Each estimator keeps rows of electrons `e < N` (or
+`N_b`), as the fixed case does, so no renormalization is needed. Chunks are
+capped at the fixed route's block boundaries `kB` and at `n`, and a block's
+chunks are joined before scoring. The scorer therefore receives the same
+electron blocks as the fixed route's scoring pass, and every block sum is
+the same, the truncation audit's line masses included. The output is used
+only if the realized pair equals `(N, N_b)` and exactly `[0, n)` was scored.
+Then the kept chunks are the fixed case's population and the grid is the one
+the fixed route reads from the same cache key. Otherwise, or if the audit
+refuses the axis, the realized case is scored on the fixed route as before.
+Limiting case: a correct prediction on a one-block population (`n <= B`) is
+the fixed route's single scoring call.
+
+**Anchors (#1461).** `test_pair_memo_scores_the_policy_grid_in_one_pass`
+(with and without the energy-range replay, fixed set and automatic
+selection: one monitored pass per pass and no fixed pass; realized pair,
+`adaptive_sampling`, selection, grid and grid record including the truncation
+audit equal the measure route's warm rerun exactly; spectra at CPU fp64
+`rtol = 1e-12`), `test_pair_memo_mismatch_rescores_on_the_fixed_route` (a
+wrong prediction with a cached grid: one extra scoring pass, output equal to
+the measure route) and `test_predicted_sink_bounds_chunks_to_fixed_blocks`.
+Without the block alignment the truncation audit differs in the last ULP,
+and the equality anchor fails. Status of the extension: `anchored`; no
+fresh-context verification yet.
+
 
 ## Characteristic fluorescence on the brem prefix (#1456)
 

@@ -94,8 +94,12 @@ def test_history_fiber_restart(monkeypatch, tmp_path, joint, spectral, phase_to_
             )
         else:
             np.testing.assert_array_equal(resumed[field], reference[field], err_msg=field)
-    for field in ("n_segments", "brem_lattice_share", "_adaptive_route"):
+    for field in ("n_segments", "brem_lattice_share"):
         assert resumed[field] == reference[field], field
+    # Block restart keeps the measure route: the #1461 pair memo is off.
+    route = dict(resumed["_adaptive_route"])
+    assert route.pop("pair_memo") == "off"
+    assert route == {k: v for k, v in reference["_adaptive_route"].items() if k != "pair_memo"}
     grid = resumed["_streamed_line_grid_pass"]
     assert grid["line_population_bytes"] == 0
     if phase_to_interrupt == "spacing refinement":

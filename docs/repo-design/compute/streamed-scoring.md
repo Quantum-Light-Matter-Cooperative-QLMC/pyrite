@@ -284,11 +284,14 @@ realized population. Counter-addressed streams make that the population the
 retained route scores, so the result equals retained adaptive within
 streamed-vs-joined summation order, and `adaptive_sampling` is the same record
 (`tests/montecarlo/transport/test_streamed_adaptive.py`,
-`test_adaptive_cascades.py`). `adaptive_route` picks one of two routes:
+`test_adaptive_cascades.py`). `adaptive_route` picks `single` or `measure`;
+a policy-grid `measure` case runs as `predicted` when the realized-pair memo
+hits (#1461):
 
 | Route | Case | Monitored pass | Transports |
 |---|---|---|---|
 | `single` | explicit grid (no `line_grid_policy`) | scores the kept chunks | 1 |
+| `predicted` | `line_grid_policy` only, memo and grid cache hit | scores the kept chunks on the cached grid | 1; 2 on a mismatch |
 | `measure` | `line_grid_policy`, cascades (#1240), line roulette | measure-only (#1280) | 2, or 3 with a grid pass |
 
 - **Single pass.** The realized counts are unknown until the stop, so blocks
@@ -328,8 +331,36 @@ streamed-vs-joined summation order, and `adaptive_sampling` is the same record
   the folded evidence: the folded route was 8-10 % slower on a fresh run
   (2 transports vs 3) and 57 % slower on a cached rerun (2 vs 2). Overlapping
   it with the monitored transport was 5 s slower again, because the adaptive
-  chunks are small and the GPU is already busy with CXR. A cache hit
-  therefore still runs two transports and a fresh case three.
+  chunks are small and the GPU is already busy with CXR. Without a predicted
+  pair, a cache hit therefore still runs two transports and a fresh case three.
+- **Realized-pair memo (#1461).** `runner/adaptive_pair_memo.py` maps the
+  requested case (`case_digest`, adaptive precision and seed included), the
+  requested transport core, the backend and its real dtype to the pair the
+  case last realized. It is stored under the cache directory (`adaptive-pairs/`),
+  beside the line-grid speed cache. Every streamed policy-grid run records its
+  pair. When a rerun's memo predicts a pair whose grid
+  `cached_policy_cxr_grid` holds, `PredictedScoringSink` scores the monitored
+  pass's kept chunks on that grid at the predicted fixed counts. The memo
+  never enters case identity, grid records or cache keys. A wrong entry costs a
+  pass, never output: at the stop the realized pair must equal the prediction,
+  or the realized case is scored on the fixed route (`mismatch`). A truncation
+  refusal on the predicted axis also reruns the fixed route, which extends the
+  axis as before (`refused`).
+- **Fixed-route blocks.** The fixed route scores `[0, max(Ne, Ne_brem))` in
+  blocks `[kB, (k + 1)B)` of the integer `block_electrons`. The truncation
+  audit's line masses are block sums, so a different partition moves them by
+  an ULP. The sink's `chunk_bound` therefore caps every monitored chunk at the
+  next block boundary (`transport_monitored_blocks`), and the sink joins a
+  block's chunks before scoring it. The scorer, its truncation audit and any
+  prefix selection then see exactly the fixed route's blocks. On a hit, the
+  realized pair, `adaptive_sampling`, reflection selection, grid and grid
+  record (truncation audit included, cache provenance excluded) equal the
+  measure route's warm rerun, and spectra agree to summation order
+  (`test_pair_memo_*`). Unaligned chunks fail that record equality. Chunk
+  bounds never change decisions, counts or output.
+  Memory-sized blocks (`MemoryBlockSizer`), block restart
+  (`PYRITE_STREAM_CHECKPOINT_DIR`) and cone splitting keep the measure route
+  (`pair_memo: "off"`).
 - **Commit-once.** Each pass calls the consumer's `begin_pass(monitor)`
   (`transport_case_blocks`), which starts a fresh scorer,
   so an energy-range replay never counts twice. A scoring allocator OOM rolls
@@ -337,9 +368,12 @@ streamed-vs-joined summation order, and `adaptive_sampling` is the same record
   chunk once (`commit_once`).
 
 The output's private `_adaptive_route` names the route (`scoring`) and its
-full-population `transports`, counting each energy-range replay pass.
+full-population `transports`, counting each energy-range replay pass. A
+policy-grid case adds `pair_memo`: `hit`, `miss` (no entry), `grid-miss` (no
+cached grid for the predicted pair), `mismatch`, `refused` or `off`.
 `streamed_adaptive.MONITORED_PASS = False` restores the #1280 measure-only
-route for explicit grids too, for a same-revision comparison.
+route for explicit grids too, and turns the memo off, for a same-revision
+comparison.
 
 Scans (`run_case`, `run_cases`, `pyrite run`) select this route
 automatically. A retained adaptive transport projects its kept bytes at
