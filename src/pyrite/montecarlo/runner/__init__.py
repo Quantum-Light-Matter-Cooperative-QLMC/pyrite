@@ -21,7 +21,7 @@ from typing import Any, cast
 
 import numpy as np
 
-from ..._backend import BACKEND
+from ..._backend import BACKEND, REAL
 from ..._energy_grid_encoding import decode_energy_grid as decode_energy_grid
 from ..._util.env import env_value
 from .. import spectrum as _spectrum_mod
@@ -330,13 +330,28 @@ from .stage_chunks import (
 )
 
 
-def _apply_worker_settings(inherited_core: str, force_cpu: bool) -> None:
+def _transport_worker_initargs() -> tuple[bool, str]:
+    """``_worker_init`` arguments for transport workers behind this process's scorer.
+
+    The workers run on the CPU backend but resolve automatic line grids that this
+    process scores, so grid checks and records keep this process's precision.
+    """
+    return True, np.dtype(REAL).name
+
+
+def _apply_worker_settings(
+    inherited_core: str, force_cpu: bool, grid_dtype: str | None = None
+) -> None:
     global _WORKER_INHERITED_CORE
     _WORKER_INHERITED_CORE = inherited_core
     if force_cpu:
         _RESOURCE_POLICY.gpu = False
         _spectrum_mod.xp = np
         _spectrum_mod.REAL = np.float64
+    if grid_dtype is not None:
+        from . import cxr_grid, node_local_grid
+
+        cxr_grid.REAL = node_local_grid.REAL = np.dtype(grid_dtype).type
 
 
 from . import adaptive as _adaptive  # noqa: F401

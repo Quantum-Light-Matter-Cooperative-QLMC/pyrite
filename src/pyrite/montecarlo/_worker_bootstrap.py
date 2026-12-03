@@ -5,18 +5,22 @@ import sys
 
 from .._util.env import env_value, set_canonical_env
 
-_SETTINGS: tuple[str, bool] | None = None
+_SETTINGS: tuple[str, bool, str | None] | None = None
 
 
-def _worker_settings() -> tuple[str, bool] | None:
+def _worker_settings() -> tuple[str, bool, str | None] | None:
     return _SETTINGS
 
 
-def _worker_init(force_cpu: bool = False) -> None:
-    """Pin the worker's transport core, thread count and process priority."""
+def _worker_init(force_cpu: bool = False, grid_dtype: str | None = None) -> None:
+    """Pin the worker's transport core, thread count and process priority.
+
+    ``grid_dtype`` names the precision of the process that will score the
+    worker's line grid, when that is not the worker's own backend.
+    """
     global _SETTINGS
     inherited = env_value("PYRITE_MC_TRANSPORT_CORE", "").strip().lower()
-    _SETTINGS = (inherited, force_cpu)
+    _SETTINGS = (inherited, force_cpu, grid_dtype)
     # Keep an explicit CPU selection, including per-electron. The adaptive
     # runner also needs the original value to handle per-case core overrides.
     if inherited in ("", "auto", "cuda"):
@@ -31,7 +35,7 @@ def _worker_init(force_cpu: bool = False) -> None:
     runner = sys.modules.get("pyrite.montecarlo.runner")
     if runner is not None:
         # Fork or a spawn main module may already have imported the runner.
-        runner._apply_worker_settings(inherited, force_cpu)
+        runner._apply_worker_settings(inherited, force_cpu, grid_dtype)
     elif force_cpu and "pyrite._backend" not in sys.modules:
         set_canonical_env("PYRITE_MC_BACKEND", "cpu")
 

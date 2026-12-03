@@ -13,6 +13,7 @@ decision, not the kernel (``test_transport_per_electron.py`` owns the kernel).
 
 import os
 
+import numpy as np
 import pytest
 
 from pyrite.montecarlo import runner
@@ -225,7 +226,7 @@ def test_pipeline_transport_workers_select_the_cpu_backend(cuda, monkeypatch):
     with pytest.raises(Started):
         runner.run_cases([_case(Ne=10), _case(Ne=10)], max_workers=2, progress=False)
     assert captured["initializer"] is runner._worker_init
-    assert captured["initargs"] == (True,)
+    assert captured["initargs"] == (True, np.dtype(runner.REAL).name)
 
 
 def test_device_transport_runs_in_this_process_with_resident_segments(cuda, monkeypatch):

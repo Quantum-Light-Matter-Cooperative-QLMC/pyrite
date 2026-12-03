@@ -32,6 +32,7 @@ from . import (
     _spectrum_with_recovery,
     _TimingAgg,
     _transport_case,
+    _transport_worker_initargs,
     _worker_init,
     run_case,
 )
@@ -393,10 +394,10 @@ def run_cases(
     engine: which branch to run, independent of the hardware probe.
         "auto" (default) -> the serial device-transport branch when every case
             resolves to the CUDA core, else the GPU pipeline above if a GPU is
-            present, else the CPU pool below. Only the transport core changes
-            what a run computes (a different realization of the same
-            distribution, `Validation: gpu-transport-core`); the branch it picks
-            does not.
+            present, else the CPU pool below. The transport core changes what a
+            run computes (a different realization of the same distribution,
+            `Validation: gpu-transport-core`); the branch matters only through
+            the backend of the transporting process (#1647).
         "gpu"  -> force the GPU pipeline. If no GPU is present, warns and
             falls back to the CPU pool.
         "cpu"  -> force the full-case CPU pool below even when a GPU is
@@ -810,14 +811,14 @@ class _CaseRun:
         if self.stop_requested():
             return self.results
         # Transport-only workers select the CPU backend before importing the
-        # runner: auto selection would query the device (#1644), and each
-        # worker then held its own context on the driver's card and staged
-        # backend-resident work there (BremsLib hard-radiative completion).
-        # Their payloads therefore equal in-process CPU transport.
+        # runner: auto selection queries the device (#1644), and each worker then
+        # held a context on the driver's card and ran BremsLib hard-radiative
+        # completion there. They now match CPU-backend transport, so a serial run
+        # on a device backend can differ at float32 rounding (#1647).
         with ProcessPoolExecutor(
             max_workers=nw,
             initializer=_worker_init,
-            initargs=(True,),
+            initargs=_transport_worker_initargs(),
             **_process_pool_kwargs(),
         ) as ex:
             submit = partial(self._submit_transport, ex)
@@ -882,9 +883,8 @@ class _CaseRun:
             inflight[j] = submit(j)
 
     def _submit_transport(self, ex, i):
-        # Worker processes are pinned to the CPU core and CPU backend by
-        # _worker_init(force_cpu=True); none of them may open a device context
-        # on the device this process is driving.
+        # Workers are pinned to the CPU core and backend by _worker_init: none may
+        # open a device context on the device this process is driving.
         case = self.cases[i]
         return ex.submit(
             _pool_worker(case, transport=True), case, *self.timing_args, **self.capture_kw
@@ -924,7 +924,7 @@ class _CaseRun:
         with ProcessPoolExecutor(
             max_workers=max_workers,
             initializer=_worker_init,
-            initargs=(not self.use_gpu and _RESOURCE_POLICY.gpu,),
+            initargs=(not self.use_gpu and _RESOURCE_POLICY.gpu, None),
             **_process_pool_kwargs(),
         ) as ex:
             pending = {}

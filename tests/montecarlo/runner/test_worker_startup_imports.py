@@ -41,7 +41,7 @@ from pyrite.montecarlo._worker_bootstrap import _worker_init
 
 os.environ['PYRITE_MC_TRANSPORT_CORE'] = 'cuda'
 os.environ['PYRITE_MC_BACKEND'] = 'cuda'
-pickle.loads(pickle.dumps(_worker_init))(force_cpu=True)
+pickle.loads(pickle.dumps(_worker_init))(force_cpu=True, grid_dtype='float32')
 assert 'pyrite.montecarlo.runner' not in sys.modules
 assert 'pyrite._backend' not in sys.modules
 assert 'numpy' not in sys.modules
@@ -53,6 +53,10 @@ assert runner._worker_init is _worker_init
 assert runner._WORKER_INHERITED_CORE == 'cuda'
 assert not runner._RESOURCE_POLICY.gpu
 assert runner.BACKEND.name == 'cpu'
+# Grid resolution follows the scoring process's precision, not the worker's.
+from pyrite.montecarlo.runner import cxr_grid, node_local_grid
+import numpy as np
+assert cxr_grid.REAL is np.float32 and node_local_grid.REAL is np.float32
 assert 'cupy' not in sys.modules, 'a forced-CPU worker must not load a device runtime'
 assert os.environ['PYRITE_MC_TRANSPORT_CORE'] == 'lockstep'
 assert numba.get_num_threads() == 1
