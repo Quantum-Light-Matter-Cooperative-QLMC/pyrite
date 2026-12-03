@@ -42,6 +42,13 @@ workflow owners.
   PSS/USS, an optional stop/drain trial and HOPG, layered or channeling case
   families (#1423 audit, see `docs/repo-design/compute/concurrent-case-audit.md`);
   measurement only.
+- `independent_pipeline_probe.py` and `independent_pipeline_probe.sbatch`
+  compare one scorer fed by two transport producers with two independent
+  one-producer, one-scorer pipeline processes on one GPU, under process and
+  thread handoff, with the unmodified `gpu_pipeline` loop. They check payload
+  and spectrum digests by seed, sample host and device memory and utilization,
+  rerun the pairs under enforced Slurm shard allocations and fail one
+  allocation under load (#1631); measurement only.
 - `thread_fed_pipeline_probe.py` runs the unmodified `run_cases(engine="gpu")`
   pipeline with a fresh process pool, a warmed reused process pool or a
   disposable CPU-pinned thread pool feeding the one GPU scoring owner. It
