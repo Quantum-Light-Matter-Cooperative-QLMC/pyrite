@@ -1727,5 +1727,482 @@
   "spread": "The five-pair baseline meets the strict 5% range criterion in 49 of 64 production cells (four scoring stages per trial). All FP64 continuum cells pass (range <=0.74% over 10 calls). CUDA FP32 continuum bands (6.63-13.95%), ROCm FP32 continuum spectra (8.85-21.90%), and CUDA FP32 Cu continuum spectra (7.99%) exceed 5%. Six CUDA characteristic cells exceed 5%, with ranges up to 26.85%. These counts exclude the historical two-node case-grid measurement.",
   "determinism": "every stage replays bitwise except FP32 brem_band on both backends",
   "zero_cxr": "all 16 trials select _no_cxr, carry no reflections and score an all-zero CXR slot"
+ },
+ "repeatability_rerun": {
+  "method": "20 warm pairs per stage after #1619. The case and continuum grids match, so the duplicate case-grid stage is omitted here. The strict criterion compares (max - min) / median with 5%. The two-standard-error estimate assumes independent observations and is descriptive for these within-job samples.",
+  "findings": {
+   "cuda": "All 32 stage medians are within 2.12% of the five-pair baseline. The strict range criterion passes in 14 of 32 cells, including every continuum spectrum and FP64 continuum band. FP32 continuum bands span 11.56-15.81%. The two-standard-error estimate passes in 30 of 32 cells. The exceptions are alpha-quartz characteristic spectra, at 5.98% in FP32 and 5.09% in FP64."
+  },
+  "runs": [
+   {
+    "job": 17106,
+    "backend": "cuda",
+    "archive": "nocxr-17106-nvidia",
+    "sha256sums_digest": "08ccd0da6a7c1fca34c61e4b62e3ed68afd6ffcd8bf74ed77847c0963e3a6c40",
+    "revision": "e3cf60ff39b6f62258dbab882a33c48e63ec93a2",
+    "repeat_pairs": 20,
+    "trials": [
+     {
+      "workload": "alpha-quartz",
+      "device": "NVIDIA GeForce RTX 5080",
+      "precision": "float32",
+      "rows": 1235529,
+      "cxr_adapter": "_no_cxr",
+      "cxr_max_abs": 0.0,
+      "line_grid_matches_continuum": true,
+      "stages": {
+       "brem_spectrum": {
+        "median_s": 0.259137,
+        "relative_range": 0.03559,
+        "pair_ratio_max_dev": 0.02941,
+        "two_se_of_median_difference": 0.00371,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {
+         "backend_or_precision": 1
+        }
+       },
+       "brem_band": {
+        "median_s": 0.13097,
+        "relative_range": 0.11556,
+        "pair_ratio_max_dev": 0.09101,
+        "two_se_of_median_difference": 0.01605,
+        "resolves_5pct": false,
+        "resolves_5pct_se": true,
+        "replay_bitwise": false,
+        "fused_launches": 0,
+        "fused_refusals": {
+         "backend_or_precision": 1
+        }
+       },
+       "characteristic_brem_grid": {
+        "median_s": 0.01625,
+        "relative_range": 0.42001,
+        "pair_ratio_max_dev": 0.38315,
+        "two_se_of_median_difference": 0.05978,
+        "resolves_5pct": false,
+        "resolves_5pct_se": false,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       },
+       "characteristic_band": {
+        "median_s": 0.027373,
+        "relative_range": 0.25401,
+        "pair_ratio_max_dev": 0.19798,
+        "two_se_of_median_difference": 0.0425,
+        "resolves_5pct": false,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       }
+      }
+     },
+     {
+      "workload": "alpha-quartz",
+      "device": "NVIDIA GeForce RTX 5080",
+      "precision": "float64",
+      "rows": 1235529,
+      "cxr_adapter": "_no_cxr",
+      "cxr_max_abs": 0.0,
+      "line_grid_matches_continuum": true,
+      "stages": {
+       "brem_spectrum": {
+        "median_s": 2.781075,
+        "relative_range": 0.00367,
+        "pair_ratio_max_dev": 0.00349,
+        "two_se_of_median_difference": 0.00035,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 38,
+        "fused_refusals": {}
+       },
+       "brem_band": {
+        "median_s": 2.461557,
+        "relative_range": 0.00543,
+        "pair_ratio_max_dev": 0.00519,
+        "two_se_of_median_difference": 0.00059,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 38,
+        "fused_refusals": {}
+       },
+       "characteristic_brem_grid": {
+        "median_s": 0.021027,
+        "relative_range": 0.37656,
+        "pair_ratio_max_dev": 0.32166,
+        "two_se_of_median_difference": 0.05086,
+        "resolves_5pct": false,
+        "resolves_5pct_se": false,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       },
+       "characteristic_band": {
+        "median_s": 0.027531,
+        "relative_range": 0.25688,
+        "pair_ratio_max_dev": 0.23184,
+        "two_se_of_median_difference": 0.04139,
+        "resolves_5pct": false,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       }
+      }
+     },
+     {
+      "workload": "au",
+      "device": "NVIDIA GeForce RTX 5080",
+      "precision": "float32",
+      "rows": 2174548,
+      "cxr_adapter": "_no_cxr",
+      "cxr_max_abs": 0.0,
+      "line_grid_matches_continuum": true,
+      "stages": {
+       "brem_spectrum": {
+        "median_s": 0.219552,
+        "relative_range": 0.03506,
+        "pair_ratio_max_dev": 0.03105,
+        "two_se_of_median_difference": 0.00397,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {
+         "backend_or_precision": 1
+        }
+       },
+       "brem_band": {
+        "median_s": 0.108712,
+        "relative_range": 0.13345,
+        "pair_ratio_max_dev": 0.12794,
+        "two_se_of_median_difference": 0.01994,
+        "resolves_5pct": false,
+        "resolves_5pct_se": true,
+        "replay_bitwise": false,
+        "fused_launches": 0,
+        "fused_refusals": {
+         "backend_or_precision": 1
+        }
+       },
+       "characteristic_brem_grid": {
+        "median_s": 0.092887,
+        "relative_range": 0.07182,
+        "pair_ratio_max_dev": 0.06494,
+        "two_se_of_median_difference": 0.00839,
+        "resolves_5pct": false,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       },
+       "characteristic_band": {
+        "median_s": 0.323586,
+        "relative_range": 0.04798,
+        "pair_ratio_max_dev": 0.04378,
+        "two_se_of_median_difference": 0.0078,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       }
+      }
+     },
+     {
+      "workload": "au",
+      "device": "NVIDIA GeForce RTX 5080",
+      "precision": "float64",
+      "rows": 2174548,
+      "cxr_adapter": "_no_cxr",
+      "cxr_max_abs": 0.0,
+      "line_grid_matches_continuum": true,
+      "stages": {
+       "brem_spectrum": {
+        "median_s": 2.335752,
+        "relative_range": 0.00324,
+        "pair_ratio_max_dev": 0.00283,
+        "two_se_of_median_difference": 0.00029,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 34,
+        "fused_refusals": {}
+       },
+       "brem_band": {
+        "median_s": 2.08955,
+        "relative_range": 0.00519,
+        "pair_ratio_max_dev": 0.00347,
+        "two_se_of_median_difference": 0.00063,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 34,
+        "fused_refusals": {}
+       },
+       "characteristic_brem_grid": {
+        "median_s": 0.242148,
+        "relative_range": 0.04216,
+        "pair_ratio_max_dev": 0.03813,
+        "two_se_of_median_difference": 0.00606,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       },
+       "characteristic_band": {
+        "median_s": 0.335411,
+        "relative_range": 0.05733,
+        "pair_ratio_max_dev": 0.04024,
+        "two_se_of_median_difference": 0.00877,
+        "resolves_5pct": false,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       }
+      }
+     },
+     {
+      "workload": "cu",
+      "device": "NVIDIA GeForce RTX 5080",
+      "precision": "float32",
+      "rows": 1811799,
+      "cxr_adapter": "_no_cxr",
+      "cxr_max_abs": 0.0,
+      "line_grid_matches_continuum": true,
+      "stages": {
+       "brem_spectrum": {
+        "median_s": 0.187473,
+        "relative_range": 0.0411,
+        "pair_ratio_max_dev": 0.03533,
+        "two_se_of_median_difference": 0.00514,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {
+         "backend_or_precision": 1
+        }
+       },
+       "brem_band": {
+        "median_s": 0.093288,
+        "relative_range": 0.13044,
+        "pair_ratio_max_dev": 0.11337,
+        "two_se_of_median_difference": 0.0186,
+        "resolves_5pct": false,
+        "resolves_5pct_se": true,
+        "replay_bitwise": false,
+        "fused_launches": 0,
+        "fused_refusals": {
+         "backend_or_precision": 1
+        }
+       },
+       "characteristic_brem_grid": {
+        "median_s": 0.029776,
+        "relative_range": 0.22843,
+        "pair_ratio_max_dev": 0.18533,
+        "two_se_of_median_difference": 0.02317,
+        "resolves_5pct": false,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       },
+       "characteristic_band": {
+        "median_s": 0.061212,
+        "relative_range": 0.12311,
+        "pair_ratio_max_dev": 0.11266,
+        "two_se_of_median_difference": 0.02393,
+        "resolves_5pct": false,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       }
+      }
+     },
+     {
+      "workload": "cu",
+      "device": "NVIDIA GeForce RTX 5080",
+      "precision": "float64",
+      "rows": 1811799,
+      "cxr_adapter": "_no_cxr",
+      "cxr_max_abs": 0.0,
+      "line_grid_matches_continuum": true,
+      "stages": {
+       "brem_spectrum": {
+        "median_s": 1.948146,
+        "relative_range": 0.00432,
+        "pair_ratio_max_dev": 0.00329,
+        "two_se_of_median_difference": 0.00045,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 28,
+        "fused_refusals": {}
+       },
+       "brem_band": {
+        "median_s": 1.743125,
+        "relative_range": 0.00554,
+        "pair_ratio_max_dev": 0.00472,
+        "two_se_of_median_difference": 0.00069,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 28,
+        "fused_refusals": {}
+       },
+       "characteristic_brem_grid": {
+        "median_s": 0.047359,
+        "relative_range": 0.14584,
+        "pair_ratio_max_dev": 0.12822,
+        "two_se_of_median_difference": 0.02535,
+        "resolves_5pct": false,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       },
+       "characteristic_band": {
+        "median_s": 0.062759,
+        "relative_range": 0.12531,
+        "pair_ratio_max_dev": 0.1221,
+        "two_se_of_median_difference": 0.02294,
+        "resolves_5pct": false,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       }
+      }
+     },
+     {
+      "workload": "thick-w",
+      "device": "NVIDIA GeForce RTX 5080",
+      "precision": "float32",
+      "rows": 2274242,
+      "cxr_adapter": "_no_cxr",
+      "cxr_max_abs": 0.0,
+      "line_grid_matches_continuum": true,
+      "stages": {
+       "brem_spectrum": {
+        "median_s": 0.228263,
+        "relative_range": 0.03079,
+        "pair_ratio_max_dev": 0.02109,
+        "two_se_of_median_difference": 0.00278,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {
+         "backend_or_precision": 1
+        }
+       },
+       "brem_band": {
+        "median_s": 0.114134,
+        "relative_range": 0.15806,
+        "pair_ratio_max_dev": 0.12357,
+        "two_se_of_median_difference": 0.01827,
+        "resolves_5pct": false,
+        "resolves_5pct_se": true,
+        "replay_bitwise": false,
+        "fused_launches": 0,
+        "fused_refusals": {
+         "backend_or_precision": 1
+        }
+       },
+       "characteristic_brem_grid": {
+        "median_s": 0.085091,
+        "relative_range": 0.10285,
+        "pair_ratio_max_dev": 0.0887,
+        "two_se_of_median_difference": 0.01276,
+        "resolves_5pct": false,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       },
+       "characteristic_band": {
+        "median_s": 0.239257,
+        "relative_range": 0.07085,
+        "pair_ratio_max_dev": 0.05525,
+        "two_se_of_median_difference": 0.01074,
+        "resolves_5pct": false,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       }
+      }
+     },
+     {
+      "workload": "thick-w",
+      "device": "NVIDIA GeForce RTX 5080",
+      "precision": "float64",
+      "rows": 2274242,
+      "cxr_adapter": "_no_cxr",
+      "cxr_max_abs": 0.0,
+      "line_grid_matches_continuum": true,
+      "stages": {
+       "brem_spectrum": {
+        "median_s": 2.44163,
+        "relative_range": 0.00406,
+        "pair_ratio_max_dev": 0.00405,
+        "two_se_of_median_difference": 0.00044,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 35,
+        "fused_refusals": {}
+       },
+       "brem_band": {
+        "median_s": 2.184325,
+        "relative_range": 0.00627,
+        "pair_ratio_max_dev": 0.00589,
+        "two_se_of_median_difference": 0.00082,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 35,
+        "fused_refusals": {}
+       },
+       "characteristic_brem_grid": {
+        "median_s": 0.157898,
+        "relative_range": 0.05261,
+        "pair_ratio_max_dev": 0.04925,
+        "two_se_of_median_difference": 0.00756,
+        "resolves_5pct": false,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       },
+       "characteristic_band": {
+        "median_s": 0.252617,
+        "relative_range": 0.07894,
+        "pair_ratio_max_dev": 0.06436,
+        "two_se_of_median_difference": 0.01146,
+        "resolves_5pct": false,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       }
+      }
+     }
+    ],
+    "strict_passes": 14,
+    "estimated_median_passes": 30,
+    "production_cells": 32
+   }
+  ]
  }
 }
