@@ -291,7 +291,7 @@ def _stage_cells(xp, source):
         "eligible_intervals",
         "eligible_stencils",
     )
-    diagnostics = dict(zip(names, map(int, counts), strict=True))
+    diagnostics: dict[str, int | float] = dict(zip(names, map(int, counts), strict=True))
     diagnostics.update(
         entries=int(source.size),
         intervals=int(safe.size),
