@@ -6,7 +6,9 @@
 # #1618 CPU lockstep vs per-electron transport parity; measurement only.
 # Site flags at submit: qlmc `-p cpu -w qlmc-queen`. One worker per task, so
 # numba stays single-threaded; peak RSS ~2.2 GB per per-electron worker at 1536
-# primaries, 2 MeV h-BN 1 mm, so --workers 5 fits --mem=13G.
+# primaries, 2 MeV h-BN 1 mm, so --workers 5 fits --mem=13G. --brem-stride with
+# --characteristic peaks near 4.5 GB per worker: --workers 3 at --mem=13G (job
+# 17186; 5 workers were OOM-killed, job 17182).
 # Submit from a `pyrite remote sync --pin` deployment with its printed exports.
 # ARGS: the arguments of `checks/transport_core_parity_1618.py run` (mode omitted);
 # set --workers to fit --mem. The JSONL output resumes a killed job.
