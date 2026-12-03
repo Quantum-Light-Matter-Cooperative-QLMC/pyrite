@@ -782,10 +782,12 @@ def spawn(args, arm, shards, workdir, tag):
             command = [
                 "srun",
                 "--exact",
+                "--unbuffered",
                 "--ntasks=1",
                 f"--cpus-per-task={len(split[index])}",
                 f"--mem={args.step_mem}",
-                f"--gres=shard:{args.gres_type}:{shards[index]}",
+                # Steps accept only the untyped form on Slurm 26.11.
+                f"--gres=shard:{shards[index]}",
                 *command,
             ]
         else:
@@ -992,7 +994,6 @@ def main():
         mode.add_argument("--out", required=True)
         mode.add_argument("--reference", required=name == "overbudget")
         mode.add_argument("--shards", type=int, required=name == "overbudget")
-        mode.add_argument("--gres-type", default="radeon8060s")
         mode.add_argument("--step-mem", default="10G")
         mode.set_defaults(func=func)
         if name == "bench":

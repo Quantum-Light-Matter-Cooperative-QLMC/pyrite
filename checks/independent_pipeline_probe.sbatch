@@ -10,7 +10,7 @@
 #
 #   sbatch --gres=gpu:radeon8060s:1    ...probe.sbatch DEPLOYMENT OUT_DIR full
 #   sbatch --gres=shard:radeon8060s:32 ...probe.sbatch DEPLOYMENT OUT_DIR shards REFERENCE_DIR
-#   sbatch --gres=shard:radeon8060s:2  ...probe.sbatch DEPLOYMENT OUT_DIR preflight
+#   sbatch --gres=shard:radeon8060s:4  ...probe.sbatch DEPLOYMENT OUT_DIR preflight
 set -euo pipefail
 DEPLOYMENT=$1 OUT=$2 MODE=$3 REFERENCE=${4:-}
 cd "$DEPLOYMENT"
@@ -31,15 +31,25 @@ squeue -w "$(hostname)" -o "%i %j %T %b %C %m"
 
 case $MODE in
 preflight)
-    # Job-level and step-level limits, then allocation past the shard's cap.
+    # Job- and step-level limits, allocation past a step's cap, then a tiny
+    # rehearsal of the shard bench and the failure trial. Needs four shards.
     echo "--- job"
     probe limits
     echo "--- one-shard step"
-    srun --exact -n 1 -c 2 --mem=4G --gres=shard:radeon8060s:1 \
+    srun --exact -n 1 -c 2 --mem=4G --gres=shard:1 \
         pixi run --as-is -e "$PYRITE_PIXI_ENV" \
         python checks/independent_pipeline_probe.py limits --allocate-mib 2048
-    echo "--- two-shard job allocation"
-    probe limits --allocate-mib 3072
+    echo "--- shard bench rehearsal"
+    probe bench --histories 64 --cases 4 --samples 1 --shards 2 \
+        --arms pair-proc,pair-local --out "$OUT/rehearsal.json"
+    probe bench --histories 1024 --cases 8 --samples 1 --shards 2 --arms pair-local \
+        --orders forward --out "$OUT/reference-1024.json"
+    for arm in pair-local pair-proc; do
+        echo "--- overbudget rehearsal $arm"
+        probe overbudget --histories 1024 --cases 8 --shards 2 --victim-shards 1 \
+            --margin-mib 512 --arms "$arm" --reference "$OUT/reference-1024.json" \
+            --out "$OUT/overbudget-$arm.json"
+    done
     ;;
 full)
     probe limits >"$OUT/limits.json"
@@ -47,7 +57,7 @@ full)
     probe bench --histories 40000 --cases 8 --samples 6 --out "$OUT/full-40000.json"
     ;;
 shards)
-    srun --exact -n 1 -c 4 --mem=10G --gres=shard:radeon8060s:16 \
+    srun --exact -n 1 -c 4 --mem=10G --gres=shard:16 \
         pixi run --as-is -e "$PYRITE_PIXI_ENV" \
         python checks/independent_pipeline_probe.py limits >"$OUT/limits.json"
     for size in "1024 16" "40000 8"; do
