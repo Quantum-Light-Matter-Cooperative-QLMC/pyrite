@@ -39,6 +39,8 @@ CPUs in total. Differences that follow from the topology:
 - A scorer also holds the case it is scoring, so at most 5 payloads are live in
   a wide arm and 6 across a pair.
 - Seeds are split between pair pipelines in advance, so one can finish early.
+- The full-GPU job had a 22 GiB host limit shared by all arms; each shard step
+  had its own 10 GiB.
 
 Each arm and order ran one warm batch, a parity batch, six timed batches and a
 second parity batch. A batch is 16 cases of 1,024 histories or 8 cases of
@@ -57,9 +59,10 @@ handoff. Wall time for a pair is first start to last finish.
 
 ## Throughput
 
-All completed cases matched the reference digests by seed, and both queues
-drained in every batch. Medians of six timed batches, forward and reverse
-order:
+All completed cases matched the reference digests by seed, payload digests in
+the parity batches and spectrum digests in every batch. Jobs 17216 and 17217
+also matched job 17213's digests. Both queues drained in every throughput batch.
+Medians of six timed batches, forward and reverse order:
 
 | Histories | Arm | Job 17213 wall (s) | Job 17217 wall (s) | Shard job 17216 wall (s) |
 |---:|---|---|---|---|
@@ -77,11 +80,11 @@ repeats in both orders, both jobs and both handoffs, and no pair batch overlaps
 a wide batch. One scorer was busy 96 to 97% of the wall, so scoring limits this
 size. Two scorer processes each stayed 92 to 96% busy and overlapped for about
 0.6 s of a 0.67 s batch. Mean sampled GPU utilization rose from 33–41% to
-47–51%. The forward `wide` arms of job 17213, which ran first, were about 20% slower
+47–50%. The forward `wide` arms of job 17213, which ran first, were about 20% slower
 than every later `wide` arm; the cause was not identified, so the ratio to quote is
 1.76 to 1.87 from the other three order and job combinations.
 
-**40,000 histories: no gain from a second scorer.** `pair-proc` was 3.5 to 3.7% faster
+**40,000 histories: no repeatable gain from a second scorer.** `pair-proc` was 3.5 to 3.7% faster
 than `wide-proc` in job 17213 and 0.3 to 2.3% in job 17217, where the ranges
 overlap. `pair-local` against `wide-local` ranged from 1.0 to 1.085 with
 overlapping ranges in three of four comparisons. Here the two producers limit
@@ -93,6 +96,19 @@ faster than pickle and pipe at either scorer count, in both orders and jobs,
 where one case's handoff took a median 0.17 to 0.19 s. At 1,024 histories the
 handoff arms agreed within 6%.
 
+Observed occupancy over the timed batches of all three jobs. "In flight" is
+the mean number of cases between submission and delivery; the percentages are
+the share of wall each producer or scorer was busy.
+
+| Histories | Arm | In flight | Producer busy | Scorer busy |
+|---:|---|---|---|---|
+| 1,024 | `wide-proc`, `wide-local` | 4.4 | 21–26% | 96–97% |
+| 1,024 | `pair-proc`, `pair-local` | 5.1–5.3 | 43–47% | 92–96% |
+| 40,000 | `wide-proc` | 3.6 | 71–72% | 51–54% |
+| 40,000 | `wide-local` | 3.6–3.7 | 86–87% | 59–64% |
+| 40,000 | `pair-proc` | 3.6–3.7 | 72–73% | 26–28% |
+| 40,000 | `pair-local` | 3.7–3.8 | 88–89% | 34–35% |
+
 Median per-case latency at 1,024 histories fell from 0.35–0.45 s to
 0.22–0.24 s. At 40,000 histories with thread handoff it rose, from 1.53–1.59 s
 to 1.64–1.68 s.
@@ -102,12 +118,14 @@ to 1.64–1.68 s.
 Peak values over timed batches of the full-GPU jobs. GPU memory is the job's `dmem.current`, which
 matched the sum of the per-process KFD counters.
 
-| Histories | Arm | Host PSS (GiB) | GPU memory, aggregate (GiB) |
-|---:|---|---|---|
-| 1,024 | `wide-proc` / `pair-proc` | 1.86–2.25 / 2.65–2.67 | 0.69–0.71 / 0.79 |
-| 1,024 | `wide-local` / `pair-local` | 1.40–1.41 / 2.25–2.26 | 0.30 / 0.58–0.59 |
-| 40,000 | `wide-proc` / `pair-proc` | 5.41–5.74 / 6.31–6.41 | 2.93–2.94 / 4.26–4.29 |
-| 40,000 | `wide-local` / `pair-local` | 4.43–4.70 / 5.72–6.34 | 2.40–2.43 / 3.59–3.62 |
+| Histories | Arm | Host PSS (GiB) | Job cgroup memory (GiB) | GPU memory, aggregate (GiB) |
+|---:|---|---|---|---|
+| 1,024 | `wide-proc` / `pair-proc` | 1.86–2.25 / 2.65–2.67 | 1.89–2.73 / 2.73–3.21 | 0.69–0.71 / 0.79 |
+| 1,024 | `wide-local` / `pair-local` | 1.40–1.41 / 2.25–2.26 | 1.30–1.77 / 2.19–2.68 | 0.30 / 0.58–0.59 |
+| 40,000 | `wide-proc` / `pair-proc` | 5.41–5.74 / 6.31–6.41 | 5.81–5.98 / 6.51–7.03 | 2.93–2.94 / 4.26–4.29 |
+| 40,000 | `wide-local` / `pair-local` | 4.43–4.70 / 5.72–6.34 | 4.53–5.31 / 5.83–6.60 | 2.40–2.43 / 3.59–3.62 |
+
+Cgroup memory includes page cache charged to the job.
 
 - At 40,000 histories each pair pipeline held 1.5 to 2.2 GiB, against 2.4 to
   2.5 GiB for the single scorer.
@@ -168,15 +186,17 @@ At 40,000 histories, with a 4-shard failing pipeline and a 16-shard peer:
   nothing about the failing pipeline.
 - Every case delivered before or after a failure matched its reference digest.
   Missing cases: 3 of 4 in each failing batch; in `pair-proc`, also 2 of the
-  peer's running batch and all of its next one. Every failed batch left no
-  producer work outstanding.
+  peer's running batch, all 4 of its next one, and the failing pipeline's later
+  batch, which could not run. Every failed batch that reported left no producer
+  work outstanding.
+- Under `pair-local` the charge stayed within the cap (3.998 of 4 GiB while
+  held).
 - At 1,024 histories with a 1-shard failing pipeline and a 2-shard peer
   (job 17214, one trial each) both arms survived, so the context loss is not
   universal.
 - After each of job 17223's `pair-proc` failures about 5.8 GiB was still charged
   to the job when the next trial started, and had cleared by the one after.
-  Its
-`pair-local` failures left nothing charged after exit.
+  Its `pair-local` failures left nothing charged after exit.
 
 One difference between the arms is that a `pair-proc` step also holds a
 transport worker with its own device context under the same cap. That has not
