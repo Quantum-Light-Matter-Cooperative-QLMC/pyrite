@@ -215,7 +215,7 @@ def test_gpu_pipeline_reuses_successful_line_fallback(monkeypatch):
     monkeypatch.setattr(runner._RESOURCE_POLICY, "gpu", True)
     monkeypatch.setattr(scheduling, "_gpu_pipeline_workers", lambda *_args: 2)
     monkeypatch.setattr(scheduling, "_ensure_pool_limit", lambda: None)
-    monkeypatch.setattr(scheduling, "_process_pool_kwargs", lambda: {})
+    monkeypatch.setattr(scheduling, "_process_pool_kwargs", lambda **_: {})
     monkeypatch.setattr(scheduling, "_transport_case", fake_transport)
     monkeypatch.setattr(runner, "_spectrum_case", fake_spectrum)
     monkeypatch.setattr("concurrent.futures.ProcessPoolExecutor", _SyncProcessPoolExecutor)
@@ -279,7 +279,7 @@ def test_gpu_pipeline_auto_fallback_recognizes_delayed_runtime_oom(monkeypatch):
     monkeypatch.setattr(scheduling, "_ensure_pool_limit", lambda: None)
     monkeypatch.setattr(runner, "_admit_cpu_fallback", lambda: None)
     monkeypatch.setattr(scheduling, "_admit_cpu_fallback", lambda: None)
-    monkeypatch.setattr(scheduling, "_process_pool_kwargs", lambda: {})
+    monkeypatch.setattr(scheduling, "_process_pool_kwargs", lambda **_: {})
     monkeypatch.setattr(scheduling, "_transport_case", fake_transport)
     monkeypatch.setattr(
         runner,
@@ -380,7 +380,7 @@ def test_gpu_pipeline_evaluates_directions_on_the_pipelined_transport(monkeypatc
     monkeypatch.setattr(runner._RESOURCE_POLICY, "gpu", True)
     monkeypatch.setattr(scheduling, "_gpu_pipeline_workers", lambda *_args: 2)
     monkeypatch.setattr(scheduling, "_ensure_pool_limit", lambda: None)
-    monkeypatch.setattr(scheduling, "_process_pool_kwargs", lambda: {})
+    monkeypatch.setattr(scheduling, "_process_pool_kwargs", lambda **_: {})
     monkeypatch.setattr(scheduling, "_transport_case", fake_transport)
     monkeypatch.setattr(
         runner, "_spectrum_case_retry", lambda case, tp, **_kwargs: {"name": case["name"]}
@@ -450,7 +450,7 @@ def test_gpu_pipeline_falls_back_per_case_when_a_later_case_is_infeasible(monkey
     monkeypatch.setattr(scheduling, "_ensure_pool_limit", lambda: None)
     monkeypatch.setattr(runner, "_admit_cpu_fallback", lambda: None)
     monkeypatch.setattr(scheduling, "_admit_cpu_fallback", lambda: None)
-    monkeypatch.setattr(scheduling, "_process_pool_kwargs", lambda: {})
+    monkeypatch.setattr(scheduling, "_process_pool_kwargs", lambda **_: {})
     monkeypatch.setattr(scheduling, "_transport_case", fake_transport)
     monkeypatch.setattr(runner, "_spectrum_case_retry", fake_retry)
     monkeypatch.setattr(runner, "_cpu_spectrum_backend", cpu_spectrum_backend)
@@ -495,7 +495,7 @@ def test_gpu_pipeline_reraises_infeasible_case_when_engine_is_forced(monkeypatch
     monkeypatch.setattr(scheduling, "case_runtime_plan", lambda case: {})
     monkeypatch.setattr(scheduling, "_gpu_pipeline_workers", lambda *_args: 2)
     monkeypatch.setattr(scheduling, "_ensure_pool_limit", lambda: None)
-    monkeypatch.setattr(scheduling, "_process_pool_kwargs", lambda: {})
+    monkeypatch.setattr(scheduling, "_process_pool_kwargs", lambda **_: {})
     monkeypatch.setattr(scheduling, "_transport_case", fake_transport)
     monkeypatch.setattr(runner, "_spectrum_case_retry", fake_retry)
     monkeypatch.setattr("concurrent.futures.ProcessPoolExecutor", _SyncProcessPoolExecutor)

@@ -227,6 +227,11 @@ def test_pipeline_transport_workers_select_the_cpu_backend(cuda, monkeypatch):
         runner.run_cases([_case(Ne=10), _case(Ne=10)], max_workers=2, progress=False)
     assert captured["initializer"] is runner._worker_init
     assert captured["initargs"] == (True, np.dtype(runner.REAL).name)
+    # Spawned with the CPU backend already selected, before the driver script's
+    # top-level imports run again in the worker (#1651).
+    from pyrite.montecarlo._worker_bootstrap import CpuBackendSpawnContext
+
+    assert isinstance(captured["mp_context"], CpuBackendSpawnContext)
 
 
 def test_device_transport_runs_in_this_process_with_resident_segments(cuda, monkeypatch):

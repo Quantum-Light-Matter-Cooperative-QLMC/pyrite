@@ -856,7 +856,7 @@ def test_run_cases_pipeline_holds_no_more_than_the_budgeted_prefetch(monkeypatch
     monkeypatch.setattr(scheduling, "_gpu_pipeline_workers", lambda *_args: 6)
     monkeypatch.setattr(runner._RESOURCE_POLICY, "gpu", True)
     monkeypatch.setattr(scheduling, "_ensure_pool_limit", lambda: None)
-    monkeypatch.setattr(scheduling, "_process_pool_kwargs", lambda: {})
+    monkeypatch.setattr(scheduling, "_process_pool_kwargs", lambda **_: {})
     monkeypatch.setattr(scheduling, "_transport_case", lambda case: {"name": case["name"]})
     monkeypatch.setattr(
         scheduling,
@@ -881,7 +881,7 @@ def test_gpu_pipeline_deadline_completes_at_most_one_case_after_expiry(monkeypat
     monkeypatch.setattr(scheduling, "_gpu_pipeline_workers", lambda *_args: 2)
     monkeypatch.setattr(scheduling, "_gpu_pipeline_prefetch", lambda *_args: 4)
     monkeypatch.setattr(scheduling, "_ensure_pool_limit", lambda: None)
-    monkeypatch.setattr(scheduling, "_process_pool_kwargs", lambda: {})
+    monkeypatch.setattr(scheduling, "_process_pool_kwargs", lambda **_: {})
     monkeypatch.setattr("concurrent.futures.ProcessPoolExecutor", _SyncProcessPoolExecutor)
 
     clock = {"seconds": 0}

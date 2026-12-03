@@ -2,10 +2,46 @@
 
 import os
 import sys
+import threading
+import warnings
+from multiprocessing.context import SpawnContext, SpawnProcess
 
 from .._util.env import env_value, set_canonical_env
 
 _SETTINGS: tuple[str, bool, str | None] | None = None
+_LAUNCH_LOCK = threading.Lock()
+
+
+class _CpuBackendSpawnProcess(SpawnProcess):
+    """A spawned worker whose interpreter starts with ``PYRITE_MC_BACKEND=cpu`` (#1651).
+
+    A spawn or forkserver child imports the parent's main module as
+    ``__mp_main__`` before the pool initializer runs. A script that imports the
+    runner at module top level thereby imports ``pyrite._backend``, whose
+    automatic selection opens a device context, and the forkserver itself
+    preloads that module. The variable is set only while this process is
+    launched; the child's environment is copied from it at exec, so it is in
+    place before the main module is imported.
+    """
+
+    @staticmethod
+    def _Popen(process_obj):
+        with _LAUNCH_LOCK:
+            previous = os.environ.get("PYRITE_MC_BACKEND")
+            os.environ["PYRITE_MC_BACKEND"] = "cpu"
+            try:
+                return SpawnProcess._Popen(process_obj)
+            finally:
+                if previous is None:
+                    del os.environ["PYRITE_MC_BACKEND"]
+                else:
+                    os.environ["PYRITE_MC_BACKEND"] = previous
+
+
+class CpuBackendSpawnContext(SpawnContext):
+    """``spawn`` start method for pools whose workers must stay off the device."""
+
+    Process = _CpuBackendSpawnProcess
 
 
 def _worker_settings() -> tuple[str, bool, str | None] | None:
@@ -32,6 +68,8 @@ def _worker_init(force_cpu: bool = False, grid_dtype: str | None = None) -> None
     else:
         numba.set_num_threads(1)
 
+    if force_cpu:
+        _warn_if_device_backend()
     runner = sys.modules.get("pyrite.montecarlo.runner")
     if runner is not None:
         # Fork or a spawn main module may already have imported the runner.
@@ -39,6 +77,28 @@ def _worker_init(force_cpu: bool = False, grid_dtype: str | None = None) -> None
     elif force_cpu and "pyrite._backend" not in sys.modules:
         set_canonical_env("PYRITE_MC_BACKEND", "cpu")
 
+    _lower_priority()
+
+
+def _warn_if_device_backend() -> None:
+    """Name the cause when a forced-CPU worker already selected a device backend."""
+    backend = getattr(sys.modules.get("pyrite._backend"), "BACKEND", None)
+    name = getattr(backend, "name", "cpu")
+    if name == "cpu":
+        return
+    warnings.warn(
+        f"transport worker {os.getpid()} selected the {name} backend before its pool "
+        "initializer ran, so it holds a device context although it transports on the "
+        "CPU. The worker imported PyRITE while re-importing the main module or from its "
+        "start method's preload. Import PyRITE inside the script's "
+        "`if __name__ == '__main__':` block, or start the pool so that "
+        "PYRITE_MC_BACKEND=cpu is set when each worker launches, as run_cases does.",
+        RuntimeWarning,
+        stacklevel=3,
+    )
+
+
+def _lower_priority() -> None:
     try:
         if sys.platform == "win32":
             import ctypes
