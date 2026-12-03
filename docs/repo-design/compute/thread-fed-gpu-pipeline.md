@@ -1,7 +1,8 @@
 # Opt-in thread-fed GPU scoring pipeline (proposal)
 
-Status: **design for review, with a private qualification implementation**.
-Tracked in [#1602](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1602).
+Status: **private qualification only**. Production gate closure is tracked in
+[#1645](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1645).
+The initial design is tracked in [#1602](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1602).
 The proposal used source `934b1a1f5cbd34ffa262172b8bfb562798e0c18f`. The branch
 audit below starts at `2ca07691882b` and includes the subsequent qualification
 changes. The process-fed runner is the
@@ -428,9 +429,11 @@ relative to the unset default at the same worker count.
 | 16 MiB | +6.9% / +4.2% | 1.81–2.05 / 1.59–1.79 GiB |
 | 64 MiB | +1.2% / −0.4% | 2.6–3.9 / 2.5–2.6 GiB |
 
-No setting removes retention for free, so none is adopted here. The sweep did
-not rerun the process-fed arm under these settings; a policy that changes the
-allocator needs a new matched comparison. Retention matters for a long-lived
+The original sweep used the default allocator for the process reference.
+The #1645 qualification uses `MALLOC_MMAP_THRESHOLD_=16777216` from process
+start for both arms. This setting is a candidate for long-lived coordinators
+based on the measured resident reduction at the 16 MiB threshold. A matched
+comparison under that threshold is required for a release decision. Retention matters for a long-lived
 coordinator. In the ROCm `MALLOC_ARENA_MAX=2` arm, once a batch started at
 4.9 GiB resident, admission could no longer fill the matched depth. The next
 run's baseline includes retained pages, so the ledger stays conservative and
@@ -644,15 +647,20 @@ process arm to measure its production admission and prefetch. Run
 ordinary shell, radiative, BremsLib and crossover caches after sealing.
 Run the thread arm with `--trial stop`, `--trial score-failure` or
 `--trial low-budget` as separate correctness trials. These check depth-one
-stop after one callback, cleanup when scoring fails after device photon
-completion, and refusal when a worker has a one-byte reservation. Pair a
+stop after one callback, cleanup after failure in the joined GPU scorer,
+and refusal when a worker has a one-byte reservation. Pair a
 retry trial with the same seeds and fixed grids using
 `PYRITE_MC_TRANSPORT_INITIAL_MAX_STEPS` and `PYRITE_MC_ELECTRON_BATCH_MAX` to
 exercise step-budget retries and subcase launches. Verify repeated native
 scratch claims and zero residual claims.
-The sample records include bitwise digests, process-tree RSS/PSS/USS, cgroup
-snapshots where visible, and per-phase claim counts and peaks on the thread
-arm. The time from worker return to the coordinator payload hook includes
+The sample records include bitwise digests, logical payload bytes,
+transport and scoring overlap counts, process-tree RSS/PSS/USS, and
+per-phase claim counts and peaks on the thread arm. For the enforced-bound
+trial, allocate 24 GiB and pass `--max-cgroup-mib 24576` to every arm. The
+driver records the tightest visible cgroup limit, kernel memory peak and event
+counts. It checks those events for both successful batches and failure trials.
+The cap governs aggregate cgroup memory, including the allocator and joined
+scorer output. PSS and reservation peaks describe different quantities. The time from worker return to the coordinator payload hook includes
 waiting for earlier cases. The task and scorer MiB options are experimental
 test inputs. Published qualification still requires the allocation attribution
 and failure cases specified above.
@@ -733,9 +741,15 @@ The four gates below are tracked in
   enforced cgroup limit with a measured allowance as the bound.
 - Gate, retention: choose a policy for long-lived coordinators and requalify
   both arms under it.
-- Gate, dispatch warm-up: the same-interpreter warm-up was shown by a
-  diagnostic driver (job 17172) and is not yet part of the private route. The
-  route must warm the admitted signature before its resident sample and
-  refuse any worker compilation.
-- Gate, envelope predicate: express the size limit in a measured quantity such
-  as payload bytes before admitting anything beyond this fixture.
+- Gate, dispatch warm-up: the private route calibrates one task of at most
+  64 histories with a 64 MiB transport reservation in the same interpreter
+  before sampling resident RSS. Admitted CPU transport refuses a dispatcher
+  miss before Numba can compile or load an overload. The calibration runs
+  with the same table pins, per-electron core and initial step-budget settings.
+- Gate, envelope predicate: the qualification driver records the sum of
+  logical NumPy row-column bytes per case. This excludes metadata and the two
+  hard-photon completion fields. The private runner can enforce a byte
+  interval against the completed worker payload before entering photon
+  completion or spectrum scoring. Transport allocation before handoff is
+  subject to the task reservation and the cgroup cap. The byte interval and
+  fixture scope are qualified together.
