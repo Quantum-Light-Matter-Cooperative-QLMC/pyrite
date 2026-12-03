@@ -31,10 +31,12 @@ rocm_sha256=ffea97f6a9da9987a9260f9e635995b27a44dd6985d1b2b1663431356aaf669b
 rocm_url="https://repo.amd.com/rocm/whl-multi-arch/rocm-$rocm_version.tar.gz"
 compiler_version=$("$sdk/bin/amdclang++" --version | sed -n '1p')
 compiler_hash=$(sha256sum "$sdk/bin/amdclang++")
+# The build recipe (flags, linker overrides, audits) keys the cache with the inputs.
+recipe_hash=$(cat "${BASH_SOURCE[0]}" "$(dirname "${BASH_SOURCE[0]}")/rocm_wheel_env.sh" | sha256sum)
 fingerprint=$(printf '%s\n' \
     'schema=4; hip=1; rpath=0' "cupy=$cupy_version" "sdist=$cupy_sha256" \
     "rocm=$rocm_version" "rocm_sdist=$rocm_sha256" "arch=$arch" "abi=$python_abi" \
-    "compiler=$compiler_version" "compiler_sha256=${compiler_hash%% *}")
+    "compiler=$compiler_version" "compiler_sha256=${compiler_hash%% *}" "recipe_sha256=${recipe_hash%% *}")
 key=$(printf '%s\n' "$fingerprint" | sha256sum)
 artifact="$cache/${key%% *}"
 

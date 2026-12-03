@@ -81,6 +81,9 @@ def test_wheel_cache_identity(tmp_path, identity, tampered, expected):
     compiler = Path(env["TEST_SDK"]) / "bin/amdclang++"
     _executable(tmp_path / "bin/curl", "echo 'cache miss' >&2; exit 1")
     compiler_hash = hashlib.sha256(compiler.read_bytes()).hexdigest()
+    recipe_hash = hashlib.sha256(
+        SCRIPT.read_bytes() + SCRIPT.with_name("rocm_wheel_env.sh").read_bytes()
+    ).hexdigest()
     fingerprint = (
         "schema=4; hip=1; rpath=0\n"
         "cupy=14.2.0\n"
@@ -89,6 +92,7 @@ def test_wheel_cache_identity(tmp_path, identity, tampered, expected):
         "rocm_sdist=ffea97f6a9da9987a9260f9e635995b27a44dd6985d1b2b1663431356aaf669b\n"
         "arch=gfx1151\nabi=cp313\n"
         f"compiler=AMD clang version test\ncompiler_sha256={compiler_hash}\n"
+        f"recipe_sha256={recipe_hash}\n"
     )
     cache = tmp_path / "cache"
     artifact = cache / hashlib.sha256(fingerprint.encode()).hexdigest()
