@@ -184,5 +184,5 @@ def test_stored_non_string_vendor_is_a_config_error(configured):
         "gpu_vendor": 1,
     }
     store._write_document(document)
-    with pytest.raises(store.ConfigError, match="invalid remote.targets.bad"):
+    with pytest.raises(store.ConfigError, match=r"invalid remote\.targets\.bad"):
         targets.named_targets()
