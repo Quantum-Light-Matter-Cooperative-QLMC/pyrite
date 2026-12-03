@@ -41,6 +41,12 @@ written as a stub first so a timed-out arm leaves evidence.
 
 Remote only (GPU, up to hours per arm at 20M). Engineering evidence for
 ``adaptive-sample-size-stopping`` streamed parity; no accuracy verdict.
+
+For the #1461 baseline, run the streamed arm twice with the same fresh
+PYRITE_CACHE_DIR and block checkpoints disabled. Each pass reports its
+successful block calls, transported history spans, and generated rows
+before dropping any block that is repeated at a stopping boundary.
+Pass "profile" for MAX_HISTORIES to keep the profile's stopping limits.
 """
 
 import dataclasses
@@ -112,14 +118,35 @@ def _selection(out):
 def _instrument(timers):
     """Synchronized wall of the transport, retained spectrum and streamed seams."""
     from pyrite.montecarlo import runner
-    from pyrite.montecarlo.runner import recovery
+    from pyrite.montecarlo.runner import block_transport, recovery
 
+    announce = runner._announce_transport_pass
+    retry = block_transport.retry_step_budget
+    passes = []
+
+    def start_pass(label):
+        passes.append(dict(label=label, blocks=0, histories=0, rows=0))
+        announce(label)
+
+    def count_block(*args, start, stop, **kwargs):
+        block = retry(*args, start=start, stop=stop, **kwargs)
+        if passes:
+            current = passes[-1]
+            current["blocks"] += 1
+            current["histories"] += stop - start
+            current["rows"] += len(block["L_ang"])
+        return block
+
+    runner._announce_transport_pass = start_pass
+    block_transport.retry_step_budget = count_block
     runner._transport_case = timers.wrap("transport", runner._transport_case, "transport")
     runner._spectrum_case = timers.wrap("spectrum", runner._spectrum_case, "spectrum")
     recovery._streamed_adaptive = timers.wrap("streamed", recovery._streamed_adaptive, "streamed")
+    return passes
 
 
 def run(route, material, e0_kev, tilt_deg, max_histories, out_prefix):
+    from pyrite.montecarlo.runner.adaptive import without_wall_clock
     from pyrite.montecarlo.runner.scheduling import run_cases
 
     if route not in ROUTES:
@@ -138,8 +165,9 @@ def run(route, material, e0_kev, tilt_deg, max_histories, out_prefix):
         from pyrite.paths import cache_dir
 
         shutil.rmtree(cache_dir() / "line-grids", ignore_errors=True)
-    _override_max(max_histories)
-    case, _, _ = HELPER["profile_case"](material, float(e0_kev), float(tilt_deg), "auto")
+    if max_histories != "profile":
+        _override_max(max_histories)
+    case, precision, _ = HELPER["profile_case"](material, float(e0_kev), float(tilt_deg), "auto")
     if os.environ.get("PROBE_EXPLICIT_GRID") == "1":
         case = {key: value for key, value in case.items() if key != "line_grid_policy"}
     record = {
@@ -151,7 +179,7 @@ def run(route, material, e0_kev, tilt_deg, max_histories, out_prefix):
         "material": material,
         "E0_keV": float(e0_kev),
         "tilt_deg": float(tilt_deg),
-        "max_histories": int(max_histories),
+        "max_histories": precision.max_histories,
         "backend": os.environ.get("PYRITE_MC_BACKEND"),
         "stream_block_MiB": os.environ.get("PROBE_STREAM_BLOCK_MIB"),
         "explicit_grid": os.environ.get("PROBE_EXPLICIT_GRID") == "1",
@@ -159,7 +187,7 @@ def run(route, material, e0_kev, tilt_deg, max_histories, out_prefix):
     Path(f"{out_prefix}.json").write_text(json.dumps(record, default=_json_default))
     memory = HELPER["Memory"]()
     timers = HELPER["Timers"](memory)
-    _instrument(timers)
+    passes = _instrument(timers)
     timings: list = []
     out, error = None, None
     t0 = time.perf_counter()
@@ -177,6 +205,8 @@ def run(route, material, e0_kev, tilt_deg, max_histories, out_prefix):
         error=error,
         wall_s=wall,
         split_s=timers.seconds,
+        transport_calls=timers.calls.get("transport", 0),
+        transport_passes=passes,
         memory=memory.summary(),
         host_peak_MiB=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss / 1024,
         route_taken=((out or {}).get("_adaptive_route") or {"route": "retained"}),
@@ -200,8 +230,8 @@ def run(route, material, e0_kev, tilt_deg, max_histories, out_prefix):
             if isinstance(v, np.ndarray) and v.dtype.kind in "fiucb"
         }
         np.savez_compressed(f"{out_prefix}.npz", **arrays)
-        sampling_dump = {k: v for k, v in sampling.items() if k != "statistics"}
-        record["adaptive_sampling"] = sampling_dump
+        if sampling:
+            record["adaptive_sampling"] = without_wall_clock(sampling)
     Path(f"{out_prefix}.json").write_text(json.dumps(record, default=_json_default))
     print(
         json.dumps({k: v for k, v in record.items() if k != "output_meta"}, default=_json_default)
@@ -212,7 +242,7 @@ def run(route, material, e0_kev, tilt_deg, max_histories, out_prefix):
 def _grid_record(record):
     """The resolved-grid record without its cache provenance."""
     grid = record.get("grid_record") or {}
-    return {k: v for k, v in grid.items() if k not in ("cache", "truncation_audit")}
+    return {k: v for k, v in grid.items() if k != "cache"}
 
 
 def compare(ref_prefix, other_prefix):
@@ -236,7 +266,9 @@ def compare(ref_prefix, other_prefix):
         "realized": [ref.get("realized_electrons"), other.get("realized_electrons")],
         "n_segments": [ref.get("n_segments"), other.get("n_segments")],
         "selection_equal": ref.get("selection") == other.get("selection"),
+        "adaptive_sampling_equal": ref.get("adaptive_sampling") == other.get("adaptive_sampling"),
         "grid_record_equal": _grid_record(ref) == _grid_record(other),
+        "grid_exact": "E_grid" in a and "E_grid" in b and np.array_equal(a["E_grid"], b["E_grid"]),
         "selection": [ref.get("selection"), other.get("selection")],
         "only_in": [sorted(set(a.files) - set(b.files)), sorted(set(b.files) - set(a.files))],
         "max_rel_diff": arrays,
