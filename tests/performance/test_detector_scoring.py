@@ -148,6 +148,13 @@ def test_replay_integrates_ray_dependent_survival_and_energy_moments(monkeypatch
         np.testing.assert_allclose(actual[f"{stage}_photons"], omega * np.outer(density, counts))
         np.testing.assert_allclose(actual[f"{stage}_energy_eV"], omega * np.outer(density, energy))
 
+    raised_floor = detector_scoring.replay_cone_spectrum(
+        segments(), **kwargs, angular_order=2, energy_order=2, score_floor_eV=20e3
+    )
+    for field, values in raised_floor.items():
+        assert np.all(values[:, 0] == 0)
+        np.testing.assert_array_equal(values[:, 1:], actual[field][:, 1:])
+
     # One angular node preserves the linear source but misses quadratic escape.
     coarse_angular = detector_scoring.replay_cone_spectrum(
         segments(), **kwargs, angular_order=1, energy_order=2
@@ -199,11 +206,16 @@ def test_replay_with_bremslib_and_epdl_is_invariant_to_energy_tiles():
     batched = detector_scoring.replay_cone_spectrum(
         rows, **kwargs, photon_tile=1, escape_angle_tile=2
     )
+    masked = detector_scoring.replay_cone_spectrum(
+        rows, **kwargs, photon_tile=1, escape_angle_tile=2, score_floor_eV=72e3
+    )
     for name in reference:
         np.testing.assert_allclose(tiled[name], reference[name], rtol=1e-13, atol=0.0)
         np.testing.assert_allclose(batched[name], reference[name], rtol=1e-13, atol=0.0)
         assert np.all(tiled[name][1, :] == 0.0)
         assert np.all(tiled[name][:, -1] == 0.0)
+        assert np.all(masked[name][:, 0] == 0.0)
+        np.testing.assert_array_equal(masked[name][:, 1:], batched[name][:, 1:])
     assert 0 < tiled["escape_photons"][0, 0] < tiled["source_photons"][0, 0]
     mean_eV = tiled["escape_energy_eV"][0, 0] / tiled["escape_photons"][0, 0]
     assert 65e3 < mean_eV < 72e3

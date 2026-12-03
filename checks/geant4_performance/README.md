@@ -582,7 +582,9 @@ PYRITE_MC_BACKEND=cpu pixi run --locked python checks/geant4_performance/replay_
 Refine one order at a time on the same capture. The angular order sets the
 Gauss rule in detector polar cosine and twice as many azimuths. The energy
 order sets the Gauss nodes per panel, with cuts at EPDL2025 edges and the
-incident endpoint. The FP64 scorer refuses physics fallbacks. It writes paired
+incident endpoint. Set `--score-floor-ev` to raise the scoring floor while
+retaining the common bin edges and zero scores below the floor.
+The FP64 scorer refuses physics fallbacks. It writes paired
 count and energy sums (eV) per primary and bin, with source (C) and ray-dependent
 uncollided escape (D) evaluated on the same nodes. The JSON contains binwise
 and aggregate primary moments. The accuracy-only output remains outside

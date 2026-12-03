@@ -30,7 +30,7 @@ def _photon_tiles(comp, rules, photon_tile):
     from pyrite.materials.attenuation import _finite_mu_or_raise, _mu_total_inv_ang
 
     tiles = []
-    for col, (energies, weights) in enumerate(rules):
+    for col, energies, weights in rules:
         mu = _finite_mu_or_raise(_mu_total_inv_ang(comp, energies), energies, "D replay cone")
         if (
             np.any(mu < 0)

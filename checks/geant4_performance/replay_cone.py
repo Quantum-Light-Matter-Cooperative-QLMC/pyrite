@@ -137,7 +137,13 @@ def _measure_spectral_replay(root, index, tables, settings, max_score_bytes, war
 def spectral_settings(parser, args):
     options = (args.bin_edges, args.half_angle_deg, args.angular_order, args.energy_order)
     if all(
-        option is None for option in (*options, args.source_angular_frame, args.escape_angle_tile)
+        option is None
+        for option in (
+            *options,
+            args.source_angular_frame,
+            args.escape_angle_tile,
+            args.score_floor_ev,
+        )
     ):
         return None
     if args.audit_only or any(option is None for option in options):
@@ -160,6 +166,7 @@ def spectral_settings(parser, args):
         chunk=args.chunk,
         source_angular_frame=args.source_angular_frame or "lab",
         escape_angle_tile=args.escape_angle_tile,
+        score_floor_eV=args.score_floor_ev,
     )
 
 
@@ -189,6 +196,7 @@ def main():
     parser.add_argument(
         "--escape-angle-tile", type=int, help="rays per bounded D packet for spectral replay"
     )
+    parser.add_argument("--score-floor-ev", type=float, help="zero score below this photon energy")
     parser.add_argument(
         "--warm-repeats",
         type=int,

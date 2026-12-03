@@ -68,7 +68,7 @@ def _accumulate_source_tiles(state, table, rules, weights, ids, outputs, plasma,
         evaluate_bremslib,
     )
 
-    for col, (energies, quadrature) in enumerate(rules):
+    for col, energies, quadrature in rules:
         count = np.zeros(ids.size)
         energy = np.zeros_like(count)
         for start in range(0, energies.size, photon_tile):

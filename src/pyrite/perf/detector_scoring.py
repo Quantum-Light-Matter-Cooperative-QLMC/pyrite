@@ -119,6 +119,21 @@ def spectral_bin_edges(bin_edges_eV: Sequence[float]) -> NDArray[np.float64]:
     return edges
 
 
+def _spectral_rules(edges, energy_keV, score_floor_eV, absorption_edges, order):
+    floor = edges[0] if score_floor_eV is None else score_floor_eV
+    if not math.isfinite(floor) or floor <= 0:
+        raise ValueError("spectral replay needs a positive finite score floor")
+    # Clipping the panel while retaining its original index preserves nested bins.
+    bins_keV: list[float] = (edges / 1e3).tolist()
+    floor_keV = float(floor) / 1e3
+    rules = []
+    for col, (low, high) in enumerate(zip(bins_keV[:-1], bins_keV[1:], strict=True)):
+        lo, hi = max(low, floor_keV), min(high, energy_keV)
+        if lo < hi:
+            rules.append((col, *band_rule(band_panels(lo, hi, absorption_edges), order)))
+    return rules
+
+
 def _score_lab_cone(score, outputs, absorbers, directions, solid_angles, rules, photon_tile):
     from pyrite.montecarlo.spectrum._brem_block_setup import brem_block_scope, brem_setup_override
 
@@ -127,7 +142,7 @@ def _score_lab_cone(score, outputs, absorbers, directions, solid_angles, rules, 
             for stage, layers in absorbers.items():
                 # Photon-independent setup is valid only for this ray and slab.
                 with brem_block_scope():
-                    for col, (energies, weights) in enumerate(rules):
+                    for col, energies, weights in rules:
                         for start in range(0, energies.size, photon_tile):
                             tile = slice(start, start + photon_tile)
                             nodes = energies[tile]
@@ -158,6 +173,7 @@ def replay_cone_spectrum(
     chunk: int,
     source_angular_frame: Literal["lab", "electron-relative"] = "lab",
     escape_angle_tile: int | None = None,
+    score_floor_eV: float | None = None,
 ) -> dict[str, NDArray[np.float64]]:
     """Score C/D cone spectra on the same captured single-slab rows.
 
@@ -203,12 +219,7 @@ def replay_cone_spectrum(
         for field in ("photons", "energy_eV")
     }
     absorption_edges = absorption_edges_keV(comp)
-    bins_keV: list[float] = (edges / 1e3).tolist()
-    rules = [
-        band_rule(band_panels(lo, min(hi, energy_keV), absorption_edges), energy_order)
-        for lo, hi in zip(bins_keV[:-1], bins_keV[1:], strict=True)
-        if lo < energy_keV
-    ]
+    rules = _spectral_rules(edges, energy_keV, score_floor_eV, absorption_edges, energy_order)
     point_score = partial(
         mc_coupled_brem_spectrum,
         segments,
