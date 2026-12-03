@@ -171,7 +171,11 @@ def _thread_arm(cases, args, callback, on_payload, on_timing, should_stop=None, 
             cases,
             workers=args.workers,
             depth=args.depth,
-            budget=ThreadPipelineBudget(task_bytes, args.scorer_mib << 20),
+            budget=ThreadPipelineBudget(
+                task_bytes,
+                args.scorer_mib << 20,
+                tuple(args.payload_bytes) if args.payload_bytes else None,
+            ),
             callback=callback,
             on_payload=on_payload,
             on_timing=on_timing,
@@ -202,13 +206,20 @@ def _warm_worker(case):
 
 
 def _warm_process_pool(scope, case, workers):
-    from pyrite.montecarlo.runner import _process_pool_kwargs, _worker_init
+    from pyrite.montecarlo.runner import (
+        _process_pool_kwargs,
+        _transport_worker_initargs,
+        _worker_init,
+    )
     from pyrite.montecarlo.runner.scheduling import _single_thread_blas
 
     _single_thread_blas()
     pool = scope.enter_context(
         futures.ProcessPoolExecutor(
-            max_workers=workers, initializer=_worker_init, **_process_pool_kwargs()
+            max_workers=workers,
+            initializer=_worker_init,
+            initargs=_transport_worker_initargs(),
+            **_process_pool_kwargs(cpu_backend=True),
         )
     )
     seen = set()
@@ -225,7 +236,7 @@ class _MemorySampler:
 
     interval_seconds = 0.05
 
-    def __init__(self):
+    def __init__(self, max_cgroup_mib=None):
         self.peak = dict.fromkeys(("rss", "pss", "uss", "cgroup_current"), 0)
         self.stop = Event()
         self.thread = Thread(target=self._run)
@@ -236,6 +247,18 @@ class _MemorySampler:
         self.cgroup = (
             min(limits, key=lambda row: (row[0], -len(row[1].parts)))[1] if limits else None
         )
+
+        if max_cgroup_mib is not None and (
+            not limits or min(limit for limit, _ in limits) > max_cgroup_mib << 20
+        ):
+            raise RuntimeError("qualification requires an enforced cgroup memory.max within cap")
+
+    def check_events(self):
+        if self.before and any(
+            self.after["events"].get(event, 0) > self.before["events"].get(event, 0)
+            for event in ("max", "oom", "oom_kill", "oom_group_kill")
+        ):
+            raise RuntimeError("qualification hit the cgroup memory limit")
 
     def _sample(self):
         root = psutil.Process()
@@ -289,6 +312,7 @@ class _MemorySampler:
                 raise self.error
             self._sample()
             self.after = self._cgroup_record()
+            self.check_events()
 
     def report(self):
         return {
@@ -314,6 +338,8 @@ def _args():
     parser.add_argument("--samples", type=int, default=1)
     parser.add_argument("--task-mib", type=int)
     parser.add_argument("--scorer-mib", type=int)
+    parser.add_argument("--payload-bytes", type=int, nargs=2, metavar=("MIN", "MAX"))
+    parser.add_argument("--max-cgroup-mib", type=int)
     parser.add_argument("--json", type=Path, required=True)
     parser.add_argument("--reference", type=Path)
     args = parser.parse_args()
@@ -327,7 +353,9 @@ def _args():
 
 
 def _run_batch(cases, args, warm_pool):
-    payloads, outputs, timings, handoffs, tables = {}, {}, [], {}, {}
+    from pyrite.montecarlo.runner._thread_transport import thread_payload_bytes
+
+    payloads, outputs, timings, handoffs, tables, sizes = {}, {}, [], {}, {}, {}
     nonzero_cxr_off = {}
     owner = get_ident()
 
@@ -335,6 +363,7 @@ def _run_batch(cases, args, warm_pool):
         assert get_ident() == owner
         seed = str(case["seed"])
         handoffs[seed] = perf_counter() - payload["_t_worker_return"]
+        sizes[seed] = thread_payload_bytes(payload)
         payloads[seed] = _digest(payload)
         tables[seed] = payload["segs"]["radiative"]["bremslib_tables"]
 
@@ -351,7 +380,7 @@ def _run_batch(cases, args, warm_pool):
             }
         outputs[seed] = _digest(output)
 
-    with _MemorySampler() as memory:
+    with _MemorySampler(args.max_cgroup_mib) as memory:
         start = perf_counter()
         if args.arm == "thread":
             report = _thread_arm(cases, args, callback, on_payload, timings.append)
@@ -366,14 +395,10 @@ def _run_batch(cases, args, warm_pool):
         raise RuntimeError("qualification did not deliver all cases in order")
     if any(row["gpu_oom_retry_count"] or row.get("backend_fallback_reason") for row in timings):
         raise RuntimeError("qualification must finish without GPU OOM or backend fallback")
-    if memory.before and any(
-        memory.after["events"][event] > memory.before["events"][event]
-        for event in ("max", "oom", "oom_kill")
-    ):
-        raise RuntimeError("qualification hit the cgroup memory limit")
     return {
         "wall_s": wall,
         "payload_digests": payloads,
+        "payload_bytes_by_seed": sizes,
         "spectrum_digests": outputs,
         "worker_return_to_payload_hook_s": handoffs,
         "bremslib_tables_by_seed": tables,
@@ -404,8 +429,13 @@ def _run_trial(cases, args):
     def callback(index, case, output):
         delivered.append(index)
 
-    def fail_after_gpu_handoff(index, case, payload):
-        raise _InjectedScorerFailure("failure after real hard-photon completion")
+    from pyrite.montecarlo import runner
+
+    score = runner._spectrum_case
+
+    def fail_after_scoring(*args, **kwargs):
+        score(*args, **kwargs)
+        raise _InjectedScorerFailure("failure after joined GPU scoring")
 
     if args.trial == "stop":
         report = _thread_arm(cases, args, callback, None, None, lambda: bool(delivered))
@@ -415,15 +445,16 @@ def _run_trial(cases, args):
         return report
 
     expected = _InjectedScorerFailure
-    on_payload = fail_after_gpu_handoff
     task_bytes = None
     if args.trial == "low-budget":
         task_bytes = 1
         expected = HostMemoryResourceError
-        on_payload = None
-    with patch.object(_thread_pipeline, "_pipeline_host_ledger", capture):
+    with ExitStack() as scope:
+        scope.enter_context(patch.object(_thread_pipeline, "_pipeline_host_ledger", capture))
+        if args.trial == "score-failure":
+            scope.enter_context(patch.object(runner, "_spectrum_case", fail_after_scoring))
         try:
-            _thread_arm(cases, args, callback, on_payload, None, task_bytes=task_bytes)
+            _thread_arm(cases, args, callback, None, None, task_bytes=task_bytes)
         except expected as error:
             if isinstance(error, HostMemoryResourceError) and error.required_bytes <= 1:
                 raise RuntimeError(
@@ -462,6 +493,7 @@ def _environment(expected_backend):
         "numba_num_threads": numba.config.NUMBA_NUM_THREADS,
         "cupy": backend.cp.__version__,
         "backend": backend.name,
+        "malloc_mmap_threshold": os.environ.get("MALLOC_MMAP_THRESHOLD_"),
         "gpu_device": backend.device.name,
         "gpu_runtime": backend.cp.cuda.runtime.runtimeGetVersion(),
         "gpu_driver": backend.cp.cuda.runtime.driverGetVersion(),
@@ -507,12 +539,15 @@ def main():
             "python",
             "numba",
             "cupy",
+            "malloc_mmap_threshold",
         ):
             if reference["environment"][field] != environment[field]:
                 raise RuntimeError(f"qualification reference differs in environment field {field}")
     result = {"arm": args.arm, "fixture": fixture, "environment": environment, "samples": []}
     if args.trial:
-        result["trial"] = {"kind": args.trial, "report": _run_trial(cases, args)}
+        with _MemorySampler(args.max_cgroup_mib) as memory:
+            trial = _run_trial(cases, args)
+        result["trial"] = {"kind": args.trial, "report": trial, "memory": memory.report()}
         args.json.write_text(json.dumps(result, indent=2, default=float) + "\n")
         print(f"{args.trial}: passed; report {args.json}", flush=True)
         return

@@ -38,6 +38,7 @@ def integrated(monkeypatch):
     monkeypatch.setattr(scheduling, "_device_budget_fallback", lambda cases, engine: None)
     monkeypatch.setattr(scheduling, "_ensure_pool_limit", lambda: None)
     monkeypatch.setattr(pipeline, "_pipeline_host_ledger", lambda **kwargs: ledger)
+    monkeypatch.setattr(pipeline, "_warm_worker_dispatch", lambda *_: events.append("warm"))
 
     def pins(cases):
         access.require_device_access("prepare tables")
@@ -114,7 +115,7 @@ def test_real_feed_integration(integrated):
     assert report.reservations.closed
     assert report.reservations.peak_reserved_bytes == 512 + 3 * 64
     assert all(watcher() is None for watcher in integrated.rows)
-    assert integrated.events[:2] == ["prepare", "sync"]
+    assert integrated.events[:3] == ["prepare", "sync", "warm"]
     with access.runner_entry_scope():
         pass
 
@@ -267,3 +268,40 @@ def test_cuda_requires_explicit_selection_and_one_device(monkeypatch):
 def test_invalid_envelopes(task, scorer):
     with pytest.raises(ValueError, match="positive integer"):
         pipeline.ThreadPipelineBudget(task, scorer)
+
+
+def test_worker_dispatch_refuses_cold_and_disk_cached_overloads(tmp_path, monkeypatch):
+    from numba import njit
+
+    monkeypatch.syspath_prepend(str(tmp_path))
+    (tmp_path / "thread_dispatch_1645.py").write_text(
+        "def increment(value):\n    return value + 1\n"
+    )
+    from thread_dispatch_1645 import increment
+
+    warm = njit(cache=True)(increment)
+    assert warm(1) == 2
+    disk_only = njit(cache=True)(increment)
+    with pipeline._freeze_worker_dispatch(), access.cpu_transport_worker_scope():
+        assert warm(1) == 2
+        for dispatcher, value in ((warm, 1.5), (disk_only, 1)):
+            with pytest.raises(access.DeviceOwnershipError, match="cold Numba dispatcher"):
+                dispatcher(value)
+        assert not disk_only.signatures
+    assert disk_only(1) == 2
+
+
+def test_payload_envelope_uses_pre_completion_columns():
+    payload = {
+        "segs": {
+            "rows": np.zeros(8, dtype=np.int32),
+            "hard_radiative_direction": np.zeros((8, 3)),
+            "metadata": {},
+        }
+    }
+    pending = PendingThreadTransport({}, payload, get_ident())
+    pending.check_payload_bytes((32, 32))
+    with pytest.raises(ValueError, match="payload 32 bytes is outside"):
+        pending.check_payload_bytes((33, 64))
+    with pytest.raises(ValueError, match="payload 32 bytes is outside"):
+        pending.check_payload_bytes((1, 31))
