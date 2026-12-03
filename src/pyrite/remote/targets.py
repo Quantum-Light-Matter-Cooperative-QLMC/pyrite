@@ -145,12 +145,13 @@ def resolve_target(target: str | RemoteTarget | None = None) -> RemoteTarget:
 
 
 def _fallback_values(exclude=()):
+    """Flat ``remote.*`` values for fields not in EXCLUDE (a mapping of explicit fields)."""
     if "PYRITE_REMOTE_UV" in os.environ:
         _warn_once(
             "env:PYRITE_REMOTE_UV",
             "PYRITE_REMOTE_UV is ignored since the pixi migration; set PYRITE_REMOTE_PIXI",
         )
-    return {
+    values = {
         "remote_dir": os.environ.get("PYRITE_REMOTE_DIR", config.REMOTE_DIR),
         "pixi": os.environ.get("PYRITE_REMOTE_PIXI", config.REMOTE_PIXI),
         **{
@@ -173,6 +174,17 @@ def _fallback_values(exclude=()):
             if field not in exclude
         },
     }
+    # A CPU-only target does not inherit the built-in ``gpu:1`` request.
+    vendor = (exclude.get("gpu_vendor") if isinstance(exclude, dict) else None) or values.get(
+        "gpu_vendor", ""
+    )
+    if (
+        vendor.strip().lower() == config.NO_GPU
+        and "gres" not in exclude
+        and store.resolve("remote.gres", config.SLURM_GRES).source == "built-in default"
+    ):
+        del values["gres"]
+    return values
 
 
 def save_target(name: str, values: dict, *, edit: bool = False) -> RemoteTarget:
@@ -187,11 +199,13 @@ def save_target(name: str, values: dict, *, edit: bool = False) -> RemoteTarget:
         raise ValueError(
             f"target {name!r} {'does not exist' if edit else 'already exists'}; {hint}"
         )
-    target = (
-        replace(targets[name], **values)
-        if edit
-        else RemoteTarget(**(_fallback_values(values) | values), name=name)
-    )
+    # A CPU-only target never inherits the flat ``gpu:1`` default; an explicit gres is checked.
+    cpu_only = values.get("gpu_vendor", "").strip().lower() == config.NO_GPU
+    if edit:
+        unset = cpu_only and "gres" not in _target_table().get(name, {})
+        target = replace(targets[name], **({"gres": ""} if unset else {}) | values)
+    else:
+        target = RemoteTarget(**(_fallback_values(values) | values), name=name)
     document = store._load_document()
     table = document.setdefault("remote", {}).setdefault("targets", {})
     # An edit also retires uv-era keys from the stored table.

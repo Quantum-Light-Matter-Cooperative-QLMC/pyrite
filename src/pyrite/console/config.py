@@ -65,7 +65,7 @@ _DESCRIPTIONS = {
     "backend.default": "Default computation backend: auto, cpu, cuda, rocm, or sycl.",
     "profile.current": "Default catalog scan profile.",
     "remote.target": "SSH alias of the SLURM head node (required).",
-    "remote.gpu_vendor": "Remote GPU vendor: nvidia or amd.",
+    "remote.gpu_vendor": "Remote GPU vendor: nvidia, amd, intel, or none (CPU-only).",
     "remote.partition": "SLURM partition for new remote jobs.",
     "remote.nodelist": "SLURM node list for new remote jobs, or 'any'.",
     "remote.gres": "SLURM gres request, e.g. gpu:radeon8060s:1.",
@@ -114,7 +114,7 @@ def domain(key: str) -> str:
     if key == "remote.target":
         return "SSH host alias (no whitespace or shell operators)"
     if key == "remote.gpu_vendor":
-        return "nvidia | amd (case-insensitive)"
+        return "nvidia | amd | intel | none (case-insensitive)"
     if key.startswith("remote."):
         return "validated SLURM setting; nodelist 'any' clears the node restriction"
     if key.startswith("xsgen."):

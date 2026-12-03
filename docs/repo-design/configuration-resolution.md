@@ -114,7 +114,7 @@ output.
 | `PYRITE_REMOTE_DIR` | Absolute POSIX path to the remote checkout, or `~/...` (expanded to the remote login home over one cached ssh call); unset is `~/pyrite`. | `remote.config` | remote destination |
 | `PYRITE_REMOTE_PIXI` | Executable name, absolute POSIX path, or `~/...` path for `pixi` on the remote host; unset is `~/.pixi/bin/pixi`. | `remote.config` | remote execution |
 | `PYRITE_SYNC_TRANSPORT` | `auto`, `rsync`, or `tar`; unset is `auto`. `auto` uses rsync when both ends have it and the tree is LF-clean, else tar+scp; `rsync` fails instead of falling back. | `remote.transport` | remote transfer |
-| `PYRITE_REMOTE_GPU_VENDOR` | `nvidia`, `amd`, or `intel`; unset is `nvidia`. Selects the batch-script prelude and `pixi install --extra`; `intel` fails before batch-script generation. | Environment > config store (`remote.gpu_vendor`); `console.config`, `remote.config`. | remote resources |
+| `PYRITE_REMOTE_GPU_VENDOR` | `nvidia`, `amd`, `intel`, or `none`; unset is `nvidia`. Selects the batch-script prelude and default pixi environment; `intel` fails before batch-script generation. `none` marks a CPU-only target: no `#SBATCH --gres` (a GPU `remote.gres` is refused; `gpu:0` is dropped), `PYRITE_MC_BACKEND=cpu`, default environment `runtime-cpu`, and GPU-only commands (`nsys`, `performance capture -R`) exit 2. | Environment > config store (`remote.gpu_vendor`); `console.config`, `remote.config`. | remote resources |
 | `PYRITE_REMOTE_PARTITION` | SLURM partition name for new jobs; unset is `gpu`. | Environment > config store (`remote.partition`); `console.config`, `remote.config`. | remote resources |
 | `PYRITE_REMOTE_NODELIST` | SLURM node list for `#SBATCH --nodelist`, or `any`; unset is `any`. | Environment > config store (`remote.nodelist`); `console.config`, `remote.config`. | remote resources |
 | `PYRITE_REMOTE_GRES` | SLURM gres string for `#SBATCH --gres`, such as `gpu:radeon8060s:1`; unset is `gpu:1`. | Environment > config store (`remote.gres`); `console.config`, `remote.config`. | remote resources |
@@ -311,7 +311,8 @@ parity evidence.
 and `remote.default_target` in the user config store. Each entry has `host`,
 `remote_dir`, `pixi`, `gpu_vendor`, `partition`, `nodelist`, `gres`, and optional
 `description` and `environment` (a pixi environment; empty means the GPU
-vendor's). Entries stored before #1462 with `uv` or `extras` still load; those
+vendor's, or `runtime-cpu` when `gpu_vendor` is `none`; an unset `gres` is
+`gpu:1`, or empty for `none`). Entries stored before #1462 with `uv` or `extras` still load; those
 keys are dropped with a warning. Names follow execution-profile identifiers (letter first, at most
 64 letters/digits/underscores/dots/hyphens). Values are validated before storage.
 

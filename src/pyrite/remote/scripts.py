@@ -148,9 +148,17 @@ def _amd_prelude() -> str:
     return f". {env_script} && _pyrite_rocm_env {checkout}\nexport PYRITE_MC_BACKEND=rocm"
 
 
-_VENDOR_PRELUDES = {"nvidia": _nvidia_prelude, "amd": _amd_prelude}
+def _cpu_prelude() -> str:
+    """CPU-only target: no modules or GPU probe, backend pinned to ``cpu``."""
+    return "export PYRITE_MC_BACKEND=cpu"
+
+
+_VENDOR_PRELUDES = {"nvidia": _nvidia_prelude, "amd": _amd_prelude, config.NO_GPU: _cpu_prelude}
 # Extra job-log header lines; NVIDIA's header predates these and stays unchanged.
 _VENDOR_LOG_PROBES = {
+    config.NO_GPU: """  echo "gpu_vendor: none"
+  echo "backend: $PYRITE_MC_BACKEND"
+""",
     "amd": """  echo "gpu_vendor: amd"
   echo "backend: $PYRITE_MC_BACKEND"
   if command -v rocminfo >/dev/null 2>&1; then
@@ -299,6 +307,8 @@ def _slurm_batch_script(
     log_probe = _VENDOR_LOG_PROBES.get(vendor, "")
     if vendor == "amd" and config.remote_env_transfer() == "pack":
         log_probe = '  echo "gpu_vendor: amd"\n  echo "backend: $PYRITE_MC_BACKEND"\n'
+    gres = config.slurm_gres()
+    gres_line = f"#SBATCH --gres={gres}\n" if gres else ""
     return f"""#!/usr/bin/env bash
 #SBATCH --job-name={job_name}
 #SBATCH --partition={partition}
@@ -306,8 +316,7 @@ def _slurm_batch_script(
 #SBATCH --ntasks-per-node={config.SLURM_GPUS}
 #SBATCH --cpus-per-task={cpus_per_task}
 {f"#SBATCH --mem-per-cpu={mem_per_cpu}" if mem_per_cpu else ""}
-#SBATCH --gres={config.slurm_gres()}
-#SBATCH --time={time_limit}
+{gres_line}#SBATCH --time={time_limit}
 {signal_line}#SBATCH --output={sbatch_jobdir}/slurm-%j.out
 #SBATCH --error={sbatch_jobdir}/slurm-%j.err
 
@@ -369,7 +378,7 @@ echo "running $(date -Is)" > "$JOBDIR/state"
 {{
   echo "===== SLURM job ${{SLURM_JOB_ID:-unknown}} ====="
   echo "host: $(hostname)"
-  echo "gpus: {config.SLURM_GPUS}"
+  echo "gpus: {0 if vendor == config.NO_GPU else config.SLURM_GPUS}"
   echo "partition: {partition}"
 {log_probe}  echo "started: $(date -Is)"
 }} >> "$JOBDIR/log"

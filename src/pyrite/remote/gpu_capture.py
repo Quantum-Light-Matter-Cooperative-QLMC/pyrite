@@ -90,6 +90,7 @@ def start_gpu_capture(
     dry_run: bool = False,
 ) -> str:
     """Submit one capture job; return its job id (preview only with ``dry_run``)."""
+    config.require_gpu_target("gpu capture")
     if config.remote_gpu_vendor() != "nvidia":
         raise SystemExit("gpu capture requires an NVIDIA target (remote.gpu_vendor=nvidia)")
     if time_limit_minutes < 1:

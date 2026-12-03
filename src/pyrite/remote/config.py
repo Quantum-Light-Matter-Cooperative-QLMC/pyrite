@@ -386,8 +386,8 @@ _SLURM_SETTINGS = {
     # key: (environment name, value pattern, what a valid value looks like)
     "remote.gpu_vendor": (
         "PYRITE_REMOTE_GPU_VENDOR",
-        re.compile(r"nvidia|amd|intel"),
-        "nvidia, amd, or intel",
+        re.compile(r"nvidia|amd|intel|none"),
+        "nvidia, amd, intel, or none (CPU-only: no GPU is requested)",
     ),
     "remote.partition": (
         "PYRITE_REMOTE_PARTITION",
@@ -456,6 +456,9 @@ _SLURM_SETTINGS = {
         "a command prefix such as 'srun --time=00:30:00 --mem=8G', or empty",
     ),
 }
+# ``remote.gpu_vendor`` value for a CPU-only target: no GPU gres, CPU backend, ``runtime-cpu``.
+NO_GPU = "none"
+CPU_ENVIRONMENT = "runtime-cpu"
 # ``remote.nodelist`` value meaning "let SLURM pick any node in the partition".
 NODELIST_ANY = "any"
 
@@ -516,8 +519,42 @@ def slurm_nodelist() -> str | None:
 
 
 def slurm_gres() -> str:
-    """Return validated SLURM generic-resource request (``remote.gres``)."""
-    return _slurm_setting("remote.gres", SLURM_GRES)
+    """Return validated SLURM generic-resource request (``remote.gres``).
+
+    A CPU-only target (``gpu_vendor = "none"``) requests no GPU: the built-in
+    ``gpu:1`` default is dropped, and an explicit GPU request is an error.
+    """
+    if remote_gpu_vendor() != NO_GPU:
+        return _slurm_setting("remote.gres", SLURM_GRES)
+    if _selected_target() is None:
+        from ..console import config as cli_config
+
+        if cli_config.resolve("remote.gres", SLURM_GRES).source == "built-in default":
+            return ""
+    try:
+        return cpu_only_gres(_slurm_setting("remote.gres", SLURM_GRES))
+    except ValueError as exc:
+        raise SystemExit(f"invalid remote.gres: {exc}") from exc
+
+
+def cpu_only_gres(gres: str) -> str:
+    """Return the non-GPU items of GRES; refuse a GPU request on a CPU-only target."""
+    items = [item for item in gres.split(",") if item]
+    gpu = [item for item in items if item.split(":", 1)[0] == "gpu"]
+    if any(item.rsplit(":", 1)[-1] != "0" for item in gpu):
+        raise ValueError(
+            f"gres {gres!r} requests a GPU but gpu_vendor is none (a CPU-only target); "
+            "set gpu_vendor to nvidia, amd, or intel, or clear gres"
+        )
+    return ",".join(item for item in items if item not in gpu)
+
+
+def require_gpu_target(feature: str) -> None:
+    """Raise a usage error when the selected target has no GPU (``gpu_vendor = "none"``)."""
+    if remote_gpu_vendor() == NO_GPU:
+        import click
+
+        raise click.UsageError(f"{feature} needs a GPU, but this target has none (gpu_vendor=none)")
 
 
 def slurm_account() -> str | None:
@@ -829,8 +866,13 @@ def parse_environment(value: str) -> str:
 
 
 def remote_environment() -> str:
-    """pixi environment jobs install and run: the target's ``environment``, else its GPU vendor's."""
-    return parse_environment(_target_field("environment", "")) or remote_gpu_vendor()
+    """pixi environment jobs install and run: the target's ``environment``, else its GPU vendor's.
+
+    A CPU-only target (``gpu_vendor = "none"``) defaults to ``runtime-cpu``.
+    """
+    vendor = remote_gpu_vendor()
+    default = CPU_ENVIRONMENT if vendor == NO_GPU else vendor
+    return parse_environment(_target_field("environment", "")) or default
 
 
 def shell_remote_env_python() -> str:
@@ -902,7 +944,8 @@ class RemoteTarget:
     gpu_vendor: str = "nvidia"
     partition: str = "gpu"
     nodelist: str = "any"
-    gres: str = "gpu:1"
+    # Empty means the vendor default: ``gpu:1``, or no GPU request for ``none``.
+    gres: str = ""
     description: str = ""
     name: str | None = None
     # Optional site policy; empty omits the directive (appended for positional compatibility).
@@ -920,7 +963,7 @@ class RemoteTarget:
     # Additional ``#SBATCH`` long options; options PyRITE owns are rejected.
     sbatch_extra: str = ""
     # pixi environment each job installs and runs in; empty uses the GPU
-    # vendor's environment (``nvidia``/``amd``/``intel``).
+    # vendor's environment (``nvidia``/``amd``/``intel``), or ``runtime-cpu`` for ``none``.
     environment: str = ""
     env_transfer: str = "install"
 
@@ -969,7 +1012,6 @@ class RemoteTarget:
             "gpu_vendor",
             "partition",
             "nodelist",
-            "gres",
             "account",
             "constraint",
             "max_time",
@@ -983,3 +1025,10 @@ class RemoteTarget:
             object.__setattr__(
                 self, field, validate_slurm_setting(f"remote.{field}", getattr(self, field))
             )
+        # An unset gres follows the vendor: one GPU, or none for a CPU-only target.
+        gres = self.gres
+        if self.gpu_vendor == NO_GPU:
+            gres = cpu_only_gres(validate_slurm_setting("remote.gres", gres)) if gres else ""
+        else:
+            gres = validate_slurm_setting("remote.gres", gres or "gpu:1")
+        object.__setattr__(self, "gres", gres)

@@ -467,10 +467,12 @@ Options:
   --host TEXT           SSH alias of the SLURM login node.
   --remote-dir TEXT     Checkout directory on the host (absolute or ~/path).
   --pixi TEXT           pixi executable on the host (default ~/.pixi/bin/pixi).
-  --gpu-vendor TEXT     nvidia or amd.
+  --gpu-vendor TEXT     nvidia, amd, intel, or none (CPU-only: no GPU gres, runtime-cpu
+                        environment).
   --partition TEXT      SLURM partition.
   --nodelist TEXT       SLURM node list, or 'any'.
-  --gres TEXT           SLURM gres request, e.g. gpu:1.
+  --gres TEXT           SLURM gres request, e.g. gpu:1 (default); omitted for gpu_vendor
+                        none, which refuses a GPU request.
   --account TEXT        SLURM account to charge; empty uses the site default.
   --qos TEXT            SLURM quality of service, e.g. highp; empty uses the site
                         default.
@@ -494,7 +496,7 @@ Options:
                         downloads go there. Empty uses --host.
   --environment TEXT    pixi environment every job installs (pixi install --locked) and
                         runs in, e.g. svml; empty uses the GPU vendor's (nvidia, amd or
-                        intel).
+                        intel), or runtime-cpu for gpu_vendor none.
   --env-transfer TEXT   Environment provisioning: install (default) or pack (offline
                         compute nodes).
   --description TEXT    Free-text note shown by list.
@@ -512,10 +514,12 @@ Options:
   --host TEXT           SSH alias of the SLURM login node.
   --remote-dir TEXT     Checkout directory on the host (absolute or ~/path).
   --pixi TEXT           pixi executable on the host (default ~/.pixi/bin/pixi).
-  --gpu-vendor TEXT     nvidia or amd.
+  --gpu-vendor TEXT     nvidia, amd, intel, or none (CPU-only: no GPU gres, runtime-cpu
+                        environment).
   --partition TEXT      SLURM partition.
   --nodelist TEXT       SLURM node list, or 'any'.
-  --gres TEXT           SLURM gres request, e.g. gpu:1.
+  --gres TEXT           SLURM gres request, e.g. gpu:1 (default); omitted for gpu_vendor
+                        none, which refuses a GPU request.
   --account TEXT        SLURM account to charge; empty uses the site default.
   --qos TEXT            SLURM quality of service, e.g. highp; empty uses the site
                         default.
@@ -539,7 +543,7 @@ Options:
                         downloads go there. Empty uses --host.
   --environment TEXT    pixi environment every job installs (pixi install --locked) and
                         runs in, e.g. svml; empty uses the GPU vendor's (nvidia, amd or
-                        intel).
+                        intel), or runtime-cpu for gpu_vendor none.
   --env-transfer TEXT   Environment provisioning: install (default) or pack (offline
                         compute nodes).
   --description TEXT    Free-text note shown by list.

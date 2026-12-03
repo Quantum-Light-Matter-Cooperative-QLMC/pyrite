@@ -146,6 +146,7 @@ class _ProfilingModes:
 
 
 def _validate_nsys_allocation(*, chunked, repetitions, single_process, materials):
+    config.require_gpu_target("nsys")
     if chunked:
         raise SystemExit("nsys requires a monolithic allocation")
     if repetitions != 1:
