@@ -46,7 +46,7 @@ Each arm and order ran one warm batch, a parity batch, six timed batches and a
 second parity batch. A batch is 16 cases of 1,024 histories or 8 cases of
 40,000 histories. Timed batches digested every spectrum; parity batches also
 digested every transport payload at receipt. Payload digests were left out of
-the timed batches because hashing 176 MB per case would have dominated the
+the timed batches because hashing about 190 MiB of payload per case would have dominated the
 handoff. Wall time for a pair is first start to last finish.
 
 | Job | Allocation | Revision | Content |
@@ -204,8 +204,8 @@ At 40,000 histories, with a 4-shard failing pipeline and a 16-shard peer:
 - Every case delivered before or after a failure matched its reference digest.
   Missing cases: 3 of 4 in each failing batch; in `pair-proc`, also 2 of the
   peer's running batch, all 4 of its next one, and the failing pipeline's later
-  batch, which could not run. Every failed batch that reported left no producer
-  work outstanding.
+  batch, which could not run. Every failed batch that reported drained its
+  submitted transports before reporting.
 - Under `pair-local` the charge stayed within the cap (3.998 of 4 GiB while
   held).
 - At 1,024 histories with a 1-shard failing pipeline and a 2-shard peer

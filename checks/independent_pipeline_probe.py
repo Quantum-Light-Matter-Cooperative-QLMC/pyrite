@@ -260,6 +260,7 @@ class Feed:
         self.pin = inherited_pin()
         self.records = {}
         self.futures = []
+        self.outstanding = 0
         self.payload_digests = None
         self.wire = False
         if handoff == "thread":
@@ -277,7 +278,9 @@ class Feed:
 
     def __exit__(self, *_):
         # The pool outlives the batch, but a failed batch still drains its
-        # submitted transports, as production's executor shutdown does.
+        # submitted transports, as production's executor shutdown does. The
+        # outer futures resolve only after their done callback has finished.
+        self.outstanding = sum(not f.done() for f in self.futures)
         cf.wait(self.futures)
         return False
 
@@ -300,22 +303,26 @@ class Feed:
             if (error := future.exception()) is not None:
                 outer.set_exception(error)
                 return
-            payload, meta = future.result()
-            record.update(
-                transport_start=meta["start"],
-                transport_end=meta["end"],
-                received=received,
-                payload_bytes=array_bytes(payload),
-            )
-            if self.payload_digests is not None:
-                self.payload_digests[int(case.get("seed"))] = digest(payload)
-            if self.wire:
-                from multiprocessing.reduction import ForkingPickler
+            try:
+                payload, meta = future.result()
+                record.update(
+                    transport_start=meta["start"],
+                    transport_end=meta["end"],
+                    received=received,
+                    payload_bytes=array_bytes(payload),
+                )
+                if self.payload_digests is not None:
+                    self.payload_digests[int(case.get("seed"))] = digest(payload)
+                if self.wire:
+                    from multiprocessing.reduction import ForkingPickler
 
-                record["wire_bytes"] = len(ForkingPickler.dumps(payload))
+                    record["wire_bytes"] = len(ForkingPickler.dumps(payload))
+            except Exception as exc:  # concurrent.futures would only log it
+                outer.set_exception(exc)
+                return
             outer.set_result(payload)
 
-        self.futures.append(inner)
+        self.futures.append(outer)
         inner.add_done_callback(done)
         return outer
 
@@ -440,6 +447,9 @@ class Pipeline:
             "end": end,
             "error": error,
             "submitted": len(self.feed.records),
+            # Transports still running when the loop left the executor; the
+            # executor then drained them before this report.
+            "outstanding_at_exit": self.feed.outstanding,
             "undrained": sum(not f.done() for f in self.feed.futures),
             "delivered": len(delivered),
             "cases": count,
@@ -593,6 +603,17 @@ class Child:
             raise RuntimeError(f"expected {event}, got {row['event']}")
         return row
 
+    def abort(self):
+        """Stop the child; SIGTERM lets ``srun`` end its step and release shards."""
+        if self.process.poll() is None:
+            self.process.terminate()
+            try:
+                self.process.wait(timeout=60)
+            except subprocess.TimeoutExpired:
+                self.process.kill()
+                self.process.wait()
+        self.log.close()
+
     def close(self):
         if self.process.poll() is None:
             self.command(cmd="exit")
@@ -610,6 +631,8 @@ class Sampler:
         cards = sorted(Path("/sys/class/drm").glob("card[0-9]*/device"))
         self.card = next((c for c in cards if (c / "gpu_busy_percent").exists()), None)
         cg = cgroup_dir()
+        if cg is None:
+            raise SystemExit("needs a cgroup v2 hierarchy (no 0:: line in /proc/self/cgroup)")
         # The job cgroup holds every step; fall back to this process's own.
         self.cgroup = next((p for p in [cg, *cg.parents] if p.name.startswith("job_")), cg)
 
@@ -847,9 +870,15 @@ def run_arm(args, arm, shards, workdir, tag, sampler, parity):
                 rows = together(children, "batch", cmd="batch", parity=is_parity)
             parity.check(rows, f"{tag}/{arm}")
             for row in rows:
-                if row["error"] or row["undrained"] or row["delivered"] != row["cases"]:
+                if (
+                    row["error"]
+                    or row["undrained"]
+                    or row["outstanding_at_exit"]
+                    or row["delivered"] != row["cases"]
+                ):
                     raise RuntimeError(
                         f"{arm}: {row['delivered']}/{row['cases']} delivered, "
+                        f"{row['outstanding_at_exit']} outstanding at exit, "
                         f"{row['undrained']} undrained, error={row['error']}"
                     )
             out = summarise(rows)
@@ -863,7 +892,7 @@ def run_arm(args, arm, shards, workdir, tag, sampler, parity):
         report["parity"].append(batch(True))
     except BaseException:
         for child in children:
-            child.process.kill()
+            child.abort()
         raise
     report["exit_codes"] = [child.close() for child in children]
     report["after_exit"] = sampler.baseline()
@@ -883,10 +912,13 @@ def bench(args):
     arms = args.arms.split(",")
     if shards and any(ARMS[a][0] != 2 for a in arms):
         raise SystemExit("--shards applies to the pair arms")
+    orders = args.orders.split(",")
+    if bad := set(orders) - {"forward", "reverse"}:
+        raise SystemExit(f"--orders takes forward and reverse, not {sorted(bad)}")
     report = environment(args)
     report["parity_all"] = args.parity_all
     report["runs"] = []
-    for order in args.orders.split(","):
+    for order in orders:
         for arm in arms if order == "forward" else arms[::-1]:
             tag = f"{order}"
             run = run_arm(args, arm, shards, workdir, tag, sampler, parity)
@@ -908,12 +940,17 @@ def _ask(child, event, **command):
     try:
         child.command(**command)
         return child.expect(event, timeout=300)
-    except (OSError, RuntimeError, queue.Empty) as error:
+    except queue.Empty as error:
+        # Its late reply would answer the next request: stop the child, so
+        # later requests see it exited.
+        child.process.kill()
+        return {"event": event, "error": f"{type(error).__name__}: {error}"}
+    except (OSError, RuntimeError) as error:
         return {"event": event, "error": f"{type(error).__name__}: {error}"}
 
 
 def _brief(row):
-    keys = ("start", "end", "delivered", "cases", "error", "undrained")
+    keys = ("start", "end", "delivered", "cases", "error", "outstanding_at_exit", "undrained")
     return {k: row.get(k) for k in keys}
 
 
@@ -969,14 +1006,14 @@ def overbudget(args):
             try:
                 report["exit_codes"].append(child.close())
             except (OSError, RuntimeError, queue.Empty, subprocess.TimeoutExpired) as error:
-                child.process.kill()
+                child.abort()
                 report["exit_codes"].append(f"{type(error).__name__}: {error}")
     except BaseException as error:
         report["driver_error"] = f"{type(error).__name__}: {error}"
         report["parity_mismatches"] = parity.mismatches
         out.write_text(json.dumps(report, default=float))
         for child in children:
-            child.process.kill()
+            child.abort()
         raise
     report["after_exit"] = sampler.baseline()
     report["parity_checked"] = parity.checked
@@ -989,6 +1026,8 @@ def overbudget(args):
         f"exit={report['exit_codes']} mismatches={len(parity.mismatches)}",
         flush=True,
     )
+    if parity.mismatches:
+        raise SystemExit(f"digest mismatches: {parity.mismatches[:5]}")
 
 
 def environment(args):
