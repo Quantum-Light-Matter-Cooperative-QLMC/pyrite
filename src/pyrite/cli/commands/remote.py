@@ -40,6 +40,7 @@ from ._remote_actions import (
     _cli_sync,
     _ensure_utf8_stdio,
     _performance_profile_name,
+    _performance_revision,
     _profile_selected_materials,
     _selected_materials,  # noqa: F401 - compatibility export
     remote_check,  # noqa: F401 - compatibility export
@@ -738,12 +739,24 @@ def performance_list_command():
 
 @performance_command.command(
     "pull",
-    help="Fetch one profile's NDJSON, Nsight, CPU-profile, and py-spy artifacts.",
+    help=(
+        "Fetch one profile's artifacts from the base checkout and pinned deployments.\n\n"
+        "Pulls NDJSON, Nsight, GPU-capture, CPU-profile, and py-spy files. Base files "
+        "land under PROFILE/JOB/, deployment files under PROFILE/SHA12/JOB/."
+    ),
 )
 @click.argument("profile", callback=_performance_profile_name, metavar="PERFORMANCE_PROFILE")
+@click.option(
+    "--revision",
+    callback=_performance_revision,
+    metavar="SHA",
+    help="Pull only this pinned deployment (12+ hex digits of its revision), or 'base'.",
+)
 @_verbose_option
-def performance_pull_command(profile, ssh_verbose):
-    return _invoke_action(_cli_profile_pull, profile=profile, ssh_verbose=ssh_verbose)
+def performance_pull_command(profile, revision, ssh_verbose):
+    return _invoke_action(
+        _cli_profile_pull, profile=profile, revision=revision, ssh_verbose=ssh_verbose
+    )
 
 
 @performance_command.command(

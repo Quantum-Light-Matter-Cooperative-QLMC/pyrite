@@ -65,7 +65,7 @@ def test_remote_performance_commands_dispatch(monkeypatch):
     monkeypatch.setattr(
         lifecycle,
         "pull_performance_profile",
-        lambda profile: calls.append(("pull", profile)),
+        lambda profile, revision=None: calls.append(("pull", profile, revision)),
     )
     monkeypatch.setattr(
         lifecycle,
@@ -79,7 +79,7 @@ def test_remote_performance_commands_dispatch(monkeypatch):
 
     assert calls == [
         ("list",),
-        ("pull", "baseline"),
+        ("pull", "baseline", None),
         ("prune", ["baseline"], {"all_profiles": False, "yes": True}),
     ]
 
@@ -189,7 +189,7 @@ def test_combined_cpu_failure_pulls_retained_primary_performance_artifacts(monke
     monkeypatch.setattr(
         lifecycle,
         "pull_performance_profile",
-        lambda profile: pulled.append(profile),
+        lambda profile, revision=None: pulled.append(profile),
     )
 
     result = invoke(remote_cli.start_command, ["standard", "-m", "hopg", "--cpu"])
@@ -219,7 +219,7 @@ def test_run_perf_flags_and_level9_reach_workflow(monkeypatch):
     monkeypatch.setattr(
         lifecycle,
         "pull_performance_profile",
-        lambda profile: performance_pulled.append(profile),
+        lambda profile, revision=None: performance_pulled.append(profile),
     )
     monkeypatch.setattr(
         lifecycle,
@@ -707,3 +707,13 @@ def test_pull_material_option_rejects_material_outside_profile(monkeypatch):
 
     assert result.exit_code == 2
     assert "profile 'sub_100keV' does not include hbn" in result.stderr
+
+
+def test_performance_pull_exits_zero_when_artifacts_are_pulled(monkeypatch, tmp_path):
+    """The console script exits with main()'s value; a returned path list meant exit 1."""
+    from pyrite.cli import main
+
+    pulled = [tmp_path / "job" / "baseline.ndjson"]
+    monkeypatch.setattr(lifecycle, "pull_performance_profile", lambda *a, **k: pulled)
+
+    assert not main(["remote", "performance", "pull", "baseline"])

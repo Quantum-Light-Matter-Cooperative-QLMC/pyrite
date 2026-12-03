@@ -362,7 +362,7 @@ def test_run_perf_reps_attach_but_skip_checkpoint_pull(monkeypatch, capsys):
     monkeypatch.setattr(lifecycle, "start_queue", lambda _mats, **_kwargs: "j")
     monkeypatch.setattr(viewer, "attach", lambda _jobid: True)
     monkeypatch.setattr(state, "_job_succeeded", lambda _jobid: True)
-    monkeypatch.setattr(lifecycle, "pull_performance_profile", lambda _profile: None)
+    monkeypatch.setattr(lifecycle, "pull_performance_profile", lambda _profile, revision=None: None)
     monkeypatch.setattr(
         state,
         "_completed_materials",

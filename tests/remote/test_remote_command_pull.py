@@ -28,7 +28,7 @@ def test_pull_performance_profile_fetches_each_matching_job(monkeypatch, tmp_pat
     monkeypatch.setattr(
         transport,
         "_ssh_capture",
-        lambda _command: "job-1\thopg.ndjson\njob-2\tmos2.ndjson\n",
+        lambda _command: "base\tjob-1\thopg.ndjson\nbase\tjob-2\tmos2.ndjson\n",
     )
     remote_commands = []
 
@@ -54,13 +54,13 @@ def test_pull_performance_profile_fetches_nsys_artifacts(monkeypatch, tmp_path):
         transport,
         "_ssh_capture",
         lambda _command: (
-            "job-3\tmos2.ndjson\n"
-            "job-3\tmos2.nsys-rep\n"
-            "job-3\tmos2.sqlite\n"
-            "job-3\tmos2.nsys-stats.txt\n"
-            "job-3\tmos2.cpu.prof\n"
-            "job-3\tmos2.cpu.txt\n"
-            "job-3\tunsafe.report\n"
+            "base\tjob-3\tmos2.ndjson\n"
+            "base\tjob-3\tmos2.nsys-rep\n"
+            "base\tjob-3\tmos2.sqlite\n"
+            "base\tjob-3\tmos2.nsys-stats.txt\n"
+            "base\tjob-3\tmos2.cpu.prof\n"
+            "base\tjob-3\tmos2.cpu.txt\n"
+            "base\tjob-3\tunsafe.report\n"
         ),
     )
 

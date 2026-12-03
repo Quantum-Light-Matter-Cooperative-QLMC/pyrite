@@ -5,6 +5,7 @@ import hashlib
 import json
 import math
 import os
+import re
 import statistics
 from collections import defaultdict
 from datetime import datetime
@@ -15,6 +16,8 @@ from ..console.outputs import output_dir
 from .performance_profile import PROFILE_SCHEMA
 
 TERMINAL_EVENTS = {"done", "paused", "failed"}
+# ``remote performance pull`` nests deployment artifacts under SHA12/JOB/.
+_DEPLOYMENT_DIR_RE = re.compile(r"[0-9a-f]{12}")
 RATE_COUNTERS = {
     "case_rate": "completed_new_cases",
     "cost_rate": "done_cost",
@@ -128,9 +131,32 @@ def _timestamp(value: Any) -> datetime:
     return datetime.fromisoformat(value)
 
 
-def _job_name(profile_root: Path, source: Path) -> str:
-    relative = source.relative_to(profile_root)
-    return relative.parts[0] if len(relative.parts) > 1 else "local"
+def _revision_and_job(profile_root: Path, source: Path) -> tuple[str, str]:
+    parts = source.relative_to(profile_root).parts
+    if len(parts) > 2 and _DEPLOYMENT_DIR_RE.fullmatch(parts[0]):
+        return parts[0], parts[1]
+    return "base", parts[0] if len(parts) > 1 else "local"
+
+
+def _drop_flat_copies(profile_root: Path, paths: list[Path]) -> list[Path]:
+    """Drop flat JOB/ files that are byte-identical to a SHA12/JOB/ file.
+
+    Older pulls wrote deployment artifacts to the flat layout, so a later pull
+    leaves both copies of one session.
+    """
+
+    def identity(path: Path) -> tuple[str, str, str]:
+        job = _revision_and_job(profile_root, path)[1]
+        return job, path.name, hashlib.sha256(path.read_bytes()).hexdigest()
+
+    deployed = {
+        identity(path) for path in paths if _revision_and_job(profile_root, path)[0] != "base"
+    }
+    return [
+        path
+        for path in paths
+        if _revision_and_job(profile_root, path)[0] != "base" or identity(path) not in deployed
+    ]
 
 
 def _safe_component(value: str, *, limit: int = 48) -> str:
@@ -154,7 +180,7 @@ def _load_sessions(profile_root: Path, profile: str):
     )
     if not paths:
         raise PerformanceAnalysisError(f"no NDJSON logs found under {profile_root}")
-    for path in paths:
+    for path in _drop_flat_copies(profile_root, paths):
         for line_number, line in enumerate(path.read_text(encoding="utf-8").splitlines(), 1):
             try:
                 record = json.loads(line)
@@ -176,7 +202,7 @@ def _load_sessions(profile_root: Path, profile: str):
                 raise PerformanceAnalysisError(
                     f"{path}:{line_number}: material and session_id must be strings"
                 )
-            key = (_job_name(profile_root, path), material, session_id)
+            key = (_revision_and_job(profile_root, path)[1], material, session_id)
             if key in sources and sources[key] != path:
                 raise PerformanceAnalysisError(
                     f"session {session_id!r} appears in both {sources[key]} and {path}"
@@ -418,6 +444,15 @@ def _format_metric(row: dict[str, Any], key: str) -> str:
     return "-" if value is None else f"{value:.3g}"
 
 
+def _revision_summary(
+    rows: list[dict[str, Any]], successful: list[dict[str, Any]]
+) -> tuple[str, list[str]]:
+    """Code-revision listing and the pooling warning for sessions from several revisions."""
+    listing = ", ".join(sorted({str(row["revision"]) for row in rows})) or "unavailable"
+    pooled = len({row["revision"] for row in successful}) > 1
+    return listing, (["multiple code revisions; do not pool these sessions"] if pooled else [])
+
+
 def _write_summary(path: Path, profile: str, rows: list[dict[str, Any]]) -> None:
     successful = [row for row in rows if row["successful"]]
     classifications = [_classification(row) for row in successful]
@@ -442,7 +477,7 @@ def _write_summary(path: Path, profile: str, rows: list[dict[str, Any]]) -> None
         for row in successful
     }
     cache_states = {bool((_number(row.get("cached_cases")) or 0) > 0) for row in successful}
-    comparison_issues = []
+    revisions, comparison_issues = _revision_summary(rows, successful)
     if len(parameter_hashes) > 1:
         comparison_issues.append("multiple parameter SHA values; do not pool these sessions")
     if len(topologies) > 1:
@@ -460,6 +495,7 @@ def _write_summary(path: Path, profile: str, rows: list[dict[str, Any]]) -> None
         f"- Materials: {', '.join(materials) or 'none'}",
         f"- Sessions: {len(rows)} ({len(successful)} valid successful)",
         f"- Parameter SHA values: {', '.join(parameter_hashes) or 'unavailable'}",
+        f"- Code revisions: {revisions}",
         "- Warm-up rule: first `effective_workers` newly completed cases",
         "",
         "## Comparison checks",
@@ -641,9 +677,9 @@ def analyze_performance_profile(
         warnings = _validate_records(records, source)
         rows = _interval_rows(profile, job, material, session_id, source, records, sample_period)
         interval_rows.extend(rows)
-        session_rows.append(
-            _session_row(profile, job, material, session_id, source, records, warnings)
-        )
+        row = _session_row(profile, job, material, session_id, source, records, warnings)
+        row["revision"] = _revision_and_job(profile_root, source)[0]
+        session_rows.append(row)
         _plot_timeline(
             timeline_root
             / (

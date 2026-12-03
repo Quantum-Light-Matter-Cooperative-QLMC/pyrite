@@ -85,7 +85,7 @@ Options:
 
 Commands:
   list  List remote performance artifact directories.
-  pull  Fetch one profile's NDJSON, Nsight, CPU-profile, and py-spy artifacts.
+  pull  Fetch one profile's artifacts from the base checkout and pinned deployments.
   rm    Delete selected terminal-job performance artifacts; preview by default.
 ```
 
@@ -106,12 +106,17 @@ Options:
 ```text
 Usage: pyrite remote performance pull [OPTIONS] PERFORMANCE_PROFILE
 
-  Fetch one profile's NDJSON, Nsight, CPU-profile, and py-spy artifacts.
+  Fetch one profile's artifacts from the base checkout and pinned deployments.
+
+  Pulls NDJSON, Nsight, GPU-capture, CPU-profile, and py-spy files. Base files land
+  under PROFILE/JOB/, deployment files under PROFILE/SHA12/JOB/.
 
 Options:
-  -v, --verbose  Print raw ssh/scp/rsync commands instead of a status line.
-  --target NAME  Use named remote compute target NAME.
-  -h, --help     Show this message and exit.
+  --revision SHA  Pull only this pinned deployment (12+ hex digits of its revision), or
+                  'base'.
+  -v, --verbose   Print raw ssh/scp/rsync commands instead of a status line.
+  --target NAME   Use named remote compute target NAME.
+  -h, --help      Show this message and exit.
 ```
 
 ## `pyrite remote performance rm`
