@@ -24,7 +24,9 @@ P0_ARMS = {
     "p0_depth": {"p0_attenuation": True},
     "p0_inv_t": {"p0_inv_t": True},
 }
-# The FP32 DDCS arms (p0_storage, p0_chain, p0_all) were removed in #1635.
+# The FP32 DDCS arms (p0_storage, p0_chain, p0_all) were removed in #1635. Since
+# #1633 the reciprocal production route includes incident reciprocals, so
+# p0_inv_t matches p0_control unless the trial passes reciprocal=False.
 
 
 _DEPTH_INV = {"p0_attenuation": True, "p0_inv_t": True}

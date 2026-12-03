@@ -170,8 +170,8 @@ the `--nsys` routes above already set `PYRITE_MC_NSYS=1`, which does the same.
 
 `ordered_bincount.device_sum` and `ordered_bincount.host_sum` mark the shared
 ordered reducer. A comparison harness prefixes every range with its arm via
-`phase_arm("ref")` or `phase_arm("cand", "p0_all")`, giving names such as
-`cand.p0_all/brems.fused_kernel`; `RANGE_NAME` is the grammar. For device time
+`phase_arm("ref")` or `phase_arm("cand", "p0_depth_inv")`, giving names such as
+`cand.p0_depth_inv/brems.fused_kernel`; `RANGE_NAME` is the grammar. For device time
 without Nsight, wrap a warmed score in `phase_timing()`, run the harness's
 usual end-of-score synchronization, then call `recorder.resolve()`: each range
 reports GPU ms from an event pair on the launching stream and CPU submission

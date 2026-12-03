@@ -409,10 +409,11 @@ def test_gpu_row_invariants(plasma):
     )
     # The cutoff is exact; the rest differ from the former per-cell forms by rounding.
     np.testing.assert_array_equal(tm, np.maximum(t * 1000.0, 1e-30))
-    np.testing.assert_allclose(inv_tm, 1.0 / tm, rtol=1e-15, atol=0)
-    scale = (1.0 + t * 1000.0 / 510998.95) * plasma
-    np.testing.assert_allclose(s2, scale * scale, rtol=1e-15, atol=0)
-    np.testing.assert_allclose(track, density * 1e24 * (length * 1e-8), rtol=1e-15, atol=0)
+    np.testing.assert_allclose(inv_tm, 1.0 / tm, rtol=4e-15, atol=0)
+    # Same constant form as the kernel; the tolerance allows FMA contraction.
+    scale = (1.0 + t * (1.0 / 510.99895)) * plasma
+    np.testing.assert_allclose(s2, scale * scale, rtol=4e-15, atol=0)
+    np.testing.assert_allclose(track, density * 1e24 * (length * 1e-8), rtol=4e-15, atol=0)
 
 
 @pytest.mark.parametrize(

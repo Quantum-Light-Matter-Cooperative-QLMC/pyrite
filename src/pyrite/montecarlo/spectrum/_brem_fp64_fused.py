@@ -667,10 +667,10 @@ def _launch_tile(xp, table, rows, photons, out, density, plasma, band, first, st
     if band is None:
         parts, count = stats["node_split"], int(grid.size)
         partial = xp.empty(parts * count if parts > 1 else 1, dtype=xp.float64)
-        rows = row_invariants(xp, energy, length, plasma, density)
+        invariants = row_invariants(xp, energy, length, plasma, density)
         with phase("brems.fused_kernel", kernel="fp64_spectrum"):
             _scoring_kernel(xp, "fp64_spectrum", stats)(
-                (count, parts), (threads,), (*args, partial, np.int32(parts), *extra, *rows),
+                (count, parts), (threads,), (*args, partial, np.int32(parts), *extra, *invariants),
                 shared_mem=threads * 8,
             )  # fmt: skip
     else:
@@ -751,6 +751,8 @@ def _launch_share_pair(xp, table, extra_ddcs, rows, photons, out, density, plasm
         return xp.ascontiguousarray(value, dtype=xp.float64)
 
     values = xp.empty(4 * cells, dtype=xp.float64)
+    # Outside the scoring-kernel phase, as in _launch_tile and the P0 route.
+    invariants = row_invariants(xp, energy, length, plasma, density)
     with phase("brems.row_tile.angular_gather", kernel="gather_share_pair"):
         _kernel(xp, "gather_share_pair")(
             ((cells + _THREADS - 1) // _THREADS,), (_THREADS,),
@@ -766,8 +768,7 @@ def _launch_share_pair(xp, table, extra_ddcs, rows, photons, out, density, plasm
              fraction, table.top_reduced_energy[row], table.top_reduced_energy[row + 1],
              nominal, out, np.int64(row_count), np.int32(grid.size),
              np.int32(start.shape[1]), np.int32(node_count), np.float64(table.table.atomic_number),
-             np.float64(density), np.float64(plasma), inv_dx, node_scale,
-             *row_invariants(xp, energy, length, plasma, density)),
+             np.float64(density), np.float64(plasma), inv_dx, node_scale, *invariants),
         )  # fmt: skip
 
 
