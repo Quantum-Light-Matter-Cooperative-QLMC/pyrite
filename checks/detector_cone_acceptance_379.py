@@ -18,7 +18,8 @@ Modes:
   (``--analog-ne``) it reports the FOM gain ``CV2_ref t_analog / (CV2_split t_split)``
   per primary as a historical-reference projection. With ``--analog-adaptive``
   it also runs the analog arm to the same target and reports the measured
-  time-to-target ratio only if both arms pass their precision guards.
+  time-to-target ratio only if both arms pass their precision guards and, when
+  measuring CXR, their post-scoring line-yield audits.
 * ``fixed``: analog and split full runs at a fixed N on each seed, arm order
   alternating by seed. Integrated line, brem and characteristic yields per arm
   and seed; per-observable split/analog ratio and a seed-level z (SE from the
@@ -125,7 +126,7 @@ def run_one(case, transport_core="auto", *, spectra_path=None):
     started = time.perf_counter()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        out = run_case(case, transport_core=transport_core)
+        out = run_case(case, record_timing=True, transport_core=transport_core)
         BACKEND.synchronize()
     wall = time.perf_counter() - started
     records = {
@@ -137,6 +138,11 @@ def run_one(case, transport_core="auto", *, spectra_path=None):
         "wall_s": wall,
         "backend": BACKEND.name,
         "device": BACKEND.device.name,
+        "phase_s": {
+            phase: float(out[key])
+            for phase in ("transport", "spectrum")
+            if (key := f"_t_{phase}") in out
+        },
         "grids": {
             key: {"points": grid.size, "min_eV": float(grid[0]), "max_eV": float(grid[-1])}
             for key in ("E_grid", "E_grid_brem")
@@ -205,16 +211,9 @@ def adaptive(args, report, save):
             analog_core,
             spectra_path=spectra_path(args, seed, "analog-adaptive"),
         )
-        analog, _ = _line(report["analog_adaptive"])
-        split, _ = _line(report["split"])
         if all(
-            arm.get("statistics_limited") is False
-            and all(
-                arm.get("statistics", {}).get(name, {}).get("relative_se", math.inf)
-                <= args.target_rse
-                for name in args.observables
-            )
-            for arm in (analog, split)
+            reaches_target(report[arm], args.observables, args.target_rse)
+            for arm in ("split", "analog_adaptive")
         ):
             report["summary"]["measured_time_to_target_ratio"] = (
                 report["analog_adaptive"]["wall_s"] / report["split"]["wall_s"]
@@ -226,6 +225,25 @@ def _line(row):
     return sampling, sampling.get("statistics", {}).get("cxr", {})
 
 
+def line_audit(row):
+    records = row["records"]
+    grid = records.get("line_grid_resolved", records.get("line_grid_diagnostic", {}))
+    return grid.get("truncation_audit", {}).get("cxr_yield_statistics", {})
+
+
+def reaches_target(row, observables, target):
+    sampling, _ = _line(row)
+    checks = [sampling.get("statistics", {}).get(name, {}) for name in observables]
+    if "cxr" in observables:
+        checks.append(line_audit(row))
+    return sampling.get("statistics_limited") is False and all(
+        check.get("statistics_limited") is not True
+        and (rse := check.get("relative_se")) is not None
+        and rse <= target
+        for check in checks
+    )
+
+
 def adaptive_summary(args, report):
     sampling, stats = _line(report["split"])
     realized = sampling.get("realized_electrons")
@@ -234,6 +252,7 @@ def adaptive_summary(args, report):
         "stop_reason": sampling.get("stop_reason"),
         "statistics_limited": sampling.get("statistics_limited"),
         "line_rse": stats.get("relative_se"),
+        "post_scoring_line": line_audit(report["split"]),
         "line_mean": stats.get("mean"),
         "wall_s": report["split"]["wall_s"],
         "monitor_s": stats.get("elapsed_s"),
