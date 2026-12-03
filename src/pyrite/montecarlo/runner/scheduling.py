@@ -811,7 +811,9 @@ class _CaseRun:
             return self.results
         # Transport-only workers select the CPU backend before importing the
         # runner: auto selection would query the device (#1644), and each
-        # worker then held its own context and VRAM on the driver's card.
+        # worker then held its own context on the driver's card and staged
+        # backend-resident work there (BremsLib hard-radiative completion).
+        # Their payloads therefore equal in-process CPU transport.
         with ProcessPoolExecutor(
             max_workers=nw,
             initializer=_worker_init,
