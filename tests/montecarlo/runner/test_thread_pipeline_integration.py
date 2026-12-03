@@ -272,7 +272,9 @@ def test_invalid_envelopes(task, scorer):
 
 def test_worker_dispatch_refuses_cold_and_disk_cached_overloads(tmp_path, monkeypatch):
     from numba import njit
+    from numba.core.dispatcher import Dispatcher
 
+    attributes = dict(vars(Dispatcher))
     monkeypatch.syspath_prepend(str(tmp_path))
     (tmp_path / "thread_dispatch_1645.py").write_text(
         "def increment(value):\n    return value + 1\n"
@@ -288,6 +290,7 @@ def test_worker_dispatch_refuses_cold_and_disk_cached_overloads(tmp_path, monkey
             with pytest.raises(access.DeviceOwnershipError, match="cold Numba dispatcher"):
                 dispatcher(value)
         assert not disk_only.signatures
+    assert dict(vars(Dispatcher)) == attributes
     assert disk_only(1) == 2
 
 

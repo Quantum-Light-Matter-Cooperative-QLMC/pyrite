@@ -112,6 +112,8 @@ def _freeze_worker_dispatch() -> Generator[None]:
 
     compile_signature = Dispatcher.compile
     add_overload = Dispatcher.add_overload
+    # add_overload is inherited: restoring must not leave a shadow behind.
+    inherited = "add_overload" not in vars(Dispatcher)
 
     def check(dispatcher):
         if cpu_transport_worker_active():
@@ -134,7 +136,10 @@ def _freeze_worker_dispatch() -> Generator[None]:
     try:
         yield
     finally:
-        Dispatcher.add_overload = add_overload
+        if inherited:
+            del Dispatcher.add_overload
+        else:
+            Dispatcher.add_overload = add_overload
         Dispatcher.compile = compile_signature
 
 

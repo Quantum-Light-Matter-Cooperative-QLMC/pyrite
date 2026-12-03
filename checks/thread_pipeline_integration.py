@@ -434,13 +434,12 @@ def _run_trial(cases, args):
     from pyrite.montecarlo.transport.host_memory import HostMemoryResourceError
 
     original_ledger = _thread_pipeline._pipeline_host_ledger
-    ledger = None
+    ledgers = []
     delivered = []
 
     def capture(**kwargs):
-        nonlocal ledger
-        ledger = original_ledger(**kwargs)
-        return ledger
+        ledgers.append(original_ledger(**kwargs))
+        return ledgers[-1]
 
     def callback(index, case, output):
         delivered.append(index)
@@ -480,9 +479,11 @@ def _run_trial(cases, args):
         else:
             raise RuntimeError(f"qualification trial did not raise {expected.__name__}")
 
-    if ledger is None or delivered:
-        raise RuntimeError(f"qualification trial did not exercise a private ledger: {delivered}")
-    snapshot = ledger.snapshot()
+    # Warm-up calibration owns the first ledger and the main feed the second; a
+    # refusal during calibration never reaches the injected failure.
+    if len(ledgers) != 2 or delivered:
+        raise RuntimeError(f"qualification trial did not reach the main feed: {delivered}")
+    snapshot = ledgers[-1].snapshot()
     if not snapshot.closed or snapshot.claimed_bytes or snapshot.active_tasks:
         raise RuntimeError(f"qualification trial leaked reservations: {snapshot}")
     return {"error": failure, "reservations": asdict(snapshot)}

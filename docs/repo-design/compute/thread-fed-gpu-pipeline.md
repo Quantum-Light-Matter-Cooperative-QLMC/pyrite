@@ -214,8 +214,9 @@ do not offset that.
 ### Decision (#1645, 2026-12-03)
 
 - **CUDA: conditional go** for an opt-in limited to the qualified HOPG fixture at
-  20,000 or more histories per case, with scorer admission restricted to the
-  measured logical payload interval 77,489,575–157,197,275 bytes per case,
+  the measured 20,000 and 40,000 histories per case (intermediate and larger
+  counts are unqualified), with scorer admission restricted to the measured
+  logical payload interval 77,489,575–157,197,275 bytes per case,
   under an enforced host cgroup limit. Memory bound: the cgroup limit, not
   ledger claims. Retention: 16 MiB glibc mmap threshold set at process startup.
   Warm-up: same-interpreter calibration before the resident sample, with
@@ -839,16 +840,16 @@ measured results or claims of universal superiority.
 - [ ] After implementation, review actual remote evidence and decide go/no-go.
 
 Current recommendation (2026-12-03, after #1645): **CUDA conditional go for
-20,000 or more histories per case on the qualified HOPG fixture; ROCm no-go
+20,000 and 40,000 histories per case (as measured) on the qualified HOPG
+fixture; ROCm no-go
 until requalified; no-go at 4,096 histories and below; the route stays private
 and the process-fed path remains the production default**. See the decision
 under "Production-gate qualification (#1645)". The earlier 2026-12-02
 recommendation (conditional go for large payloads on both devices) is superseded:
 repeat measurements did not clear the four-worker ROCm gate.
 
-- Go: continue to staged implementation for the qualified HOPG family at
-  20,000 histories per case and above. Both devices meet the proposed gate
-  there in every matrix and crossover configuration.
+- Go: continue to staged implementation on CUDA only, within the envelope in
+  the decision above.
 - No-go: 4,096 histories and below. 10,000 histories is borderline and stays
   outside the envelope.
 
@@ -856,11 +857,12 @@ The four gates below were tracked in
 [#1645](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1645)
 and are resolved as stated in each item and in the decision above.
 
-- Gate, memory: ledger claims do not bound process memory. Either claim the
-  joined scorer's outputs and attribute the native remainder, or state an
-  enforced cgroup limit with a measured allowance as the bound.
-- Gate, retention: choose a policy for long-lived coordinators and requalify
-  both arms under it.
+- Gate, memory: ledger claims do not bound process memory. The bound is an
+  enforced 24 GiB host cgroup limit; the largest thread-arm kernel peaks were
+  5.064 GiB (ROCm) and 4.908 GiB (CUDA).
+- Gate, retention: long-lived coordinators set
+  `MALLOC_MMAP_THRESHOLD_=16777216` at process start. Both arms were
+  requalified under it.
 - Gate, dispatch warm-up: the private route calibrates one task of at most
   64 histories with a 64 MiB transport reservation in the same interpreter
   before sampling resident RSS. Admitted CPU transport refuses a dispatcher
