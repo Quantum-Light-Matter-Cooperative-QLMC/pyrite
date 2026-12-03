@@ -199,6 +199,24 @@ def median_cv(cvs, name):
     return statistics.median(finite) if finite else None
 
 
+def spectral_plan(specification, evidence):
+    from pyrite.perf._spectral_resources import BASELINE_D, plan_spectral_resources
+    from pyrite.perf.precision import freeze_spectral_core
+
+    options = dict(specification["options"])
+    options["targets"] = dict(BASELINE_D, **options.get("targets", {}))
+    core = freeze_spectral_core(
+        [rec for rec in evidence if rec["status"] == "ok"], **specification["core"]
+    )
+    return plan_spectral_resources(
+        evidence,
+        core,
+        options,
+        specification["timings"],
+        specification.get("comparisons", ()),
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("evidence", nargs="+", type=Path)
@@ -217,8 +235,20 @@ def main():
         "--tail-histories", type=int, default=0, help="continuous-arm tail run size (0: none)"
     )
     parser.add_argument("--protocol-version", type=int, default=2)
+    parser.add_argument("--spectral", type=Path, help="forward spectral planning specification")
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
+    if args.spectral:
+        result = spectral_plan(
+            json.loads(args.spectral.read_text()),
+            [json.loads(path.read_text()) for path in args.evidence],
+        )
+        output = json.dumps(result, indent=1, allow_nan=False) + "\n"
+        if args.output:
+            args.output.write_text(output)
+        else:
+            print(output, end="")
+        return
     spec = json.loads((HERE / "scenes.json").read_text())
     only_at = {c: float(e) for c, e in (x.split("=") for x in args.only_at)}
     result = plan(

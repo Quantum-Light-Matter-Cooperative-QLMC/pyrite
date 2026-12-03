@@ -642,3 +642,139 @@ numerical convergence. Admit the resulting explicit table pairs through
 `pyrite_bench.py --elsepa-level N --elsepa-table FILE.npz` before transport.
 Copy and checksum-verify the complete evidence directory into durable storage;
 a generated remote directory alone does not meet raw-publication acceptance.
+
+## Forward spectral inference (#1665)
+
+The sampling unit is an incident primary. Each adapter accumulates its
+correlated photons into one row of count bins and one row of actual
+energy-weighted bins in keV, including zero rows for primaries with no
+accepted photons. Bind the scene/tally contract digest and exact edges in
+`pyrite.perf._spectral_primary.freeze_population`. Its shard rows declare
+`id`, `batch`, `stream`, `start`, and `count`. Give each role its own RNG
+namespace and map the frozen namespace/stream pair to the adapter's actual
+RNG before scoring. The digest and stream audit verify declared identity.
+Engine-specific replay and effective RNG admission still require adapter
+evidence.
+
+Declare a fine field for each spectrum used by the study. Exact fields
+may be supplied directly or projected from a named fine field by a
+predeclared half-open bin range. Declare `integrated_yield` over the full
+yield spectrum and `integrated_energy_keV` over its energy spectrum for
+energy targets. Declare both source and escape fields on the **same** row
+to retain their cross-covariance. Declare coarse and cumulative ranges
+before reduction for exact covariance among those quantities. Feed each
+block of complete primaries to `reduce_block`; block JSON can be saved
+and restored with no photon rows. Seal one record per shard with
+`finish_shard` and call `comparison.spectral_comparison_record` with the
+complete set. Missing shards, overlapping ranges, repeated substreams,
+and digest mismatches fail admission.
+
+The reducer stores central sums M2–M4, exact-field scatter, marginal
+fine-bin variance, zero counts, and the top 201 scores per field. The
+population retains independent batch mean vectors, even when each batch
+was emitted by multiple shards. The fine diagonal supports marginal
+errors and the covariance trace. Fine cross-bin projections use batch
+means, with batch-level degrees of freedom. Exact projections use the
+total number of primaries. Their covariance and the survival ratio's
+source–escape covariance are calculated before bin or shard pooling.
+VOV trend uses positive VOV at the frozen second-half batch endpoints.
+SHIFT, FOM and the Hill density slope use the adaptive scalar definitions.
+Hill is a diagnostic for a sampled Pareto-like tail. Large scores,
+effective count and variance concentration are also reported.
+
+Generate a plan and analyze the held-out JSON submissions with the
+spectral mode of the existing scripts.
+
+```bash
+pixi run --locked python checks/geant4_performance/precision_plan.py \
+  --spectral SPEC.json PILOT_A.json PILOT_B.json --output PLAN.json
+pixi run --locked python checks/geant4_performance/analyze.py \
+  --spectral --plan PLAN.json HELD_OUT_A.json HELD_OUT_B.json --output REPORT.json
+```
+
+- `core` declares `yield_field`, `energy_field` and `groups`. Groups
+  partition the frozen edges by half-open bin-index ranges. This freezes
+  any sparse-bin merging before the pilot. For each pilot and quantity,
+  select the highest-mass groups until the coverage target is reached.
+  Take the union across quantities and arms. The default is 95%.
+- `options` declares `fixed_n`, `batches` (at least three), `repeats`,
+  `alpha`, `confirmation_namespace`, and `limits` with `max_n`,
+  `max_host_bytes`, `max_device_bytes` and total per-arm repeat `budget_s`.
+  Optional `other_populations` registers frozen tuning, numerical,
+  accuracy-reference, profiling and stress-test populations for the
+  substream audit.
+- `targets` in `options` can add `energy` and `energy_spectrum` or
+  specify another design's thresholds. Baseline D uses 2% integrated-yield
+  RSE, 2% spectrum uncertainty and 5% max core-bin RSE. Spectrum uncertainty
+  is the square root of the covariance trace of the mean divided by the
+  L2 norm of the mean. The planner sizes to the maximum across all
+  targets. Pilot variance forecasts take the larger of the primary
+  estimate and the batch-based upper variance bound. The latter uses
+  a chi-square approximation for independent, approximately normal,
+  equal-size batch means. Mean denominators use the pilot estimates.
+  Sparse or heavy-tailed pilots can leave precision unresolved.
+- `timings` maps arm IDs to `timing_repeats`, measured `saturation_n`,
+  `memory_margin`, `hardware`, `runtime`, and `timing_boundary`.
+  Supply each repeat's ID, status, frozen `profiling` population, count `n`, `elapsed_s`,
+  `peak_memory_bytes` and `peak_device_bytes`. The timing boundary records
+  synchronized start/stop and which phases are included or excluded.
+  It must account for setup, transport, scoring, reduction, output and
+  warmup. Timing ratios require the same boundary. The planner charges the
+  slowest measured saturated seconds per primary and the largest observed
+  memory footprint with its margin. Per-batch counts stay within the
+  measured saturation range. A successful submission carries `evidence`,
+  `elapsed_s` and the same `timing_boundary`. All planned repeats are
+  retained in the report, including absent submissions and failed rows.
+- Optional `comparisons` entries bind `left`, `right`, `scenario`, `alpha`
+  and a list of tests to the frozen confirmation repeats. Every test has
+  an ID and kind. Use `linear` with exact-field weights for yield, cumulative
+  or energy contrasts, or `ratio` with exact numerator/denominator fields
+  for survival. The physical `margin` is in absolute score units. Welch
+  TOST uses an approximate Student interval, with delta-method variance
+  for ratios and a weak-denominator check. `l1` and `tv` require a fine
+  field and a physical per-primary support bound in each bin. Their
+  simultaneous Hoeffding boxes bound the distance between true mean
+  spectra, accounting for the positive bias of plug-in absolute
+  residuals. TV uses unit-integral spectra and requires positive
+  denominator bounds. Use `exact-zero` with an exact field only for a
+  declared physical zero. An observed zero with positive physical
+  support can leave stochastic precision unresolved.
+
+The direct-array anchors are in
+[`test_primary_spectral_inference.py`](../../tests/performance/test_primary_spectral_inference.py).
+This workflow has its own frozen populations and tests alongside the
+legacy #1041 design and margins. Cross-engine timing and equivalence
+need admitted runs under the forward scene contract (#1660).
+
+### Fine covariance collection benchmark
+
+```bash
+OPENBLAS_NUM_THREADS=1 OMP_NUM_THREADS=1 pixi run --locked python \
+  checks/geant4_performance/benchmark_spectral_covariance.py
+```
+
+This check compares covariance collection on identical synthetic inputs,
+one dense representation and a CSR conversion from the same input. It
+rotates the method order, keeps all five warmed repeats, and checks exact
+full scatter or diagonal against direct batched scatter. Inputs have
+8,192 primaries × 256 bins, batches of 1,024, and correlated bin values
+with fixed seed 1665. Timing excludes input generation and allocation
+tracing. Temporary allocation peaks exclude the shared input and are
+measured in separate calls. This isolates the covariance calculation
+from transport, data transfer and the shared moment and tail summaries.
+
+On one Intel i7-13620H CPU thread with NumPy 2.5.5 and SciPy 1.18.1,
+the five-repeat medians and ranges were as follows.
+
+| Nonzero cells | Dense batches, ms | Sparse Gram, ms | Diagonal + batches, ms |
+| --- | ---: | ---: | ---: |
+| 0.40% | 14.41 (13.93–14.82) | 9.05 (8.75–9.42) | 4.53 (4.01–4.80) |
+| 10.01% | 14.54 (14.25–14.80) | 25.15 (24.42–25.41) | 4.65 (4.58–4.93) |
+
+Full scatter retained 512 KiB per spectrum. Diagonal plus batch vectors
+retained 18 KiB, before the common moment and tail summaries. Peak traced
+temporary allocations were 4.57 MiB for dense batches, 1.26–6.41 MiB for
+the sparse Gram, and 4.02 MiB for diagonal plus batches. The sparse
+conversion has a lower temporary peak in the sparsest case. These
+measurements support the diagonal-plus-batch default for fine fields
+and retaining exact scatter for declared coarse and aggregate fields.
