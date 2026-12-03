@@ -45,6 +45,22 @@ def _segments():
     }
 
 
+def test_host_bremslib_coverage_does_not_use_selected_device_namespace(monkeypatch, table):
+    from pyrite._physics_fallback import PhysicsFallbackWarning, collect_physics_fallbacks
+    from pyrite.montecarlo.spectrum import brem_bremslib
+
+    monkeypatch.setattr(brem_bremslib, "xp", object())
+    composition = [("C", 0.1)]
+    energies = np.array([50.0])
+    with collect_physics_fallbacks() as audit:
+        _, covered = brem_bremslib.stage_bremslib_elements(
+            composition, {"C": table}, energies, array_module=np
+        )
+    assert covered == {"C": True} and not audit.events()
+    with collect_physics_fallbacks(), pytest.raises(PhysicsFallbackWarning, match="no BremsLib"):
+        brem_bremslib.stage_bremslib_elements(composition, {}, energies, array_module=np)
+
+
 def test_hard_event_spectrum_uses_conditional_angle_without_reweighting_rate(monkeypatch, table):
     monkeypatch.setattr(
         brem_events, "_mu_total_inv_ang", lambda _comp, energy: np.zeros_like(energy)

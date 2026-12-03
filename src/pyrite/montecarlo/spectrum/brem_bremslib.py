@@ -35,7 +35,7 @@ from typing import Any
 
 import numpy as np
 
-from ..._backend import REAL, _to_cpu, xp
+from ..._backend import REAL, _to_cpu, array_namespace, xp
 from ..._bremslib_table import (
     BREMSSTRAHLUNG_BREMSLIB_MODEL,
     STAGED_RATIO_COUNT,
@@ -302,8 +302,8 @@ _ELECTRON_REST_EV = 510998.95
 
 
 def report_segment_fallback(message, requested, used, element, energies, mask, *, stacklevel=3):
-    """Count scored rows on the active backend; download only scalar metrics."""
-    affected = int(_to_cpu(xp.count_nonzero(mask)))
+    """Count scored rows in their owning namespace; download only scalar metrics."""
+    affected = int(_to_cpu(array_namespace(mask).count_nonzero(mask)))
     span = None
     if affected:
         selected = energies[mask]
@@ -345,7 +345,7 @@ def _warn_bremslib_element_missing(element: str, stacklevel: int, energies=None)
             "eedl",
             element,
             energies,
-            xp.ones(energies.shape, dtype=bool),
+            array_namespace(energies).ones(energies.shape, dtype=bool),
             stacklevel=stacklevel + 1,
         )
 
