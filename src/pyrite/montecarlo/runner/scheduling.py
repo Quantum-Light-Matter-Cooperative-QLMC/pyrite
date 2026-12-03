@@ -809,9 +809,13 @@ class _CaseRun:
         prefetch = 1 if bounded else _gpu_pipeline_prefetch(nw, n)
         if self.stop_requested():
             return self.results
+        # Transport-only workers select the CPU backend before importing the
+        # runner: auto selection would query the device (#1644), and each
+        # worker then held its own context and VRAM on the driver's card.
         with ProcessPoolExecutor(
             max_workers=nw,
             initializer=_worker_init,
+            initargs=(True,),
             **_process_pool_kwargs(),
         ) as ex:
             submit = partial(self._submit_transport, ex)
@@ -876,8 +880,9 @@ class _CaseRun:
             inflight[j] = submit(j)
 
     def _submit_transport(self, ex, i):
-        # Worker processes are pinned to the CPU core by _worker_init; none of
-        # them may open a CUDA context on the device this process is driving.
+        # Worker processes are pinned to the CPU core and CPU backend by
+        # _worker_init(force_cpu=True); none of them may open a device context
+        # on the device this process is driving.
         case = self.cases[i]
         return ex.submit(
             _pool_worker(case, transport=True), case, *self.timing_args, **self.capture_kw

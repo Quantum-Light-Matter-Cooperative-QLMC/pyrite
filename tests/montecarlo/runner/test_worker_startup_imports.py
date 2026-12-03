@@ -52,6 +52,8 @@ from pyrite.montecarlo import runner
 assert runner._worker_init is _worker_init
 assert runner._WORKER_INHERITED_CORE == 'cuda'
 assert not runner._RESOURCE_POLICY.gpu
+assert runner.BACKEND.name == 'cpu'
+assert 'cupy' not in sys.modules, 'a forced-CPU worker must not load a device runtime'
 assert os.environ['PYRITE_MC_TRANSPORT_CORE'] == 'lockstep'
 assert numba.get_num_threads() == 1
 """

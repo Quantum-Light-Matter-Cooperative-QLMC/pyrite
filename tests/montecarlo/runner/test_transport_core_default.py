@@ -206,6 +206,28 @@ def test_runtime_plan_keeps_the_pipeline_for_cpu_transport(cuda, monkeypatch):
     assert plan["engine"] == "gpu-pipeline"
 
 
+def test_pipeline_transport_workers_select_the_cpu_backend(cuda, monkeypatch):
+    # Auto backend selection queries the device, so a worker that inherits it
+    # holds its own context and VRAM on the driver's card (#1644).
+    cuda(False)
+    monkeypatch.setattr(runner._RESOURCE_POLICY, "gpu", True)
+    monkeypatch.setattr(scheduling, "_gpu_pipeline_workers", lambda *_args: 2)
+    captured = {}
+
+    class Started(Exception):
+        pass
+
+    def executor(**kwargs):
+        captured.update(kwargs)
+        raise Started
+
+    monkeypatch.setattr("concurrent.futures.ProcessPoolExecutor", executor)
+    with pytest.raises(Started):
+        runner.run_cases([_case(Ne=10), _case(Ne=10)], max_workers=2, progress=False)
+    assert captured["initializer"] is runner._worker_init
+    assert captured["initargs"] == (True,)
+
+
 def test_device_transport_runs_in_this_process_with_resident_segments(cuda, monkeypatch):
     # The pipeline would need a second CUDA context per worker and could not
     # return device arrays through a pickle anyway.
