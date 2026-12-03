@@ -393,35 +393,26 @@ extern "C" __global__ void test_mixed_primitives(const double* x, double* out, i
     np.testing.assert_allclose(cp.asnumpy(out), expected, rtol=5e-6, atol=0)
 
 
-@pytest.mark.parametrize("plasma", [0.0, 31.2, 1e-300, 1e300])
-def test_gpu_row_invariants_match_inline_cell_expressions(plasma):
-    """#1633: hoisted row invariants equal the former per-cell expressions."""
-    from pyrite.montecarlo.spectrum._brem_fp64_fused import _SOURCE, row_invariants
+@pytest.mark.parametrize("plasma", [0.0, 31.2])
+def test_gpu_row_invariants(plasma):
+    """#1633: per-row cutoff, reciprocal, squared dielectric scale and track factor."""
+    from pyrite.montecarlo.spectrum._brem_fp64_fused import row_invariants
 
     cp = _cupy()
-    # Former per-cell forms, compiled with the same (default) options.
-    kernel = cp.RawKernel(
-        _SOURCE
-        + r"""
-extern "C" __global__ void test_inline_row(const double* t, double* out, int n,
-                                           double plasma) {
-    const int r = blockIdx.x * blockDim.x + threadIdx.x;
-    if (r >= n) return;
-    out[2*r] = fmax(t[r] * 1000., 1.e-30);
-    out[2*r+1] = (1. + t[r] * 1000. / 510998.95) * plasma;
-}
-""",
-        "test_inline_row",
-    )
     rng = np.random.default_rng(1633)
-    special = [0.0, 5e-324, 1e-33, 1e-30, 1e-27, 0.5, 510.99895, 1e6, 1e300, 1.7e305]
-    t = cp.asarray(np.concatenate((special, 10.0 ** rng.uniform(-6, 7, 4096))))
-    inline = cp.empty(2 * t.size, dtype=cp.float64)
-    kernel(((t.size + 127) // 128,), (128,), (t, inline, np.int32(t.size), np.float64(plasma)))
-    tm, scale = row_invariants(cp, t, plasma)
-    expected = cp.asnumpy(inline).reshape(-1, 2)
-    np.testing.assert_array_equal(cp.asnumpy(tm).view(np.uint64), expected[:, 0].view(np.uint64))
-    np.testing.assert_array_equal(cp.asnumpy(scale).view(np.uint64), expected[:, 1].view(np.uint64))
+    special = [0.0, 5e-324, 1e-33, 1e-30, 1e-27, 0.5, 510.99895, 1e6]
+    t = np.concatenate((special, 10.0 ** rng.uniform(-6, 7, 4096)))
+    length = rng.uniform(0, 1e7, t.size)
+    density = 0.0634
+    tm, inv_tm, s2, track = map(
+        cp.asnumpy, row_invariants(cp, cp.asarray(t), cp.asarray(length), plasma, density)
+    )
+    # The cutoff is exact; the rest differ from the former per-cell forms by rounding.
+    np.testing.assert_array_equal(tm, np.maximum(t * 1000.0, 1e-30))
+    np.testing.assert_allclose(inv_tm, 1.0 / tm, rtol=1e-15, atol=0)
+    scale = (1.0 + t * 1000.0 / 510998.95) * plasma
+    np.testing.assert_allclose(s2, scale * scale, rtol=1e-15, atol=0)
+    np.testing.assert_allclose(track, density * 1e24 * (length * 1e-8), rtol=1e-15, atol=0)
 
 
 @pytest.mark.parametrize(

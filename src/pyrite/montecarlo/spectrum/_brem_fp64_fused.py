@@ -169,15 +169,18 @@ def fp64_fused_trial(
     partial sums that a second kernel adds in a fixed order, so replay on one
     route stays deterministic; only the summation order differs from 1.
     ``reciprocal`` (the production default) multiplies by precomputed
-    reciprocals of the nominal interval widths and of each photon energy;
-    ``False`` restores the per-cell divisions, which differ only by rounding.
+    reciprocals of the nominal interval widths, of each photon energy and
+    (#1633) of each row's incident energy; ``False`` restores those per-cell
+    divisions, which differ only by rounding. Every route cuts off at the exact
+    comparison ``k > T`` and folds the dielectric ratio into the escape factor's
+    single division.
     ``mixed_cells`` uses guarded FP32 DDCS interpolation and dielectric ratios;
     ``mixed_attenuation`` uses guarded FP32 transmission evaluation after FP64
     optical-depth contraction. Both retain FP64 support decisions, units and
     accumulators. Neither changes production defaults or claims qualification.
     P0 CUDA trials: ``p0_cells=1`` stages FP32 DDCS with FP64 interpolation;
     ``2`` also uses FP32 interpolation. ``p0_attenuation`` qualifies shallow
-    nodes for FP32 contraction; ``p0_inv_t`` hoists incident reciprocals.
+    nodes for FP32 contraction; ``p0_inv_t`` (#1625) is now part of the reciprocal route.
     ``p0_control`` runs the new scalar kernel with no precision changes.
     ``p0_depth_limit`` sweeps shallow-node bounds (default 16, maximum 32).
     ``p0_restrict`` tests read-only alias annotations independently of precision.
@@ -289,7 +292,10 @@ __device__ __forceinline__ double mixed_transmission(double lo, double d) {
     return exp(-lo) * ratio;
 }
 #endif
-__device__ double escape_transmission(
+// Escape factor as a quotient num / den so the caller can fold the dielectric
+// ratio into the same division (#1633): one FP64 division per cell.
+struct Quotient { double num, den; };
+__device__ Quotient escape_transmission(
     const double* start, const double* end, const double* mu,
     const int nl, const int ne, const long long r, const int e) {
     double tau0 = start[r * nl] * mu[e];
@@ -300,30 +306,72 @@ __device__ double escape_transmission(
     }
     const double d = fabs(tau1 - tau0);
 #ifdef PYRITE_MIXED_ATTENUATION
-    return mixed_transmission(fmin(tau0, tau1), d);
+    return {mixed_transmission(fmin(tau0, tau1), d), 1.};
 #else
-    const double ratio = d > 1.e-4 ? -expm1(-d) / d : 1. - .5*d + d*d/6.;
-    return exp(-fmin(tau0, tau1)) * ratio;
+    // exp(-lo) (1 - exp(-d)) / d, with the d -> 0 series below 1e-4.
+    const double attenuated = exp(-fmin(tau0, tau1));
+    if (d > 1.e-4) return {attenuated * -expm1(-d), d};
+    return {attenuated * (1. - .5*d + d*d/6.), 1.};
 #endif
 }
-// #1633: per-row incident T*1000 and dielectric scale, hoisted out of the
-// node loop. Band kernels compute them once per thread; the spectrum kernel
-// reads a per-tile array. The expressions are the former per-cell ones, so
-// outputs stay bitwise identical.
-__device__ __forceinline__ double row_tm(const double t) { return fmax(t * 1000., 1.e-30); }
-__device__ __forceinline__ double row_plasma_scale(const double t, const double plasma) {
-    return (1. + t * 1000. / 510998.95) * plasma;
+// Row invariants (#1633): reduced-energy cutoff tm = max(T[eV], 1e-30), its
+// reciprocal, squared dielectric scale s = (1 + T/m_e c^2) * plasma, and the
+// track factor n_atoms * length[cm]. Band kernels compute them once per
+// thread; spectrum and share-pair kernels read per-tile arrays.
+#define PYRITE_INV_MEC2_KEV (1. / 510.99895)
+struct Row { double tm, inv_tm, s2; };
+__device__ __forceinline__ Row row_values(const double t, const double plasma) {
+    const double tm = fmax(t * 1000., 1.e-30);
+    const double scale = (1. + t * PYRITE_INV_MEC2_KEV) * plasma;
+    return {tm, 1. / tm, scale * scale};
+}
+__device__ __forceinline__ double track_factor(const double length, const double density) {
+    return density * 1.e24 * (length * 1.e-8);
 }
 extern "C" __global__ void row_invariants(
-    const double* __restrict__ t, double* __restrict__ tm, double* __restrict__ scale,
-    const long long n, const double plasma) {
+    const double* __restrict__ t, const double* __restrict__ length, const long long n,
+    const double plasma, const double density, double* __restrict__ tm,
+    double* __restrict__ inv_tm, double* __restrict__ s2, double* __restrict__ track) {
     const long long r = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (r >= n) return;
-    tm[r] = row_tm(t[r]);
-    scale[r] = row_plasma_scale(t[r], plasma);
+    const Row row = row_values(t[r], plasma);
+    tm[r] = row.tm;
+    inv_tm[r] = row.inv_tm;
+    s2[r] = row.s2;
+    track[r] = track_factor(length[r], density);
+}
+__device__ __forceinline__ Row load_row(
+    const double* tm, const double* inv_tm, const double* s2, const long long r) {
+    return {tm[r], inv_tm[r], s2[r]};
+}
+// Reduced energy k/T in [0, 1], or -1 above the tip. The exact comparison
+// k > tm is the cutoff in every build, so band node cuts and cells agree.
+__device__ __forceinline__ double reduced_energy(const double k, const Row row) {
+    if (k <= 0. || k > row.tm) return -1.;
+#ifdef PYRITE_RECIPROCAL
+    return fmin(1., k * row.inv_tm);
+#else
+    return fmin(1., k / row.tm);
+#endif
+}
+// Dielectric suppression (k^2 / (k^2 + s^2)) times escape, one division.
+__device__ __forceinline__ double dielectric_escape(
+    const double k, const Row row, const double plasma, const Quotient escape) {
+    double num = escape.num, den = escape.den;
+    if (plasma > 0.) {
+#ifdef PYRITE_MIXED_CELLS
+        const double ratio = mixed_dielectric_ratio(k, sqrt(row.s2));
+        num *= ratio * ratio;
+#else
+        const double k2 = k * k;
+        num *= k2;
+        den *= k2 + row.s2;
+#endif
+    }
+    return den == 1. ? num : num / den;
 }
 __device__ double weighted_cell(
-    const double tm, const double scale, const double* __restrict__ start,
+    const Row row, const double* __restrict__ start,
     const double* __restrict__ end, const double* __restrict__ mu,
     const double* __restrict__ lower, const double* __restrict__ upper,
     const double* __restrict__ fraction, const double* __restrict__ top_lo,
@@ -332,8 +380,8 @@ __device__ double weighted_cell(
     const int nr, const double z, const double plasma, const long long r,
     const int e, const double k, const double* __restrict__ inv_dx,
     const double* __restrict__ node_scale) {
-    const double reduced = k / tm;
-    if (k <= 0. || reduced > 1.) return 0.;
+    const double reduced = reduced_energy(k, row);
+    if (reduced < 0.) return 0.;
     const int lo = bracket(nominal, reduced, nr);
     const double x0 = nominal[lo];
     double fa, fb;
@@ -357,21 +405,14 @@ __device__ double weighted_cell(
     const double scaled = a + fraction[r] * (b - a);
 #endif
 #ifdef PYRITE_RECIPROCAL
-    // Per-node 1e-27 z^2 / k, computed once per element.
-    double ds = (4. * 3.14159265358979323846) * (scaled * node_scale[e]);
+    // Per-node 4 pi 1e-27 z^2 / k, computed once per element.
+    const double ds = scaled * node_scale[e];
 #else
-    double ds = (4. * 3.14159265358979323846) *
-                (scaled * 1.e-27 * z * z / fmax(k, 1.e-30));
+    const double ds = (4. * 3.14159265358979323846) *
+                      (scaled * 1.e-27 * z * z / fmax(k, 1.e-30));
 #endif
-    if (plasma > 0.) {
-#ifdef PYRITE_MIXED_CELLS
-        const double ratio = mixed_dielectric_ratio(k, scale);
-#else
-        const double ratio = k / hypot(k, scale);
-#endif
-        ds *= ratio * ratio;
-    }
-    return ds * escape_transmission(start, end, mu, nl, ne, r, e);
+    return ds * dielectric_escape(
+        k, row, plasma, escape_transmission(start, end, mu, nl, ne, r, e));
 }
 extern "C" __global__ void fp64_spectrum(
     const double* t, const double* length, const double* start, const double* end,
@@ -381,19 +422,20 @@ extern "C" __global__ void fp64_spectrum(
     const int nl, const int nr, const double z, const double density,
     const double plasma, double* partial, const int split,
     const double* __restrict__ inv_dx, const double* __restrict__ node_scale,
-    const double* __restrict__ tms, const double* __restrict__ scales) {
+    const double* __restrict__ tms, const double* __restrict__ inv_tms,
+    const double* __restrict__ s2s, const double* __restrict__ track) {
     // blockDim.x is a power of two; dynamic shared memory holds one double per thread.
-    // ``t`` is unused here: ``tms``/``scales`` hold its per-row invariants.
+    // ``t``, ``length`` and ``density`` enter through the row-invariant arrays.
     extern __shared__ double sums[];
     const int e = blockIdx.x, part = blockIdx.y, tid = threadIdx.x;
     const double k = grid[e];
     const long long step = (long long)blockDim.x * split;
     double acc = 0.;
     for (long long r = (long long)part * blockDim.x + tid; r < n; r += step) {
-        const double cell = weighted_cell(tms[r], scales[r], start, end, mu, lower, upper,
-            fraction, top_lo, top_hi, nominal, n, ne, nl, nr, z, plasma, r, e, k, inv_dx,
-            node_scale);
-        acc += (density * 1.e24 * (length[r] * 1.e-8)) * cell;
+        const double cell = weighted_cell(load_row(tms, inv_tms, s2s, r), start, end, mu,
+            lower, upper, fraction, top_lo, top_hi, nominal, n, ne, nl, nr, z, plasma, r, e,
+            k, inv_dx, node_scale);
+        acc += track[r] * cell;
     }
     sums[tid] = acc;
     __syncthreads();
@@ -417,16 +459,15 @@ extern "C" __global__ void fp64_band(
     const long long r = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (r >= n) return;
     // Compacted nonzero-weight nodes, ascending: same order as skipping q == 0.
-    // On an ascending grid, k / T > 1 is monotone in k (division is correctly
-    // rounded), so every node from the first such one on scores exactly 0.
-    const double tm = row_tm(t[r]);
-    const double scale = row_plasma_scale(t[r], plasma);
+    // On an ascending grid the cutoff k > tm is monotone in k, so every node
+    // from the first such one on scores exactly 0.
+    const Row row = row_values(t[r], plasma);
     int cut = na;
     if (ascending) {
         int lo = 0, hi = na;
         while (lo < hi) {
             const int mid = (lo + hi) / 2;
-            if (grid[active[mid]] / tm > 1.) hi = mid;
+            if (grid[active[mid]] > row.tm) hi = mid;
             else lo = mid + 1;
         }
         cut = lo;
@@ -437,15 +478,15 @@ extern "C" __global__ void fp64_band(
     double acc = 0.;
     for (int i = first; i < stop; ++i) {
         const int e = active[i];
-        const double cell = weighted_cell(tm, scale, start, end, mu, lower, upper, fraction,
+        const double cell = weighted_cell(row, start, end, mu, lower, upper, fraction,
             top_lo, top_hi, nominal, n, ne, nl, nr, z, plasma, r, e, grid[e], inv_dx,
             node_scale);
         acc += cell * q[e];
     }
     // Keep the unsplit update as one expression: HIPRTC contracts it into an
     // FMA with the running accumulator, and multi-element targets depend on it.
-    if (chunks == 1) out[r] += (density * 1.e24 * (length[r] * 1.e-8)) * acc;
-    else partial[(long long)c * n + r] = (density * 1.e24 * (length[r] * 1.e-8)) * acc;
+    if (chunks == 1) out[r] += track_factor(length[r], density) * acc;
+    else partial[(long long)c * n + r] = track_factor(length[r], density) * acc;
 }
 extern "C" __global__ void ordered_partials(
     const double* partial, double* out, const long long count, const int parts) {
@@ -493,15 +534,18 @@ extern "C" __global__ void fp64_share_pair(
     const double* top_lo, const double* top_hi, const double* nominal, double* out,
     const long long n, const int ne, const int nl, const int nr,
     const double z, const double density, const double plasma,
-    const double* __restrict__ inv_dx, const double* __restrict__ node_scale) {
+    const double* __restrict__ inv_dx, const double* __restrict__ node_scale,
+    const double* __restrict__ tms, const double* __restrict__ inv_tms,
+    const double* __restrict__ s2s, const double* __restrict__ track) {
     __shared__ double first[128], second[128];
     const int e = blockIdx.x, tid = threadIdx.x;
     const double k = grid[e];
     double acc0 = 0., acc1 = 0.;
     const long long stride = n * nr;
     for (long long r = tid; r < n; r += blockDim.x) {
-        const double reduced = k / fmax(t[r] * 1000., 1.e-30);
-        if (k <= 0. || reduced > 1.) continue;
+        const Row row = load_row(tms, inv_tms, s2s, r);
+        const double reduced = reduced_energy(k, row);
+        if (reduced < 0.) continue;
         const int lo = bracket(nominal, reduced, nr);
         const double f0 = node_fraction(nominal, reduced, top_lo[r], lo, nr, inv_dx);
         const double f1 = node_fraction(nominal, reduced, top_hi[r], lo, nr, inv_dx);
@@ -510,27 +554,17 @@ extern "C" __global__ void fp64_share_pair(
         double b = interpolate_pair_member(
             values + 2 * stride, i, n, stride, f0, f1, fraction[r]);
 #ifdef PYRITE_RECIPROCAL
-        // Same per-node 1e-27 z^2 / k as the scalar reciprocal route.
-        a = (4. * 3.14159265358979323846) * (a * node_scale[e]);
-        b = (4. * 3.14159265358979323846) * (b * node_scale[e]);
+        // Same per-node 4 pi 1e-27 z^2 / k as the scalar reciprocal route.
+        a *= node_scale[e];
+        b *= node_scale[e];
 #else
         a = (4. * 3.14159265358979323846) * (a * 1.e-27 * z * z / fmax(k, 1.e-30));
         b = (4. * 3.14159265358979323846) * (b * 1.e-27 * z * z / fmax(k, 1.e-30));
 #endif
-        if (plasma > 0.) {
-            const double scale = (1. + t[r] * 1000. / 510998.95) * plasma;
-#ifdef PYRITE_MIXED_CELLS
-            const double ratio = mixed_dielectric_ratio(k, scale);
-#else
-            const double ratio = k / hypot(k, scale);
-#endif
-            a *= ratio * ratio;
-            b *= ratio * ratio;
-        }
-        const double transmission = escape_transmission(start, end, mu, nl, ne, r, e);
-        const double track = density * 1.e24 * (length[r] * 1.e-8);
-        acc0 += track * (a * transmission);
-        acc1 += track * (b * transmission);
+        const double factor = dielectric_escape(
+            k, row, plasma, escape_transmission(start, end, mu, nl, ne, r, e));
+        acc0 += track[r] * (a * factor);
+        acc1 += track[r] * (b * factor);
     }
     first[tid] = acc0;
     second[tid] = acc1;
@@ -566,18 +600,21 @@ def _kernel(xp, name, reciprocal=False, mixed_cells=False, mixed_attenuation=Fal
     return xp.RawKernel(_SOURCE, name, options=options)
 
 
-def row_invariants(xp, energy, plasma):
-    """Per-row ``max(T*1000, 1e-30)`` and dielectric scale for one row tile (#1633).
+def row_invariants(xp, energy, length, plasma, density):
+    """Per-row cutoff, its reciprocal, squared dielectric scale and track factor (#1633).
 
-    One FP64 division per row instead of one per (row, node) spectrum cell.
+    Spectrum-style kernels iterate rows inside each photon node; reading these
+    replaces per-(row, node) divisions and products with one evaluation per row.
     """
     n = int(energy.size)
-    tm = xp.empty(n, dtype=xp.float64)
-    scale = xp.empty_like(tm)
+    out = tuple(xp.empty(n, dtype=xp.float64) for _ in range(4))
     _kernel(xp, "row_invariants")(
-        ((n + 255) // 256,), (256,), (energy, tm, scale, np.int64(n), np.float64(plasma))
-    )
-    return tm, scale
+        ((n + 255) // 256,), (256,),
+        (xp.ascontiguousarray(energy, dtype=xp.float64),
+         xp.ascontiguousarray(length, dtype=xp.float64), np.int64(n), np.float64(plasma),
+         np.float64(density), *out),
+    )  # fmt: skip
+    return out
 
 
 def _scoring_kernel(xp, name, stats):
@@ -626,7 +663,7 @@ def _launch_tile(xp, table, rows, photons, out, density, plasma, band, first, st
     if band is None:
         parts, count = stats["node_split"], int(grid.size)
         partial = xp.empty(parts * count if parts > 1 else 1, dtype=xp.float64)
-        rows = row_invariants(xp, args[0], plasma)
+        rows = row_invariants(xp, energy, length, plasma, density)
         with phase("brems.fused_kernel", kernel="fp64_spectrum"):
             _scoring_kernel(xp, "fp64_spectrum", stats)(
                 (count, parts), (threads,), (*args, partial, np.int32(parts), *extra, *rows),
@@ -669,7 +706,7 @@ def _score(xp, comp, staged, rows, photons, options, stats, q):
         table = staged[element]
         with phase("brems.element_prep"):
             z = float(table.table.atomic_number)
-            node_scale = 1.0e-27 * z * z / xp.maximum(grid, 1.0e-30)
+            node_scale = _node_scale(xp, grid, z)
             plan = p0.prepare_element(xp, table, mu_by_layer, stats) if p0.enabled(stats) else None
         for first in range(0, rows[0].size, stats["row_tile"]):
             stop = first + stats["row_tile"]
@@ -687,6 +724,11 @@ def _score(xp, comp, staged, rows, photons, options, stats, q):
             stats[counter] += 1
             stats["scored_rows"] += int(tile[0].size)
     return out / (4.0 * xp.pi) / n if q is None else out
+
+
+def _node_scale(xp, grid, z):
+    """Per-node ``4 pi 1e-27 z^2 / k`` for the reciprocal route (once per element)."""
+    return (4.0 * np.pi * 1.0e-27 * z * z) / xp.maximum(grid, 1.0e-30)
 
 
 def _launch_share_pair(xp, table, extra_ddcs, rows, photons, out, density, plasma, stats):
@@ -720,7 +762,8 @@ def _launch_share_pair(xp, table, extra_ddcs, rows, photons, out, density, plasm
              fraction, table.top_reduced_energy[row], table.top_reduced_energy[row + 1],
              nominal, out, np.int64(row_count), np.int32(grid.size),
              np.int32(start.shape[1]), np.int32(node_count), np.float64(table.table.atomic_number),
-             np.float64(density), np.float64(plasma), inv_dx, node_scale),
+             np.float64(density), np.float64(plasma), inv_dx, node_scale,
+             *row_invariants(xp, energy, length, plasma, density)),
         )  # fmt: skip
 
 
@@ -734,7 +777,7 @@ def _score_share_pair(xp, comp, staged, extra, rows, photons, options, stats, co
             np.ascontiguousarray(extra[element].scaled_ddcs_mb_sr.swapaxes(1, 2)), dtype=xp.float64
         )
         z = float(staged[element].table.atomic_number)
-        node_scale = 1.0e-27 * z * z / xp.maximum(grid, 1.0e-30)
+        node_scale = _node_scale(xp, grid, z)
         # Four FP64 planes of reduced-energy nodes per row.
         row_bytes = 4 * 8 * extra_ddcs.shape[2]
         tile_size = max(1, min(stats["row_tile"], _SHARE_VALUE_BYTES // row_bytes))

@@ -71,7 +71,8 @@ __device__ __forceinline__ Blend interp(const Cell* v, long long i, long long n,
     return a + f * (b - a);
 }
 #endif
-__device__ __forceinline__ double transmission(
+struct Quotient { double num, den; };
+__device__ __forceinline__ Quotient transmission(
     const double* start, const double* end, const double* mu,
     const float* start32, const float* end32, const float* mu32,
     const unsigned char* shallow, int nl, int ne, long long r, int e) {
@@ -88,7 +89,7 @@ __device__ __forceinline__ double transmission(
         }
         const float d = fabsf(b-a);
         const float ratio = d <= .01f ? 1.f-.5f*d+d*d/6.f : -expm1f(-d)/d;
-        return (double)(expf(-fminf(a,b))*ratio);
+        return {(double)(expf(-fminf(a,b))*ratio), 1.};
     }
 #endif
     double a = start[r*nl] * mu[e], b = end[r*nl] * mu[e];
@@ -97,9 +98,17 @@ __device__ __forceinline__ double transmission(
         a += start[r*nl+l]*m;
         b += end[r*nl+l]*m;
     }
-    const double d = fabs(b-a);
-    const double ratio = d > 1.e-4 ? -expm1(-d)/d : 1.-.5*d+d*d/6.;
-    return exp(-fmin(a,b))*ratio;
+    // Same quotient form as the production escape factor (#1633).
+    const double d = fabs(b-a), attenuated = exp(-fmin(a,b));
+    if (d > 1.e-4) return {attenuated*-expm1(-d), d};
+    return {attenuated*(1.-.5*d+d*d/6.), 1.};
+}
+// Production row invariants (#1633); see the reference _brem_fp64_fused source.
+struct Row { double tm, inv_tm, s2; };
+__device__ __forceinline__ Row row_values(double t, double plasma) {
+    const double tm = fmax(t*1000.,1.e-30);
+    const double scale = (1.+t*(1./510.99895))*plasma;
+    return {tm, 1./tm, scale*scale};
 }
 // Shared signatures keep the spectrum and band estimators on the same cell.
 #ifdef P0_RESTRICT
@@ -111,26 +120,23 @@ __device__ __forceinline__ double transmission(
     const double* R mu, const Cell* R lower, const Cell* R upper, \
     const double* R fraction, const double* R top_lo, const double* R top_hi, \
     const double* R nominal, const double* R inv_dx, const double* R node_scale, \
-    const double* R inv_t, const float* R start32, const float* R end32, \
+    const float* R start32, const float* R end32, \
     const float* R mu32, const unsigned char* R shallow, \
     long long n, int ne, int nl, int nr, double z, double plasma
 #define CELL_PASS t,start,end,mu,lower,upper,fraction,top_lo,top_hi,nominal, \
-    inv_dx,node_scale,inv_t,start32,end32,mu32,shallow,n,ne,nl,nr,z,plasma
-// tm = max(T*1000, 1e-30) and scale = (1+T*1000/m_e c^2)*plasma are row
-// invariants (#1633): band computes them per thread, spectrum reads row arrays
-// from the reference row_invariants kernel (same expressions, bitwise equal).
-// ``row`` holds FP32 weights of fraction[r]; only the chain build reads it.
+    inv_dx,node_scale,start32,end32,mu32,shallow,n,ne,nl,nr,z,plasma
+// ``row`` holds the row invariants (#1633): band computes them per thread,
+// spectrum reads the reference row_invariants arrays. ``w`` holds FP32
+// weights of fraction[r]; only the chain build reads it. The exact cutoff
+// k > tm matches the reference; P0_INV_T is now the reciprocal route.
 __device__ __forceinline__ double cell(CELL_ARGS, long long r, int e, double k,
-    double tm, double scale, Weights row) {
-    if (k <= 0.) return 0.;
-#ifdef P0_INV_T
-    // Keep the reference's correctly rounded division at/above the tip.
-    // Multiplication can otherwise admit or exclude a boundary cell.
-    const double x = k >= tm ? k/tm : fmin(1., k*inv_t[r]);
+    Row row, Weights w) {
+    if (k <= 0. || k > row.tm) return 0.;
+#if defined(P0_FIXED_RECIP) || defined(P0_INV_T)
+    const double x = fmin(1., k*row.inv_tm);
 #else
-    const double x = k/tm;
+    const double x = fmin(1., k/row.tm);
 #endif
-    if (x > 1.) return 0.;
     const int lo = bracket(nominal,x,nr);
     const double x0 = nominal[lo];
     double fa, fb;
@@ -150,38 +156,41 @@ __device__ __forceinline__ double cell(CELL_ARGS, long long r, int e, double k,
     const Weights wa = weights(fa);
     const Weights wb = lo == nr-2 ? weights(fb) : wa;
     const Blend a = interp(lower,i,n,wa), b = interp(upper,i,n,wb);
-    const double scaled = (double)blend(a,b,row);
+    const double scaled = (double)blend(a,b,w);
 #else
     const Blend a = interp(lower,i,n,fa), b = interp(upper,i,n,fb);
     const double scaled = a + fraction[r]*(b-a);
 #endif
 #ifdef P0_FIXED_RECIP
-    double ds = (4.*3.14159265358979323846)*(scaled*node_scale[e]);
+    const double ds = scaled*node_scale[e];  // node_scale carries 4 pi
 #else
-    double ds = (4.*3.14159265358979323846)*(scaled*1.e-27*z*z/fmax(k,1.e-30));
+    const double ds = (4.*3.14159265358979323846)*(scaled*1.e-27*z*z/fmax(k,1.e-30));
 #endif
+    // Dielectric k^2/(k^2+s^2) shares the escape factor's single division.
+    Quotient q = transmission(start,end,mu,start32,end32,mu32,shallow,nl,ne,r,e);
     if (plasma > 0.) {
-        const double ratio = k/hypot(k,scale);
-        ds *= ratio*ratio;
+        const double k2 = k*k;
+        q.num *= k2;
+        q.den *= k2+row.s2;
     }
-    return ds*transmission(start,end,mu,start32,end32,mu32,shallow,nl,ne,r,e);
+    return ds*(q.den == 1. ? q.num : q.num/q.den);
 }
 extern "C" __global__ void spectrum(CELL_ARGS, const double* length,
     const double* grid, double* out, double density, double* partial, int split,
-    const double* R tms, const double* R scales, const float* R row_g,
-    const float* R row_f) {
+    const double* R tms, const double* R inv_tms, const double* R s2s,
+    const double* R track, const float* R row_g, const float* R row_f) {
     extern __shared__ double sums[];
     const int e = blockIdx.x, part = blockIdx.y, tid = threadIdx.x;
     const long long step = (long long)blockDim.x*split;
     double acc = 0.;
     for (long long r = (long long)part*blockDim.x+tid; r < n; r += step) {
 #ifdef P0_CHAIN
-        const Weights row = {row_g[r], row_f[r]};
+        const Weights w = {row_g[r], row_f[r]};
 #else
-        const Weights row = {0.f, 0.f};
+        const Weights w = {0.f, 0.f};
 #endif
-        const double v = cell(CELL_PASS,r,e,grid[e],tms[r],scales[r],row);
-        acc += (density*1.e24*(length[r]*1.e-8))*v;
+        const Row row = {tms[r], inv_tms[r], s2s[r]};
+        acc += track[r]*cell(CELL_PASS,r,e,grid[e],row,w);
     }
     sums[tid] = acc;
     __syncthreads();
@@ -199,19 +208,18 @@ extern "C" __global__ void band(CELL_ARGS, const double* length,
     const double* q, const int* active, int na, int ascending) {
     const long long r = (long long)blockIdx.x*blockDim.x+threadIdx.x;
     if (r >= n) return;
-    const double tm = fmax(t[r]*1000.,1.e-30);
-    const double scale = (1.+t[r]*1000./510998.95)*plasma;
+    const Row row = row_values(t[r], plasma);
 #ifdef P0_CHAIN
-    const Weights row = weights(fraction[r]);
+    const Weights w = weights(fraction[r]);
 #else
-    const Weights row = {0.f, 0.f};
+    const Weights w = {0.f, 0.f};
 #endif
     int cut = na;
     if (ascending) {
         int lo = 0, hi = na;
         while (lo < hi) {
             const int mid = (lo+hi)/2;
-            if (grid[active[mid]]/tm > 1.) hi = mid;
+            if (grid[active[mid]] > row.tm) hi = mid;
             else lo = mid+1;
         }
         cut = lo;
@@ -222,8 +230,9 @@ extern "C" __global__ void band(CELL_ARGS, const double* length,
     double acc = 0.;
     for (int i = first; i < stop; ++i) {
         const int e = active[i];
-        acc += cell(CELL_PASS,r,e,grid[e],tm,scale,row)*q[e];
+        acc += cell(CELL_PASS,r,e,grid[e],row,w)*q[e];
     }
+    // Same track factor expression as the reference row_invariants kernel.
     if (chunks == 1) out[r] += (density*1.e24*(length[r]*1.e-8))*acc;
     else partial[(long long)c*n+r] = (density*1.e24*(length[r]*1.e-8))*acc;
 }
@@ -515,7 +524,6 @@ def _launch_group(xp, table, rows, photons, out, density, plasma, band, first, s
         row, fraction, values = _gather(xp, table, energy, cosine, first, plan, stats)
     nominal = xp.ascontiguousarray(table.nominal_reduced_energy, dtype=xp.float64)
     inv_dx = 1.0 / (nominal[1:] - nominal[:-1])
-    inverse = xp.ascontiguousarray(1.0 / xp.maximum(energy * 1000.0, 1e-30)) if inv_t else energy
 
     def contiguous(a):
         return xp.ascontiguousarray(a, dtype=xp.float64)
@@ -524,13 +532,26 @@ def _launch_group(xp, table, rows, photons, out, density, plasma, band, first, s
         contiguous(energy), contiguous(start), contiguous(end), mu, *values,
         contiguous(fraction), contiguous(table.top_reduced_energy[row]),
         contiguous(table.top_reduced_energy[row + 1]), nominal, inv_dx, node_scale,
-        inverse, *extra, np.int64(energy.size), np.int32(grid.size),
+        *extra, np.int64(energy.size), np.int32(grid.size),
         np.int32(start.shape[1]), np.int32(nominal.size), np.float64(table.table.atomic_number),
         np.float64(plasma), contiguous(length), grid, out, np.float64(density),
     )  # fmt: skip
-    rows = () if band is not None else _spectrum_rows(xp, energy, fraction, plasma, cells)
+    row_args = (
+        () if band is not None else _spectrum_rows(xp, rows, fraction, plasma, density, cells)
+    )
     _launch_reduction(
-        xp, args, rows, energy, grid, band, out, cells, attenuation, inv_t, stats, reference_kernel
+        xp,
+        args,
+        row_args,
+        energy,
+        grid,
+        band,
+        out,
+        cells,
+        attenuation,
+        inv_t,
+        stats,
+        reference_kernel,
     )
     stats["p0_launches"] += 1
     if cells:
@@ -542,17 +563,17 @@ def _launch_group(xp, table, rows, photons, out, density, plasma, band, first, s
     return True
 
 
-def _spectrum_rows(xp, energy, fraction, plasma, cells):
+def _spectrum_rows(xp, rows, fraction, plasma, density, cells):
     """Per-row spectrum operands: T invariants (#1633), FP32 chain weights (#1635)."""
     from ._brem_fp64_fused import row_invariants
 
-    tm, scale = row_invariants(xp, xp.ascontiguousarray(energy, dtype=xp.float64), plasma)
+    invariants = row_invariants(xp, rows[0], rows[1], plasma, density)
     if cells != 2:
         placeholder = xp.empty(1, dtype=xp.float32)
-        return tm, scale, placeholder, placeholder
+        return *invariants, placeholder, placeholder
     # Same roundings as the device weights(): FP64 complement, then RN to FP32.
     fraction = xp.ascontiguousarray(fraction, dtype=xp.float64)
-    return tm, scale, (1.0 - fraction).astype(xp.float32), fraction.astype(xp.float32)
+    return *invariants, (1.0 - fraction).astype(xp.float32), fraction.astype(xp.float32)
 
 
 def _launch_reduction(
