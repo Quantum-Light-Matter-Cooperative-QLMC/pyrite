@@ -31,7 +31,8 @@ transports. Two routes (:func:`adaptive_route`):
   If it does not, or the axis's truncation audit refuses, the fixed route
   runs as under ``measure``, one scoring pass more. One transport on a hit.
   ``_adaptive_route["pair_memo"]`` reports ``hit``, ``miss`` (no memo entry),
-  ``grid-miss`` (no cached grid), ``mismatch``, ``refused`` or ``off``.
+  ``grid-miss`` (no cached grid), ``mismatch``, ``refused`` (this run or an
+  earlier one; later runs do not predict) or ``off``.
 
 Every sink commits a kept chunk once: a fresh sink state per pass
 (``begin_pass``), and a scoring allocator OOM rolls the sink back and
@@ -92,6 +93,37 @@ def commit_once(add, block, owner=None) -> None:
     del block
     runner.BACKEND.release_memory()
     add(host)
+
+
+def _merge_chunks(blocks: list):
+    """Join ``blocks``; a device allocator OOM joins host copies of them instead.
+
+    The chunks and their joined copy are resident together during the join,
+    which :func:`commit_once` does not cover. ``blocks`` is rewritten in place
+    on the fallback, so the device chunks are released before the host join.
+    """
+    from ..._backend import is_device_array
+    from .. import runner
+    from .block_transport import merge_electron_blocks
+    from .oom import _drop_traceback_locals
+    from .pool import _admit_host_segments
+    from .recovery import _host_block
+
+    try:
+        return merge_electron_blocks(blocks)
+    except Exception as error:
+        device = any(is_device_array(block.get("L_ang")) for block in blocks)
+        if not runner._is_gpu_oom(error) or not device:
+            raise
+        _drop_traceback_locals(error)
+        error.__traceback__ = None
+    runner.BACKEND.release_memory()
+    _admit_host_segments()
+    for index, block in enumerate(blocks):
+        blocks[index] = _host_block(block)
+    del block
+    runner.BACKEND.release_memory()
+    return merge_electron_blocks(blocks)
 
 
 def _fixed_template(case, limit):
@@ -269,10 +301,9 @@ class PredictedScoringSink:
 
     def _flush(self) -> None:
         from ..spectrum.cxr._coverage import collect_line_data_coverage
-        from .block_transport import merge_electron_blocks
 
         blocks, self._buffer = self._buffer, []
-        block = blocks[0] if len(blocks) == 1 else merge_electron_blocks(blocks)
+        block = blocks[0] if len(blocks) == 1 else _merge_chunks(blocks)
         del blocks
 
         def add(rows):
@@ -379,7 +410,9 @@ def run_adaptive_streamed(case, block_electrons, *, transport_core="auto", spill
         if memo is not None:
             from .adaptive_pair_memo import record_pair
 
-            record_pair(case, transport_core, fixed["Ne"], fixed["Ne_brem"])
+            record_pair(
+                case, transport_core, fixed["Ne"], fixed["Ne_brem"], refused=memo == "refused"
+            )
     from .adaptive_roulette import reconcile_roulette_precision
 
     out["adaptive_sampling"] = reconcile_roulette_precision(sampling, out, case=case)
@@ -410,6 +443,7 @@ def _memo_state(case, block_electrons, transport_core):
 
     ``None`` when the case is outside the memo (not a policy-grid-only
     ``measure`` case); else ``"off"`` (memory-sized blocks or block restart),
+    ``"refused"`` (an earlier run's audit refused the predicted axis),
     ``"miss"`` or ``"grid-miss"``.
     """
     from .stream_checkpoint import checkpointing
@@ -418,14 +452,19 @@ def _memo_state(case, block_electrons, transport_core):
         adaptive_route(case) != "measure"
         or not MONITORED_PASS
         or case.get("line_grid_policy") is None
+        # Cascades and line roulette stay on ``measure`` whatever their grid.
+        or case.get("secondary_threshold_eV") is not None
+        or case.get("line_roulette") is not None
         or case.get("cone_split") is not None
     ):
         return None
     if not isinstance(block_electrons, Integral) or checkpointing():
         return "off"
-    from .adaptive_pair_memo import predicted_pair
+    from .adaptive_pair_memo import axis_refused, predicted_pair
     from .cxr_grid import cached_policy_cxr_grid
 
+    if axis_refused(case, transport_core):
+        return "refused"
     pair = predicted_pair(case, transport_core)
     if pair is None:
         return "miss"

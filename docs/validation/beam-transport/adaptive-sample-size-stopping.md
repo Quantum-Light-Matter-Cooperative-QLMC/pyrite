@@ -1627,6 +1627,8 @@ only if the realized pair equals `(N, N_b)` and exactly `[0, n)` was scored.
 Then the kept chunks are the fixed case's population and the grid is the one
 the fixed route reads from the same cache key. Otherwise, or if the audit
 refuses the axis, the realized case is scored on the fixed route as before.
+A recorded refusal stops later predictions for that case. Cascade and
+line-roulette cases are outside the memo.
 Limiting case: a correct prediction on a one-block population (`n <= B`) is
 the fixed route's single scoring call.
 

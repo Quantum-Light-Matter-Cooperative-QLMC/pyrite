@@ -48,7 +48,7 @@ Usage: pyrite cache clear [OPTIONS]
   cache is never touched. Kernels recompile on next use; results do not change.
 
 Options:
-  --backend [all|numba|cupy|line-grids|analysis|viewer-renders|zhai_reproduction|line-grid-spill|prepared-tables]
+  --backend [all|numba|cupy|line-grids|analysis|viewer-renders|zhai_reproduction|line-grid-spill|prepared-tables|adaptive-pairs]
                                   Caches to clear.  [default: all]
   -y, --yes                       Delete the exact previewed paths.
   -h, --help                      Show this message and exit.
@@ -69,7 +69,7 @@ Usage: pyrite cache status [OPTIONS]
   separate __math_fast cache indexes. Read-only.
 
 Options:
-  --backend [all|numba|cupy|line-grids|analysis|viewer-renders|zhai_reproduction|line-grid-spill|prepared-tables]
+  --backend [all|numba|cupy|line-grids|analysis|viewer-renders|zhai_reproduction|line-grid-spill|prepared-tables|adaptive-pairs]
                                   Caches to report.  [default: all]
   -o, --output [table|json]       Output format; only json is a stable automation
                                   contract.  [default: table]

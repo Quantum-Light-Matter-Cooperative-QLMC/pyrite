@@ -61,7 +61,9 @@ lived only in remote user catalogs. ``STANDINS`` embeds it byte for byte
 (sha256 ``e778f466…``), together with its ``timepix_aper_45deg`` detector
 (sha256 ``32bce64a…``). The harness writes both to a fresh temporary
 ``PYRITE_USER_CATALOG`` before pyrite loads. The beam is the bundled
-``example``.
+``example``. ``PROFILE=issue1461_hopg_spread`` is the same case with a 0.1 %
+RMS energy spread (the ``example`` fields plus ``energy_spread_frac``), the
+case the #1461 energy-range replay used to cost a transport on.
 """
 
 import dataclasses
@@ -113,6 +115,20 @@ polar_acceptance_deg = 2.016603235051288
 solid_angle_sr = 0.0012390399999999998
 """,
     },
+}
+_PERF1 = STANDINS["issue1461_hopg_perf1"]
+STANDINS["issue1461_hopg_spread"] = {
+    "profiles/issue1461_hopg_spread.toml": _PERF1["profiles/issue1461_hopg_perf1.toml"].replace(
+        'beam = "example"', 'beam = "issue1461_spread"'
+    ),
+    "beams/issue1461_spread.toml": """\
+label = "#1461 stand-in: example beam with 0.1 % RMS energy spread"
+transverse_fwhm_mm = 1.0
+rep_rate_hz = 5000.0
+bunch_charge_pc = 1.0
+energy_spread_frac = 0.001
+""",
+    "detectors/timepix_aper_45deg.toml": _PERF1["detectors/timepix_aper_45deg.toml"],
 }
 
 os.environ.setdefault("PROFILE", "cleo_sub")

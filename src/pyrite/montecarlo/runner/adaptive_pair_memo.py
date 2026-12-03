@@ -54,23 +54,45 @@ def _path(key: str):
     return cache_dir() / "adaptive-pairs" / key[:2] / f"{key}.json"
 
 
-def predicted_pair(case: Mapping[str, Any], transport_core: str) -> tuple[int, int] | None:
-    """The ``(Ne, Ne_brem)`` the requested ``case`` last realized, or ``None``."""
+def _record(case: Mapping[str, Any], transport_core: str) -> dict[str, Any]:
+    """The stored entry of the requested ``case``; empty if absent or unreadable."""
     try:
         with _path(memo_key(case, transport_core)).open("rb") as stream:
             record = json.load(stream)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(record, dict) or record.get("revision") != MEMO_REVISION:
+        return {}
+    return record
+
+
+def axis_refused(case: Mapping[str, Any], transport_core: str) -> bool:
+    """Whether the truncation audit refused the ``case``'s predicted axis before."""
+    return _record(case, transport_core).get("refused") is True
+
+
+def predicted_pair(case: Mapping[str, Any], transport_core: str) -> tuple[int, int] | None:
+    """The ``(Ne, Ne_brem)`` the requested ``case`` last realized, or ``None``."""
+    record = _record(case, transport_core)
+    try:
         pair = (int(record["Ne"]), int(record["Ne_brem"]))
-    except (OSError, ValueError, TypeError, KeyError):
+    except (ValueError, TypeError, KeyError):
         return None
-    if record.get("revision") != MEMO_REVISION or min(pair) < 1:
-        return None
-    return pair
+    return pair if min(pair) >= 1 else None
 
 
-def record_pair(case: Mapping[str, Any], transport_core: str, Ne: int, Ne_brem: int) -> None:
-    """Store the pair the requested ``case`` realized; failures are not fatal."""
+def record_pair(
+    case: Mapping[str, Any], transport_core: str, Ne: int, Ne_brem: int, *, refused: bool = False
+) -> None:
+    """Store the pair the requested ``case`` realized; failures are not fatal.
+
+    ``refused`` marks a case whose predicted axis the truncation audit refuses,
+    so that reruns do not score on it again.
+    """
     path = _path(memo_key(case, transport_core))
     record = {"revision": MEMO_REVISION, "Ne": int(Ne), "Ne_brem": int(Ne_brem)}
+    if refused:
+        record["refused"] = True
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         descriptor, temporary = tempfile.mkstemp(dir=str(path.parent), suffix=".tmp")

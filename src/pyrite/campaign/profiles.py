@@ -404,6 +404,7 @@ def _identity_v1(
     if beam_payload["longitudinal"] is not None:
         resolved["longitudinal_resolutions"] = _longitudinal_resolutions(sweep, settings)
     _project_beam_tail(sweep_payload, beam_payload)
+    resolved.update(beam_table_markers(sweep_payload))  # #1461
     # Hash compatibility: the P2.4 electron-count sweep grids join the payload
     # only when actually set, so pre-existing runs keep their historical
     # parameter_sha256 (and therefore their checkpoint identity) bit-for-bit.

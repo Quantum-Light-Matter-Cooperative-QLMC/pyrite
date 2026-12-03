@@ -26,6 +26,7 @@ _FAMILIES = (
     "zhai_reproduction",
     "line-grid-spill",
     "prepared-tables",
+    "adaptive-pairs",
 )
 _BACKENDS = click.Choice(("all", "numba", "cupy", *_FAMILIES))
 

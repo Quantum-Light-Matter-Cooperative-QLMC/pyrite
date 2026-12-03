@@ -606,6 +606,13 @@ def test_pair_memo_truncation_refusal_rescores_on_the_fixed_route(monkeypatch):
     }
     _assert_same_case(out, reference)
 
+    counts.update(monitored=0, fixed=0)
+    again = run_case_streamed(case, 13, transport_core="per-electron")
+    assert counts == {"monitored": 1, "fixed": 1}
+    assert again["_adaptive_route"]["scoring"] == "measure"
+    assert again["_adaptive_route"]["pair_memo"] == "refused"  # no second prediction
+    _assert_same_case(again, reference)
+
 
 def test_pair_memo_round_trips_and_ignores_corrupt_entries():
     from pyrite.montecarlo.runner import adaptive_pair_memo as memo
@@ -619,6 +626,34 @@ def test_pair_memo_round_trips_and_ignores_corrupt_entries():
     assert memo.predicted_pair({**case, "seed": case["seed"] + 1}, "per-electron") is None
     memo._path(memo.memo_key(case, "per-electron")).write_text("{not json")
     assert memo.predicted_pair(case, "per-electron") is None
+
+
+@pytest.mark.parametrize("key", ["secondary_threshold_eV", "line_roulette"])
+def test_pair_memo_excludes_cascades_and_line_roulette(key):
+    case = {**_measured(_requested()), key: 1000.0}
+    assert streamed_adaptive._memo_state(case, 13, "per-electron") is None
+
+
+def test_predicted_chunk_join_falls_back_to_host_on_device_oom(monkeypatch):
+    from pyrite import _backend
+
+    join = block_transport.merge_electron_blocks
+    attempts = []
+
+    def oom_once(blocks):
+        attempts.append(len(blocks))
+        if len(attempts) == 1:
+            raise MemoryError("device join")
+        return join(blocks)
+
+    monkeypatch.setattr(block_transport, "merge_electron_blocks", oom_once)
+    monkeypatch.setattr(runner, "_is_gpu_oom", lambda error: isinstance(error, MemoryError))
+    monkeypatch.setattr(_backend, "is_device_array", lambda value: True)
+    blocks = [{"Ne": 1, "L_ang": np.array([float(i)])} for i in range(2)]
+    merged = streamed_adaptive._merge_chunks(blocks)
+    assert attempts == [2, 2]
+    assert merged["Ne"] == 2
+    np.testing.assert_array_equal(merged["L_ang"], [0.0, 1.0])
 
 
 def test_predicted_sink_bounds_chunks_to_fixed_blocks():

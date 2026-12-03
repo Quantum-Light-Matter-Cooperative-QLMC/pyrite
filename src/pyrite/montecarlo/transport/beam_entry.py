@@ -284,7 +284,10 @@ BEAM_ENERGY_TABLE_MODEL = "clamped-spread-bound-v1"
 
 
 def beam_table_markers(case) -> dict[str, str]:
-    """``{"beam_energy_table_model": ...}`` for an analytic spread beam, else ``{}``."""
+    """``{"beam_energy_table_model": ...}`` for an analytic spread beam, else ``{}``.
+
+    Validation: beam-energy-spread-injection
+    """
     if case.get("energy_spread_frac") and case.get("gdf_source") is None:
         return {"beam_energy_table_model": BEAM_ENERGY_TABLE_MODEL}
     return {}
@@ -369,6 +372,8 @@ def table_energy_range(E_cut_by_electrons, E_keV, override=None, *, upper_keV=No
     bound is its energy, so its tables are unchanged. A block passes its
     population's range so its tables -- and their floating-point
     interpolation -- are exactly those of the single ``[0, N)`` call.
+
+    Validation: beam-energy-spread-injection
     """
     lo, hi = float(np.min(E_cut_by_electrons)), float(np.max(E_keV))
     if upper_keV is not None:

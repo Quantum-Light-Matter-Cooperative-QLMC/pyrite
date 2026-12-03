@@ -347,7 +347,9 @@ hits (#1461):
   pass, never output: at the stop the realized pair must equal the prediction,
   or the realized case is scored on the fixed route (`mismatch`). A truncation
   refusal on the predicted axis also reruns the fixed route, which extends the
-  axis as before (`refused`).
+  axis as before (`refused`). The memo keeps the refusal, so later runs of that
+  case take the measure route (`refused`) without scoring on the refused axis.
+  Cascades and line roulette never use the memo.
 - **Fixed-route blocks.** The fixed route scores `[0, max(Ne, Ne_brem))` in
   blocks `[kB, (k + 1)B)` of the integer `block_electrons`. The truncation
   audit's line masses are block sums, so a different partition moves them by
