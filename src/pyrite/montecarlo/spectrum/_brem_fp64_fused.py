@@ -306,8 +306,24 @@ __device__ double escape_transmission(
     return exp(-fmin(tau0, tau1)) * ratio;
 #endif
 }
+// #1633: per-row incident T*1000 and dielectric scale, hoisted out of the
+// node loop. Band kernels compute them once per thread; the spectrum kernel
+// reads a per-tile array. The expressions are the former per-cell ones, so
+// outputs stay bitwise identical.
+__device__ __forceinline__ double row_tm(const double t) { return fmax(t * 1000., 1.e-30); }
+__device__ __forceinline__ double row_plasma_scale(const double t, const double plasma) {
+    return (1. + t * 1000. / 510998.95) * plasma;
+}
+extern "C" __global__ void row_invariants(
+    const double* __restrict__ t, double* __restrict__ tm, double* __restrict__ scale,
+    const long long n, const double plasma) {
+    const long long r = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (r >= n) return;
+    tm[r] = row_tm(t[r]);
+    scale[r] = row_plasma_scale(t[r], plasma);
+}
 __device__ double weighted_cell(
-    const double* __restrict__ t, const double* __restrict__ start,
+    const double tm, const double scale, const double* __restrict__ start,
     const double* __restrict__ end, const double* __restrict__ mu,
     const double* __restrict__ lower, const double* __restrict__ upper,
     const double* __restrict__ fraction, const double* __restrict__ top_lo,
@@ -316,7 +332,7 @@ __device__ double weighted_cell(
     const int nr, const double z, const double plasma, const long long r,
     const int e, const double k, const double* __restrict__ inv_dx,
     const double* __restrict__ node_scale) {
-    const double reduced = k / fmax(t[r] * 1000., 1.e-30);
+    const double reduced = k / tm;
     if (k <= 0. || reduced > 1.) return 0.;
     const int lo = bracket(nominal, reduced, nr);
     const double x0 = nominal[lo];
@@ -348,7 +364,6 @@ __device__ double weighted_cell(
                 (scaled * 1.e-27 * z * z / fmax(k, 1.e-30));
 #endif
     if (plasma > 0.) {
-        const double scale = (1. + t[r] * 1000. / 510998.95) * plasma;
 #ifdef PYRITE_MIXED_CELLS
         const double ratio = mixed_dielectric_ratio(k, scale);
 #else
@@ -365,16 +380,19 @@ extern "C" __global__ void fp64_spectrum(
     const double* nominal, double* out, const long long n, const int ne,
     const int nl, const int nr, const double z, const double density,
     const double plasma, double* partial, const int split,
-    const double* __restrict__ inv_dx, const double* __restrict__ node_scale) {
+    const double* __restrict__ inv_dx, const double* __restrict__ node_scale,
+    const double* __restrict__ tms, const double* __restrict__ scales) {
     // blockDim.x is a power of two; dynamic shared memory holds one double per thread.
+    // ``t`` is unused here: ``tms``/``scales`` hold its per-row invariants.
     extern __shared__ double sums[];
     const int e = blockIdx.x, part = blockIdx.y, tid = threadIdx.x;
     const double k = grid[e];
     const long long step = (long long)blockDim.x * split;
     double acc = 0.;
     for (long long r = (long long)part * blockDim.x + tid; r < n; r += step) {
-        const double cell = weighted_cell(t, start, end, mu, lower, upper, fraction,
-            top_lo, top_hi, nominal, n, ne, nl, nr, z, plasma, r, e, k, inv_dx, node_scale);
+        const double cell = weighted_cell(tms[r], scales[r], start, end, mu, lower, upper,
+            fraction, top_lo, top_hi, nominal, n, ne, nl, nr, z, plasma, r, e, k, inv_dx,
+            node_scale);
         acc += (density * 1.e24 * (length[r] * 1.e-8)) * cell;
     }
     sums[tid] = acc;
@@ -401,9 +419,10 @@ extern "C" __global__ void fp64_band(
     // Compacted nonzero-weight nodes, ascending: same order as skipping q == 0.
     // On an ascending grid, k / T > 1 is monotone in k (division is correctly
     // rounded), so every node from the first such one on scores exactly 0.
+    const double tm = row_tm(t[r]);
+    const double scale = row_plasma_scale(t[r], plasma);
     int cut = na;
     if (ascending) {
-        const double tm = fmax(t[r] * 1000., 1.e-30);
         int lo = 0, hi = na;
         while (lo < hi) {
             const int mid = (lo + hi) / 2;
@@ -418,7 +437,7 @@ extern "C" __global__ void fp64_band(
     double acc = 0.;
     for (int i = first; i < stop; ++i) {
         const int e = active[i];
-        const double cell = weighted_cell(t, start, end, mu, lower, upper, fraction,
+        const double cell = weighted_cell(tm, scale, start, end, mu, lower, upper, fraction,
             top_lo, top_hi, nominal, n, ne, nl, nr, z, plasma, r, e, grid[e], inv_dx,
             node_scale);
         acc += cell * q[e];
@@ -547,6 +566,20 @@ def _kernel(xp, name, reciprocal=False, mixed_cells=False, mixed_attenuation=Fal
     return xp.RawKernel(_SOURCE, name, options=options)
 
 
+def row_invariants(xp, energy, plasma):
+    """Per-row ``max(T*1000, 1e-30)`` and dielectric scale for one row tile (#1633).
+
+    One FP64 division per row instead of one per (row, node) spectrum cell.
+    """
+    n = int(energy.size)
+    tm = xp.empty(n, dtype=xp.float64)
+    scale = xp.empty_like(tm)
+    _kernel(xp, "row_invariants")(
+        ((n + 255) // 256,), (256,), (energy, tm, scale, np.int64(n), np.float64(plasma))
+    )
+    return tm, scale
+
+
 def _scoring_kernel(xp, name, stats):
     return _kernel(xp, name, stats["reciprocal"], stats["mixed_cells"], stats["mixed_attenuation"])
 
@@ -593,9 +626,10 @@ def _launch_tile(xp, table, rows, photons, out, density, plasma, band, first, st
     if band is None:
         parts, count = stats["node_split"], int(grid.size)
         partial = xp.empty(parts * count if parts > 1 else 1, dtype=xp.float64)
+        rows = row_invariants(xp, args[0], plasma)
         with phase("brems.fused_kernel", kernel="fp64_spectrum"):
             _scoring_kernel(xp, "fp64_spectrum", stats)(
-                (count, parts), (threads,), (*args, partial, np.int32(parts), *extra),
+                (count, parts), (threads,), (*args, partial, np.int32(parts), *extra, *rows),
                 shared_mem=threads * 8,
             )  # fmt: skip
     else:

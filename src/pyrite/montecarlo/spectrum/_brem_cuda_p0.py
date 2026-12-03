@@ -108,8 +108,11 @@ __device__ __forceinline__ double transmission(
     long long n, int ne, int nl, int nr, double z, double plasma
 #define CELL_PASS t,start,end,mu,lower,upper,fraction,top_lo,top_hi,nominal, \
     inv_dx,node_scale,inv_t,start32,end32,mu32,shallow,n,ne,nl,nr,z,plasma
-__device__ __forceinline__ double cell(CELL_ARGS, long long r, int e, double k) {
-    const double tm = fmax(t[r]*1000.,1.e-30);
+// tm = max(T*1000, 1e-30) and scale = (1+T*1000/m_e c^2)*plasma are row
+// invariants (#1633): band computes them per thread, spectrum reads row arrays
+// from the reference row_invariants kernel (same expressions, bitwise equal).
+__device__ __forceinline__ double cell(CELL_ARGS, long long r, int e, double k,
+    double tm, double scale) {
     if (k <= 0.) return 0.;
 #ifdef P0_INV_T
     // Keep the reference's correctly rounded division at/above the tip.
@@ -146,20 +149,20 @@ __device__ __forceinline__ double cell(CELL_ARGS, long long r, int e, double k) 
     double ds = (4.*3.14159265358979323846)*(scaled*1.e-27*z*z/fmax(k,1.e-30));
 #endif
     if (plasma > 0.) {
-        const double scale = (1.+t[r]*1000./510998.95)*plasma;
         const double ratio = k/hypot(k,scale);
         ds *= ratio*ratio;
     }
     return ds*transmission(start,end,mu,start32,end32,mu32,shallow,nl,ne,r,e);
 }
 extern "C" __global__ void spectrum(CELL_ARGS, const double* length,
-    const double* grid, double* out, double density, double* partial, int split) {
+    const double* grid, double* out, double density, double* partial, int split,
+    const double* R tms, const double* R scales) {
     extern __shared__ double sums[];
     const int e = blockIdx.x, part = blockIdx.y, tid = threadIdx.x;
     const long long step = (long long)blockDim.x*split;
     double acc = 0.;
     for (long long r = (long long)part*blockDim.x+tid; r < n; r += step) {
-        const double v = cell(CELL_PASS,r,e,grid[e]);
+        const double v = cell(CELL_PASS,r,e,grid[e],tms[r],scales[r]);
         acc += (density*1.e24*(length[r]*1.e-8))*v;
     }
     sums[tid] = acc;
@@ -178,9 +181,10 @@ extern "C" __global__ void band(CELL_ARGS, const double* length,
     const double* q, const int* active, int na, int ascending) {
     const long long r = (long long)blockIdx.x*blockDim.x+threadIdx.x;
     if (r >= n) return;
+    const double tm = fmax(t[r]*1000.,1.e-30);
+    const double scale = (1.+t[r]*1000./510998.95)*plasma;
     int cut = na;
     if (ascending) {
-        const double tm = fmax(t[r]*1000.,1.e-30);
         int lo = 0, hi = na;
         while (lo < hi) {
             const int mid = (lo+hi)/2;
@@ -195,7 +199,7 @@ extern "C" __global__ void band(CELL_ARGS, const double* length,
     double acc = 0.;
     for (int i = first; i < stop; ++i) {
         const int e = active[i];
-        acc += cell(CELL_PASS,r,e,grid[e])*q[e];
+        acc += cell(CELL_PASS,r,e,grid[e],tm,scale)*q[e];
     }
     if (chunks == 1) out[r] += (density*1.e24*(length[r]*1.e-8))*acc;
     else partial[(long long)c*n+r] = (density*1.e24*(length[r]*1.e-8))*acc;
@@ -472,6 +476,7 @@ def launch_tile(xp, table, rows, photons, out, density, plasma, band, first, sta
 def _launch_group(xp, table, rows, photons, out, density, plasma, band, first, stats, plan):
     """Score a homogeneous group with no per-cell DDCS precision test."""
     from ._brem_fp64_fused import _kernel as reference_kernel
+    from ._brem_fp64_fused import row_invariants
 
     energy, length, cosine, start, end = rows
     grid, mu, node_scale = photons
@@ -501,8 +506,9 @@ def _launch_group(xp, table, rows, photons, out, density, plasma, band, first, s
         np.int32(start.shape[1]), np.int32(nominal.size), np.float64(table.table.atomic_number),
         np.float64(plasma), contiguous(length), grid, out, np.float64(density),
     )  # fmt: skip
+    rows = () if band is not None else row_invariants(xp, args[0], plasma)
     _launch_reduction(
-        xp, args, energy, grid, band, out, cells, attenuation, inv_t, stats, reference_kernel
+        xp, args, rows, energy, grid, band, out, cells, attenuation, inv_t, stats, reference_kernel
     )
     stats["p0_launches"] += 1
     if cells:
@@ -515,7 +521,7 @@ def _launch_group(xp, table, rows, photons, out, density, plasma, band, first, s
 
 
 def _launch_reduction(
-    xp, args, energy, grid, band, out, cells, attenuation, inv_t, stats, reference_kernel
+    xp, args, rows, energy, grid, band, out, cells, attenuation, inv_t, stats, reference_kernel
 ):
     threads = stats["threads"]
     flags = (cells, attenuation, inv_t, stats["reciprocal"], stats["p0_restrict"])
@@ -528,7 +534,7 @@ def _launch_reduction(
         partial = xp.empty(parts * count if parts > 1 else 1, dtype=xp.float64)
         with phase("brems.fused_kernel", kernel="spectrum"):
             _kernel(xp, "spectrum", *flags)(
-                (count, parts), (threads,), (*args, partial, np.int32(parts)),
+                (count, parts), (threads,), (*args, partial, np.int32(parts), *rows),
                 shared_mem=threads * 8,
             )  # fmt: skip
     else:

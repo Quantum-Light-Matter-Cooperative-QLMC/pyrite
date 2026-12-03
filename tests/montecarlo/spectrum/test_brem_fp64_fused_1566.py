@@ -393,6 +393,37 @@ extern "C" __global__ void test_mixed_primitives(const double* x, double* out, i
     np.testing.assert_allclose(cp.asnumpy(out), expected, rtol=5e-6, atol=0)
 
 
+@pytest.mark.parametrize("plasma", [0.0, 31.2, 1e-300, 1e300])
+def test_gpu_row_invariants_match_inline_cell_expressions(plasma):
+    """#1633: hoisted row invariants equal the former per-cell expressions."""
+    from pyrite.montecarlo.spectrum._brem_fp64_fused import _SOURCE, row_invariants
+
+    cp = _cupy()
+    # Former per-cell forms, compiled with the same (default) options.
+    kernel = cp.RawKernel(
+        _SOURCE
+        + r"""
+extern "C" __global__ void test_inline_row(const double* t, double* out, int n,
+                                           double plasma) {
+    const int r = blockIdx.x * blockDim.x + threadIdx.x;
+    if (r >= n) return;
+    out[2*r] = fmax(t[r] * 1000., 1.e-30);
+    out[2*r+1] = (1. + t[r] * 1000. / 510998.95) * plasma;
+}
+""",
+        "test_inline_row",
+    )
+    rng = np.random.default_rng(1633)
+    special = [0.0, 5e-324, 1e-33, 1e-30, 1e-27, 0.5, 510.99895, 1e6, 1e300, 1.7e305]
+    t = cp.asarray(np.concatenate((special, 10.0 ** rng.uniform(-6, 7, 4096))))
+    inline = cp.empty(2 * t.size, dtype=cp.float64)
+    kernel(((t.size + 127) // 128,), (128,), (t, inline, np.int32(t.size), np.float64(plasma)))
+    tm, scale = row_invariants(cp, t, plasma)
+    expected = cp.asnumpy(inline).reshape(-1, 2)
+    np.testing.assert_array_equal(cp.asnumpy(tm).view(np.uint64), expected[:, 0].view(np.uint64))
+    np.testing.assert_array_equal(cp.asnumpy(scale).view(np.uint64), expected[:, 1].view(np.uint64))
+
+
 @pytest.mark.parametrize(
     "flags",
     [
