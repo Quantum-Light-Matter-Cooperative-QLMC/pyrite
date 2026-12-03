@@ -154,6 +154,9 @@ def done_keys(path):
 
 
 def run(args):
+    if os.environ.get("PYRITE_MC_TRANSPORT_CORE"):
+        # resolve_transport_core lets this pin override the core each task requests.
+        sys.exit("unset PYRITE_MC_TRANSPORT_CORE: it overrides the core under test")
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
     finished = done_keys(out)
