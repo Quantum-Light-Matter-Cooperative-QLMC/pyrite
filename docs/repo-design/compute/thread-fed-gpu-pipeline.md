@@ -46,6 +46,33 @@ increased 68.1–107.4% despite a 32.8–49.8% reduction in sampled peak PSS.
 The CUDA evidence supports continuing qualification for the large HOPG
 fixture. All four small cases miss the proposed wall-time threshold.
 
+The same matrix ran on the ROCm target, a Radeon 8060S, at the same revision
+(job 17157): 48 reports, bitwise payload and spectrum parity, every thread
+ledger closed, and no cgroup limit or OOM events. Medians below are six
+steady batches' thread values relative to warmed processes, forward and
+reverse order.
+
+| Histories | Cases / workers | Wall, forward / reverse | Peak PSS, forward / reverse |
+| ---: | --- | ---: | ---: |
+| 40,000 | 8 / 2 | −19.6% / −17.2% | −18.0% / −18.7% |
+| 40,000 | 8 / 4 | −15.2% / −14.4% | −27.6% / −30.9% |
+| 40,000 | 32 / 2 | −21.0% / −22.7% | −14.5% / −9.1% |
+| 40,000 | 32 / 4 | −7.7% / −8.5% | −17.9% / −20.9% |
+| 1,024 | 8 / 2 | +13.4% / +3.0% | −12.2% / −15.3% |
+| 1,024 | 8 / 4 | +10.4% / +16.0% | −20.1% / −20.4% |
+| 1,024 | 32 / 2 | +7.3% / +8.4% | −27.8% / −28.0% |
+| 1,024 | 32 / 4 | −15.5% / +12.7% | −37.4% / −32.9% |
+
+All four large configurations meet the proposed large-workload gate in both
+orders, through wall time or, for 32 / 4, through peak PSS. Every small
+configuration exceeds the 5% wall limit in at least one order. The 32 / 4
+forward result follows a noisy warmed-process batch. Against a fresh process
+pool, which is what each production call creates, the thread route was faster
+in every configuration; that startup saving does not qualify the steady-state
+claim. ROCm job 17156 matched process results after cold and disk-warm table
+preparation with ordinary caches evicted, and passed the score-failure and
+low-budget trials with no residual claims.
+
 A separate CUDA trace at the same revision (job 17158) recorded 79 Numba
 compile events in transport workers with an empty disk cache. In a fresh
 interpreter using the populated cache, workers compiled zero signatures and
@@ -337,6 +364,44 @@ overlap against the simultaneous reserved task and scorer envelopes. Any
 unexplained growth or allocation outside an approved bound keeps production
 admission closed. The smoke's closed ledger only verifies its recorded claims.
 
+### Process memory, retention and worker file access
+
+The matched matrices (jobs 17157 and 17109) show that ledger claims do not
+bound process memory. Over the resident baseline, sampled peak PSS grew by up
+to 1.2 times the peak claimed bytes in 40,000-history batches, and by several
+times in a first small batch. The largest unclaimed growth was 0.83 GiB on
+ROCm and 0.70 GiB on CUDA, inside the 2 GiB experimental scorer allowance.
+That is an observation on two fixtures, not a bound.
+
+Jobs 17201 (ROCm) and 17202 (CUDA), pinned to `23df61492c28`, repeated
+40,000-history, 32-case batches in one interpreter and read glibc
+`malloc_info` between batches.
+
+| Observation | RTX 5080 | Radeon 8060S |
+| --- | --- | --- |
+| Live heap over 12 batches | flat from batch 2 (436 or 442 MiB) | grows about 2.6 MiB per batch |
+| Resident after a batch, 4 workers | 2.4–3.2 GiB | 2.1 rising to 3.7 GiB |
+| `malloc_trim` after the last batch | 1.0–1.1 GiB | 2.4–2.8 GiB remain |
+| `malloc_trim` between batches | holds 1.04–1.09 GiB | does not hold; 2.8–3.0 GiB after trim |
+| `MALLOC_ARENA_MAX=2` | no improvement | worse: 5.7 GiB by batch 7 |
+| Warm-process coordinator | flat 1.61 GiB | not reached |
+
+On CUDA the growth is allocator retention, not a leak. The ROCm run has a
+small live growth and a part that `malloc_trim` does not release; neither is
+attributed. Retention reduces admission: in the ROCm `MALLOC_ARENA_MAX=2` arm,
+once a batch started at 4.9 GiB resident, admission could no longer fill the
+matched depth. A long-lived coordinator therefore needs a retention policy before a
+production envelope can be approved. The next run's baseline includes retained
+pages, so the ledger stays conservative; throughput is what degrades.
+
+The same jobs ran a Python audit hook on the transport worker threads, with
+ordinary table caches evicted after sealing. In both warm batches on each
+device, workers compiled no signatures, imported nothing, and opened only
+`/proc` and cgroup headroom files. The cold batch additionally opened Numba
+cache entries and Python sources and imported
+`runner.emission_adapters`. The hook sees Python-level opens, not file access
+inside native libraries.
+
 ## Stop, errors and shutdown
 
 The coordinator alone calls `should_stop`, timing/activity, `on_case_error`
@@ -413,7 +478,7 @@ needs its own ownership proof even with the lease.
 | `shell_transport.cached_shell_inelastic_tables`, `radiative_moment_transport.pack_transport_moments`, `_thread_table_pins.ThreadTablePins` (#1423 rows 7 and 9) | Coordinator prepares one signature, then seals pins. Shell pins freeze an independent snapshot; moment pins retain the read-only packed array. Workers compute keys and use the sealed view before ordinary LRU lookup. Unknown keys raise an invariant error before a cold build, disk-cache access or eviction. | Keep `test_thread_table_pins.py` tests for miss/refusal, read-only values and eviction survival. With real workers, force ordinary LRU eviction after sealing and verify identical payloads with zero worker misses/builds. Key construction and radiative exact re-packing still belong in the allocation inventory. |
 | `runner/case_tables.py` and `xsgen/{store,elsepa/catalog,sbethe/catalog}.py` (rows 6, 7 and 9) | Preflight resolves verified SBETHE and ELSEPA records once and stores read-only snapshots. Workers look up the sealed inputs and the coordinator-packed layer tables before consulting any loader. | Verify paired parity after replacing a source file or clearing the ordinary cache. Record resolver and cache access during real overlapping transport. |
 | `xsgen/bremslib/tables.py::_prepared` and `_prepared_cache.py` (rows 7 and 9) | The coordinator snapshots each prepared BremsLib table, including arrays returned by the in-memory builder fallback. Worker transport and coordinator completion/scoring use that snapshot. Photon completion also verifies the payload table identity. | Exercise cold and warm paths, forced process-cache eviction and persistent-cache failure. |
-| `transport/stopping.py::_CROSSOVER_CACHE` and `materials/catalog.py` (rows 6–8) | The coordinator calculates the stopping crossover values when packing the immutable layer inputs. The default catalog has an initialization lock. Refresh can clear the reciprocal-basis cache and rebind catalog views. | Freeze catalog selection/revision from preflight through drain. Test cold entry and require a run guard or explicit refusal for administrative catalog refresh during a run. No SRD64 Mott or energy LUT build for this exact ELSEPA shell/radiative path. |
+| `transport/stopping.py::_CROSSOVER_CACHE` and `materials/catalog.py` (rows 6–8) | The coordinator calculates the stopping crossover values when packing the immutable layer inputs. The default catalog has an initialization lock. Refresh can clear the reciprocal-basis cache and rebind catalog views. Its one non-test caller, `materials.save_material`, is a guarded runner entry: the run lease refuses it before any write. | Keep the refusal test. Environment-selected catalog changes are caught by the run's environment check; direct calls to the private refresh helper and edits to catalog files stay outside the contract. No SRD64 Mott or energy LUT build for this exact ELSEPA shell/radiative path. |
 | `materials/atomic.py`, `materials/photon_cross_sections.py`, `materials/crystal.py`, `runner/lattice_share.py`, and `spectrum/characteristic.py` (rows 5–9) | Fixed-grid worker transport bypasses policy/reflection selection. Joined scoring owns the Henke/attenuation memos, reciprocal basis, lattice-share preparation, and packaged characteristic tables. Per-case CXR and phase caches are owned by the coordinator's score call. | Keep existing memo locks and eviction coverage. Assert scorer-only use for reachable scoring cache operations while workers are active. Attribute cold fill and resident bytes to scorer/run budget. Reject automatic grid/reflection paths that would change this ownership. |
 | `transport/core_specializations.py`, Numba dispatcher, and `runner/_lazy_device_imports.py` (rows 1, 8 and 11) | CPU specialization objects exist before submission, but first scientific call can compile/load. CuPy lazy `cupyx` loading is forced on a helper before payload creation. Prior ROCm and CUDA diagnostic smokes linked first-score imports to retained transport frames. | Assert no worker compilation after warm-up and test simultaneous real launches of the admitted signature. Keep the lazy-import and pinned-transfer retirement regressions, and verify from a cold ROCm process. Use the standard runtime guard to refuse unqualified layers. |
 
