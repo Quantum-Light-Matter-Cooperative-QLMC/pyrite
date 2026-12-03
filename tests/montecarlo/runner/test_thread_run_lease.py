@@ -144,3 +144,23 @@ def test_environment_check_is_available_before_publication(monkeypatch):
             with pytest.raises(access.DeviceOwnershipError, match="PYRITE_TEST_THREAD_ENV"):
                 check()
         check()
+
+
+def test_material_save_refused_before_catalog_writes(tmp_path):
+    """A save rebinds the default catalog, which live transport workers read."""
+    from pyrite.materials import save_material
+
+    target = tmp_path / "catalog"
+
+    def save():
+        save_material(None, catalog=target)
+
+    with access.exclusive_runner_scope():
+        with pytest.raises(access.DeviceOwnershipError, match="exclusive thread pipeline"):
+            save()
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            with pytest.raises(access.DeviceOwnershipError, match="exclusive thread pipeline"):
+                pool.submit(save).result(timeout=5)
+    assert not target.exists()
+    with pytest.raises(TypeError, match="build_medium"):
+        save()

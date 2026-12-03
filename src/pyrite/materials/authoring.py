@@ -17,6 +17,7 @@ from typing import TYPE_CHECKING, Any
 from scipy.constants import Avogadro
 
 from .. import _catalog_layout as layout
+from .._device_access import guard_runner_entry
 from .._units import _scalar_quantity, reject_quantity
 from .._util.hashing import canonical_json_digest
 from .._util.spec_defaults import UNSET, _Unset
@@ -366,6 +367,7 @@ def build_crystal(
     return definition
 
 
+@guard_runner_entry
 def save_material(
     definition: MaterialDefinition, *, catalog: Path | None = None
 ) -> MaterialCatalog:
@@ -378,7 +380,9 @@ def save_material(
     Fresh ``load_material_catalog`` calls see the registration. Saving to the
     selected catalog refreshes PyRITE's default simulation conveniences in the
     current process. Previously held immutable catalog snapshots remain unchanged;
-    the returned catalog is the new snapshot.
+    the returned catalog is the new snapshot. The refresh rebinds process
+    globals, so a save is refused, before any write, while a thread-fed GPU
+    pipeline holds the interpreter.
     """
     if not isinstance(definition, MaterialDefinition):
         raise TypeError("definition must be returned by build_medium or build_crystal")
