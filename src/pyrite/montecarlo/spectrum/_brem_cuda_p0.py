@@ -221,30 +221,56 @@ def prepare_element(xp, table, mu, stats):
 
 def _representable(xp, a):
     # A tiny factor times a large factor could otherwise lose finite depth.
-    return bool(xp.all((a == 0) | ((a >= 1e-30) & (a <= 1e30))))
+    return bool(xp.all(_representable_mask(xp, a)))
+
+
+def _representable_mask(xp, a):
+    return (a == 0) | ((a >= 1e-30) & (a <= 1e30))
+
+
+#: FP32 unit roundoff (round to nearest).
+_U32 = 2.0**-24
+#: Relative transmission budget per cell (the qualification screen).
+_TRANSMISSION_BUDGET = 1e-5
+
+
+def depth_cap(layers):
+    """Largest admitted optical depth for ``layers`` FP32 contraction terms (#1634).
+
+    The FP32 escape factor is f(a, b) = (e^-a - e^-b) / (b - a), the mean of
+    e^-x over [a, b]. Each depth a, b <= D is a contraction of n nonnegative
+    terms whose operands are rounded to FP32, so |da|, |db| <= (n + 2) u D.
+    Both partials of ln f lie in [-1, 0] and sum to -1, so
+    |d ln f| <= max(|da|, |db|). The FP32 subtraction b - a adds u d / 2 <= u D / 2
+    through |d ln r / dd| <= 1/2, and expf, expm1f, the division and the casts
+    add about 6 u. Hence |d ln f| <= (n + 2.5) u D + 6 u, and nonnegative
+    cell sums inherit the bound. Solving for the 1e-5 budget gives about 46
+    for one layer, 30 for three and 15.6 for eight.
+    """
+    return (_TRANSMISSION_BUDGET - 6 * _U32) / ((layers + 2.5) * _U32)
 
 
 def _attenuation_inputs(xp, start, end, mu, mu32, stats):
-    """Conservative upper bound across both endpoints, separately per node.
+    """Admit nodes whose depth bound keeps FP32 transmission within the budget.
 
-    Nonnegative contractions with at most eight terms and the default depth limit of 16
-    have margin for the 1e-5 relative transmission screen. Larger trial
-    limits require separate numerical qualification. Cancellation in
-    the depth difference is handled by the small-d polynomial, not division.
+    The bound is an upper bound over the tile's rows and both endpoints,
+    separately per node; the admitted depth is the trial limit capped by
+    :func:`depth_cap` for this layer count. Representability of the tile's
+    depths is folded into the device mask, so admission never synchronizes
+    with the host (#1634); node counts stay on the device until the trial
+    exits. Cancellation in the depth difference is handled by the small-d
+    polynomial, not division.
     """
-    dummy = (start, end, mu, mu)
     stats["p0_attenuation_total_nodes"] += int(mu.shape[1])
-    if mu32 is None or not (_representable(xp, start) and _representable(xp, end)):
+    if mu32 is None:
         stats["p0_attenuation_refused_tiles"] += 1
-        return False, dummy
+        return False, (start, end, mu, mu)
+    limit = min(stats["p0_depth_limit"], depth_cap(int(mu.shape[0])))
     maximum = xp.maximum(start.max(axis=0), end.max(axis=0))
     bound = xp.sum(maximum[:, None] * mu, axis=0)
-    shallow = xp.ascontiguousarray(bound <= stats["p0_depth_limit"], dtype=xp.uint8)
-    count = int(xp.count_nonzero(shallow))
-    stats["p0_attenuation_nodes"] += count
-    if not count:
-        stats["p0_attenuation_refused_tiles"] += 1
-        return False, dummy
+    ok = xp.all(_representable_mask(xp, start)) & xp.all(_representable_mask(xp, end))
+    shallow = xp.ascontiguousarray((bound <= limit) & ok, dtype=xp.uint8)
+    stats["p0_attenuation_nodes"] = stats["p0_attenuation_nodes"] + xp.count_nonzero(shallow)
     return True, (
         xp.ascontiguousarray(start, dtype=xp.float32),
         xp.ascontiguousarray(end, dtype=xp.float32),

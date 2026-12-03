@@ -178,7 +178,8 @@ def fp64_fused_trial(
     contraction (the FP32 DDCS ``p0_cells`` trials were dropped in #1635);
     ``p0_inv_t`` (#1625) is now part of the reciprocal route.
     ``p0_control`` runs the new scalar kernel with no precision changes.
-    ``p0_depth_limit`` sweeps shallow-node bounds (default 16, maximum 32).
+    ``p0_depth_limit`` sweeps shallow-node bounds (default 16, maximum 32); the
+    admitted depth is also capped per layer count by ``_brem_cuda_p0.depth_cap``.
     ``p0_restrict`` tests read-only alias annotations independently of precision.
     Defaults match production geometry. Shell-pair scoring stays on baseline.
     """
@@ -209,6 +210,8 @@ def fp64_fused_trial(
         yield stats
     finally:
         _TRIAL.reset(token)
+        # P0 depth admission counts on the device (#1634); resolve them once.
+        stats["p0_attenuation_nodes"] = int(stats["p0_attenuation_nodes"])
 
 
 _SOURCE = r"""

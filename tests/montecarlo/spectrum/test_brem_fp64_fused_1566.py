@@ -472,7 +472,8 @@ def test_gpu_cuda_p0_fusion(flags):
         np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=0)
 
 
-def test_gpu_cuda_p0_refusal():
+def test_gpu_cuda_p0_deep_nodes_keep_fp64():
+    """Deep nodes are not admitted; the tile still runs, without a host sync (#1634)."""
     cp = _cupy()
     if cp.cuda.runtime.is_hip:
         pytest.skip("CUDA-only P0 trial")
@@ -484,10 +485,12 @@ def test_gpu_cuda_p0_refusal():
         expected = _call(cp, rows, photons, {"C": table})
     with fp64_fused_trial(min_cells=0, p0_attenuation=True) as stats:
         actual = _call(cp, rows, photons, {"C": table})
-    assert stats["p0_attenuation_refused_tiles"] == 1
-    assert stats["p0_baseline_tiles"] == 1
-    assert stats["p0_launches"] == 0
-    np.testing.assert_array_equal(cp.asnumpy(actual), cp.asnumpy(expected))
+    assert stats["p0_attenuation_refused_tiles"] == 0
+    assert stats["p0_attenuation_nodes"] == 0
+    assert stats["p0_launches"] == stats["p0_attenuation_launches"] == 1
+    # The FP64 branch of the P0 kernel: same algebra, separately compiled.
+    np.testing.assert_allclose(cp.asnumpy(actual), cp.asnumpy(expected), rtol=1e-13, atol=0)
+    np.testing.assert_array_equal(cp.asnumpy(actual) == 0, cp.asnumpy(expected) == 0)
 
 
 @pytest.mark.parametrize("limit", [0.0, -1.0, 33.0, float("nan")])
@@ -508,6 +511,39 @@ def test_p0_depth_sweep_cpu(limit, count):
         )
     assert active and stats["p0_attenuation_nodes"] == count
     np.testing.assert_array_equal(shallow, np.arange(5) < count)
+
+
+def test_p0_depth_cap_bounds_fp32_transmission_error():
+    """#1634: the per-layer cap keeps (n + 2.5) u D + 6 u within 1e-5."""
+    from pyrite.montecarlo.spectrum._brem_cuda_p0 import depth_cap
+
+    u = 2.0**-24
+    for layers in range(1, 9):
+        cap = depth_cap(layers)
+        assert (layers + 2.5) * u * cap + 6 * u == pytest.approx(1e-5, rel=1e-12)
+    assert depth_cap(1) > 32 > depth_cap(3) > depth_cap(8) > 15
+
+
+def test_p0_depth_admission_caps_layers_and_representability_cpu():
+    from pyrite.montecarlo.spectrum._brem_cuda_p0 import _attenuation_inputs, depth_cap
+
+    # Eight layers, each contributing depth 2.5 per node scale: totals 20 and 10.
+    start = end = np.ones((2, 8))
+    mu = np.repeat(np.array([[2.5, 1.25]]), 8, axis=0)
+    with fp64_fused_trial(p0_depth_limit=32) as stats:
+        _, (_, _, _, shallow) = _attenuation_inputs(
+            np, start, end, mu, mu.astype(np.float32), stats
+        )
+    assert depth_cap(8) < 20
+    np.testing.assert_array_equal(shallow, [0, 1])
+    assert stats["p0_attenuation_nodes"] == 1
+    # A tile depth below the FP32-safe range refuses every node, on the device.
+    tiny = np.full((2, 1), 1e-40)
+    with fp64_fused_trial(p0_depth_limit=32) as stats:
+        active, (_, _, _, shallow) = _attenuation_inputs(
+            np, tiny, tiny, mu[:1], mu[:1].astype(np.float32), stats
+        )
+    assert active and not shallow.any() and stats["p0_attenuation_nodes"] == 0
 
 
 @pytest.mark.parametrize("band", [False, True])
