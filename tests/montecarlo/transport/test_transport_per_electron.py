@@ -184,9 +184,9 @@ def _core_calls(monkeypatch, **config_kwargs):
     seen = []
     real = tr._alloc_scratch
 
-    def counting(xp, m, cap, midpoint=False):
+    def counting(xp, m, cap, midpoint=False, *, empty=None):
         seen.append((m, cap))
-        return real(xp, m, cap, midpoint)
+        return real(xp, m, cap, midpoint, empty=empty)
 
     # The per-electron run loops resolve _alloc_scratch in their own module
     # (transport.batching), not the package re-export.

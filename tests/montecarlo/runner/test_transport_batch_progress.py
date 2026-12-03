@@ -48,9 +48,9 @@ def _core_launches(monkeypatch):
     launches = []
     real = batching._alloc_scratch
 
-    def counting(xp, m, cap, midpoint=False):
+    def counting(xp, m, cap, midpoint=False, *, empty=None):
         launches.append(m)
-        return real(xp, m, cap, midpoint)
+        return real(xp, m, cap, midpoint, empty=empty)
 
     monkeypatch.setattr(batching, "_alloc_scratch", counting)
     return launches

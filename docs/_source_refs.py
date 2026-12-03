@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import ast
+import inspect
 import os
 import subprocess
 import sys
@@ -91,6 +92,10 @@ def follow_function_source(app, modname: str, attribute: str) -> str | None:
         return None
     for part in attribute.split("."):
         value = getattr(value, part, None)
+    if callable(value):
+        # Decorators built with functools.wraps (e.g. runner entry guards) keep
+        # the definition reachable through ``__wrapped__``.
+        value = inspect.unwrap(value)
     if not isinstance(value, FunctionType):
         return None
     source_root = Path(__file__).resolve().parent.parent / "src"
