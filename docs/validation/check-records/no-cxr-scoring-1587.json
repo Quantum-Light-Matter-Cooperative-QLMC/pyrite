@@ -1731,7 +1731,9 @@
  "repeatability_rerun": {
   "method": "20 warm pairs per stage after #1619. The case and continuum grids match, so the duplicate case-grid stage is omitted here. The strict criterion compares (max - min) / median with 5%. The two-standard-error estimate assumes independent observations and is descriptive for these within-job samples.",
   "findings": {
-   "cuda": "All 32 stage medians are within 2.12% of the five-pair baseline. The strict range criterion passes in 14 of 32 cells, including every continuum spectrum and FP64 continuum band. FP32 continuum bands span 11.56-15.81%. The two-standard-error estimate passes in 30 of 32 cells. The exceptions are alpha-quartz characteristic spectra, at 5.98% in FP32 and 5.09% in FP64."
+   "cuda": "All 32 stage medians are within 2.12% of the five-pair baseline. The strict range criterion passes in 14 of 32 cells, including every continuum spectrum and FP64 continuum band. FP32 continuum bands span 11.56-15.81%. The two-standard-error estimate passes in 30 of 32 cells. The exceptions are alpha-quartz characteristic spectra, at 5.98% in FP32 and 5.09% in FP64.",
+   "rocm": "Job 17155 ran alone on qlmc-ace. 31 of 32 stage medians are within 1.21% of the five-pair baseline; FP32 Cu continuum spectrum is 6.46% faster. The strict range criterion passes in 27 of 32 cells, including all 16 FP64 cells (range <=4.15%) and every characteristic cell. FP32 continuum spectra span 17.32-36.88% and FP32 Cu continuum band spans 69.25%. The two-standard-error estimate passes in 31 of 32 cells; FP32 Cu continuum band is 6.12%. FP32 brem_band again does not replay bitwise, and FP32 Cu brem_spectrum also did not replay bitwise in this run.",
+   "summary": "With 20 pairs, every FP64 continuum cell on both backends resolves 5% by range and by the two-standard-error estimate, and every ROCm FP64 cell resolves by both. Cells that do not resolve 5% by range: ROCm FP32 continuum spectra, ROCm FP32 Cu continuum band, CUDA FP32 continuum bands, and 14 of 16 CUDA characteristic stages. Cells that do not resolve by the estimate: ROCm FP32 Cu continuum band and CUDA alpha-quartz characteristic spectra (stages under 0.03 s)."
   },
   "runs": [
    {
@@ -2201,6 +2203,475 @@
     ],
     "strict_passes": 14,
     "estimated_median_passes": 30,
+    "production_cells": 32
+   },
+   {
+    "job": 17155,
+    "backend": "rocm",
+    "archive": "nocxr-17155-amd",
+    "sha256sums_digest": "e67a5e890925a1e5173bcae4a67465abe35e4494e90e06febca7368e1783f5f8",
+    "revision": "e3cf60ff39b6f62258dbab882a33c48e63ec93a2",
+    "repeat_pairs": 20,
+    "trials": [
+     {
+      "workload": "alpha-quartz",
+      "device": "Radeon 8060S Graphics",
+      "precision": "float32",
+      "rows": 1235529,
+      "cxr_adapter": "_no_cxr",
+      "cxr_max_abs": 0.0,
+      "line_grid_matches_continuum": true,
+      "stages": {
+       "brem_spectrum": {
+        "median_s": 4.33391,
+        "relative_range": 0.17325,
+        "pair_ratio_max_dev": 0.1286,
+        "two_se_of_median_difference": 0.02321,
+        "resolves_5pct": false,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {
+         "backend_or_precision": 1
+        }
+       },
+       "brem_band": {
+        "median_s": 1.543843,
+        "relative_range": 0.01559,
+        "pair_ratio_max_dev": 0.01497,
+        "two_se_of_median_difference": 0.00216,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": false,
+        "fused_launches": 0,
+        "fused_refusals": {
+         "backend_or_precision": 1
+        }
+       },
+       "characteristic_brem_grid": {
+        "median_s": 0.049883,
+        "relative_range": 0.02887,
+        "pair_ratio_max_dev": 0.02837,
+        "two_se_of_median_difference": 0.00257,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       },
+       "characteristic_band": {
+        "median_s": 0.088327,
+        "relative_range": 0.04939,
+        "pair_ratio_max_dev": 0.04677,
+        "two_se_of_median_difference": 0.00559,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       }
+      }
+     },
+     {
+      "workload": "alpha-quartz",
+      "device": "Radeon 8060S Graphics",
+      "precision": "float64",
+      "rows": 1235529,
+      "cxr_adapter": "_no_cxr",
+      "cxr_max_abs": 0.0,
+      "line_grid_matches_continuum": true,
+      "stages": {
+       "brem_spectrum": {
+        "median_s": 5.529747,
+        "relative_range": 0.00235,
+        "pair_ratio_max_dev": 0.00177,
+        "two_se_of_median_difference": 0.00026,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 38,
+        "fused_refusals": {}
+       },
+       "brem_band": {
+        "median_s": 4.842479,
+        "relative_range": 0.00379,
+        "pair_ratio_max_dev": 0.00297,
+        "two_se_of_median_difference": 0.00045,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 38,
+        "fused_refusals": {}
+       },
+       "characteristic_brem_grid": {
+        "median_s": 0.516157,
+        "relative_range": 0.00115,
+        "pair_ratio_max_dev": 0.00097,
+        "two_se_of_median_difference": 0.00014,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       },
+       "characteristic_band": {
+        "median_s": 0.091952,
+        "relative_range": 0.02028,
+        "pair_ratio_max_dev": 0.02034,
+        "two_se_of_median_difference": 0.0023,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       }
+      }
+     },
+     {
+      "workload": "au",
+      "device": "Radeon 8060S Graphics",
+      "precision": "float32",
+      "rows": 2174548,
+      "cxr_adapter": "_no_cxr",
+      "cxr_max_abs": 0.0,
+      "line_grid_matches_continuum": true,
+      "stages": {
+       "brem_spectrum": {
+        "median_s": 3.866293,
+        "relative_range": 0.31489,
+        "pair_ratio_max_dev": 0.23966,
+        "two_se_of_median_difference": 0.04061,
+        "resolves_5pct": false,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {
+         "backend_or_precision": 1
+        }
+       },
+       "brem_band": {
+        "median_s": 2.07336,
+        "relative_range": 0.02375,
+        "pair_ratio_max_dev": 0.02217,
+        "two_se_of_median_difference": 0.00249,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": false,
+        "fused_launches": 0,
+        "fused_refusals": {
+         "backend_or_precision": 1
+        }
+       },
+       "characteristic_brem_grid": {
+        "median_s": 0.206882,
+        "relative_range": 0.00492,
+        "pair_ratio_max_dev": 0.0036,
+        "two_se_of_median_difference": 0.0007,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       },
+       "characteristic_band": {
+        "median_s": 0.868056,
+        "relative_range": 0.01861,
+        "pair_ratio_max_dev": 0.01492,
+        "two_se_of_median_difference": 0.00194,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       }
+      }
+     },
+     {
+      "workload": "au",
+      "device": "Radeon 8060S Graphics",
+      "precision": "float64",
+      "rows": 2174548,
+      "cxr_adapter": "_no_cxr",
+      "cxr_max_abs": 0.0,
+      "line_grid_matches_continuum": true,
+      "stages": {
+       "brem_spectrum": {
+        "median_s": 4.645496,
+        "relative_range": 0.00156,
+        "pair_ratio_max_dev": 0.00059,
+        "two_se_of_median_difference": 0.00017,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 34,
+        "fused_refusals": {}
+       },
+       "brem_band": {
+        "median_s": 4.112055,
+        "relative_range": 0.00644,
+        "pair_ratio_max_dev": 0.00527,
+        "two_se_of_median_difference": 0.00068,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 34,
+        "fused_refusals": {}
+       },
+       "characteristic_brem_grid": {
+        "median_s": 6.06975,
+        "relative_range": 0.00082,
+        "pair_ratio_max_dev": 0.00027,
+        "two_se_of_median_difference": 0.0001,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       },
+       "characteristic_band": {
+        "median_s": 0.897498,
+        "relative_range": 0.01461,
+        "pair_ratio_max_dev": 0.01373,
+        "two_se_of_median_difference": 0.00147,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       }
+      }
+     },
+     {
+      "workload": "cu",
+      "device": "Radeon 8060S Graphics",
+      "precision": "float32",
+      "rows": 1811799,
+      "cxr_adapter": "_no_cxr",
+      "cxr_max_abs": 0.0,
+      "line_grid_matches_continuum": true,
+      "stages": {
+       "brem_spectrum": {
+        "median_s": 2.917323,
+        "relative_range": 0.36876,
+        "pair_ratio_max_dev": 0.29532,
+        "two_se_of_median_difference": 0.04567,
+        "resolves_5pct": false,
+        "resolves_5pct_se": true,
+        "replay_bitwise": false,
+        "fused_launches": 0,
+        "fused_refusals": {
+         "backend_or_precision": 1
+        }
+       },
+       "brem_band": {
+        "median_s": 1.390452,
+        "relative_range": 0.69255,
+        "pair_ratio_max_dev": 0.68385,
+        "two_se_of_median_difference": 0.06119,
+        "resolves_5pct": false,
+        "resolves_5pct_se": false,
+        "replay_bitwise": false,
+        "fused_launches": 0,
+        "fused_refusals": {
+         "backend_or_precision": 1
+        }
+       },
+       "characteristic_brem_grid": {
+        "median_s": 0.085074,
+        "relative_range": 0.01218,
+        "pair_ratio_max_dev": 0.00972,
+        "two_se_of_median_difference": 0.00113,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       },
+       "characteristic_band": {
+        "median_s": 0.199241,
+        "relative_range": 0.00841,
+        "pair_ratio_max_dev": 0.00634,
+        "two_se_of_median_difference": 0.00117,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       }
+      }
+     },
+     {
+      "workload": "cu",
+      "device": "Radeon 8060S Graphics",
+      "precision": "float64",
+      "rows": 1811799,
+      "cxr_adapter": "_no_cxr",
+      "cxr_max_abs": 0.0,
+      "line_grid_matches_continuum": true,
+      "stages": {
+       "brem_spectrum": {
+        "median_s": 3.897007,
+        "relative_range": 0.00883,
+        "pair_ratio_max_dev": 0.008,
+        "two_se_of_median_difference": 0.00078,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 28,
+        "fused_refusals": {}
+       },
+       "brem_band": {
+        "median_s": 3.427386,
+        "relative_range": 0.04153,
+        "pair_ratio_max_dev": 0.04055,
+        "two_se_of_median_difference": 0.00359,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 28,
+        "fused_refusals": {}
+       },
+       "characteristic_brem_grid": {
+        "median_s": 1.230721,
+        "relative_range": 0.00339,
+        "pair_ratio_max_dev": 0.0032,
+        "two_se_of_median_difference": 0.00044,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       },
+       "characteristic_band": {
+        "median_s": 0.20808,
+        "relative_range": 0.02375,
+        "pair_ratio_max_dev": 0.01726,
+        "two_se_of_median_difference": 0.00222,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       }
+      }
+     },
+     {
+      "workload": "thick-w",
+      "device": "Radeon 8060S Graphics",
+      "precision": "float32",
+      "rows": 2274242,
+      "cxr_adapter": "_no_cxr",
+      "cxr_max_abs": 0.0,
+      "line_grid_matches_continuum": true,
+      "stages": {
+       "brem_spectrum": {
+        "median_s": 4.08879,
+        "relative_range": 0.35499,
+        "pair_ratio_max_dev": 0.39361,
+        "two_se_of_median_difference": 0.04272,
+        "resolves_5pct": false,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {
+         "backend_or_precision": 1
+        }
+       },
+       "brem_band": {
+        "median_s": 2.378179,
+        "relative_range": 0.0201,
+        "pair_ratio_max_dev": 0.01744,
+        "two_se_of_median_difference": 0.00299,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": false,
+        "fused_launches": 0,
+        "fused_refusals": {
+         "backend_or_precision": 1
+        }
+       },
+       "characteristic_brem_grid": {
+        "median_s": 0.195994,
+        "relative_range": 0.04344,
+        "pair_ratio_max_dev": 0.04113,
+        "two_se_of_median_difference": 0.00375,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       },
+       "characteristic_band": {
+        "median_s": 0.80682,
+        "relative_range": 0.0275,
+        "pair_ratio_max_dev": 0.02593,
+        "two_se_of_median_difference": 0.00234,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       }
+      }
+     },
+     {
+      "workload": "thick-w",
+      "device": "Radeon 8060S Graphics",
+      "precision": "float64",
+      "rows": 2274242,
+      "cxr_adapter": "_no_cxr",
+      "cxr_max_abs": 0.0,
+      "line_grid_matches_continuum": true,
+      "stages": {
+       "brem_spectrum": {
+        "median_s": 4.857121,
+        "relative_range": 0.00197,
+        "pair_ratio_max_dev": 0.00162,
+        "two_se_of_median_difference": 0.00023,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 35,
+        "fused_refusals": {}
+       },
+       "brem_band": {
+        "median_s": 4.298987,
+        "relative_range": 0.006,
+        "pair_ratio_max_dev": 0.00551,
+        "two_se_of_median_difference": 0.00074,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 35,
+        "fused_refusals": {}
+       },
+       "characteristic_brem_grid": {
+        "median_s": 5.46524,
+        "relative_range": 0.00647,
+        "pair_ratio_max_dev": 0.00587,
+        "two_se_of_median_difference": 0.00062,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       },
+       "characteristic_band": {
+        "median_s": 0.82325,
+        "relative_range": 0.01257,
+        "pair_ratio_max_dev": 0.01195,
+        "two_se_of_median_difference": 0.00117,
+        "resolves_5pct": true,
+        "resolves_5pct_se": true,
+        "replay_bitwise": true,
+        "fused_launches": 0,
+        "fused_refusals": {}
+       }
+      }
+     }
+    ],
+    "strict_passes": 27,
+    "estimated_median_passes": 31,
     "production_cells": 32
    }
   ]
