@@ -86,9 +86,21 @@ def _utc() -> str:
 
 
 def code_identity(root: Path | None = None) -> dict:
-    """Git revision of the working tree, else the remote sync stamp, else nulls."""
+    """Git revision of the working tree, else the remote sync stamp, else nulls.
+
+    Git counts only when ROOT is its own work-tree top level: a pinned remote
+    deployment lives inside the base checkout's repository, whose HEAD is not
+    the deployed code, so it falls through to its ``.pyrite-sync`` stamp.
+    """
     root = Path(root or Path.cwd())
     try:
+        top = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=root,
+            capture_output=True,
+            text=True,
+            check=False,
+        )
         sha = subprocess.run(
             ["git", "rev-parse", "HEAD"], cwd=root, capture_output=True, text=True, check=False
         )
@@ -99,7 +111,8 @@ def code_identity(root: Path | None = None) -> dict:
             text=True,
             check=False,
         )
-        if sha.returncode == 0:
+        own_tree = top.returncode == 0 and Path(top.stdout.strip()).resolve() == root.resolve()
+        if sha.returncode == 0 and own_tree:
             return {
                 "revision": sha.stdout.strip(),
                 "dirty": bool(dirty.stdout.strip()),

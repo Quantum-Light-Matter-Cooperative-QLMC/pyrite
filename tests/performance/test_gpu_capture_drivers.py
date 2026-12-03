@@ -296,3 +296,32 @@ def test_nvml_absence_yields_reasons_and_sampler_summary(tmp_path, monkeypatch):
     assert telemetry.summarize_samples(tmp_path / "none")["reason"] == "telemetry disabled"
     with pytest.raises(ValueError, match="interval"):
         telemetry.Sampler(path, interval=0)
+
+
+def test_code_identity_of_a_nested_deployment_uses_its_sync_stamp(tmp_path):
+    """A pinned deployment inside the base checkout's repo must not report that HEAD (#1637)."""
+    import subprocess
+
+    from pyrite.perf.gpu_capture.capture import code_identity
+
+    git = ["git", "-c", "user.name=t", "-c", "user.email=t@example.invalid"]
+    subprocess.run([*git, "init", "-q", str(tmp_path)], check=True)
+    subprocess.run(
+        [*git, "-C", str(tmp_path), "commit", "-q", "--allow-empty", "-m", "base"], check=True
+    )
+    deployment = tmp_path / "deployments" / "0772c57dfea2"
+    deployment.mkdir(parents=True)
+    (deployment / ".pyrite-sync").write_text(
+        "code_digest: abc\ncode_revision: 0772c57dfea2ea46\ncode_dirty: False\n"
+    )
+
+    nested = code_identity(deployment)
+    base = code_identity(tmp_path)
+
+    assert nested == {
+        "revision": "0772c57dfea2ea46",
+        "dirty": False,
+        "digest": "abc",
+        "source": "pyrite-sync",
+    }
+    assert base["source"] == "git" and base["revision"] != nested["revision"]
