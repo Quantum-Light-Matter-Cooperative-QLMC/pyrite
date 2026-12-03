@@ -14,7 +14,7 @@ import numpy as np
 from endf_parserpy import EndfFile
 
 from .._util.arrays import readonly_array
-from .._util.hashing import file_stamp
+from .._util.hashing import file_stamp, unchanged_while_reading
 from ..datasets import EEDL, DatasetMismatchError, file_sha256, require_dataset
 from ..materials.atomic import Z_TABLE
 
@@ -236,7 +236,7 @@ def eedl_path() -> Path:
 def _verify_eedl_file(path: Path, stamp: tuple[int, ...]) -> None:
     """Fail closed if the installed EEDL bytes differ from the vetted input."""
     actual = file_sha256(path)
-    if file_stamp(path.stat()) != stamp:
+    if not unchanged_while_reading(stamp, file_stamp(path.stat())):
         raise DatasetMismatchError(f"EEDL database changed while verifying checksum at {path}")
     if actual != EEDL_SHA256:
         raise DatasetMismatchError(
