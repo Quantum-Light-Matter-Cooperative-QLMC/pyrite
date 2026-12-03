@@ -724,6 +724,10 @@ The process-fed path remains the production default.
   there in every matrix and crossover configuration.
 - No-go: 4,096 histories and below. 10,000 histories is borderline and stays
   outside the envelope.
+
+The four gates below are tracked in
+[#1645](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1645).
+
 - Gate, memory: ledger claims do not bound process memory. Either claim the
   joined scorer's outputs and attribute the native remainder, or state an
   enforced cgroup limit with a measured allowance as the bound.
