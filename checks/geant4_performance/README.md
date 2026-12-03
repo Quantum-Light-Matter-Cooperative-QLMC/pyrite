@@ -128,6 +128,50 @@ yield, occupancy, batch variance and projected cost. Use
 `validate_spectral_amendment` to carry forward all candidate IDs with a
 disposition, reason, and evidence digests where applicable.
 
+## Bounded spectral recording (#1663)
+
+`geant4_spectral.py run CASE --workload A|B|C|D` lowers one resolved #1660
+request to `g4bench --workload`: single-element material from Z, A and
+density, the requested slab width, the 257 binary64 edges, the score floor and
+the acceptance cosine. A keeps coupled radiative loss (`eBrem`) and scores only
+electron terminals. B and C score primary photons at creation and kill them at
+birth. D tracks the admitted forward photons, removes each at its first
+non-transport interaction and scores it on leaving the slab, with the face
+(entrance, downstream, side; exact ties in that order). Reference purposes
+co-tally the D source on the same rays; timing purposes (`tuning`,
+`confirmation`, `profiling`) run only the declared escape request.
+
+Each worker reduces every primary at end of event into a fixed-size tally
+(`g4bench/spectral_tally.hh`): 15 aggregates, nested 32-bin and 256-bin count
+and actual-energy fields, exact covariance over aggregates and coarse bins,
+fine power sums and nonzero counts, `id mod batches` batch sums, fourth-order
+aggregate moments, top primaries and order-independent identity and score
+checksums. Memory is fixed per worker and independent of N; nothing is written
+inside `BeamOn`. `--raw-audit` adds bounded per-worker raw rows (created,
+escaped and removed photons and terminals). The adapter recomputes every
+accumulator from them with `spectral_bin_indices` and refuses on any
+difference or on a capacity overflow. Use it for small N only.
+
+Shards are independent processes with their own seed and global primary range
+(`--first-primary`, `--shard-index`). `geant4_spectral.py merge` adds shard
+tallies without raw concatenation. It refuses gaps, overlaps, duplicate shard
+indices, reused seeds, request-digest drift, tally checksum mismatch and
+identity checksums that disagree with the declared range. Geant4 event counts
+are signed 32-bit: each shard has at most 2³¹ − 1 primaries, and global IDs
+stay below 2⁵².
+
+The audit reads back the material, slab half-lengths, EM flags, the electron
+and photon processes and their models with energy limits, production
+thresholds, step and grid parameters, `G4LEDATA`, the build (Geant4 version,
+`G4MULTITHREADED`, `NDEBUG`, optimization), the worker count and each worker's
+CPU and affinity size. It refuses any build other than an optimized
+Release+MT build. Timings are separate intervals: `init`, `warmup_run`,
+`transport` (measured `BeamOn` with per-primary reduction), `reduce` (worker
+merge in memory) and `output` (serialization). `warm_request` is transport
+plus reduce. `cold_serialized_request` is init + transport + reduce + output,
+and it is reported only when `--warmup 0`. Peak RSS, the per-worker
+reservation and tally bytes are recorded with them.
+
 ## Accuracy-only CPU references (#1041)
 
 `accuracy-reference-plan-v1.json` derives the two missing Si cone populations

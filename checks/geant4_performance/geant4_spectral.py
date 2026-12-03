@@ -1,0 +1,412 @@
+"""Geant4 side of the #1660 forward spectral contract (#1663).
+
+``run`` lowers one #1660 request (scene, workload A-D, arm, angle, width and
+floor) to ``g4bench --workload``, audits what Geant4 actually built (material,
+slab, thresholds, processes, models, EM flags, build and thread binding),
+checks the streaming tally against the declared primary range and, with
+``--raw-audit``, against a direct calculation from bounded raw rows. It
+records timing intervals separately: initialization, warm-up, transport (with
+per-primary reduction), in-memory worker reduction and serialized output, plus
+peak RSS and the fixed per-worker reservation.
+
+``merge`` combines independent shard records without concatenating raw events
+and refuses gaps, overlaps, duplicate shards, reused seeds and digest drift.
+
+Legacy v3 and #1601 records stay with ``geant4_bench.py``.
+"""
+
+from __future__ import annotations
+
+import argparse
+import hashlib
+import json
+import math
+import re
+import subprocess
+import time
+from pathlib import Path
+from typing import Any
+
+import geant4_bench
+import numpy as np
+import spectral_tally
+
+HERE = Path(__file__).parent
+MANIFEST = HERE / "forward-spectral-v1.json"
+G4INT_MAX = 2**31 - 1
+MAX_GLOBAL_PRIMARY = 2**52  # top-score IDs travel as float64
+PURPOSES = (
+    "pilot",
+    "tuning",
+    "numerical",
+    "accuracy-reference",
+    "confirmation",
+    "profiling",
+    "stress-test",
+)
+TIMING_PURPOSES = ("tuning", "confirmation", "profiling")
+GAMMA_REMOVAL = {"Transportation", "phot", "compt", "Rayl", "conv"}
+
+
+def validate_population(histories: int, warmup: int, first_primary: int) -> None:
+    """Geant4 BeamOn and event IDs are signed 32-bit; global IDs must fit float64."""
+    if not 1 <= histories <= G4INT_MAX or not 0 <= warmup <= G4INT_MAX:
+        raise ValueError(f"histories must be in [1, {G4INT_MAX}] and warmup in [0, {G4INT_MAX}]")
+    if first_primary < 0 or first_primary + histories > MAX_GLOBAL_PRIMARY:
+        raise ValueError("global primary range must lie in [0, 2**52]")
+
+
+def source_cotally(workload: str, purpose: str) -> bool:
+    """Reference work co-tallies D source and escape; timing runs only the declared request."""
+    return workload == "D" and purpose not in TIMING_PURPOSES
+
+
+def g4bench_command(
+    request: dict[str, Any], args: argparse.Namespace, work: Path, cotally: bool
+) -> list[str]:
+    """Explicit g4bench arguments for one resolved #1660 request."""
+    scene, geometry = request["scene"], request["geometry"]
+    if len(scene["composition"]) != 1 or geometry["width_x_mm"] != geometry["width_y_mm"]:
+        raise ValueError("g4bench supports single-element square slabs only")
+    element = scene["composition"][0]
+    workload = request["workload"]
+    cmd = [
+        str(args.executable.resolve()),
+        "--workload",
+        workload,
+        "--z",
+        repr(float(element["atomic_number"])),
+        "--a-g-mol",
+        repr(float(element["atomic_weight_g_mol"])),
+        "--density-g-cm3",
+        repr(float(scene["density_g_cm3"])),
+        "--thickness-um",
+        repr(float(scene["thickness_um"])),
+        "--width-mm",
+        repr(float(geometry["width_x_mm"])),
+        "--energy-kev",
+        repr(float(scene["energy_keV"])),
+        "--histories",
+        str(args.histories),
+        "--warmup",
+        str(args.warmup),
+        "--seed",
+        str(args.seed),
+        "--threads",
+        str(args.threads),
+        "--first-primary",
+        str(args.first_primary),
+        "--batches",
+        str(args.batches),
+        "--top-k",
+        str(args.top_k),
+        "--output",
+        str(work / "rec"),
+        "--elastic",
+        request["elastic"]["geant4_elastic"],
+        "--electron-cutoff-kev",
+        repr(float(request["physics"]["electron_tracking_cutoff_keV"])),
+    ]
+    g4 = request["engines"]["geant4"]
+    cmd += ["--bins-per-decade", str(g4["em_table_bins_per_decade"])]
+    cmd += ["--step-dr", repr(float(g4["ionization_step_dr_over_range"]))]
+    cmd += ["--step-final-um", repr(float(g4["ionization_step_final_range_um"]))]
+    if request["elastic"].get("geant4_msc_range_factor") is not None:
+        cmd += ["--msc-range-factor", repr(float(request["elastic"]["geant4_msc_range_factor"]))]
+    if workload != "A":
+        edges = np.asarray(request["fine_edges_keV"], dtype="<f8")
+        edges.tofile(work / "edges.f64")
+        cmd += ["--edges-file", str(work / "edges.f64")]
+        cmd += ["--floor-kev", repr(float(request["score_floor_keV"]))]
+        cmd += ["--min-cosine", repr(float(request["acceptance"]["min_cosine"]))]
+        cmd += ["--source-cotally", str(int(cotally))]
+    else:
+        # A scores no photons; a full-range grid keeps the tally layout uniform.
+        edges = np.geomspace(1.0, float(scene["energy_keV"]), 257)
+        edges[-1] = float(scene["energy_keV"])
+        edges.astype("<f8").tofile(work / "edges.f64")
+        cmd += ["--edges-file", str(work / "edges.f64")]
+    if args.raw_audit:
+        cmd += ["--raw-photon-capacity", str(args.raw_photon_capacity)]
+        cmd += ["--raw-terminal-capacity", str(args.histories)]
+    return cmd
+
+
+def _fields(text: str, tag: str) -> dict[str, str]:
+    lines = re.findall(rf"^{tag} (.+)$", text, re.MULTILINE)
+    if len(lines) != 1:
+        raise RuntimeError(f"missing or duplicate {tag} audit")
+    return dict(re.findall(r"(\w+)=(\S+)", lines[0]))
+
+
+def audit_spectral(text: str, request: dict[str, Any], threads: int) -> dict[str, Any]:
+    """Compare the effective runtime with the request; return the audit record."""
+    scene, geometry = request["scene"], request["geometry"]
+    element = scene["composition"][0]
+    geo = {k: float(v) for k, v in _fields(text, "G4BENCH_GEOMETRY").items()}
+    expected = dict(
+        z=element["atomic_number"],
+        atoms_per_ang3=element["number_density_ang3"],
+        elements=1,
+        half_x_mm=geometry["width_x_mm"] / 2,
+        half_y_mm=geometry["width_y_mm"] / 2,
+        half_z_um=scene["thickness_um"] / 2,
+    )
+    for key, value in expected.items():
+        if not math.isclose(geo[key], value, rel_tol=1e-9):
+            raise RuntimeError(f"effective {key}={geo[key]} differs from request {value}")
+    # Geant4 adopts natural-isotope A; the number density is held, mass density moves.
+    material_deviation = dict(
+        effective_a_g_mol=geo["a_g_mol"],
+        requested_a_g_mol=element["atomic_weight_g_mol"],
+        effective_density_g_cm3=geo["density_g_cm3"],
+        requested_density_g_cm3=scene["density_g_cm3"],
+        isotopes=int(geo["isotopes"]),
+    )
+    flags = {k: int(v) for k, v in _fields(text, "G4BENCH_EMFLAGS").items()}
+    if any(flags.values()):
+        raise RuntimeError(f"deexcitation or loss fluctuations enabled: {flags}")
+    build = _fields(text, "G4BENCH_BUILD")
+    if (
+        build["multithreaded"] != "1"
+        or build["ndebug"] != "1"
+        or build["optimized"] != "1"
+        or not build["g4version"].startswith("114")
+    ):
+        raise RuntimeError(f"g4bench is not an optimized Release+MT Geant4 11.4 build: {build}")
+    workers = re.findall(
+        r"^G4BENCH_WORKER tid=(-?\d+) cpu=(-?\d+) allowed_cpus=(-?\d+)$", text, re.MULTILINE
+    )
+    if int(build["workers"]) != threads or len(workers) != threads:
+        raise RuntimeError(f"expected {threads} workers, saw {build['workers']} / {len(workers)}")
+    spectral = _fields(text, "G4BENCH_SPECTRAL")
+    if spectral["workload"] != request["workload"]:
+        raise RuntimeError("effective workload differs from the request")
+    if request["workload"] != "A" and (
+        float(spectral["floor_keV"]) != request["score_floor_keV"]
+        or float(spectral["min_cosine"]) != request["acceptance"]["min_cosine"]
+    ):
+        raise RuntimeError("effective floor or acceptance differs from the request")
+    gammas = set(re.findall(r"^G4BENCH_PROCESS gamma (\S+)$", text, re.MULTILINE))
+    if gammas != (GAMMA_REMOVAL if request["workload"] == "D" else {"Transportation"}):
+        raise RuntimeError(f"unexpected photon processes {sorted(gammas)}")
+    models = re.findall(
+        r"^G4BENCH_MODEL (\S+) (\S+) (\S+) emin_keV=(\S+) emax_keV=(\S+)$", text, re.MULTILINE
+    )
+    if not any(m[1] == "eBrem" for m in models):
+        raise RuntimeError("coupled radiative loss (eBrem) is not active")
+    return dict(
+        geometry=geo,
+        material_deviation=material_deviation,
+        em_flags=flags,
+        build=build,
+        workers=[dict(tid=int(t), cpu=int(c), allowed_cpus=int(a)) for t, c, a in workers],
+        photon_processes=sorted(gammas),
+        models=[
+            dict(particle=p, process=q, model=m, emin_keV=float(lo), emax_keV=float(hi))
+            for p, q, m, lo, hi in models
+        ],
+    )
+
+
+def run(args: argparse.Namespace) -> dict[str, Any]:
+    from pyrite.perf.comparison import resolve_spectral_request
+
+    validate_population(args.histories, args.warmup, args.first_primary)
+    manifest = json.loads(args.manifest.read_text())
+    request = resolve_spectral_request(
+        manifest,
+        args.case,
+        args.workload,
+        args.arm,
+        half_angle_deg=args.half_angle,
+        width_mm=args.width,
+        score_floor_keV=args.floor,
+    )
+    cotally = source_cotally(args.workload, args.purpose)
+    work = args.output.with_suffix("")
+    work.mkdir(parents=True, exist_ok=False)
+    (work / "request.json").write_text(json.dumps(request, indent=1) + "\n")
+    cmd = g4bench_command(request, args, work, cotally)
+    start = time.perf_counter()
+    with (work / "raw.log").open("w") as log:
+        done = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, check=False)
+    wall = time.perf_counter() - start
+    text = (work / "raw.log").read_text()
+    if done.returncode:
+        raise RuntimeError(f"g4bench exit {done.returncode}; see {work / 'raw.log'}")
+    numerics = dict(
+        step_dr=request["engines"]["geant4"]["ionization_step_dr_over_range"],
+        step_final_um=request["engines"]["geant4"]["ionization_step_final_range_um"],
+        electron_cutoff_keV=request["physics"]["electron_tracking_cutoff_keV"],
+        bins_per_decade=request["engines"]["geant4"]["em_table_bins_per_decade"],
+    )
+    elastic = request["elastic"]["geant4_elastic"]
+    bounds, _ = geant4_bench.audit_log(text, "Spectral", elastic, expected=numerics)
+    bounds["runtime"] = audit_spectral(text, request, args.threads)
+    tally_path = work / "rec.tally"
+    tally = spectral_tally.read_tally(tally_path)
+    spectral_tally.check_identity(tally)
+    if tally["header"]["first_primary"] != args.first_primary:
+        raise RuntimeError("tally first primary differs from the request")
+    raw_audit = None
+    if args.raw_audit:
+        if tally["header"]["raw_overflow"]:
+            raise RuntimeError("raw audit capacity exceeded; raise --raw-photon-capacity")
+        stems = sorted(p.with_suffix("") for p in work.glob("rec.w*.photons"))
+        photons, terminals = spectral_tally.read_raw(stems)
+        ids, cov, fine = spectral_tally.primary_vectors(
+            request, args.workload, photons, terminals, source_cotally=cotally
+        )
+        if not np.array_equal(
+            ids, np.arange(args.first_primary, args.first_primary + args.histories)
+        ):
+            raise RuntimeError("raw audit misses or repeats primaries")
+        oracle = spectral_tally.oracle_tally(ids, cov, fine, batches=args.batches, top_k=args.top_k)
+        spectral_tally.compare_to_oracle(tally, oracle)
+        if oracle["score_checksum"] != tally["header"]["score_checksum"]:
+            raise RuntimeError("per-primary score checksum disagrees with the raw oracle")
+        raw_audit = dict(
+            photon_rows=len(photons),
+            terminal_rows=len(terminals),
+            verdict="streaming tally equals the direct raw calculation",
+        )
+        for stem in stems:
+            for suffix in (".photons", ".terminals"):
+                Path(f"{stem}{suffix}").unlink()
+    timing = {k: float(v) for k, v in _fields(text, "G4BENCH_SPECTRAL_TIMING").items()}
+    memory = {k: int(v) for k, v in _fields(text, "G4BENCH_MEMORY").items()}
+    timings = dict(
+        init=timing["init_s"],
+        warmup_run=timing["warmup_s"],
+        transport=timing["transport_s"],
+        reduce=timing["reduce_s"],
+        output=timing["output_s"],
+        warm_request=timing["transport_s"] + timing["reduce_s"],
+        process_wall=wall,
+    )
+    if args.warmup == 0:
+        timings["cold_serialized_request"] = (
+            timing["init_s"] + timing["transport_s"] + timing["reduce_s"] + timing["output_s"]
+        )
+    shard = dict(
+        index=args.shard_index,
+        seed=args.seed,
+        first_primary=args.first_primary,
+        histories=args.histories,
+        request_sha256=request["request_sha256"],
+        tally_sha256=hashlib.sha256(tally_path.read_bytes()).hexdigest(),
+    )
+    record = dict(
+        schema="pyrite.geant4-performance.spectral-shard.v1",
+        engine="geant4",
+        purpose=args.purpose,
+        timing_request=args.purpose in TIMING_PURPOSES,
+        request_sha256=request["request_sha256"],
+        contract_sha256=request["contract_sha256"],
+        case=args.case,
+        workload=args.workload,
+        arm=args.arm,
+        acceptance=request["acceptance"],
+        score_floor_keV=request["score_floor_keV"],
+        source_cotally=cotally,
+        warmup_histories=args.warmup,
+        threads=args.threads,
+        shard=shard,
+        tally=str(tally_path),
+        tally_header={k: v for k, v in tally["header"].items() if k != "edges_keV"},
+        bounds=bounds,
+        raw_audit=raw_audit,
+        timings_s=timings,
+        memory=dict(memory, tally_bytes=tally_path.stat().st_size),
+        executable_sha256=hashlib.sha256(args.executable.read_bytes()).hexdigest(),
+        source_sha256={
+            name: hashlib.sha256((HERE / "g4bench" / name).read_bytes()).hexdigest()
+            for name in ("g4bench.cc", "spectral_tally.hh")
+        },
+        raw_log_sha256=hashlib.sha256((work / "raw.log").read_bytes()).hexdigest(),
+        observables=_observables(tally),
+    )
+    args.output.write_text(json.dumps(record, indent=1, allow_nan=False) + "\n")
+    return record
+
+
+def _observables(tally: dict[str, Any]) -> dict[str, Any]:
+    summary = spectral_tally.summarize(tally)
+    return summary["aggregates"]
+
+
+def load_shard(record_path: Path) -> dict[str, Any]:
+    record = json.loads(record_path.read_text())
+    tally_path = Path(record["tally"])
+    if not tally_path.is_absolute():
+        tally_path = record_path.parent / tally_path
+    if hashlib.sha256(tally_path.read_bytes()).hexdigest() != record["shard"]["tally_sha256"]:
+        raise ValueError(f"{tally_path}: tally checksum mismatch")
+    tally = spectral_tally.read_tally(tally_path)
+    tally["shard"] = record["shard"]
+    return tally
+
+
+def merge(args: argparse.Namespace) -> dict[str, Any]:
+    shards = [load_shard(p) for p in args.records]
+    merged = spectral_tally.merge_tallies(shards)
+    if (
+        args.expected_histories is not None
+        and merged["header"]["histories"] != args.expected_histories
+    ):
+        raise ValueError("merged shards do not cover the expected population")
+    summary = spectral_tally.summarize(merged)
+    np.savez_compressed(
+        args.output.with_suffix(".npz"),
+        **{k: merged[k] for k in (*spectral_tally.ADDITIVE, "top_value", "top_id")},
+        fine_mean=summary["fine_mean"],
+        fine_se=summary["fine_se"],
+        cov_mean=summary["cov_mean"],
+    )
+    header = {k: v for k, v in merged["header"].items() if k != "edges_keV"}
+    record = dict(
+        schema="pyrite.geant4-performance.spectral-merge.v1",
+        header=header,
+        observables=summary["aggregates"],
+        merged_sha256=hashlib.sha256(args.output.with_suffix(".npz").read_bytes()).hexdigest(),
+    )
+    args.output.write_text(json.dumps(record, indent=1, allow_nan=False) + "\n")
+    return record
+
+
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    sub = parser.add_subparsers(dest="command", required=True)
+    r = sub.add_parser("run", help="run one shard of a #1660 request")
+    r.add_argument("case")
+    r.add_argument("--workload", choices=("A", "B", "C", "D"), required=True)
+    r.add_argument("--arm", default="ss")
+    r.add_argument("--half-angle", type=int, default=None)
+    r.add_argument("--width", type=int, default=None)
+    r.add_argument("--floor", type=int, default=None)
+    r.add_argument("--manifest", type=Path, default=MANIFEST)
+    r.add_argument("--histories", type=int, required=True)
+    r.add_argument("--warmup", type=int, required=True)
+    r.add_argument("--seed", type=int, required=True)
+    r.add_argument("--threads", type=int, required=True)
+    r.add_argument("--first-primary", type=int, default=0)
+    r.add_argument("--shard-index", type=int, default=0)
+    r.add_argument("--batches", type=int, default=16)
+    r.add_argument("--top-k", type=int, default=8)
+    r.add_argument("--purpose", choices=PURPOSES, required=True)
+    r.add_argument("--raw-audit", action="store_true", help="bounded raw rows + direct oracle")
+    r.add_argument("--raw-photon-capacity", type=int, default=1_000_000, help="per worker")
+    r.add_argument("--executable", type=Path, required=True)
+    r.add_argument("--output", type=Path, required=True)
+    m = sub.add_parser("merge", help="merge independent shard records")
+    m.add_argument("records", type=Path, nargs="+")
+    m.add_argument("--expected-histories", type=int, default=None)
+    m.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args(argv)
+    record = run(args) if args.command == "run" else merge(args)
+    print(json.dumps({"output": str(args.output), "timings_s": record.get("timings_s")}))
+
+
+if __name__ == "__main__":
+    main()
