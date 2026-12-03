@@ -55,7 +55,8 @@ Lab-box job 1706 (2026-10-22) produced the logs reduced into `reference/`.
 - coupled BremsLib radiative loss at `kc` = 1 keV, with Ter-Mikaelian
   suppression at the layer plasma energy and the SB85 e–e term;
 - Kawrakow atomic-electron deflection;
-- midpoint energy, no straggling, 10 keV stop, per-electron CPU core;
+- midpoint energy, no straggling, 10 keV stop, per-electron CPU core
+  (`--transport-core lockstep` runs the lockstep core instead, #1618);
 - the same 1 cm footprint.
 
 Only the primary is transported. Elastic scattering is analog, so a primary

@@ -23,8 +23,8 @@ Oldest current automated evidence: `2026-09-15T15:45:30.982686+00:00` (UTC times
 |---|---:|
 | `signed-off` | 0 |
 | `anchored` | 143 |
-| `rederived` | 138 |
-| `filtered` | 13 |
+| `rederived` | 139 |
+| `filtered` | 12 |
 | `unverified` | 73 |
 | `discrepancy` | 4 |
 | **Total** | **371** |

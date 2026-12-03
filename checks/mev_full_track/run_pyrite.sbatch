@@ -3,6 +3,8 @@
 # (i-1) % 10 (10,000 primaries, batches 200*shard onward) of case (i-1) / 10 in
 # the fixed order below. Submit from the staging root; PYRITE_CHECKOUT is a
 # synced checkout with its pixi environment, PYRITE_REMOTE_PIXI the pixi binary.
+# TRANSPORT_CORE=lockstep runs that core and tags shards <case>_lockstep_<shard>
+# (#1618; reduce/compare with --variant lockstep). Select cases with --array.
 #SBATCH --job-name=issue439-pyrite
 #SBATCH --partition=cpu
 #SBATCH --cpus-per-task=1
@@ -16,6 +18,9 @@ CASES=(w_3mev w_10mev w_30mev w_50mev w_100mev si_3mev si_10mev si_30mev si_50me
 i=$((SLURM_ARRAY_TASK_ID - 1))
 CASE=${CASES[$((i / 10))]}
 SHARD=$((i % 10))
+CORE=${TRANSPORT_CORE:-per-electron}
+TAG=pyrite
+if [ "$CORE" != per-electron ]; then TAG=$CORE; fi
 cd "$PYRITE_CHECKOUT"
 "${PYRITE_REMOTE_PIXI:-$HOME/.pixi/bin/pixi}" run --as-is python "$ROOT/pyrite_bench.py" \
-  "$CASE" 10000 $((200 * SHARD)) "$ROOT/results/${CASE}_pyrite_${SHARD}.npz"
+  "$CASE" 10000 $((200 * SHARD)) "$ROOT/results/${CASE}_${TAG}_${SHARD}.npz" --transport-core "$CORE"
