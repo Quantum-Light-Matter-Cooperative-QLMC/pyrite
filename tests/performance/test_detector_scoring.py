@@ -203,3 +203,76 @@ def test_replay_with_bremslib_and_epdl_is_invariant_to_energy_tiles():
     assert 0 < tiled["escape_photons"][0, 0] < tiled["source_photons"][0, 0]
     mean_eV = tiled["escape_energy_eV"][0, 0] / tiled["escape_photons"][0, 0]
     assert 65e3 < mean_eV < 72e3
+
+
+@pytest.mark.parametrize("cone_half_deg", [15, 45, 90, 140, 180])
+def test_electron_relative_ring_acceptance_conserves_isotropic_solid_angle(cone_half_deg):
+    from pyrite.perf._source_cone import _ring_basis_weights
+
+    knots = np.radians([0, 0.1, 1, 2, 5, 20, 45, 80, 110, 140, 180])
+    cosines = np.cos(np.radians([0, 0.5, 15, 45, 90, 120, 179.5, 180]))
+    half_angle = math.radians(cone_half_deg)
+    weights = _ring_basis_weights(knots, cosines, half_angle, angular_order=24)
+    assert np.all(weights >= 0)
+    np.testing.assert_allclose(weights.sum(axis=1), cone_solid_angle(half_angle), rtol=5e-9)
+
+
+def test_electron_relative_ring_integrates_linear_theta_in_analytic_hemispheres():
+    from pyrite.perf._source_cone import _ring_basis_weights
+
+    knots = np.array([0.0, 0.3, 1.2, math.pi])
+    weights = _ring_basis_weights(knots, np.array([1.0, 0.0, -1.0]), math.pi / 2, 24)
+    # Integrate theta sin(theta) dtheta. A transverse axis accepts half of every ring.
+    integral = [2 * math.pi, math.pi**2, 2 * math.pi * (math.pi - 1)]
+    np.testing.assert_allclose(weights @ knots, integral, rtol=1e-13)
+
+
+@pytest.mark.skipif(BACKEND.name != "cpu", reason="FP64 CPU replay oracle")
+def test_electron_relative_source_matches_point_scoring_replay():
+    from pyrite.materials import MediumSpec
+    from pyrite.materials.attenuation import plasma_energy_eV
+    from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
+    from tests.helpers.bremslib import synthetic_bremslib_arrays
+
+    table = prepare_bremslib_table(synthetic_bremslib_arrays(), atomic_number=14)
+    comp = [("Si", 0.05)]
+    plasma = plasma_energy_eV(MediumSpec("synthetic", tuple(comp)))
+    theta = np.radians([0, 15, 60, 110, 180])
+    rows = segments() | dict(
+        E_keV=np.full(5, 120.0),
+        E_repr_keV=np.array([118.0, 110.0, 105.0, 90.0, 80.0]),
+        L_ang=np.array([10.0, 1.0, 2.0, 0.0, 1.0]),
+        r_mid=np.array([[0.0, 0.0, 50_000.0]] * 5),
+        v_hat=np.column_stack([np.sin(theta), np.zeros_like(theta), np.cos(theta)]),
+        crystal_width_ang=1e7,
+        crystal_height_ang=1e7,
+        radiative={
+            "model": "bremslib-soft-hard",
+            "cutoff_eV": 1000.0,
+            "bremslib_tables": (("Si", 14, table.key, table.digest),),
+            "dielectric_model": "ter-mikaelian-v1",
+            "plasma_energy_eV_by_layer": (plasma,),
+        },
+    )
+    kwargs = dict(
+        composition=comp,
+        energy_keV=120.0,
+        center_deg=0.0,
+        half_angle_deg=30.0,
+        bin_edges_eV=[50.0, 500.0, 100e3, 120e3],
+        bremslib_tables={"Si": table},
+        angular_order=12,
+        energy_order=3,
+        photon_tile=4,
+        chunk=2,
+    )
+    lab = detector_scoring.replay_cone_spectrum(rows, **kwargs)
+    electron = detector_scoring.replay_cone_spectrum(
+        rows, **kwargs, source_angular_frame="electron-relative"
+    )
+    for name in ("source_photons", "source_energy_eV"):
+        # The independent fixed lab mesh crosses DDCS interpolation knots.
+        np.testing.assert_allclose(electron[name], lab[name], rtol=3e-4, atol=0)
+        assert np.all(electron[name][1] == 0)
+    for name in ("escape_photons", "escape_energy_eV"):
+        np.testing.assert_array_equal(electron[name], lab[name])

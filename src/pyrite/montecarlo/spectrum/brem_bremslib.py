@@ -199,6 +199,17 @@ def bremslib_segment_state(staged: _StagedBremsLib, T_keV, cos_theta=None, *, br
     )
 
 
+def _integrated_bremslib_segment_state(staged, T_keV, solid_angle_weights):
+    """Contract the linear angular basis at each incident bracket before energy evaluation."""
+    xp, _ = _table_namespace(staged)
+    T, available, row, fraction = _incident_bracket(staged, T_keV)
+    if solid_angle_weights.shape != (T.size, staged.theta_rad.size):
+        raise ValueError("one solid-angle weight is required per row and angular knot")
+    lower = xp.einsum("ra,rak->rk", solid_angle_weights, staged.scaled_ddcs_mb_sr[row])
+    upper = xp.einsum("ra,rak->rk", solid_angle_weights, staged.scaled_ddcs_mb_sr[row + 1])
+    return _BremsLibSegmentState(T, available, row, fraction, lower, upper)
+
+
 def _along_reduced_energy(staged, values, top, reduced):
     """Interpolate ``(M, 18)`` node values linearly in ``k/T`` at ``(M, NE)``.
 

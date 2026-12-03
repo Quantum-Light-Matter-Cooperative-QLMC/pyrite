@@ -588,6 +588,12 @@ uncollided escape (D) evaluated on the same nodes. The JSON contains binwise
 and aggregate primary moments. The accuracy-only output remains outside
 warm-request timing and cross-engine precision gates.
 
+Use `--source-angular-frame electron-relative` to integrate C in the
+electron's frame. This applies the analytic accepted azimuth at each electron
+polar angle and splits the integral at cone tangencies and BremsLib angular
+knots. The angular order then sets Gauss nodes per C angular panel. D retains
+its detector-frame ray quadrature and the two arms share the same energy rule.
+
 ## ELSEPA regeneration preparation (#1041)
 
 `elsepa-refinement-plan-v1.json` retains the exact nine L1/L2/L3 requests for

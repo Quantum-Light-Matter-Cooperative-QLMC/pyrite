@@ -25,7 +25,8 @@ the angular order, so convergence evidence covers both quadratures.
 
 import math
 from collections.abc import Mapping, Sequence
-from typing import Any
+from functools import partial
+from typing import Any, Literal
 
 import numpy as np
 from numpy.typing import NDArray
@@ -118,6 +119,30 @@ def spectral_bin_edges(bin_edges_eV: Sequence[float]) -> NDArray[np.float64]:
     return edges
 
 
+def _score_lab_cone(score, outputs, absorbers, directions, solid_angles, rules, photon_tile):
+    from pyrite.montecarlo.spectrum._brem_block_setup import brem_block_scope, brem_setup_override
+
+    with brem_setup_override():
+        for ray, omega in zip(directions, solid_angles, strict=True):
+            for stage, layers in absorbers.items():
+                # Photon-independent setup is valid only for this ray and slab.
+                with brem_block_scope():
+                    for col, (energies, weights) in enumerate(rules):
+                        for start in range(0, energies.size, photon_tile):
+                            tile = slice(start, start + photon_tile)
+                            nodes = energies[tile]
+                            for field, q in (
+                                ("photons", weights[tile]),
+                                ("energy_eV", weights[tile] * nodes),
+                            ):
+                                outputs[f"{stage}_{field}"][:, col] += omega * score(
+                                    nodes,
+                                    n_hat=ray,
+                                    layers=layers,
+                                    electron_band_weights=q,
+                                )
+
+
 def replay_cone_spectrum(
     segments: Mapping[str, Any],
     *,
@@ -131,19 +156,23 @@ def replay_cone_spectrum(
     energy_order: int,
     photon_tile: int,
     chunk: int,
+    source_angular_frame: Literal["lab", "electron-relative"] = "lab",
 ) -> dict[str, NDArray[np.float64]]:
-    """Score C/D by lab-frame quadrature on the same captured single-slab rows.
+    """Score C/D cone spectra on the same captured single-slab rows.
 
     The four (primary, bin) arrays hold photon counts and summed photon
     energies in eV. The reference reuses production point-direction physics
     and applies positive quadrature weights in eV and sr. Energy refinement
     controls Gauss nodes per panel independently of the number of rays.
+    The optional electron-relative C route integrates azimuthal acceptance first.
+    D uses the lab-frame quadrature to retain each ray's survival.
     """
     from pyrite._backend import BACKEND, REAL
     from pyrite._physics_fallback import collect_physics_fallbacks
-    from pyrite.montecarlo.spectrum._brem_block_setup import brem_block_scope, brem_setup_override
     from pyrite.montecarlo.spectrum._escape_pruning import suspend_escape_pruning
     from pyrite.montecarlo.spectrum.brem_events import mc_coupled_brem_spectrum
+
+    from ._source_cone import score_source_cone
 
     if BACKEND.name != "cpu" or np.dtype(REAL) != np.dtype(np.float64):
         raise ValueError("spectral replay requires the FP64 CPU backend")
@@ -151,11 +180,12 @@ def replay_cone_spectrum(
         raise ValueError("replay orders and tile sizes must be positive")
     if not math.isfinite(energy_keV) or energy_keV <= 0 or not math.isfinite(center_deg):
         raise ValueError("invalid incident energy or cone axis")
+    if source_angular_frame not in ("lab", "electron-relative"):
+        raise ValueError("unknown source angular frame")
     edges = spectral_bin_edges(bin_edges_eV)
     axis = detector_axis(center_deg)
-    directions, solid_angles = cone_rule(
-        axis, math.radians(half_angle_deg), angular_order, 2 * angular_order
-    )
+    half_angle = math.radians(half_angle_deg)
+    directions, solid_angles = cone_rule(axis, half_angle, angular_order, 2 * angular_order)
     comp, absorbers, cutoff_eV = _coupled_slab(segments, composition)
     scores = {
         f"{stage}_{field}": np.zeros((int(segments["Ne"]), edges.size - 1), dtype=np.float64)
@@ -169,32 +199,37 @@ def replay_cone_spectrum(
         for lo, hi in zip(bins_keV[:-1], bins_keV[1:], strict=True)
         if lo < energy_keV
     ]
-    with collect_physics_fallbacks(), suspend_escape_pruning(), brem_setup_override():
-        for ray, omega in zip(directions, solid_angles, strict=True):
-            for stage, layers in absorbers.items():
-                # Photon-independent setup is valid only for this ray and slab.
-                with brem_block_scope():
-                    for col, (energies, weights) in enumerate(rules):
-                        for start in range(0, energies.size, photon_tile):
-                            tile = slice(start, start + photon_tile)
-                            nodes = energies[tile]
-                            for field, q in (
-                                ("photons", weights[tile]),
-                                ("energy_eV", weights[tile] * nodes),
-                            ):
-                                scores[f"{stage}_{field}"][:, col] += omega * (
-                                    mc_coupled_brem_spectrum(
-                                        segments,
-                                        nodes,
-                                        cutoff_eV=cutoff_eV,
-                                        bremslib_tables=bremslib_tables,
-                                        composition=comp,
-                                        n_hat=ray,
-                                        layers=layers,
-                                        electron_band_weights=q,
-                                        chunk=chunk,
-                                    )
-                                )
+    point_score = partial(
+        mc_coupled_brem_spectrum,
+        segments,
+        cutoff_eV=cutoff_eV,
+        bremslib_tables=bremslib_tables,
+        composition=comp,
+        chunk=chunk,
+    )
+    with collect_physics_fallbacks(), suspend_escape_pruning():
+        if source_angular_frame == "electron-relative":
+            score_source_cone(
+                segments,
+                comp,
+                bremslib_tables,
+                cutoff_eV,
+                axis,
+                half_angle,
+                rules,
+                scores,
+                (angular_order, photon_tile, chunk),
+            )
+            absorbers.pop("source")
+        _score_lab_cone(
+            point_score,
+            scores,
+            absorbers,
+            directions,
+            solid_angles,
+            rules,
+            photon_tile,
+        )
     return scores
 
 
