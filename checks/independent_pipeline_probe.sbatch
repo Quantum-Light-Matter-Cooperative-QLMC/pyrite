@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH -p gpu-amd
+#SBATCH -p gpu-rocm
 #SBATCH -w qlmc-ace
 #SBATCH -c 8
 #SBATCH --mem=22G
