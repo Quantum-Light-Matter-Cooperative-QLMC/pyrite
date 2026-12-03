@@ -805,11 +805,17 @@ rocm-build-wheel = { cmd = "bash src/pyrite/remote/rocm_wheel_build.sh", descrip
 [tool.pixi.feature.rocm-gfx1151]
 platforms = ["linux-64"]
 
-[tool.pixi.feature.rocm-gfx1151.pypi-options]
-extra-index-urls = ["https://repo.amd.com/rocm/whl-multi-arch/"]
+[tool.pixi.feature.rocm-gfx1151.activation]
+scripts = ["src/pyrite/remote/rocm_activate.sh"]
 
+# AMD's index returns HTTP 403 for PyPI package names it does not carry.
+# Direct references keep that index out of the runtime's general PyPI solve.
 [tool.pixi.feature.rocm-gfx1151.pypi-dependencies]
-rocm = { version = "==7.14.1", extras = ["libraries", "devel", "device-gfx1151"] }
+rocm = { url = "https://repo.amd.com/rocm/whl-multi-arch/rocm-7.14.1.tar.gz" }
+rocm-sdk-core = { url = "https://repo.amd.com/rocm/whl-multi-arch/rocm_sdk_core-7.14.1-py3-none-linux_x86_64.whl" }
+rocm-sdk-devel = { url = "https://repo.amd.com/rocm/whl-multi-arch/rocm_sdk_devel-7.14.1-py3-none-linux_x86_64.whl" }
+rocm-sdk-libraries = { url = "https://repo.amd.com/rocm/whl-multi-arch/rocm_sdk_libraries-7.14.1-py3-none-linux_x86_64.whl" }
+rocm-sdk-device-gfx1151 = { url = "https://repo.amd.com/rocm/whl-multi-arch/rocm_sdk_device_gfx1151-7.14.1-py3-none-linux_x86_64.whl" }
 
 [tool.pixi.feature.rocm-profiler]
 platforms = ["linux-64"]
@@ -881,6 +887,7 @@ intel = { features = ["py313", "gpu-stack", "intel", "test", "notebooks", "dask"
 runtime-cpu = { features = ["cpu", "py313", "dask", "optimization"], solve-group = "py313" }
 runtime-nvidia = { features = ["py313", "gpu-stack", "cuda", "dask", "optimization"], solve-group = "gpu-nvidia" }
 runtime-amd = { features = ["py313", "gpu-stack", "amd", "dask", "optimization"], solve-group = "gpu-amd" }
+runtime-amd-gfx1151 = { features = ["py313", "gpu-stack", "rocm-gfx1151", "dask", "optimization"] }
 rocm-wheel-gfx1151 = { features = ["py313", "rocm-wheel-build", "rocm-gfx1151"], no-default-feature = true }
 rocm-profiler = { features = ["rocm-profiler"], no-default-feature = true }
 runtime-intel = { features = ["py313", "gpu-stack", "intel", "dask", "optimization"], solve-group = "gpu-intel" }

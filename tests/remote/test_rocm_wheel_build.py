@@ -71,7 +71,7 @@ def test_pixi_activation_uses_the_sdk_from_the_prefix(tmp_path):
     [
         ("7.14.1 gfx1151 cp313", False, "wheel"),
         ("7.14.1 gfx1201 cp313", False, "cache miss"),
-        ("7.14.0 gfx1151 cp313", False, "cache miss"),
+        ("7.14.0 gfx1151 cp313", False, "no verified SDK helper source"),
         ("7.14.1 gfx1151 cp313", True, "checksum mismatch"),
     ],
 )
@@ -82,10 +82,12 @@ def test_wheel_cache_identity(tmp_path, identity, tampered, expected):
     _executable(tmp_path / "bin/curl", "echo 'cache miss' >&2; exit 1")
     compiler_hash = hashlib.sha256(compiler.read_bytes()).hexdigest()
     fingerprint = (
-        "schema=2; hip=1; rpath=0\n"
+        "schema=3; hip=1; rpath=0\n"
         "cupy=14.2.0\n"
         "sdist=cfed725e612178cfbdbf62f4a3a598b60edecbbca718c0d4580c21a16ae4a62c\n"
-        "rocm=7.14.1\narch=gfx1151\nabi=cp313\n"
+        "rocm=7.14.1\n"
+        "rocm_sdist=ffea97f6a9da9987a9260f9e635995b27a44dd6985d1b2b1663431356aaf669b\n"
+        "arch=gfx1151\nabi=cp313\n"
         f"compiler=AMD clang version test\ncompiler_sha256={compiler_hash}\n"
     )
     cache = tmp_path / "cache"
@@ -95,9 +97,14 @@ def test_wheel_cache_identity(tmp_path, identity, tampered, expected):
     wheel.write_bytes(b"modified" if tampered else b"wheel")
     (artifact / "toolchain.txt").write_text(fingerprint)
     wheel_hash = hashlib.sha256(b"wheel").hexdigest()
-    (artifact / "SHA256SUMS").write_text(f"{wheel_hash}  ./{wheel.name}\n")
+    helper = artifact / "rocm-7.14.1-py3-none-any.whl"
+    helper.write_bytes(b"SDK helper")
+    helper_hash = hashlib.sha256(helper.read_bytes()).hexdigest()
+    (artifact / "SHA256SUMS").write_text(
+        f"{wheel_hash}  ./{wheel.name}\n{helper_hash}  ./{helper.name}\n"
+    )
     result = subprocess.run(
-        ["/bin/bash", str(SCRIPT), str(cache)],
+        ["/bin/bash", str(SCRIPT), str(cache), "--pack"],
         env=env,
         text=True,
         capture_output=True,
@@ -105,7 +112,7 @@ def test_wheel_cache_identity(tmp_path, identity, tampered, expected):
     )
     if expected == "wheel":
         assert result.returncode == 0, result.stderr
-        assert result.stdout.strip() == str(wheel)
+        assert result.stdout.splitlines() == [str(wheel), str(helper)]
     else:
         assert result.returncode != 0
         assert expected in result.stderr

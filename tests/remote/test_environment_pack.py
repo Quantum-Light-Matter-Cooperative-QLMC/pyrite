@@ -191,3 +191,61 @@ def test_local_cache_reuses_completed_archive(tmp_path):
     pack._cache_file(archive, build)
     assert archive.read_bytes() == b"pack"
     assert len(calls) == 1
+
+
+def test_rocm_pack_selects_matching_locked_sdk():
+    lock = (config.LOCAL_ROOT / "pixi.lock").read_bytes()
+    selection = pack.lock_selection(lock, "runtime-amd-gfx1151")
+    assert selection[1] == "linux-64"
+    with pytest.raises(SystemExit, match="matching single-target"):
+        pack.lock_selection(
+            lock.replace(b"runtime-amd-gfx1151:", b"runtime-amd-gfx1201:"),
+            "runtime-amd-gfx1201",
+        )
+    with pytest.raises(SystemExit, match="non-wheel dependencies: cupy"):
+        pack.lock_selection(lock, "runtime-amd")
+
+
+def test_pack_amd_uses_the_sdk_and_profiler_without_host_setup(monkeypatch):
+    identity = pack.PackIdentity("a" * 64, "runtime-amd-gfx1151", "linux-64", "b" * 64, "c" * 64)
+    target = config.RemoteTarget(
+        host="box",
+        remote_dir="/shared/pyrite",
+        gpu_vendor="amd",
+        environment=identity.environment,
+        env_transfer="pack",
+    )
+    monkeypatch.setattr(pack, "pack_identity", lambda: identity)
+    with config.use_target(target):
+        assert scripts._amd_prelude() == "export PYRITE_MC_BACKEND=rocm"
+        unpack = scripts._pixi_install_block(once=True)
+        helper = pack.unpack_block()
+    assert identity.profiler.dependency_prefix_key in unpack
+    assert identity.dependency_prefix_key in unpack
+    assert "_pyrite_rocm_activate_wheels" in unpack
+    assert "PYRITE_ROCM_EXPECTED_ARCH=gfx1151" in unpack
+    assert "rocm_provision.sh" not in unpack
+    assert "_pyrite_rocm_smoke" not in helper
+    subprocess.run(["bash", "-n"], input=unpack, text=True, check=True)
+
+    with config.use_target(replace(target, env_transfer="install")):
+        with pytest.raises(SystemExit, match="requires env_transfer=pack"):
+            config.shell_remote_install()
+
+
+def test_amd_dependency_pack_injects_both_verified_wheels(monkeypatch, tmp_path):
+    lock = (config.LOCAL_ROOT / "pixi.lock").read_bytes()
+    digest, platform = pack.lock_selection(lock, "runtime-amd-gfx1151")
+    identity = pack.PackIdentity(digest, "runtime-amd-gfx1151", platform, "a" * 64)
+    monkeypatch.setattr(pack, "_local_cache", lambda name: tmp_path / name)
+    monkeypatch.setattr(pack.shutil, "which", lambda name: name)
+    build_args = []
+
+    def rocm_wheels(arch):
+        assert arch == "gfx1151"
+        return ["cupy-hip.whl", "rocm-helper.whl"]
+
+    monkeypatch.setattr(pack, "_rocm_wheels", rocm_wheels)
+    monkeypatch.setattr(pack.subprocess, "run", lambda args, **_: build_args.extend(args))
+    pack._build_dependencies(identity, tmp_path / "dependencies.tar")
+    assert build_args[-3:] == ["--inject", "cupy-hip.whl", "rocm-helper.whl"]

@@ -242,7 +242,7 @@ def _pixi_install_block(once: bool = False) -> str:
     if config.remote_env_transfer() == "pack":
         from ._environment_pack import unpack_block
 
-        return unpack_block()
+        return unpack_block(verify_gpu=True)
     sync = f"""pixi_install_start_ns=$(date +%s%N)
 pixi_install_rc=0
 {config.shell_remote_install()} >> "$JOBDIR/log" 2>&1 || pixi_install_rc=$?

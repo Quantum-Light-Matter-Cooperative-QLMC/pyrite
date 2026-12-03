@@ -34,6 +34,8 @@
 _PYRITE_PROVISION_DIR=$(dirname "${BASH_SOURCE[0]}")
 # shellcheck source=src/pyrite/remote/rocm_build_env.sh
 . "$_PYRITE_PROVISION_DIR/rocm_build_env.sh"
+# shellcheck source=src/pyrite/remote/rocm_smoke.sh
+. "$_PYRITE_PROVISION_DIR/rocm_smoke.sh"
 
 _pyrite_rocm_fail() {
   echo "rocm-provision: $*" >&2
@@ -95,35 +97,7 @@ _pyrite_rocm_detached_envs() {
 }
 
 _pyrite_rocm_verify() {
-  # <pixi> <environment>: HIP build plus a small kernel smoke test on the GPU.
-  "$1" run --as-is -e "$2" python - <<'PY'
-import cupy as cp
-
-if not cp.cuda.runtime.is_hip:
-    raise SystemExit("CuPy is not a HIP build (cupy.cuda.runtime.is_hip is False)")
-props = cp.cuda.runtime.getDeviceProperties(0)
-a = cp.arange(4096, dtype=cp.float64)
-total = float((2 * a).sum())
-spectrum = cp.fft.fft(a)
-kernel = cp.RawKernel(
-    r'extern "C" __global__ void add_one(double* x, int n) {'
-    r" int i = blockIdx.x * blockDim.x + threadIdx.x; if (i < n) x[i] += 1.0; }",
-    "add_one",
-)
-kernel((16,), (256,), (a, cp.int32(a.size)))
-cp.cuda.runtime.deviceSynchronize()
-checks = {
-    "reduction": total == 4095.0 * 4096.0,
-    "fft": abs(float(spectrum[0].real) - 4095.0 * 2048.0) < 1e-6,
-    "rawkernel": float(a[0]) == 1.0 and float(a[-1]) == 4096.0,
-}
-failed = [name for name, ok in checks.items() if not ok]
-if failed:
-    raise SystemExit(f"CuPy HIP smoke test failed: {', '.join(failed)}")
-arch = props.get("gcnArchName", b"?")
-arch = arch.decode() if isinstance(arch, bytes) else arch
-print(f"rocm-provision: CuPy {cp.__version__} HIP OK on {arch}")
-PY
+  _pyrite_rocm_smoke "$1" run --as-is -e "$2" python
 }
 
 _pyrite_rocm_install() {
@@ -159,6 +133,7 @@ pyrite_rocm_provision() {
   local pixi=${1:?pixi executable} environment=${2:?pixi environment} checkout=${3:-$PWD}
   local cache toolchain
   checkout=$(cd "$checkout" && pwd) || return 1
+  echo "rocm-provision: using host ROCm fallback" >&2
   _pyrite_rocm_env "$checkout" || _pyrite_rocm_fail "ROCm build environment setup failed" || return 1
   _pyrite_rocm_preflight || return 1
   export CUPY_INSTALL_USE_HIP=1

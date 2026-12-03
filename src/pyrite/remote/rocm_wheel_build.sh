@@ -15,20 +15,25 @@ fail() {
     exit 1
 }
 
-[[ $# -eq 1 ]] || fail "pass one wheel cache directory"
+[[ $# -ge 1 && $# -le 2 && ${2:---pack} == --pack ]] \
+    || fail "usage: rocm-build-wheel CACHE [--pack]"
 cache=$1
 mkdir -p "$cache"
 cache=$(realpath "$cache")
 prefix=$(realpath "${CONDA_PREFIX:?activate the ROCm wheel build environment}")
 
-sdk=$(_pyrite_rocm_wheel_root "$prefix")
 identity=$(_pyrite_rocm_wheel_identity "$prefix")
 read -r rocm_version arch python_abi <<< "$identity"
+sdk=$(_pyrite_rocm_wheel_root "$prefix" "$arch")
+# AMD publishes the SDK command as an sdist. pixi-pack can only inject a wheel.
+[[ $rocm_version == 7.14.1 ]] || fail "no verified SDK helper source for ROCm $rocm_version"
+rocm_sha256=ffea97f6a9da9987a9260f9e635995b27a44dd6985d1b2b1663431356aaf669b
+rocm_url="https://repo.amd.com/rocm/whl-multi-arch/rocm-$rocm_version.tar.gz"
 compiler_version=$("$sdk/bin/amdclang++" --version | sed -n '1p')
 compiler_hash=$(sha256sum "$sdk/bin/amdclang++")
 fingerprint=$(printf '%s\n' \
-    'schema=2; hip=1; rpath=0' "cupy=$cupy_version" "sdist=$cupy_sha256" \
-    "rocm=$rocm_version" "arch=$arch" "abi=$python_abi" \
+    'schema=3; hip=1; rpath=0' "cupy=$cupy_version" "sdist=$cupy_sha256" \
+    "rocm=$rocm_version" "rocm_sdist=$rocm_sha256" "arch=$arch" "abi=$python_abi" \
     "compiler=$compiler_version" "compiler_sha256=${compiler_hash%% *}")
 key=$(printf '%s\n' "$fingerprint" | sha256sum)
 artifact="$cache/${key%% *}"
@@ -46,10 +51,14 @@ if [[ ! -e "$artifact" ]]; then
         PATH="$sdk/bin:$PATH" ROCM_HOME="$sdk" ROCM_PATH="$sdk" HIPCC="$sdk/bin/hipcc" \
         LD_LIBRARY_PATH="$sdk/lib:$prefix/lib" LIBRARY_PATH="$sdk/lib" \
         CC="$sdk/bin/amdclang" CXX="$sdk/bin/amdclang++" HCC_AMDGPU_TARGET="$arch" \
-        LDFLAGS= CUPY_INSTALL_USE_HIP=1 CUPY_INSTALL_NO_RPATH=1 CUPY_NUM_NVCC_THREADS=1 \
+        LDFLAGS= CUPY_INSTALL_USE_HIP=1 CUPY_INSTALL_NO_RPATH=1 CUPY_NUM_NVCC_THREADS=1 CUPY_NUM_BUILD_JOBS=4 \
         PIP_NO_CACHE_DIR=1 TMPDIR="$tmp" \
         python -m pip wheel --no-deps --no-build-isolation --wheel-dir "$tmp/wheels" \
         "$tmp/$cupy_sdist" >&2
+    curl --retry 2 --max-time 120 -fLsS "$rocm_url" -o "$tmp/rocm-$rocm_version.tar.gz"
+    printf '%s  %s\n' "$rocm_sha256" "$tmp/rocm-$rocm_version.tar.gz" | sha256sum -c --status
+    "$prefix/bin/python" -m pip wheel --no-deps --no-build-isolation --no-cache-dir \
+        --wheel-dir "$tmp/wheels" "$tmp/rocm-$rocm_version.tar.gz" >&2
     wheels=("$tmp/wheels"/cupy-*.whl)
     [[ ${#wheels[@]} -eq 1 ]] || fail "expected one CuPy wheel"
     "$prefix/bin/python" - "${wheels[0]}" "$tmp" <<'PYTHON'
@@ -75,7 +84,11 @@ PYTHON
     mv -T "$tmp/wheels" "$artifact"
 fi
 wheels=("$artifact"/cupy-*.whl)
-[[ ${#wheels[@]} -eq 1 && $(cat "$artifact/toolchain.txt") == "$fingerprint" ]] \
+helper="$artifact/rocm-$rocm_version-py3-none-any.whl"
+[[ ${#wheels[@]} -eq 1 && -f "$helper" && $(cat "$artifact/toolchain.txt") == "$fingerprint" ]] \
     || fail "invalid wheel cache entry: $artifact"
 (cd "$artifact" && sha256sum -c --status SHA256SUMS) || fail "wheel checksum mismatch: $artifact"
 printf '%s\n' "${wheels[0]}"
+if [[ ${2:-} == --pack ]]; then
+    printf '%s\n' "$helper"
+fi

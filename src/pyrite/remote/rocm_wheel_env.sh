@@ -2,9 +2,9 @@
 # Shared activation for a single-target ROCm SDK installed from AMD wheels.
 
 _pyrite_rocm_wheel_root() {
-    local prefix root
+    local prefix root arch=$2
     prefix=$(realpath "$1") || return 1
-    root=$("$prefix/bin/rocm-sdk" path --root) || return 1
+    root=$(ROCM_SDK_TARGET_FAMILY="$arch" "$prefix/bin/rocm-sdk" path --root) || return 1
     root=$(realpath "$root") || return 1
     case "$root/" in
         "$prefix/"*) ;;
@@ -37,9 +37,10 @@ PY
 
 _pyrite_rocm_activate_wheels() {
     local sdk identity arch
-    sdk=$(_pyrite_rocm_wheel_root "$1") || return 1
     identity=$(_pyrite_rocm_wheel_identity "$1") || return 1
     read -r _ arch _ <<< "$identity"
+    sdk=$(_pyrite_rocm_wheel_root "$1" "$arch") || return 1
+    export ROCM_SDK_TARGET_FAMILY="$arch"
     export ROCM_HOME="$sdk" ROCM_PATH="$sdk" HCC_AMDGPU_TARGET="$arch"
     export HIPCC="$sdk/bin/hipcc" CC="$sdk/bin/amdclang" CXX="$sdk/bin/amdclang++"
     export PYRITE_ROCM_SHIM_STATE=none
