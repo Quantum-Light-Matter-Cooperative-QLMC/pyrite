@@ -10,6 +10,8 @@ from __future__ import annotations
 
 import ctypes
 import json
+import math
+import subprocess
 import threading
 import time
 from pathlib import Path
@@ -101,24 +103,101 @@ class Nvml:
         }
 
 
-def software_metadata() -> dict:
-    """CuPy and CUDA runtime versions when CuPy imports; nulls otherwise."""
+_AMD_FIELDS = {
+    "gpu_util_pct": ("gfx", "%"),
+    "memory_util_pct": ("mem", "%"),
+    "vram_used_mib": ("vram_used", "MB"),
+    "vram_total_mib": ("vram_total", "MB"),
+    "power_w": ("power_usage", "W"),
+    "temperature_c": ("hotspot_temperature", "C"),
+    "sm_clock_mhz": ("gfx_clk", "MHz"),
+    "memory_clock_mhz": ("mem_clock", "MHz"),
+}
+
+
+class AmdSmi:
+    """Read optional AMD SMI metadata and coarse telemetry without a HIP context."""
+
+    def __init__(self):
+        from .tools import find_tool
+
+        self.tool = find_tool("amd-smi")
+
+    def _query(self, *args):
+        if self.tool is None:
+            return None, "amd-smi not found"
+        try:
+            result = subprocess.run(
+                [self.tool, *args, "--json"], capture_output=True, text=True, timeout=5, check=False
+            )
+            if result.returncode:
+                return None, result.stderr.strip() or f"amd-smi exited {result.returncode}"
+            return json.loads(result.stdout), None
+        except (OSError, ValueError, subprocess.TimeoutExpired) as exc:
+            return None, f"amd-smi: {exc}"
+
+    def metadata(self) -> dict:
+        devices, reason = self._query("list")
+        return {"devices": devices, "reason": reason}
+
+    def sample(self) -> dict:
+        rows, reason = self._query(
+            "monitor", "--power-usage", "--temperature", "--gfx", "--mem", "--vram-usage"
+        )
+        if reason:
+            return {"reason": reason}
+        if isinstance(rows, dict):
+            rows = [rows]
+        if not isinstance(rows, list) or len(rows) != 1 or not isinstance(rows[0], dict):
+            return {"reason": "amd-smi telemetry needs exactly one visible device"}
+        row = rows[0]
+        sample = {}
+        for field, (key, unit) in _AMD_FIELDS.items():
+            entry = row.get(key)
+            value = (
+                entry.get("value")
+                if isinstance(entry, dict) and entry.get("unit") == unit
+                else None
+            )
+            sample[field] = (
+                value
+                if isinstance(value, int | float)
+                and not isinstance(value, bool)
+                and math.isfinite(value)
+                else None
+            )
+        missing = [key for key, value in sample.items() if value is None]
+        return {
+            **sample,
+            "reason": f"AMD SMI did not report {', '.join(missing)}" if missing else None,
+        }
+
+
+def software_metadata(vendor: str = "nvidia") -> dict:
+    """CuPy and active runtime versions when CuPy imports; nulls otherwise."""
+    field = "hip_runtime" if vendor == "amd" else "cuda_runtime"
     try:
         import cupy
     except ImportError as exc:
-        return {"cupy": None, "cuda_runtime": None, "reason": f"CuPy unavailable: {exc}"}
+        return {"cupy": None, field: None, "reason": f"CuPy unavailable: {exc}"}
     try:
+        if vendor == "amd" and not cupy.cuda.runtime.is_hip:
+            return {"cupy": cupy.__version__, field: None, "reason": "CuPy was built for CUDA"}
         runtime = cupy.cuda.runtime.runtimeGetVersion()
-        runtime_text = f"{runtime // 1000}.{runtime % 1000 // 10}"
+        runtime_text = (
+            f"{runtime // 10_000_000}.{runtime // 100_000 % 100}.{runtime % 100_000}"
+            if vendor == "amd"
+            else f"{runtime // 1000}.{runtime % 1000 // 10}"
+        )
     except Exception as exc:  # noqa: BLE001 - no device or driver: record why
-        return {"cupy": cupy.__version__, "cuda_runtime": None, "reason": str(exc)}
-    return {"cupy": cupy.__version__, "cuda_runtime": runtime_text, "reason": None}
+        return {"cupy": cupy.__version__, field: None, "reason": str(exc)}
+    return {"cupy": cupy.__version__, field: runtime_text, "reason": None}
 
 
 class Sampler:
     """Background NVML sampler appending NDJSON rows every ``interval`` seconds."""
 
-    def __init__(self, path: Path, interval: float = 1.0, nvml: Nvml | None = None):
+    def __init__(self, path: Path, interval: float = 1.0, nvml: Nvml | AmdSmi | None = None):
         if interval <= 0:
             raise ValueError("telemetry interval must be greater than zero")
         self.path = Path(path)

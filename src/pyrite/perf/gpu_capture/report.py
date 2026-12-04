@@ -157,7 +157,7 @@ def _workload_record(run_dir: Path, manifest: dict) -> dict:
 
 
 def _kernels(passes: dict) -> list[dict]:
-    summary = passes.get("nsys", {}).get("summary", {})
+    summary = (passes.get("nsys") or passes.get("rocprofv3") or {}).get("summary", {})
     kernels = summary.get("kernels")
     if isinstance(kernels, list):
         return [
@@ -214,6 +214,14 @@ def build_report(run_dir: Path) -> dict:
             passes[name] = _nsys_pass(run_dir, entry, kernel_regex)
         elif name == "ncu":
             passes[name] = _ncu_pass(run_dir, entry, kernel_regex)
+        elif name == "rocprofv3":
+            from .rocprof import trace_report
+
+            passes[name] = trace_report(run_dir, entry, manifest["config"])
+        elif name == "rocprof-compute":
+            from .rocprof import counter_report
+
+            passes[name] = counter_report(run_dir, entry, manifest["config"])
         else:
             passes[name] = dict(entry)
     record = _workload_record(run_dir, manifest)
@@ -239,7 +247,9 @@ def build_report(run_dir: Path) -> dict:
             or _unavailable("workload reported no CPU/GPU phase times"),
             "note": PROFILED_TIMES_NOTE,
         },
-        "hardware_metrics": _mean_metrics(passes.get("ncu", {}).get("launches", [])),
+        "hardware_metrics": _mean_metrics(
+            (passes.get("ncu") or passes.get("rocprof-compute") or {}).get("launches", [])
+        ),
         "dispatch": record.get("dispatch")
         or _unavailable("workload reported no dispatch/fallback counters"),
         "qualification": record.get("qualification")
@@ -296,6 +306,8 @@ def _identity_warnings(base: dict, candidate: dict) -> list[str]:
 
 def compare_reports(base: dict, candidate: dict) -> dict:
     """Per-kernel time and metric ratios (candidate / base) of two reports."""
+    if base.get("vendor", "nvidia") != candidate.get("vendor", "nvidia"):
+        raise ReportError("capture reports use different GPU vendors")
     base_kernels = {k["name"]: k for k in base.get("kernels", [])}
     cand_kernels = {k["name"]: k for k in candidate.get("kernels", [])}
     kernels = []

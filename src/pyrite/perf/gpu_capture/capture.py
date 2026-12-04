@@ -20,6 +20,7 @@ from __future__ import annotations
 import json
 import os
 import platform
+import re
 import subprocess
 import sys
 import time
@@ -58,11 +59,24 @@ class CaptureConfig:
     timeout_seconds: float = 3600.0
     env: tuple[tuple[str, str], ...] = field(default_factory=tuple)
     python: str | None = None
+    vendor: str = "nvidia"
+    rocprof_compute: bool = False
 
     def validate(self) -> None:
         """Refuse inconsistent options before anything runs."""
         if not self.workload:
             raise ValueError("a workload is required (-- -m MODULE ... or -- SCRIPT.py ...)")
+        if self.launch_count < 1 or self.launch_skip < 0:
+            raise ValueError("launch count must be >= 1 and launch skip >= 0")
+        if not (self.telemetry_interval > 0 and self.timeout_seconds > 0):
+            raise ValueError("telemetry interval and timeout must be greater than zero")
+        if self.vendor == "amd":
+            self._validate_amd()
+            return
+        if self.vendor != "nvidia":
+            raise ValueError("capture vendor must be nvidia or amd")
+        if self.rocprof_compute:
+            raise ValueError("--rocprof-compute requires --vendor amd")
         if not (self.nsys or self.ncu):
             raise ValueError("enable at least one of nsys or ncu")
         if self.capture_range not in nsys_driver.CAPTURE_RANGES:
@@ -75,10 +89,30 @@ class CaptureConfig:
             raise ValueError("ncu has no nvtx capture range; bound it with --nvtx-include")
         if self.sass and not self.line_info:
             raise ValueError("--sass extracts the profiling build; it requires --line-info")
-        if self.launch_count < 1 or self.launch_skip < 0:
-            raise ValueError("launch count must be >= 1 and launch skip >= 0")
-        if self.telemetry_interval <= 0 or self.timeout_seconds <= 0:
-            raise ValueError("telemetry interval and timeout must be greater than zero")
+
+    def _validate_amd(self) -> None:
+        if (
+            not self.nsys
+            or self.ncu
+            or self.nvtx_include
+            or self.nvtx_capture
+            or self.osrt
+            or self.line_info
+            or self.sass
+            or self.capture_range != "cudaProfilerApi"
+            or self.sections != ncu_driver.SECTIONS
+        ):
+            raise ValueError("--vendor amd uses the ROCTx window; omit Nsight and CUDA options")
+        if not self.kernel_regex:
+            raise ValueError(
+                "--vendor amd requires --kernel to verify dispatches in the ROCTx window"
+            )
+        try:
+            re.compile(self.kernel_regex)
+        except re.error as exc:
+            raise ValueError(f"invalid --kernel regex: {exc}") from exc
+        if self.extra_metrics and not self.rocprof_compute:
+            raise ValueError("AMD --metric requires --rocprof-compute")
 
 
 def _utc() -> str:
@@ -149,6 +183,8 @@ class _Capture:
 
     def env(self, pass_name: str) -> tuple[dict, dict]:
         overrides = dict(self.config.env)
+        if self.config.vendor == "amd":
+            overrides.setdefault("PYRITE_MC_BACKEND", "rocm")
         overrides[RECORD_ENV] = str(self.run_dir / f"workload-{pass_name}.json")
         if self.config.line_info:
             overrides["CUPY_CACHE_DIR"] = str(self.run_dir / "kernel-cache")
@@ -183,7 +219,7 @@ class _Capture:
     def _missing(self, tool: str) -> dict:
         return {
             "status": "unavailable",
-            "reason": f"{tool} not found on PATH or in CUDA/Nsight install roots",
+            "reason": f"{tool} not found on PATH or in profiler install roots",
             "artifacts": {},
         }
 
@@ -191,9 +227,10 @@ class _Capture:
         env, overrides = self.env(pass_name)
         log = self.run_dir / "logs" / f"{pass_name}.log"
         if self.config.telemetry:
-            from .telemetry import Sampler
+            from .telemetry import AmdSmi, Sampler
 
-            with Sampler(self.run_dir / "telemetry.ndjson", self.config.telemetry_interval):
+            device = AmdSmi() if self.config.vendor == "amd" else None
+            with Sampler(self.run_dir / "telemetry.ndjson", self.config.telemetry_interval, device):
                 run = self.execute(argv, log, env)
         else:
             run = self.execute(argv, log, env)
@@ -202,6 +239,65 @@ class _Capture:
             "env_overrides": overrides,
             **run,
         }
+
+    def rocprofv3_pass(self) -> dict:
+        from .rocprof import trace_command
+
+        executable = find_tool("rocprofv3")
+        if executable is None:
+            return self._missing("rocprofv3")
+        native = self.run_dir / "rocprofv3"
+        native.mkdir(exist_ok=True)
+        if any(native.iterdir()):
+            return {"status": "failed", "reason": "rocprofv3 output directory is not empty"}
+        entry = self._profiled("rocprofv3", trace_command(executable, native, self.child()))
+        entry["artifacts"] = {
+            "log": "logs/rocprofv3.log",
+            "native": [str(path.relative_to(self.run_dir)) for path in sorted(native.iterdir())],
+        }
+        return entry
+
+    def rocprof_compute_pass(self, trace: dict) -> dict:
+        from .rocprof import counter_command, counter_target, trace_report
+
+        tool = find_tool("rocprof-compute")
+        if tool is None:
+            return self._missing("rocprof-compute")
+        if trace_report(self.run_dir, trace, asdict(self.config))["status"] != "ok":
+            return {"status": "failed", "reason": "counter replay requires a verified ROCm trace"}
+        assert self.config.kernel_regex is not None
+        try:
+            target = counter_target(
+                self.run_dir / "rocprofv3",
+                self.config.kernel_regex,
+                self.config.launch_skip,
+                self.config.launch_count,
+            )
+        except (OSError, TypeError, ValueError) as exc:
+            return {"status": "failed", "reason": str(exc)}
+        native = self.run_dir / "rocprof-compute"
+        if native.exists():
+            return {"status": "failed", "reason": "rocprof-compute output directory already exists"}
+        query = self.execute(
+            [tool, "profile", "--list-available-metrics"], self.run_dir / "logs" / "amd-metrics.log"
+        )
+        entry = self._profiled(
+            "rocprof-compute", counter_command(tool, native, self.child(), target)
+        )
+        entry.update(
+            target=target,
+            metric_query=query,
+            artifacts={
+                "log": "logs/rocprof-compute.log",
+                "metric_catalog": "logs/amd-metrics.log",
+                "native": [
+                    str(path.relative_to(self.run_dir))
+                    for path in sorted(native.rglob("*"))
+                    if path.is_file()
+                ],
+            },
+        )
+        return entry
 
     def nsys_pass(self) -> dict:
         nsys = find_tool("nsys")
@@ -334,33 +430,43 @@ class _Capture:
         return build
 
     def run(self) -> dict:
-        for sub in ("logs", "nsys", "ncu"):
+        amd = self.config.vendor == "amd"
+        for sub in ("logs",) if amd else ("logs", "nsys", "ncu"):
             (self.run_dir / sub).mkdir(parents=True, exist_ok=True)
-        from .telemetry import Nvml, software_metadata
+        from .telemetry import AmdSmi, Nvml, software_metadata
+
+        device = AmdSmi() if amd else Nvml()
 
         self.manifest = {
             "benchmark_id": self.config.benchmark_id,
-            "vendor": "nvidia",
+            "vendor": self.config.vendor,
             "started": _utc(),
             "host": {"name": platform.node(), "platform": platform.platform()},
             "code": code_identity(),
-            "hardware": Nvml().metadata(),
+            "hardware": device.metadata(),
             "software": {
                 "python": platform.python_version(),
-                **software_metadata(),
+                **(software_metadata("amd") if amd else software_metadata()),
                 "tools": {
                     name: {"path": r["path"], "version": r["version"], "reason": r["reason"]}
-                    for name, r in tool_versions("nvidia").items()
+                    for name, r in tool_versions(self.config.vendor).items()
                 },
             },
             "config": {k: v for k, v in asdict(self.config).items() if k != "workload"},
             "workload": {"argv": list(self.config.workload), "child": self.child()},
-            "workload_records": ["workload-nsys.json", "workload-ncu.json"],
+            "workload_records": (
+                ["workload-rocprofv3.json"] if amd else ["workload-nsys.json", "workload-ncu.json"]
+            ),
             "passes": {},
         }
         passes = self.manifest["passes"]
-        passes["nsys"] = self.nsys_pass() if self.config.nsys else {"status": "skipped"}
-        passes["ncu"] = self.ncu_pass() if self.config.ncu else {"status": "skipped"}
+        if amd:
+            passes["rocprofv3"] = self.rocprofv3_pass()
+            if self.config.rocprof_compute:
+                passes["rocprof-compute"] = self.rocprof_compute_pass(passes["rocprofv3"])
+        else:
+            passes["nsys"] = self.nsys_pass() if self.config.nsys else {"status": "skipped"}
+            passes["ncu"] = self.ncu_pass() if self.config.ncu else {"status": "skipped"}
         self.manifest["build"] = self.build()
         self.manifest["finished"] = _utc()
         path = self.run_dir / "manifest.json"

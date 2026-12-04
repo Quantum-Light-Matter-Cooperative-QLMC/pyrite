@@ -88,11 +88,13 @@ def start_gpu_capture(
     time_limit_minutes: int = DEFAULT_TIME_LIMIT_MINUTES,
     no_sync: bool = False,
     dry_run: bool = False,
+    vendor: str = "nvidia",
 ) -> str:
     """Submit one capture job; return its job id (preview only with ``dry_run``)."""
     config.require_gpu_target("gpu capture")
-    if config.remote_gpu_vendor() != "nvidia":
-        raise SystemExit("gpu capture requires an NVIDIA target (remote.gpu_vendor=nvidia)")
+    if config.remote_gpu_vendor() != vendor:
+        label = "an NVIDIA" if vendor == "nvidia" else "an AMD"
+        raise SystemExit(f"gpu capture requires {label} target (remote.gpu_vendor={vendor})")
     if time_limit_minutes < 1:
         raise SystemExit("time limit must be at least 1 minute")
     jobid = scripts._new_jobid()

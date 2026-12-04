@@ -200,8 +200,8 @@ totals and the only non-overlapping total, `top_level`.
 
 For a kernel capture, `capture_window(score, reps=N, kernels=("fp64_band",))`
 runs warmups first, then brackets exactly `N` synchronized calls with
-`cudaProfilerStart`/`cudaProfilerStop` (CUDA only), and raises unless the named
-kernel was launched inside. Pair it with
+`cudaProfilerStart`/`cudaProfilerStop` on CUDA or ROCTx markers on ROCm. It
+raises unless the scorer reached the named launch inside the window. On CUDA, pair it with
 `nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop`.
 `checks/gpu_phases_1623.py` drives all three on the frozen W control.
 Instrumented timings diagnose phases; production speedups still come from
@@ -265,6 +265,33 @@ SASS dumps. A workload can add facts by writing JSON with `phases`,
 
 Nsight replay and tracing perturb clocks and caches: use capture times to
 attribute cost, and uninstrumented paired runs for speedups.
+
+### Capture on ROCm
+
+On an AMD worker, `pyrite-dev performance doctor --vendor amd --probe`
+checks ROCm tools, the HIP runtime, ROCTx availability and the device metric
+catalog. The SDK ROCTx library supplies real ranges even if the legacy
+CuPy `roctx` or `roctracer` shim is present. Marker availability and
+counter permissions are separate capabilities. The counter pass needs the
+profiler to access the selected dispatches on the allocated GPU.
+
+```bash
+pyrite-dev performance capture brems_amd --vendor amd --rocprof-compute \
+    --kernel '^fp64_band$' --launch-count 7 --metric SQ_WAVES \
+    --env PYRITE_FP64=1 --remote=QLMC_AMD_TARGET \
+    -- checks/gpu_phases_1623.py capture band tungsten 1000 1e7 brems_amd.capture.json
+```
+
+Use your configured AMD target in place of `QLMC_AMD_TARGET`. The report
+verifies kernel dispatches inside the warmed `capture.window` ROCTx range.
+The bundle retains the full native HIP API, dispatch and marker traces.
+`--rocprof-compute` replays the selected warm iterations in a separate pass
+and verifies the kernel and dispatch IDs against the timeline. This requires a
+deterministic single-process workload and ROCm Compute Profiler's counter CSV
+output (plain or gzip-compressed). The bundle retains the metric catalog and raw counter
+output. Missing counter values carry reasons under
+`amd.rocprof-compute.*`. Use `--telemetry` to sample through AMD SMI on a
+single visible GPU. All timings from these passes are instrumented.
 
 ## Record the conclusion
 

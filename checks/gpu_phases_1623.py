@@ -209,6 +209,12 @@ def main():
     run = {"plain": plain, "enabled": enabled, "capture": capture}[args.command]
     record = {"command": args.command, "metadata": fixture["metadata"], **run(args, fixture)}
     args.output.write_text(json.dumps(record, indent=2, allow_nan=False) + "\n")
+    if args.command == "capture":
+        from pyrite.perf.gpu_capture.report import RECORD_ENV
+
+        if capture_record := os.environ.get(RECORD_ENV):
+            capture_facts = {"phases": record["summary"], "dispatch": record["kernels"]}
+            Path(capture_record).write_text(json.dumps(capture_facts, allow_nan=False) + "\n")
     print(json.dumps({k: v for k, v in record.items() if k not in ("phases", "metadata")}))
 
 

@@ -30,23 +30,23 @@ def _env_pair(ctx, param, values):
 
 
 @click.command("doctor")
+@click.option("--vendor", type=click.Choice(("nvidia", "amd")), default="nvidia", show_default=True)
 @click.option(
     "--probe/--no-probe",
     default=False,
     show_default=True,
-    help="Also run ncu on a bundled probe kernel to test counter permission "
-    "(needs CuPy and an NVIDIA GPU).",
+    help="Probe NVIDIA counter permission or query the AMD device metric catalog.",
 )
 @output_option
-def doctor_command(probe, json_output):
-    """Check nsys/ncu availability, versions, platform limits and permissions.
+def doctor_command(probe, json_output, vendor):
+    """Check profiler availability, versions and platform capabilities.
 
     Exits 1 when a required tool or check fails; nothing is reported as
     available unless it was found (and, with --probe, actually worked).
     """
     from pyrite.perf.gpu_capture.tools import doctor
 
-    result = doctor(probe=probe)
+    result = doctor(probe=probe, **({"vendor": vendor} if vendor == "amd" else {}))
     failed = [c for c in result["checks"] if c["required"] and not c["ok"]]
     if json_output:
         emit_json(
@@ -69,6 +69,10 @@ def doctor_command(probe, json_output):
 def _capture_args(options: dict, workload: tuple[str, ...]) -> list[str]:
     """Remote re-invocation flags for validated capture options."""
     args = ["--nsys" if options["nsys"] else "--no-nsys"]
+    if options.get("vendor") == "amd":
+        args += ["--vendor", "amd"]
+    if options.get("rocprof_compute"):
+        args.append("--rocprof-compute")
     args.append("--ncu" if options["ncu"] else "--no-ncu")
     args += ["--capture-range", options["capture_range"]]
     if options["nvtx_capture"]:
@@ -100,6 +104,8 @@ def _config(name: str, options: dict, workload: tuple[str, ...]):
     config = CaptureConfig(
         benchmark_id=name,
         workload=tuple(workload),
+        vendor=options["vendor"],
+        rocprof_compute=options["rocprof_compute"],
         nsys=options["nsys"],
         ncu=options["ncu"],
         capture_range=options["capture_range"],
@@ -152,6 +158,7 @@ def _submit_remote(name, options, workload, remote_target):
                 time_limit_minutes=options["time_limit"],
                 no_sync=no_sync,
                 dry_run=options["dry_run"],
+                **({"vendor": "amd"} if options["vendor"] == "amd" else {}),
             )
         except SystemExit as exc:
             if isinstance(exc.code, str):
@@ -180,8 +187,20 @@ def _check_remote_only(options, remote):
 )
 @click.argument("name", callback=_profile_name)
 @click.argument("workload", nargs=-1, type=click.UNPROCESSED, metavar="-- WORKLOAD...")
+@click.option(
+    "--vendor",
+    type=click.Choice(("nvidia", "amd")),
+    default="nvidia",
+    show_default=True,
+    help="Profiler vendor. AMD uses rocprofv3 and requires a ROCTx window and --kernel.",
+)
 @click.option("--nsys/--no-nsys", default=True, show_default=True, help="Nsight Systems pass.")
 @click.option("--ncu/--no-ncu", default=False, show_default=True, help="Nsight Compute pass.")
+@click.option(
+    "--rocprof-compute",
+    is_flag=True,
+    help="With --vendor amd, replay the selected warm dispatches with ROCm Compute Profiler.",
+)
 @click.option(
     "--capture-range",
     type=click.Choice(("cudaProfilerApi", "nvtx", "none")),
@@ -209,7 +228,7 @@ def _check_remote_only(options, remote):
     type=click.IntRange(min=1),
     default=10,
     show_default=True,
-    help="Maximum kernel launches ncu profiles (bounds replay cost).",
+    help="Maximum ncu launches, or minimum matching AMD dispatches in the ROCTx window.",
 )
 @click.option("--nvtx-include", multiple=True, metavar="EXPR", help="ncu NVTX filter (repeatable).")
 @click.option("--section", multiple=True, metavar="NAME", help=_SECTIONS_HELP)
@@ -217,7 +236,7 @@ def _check_remote_only(options, remote):
     "--metric",
     multiple=True,
     metavar="NAME",
-    help="Extra ncu metric (repeatable); dropped with a reason if the device lacks it.",
+    help="Extra ncu metric or raw ROCm counter name (repeatable). Missing values include a reason.",
 )
 @click.option("--osrt", is_flag=True, help="Also trace OS runtime calls in the nsys pass.")
 @click.option(
@@ -230,7 +249,7 @@ def _check_remote_only(options, remote):
     "--telemetry/--no-telemetry",
     default=False,
     show_default=True,
-    help="Sample GPU clocks, temperature, power, utilization and VRAM via NVML.",
+    help="Sample GPU clocks, temperature, power, utilization and VRAM via NVML or AMD SMI.",
 )
 @click.option(
     "--telemetry-interval",
@@ -273,11 +292,11 @@ def _check_remote_only(options, remote):
 )
 @output_option
 def capture_command(name, workload, remote_target, json_output, **options):
-    """Profile WORKLOAD under nsys and/or ncu; keep native reports and write report.json.
+    """Profile WORKLOAD under NVIDIA Nsight or AMD ROCprofiler; keep native outputs.
 
     WORKLOAD follows `--` and is run by Python: `-m MODULE ARGS...` or
     `SCRIPT.py ARGS...` (e.g. a frozen benchmark that brackets its warmed
-    repetitions with cudaProfilerStart/Stop). Exits 1 when a requested pass
+    repetitions with a capture window). Exits 1 when a requested pass
     fails or the requested kernel did not run inside the capture.
     """
     if not workload:
