@@ -122,7 +122,7 @@ def _region_coordinate(t, start, stop, partial):
 
 
 def _survival_nodes(tilt_cos, half_angle, order):
-    """Coarse survival directions per row as ``(region, theta, phi, weight)``.
+    """Coarse survival directions for rows with a nonempty ring region.
 
     ``phi`` is measured from the plane containing the tangent and cone axis.
     The weights average over each accepted arc.
@@ -135,9 +135,13 @@ def _survival_nodes(tilt_cos, half_angle, order):
     nodes = []
     for region, (start, stop, partial) in enumerate(regions):
         width = stop - start
+        live = np.flatnonzero(width[:, 0] > 0.0)
+        if not live.size:
+            continue
+        start, width = start[live], width[live]
         if partial:
             theta = start + width * (0.5 - 0.5 * np.cos((x + 1) * (math.pi / 2)))
-            arc = _ring_azimuth(tilt_cos2, tilt_sin, theta, math.cos(half_angle))
+            arc = _ring_azimuth(tilt_cos2[live], tilt_sin[live], theta, math.cos(half_angle))
             phi = 0.5 * arc[:, :, None] * x[None, None, :]
             weight = np.broadcast_to(0.5 * w, phi.shape)
         else:
@@ -145,7 +149,7 @@ def _survival_nodes(tilt_cos, half_angle, order):
             uniform = 2.0 * math.pi * (np.arange(2 * order) + 0.5) / (2 * order)
             phi = np.broadcast_to(uniform, theta.shape + uniform.shape)
             weight = np.full(phi.shape, 1.0 / (2 * order))
-        nodes.append((region, theta, phi, weight))
+        nodes.append((region, live, theta, phi, weight))
     return nodes
 
 
@@ -180,48 +184,48 @@ def _arc_geometry(segments, rows, axis, half_angle, order):
     r_mid = np.asarray(segments["r_mid"], dtype=np.float64)[rows]
     half = 0.5 * np.asarray(segments["L_ang"], dtype=np.float64)[rows][:, None]
     geometry = []
-    for region, theta, phi, weight in _survival_nodes(tangent @ axis, half_angle, order):
-        direction = _directions(tangent, axis, theta, phi).reshape(-1, 3)
-        owner_row = np.repeat(np.arange(rows.size), phi.shape[1] * phi.shape[2])
+    for region, live, theta, phi, weight in _survival_nodes(tangent @ axis, half_angle, order):
+        direction = _directions(tangent[live], axis, theta, phi).reshape(-1, 3)
+        owner_row = np.repeat(live, phi.shape[1] * phi.shape[2])
         pieces = _box_escape_pieces(
             segments,
             (r_mid - half * tangent)[owner_row],
             (r_mid + half * tangent)[owner_row],
             direction,
         )
-        geometry.append((region, pieces, weight))
+        geometry.append((region, live, pieces, weight))
     return geometry
 
 
 def _stage_arc_geometry(xp, geometry):
     """Pad each direction's ordered exit pieces for a fixed-size device reduction."""
     staged = []
-    for region, (owner, fraction, start, end), weight in geometry:
+    for _, live, (owner, fraction, start, end), weight in geometry:
         # Owners are grouped in ascending order, with at most four pieces each.
         counts = np.bincount(owner, minlength=weight.size)
         slot = np.arange(owner.size) - (np.cumsum(counts) - counts)[owner]
         padded = np.zeros((3, _MAX_PIECES, weight.size))
         padded[:, slot, owner] = (fraction, start, end)
-        staged.append((region, xp.asarray(padded), xp.asarray(weight)))
+        staged.append((xp.asarray(live), xp.asarray(padded), xp.asarray(weight)))
     return staged
 
 
 def _arc_survival(xp, geometry, n_rows, order, mu):
-    """Arc-mean survival ``(rows, regions*order, energies)`` at the coarse nodes.
+    """Arc-mean survival ``(rows, active_regions*order, energies)`` at the coarse nodes.
 
     Validation: forward-cone-relative-escape
     """
     from pyrite.montecarlo.spectrum.segment_escape import mean_transmission
 
-    out = xp.zeros((n_rows, 3 * order, mu.size), dtype=xp.float64)
-    for region, (fraction, start, end), weight in geometry:
+    out = xp.zeros((n_rows, len(geometry) * order, mu.size), dtype=xp.float64)
+    for region, (live, (fraction, start, end), weight) in enumerate(geometry):
         survival = fraction[..., None] * mean_transmission(
             start[..., None] * mu, end[..., None] * mu, xp=xp
         )
         # Preserve reproducible per-direction summation without atomic scatter.
         per_direction = survival.sum(axis=0).reshape(weight.shape + (mu.size,))
         averaged = xp.einsum("rmpe,rmp->rme", per_direction, weight)
-        out[:, region * order : (region + 1) * order] = averaged
+        out[live, region * order : (region + 1) * order] = averaged
     return out
 
 
@@ -328,6 +332,11 @@ def _relative_tiles(
                 for element, table in staged.items()
             }
             arcs = _arc_geometry(segments, source, axis, half_angle, survival_order)
+            if not arcs:
+                continue
+            active_columns = np.concatenate(
+                [region * survival_order + np.arange(survival_order) for region, *_ in arcs]
+            )
         with phase("brems.cone_relative_d.row_upload"):
             arc_pieces = _stage_arc_geometry(xp, arcs)
             row_energy = xp.asarray(energy[tile])
@@ -336,7 +345,7 @@ def _relative_tiles(
                 element: (
                     density * row_length * 1e16,
                     _integrated_bremslib_segment_state(
-                        staged[element], row_energy, xp.asarray(weights[element])
+                        staged[element], row_energy, xp.asarray(weights[element][:, active_columns])
                     ),
                 )
                 for element, density in comp
