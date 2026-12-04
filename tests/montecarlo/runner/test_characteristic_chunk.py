@@ -94,7 +94,15 @@ def test_cpu_keeps_its_grid_sized_default():
 
 
 def test_new_sizing_cuts_launch_sets_and_agrees_to_fp64_rounding(device_policy, monkeypatch):
-    """One launch set per (chunk, line group); the sum only reorders (#1313)."""
+    """One launch set per (chunk, line group); the sum only reorders (#1313).
+
+    Counts the grouped chain's launch sets, so the fused chunk kernel, the
+    device default from 64k rows (#1455) and also in FP64 since #1620, is
+    turned off.
+    """
+    from pyrite.montecarlo.spectrum import _characteristic_chunk_kernel
+
+    monkeypatch.setenv(_characteristic_chunk_kernel.KERNEL_ENV, "grouped")
     case = {"composition": [("W", 0.063)]}
     old_chunk = runner._admit_chunk(runner._adaptive_chunk(FINE_GRID), FINE_GRID)
     new_chunk = runner._characteristic_chunk(case, FINE_GRID)

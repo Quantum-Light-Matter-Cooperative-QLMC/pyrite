@@ -36,8 +36,13 @@ the chunk holds at least :data:`FUSED_MIN_CHUNK_ROWS` rows and the grouped
 chain below that. ``PYRITE_MC_CHARACTERISTIC_KERNEL=fused`` forces the kernel
 at any chunk, ``grouped`` forces the chain; unset, empty or ``auto`` keeps
 the gate, and any other value keeps the chain. The route still declines
-(returns ``None``) off the CuPy float32 path, without packed shell tables, or
-above :data:`MAX_SHELLS` subshells, so CPU and FP64 runs always use the chain.
+(returns ``None``) off CuPy, without packed shell tables of ``seg_E``'s
+dtype, or above :data:`MAX_SHELLS` subshells, so CPU runs always use the
+chain. Segment energies and shell tables are float32 (default build) or
+float64 (``PYRITE_FP64=1``, #1620); the kernel reads them in that dtype and
+does every other operation in FP64 either way, so the FP32 kernel is
+unchanged. Before #1620 FP64 runs always took the grouped chain, which ran
+25-35x slower on ROCm than CUDA (#1587).
 
 Gate evidence (qlmc job 15970, RTX 5080, ~2M segments, warm wall grouped ->
 fused; every gate passed: fused vs grouped <= 4.2e-16 relative, fused vs twin
@@ -77,7 +82,7 @@ __device__ __forceinline__ double _min_nan(double a, double b) {
 
 // CuPy's cupy_interp body after searchsorted(side="right"), then the
 // scorer's in-range mask; see _characteristic_fused._INTERP_BODY.
-__device__ double _shell_interp(const float xv, const float* fx, const float* fy, long long len) {
+__device__ double _shell_interp(const REAL_T xv, const REAL_T* fx, const REAL_T* fy, long long len) {
     if (!((xv >= fx[0]) & (xv <= fx[len - 1]))) {
         return 0.0;
     }
@@ -118,13 +123,13 @@ __device__ __forceinline__ double _line_yield(double t0, double t1, double path,
 }
 
 extern "C" __global__ void characteristic_chunk_yield(
-    const float* seg_E,          // keV, (n_segment,)
+    const REAL_T* seg_E,         // keV, (n_segment,)
     const double* path_cm,       // n * L, (n_segment,)
     const double* path_start,    // (n_segment, n_layer)
     const double* path_end,      // (n_segment, n_layer)
     const double* weight,        // (n_segment, n_shell) flux weight if has_weight
-    const float* table_E,        // packed shell energies, eV
-    const float* table_sigma,    // packed shell cross sections, cm^2
+    const REAL_T* table_E,       // packed shell energies, eV
+    const REAL_T* table_sigma,   // packed shell cross sections, cm^2
     const long long* offset,     // (n_shell + 1,)
     const double* response,      // (n_shell, n_line)
     const double* mu,            // (n_layer, n_line), 1/angstrom
@@ -144,7 +149,7 @@ extern "C" __global__ void characteristic_chunk_yield(
     double shell[MAX_SHELLS];
     double path = 0.0;
     if (valid) {
-        const float xv = seg_E[r] * 1.0e3f;
+        const REAL_T xv = seg_E[r] * (REAL_T)1.0e3;
         path = path_cm[r];
         for (int s = 0; s < n_shell; ++s) {
             const long long o = offset[s];
@@ -187,7 +192,9 @@ extern "C" __global__ void characteristic_chunk_yield(
 }
 """
 
-_KERNELS: dict[int, object] = {}
+_KERNELS: dict[tuple[int, str], object] = {}
+#: Segment-energy / shell-table dtypes with a kernel: FP32 and FP64 builds (#1620).
+_REAL_TYPES = {np.dtype(np.float32): "float", np.dtype(np.float64): "double"}
 
 
 def fused_selected(chunk: int) -> bool:
@@ -205,13 +212,16 @@ def fused_selected(chunk: int) -> bool:
     return int(chunk) >= FUSED_MIN_CHUNK_ROWS
 
 
-def _kernel(cp):
-    cached = _KERNELS.get(id(cp))
+def _kernel(cp, real="float"):
+    cached = _KERNELS.get((id(cp), real))
     if cached is None:
         from ..._backend import exact_rawkernel_options
 
-        defines = f"#define BLOCK_ROWS {BLOCK_ROWS}\n#define MAX_SHELLS {MAX_SHELLS}\n"
-        cached = _KERNELS[id(cp)] = cp.RawKernel(
+        defines = (
+            f"#define BLOCK_ROWS {BLOCK_ROWS}\n#define MAX_SHELLS {MAX_SHELLS}\n"
+            f"#define REAL_T {real}\n"
+        )
+        cached = _KERNELS[(id(cp), real)] = cp.RawKernel(
             defines + SOURCE, "characteristic_chunk_yield", options=exact_rawkernel_options(cp)
         )
     return cached
@@ -246,13 +256,15 @@ def chunk_line_yields(
     """FP64 ``(n_line,)`` segment-summed line yields, or ``None`` to keep the chain.
 
     Arguments are those of :func:`.characteristic._accumulate_line_yields`.
-    Declines unless :func:`fused_selected` picks it for ``chunk``, on the CuPy
-    float32 path with packed shell tables and at most :data:`MAX_SHELLS`
-    subshells.
+    Declines unless :func:`fused_selected` picks it for ``chunk``, on a CuPy
+    float32 or float64 path whose packed shell tables share ``seg_E``'s dtype,
+    with at most :data:`MAX_SHELLS` subshells.
     """
     if packed_shells is None or not fused_selected(chunk):
         return None
-    if not _is_cupy(seg_E, seg_L) or seg_E.dtype != np.float32:
+    if not _is_cupy(seg_E, seg_L) or seg_E.dtype not in _REAL_TYPES:
+        return None
+    if packed_shells[0] is not None and packed_shells[0].dtype != seg_E.dtype:
         return None
     n_shell, n_line = (int(n) for n in response.shape)
     if n_shell > MAX_SHELLS or n_shell != int(packed_shells[2].size) - 1:
@@ -261,7 +273,7 @@ def chunk_line_yields(
     path_start, path_end = _f64(path_start), _f64(path_end)
     weight = None if shell_weight is None else _f64(shell_weight)
     table_E, table_sigma, offset = packed_shells
-    kernel = _kernel(xp)
+    kernel = _kernel(xp, _REAL_TYPES[seg_E.dtype])
     n_rows = int(seg_E.size)
     n_layer = int(mu_by_line.shape[0])
     mu, response = _f64(mu_by_line), _f64(response)

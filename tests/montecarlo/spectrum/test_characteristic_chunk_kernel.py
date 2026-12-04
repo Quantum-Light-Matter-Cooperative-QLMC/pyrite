@@ -17,7 +17,8 @@ from pyrite.montecarlo.spectrum.segment_escape import segment_escape_paths
 RTOL = 1.0e-12
 LAYERS = [(0.0, 100.0, [("W", 0.063)]), (100.0, 1000.0, [("Si", 0.05)])]
 ENERGY = np.linspace(1.0e3, 1.2e4, 200)
-ON_DEVICE = getattr(xp, "__name__", "") == "cupy" and np.dtype(REAL) == np.float32
+# The kernel serves the FP32 and FP64 (``PYRITE_FP64=1``) CuPy builds (#1620).
+ON_DEVICE = getattr(xp, "__name__", "") == "cupy"
 
 
 def _segments(seed=1455, n=6_000):
@@ -200,6 +201,7 @@ def _route_args(inputs, chunk, packed_shells):
     return positional, keywords
 
 
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
 @pytest.mark.parametrize(
     ("mode", "chunk", "launches"),
     [
@@ -209,15 +211,15 @@ def _route_args(inputs, chunk, packed_shells):
         ("grouped", fused.FUSED_MIN_CHUNK_ROWS, 0),
     ],
 )
-def test_cupy_float32_path_dispatches_by_gate(monkeypatch, mode, chunk, launches):
-    """On the CuPy float32 path the gate picks the kernel (B) or the chain (A)."""
+def test_cupy_path_dispatches_by_gate(monkeypatch, mode, chunk, launches, dtype):
+    """On the CuPy FP32 and FP64 paths the gate picks the kernel (B) or the chain (A)."""
     inputs = _scoring_inputs("Si")
-    inputs["seg_E"] = np.asarray(characteristic._to_cpu(inputs["seg_E"]), dtype=np.float32)
+    inputs["seg_E"] = xp.asarray(characteristic._to_cpu(inputs["seg_E"]), dtype=dtype)
     n_shell = int(inputs["response"].shape[0])
     packed = (None, None, np.arange(n_shell + 1))
     kernel = _FakeKernel()
     monkeypatch.setattr(fused, "_is_cupy", lambda *arrays: True)
-    monkeypatch.setattr(fused, "_kernel", lambda cp: kernel)
+    monkeypatch.setattr(fused, "_kernel", lambda cp, real="float": kernel)
     if mode is None:
         monkeypatch.delenv(fused.KERNEL_ENV, raising=False)
     else:
@@ -228,8 +230,25 @@ def test_cupy_float32_path_dispatches_by_gate(monkeypatch, mode, chunk, launches
     assert (result is None) is (launches == 0)
 
 
+def test_tables_of_another_dtype_keep_the_grouped_chain(monkeypatch):
+    """FP64 segment energies never read float32 tables, nor the reverse (#1620)."""
+    inputs = _scoring_inputs("Si")
+    n_shell = int(inputs["response"].shape[0])
+    kernel = _FakeKernel()
+    monkeypatch.setattr(fused, "_is_cupy", lambda *arrays: True)
+    monkeypatch.setattr(fused, "_kernel", lambda cp, real="float": kernel)
+    monkeypatch.setenv(fused.KERNEL_ENV, "fused")
+    energy = characteristic._to_cpu(inputs["seg_E"])
+    for seg_dtype, table_dtype in ((np.float64, np.float32), (np.float32, np.float64)):
+        inputs["seg_E"] = xp.asarray(energy, dtype=seg_dtype)
+        packed = (np.zeros(2, dtype=table_dtype), None, np.arange(n_shell + 1))
+        positional, keywords = _route_args(inputs, 1 << 20, packed)
+        assert fused.chunk_line_yields(*positional, **keywords) is None
+    assert kernel.launches == 0
+
+
 @pytest.mark.parametrize("mode", [None, "fused", "auto"])
-def test_cpu_and_fp64_runs_always_take_the_grouped_chain(monkeypatch, mode):
+def test_cpu_runs_and_unpacked_tables_take_the_grouped_chain(monkeypatch, mode):
     inputs = _scoring_inputs("Si")
     if mode is None:
         monkeypatch.delenv(fused.KERNEL_ENV, raising=False)
@@ -238,7 +257,7 @@ def test_cpu_and_fp64_runs_always_take_the_grouped_chain(monkeypatch, mode):
     positional, keywords = _route_args(inputs, 1 << 20, inputs["packed_shells"])
     if not ON_DEVICE:
         assert fused.chunk_line_yields(*positional, **keywords) is None
-    # Without packed float32 tables (the FP64 and CPU paths) it always declines.
+    # Without packed tables (the CPU path) it always declines.
     positional, keywords = _route_args(inputs, 1 << 20, None)
     assert fused.chunk_line_yields(*positional, **keywords) is None
 
