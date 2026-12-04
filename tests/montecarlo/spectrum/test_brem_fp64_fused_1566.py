@@ -97,8 +97,8 @@ def test_production_geometry_uses_band_chunks_and_reciprocals(monkeypatch):
 
 @pytest.mark.parametrize("plasma", [0.0, 30.0])
 @pytest.mark.parametrize("layer_count", [1, 2])
-def test_gpu_spectrum_matches_portable(plasma, layer_count):
-    cp = _cupy()
+def test_gpu_spectrum_matches_portable(plasma, layer_count, cupy_dispatch):
+    cp = cupy_dispatch
     from pyrite.montecarlo.spectrum.brem_bremslib import (
         bremslib_segment_state,
         evaluate_bremslib,
@@ -203,8 +203,10 @@ def test_gpu_spectrum_matches_portable(plasma, layer_count):
         (64, 16, 8, True),
     ],
 )
-def test_gpu_launch_geometry_parity_and_replay(threads, node_split, band_chunks, reciprocal):
-    cp = _cupy()
+def test_gpu_launch_geometry_parity_and_replay(
+    threads, node_split, band_chunks, reciprocal, cupy_dispatch
+):
+    cp = cupy_dispatch
     rng = np.random.default_rng(1575)
     table = _staged_table(cp, rng)
     t = cp.asarray(rng.uniform(1, 100, 3001))
@@ -243,8 +245,8 @@ def test_gpu_launch_geometry_parity_and_replay(threads, node_split, band_chunks,
     assert stats["reduce_launches"] == expected_reduces
 
 
-def test_gpu_band_kinematic_cutoff_matches_unsorted_grid():
-    cp = _cupy()
+def test_gpu_band_kinematic_cutoff_matches_unsorted_grid(cupy_dispatch):
+    cp = cupy_dispatch
     rng = np.random.default_rng(15751)
     table = _staged_table(cp, rng)
     t = cp.asarray(rng.uniform(1, 100, 777))
@@ -299,8 +301,8 @@ def test_dispatch_threshold_counts_active_band_nodes():
 @pytest.mark.parametrize(
     ("mixed_cells", "mixed_attenuation"), [(True, False), (False, True), (True, True)]
 )
-def test_gpu_mixed_fusion(mixed_cells, mixed_attenuation):
-    cp = _cupy()
+def test_gpu_mixed_fusion(mixed_cells, mixed_attenuation, cupy_dispatch):
+    cp = cupy_dispatch
     rng = np.random.default_rng(1616)
     table = _staged_table(cp, rng)
     t = cp.asarray(rng.uniform(1, 100, 513))
@@ -426,8 +428,8 @@ def test_gpu_row_invariants(plasma):
         {"p0_attenuation": True, "p0_inv_t": True},
     ],
 )
-def test_gpu_p0_fusion(flags):
-    cp = _cupy()
+def test_gpu_p0_fusion(flags, cupy_dispatch):
+    cp = cupy_dispatch
     rng = np.random.default_rng(1625)
     table = _staged_table(cp, rng)
     t = cp.asarray(np.r_[10.0, rng.uniform(1, 100, 256)])
@@ -470,9 +472,9 @@ def test_gpu_p0_fusion(flags):
         np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=0)
 
 
-def test_gpu_p0_deep_nodes_keep_fp64():
+def test_gpu_p0_deep_nodes_keep_fp64(cupy_dispatch):
     """Deep nodes are not admitted; the tile still runs, without a host sync (#1634)."""
-    cp = _cupy()
+    cp = cupy_dispatch
     table = _staged_table(cp, np.random.default_rng(1626))
     t = cp.array([10.0, 20.0])
     rows = (t, cp.ones_like(t), cp.zeros_like(t), cp.ones((2, 1)), cp.ones((2, 1)))
@@ -543,9 +545,9 @@ def test_p0_depth_admission_caps_layers_and_representability_cpu():
 
 
 @pytest.mark.parametrize("band", [False, True])
-def test_gpu_phase_instrumentation_is_bitwise_inert(monkeypatch, band):
+def test_gpu_phase_instrumentation_is_bitwise_inert(monkeypatch, band, cupy_dispatch):
     """#1623: NVTX, events and the capture window leave fused scores unchanged."""
-    cp = _cupy()
+    cp = cupy_dispatch
     from pyrite import _gpu_phases as gp
 
     if gp.backend_name() != "cuda":
