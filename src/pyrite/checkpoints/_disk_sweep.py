@@ -45,6 +45,7 @@ class DiskSweepCheckpoint(_SweepCheckpoint):
 
     def record_finished(self, case):
         name, energy = case["name"], case["E0_keV"]
+        self.report_saving()
         started = time.perf_counter()
         # Existing energies may have been released already. Rewrite one config,
         # never the growing campaign, preserving its prior durable records.

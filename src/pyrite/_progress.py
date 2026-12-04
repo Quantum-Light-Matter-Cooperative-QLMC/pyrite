@@ -176,6 +176,8 @@ def _electron_progress_fields(activity):
     if fields and activity.get("transport_pass") is not None:
         fields["transport_pass"] = activity["transport_pass"]
         fields["transport_pass_index"] = activity.get("transport_pass_index")
+    if fields and activity.get("transport_eta_seconds") is not None:
+        fields["transport_eta_seconds"] = activity["transport_eta_seconds"]
     if activity.get("adaptive_progress"):
         fields["adaptive_progress"] = activity["adaptive_progress"]
     return fields
@@ -205,6 +207,7 @@ def _write_progress_record(
     sample_new_cost=None,
     transport_electrons_done=None,
     transport_electrons_total=None,
+    transport_eta_seconds=None,
     transport_pass=None,
     transport_pass_index=None,
     adaptive_progress=None,
@@ -239,12 +242,13 @@ def _write_progress_record(
         record["phase"] = phase
     if current:
         record["current"] = current
-    if activity is not None:
-        record["activity"] = activity
-    if activity_stage is not None:
-        record["activity_stage"] = activity_stage
-    if activity_started_at is not None:
-        record["activity_started_at"] = activity_started_at
+    for key, value in (
+        ("activity", activity),
+        ("activity_stage", activity_stage),
+        ("activity_started_at", activity_started_at),
+    ):
+        if value is not None:
+            record[key] = value
     if last_completed:
         record["last_completed"] = last_completed
     if done_cost is not None and total_cost is not None:
@@ -266,6 +270,8 @@ def _write_progress_record(
     if transport_electrons_done is not None and transport_electrons_total is not None:
         record["transport_electrons_done"] = transport_electrons_done
         record["transport_electrons_total"] = transport_electrons_total
+        if transport_eta_seconds is not None:
+            record["transport_eta_seconds"] = transport_eta_seconds
         if transport_pass is not None and transport_pass_index is not None:
             record["transport_pass"] = transport_pass
             record["transport_pass_index"] = transport_pass_index

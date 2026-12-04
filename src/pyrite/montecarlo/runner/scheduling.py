@@ -214,6 +214,8 @@ class _TransportProgress:
         self._done = 0
         self._total = None
         self._last_report = None
+        self._first_completion = None
+        self.eta_seconds = None
 
     def __call__(self, done, total, *, force=False):
         done, total = int(done), int(total)
@@ -234,6 +236,10 @@ class _TransportProgress:
                     self.close()
         if self._report is not None:
             now = perf_counter()
+            if new_pass:
+                self._first_completion = None
+            if done and self._first_completion is None:
+                self._first_completion = (done, now)
             if (
                 force
                 or new_pass
@@ -242,7 +248,16 @@ class _TransportProgress:
                 or now - self._last_report >= self._interval
             ):
                 self._last_report = now
+                self.eta_seconds = self._estimate_eta(done, total, now)
                 self._report(done, total)
+
+    def _estimate_eta(self, done, total, now):
+        if self._first_completion is None or done >= total:
+            return None
+        first_done, first_time = self._first_completion
+        if done > first_done and now > first_time:
+            return (total - done) * (now - first_time) / (done - first_done)
+        return None
 
     def transport_pass(self, label):
         """Name the next full-population transport (``_announce_transport_pass``)."""
@@ -829,6 +844,9 @@ class _CaseRun:
                 in_flight_case_count=1,
                 transport_electrons_done=done,
                 transport_electrons_total=total,
+                transport_eta_seconds=sink.eta_seconds
+                if self.cases[i].get("adaptive_precision") is None and sink.pass_label != "stopping"
+                else None,
                 **_adaptive_fields(),
                 **sink.pass_fields(),
             )

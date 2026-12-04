@@ -561,6 +561,9 @@ def _format_electron_progress(record):
         counts = f"histories {done:,} (max {total:,})"
     else:
         counts = f"histories {done:,}/{total:,} ({round(100 * done / total)}%)"
+        eta = record.get("transport_eta_seconds")
+        if type(eta) in (float, int) and 0 <= eta < math.inf:
+            counts += f" · ETA {eta:.0f}s"
         if label in ("grid", "scoring"):
             counts += " transported; radiation may still be processing"
     if label is None:

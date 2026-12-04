@@ -318,7 +318,7 @@ class MaterialProgress:
             activity_key = (raw_phase, info.get("case_index"), stage)
             started = (
                 previous.get("activity_started_at")
-                if self._activity_key == activity_key
+                if self._activity_key == activity_key and phase != "saving"
                 else time.time()
             )
             active_case = (
@@ -338,7 +338,8 @@ class MaterialProgress:
                 self.latest_case.update(active_case)
             # A short scoring stage need not generate another shared-filesystem
             # write. If it is still active at the next heartbeat, publish it then.
-            if self.log_progress and phase == previous_phase == "spectrum" and stage:
+            deferred = (phase == previous_phase == "spectrum" and stage) or phase == "saving"
+            if self.log_progress and deferred:
                 self._stage_pending = True
             else:
                 self._publish_progress()

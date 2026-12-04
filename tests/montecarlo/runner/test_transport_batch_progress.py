@@ -223,10 +223,14 @@ def test_electron_activity_updates_after_throttle_interval(monkeypatch):
     clock = iter([0.0, 0.5, 1.0, 1.2])
     monkeypatch.setattr(scheduling, "perf_counter", lambda: next(clock))
     activity = []
-    sink = scheduling._TransportProgress(False, lambda done, total: activity.append((done, total)))
+
+    def report(done, total):
+        activity.append((done, total, sink.eta_seconds))
+
+    sink = scheduling._TransportProgress(False, report)
     for done in (2, 4, 6, 8):
         sink(done, 8)
-    assert activity == [(2, 8), (6, 8), (8, 8)]
+    assert activity == [(2, 8, None), (6, 8, 0.5), (8, 8, None)]
 
 
 def test_transport_error_closes_bar_and_restores_sink(monkeypatch):
