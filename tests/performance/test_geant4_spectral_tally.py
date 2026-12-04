@@ -318,18 +318,19 @@ def test_memory_is_fixed_in_n_and_bounded_by_raw_capacity(modules, driver, tmp_p
     req = request("C", 10, 30)
     rng = np.random.default_rng(3)
     sizes = {}
-    for n in (50, 2000):
+    # From N = 201 on, the top-score rows of the #1665 moments are full size.
+    for n in (300, 2000):
         lines = header(req, "C", n=n, raw=0, raw_t=0) + random_events(req, "C", n, rng, workers=2)
         done, stem = run_driver(driver, tmp_path, lines, f"n{n}")
         assert done.returncode == 0, done.stderr
         t = modules.tally.read_tally(f"{stem}.tally")
         sizes[n] = (Path(f"{stem}.tally").stat().st_size, t["header"]["reserved_bytes"])
-    assert sizes[50][1] == sizes[2000][1]  # reservation independent of N
+    assert sizes[300][1] == sizes[2000][1]  # reservation independent of N
     lines = header(req, "C", n=50, raw=0, raw_t=0) + random_events(req, "C", 50, rng, workers=1)
     done, stem = run_driver(driver, tmp_path, lines, "one")
     one = modules.tally.read_tally(f"{stem}.tally")["header"]["reserved_bytes"]
-    assert sizes[50][1] == 2 * one  # linear in workers
-    assert abs(sizes[50][0] - sizes[2000][0]) < 64  # only header digits differ
+    assert sizes[300][1] == 2 * one  # linear in workers
+    assert abs(sizes[300][0] - sizes[2000][0]) < 64  # only header digits differ
     lines = header(req, "C", n=50, raw=5, raw_t=50) + random_events(req, "C", 50, rng, workers=1)
     done, stem = run_driver(driver, tmp_path, lines, "capped")
     t = modules.tally.read_tally(f"{stem}.tally")
@@ -395,6 +396,7 @@ def test_command_lowers_the_request(modules, tmp_path):
         first_primary=40,
         batches=4,
         top_k=3,
+        moment_block=64,
         raw_audit=True,
         raw_photon_capacity=99,
     )
@@ -405,5 +407,130 @@ def test_command_lowers_the_request(modules, tmp_path):
     assert float(opts["--min-cosine"]) == req["acceptance"]["min_cosine"]
     assert opts["--floor-kev"] == "10.0" and opts["--first-primary"] == "40"
     assert opts["--raw-terminal-capacity"] == "10" and opts["--source-cotally"] == "1"
+    assert opts["--moment-block"] == "64"
     edges = np.fromfile(tmp_path / "edges.f64", dtype="<f8")
     np.testing.assert_array_equal(edges, req["fine_edges_keV"])
+
+
+def test_shards_seal_as_primary_spectral_evidence(modules, driver, tmp_path):
+    """Native g4bench moments equal #1665 direct-array reduction of the same primaries."""
+    from pyrite.perf._spectral_primary import (
+        finish_shard,
+        freeze_population,
+        merge_population,
+        population_statistics,
+        reduce_block,
+    )
+
+    t = modules.tally
+    req = request("D", 1, 45)
+    counts = (120, 260, 230)  # one shard below the 201 top scores
+    starts = np.cumsum((0, *counts[:-1])).tolist()
+    projections = {
+        "escape_yield": dict(fine="escape_count", bins=[0, t.FINE]),
+        "escape_energy": dict(fine="escape_energy_keV", bins=[0, t.FINE]),
+        "escape_coarse_3": dict(fine="escape_count", bins=[24, 32]),
+    }
+    exact = ["escape_yield", "escape_energy", "transmitted", "escape_coarse_3"]
+    exact.append("escape_entrance_count")
+    fine = ["escape_count", "escape_energy_keV"]
+
+    def freeze(**overrides):
+        layout = dict(
+            scene=req["request_sha256"],
+            arm="geant4",
+            role="pilot",
+            namespace="g4-pilot",
+            edges_keV=req["fine_edges_keV"],
+            exact=exact,
+            fine=fine,
+            projections=projections,
+            shards=[
+                dict(id=f"b{i}", batch=f"b{i}", stream=f"s{i}", start=start, count=count)
+                for i, (start, count) in enumerate(zip(starts, counts, strict=True))
+            ],
+        )
+        return freeze_population(**{**layout, **overrides})
+
+    population = freeze()
+    rng = np.random.default_rng(1665)
+    native, direct, tallies = [], [], []
+    for i, count in enumerate(counts):
+        planned = t.population_shard(population, f"b{i}")
+        assert planned["first_primary"] == starts[i] and planned["histories"] == count
+        assert 1 <= planned["seed"] <= t.G4_SEED_MAX
+        events = random_events(req, "D", count, rng, workers=3)
+        lines = header(req, "D", n=count, first=starts[i]) + ["moment_block 37", *events]
+        done, stem = run_driver(driver, tmp_path, lines, f"pop{i}")
+        assert done.returncode == 0, done.stderr
+        tally = t.read_tally(f"{stem}.tally")
+        compare = oracle_for(modules, req, "D", stem, 3)
+        t.compare_to_oracle(tally, compare)  # block, worker and pairwise merges
+        native.append(t.primary_shard(tally, population, f"b{i}", seed=planned["seed"]))
+        tallies.append(tally)
+        photons, terminals = t.read_raw([Path(f"{stem}.w{w}") for w in range(3)])
+        ids, cov, fvec = t.primary_vectors(req, "D", photons, terminals)
+        assert np.array_equal(ids, np.arange(starts[i], starts[i] + count))
+        scores = dict(
+            exact=dict(transmitted=cov[:, 0], escape_entrance_count=cov[:, 9]),
+            fine=dict(
+                escape_count=fvec[:, 2 * t.FINE : 3 * t.FINE],
+                escape_energy_keV=fvec[:, 3 * t.FINE :],
+            ),
+        )
+        block = reduce_block(population, f"b{i}", starts[i], **scores)
+        direct.append(finish_shard(population, f"b{i}", [block]))
+
+    for a, b in zip(native, direct, strict=True):
+        ma, mb = a["moments"], b["moments"]
+        assert ma["n"] == mb["n"] and ma["zeros"] == mb["zeros"]
+        for key in ("mean", "m2", "m3", "m4", "scatter", "top"):
+            x, y = np.asarray(ma[key]), np.asarray(mb[key])
+            np.testing.assert_allclose(x, y, rtol=1e-9, atol=1e-9 * np.abs(y).max())
+    left = population_statistics(merge_population(population, native))
+    right = population_statistics(merge_population(population, direct[::-1]))
+    for key in ("mean", "covariance_mean", "variance_mean"):
+        np.testing.assert_allclose(left[key], right[key], rtol=1e-9, atol=1e-15)
+
+    seed = t.population_shard(population, "b1")["seed"]
+    with pytest.raises(ValueError, match="frozen stream's seed"):
+        t.primary_shard(tallies[1], population, "b1", seed=seed + 1)
+    with pytest.raises(ValueError, match="primary range"):
+        t.primary_shard(
+            tallies[1], population, "b2", seed=t.population_shard(population, "b2")["seed"]
+        )
+    moved = freeze(edges_keV=np.asarray(req["fine_edges_keV"]) * 1.001)
+    with pytest.raises(ValueError, match="edges"):
+        t.primary_shard(tallies[1], moved, "b1", seed=t.population_shard(moved, "b1")["seed"])
+    odd = freeze(
+        projections={**projections, "escape_coarse_3": dict(fine="escape_count", bins=[1, 9])}
+    )
+    with pytest.raises(ValueError, match="not a Geant4 coarse"):
+        t.primary_shard(tallies[1], odd, "b1", seed=t.population_shard(odd, "b1")["seed"])
+    with pytest.raises(ValueError, match="missing, duplicate"):
+        merge_population(population, native[:2])
+    other = freeze(namespace="g4-confirmation")
+    assert t.population_shard(other, "b1")["seed"] != seed
+
+    # The run CLI takes range and seed from the frozen shard and refuses conflicts.
+    path = tmp_path / "population.json"
+    path.write_text(json.dumps(population))
+
+    def cli(**given):
+        base = dict(first_primary=None, histories=None, seed=None, purpose="pilot")
+        return SimpleNamespace(**{**base, **given}, population=path, population_shard="b1")
+
+    args = cli()
+    assert modules.adapter.frozen_shard(args)["sha256"] == population["sha256"]
+    assert (args.first_primary, args.histories, args.seed) == (starts[1], counts[1], seed)
+    with pytest.raises(ValueError, match="role"):
+        modules.adapter.frozen_shard(cli(purpose="confirmation"))
+    with pytest.raises(ValueError, match="--seed differs"):
+        modules.adapter.frozen_shard(cli(seed=seed + 1))
+    tampered = tmp_path / "tampered.json"
+    tampered.write_text(json.dumps(dict(population, namespace="other")))
+    with pytest.raises(ValueError, match="digest"):
+        modules.adapter.frozen_shard(SimpleNamespace(**{**vars(cli()), "population": tampered}))
+    matching = cli(histories=counts[1])
+    modules.adapter.frozen_shard(matching)
+    assert matching.seed == seed

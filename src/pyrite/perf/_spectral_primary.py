@@ -322,6 +322,38 @@ def finish_shard(population, shard_id, blocks):
     )
 
 
+def native_shard(population, shard_id, moments):
+    """Seal one shard an engine reduced natively into the `_Moments` payload.
+
+    `moments` holds the frozen layout's columns, exact fields then each fine
+    field's bins, with ``n``, ``mean``, ``m2``-``m4``, exact ``scatter``,
+    ``zeros`` and the ascending ``top`` rows. The shard must cover exactly its
+    frozen primary range; `merge_population` then admits it like `finish_shard`.
+    """
+    _open(population)
+    shard = next((row for row in population["shards"] if row["id"] == shard_id), None)
+    if shard is None:
+        raise ValueError("unknown frozen shard")
+    restored = _Moments.restore(moments, _width(population), len(population["exact"]))
+    if restored.n != shard["count"]:
+        raise ValueError("native shard does not cover its frozen primary range")
+    return _sealed(
+        dict(
+            population=population["sha256"],
+            shard=shard_id,
+            start=shard["start"],
+            moments=restored.payload(),
+        )
+    )
+
+
+def stream_key(namespace, stream):
+    """Unsigned 64-bit key of a frozen (namespace, stream) pair for seeding an engine."""
+    if not all(isinstance(key, str) and key for key in (namespace, stream)):
+        raise ValueError("invalid RNG namespace or stream")
+    return int(canonical_json_digest([namespace, stream])[:16], 16)
+
+
 def _merge(left: _Moments | None, right: _Moments) -> _Moments:
     if left is None:
         return right

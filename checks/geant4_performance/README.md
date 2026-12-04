@@ -152,8 +152,9 @@ Each worker reduces every primary at end of event into a fixed-size tally
 and actual-energy fields, exact covariance over aggregates and coarse bins,
 fine power sums and nonzero counts, `id mod batches` batch sums, fourth-order
 aggregate moments, top primaries and order-independent identity and score
-checksums. Memory is fixed per worker and independent of N; nothing is written
-inside `BeamOn`. `--raw-audit` adds bounded per-worker raw rows (created,
+checksums. Tally format 2 also feeds every field to `g4bench/primary_moments.hh`,
+a port of the #1665 reducer (see [Forward spectral inference](#forward-spectral-inference-1665)).
+Memory is independent of N; nothing is written inside `BeamOn`. `--raw-audit` adds bounded per-worker raw rows (created,
 escaped and removed photons and terminals). The adapter recomputes every
 accumulator from them with `spectral_bin_indices` and refuses on any
 difference or on a capacity overflow. Use it for small N only.
@@ -920,9 +921,45 @@ pixi run --locked python checks/geant4_performance/analyze.py \
   declared physical zero. An observed zero with positive physical
   support can leave stochastic precision unresolved.
 
+### Geant4 shards as primary evidence
+
+`g4bench` reduces its own primaries, so it emits the reducer's sums instead
+of per-primary rows. `primary_moments.hh` buffers each worker's nonzero
+scores in blocks of `--moment-block` primaries (default 512). It reduces each
+block about the block mean, with zero scores added analytically. It then
+merges blocks and workers with the `_Moments.merge` update. Every field keeps
+its mean, M2–M4, zero count and top 201 scores. Aggregates and coarse bins
+also keep their centered scatter.
+
+The per-primary cost is O(nonzero scores). On one i7-13620H thread, a
+synthetic loop with 6–40 nonzero fields per primary took 0.27–1.0 µs per
+primary. Each worker holds 0.4 MB of fixed arrays plus at most 2.6 MB of
+top-score and block buffers. The tally header records the merged buffer
+size.
+
+Run one frozen shard with `geant4_spectral.py run ... --population POP.json
+--population-shard ID`. The primary range comes from the shard. The seed is
+`1 + key mod (2³¹ − 10⁶ − 1)`, where `key` is the 64-bit
+`stream_key(namespace, stream)`, so the warm-up seed (seed + 10⁶) stays in
+range. The purpose must equal the population role, and the population
+`scene` must be the resolved `request_sha256`. Conflicting
+`--first-primary`, `--histories` or `--seed` values are refused. The run
+writes `<output>.primary.json`, sealed by `native_shard`, and records its
+digest. Admit the shard set with `merge_population`.
+
+The adapter maps exact fields to tally columns. A field can be an aggregate
+name or a projection of a fine field over all 256 bins or one nested 8-bin
+coarse bin. Other projections are refused. Fine fields must be source or
+escape count/energy spectra on the population's exact edges. With the raw
+audit on, the moments must equal a single direct pass over the raw rows to
+`1e-9` relative tolerance. Zero counts and top scores must match exactly.
+
 The direct-array anchors are in
 [`test_primary_spectral_inference.py`](../../tests/performance/test_primary_spectral_inference.py).
-This workflow has its own frozen populations and tests alongside the
+The Geant4 shard anchor in
+[`test_geant4_spectral_tally.py`](../../tests/performance/test_geant4_spectral_tally.py)
+compares native block, worker and shard reductions with `reduce_block` on
+the same raw primaries. This workflow has its own frozen populations and tests alongside the
 legacy #1041 design and margins. Cross-engine timing and equivalence
 need admitted runs under the forward scene contract (#1660).
 

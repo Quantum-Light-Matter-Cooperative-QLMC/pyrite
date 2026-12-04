@@ -11,11 +11,16 @@
   audit rows, binning with :func:`pyrite.perf.comparison.spectral_bin_indices`
   rather than the C++ code path;
 * :func:`summarize` turns accumulators into per-primary means, standard errors
-  and the exact covariance of the aggregate/coarse fields.
+  and the exact covariance of the aggregate/coarse fields;
+* :func:`primary_shard` seals one shard's native central moments as #1665
+  ``pyrite.spectral-primary.v1`` evidence for a frozen population, after
+  checking its primary range and the seed derived from its RNG stream.
 
 Layout (per primary): 15 aggregates, 4 x 32 coarse and 4 x 256 fine fields.
 Covariance is exact over aggregates + coarse; fine fields keep power sums,
-nonzero counts and ``id mod batches`` batch sums.
+nonzero counts and ``id mod batches`` batch sums. Format 2 adds the #1665
+moments of every field (``primary_moments.hh``): mean, central sums M2-M4,
+centered aggregate + coarse scatter, zero counts and the top 201 scores.
 """
 
 from __future__ import annotations
@@ -25,6 +30,8 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
+
+from pyrite.perf._spectral_primary import TOP, _Moments, _open, native_shard, stream_key
 
 MAGIC = b"G4STALLY"
 FINE = 256
@@ -51,6 +58,9 @@ SPECTRAL_FIELDS = ("source_count", "source_energy_keV", "escape_count", "escape_
 N_AGG = len(AGGREGATES)
 N_COV = N_AGG + 4 * COARSE
 N_FINE = 4 * FINE
+WIDTH = N_COV + N_FINE
+MOMENTS = ("pm_mean", "pm_m2", "pm_m3", "pm_m4", "pm_scatter", "pm_zeros", "pm_top")
+G4_SEED_MAX = 2**31 - 1 - 1_000_000  # g4bench seeds its warm-up with seed + 1e6
 TOP_FIELDS = AGGREGATES[5:9]
 TERMINAL_FIELD = {4: 1, 5: 0, 6: 2, 7: 3}  # PyRITE terminal code -> aggregate index
 RAW_PHOTON = np.dtype(
@@ -92,7 +102,7 @@ def read_tally(path: Path) -> dict[str, Any]:
         raise ValueError(f"{path}: not a g4bench spectral tally")
     length = int.from_bytes(data[8:16], "little")
     header = json.loads(data[16 : 16 + length])
-    if header.get("format") != "g4bench-spectral-tally" or header.get("version") != 1:
+    if header.get("format") != "g4bench-spectral-tally" or header.get("version") not in (1, 2):
         raise ValueError(f"{path}: unsupported tally format")
     offset = 16 + length
     arrays = {}
@@ -107,7 +117,22 @@ def read_tally(path: Path) -> dict[str, Any]:
     arrays["top_value"] = arrays["top_value"].reshape(len(TOP_FIELDS), k)
     arrays["top_id"] = arrays["top_id"].reshape(len(TOP_FIELDS), k)
     header["edges_keV"] = np.asarray(header["edges_keV"], dtype=np.float64)
+    if header["version"] >= 2:
+        pm = header["primary_moments"]
+        if (pm["width"], pm["exact"], pm["top"], pm["n"]) != (WIDTH, N_COV, TOP, header["n"]):
+            raise ValueError(f"{path}: primary moment layout differs from the reducer")
+        arrays["pm_scatter"] = arrays["pm_scatter"].reshape(N_COV, N_COV)
+        arrays["pm_top"] = arrays["pm_top"].reshape(min(header["n"], TOP), WIDTH)
     return {"header": header, **arrays}
+
+
+def _moments(tally: dict[str, Any]) -> _Moments:
+    payload = {name.removeprefix("pm_"): tally[name] for name in MOMENTS}
+    return _Moments.restore(dict(payload, n=tally["header"]["n"]), WIDTH, N_COV)
+
+
+def _moment_arrays(moments: _Moments) -> dict[str, np.ndarray]:
+    return {name: np.asarray(getattr(moments, name.removeprefix("pm_"))) for name in MOMENTS}
 
 
 def _mix(x: np.ndarray) -> np.ndarray:
@@ -197,6 +222,12 @@ def merge_tallies(shards: list[dict[str, Any]]) -> dict[str, Any]:
             raise ValueError(f"primary ranges overlap or leave a gap at {cursor}")
         cursor = first + count
     merged = {k: sum(s[k] for s in shards) for k in ADDITIVE}
+    if all(s["header"]["version"] >= 2 for s in shards):
+        ordered = sorted(shards, key=lambda s: s["header"]["first_primary"])
+        moments = _moments(ordered[0])
+        for shard in ordered[1:]:
+            moments.merge(_moments(shard))
+        merged.update(_moment_arrays(moments))
     k = ref["top_k"]
     merged["top_value"] = np.empty((len(TOP_FIELDS), k))
     merged["top_id"] = np.empty((len(TOP_FIELDS), k))
@@ -214,6 +245,7 @@ def merge_tallies(shards: list[dict[str, Any]]) -> dict[str, Any]:
         id_checksum=_hex(sum(int(s["header"]["id_checksum"], 16) for s in shards)),
         score_checksum=_hex(sum(int(s["header"]["score_checksum"], 16) for s in shards)),
         raw_overflow=any(s["header"]["raw_overflow"] for s in shards),
+        version=min(s["header"]["version"] for s in shards),
         shards=sorted((s["shard"] for s in shards), key=lambda d: d["first_primary"]),
     )
     merged["header"] = header
@@ -300,7 +332,9 @@ def oracle_tally(
     for f in range(len(TOP_FIELDS)):
         top_value[f], top_id[f] = _top(cov[:, 5 + f], ids.astype(float), top_k)
     agg = cov[:, :N_AGG]
+    moments = _moment_arrays(_Moments.block(np.hstack([cov, fine]), N_COV))
     return dict(
+        **moments,
         cov_sum=cov.sum(axis=0),
         cov_cross=np.triu(cov.T @ cov),
         cov_nonzero=(cov != 0).sum(axis=0).astype(float),
@@ -318,11 +352,25 @@ def oracle_tally(
     )
 
 
-def compare_to_oracle(tally: dict[str, Any], oracle: dict[str, Any], rtol: float = 1e-12) -> None:
+def compare_to_oracle(
+    tally: dict[str, Any],
+    oracle: dict[str, Any],
+    rtol: float = 1e-12,
+    moment_rtol: float = 1e-9,
+) -> None:
     """Raise unless streaming accumulators equal the direct raw calculation."""
     for key in (*ADDITIVE, "top_value", "top_id"):
         if not np.allclose(tally[key], oracle[key], rtol=rtol, atol=0.0, equal_nan=True):
             raise ValueError(f"streaming {key} disagrees with the raw oracle")
+    if tally["header"]["version"] >= 2:
+        for key in ("pm_zeros", "pm_top"):
+            if not np.array_equal(tally[key], oracle[key]):
+                raise ValueError(f"streaming {key} disagrees with the raw oracle")
+        # Block-wise central sums differ from one direct pass only by rounding.
+        for key in ("pm_mean", "pm_m2", "pm_m3", "pm_m4", "pm_scatter"):
+            scale = np.max(np.abs(oracle[key]), initial=0.0)
+            if not np.allclose(tally[key], oracle[key], rtol=moment_rtol, atol=moment_rtol * scale):
+                raise ValueError(f"streaming {key} disagrees with the raw oracle")
     if tally["header"]["counters"]["zero_spectral"] != oracle["zero_spectral"]:
         raise ValueError("zero-primary count disagrees with the raw oracle")
 
@@ -349,3 +397,79 @@ def summarize(tally: dict[str, Any]) -> dict[str, Any]:
         fine_se=np.sqrt(fine_var / n).reshape(4, FINE),
         batch_mean=tally["batch_sum"] / np.maximum(tally["batch_n"], 1)[:, None],
     )
+
+
+def geant4_seed(namespace: str, stream: str) -> int:
+    """g4bench ``--seed`` of a frozen (namespace, stream) pair, in [1, G4_SEED_MAX]."""
+    return 1 + stream_key(namespace, stream) % G4_SEED_MAX
+
+
+def population_shard(population: dict[str, Any], shard_id: str) -> dict[str, int]:
+    """First primary, history count and seed that run one frozen shard."""
+    _open(population)
+    shard = next((row for row in population["shards"] if row["id"] == shard_id), None)
+    if shard is None:
+        raise ValueError("unknown frozen shard")
+    return dict(
+        first_primary=shard["start"],
+        histories=shard["count"],
+        seed=geant4_seed(population["namespace"], shard["stream"]),
+    )
+
+
+def _column(name: str, population: dict[str, Any]) -> int:
+    projection = population["projections"].get(name)
+    if projection is None:
+        if name not in AGGREGATES:
+            raise ValueError(f"{name}: not a Geant4 tally aggregate")
+        return AGGREGATES.index(name)
+    field, (start, stop) = projection["fine"], projection["bins"]
+    if (start, stop) == (0, FINE):
+        return AGGREGATES.index(field)
+    if stop - start == STRIDE and start % STRIDE == 0:
+        return N_AGG + SPECTRAL_FIELDS.index(field) * COARSE + start // STRIDE
+    raise ValueError(f"{name}: projection is not a Geant4 coarse or aggregate field")
+
+
+def primary_shard(
+    tally: dict[str, Any], population: dict[str, Any], shard_id: str, *, seed: int
+) -> dict[str, Any]:
+    """Seal one g4bench shard as #1665 spectral evidence for a frozen population.
+
+    The tally must cover exactly the shard's frozen primary range, with the
+    population's edges, and have run with the seed of its frozen stream.
+    Fields map to tally columns: exact names are aggregates or projections of a
+    fine field over its full range or one nested coarse bin; fine names are
+    source/escape count/energy spectra.
+    """
+    planned = population_shard(population, shard_id)
+    h = tally["header"]
+    check_identity(tally)
+    if h["version"] < 2:
+        raise ValueError("tally predates per-primary central moments")
+    if (h["first_primary"], h["histories"]) != (planned["first_primary"], planned["histories"]):
+        raise ValueError("tally primary range differs from the frozen shard")
+    if seed != planned["seed"]:
+        raise ValueError("tally seed is not the frozen stream's seed")
+    if not np.array_equal(h["edges_keV"], np.asarray(population["edges_keV"], dtype=float)):
+        raise ValueError("tally edges differ from the frozen population")
+    unknown = set(population["fine"]) - set(SPECTRAL_FIELDS)
+    if unknown:
+        raise ValueError(f"not Geant4 tally spectra: {sorted(unknown)}")
+    exact = [_column(name, population) for name in population["exact"]]
+    columns = exact + [
+        N_COV + SPECTRAL_FIELDS.index(name) * FINE + b
+        for name in population["fine"]
+        for b in range(FINE)
+    ]
+    moments = dict(
+        n=h["n"],
+        mean=tally["pm_mean"][columns],
+        m2=tally["pm_m2"][columns],
+        m3=tally["pm_m3"][columns],
+        m4=tally["pm_m4"][columns],
+        scatter=tally["pm_scatter"][np.ix_(exact, exact)],
+        zeros=tally["pm_zeros"][columns],
+        top=tally["pm_top"][:, columns],
+    )
+    return native_shard(population, shard_id, moments)
