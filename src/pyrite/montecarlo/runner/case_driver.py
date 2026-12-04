@@ -78,6 +78,7 @@ from .recovery import RECOVERY_KEYS, _spectrum_with_recovery, transport_with_rec
 from .shard_scoring import route_shard_sum
 from .stage_chunks import _resolve_spec_chunk, _stage_counters
 from .step_budget import retry_step_budget
+from .timing import _TimingMode, phase_clock
 from .transport_options import (
     _beam_kwargs,
     _check_opt_in_transport,
@@ -99,7 +100,7 @@ from .. import runner as _pkg  # isort: skip
 @route_shard_sum
 def run_case(
     case: Case | Mapping[str, Any],
-    record_timing: bool = False,
+    record_timing: bool | _TimingMode = False,
     keep_segments_on_device: bool = False,
     transport_core: str = "auto",
     trajectory_capture: TrajectoryCapture | None = None,
@@ -881,8 +882,8 @@ def _spectrum_case(case, tp, record_timing=False):
     CUDA context ever touches the device."""
     admit_axial_channeling(case)
     case = _adaptive.realized_case(case, tp)
-    timed = _pkg._TIMING or record_timing
-    if timed:
+    diagnostics = _pkg._TIMING or record_timing is True
+    if diagnostics:
         _cxr_setup.SETUP_STATS.clear()
     with (
         spectrum_fallbacks(case, tp) as fallbacks,
@@ -893,7 +894,7 @@ def _spectrum_case(case, tp, record_timing=False):
         )
     if events := fallbacks.events():
         out["physics_fallbacks"] = events
-    if timed:
+    if diagnostics:
         out.update(_stage_counters(tp))
     _adaptive.attach_sampling(case, tp, out)
     if case.get("photon_transport") is not None:
@@ -1025,7 +1026,8 @@ def _spectrum_case_impl(case, tp, record_timing=False):
     from .line_roulette import line_screen_for
 
     timed = _pkg._TIMING or record_timing
-    t0 = perf_counter() if timed else 0.0
+    clock = phase_clock(timed)
+    t0 = clock()
     E_grid, E_brem, n_hat = tp["E_grid"], tp["E_brem"], tp["n_hat"]
     emission = select_emission(case)
     segs = tp["segs"]
@@ -1095,6 +1097,7 @@ def _spectrum_case_impl(case, tp, record_timing=False):
         sink = new_sink()
         return _line_phase(*line_args, *line_audits, sink), sink
 
+    setup_elapsed = clock() - t0
     _spectrum_stage_start("lines")
     (
         (
@@ -1167,16 +1170,18 @@ def _spectrum_case_impl(case, tp, record_timing=False):
         lambda: case_diffracted_brem(case, segs_dev, E_grid, n_hat, Ne_brem),
     )
     _spectrum_stage_start("reduction")
+    reduction_started = clock()
     spec = spec + spec_dbr
     if spec_coherent is not None:
         spec_coherent = spec_coherent + spec_dbr
     with _pkg._nsys_range("pyrite.interpolate"):
         brem = np.interp(E_grid, E_brem, brem_wide)  # brem under the lines (line grid)
+    reduction_elapsed = clock() - reduction_started
     # Return this case's GPU scratch on the A2 cadence so the CuPy memory pool
     # can't accumulate (and fragment) across a long sweep until it fills the card.
     if _RESOURCE_POLICY.gpu:
         _maybe_free_pool()
-        if timed:
+        if timed is True:
             stats = BACKEND.allocator_stats()
             out_pool = {
                 "_allocator_used_mib": stats["used_mib"],
@@ -1243,7 +1248,10 @@ def _spectrum_case_impl(case, tp, record_timing=False):
         # _t_transport through so the CPU-pool path (where transport time only
         # exists inside this worker) can report the split too.
         out["_t_spectrum"] = perf_counter() - t0
+        out["_t_spectrum_setup"] = setup_elapsed
+        out["_t_reduction"] = reduction_elapsed
         if "_t_transport" in tp:
             out["_t_transport"] = tp["_t_transport"]
+            out["_transport_histories"] = segs["Ne"]
         out.update(out_pool)
     return out

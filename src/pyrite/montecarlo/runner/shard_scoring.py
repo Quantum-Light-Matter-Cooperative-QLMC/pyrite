@@ -198,6 +198,7 @@ def score_history_shard(
     refuse_shard_scoring(case)
     _ensure_pool_limit()
     scorer = _scorer(case, plan)
+    scorer.report_block_work = False
     with collect_line_data_coverage(warn=False) as coverage:
         scorer.add(rows)
     partial = scorer.partial()
@@ -268,6 +269,7 @@ def run_case_shard_scored(
     """
     from ..realization import case_scoring
     from .history_shards import refuse_unshardable, shard_ranges, transport_history_shard
+    from .transport_options import _spectrum_stage_start, _spectrum_work
 
     if case_scoring(case) == "mixed-gpu":
         raise ValueError("mixed-gpu scoring requires ShardedDaskExecutor")
@@ -286,15 +288,21 @@ def run_case_shard_scored(
         def read_shards():
             return iter(retained)
 
+        _spectrum_stage_start("shard grid preparation")
         plan = resolve_shard_plan(case, read_shards)
         while True:
-            partials = [score_history_shard(case, rows, plan) for rows in retained]
+            partials = []
+            for rows in retained:
+                _spectrum_work("shard scoring", len(partials), "shards")
+                partials.append(score_history_shard(case, rows, plan))
             try:
+                _spectrum_stage_start("shard reduction")
                 return merge_shard_spectra(case, plan, partials)
             except CxrGridToleranceError as refusal:
                 # Do not retain old-axis partials during another grid/score pass.
                 partials.clear()
                 refusal.__traceback__ = None
+                _spectrum_stage_start("shard grid extension")
                 plan = extend_shard_plan(case, read_shards, plan, refusal)
 
 

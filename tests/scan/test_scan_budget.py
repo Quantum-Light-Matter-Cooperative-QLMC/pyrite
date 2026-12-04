@@ -483,3 +483,37 @@ def test_profile_summary_uses_timed_result_counts(capsys):
     assert "checkpoint I/O 0.50s · 1 writes" in stderr
     assert "transport wait 50.0%" in stderr
     assert "peak" not in stderr
+
+
+def test_default_phase_summary_uses_measured_work_and_quiet_is_silent(capsys):
+    from types import SimpleNamespace
+
+    from pyrite.montecarlo.runner.timing import _TimingAgg
+    from pyrite.runs._material_progress import MaterialProgress
+
+    progress = MaterialProgress(SimpleNamespace(), "hopg", 1)
+    callbacks = progress.sweep_callbacks(logged=False, case_cost_fn=None)
+    result = dict(
+        _t_transport=4.0,
+        _transport_histories=200,
+        _t_spectrum=2.0,
+        _t_spectrum_setup=0.5,
+        _t_reduction=0.25,
+        n_segments=20,
+    )
+    callbacks["on_timing"](_TimingAgg().collect(result))
+    assert result == {"n_segments": 20}
+    progress.finish("done")
+    output = capsys.readouterr()
+    assert output.out == ""
+    assert "transport 4.00s · 200 histories · 50.0 histories/s" in output.err
+    assert "scoring 1.25s · 20 segment rows · 16.0 segment rows/s" in output.err
+    assert "scoring setup 0.50s" in output.err
+    assert "reduction 0.25s" in output.err
+    assert "peak" not in output.err
+
+    quiet = MaterialProgress(SimpleNamespace(no_progress=True), "hopg", 1)
+    assert quiet.sweep_callbacks(logged=False, case_cost_fn=None)["on_timing"] is None
+    quiet.timing_info.update(progress.timing_info)
+    quiet.finish("done")
+    assert capsys.readouterr().err == ""

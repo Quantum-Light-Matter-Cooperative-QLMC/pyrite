@@ -299,6 +299,15 @@ def _spectrum_stage_start(stage):
         start(stage)
 
 
+def _spectrum_work(stage, completed, unit):
+    """Report committed host-side work whose eventual total may be unknown."""
+    from . import _SPECTRUM_PROGRESS
+
+    work = getattr(_SPECTRUM_PROGRESS.get(), "work", None)
+    if work is not None:
+        work(stage, completed, unit)
+
+
 def _spectrum_stage_done(stage):
     from . import _SPECTRUM_PROGRESS, SPECTRUM_STAGES
 

@@ -5,12 +5,41 @@ spectrum deltas ride back on the result dicts and are stripped here.
 """
 
 import sys
+from contextlib import contextmanager
+from contextvars import ContextVar
+from enum import Enum, auto
+from time import perf_counter
 
 import numpy as np
 
 from ..transport.continuation import pop_continuation_stats
 from .chunking import _RESOURCE_POLICY
 from .recovery import RECOVERY_KEYS
+
+
+def _zero_time():
+    return 0.0
+
+
+def phase_clock(enabled):
+    """Choose the clock once for a series of optional host timings."""
+    return perf_counter if enabled else _zero_time
+
+
+class _TimingMode(Enum):
+    SUMMARY = auto()
+
+
+_SUMMARY_TIMING = ContextVar("pyrite_summary_timing", default=False)
+
+
+@contextmanager
+def summary_timing(enabled):
+    token = _SUMMARY_TIMING.set(enabled)
+    try:
+        yield
+    finally:
+        _SUMMARY_TIMING.reset(token)
 
 
 class _TimingAgg:
@@ -32,6 +61,9 @@ class _TimingAgg:
 
     def collect(self, out, *, wait_seconds=None):
         """Strip private metrics, accumulate them, and return one profile update."""
+        histories = out.pop("_transport_histories", None)
+        setup = out.pop("_t_spectrum_setup", None)
+        reduction = out.pop("_t_reduction", None)
         t = out.pop("_t_transport", None)
         if t is not None:
             self.transport.append(t)
@@ -90,13 +122,16 @@ class _TimingAgg:
         return {
             "timed_case_count": max(len(self.transport), len(self.spectrum)),
             "transport_seconds": t,
+            "transport_histories": histories,
+            "spectrum_setup_seconds": setup,
+            "reduction_seconds": reduction,
             "spectrum_seconds": s,
             "driver_wait_seconds": wait_seconds,
             "transport_case_count": len(self.transport),
             "spectrum_case_count": len(self.spectrum),
             "transport_seconds_total": self.transport_total,
             "spectrum_seconds_total": self.spectrum_total,
-            "driver_wait_seconds_total": self.wait_total,
+            **({"driver_wait_seconds_total": self.wait_total} if self.wait else {}),
             "gpu_oom_retry_count": retries + chunk_metrics.get("transport_gpu_oom_retries", 0),
             **({"backend_fallback_reason": fallback_reason} if fallback_reason is not None else {}),
             **(

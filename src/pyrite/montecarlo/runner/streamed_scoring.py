@@ -193,6 +193,7 @@ class BlockSpectrumScorer:
         self.pruning = new_sink()
         self.totals: tuple | None = None
         self.n_segments = 0
+        self.report_block_work = True
         self.n_layers = 1
         # Single-pass adaptive scoring (#1397): ``Ne_lines``/``Ne_brem`` are a
         # provisional power-of-two count, and ``brem_stop()`` the brem freeze.
@@ -209,6 +210,10 @@ class BlockSpectrumScorer:
 
         Validation: diffracted-characteristic-radiation
         """
+        from .transport_options import _spectrum_work
+
+        if self.report_block_work:
+            _spectrum_work("block scoring", self.n_segments, "segment rows")
         if self.line_screen is not None and self.line_screen.split_primary:
             from .split_line_roulette import split_stream_transaction
 
@@ -489,6 +494,9 @@ class BlockSpectrumScorer:
         adaptive-sample-size-stopping
         """
         from .cxr_grid import check_cxr_truncation
+        from .transport_options import _spectrum_stage_start
+
+        _spectrum_stage_start("block reduction")
 
         case, E_grid, E_brem = self.case, self.E_grid, self.E_brem
         if self.totals is None:  # no segment at all: every estimator is zero

@@ -931,6 +931,7 @@ def _run_material(args, material, max_seconds=None):
 
         capture_kw["trajectory_capture"] = scan_trajectory_capture(args, identity, stem, material)
     from ..api import source_content_key_fn
+    from ..montecarlo.runner.timing import summary_timing
 
     content_key_fn = source_content_key_fn()
     try:
@@ -939,13 +940,15 @@ def _run_material(args, material, max_seconds=None):
         observation = _sweep_observation(args, identity, settings, stem, content_key_fn)
         execution_kwargs = {}
         selected_execution = getattr(args, "execution", None)
+        distributed = False
         if selected_execution is not None:
             from ..execution.profiles import build_executor, resolve_execution_profile
 
             selected = resolve_execution_profile(
                 selected_execution, config_path=getattr(args, "execution_config", None)
             )
-            if selected.backend in ("slurm", "dask"):
+            distributed = selected.backend in ("slurm", "dask")
+            if distributed:
                 if deadline is not None:
                     raise ValueError("distributed execution does not support --max-minutes yet")
                 if capture_kw:
@@ -962,7 +965,7 @@ def _run_material(args, material, max_seconds=None):
             execution_kwargs["executor"] = executor
             if artifact_store is not None:
                 execution_kwargs["artifact_store"] = artifact_store
-        with progress.log_activity():
+        with progress.log_activity(), summary_timing(performance_logger is None):
             result = run_sweep(
                 cases,
                 results,
@@ -975,7 +978,9 @@ def _run_material(args, material, max_seconds=None):
                 cache_write=cache_write,
                 progress=progress.show_bars,
                 **progress.sweep_callbacks(
-                    logged=performance_logger is not None, case_cost_fn=case_cost
+                    logged=performance_logger is not None,
+                    case_cost_fn=case_cost,
+                    distributed=distributed,
                 ),
                 deadline=deadline,
                 max_seconds=(None if deadline is None else max(0.0, deadline - time.monotonic())),

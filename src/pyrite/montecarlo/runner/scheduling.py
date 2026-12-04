@@ -39,6 +39,7 @@ from ._lazy_device_imports import _complete_lazy_device_imports
 from .adaptive import _run_adaptive_case_worker, _transport_adaptive_case_worker
 from .recovery import RECOVERY_KEYS, recovery_engine
 from .stage_chunks import _resolve_brem_chunk, _resolve_spec_chunk
+from .timing import _SUMMARY_TIMING, _TimingMode
 
 
 def case_runtime_plan(case):
@@ -178,9 +179,19 @@ class _SpectrumActivity:
     def __init__(self, report, previous):
         self.report = report
         self.previous = previous
+        self._last_work_at = float("-inf")
+        self._work_stage = None
 
     def start(self, stage):
+        self._work_stage = None
         self.report(stage)
+
+    def work(self, stage, completed, unit):
+        now = perf_counter()
+        if stage != self._work_stage or now - self._last_work_at >= _TRANSPORT_ACTIVITY_INTERVAL_S:
+            self._work_stage = stage
+            self._last_work_at = now
+            self.report(f"{stage} · {completed:,} {unit} completed", step=stage)
 
     def __call__(self, stage, done, total):
         if self.previous is not None:
@@ -766,7 +777,10 @@ class _CaseRun:
             {} if trajectory_capture is None else {"trajectory_capture": trajectory_capture}
         )
         # Likewise the positional record_timing flag: present only when timed.
-        self.timing_args = (True,) if on_timing is not None else ()
+        self.record_timing = False
+        if on_timing is not None:
+            self.record_timing = _TimingMode.SUMMARY if _SUMMARY_TIMING.get() else True
+        self.timing_args = (self.record_timing,) if on_timing is not None else ()
         self.timing = _TimingAgg() if _TIMING or on_timing is not None else None
 
     # ---- shared driver-side helpers -----------------------------------------
@@ -871,8 +885,8 @@ class _CaseRun:
             yield
             return
 
-        def report(stage):
-            self.activity("spectrum", i, activity_stage=stage, **metrics)
+        def report(stage, *, step=None):
+            self.activity("spectrum", i, activity_stage=stage, activity_step=step, **metrics)
 
         token = _SPECTRUM_PROGRESS.set(_SpectrumActivity(report, _SPECTRUM_PROGRESS.get()))
         try:
@@ -921,12 +935,12 @@ class _CaseRun:
     def serial_case(self, i, keep_segments_on_device):
         case = self.cases[i]
         if self.transport_only:
-            _transport_case(case, record_timing=self.on_timing is not None, **self.capture_kw)
+            _transport_case(case, record_timing=self.record_timing, **self.capture_kw)
             return None
         if keep_segments_on_device:
             return run_case(
                 case,
-                self.on_timing is not None,
+                self.record_timing,
                 keep_segments_on_device=True,
                 **self.capture_kw,
                 **self.direction_kwargs(i),
@@ -982,11 +996,15 @@ class _CaseRun:
                     in_flight_case_count=len(inflight),
                     transport_prefetch_count=prefetch,
                 )
-                tw0 = perf_counter() if self.timing is not None else 0.0
+                tw0 = (
+                    perf_counter()
+                    if self.timing is not None and self.record_timing is not _TimingMode.SUMMARY
+                    else None
+                )
                 j = i + prefetch
                 try:
                     tp = inflight.pop(i).result()
-                    wait_seconds = perf_counter() - tw0 if self.timing is not None else None
+                    wait_seconds = perf_counter() - tw0 if tw0 is not None else None
                     if not bounded and j < n:
                         inflight[j] = submit(j)
                     self.activity(
@@ -1044,7 +1062,7 @@ class _CaseRun:
         spectrum = partial(
             _spectrum_with_recovery, spec_chunk_cap=learned_spec_chunk, engine=self.engine
         )
-        out = spectrum(case, tp, record_timing=self.on_timing is not None)
+        out = spectrum(case, tp, record_timing=self.record_timing)
         directions = self.directions(i)
         if directions is not None:
             out["directional"] = _directional_outputs(case, tp, directions, spectrum=spectrum)

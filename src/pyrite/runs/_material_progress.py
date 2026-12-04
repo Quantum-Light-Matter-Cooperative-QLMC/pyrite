@@ -85,13 +85,9 @@ class MaterialProgress:
         self.progress_file = getattr(args, "progress_file", None)
         self.progress_phase = getattr(args, "progress_phase", None)
         self.has_dashboard = hasattr(args, "_job_records")
-        self.log_progress = (
-            self.progress_file is not None
-            and not self.has_dashboard
-            and not getattr(args, "no_progress", False)
-            and not sys.stderr.isatty()
-        )
-        self.show_bars = not self.log_progress and not getattr(args, "no_progress", False)
+        self.show_summary = not getattr(args, "no_progress", False)
+        self.log_progress = self.show_summary and not self.has_dashboard and not sys.stderr.isatty()
+        self.show_bars = self.show_summary and not self.log_progress
         self.latest_progress = _resumed_progress(self.progress_file, material, total_cases)
         self.checkpoint_stems = None
         self.latest_case: dict[str, Any] = {}
@@ -167,9 +163,9 @@ class MaterialProgress:
                 self.checkpoint_stems.extend(item for item in stems if isinstance(item, str))
         self.checkpoint_stems = sorted({*self.checkpoint_stems, stem})
 
-    def sweep_callbacks(self, *, logged, case_cost_fn):
+    def sweep_callbacks(self, *, logged, case_cost_fn, distributed=False):
         """``run_sweep`` callback keywords; reporters off when nothing observes them."""
-        observed = self.progress_file is not None or logged or self.has_dashboard
+        observed = self.progress_file is not None or logged or self.show_summary
         if not observed:
             return {
                 "on_progress": None,
@@ -180,14 +176,17 @@ class MaterialProgress:
                 "case_cost_fn": None,
                 "on_cost": None,
             }
+        cost_observed = self.progress_file is not None or logged or self.has_dashboard
         return {
             "on_progress": self.record_progress,
-            "on_case": self.note_case,
+            "on_case": self.note_case if cost_observed else None,
             "on_runtime": self.record_runtime if logged else None,
-            "on_timing": self.record_timing if logged else None,
+            "on_timing": self.record_timing
+            if logged or (self.show_summary and not distributed)
+            else None,
             "on_activity": self.record_activity,
-            "case_cost_fn": case_cost_fn,
-            "on_cost": self.record_cost,
+            "case_cost_fn": case_cost_fn if cost_observed else None,
+            "on_cost": self.record_cost if cost_observed else None,
         }
 
     def note_case(self, case):
@@ -298,13 +297,25 @@ class MaterialProgress:
                 if value is not None:
                     peak_key = f"sampled_{key}"
                     timing[peak_key] = max(value, timing.get(peak_key, 0))
+            for key, total_key in (
+                ("transport_histories", "transport_histories_total"),
+                ("spectrum_setup_seconds", "spectrum_setup_seconds_total"),
+                ("reduction_seconds", "reduction_seconds_total"),
+            ):
+                if (value := info.get(key)) is not None:
+                    timing[total_key] = timing.get(total_key, 0) + value
+                    count_key = f"{key}_count"
+                    timing[count_key] = timing.get(count_key, 0) + 1
+            if info.get("backend_fallback_reason") is not None:
+                timing["backend_fallback_count"] = timing.get("backend_fallback_count", 0) + 1
             for key, value in info.items():
                 if key == "gpu_oom_retry_count":
                     continue
                 timing[f"last_{key}" if key in _LAST_TIMING_KEYS else key] = value
-            wait = timing.get("driver_wait_seconds_total", 0.0)
-            denominator = wait + timing.get("spectrum_seconds_total", 0.0)
-            timing["gpu_feed_wait_fraction"] = wait / denominator if denominator > 0 else None
+            wait = timing.get("driver_wait_seconds_total")
+            if wait is not None:
+                denominator = wait + timing.get("spectrum_seconds_total", 0.0)
+                timing["gpu_feed_wait_fraction"] = wait / denominator if denominator > 0 else None
 
     def record_activity(self, info):
         info = dict(info)
@@ -315,12 +326,22 @@ class MaterialProgress:
             previous = self.activity_info
             previous_phase = previous.get("phase")
             stage = info.get("activity_stage")
-            activity_key = (raw_phase, info.get("case_index"), stage)
+            activity_key = (
+                raw_phase,
+                info.get("case_index"),
+                info.pop("activity_step", None) or stage,
+            )
             started = (
                 previous.get("activity_started_at")
                 if self._activity_key == activity_key and phase != "saving"
                 else time.time()
             )
+            if not (
+                self.has_dashboard
+                or self.progress_file
+                or getattr(self.args, "performance_profile", None)
+            ):
+                active = None
             active_case = (
                 previous.get("active_case")
                 if active is not None and self._activity_case is active
@@ -345,31 +366,9 @@ class MaterialProgress:
                 self._publish_progress()
 
     def print_timing_summary(self):
-        """Report existing opt-in timings on stderr after checkpoint publication."""
+        """Report measured host phases on stderr after checkpoint publication."""
         timing = self.timing_info
-        rows = []
-        transport = timing.get("transport_case_count", 0)
-        spectrum = timing.get("spectrum_case_count", 0)
-        has_rows = spectrum and spectrum == timing.get("spectrum_counted_cases")
-        for label, elapsed, count, unit in (
-            ("transport", timing.get("transport_seconds_total"), transport, "cases"),
-            (
-                "scoring and reduction",
-                timing.get("spectrum_seconds_total"),
-                timing.get("spectrum_segment_rows_total") if has_rows else spectrum,
-                "segment rows" if has_rows else "cases",
-            ),
-            (
-                "checkpoint I/O",
-                timing["checkpoint_seconds_total"],
-                timing["checkpoint_count"],
-                "writes",
-            ),
-        ):
-            if elapsed and count:
-                rows.append(
-                    f"{label} {elapsed:.2f}s · {count:,} {unit} · {count / elapsed:,.1f} {unit}/s"
-                )
+        rows = _phase_summary_rows(timing)
         if not rows:
             return
         print(
@@ -380,6 +379,8 @@ class MaterialProgress:
             print(f"  {row}", file=sys.stderr)
         if retries := timing["gpu_oom_retry_count_total"]:
             print(f"  GPU allocation retries {retries}", file=sys.stderr)
+        if fallbacks := timing.get("backend_fallback_count"):
+            print(f"  backend fallbacks {fallbacks}", file=sys.stderr)
         for key, label in (
             ("sampled_host_rss_peak_mib", "largest sampled process peak RSS"),
             ("sampled_allocator_peak_mib", "sampled peak GPU allocator-pool reservation"),
@@ -435,9 +436,7 @@ class MaterialProgress:
 
     def finish(self, state):
         """Publish the terminal ``done``/``paused`` state to dashboard and file."""
-        if getattr(self.args, "performance_profile", None) and not getattr(
-            self.args, "no_progress", False
-        ):
+        if self.show_summary:
             self.print_timing_summary()
         if hasattr(self.args, "_job_records") and self.material in self.args._job_records:
             self.args._job_records[self.material]["state"] = state
@@ -455,6 +454,51 @@ class MaterialProgress:
             **self.latest_cost,
             **self._timer_snapshot(self.latest_progress["completed_new_cases"], self.latest_cost),
         )
+
+
+def _phase_summary_rows(timing):
+    rows = []
+    transport = timing.get("transport_case_count", 0)
+    spectrum = timing.get("spectrum_case_count", 0)
+    has_rows = spectrum and spectrum == timing.get("spectrum_counted_cases")
+    has_histories = transport and transport == timing.get("transport_histories_count")
+    setup = timing.get("spectrum_setup_seconds_total", 0.0)
+    reduction = timing.get("reduction_seconds_total", 0.0)
+    split_spectrum = (
+        spectrum
+        and spectrum == timing.get("spectrum_setup_seconds_count")
+        and spectrum == timing.get("reduction_seconds_count")
+    )
+    scoring = timing.get("spectrum_seconds_total", 0.0)
+    if split_spectrum:
+        scoring = max(0.0, scoring - setup - reduction)
+    for label, elapsed, count, unit in (
+        (
+            "transport",
+            timing.get("transport_seconds_total"),
+            timing.get("transport_histories_total") if has_histories else transport,
+            "histories" if has_histories else "cases",
+        ),
+        (
+            "scoring" if split_spectrum else "scoring and reduction",
+            scoring,
+            timing.get("spectrum_segment_rows_total") if has_rows else spectrum,
+            "segment rows" if has_rows else "cases",
+        ),
+        ("scoring setup", setup, timing.get("spectrum_setup_seconds_count"), "cases"),
+        ("reduction", reduction, timing.get("reduction_seconds_count"), "cases"),
+        (
+            "checkpoint I/O",
+            timing["checkpoint_seconds_total"],
+            timing["checkpoint_count"],
+            "writes",
+        ),
+    ):
+        if elapsed and count:
+            rows.append(
+                f"{label} {elapsed:.2f}s · {count:,} {unit} · {count / elapsed:,.1f} {unit}/s"
+            )
+    return rows
 
 
 def start_performance_logger(args, material, *, identity, stem, cases, sweep, context):

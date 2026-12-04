@@ -28,6 +28,7 @@ from ..transport._host_array_claims import (
 )
 from ..transport._host_reservations import HostReservation, ReservationInvariantError
 from .recovery import recovery_engine
+from .timing import _TimingMode
 from .transport_options import tuned_transport_kwargs
 
 # These routes can score or mutate shared state before returning from transport.
@@ -212,7 +213,10 @@ def _run_transport_task(case, reservation, owner, record_timing):
 
 
 def prepare_thread_transport(
-    case: Mapping[str, Any], reservation: HostReservation, *, record_timing: bool = False
+    case: Mapping[str, Any],
+    reservation: HostReservation,
+    *,
+    record_timing: bool | _TimingMode = False,
 ) -> Callable[[], PendingThreadTransport]:
     """Capture a fresh context per submission; the caller owns immutable inputs.
 
