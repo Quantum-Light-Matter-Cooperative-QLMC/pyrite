@@ -164,12 +164,17 @@ def spectral_settings(parser, args):
         args.survival_order < 1 or args.escape_angular_frame != "electron-relative"
     ):
         parser.error("--survival-order needs a positive value and an electron-relative D frame")
-    if args.photon_endpoint == "row-clipped" and (
-        (args.workload != "D" and args.source_angular_frame != "electron-relative")
-        or (args.workload != "C" and args.escape_angular_frame != "electron-relative")
-    ):
-        parser.error("--photon-endpoint row-clipped needs electron-relative C and D frames")
-    from pyrite.perf.detector_scoring import spectral_bin_edges
+    from pyrite.perf.detector_scoring import effective_photon_endpoint, spectral_bin_edges
+
+    try:
+        endpoint = effective_photon_endpoint(
+            args.photon_endpoint,
+            args.workload or "CD",
+            args.source_angular_frame or "lab",
+            args.escape_angular_frame or "lab",
+        )
+    except ValueError as error:
+        parser.error(f"--photon-endpoint: {error}")
 
     edges = spectral_bin_edges(json.loads(args.bin_edges.read_text()))
     settings = dict(
@@ -184,7 +189,7 @@ def spectral_settings(parser, args):
         escape_angle_tile=args.escape_angle_tile,
         escape_angular_frame=args.escape_angular_frame or "lab",
         survival_order=args.survival_order,
-        photon_endpoint=args.photon_endpoint or "shared",
+        photon_endpoint=endpoint,
         score_floor_eV=args.score_floor_ev,
     )
     if args.workload is not None:
@@ -232,7 +237,7 @@ def main():
         "--photon-endpoint",
         choices=["shared", "row-clipped"],
         help="endpoint-bin photon rule: shared nodes or each row's clipped panels "
-        "(default: shared)",
+        "(default: row-clipped when every stage is electron-relative, else shared)",
     )
     parser.add_argument("--score-floor-ev", type=float, help="zero score below this photon energy")
     parser.add_argument(

@@ -512,13 +512,15 @@ def test_row_clipped_endpoints_match_a_row_endpoint_split_reference():
         source_angular_frame="electron-relative",
         escape_angular_frame="electron-relative",
     )
-    clipped = detector_scoring.replay_cone_spectrum(rows, **kwargs, photon_endpoint="row-clipped")
-    shared = detector_scoring.replay_cone_spectrum(rows, **kwargs)
+    clipped = detector_scoring.replay_cone_spectrum(rows, **kwargs)
+    shared = detector_scoring.replay_cone_spectrum(rows, **kwargs, photon_endpoint="shared")
     reference = {name: np.zeros_like(values) for name, values in clipped.items()}
     for index, energy in enumerate(rows["E_keV"]):
         # The beam-energy cap splits this row's own endpoint bin at its endpoint.
         single = detector_scoring.replay_cone_spectrum(
-            _single_row(rows, index), **{**kwargs, "energy_keV": float(energy)}
+            _single_row(rows, index),
+            **{**kwargs, "energy_keV": float(energy)},
+            photon_endpoint="shared",
         )
         for name, values in single.items():
             reference[name] += values
@@ -560,3 +562,21 @@ def test_row_clipped_endpoints_refuse_lab_frame_routes(frames):
         detector_scoring.replay_cone_spectrum(
             rows, **kwargs, **frames, angular_order=2, photon_endpoint="row-clipped"
         )
+
+
+@pytest.mark.parametrize(
+    ("rule", "workload", "source", "escape", "expected"),
+    [
+        (None, "CD", "electron-relative", "electron-relative", "row-clipped"),
+        (None, "C", "electron-relative", "lab", "row-clipped"),
+        (None, "D", "lab", "electron-relative", "row-clipped"),
+        (None, "CD", "electron-relative", "lab", "shared"),
+        (None, "CD", "lab", "lab", "shared"),
+        ("shared", "CD", "electron-relative", "electron-relative", "shared"),
+    ],
+)
+def test_photon_endpoint_defaults_to_row_clipped_on_relative_routes(
+    rule, workload, source, escape, expected
+):
+    actual = detector_scoring.effective_photon_endpoint(rule, workload, source, escape)
+    assert actual == expected

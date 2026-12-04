@@ -617,13 +617,20 @@ k = T, inside one output bin. Shared Gauss nodes integrate that jump with an
 error that does not fall with energy order. In the thin-Si 300 keV pilot,
 the final bin holds 68 separate row endpoints, and the unsplit order-8 and
 (16,16) results bracket the endpoint-split value by +0.95% and -1.94%.
-`--photon-endpoint row-clipped` integrates each row's endpoint bin over
+The default `--photon-endpoint row-clipped` integrates each row's endpoint bin over
 `[low, T]` on that bin's own panels clipped at T and keeps every other bin on
 the shared nodes. Output bins and indices are unchanged. It applies to the
 electron-relative C and D routes; D evaluates attenuation at each row's
 clipped nodes. On the synthetic W fixture the row-clipped energy order 4 is
 within 3e-5 of order 24, while the shared rule still differs by more than 1%
-at order 12. The default remains `shared` until the anchors are requalified.
+at order 12. In job 17440, on matched thin-Si 300 keV tracks, row-clipped
+energy order 8 was within 3.2e-5 of order 16 per primary and bin. The shared
+rule still differed by 1.9% per primary and bin at order 16, and the
+row-clipped warm C+D replay was 5.3% slower. Row-clipped is the default
+whenever every requested stage uses the electron-relative frame. Lab routes
+keep the shared rule and refuse `row-clipped`. Pass `--photon-endpoint shared`
+to reproduce earlier records. Replay JSON files written before this option
+mean `shared` when reused as a forward rule.
 
 Use `--escape-angle-tile 8` to batch D across up to eight rays per packet.
 On CPU this runs a portable comparison route. On CUDA, run with

@@ -263,10 +263,13 @@ def forward_replay_rule(path):
     for name in names:
         if type(settings.get(name)) is not int or settings[name] <= 0:
             raise ValueError(f"the forward request requires a positive integer {name}")
-    if settings.get("photon_endpoint", "shared") not in ("shared", "row-clipped"):
+    # Replay records written before the endpoint option used the shared rule.
+    endpoint = settings.get("photon_endpoint", "shared")
+    if endpoint not in ("shared", "row-clipped"):
         raise ValueError("the forward request requires a shared or row-clipped photon endpoint")
     edges = spectral_bin_edges(settings["bin_edges_eV"])
-    return {**settings, "bin_edges_eV": edges.tolist()}, hashlib.sha256(raw).hexdigest()
+    rule = {**settings, "bin_edges_eV": edges.tolist(), "photon_endpoint": endpoint}
+    return rule, hashlib.sha256(raw).hexdigest()
 
 
 def load_forward_request(path, scene_id):

@@ -649,6 +649,9 @@ def test_forward_rule_admits_relative_escape_without_ray_tiles(tmp_path):
         else:
             with pytest.raises(ValueError, match="survival_order"):
                 forward_replay_rule(path)
+    # Records written before the endpoint option keep the shared rule.
+    path.write_text(json.dumps(dict(schema=schema, spectral_rule=rule)))
+    assert forward_replay_rule(path)[0]["photon_endpoint"] == "shared"
     for endpoint, valid in (("row-clipped", True), ("adaptive", False)):
         path.write_text(
             json.dumps(dict(schema=schema, spectral_rule=rule | {"photon_endpoint": endpoint}))
