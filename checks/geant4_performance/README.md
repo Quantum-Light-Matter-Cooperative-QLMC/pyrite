@@ -594,7 +594,20 @@ Use `--source-angular-frame electron-relative` to integrate C in the
 electron's frame. This applies the analytic accepted azimuth at each electron
 polar angle and splits the integral at cone tangencies and BremsLib angular
 knots. The angular order then sets Gauss nodes per C angular panel. D retains
-its detector-frame ray quadrature and the two arms share the same energy rule.
+its detector-frame ray quadrature unless an escape frame is selected. The two
+arms share the same energy rule.
+
+Detector-frame rays under-resolve the forward bremsstrahlung lobe at high
+electron energy. In job 17310, the 10 MeV Si D total changed by 1.5% between
+angular orders 8 and 16. `--escape-angular-frame electron-relative` integrates D
+on the same exact DDCS rings as C. It interpolates the arc-mean survival
+through `--survival-order` nodes per ring region, defaulting to the angular
+order. The nodes use the cosine coordinate on cut rings to regularize their
+tangency edges. With zero attenuation the result equals C. Exit-face switches
+put kinks in survival, so the interpolant converges algebraically: on the
+synthetic W face test, order 16 agrees with 32-order lab rays within 6e-4.
+This route runs on the CPU under every backend, like electron-relative C, and
+needs no escape angle tile.
 
 Use `--escape-angle-tile 8` to batch D across up to eight rays per packet.
 On CPU this runs a portable comparison route. On CUDA, run with

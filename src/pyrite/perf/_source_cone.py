@@ -18,33 +18,43 @@ def _ring_azimuth(tilt_cos, tilt_sin, theta, cone_cos):
     return 2.0 * np.arccos(np.clip(ratio, -1.0, 1.0))
 
 
-def _ring_basis_weights(knots, tilt_cos, half_angle, angular_order):
-    """Integrate the piecewise-linear angular basis over the accepted ring arcs.
+def _ring_regions(tilt_cos, half_angle):
+    """Return per-row ``(start, stop, partial)`` theta regions of the accepted rings.
 
-    For electron polar angle theta and tilt beta, the lab-frame cone condition
-    is cos(beta) cos(theta) + sin(beta) sin(theta) cos(phi) >= cos(half_angle).
-    Multiply the accepted azimuth measure by sin(theta) dtheta. Split at both
-    cone tangencies and every DDCS angular knot. A cosine change of variable
-    regularizes the square-root behavior at the edges of partial rings.
+    Rings below ``|tilt - half_angle|`` (forward) or above the backward tangency
+    lie wholly inside the cone; rings between the two tangencies are cut.
     """
     tilt_cos = np.clip(np.asarray(tilt_cos, dtype=np.float64)[:, None], -1.0, 1.0)
     tilt = np.arccos(tilt_cos)
-    tilt_sin = np.sqrt((1.0 - tilt_cos) * (1.0 + tilt_cos))
     near = np.abs(tilt - half_angle)
     far = math.pi - np.abs(math.pi - tilt - half_angle)
-    edges = np.broadcast_to(knots, (tilt.size, knots.size))
-    left, right = edges[:, :-1], edges[:, 1:]
     full_stop = np.where(tilt < half_angle, near, 0.0)
     full_start = np.where(tilt + half_angle > math.pi, far, math.pi)
-    cuts = (
-        (left, np.clip(full_stop, left, right), False),
-        (np.clip(near, left, right), np.clip(far, left, right), True),
-        (np.clip(full_start, left, right), right, False),
+    return tilt_cos, (
+        (0.0 * tilt, full_stop, False),
+        (near, far, True),
+        (full_start, 0.0 * tilt + math.pi, False),
     )
+
+
+def _ring_nodes(knots, tilt_cos, half_angle, angular_order):
+    """Yield ``(region, theta, measure, alpha)`` over knot panels of the accepted rings.
+
+    For electron polar angle theta and tilt beta, the lab-frame cone condition
+    is cos(beta) cos(theta) + sin(beta) sin(theta) cos(phi) >= cos(half_angle).
+    ``measure`` is the accepted azimuth measure times sin(theta) dtheta and the
+    Gauss weight. Panels split at both cone tangencies and every DDCS angular
+    knot. A cosine change of variable regularizes the square-root behavior at
+    the edges of partial rings. ``alpha`` is the position within each panel.
+    """
+    tilt_cos, regions = _ring_regions(tilt_cos, half_angle)
+    tilt_sin = np.sqrt((1.0 - tilt_cos) * (1.0 + tilt_cos))
+    edges = np.broadcast_to(knots, (tilt_cos.size, knots.size))
+    left, right = edges[:, :-1], edges[:, 1:]
     x, w = np.polynomial.legendre.leggauss(angular_order)
-    out = np.zeros_like(edges)
-    for a, b, partial in cuts:
-        width = b - a
+    for region, (start, stop, partial) in enumerate(regions):
+        a = np.clip(start, left, right)
+        width = np.clip(stop, left, right) - a
         for xi, wi in zip(x, w, strict=True):
             if partial:
                 phase = (xi + 1) * (math.pi / 2)
@@ -55,10 +65,16 @@ def _ring_basis_weights(knots, tilt_cos, half_angle, angular_order):
                 t = a + width * (0.5 * (xi + 1))
                 jacobian = 0.5 * width
                 azimuth = 2 * math.pi
-            measure = wi * jacobian * np.sin(t) * azimuth
             alpha = (t - left) / (right - left)
-            out[:, :-1] += (1.0 - alpha) * measure
-            out[:, 1:] += alpha * measure
+            yield region, t, wi * jacobian * np.sin(t) * azimuth, alpha
+
+
+def _ring_basis_weights(knots, tilt_cos, half_angle, angular_order):
+    """Integrate the piecewise-linear angular basis over the accepted ring arcs."""
+    out = np.zeros((np.size(tilt_cos), knots.size))
+    for _region, _t, measure, alpha in _ring_nodes(knots, tilt_cos, half_angle, angular_order):
+        out[:, :-1] += (1.0 - alpha) * measure
+        out[:, 1:] += alpha * measure
     return out
 
 

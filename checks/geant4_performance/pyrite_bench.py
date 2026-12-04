@@ -254,7 +254,13 @@ def forward_replay_rule(path):
         or not 0 < settings.get("half_angle_deg", 0.0) <= 90
     ):
         raise ValueError("the forward request requires electron-relative C about the incident beam")
-    for name in ("angular_order", "energy_order", "escape_angle_tile", "photon_tile", "chunk"):
+    relative_escape = settings.get("escape_angular_frame", "lab") == "electron-relative"
+    names = ["angular_order", "energy_order", "photon_tile", "chunk"]
+    if not relative_escape:
+        names.append("escape_angle_tile")
+    elif settings.get("survival_order") is not None:
+        names.append("survival_order")
+    for name in names:
         if type(settings.get(name)) is not int or settings[name] <= 0:
             raise ValueError(f"the forward request requires a positive integer {name}")
     edges = spectral_bin_edges(settings["bin_edges_eV"])

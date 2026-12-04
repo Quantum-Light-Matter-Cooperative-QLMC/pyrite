@@ -158,17 +158,18 @@ def _score_lab_cone(score, outputs, absorbers, directions, solid_angles, rules, 
                                 )
 
 
-def _admit_spectral_replay(source_frame, escape_tile, workload):
+def _admit_spectral_replay(source_frame, escape_tile, workload, escape_frame="lab"):
     """Select covered FP64 routes for each requested stage."""
     from pyrite._backend import BACKEND, REAL
 
     stages = {"C": ("source",), "D": ("escape",), "CD": ("source", "escape")}.get(workload)
-    if stages is None or source_frame not in ("lab", "electron-relative"):
-        raise ValueError("unknown spectral replay workload or source frame")
+    frames = ("lab", "electron-relative")
+    if stages is None or source_frame not in frames or escape_frame not in frames:
+        raise ValueError("unknown spectral replay workload or angular frame")
     cuda_batch = (
         BACKEND.name == "cuda"
         and ("source" not in stages or source_frame == "electron-relative")
-        and ("escape" not in stages or escape_tile is not None)
+        and ("escape" not in stages or escape_tile is not None or escape_frame != "lab")
     )
     if np.dtype(REAL) != np.dtype(np.float64) or (BACKEND.name != "cpu" and not cuda_batch):
         raise ValueError("spectral replay needs FP64 CPU or CUDA with the batched routes")
@@ -192,6 +193,8 @@ def replay_cone_spectrum(
     escape_angle_tile: int | None = None,
     score_floor_eV: float | None = None,
     workload: Literal["C", "D", "CD"] = "CD",
+    escape_angular_frame: Literal["lab", "electron-relative"] = "lab",
+    survival_order: int | None = None,
 ) -> dict[str, NDArray[np.float64]]:
     """Score C/D cone spectra on the same captured single-slab rows.
 
@@ -202,15 +205,21 @@ def replay_cone_spectrum(
     The optional electron-relative C route integrates azimuthal acceptance first.
     D uses the lab-frame quadrature to retain each ray's survival.
     An escape angle tile selects bounded D batching, with fused band scoring on CUDA.
+    The electron-relative D route integrates the DDCS rings exactly and
+    interpolates survival through ``survival_order`` (default ``angular_order``)
+    nodes per ring region. Like electron-relative C, it runs on the CPU.
     """
     from pyrite._physics_fallback import collect_physics_fallbacks
     from pyrite.montecarlo.spectrum._escape_pruning import suspend_escape_pruning
     from pyrite.montecarlo.spectrum.brem_events import mc_coupled_brem_spectrum
 
     from ._escape_cone import score_escape_cone
+    from ._escape_relative import score_escape_relative
     from ._source_cone import score_source_cone
 
-    stages = _admit_spectral_replay(source_angular_frame, escape_angle_tile, workload)
+    stages = _admit_spectral_replay(
+        source_angular_frame, escape_angle_tile, workload, escape_angular_frame
+    )
     if min(angular_order, energy_order, photon_tile, chunk) < 1:
         raise ValueError("replay orders and tile sizes must be positive")
     if escape_angle_tile is not None and escape_angle_tile < 1:
@@ -252,6 +261,19 @@ def replay_cone_spectrum(
                 (angular_order, photon_tile, chunk),
             )
             absorbers.pop("source")
+        if "escape" in absorbers and escape_angular_frame == "electron-relative":
+            absorbers.pop("escape")
+            score_escape_relative(
+                segments,
+                comp,
+                bremslib_tables,
+                cutoff_eV,
+                axis,
+                half_angle,
+                rules,
+                scores,
+                (angular_order, survival_order or angular_order, photon_tile, chunk),
+            )
         if "escape" in absorbers and escape_angle_tile is not None:
             score_escape_cone(
                 segments,

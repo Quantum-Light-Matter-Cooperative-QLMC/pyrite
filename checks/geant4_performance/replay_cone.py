@@ -142,6 +142,8 @@ def spectral_settings(parser, args):
             *options,
             args.source_angular_frame,
             args.escape_angle_tile,
+            args.escape_angular_frame,
+            args.survival_order,
             args.score_floor_ev,
         )
     ):
@@ -153,6 +155,10 @@ def spectral_settings(parser, args):
         or min(args.angular_order, args.energy_order, args.photon_tile, args.chunk) < 1
     ):
         parser.error("spectral replay requires a forward cone and positive orders and tile sizes")
+    if args.survival_order is not None and (
+        args.survival_order < 1 or args.escape_angular_frame != "electron-relative"
+    ):
+        parser.error("--survival-order needs a positive value and an electron-relative D frame")
     from pyrite.perf.detector_scoring import spectral_bin_edges
 
     edges = spectral_bin_edges(json.loads(args.bin_edges.read_text()))
@@ -166,6 +172,8 @@ def spectral_settings(parser, args):
         chunk=args.chunk,
         source_angular_frame=args.source_angular_frame or "lab",
         escape_angle_tile=args.escape_angle_tile,
+        escape_angular_frame=args.escape_angular_frame or "lab",
+        survival_order=args.survival_order,
         score_floor_eV=args.score_floor_ev,
     )
 
@@ -195,6 +203,16 @@ def main():
     )
     parser.add_argument(
         "--escape-angle-tile", type=int, help="rays per bounded D packet for spectral replay"
+    )
+    parser.add_argument(
+        "--escape-angular-frame",
+        choices=["lab", "electron-relative"],
+        help="escape D angular rule: lab rays or CPU electron-relative rings (default: lab)",
+    )
+    parser.add_argument(
+        "--survival-order",
+        type=int,
+        help="electron-relative D survival nodes per ring region (default: angular order)",
     )
     parser.add_argument("--score-floor-ev", type=float, help="zero score below this photon energy")
     parser.add_argument(

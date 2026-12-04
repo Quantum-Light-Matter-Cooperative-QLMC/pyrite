@@ -298,3 +298,121 @@ def test_electron_relative_source_matches_point_scoring_replay():
         assert np.all(electron[name][1] == 0)
     for name in ("escape_photons", "escape_energy_eV"):
         np.testing.assert_array_equal(electron[name], lab[name])
+
+
+def _relative_escape_rows():
+    """Tilted W rows near side faces and corners of a finite box."""
+    from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
+    from tests.helpers.bremslib import synthetic_bremslib_arrays
+
+    table = prepare_bremslib_table(synthetic_bremslib_arrays(), atomic_number=74)
+    theta = np.radians([0, 10, 25, 40, 70, 120])
+    phi = np.radians([0, 30, 90, 200, 300, 45])
+    rows = {
+        "Ne": 3,
+        "elec_id": np.array([0, 0, 1, 1, 2, 2]),
+        "thickness_ang": 1e5,
+        "n_layers": 1,
+        "E_keV": np.full(6, 120.0),
+        "L_ang": np.array([3e4, 1e4, 2e4, 5e3, 1e4, 2e4]),
+        "r_mid": np.array(
+            [
+                [3.5e4, 0, 5e4],
+                [0, 3.8e4, 2e4],
+                [-3e4, 1e4, 8e4],
+                [0, 0, 5e4],
+                [3.9e4, -3.9e4, 9e4],
+                [0, 0, 1e4],
+            ]
+        ),
+        "v_hat": np.column_stack(
+            [np.sin(theta) * np.cos(phi), np.sin(theta) * np.sin(phi), np.cos(theta)]
+        ),
+        "crystal_width_ang": 8e4,
+        "crystal_height_ang": 8e4,
+        "radiative": {
+            "model": "bremslib-soft-hard",
+            "cutoff_eV": 1000.0,
+            "bremslib_tables": (("W", 74, table.key, table.digest),),
+        },
+    }
+    kwargs = dict(
+        composition=[("W", 0.0631)],
+        energy_keV=120.0,
+        center_deg=0.0,
+        half_angle_deg=30.0,
+        bin_edges_eV=[20e3, 50e3, 65e3, 72e3, 100e3, 120e3],
+        bremslib_tables={"W": table},
+        energy_order=3,
+        photon_tile=8,
+        chunk=4,
+    )
+    return rows, kwargs
+
+
+def test_box_escape_pieces_match_production_geometry_for_one_direction():
+    from pyrite.montecarlo.spectrum.segment_escape import segment_escape_paths
+    from pyrite.perf._escape_relative import _box_escape_pieces
+
+    rows, _ = _relative_escape_rows()
+    rows["r_mid"][3] = [0.0, 0.0, 2.5e3]  # starts on the entrance face
+    rows["v_hat"][3] = [0.0, 0.0, 1.0]
+    half = 0.5 * rows["L_ang"][:, None]
+    r0, r1 = rows["r_mid"] - half * rows["v_hat"], rows["r_mid"] + half * rows["v_hat"]
+    layers = [(0.0, rows["thickness_ang"], [("W", 0.0631)])]
+    index = np.arange(6)
+    for direction in ([0, 0, 1], [0.6, 0, 0.8], [0.3, -0.5, 0.812404], [1, 0, 0], [0, -0.6, -0.8]):
+        n_hat = np.asarray(direction, dtype=float) / np.linalg.norm(direction)
+        expected = segment_escape_paths(rows, index, n_hat, layers=layers)
+        actual = _box_escape_pieces(rows, r0, r1, np.broadcast_to(n_hat, (6, 3)))
+        np.testing.assert_array_equal(actual[0], expected[0])
+        for got, want in zip(actual[1:], expected[1:], strict=True):
+            np.testing.assert_allclose(got, np.reshape(want, got.shape), rtol=1e-12, atol=1e-9)
+
+
+@pytest.mark.skipif(BACKEND.name != "cpu", reason="FP64 CPU replay oracle")
+def test_relative_escape_without_attenuation_reproduces_relative_source(monkeypatch):
+    import pyrite.materials.attenuation as attenuation
+
+    mu = attenuation._mu_total_inv_ang
+    monkeypatch.setattr(attenuation, "_mu_total_inv_ang", lambda comp, e: 0.0 * mu(comp, e))
+    rows, kwargs = _relative_escape_rows()
+    scores = detector_scoring.replay_cone_spectrum(
+        rows,
+        **kwargs,
+        angular_order=6,
+        survival_order=3,
+        source_angular_frame="electron-relative",
+        escape_angular_frame="electron-relative",
+    )
+    # The survival basis is a partition of unity, so S = 1 recovers C exactly.
+    for field in ("photons", "energy_eV"):
+        np.testing.assert_allclose(
+            scores[f"escape_{field}"], scores[f"source_{field}"], rtol=1e-13, atol=0
+        )
+    assert np.all(scores["escape_photons"] > 0)
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(BACKEND.name != "cpu", reason="FP64 CPU replay oracle")
+def test_relative_escape_matches_refined_lab_replay_across_faces():
+    rows, kwargs = _relative_escape_rows()
+    lab = detector_scoring.replay_cone_spectrum(rows, **kwargs, angular_order=32)
+    relative = {
+        order: detector_scoring.replay_cone_spectrum(
+            rows,
+            **kwargs,
+            angular_order=8,
+            survival_order=order,
+            workload="D",
+            escape_angular_frame="electron-relative",
+        )
+        for order in (4, 16)
+    }
+    for field in ("escape_photons", "escape_energy_eV"):
+        coarse = np.max(np.abs(relative[4][field] / lab[field] - 1))
+        fine = np.max(np.abs(relative[16][field] / lab[field] - 1))
+        # Face switches put kinks in survival, so interpolation converges algebraically.
+        assert fine < 6e-4 < coarse < 1e-2
+    absorbed = 1 - relative[16]["escape_photons"].sum() / lab["source_photons"].sum()
+    assert 0.05 < absorbed < 0.2

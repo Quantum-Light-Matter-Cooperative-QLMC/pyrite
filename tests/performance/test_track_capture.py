@@ -605,3 +605,38 @@ def test_replay_command_checks_identity_and_retains_raw_differences(tmp_path, mo
         assert zero["precision_status"] == "unresolved"
         with np.load(output.with_suffix(".npz")) as arrays:
             np.testing.assert_array_equal(arrays["primary_ids"], [0, 1, 2])
+
+
+def test_forward_rule_admits_relative_escape_without_ray_tiles(tmp_path):
+    forward_replay_rule = runpy.run_path(str(HERE / "pyrite_bench.py"))["forward_replay_rule"]
+    rule = dict(
+        bin_edges_eV=[1000.0, 10_000.0],
+        source_angular_frame="electron-relative",
+        escape_angular_frame="electron-relative",
+        center_deg=0.0,
+        half_angle_deg=30.0,
+        angular_order=4,
+        energy_order=4,
+        escape_angle_tile=None,
+        survival_order=None,
+        photon_tile=16,
+        chunk=100,
+    )
+    path = tmp_path / "rule.json"
+    schema = "pyrite.geant4-performance.spectral-replay.v1"
+    for survival_order, valid in ((None, True), (6, True), (0, False)):
+        path.write_text(
+            json.dumps(dict(schema=schema, spectral_rule=rule | {"survival_order": survival_order}))
+        )
+        if valid:
+            settings, _ = forward_replay_rule(path)
+            assert settings["survival_order"] == survival_order
+        else:
+            with pytest.raises(ValueError, match="survival_order"):
+                forward_replay_rule(path)
+    # Lab D still needs its bounded ray packets.
+    path.write_text(
+        json.dumps(dict(schema=schema, spectral_rule=rule | {"escape_angular_frame": "lab"}))
+    )
+    with pytest.raises(ValueError, match="escape_angle_tile"):
+        forward_replay_rule(path)
