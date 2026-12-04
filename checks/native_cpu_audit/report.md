@@ -72,6 +72,11 @@ bypassing the runner cache); #1435/#1281 fixed it. The first thin30 call
   The bucket table seeds exact left-insertion comparisons on the host.
   Baseline bracket searches took 1.50–1.53 s for Cu and 4.63–4.68 s for
   MoS₂/Si in separate instrumented runs.
+  The default reducer then moved to strict `sinc2_fast`
+  (`fp64-spectrum-sum-v3`). On qlmc-queen (job 17386) it halved the reducer's
+  exclusive time and cut complete-case wall by 23.7%/12.4% (Cu) and
+  18.6%/9.3% (MoS₂/Si) at 1/4 threads. Outputs stayed bitwise identical
+  across thread counts ([CPU fast math](../../docs/repo-design/compute/cpu-fast-math.md#default-reducer-1446)).
   [Issue #1446](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1446)
 - **Other routes (16 histories, 55 segments; routes, not rankings).**
   Bin-mean 0.757 s (host Fourier fixed cost 0.52 s), coherent 0.037 s,

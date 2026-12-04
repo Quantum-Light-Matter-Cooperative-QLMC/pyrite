@@ -286,12 +286,28 @@ keeps the same source with FMA contraction. `CXR_ESCAPE_MODEL` advanced to
   pinned thread, best of 3): 7.46/7.76 s for the #1459 kernel against
   3.29/3.46 s (2.25x). The largest change was 3.3e-16 of the peak and
   1.8e-16 of the sum.
-- Complete Cu photon-case, same host, two alternating process pairs of three
-  warm repeats, with #1446's bracket search in both arms: medians
+- Headline complete cases, qlmc-queen (Ryzen 9 9950X3D, AVX-512; Slurm
+  17386; affinity `0,1,16,17`; BLAS/OpenMP one thread). The baseline has the
+  #1459 kernel patched in, and both arms include #1446's bracket search. Each
+  point is two alternating process pairs of three warm repeats: the median
+  with the range of six samples.
+
+  | Case | Numba threads | #1459 kernel (s) | Strict `sinc2_fast` (s) | Speedup | Reducer exclusive (s) |
+  |---|---:|---:|---:|---:|---:|
+  | photon-case | 1 | 5.850 (5.838–5.860) | 4.462 (4.422–4.499) | 1.31x | 2.66 → 1.33 |
+  | photon-case | 4 | 4.179 (4.172–4.181) | 3.661 (3.643–3.688) | 1.14x | 1.06 → 0.57 |
+  | layered | 1 | 24.167 (24.148–24.260) | 19.681 (19.567–19.863) | 1.23x | 8.85 → 4.43 |
+  | layered | 4 | 18.805 (18.733–18.853) | 17.047 (16.995–17.229) | 1.10x | 3.58 → 1.89 |
+
+  Each arm gave one output digest across repeats, processes and both thread
+  counts. At four threads the remaining wall time is mostly serial host work.
+  Evidence: `qlmc:~/dev/pyrite-benches/issue-1446/17386/`.
+- Laptop cross-check, complete Cu photon-case (i7-13620H, one pinned thread),
+  two alternating process pairs of three warm repeats, with #1446's bracket search in both arms: medians
   13.42/13.09 s against 9.04/8.80 s (1.48x); reducer exclusive time
   7.74/7.83 s against 3.48/3.44 s. Only the CXR spectrum array changed, by
   3.3e-16 of its peak; its sum was unchanged.
-- Complete layered MoS₂/Si, same host, one process per arm of two warm
+- Laptop cross-check, complete layered MoS₂/Si, one process per arm of two warm
   repeats: 48.42/50.12 s against 35.00/35.33 s (1.39x); reducer exclusive
   time 25.58 s against 11.16 s. The CXR spectrum moved by 1.05e-16 of its
   peak; its sum was unchanged.
