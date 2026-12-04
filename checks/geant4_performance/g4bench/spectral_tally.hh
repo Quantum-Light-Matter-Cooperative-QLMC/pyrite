@@ -16,10 +16,16 @@
 // keep sums, sums of squares, nonzero-primary counts and independent batch
 // sums (batch = global primary id mod batches).
 //
+// Every score field also feeds PrimaryMoments (primary_moments.hh): central
+// moments M2-M4, the centered scatter of aggregates + coarse, nonzero counts
+// and the top kPrimaryTop scores per field, in the #1665 evidence layout.
+//
 // Optional bounded raw audit rows (per created photon, escape, removal and
 // primary terminal) let an independent oracle recompute every accumulator.
 
 #pragma once
+
+#include "primary_moments.hh"
 
 #include <algorithm>
 #include <array>
@@ -44,7 +50,8 @@ constexpr int kCov = kAgg + 4 * kCoarse;
 constexpr int kFineFields = 4 * kFine;
 constexpr int kTopFields = 4;  // aggregates 5..8
 constexpr int kTopFirst = 5;
-constexpr int kFormatVersion = 1;
+constexpr int kPrimaryTop = 201;  // pyrite.perf._spectral_primary.TOP
+constexpr int kFormatVersion = 2;
 
 enum Terminal : int32_t { kBack = 4, kTransmitted = 5, kSide = 6, kStopped = 7 };
 enum Face : int32_t { kEntrance = 0, kDownstream = 1, kSideFace = 2 };
@@ -77,6 +84,7 @@ struct Request
   bool source_cotally = true;  // D: also score creation in the acceptance
   int batches = 16;
   int top_k = 8;
+  int moment_block = 512;  // primaries per PrimaryMoments block
   int64_t first_primary = 0;
   int64_t histories = 0;
   long raw_photon_capacity = 0;  // per worker; 0 disables raw audit
@@ -101,7 +109,8 @@ inline uint64_t DoubleBits(double v)
 class SpectralTally
 {
  public:
-  explicit SpectralTally(const Request& r) : req_(r)
+  explicit SpectralTally(const Request& r)
+    : req_(r), pm_(kCov + kFineFields, kCov, r.moment_block, kPrimaryTop)
   {
     if (req_.edges.size() != kFine + 1) throw std::invalid_argument("need 257 fine edges");
     for (int i = 0; i < kFine; ++i)
@@ -250,6 +259,11 @@ class SpectralTally
     const bool spectral_zero = v[5] == 0. && v[7] == 0.;
     if (spectral_zero) ++counters_.zero_spectral;
     for (int f = 0; f < kTopFields; ++f) PushTop(f, v[kTopFirst + f], primary_);
+    entries_.clear();
+    for (int a = 0; a < nnz; ++a) entries_.emplace_back(nz[a], v[nz[a]]);
+    for (int idx : touched_)
+      if (fine_[idx] != 0.) entries_.emplace_back(kCov + idx, fine_[idx]);
+    pm_.Add(entries_);
     // Order-independent identity and score checksums (mod 2^64).
     uint64_t h = Mix(static_cast<uint64_t>(primary_));
     id_checksum_ += h;
@@ -280,6 +294,7 @@ class SpectralTally
     add(batch_sum_, o.batch_sum_);
     for (int f = 0; f < kTopFields; ++f)
       for (const auto& e : o.top_[f]) PushTop(f, e.first, e.second);
+    pm_.Merge(o.pm_);
     n_ += o.n_;
     id_checksum_ += o.id_checksum_;
     score_checksum_ += o.score_checksum_;
@@ -296,7 +311,8 @@ class SpectralTally
            + raw_terminals_.capacity() * sizeof(RawTerminal)
            + sizeof(double)
                * (cov_sum_.size() + cov_cross_.size() + cov_nonzero_.size() + 2 * kAgg
-                  + 4 * kFineFields + batch_n_.size() + batch_sum_.size());
+                  + 4 * kFineFields + batch_n_.size() + batch_sum_.size())
+           + pm_.FixedBytes();
   }
 
   // Header JSON + float64 arrays; Python reader: spectral_tally.read_tally.
@@ -327,6 +343,12 @@ class SpectralTally
     h += ",\"edges_keV\":[";
     for (int i = 0; i <= kFine; ++i) h += (i ? "," : "") + Num(req_.edges[i]);
     h += "]";
+    const PrimaryMoments pm = pm_.Flushed();
+    const std::vector<double> pm_top = pm.TopRows(), pm_zeros = pm.Zeros();
+    h += ",\"primary_moments\":{\"n\":" + std::to_string(pm.n())
+         + ",\"width\":" + std::to_string(pm.width()) + ",\"exact\":" + std::to_string(pm.exact())
+         + ",\"block\":" + std::to_string(pm.block()) + ",\"top\":" + std::to_string(pm.top())
+         + ",\"buffer_bytes\":" + std::to_string(pm.BufferBytes()) + "}";
     std::vector<double> top_value, top_id;
     for (int f = 0; f < kTopFields; ++f) {
       auto t = top_[f];
@@ -342,6 +364,9 @@ class SpectralTally
       {"agg_p3", &agg_p3_},         {"agg_p4", &agg_p4_},           {"fine_sum", &fine_sum_},
       {"fine_sumsq", &fine_sumsq_}, {"fine_nonzero", &fine_nonzero_}, {"batch_n", &batch_n_},
       {"batch_sum", &batch_sum_},   {"top_value", &top_value},      {"top_id", &top_id},
+      {"pm_mean", &pm.mean()},      {"pm_m2", &pm.m2()},            {"pm_m3", &pm.m3()},
+      {"pm_m4", &pm.m4()},          {"pm_scatter", &pm.scatter()},  {"pm_zeros", &pm_zeros},
+      {"pm_top", &pm_top},
     };
     h += ",\"arrays\":[";
     for (std::size_t i = 0; i < arrays.size(); ++i)
@@ -452,6 +477,8 @@ class SpectralTally
   std::array<double, kAgg> agg_{};
   std::vector<double> fine_;
   std::vector<int> touched_;
+  std::vector<std::pair<int, double>> entries_;
+  PrimaryMoments pm_;
   std::vector<RawPhoton> raw_photons_;
   std::vector<RawTerminal> raw_terminals_;
   Counters counters_;

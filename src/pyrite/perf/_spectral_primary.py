@@ -322,6 +322,95 @@ def finish_shard(population, shard_id, blocks):
     )
 
 
+def native_shard(population, shard_id, moments):
+    """Seal one shard an engine reduced natively into the `_Moments` payload.
+
+    `moments` holds the frozen layout's columns, exact fields then each fine
+    field's bins, with ``n``, ``mean``, ``m2``-``m4``, exact ``scatter``,
+    ``zeros`` and the ascending ``top`` rows. The shard must cover exactly its
+    frozen primary range; `merge_population` then admits it like `finish_shard`.
+    """
+    _open(population)
+    shard = next((row for row in population["shards"] if row["id"] == shard_id), None)
+    if shard is None:
+        raise ValueError("unknown frozen shard")
+    restored = _Moments.restore(moments, _width(population), len(population["exact"]))
+    if restored.n != shard["count"]:
+        raise ValueError("native shard does not cover its frozen primary range")
+    return _sealed(
+        dict(
+            population=population["sha256"],
+            shard=shard_id,
+            start=shard["start"],
+            moments=restored.payload(),
+        )
+    )
+
+
+def stream_key(namespace, stream):
+    """Unsigned 64-bit key of a frozen (namespace, stream) pair for seeding an engine."""
+    if not all(isinstance(key, str) and key for key in (namespace, stream)):
+        raise ValueError("invalid RNG namespace or stream")
+    return int(canonical_json_digest([namespace, stream])[:16], 16)
+
+
+# Fine fields shared with the Geant4 tally, from the keys and units of
+# `pyrite.perf.detector_scoring.replay_cone_spectrum` (photon counts, eV sums).
+REPLAY_FIELDS = {
+    "source_count": ("source_photons", 1.0),
+    "source_energy_keV": ("source_energy_eV", 1e-3),
+    "escape_count": ("escape_photons", 1.0),
+    "escape_energy_keV": ("escape_energy_eV", 1e-3),
+}
+PYRITE_SEED_MODULUS = 2**62  # leaves room for the warm-up offsets below 2**63
+
+
+def pyrite_seed(namespace, stream):
+    """PyRITE transport seed of a frozen (namespace, stream) pair."""
+    return stream_key(namespace, stream) % PYRITE_SEED_MODULUS
+
+
+def replay_shard(population, shard_id, scores, *, bin_edges_eV, seed, block=65536):
+    """Seal one shard of PyRITE per-primary forward scores as primary evidence.
+
+    `scores` maps replay keys to ``(count, bins)`` arrays in local primary
+    order, with ``primary_ids`` equal to ``0..count-1``. The run must have used
+    the frozen stream's `pyrite_seed` and edges equal to the population's keV
+    edges times 1000. Fine fields take the shared tally names; exact fields
+    must be predeclared projections, since the replay has no aggregates.
+    """
+    pop = _open(population)
+    shard = next((row for row in pop["shards"] if row["id"] == shard_id), None)
+    if shard is None:
+        raise ValueError("unknown frozen shard")
+    if seed != pyrite_seed(pop["namespace"], shard["stream"]):
+        raise ValueError("replay seed is not the frozen stream's seed")
+    if list(bin_edges_eV) != [1e3 * edge for edge in pop["edges_keV"]]:
+        raise ValueError("replay edges differ from the frozen population")
+    count = shard["count"]
+    if not np.array_equal(scores.get("primary_ids"), np.arange(count)):
+        raise ValueError("replay does not cover the frozen shard's primaries in order")
+    if set(pop["exact"]) - set(pop["projections"]):
+        raise ValueError("PyRITE replay exact fields must be fine-field projections")
+    fine = {}
+    for name in pop["fine"]:
+        if name not in REPLAY_FIELDS or REPLAY_FIELDS[name][0] not in scores:
+            raise ValueError(f"{name}: not in this PyRITE replay")
+        key, scale = REPLAY_FIELDS[name]
+        fine[name] = np.asarray(scores[key], dtype=float) * scale
+    blocks = [
+        reduce_block(
+            population,
+            shard_id,
+            shard["start"] + first,
+            exact={},
+            fine={name: value[first : first + block] for name, value in fine.items()},
+        )
+        for first in range(0, count, block)
+    ]
+    return finish_shard(population, shard_id, blocks)
+
+
 def _merge(left: _Moments | None, right: _Moments) -> _Moments:
     if left is None:
         return right

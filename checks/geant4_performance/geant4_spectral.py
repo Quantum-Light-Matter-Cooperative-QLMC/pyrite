@@ -9,6 +9,13 @@ records timing intervals separately: initialization, warm-up, transport (with
 per-primary reduction), in-memory worker reduction and serialized output, plus
 peak RSS and the fixed per-worker reservation.
 
+With ``--population`` and ``--population-shard``, ``run`` executes one shard
+of a frozen #1665 population: the primary range and seed come from the shard
+and its (namespace, stream), the purpose must be the population's role, the
+population scene must be the resolved request digest, and
+the run also writes the sealed ``pyrite.spectral-primary.v1`` shard record
+(``<output stem>.primary.json``) for ``merge_population``.
+
 ``merge`` combines independent shard records without concatenating raw events
 and refuses gaps, overlaps, duplicate shards, reused seeds and digest drift.
 
@@ -100,6 +107,8 @@ def g4bench_command(
         str(args.batches),
         "--top-k",
         str(args.top_k),
+        "--moment-block",
+        str(args.moment_block),
         "--output",
         str(work / "rec"),
         "--elastic",
@@ -209,9 +218,31 @@ def audit_spectral(text: str, request: dict[str, Any], threads: int) -> dict[str
     )
 
 
+def frozen_shard(args: argparse.Namespace) -> dict[str, Any] | None:
+    """Fix range and seed from a frozen #1665 population shard; refuse conflicts."""
+    if (args.population is None) != (args.population_shard is None):
+        raise ValueError("--population and --population-shard go together")
+    if args.population is None:
+        return None
+    population = json.loads(args.population.read_text())
+    if population.get("role") != args.purpose:
+        raise ValueError("purpose differs from the frozen population role")
+    planned = spectral_tally.population_shard(population, args.population_shard)
+    for key, value in planned.items():
+        given = getattr(args, key)
+        if given is not None and given != value:
+            raise ValueError(f"--{key.replace('_', '-')} differs from the frozen shard")
+        setattr(args, key, value)
+    return population
+
+
 def run(args: argparse.Namespace) -> dict[str, Any]:
     from pyrite.perf.comparison import resolve_spectral_request
 
+    population = frozen_shard(args)
+    if args.histories is None or args.seed is None:
+        raise ValueError("--histories and --seed are required without --population")
+    args.first_primary = args.first_primary or 0
     validate_population(args.histories, args.warmup, args.first_primary)
     manifest = json.loads(args.manifest.read_text())
     request = resolve_spectral_request(
@@ -223,6 +254,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         width_mm=args.width,
         score_floor_keV=args.floor,
     )
+    if population is not None and population["scene"] != request["request_sha256"]:
+        raise ValueError("frozen population scene is not this request's digest")
     cotally = source_cotally(args.workload, args.purpose)
     work = args.output.with_suffix("")
     work.mkdir(parents=True, exist_ok=False)
@@ -326,11 +359,24 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         executable_sha256=hashlib.sha256(args.executable.read_bytes()).hexdigest(),
         source_sha256={
             name: hashlib.sha256((HERE / "g4bench" / name).read_bytes()).hexdigest()
-            for name in ("g4bench.cc", "spectral_tally.hh")
+            for name in ("g4bench.cc", "spectral_tally.hh", "primary_moments.hh")
         },
         raw_log_sha256=hashlib.sha256((work / "raw.log").read_bytes()).hexdigest(),
         observables=_observables(tally),
     )
+    if population is not None:
+        evidence = spectral_tally.primary_shard(
+            tally, population, args.population_shard, seed=args.seed
+        )
+        primary_path = args.output.with_suffix(".primary.json")
+        primary_path.write_text(json.dumps(evidence, allow_nan=False) + "\n")
+        record["primary_evidence"] = dict(
+            path=primary_path.name,
+            population_sha256=population["sha256"],
+            shard=args.population_shard,
+            namespace=population["namespace"],
+            sha256=hashlib.sha256(primary_path.read_bytes()).hexdigest(),
+        )
     args.output.write_text(json.dumps(record, indent=1, allow_nan=False) + "\n")
     return record
 
@@ -405,14 +451,17 @@ def main(argv: list[str] | None = None) -> None:
     r.add_argument("--width", type=int, default=None)
     r.add_argument("--floor", type=int, default=None)
     r.add_argument("--manifest", type=Path, default=MANIFEST)
-    r.add_argument("--histories", type=int, required=True)
+    r.add_argument("--histories", type=int, default=None)
     r.add_argument("--warmup", type=int, required=True)
-    r.add_argument("--seed", type=int, required=True)
+    r.add_argument("--seed", type=int, default=None)
     r.add_argument("--threads", type=int, required=True)
-    r.add_argument("--first-primary", type=int, default=0)
+    r.add_argument("--first-primary", type=int, default=None)
     r.add_argument("--shard-index", type=int, default=0)
     r.add_argument("--batches", type=int, default=16)
     r.add_argument("--top-k", type=int, default=8)
+    r.add_argument("--moment-block", type=int, default=512, help="primaries per moment block")
+    r.add_argument("--population", type=Path, default=None, help="frozen #1665 population")
+    r.add_argument("--population-shard", default=None, help="shard ID in --population")
     r.add_argument("--purpose", choices=PURPOSES, required=True)
     r.add_argument("--raw-audit", action="store_true", help="bounded raw rows + direct oracle")
     r.add_argument("--raw-photon-capacity", type=int, default=1_000_000, help="per worker")

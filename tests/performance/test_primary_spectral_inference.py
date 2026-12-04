@@ -16,7 +16,9 @@ from pyrite.perf._spectral_primary import (
     merge_population,
     population_outcome,
     population_statistics,
+    pyrite_seed,
     reduce_block,
+    replay_shard,
 )
 from pyrite.perf._spectral_resources import analyze_spectral_confirmation, plan_spectral_resources
 from pyrite.perf.comparison import spectral_comparison_record
@@ -404,3 +406,82 @@ def test_spectral_scripts_plan_and_analyze_without_legacy_inputs(tmp_path):
     run.update(population=reused, n=400)
     with pytest.raises(ValueError, match="reused"):
         plan_spectral_resources([pilot], _core([pilot]), options, spec["timings"])
+
+
+def test_pyrite_replay_shards_match_direct_reduction_and_refuse_drift():
+    """#1664 replay arrays (counts, eV sums) seal as the shared keV fine fields."""
+    edges = [1.0, 3.0, 6.0, 10.0]
+    layout = dict(
+        scene="forward-request",
+        arm="pyrite",
+        role="pilot",
+        namespace="pyrite-pilot",
+        edges_keV=edges,
+        exact=["escape_yield", "escape_energy", "escape_low"],
+        fine=["escape_count", "escape_energy_keV"],
+        projections={
+            "escape_yield": dict(fine="escape_count", bins=[0, 3]),
+            "escape_energy": dict(fine="escape_energy_keV", bins=[0, 3]),
+            "escape_low": dict(fine="escape_count", bins=[0, 2]),
+        },
+        shards=[
+            dict(id=f"b{i}", batch=f"b{i}", stream=f"s{i}", start=300 * i, count=300)
+            for i in range(3)
+        ],
+    )
+    population = freeze_population(**layout)
+    eV = [1e3 * edge for edge in edges]
+    rng = np.random.default_rng(1664)
+    records, direct = [], []
+    for i in range(3):
+        _, fine = _scores(300, seed=900 + i)
+        photons = fine["yield"]
+        energy_eV = photons * rng.uniform(1e3, 1e4, photons.shape)
+        scores = dict(
+            primary_ids=np.arange(300),
+            escape_photons=photons,
+            escape_energy_eV=energy_eV,
+            source_photons=np.zeros_like(photons),
+        )
+        seed = pyrite_seed("pyrite-pilot", f"s{i}")
+        assert 0 <= seed < 2**62
+        records.append(
+            replay_shard(population, f"b{i}", scores, bin_edges_eV=eV, seed=seed, block=37)
+        )
+        block = reduce_block(
+            population,
+            f"b{i}",
+            300 * i,
+            exact={},
+            fine=dict(escape_count=photons, escape_energy_keV=energy_eV * 1e-3),
+        )
+        direct.append(finish_shard(population, f"b{i}", [block]))
+    left = population_statistics(merge_population(population, records))
+    right = population_statistics(merge_population(population, direct))
+    for key in ("mean", "covariance_mean", "variance_mean"):
+        np.testing.assert_allclose(left[key], right[key], rtol=1e-10, atol=1e-15)
+
+    good = dict(primary_ids=np.arange(300), escape_photons=photons, escape_energy_eV=energy_eV)
+    seed = pyrite_seed("pyrite-pilot", "s0")
+    with pytest.raises(ValueError, match="frozen stream's seed"):
+        replay_shard(population, "b0", good, bin_edges_eV=eV, seed=seed + 1)
+    with pytest.raises(ValueError, match="edges"):
+        replay_shard(population, "b0", good, bin_edges_eV=[e * 1.001 for e in eV], seed=seed)
+    shifted = dict(good, primary_ids=np.arange(1, 301))
+    with pytest.raises(ValueError, match="primaries in order"):
+        replay_shard(population, "b0", shifted, bin_edges_eV=eV, seed=seed)
+    source_only = dict(primary_ids=np.arange(300), source_photons=photons)
+    with pytest.raises(ValueError, match="not in this PyRITE replay"):
+        replay_shard(population, "b0", source_only, bin_edges_eV=eV, seed=seed)
+    projections = dict(escape_yield=layout["projections"]["escape_yield"])
+    aggregate = freeze_population(
+        **dict(layout, exact=["transmitted", "escape_yield"], projections=projections)
+    )
+    with pytest.raises(ValueError, match="projections"):
+        replay_shard(
+            aggregate,
+            "b0",
+            good,
+            bin_edges_eV=eV,
+            seed=pyrite_seed("pyrite-pilot", "s0"),
+        )

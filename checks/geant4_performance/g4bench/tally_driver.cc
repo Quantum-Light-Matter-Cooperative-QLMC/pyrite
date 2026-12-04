@@ -3,7 +3,7 @@
 //   tally_driver OUT_STEM < events.txt
 //
 // Input lines: "request WORKLOAD FLOOR MIN_COS COTALLY BATCHES TOP_K FIRST N RAWP RAWT",
-// "edges E0 .. E256", then per worker "W k", and per primary "P event",
+// "edges E0 .. E256", optional "moment_block K", then per worker "W k", and per primary "P event",
 // "C energy cosine", "E energy cosine face", "R energy cosine", "T terminal exit",
 // "END". Workers are merged in index order into OUT_STEM.tally; raw rows go to
 // OUT_STEM.w<k>.{photons,terminals}.
@@ -34,6 +34,8 @@ int main(int argc, char** argv)
             >> req.first_primary >> req.histories >> req.raw_photon_capacity
             >> req.raw_terminal_capacity;
         req.source_cotally = cotally != 0;
+      } else if (op == "moment_block") {
+        in >> req.moment_block;
       } else if (op == "edges") {
         double e;
         while (in >> e) req.edges.push_back(e);

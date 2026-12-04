@@ -142,6 +142,7 @@ struct Config
   bool source_cotally = true;
   int batches = 16;
   int top_k = 8;
+  int moment_block = 512;
   long long first_primary = 0;
   long raw_photon_capacity = 0;
   long raw_terminal_capacity = 0;
@@ -559,6 +560,7 @@ g4spectral::Request SpectralRequest(long long histories)
   r.source_cotally = gConfig.source_cotally;
   r.batches = gConfig.batches;
   r.top_k = gConfig.top_k;
+  r.moment_block = gConfig.moment_block;
   r.first_primary = gConfig.first_primary;
   r.histories = histories;
   // Raw audit rows only in the measured run; warm-up reserves nothing.
@@ -744,6 +746,7 @@ int main(int argc, char** argv)
     else if (k == "--source-cotally") gConfig.source_cotally = std::stoi(v) != 0;
     else if (k == "--batches") gConfig.batches = std::stoi(v);
     else if (k == "--top-k") gConfig.top_k = std::stoi(v);
+    else if (k == "--moment-block") gConfig.moment_block = std::stoi(v);
     else if (k == "--first-primary") gConfig.first_primary = std::stoll(v);
     else if (k == "--raw-photon-capacity") gConfig.raw_photon_capacity = std::stol(v);
     else if (k == "--raw-terminal-capacity") gConfig.raw_terminal_capacity = std::stol(v);
@@ -765,7 +768,7 @@ int main(int argc, char** argv)
     if (std::string("ABCD").find(gConfig.workload) == std::string::npos || gConfig.absorbing
         || gConfig.spectral || !(gConfig.z >= 1.) || !(gConfig.a_g_mole > 0.)
         || !(gConfig.density_g_cm3 > 0.) || !(gConfig.width_mm > 0.) || gConfig.batches < 1
-        || gConfig.top_k < 1 || gConfig.first_primary < 0
+        || gConfig.top_k < 1 || gConfig.moment_block < 1 || gConfig.first_primary < 0
         || gConfig.first_primary > (1LL << 52) - gConfig.histories
         || gConfig.raw_photon_capacity < 0 || gConfig.raw_terminal_capacity < 0
         || !(gConfig.min_cosine >= -1. && gConfig.min_cosine <= 1.)) {
