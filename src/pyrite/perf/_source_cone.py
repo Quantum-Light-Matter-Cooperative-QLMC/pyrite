@@ -93,12 +93,41 @@ def _ring_basis_weights(knots, tilt_cos, half_angle, angular_order):
     return out
 
 
-def _accumulate_source_tiles(xp, tally, table, state, rules, weights, ids, plasma, photon_tile):
+def _source_endpoint_moments(xp, table, state, clip, plasma, photon_tile):
+    """Per-row C count and energy moments over each row's clipped endpoint bin.
+
+    Validation: forward-cone-row-endpoint
+    """
+    from pyrite.montecarlo.spectrum.brem_bremslib import _evaluate, dielectric_scoring_factor
+
+    count = xp.zeros(clip.columns.size, dtype=xp.float64)
+    energy = xp.zeros_like(count)
+    for start in range(0, clip.nodes_eV.shape[1], photon_tile):
+        tile = slice(start, start + photon_tile)
+        with phase("brems.cone_relative_c.photon_upload"):
+            nodes = xp.asarray(clip.nodes_eV[:, tile])
+            q = xp.asarray(clip.weights_eV[:, tile])
+        with phase("brems.cone_relative_c.score"):
+            cells = _evaluate(table, state, nodes)
+            if plasma:
+                cells *= dielectric_scoring_factor(
+                    state.incident_energy_keV, nodes, plasma, array_module=xp
+                )
+            count += xp.sum(cells * q, axis=1)
+            energy += xp.sum(cells * (nodes * q), axis=1)
+    return count, energy
+
+
+def _accumulate_source_tiles(
+    xp, tally, table, state, rules, weights, ids, plasma, photon_tile, clip=None
+):
     from pyrite.montecarlo.spectrum._ordered_bincount import _sum_prepared_bins
     from pyrite.montecarlo.spectrum.brem_bremslib import (
         dielectric_scoring_factor,
         evaluate_bremslib,
     )
+
+    from ._endpoint_rule import add_endpoint_moments, shared_bin_mask
 
     n_primaries = tally.shape[1]
     if xp is not np:
@@ -120,16 +149,32 @@ def _accumulate_source_tiles(xp, tally, table, state, rules, weights, ids, plasm
                     )
                 count += cells @ q
                 energy += cells @ (nodes * q)
+        mask = shared_bin_mask(xp, clip, col)
+        row_weights = weights if mask is None else weights * mask
         with phase("brems.cone_relative_c.primary_reduce"):
-            for moment, values in enumerate((weights * count, weights * energy)):
+            for moment, values in enumerate((row_weights * count, row_weights * energy)):
                 if xp is np:
                     tally[moment, :, col] += np.bincount(ids, weights=values, minlength=n_primaries)
                 else:
                     tally[moment, :, col] += _sum_prepared_bins(xp, values, order, bounds)
+    if clip is not None:
+        count, energy = _source_endpoint_moments(xp, table, state, clip, plasma, photon_tile)
+        moments = (weights * count, weights * energy)
+        add_endpoint_moments(xp, tally, ids, clip, moments, "brems.cone_relative_c")
 
 
 def score_source_cone(
-    segments, composition, tables, cutoff_eV, axis, half_angle, rules, outputs, controls
+    segments,
+    composition,
+    tables,
+    cutoff_eV,
+    axis,
+    half_angle,
+    rules,
+    outputs,
+    controls,
+    *,
+    endpoint=None,
 ):
     """Score C through angular contraction of the DDCS with no escape weighting.
 
@@ -146,6 +191,8 @@ def score_source_cone(
         _check_transport_partition,
         _scoring_plasma_eV,
     )
+
+    from ._endpoint_rule import row_endpoint_rule
 
     angular_order, photon_tile, chunk = controls
     _check_transport_partition(segments, cutoff_eV, tables)
@@ -179,8 +226,18 @@ def score_source_cone(
                     )
                     # Number density [1/angstrom^3] times length [angstrom] -> [1/cm^2].
                     column_density = density * xp.asarray(length[tile]) * 1e16
+                clip = None if endpoint is None else row_endpoint_rule(endpoint, 1e3 * energy[tile])
                 _accumulate_source_tiles(
-                    xp, tally, table, state, rules, column_density, ids[source], plasma, photon_tile
+                    xp,
+                    tally,
+                    table,
+                    state,
+                    rules,
+                    column_density,
+                    ids[source],
+                    plasma,
+                    photon_tile,
+                    clip,
                 )
         with phase("brems.cone_relative_c.score_readback"):
             counts, energy_sums = _to_cpu(tally)

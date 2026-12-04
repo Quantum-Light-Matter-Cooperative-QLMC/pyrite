@@ -147,6 +147,7 @@ def spectral_settings(parser, args):
             args.escape_angle_tile,
             args.escape_angular_frame,
             args.survival_order,
+            args.photon_endpoint,
             args.score_floor_ev,
             args.workload,
         )
@@ -163,6 +164,11 @@ def spectral_settings(parser, args):
         args.survival_order < 1 or args.escape_angular_frame != "electron-relative"
     ):
         parser.error("--survival-order needs a positive value and an electron-relative D frame")
+    if args.photon_endpoint == "row-clipped" and (
+        (args.workload != "D" and args.source_angular_frame != "electron-relative")
+        or (args.workload != "C" and args.escape_angular_frame != "electron-relative")
+    ):
+        parser.error("--photon-endpoint row-clipped needs electron-relative C and D frames")
     from pyrite.perf.detector_scoring import spectral_bin_edges
 
     edges = spectral_bin_edges(json.loads(args.bin_edges.read_text()))
@@ -178,6 +184,7 @@ def spectral_settings(parser, args):
         escape_angle_tile=args.escape_angle_tile,
         escape_angular_frame=args.escape_angular_frame or "lab",
         survival_order=args.survival_order,
+        photon_endpoint=args.photon_endpoint or "shared",
         score_floor_eV=args.score_floor_ev,
     )
     if args.workload is not None:
@@ -220,6 +227,12 @@ def main():
         "--survival-order",
         type=int,
         help="electron-relative D survival nodes per ring region (default: angular order)",
+    )
+    parser.add_argument(
+        "--photon-endpoint",
+        choices=["shared", "row-clipped"],
+        help="endpoint-bin photon rule: shared nodes or each row's clipped panels "
+        "(default: shared)",
     )
     parser.add_argument("--score-floor-ev", type=float, help="zero score below this photon energy")
     parser.add_argument(

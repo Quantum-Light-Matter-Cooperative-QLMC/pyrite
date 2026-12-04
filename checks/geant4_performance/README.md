@@ -612,6 +612,19 @@ BremsLib tables, row contractions and ordered primary reduction on device,
 with one score readback per capture shard. Electron-relative C also
 contracts and reduces on the selected FP64 backend.
 
+Each scoring row's cross section drops to zero at its kinematic endpoint
+k = T, inside one output bin. Shared Gauss nodes integrate that jump with an
+error that does not fall with energy order. In the thin-Si 300 keV pilot,
+the final bin holds 68 separate row endpoints, and the unsplit order-8 and
+(16,16) results bracket the endpoint-split value by +0.95% and -1.94%.
+`--photon-endpoint row-clipped` integrates each row's endpoint bin over
+`[low, T]` on that bin's own panels clipped at T and keeps every other bin on
+the shared nodes. Output bins and indices are unchanged. It applies to the
+electron-relative C and D routes; D evaluates attenuation at each row's
+clipped nodes. On the synthetic W fixture the row-clipped energy order 4 is
+within 3e-5 of order 24, while the shared rule still differs by more than 1%
+at order 12. The default remains `shared` until the anchors are requalified.
+
 Use `--escape-angle-tile 8` to batch D across up to eight rays per packet.
 On CPU this runs a portable comparison route. On CUDA, run with
 `PYRITE_MC_BACKEND=cuda PYRITE_FP64=1` and select both the electron-relative

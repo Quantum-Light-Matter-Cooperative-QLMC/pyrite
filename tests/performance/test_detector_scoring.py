@@ -466,3 +466,93 @@ def test_relative_escape_matches_refined_lab_replay_across_faces():
         assert fine < 6e-4 < coarse < 1e-2
     absorbed = 1 - relative[16]["escape_photons"].sum() / lab["source_photons"].sum()
     assert 0.05 < absorbed < 0.2
+
+
+def test_row_endpoint_rule_integrates_clipped_panels_exactly():
+    from pyrite.perf._endpoint_rule import endpoint_panels, row_endpoint_rule
+
+    bands = [
+        (1, detector_scoring.band_panels(20.0, 50.0, [])),
+        (3, detector_scoring.band_panels(65.0, 72.0, [69.5])),
+        (4, detector_scoring.band_panels(72.0, 300.0, [])),
+    ]
+    panels = endpoint_panels(bands, order=3)
+    endpoint_eV = np.array([10e3, 35e3, 50e3, 60e3, 68e3, 71e3, 250e3, 300e3, 400e3])
+    rule = row_endpoint_rule(panels, endpoint_eV)
+    np.testing.assert_array_equal(rule.columns, [-1, 1, -1, -1, 3, 3, 4, -1, -1])
+    low = np.array([20e3, 65e3, 65e3, 72e3])
+    clipped = rule.columns >= 0
+    assert np.all(rule.weights_eV[~clipped] == 0)
+    assert np.all(rule.nodes_eV[clipped] <= endpoint_eV[clipped, None])
+    # Order 3 integrates a quintic exactly on every clipped panel, across the split edge.
+    for k in range(6):
+        expected = (endpoint_eV[clipped] ** (k + 1) - low ** (k + 1)) / (k + 1)
+        actual = np.sum(rule.weights_eV[clipped] * rule.nodes_eV[clipped] ** k, axis=1)
+        np.testing.assert_allclose(actual, expected, rtol=1e-12)
+
+
+def _single_row(rows, index):
+    per_row = ("elec_id", "E_keV", "L_ang", "r_mid", "v_hat")
+    return rows | {key: rows[key][index : index + 1] for key in per_row}
+
+
+@pytest.mark.skipif(BACKEND.name != "cpu", reason="FP64 CPU replay oracle")
+def test_row_clipped_endpoints_match_a_row_endpoint_split_reference():
+    rows, kwargs = _relative_escape_rows()
+    # Endpoints inside bins, on either side of the W K edge, on a bin edge and below the floor.
+    rows["E_keV"] = np.array([110.0, 68.0, 85.0, 72.0, 15.0, 69.9])
+    kwargs.update(
+        angular_order=4,
+        survival_order=3,
+        photon_tile=5,
+        source_angular_frame="electron-relative",
+        escape_angular_frame="electron-relative",
+    )
+    clipped = detector_scoring.replay_cone_spectrum(rows, **kwargs, photon_endpoint="row-clipped")
+    shared = detector_scoring.replay_cone_spectrum(rows, **kwargs)
+    reference = {name: np.zeros_like(values) for name, values in clipped.items()}
+    for index, energy in enumerate(rows["E_keV"]):
+        # The beam-energy cap splits this row's own endpoint bin at its endpoint.
+        single = detector_scoring.replay_cone_spectrum(
+            _single_row(rows, index), **{**kwargs, "energy_keV": float(energy)}
+        )
+        for name, values in single.items():
+            reference[name] += values
+    for name, values in clipped.items():
+        np.testing.assert_allclose(values, reference[name], rtol=1e-12, atol=0)
+        # Rows ending inside a bin change only that bin; the shared bins are reused.
+        assert np.any(values != shared[name])
+        np.testing.assert_array_equal(values[:, 0], shared[name][:, 0])
+
+
+@pytest.mark.skipif(BACKEND.name != "cpu", reason="FP64 CPU replay oracle")
+def test_row_clipped_endpoint_removes_the_shared_rule_jump_error():
+    rows, kwargs = _relative_escape_rows()
+    rows["E_keV"] = np.array([110.0, 68.0, 85.0, 93.0, 104.0, 117.0])
+    kwargs.update(angular_order=4, workload="C", source_angular_frame="electron-relative")
+
+    def bins(order, rule):
+        scores = detector_scoring.replay_cone_spectrum(
+            rows, **{**kwargs, "energy_order": order}, photon_endpoint=rule
+        )
+        return scores["source_photons"].sum(axis=0)
+
+    reference = bins(24, "row-clipped")
+
+    def error(order, rule):
+        return np.max(np.abs(bins(order, rule) / reference - 1))
+
+    # Shared nodes stall at the in-bin jump; clipped panels converge to the DDCS knots.
+    assert error(4, "row-clipped") < 3e-5
+    assert min(error(4, "shared"), error(12, "shared")) > 1e-2
+
+
+@pytest.mark.parametrize(
+    "frames", [{}, {"source_angular_frame": "electron-relative"}, {"escape_angle_tile": 2}]
+)
+def test_row_clipped_endpoints_refuse_lab_frame_routes(frames):
+    rows, kwargs = _relative_escape_rows()
+    with pytest.raises(ValueError, match="row-clipped"):
+        detector_scoring.replay_cone_spectrum(
+            rows, **kwargs, **frames, angular_order=2, photon_endpoint="row-clipped"
+        )

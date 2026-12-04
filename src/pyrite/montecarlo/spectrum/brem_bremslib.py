@@ -426,6 +426,8 @@ def dielectric_scoring_plasma(plasma_eV, cross_section_model) -> float:
 def dielectric_scoring_factor(T_keV, photon_eV, plasma_eV, *, array_module=None):
     """Ter--Mikaelian ``k**2/(k**2 + (gamma*Ep)**2)`` on a (segment, photon) grid.
 
+    ``photon_eV`` is a shared ``(NE,)`` grid or one ``(Nsegment, NE)`` row per segment.
+
     The factor is isotropic at fixed ``(T, k)``, so it scales the DDCS without
     changing its conditional angular shape. Backend twin of
     ``spectrum.dielectric_suppression.ter_mikaelian_factor``.
@@ -434,7 +436,8 @@ def dielectric_scoring_factor(T_keV, photon_eV, plasma_eV, *, array_module=None)
     """
     module = xp if array_module is None else array_module
     scale = (1.0 + T_keV[:, None] * 1e3 / _ELECTRON_REST_EV) * plasma_eV
-    return module.square(photon_eV[None, :] / module.hypot(photon_eV[None, :], scale))
+    photon = photon_eV if photon_eV.ndim == 2 else photon_eV[None, :]
+    return module.square(photon / module.hypot(photon, scale))
 
 
 def resolve_auto_model(segments, comp, bremslib_tables):
