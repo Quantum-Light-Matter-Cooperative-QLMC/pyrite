@@ -46,10 +46,18 @@ NVIDIA_TOOLS = (
     ToolSpec("nvdisasm", "SASS line-info disassembly"),
     ToolSpec("nvidia-smi", "driver and device metadata", ("--version",)),
 )
-BACKENDS = {"nvidia": NVIDIA_TOOLS}
+AMD_TOOLS = (
+    ToolSpec("rocprofv3", "ROCprofiler SDK timeline", required=True),
+    ToolSpec("rocprof-compute", "ROCm Compute Profiler hardware counters", required=True),
+    ToolSpec("amd-smi", "AMD device metadata and telemetry", ("version",)),
+)
+BACKENDS = {"nvidia": NVIDIA_TOOLS, "amd": AMD_TOOLS}
 
 
 def _candidates(name: str) -> list[str]:
+    if any(spec.name == name for spec in AMD_TOOLS):
+        rocm = os.environ.get("ROCM_HOME") or os.environ.get("ROCM_PATH") or "/opt/rocm"
+        return [os.path.join(rocm, "bin", name)]
     cuda_home = os.environ.get("CUDA_HOME") or os.environ.get("CUDA_PATH") or "/usr/local/cuda"
     out = []
     for pattern in _SEARCH_ROOTS:
@@ -109,7 +117,7 @@ def tool_record(spec: ToolSpec) -> dict:
             "ok": False,
             "path": None,
             "version": None,
-            "reason": f"{spec.name} not found on PATH or in CUDA/Nsight install roots",
+            "reason": f"{spec.name} not found on PATH or in profiler install roots",
         }
     version = tool_version(path, spec.version_args)
     return {
@@ -195,6 +203,9 @@ def doctor(*, vendor: str = "nvidia", probe: bool = False, python: str | None = 
                 "detail": record["path"] or record["reason"],
             }
         )
+    if vendor == "amd":
+        checks.extend(_amd_checks(tools, probe, python))
+        return _doctor_result(vendor, tools, checks)
     wsl = is_wsl()
     checks.append(
         {
@@ -224,11 +235,96 @@ def doctor(*, vendor: str = "nvidia", probe: bool = False, python: str | None = 
                 "detail": result.get("reason") or "counters readable",
             }
         )
-    ok = all(check["ok"] for check in checks if check["required"])
+    return _doctor_result(vendor, tools, checks)
+
+
+def _doctor_result(vendor, tools, checks) -> dict:
     return {
         "vendor": vendor,
         "host": platform.node(),
-        "ok": ok,
+        "ok": all(check["ok"] for check in checks if check["required"]),
         "tools": tools,
         "checks": checks,
     }
+
+
+def _amd_checks(tools: dict, probe: bool, python: str | None) -> list[dict]:
+    from ..._roctx import load_markers, stubbed_components
+    from .telemetry import software_metadata
+
+    markers, reason = load_markers()
+    stubs = stubbed_components()
+    versions = software_metadata("amd")
+    checks = [
+        dict(
+            check="roctx:sdk",
+            ok=markers is not None,
+            required=True,
+            detail=reason or "ROCprofiler SDK marker library available",
+        ),
+        dict(
+            check="rocm:legacy-shim",
+            ok=not stubs,
+            required=False,
+            detail=f"legacy no-op components: {', '.join(stubs)}" if stubs else "no shim reported",
+        ),
+        dict(
+            check="rocm:hip-runtime",
+            ok=versions["hip_runtime"] is not None,
+            required=True,
+            detail=versions["reason"] or f"HIP {versions['hip_runtime']}, CuPy {versions['cupy']}",
+        ),
+    ]
+    if probe:
+        ready = all(record["ok"] for record in tools.values() if record["required"]) and all(
+            check["ok"] for check in checks if check["required"]
+        )
+        reason = (
+            _probe_amd_counters(python)
+            if ready
+            else "required tool, runtime or marker support missing"
+        )
+        checks.append(
+            dict(
+                check="rocprof-compute:counter-permission",
+                ok=reason is None,
+                required=True,
+                detail=reason or "verified SQ_WAVES for one warmed probe dispatch",
+            )
+        )
+    return checks
+
+
+def _probe_amd_counters(python: str | None) -> str | None:
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    from .capture import CaptureConfig, run_capture
+    from .probe import KERNEL
+
+    config = CaptureConfig(
+        benchmark_id="doctor",
+        workload=("-m", "pyrite.perf.gpu_capture.probe", "--size", "1024", "--repetitions", "1"),
+        vendor="amd",
+        rocprof_compute=True,
+        launch_count=1,
+        kernel_regex=f"^{KERNEL}$",
+        extra_metrics=("SQ_WAVES",),
+        timeout_seconds=60,
+        python=python,
+    )
+    with TemporaryDirectory(prefix="pyrite-amd-probe-") as directory:
+        report = run_capture(config, Path(directory))
+        if not report["verification"]["ok"]:
+            reasons = report["verification"]["reasons"]
+            log = Path(directory) / "logs" / "rocprof-compute.log"
+            if log.is_file():
+                denied = [
+                    line.strip()
+                    for line in log.read_text(errors="replace").splitlines()
+                    if "permission" in line.lower() or "denied" in line.lower()
+                ]
+                reasons.extend(denied[:2])
+            return "; ".join(reasons)
+        metric = report["hardware_metrics"][KERNEL]["metrics"]["amd.rocprof-compute.SQ_WAVES"]
+        return metric["reason"] if metric["value"] is None else None

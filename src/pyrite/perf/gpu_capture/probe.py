@@ -1,14 +1,14 @@
-"""Tiny CUDA workload with a warmed ``cudaProfilerStart/Stop`` window.
+"""Tiny GPU workload with a warmed profiler window.
 
 ``python -m pyrite.perf.gpu_capture.probe`` compiles one FP64 kernel
 (``pyrite_capture_probe``), runs it once outside the window (compile and
 pool warm-up), then runs ``--repetitions`` launches inside the profiler
-window, each under the NVTX range ``pyrite.capture_probe.kernel``. ``doctor
---probe`` uses it to test counter permission; it is also the smoke workload
-for the capture driver. It needs CuPy on an NVIDIA device.
+window, using NVTX on CUDA or SDK ROCTx on HIP. ``doctor --probe`` uses it to
+test counter permission; it needs CuPy on the selected device.
 """
 
 import argparse
+import os
 import sys
 
 _SOURCE = r"""
@@ -27,7 +27,6 @@ RANGE = "pyrite.capture_probe.kernel"
 
 def run(repetitions: int, n: int = 1 << 20) -> None:
     import cupy as cp
-    from cupy.cuda import nvtx, profiler
 
     kernel = cp.RawKernel(_SOURCE, KERNEL)
     x = cp.linspace(0.0, 1.0, n, dtype=cp.float64)
@@ -36,6 +35,19 @@ def run(repetitions: int, n: int = 1 << 20) -> None:
 
     def launch():
         kernel(grid, (256,), (x, y, cp.int32(n)))
+
+    if cp.cuda.runtime.is_hip:
+        os.environ.setdefault("PYRITE_MC_BACKEND", "rocm")
+        from ... import _gpu_phases as phases
+
+        def marked_launch():
+            with phases.phase(RANGE, kernel=KERNEL):
+                launch()
+
+        phases.capture_window(marked_launch, reps=repetitions, kernels=(KERNEL,))
+        return
+
+    from cupy.cuda import nvtx, profiler
 
     launch()  # compile + warm-up, outside the window
     cp.cuda.Device().synchronize()
@@ -53,13 +65,14 @@ def run(repetitions: int, n: int = 1 << 20) -> None:
 def main(argv=None) -> int:
     parser = argparse.ArgumentParser(prog="python -m pyrite.perf.gpu_capture.probe")
     parser.add_argument("--repetitions", type=int, default=3)
+    parser.add_argument("--size", type=int, default=1 << 20, help="Elements per kernel dispatch.")
     args = parser.parse_args(argv)
-    if args.repetitions < 1:
-        parser.error("--repetitions must be at least 1")
+    if min(args.repetitions, args.size) < 1:
+        parser.error("--repetitions and --size must be at least 1")
     try:
-        run(args.repetitions)
+        run(args.repetitions, args.size)
     except ImportError as exc:
-        print(f"probe needs CuPy on an NVIDIA device: {exc}", file=sys.stderr)
+        print(f"probe needs CuPy on the selected GPU: {exc}", file=sys.stderr)
         return 1
     return 0
 

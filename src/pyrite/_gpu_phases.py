@@ -25,11 +25,10 @@ for example ``brems.fused_kernel`` or ``cand.p0_all/brems.row_tile``
 range's GPU and CPU times are inclusive of its children, so values of
 different phases must not be added (see :meth:`PhaseRecorder.summary`).
 
-Device work goes through one :class:`_DeviceTracer` per backend. CUDA (CuPy
-``nvtx``, events and ``profiler``) is the only implementation; ROCm and CPU
-use the no-op tracer, so ROCm never touches ``cupy.cuda.nvtx`` (inert or
-stubbed roctx there) and records host submission times only. HIP events and
-ROCTX are a second tracer (#1626), not a change to this interface.
+Device work goes through one :class:`_DeviceTracer` per backend. CUDA uses
+CuPy NVTX and profiler controls. ROCm uses CuPy HIP events and the ROCprofiler
+SDK ROCTx library, independently of CuPy's legacy marker shims. ROCm capture
+windows are marked for trace filtering. CPU records host submission times.
 Instrumentation never changes a computed value.
 """
 
@@ -105,24 +104,33 @@ class _DeviceTracer:
         """Wait for the device."""
 
 
-class _CudaTracer(_DeviceTracer):
-    name = "cuda"
+class _EventTracer(_DeviceTracer):
     events = True
-    profiler = True
 
-    def __init__(self, cp, ranges: bool):
-        from cupy.cuda import nvtx
-
+    def __init__(self, cp):
         self.cp = cp
-        self.ranges = ranges
-        self.push = nvtx.RangePush
-        self.pop = nvtx.RangePop
 
     def event_pair(self):
         return self.cp.cuda.Event(), self.cp.cuda.Event()
 
     def elapsed_ms(self, pair) -> float:
         return float(self.cp.cuda.get_elapsed_time(*pair))
+
+    def synchronize(self) -> None:
+        self.cp.cuda.Device().synchronize()
+
+
+class _CudaTracer(_EventTracer):
+    name = "cuda"
+    profiler = True
+
+    def __init__(self, cp, ranges: bool):
+        super().__init__(cp)
+        from cupy.cuda import nvtx
+
+        self.ranges = ranges
+        self.push = nvtx.RangePush
+        self.pop = nvtx.RangePop
 
     def wait(self, pair) -> None:
         pair[1].synchronize()
@@ -137,8 +145,29 @@ class _CudaTracer(_DeviceTracer):
 
         profiler.stop()
 
-    def synchronize(self) -> None:
-        self.cp.cuda.Device().synchronize()
+
+class _HipTracer(_EventTracer):
+    name = "rocm"
+
+    def __init__(self, cp, ranges: bool):
+        super().__init__(cp)
+        self.markers = None
+        if ranges:
+            self.enable_markers()
+
+    def enable_markers(self) -> None:
+        from ._roctx import load_markers
+
+        self.markers, self.marker_reason = load_markers()
+        self.ranges = self.markers is not None
+
+    def push(self, message: str) -> None:
+        assert self.markers is not None
+        self.markers.roctxRangePushA(message.encode())
+
+    def pop(self) -> None:
+        assert self.markers is not None
+        self.markers.roctxRangePop()
 
 
 class _NamedTracer(_DeviceTracer):
@@ -189,7 +218,7 @@ def _resolve_tracer() -> _DeviceTracer:
     if getattr(xp, "__name__", "") != "cupy":
         return _NamedTracer("cpu")
     if xp.cuda.runtime.is_hip:
-        return _NamedTracer("rocm")
+        return _HipTracer(xp, _STATE.env_ranges)
     return _CudaTracer(xp, _STATE.env_ranges)
 
 
@@ -277,7 +306,7 @@ class PhaseRecorder:
 
     ``capacity`` ranges are recorded per resolve; further ranges still emit
     NVTX but are counted in ``dropped`` instead of allocating events.
-    ``events`` is ``False`` when the backend has none (CPU, ROCm for now).
+    ``events`` is ``False`` when the backend has none (CPU).
     Only the thread that opened the recorder is recorded; ranges from other
     threads (pipelined scorers) still emit NVTX, which is per thread.
     """
@@ -328,8 +357,8 @@ class PhaseRecorder:
     def resolve(self) -> list[PhaseRecord]:
         """Elapsed times of all closed ranges; call after the caller's sync.
 
-        One wait on the last end event covers every earlier event on the
-        stream; when the caller already synchronized it returns at once.
+        CUDA retains its final event wait. HIP relies on the caller's existing
+        synchronization and does not issue another wait.
         """
         if self._stack:
             raise RuntimeError("phase recorder resolved with open ranges")
@@ -413,7 +442,7 @@ def phase_timing(*, capacity: int = 512, events: bool = True):
 
 @dataclass(frozen=True)
 class CaptureReport:
-    """What ran between ``cudaProfilerStart`` and ``cudaProfilerStop``."""
+    """What ran inside the warmed device capture window."""
 
     reps: int
     warmup: int
@@ -421,6 +450,40 @@ class CaptureReport:
     wall_s: list[float]
     records: list[PhaseRecord]
     dropped: int
+
+
+def _capture_tracer(ranges: bool) -> _DeviceTracer:
+    tracer = _tracer()
+    if isinstance(tracer, _HipTracer):
+        emitting = tracer.ranges
+        tracer.enable_markers()
+        tracer.ranges = emitting
+        if tracer.markers is None:
+            raise RuntimeError(f"ROCm capture window unavailable: {tracer.marker_reason}")
+        if not ranges and not emitting:
+            raise ValueError("ROCm capture windows require ROCTx ranges")
+    elif not tracer.profiler:
+        raise RuntimeError(f"capture_window requires CUDA, not {tracer.name}")
+    return tracer
+
+
+@contextmanager
+def _profile_window(tracer: _DeviceTracer, ranges: bool, sync: Callable[[], None]):
+    emitting = tracer.ranges
+    tracer.ranges = emitting or ranges
+    try:
+        if tracer.profiler:
+            tracer.start_profiler()
+        try:
+            yield
+        finally:
+            try:
+                sync()
+            finally:
+                if tracer.profiler:
+                    tracer.stop_profiler()
+    finally:
+        tracer.ranges = emitting
 
 
 def capture_window(
@@ -443,37 +506,28 @@ def capture_window(
     synchronized calls, each in a ``capture.rep`` range inside one
     ``capture.window`` range; ``ranges`` emits NVTX inside the window even
     when the environment switches are off. Raises ``RuntimeError`` unless
-    every named kernel was launched inside the window. CUDA only.
+    every named kernel was launched inside the window. On ROCm, the surrounding
+    profiler collects the marker trace and filters to this window.
     """
     if reps < 1 or warmup < 0:
         raise ValueError("capture_window needs reps >= 1 and warmup >= 0")
     wanted = tuple(kernels)
     if not wanted:
         raise ValueError("capture_window needs at least one kernel name")
-    tracer = _tracer()
-    if not tracer.profiler:
-        raise RuntimeError(f"capture_window requires CUDA, not {tracer.name}")
+    tracer = _capture_tracer(ranges)
     sync = synchronize or tracer.synchronize
     for _ in range(warmup):
         score()
     sync()
     walls: list[float] = []
-    emitting = tracer.ranges
     with phase_timing(capacity=capacity, events=events) as recorder:
-        tracer.ranges = emitting or ranges
-        tracer.start_profiler()
-        try:
-            with phase(CAPTURE_WINDOW_RANGE):
-                for _ in range(reps):
-                    with phase(CAPTURE_REP_RANGE):
-                        start = time.perf_counter()
-                        score()
-                        sync()
-                        walls.append(time.perf_counter() - start)
-        finally:
-            sync()
-            tracer.stop_profiler()
-            tracer.ranges = emitting
+        with _profile_window(tracer, ranges, sync), phase(CAPTURE_WINDOW_RANGE):
+            for _ in range(reps):
+                with phase(CAPTURE_REP_RANGE):
+                    start = time.perf_counter()
+                    score()
+                    sync()
+                    walls.append(time.perf_counter() - start)
         records = recorder.resolve()
         launched = dict(recorder.launches)
         dropped = recorder.dropped

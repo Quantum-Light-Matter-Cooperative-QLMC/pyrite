@@ -7,6 +7,7 @@ by ``tests/montecarlo/spectrum/test_brem_fp64_fused_1566.py`` under
 """
 
 import tracemalloc
+from types import SimpleNamespace
 
 import pytest
 
@@ -135,6 +136,57 @@ def test_capture_window_requires_cuda(backend):
     _install(gp._NamedTracer(backend))
     with pytest.raises(RuntimeError, match="requires CUDA"):
         gp.capture_window(lambda: None, reps=1, kernels=("fp64_band",))
+
+
+def test_hip_window_records_events_without_waiting_and_uses_sdk_ranges(monkeypatch):
+    from pyrite import _roctx
+
+    log = []
+    clock = [0.0]
+    cp = SimpleNamespace(
+        cuda=SimpleNamespace(
+            Event=lambda: _FakeEvent(log, clock),
+            get_elapsed_time=lambda start, end: end.time - start.time,
+        )
+    )
+    markers = SimpleNamespace(
+        roctxRangePushA=lambda label: log.append(("push", label)),
+        roctxRangePop=lambda: log.append(("pop",)),
+    )
+    monkeypatch.setattr(_roctx, "load_markers", lambda: (markers, None))
+    tracer = _install(gp._HipTracer(cp, ranges=False))
+
+    def score():
+        with gp.phase("brems.fused_kernel", kernel="fp64_band"):
+            log.append(("score",))
+
+    report = gp.capture_window(
+        score,
+        reps=2,
+        kernels=("fp64_band",),
+        events=True,
+        synchronize=lambda: log.append(("caller_sync",)),
+    )
+    assert report.kernels == {"fp64_band": 2}
+    assert all(record.gpu_ms > 0 for record in report.records)
+    assert log.count(("score",)) == 3 and log.count(("caller_sync",)) == 4
+    assert ("push", b"capture.window") in log and ("push", b"brems.fused_kernel") in log
+    assert not any(item[0] == "sync" for item in log)
+    assert not tracer.ranges
+
+
+def test_hip_refuses_capture_if_only_stubbed_markers_exist(monkeypatch):
+    from pyrite import _roctx
+
+    monkeypatch.setenv("PYRITE_ROCM_SHIM_STATE", "roctx-stub=1 roctracer-stub=1")
+
+    def missing(_path):
+        raise OSError("library not found")
+
+    monkeypatch.setattr(_roctx.ctypes, "CDLL", missing)
+    _install(gp._HipTracer(None, ranges=False))
+    with pytest.raises(RuntimeError, match="legacy no-op shim: roctx, roctracer"):
+        gp.capture_window(lambda: pytest.fail("workload ran"), reps=1, kernels=("fp64_band",))
 
 
 def test_arm_prefix_and_names_are_machine_parseable():

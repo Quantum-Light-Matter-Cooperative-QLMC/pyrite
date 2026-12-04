@@ -88,6 +88,13 @@ def test_non_nvidia_target_is_refused(monkeypatch):
         gpu_capture.start_gpu_capture("probe", ARGS, dry_run=True)
 
 
+def test_amd_capture_dry_run_forwards_vendor_and_compute_flags(monkeypatch, capsys):
+    monkeypatch.setattr(config, "remote_gpu_vendor", lambda: "amd")
+    args = ["--vendor", "amd", "--rocprof-compute", "--kernel", "^fp64_band$", "--", "probe.py"]
+    gpu_capture.start_gpu_capture("probe", args, dry_run=True, vendor="amd")
+    assert " ".join(config.shell_word(arg) for arg in args) in capsys.readouterr().out
+
+
 def test_performance_pull_fetches_capture_bundle_and_report(monkeypatch, tmp_path):
     monkeypatch.setattr(config, "LOCAL_ROOT", tmp_path)
     monkeypatch.setattr(
