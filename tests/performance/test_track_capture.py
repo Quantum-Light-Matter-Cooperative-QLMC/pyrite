@@ -282,6 +282,56 @@ def test_spectral_replay_command_preserves_paired_bins_and_legacy_capture(
         np.testing.assert_array_equal(arrays["escape_photons"][:, 0], [0.5, 0.0, 0.5, 0.0, 0.5])
 
 
+def test_source_4pi_replay_binds_workload_b_and_refuses_cone_options(tmp_path, monkeypatch):
+    from pyrite.montecarlo.spectrum._brem_source_4pi import ESTIMATOR
+    from pyrite.perf import _source_4pi
+    from pyrite.xsgen.bremslib import tables as bremslib
+
+    root = tmp_path / "tracks"
+    metadata = dict(
+        cone={"center_deg": 90},
+        context=dict(composition=[["Si", 1.0]], energy_keV=100.0),
+        transport_arguments={"beam_dir": [0.0, 0.0, 1.0]},
+        pyrite_python_source_sha256=source_fingerprint(),
+        harness_sha256=file_sha256(HERE / "pyrite_bench.py"),
+    )
+    writer = TrackCapture(root, 5, metadata, 1_000_000)
+    writer.append(tracks(), 0, 3)
+    writer.append(tracks(2, (1,)), 3, 2)
+    writer.finish()
+    table = SimpleNamespace(atomic_number=14, key="key", digest="digest")
+    monkeypatch.setattr(bremslib, "load_bremsstrahlung_tables", lambda _: {"Si": table})
+
+    def scorer(rows, composition, tables, cutoff, edges, *, order, chunk, score_floor_eV, timing):
+        assert composition == [["Si", 1.0]] and tables == {"Si": table} and cutoff == 1000.0
+        assert list(edges) == [1000, 10000, 100000] and order == 3 and chunk == 7
+        assert score_floor_eV == 500.0
+        photons = np.outer(np.bincount(rows["elec_id"], minlength=rows["Ne"]), [1.0, 2.0])
+        return dict(source_photons=photons, source_energy_eV=photons * [2000, 20000])
+
+    monkeypatch.setattr(_source_4pi, "score_source_4pi", scorer)
+    output = tmp_path / "source-b.json"
+    edges = tmp_path / "edges.json"
+    edges.write_text("[1000, 10000, 100000]")
+    argv = ["replay_cone.py", str(root), "--output", str(output), "--bin-edges", str(edges)]
+    argv += ["--source-4pi", "--energy-order", "3", "--chunk", "7", "--score-floor-ev", "500"]
+    for extra in (["--half-angle-deg", "30"], ["--workload", "C"], ["--photon-tile", "4"]):
+        monkeypatch.setattr(sys, "argv", argv + extra)
+        with pytest.raises(SystemExit):
+            REPLAY["main"]()
+    assert not output.exists()
+    monkeypatch.setattr(sys, "argv", argv + ["--warm-repeats", "1"])
+    REPLAY["main"]()
+    result = json.loads(output.read_text())
+    rule = result["spectral_rule"]
+    assert rule["workload"] == "B" and rule["estimator"] == ESTIMATOR
+    assert set(result["observables"]) == {"source_photons", "source_energy_eV"}
+    assert result["observables"]["source_photons"]["total"]["sum"] == 9
+    with np.load(output.with_suffix(".npz")) as arrays:
+        assert set(arrays.files) == {"primary_ids", "source_photons", "source_energy_eV"}
+        np.testing.assert_array_equal(arrays["source_photons"][:, 0], [1, 0, 1, 0, 1])
+
+
 def test_audit_only_needs_no_scorer_tables_or_cuda(tmp_path, monkeypatch):
     root = capture(tmp_path)
     output = tmp_path / "audit.json"
