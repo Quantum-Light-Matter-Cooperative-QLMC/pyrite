@@ -77,6 +77,12 @@ def test_auto_sets_fp32_depth_admission(monkeypatch):
     assert stats["p0_attenuation"] and stats["p0_optional"]
     assert stats["p0_depth_limit"] == 32.0
     assert not stats["p0_inv_t"] and not stats["p0_control"]
+    with fp64_fused_observe():
+        assert _production_stats()["p0_attenuation"]
+        monkeypatch.setenv("PYRITE_BREM_FP64_FUSED", "fp64")
+        opted_out = _production_stats()
+        assert not opted_out["p0_attenuation"] and not opted_out["p0_optional"]
+        assert opted_out["p0_depth_limit"] == 16.0
     hip = SimpleNamespace(cuda=SimpleNamespace(runtime=SimpleNamespace(is_hip=True)))
     cuda = SimpleNamespace(cuda=SimpleNamespace(runtime=SimpleNamespace(is_hip=False)))
     assert active(cuda, stats) and not active(hip, stats)

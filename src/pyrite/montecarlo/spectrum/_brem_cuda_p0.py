@@ -1,4 +1,7 @@
-"""CUDA-only precision-specialized BremsLib trials (not production dispatch).
+"""CUDA-only precision-specialized BremsLib kernels.
+
+The default ``PYRITE_BREM_FP64_FUSED=auto`` route dispatches the FP32
+attenuation kernel on CUDA (#1634); the other switches are benchmark trials.
 
 Keep kinematic decisions, bracket searches, physical units, DDCS
 interpolation and reductions in binary64; only eligible optical-depth operands

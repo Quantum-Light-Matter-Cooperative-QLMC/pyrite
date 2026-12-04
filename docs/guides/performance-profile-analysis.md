@@ -178,11 +178,12 @@ the `--nsys` routes above already set `PYRITE_MC_NSYS=1`, which does the same.
 | Range | Brackets |
 | --- | --- |
 | `brems.table_prep` | Staging each element's BremsLib table for one scoring call. |
-| `brems.fused_score` | One FP64 fused scoring call (all elements and row tiles). |
+| `brems.fused_score` | One fused FP64 scoring call (all elements and row tiles); CUDA `auto` evaluates shallow escape depths in FP32. |
 | `brems.element_prep` | Per-element photon-node scale. |
 | `brems.row_tile` | One row tile: segment state, kernel and partial reduction. |
 | `brems.row_tile.angular_gather` | Incident/angle brackets and DDCS row gather of the tile (kernel `gather_share_pair` on the shell-pair route). |
-| `brems.fused_kernel` | Launch of `fp64_spectrum`, `fp64_band` or `fp64_share_pair`. |
+| `brems.fused_kernel` | Launch of `fp64_spectrum`, `fp64_band` or `fp64_share_pair`; on CUDA `auto`, `spectrum` or `band` replace the first two. |
+| `brems.p0.depth_admission` | CUDA FP32 escape admission of one row tile. |
 | `brems.partial_reduce` | Ordered reduction of split partial sums (`ordered_partials`). |
 | `brems.ordered_accumulate` | Fixed-order per-primary accumulation of band rows. |
 | `brems.angular_gather_kernel` | Experimental fused angular gather (`pyrite_bremslib_angular_gather`). |
@@ -198,8 +199,9 @@ ms separately. Ranges are inclusive and nested, so compare one phase across
 arms and never add phases together; `PhaseRecorder.summary` gives per-phase
 totals and the only non-overlapping total, `top_level`.
 
-For a kernel capture, `capture_window(score, reps=N, kernels=("fp64_band",))`
-runs warmups first, then brackets exactly `N` synchronized calls with
+For a kernel capture, `capture_window(score, reps=N, kernels=("band",))`
+(the CUDA default kernel; use `"fp64_band"` on ROCm or with
+`PYRITE_BREM_FP64_FUSED=fp64`) runs warmups first, then brackets exactly `N` synchronized calls with
 `cudaProfilerStart`/`cudaProfilerStop` on CUDA or ROCTx markers on ROCm. It
 raises unless the scorer reached the named launch inside the window. On CUDA, pair it with
 `nsys profile --capture-range=cudaProfilerApi --capture-range-end=stop`.
@@ -228,7 +230,7 @@ tool, keeps the native reports and writes a normalized `report.json`
 
 ```bash
 pyrite-dev performance doctor --probe          # tools, versions, counter permission
-pyrite-dev performance capture brems_w1mev_band --ncu --kernel '^fp64_band$' \
+pyrite-dev performance capture brems_w1mev_band --ncu --kernel '^band$' \
     --launch-count 10 --telemetry --env PYRITE_GPU_PHASES=1 --env PYRITE_FP64=1 -R \
     -- checks/gpu_phases_1623.py capture band tungsten 1000 1e7 brems_w1mev_band.capture.json
 # After the job finishes:

@@ -126,9 +126,14 @@ def _production_stats():
         raise ValueError("PYRITE_BREM_FP64_FUSED must be one of " + ", ".join(FUSED_MODES))
     stats = _OBSERVE.get()
     stats = _new_stats(_ROW_TILE, _MIN_CELLS) if stats is None else stats
-    if mode == "auto":
-        # Optional: HIP and uncovered calls keep the FP64 route instead of raising.
-        stats.update(p0_attenuation=True, p0_depth_limit=_AUTO_DEPTH_LIMIT, p0_optional=True)
+    # Set on every call: one observer dict may outlive a mode change.
+    # Optional: HIP and uncovered calls keep the FP64 route instead of raising.
+    auto = mode == "auto"
+    stats.update(
+        p0_attenuation=auto,
+        p0_depth_limit=_AUTO_DEPTH_LIMIT if auto else 16.0,
+        p0_optional=auto,
+    )
     return stats
 
 
@@ -199,7 +204,9 @@ def fp64_fused_trial(
     ``p0_depth_limit`` sweeps shallow-node bounds (default 16, maximum 32); the
     admitted depth is also capped per layer count by ``_brem_cuda_p0.depth_cap``.
     ``p0_restrict`` tests read-only alias annotations independently of precision.
-    Defaults match production geometry. Shell-pair scoring stays on baseline.
+    Defaults match production geometry and score like ``fp64`` mode: the
+    ``auto`` default also enables ``p0_attenuation`` at depth 32 on CUDA.
+    Shell-pair scoring stays on baseline.
     """
     if not 0 < p0_depth_limit <= 32:
         raise ValueError("P0 depth limit must be in (0, 32]")
@@ -881,9 +888,9 @@ def _try_share_pair(batch, xp, comp, staged, covers, rows, photons, options, sta
             comp, staged, covers, rows=rows, photons=photons, options=options, xp=xp
         )
         if extra is not None:
-            from ._brem_cuda_p0 import enabled
+            from ._brem_cuda_p0 import active
 
-            if enabled(stats):
+            if active(xp, stats):
                 stats["p0_pair_baseline_calls"] += 1
             return _score_share_pair(
                 xp, comp, staged, extra, rows, photons, options, stats, batch.stats

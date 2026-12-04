@@ -37,7 +37,6 @@ from time import perf_counter
 import numpy as np
 
 HERE = Path(__file__).parent
-KERNEL = {"band": "fp64_band", "spectrum": "fp64_spectrum"}
 
 
 def _fixture(args):
@@ -47,6 +46,15 @@ def _fixture(args):
         # Paired checkouts carry no sync stamp; the job records which tree ran.
         records.current_revision = lambda: os.environ["CODE_SHA"]
     return runpy.run_path(str(HERE / "fp64_launch_geometry_1575.py"))["prepare"](args)
+
+
+def _kernel_name(mode):
+    """Kernel production launches: CUDA ``auto`` uses the P0 names (#1634)."""
+    from pyrite._gpu_phases import backend_name
+    from pyrite.montecarlo.spectrum._brem_fp64_fused import _fused_mode
+
+    p0 = backend_name() == "cuda" and _fused_mode() == "auto"
+    return mode if p0 else f"fp64_{mode}"
 
 
 def _score(fixture):
@@ -168,7 +176,7 @@ def capture(args, fixture):
         fixture["score"],
         reps=args.reps,
         warmup=args.warmup,
-        kernels=(KERNEL[args.mode],),
+        kernels=(_kernel_name(args.mode),),
         synchronize=fixture["synchronize"],
         events=True,
         capacity=args.capacity,

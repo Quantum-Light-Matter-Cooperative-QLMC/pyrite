@@ -140,6 +140,8 @@ The eight-array chunk estimate is a sizing heuristic. The measured host transien
 
 Every photon node is scored independently: attenuation, cross sections and dielectric suppression are pointwise in photon energy, and the EEDL cutoff normalization and escape paths depend on segments only. Blocking is therefore exact in the same sense as segment chunking: a per-node segment sum is a BLAS matrix-vector product whose summation order depends on the block width, so blocked and one-pass spectra agree to rounding (#819). The block width is not a user knob. It is reported as the run diagnostic `brem_photon_block` beside `effective_brem_chunk` and does not enter identity. Direct `mc_brem_spectrum` calls score in one pass unless they pass `photon_block`.
 
+One exception applies to splitting the segment rows. The CUDA default of the fused FP64 BremsLib scorer admits FP32 escape evaluation from the deepest row of each row tile, so a different split can change a result within its $10^{-5}$ relative bound, not only by rounding (#1634). `PYRITE_BREM_FP64_FUSED=fp64` avoids this.
+
 ### Admission
 
 Before allocation, admission computes how many segments fit from the bin count, item size, and device budget. It returns the smaller of that count and the requested chunk.
