@@ -393,6 +393,25 @@ def test_relative_escape_without_attenuation_reproduces_relative_source(monkeypa
     assert np.all(scores["escape_photons"] > 0)
 
 
+def test_relative_escape_shrinks_the_photon_tile_to_fit_one_row(monkeypatch):
+    from pyrite.perf import _escape_relative
+
+    rows, kwargs = _relative_escape_rows()
+    kwargs.update(
+        angular_order=6,
+        survival_order=8,
+        workload="D",
+        escape_angular_frame="electron-relative",
+        source_angular_frame="electron-relative",
+    )
+    expected = detector_scoring.replay_cone_spectrum(rows, **kwargs)
+    # Survival order 8 has 1536 pieces per photon, so only two photons now fit.
+    monkeypatch.setattr(_escape_relative, "_MAX_TILE_CELLS", 4500)
+    scores = detector_scoring.replay_cone_spectrum(rows, **kwargs)
+    for key, values in expected.items():
+        np.testing.assert_allclose(scores[key], values, rtol=1e-12, atol=0)
+
+
 @pytest.mark.skipif(BACKEND.name != "cuda", reason="FP64 CUDA replay parity")
 @pytest.mark.parametrize("photon_endpoint", ["shared", "row-clipped"])
 @pytest.mark.parametrize("workload", ["C", "D"])

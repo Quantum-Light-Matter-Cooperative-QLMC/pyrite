@@ -91,4 +91,11 @@ The ledgered CPU anchors pass (6 selected tests in `tests/performance/test_detec
 - No divergent factor, sign, unit, convention or routing.
 - The limiting cases hold. With $T\ge$ every band top, the result is the shared rule. The clipped rule equals a rule capped at $T$, to round-off. Edge splits below $T$ survive.
 - Unclipped rows still evaluate $\mu$ and the DDCS at zero-weight placeholder nodes ($\le T$) in the endpoint pass. This is wasted work, but it does not change the result. A row whose $T$ lies below the photon-attenuation table range would make `_finite_mu_or_raise` raise on these placeholder nodes, even though their weight is zero. This cannot happen for rows above the transport cutoff in practice.
-- The task owner should add this file to the `radiation-physics/index.md` toctree, because the verifier may write only this file.
+
+## Changes after verification
+
+Implementer note, 2026-12-04; not part of the fresh-context verification above, which was made at `a4761b026`.
+
+- Unclipped rows no longer park their zero-weight nodes at or below T. `row_endpoint_rule` puts them at the panel starts of a scored band, which may lie above T and are inside the photon tables, so the attenuation-range hazard noted under Findings no longer applies.
+- `_admit_photon_endpoint` was replaced by `effective_photon_endpoint`. It still refuses `row-clipped` for lab routes, and an unset rule now means `row-clipped` when every requested stage is electron-relative. The default selection was not part of the verification.
+- The CUDA parity test later ran in job 17441 (4 passed).

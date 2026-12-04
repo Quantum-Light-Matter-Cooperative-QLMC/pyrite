@@ -239,6 +239,20 @@ def continuous_cone_scores(r, n, cone, ctx):
     return out
 
 
+def check_forward_stages(rule):
+    """Reject a rule that cannot score its workload, before any transport."""
+    from pyrite.perf.detector_scoring import effective_photon_endpoint
+
+    workload = rule.get("workload", "CD")
+    escape_frame = rule.get("escape_angular_frame", "lab")
+    tile = rule.get("escape_angle_tile")
+    if "D" in workload and escape_frame == "lab" and (type(tile) is not int or tile <= 0):
+        raise ValueError("the forward request requires a positive integer escape_angle_tile")
+    effective_photon_endpoint(
+        rule["photon_endpoint"], workload, rule["source_angular_frame"], escape_frame
+    )
+
+
 def forward_replay_rule(path):
     """Reuse a spectral replay rule for a timed request on newly transported tracks."""
     from pyrite.perf.detector_scoring import spectral_bin_edges
@@ -256,9 +270,7 @@ def forward_replay_rule(path):
         raise ValueError("the forward request requires electron-relative C about the incident beam")
     relative_escape = settings.get("escape_angular_frame", "lab") == "electron-relative"
     names = ["angular_order", "energy_order", "photon_tile", "chunk"]
-    if not relative_escape:
-        names.append("escape_angle_tile")
-    elif settings.get("survival_order") is not None:
+    if relative_escape and settings.get("survival_order") is not None:
         names.append("survival_order")
     for name in names:
         if type(settings.get(name)) is not int or settings[name] <= 0:
@@ -269,6 +281,7 @@ def forward_replay_rule(path):
         raise ValueError("the forward request requires a shared or row-clipped photon endpoint")
     edges = spectral_bin_edges(settings["bin_edges_eV"])
     rule = {**settings, "bin_edges_eV": edges.tolist(), "photon_endpoint": endpoint}
+    check_forward_stages(rule)
     return rule, hashlib.sha256(raw).hexdigest()
 
 
@@ -981,6 +994,10 @@ def main():
                 half_angle_deg=forward_request["acceptance"]["half_angle_deg"],
                 workload=forward_request["workload"],
             )
+            try:
+                check_forward_stages(forward)
+            except ValueError as error:
+                parser.error(f"--forward-rule cannot score this request: {error}")
     args.block_rows = args.block_rows or spec["block_rows"]
     args.block = args.block or scene_block(scene, args.block_rows, spec["max_block_histories"])
     args.max_steps = args.max_steps or scene["max_steps"]

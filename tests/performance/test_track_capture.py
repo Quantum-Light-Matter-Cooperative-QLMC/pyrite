@@ -667,3 +667,19 @@ def test_forward_rule_admits_relative_escape_without_ray_tiles(tmp_path):
     )
     with pytest.raises(ValueError, match="escape_angle_tile"):
         forward_replay_rule(path)
+    # A C-only record needs no D controls, but cannot then score a D request.
+    harness = runpy.run_path(str(HERE / "pyrite_bench.py"))
+    for endpoint, tile, match in (
+        ("shared", None, "escape_angle_tile"),
+        ("row-clipped", 8, "row-clipped"),
+    ):
+        source_only = rule | {
+            "workload": "C",
+            "escape_angular_frame": "lab",
+            "escape_angle_tile": tile,
+            "photon_endpoint": endpoint,
+        }
+        path.write_text(json.dumps(dict(schema=schema, spectral_rule=source_only)))
+        settings, _ = forward_replay_rule(path)
+        with pytest.raises(ValueError, match=match):
+            harness["check_forward_stages"](settings | {"workload": "D"})

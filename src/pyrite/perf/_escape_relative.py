@@ -468,6 +468,8 @@ def score_escape_relative(
     n, cols = outputs["escape_photons"].shape
     ids, rows, length, energy = prepare_brem_rows(segments, n, xp=np, real=np.float64)
     pieces = _MAX_PIECES * 3 * survival_order * 2 * survival_order
+    # High survival orders take a smaller photon tile so one row still fits.
+    photon_tile = min(photon_tile, max(1, _MAX_TILE_CELLS // pieces))
     max_photons = min(photon_tile, max(1, sum(energies.size for _, energies, _ in rules)))
     # Bound both table gathers and the angular contraction inputs and outputs.
     table_cells = max(
