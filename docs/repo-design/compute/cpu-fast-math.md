@@ -288,6 +288,10 @@ keeps the same source with FMA contraction. `CXR_ESCAPE_MODEL` advanced to
   13.42/13.09 s against 9.04/8.80 s (1.48x); reducer exclusive time
   7.74/7.83 s against 3.48/3.44 s. Only the CXR spectrum array changed, by
   3.3e-16 of its peak; its sum was unchanged.
+- Complete layered MoS₂/Si, same host, one process per arm of two warm
+  repeats: 48.42/50.12 s against 35.00/35.33 s (1.39x); reducer exclusive
+  time 25.58 s against 11.16 s. The CXR spectrum moved by 1.05e-16 of its
+  peak; its sum was unchanged.
 - The #1469 arms in `fast_variants.py` keep a frozen copy of the #1459
   kernel as their "prod" baseline.
 
