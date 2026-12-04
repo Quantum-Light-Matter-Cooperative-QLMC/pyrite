@@ -12,13 +12,16 @@ covered case: every composition element has a BremsLib table covering every
 row energy, so no EEDL/Bethe--Heitler fallback is reached. All elements are
 scored in one pass, so each ``(row, photon)`` transmission is evaluated once.
 
-Per-cell arithmetic follows the portable expressions operation for operation:
-the 18-node ``k/T`` interpolation with the held top node (the linear scan is
-``searchsorted(inner, k/T, side="right")``), the ``ln T`` blend, the physical
+Per-cell arithmetic follows the portable expressions: the ``k/T`` interpolation
+with the held top node, the ``ln T`` blend, the physical
 mask ``0 < k <= T``, the cm² scaling ``4 pi * (scaled * 1e-27 * Z * Z / k)``,
 the optional Ter--Mikaelian ``(k / hypot(k, gamma Ep))**2``, the layer depths
 summed in layer order, and the segment-mean transmission with its
-``d <= 1e-4`` series. Only reductions are reordered, in a fixed way:
+``d <= 1e-4`` series. The row cutoff and dielectric scale are staged once.
+Ordered bands walk their node brackets. On wide ordered spectrum grids,
+threads own disjoint photon tiles and update runs that share an interpolation
+bracket. LLVM can vectorize those independent bins with strict FP64 arithmetic.
+Each output retains a fixed accumulation order:
 
 * spectrum: each photon bin sums its rows sequentially in row order (the
   elements of one row in composition order), so the result does not depend on
@@ -35,9 +38,10 @@ from numba import njit, prange
 
 from ..._backend import REAL, xp
 
-#: Rows per tile: their node values stay cache-resident while every thread
-#: sweeps its photon bins over them.
+#: Scalar spectrum path: keep the row node values cache-resident.
 _ROW_TILE = 256
+#: Contiguous bins owned by one parallel spectrum task.
+_PHOTON_TILE = 64
 #: Rows staged per block; bounds the O(rows * elements * 36) node state.
 FUSED_ROW_BLOCK = 1 << 16
 
@@ -74,28 +78,35 @@ def _scaled_along(reduced, lower, top, values, el, r, nominal):  # pragma: no co
     return v0 + fraction * (values[el, r, lower + 1] - v0)
 
 
+@njit(cache=True, inline="always", error_model="numpy")
+def _cell_cross_section(scaled, z, k):  # pragma: no cover - numba
+    return _FOUR_PI * (scaled * _MB_CM2 * z * z / max(k, 1.0e-30))
+
+
 @njit(cache=True, inline="always")
-def _cross_section(el, r, k, reduced, rows, table):  # pragma: no cover - numba
+def _suppression(k, scale, plasma_eV):  # pragma: no cover - numba
+    if plasma_eV > 0.0:
+        ratio = k / np.hypot(k, scale)
+        return ratio * ratio
+    return 1.0
+
+
+@njit(cache=True, inline="always")
+def _cross_section(el, r, k, reduced, rows, table, lower):  # pragma: no cover - numba
     """Portable ``4 pi d2sigma/(dk dOmega)`` [cm²/eV/sr] of element ``el``, row ``r``.
 
     Both incident-energy rows share the ``k/T`` node bracket; only the held
     top node differs between them.
 
-    Validation: bremslib-angular-model, dielectric-suppression
+    Validation: bremslib-angular-model
     """
-    T_keV, fraction, top_lo, top_hi, lower_values, upper_values, _, _ = rows
-    nominal, Z, plasma_eV = table
+    _, fraction, top_lo, top_hi, lower_values, upper_values, _, _, _ = rows
+    nominal, Z, _ = table
     grid = nominal[el]
-    lower = _lower_node(reduced, grid)
     lo = _scaled_along(reduced, lower, top_lo[el, r], lower_values, el, r, grid)
     hi = _scaled_along(reduced, lower, top_hi[el, r], upper_values, el, r, grid)
     scaled = lo + fraction[el, r] * (hi - lo)
-    dsig = _FOUR_PI * (scaled * _MB_CM2 * Z[el] * Z[el] / max(k, 1.0e-30))
-    if plasma_eV > 0.0:
-        scale = (1.0 + T_keV[r] * 1e3 / _ELECTRON_REST_EV) * plasma_eV
-        ratio = k / np.hypot(k, scale)
-        dsig = dsig * (ratio * ratio)
-    return dsig
+    return _cell_cross_section(scaled, Z[el], k)
 
 
 @njit(cache=True, inline="always")
@@ -123,15 +134,17 @@ def _transmission(r, e, rows, layer_mu):  # pragma: no cover - numba
 @njit(cache=True, inline="always")
 def _reduced(r, k, rows):  # pragma: no cover - numba
     """``k/T`` of row ``r``, or ``-1`` outside the physical ``0 < k <= T``."""
-    reduced = k / max(rows[0][r] * 1.0e3, 1.0e-30)
-    if k > 0.0 and reduced <= 1.0:
-        return reduced
+    cutoff = rows[0][r]
+    if 0.0 < k <= cutoff:
+        return k / cutoff
     return -1.0
 
 
 @njit(parallel=True, cache=True)
 def _spectrum_tile(rows, weight, first, stop, E_grid, layer_mu, table, out):  # pragma: no cover
     n_el = weight.shape[0]
+    scale_eV = rows[8]
+    nominal, _, plasma_eV = table
     for e in prange(E_grid.shape[0]):
         k = E_grid[e]
         acc = out[e]
@@ -140,42 +153,147 @@ def _spectrum_tile(rows, weight, first, stop, E_grid, layer_mu, table, out):  # 
             if reduced < 0.0:
                 continue
             transmission = _transmission(r, e, rows, layer_mu)
+            suppression = _suppression(k, scale_eV[r], plasma_eV)
             for el in range(n_el):
-                dsig = _cross_section(el, r, k, reduced, rows, table)
-                acc += weight[el, r] * (dsig * transmission)
+                lower = _lower_node(reduced, nominal[el])
+                dsig = _cross_section(el, r, k, reduced, rows, table, lower)
+                acc += weight[el, r] * ((dsig * suppression) * transmission)
         out[e] = acc
 
 
 @njit(parallel=True, cache=True)
-def _band_rows(rows, weight, band_q, E_grid, layer_mu, table, out):  # pragma: no cover
+def _band_rows(
+    rows, weight, band_q, E_grid, layer_mu, table, out, ordered, first
+):  # pragma: no cover
     n_el = weight.shape[0]
+    scale_eV = rows[8]
+    nominal, _, plasma_eV = table
     for r in prange(weight.shape[1]):
         acc = np.zeros(n_el)
-        for e in range(E_grid.shape[0]):
+        hints = np.zeros(n_el, dtype=np.int64)
+        stop = np.searchsorted(E_grid, rows[0][r], side="right") if ordered else E_grid.size
+        for e in range(first, stop):
             k = E_grid[e]
             reduced = _reduced(r, k, rows)
             if reduced < 0.0:
                 continue
             transmission = _transmission(r, e, rows, layer_mu)
+            suppression = _suppression(k, scale_eV[r], plasma_eV)
             for el in range(n_el):
-                dsig = _cross_section(el, r, k, reduced, rows, table)
-                acc[el] += dsig * transmission * band_q[e]
+                grid = nominal[el]
+                if ordered:
+                    lower = hints[el]
+                    while lower < grid.size - 2 and grid[lower + 1] <= reduced:
+                        lower += 1
+                    hints[el] = lower
+                else:
+                    lower = _lower_node(reduced, grid)
+                dsig = _cross_section(el, r, k, reduced, rows, table, lower)
+                acc[el] += (dsig * suppression) * transmission * band_q[e]
         total = out[r]
         for el in range(n_el):
             total += weight[el, r] * acc[el]
         out[r] = total
 
 
+@njit(cache=True, inline="always", error_model="numpy")
+def _run_end(E, first, stop, cutoff, node):  # pragma: no cover - numba
+    """First photon whose divided reduced energy reaches the next node."""
+    while first < stop:
+        mid = (first + stop) // 2
+        if E[mid] / cutoff < node:
+            first = mid + 1
+        else:
+            stop = mid
+    return first
+
+
+@njit(cache=True, error_model="numpy")
+def _add_photon_run(E, cutoff, transmission, suppression, params, weight, out):  # pragma: no cover
+    """Update independent bins of one row and element in strict FP64."""
+    x0, width_lo, width_hi, lo, lo_delta, hi, hi_delta, blend, z = params
+    # The slice gives LLVM a zero-based loop with contiguous loads and stores.
+    for e in range(E.size):
+        k = E[e]
+        dx = k / cutoff - x0
+        fa = min(1.0, max(0.0, dx / width_lo))
+        fb = min(1.0, max(0.0, dx / width_hi))
+        a = lo + fa * lo_delta
+        b = hi + fb * hi_delta
+        scaled = a + blend * (b - a)
+        dsig = _cell_cross_section(scaled, z, k)
+        out[e] += weight * ((dsig * suppression[e]) * transmission[e])
+
+
+@njit(parallel=True, cache=True, error_model="numpy")
+def _spectrum_photon_tiles(rows, weight, E, layer_mu, table, positive, out):  # pragma: no cover
+    cutoffs, blend, top_lo, top_hi, lower, upper, _, _, scale_eV = rows
+    nominal, Z, plasma_eV = table
+    n_tiles = (E.size - positive + _PHOTON_TILE - 1) // _PHOTON_TILE
+    for tile in prange(n_tiles):
+        first = positive + tile * _PHOTON_TILE
+        stop = min(first + _PHOTON_TILE, E.size)
+        photons = E[first:stop]
+        partial = out[first:stop]
+        transmission = np.empty(_PHOTON_TILE)
+        suppression = np.empty(_PHOTON_TILE)
+        for r in range(cutoffs.size):
+            cutoff = cutoffs[r]
+            if photons[0] > cutoff:
+                continue
+            end = photons.size
+            if photons[-1] > cutoff:
+                end = np.searchsorted(photons, cutoff, side="right")
+            for e in range(end):
+                transmission[e] = _transmission(r, first + e, rows, layer_mu)
+                suppression[e] = _suppression(photons[e], scale_eV[r], plasma_eV)
+            for el in range(weight.shape[0]):
+                grid = nominal[el]
+                start = 0
+                bracket = _lower_node(photons[0] / cutoff, grid)
+                while start < end:
+                    if bracket == grid.size - 2:
+                        next_e = end
+                        x_lo = top_lo[el, r]
+                        x_hi = top_hi[el, r]
+                    else:
+                        x_lo = x_hi = grid[bracket + 1]
+                        next_e = _run_end(photons, start + 1, end, cutoff, x_lo)
+                    x0 = grid[bracket]
+                    lo = lower[el, r, bracket]
+                    hi = upper[el, r, bracket]
+                    params = (
+                        x0,
+                        x_lo - x0,
+                        x_hi - x0,
+                        lo,
+                        lower[el, r, bracket + 1] - lo,
+                        hi,
+                        upper[el, r, bracket + 1] - hi,
+                        blend[el, r],
+                        Z[el],
+                    )
+                    run = slice(start, next_e)
+                    _add_photon_run(
+                        photons[run], cutoff, transmission[run], suppression[run],
+                        params, weight[el, r], partial[run],
+                    )  # fmt: skip
+                    start = next_e
+                    if start < end:
+                        bracket = _lower_node(photons[start] / cutoff, grid)
+
+
 def _f64(a):
     return np.ascontiguousarray(a, dtype=np.float64)
 
 
-def _staged_rows(staged_tables, T_keV, cos_theta, path_start, path_end, n_layers):
+def _staged_rows(staged_tables, T_keV, cos_theta, path_start, path_end, n_layers, plasma_eV):
     from .brem_bremslib import bremslib_segment_state
 
     states = [bremslib_segment_state(staged, T_keV, cos_theta) for staged in staged_tables]
+    T_eV = _f64(T_keV) * 1e3
     return (
-        _f64(T_keV),
+        np.maximum(T_eV, 1e-30),
         _f64([state.energy_fraction for state in states]),
         _f64(
             [s.top_reduced_energy[x.lower_row] for s, x in zip(staged_tables, states, strict=True)]
@@ -190,6 +308,7 @@ def _staged_rows(staged_tables, T_keV, cos_theta, path_start, path_end, n_layers
         _f64([state.upper_values for state in states]),
         _f64(np.reshape(path_start, (-1, n_layers))),
         _f64(np.reshape(path_end, (-1, n_layers))),
+        (1.0 + T_eV / _ELECTRON_REST_EV) * plasma_eV,
     )
 
 
@@ -234,17 +353,22 @@ def accumulate_bremslib_fused(
         float(plasma_eV),
     )
     q = None if band_weights is None else _f64(band_weights)
+    ordered = bool(np.all(E[1:] >= E[:-1]))
+    positive = int(np.searchsorted(E, 0.0, side="right")) if ordered else 0
     for first in range(0, n_rows, FUSED_ROW_BLOCK):
         block = slice(first, min(first + FUSED_ROW_BLOCK, n_rows))
         rows = _staged_rows(
             staged_tables, T_keV[block], cos_theta[block], path_start[block], path_end[block],
-            mu.shape[0],
+            mu.shape[0], plasma_eV,
         )  # fmt: skip
         weight = _f64([w[block] for w in row_weights])
         if q is not None:
             partial = _f64(out[block])
-            _band_rows(rows, weight, q, E, mu, table, partial)
+            _band_rows(rows, weight, q, E, mu, table, partial, ordered, positive)
             out[block] = partial
+            continue
+        if ordered and E.size - positive >= 2 * _PHOTON_TILE:
+            _spectrum_photon_tiles(rows, weight, E, mu, table, positive, out)
             continue
         for tile in range(0, weight.shape[1], _ROW_TILE):
             stop = min(tile + _ROW_TILE, weight.shape[1])
