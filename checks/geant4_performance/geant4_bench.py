@@ -201,7 +201,7 @@ def main():
     scene = next(s for s in spec["scenes"] if s["id"] == args.scene)
     controls = numerical_controls(args, scene["energy_keV"])
     absorbing = args.tally == "absorbing"
-    cone = spec["absorbing_cone"] if absorbing else spec["cone"]
+    cone = json.loads((HERE / "absorbing-cone.json").read_text()) if absorbing else spec["cone"]
     work = args.output.with_suffix("")
     work.mkdir(parents=True, exist_ok=False)
     cmd = [

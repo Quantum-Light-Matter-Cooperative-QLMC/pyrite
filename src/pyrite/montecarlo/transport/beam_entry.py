@@ -276,6 +276,22 @@ def resolve_bunch_times(t0_ang, clock, record, pos, E_keV, *, gdf_t0=None, launc
 #: bandwidth bounds can use; the clipped mass is ``2 Phi(-6) ~ 2e-9``.
 ENERGY_SPREAD_CLAMP_SIGMA = 6.0
 
+#: Table-range generation of an analytic beam with energy spread (#1461): the
+#: shell, radiative and LUT tables span up to :func:`upper_beam_energy_keV`, not
+#: the largest energy the population drew. Spread-free and GDF beams keep their
+#: tables and their case identity.
+BEAM_ENERGY_TABLE_MODEL = "clamped-spread-bound-v1"
+
+
+def beam_table_markers(case) -> dict[str, str]:
+    """``{"beam_energy_table_model": ...}`` for an analytic spread beam, else ``{}``.
+
+    Validation: beam-energy-spread-injection
+    """
+    if case.get("energy_spread_frac") and case.get("gdf_source") is None:
+        return {"beam_energy_table_model": BEAM_ENERGY_TABLE_MODEL}
+    return {}
+
 
 def upper_beam_energy_keV(E0_keV, energy_spread_frac=None):
     """Largest incident kinetic energy :func:`initial_energies_keV` can draw, keV.
@@ -344,14 +360,26 @@ def check_electron_block(start, cascade_or_geometry, beam_inputs):
         )
 
 
-def table_energy_range(E_cut_by_electrons, E_keV, override=None):
+def table_energy_range(E_cut_by_electrons, E_keV, override=None, *, upper_keV=None):
     """``(lo, hi)`` keV range the shell, radiative and LUT tables are built over.
 
-    Defaults to this call's ``(min cutoff, max initial energy)``. A block passes
-    its population's range so its tables -- and their floating-point
+    Defaults to this call's ``(min cutoff, max initial energy)``. A
+    beam-sampled population passes ``upper_keV`` =
+    :func:`upper_beam_energy_keV`, the strict bound of its clamped energy
+    spread, as ``hi`` (#1461). The tables then depend on the beam, not on
+    which draws a population of ``N`` electrons realized, so an adaptive
+    case's realized prefix needs no energy-range replay. A monoenergetic beam's
+    bound is its energy, so its tables are unchanged. A block passes its
+    population's range so its tables -- and their floating-point
     interpolation -- are exactly those of the single ``[0, N)`` call.
+
+    Validation: beam-energy-spread-injection
     """
     lo, hi = float(np.min(E_cut_by_electrons)), float(np.max(E_keV))
+    if upper_keV is not None:
+        if float(upper_keV) < hi:
+            raise ValueError("upper_keV must bound every initial energy")
+        hi = float(upper_keV)
     if override is None:
         return lo, hi
     range_lo, range_hi = (float(v) for v in override)

@@ -20,7 +20,7 @@ only if they leave the 10 × 10 mm slab through any face without interacting.
 The reported yield is integrated over the cone, in photons per primary.
 Dividing it by the cone solid angle, 2π(1 − cos 3°) ≈ 0.008611 sr, gives
 the cone-average density in photons per primary per sr.
-The target is 5% RSE for both engines (`scenes.json` `absorbing_cone`). The
+The target is 5% RSE for both engines (`absorbing-cone.json`). The
 owner moved the cone from 90° on 2026-12-01: 90° grazes the slab plane, where
 only 5–75% of in-cone photons escape (5% for W 1 MeV) and forward-peaked
 bremsstrahlung is near its minimum. A Geant4 pilot predicted 1.3–5 h per

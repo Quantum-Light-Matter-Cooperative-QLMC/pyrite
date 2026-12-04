@@ -171,15 +171,14 @@ def test_spread_cascade_blocks_match_with_population_range(split):
 
     Blocks get the population table range, as the block driver passes it.
     """
-    from pyrite.montecarlo.transport.beam_entry import initial_energies_keV
+    from pyrite.montecarlo.transport.beam_entry import upper_beam_energy_keV
 
     n, spread, seed = 12, 0.08, 11
     cuts = np.where(np.arange(n) % 3 == 0, 3.0, 2.0)
     common = dict(E0=30.0, threshold=1000.0, energy_spread_frac=spread, seed=seed)
     whole = _run(Ne=n, E_cut_by_electrons=cuts, **common)
     assert np.any(np.asarray(whole["generation"]) >= 2)
-    energies = initial_energies_keV(30.0, n, seed, spread)
-    population = (float(cuts.min()), float(energies.max()))
+    population = (float(cuts.min()), upper_beam_energy_keV(30.0, spread))
     parts, start = [], 0
     for size in split:
         parts.append(

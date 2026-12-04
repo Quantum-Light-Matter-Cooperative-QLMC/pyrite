@@ -35,11 +35,7 @@ from typing import Any
 import numpy as np
 
 from ..._backend import BACKEND
-from ..transport.beam_entry import (
-    bunch_front_delay_ang,
-    face_arrival_delay_ang,
-    initial_energies_keV,
-)
+from ..transport.beam_entry import bunch_front_delay_ang, face_arrival_delay_ang
 from ..transport.beam_prefetch import BeamEntryPrefetch
 from ..transport.kinematics import _sample_bunch_offsets
 from .case_tables import _case_radiative_kwargs
@@ -429,7 +425,8 @@ def transport_monitored_blocks(
     With ``recheck`` (realized-range replay) the run covers all of
     ``[0, limit)`` and the rule is applied at ``limit`` only. With
     ``consume`` each kept chunk is streamed and only the additive counts are
-    returned, as in :func:`transport_electron_blocks`.
+    returned, as in :func:`transport_electron_blocks`. A ``consume`` with a
+    ``chunk_bound(start)`` method (> ``start``) caps each chunk's end there.
 
     ``recovery`` (optional, :class:`.recovery.ResidentBlockRecovery`) runs
     each chunk and the join, so a resident allocator OOM moves the kept chunks
@@ -467,7 +464,7 @@ def transport_monitored_blocks(
         return counts
     while start < limit:
         point = monitor.next_point()
-        stop = plan.next_stop(start, point, limit)
+        stop = _chunk_stop(plan, consume, start, point, limit)
         if consume is None:
             admission.check(blocks, start)
         block = simulate(start, stop)
@@ -515,6 +512,13 @@ def transport_monitored_blocks(
     )
 
 
+def _chunk_stop(plan, consume, start, point, limit):
+    """The plan's chunk end, capped by a sink scoring in fixed-route blocks (#1461)."""
+    stop = plan.next_stop(start, point, limit)
+    bound = getattr(consume, "chunk_bound", None)
+    return stop if bound is None else min(stop, bound(start))
+
+
 class _TrackBudget:
     """Run-wide secondary-track budget over committed primary blocks (#923).
 
@@ -538,39 +542,20 @@ class _TrackBudget:
         return consume_block
 
 
-_ENERGY_SCAN_CHUNK = 1 << 20
-
-
 def _prefix_max_energy(E0_keV, seed, beam_kw):
-    """``max_energy(n)``: the largest incident energy of electrons ``[0, n)``.
+    """``max_energy(n)``: the table ``hi`` [keV] of electrons ``[0, n)``.
 
-    Energies are counter-addressed, so scanning chunks reproduces the dense
-    ``initial_energies_keV(.., n_electrons)`` values bit for bit while the
-    host holds one chunk, not a ``max_histories`` array (#1452). A monoenergetic
-    beam needs no draws. Chunk maxima are cached across the replay calls.
+    The beam's strict upper bound :func:`.beam_entry.upper_beam_energy_keV`
+    for every ``n`` (#1461), as a single beam-sampled call takes it: the
+    tables do not depend on which energies a prefix realized, so an adaptive
+    stop needs no energy-range replay for the beam. ``seed`` is unused, kept
+    for the replay hook's signature.
     """
-    spread = beam_kw.get("energy_spread_frac")
-    if not spread:
-        return lambda n: float(E0_keV)
-    chunk_max: dict[int, float] = {}
+    from ..transport.beam_entry import upper_beam_energy_keV
 
-    def block_max(start, stop):
-        return float(np.max(initial_energies_keV(E0_keV, stop - start, seed, spread, start=start)))
-
-    def max_energy(n):
-        best, start = -np.inf, 0
-        while start < n:
-            stop = min(start + _ENERGY_SCAN_CHUNK, n)
-            if stop - start == _ENERGY_SCAN_CHUNK:
-                if start not in chunk_max:
-                    chunk_max[start] = block_max(start, stop)
-                best = max(best, chunk_max[start])
-            else:
-                best = max(best, block_max(start, stop))
-            start = stop
-        return best
-
-    return max_energy
+    del seed
+    upper = upper_beam_energy_keV(E0_keV, beam_kw.get("energy_spread_frac"))
+    return lambda n: upper
 
 
 def transport_case_blocks(

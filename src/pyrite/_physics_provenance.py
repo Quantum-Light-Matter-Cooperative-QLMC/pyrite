@@ -137,6 +137,9 @@ def resolved_physics_view(
     )
     markers.update(_bin_reduction_markers(resolved))
     markers.update(cone_split_mosaic_markers(resolved))
+    from .montecarlo.transport.beam_entry import beam_table_markers
+
+    markers.update(beam_table_markers(resolved))  # #1461
     markers.update(
         _brem_band_reduction_markers(
             resolved.get("adaptive_precision"), selections["emission.continuum"]

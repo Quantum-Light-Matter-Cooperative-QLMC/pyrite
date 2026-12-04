@@ -10,7 +10,7 @@
   "dataset/hopg/30keV-fixed-n-eedl/parameter_sha256": "97c2d50a7d33b93467840e3dd0049bc1118860fb060d5da4e6812ed7fb730161",
   "dataset/hopg/default-no-deflection-no-straggling/parameter_sha256": "aa33966c1134ba8a2c72a5376586d931d4f8b49c6b1c818b10de9149caeea7d3",
   "dataset/hopg/default/parameter_sha256": "ff2fb16f83af5536951d5258aab9b186c88c1ea054f02d77bfe20dbb63ade130",
-  "dataset/hopg/hopg_emittance_demo/parameter_sha256": "addfd6333934d52cd4c428658d7f6e4e4d82b7c7f9958e9da4a0d72fa5ff19cb",
+  "dataset/hopg/hopg_emittance_demo/parameter_sha256": "47d0016af2d869e1077ca3f48c80689501e0c93939e2a950444e3c21f8ca1c9e",
   "dataset/hopg/hopg_hbn_compressed_microbunch/parameter_sha256": "08a48798491dba56a8082e4f1f62051ff0ed5376b4e18846b5e2b4e91b028f68",
   "dataset/hopg/hopg_hbn_gaussian_200fs/parameter_sha256": "f7701bbedcd40885796f8cd7566e2e3c8eb5456da30db4fc5e44da38a7fe3296",
   "dataset/hopg/hopg_hbn_microtrain_200fs/parameter_sha256": "b2bb4295d4bb80695f6d9cdce74c4b030ab6e5a5948c2560f14d7cafea515b4b",

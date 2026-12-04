@@ -122,14 +122,14 @@ def _assert_monitor_saw_the_fixed_run(case, settings, transport, stats, n):
 
 @pytest.mark.parametrize("spread", [None, 0.08])
 def test_converged_shell_cascade_stop_is_the_fixed_run(monkeypatch, spread):
-    """A converged stop before the maximum, with and without the energy-range replay."""
+    """A converged stop before the maximum, with and without beam energy spread."""
     case = _cascade_case(coupled=False, Ne=4, Ne_brem=4, threshold=1000.0, seed=17, spread=spread)
     set_chunk_floor(monkeypatch, 3)
     settings = _mirrored(0.5, 6, 30, **BAND, **_RULE_ONLY)
     result, stats = _adaptive(case, settings)
     n = stats["realized_electrons"]
     assert stats["stop_reason"] == "converged" and 6 <= n < 30, stats["stop_reason"]
-    assert stats["replayed_transport"] is (spread is not None)
+    assert stats["replayed_transport"] is False
     transport, reference = _fixed(case, n)
     assert _launched(transport) > 0
     _assert_matches(result, reference)

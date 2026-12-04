@@ -172,7 +172,7 @@ def test_realized_pair_matches_fixed_transport_and_spectra(spread, core):
     case = {
         **_case(energy_spread_frac=spread, bunch_length_fs=5.0),
         # Seed 8 puts the maximum initial energy at electron 106, outside
-        # the realized 80-electron population, forcing table-range replay.
+        # the realized 80-electron population (a replay before #1461).
         "seed": 8 if spread is not None else 1,
         "E_cut_lines_keV": 29.0,
         "E_cut_brem_keV": 1.0,
@@ -198,7 +198,9 @@ def test_realized_pair_matches_fixed_transport_and_spectra(spread, core):
     n, nb = record["realized_electrons"], record["realized_electrons_brem"]
     assert nb < n
     assert record["stop_reason"] == "converged"
-    assert record["replayed_transport"] is (spread is not None)
+    # The tables span the beam's clamped-spread bound, so the realized prefix
+    # needs no table-range replay even when its own maximum falls short (#1461).
+    assert record["replayed_transport"] is False
     for name, count in (("cxr", n), ("brem", nb)):
         status = record["statistics"][name]
         assert status["n_electrons"] == count

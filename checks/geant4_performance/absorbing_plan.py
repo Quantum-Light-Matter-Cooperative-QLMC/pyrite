@@ -92,6 +92,7 @@ def main():
     if not math.isfinite(args.variance_margin) or args.variance_margin < 1:
         parser.error("--variance-margin must be finite and at least 1")
     spec = json.loads((HERE / "scenes.json").read_text())
+    spec["absorbing_cone"] = json.loads((HERE / "absorbing-cone.json").read_text())
     plan = make_plan(args.pilots, spec, args.variance_margin)
     args.output.write_text(json.dumps(plan, indent=2, allow_nan=False) + "\n")
 

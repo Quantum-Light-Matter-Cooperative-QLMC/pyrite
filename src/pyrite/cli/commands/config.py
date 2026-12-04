@@ -212,6 +212,7 @@ def paths_command(json_output: bool) -> None:
         "viewer-renders",
         "zhai_reproduction",
         "line-grid-spill",
+        "adaptive-pairs",
     ):
         add(f"cache.{name}", cache_dir() / name, paths["cache_dir"]["source"])
     user = _config.resolve("catalog.user")

@@ -187,7 +187,13 @@ def test_adaptive_fiber_restart_matches_uninterrupted_spectra(
     case = dict(_lower(histories=12))
     case["line_grid_policy"]["bandwidth"]["truncation_limit"] = 0.01
     if interrupted_phase == "energy-range replay":
+        from pyrite.montecarlo.transport.beam_entry import upper_beam_energy_keV
+
         case.update(energy_spread_frac=0.001, seed=8, Ne=120, Ne_brem=120)
+        # A prefix-dependent table range, as uneven cutoffs give; a spread beam
+        # alone spans its clamped bound and no longer replays (#1461).
+        bound = upper_beam_energy_keV(case["E0_keV"], 0.001)
+        monkeypatch.setattr(bt, "_prefix_max_energy", lambda *_: lambda n: bound + 1e-9 * n)
     settings = replace(_settings(), target_rse=1.0, min_histories=8, max_histories=12)
     if interrupted_phase == "energy-range replay":
         settings = replace(settings, max_histories=120)
@@ -236,7 +242,10 @@ def test_adaptive_fiber_restart_matches_uninterrupted_spectra(
     assert out["n_segments"] == reference["n_segments"]
     assert out["_streamed_line_grid_pass"]["pilot_certified"]
     assert out["_streamed_line_grid_pass"]["line_population_bytes"] == 0
-    assert out["_adaptive_route"] == reference["_adaptive_route"]
+    # Block restart keeps the measure route: the #1461 pair memo is off.
+    route = dict(out["_adaptive_route"])
+    assert route.pop("pair_memo") == "off"
+    assert route == {k: v for k, v in reference["_adaptive_route"].items() if k != "pair_memo"}
     if interrupted_phase == "spacing refinement":
         record = out["_streamed_line_grid_pass"]
         assert record["spacing_evidence_mode"] == "bounded-bracket"

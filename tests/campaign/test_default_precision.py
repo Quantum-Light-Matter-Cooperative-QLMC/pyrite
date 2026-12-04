@@ -156,3 +156,28 @@ def test_cascades_run_the_default_policy(cascade):
         DEFAULT_PRECISION,
         "default",
     )
+
+
+def test_spread_beam_table_generation_rekeys_the_dataset(monkeypatch):
+    """Resume is gated by the dataset digest, so the #1461 table range must move it."""
+    from pyrite.campaign import profiles
+
+    sweep = material_sweep(
+        "hopg",
+        n_families=2,
+        energy_keV=[30.0],
+        thickness_ang=[5000.0],
+        tilt_deg=[15.0],
+        tilt_azim_deg=[180.0],
+    )
+    spread = replace(sweep, beam=replace(sweep.beam, energy_spread_frac=0.01))
+    settings = default_settings()
+    marker = "beam_energy_table_model"
+    assert marker not in dataset_identity("hopg", settings, sweep)["resolved_parameters"]
+    current = dataset_identity("hopg", settings, spread)
+    assert current["resolved_parameters"][marker] == "clamped-spread-bound-v1"
+    (case, *_) = build_configured_cases(spread, settings)
+    assert profiles.beam_table_markers(case) == {marker: "clamped-spread-bound-v1"}
+    monkeypatch.setattr(profiles, "beam_table_markers", lambda case: {})
+    old = dataset_identity("hopg", settings, spread)
+    assert old["parameter_sha256"] != current["parameter_sha256"]
