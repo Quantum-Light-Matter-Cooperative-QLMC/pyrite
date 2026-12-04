@@ -150,3 +150,14 @@ The error falls toward zero with `order` in every case, with no plateau that wou
 The implementation matches the independent derivation term by term: electron-frame cone integral with segment-mean survival, three-region split, Gauss arc means on symmetric cut arcs and uniform means on full rings, Lagrange interpolation with the cut-ring coordinate being the exact inverse of the cosine node map, product weights on the C panels, partition of unity giving $D=C$ at $\mu=0$, and box escape pieces identical to `segment-escape-average` for one homogeneous layer. No divergent factor, sign, unit or convention was found. The independent brute-force oracle converges to the code's result as `order` grows, algebraically when face switches cross the cone.
 
 **Verdict:** `rederived` (fresh context, 2026-12-04). Not `signed-off`; that transition is reserved for a human.
+
+## Changes after verification
+
+Implementer note, 2026-12-04; not part of the fresh-context verification above, whose implementation comparison describes the earlier CPU code.
+
+- `score_escape_relative` now runs on CPU or FP64 CUDA through `_relative_tiles`, `_accumulate_relative_tile` and `_relative_yield`. Adjacent bins share packed photon tiles (`_relative_photon_packets`).
+- Ring regions with zero width for every row of a tile are dropped from the survival directions and the angular basis.
+- `_arc_survival` sums padded exit pieces (`_stage_arc_geometry`) in place of the scatter-add, and one segment state per element holds all active basis columns.
+- The photon tile shrinks when one row would exceed the cell budget.
+
+The equation is intended to be unchanged. The rewritten comparison rows have not been rechecked in a fresh context.

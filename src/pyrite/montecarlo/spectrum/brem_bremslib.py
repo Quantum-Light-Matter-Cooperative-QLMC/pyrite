@@ -203,6 +203,20 @@ def _integrated_bremslib_segment_state(staged, T_keV, solid_angle_weights):
     """Contract the linear angular basis at each incident bracket before energy evaluation."""
     xp, _ = _table_namespace(staged)
     T, available, row, fraction = _incident_bracket(staged, T_keV)
+    if solid_angle_weights.ndim == 3:
+        n_rows, n_basis, n_knots = solid_angle_weights.shape
+        if (n_rows, n_knots) != (T.size, staged.theta_rad.size):
+            raise ValueError("one solid-angle weight is required per row, basis and angular knot")
+        lower = xp.einsum("rba,rak->rbk", solid_angle_weights, staged.scaled_ddcs_mb_sr[row])
+        upper = xp.einsum("rba,rak->rbk", solid_angle_weights, staged.scaled_ddcs_mb_sr[row + 1])
+        return _BremsLibSegmentState(
+            xp.repeat(T, n_basis),
+            xp.repeat(available, n_basis),
+            xp.repeat(row, n_basis),
+            xp.repeat(fraction, n_basis),
+            lower.reshape(n_rows * n_basis, lower.shape[-1]),
+            upper.reshape(n_rows * n_basis, upper.shape[-1]),
+        )
     if solid_angle_weights.shape != (T.size, staged.theta_rad.size):
         raise ValueError("one solid-angle weight is required per row and angular knot")
     lower = xp.einsum("ra,rak->rk", solid_angle_weights, staged.scaled_ddcs_mb_sr[row])
@@ -412,6 +426,8 @@ def dielectric_scoring_plasma(plasma_eV, cross_section_model) -> float:
 def dielectric_scoring_factor(T_keV, photon_eV, plasma_eV, *, array_module=None):
     """Ter--Mikaelian ``k**2/(k**2 + (gamma*Ep)**2)`` on a (segment, photon) grid.
 
+    ``photon_eV`` is a shared ``(NE,)`` grid or one ``(Nsegment, NE)`` row per segment.
+
     The factor is isotropic at fixed ``(T, k)``, so it scales the DDCS without
     changing its conditional angular shape. Backend twin of
     ``spectrum.dielectric_suppression.ter_mikaelian_factor``.
@@ -420,7 +436,8 @@ def dielectric_scoring_factor(T_keV, photon_eV, plasma_eV, *, array_module=None)
     """
     module = xp if array_module is None else array_module
     scale = (1.0 + T_keV[:, None] * 1e3 / _ELECTRON_REST_EV) * plasma_eV
-    return module.square(photon_eV[None, :] / module.hypot(photon_eV[None, :], scale))
+    photon = photon_eV if photon_eV.ndim == 2 else photon_eV[None, :]
+    return module.square(photon / module.hypot(photon, scale))
 
 
 def resolve_auto_model(segments, comp, bremslib_tables):

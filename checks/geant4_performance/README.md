@@ -606,8 +606,31 @@ order. The nodes use the cosine coordinate on cut rings to regularize their
 tangency edges. With zero attenuation the result equals C. Exit-face switches
 put kinks in survival, so the interpolant converges algebraically: on the
 synthetic W face test, order 16 agrees with 32-order lab rays within 6e-4.
-This route runs on the CPU under every backend, like electron-relative C, and
-needs no escape angle tile.
+This route needs no escape angle tile. On FP64 CUDA, the host prepares the
+angular basis, exit paths and attenuation coefficients. Scoring retains the
+BremsLib tables, row contractions and ordered primary reduction on device,
+with one score readback per capture shard. Electron-relative C also
+contracts and reduces on the selected FP64 backend.
+
+Each scoring row's cross section drops to zero at its kinematic endpoint
+k = T, inside one output bin. Shared Gauss nodes integrate that jump with an
+error that does not fall with energy order. In the thin-Si 300 keV pilot,
+the final bin holds 68 separate row endpoints, and the unsplit order-8 and
+(16,16) results bracket the endpoint-split value by +0.95% and -1.94%.
+The default `--photon-endpoint row-clipped` integrates each row's endpoint bin over
+`[low, T]` on that bin's own panels clipped at T and keeps every other bin on
+the shared nodes. Output bins and indices are unchanged. It applies to the
+electron-relative C and D routes; D evaluates attenuation at each row's
+clipped nodes. On the synthetic W fixture the row-clipped energy order 4 is
+within 3e-5 of order 24, while the shared rule still differs by more than 1%
+at order 12. In job 17440, on matched thin-Si 300 keV tracks, row-clipped
+energy order 8 was within 3.2e-5 of order 16 per primary and bin. The shared
+rule still differed by 1.9% per primary and bin at order 16, and the
+row-clipped warm C+D replay was 5.3% slower. Row-clipped is the default
+whenever every requested stage uses the electron-relative frame. Lab routes
+keep the shared rule and refuse `row-clipped`. Pass `--photon-endpoint shared`
+to reproduce earlier records. Replay JSON files written before this option
+mean `shared` when reused as a forward rule.
 
 Use `--escape-angle-tile 8` to batch D across up to eight rays per packet.
 On CPU this runs a portable comparison route. On CUDA, run with
@@ -620,7 +643,8 @@ and row tile sizes. CUDA timing and parity qualification are separate from
 this accuracy study.
 
 Add `--warm-repeats 3` to time replay after one warmup, with separate capture
-read and scoring times. Replay reuses the captured trajectories for every
+read and scoring times. Set `--workload C` or `--workload D` to time just that
+arm and retain its count and energy arrays. Replay reuses the captured trajectories for every
 repeat.
 
 To time fresh transport and forward scoring together, pass a replay JSON

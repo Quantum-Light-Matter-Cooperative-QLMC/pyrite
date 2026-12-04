@@ -119,19 +119,27 @@ def spectral_bin_edges(bin_edges_eV: Sequence[float]) -> NDArray[np.float64]:
     return edges
 
 
-def _spectral_rules(edges, energy_keV, score_floor_eV, absorption_edges, order):
+def _spectral_bands(edges, energy_keV, score_floor_eV, absorption_edges):
+    """Clip each output bin to the score floor and beam energy and split it into panels.
+
+    Validation: forward-cone-row-endpoint
+    """
     floor = edges[0] if score_floor_eV is None else score_floor_eV
     if not math.isfinite(floor) or floor <= 0:
         raise ValueError("spectral replay needs a positive finite score floor")
     # Clipping the panel while retaining its original index preserves nested bins.
     bins_keV: list[float] = (edges / 1e3).tolist()
     floor_keV = float(floor) / 1e3
-    rules = []
+    bands = []
     for col, (low, high) in enumerate(zip(bins_keV[:-1], bins_keV[1:], strict=True)):
         lo, hi = max(low, floor_keV), min(high, energy_keV)
         if lo < hi:
-            rules.append((col, *band_rule(band_panels(lo, hi, absorption_edges), order)))
-    return rules
+            bands.append((col, band_panels(lo, hi, absorption_edges)))
+    return bands
+
+
+def _spectral_rules(bands, order):
+    return [(col, *band_rule(panels, order)) for col, panels in bands]
 
 
 def _score_lab_cone(score, outputs, absorbers, directions, solid_angles, rules, photon_tile):
@@ -176,6 +184,35 @@ def _admit_spectral_replay(source_frame, escape_tile, workload, escape_frame="la
     return stages
 
 
+def effective_photon_endpoint(
+    rule: str | None,
+    workload: str = "CD",
+    source_frame: str = "lab",
+    escape_frame: str = "lab",
+) -> str:
+    """Resolve the endpoint-bin photon rule for a replay request.
+
+    ``None`` selects ``"row-clipped"`` when every requested stage uses the
+    electron-relative frame, and ``"shared"`` otherwise: lab routes cannot clip.
+    """
+    stages = {"C": ("source",), "D": ("escape",), "CD": ("source", "escape")}.get(workload, ())
+    frames = {"source": source_frame, "escape": escape_frame}
+    relative = bool(stages) and all(frames[stage] == "electron-relative" for stage in stages)
+    if rule is None:
+        return "row-clipped" if relative else "shared"
+    if rule not in ("shared", "row-clipped"):
+        raise ValueError("photon endpoint rule must be 'shared' or 'row-clipped'")
+    if rule == "row-clipped" and not relative:
+        raise ValueError("row-clipped photon endpoints need electron-relative C and D routes")
+    return rule
+
+
+def _endpoint_panels(rule, bands, order):
+    from ._endpoint_rule import endpoint_panels
+
+    return endpoint_panels(bands, order) if rule == "row-clipped" and bands else None
+
+
 def replay_cone_spectrum(
     segments: Mapping[str, Any],
     *,
@@ -195,6 +232,7 @@ def replay_cone_spectrum(
     workload: Literal["C", "D", "CD"] = "CD",
     escape_angular_frame: Literal["lab", "electron-relative"] = "lab",
     survival_order: int | None = None,
+    photon_endpoint: Literal["shared", "row-clipped"] | None = None,
 ) -> dict[str, NDArray[np.float64]]:
     """Score C/D cone spectra on the same captured single-slab rows.
 
@@ -207,7 +245,13 @@ def replay_cone_spectrum(
     An escape angle tile selects bounded D batching, with fused band scoring on CUDA.
     The electron-relative D route integrates the DDCS rings exactly and
     interpolates survival through ``survival_order`` (default ``angular_order``)
-    nodes per ring region. Like electron-relative C, it runs on the CPU.
+    nodes per ring region. CUDA keeps D scoring and primary reduction on device.
+    ``photon_endpoint="row-clipped"`` integrates the bin containing each row's
+    kinematic endpoint over ``[low, T]`` on that bin's clipped panels; it needs
+    the electron-relative frame for every requested stage and is the default
+    there (see :func:`effective_photon_endpoint`). ``"shared"`` keeps one
+    node set per bin, whose error at an in-bin endpoint does not fall with
+    ``energy_order``.
     """
     from pyrite._physics_fallback import collect_physics_fallbacks
     from pyrite.montecarlo.spectrum._escape_pruning import suspend_escape_pruning
@@ -219,6 +263,9 @@ def replay_cone_spectrum(
 
     stages = _admit_spectral_replay(
         source_angular_frame, escape_angle_tile, workload, escape_angular_frame
+    )
+    endpoint_rule = effective_photon_endpoint(
+        photon_endpoint, workload, source_angular_frame, escape_angular_frame
     )
     if min(angular_order, energy_order, photon_tile, chunk) < 1:
         raise ValueError("replay orders and tile sizes must be positive")
@@ -240,7 +287,9 @@ def replay_cone_spectrum(
         for field in ("photons", "energy_eV")
     }
     absorption_edges = absorption_edges_keV(comp)
-    rules = _spectral_rules(edges, energy_keV, score_floor_eV, absorption_edges, energy_order)
+    bands = _spectral_bands(edges, energy_keV, score_floor_eV, absorption_edges)
+    rules = _spectral_rules(bands, energy_order)
+    endpoint = _endpoint_panels(endpoint_rule, bands, energy_order)
     point_score = partial(
         mc_coupled_brem_spectrum,
         segments,
@@ -261,6 +310,7 @@ def replay_cone_spectrum(
                 rules,
                 scores,
                 (angular_order, photon_tile, chunk),
+                endpoint=endpoint,
             )
             absorbers.pop("source")
         if "escape" in absorbers and escape_angular_frame == "electron-relative":
@@ -275,6 +325,7 @@ def replay_cone_spectrum(
                 rules,
                 scores,
                 (angular_order, survival_order or angular_order, photon_tile, chunk),
+                endpoint=endpoint,
             )
         if "escape" in absorbers and escape_angle_tile is not None:
             score_escape_cone(

@@ -26,6 +26,8 @@ import math
 
 import numpy as np
 
+from .._gpu_phases import phase
+from ._escape_cone import _photon_tiles
 from ._source_cone import _ring_azimuth, _ring_nodes, _ring_regions
 
 _MAX_TILE_CELLS = 1 << 20
@@ -120,7 +122,7 @@ def _region_coordinate(t, start, stop, partial):
 
 
 def _survival_nodes(tilt_cos, half_angle, order):
-    """Coarse survival directions per row as ``(region, theta, phi, weight)``.
+    """Coarse survival directions for rows with a nonempty ring region.
 
     ``phi`` is measured from the plane containing the tangent and cone axis.
     The weights average over each accepted arc.
@@ -133,9 +135,13 @@ def _survival_nodes(tilt_cos, half_angle, order):
     nodes = []
     for region, (start, stop, partial) in enumerate(regions):
         width = stop - start
+        live = np.flatnonzero(width[:, 0] > 0.0)
+        if not live.size:
+            continue
+        start, width = start[live], width[live]
         if partial:
             theta = start + width * (0.5 - 0.5 * np.cos((x + 1) * (math.pi / 2)))
-            arc = _ring_azimuth(tilt_cos2, tilt_sin, theta, math.cos(half_angle))
+            arc = _ring_azimuth(tilt_cos2[live], tilt_sin[live], theta, math.cos(half_angle))
             phi = 0.5 * arc[:, :, None] * x[None, None, :]
             weight = np.broadcast_to(0.5 * w, phi.shape)
         else:
@@ -143,7 +149,7 @@ def _survival_nodes(tilt_cos, half_angle, order):
             uniform = 2.0 * math.pi * (np.arange(2 * order) + 0.5) / (2 * order)
             phi = np.broadcast_to(uniform, theta.shape + uniform.shape)
             weight = np.full(phi.shape, 1.0 / (2 * order))
-        nodes.append((region, theta, phi, weight))
+        nodes.append((region, live, theta, phi, weight))
     return nodes
 
 
@@ -178,35 +184,57 @@ def _arc_geometry(segments, rows, axis, half_angle, order):
     r_mid = np.asarray(segments["r_mid"], dtype=np.float64)[rows]
     half = 0.5 * np.asarray(segments["L_ang"], dtype=np.float64)[rows][:, None]
     geometry = []
-    for region, theta, phi, weight in _survival_nodes(tangent @ axis, half_angle, order):
-        direction = _directions(tangent, axis, theta, phi).reshape(-1, 3)
-        owner_row = np.repeat(np.arange(rows.size), phi.shape[1] * phi.shape[2])
+    for region, live, theta, phi, weight in _survival_nodes(tangent @ axis, half_angle, order):
+        direction = _directions(tangent[live], axis, theta, phi).reshape(-1, 3)
+        owner_row = np.repeat(live, phi.shape[1] * phi.shape[2])
         pieces = _box_escape_pieces(
             segments,
             (r_mid - half * tangent)[owner_row],
             (r_mid + half * tangent)[owner_row],
             direction,
         )
-        geometry.append((region, pieces, weight))
+        geometry.append((region, live, pieces, weight))
     return geometry
 
 
-def _arc_survival(geometry, n_rows, order, mu):
-    """Arc-mean survival ``(rows, regions*order, energies)`` at the coarse nodes.
+def _stage_arc_geometry(xp, geometry):
+    """Pad each direction's ordered exit pieces for a fixed-size device reduction."""
+    staged = []
+    for _, live, (owner, fraction, start, end), weight in geometry:
+        # Owners are grouped in ascending order, with at most four pieces each.
+        counts = np.bincount(owner, minlength=weight.size)
+        slot = np.arange(owner.size) - (np.cumsum(counts) - counts)[owner]
+        padded = np.zeros((3, _MAX_PIECES, weight.size))
+        padded[:, slot, owner] = (fraction, start, end)
+        staged.append((xp.asarray(live), xp.asarray(padded), xp.asarray(weight)))
+    return staged
+
+
+def _arc_survival(xp, geometry, n_rows, order, mu):
+    """Arc-mean survival ``(rows, active_regions*order, energies)`` at the coarse nodes.
+
+    ``mu`` [1/angstrom] is shared ``(energies,)`` or per row ``(rows, energies)``.
 
     Validation: forward-cone-relative-escape
     """
     from pyrite.montecarlo.spectrum.segment_escape import mean_transmission
 
-    out = np.zeros((n_rows, 3 * order, mu.size))
-    for region, (owner, fraction, start, end), weight in geometry:
-        survival = fraction[:, None] * mean_transmission(start[:, None] * mu, end[:, None] * mu)
-        per_direction = np.zeros((weight.size, mu.size))
-        np.add.at(per_direction, owner, survival)
-        averaged = np.einsum(
-            "rmpe,rmp->rme", per_direction.reshape(weight.shape + (mu.size,)), weight
+    n_energy = mu.shape[-1]
+    out = xp.zeros((n_rows, len(geometry) * order, n_energy), dtype=xp.float64)
+    for region, (live, (fraction, start, end), weight) in enumerate(geometry):
+        coefficient = mu
+        if mu.ndim == 2:
+            # Each direction's pieces see the coefficients of its owning row.
+            per_row = mu[live].reshape((weight.shape[0],) + (1,) * (weight.ndim - 1) + (n_energy,))
+            coefficient = xp.broadcast_to(per_row, weight.shape + (n_energy,))
+            coefficient = coefficient.reshape(weight.size, n_energy)
+        survival = fraction[..., None] * mean_transmission(
+            start[..., None] * coefficient, end[..., None] * coefficient, xp=xp
         )
-        out[:, region * order : (region + 1) * order] = averaged
+        # Preserve reproducible per-direction summation without atomic scatter.
+        per_direction = survival.sum(axis=0).reshape(weight.shape + (n_energy,))
+        averaged = xp.einsum("rmpe,rmp->rme", per_direction, weight)
+        out[live, region * order : (region + 1) * order] = averaged
     return out
 
 
@@ -228,25 +256,204 @@ def _basis_weights(knots, tilt_cos, half_angle, angular_order, order):
     return out
 
 
-def score_escape_relative(
-    segments, composition, tables, cutoff_eV, axis, half_angle, rules, outputs, controls
+def _relative_photon_packets(xp, comp, rules, photon_tile):
+    """Pack adjacent bins into a shared photon tile and upload the rule once."""
+    tiles = _photon_tiles(comp, rules, photon_tile)
+    if not tiles:
+        return []
+    columns = np.concatenate([np.full(tile[0].size, col) for col, tile in tiles])
+    with phase("brems.cone_relative_d.photon_upload"):
+        fields = tuple(
+            xp.asarray(np.concatenate(parts))
+            for parts in zip(*(tile for _, tile in tiles), strict=True)
+        )
+    packets = []
+    for start in range(0, columns.size, photon_tile):
+        stop = min(start + photon_tile, columns.size)
+        bins = columns[start:stop]
+        boundaries = np.r_[0, np.flatnonzero(np.diff(bins)) + 1, bins.size]
+        spans = tuple(
+            (bins[left], slice(left, right))
+            for left, right in zip(boundaries[:-1], boundaries[1:], strict=True)
+        )
+        packets.append((spans, tuple(field[start:stop] for field in fields)))
+    return packets
+
+
+def _relative_yield(xp, comp, staged, states, survival, nodes, plasma):
+    """Column-density-weighted D yield ``(rows, energies)`` at shared or per-row nodes."""
+    from pyrite.montecarlo.spectrum.brem_bremslib import _evaluate, dielectric_scoring_factor
+
+    n_rows, n_basis, n_energy = survival.shape
+    grid = nodes[None, :] if nodes.ndim == 1 else xp.repeat(nodes, n_basis, axis=0)
+    yield_ = xp.zeros((n_rows, n_energy), dtype=xp.float64)
+    for element, _ in comp:
+        column_density, state = states[element]
+        cells = _evaluate(staged[element], state, grid)
+        if plasma:
+            cells *= dielectric_scoring_factor(
+                state.incident_energy_keV,
+                grid[0] if nodes.ndim == 1 else grid,
+                plasma,
+                array_module=xp,
+            )
+        cells = cells.reshape(survival.shape)
+        yield_ += column_density[:, None] * xp.sum(cells * survival, axis=1)
+    return yield_
+
+
+def _relative_endpoint(xp, tally, comp, staged, states, geometry, ids, clip, controls):
+    """Add each row's clipped endpoint bin with per-row attenuation and survival.
+
+    Validation: forward-cone-row-endpoint
+    """
+    from pyrite.materials.attenuation import _finite_mu_or_raise, _mu_total_inv_ang
+
+    from ._endpoint_rule import add_endpoint_moments
+
+    plasma, order, photon_tile = controls
+    count = xp.zeros(ids.size, dtype=xp.float64)
+    energy = xp.zeros_like(count)
+    for start in range(0, clip.nodes_eV.shape[1], photon_tile):
+        tile = slice(start, start + photon_tile)
+        grid, q = clip.nodes_eV[:, tile], clip.weights_eV[:, tile]
+        with phase("brems.cone_relative_d.photon_upload"):
+            flat = grid.ravel()
+            mu = _finite_mu_or_raise(_mu_total_inv_ang(comp, flat), flat, "D endpoint bin")
+            mu, nodes, q = (xp.asarray(a) for a in (mu.reshape(grid.shape), grid, q))
+        with phase("brems.cone_relative_d.survival"):
+            survival = _arc_survival(xp, geometry, ids.size, order, mu)
+        with phase("brems.cone_relative_d.score"):
+            yield_ = _relative_yield(xp, comp, staged, states, survival, nodes, plasma)
+            count += xp.sum(yield_ * q, axis=1)
+            energy += xp.sum(yield_ * (nodes * q), axis=1)
+    add_endpoint_moments(xp, tally, ids, clip, (count, energy), "brems.cone_relative_d")
+
+
+def _accumulate_relative_tile(
+    xp, tally, comp, staged, states, geometry, ids, tiles, plasma, order, clip=None
 ):
-    """Score D on the CPU in the electron frame with interpolated survival.
+    from pyrite.montecarlo.spectrum._ordered_bincount import _sum_prepared_bins
+
+    from ._endpoint_rule import shared_bin_mask
+
+    n_primaries = tally.shape[1]
+    if xp is not np:
+        gather = np.argsort(ids, kind="stable")
+        bounds = xp.asarray(
+            np.searchsorted(ids[gather], np.arange(n_primaries + 1)), dtype=xp.int64
+        )
+        gather = xp.asarray(gather, dtype=xp.int64)
+
+    for spans, (nodes, mu, count_q, energy_q) in tiles:
+        with phase("brems.cone_relative_d.survival"):
+            survival = _arc_survival(xp, geometry, ids.size, order, mu)
+        with phase("brems.cone_relative_d.score"):
+            yield_ = _relative_yield(xp, comp, staged, states, survival, nodes, plasma)
+        with phase("brems.cone_relative_d.primary_reduce"):
+            for col, sl in spans:
+                mask = shared_bin_mask(xp, clip, col)
+                for moment, quadrature in enumerate((count_q, energy_q)):
+                    values = yield_[:, sl] @ quadrature[sl]
+                    if mask is not None:
+                        values = values * mask
+                    if xp is np:
+                        tally[moment, :, col] += np.bincount(
+                            ids, weights=values, minlength=n_primaries
+                        )
+                    else:
+                        tally[moment, :, col] += _sum_prepared_bins(xp, values, gather, bounds)
+
+
+def _relative_tiles(
+    xp, tally, segments, comp, staged, rows, ids, length, energy, geometry, controls
+):
+    from pyrite.montecarlo.spectrum.brem_bremslib import _integrated_bremslib_segment_state
+
+    from ._endpoint_rule import row_endpoint_rule
+
+    axis, half_angle = geometry
+    angular_order, survival_order, row_tile, photon_tiles, plasma, endpoint = controls
+    tangent = np.asarray(segments["v_hat"], dtype=np.float64)
+    for start in range(0, rows.size, row_tile):
+        tile = slice(start, start + row_tile)
+        source = rows[tile]
+        with phase("brems.cone_relative_d.row_setup"):
+            tilt_cos = tangent[source] @ axis
+            weights = {
+                element: _basis_weights(
+                    table.table.theta_rad, tilt_cos, half_angle, angular_order, survival_order
+                )
+                for element, table in staged.items()
+            }
+            arcs = _arc_geometry(segments, source, axis, half_angle, survival_order)
+            if not arcs:
+                continue
+            active_columns = np.concatenate(
+                [region * survival_order + np.arange(survival_order) for region, *_ in arcs]
+            )
+        clip = None if endpoint is None else row_endpoint_rule(endpoint[0], 1e3 * energy[tile])
+        with phase("brems.cone_relative_d.row_upload"):
+            arc_pieces = _stage_arc_geometry(xp, arcs)
+            row_energy = xp.asarray(energy[tile])
+            row_length = xp.asarray(length[tile])
+            states = {
+                element: (
+                    density * row_length * 1e16,
+                    _integrated_bremslib_segment_state(
+                        staged[element], row_energy, xp.asarray(weights[element][:, active_columns])
+                    ),
+                )
+                for element, density in comp
+            }
+        _accumulate_relative_tile(
+            xp,
+            tally,
+            comp,
+            staged,
+            states,
+            arc_pieces,
+            ids[source],
+            photon_tiles,
+            plasma,
+            survival_order,
+            clip,
+        )
+        if clip is not None:
+            _relative_endpoint(
+                xp,
+                tally,
+                comp,
+                staged,
+                states,
+                arc_pieces,
+                ids[source],
+                clip,
+                (plasma, survival_order, endpoint[1]),
+            )
+
+
+def score_escape_relative(
+    segments,
+    composition,
+    tables,
+    cutoff_eV,
+    axis,
+    half_angle,
+    rules,
+    outputs,
+    controls,
+    *,
+    endpoint=None,
+):
+    """Score D in bounded FP64 row and photon tiles in the electron frame.
 
     Validation: forward-cone-relative-escape
     """
-    from pyrite.materials.attenuation import (
-        _finite_mu_or_raise,
-        _mu_total_inv_ang,
-        _normalize_composition,
-    )
+    from pyrite._backend import BACKEND, _to_cpu, xp
+    from pyrite.materials.attenuation import _normalize_composition
     from pyrite.montecarlo.spectrum._brem_block_setup import prepare_brem_rows
-    from pyrite.montecarlo.spectrum.brem_bremslib import (
-        _integrated_bremslib_segment_state,
-        dielectric_scoring_factor,
-        evaluate_bremslib,
-        stage_bremslib_elements,
-    )
+    from pyrite.montecarlo.spectrum.brem_bremslib import stage_bremslib_elements
     from pyrite.montecarlo.spectrum.brem_events import (
         _check_transport_partition,
         _scoring_plasma_eV,
@@ -258,55 +465,60 @@ def score_escape_relative(
     _check_transport_partition(segments, cutoff_eV, tables)
     comp = _normalize_composition(None, None, composition)
     plasma = _scoring_plasma_eV(segments, {"composition": comp})
-    ids, rows, length, energy = prepare_brem_rows(segments, segments["Ne"], xp=np, real=np.float64)
-    tangent = np.asarray(segments["v_hat"], dtype=np.float64)
-    staged, _ = stage_bremslib_elements(comp, tables, energy, strict=bool(plasma), array_module=np)
-    n_basis = 3 * survival_order
+    n, cols = outputs["escape_photons"].shape
+    ids, rows, length, energy = prepare_brem_rows(segments, n, xp=np, real=np.float64)
     pieces = _MAX_PIECES * 3 * survival_order * 2 * survival_order
-    largest = max(int(np.prod(table.scaled_ddcs_mb_sr.shape[1:])) for table in staged.values())
-    # Each basis state gathers the incident-row DDCS tables in turn, as C does.
-    row_tile = max(1, min(chunk, _MAX_TILE_CELLS // max(largest, pieces * photon_tile)))
-    for start in range(0, rows.size, row_tile):
-        tile = slice(start, start + row_tile)
-        source = rows[tile]
-        tilt_cos = tangent[source] @ axis
-        weights = {
-            element: _basis_weights(
-                staged[element].theta_rad, tilt_cos, half_angle, angular_order, survival_order
-            )
-            for element, _ in comp
-        }
-        geometry = _arc_geometry(segments, source, axis, half_angle, survival_order)
-        # Ring regions absent from the whole tile carry no weight.
-        states = {
-            element: [
-                (m, _integrated_bremslib_segment_state(staged[element], energy[tile], basis))
-                for m in range(n_basis)
-                if np.any(basis := weights[element][:, m])
-            ]
-            for element, _ in comp
-        }
-        for col, energies, quadrature in rules:
-            for first in range(0, energies.size, photon_tile):
-                sl = slice(first, first + photon_tile)
-                nodes = energies[sl]
-                mu = _finite_mu_or_raise(_mu_total_inv_ang(comp, nodes), nodes, "D relative cone")
-                survival = _arc_survival(geometry, source.size, survival_order, mu)
-                yield_ = np.zeros((source.size, nodes.size))
-                for element, density in comp:
-                    table = staged[element]
-                    # Number density [1/angstrom^3] times row length [angstrom] -> [1/cm^2].
-                    column_density = density * length[tile] * 1e16
-                    for m, state in states[element]:
-                        cells = evaluate_bremslib(table, state, nodes)
-                        if plasma:
-                            cells *= dielectric_scoring_factor(
-                                state.incident_energy_keV, nodes, plasma, array_module=np
-                            )
-                        yield_ += column_density[:, None] * cells * survival[:, m]
-                np.add.at(outputs["escape_photons"][:, col], ids[source], yield_ @ quadrature[sl])
-                np.add.at(
-                    outputs["escape_energy_eV"][:, col],
-                    ids[source],
-                    yield_ @ (nodes * quadrature[sl]),
-                )
+    # High survival orders take a smaller photon tile so one row still fits.
+    photon_tile = min(photon_tile, max(1, _MAX_TILE_CELLS // pieces))
+    max_photons = min(photon_tile, max(1, sum(energies.size for _, energies, _ in rules)))
+    # Bound both table gathers and the angular contraction inputs and outputs.
+    table_cells = max(
+        max(
+            table.scaled_ddcs_mb_sr.shape[1] * table.theta_rad.size,
+            3 * survival_order * table.theta_rad.size,
+            3 * survival_order * table.scaled_ddcs_mb_sr.shape[1],
+        )
+        for table in tables.values()
+    )
+    cells_per_row = max(table_cells, pieces * max_photons)
+    if cells_per_row > _MAX_TILE_CELLS:
+        raise ValueError("D relative survival and photon tiles exceed the cell budget for one row")
+    row_tile = min(chunk, _MAX_TILE_CELLS // cells_per_row)
+    try:
+        staged, _ = stage_bremslib_elements(
+            comp, tables, energy, strict=bool(plasma), array_module=xp
+        )
+        photon_tiles = _relative_photon_packets(xp, comp, rules, photon_tile)
+        tally = xp.zeros((2, n, cols), dtype=xp.float64)
+        _relative_tiles(
+            xp,
+            tally,
+            segments,
+            comp,
+            staged,
+            rows,
+            ids,
+            length,
+            energy,
+            (axis, half_angle),
+            (
+                angular_order,
+                survival_order,
+                row_tile,
+                photon_tiles,
+                plasma,
+                None if endpoint is None else (endpoint, photon_tile),
+            ),
+        )
+        with phase("brems.cone_relative_d.score_readback"):
+            counts, energy_sums = _to_cpu(tally)
+    except Exception as error:
+        if not BACKEND.is_oom_error(error):
+            raise
+        raise RuntimeError(
+            f"D electron-relative FP64 {BACKEND.name} out of memory with {n} primaries, "
+            f"{cols} bins, survival order {survival_order}, photon tile {photon_tile}, "
+            f"row tile {row_tile}"
+        ) from error
+    outputs["escape_photons"][:] = counts
+    outputs["escape_energy_eV"][:] = energy_sums
