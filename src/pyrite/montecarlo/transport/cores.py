@@ -296,9 +296,10 @@ def make_cpu_transport_core(
             if grooved:
                 vac_count = pe_out[2]
             (straggle_on, stragg_dE) = straggling
-            Ne = alive.size
+            # Own fields span this launch at k = e - base; caller arrays stay global.
+            Ne, base, n_alive = e_count, e_start, 0
         else:
-            Ne = run
+            Ne, base, n_alive = run, 0, int(alive.sum())
             (straggle_on, stream_keys_arr, stragg_dE) = straggling
 
         EPS = 1e-6
@@ -348,9 +349,8 @@ def make_cpu_transport_core(
                 )
             cut_lazy = _cutoff.widen_cutoff_bound(cut_lazy, cut_bound)
         nseg = nvac = n_back = n_trans = n_side = n_cutoff = 0
-        n_alive = int(alive.sum())
         n_eligible = n_alive
-        cursor = e_start if per_electron else 0
+        cursor = base
         stop = e_start + e_count if per_electron else Ne
         round_step = 0
         if not lut:
@@ -386,9 +386,10 @@ def make_cpu_transport_core(
             elif round_step >= max_steps or n_alive <= 0:
                 break
             e = cursor
+            k = e - base
             if per_electron:
-                if not alive[e] or material_steps[e] >= max_steps:
-                    seg_count[e - e_start] = local_nseg[e]
+                if not alive[e] or material_steps[k] >= max_steps:
+                    seg_count[e - e_start] = local_nseg[k]
                     cursor += 1
                     continue
             else:
@@ -397,7 +398,7 @@ def make_cpu_transport_core(
                     cursor = 0
                     if not grooved:
                         round_step += 1
-                if not alive[e] or (grooved and material_steps[e] >= max_steps):
+                if not alive[e] or (grooved and material_steps[k] >= max_steps):
                     continue
 
             E_cut_e = E_cut_by_electrons[e]
@@ -449,24 +450,24 @@ def make_cpu_transport_core(
                         rate_arr[i_el] = rate
                     total_rate += rate
             lam_ang = 1e8 / total_rate
-            if tau_left[e] < 0.0:
+            if tau_left[k] < 0.0:
                 if per_electron:
-                    tau_left[e] = -np.log(_stream_uniform_scalar(stream_key[e], draws[e]))
-                    draws[e] += _SM64_ONE
+                    tau_left[k] = -np.log(_stream_uniform_scalar(stream_key[e], draws[k]))
+                    draws[k] += _SM64_ONE
                 else:
-                    tau_left[e] = -np.log(rng.random())
-            step_j = tau_left[e] * lam_ang
+                    tau_left[k] = -np.log(rng.random())
+            step_j = tau_left[k] * lam_ang
             if not per_electron and nseg >= max_segments:
                 raise RuntimeError("segment buffer exhausted")
             hard_j = False
             if inelastic:
                 il_lo, il_f = _log_grid_frac(il_logE[L], il_n[L], np.log(E_j))
                 mu_hard = il_rate[L, il_lo] + il_f * (il_rate[L, il_lo + 1] - il_rate[L, il_lo])
-                if tau_h[e] < 0.0:
-                    tau_h[e] = -np.log(_stream_uniform_scalar(il_keys[e], hard_draws[e]))
-                    hard_draws[e] += _SM64_ONE
-                if mu_hard > 0.0 and tau_h[e] / mu_hard < step_j:
-                    step_j, hard_j = tau_h[e] / mu_hard, True
+                if tau_h[k] < 0.0:
+                    tau_h[k] = -np.log(_stream_uniform_scalar(il_keys[e], hard_draws[k]))
+                    hard_draws[k] += _SM64_ONE
+                if mu_hard > 0.0 and tau_h[k] / mu_hard < step_j:
+                    step_j, hard_j = tau_h[k] / mu_hard, True
             rad_j = False
             if radiative:
                 if rad_table:
@@ -475,16 +476,16 @@ def make_cpu_transport_core(
                     rad_soft, mu_rad = _moments.exact_moments(
                         radiative_args, L, E_j * 1e3, rad_element_rates
                     )
-                if tau_rad[e] < 0.0:
-                    tau_rad[e] = -np.log(_stream_uniform_scalar(rad_keys[e], rad_draws[e]))
-                    rad_draws[e] += _SM64_ONE
-                if mu_rad > 0.0 and tau_rad[e] / mu_rad < step_j:
-                    step_j, rad_j, hard_j = tau_rad[e] / mu_rad, True, False
+                if tau_rad[k] < 0.0:
+                    tau_rad[k] = -np.log(_stream_uniform_scalar(rad_keys[e], rad_draws[k]))
+                    rad_draws[k] += _SM64_ONE
+                if mu_rad > 0.0 and tau_rad[k] / mu_rad < step_j:
+                    step_j, rad_j, hard_j = tau_rad[k] / mu_rad, True, False
             hinge_j = delta_j = False
             mix_element = -1
             if mixed:
                 if (
-                    mix_left[e] < 0.0
+                    mix_left[k] < 0.0
                     and _layer_soft_rates(
                         E_j, L, n_el, el_logE, el_log_rate, el_start, el_len, mix_tables
                     )[0]
@@ -494,16 +495,16 @@ def make_cpu_transport_core(
                     # a proposal at its end is thinned to the true rate, so only a
                     # surface or cutoff shortens the step (PENELOPE Eqs. 4.96-4.98).
                     E_low = max(E_j * (1.0 - MIXED_STEP_LOSS_MARGIN * mix_c2), E_cut_e)
-                    mix_bound[e, 0] = _layer_hard_rate_bound(
+                    mix_bound[k, 0] = _layer_hard_rate_bound(
                         E_low, E_j, L, n_el, el_logE, el_log_rate, mix_hf, el_start, el_len
                     )
                     mix_inelastic = mix_radiative = np.inf
                     if inelastic:
-                        mix_bound[e, 1] = _grid_rate_bound(
+                        mix_bound[k, 1] = _grid_rate_bound(
                             il_rate[L], il_logE[L], il_n[L], np.log(E_low), np.log(E_j)
                         )
-                        if mix_bound[e, 1] > 0.0:
-                            mix_inelastic = tau_h[e] / mix_bound[e, 1]
+                        if mix_bound[k, 1] > 0.0:
+                            mix_inelastic = tau_h[k] / mix_bound[k, 1]
                     if radiative:
                         if rad_table:
                             _, mu_low = _moments.table_moments(rad_plasma, n_layers, L, E_low * 1e3)
@@ -511,9 +512,9 @@ def make_cpu_transport_core(
                             _, mu_low = _moments.exact_moments(
                                 radiative_args, L, E_low * 1e3, rad_scratch_rates
                             )
-                        mix_bound[e, 2] = max(mu_rad, mu_low)
-                        if mix_bound[e, 2] > 0.0:
-                            mix_radiative = tau_rad[e] / mix_bound[e, 2]
+                        mix_bound[k, 2] = max(mu_rad, mu_low)
+                        if mix_bound[k, 2] > 0.0:
+                            mix_radiative = tau_rad[k] / mix_bound[k, 2]
                     if sbethe_on:
                         mix_stopping = _dEds_sbethe_packed_scalar(
                             L_sbethe_logE, L_sbethe_logS, L, L_sbethe_n[L], E_j
@@ -524,28 +525,28 @@ def make_cpu_transport_core(
                         )
                     if radiative:
                         mix_stopping -= rad_soft * 1e-3
-                    mix_length[e], mix_end[e] = _plan_mixed_step(
-                        tau_left[e] * 1e8 / mix_bound[e, 0], mix_inelastic, mix_radiative,
-                        mix_bound[e], min(mix_limit[L], mix_c2 * E_j / (-mix_stopping)),
+                    mix_length[k], mix_end[k] = _plan_mixed_step(
+                        tau_left[k] * 1e8 / mix_bound[k, 0], mix_inelastic, mix_radiative,
+                        mix_bound[k], min(mix_limit[L], mix_c2 * E_j / (-mix_stopping)),
                     )  # fmt: skip
-                    mix_left[e] = mix_length[e]
-                    mix_hinge[e] = mix_length[e] * _stream_uniform_scalar(stream_key[e], draws[e])
-                    draws[e] += _SM64_ONE
-                if mix_left[e] >= 0.0:
+                    mix_left[k] = mix_length[k]
+                    mix_hinge[k] = mix_length[k] * _stream_uniform_scalar(stream_key[e], draws[k])
+                    draws[k] += _SM64_ONE
+                if mix_left[k] >= 0.0:
                     # The row consumes optical depth at the step's bounds.
-                    lam_ang = 1e8 / mix_bound[e, 0]
+                    lam_ang = 1e8 / mix_bound[k, 0]
                     if inelastic:
-                        mu_hard = mix_bound[e, 1]
+                        mu_hard = mix_bound[k, 1]
                     if radiative:
-                        mu_rad = mix_bound[e, 2]
+                        mu_rad = mix_bound[k, 2]
                     hard_j = rad_j = False
-                    if mix_hinge[e] >= 0.0:
-                        step_j, hinge_j = mix_hinge[e], True
+                    if mix_hinge[k] >= 0.0:
+                        step_j, hinge_j = mix_hinge[k], True
                     else:
-                        step_j = mix_left[e]
-                        delta_j = mix_end[e] == STEP_END_LIMIT
-                        hard_j = mix_end[e] == STEP_END_INELASTIC
-                        rad_j = mix_end[e] == STEP_END_RADIATIVE
+                        step_j = mix_left[k]
+                        delta_j = mix_end[k] == STEP_END_LIMIT
+                        hard_j = mix_end[k] == STEP_END_INELASTIC
+                        rad_j = mix_end[k] == STEP_END_RADIATIVE
 
             dx, dy, dz = dirs[e, 0], dirs[e, 1], dirs[e, 2]
             px, py, pz = pos[e, 0], pos[e, 1], pos[e, 2]
@@ -630,7 +631,7 @@ def make_cpu_transport_core(
                 urban_key = _urban_stream_key_scalar(
                     stream_key[e] if per_electron else stream_keys_arr[e]
                 )
-                flight_key = _urban_flight_key_scalar(urban_key, flight_id[e], substep_id[e])
+                flight_key = _urban_flight_key_scalar(urban_key, flight_id[k], substep_id[k])
                 omega2 = il_omega2[L, il_lo] + il_f * (
                     il_omega2[L, il_lo + 1] - il_omega2[L, il_lo]
                 )
@@ -665,7 +666,7 @@ def make_cpu_transport_core(
                 urban_key = _urban_stream_key_scalar(
                     stream_key[e] if per_electron else stream_keys_arr[e]
                 )
-                flight_key = _urban_flight_key_scalar(urban_key, flight_id[e], substep_id[e])
+                flight_key = _urban_flight_key_scalar(urban_key, flight_id[k], substep_id[k])
                 if per_electron:
                     stragg_loss, _ = _urban_sample_compound_keV(
                         Z_arr[:n_el],
@@ -839,16 +840,16 @@ def make_cpu_transport_core(
             else:
                 event_j = EVENT_ELASTIC
             thinned_j = False
-            if mixed and mix_left[e] >= 0.0:
+            if mixed and mix_left[k] >= 0.0:
                 thinned_j = True
                 if event_j == EVENT_ELASTIC:
                     # One uniform accepts the proposal and picks the element,
                     # both at the energy the event happens.
                     mix_element = _mixed_hard_element(
-                        _stream_uniform_scalar(stream_key[e], draws[e]) * mix_bound[e, 0],
+                        _stream_uniform_scalar(stream_key[e], draws[k]) * mix_bound[k, 0],
                         E_end_j, L, n_el, el_logE, el_log_rate, mix_hf, el_start, el_len,
                     )  # fmt: skip
-                    draws[e] += _SM64_ONE
+                    draws[k] += _SM64_ONE
                     if mix_element < 0:
                         event_j = EVENT_DELTA
             if inelastic:
@@ -859,11 +860,11 @@ def make_cpu_transport_core(
                     # Channel, transfer, recoil, azimuth: four hard-stream
                     # draws, all evaluated at the row's start energy, where
                     # its hazard was; a thinned proposal uses the row's end.
-                    u_ch = _stream_uniform_scalar(il_keys[e], hard_draws[e])
-                    u_w = _stream_uniform_scalar(il_keys[e], hard_draws[e] + _SM64_ONE)
-                    u_q = _stream_uniform_scalar(il_keys[e], hard_draws[e] + np.uint64(2))
-                    u_phi = _stream_uniform_scalar(il_keys[e], hard_draws[e] + np.uint64(3))
-                    hard_draws[e] += np.uint64(4)
+                    u_ch = _stream_uniform_scalar(il_keys[e], hard_draws[k])
+                    u_w = _stream_uniform_scalar(il_keys[e], hard_draws[k] + _SM64_ONE)
+                    u_q = _stream_uniform_scalar(il_keys[e], hard_draws[k] + np.uint64(2))
+                    u_phi = _stream_uniform_scalar(il_keys[e], hard_draws[k] + np.uint64(3))
+                    hard_draws[k] += np.uint64(4)
                     target = u_ch * mu_hard
                     mu_event = mu_hard
                     if thinned_j:
@@ -896,12 +897,12 @@ def make_cpu_transport_core(
                         rad_nel, rad_nT, rad_Z, rad_ncm3, rad_incident, rad_nominal, rad_top,
                         rad_chi, L, E_end_j * 1e3, rad_cutoff_eV, rad_scratch_rates, rad_plasma,
                     )  # fmt: skip
-                    u_el = _stream_uniform_scalar(rad_keys[e], rad_draws[e])
-                    u_k = _stream_uniform_scalar(rad_keys[e], rad_draws[e] + _SM64_ONE)
-                    rad_draws[e] += np.uint64(2)
+                    u_el = _stream_uniform_scalar(rad_keys[e], rad_draws[k])
+                    u_k = _stream_uniform_scalar(rad_keys[e], rad_draws[k] + _SM64_ONE)
+                    rad_draws[k] += np.uint64(2)
                     target = u_el * mu_event
                     if mixed and thinned_j:
-                        target = u_el * mix_bound[e, 2]
+                        target = u_el * mix_bound[k, 2]
                     if target >= mu_event and thinned_j:
                         event_j = EVENT_DELTA
                     else:
@@ -914,7 +915,7 @@ def make_cpu_transport_core(
                             event_j, cutoff_j = EVENT_CUTOFF, True
             if per_electron:
                 i = e - e_start
-                slot, record = i * cap + local_nseg[e], local_nseg[e] < cap
+                slot, record = i * cap + local_nseg[k], local_nseg[k] < cap
             else:
                 slot, record = nseg, True
             if record:
@@ -928,7 +929,7 @@ def make_cpu_transport_core(
                 seg_id[slot], seg_lay[slot] = e, L
                 if energy_model_code == 1:
                     seg_E_end[slot], seg_t_end[slot] = E_end_j, t_end_j
-                    seg_flight[slot], seg_substep[slot] = flight_id[e], substep_id[e]
+                    seg_flight[slot], seg_substep[slot] = flight_id[k], substep_id[k]
                     seg_event[slot] = event_j
                     if inelastic:
                         seg_hard_W[slot], seg_hard_ch[slot] = hard_W_keV, hard_code
@@ -938,37 +939,37 @@ def make_cpu_transport_core(
                     if radiative:
                         seg_rad_k[slot], seg_rad_Z[slot] = rad_k_eV, rad_event_Z
             if per_electron:
-                local_nseg[e] += 1
+                local_nseg[k] += 1
             else:
                 nseg += 1
             pos[e, 0], pos[e, 1], pos[e, 2] = px + step_j * dx, py + step_j * dy, pz + step_j * dz
             E_keV[e], clock[e] = E_end_j, t_end_j
-            tau_left[e] -= step_j / lam_ang
-            if tau_left[e] < 0.0:
-                tau_left[e] = 0.0
+            tau_left[k] -= step_j / lam_ang
+            if tau_left[k] < 0.0:
+                tau_left[k] = 0.0
             if inelastic:
-                tau_h[e] -= step_j * mu_hard
-                if tau_h[e] < 0.0:
-                    tau_h[e] = 0.0
+                tau_h[k] -= step_j * mu_hard
+                if tau_h[k] < 0.0:
+                    tau_h[k] = 0.0
             if radiative:
-                tau_rad[e] -= step_j * mu_rad
-                if tau_rad[e] < 0.0:
-                    tau_rad[e] = 0.0
-            if mixed and mix_left[e] >= 0.0:
-                mix_left[e] = max(mix_left[e] - step_j, 0.0)
-                if mix_hinge[e] >= 0.0:
-                    mix_hinge[e] = max(mix_hinge[e] - step_j, 0.0)
+                tau_rad[k] -= step_j * mu_rad
+                if tau_rad[k] < 0.0:
+                    tau_rad[k] = 0.0
+            if mixed and mix_left[k] >= 0.0:
+                mix_left[k] = max(mix_left[k] - step_j, 0.0)
+                if mix_hinge[k] >= 0.0:
+                    mix_hinge[k] = max(mix_hinge[k] - step_j, 0.0)
 
             if grooved:
                 if limited_j:
-                    substep_id[e] += 1
+                    substep_id[k] += 1
                 else:
-                    flight_id[e] += 1
-                    substep_id[e], tau_left[e] = 0, -1.0
+                    flight_id[k] += 1
+                    substep_id[k], tau_left[k] = 0, -1.0
                 active_surface = surface_first and not cutoff_j
                 reentered = False
                 if not active_surface:
-                    zero_surface_events[e] = 0
+                    zero_surface_events[k] = 0
                 else:
                     sx, sy, sz = pos[e, 0], pos[e, 1], pos[e, 2]
                     entry_distance, exit_side_j = _groove_reentry_scalar(
@@ -1000,19 +1001,19 @@ def make_cpu_transport_core(
                             ey + surface_eps * dy,
                             ez + surface_eps * dz,
                         )
-                        surface_events[e] += 1
-                        if surface_events[e] > max_steps:
+                        surface_events[k] += 1
+                        if surface_events[k] > max_steps:
                             raise RuntimeError("grooved surface event limit exhausted")
                     elif not exit_side_j:
                         exit_top_j = True
-                    zero_surface_events[e] = zero_surface_events[e] + 1 if step_j <= EPS else 0
-                    if zero_surface_events[e] >= 2:
+                    zero_surface_events[k] = zero_surface_events[k] + 1 if step_j <= EPS else 0
+                    if zero_surface_events[k] >= 2:
                         raise RuntimeError("repeated zero-length grooved surface events")
             elif limited_j:
                 # A grooved substep falls through and charges its step below.
-                substep_id[e] += 1
+                substep_id[k] += 1
                 if per_electron:
-                    material_steps[e] += 1
+                    material_steps[k] += 1
                 continue
             if exit_top_j or exit_bot_j or exit_side_j or cutoff_j:
                 if per_electron:
@@ -1026,7 +1027,7 @@ def make_cpu_transport_core(
                         if exit_side_j
                         else EXIT_CUTOFF_STOPPED
                     )
-                    seg_count[i] = local_nseg[e]
+                    seg_count[i] = local_nseg[k]
                     cursor += 1
                 else:
                     n_back += int(exit_top_j)
@@ -1049,38 +1050,38 @@ def make_cpu_transport_core(
                         # flight; a delta continues it (FLIGHT_CONTINUING).
                         if event_j == EVENT_SOFT_HINGE:
                             dirs[e, 0], dirs[e, 1], dirs[e, 2] = _hinge_direction(
-                                dirs[e, 0], dirs[e, 1], dirs[e, 2], mix_length[e], E_keV[e], L,
+                                dirs[e, 0], dirs[e, 1], dirs[e, 2], mix_length[k], E_keV[e], L,
                                 n_el, el_logE, el_log_rate, el_start, el_len, mix_tables,
-                                stream_key[e], draws[e],
+                                stream_key[e], draws[k],
                             )  # fmt: skip
-                            draws[e] += np.uint64(2)
-                            mix_hinge[e] = -1.0
-                            flight_id[e], substep_id[e] = flight_id[e] + 1, 0
+                            draws[k] += np.uint64(2)
+                            mix_hinge[k] = -1.0
+                            flight_id[k], substep_id[k] = flight_id[k] + 1, 0
                         else:
                             # A rejected proposal has used up its clock; the
                             # other optical depths keep running.
-                            if mix_end[e] == STEP_END_ELASTIC:
-                                tau_left[e] = -1.0
-                            elif inelastic and mix_end[e] == STEP_END_INELASTIC:
-                                tau_h[e] = -1.0
-                            elif radiative and mix_end[e] == STEP_END_RADIATIVE:
-                                tau_rad[e] = -1.0
-                            mix_left[e] = -1.0
-                            substep_id[e] += 1
-                        material_steps[e] += 1
+                            if mix_end[k] == STEP_END_ELASTIC:
+                                tau_left[k] = -1.0
+                            elif inelastic and mix_end[k] == STEP_END_INELASTIC:
+                                tau_h[k] = -1.0
+                            elif radiative and mix_end[k] == STEP_END_RADIATIVE:
+                                tau_rad[k] = -1.0
+                            mix_left[k] = -1.0
+                            substep_id[k] += 1
+                        material_steps[k] += 1
                         continue
                     # A hard event or surface ends the step (Sec. 4.4, (vi)).
-                    mix_left[e] = mix_hinge[e] = -1.0
-                flight_id[e] += 1
-                substep_id[e], tau_left[e] = 0, -1.0
+                    mix_left[k] = mix_hinge[k] = -1.0
+                flight_id[k] += 1
+                substep_id[k], tau_left[k] = 0, -1.0
                 if inelastic:
-                    tau_h[e] = -1.0
+                    tau_h[k] = -1.0
                 if radiative:
-                    tau_rad[e] = -1.0
+                    tau_rad[k] = -1.0
                 if cross_up_j or cross_dn_j:
                     pos[e, 2] += (1.0 if dirs[e, 2] > 0.0 else -1.0) * EPS
                     if per_electron:
-                        material_steps[e] += 1
+                        material_steps[k] += 1
                     continue
                 full_j = True
                 if inelastic and event_j == EVENT_HARD_INELASTIC:
@@ -1100,12 +1101,12 @@ def make_cpu_transport_core(
                     i_el = 0
                 elif lut:
                     u = (
-                        _stream_uniform_scalar(stream_key[e], draws[e])
+                        _stream_uniform_scalar(stream_key[e], draws[k])
                         if per_electron
                         else rng.random()
                     )
                     if per_electron:
-                        draws[e] += _SM64_ONE
+                        draws[k] += _SM64_ONE
                     i_el = n_el - 1
                     for k_el in range(n_el):
                         if _lut_lerp_3d(lut_cdf, L, k_el, lut_i, lut_f) > u:
@@ -1113,12 +1114,12 @@ def make_cpu_transport_core(
                             break
                 else:
                     u = (
-                        _stream_uniform_scalar(stream_key[e], draws[e])
+                        _stream_uniform_scalar(stream_key[e], draws[k])
                         if per_electron
                         else rng.random()
                     ) * total_rate
                     if per_electron:
-                        draws[e] += _SM64_ONE
+                        draws[k] += _SM64_ONE
                     cumulative, i_el = 0.0, n_el - 1
                     for k_el in range(n_el):
                         if reuse_element_rates:
@@ -1159,10 +1160,10 @@ def make_cpu_transport_core(
                 else:
                     alpha = _alpha_sr_joy_scalar(sr_joy_numer[i_el], E_keV[e])
                 if per_electron:
-                    cos_u = _stream_uniform_scalar(stream_key[e], draws[e])
-                    draws[e] += _SM64_ONE
-                    phi_u = _stream_uniform_scalar(stream_key[e], draws[e])
-                    draws[e] += _SM64_ONE
+                    cos_u = _stream_uniform_scalar(stream_key[e], draws[k])
+                    draws[k] += _SM64_ONE
+                    phi_u = _stream_uniform_scalar(stream_key[e], draws[k])
+                    draws[k] += _SM64_ONE
                 else:
                     cos_u, phi_u = rng.random(), rng.random()
                 if mixed:
@@ -1193,7 +1194,7 @@ def make_cpu_transport_core(
                     made, ox, oy, oz, w_copy = cone_split_event(
                         dirs[e, 0], dirs[e, 1], dirs[e, 2], sp_nx, sp_ny, sp_nz,
                         sp_cos_c, sp_sin_c, sp_policy,
-                        _event_key(sp_keys[e], flight_id[e] - 1),
+                        _event_key(sp_keys[e], flight_id[k] - 1),
                         E_keV[e], el_logE, el_cdf, el_pdf, el_mu, el_guide,
                         el_start[L, i_el], el_len[L, i_el],
                     )  # fmt: skip
@@ -1205,7 +1206,7 @@ def make_cpu_transport_core(
                             sp_pos[row, 2] = pos[e, 2]
                             sp_dir[row, 0], sp_dir[row, 1], sp_dir[row, 2] = ox, oy, oz
                             sp_E[row], sp_t[row], sp_w[row] = E_keV[e], clock[e], w_copy
-                            sp_flight[row] = flight_id[e] - 1
+                            sp_flight[row] = flight_id[k] - 1
                         sp_count[e] = k_copy + 1
                 dirs[e, 0], dirs[e, 1], dirs[e, 2] = _rotate_direction_scalar(
                     dirs[e, 0], dirs[e, 1], dirs[e, 2], cos_t, 2.0 * np.pi * phi_u
@@ -1219,16 +1220,16 @@ def make_cpu_transport_core(
                     i = e - e_start
                     sp_killed[e] = True
                     exit_code[i] = EXIT_CONE_SPLIT
-                    seg_count[i] = local_nseg[e]
+                    seg_count[i] = local_nseg[k]
                     cursor += 1
                     continue
             if grooved:
                 if not reentered:
-                    material_steps[e] += 1
-                    if material_steps[e] >= max_steps:
+                    material_steps[k] += 1
+                    if material_steps[k] >= max_steps:
                         n_eligible -= 1
             elif per_electron:
-                material_steps[e] += 1
+                material_steps[k] += 1
 
         if per_electron:
             return None
