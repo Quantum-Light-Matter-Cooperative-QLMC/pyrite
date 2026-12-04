@@ -373,7 +373,6 @@ def _interp_index(x, grid):
     identically whatever backend the session selected."""
     _xp = array_namespace(x, grid)
     n = grid.size
-    # Host float64 brackets take the bucketed search, equal to NumPy's (#1446).
     ins = searchsorted_left(grid, x) if _xp is np else _xp.searchsorted(grid, x)
     idx = _xp.clip(ins, 1, n - 1)
     frac = (x - grid[idx - 1]) / (grid[idx] - grid[idx - 1])
