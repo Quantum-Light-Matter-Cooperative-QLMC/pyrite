@@ -25,6 +25,7 @@ import sys
 from pathlib import Path
 
 LINE_INFO_OPTION = "--generate-line-info"
+WORKLOAD_DIR_ENV = "PYRITE_GPU_CAPTURE_OUTDIR"
 BUILD_LOG_ENV = "PYRITE_GPU_CAPTURE_BUILD_LOG"
 
 
@@ -73,17 +74,22 @@ def _write_build_log(path: str, record: list, hooked: bool) -> None:
     Path(path).write_text(json.dumps(payload, indent=2) + "\n", encoding="utf-8")
 
 
-def run_workload(workload: list[str]) -> None:
+def run_workload(workload: list[str], directory: str | None = None) -> None:
     """Run ``workload`` as ``__main__`` with its own ``sys.argv``."""
     if not workload:
         raise SystemExit("launch: no workload given")
     if workload[0] == "-m":
         if len(workload) < 2:
             raise SystemExit("launch: -m needs a module name")
+        if directory:
+            os.chdir(directory)
         sys.argv = [workload[1], *workload[2:]]
         runpy.run_module(workload[1], run_name="__main__", alter_sys=True)
         return
     script = Path(workload[0])
+    if directory:
+        script = script.absolute()
+        os.chdir(directory)
     sys.argv = [str(script), *workload[1:]]
     sys.path.insert(0, str(script.resolve().parent))
     runpy.run_path(str(script), run_name="__main__")
@@ -101,7 +107,7 @@ def main(argv=None) -> int:
         log = os.environ.get(BUILD_LOG_ENV)
         if log:
             atexit.register(_write_build_log, log, record, hooked)
-    run_workload(workload)
+    run_workload(workload, os.environ.get(WORKLOAD_DIR_ENV))
     return 0
 
 

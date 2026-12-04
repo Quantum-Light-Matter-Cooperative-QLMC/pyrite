@@ -66,6 +66,23 @@ def test_capture_runs_both_passes_and_keeps_native_reports(fakes, workload, tmp_
     assert "not speedup evidence" in result["phases"]["note"]
 
 
+@pytest.mark.parametrize("argv", [("work.py",), ("-m", "work")])
+def test_capture_keeps_relative_workload_outputs(fakes, tmp_path, monkeypatch, argv):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "work.py").write_text(
+        "import sys\nfrom pathlib import Path\nPath(sys.argv[1]).write_text(Path.cwd().name)\n"
+    )
+
+    result = capture.run_capture(
+        _config("work.py", workload=(*argv, "output.txt")), tmp_path / "run"
+    )
+
+    assert result["verification"]["ok"]
+    for pass_name in ("nsys", "ncu"):
+        output = tmp_path / "run" / "workload" / pass_name / "output.txt"
+        assert output.read_text() == pass_name
+
+
 def test_capture_fails_when_requested_kernel_never_ran(fakes, workload, tmp_path):
     result = capture.run_capture(_config(workload, kernel_regex="^absent$"), tmp_path / "run")
 

@@ -1,6 +1,7 @@
 """Remote GPU capture job rendering, submission preview and artifact pull (#1624)."""
 
 import subprocess
+import tarfile
 
 import pytest
 
@@ -22,6 +23,41 @@ def test_capture_payload_forwards_quoted_args_scratch_tmpdir_and_bundle():
     assert "FAILED (capture exit $capture_rc)" in script
     syntax = subprocess.run(["bash", "-n"], input=script, capture_output=True, text=True)
     assert syntax.returncode == 0, syntax.stderr
+
+
+def test_capture_bundle_includes_both_passes_and_checksums(tmp_path, monkeypatch):
+    jobdir = tmp_path / "job"
+    jobdir.mkdir()
+    outdir = tmp_path / "output"
+    monkeypatch.setattr(config, "remote_path", lambda *_: str(jobdir))
+    monkeypatch.setattr(config, "remote_output_path", lambda *_: str(outdir))
+    monkeypatch.setattr(config, "shell_remote_dir", lambda: config.shell_word(str(tmp_path)))
+    monkeypatch.setattr(gpu_capture.scripts, "_pixi_install_block", lambda **_: "")
+    monkeypatch.setattr(gpu_capture, "_tables_preflight_block", lambda: "")
+    monkeypatch.setattr(config, "shell_job_run", lambda: "fake_capture")
+    monkeypatch.setenv("USER", f"pyrite-test-{tmp_path.name}")
+    fake_capture = """\
+fake_capture() {
+  for pass in nsys ncu; do
+    dir="$OUTDIR/run/workload/$pass"
+    mkdir -p "$dir"
+    echo "$pass" > "$dir/SHA256SUMS"
+  done
+}
+"""
+    payload = fake_capture + gpu_capture.capture_payload("job", "probe", ARGS)
+    subprocess.run(["bash"], input=payload, text=True, check=True)
+
+    run = outdir / "run"
+    subprocess.run(["sha256sum", "--check", "SHA256SUMS"], cwd=run, check=True)
+    with tarfile.open(outdir / "probe.gpu-capture.tar.gz") as bundle:
+        with bundle.extractfile("run/SHA256SUMS") as checksums:
+            manifest = checksums.read().decode()
+        for pass_name in ("nsys", "ncu"):
+            name = f"workload/{pass_name}/SHA256SUMS"
+            assert f"./{name}" in manifest
+            with bundle.extractfile(f"run/{name}") as output:
+                assert output.read().decode().strip() == pass_name
 
 
 def test_capture_payload_quotes_hostile_remote_dir(monkeypatch):

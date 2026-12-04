@@ -51,7 +51,7 @@ capture_rc=0
 {config.shell_job_run()} python -u -m pyrite._dev performance capture {name} \\
   --output-dir "$OUTDIR/run" {words} >> "$JOBDIR/log" 2>&1 || capture_rc=$?
 if [ -d "$OUTDIR/run" ]; then
-  (cd "$OUTDIR/run" && find . -type f ! -name SHA256SUMS -print0 | sort -z \\
+  (cd "$OUTDIR/run" && find . -type f ! -path ./SHA256SUMS -print0 | sort -z \\
     | xargs -0 sha256sum > SHA256SUMS)
   [ -f "$OUTDIR/run/report.json" ] && cp "$OUTDIR/run/report.json" "$OUTDIR/{name}{REPORT_SUFFIX}"
   tar -czf "$OUTDIR/{name}{BUNDLE_SUFFIX}" -C "$OUTDIR" run >> "$JOBDIR/log" 2>&1 \\
