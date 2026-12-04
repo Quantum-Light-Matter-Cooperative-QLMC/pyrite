@@ -30,6 +30,7 @@ from .._device_sizing import collect_lines
 from .._ordered_bincount import ordered_bincount
 from . import _fused
 from ._band_mass import sincsq_band_mass
+from ._bracket_search import searchsorted_left
 from ._chunk_slices import (
     _energy_slices as _energy_slices,
 )
@@ -372,7 +373,9 @@ def _interp_index(x, grid):
     identically whatever backend the session selected."""
     _xp = array_namespace(x, grid)
     n = grid.size
-    idx = _xp.clip(_xp.searchsorted(grid, x), 1, n - 1)
+    # Host float64 brackets take the bucketed search, equal to NumPy's (#1446).
+    ins = searchsorted_left(grid, x) if _xp is np else _xp.searchsorted(grid, x)
+    idx = _xp.clip(ins, 1, n - 1)
     frac = (x - grid[idx - 1]) / (grid[idx] - grid[idx - 1])
     below = x <= grid[0]
     above = x >= grid[-1]
