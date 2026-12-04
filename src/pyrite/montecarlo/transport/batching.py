@@ -1009,15 +1009,15 @@ def _accounted_thread_core(
         or not radiative_args
     ):
         raise ReservationInvariantError("thread transport requires the accounted native core")
-    _, geometry, _, mott, state = core_args
-    # The exact shell + radiative core uses alive.size, even when its current
-    # batch is smaller. Charge its array data anew on every launch and replay.
-    alive, mott_has_table, rad_Z = state[0], mott[0], radiative_args[4]
-    size = 76 * alive.size + 8 * (geometry[0] + mott_has_table.shape[1] + 2 * rad_Z.shape[1])
+    _, geometry, _, mott, _ = core_args
+    mott_has_table, rad_Z = mott[0], radiative_args[4]
+    fixed = 8 * (geometry[0] + mott_has_table.shape[1] + 2 * rad_Z.shape[1])
 
-    def launch(*args):
-        with reservation.temporary(size, "native transport launch"):
-            return core(*args)
+    def launch(run, *args):
+        # The exact shell + radiative core sizes its per-electron vectors to the
+        # launch, ``run[1]``. Charge its array data on every launch and replay.
+        with reservation.temporary(76 * run[1] + fixed, "native transport launch"):
+            return core(run, *args)
 
     return launch
 
