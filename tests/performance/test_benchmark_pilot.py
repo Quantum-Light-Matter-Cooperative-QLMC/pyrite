@@ -81,3 +81,17 @@ def test_unexpected_affinity_refuses_execution(monkeypatch, tmp_path):
     monkeypatch.setattr("os.sched_getaffinity", lambda _: {3, 4})
     with pytest.raises(ValueError, match="CPU affinity"):
         PILOT["hardware_evidence"](plan)
+
+
+def test_missing_or_stale_lock_digest_refuses_before_submission(monkeypatch, tmp_path):
+    monkeypatch.chdir(tmp_path)
+    (tmp_path / "pixi.lock").write_text("pinned lock")
+    monkeypatch.delenv("PYRITE_PILOT_LOCK_SHA256", raising=False)
+    with pytest.raises(ValueError, match="set PYRITE_PILOT_LOCK_SHA256"):
+        PILOT["pinned_lock_digest"]()
+    monkeypatch.setenv("PYRITE_PILOT_LOCK_SHA256", "0" * 64)
+    with pytest.raises(ValueError, match="disagrees"):
+        PILOT["pinned_lock_digest"]()
+    expected = PILOT["digest"](tmp_path / "pixi.lock")
+    monkeypatch.setenv("PYRITE_PILOT_LOCK_SHA256", expected)
+    assert PILOT["pinned_lock_digest"]() == expected

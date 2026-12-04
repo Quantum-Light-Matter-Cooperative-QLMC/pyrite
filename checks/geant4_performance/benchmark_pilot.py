@@ -264,11 +264,20 @@ def publish_shard(root, plan, path, task, geant4):
         stage.rename(final)
 
 
+def pinned_lock_digest():
+    """Return the deployment lock digest after matching the staged runtime's record."""
+    lock_digest = digest(Path("pixi.lock"))
+    recorded = os.environ.get("PYRITE_PILOT_LOCK_SHA256")
+    if recorded is None:
+        raise ValueError("set PYRITE_PILOT_LOCK_SHA256 to the lock digest that staged the runtime")
+    if recorded != lock_digest:
+        raise ValueError("offline runtime lock digest disagrees with the pinned deployment")
+    return lock_digest
+
+
 def collect_sample(plan, task, stage, geant4):
 
-    lock_digest = digest(Path("pixi.lock"))
-    if os.environ.get("PYRITE_PILOT_LOCK_SHA256") != lock_digest:
-        raise ValueError("offline runtime lock digest disagrees with the pinned deployment")
+    lock_digest = pinned_lock_digest()
     deployment = json.loads(Path(".pyrite-deployment.json").read_text())
     catalog = Path(os.environ["PYRITE_CATALOG"])
     if catalog.resolve() != Path("src/pyrite/data/catalog").resolve():
@@ -367,6 +376,10 @@ def main():
         return
     plan = load(args.plan)
     if args.command == "preview":
+        try:
+            pinned_lock_digest()
+        except ValueError as error:
+            parser.error(str(error))
         indices = range(len(SCENES)) if args.all else [0]
         print(
             shlex.join(
