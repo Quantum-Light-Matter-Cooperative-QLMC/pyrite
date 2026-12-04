@@ -114,6 +114,50 @@ def _prepare_sweep_realization(executor, cases, dataset_identity):
     return cases, _with_transport_realization(dataset_identity, realization), realization
 
 
+def _configure_thread_sweep(
+    executor, cases, options, selection, *, observation, max_case_failures, on_runtime
+):
+    from ..execution.local import LocalExecutor
+    from ..montecarlo.runner.scheduling import _thread_requested, _validate_thread_run_options
+
+    try:
+        if not _thread_requested(selection):
+            return
+        if (
+            executor is not None
+            and getattr(executor, "supports_thread_gpu_transport", False) is not True
+        ):
+            raise ValueError("external executor must declare supports_thread_gpu_transport=True")
+        if executor is None or isinstance(executor, LocalExecutor):
+            from ..montecarlo.runner._thread_pipeline import admit_cuda_thread_pipeline
+
+            _validate_thread_run_options(
+                transport_only=options["transport_only"],
+                trajectory_capture=options.get("trajectory_capture"),
+                observation_directions=observation,
+                on_case_error=max_case_failures or None,
+            )
+            admit_cuda_thread_pipeline(
+                cases, options["max_workers"], engine="gpu", should_stop=options["should_stop"]
+            )
+        options.update(engine="gpu", gpu_transport_executor="thread")
+        if on_runtime is not None:
+            options["on_runtime"] = on_runtime
+    except Exception as error:
+        if on_runtime is not None:
+            try:
+                on_runtime(
+                    {
+                        "executor": None,
+                        "requested_executor": selection,
+                        "refusal_reason": str(error),
+                    }
+                )
+            except Exception as reporting_error:
+                error.add_note(f"runtime reporting failed: {reporting_error}")
+        raise
+
+
 def _validate_executor(executor, run_options, artifact_store):
     """Apply whichever optional capability checks ``executor`` defines."""
     validate_options = getattr(executor, "validate_run_options", None)
@@ -122,6 +166,23 @@ def _validate_executor(executor, run_options, artifact_store):
     validate_store = getattr(executor, "validate_artifact_store", None)
     if validate_store is not None:
         validate_store(artifact_store)
+
+
+def _report_sweep_runtime(executor, todo, options, callback):
+    if callback is None:
+        return
+    if options.get("gpu_transport_executor") == "thread":
+        if not todo:
+            callback({"executor": None, "effective_workers": 0, "transport_prefetch_depth": 0})
+        return
+    callback(_runtime_plan(executor, todo, options["max_workers"]))
+
+
+def _dispatch_sweep(executor, todo, callback, checkpoint, options):
+    if not todo and (executor is not None or options.get("gpu_transport_executor") == "thread"):
+        return
+    dispatch = run_cases if executor is None else executor.execute
+    _dispatch_publishing_interrupts(dispatch, todo, callback, checkpoint, options)
 
 
 def _runtime_plan(executor, cases, max_workers):
@@ -283,6 +344,7 @@ def run_sweep(
     executor=None,
     artifact_store=None,
     max_case_failures=0,
+    gpu_transport_executor="process",
 ):
     """Run ``cases`` into ``results`` (mutated in place).
 
@@ -345,6 +407,10 @@ def run_sweep(
         explicit override for the checkpoint path; None (default)
         derives the per-material path above. An explicit ``.pkl`` path retains
         whole-store saves. Resume skips stored ``(name, E0_keV)`` pairs.
+    gpu_transport_executor
+        Experimental CUDA thread-fed transport selection. "thread" forces the
+        local GPU engine and validates cases before checkpoint or cache work.
+        External executors must declare supports_thread_gpu_transport.
     max_workers
         forwarded to run_cases. None sizes the GPU transport pool or
         the full-case CPU pool automatically; 0 forces serial execution. CPU
@@ -528,6 +594,15 @@ def run_sweep(
         on_timing,
         on_activity,
     )
+    _configure_thread_sweep(
+        executor,
+        cases,
+        run_options,
+        gpu_transport_executor,
+        observation=observation,
+        max_case_failures=max_case_failures,
+        on_runtime=on_runtime,
+    )
     _validate_executor(executor, run_options, artifact_store)
     failure_budget = _case_failure_budget(max_case_failures, executor, run_options)
     if dataset_identity is not None:
@@ -560,8 +635,7 @@ def run_sweep(
     )
     with terminal_activity(on_activity):
         if preparation.load(resume, metadata_eligible, transport_only=transport_only):
-            if on_runtime is not None:
-                on_runtime(_runtime_plan(executor, [], max_workers))
+            _report_sweep_runtime(executor, [], run_options, on_runtime)
             SweepCompletion(cases, [], group_key, case_cost_fn, on_cost, on_progress, None).report()
             print(f"0 of {len(cases)} cases to run ({len(cases)} cached; metadata proof)")
             return True
@@ -590,8 +664,7 @@ def run_sweep(
 
             trajectory_capture = prepare_sweep_capture(trajectory_capture, observation, cases, todo)
             run_options["trajectory_capture"] = trajectory_capture
-        if on_runtime is not None:
-            on_runtime(_runtime_plan(executor, todo, max_workers))
+        _report_sweep_runtime(executor, todo, run_options, on_runtime)
         size_report = _capture_size_report(trajectory_capture, todo)
         completion = SweepCompletion(
             cases, todo, group_key, case_cost_fn, on_cost, on_progress, on_chunk
@@ -612,11 +685,7 @@ def run_sweep(
 
         budget.start()
         t0 = time.perf_counter()
-        # A fully cached sweep has no work for an external executor. Preserve the
-        # historical run_cases([]) call when no executor was explicitly supplied.
-        if todo or executor is None:
-            dispatch = run_cases if executor is None else executor.execute
-            _dispatch_publishing_interrupts(dispatch, todo, callback, checkpoint, run_options)
+        _dispatch_sweep(executor, todo, callback, checkpoint, run_options)
         print(f"{len(todo)} cases in {time.perf_counter() - t0:.0f} s")
         _publish_partly_failed(failure_budget, checkpoint)
         # Publication follows what is stored; transport-only execution stores nothing.

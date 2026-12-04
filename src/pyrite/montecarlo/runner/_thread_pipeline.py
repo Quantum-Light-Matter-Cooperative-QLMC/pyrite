@@ -1,33 +1,40 @@
-"""Internal GPU thread-pipeline qualification entry point (#1602).
+"""Exclusive GPU thread pipeline and its experimental CUDA admission policy."""
 
-No public executor or configuration selects this route. The caller supplies
-experimental byte envelopes; the ledger checks known logical commitments,
-not every native allocation. Keep this entry point out of checkpointed runs
-until the full scientific, native-memory and failure gates have passed.
-"""
-
+import os
+import sys
+import sysconfig
 from collections.abc import Callable, Generator, Mapping, Sequence
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from pathlib import Path
 from time import perf_counter
 from typing import Any
 
+import numpy as np
 import psutil
 
 from ..._backend import BACKEND, CuPyBackend
 from ..._device_access import (
     DeviceOwnershipError,
     cpu_transport_worker_active,
+    exclusive_runner_scope,
     guard_runner_entry,
     poison_exclusive_runner,
     require_device_access,
 )
+from ..._energy_grid_encoding import decode_energy_grid
 from ..._util.env import env_value
 from ..transport._host_reservations import ReservationSnapshot
+from ..transport.host_memory import _cgroup_limit_bytes, host_headroom_bytes
 from ._lazy_device_imports import _complete_lazy_device_imports
-from ._thread_admission import prepare_thread_table_pins
+from ._thread_admission import (
+    prepare_thread_table_pins,
+    validate_thread_pipeline_case,
+    validate_thread_table_signature,
+)
 from ._thread_feed import ThreadFeedStats, run_thread_feed, thread_feed_poisoned
 from ._thread_run import thread_run_scope
+from ._thread_runtime import validate_thread_runtime
 from ._thread_transport import prepare_thread_transport
 from .pool import _pipeline_host_ledger
 
@@ -63,12 +70,132 @@ class ThreadPipelineReport:
     reservations: ReservationSnapshot
 
 
+_CUDA_BUDGET = ThreadPipelineBudget(1536 << 20, 2048 << 20, (77_489_575, 157_197_275))
+_MMAP_STARTUP = b"MALLOC_MMAP_THRESHOLD_=16777216"
+
+
+def _validate_host_policy() -> int:
+    limit = _cgroup_limit_bytes()
+    if limit is None or limit < 24 << 30:
+        raise ValueError(
+            "thread pipeline requires a visible cgroup v2 memory.max of at least 24 GiB"
+        )
+    try:
+        startup = Path("/proc/self/environ").read_bytes().split(b"\0")
+        glibc = os.confstr("CS_GNU_LIBC_VERSION")
+    except (OSError, ValueError, AttributeError):
+        startup, glibc = [], None
+    thresholds = [entry for entry in startup if entry.startswith(b"MALLOC_MMAP_THRESHOLD_=")]
+    overrides = (b"glibc.malloc.mmap_threshold=", b"glibc.malloc.mmap_max=")
+    if (
+        not glibc
+        or thresholds != [_MMAP_STARTUP]
+        or any(entry.startswith((b"MALLOC_MMAP_MAX_=", b"LD_PRELOAD=")) for entry in startup)
+        or any(
+            any(override in entry for override in overrides)
+            for entry in startup
+            if entry.startswith(b"GLIBC_TUNABLES=")
+        )
+    ):
+        raise ValueError(
+            "thread pipeline requires glibc with MALLOC_MMAP_THRESHOLD_=16777216 "
+            "at process startup and no conflicting malloc tunables"
+        )
+    return limit
+
+
+def admit_cuda_thread_pipeline(
+    cases,
+    max_workers,
+    *,
+    engine,
+    should_stop=None,
+) -> dict[str, Any]:
+    """Resolve the CUDA topology and validate cases without warming caches."""
+    if engine != "gpu":
+        raise ValueError("gpu_transport_executor='thread' requires engine='gpu'")
+    if not sys._is_gil_enabled() or sysconfig.get_config_var("Py_GIL_DISABLED"):
+        raise ValueError("thread pipeline requires a standard GIL-enabled Python build")
+    for case in cases:
+        histories = case.get("Ne")
+        if type(histories) is not int or histories not in (20_000, 40_000):
+            raise ValueError("thread pipeline requires 20,000 or 40,000 fixed histories per case")
+        validate_thread_pipeline_case(case)
+        _validate_cuda_fixture(case)
+    validate_thread_table_signature(cases)
+    from .host_cpus import _usable_cpus
+
+    cpus = _usable_cpus()
+    workers = (4 if cpus is not None and cpus >= 5 else 2) if max_workers is None else max_workers
+    if type(workers) is not int or workers not in (2, 4) or cpus is None or cpus <= workers:
+        raise ValueError("thread pipeline requires 2 or 4 workers and one extra usable CPU")
+    with exclusive_runner_scope():
+        _validate_device("cuda")
+        limit = _validate_host_policy()
+        validate_thread_runtime(workers)
+    depth = 1 if should_stop is not None else workers + 2
+    required = _CUDA_BUDGET.scorer_bytes + _CUDA_BUDGET.task_bytes
+    if host_headroom_bytes() < required:
+        raise ValueError(f"thread pipeline requires at least {required} bytes of host headroom")
+    return {
+        "engine": "gpu-pipeline",
+        "executor": "thread",
+        "effective_workers": workers,
+        "transport_prefetch_depth": depth,
+        "cgroup_limit_bytes": limit,
+        "budget": asdict(_CUDA_BUDGET),
+        "refusal_reason": None,
+    }
+
+
+def _validate_cuda_fixture(case):
+    # The shape of the qualified workload is identified by physical
+    # capabilities, independently of the catalog alias used for the slab.
+    composition = case["composition"]
+    if len(composition) != 1 or composition[0][0] != "C":
+        raise ValueError("thread pipeline requires a single-element carbon slab")
+    qualified = {
+        "E0_keV": 30.0,
+        "B_ang2": 1.3,
+        "thickness_ang": 1.0e4,
+        "crystal_width_mm": 5.0,
+        "crystal_height_mm": 5.0,
+        "surface_hkl": (0, 0, 1),
+        "beam_uvw": None,
+        "tilt_deg": 30.0,
+        "tilt_azim_deg": 0.0,
+        "mosaic_fwhm_rad": None,
+        "inelastic_cutoff_eV": 50.0,
+        "radiative_cutoff_eV": 1000.0,
+        "E_cut_lines_keV": 5.0,
+        "E_cut_brem_keV": 5.0,
+    }
+    for name, value in qualified.items():
+        actual = case[name]
+        if name == "surface_hkl":
+            actual = tuple(actual) if actual is not None else None
+        if actual != value:
+            raise ValueError(f"thread pipeline requires qualified fixture {name}={value!r}")
+    if case.get("cxr_source", "mc") != "mc" or case.get("straggling") is not True:
+        raise ValueError("thread pipeline requires joined CXR scoring with straggling")
+    reflections = {(0, 0, order) for order in (-8, -6, -4, -2, 2, 4, 6, 8)}
+    if {tuple(hkl) for hkl in case["hkl_list"]} != reflections or len(case["hkl_list"]) != 8:
+        raise ValueError("thread pipeline requires the four fixed basal reflection families")
+    line = np.linspace(1000.0, 20000.0, 400)
+    brem = np.arange(1000.0, 30000.0, 1000.0)
+    for name, grid in (("E_grid", line), ("E_grid_line", line), ("E_grid_brem", brem)):
+        if not np.array_equal(decode_energy_grid(case[name]), grid):
+            raise ValueError(f"thread pipeline requires the qualified fixed {name}")
+
+
 def _validate_device(expected_backend: str = "rocm") -> CuPyBackend:
     require_device_access("admit a thread pipeline device")
     if expected_backend not in ("rocm", "cuda"):
         raise ValueError("thread pipeline checks require ROCm or CUDA")
     if not isinstance(BACKEND, CuPyBackend) or BACKEND.name != expected_backend:
-        raise ValueError(f"thread pipeline check requires CuPy backend {expected_backend!r}")
+        raise ValueError(
+            f"thread pipeline requires CuPy backend {expected_backend!r}; found {BACKEND.name!r}"
+        )
     if env_value("PYRITE_MC_BACKEND", "auto").strip().lower() != expected_backend:
         raise ValueError(
             f"thread pipeline check requires explicit PYRITE_MC_BACKEND={expected_backend}"
@@ -97,8 +224,8 @@ def _synchronize_device(backend: CuPyBackend) -> None:
 
 
 def _validate_options(cases, workers, depth, callback) -> None:
-    if type(workers) is not int or workers < 2 or workers > len(cases):
-        raise ValueError("thread pipeline requires 2 <= workers <= number of cases")
+    if type(workers) is not int or workers < 2 or not cases:
+        raise ValueError("thread pipeline requires at least two workers and one case")
     if type(depth) is not int or depth < workers:
         raise ValueError("thread pipeline depth must be at least the worker count")
     if not callable(callback):
@@ -216,6 +343,7 @@ class _QualificationDriver:
         from .. import runner
 
         case = self.run.cases[index]
+        self.run.activity("spectrum", index)
         start = perf_counter()
         if self.payload_bytes is not None:
             handoff.pending.check_payload_bytes(self.payload_bytes)
@@ -240,8 +368,7 @@ class _QualificationDriver:
             self.run.results[index] = None
 
 
-@guard_runner_entry
-def run_thread_pipeline_qualification(
+def _run_thread_pipeline(
     cases: Sequence[Mapping[str, Any]],
     *,
     workers: int,
@@ -252,6 +379,8 @@ def run_thread_pipeline_qualification(
     on_timing: Callable[[dict[str, Any]], None] | None = None,
     on_payload: Callable[[int, Any, Any], None] | None = None,
     expected_backend: str = "rocm",
+    on_activity: Callable[[dict[str, Any]], None] | None = None,
+    require_host_policy: bool = False,
 ) -> ThreadPipelineReport:
     """Run the real transport/scoring route for controlled qualification only.
 
@@ -270,13 +399,16 @@ def run_thread_pipeline_qualification(
     start = perf_counter()
     with thread_run_scope(workers) as check_environment:
         backend = _validate_device(expected_backend)
+        if require_host_policy:
+            _validate_host_policy()
+        _device_budget_fallback(cases, "gpu")
         _complete_lazy_device_imports()
         pins = prepare_thread_table_pins(cases)
-        _device_budget_fallback(cases, "gpu")
         _ensure_pool_limit()
         _synchronize_device(backend)
         check_environment()
         driver = _QualificationDriver(cases, callback, on_timing, on_payload, budget.payload_bytes)
+        driver.run.on_activity = on_activity
         task_bytes = (budget.task_bytes,) * len(cases)
         try:
             with pins.activate():
@@ -317,3 +449,6 @@ def run_thread_pipeline_qualification(
         )
         driver.run.report_timing("experimental-thread-GPU-pipeline", nw=workers)
         return report
+
+
+run_thread_pipeline_qualification = guard_runner_entry(_run_thread_pipeline)

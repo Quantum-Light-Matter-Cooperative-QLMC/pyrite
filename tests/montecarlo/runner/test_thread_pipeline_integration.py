@@ -59,7 +59,7 @@ def integrated(monkeypatch):
                 host_array_claims(32, "rows") as track,
             ):
                 values = track(np.full(4, case["seed"], dtype=np.int64))
-                return PendingThreadTransport(case, {"segs": values}, owner)
+                return PendingThreadTransport(case, {"segs": {"rows": values}}, owner)
 
         return lambda: context.run(task)
 
@@ -68,10 +68,10 @@ def integrated(monkeypatch):
         assert get_ident() == owner
         assert case["_spectrum_phase_cache"] == {}
         charge_scorer_host_staging(32, "synthetic staging")
-        rows.append(ref(payload["segs"]))
+        rows.append(ref(payload["segs"]["rows"]))
         events.append(f"score{case['seed']}")
         # No alias in output: the *slot* must retain transport until sync.
-        return {"value": int(payload["segs"][0])}
+        return {"value": int(payload["segs"]["rows"][0])}
 
     def sync(backend):
         access.require_device_access("drain")
@@ -82,6 +82,9 @@ def integrated(monkeypatch):
 
     monkeypatch.setattr(pipeline, "prepare_thread_table_pins", pins)
     monkeypatch.setattr(pipeline, "prepare_thread_transport", prepare)
+    from pyrite.montecarlo.runner import _thread_transport
+
+    monkeypatch.setattr(_thread_transport, "_complete_photons", lambda *_: events.append("photons"))
     monkeypatch.setattr(runner, "_spectrum_case", score)
     monkeypatch.setattr(pipeline, "_synchronize_device", sync)
     return SimpleNamespace(ledger=ledger, rows=rows, events=events)
@@ -308,3 +311,150 @@ def test_payload_envelope_uses_pre_completion_columns():
         pending.check_payload_bytes((33, 64))
     with pytest.raises(ValueError, match="payload 32 bytes is outside"):
         pending.check_payload_bytes((1, 31))
+
+
+@pytest.mark.parametrize("engine", ["auto", "cpu"])
+def test_explicit_thread_requires_forced_gpu(engine):
+    from pyrite.montecarlo import run_cases
+
+    with pytest.raises(ValueError, match="engine='gpu'"):
+        run_cases([], engine=engine, gpu_transport_executor="thread")
+
+
+@pytest.fixture
+def cuda_fixture(monkeypatch):
+    from checks import streamed_scoring_memory
+
+    monkeypatch.setenv("PYRITE_MC_TRANSPORT_CORE", "per-electron")
+    monkeypatch.setenv("PYRITE_MATH", "reproducible")
+    return streamed_scoring_memory._case(
+        "hopg", 20_000, 30.0, seed=0, point_spot=True, fixed_reflections=True
+    )
+
+
+@pytest.mark.parametrize(
+    "key,value,reason",
+    [
+        ("Ne", 4096, "20,000 or 40,000"),
+        ("Ne", 30_000, "20,000 or 40,000"),
+        ("Ne", 80_000, "20,000 or 40,000"),
+        ("Ne_brem", 40_000, "equal positive fixed"),
+        ("channeling", {}, "channeling"),
+        ("crystal_width_mm", 1.0, "crystal_width_mm"),
+        ("composition", [("Si", 0.1)], "carbon"),
+    ],
+)
+def test_public_refusal_reports_reason(cuda_fixture, key, value, reason):
+    reports = []
+    with pytest.raises(ValueError, match=reason):
+        runner.run_cases(
+            [{**cuda_fixture, key: value}],
+            engine="gpu",
+            gpu_transport_executor="thread",
+            keep_results=False,
+            callback=lambda *_: None,
+            on_runtime=reports.append,
+        )
+    (report,) = reports
+    assert report["executor"] is None
+    assert reason in report["refusal_reason"]
+
+
+@pytest.mark.parametrize("backend_name", ["rocm", "intel", "numpy"])
+def test_cuda_policy_rejects_other_backends(monkeypatch, backend_name):
+    monkeypatch.setattr(pipeline, "BACKEND", SimpleNamespace(name=backend_name))
+    with pytest.raises(ValueError, match=f"requires CuPy backend 'cuda'; found '{backend_name}'"):
+        pipeline._validate_device("cuda")
+
+
+def test_cuda_policy_rejects_multiple_devices(monkeypatch):
+    backend = SimpleNamespace(
+        name="cuda",
+        cp=SimpleNamespace(
+            cuda=SimpleNamespace(
+                runtime=SimpleNamespace(getDeviceCount=lambda: 2),
+            )
+        ),
+    )
+    monkeypatch.setattr(pipeline, "CuPyBackend", SimpleNamespace)
+    monkeypatch.setattr(pipeline, "BACKEND", backend)
+    monkeypatch.setenv("PYRITE_MC_BACKEND", "cuda")
+    with pytest.raises(ValueError, match="exactly one visible GPU"):
+        pipeline._validate_device("cuda")
+
+
+@pytest.mark.parametrize(
+    "limit,startup,reason",
+    [
+        (None, b"", "memory.max"),
+        (8 << 30, b"", "memory.max"),
+        (24 << 30, b"", "at process startup"),
+        (
+            24 << 30,
+            b"MALLOC_MMAP_THRESHOLD_=16777216\0GLIBC_TUNABLES=glibc.malloc.mmap_threshold=123",
+            "conflicting malloc tunables",
+        ),
+    ],
+)
+def test_cuda_policy_checks_cgroup_and_startup(monkeypatch, limit, startup, reason):
+    monkeypatch.setattr(pipeline, "_cgroup_limit_bytes", lambda: limit)
+    monkeypatch.setattr(pipeline.os, "confstr", lambda _: "glibc test")
+    monkeypatch.setattr(pipeline.Path, "read_bytes", lambda _: startup)
+    monkeypatch.setenv("MALLOC_MMAP_THRESHOLD_", "16777216")
+    with pytest.raises(ValueError, match=reason):
+        pipeline._validate_host_policy()
+
+
+def test_public_thread_path_owns_real_feed(integrated, cuda_fixture, monkeypatch):
+    monkeypatch.setattr(pipeline, "_validate_host_policy", lambda: 24 << 30)
+    monkeypatch.setattr(pipeline, "host_headroom_bytes", lambda: 24 << 30)
+    monkeypatch.setattr(pipeline, "validate_thread_runtime", lambda _: "tbb")
+    monkeypatch.setattr(pipeline, "_CUDA_BUDGET", pipeline.ThreadPipelineBudget(64, 512, (32, 32)))
+    cases = [{**cuda_fixture, "name": "alias", "seed": index} for index in range(4)]
+    reports, outputs = [], []
+    result = runner.run_cases(
+        cases,
+        engine="gpu",
+        max_workers=2,
+        gpu_transport_executor="thread",
+        keep_results=False,
+        callback=lambda _, case, out: outputs.append((case["seed"], out)),
+        on_runtime=reports.append,
+    )
+    assert result == [None] * len(cases)
+    assert outputs == [(index, {"value": index}) for index in range(4)]
+    (report,) = reports
+    assert report["executor"] == "thread"
+    assert report["workers"] == 2
+    assert report["depth"] == 4
+    assert report["budget"]["payload_bytes"] == (32, 32)
+    assert report["reservations"]["closed"]
+
+
+def test_public_payload_refusal_drains_before_photon_completion(
+    integrated, cuda_fixture, monkeypatch
+):
+    monkeypatch.setattr(pipeline, "_validate_host_policy", lambda: 24 << 30)
+    monkeypatch.setattr(pipeline, "host_headroom_bytes", lambda: 24 << 30)
+    monkeypatch.setattr(pipeline, "validate_thread_runtime", lambda _: "tbb")
+    monkeypatch.setattr(pipeline, "_CUDA_BUDGET", pipeline.ThreadPipelineBudget(64, 512, (33, 64)))
+    reports = []
+    with pytest.raises(ValueError, match="payload 32 bytes is outside"):
+        runner.run_cases(
+            [cuda_fixture],
+            engine="gpu",
+            max_workers=2,
+            gpu_transport_executor="thread",
+            keep_results=False,
+            callback=lambda *_: pytest.fail("refused payload delivered"),
+            on_runtime=reports.append,
+        )
+    assert integrated.ledger.snapshot().closed
+    assert "photons" not in integrated.events
+    assert "payload 32 bytes is outside" in reports[0]["refusal_reason"]
+
+
+def test_public_gate_refuses_free_threaded_build(monkeypatch):
+    monkeypatch.setattr(pipeline.sysconfig, "get_config_var", lambda key: key == "Py_GIL_DISABLED")
+    with pytest.raises(ValueError, match="standard GIL-enabled Python build"):
+        pipeline.admit_cuda_thread_pipeline([], 2, engine="gpu")

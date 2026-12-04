@@ -86,8 +86,12 @@ def _cuda_transport_run(cases):
 
 
 @guard_runner_entry
-def runtime_plan(cases, max_workers=None, engine="auto"):
+def runtime_plan(cases, max_workers=None, engine="auto", *, gpu_transport_executor="process"):
     """Resolve execution topology and representative chunk sizing for profiling."""
+    if _thread_requested(gpu_transport_executor):
+        from ._thread_pipeline import admit_cuda_thread_pipeline
+
+        return admit_cuda_thread_pipeline(cases, max_workers, engine=engine)
     n = len(cases)
     use_gpu = _RESOURCE_POLICY.gpu if engine == "auto" else engine == "gpu" and _RESOURCE_POLICY.gpu
     cuda_transport = use_gpu and _cuda_transport_run(cases)
@@ -272,6 +276,82 @@ class _TransportProgress:
             self._bar = None
 
 
+def _thread_requested(executor):
+    if executor not in ("process", "thread"):
+        raise ValueError("gpu_transport_executor must be 'process' or 'thread'")
+    return executor == "thread"
+
+
+def _validate_thread_run_options(
+    *,
+    keep_results=False,
+    transport_only=False,
+    trajectory_capture=None,
+    observation_directions=None,
+    on_case_error=None,
+):
+    if keep_results:
+        raise ValueError("thread pipeline requires keep_results=False and a non-retaining callback")
+    if transport_only or trajectory_capture is not None or observation_directions is not None:
+        raise ValueError("thread pipeline requires joined scoring without capture or directions")
+    if on_case_error is not None:
+        raise ValueError("thread pipeline requires abort-on-error; omit on_case_error")
+
+
+def _run_cases_with_threads(
+    cases,
+    max_workers,
+    *,
+    engine,
+    callback,
+    should_stop,
+    on_timing,
+    on_activity,
+    on_runtime,
+    **options,
+):
+    from dataclasses import asdict
+
+    from ._thread_pipeline import _CUDA_BUDGET, _run_thread_pipeline, admit_cuda_thread_pipeline
+
+    plan = {"executor": None}
+    try:
+        if engine != "gpu":
+            raise ValueError("gpu_transport_executor='thread' requires engine='gpu'")
+        _validate_thread_run_options(**options)
+        if not callable(callback):
+            raise ValueError("thread pipeline requires a non-retaining coordinator callback")
+        plan = admit_cuda_thread_pipeline(
+            cases, max_workers, engine=engine, should_stop=should_stop
+        )
+        if cases:
+            report = _run_thread_pipeline(
+                cases,
+                workers=plan["effective_workers"],
+                depth=max(plan["transport_prefetch_depth"], plan["effective_workers"]),
+                budget=_CUDA_BUDGET,
+                callback=callback,
+                should_stop=should_stop,
+                on_timing=on_timing,
+                on_activity=on_activity,
+                expected_backend="cuda",
+                require_host_policy=True,
+            )
+            plan.update(asdict(report))
+        else:
+            plan.update(executor=None, effective_workers=0, transport_prefetch_depth=0)
+    except Exception as error:
+        if on_runtime is not None:
+            try:
+                on_runtime({**plan, "requested_executor": "thread", "refusal_reason": str(error)})
+            except Exception as reporting_error:
+                error.add_note(f"runtime reporting failed: {reporting_error}")
+        raise
+    if on_runtime is not None:
+        on_runtime(plan)
+    return [None] * len(cases)
+
+
 @guard_runner_entry
 def run_cases(
     cases,
@@ -287,6 +367,9 @@ def run_cases(
     trajectory_capture=None,
     observation_directions=None,
     on_case_error=None,
+    *,
+    gpu_transport_executor="process",
+    on_runtime=None,
 ):
     """
     Run typed cases or compatibility mappings through ``run_case``.
@@ -310,6 +393,13 @@ def run_cases(
         Optional zero-argument predicate. Once true, no new cases are started.
     engine
         ``"auto"``, ``"gpu"``, or ``"cpu"`` scheduling branch.
+    gpu_transport_executor
+        Experimental API-only CUDA option. Use "thread" with engine="gpu",
+        keep_results=False and a non-retaining callback. Requires a qualified
+        fixed-history case and native runtime. The default is "process".
+    on_runtime
+        Optional callback receiving runtime diagnostics for a thread request
+        after drain, or its refusal reason if the run raises.
     keep_results
         Retain outputs in the returned list. Set false for callback-owned
         streaming to bound memory.
@@ -422,6 +512,22 @@ def run_cases(
     numba thread (_worker_init) -- N workers x M threads is the classic
     oversubscription freeze.
     """
+    if _thread_requested(gpu_transport_executor):
+        return _run_cases_with_threads(
+            cases,
+            max_workers,
+            engine=engine,
+            callback=callback,
+            should_stop=should_stop,
+            on_timing=on_timing,
+            on_activity=on_activity,
+            on_runtime=on_runtime,
+            keep_results=keep_results,
+            transport_only=transport_only,
+            trajectory_capture=trajectory_capture,
+            observation_directions=observation_directions,
+            on_case_error=on_case_error,
+        )
     if engine not in ("auto", "gpu", "cpu"):
         raise ValueError(f"engine must be one of 'auto', 'gpu', 'cpu'; got {engine!r}")
     admit_axial_channeling_cases(cases)

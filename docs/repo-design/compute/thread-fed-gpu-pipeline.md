@@ -257,72 +257,38 @@ helpers; do not monkeypatch `ProcessPoolExecutor` as the disposable probe did.
 The existing process arm must retain its behavior and be tested unchanged.
 Do not add a generic second case executor or duplicate recovery/scoring logic.
 
-## Proposed admission and opt-in
+## Experimental CUDA admission and opt-in
 
-Proposed local runner option `gpu_transport_executor="process" | "thread"`
-(default `process`), keyword-only, forwarded consistently by the local
-execution/runtime-plan path. Name and API promotion require review. First
-implementation can keep the option experimental/internal and API-only; no
-CLI/profile/config/env aliases in the first slice. Do not add a numerical
-case field or bind a new transport realization merely because threads were
-selected. Report the actual executor, workers, depth, budget and refusal
-reason in runtime diagnostics, not scientific identity. If later exposed
-publicly, follow the API checklist and update the declared surface; external
-executors must reject the nondefault option unless explicitly supported.
-Validate before checkpoint/cache mutation using the existing execution
-validation hook where available, and validate again on lowered cases before
-submission. No silent ignoring of an explicit thread request.
+Set the keyword-only `gpu_transport_executor="thread"` on
+`pyrite.montecarlo.run_cases` with `engine="gpu"`, `keep_results=False` and a
+coordinator callback that releases the delivered arrays. The checkpointed
+`run_sweep` API also accepts the keyword and requests the GPU engine. The
+default is `"process"`. External executors must explicitly declare
+`supports_thread_gpu_transport=True` to receive the option. The option is
+available through Python only.
 
-Initial qualification envelope (deliberately narrow, allowlist rather than
-best-effort dispatch):
-
-- Explicit `engine="gpu"`, available qualified ROCm device, one driver and one
-  active pipeline per process, ordinary GIL-enabled Python. CUDA, other GPU
-  vendors, free-threaded Python and multi-GPU (#1411) are refused until
-  independently qualified. No concurrent independent simulations or external
-  GPU consumers in the interpreter; caller must provide exclusive ownership.
-  An internal run lease must reject competing runner entry points that could
-  mutate backend/resource state; uncoordinated direct kernel/API calls are
-  outside the contract, not made thread-safe by the lease.
-- Fixed-N homogeneous single-slab, CPU per-electron transport only, with
-  explicit effective CPU per-electron pin, fixed grids, ordinary joined
-  scoring, reproducible math, and the exact transport/emission features of
-  `scripts/thread_fed_pipeline_probe.py::build_cases`. Start with the
-  maintained HOPG case from `checks/streamed_scoring_memory.py::_case` and
-  smaller history counts of that same family. At implementation, turn its
-  lowered fields into a positive capability predicate; audit every accepted
-  feature and reject unknown/unvalidated transport or scoring features.
-  Do not hard-code a material name as a substitute for capability validation.
-- Reject adaptive precision (including streamed/replay), automatic grids or
-  reflection selection, channeling, cone split, layered/grooved targets,
-  additional beam/particle models beyond the fixture, trajectory capture,
-  transport-only, history sharding, directional observations, optional
-  unaudited scoring modes, spill/restart, backend fallback and mixed cores.
-  These are scope restrictions, not assertions of bugs in their process paths.
-- Unmarked cases only initially. `realization.py::realization_context` enters
-  `scoring_scope` even on `_transport_case`; an explicit CPU-scoring record
-  enters `_cpu_spectrum_backend`, which rebinds `xp`, `REAL`, `BACKEND` and
-  `_RESOURCE_POLICY.gpu` process-wide. Reject all marked cases until an
-  independently reviewed phase-specific realization split proves compatibility.
-  Never delete a marker or change a case's identity to make it admissible.
-- Resolve the ordinary process arm's inherited transport pin and compare each
-  effective core before accepting. Do not replace its automatic lockstep
-  selection with per-electron implicitly. Refuse explicit CUDA or lockstep,
-  incompatible math, an unavailable device, conflicting environment,
-  insufficient memory/CPU count, or `max_workers=0`/effective workers below
-  two. Empty input may return the existing empty result without opening a
-  pool. For the initial streaming-memory contract require `keep_results=False`
-  and a coordinator callback; the callback must not retain arrays without an
-  external budget. Refuse capture and directions even when all entries happen
-  to be empty unless the option is absent.
-- An explicit thread request gets a typed option/configuration or resource
-  error, not automatic process/serial/CPU fallback. For a subsequent attempt
-  the caller may choose `process` explicitly. Never replay completed or
-  partially published results on another executor automatically.
-
-A future enlargement of the scope needs its own capability checks, tests
-and qualification data. In particular CUDA and default `fast` workloads are
-not covered by the initial reproducible ROCm proposal.
+- Select CUDA explicitly with `PYRITE_MC_BACKEND=cuda`. The runtime requires
+  one visible GPU, a standard GIL-enabled Python build and the exclusive
+  runner lease. Use two or four transport workers, with at least one extra
+  CPU for the coordinator, one native thread per worker and a thread-safe
+  Numba threading layer.
+- The qualified fixture uses reproducible math, an explicit CPU
+  `per-electron` transport pin, a point beam and a homogeneous carbon slab
+  with fixed basal reflections, energy grids and joined scoring. The
+  capability check admits 20,000 or 40,000 fixed histories per case. The
+  completed worker payload must be between 77,489,575 and 157,197,275
+  logical bytes inclusive before photon completion.
+- Set `MALLOC_MMAP_THRESHOLD_=16777216` before starting the glibc Python
+  process and provide a visible cgroup v2 memory limit of at least 24 GiB.
+  The host reservation ledger additionally checks current headroom and
+  charges 1,536 MiB per transport slot and 2,048 MiB for the scorer.
+- The runtime refuses unsupported case features, including marked
+  realizations, adaptive sampling, automatic grids, channeling, layered
+  targets, trajectory capture and directional observations. A refusal
+  raises an actionable error and aborts the requested route.
+- `on_runtime` receives the actual executor, workers, depth, budgets and
+  ledger after drain, or the refusal reason on failure. These diagnostics
+  stay outside scientific identity.
 
 ## Task context, CPU pinning and one GPU owner
 

@@ -131,3 +131,37 @@ def test_local_executor_delegates_options_and_does_not_add_parallelism():
         "progress": False,
         "transport_only": False,
     }
+
+
+def test_thread_option_rejected_before_external_executor_or_checkpoint(tmp_path):
+    from pyrite.runs.run import run_sweep
+
+    class External:
+        def execute(self, *args, **kwargs):
+            pytest.fail("external executor received an undeclared option")
+
+    checkpoint = tmp_path / "uncreated" / "run.pkl"
+    reports = []
+    with pytest.raises(ValueError, match="supports_thread_gpu_transport"):
+        run_sweep(
+            [],
+            {},
+            executor=External(),
+            checkpoint_path=checkpoint,
+            gpu_transport_executor="thread",
+            on_runtime=reports.append,
+        )
+    assert not checkpoint.parent.exists()
+    assert "supports_thread_gpu_transport" in reports[0]["refusal_reason"]
+
+
+def test_local_executor_forwards_thread_option():
+    from pyrite.execution.local import LocalExecutor
+
+    def capture(cases, **options):
+        return cases, options
+
+    result = LocalExecutor(runner=capture).execute(
+        [], engine="gpu", gpu_transport_executor="thread"
+    )
+    assert result == ([], {"callback": None, "engine": "gpu", "gpu_transport_executor": "thread"})

@@ -31,6 +31,10 @@ class Executor(Protocol):
         ``run_sweep`` reports ``engine="external"`` and no worker count rather
         than the local runner's topology.
 
+    A class that supports the experimental thread-fed GPU option may declare
+    ``supports_thread_gpu_transport = True``. Its execute method must honor
+    ``gpu_transport_executor="thread"`` and its runtime reporting callback.
+
     An opt-in read-only ``transport_realization`` record binds the numerical
     CPU core to cases before identity, resume and dispatch. Currently only
     ``{schema: 'pyrite.transport-realization.v1', core: 'per-electron'}`` is

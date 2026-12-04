@@ -1,7 +1,7 @@
 """Run matched process and private thread-fed GPU qualification batches.
 
 Use fresh interpreters for each arm/pass, and retain scalar data and scientific
-digests. The thread arm requires explicit experimental byte envelopes.
+digests. The thread arm uses the experimental public CUDA option by default.
 ``--samples`` includes the first batch, which the report marks separately.
 """
 
@@ -141,6 +141,38 @@ def _process_arm(cases, args, callback, on_payload, on_timing, warm_pool):
     if args.match_depth and peak != args.depth:
         raise RuntimeError(f"observed {peak} live process payload slots, expected {args.depth}")
     return {**plan, "prefetch": prefetch, "peak_slots": peak}
+
+
+def _thread_api_arm(cases, args, callback, on_payload, on_timing):
+    from pyrite.montecarlo import runner
+    from pyrite.montecarlo.runner import _thread_pipeline
+
+    complete = _thread_pipeline._ScoringHandoff.complete
+    payload_index = iter(range(len(cases)))
+    reports = []
+
+    def observe(handoff):
+        payload = complete(handoff)
+        index = next(payload_index)
+        on_payload(index, cases[index], payload)
+        return payload
+
+    with patch.object(_thread_pipeline._ScoringHandoff, "complete", observe):
+        runner.run_cases(
+            cases,
+            engine="gpu",
+            max_workers=args.workers,
+            progress=False,
+            callback=callback,
+            keep_results=False,
+            gpu_transport_executor="thread",
+            on_timing=on_timing,
+            on_runtime=reports.append,
+        )
+    (report,) = reports
+    if report["executor"] != "thread":
+        raise RuntimeError(f"comparison did not use the thread executor: {report}")
+    return report
 
 
 def _thread_arm(cases, args, callback, on_payload, on_timing, should_stop=None, *, task_bytes=None):
@@ -336,6 +368,11 @@ def _args():
     parser.add_argument("--workers", type=int, default=2)
     parser.add_argument("--depth", type=int, default=4)
     parser.add_argument("--match-depth", action="store_true")
+    parser.add_argument(
+        "--private-qualification",
+        action="store_true",
+        help="Use the private route for historical, ROCm, and fault-injection protocols",
+    )
     parser.add_argument("--evict-tables", action="store_true")
     parser.add_argument("--trial", choices=("stop", "score-failure", "low-budget"))
     parser.add_argument("--samples", type=int, default=1)
@@ -348,8 +385,18 @@ def _args():
     args = parser.parse_args()
     if args.samples < 1 or not 2 <= args.workers <= args.depth <= args.cases:
         parser.error("require samples >= 1 and 2 <= workers <= depth <= cases")
-    if args.arm != "thread" and (args.evict_tables or args.trial):
-        parser.error("--evict-tables and --trial require the thread arm")
+    if args.arm != "thread" and args.private_qualification:
+        parser.error("--private-qualification requires the thread arm")
+    if (
+        args.evict_tables
+        or args.trial
+        or args.task_mib is not None
+        or args.scorer_mib is not None
+        or args.payload_bytes
+    ) and not args.private_qualification:
+        parser.error("custom envelope and fault-injection options require --private-qualification")
+    if args.arm == "thread" and not args.private_qualification and args.backend != "cuda":
+        parser.error("the public thread arm requires --backend cuda")
     if args.trial and (args.samples != 1 or args.reference):
         parser.error("--trial uses one untimed batch without a parity reference")
     return args
@@ -391,7 +438,8 @@ def _run_batch(cases, args, warm_pool):
     with _MemorySampler(args.max_cgroup_mib) as memory:
         start = perf_counter()
         if args.arm == "thread":
-            report = _thread_arm(cases, args, callback, on_payload, timings.append)
+            thread_arm = _thread_arm if args.private_qualification else _thread_api_arm
+            report = thread_arm(cases, args, callback, on_payload, timings.append)
             if not report["reservations"]["closed"] or report["reservations"]["claimed_bytes"]:
                 raise RuntimeError("qualification ended with outstanding host allocations")
             if args.match_depth and report["stats"]["peak_slots"] != args.depth:
