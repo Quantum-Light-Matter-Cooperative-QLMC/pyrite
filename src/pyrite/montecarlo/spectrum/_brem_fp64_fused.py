@@ -734,9 +734,7 @@ def _score(xp, comp, staged, rows, photons, options, stats, q, *, dense_positive
         with phase("brems.element_prep"):
             z = float(table.table.atomic_number)
             node_scale = _node_scale(xp, grid, z)
-            plan = (
-                p0.prepare_element(xp, table, mu_by_layer, stats) if p0.enabled(stats) else None
-            )
+            plan = p0.prepare_element(xp, table, mu_by_layer, stats) if p0.enabled(stats) else None
         for first in range(0, rows[0].size, stats["row_tile"]):
             stop = first + stats["row_tile"]
             tile = tuple(a[first:stop] for a in rows)
