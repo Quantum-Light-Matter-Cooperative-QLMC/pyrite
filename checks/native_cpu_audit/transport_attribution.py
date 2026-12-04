@@ -30,7 +30,10 @@ FIXTURES = {
     "si": ("silicon", 300.0, 2e6),
     "w": ("tungsten", 1000.0, 1e6),
     "layered": ("mos2", 300.0, 1e4),
+    # Crystalline substrate: shell soft/hard refuses the amorphous sio2 layer.
+    "layered-si": ("mos2", 300.0, 1e4),
 }
+SUBSTRATES = {"layered": "sio2", "layered-si": "silicon"}
 PHYSICS = {
     "production": {},
     "continuous": dict(inelastic_model="continuous", radiative_model="uncoupled", straggling=False),
@@ -47,7 +50,7 @@ PHYSICS = {
 }
 
 
-def request(fixture, mode, precision, histories):
+def request(fixture, mode, precision, histories, schedule=None):
     material, energy, thickness = FIXTURES[fixture]
     beam = pr.Beam(
         energy_keV=energy, transverse=pr.beams.PointSpot(), longitudinal=pr.beams.PointBunch()
@@ -55,15 +58,22 @@ def request(fixture, mode, precision, histories):
     target = pr.geometry.Slab(
         material, thickness_ang=thickness, tilt_deg=5, width=None, height=None
     )
-    if fixture == "layered":
+    if fixture in SUBSTRATES:
         target = pr.geometry.Stack.on_substrate(
-            material, thickness, "sio2", 1e6, tilt_deg=5, footprint=pr.geometry.Footprint(5, 5)
+            material,
+            thickness,
+            SUBSTRATES[fixture],
+            1e6,
+            tilt_deg=5,
+            footprint=pr.geometry.Footprint(5, 5),
         )
     numerics = pr.Numerics(
         sampling=FixedSampling(histories, histories),
         seed=1469,
         energy_bins=EnergyBins(cxr=np.linspace(1000, 20000, 400), brem=np.arange(1000, 1e5, 1000)),
-        execution=ExecutionConfig(transport=TransportKernelTuning(precision=precision)),
+        execution=ExecutionConfig(
+            transport=TransportKernelTuning(precision=precision, schedule=schedule)
+        ),
     )
     _, case, resolved = trajectory_request(
         beam, target, pr.Physics(**PHYSICS[mode]), numerics, None
@@ -147,7 +157,7 @@ class TransportProbe:
         }
 
 
-def measure(case, numerics, core, digest, diagnostic=False):
+def measure(case, numerics, core, digest, diagnostic=False, keep=None):
     probe = TransportProbe(digest)
     original = runner._transport_case
     original_pass = host_pass._run_validated_pass
@@ -168,6 +178,8 @@ def measure(case, numerics, core, digest, diagnostic=False):
             started = perf_counter()
             result = runner.run_case(case, record_timing=True, transport_core=core)
             elapsed = perf_counter() - started
+    if keep is not None:
+        keep.append({k: v for k, v in result.items() if isinstance(v, np.ndarray) and v.size < 1e6})
     return {
         "wall_s": elapsed,
         "case_phase_s": {k: v for k, v in result.items() if k.startswith("_t_")},
@@ -192,39 +204,70 @@ def main():
     parser.add_argument("--histories", type=int, default=2048)
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--warm-only", action="store_true")
+    parser.add_argument(
+        "--schedules",
+        nargs="+",
+        choices=("auto", "full-history", "continuation"),
+        help="interleave these transport schedules as separate arms (default: process default)",
+    )
+    parser.add_argument(
+        "--save-arrays",
+        action="store_true",
+        help="write spectrum arrays to <out>.arrays.npz; index 0 is the cold first call",
+    )
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     audit = runpy.run_path(str(_AUDIT))
     digest = audit["digest"]
-    arms = (
-        (("lockstep", None), ("per-electron", None))
-        if BACKEND.name == "cpu"
-        else (("cuda", "fp64"), ("cuda", "mixed"))
-    )
+    arms = [
+        (core, precision, schedule)
+        for core, precision in (
+            (("lockstep", None), ("per-electron", None))
+            if BACKEND.name == "cpu"
+            else (("cuda", "fp64"), ("cuda", "mixed"))
+        )
+        for schedule in args.schedules or (None,)
+    ]
+    arrays = {}
     records = []
     report = {
         "fixture": args.fixture,
         "histories": args.histories,
         "seed": 1469,
         "environment": {**audit["environment"](), "backend": BACKEND.name},
+        "schedules": args.schedules,
         "records": records,
     }
 
     def save():
         report["process_ru_maxrss_kib"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
         args.out.write_text(json.dumps(report, indent=2, default=str) + "\n")
+        if args.save_arrays:
+            flat = {
+                f"{label}/{index}/{name}": value
+                for label, samples in arrays.items()
+                for index, sample in enumerate(samples)
+                for name, value in sample.items()
+            }
+            np.savez_compressed(args.out.with_suffix(".arrays.npz"), **flat)
 
     for mode in args.modes:
         active = []
-        for core, precision in arms:
-            record = dict(mode=mode, core=core, precision=precision or "fp64", warm=[])
+        for core, precision, schedule in arms:
+            record = dict(
+                mode=mode,
+                core=core,
+                precision=precision or "fp64",
+                schedule=schedule or "default",
+                warm=[],
+            )
             records.append(record)
             started = perf_counter()
             if attempt(
                 record,
                 "setup",
-                lambda mode=mode, precision=precision: request(
-                    args.fixture, mode, precision, args.histories
+                lambda mode=mode, precision=precision, schedule=schedule: request(
+                    args.fixture, mode, precision, args.histories, schedule
                 ),
             ):
                 case, numerics = record.pop("setup")
@@ -232,8 +275,13 @@ def main():
                 record["case"] = case.to_dict()
                 record["tables"] = case_table_markers(case)
 
-                def run(diagnostic=False, case=case, numerics=numerics, core=core):
-                    return measure(case, numerics, core, digest, diagnostic)
+                label = f"{mode}/{core}/{record['precision']}/{record['schedule']}"
+                kept = arrays.setdefault(label, []) if args.save_arrays else None
+
+                def run(diagnostic=False, case=case, numerics=numerics, core=core, kept=kept):
+                    return measure(
+                        case, numerics, core, digest, diagnostic, None if diagnostic else kept
+                    )
 
                 if attempt(record, "first_call", run):
                     active.append((record, run))
