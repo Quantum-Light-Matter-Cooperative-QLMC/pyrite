@@ -205,7 +205,7 @@ def enabled(stats):
 
 
 def active(xp, stats):
-    """Whether this call runs P0; the production opt-in skips it on HIP (#1634)."""
+    """Whether this call runs P0; the production default skips it on HIP (#1634)."""
     if not enabled(stats):
         return False
     return not (stats.get("p0_optional") and xp.cuda.runtime.is_hip)
@@ -252,7 +252,9 @@ def depth_cap(layers):
     through |d ln r / dd| <= 1/2, and expf, expm1f, the division and the casts
     add about 6 u. Hence |d ln f| <= (n + 2.5) u D + 6 u, and nonnegative
     cell sums inherit the bound. Solving for the 1e-5 budget gives about 46
-    for one layer, 30 for three and 15.6 for eight.
+    for one layer, 29.4 for three and 15.4 for eight.
+
+    Validation: fp32-escape-depth-admission
     """
     return (_TRANSMISSION_BUDGET - 6 * _U32) / ((layers + 2.5) * _U32)
 
@@ -267,6 +269,8 @@ def _attenuation_inputs(xp, start, end, mu, mu32, stats):
     with the host (#1634); node counts stay on the device until the trial
     exits. Cancellation in the depth difference is handled by the small-d
     polynomial, not division.
+
+    Validation: fp32-escape-depth-admission
     """
     stats["p0_attenuation_total_nodes"] += int(mu.shape[1])
     if mu32 is None:

@@ -110,6 +110,10 @@ sharing one division with the escape factor. The cells model the same physics;
 default CUDA BremsLib output moves by rounding only (6e-16 relative on the
 frozen W 1 MeV case; see `docs/repo-design/compute/bremslib-precision-profile.md`).
 CPU output is unchanged.
+The `cuda-fp32-shallow-escape-v1` suffix (#1634) records that the default CUDA
+fused scorer evaluates the escape factor in FP32 at admitted shallow photon
+nodes (`fp32-escape-depth-admission`). Default CUDA BremsLib output moves by at
+most 1e-5 relative (1.6e-7 measured); HIP and CPU output is unchanged.
 
 `mc_brem_spectrum` evaluates the angle per segment, preserves EEDL as the warned isotropic fallback for a missing element table or uncovered incident energy, applies attenuation, and divides by the incident-electron count. The portable path and the fused CUDA mirror use the same staged rows, interpolation fractions, tip rule, unit conversion, fallback state, and $4\pi$ cancellation. This derivation is a static source-to-code comparison. Separately, the hardware-gated CUDA comparison passed on an RTX 5080 on 2026-09-22; the full neighboring CUDA spectrum regression file passed (7 tests, SLURM job 1796).
 

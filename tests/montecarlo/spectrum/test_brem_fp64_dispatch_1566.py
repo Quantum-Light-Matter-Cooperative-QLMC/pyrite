@@ -62,14 +62,17 @@ def test_environment_and_observer(monkeypatch):
         with pytest.raises(ValueError, match="must be one of"):
             _production_stats()
     assert stats["launches"] == 0
-    assert not stats["p0_attenuation"]
+    assert stats["p0_attenuation_nodes"] == 0
+    monkeypatch.setenv("PYRITE_BREM_FP64_FUSED", "fp64")
+    stats = _production_stats()
+    assert not stats["p0_attenuation"] and not stats["p0_optional"]
 
 
-def test_fp32_attenuation_opt_in_sets_depth_admission(monkeypatch):
-    """#1634: the opt-in is ``auto`` plus optional depth-32 FP32 attenuation."""
+def test_auto_sets_fp32_depth_admission(monkeypatch):
+    """#1634: the default ``auto`` adds optional depth-32 FP32 attenuation."""
     from pyrite.montecarlo.spectrum._brem_cuda_p0 import active
 
-    monkeypatch.setenv("PYRITE_BREM_FP64_FUSED", "fp32-attenuation")
+    monkeypatch.delenv("PYRITE_BREM_FP64_FUSED", raising=False)
     stats = _production_stats()
     assert stats["p0_attenuation"] and stats["p0_optional"]
     assert stats["p0_depth_limit"] == 32.0

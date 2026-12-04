@@ -184,12 +184,13 @@ Recommendation 3 is therefore closed: the `p0_cells` trials were removed in
 1.10× over the new production route (#1634).
 
 
-## Follow-up: FP32 attenuation opt-in (#1634)
+## Follow-up: FP32 shallow escape by default (#1634)
 
-`PYRITE_BREM_FP64_FUSED=fp32-attenuation` is the `auto` route plus FP32 depth
-contraction for shallow photon nodes on CUDA. HIP keeps `auto`. The setting
-is recorded in provenance, not in case identity, so do not mix its checkpoints
-with `auto` ones. The default precision policy is unchanged.
+The default `PYRITE_BREM_FP64_FUSED=auto` route now contracts escape depths in
+FP32 at admitted shallow photon nodes on CUDA. HIP evaluates them in FP64, and
+`fp64` keeps the all-FP64 fused route on every backend. The BremsLib identity
+marker gains `/cuda-fp32-shallow-escape-v1`. The ledger claim is
+`fp32-escape-depth-admission`.
 
 **Error bound.** The FP32 escape factor is
 `f(a, b) = (exp(-a) - exp(-b)) / (b - a)`, the mean of `exp(-x)` over
@@ -202,7 +203,7 @@ casts add about `6u`. Hence
     |δ ln f| ≤ (n + 2.5) u D + 6u.
 
 Admission (`_brem_cuda_p0.py::depth_cap`) caps the trial limit so this stays
-within 1e-5 relative. The cap is 46 for one layer, about 30 for three and 15.6
+within 1e-5 relative. The cap is 46 for one layer, 29.4 for three and 15.4
 for eight. Nonnegative cell sums inherit the bound. The earlier comment, which
 claimed margin for eight terms at depth 16, was slightly optimistic.
 Admission folds tile representability into the device mask. It no longer

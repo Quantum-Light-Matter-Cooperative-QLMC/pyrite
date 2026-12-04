@@ -658,3 +658,13 @@ division with the escape factor. `BREMSSTRAHLUNG_BREMSLIB_MODEL` gains
 CPU output is unchanged. Only identity hashes were re-pinned
 (`pyrite-dev test-suite identity-pins --update-pins`); every recorded output
 keeps its expectation and tolerance.
+
+## FP32 shallow escape on CUDA (#1634)
+
+The default CUDA fused BremsLib scorer evaluates the escape factor in FP32 at
+photon nodes whose depth bound is admitted (`fp32-escape-depth-admission`).
+`BREMSSTRAHLUNG_BREMSLIB_MODEL` gains `/cuda-fp32-shallow-escape-v1`. CUDA
+output moves by at most 1e-5 relative (1.6e-7 measured); HIP and CPU output is
+unchanged. Only identity hashes were re-pinned
+(`pyrite-dev test-suite identity-pins --update-pins`); every recorded output
+keeps its expectation and tolerance.

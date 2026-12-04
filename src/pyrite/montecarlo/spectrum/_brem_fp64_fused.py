@@ -27,11 +27,11 @@ _THREADS = 128
 # ROCm, where staging and the ordered reduction dominate.
 _MIN_CELLS = 250_000
 _BAND_MIN_CELLS = 1_000_000
-#: ``PYRITE_BREM_FP64_FUSED`` values; ``auto`` (the default) dispatches eligible calls.
-#: ``fp32-attenuation`` is the #1634 opt-in: ``auto`` plus FP32 depth contraction for
-#: admitted shallow nodes on CUDA (depth limit 32, capped by layer count).
-FUSED_MODES = ("auto", "portable", "fp32-attenuation")
-_OPT_IN_DEPTH_LIMIT = 32.0
+#: ``PYRITE_BREM_FP64_FUSED`` values. ``auto`` (the default) dispatches eligible calls
+#: and, on CUDA, contracts admitted shallow escape depths in FP32 (depth limit 32,
+#: capped by layer count; #1634). ``fp64`` keeps the all-FP64 fused route.
+FUSED_MODES = ("auto", "fp64", "portable")
+_AUTO_DEPTH_LIMIT = 32.0
 _BAND_MIN_ROWS_CUDA = 1024
 _BAND_MIN_ROWS_ROCM = 256
 # #1575: eight photon-node chunks per band row and precomputed reciprocals are
@@ -86,6 +86,12 @@ def fp64_fused_observe():
         yield stats
     finally:
         _OBSERVE.reset(token)
+        _resolve_device_counts(stats)
+
+
+def _resolve_device_counts(stats):
+    # P0 depth admission counts on the device (#1634); resolve them once.
+    stats["p0_attenuation_nodes"] = int(stats["p0_attenuation_nodes"])
 
 
 def _fused_mode():
@@ -109,6 +115,10 @@ def continuum_scoring_provenance():
 
 
 def _production_stats():
+    """Production dispatch state; ``auto`` admits FP32 shallow escape on CUDA (#1634).
+
+    Validation: fp32-escape-depth-admission
+    """
     mode = _fused_mode()
     if mode == "portable":
         return None
@@ -116,9 +126,9 @@ def _production_stats():
         raise ValueError("PYRITE_BREM_FP64_FUSED must be one of " + ", ".join(FUSED_MODES))
     stats = _OBSERVE.get()
     stats = _new_stats(_ROW_TILE, _MIN_CELLS) if stats is None else stats
-    if mode == "fp32-attenuation":
+    if mode == "auto":
         # Optional: HIP and uncovered calls keep the FP64 route instead of raising.
-        stats.update(p0_attenuation=True, p0_depth_limit=_OPT_IN_DEPTH_LIMIT, p0_optional=True)
+        stats.update(p0_attenuation=True, p0_depth_limit=_AUTO_DEPTH_LIMIT, p0_optional=True)
     return stats
 
 
@@ -218,8 +228,7 @@ def fp64_fused_trial(
         yield stats
     finally:
         _TRIAL.reset(token)
-        # P0 depth admission counts on the device (#1634); resolve them once.
-        stats["p0_attenuation_nodes"] = int(stats["p0_attenuation_nodes"])
+        _resolve_device_counts(stats)
 
 
 _SOURCE = r"""
