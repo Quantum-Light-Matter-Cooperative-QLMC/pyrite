@@ -86,6 +86,8 @@ EEDL and Bethe–Heitler continuum and the coherent CXR pass. In a case that
 scores both coherent and incoherent CXR, each pass sizes its own chunk. The
 other scorers, photon staging, and the admission reserve use the shared
 spectrum budget. On accelerators all three use the shared budget.
+The run plan reports one line chunk per case, the coherent pass's when the case
+scores one, and its `spectrum_budget_mib` is the shared budget.
 
 An explicit per-case `spec_chunk` or `brem_chunk` takes precedence over the
 corresponding `PYRITE_MC_CXR_CHUNK` or `PYRITE_MC_BREM_CHUNK` and then the

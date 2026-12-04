@@ -163,7 +163,8 @@ def _adaptive_chunk(nbins, *, intermediates=3, cpu_dense=False):
 
     The transients (x, sinc(x), sinc(x)**2) are REAL-dtype, so the byte budget
     uses _REAL_BYTES: 4 on the GPU (fp32) -> ~2x the chunk the old hardcoded 8
-    allowed, 8 on the CPU (fp64) -> the original size bit-for-bit.
+    allowed, 8 on the CPU (fp64) -> the original size bit-for-bit on the routes
+    that keep the shared budget (``cpu_dense`` routes use smaller chunks).
     """
     itemsize = _real_itemsize()
     per_row_bytes = int(intermediates) * nbins * itemsize
