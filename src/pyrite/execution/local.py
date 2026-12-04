@@ -12,14 +12,26 @@ class LocalExecutor:
     There is no outer process pool, retry loop, or additional GPU context.
     """
 
+    supports_thread_gpu_transport = True
+
     def __init__(self, runner: Callable[..., list[Any]] | None = None) -> None:
         self._runner = runner
 
-    def runtime_plan(self, cases: Sequence[Any], max_workers: int | None = None) -> dict[str, Any]:
+    def runtime_plan(
+        self,
+        cases: Sequence[Any],
+        max_workers: int | None = None,
+        *,
+        gpu_transport_executor: str = "process",
+    ) -> dict[str, Any]:
         """The topology ``run_cases`` resolves for ``cases`` on this host."""
         from ..montecarlo import runner
 
-        return runner.runtime_plan(cases, max_workers)
+        if gpu_transport_executor == "process":
+            return runner.runtime_plan(cases, max_workers)
+        return runner.runtime_plan(
+            cases, max_workers, engine="gpu", gpu_transport_executor=gpu_transport_executor
+        )
 
     def execute(
         self,

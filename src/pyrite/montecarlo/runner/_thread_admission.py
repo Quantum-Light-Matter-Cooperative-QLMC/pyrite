@@ -241,6 +241,11 @@ def _table_signature(case: Mapping[str, Any]) -> tuple:
     )
 
 
+def validate_thread_table_signature(cases: Sequence[Mapping[str, Any]]) -> None:
+    if len({_table_signature(case) for case in cases}) > 1:
+        raise ValueError("thread pipeline requires one scientific table signature per run")
+
+
 def prepare_thread_table_pins(cases: Sequence[Mapping[str, Any]]) -> ThreadTablePins:
     """Prepare one physical table signature; seal before any worker starts.
 
@@ -252,8 +257,7 @@ def prepare_thread_table_pins(cases: Sequence[Mapping[str, Any]]) -> ThreadTable
     require_device_access("prepare thread transport scientific tables")
     for case in cases:
         validate_thread_pipeline_case(case)
-    if len({_table_signature(case) for case in cases}) > 1:
-        raise ValueError("thread pipeline requires one scientific table signature per run")
+    validate_thread_table_signature(cases)
     pins = ThreadTablePins()
     with pins.activate():
         if cases:

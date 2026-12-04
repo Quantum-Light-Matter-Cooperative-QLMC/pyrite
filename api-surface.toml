@@ -246,6 +246,7 @@ PixelMetadata = { target = "pyrite.results.model:PixelMetadata", status = "advan
 
 [package_exports."pyrite.execution"]
 warm_cache = { target = "pyrite.execution.cache:warm_cache", status = "advanced-stable" }
+# gpu_transport_executor= (#1667) is an experimental keyword.
 run_sweep = { target = "pyrite.runs.run:run_sweep", status = "advanced-stable" }
 
 [package_exports."pyrite.execution.dask_shards"]
@@ -389,6 +390,7 @@ capture_beam_metrics = { target = "pyrite.campaign.beam_metrics:capture_beam_met
 
 [package_exports."pyrite.montecarlo.runner"]
 run_case = { target = "pyrite.montecarlo.runner:run_case", status = "advanced-stable" }
+# gpu_transport_executor= and on_runtime= (#1667) are experimental keywords.
 run_cases = { target = "pyrite.montecarlo.runner:run_cases", status = "advanced-stable" }
 
 [package_exports."pyrite.montecarlo.channeling.spatial"]
