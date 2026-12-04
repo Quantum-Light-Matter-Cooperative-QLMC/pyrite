@@ -54,23 +54,38 @@ def _host_rss_mib():
     return {"_host_rss_mib": round(current, 1), "_host_rss_peak_mib": round(peak, 1)}
 
 
-def _effective_spec_chunk(case, tp):
-    """Resolve one case's line-spectrum chunk without changing the case."""
+def _resolve_spec_chunk(case, bins, *, coherent=None):
+    """Use the dense transient budget only for the coherent CPU pass."""
+    if coherent is None:
+        coherent = bool(case.get("coherent_emission", False))
     return _admit_chunk(
-        case.get("spec_chunk") or _RESOURCE_POLICY.spec_chunk or _adaptive_chunk(tp["E_grid"].size),
-        tp["E_grid"].size,
+        case.get("spec_chunk")
+        or _RESOURCE_POLICY.spec_chunk
+        or _adaptive_chunk(bins, cpu_dense=coherent),
+        bins,
     )
 
 
-def _effective_brem_chunk(case, tp):
-    """Resolve one case's bremsstrahlung chunk without changing the case."""
+def _resolve_brem_chunk(case, bins):
+    """Use the dense transient budget for the portable continuum models."""
+    cpu_dense = case.get("radiative_model") is None and case.get(
+        "bremsstrahlung_model", "eedl"
+    ) in ("eedl", "bethe-heitler")
     return _admit_chunk(
         case.get("brem_chunk")
         or _RESOURCE_POLICY.brem_chunk
-        or _adaptive_chunk(tp["E_brem"].size, intermediates=_EEDL_BREM_DENSE_INTERMEDIATES),
-        tp["E_brem"].size,
+        or _adaptive_chunk(bins, intermediates=_EEDL_BREM_DENSE_INTERMEDIATES, cpu_dense=cpu_dense),
+        bins,
         intermediates=_EEDL_BREM_DENSE_INTERMEDIATES,
     )
+
+
+def _effective_spec_chunk(case, tp):
+    return _resolve_spec_chunk(case, tp["E_grid"].size)
+
+
+def _effective_brem_chunk(case, tp):
+    return _resolve_brem_chunk(case, tp["E_brem"].size)
 
 
 def _characteristic_elements(case):

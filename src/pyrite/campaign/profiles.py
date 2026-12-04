@@ -55,6 +55,7 @@ from ..montecarlo.spectrum.coherent_population import (
     physical_bunch_electrons,
 )
 from ..montecarlo.spectrum.cxr._bin_quadrature import _bin_reduction_markers
+from ..montecarlo.spectrum.cxr._setup import COHERENT_CXR_ESCAPE_MODEL
 from ..montecarlo.spectrum.diffracted_brem import DIFFRACTED_BREM_MODEL
 from ..montecarlo.spectrum.transition_radiation_crossings import TRANSITION_MODEL
 from ..montecarlo.transport import STOPPING_MODEL
@@ -283,6 +284,7 @@ def _model_generation_markers(emission: str) -> dict[str, Any]:
     # Diffracted bremsstrahlung joined the line spectra in #1166.
     markers["diffracted_brem_model"] = DIFFRACTED_BREM_MODEL
     if emission != "incoherent":
+        markers["line_escape_model"] = COHERENT_CXR_ESCAPE_MODEL
         markers["coherent_population_model"] = COHERENT_POPULATION_MODEL
     else:
         # The automatic line bandwidth became resonance-population (#1243);
@@ -672,6 +674,7 @@ def case_content_key(
     if lattice_share_applies(case):
         payload["brem_lattice_share_model"] = lattice_share_model(case.get("bremsstrahlung_model"))
     if case.get("coherent_emission", False):
+        payload["line_escape_model"] = COHERENT_CXR_ESCAPE_MODEL
         payload["coherent_population_model"] = COHERENT_POPULATION_MODEL
         payload["physical_bunch_electrons"] = physical_bunch_electrons(case)
     # Planar channeling zone (#506): divergence-only, so channeling-off keys

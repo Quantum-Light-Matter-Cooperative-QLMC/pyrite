@@ -11,6 +11,7 @@ import numpy as np
 from ..._math_mode import with_case_math_mode
 from ..realization import with_realization
 from .electron_blocks import score_in_electron_blocks
+from .stage_chunks import _resolve_brem_chunk
 
 
 def _brem_wide_from_segments(
@@ -41,8 +42,6 @@ def _brem_wide_from_segments(
 
     Detector-cone copies (#379) fold here once, per weight stratum, outside
     the electron blocks: every block scores primaries only."""
-    from .. import runner
-
     if electron_band_weights is None and segs_b.get("cone_split") is not None:
         from .cone_split_strata import fold_copies
 
@@ -53,13 +52,7 @@ def _brem_wide_from_segments(
         n_norm = int(segs_b["Ne"] if Ne is None else Ne)
         return brem(primaries, Ne) + fold_copies(segs_b, n_norm, brem)
 
-    brem_chunk = runner._admit_chunk(
-        case.get("brem_chunk")
-        or runner._RESOURCE_POLICY.brem_chunk
-        or runner._adaptive_chunk(E_brem.size, intermediates=runner._EEDL_BREM_DENSE_INTERMEDIATES),
-        E_brem.size,
-        intermediates=runner._EEDL_BREM_DENSE_INTERMEDIATES,
-    )
+    brem_chunk = _resolve_brem_chunk(case, E_brem.size)
     from .emission_adapters import EmissionBatch, select_continuum
 
     batch = EmissionBatch(

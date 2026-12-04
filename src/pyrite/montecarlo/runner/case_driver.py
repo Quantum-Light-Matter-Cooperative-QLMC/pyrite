@@ -56,7 +56,7 @@ from .case_tables import (
     _case_radiative_kwargs,
     _case_stopping_tables,
 )
-from .chunking import _RESOURCE_POLICY, _adaptive_chunk, _admit_chunk
+from .chunking import _RESOURCE_POLICY
 from .cutoffs import electron_cutoffs
 from .cxr_grid import check_cxr_truncation, cxr_truncation_audit, resolve_cxr_grid
 from .cxr_grid import coherent_flat_omission_limit as _coherent_flat_omission_limit
@@ -76,7 +76,7 @@ from .oom import _maybe_free_pool, _SpectrumPhaseOOM
 from .planar_zone_lines import planar_zone_line_parts
 from .recovery import _spectrum_with_recovery, transport_with_recovery
 from .shard_scoring import route_shard_sum
-from .stage_chunks import _stage_counters
+from .stage_chunks import _resolve_spec_chunk, _stage_counters
 from .step_budget import retry_step_budget
 from .transport_options import (
     _beam_kwargs,
@@ -673,14 +673,11 @@ def _cxr_for_segments_once(
         if radiators is not None:
             raise ValueError("history fiber rolls require a single slab")
         mosaic_kw["_fiber_history_rolls"] = case["_fiber_history_rolls"]
-    spec_chunk = _admit_chunk(
-        case.get("spec_chunk") or _RESOURCE_POLICY.spec_chunk or _adaptive_chunk(E_grid.size),
-        E_grid.size,
-    )
     if coherent is None:
         coherent = bool(case.get("coherent_emission", False))
     else:
         coherent = bool(coherent)
+    spec_chunk = _resolve_spec_chunk(case, E_grid.size, coherent=coherent)
     # Divergence-only case key (#116); mc_cxr_spectrum refuses it on coherent calls.
     line_quadrature = case.get("line_quadrature", "node")
     longitudinal_rms_fs = _longitudinal_rms_fs(case)
@@ -1058,7 +1055,7 @@ def _spectrum_case_impl(case, tp, record_timing=False):
     # emission mode so no `record["spec"]` consumer KeyErrors); when the profile
     # emission includes coherent (`case["coherent_emission"]` true for
     # emission="coherent"|"both") a SECOND line sum on the SAME `segs` yields
-    # `spec_coherent`. One transport, two kernels -- both share `case["spec_chunk"]`
+    # `spec_coherent`. One transport, two kernels -- both honor `case["spec_chunk"]`
     # so the OOM retry (_SpectrumPhaseOOM -> _halve_case_spec_chunk) covers the 2x
     # complex coherent grid too.
     want_coherent = bool(case.get("coherent_emission", False))

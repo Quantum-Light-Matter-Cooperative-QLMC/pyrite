@@ -117,13 +117,17 @@ def test_test_only_registered_producer_reaches_live_existing_slot(monkeypatch):
 def test_native_continuum_preserves_layer_order_tables_cutoff_and_population(monkeypatch, model):
     composition = [("Si", 0.05)]
     layers = [(0.0, 1.0, composition), (1.0, 2.0, [("O", 0.03)])]
-    case = {"composition": composition, "abs_layers": layers, "E_cut_brem_keV": 2.0}
+    case = {
+        "composition": composition,
+        "abs_layers": layers,
+        "E_cut_brem_keV": 2.0,
+        "brem_chunk": 19,
+    }
     if model == "bremslib":
         case["bremsstrahlung_model"] = model
     tables = {"Si": object(), "O": object()}
     loaded = []
     monkeypatch.setattr(runner, "_case_bremslib_tables", lambda case: loaded.append(case) or tables)
-    monkeypatch.setattr(runner, "_admit_chunk", lambda *args, **kwargs: 19)
     segments = {"Ne": 3, "n_layers": 2, "L_ang": np.ones(3)}
     views = [{"L_ang": np.ones(1), "layer": 0}, {"L_ang": np.ones(2), "layer": 1}]
     monkeypatch.setattr(runner, "_segments_in_layer", lambda segs, index: views[index])
