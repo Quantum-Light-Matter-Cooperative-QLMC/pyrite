@@ -201,12 +201,15 @@ def test_spectral_replay_command_preserves_paired_bins_and_legacy_capture(tmp_pa
         assert settings["escape_angle_tile"] == 3
         assert settings["bin_edges_eV"] == [1000, 10000, 100000]
         photons = np.outer(np.bincount(rows["elec_id"], minlength=rows["Ne"]), [1.0, 2.0])
-        return dict(
+        scores = dict(
             source_photons=photons,
             escape_photons=photons * 0.5,
             source_energy_eV=photons * [2000, 20000],
             escape_energy_eV=photons * [1000, 10000],
         )
+        if settings.get("workload") == "D":
+            return {name: array for name, array in scores.items() if name.startswith("escape_")}
+        return scores
 
     monkeypatch.setattr(detector_scoring, "replay_cone_spectrum", scorer)
     output = tmp_path / "spectral.json"
@@ -250,6 +253,18 @@ def test_spectral_replay_command_preserves_paired_bins_and_legacy_capture(tmp_pa
         np.testing.assert_array_equal(raw["primary_ids"], np.arange(5))
         np.testing.assert_array_equal(raw["source_photons"][:, 0], [1, 0, 1, 0, 1])
         np.testing.assert_array_equal(raw["escape_energy_eV"] * 2, raw["source_energy_eV"])
+
+    escape = tmp_path / "escape.json"
+    argv[3] = str(escape)
+    # At this byte ceiling the two D arrays fit, while the paired C/D arrays do not.
+    monkeypatch.setattr(sys, "argv", argv + ["--workload", "D", "--max-score-bytes", "300"])
+    REPLAY["main"]()
+    selected = json.loads(escape.read_text())
+    assert selected["spectral_rule"]["workload"] == "D"
+    assert set(selected["observables"]) == {"escape_photons", "escape_energy_eV"}
+    with np.load(escape.with_suffix(".npz")) as arrays:
+        assert set(arrays.files) == {"primary_ids", "escape_photons", "escape_energy_eV"}
+        np.testing.assert_array_equal(arrays["escape_photons"][:, 0], [0.5, 0.0, 0.5, 0.0, 0.5])
 
 
 def test_audit_only_needs_no_scorer_tables_or_cuda(tmp_path, monkeypatch):

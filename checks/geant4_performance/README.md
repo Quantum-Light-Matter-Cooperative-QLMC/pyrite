@@ -623,7 +623,8 @@ and row tile sizes. CUDA timing and parity qualification are separate from
 this accuracy study.
 
 Add `--warm-repeats 3` to time replay after one warmup, with separate capture
-read and scoring times. Replay reuses the captured trajectories for every
+read and scoring times. Set `--workload C` or `--workload D` to time just that
+arm and retain its count and energy arrays. Replay reuses the captured trajectories for every
 repeat.
 
 To time fresh transport and forward scoring together, pass a replay JSON

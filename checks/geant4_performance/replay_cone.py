@@ -80,14 +80,17 @@ def replay(root, index, tables, scorer, chunk, max_score_bytes):
 
 
 def spectral_replay(root, index, tables, settings, max_score_bytes, timing=None):
-    """Replay explicit forward bins and retain paired C/D count and energy arrays."""
+    """Replay explicit forward bins and retain the requested count and energy arrays."""
     from pyrite.perf.detector_scoring import replay_cone_spectrum, spectral_bin_edges
 
     edges = spectral_bin_edges(settings["bin_edges_eV"])
     n = index["histories"]
     bins = edges.size - 1
     max_shard = max(shard["count"] for shard in index["shards"])
-    if 8 * (n + 4 * bins * (n + max_shard)) > max_score_bytes:
+    stages = {"C": ("source",), "D": ("escape",), "CD": ("source", "escape")}[
+        settings.get("workload", "CD")
+    ]
+    if 8 * (n + 2 * len(stages) * bins * (n + max_shard)) > max_score_bytes:
         raise ValueError("spectral replay score storage exceeds byte ceiling")
     metadata = index["metadata"]
     if metadata["transport_arguments"]["beam_dir"] != [0.0, 0.0, 1.0]:
@@ -95,7 +98,7 @@ def spectral_replay(root, index, tables, settings, max_score_bytes, timing=None)
     context = metadata["context"]
     values = {
         f"{stage}_{field}": np.empty((n, bins), dtype=np.float64)
-        for stage in ("source", "escape")
+        for stage in stages
         for field in ("photons", "energy_eV")
     }
     for shard in index["shards"]:
@@ -145,6 +148,7 @@ def spectral_settings(parser, args):
             args.escape_angular_frame,
             args.survival_order,
             args.score_floor_ev,
+            args.workload,
         )
     ):
         return None
@@ -162,7 +166,7 @@ def spectral_settings(parser, args):
     from pyrite.perf.detector_scoring import spectral_bin_edges
 
     edges = spectral_bin_edges(json.loads(args.bin_edges.read_text()))
-    return dict(
+    settings = dict(
         bin_edges_eV=edges.tolist(),
         center_deg=0.0,
         half_angle_deg=args.half_angle_deg,
@@ -176,6 +180,9 @@ def spectral_settings(parser, args):
         survival_order=args.survival_order,
         score_floor_eV=args.score_floor_ev,
     )
+    if args.workload is not None:
+        settings["workload"] = args.workload
+    return settings
 
 
 def main():
@@ -220,6 +227,11 @@ def main():
         type=int,
         default=0,
         help="repeat spectral replay after warmup, before writing score artifacts",
+    )
+    parser.add_argument(
+        "--workload",
+        choices=["C", "D", "CD"],
+        help="spectral replay stages to score and time (default: CD)",
     )
     args = parser.parse_args()
     spectral = spectral_settings(parser, args)
