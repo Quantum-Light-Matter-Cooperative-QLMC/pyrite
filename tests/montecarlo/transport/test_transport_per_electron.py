@@ -234,6 +234,40 @@ def test_capacity_is_sized_from_the_measurement(monkeypatch, probe):
     assert needed <= settled <= int(np.ceil(1.25 * needed))
 
 
+# A one-electron probe sizes `cap` below what the next batch needs, so that
+# batch (at offset 1) overflows and replays with fewer electrons; later batches
+# start at nonzero offsets.
+_SHRINKING_REPLAY = dict(seg_capacity=4, probe_electrons=1, scratch_budget_bytes=1 << 15)
+
+
+def test_shell_radiative_launches_survive_offsets_and_shrinking_replays(monkeypatch):
+    # Kernel-owned per-electron fields are indexed from each launch's first
+    # electron (#1677), while caller state and stream keys stay global. A
+    # budget-limited batch at a nonzero offset that overflows and replays with
+    # fewer electrons crosses both transitions on the shell + radiative route.
+    from pyrite.montecarlo.transport import batching
+    from tests.montecarlo.transport.test_exact_cpu_lookups import _assert_bitwise, _case
+
+    kwargs = _case("per-electron", True, True, True, "midpoint", False)
+    base = simulate_trajectories(**kwargs)
+    starts = []
+    real = batching._batch_electrons
+
+    def recording(e, cap, Ne, config, row_bytes=batching._SEG_SCRATCH_BYTES):
+        n = real(e, cap, Ne, config, row_bytes)
+        starts.append((e, n))
+        return n
+
+    monkeypatch.setattr(batching, "_batch_electrons", recording)
+    config = PerElectronTransportConfig(**_SHRINKING_REPLAY)
+    rebatched = simulate_trajectories(**kwargs | dict(per_electron_config=config))
+
+    # A repeated batch start is a capacity replay of that batch.
+    replays = [(e, m0, m) for (e0, m0), (e, m) in zip(starts, starts[1:], strict=False) if e == e0]
+    assert any(e > 0 and m < m0 for e, m0, m in replays), starts
+    _assert_bitwise(rebatched, base)
+
+
 def test_segments_are_electron_major_and_step_minor():
     out = _run(transport_core="per-electron")
     elec_id = out["elec_id"]
