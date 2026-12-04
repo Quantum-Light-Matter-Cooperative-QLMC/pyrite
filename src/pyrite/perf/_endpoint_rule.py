@@ -83,7 +83,9 @@ def row_endpoint_rule(panels: EndpointPanels, endpoint_eV) -> RowEndpointRule:
     band = np.searchsorted(panels.low_eV, endpoint, side="left") - 1
     safe = np.maximum(band, 0)
     inside = (band >= 0) & (endpoint < panels.high_eV[safe])
-    top = endpoint[:, None]
+    # Rows without an endpoint bin park zero-weight nodes at a band's low edge,
+    # inside the photon tables, instead of at their own endpoint.
+    top = np.where(inside, endpoint, panels.high_eV[safe])[:, None]
     start = np.minimum(panels.panel_start_eV[safe], top)
     width = np.where(inside[:, None], np.minimum(panels.panel_stop_eV[safe], top) - start, 0.0)
     nodes = start[..., None] + width[..., None] * panels.unit_nodes
