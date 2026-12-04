@@ -287,6 +287,17 @@ class MaterialProgress:
                 timing["checkpoint_seconds"] = checkpoint_seconds
                 timing["checkpoint_seconds_total"] += checkpoint_seconds
             timing["gpu_oom_retry_count_total"] += info.get("gpu_oom_retry_count", 0)
+            rows = info.get("spectrum_segment_rows")
+            if rows is not None:
+                timing["spectrum_segment_rows_total"] = (
+                    timing.get("spectrum_segment_rows_total", 0) + rows
+                )
+                timing["spectrum_counted_cases"] = timing.get("spectrum_counted_cases", 0) + 1
+            for key in ("host_rss_peak_mib", "allocator_peak_mib"):
+                value = info.get(key)
+                if value is not None:
+                    peak_key = f"sampled_{key}"
+                    timing[peak_key] = max(value, timing.get(peak_key, 0))
             for key, value in info.items():
                 if key == "gpu_oom_retry_count":
                     continue
@@ -331,6 +342,51 @@ class MaterialProgress:
                 self._stage_pending = True
             else:
                 self._publish_progress()
+
+    def print_timing_summary(self):
+        """Report existing opt-in timings on stderr after checkpoint publication."""
+        timing = self.timing_info
+        rows = []
+        transport = timing.get("transport_case_count", 0)
+        spectrum = timing.get("spectrum_case_count", 0)
+        has_rows = spectrum and spectrum == timing.get("spectrum_counted_cases")
+        for label, elapsed, count, unit in (
+            ("transport", timing.get("transport_seconds_total"), transport, "cases"),
+            (
+                "scoring and reduction",
+                timing.get("spectrum_seconds_total"),
+                timing.get("spectrum_segment_rows_total") if has_rows else spectrum,
+                "segment rows" if has_rows else "cases",
+            ),
+            (
+                "checkpoint I/O",
+                timing["checkpoint_seconds_total"],
+                timing["checkpoint_count"],
+                "writes",
+            ),
+        ):
+            if elapsed and count:
+                rows.append(
+                    f"{label} {elapsed:.2f}s · {count:,} {unit} · {count / elapsed:,.1f} {unit}/s"
+                )
+        if not rows:
+            return
+        print(
+            f"{self.material} phase summary (summed host elapsed times, phases can overlap)",
+            file=sys.stderr,
+        )
+        for row in rows:
+            print(f"  {row}", file=sys.stderr)
+        if retries := timing["gpu_oom_retry_count_total"]:
+            print(f"  GPU allocation retries {retries}", file=sys.stderr)
+        for key, label in (
+            ("sampled_host_rss_peak_mib", "largest sampled process peak RSS"),
+            ("sampled_allocator_peak_mib", "sampled peak GPU allocator-pool reservation"),
+        ):
+            if key in timing:
+                print(f"  {label} {timing[key]:,.1f} MiB", file=sys.stderr)
+        if (wait := timing.get("gpu_feed_wait_fraction")) is not None:
+            print(f"  scoring-driver transport wait {wait:.1%}", file=sys.stderr)
 
     def performance_context(self):
         with self.lock:
@@ -378,6 +434,10 @@ class MaterialProgress:
 
     def finish(self, state):
         """Publish the terminal ``done``/``paused`` state to dashboard and file."""
+        if getattr(self.args, "performance_profile", None) and not getattr(
+            self.args, "no_progress", False
+        ):
+            self.print_timing_summary()
         if hasattr(self.args, "_job_records") and self.material in self.args._job_records:
             self.args._job_records[self.material]["state"] = state
         if self.progress_file is None:

@@ -460,3 +460,26 @@ def test_plain_progress_heartbeat_publishes_current_stage(monkeypatch, tmp_path,
         quiet.record_activity({"phase": "spectrum", "activity_stage": "brem"})
         assert len(ticks) == 1
     assert capsys.readouterr().err == ""
+
+
+def test_profile_summary_uses_timed_result_counts(capsys):
+    from types import SimpleNamespace
+
+    from pyrite.montecarlo.runner.timing import _TimingAgg
+    from pyrite.runs._material_progress import MaterialProgress
+
+    progress = MaterialProgress(SimpleNamespace(performance_profile="standard"), "hopg", 2)
+    timing = _TimingAgg()
+    for _ in range(2):
+        result = dict(_t_transport=2.0, _t_spectrum=1.0, n_segments=20)
+        progress.record_timing(timing.collect(result, wait_seconds=1.0))
+        assert result == {"n_segments": 20}
+    progress.record_timing({"checkpoint_seconds": 0.5})
+    progress.finish("done")
+    stdout, stderr = capsys.readouterr()
+    assert stdout == ""
+    assert "transport 4.00s · 2 cases" in stderr
+    assert "scoring and reduction 2.00s · 40 segment rows · 20.0 segment rows/s" in stderr
+    assert "checkpoint I/O 0.50s · 1 writes" in stderr
+    assert "transport wait 50.0%" in stderr
+    assert "peak" not in stderr

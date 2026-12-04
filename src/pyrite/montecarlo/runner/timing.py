@@ -92,11 +92,18 @@ class _TimingAgg:
             "transport_seconds": t,
             "spectrum_seconds": s,
             "driver_wait_seconds": wait_seconds,
+            "transport_case_count": len(self.transport),
+            "spectrum_case_count": len(self.spectrum),
             "transport_seconds_total": self.transport_total,
             "spectrum_seconds_total": self.spectrum_total,
             "driver_wait_seconds_total": self.wait_total,
             "gpu_oom_retry_count": retries + chunk_metrics.get("transport_gpu_oom_retries", 0),
             **({"backend_fallback_reason": fallback_reason} if fallback_reason is not None else {}),
+            **(
+                {"spectrum_segment_rows": out["n_segments"]}
+                if s is not None and "n_segments" in out
+                else {}
+            ),
             **chunk_metrics,
             **pool,
         }

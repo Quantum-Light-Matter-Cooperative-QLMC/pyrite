@@ -248,6 +248,8 @@ def test_spectral_replay_command_preserves_paired_bins_and_legacy_capture(
     assert json.loads(stdout)["histories"] == 5
     assert "scoring replay · 0.0s elapsed · 0/5 histories" in stderr
     assert "5/5 histories · complete" in stderr
+    assert "writing replay scores" in stderr
+    assert "reducing replay scores" in stderr
     quiet = tmp_path / "quiet.json"
     argv[argv.index("--output") + 1] = str(quiet)
     monkeypatch.setattr(sys, "argv", argv + ["--no-progress"])
@@ -257,8 +259,9 @@ def test_spectral_replay_command_preserves_paired_bins_and_legacy_capture(
     result = json.loads(output.read_text())
     assert result["schema"] == "pyrite.geant4-performance.spectral-replay.v1"
     assert len(result["warm_replays"]) == 2
-    for repeat in result["warm_replays"]:
-        assert repeat["request_s"] >= repeat["score_s"] + repeat["shard_read_s"] > 0
+    for repeat in [result["first_replay"], *result["warm_replays"]]:
+        measured = repeat["score_s"] + repeat["shard_read_s"] + repeat["reduction_s"]
+        assert repeat["request_s"] >= measured > 0
     assert result["observables"]["source_photons"]["total"]["sum"] == 9
     assert result["observables"]["escape_photons"]["bins"][0]["sum"] == 1.5
     with np.load(output.with_suffix(".npz")) as raw:
