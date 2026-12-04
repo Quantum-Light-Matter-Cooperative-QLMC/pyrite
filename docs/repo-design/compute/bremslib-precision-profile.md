@@ -197,13 +197,13 @@ marker gains `/cuda-fp32-shallow-escape-v1`. The ledger claim is
 `[a, b]`. Each depth is a contraction of `n` nonnegative terms with FP32
 operands, so `|δa|, |δb| ≤ (n + 2) u D` at admitted depth `D`, with
 `u = 2^-24`. Both partials of `ln f` lie in `[-1, 0]` and sum to `-1`. The
-FP32 subtraction adds `u D / 2`, and `expf`, `expm1f`, the division and the
-casts add about `6u`. Hence
+FP32 subtraction adds `u D / 2`, and `expf` (2 ulp), `expm1f` (1 ulp), the
+division and the product add at most `8u`. Hence
 
-    |δ ln f| ≤ (n + 2.5) u D + 6u.
+    |δ ln f| ≤ (n + 2.5) u D + 8u.
 
 Admission (`_brem_cuda_p0.py::depth_cap`) caps the trial limit so this stays
-within 1e-5 relative. The cap is 46 for one layer, 29.4 for three and 15.4
+within 1e-5 relative. The cap is 45.6 for one layer, 29.0 for three and 15.2
 for eight. Nonnegative cell sums inherit the bound. The earlier comment, which
 claimed margin for eight terms at depth 16, was slightly optimistic.
 Admission folds tile representability into the device mask. It no longer

@@ -239,6 +239,8 @@ def _representable_mask(xp, a):
 _U32 = 2.0**-24
 #: Relative transmission budget per cell (the qualification screen).
 _TRANSMISSION_BUDGET = 1e-5
+#: expf (2 ulp), expm1f (1 ulp), the division and the product; 1 ulp <= 2u.
+_INTRINSIC_ERROR = 8 * _U32
 
 
 def depth_cap(layers):
@@ -249,14 +251,15 @@ def depth_cap(layers):
     terms whose operands are rounded to FP32, so |da|, |db| <= (n + 2) u D.
     Both partials of ln f lie in [-1, 0] and sum to -1, so
     |d ln f| <= max(|da|, |db|). The FP32 subtraction b - a adds u d / 2 <= u D / 2
-    through |d ln r / dd| <= 1/2, and expf, expm1f, the division and the casts
-    add about 6 u. Hence |d ln f| <= (n + 2.5) u D + 6 u, and nonnegative
-    cell sums inherit the bound. Solving for the 1e-5 budget gives about 46
-    for one layer, 29.4 for three and 15.4 for eight.
+    through |d ln r / dd| <= 1/2, and expf (2 ulp), expm1f (1 ulp), the division
+    and the product add at most 8 u (1 ulp <= 2 u); the d <= 0.01 series branch
+    stays below that. Hence |d ln f| <= (n + 2.5) u D + 8 u, and nonnegative
+    cell sums inherit the bound. Solving for the 1e-5 budget gives 45.6 for
+    one layer, 29.0 for three and 15.2 for eight.
 
     Validation: fp32-escape-depth-admission
     """
-    return (_TRANSMISSION_BUDGET - 6 * _U32) / ((layers + 2.5) * _U32)
+    return (_TRANSMISSION_BUDGET - _INTRINSIC_ERROR) / ((layers + 2.5) * _U32)
 
 
 def _attenuation_inputs(xp, start, end, mu, mu32, stats):

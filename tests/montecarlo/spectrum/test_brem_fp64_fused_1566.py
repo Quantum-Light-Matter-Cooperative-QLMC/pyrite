@@ -514,13 +514,13 @@ def test_p0_depth_sweep_cpu(limit, count):
 
 
 def test_p0_depth_cap_bounds_fp32_transmission_error():
-    """#1634: the per-layer cap keeps (n + 2.5) u D + 6 u within 1e-5."""
+    """#1634: the per-layer cap keeps (n + 2.5) u D + 8 u within 1e-5."""
     from pyrite.montecarlo.spectrum._brem_cuda_p0 import depth_cap
 
     u = 2.0**-24
     for layers in range(1, 9):
         cap = depth_cap(layers)
-        assert (layers + 2.5) * u * cap + 6 * u == pytest.approx(1e-5, rel=1e-12)
+        assert (layers + 2.5) * u * cap + 8 * u == pytest.approx(1e-5, rel=1e-12)
     assert depth_cap(1) > 32 > depth_cap(3) > depth_cap(8) > 15
 
 

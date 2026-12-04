@@ -1090,16 +1090,16 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 
 ## `fp32-escape-depth-admission`
 
-- **Claim:** on CUDA the default fused BremsLib scorer evaluates the affine-piece escape mean $f=e^{-\min(a,b)}(1-e^{-d})/d$ in binary32 only at photon nodes whose FP64 tile depth bound satisfies $D_k\le D_{\max}(n)=\min(32,(10^{-5}-6u)/((n+2.5)u))$ for $n$ absorber layers, so each admitted cell's escape factor is within $(n+2.5)uD_k+6u\le10^{-5}$ relative of the exact one and every scored node or band inherits the relative bound; other nodes, HIP, CPU and `PYRITE_BREM_FP64_FUSED=fp64` evaluate in FP64
+- **Claim:** on CUDA the default fused BremsLib scorer evaluates the affine-piece escape mean $f=e^{-\min(a,b)}(1-e^{-d})/d$ in binary32 only at photon nodes whose FP64 tile depth bound satisfies $D_k\le D_{\max}(n)=\min(32,(10^{-5}-8u)/((n+2.5)u))$ for $n\le8$ absorber layers with representable $\mu$ and paths, so each admitted cell's escape factor is within $(n+2.5)uD_k+8u\le10^{-5}$ relative of the exact one and every scored node or band inherits the relative bound; other nodes, HIP, CPU and `PYRITE_BREM_FP64_FUSED=fp64` evaluate in FP64
 - **Code:** `montecarlo/spectrum/_brem_cuda_p0.py::{depth_cap,_attenuation_inputs}`; `montecarlo/spectrum/_brem_fp64_fused.py::_production_stats`
 - **Source:** escape mean of `segment-escape-average`; IEEE-754 binary32 rounding; [derivation](radiation-physics/fp32-escape-depth-admission.md)
 - **Equation:** [FP32 escape depth admission](radiation-physics/fp32-escape-depth-admission.md) Eqs. `eq-fp32-escape-mean` to `eq-fp32-depth-cap`
 - **Assumptions:** first-order rounding; normal FP32 operands (representability mask); nonnegative $\mu$ and paths; CUDA `expf`/`expm1f` ulp bounds
-- **Limiting cases:** $D\to0$ gives rounding-level $6u$; the cap falls with layer count; deep nodes keep FP64; zero support unchanged
-- **Status:** unverified
+- **Limiting cases:** $D\to0$ gives rounding-level $8u$; the cap falls with layer count; deep nodes keep FP64; zero support unchanged
+- **Status:** rederived
 - **Checks:** cap equation pinned per layer count; admission masks depth and representability; CUDA FP32-vs-FP64 at `rtol=1e-5` with deep-node FP64 fallback; qualification matrix (SLURM 17204) max relative error $1.6\times10^{-7}$
 - **Anchor:** `tests/montecarlo/spectrum/test_brem_fp64_fused_1566.py`
-- **Notes:** Issue #1634. Default since `BREMSSTRAHLUNG_BREMSLIB_MODEL` `/cuda-fp32-shallow-escape-v1`. Human sign-off pending.
+- **Notes:** Issue #1634. Default since `BREMSSTRAHLUNG_BREMSLIB_MODEL` `/cuda-fp32-shallow-escape-v1`. Fresh-context verification (2026-12-03) rederived the depth error, propagation, admission coverage, indexing, deep-node fallback and HIP/`fp64` exclusion, but found the intrinsic allowance was $6u$ where the documented `expf`/`expm1f` bounds give $8u$ (up to 1.2 % over budget for $n\ge3$ at the cap); the constant and caps are now $8u$, and the fresh-context re-verification (2026-12-03) gives a worst ratio of 0.79 to the bound across random, branch-switch, small-depth, underflow and at-cap probes with intrinsics at their documented maxima. [Validation write-up](radiation-physics/fp32-escape-depth-admission.md). Verdict: `rederived`. Human sign-off pending.
 
 ## `segment-escape-average`
 
