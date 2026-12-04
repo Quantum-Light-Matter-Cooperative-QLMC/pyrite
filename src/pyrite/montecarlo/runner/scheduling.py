@@ -14,12 +14,9 @@ from ..._util.env import env_value
 from ...quantum._admission import is_axial_channeling as _is_axial
 from ..case import AxialAdmissionError, admit_axial_channeling_cases
 from . import (
-    _EEDL_BREM_DENSE_INTERMEDIATES,
     _RESOURCE_POLICY,
     _TIMING,
     _TRANSPORT_PROGRESS,
-    _adaptive_chunk,
-    _admit_chunk,
     _admit_cpu_fallback,
     _case_progress_label,
     _case_transport_core,
@@ -40,31 +37,15 @@ from . import (
 from ._lazy_device_imports import _complete_lazy_device_imports
 from .adaptive import _run_adaptive_case_worker, _transport_adaptive_case_worker
 from .recovery import RECOVERY_KEYS, recovery_engine
+from .stage_chunks import _resolve_brem_chunk, _resolve_spec_chunk
 
 
 def case_runtime_plan(case):
     """Return grid and chunk metrics for one concrete case."""
     cxr_grid = decode_energy_grid(case.get("E_grid", []))
     brem_grid = decode_energy_grid(case.get("E_grid_brem", []))
-    spec_chunk = (
-        _admit_chunk(
-            case.get("spec_chunk") or _RESOURCE_POLICY.spec_chunk or _adaptive_chunk(cxr_grid.size),
-            cxr_grid.size,
-        )
-        if cxr_grid.size
-        else None
-    )
-    brem_chunk = (
-        _admit_chunk(
-            case.get("brem_chunk")
-            or _RESOURCE_POLICY.brem_chunk
-            or _adaptive_chunk(brem_grid.size, intermediates=_EEDL_BREM_DENSE_INTERMEDIATES),
-            brem_grid.size,
-            intermediates=_EEDL_BREM_DENSE_INTERMEDIATES,
-        )
-        if brem_grid.size
-        else None
-    )
+    spec_chunk = _resolve_spec_chunk(case, cxr_grid.size) if cxr_grid.size else None
+    brem_chunk = _resolve_brem_chunk(case, brem_grid.size) if brem_grid.size else None
     return {
         "spec_chunk": spec_chunk,
         "brem_chunk": brem_chunk,

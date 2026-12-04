@@ -74,6 +74,8 @@ from ._temporal import segment_arrival_times
 # sin^2 error < 1e-15) on the direct argument a (E - E_r), compiled without
 # fastmath; ~1e-16 of the peak on the reduced spectrum.
 CXR_ESCAPE_MODEL = "segment-mean-v9-edge-geometric-tables/fp64-spectrum-sum-v3"
+# Cache-sized CPU coherent chunks regroup FP64 sums (#1425).
+COHERENT_CXR_ESCAPE_MODEL = "segment-mean-v9-edge-geometric-tables/fp64-spectrum-sum-v4"
 
 
 #: Size of the most recent line setups' tabulation, for performance telemetry.

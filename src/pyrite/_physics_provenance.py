@@ -129,6 +129,7 @@ def resolved_physics_view(
         ),
     }
     from .montecarlo.spectrum.cxr._bin_quadrature import _bin_reduction_markers
+    from .montecarlo.spectrum.cxr._setup import COHERENT_CXR_ESCAPE_MODEL
 
     markers.update(
         _adaptive_sampling_markers(
@@ -151,6 +152,7 @@ def resolved_physics_view(
     if resolved.get("photon_transport") is not None:
         markers["photon_transport_model"] = resolved["photon_transport"]["model"]
     if resolved.get("coherent_emission", False):
+        markers["line_escape_model"] = COHERENT_CXR_ESCAPE_MODEL
         markers["coherent_population_model"] = COHERENT_POPULATION_MODEL
     if channeling is not None:
         from .montecarlo.channeling.handoff import CHANNELING_MODEL

@@ -69,6 +69,7 @@ class _RunnerResourcePolicy:
     #: 0 selects :func:`_characteristic_auto_chunk` (#1455).
     characteristic_chunk: int
     spec_budget_mb: int
+    cpu_dense_budget_mb: int
     free_every: int
     worker_mem_mb: int
     pipeline_worker_mem_mb: int
@@ -107,6 +108,7 @@ def _resolve_runner_resource_policy() -> _RunnerResourcePolicy:
             ),
         )
     )
+    budget_override_mb = _env_chunk("PYRITE_MC_CXR_BUDGET_MB", 0)
     return _RunnerResourcePolicy(
         requested=resolved.requested,
         name=resolved.name,
@@ -124,7 +126,8 @@ def _resolve_runner_resource_policy() -> _RunnerResourcePolicy:
         spec_chunk=_env_chunk("PYRITE_MC_CXR_CHUNK", 0),
         brem_chunk=_env_chunk("PYRITE_MC_BREM_CHUNK", 0),
         characteristic_chunk=_env_chunk("PYRITE_MC_CHARACTERISTIC_CHUNK", 0),
-        spec_budget_mb=_env_chunk("PYRITE_MC_CXR_BUDGET_MB", min(1920, policy_device_mb)),
+        spec_budget_mb=budget_override_mb or min(1920, policy_device_mb),
+        cpu_dense_budget_mb=budget_override_mb or 4,
         free_every=_env_chunk("PYRITE_MC_FREE_EVERY", resolved.release_every),
         worker_mem_mb=_env_chunk("PYRITE_MC_WORKER_MEM_MB", 6144),
         pipeline_worker_mem_mb=_env_chunk("PYRITE_MC_PIPELINE_WORKER_MEM_MB", 1536),
@@ -145,10 +148,11 @@ _RESOURCE_POLICY = _resolve_runner_resource_policy()
 _EEDL_BREM_DENSE_INTERMEDIATES = 8
 
 
-def _adaptive_chunk(nbins, *, intermediates=3):
+def _adaptive_chunk(nbins, *, intermediates=3, cpu_dense=False):
     """Segments per spectrum matmul sized so the ~3 concurrent (chunk, nbins)
     intermediates in the mc_cxr_spectrum / mc_brem_spectrum chunk loops fit in
-    the policy spectrum budget.
+    the policy spectrum budget. The dense CPU continuum and coherent CXR
+    routes request the smaller, cache-sized transient budget (#1425).
 
     Replaces the fixed defaults after the 2026-07-18 remote-host OOMs: widening the
     line grid to 30000 eV grew nbins ~3x and silently tripled the per-matmul
@@ -164,10 +168,15 @@ def _adaptive_chunk(nbins, *, intermediates=3):
     itemsize = _real_itemsize()
     per_row_bytes = int(intermediates) * nbins * itemsize
 
+    budget_mb = (
+        _RESOURCE_POLICY.cpu_dense_budget_mb
+        if cpu_dense and not _RESOURCE_POLICY.gpu
+        else _RESOURCE_POLICY.spec_budget_mb
+    )
     requested = max(
         1,
         min(
-            1_000_000 * _RESOURCE_POLICY.spec_budget_mb // per_row_bytes,
+            1_000_000 * budget_mb // per_row_bytes,
             100_000,
         ),
     )

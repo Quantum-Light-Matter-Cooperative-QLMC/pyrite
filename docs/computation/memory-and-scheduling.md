@@ -67,21 +67,41 @@ Ordinary PyRITE simulations retain their existing default.
 
 ## Chunking the spectrum reductions
 
-The line and bremsstrahlung spectrum kernels reduce over segments into energy bins. The reduction is chunked over segments, because the peak transient is a dense $(\text{chunk}, n_{\text{bins}})$ intermediate — and in fact about three of them concurrently, for the argument, its `sinc`, and that expression's internal temporary.
-
-Chunk size is therefore chosen to hold a **byte product** constant rather than to hold the chunk constant:
+Dense line and continuum scorers reduce segments into photon energy bins. The
+runner sizes their adaptive chunks by the estimated transient byte product:
 
 ```{math}
 :label: eq-memory-chunk
 
-\mathrm{chunk} \;\approx\; \frac{B}{3\, n_{\text{bins}}\, w},
+\mathrm{chunk} \;\approx\; \frac{B}{k\, n_{\text{bins}}\, w},
 ```
 
-where $B$ is the transient budget in bytes and $w$ is the item size of the working real type. The result is clamped into $[1000, 100\,000]$ and then capped again against the device budget.
+Here $B$ is the transient budget in bytes, $k$ is the estimated number of live
+arrays (three for CXR, eight for the continuum), and $w$ is the working real
+type's item size in bytes. The adaptive request is clamped to $[1, 100\,000]$
+before device admission.
 
-As the number of bins grows, the chunk shrinks to stay within the same byte budget. A `float32` working type permits roughly twice as many segments per chunk as `float64` for the same budget.
+On CPU the adaptive transient budget defaults to 4 MB (4,000,000 bytes) for
+EEDL and Bethe–Heitler continuum and the coherent CXR pass. In a case that
+scores both coherent and incoherent CXR, each pass sizes its own chunk. The
+other scorers, photon staging, and the admission reserve use the shared
+spectrum budget. On accelerators all three use the shared budget.
 
-Precedence runs: an explicit per-case `spec_chunk` / `brem_chunk` wins, then a pinned `PYRITE_MC_CXR_CHUNK` / `PYRITE_MC_BREM_CHUNK`, then the adaptive size. Whichever wins is capped by device admission.
+An explicit per-case `spec_chunk` or `brem_chunk` takes precedence over the
+corresponding `PYRITE_MC_CXR_CHUNK` or `PYRITE_MC_BREM_CHUNK` and then the
+adaptive size. Set `PYRITE_MC_CXR_BUDGET_MB` to override both the shared budget
+and the CPU transient budget. The chunk estimate uses the total grid width
+before photon blocking.
+
+[Issue #1425](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1425)
+measured the 4 MB default against 1920 MB on fixed synthetic input (16,000
+rows, 1,600 nodes, one CPU thread per process). At four processes, EEDL,
+Bethe–Heitler and coherent CXR throughput increased by 15.0×, 14.0× and 5.26×
+on one node, and by 6.23×, 5.95× and 2.37× on the other. A smaller chunk can
+regroup FP64 sums. Across both nodes and the tested budget range, the relative
+difference was at most $5.6\times10^{-15}$ for the continuum and
+$1.11\times10^{-13}$ for coherent CXR over bins above $10^{-10}$ of the
+reference peak. The EEDL and coherent CXR reduction generations advance.
 
 ### Chunking characteristic lines
 
@@ -101,7 +121,7 @@ The line grouping (`_LINE_BATCH_ELEMENTS`) is an internal memory bound and not a
 
 Segment chunking leaves one cost proportional to the full grid: each pass stages state that does not depend on the segments. For EEDL that is one unit-base panel row per photon node, about 327 binary64 panels per element, plus a REAL device copy on an accelerator. The BremsLib route stages the same rows as its fallback. A 1 keV–3 MeV grid at 10 eV spacing has 299,901 nodes, which is 0.8 GB per element.
 
-The runner therefore scores a broad continuum grid in contiguous photon blocks. Each block's staging, together with one `mu(E)` per absorbing layer and the grid/output vectors, must fit `PYRITE_MC_CXR_BUDGET_MB`. This budget is separate from the chunk transients above, which are already sized for the whole grid and only shrink inside a block. Bethe–Heitler stages no panels. A grid that fits is scored in one block, so its result is unchanged.
+The runner therefore scores a broad continuum grid in contiguous photon blocks. Each block's staging, together with one `mu(E)` per absorbing layer and the grid/output vectors, must fit the shared spectrum budget. The dense CPU transient default applies to segment chunking. Photon staging uses the shared default, or the value of `PYRITE_MC_CXR_BUDGET_MB` when supplied. Bethe–Heitler stages no panels. A grid that fits is scored in one block, so its result is unchanged.
 
 Measured host costs (CPU fp64, #819) agree with that split:
 
@@ -114,7 +134,7 @@ Measured host costs (CPU fp64, #819) agree with that split:
 
 On the float64 NumPy backend, BremsLib scoring with every composition element covered (no EEDL fallback rows, no lattice-coherent share) uses a fused Numba reducer instead of the dense path, so neither the BremsLib transient row nor its $2^{21}$-cell cap applies. Its working set is the per-segment angle-interpolated node state, about 0.3 kB per segment per element, staged in blocks of 65,536 segments, plus the photon grid. It sums in a fixed order, so the result does not depend on the chunk, the photon block or the thread count. On a synthetic MoS₂ 5 MeV shard (125,000 rows, 4,721 photon nodes, Raspberry Pi 5 class aarch64 host, one thread) the continuum fell from 197 s to 59 s, and four concurrent single-thread processes took 62 s each instead of 866 s (#1429). Photon blocking still applies, because the EEDL fallback panels are staged as before.
 
-The block estimate holds. The chunk admission's eight dense intermediates undercount the host transient by about a third. Correcting that changes default chunk sizes, and with them the summation order of default outputs, so it is left to a separate change.
+The eight-array chunk estimate is a sizing heuristic. The measured host transient above also includes additional live storage.
 
 Every photon node is scored independently: attenuation, cross sections and dielectric suppression are pointwise in photon energy, and the EEDL cutoff normalization and escape paths depend on segments only. Blocking is therefore exact in the same sense as segment chunking: a per-node segment sum is a BLAS matrix-vector product whose summation order depends on the block width, so blocked and one-pass spectra agree to rounding (#819). The block width is not a user knob. It is reported as the run diagnostic `brem_photon_block` beside `effective_brem_chunk` and does not enter identity. Direct `mc_brem_spectrum` calls score in one pass unless they pass `photon_block`.
 
