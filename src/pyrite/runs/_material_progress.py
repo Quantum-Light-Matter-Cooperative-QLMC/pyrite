@@ -110,6 +110,7 @@ class MaterialProgress:
         self._activity_key = None
         self._activity_case = None
         self._stage_pending = False
+        self._activity_published = False
         self.performance_state = {"state": "running"}
         self.lock = threading.Lock()
 
@@ -324,7 +325,6 @@ class MaterialProgress:
         phase = raw_phase if raw_phase in _NON_COMPUTING_PHASES | {"spectrum"} else "computing"
         with self.lock:
             previous = self.activity_info
-            previous_phase = previous.get("phase")
             stage = info.get("activity_stage")
             activity_key = (
                 raw_phase,
@@ -357,12 +357,13 @@ class MaterialProgress:
             self.latest_case.clear()
             if active_case is not None and phase in {"computing", "spectrum"}:
                 self.latest_case.update(active_case)
-            # A short scoring stage need not generate another shared-filesystem
-            # write. If it is still active at the next heartbeat, publish it then.
-            deferred = (phase == previous_phase == "spectrum" and stage) or phase == "saving"
-            if self.log_progress and deferred:
+            # Plain logs sample activity at the heartbeat cadence. Publish an
+            # initial phase immediately, then coalesce later host events with
+            # the next heartbeat or case completion.
+            if self.log_progress and self._activity_published:
                 self._stage_pending = True
             else:
+                self._activity_published = True
                 self._publish_progress()
 
     def print_timing_summary(self):

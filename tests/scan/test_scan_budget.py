@@ -445,6 +445,7 @@ def test_plain_progress_heartbeat_publishes_current_stage(monkeypatch, tmp_path,
     progress = _material_progress.MaterialProgress(args, "hopg", 1)
     with progress.log_activity():
         progress.record_activity({"phase": "spectrum", "activity_stage": "lines"})
+        progress.record_activity({"phase": "saving"})
         progress.record_activity({"phase": "spectrum", "activity_stage": "brem"})
         assert json.loads(path.read_text())["activity_stage"] == "lines"
         ticks[0]()
