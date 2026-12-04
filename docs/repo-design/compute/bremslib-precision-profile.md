@@ -183,3 +183,45 @@ Recommendation 3 is therefore closed: the `p0_cells` trials were removed in
 `p0_inv_t` is now part of the reciprocal production route. `depth_32` remains
 1.10× over the new production route (#1634).
 
+
+## Follow-up: FP32 shallow escape by default (#1634)
+
+The default `PYRITE_BREM_FP64_FUSED=auto` route now contracts escape depths in
+FP32 at admitted shallow photon nodes on CUDA. HIP evaluates them in FP64, and
+`fp64` keeps the all-FP64 fused route on every backend. The BremsLib identity
+marker gains `/cuda-fp32-shallow-escape-v1`. The ledger claim is
+`fp32-escape-depth-admission`.
+
+**Error bound.** The FP32 escape factor is
+`f(a, b) = (exp(-a) - exp(-b)) / (b - a)`, the mean of `exp(-x)` over
+`[a, b]`. Each depth is a contraction of `n` nonnegative terms with FP32
+operands, so `|δa|, |δb| ≤ (n + 2) u D` at admitted depth `D`, with
+`u = 2^-24`. Both partials of `ln f` lie in `[-1, 0]` and sum to `-1`. The
+FP32 subtraction adds `u D / 2`, and `expf` (2 ulp), `expm1f` (1 ulp), the
+division and the product add at most `8u`. Hence
+
+    |δ ln f| ≤ (n + 2.5) u D + 8u.
+
+Admission (`_brem_cuda_p0.py::depth_cap`) caps the trial limit so this stays
+within 1e-5 relative. The cap is 45.6 for one layer, 29.0 for three and 15.2
+for eight. Nonnegative cell sums inherit the bound. The earlier comment, which
+claimed margin for eight terms at depth 16, was slightly optimistic.
+Admission folds tile representability into the device mask. It no longer
+synchronizes with the host.
+
+**Qualification (SLURM 17204, qlmc-king RTX 5080, `f9dcd34df4eb`).** The
+in-process kernel ran 16 primaries per case against production FP64, with the
+median of three pairs. Every case passed `rtol=1e-5`, with equal zero
+support and bitwise replay.
+
+| Case | Band speedup | Spectrum speedup | Max rel. error (band / spectrum) | Admitted nodes |
+| --- | --- | --- | --- | --- |
+| W 1 MeV, 1 mm | 1.113 | 1.108 | 7.2e-9 / 1.1e-7 | 30% |
+| diamond 1 MeV, 1 mm | 1.153 | 1.222 | 1.1e-8 / 1.6e-7 | 53% |
+| MoS₂ 300 keV, 100 µm | 1.115 | 1.104 | 8.1e-9 / 8.9e-8 | 30% |
+| Si 300 keV, 100 µm | 1.038 | 1.041 | 8.7e-9 / 6.7e-8 | 38% |
+| W 100 keV, 10 µm | 1.014 | 1.004 | 9.9e-9 / 5.5e-8 | 23% |
+
+The gain follows the share of admitted nodes and the depth of escape paths.
+Thick targets gain 1.10–1.22×; thin W gains nothing. Raw evidence is in
+`~/dev/pyrite-benches/issue-1634-depth32-qualification/`.

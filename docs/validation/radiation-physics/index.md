@@ -101,6 +101,7 @@ quantum-recoil-observability
 quantum-shaped-cxr-interference
 self-absorption
 segment-escape-average
+fp32-escape-depth-admission
 absorption-pruning-escape-bound
 forward-cone-relative-source
 forward-cone-relative-escape

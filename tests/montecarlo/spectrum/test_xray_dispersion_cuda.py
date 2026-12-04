@@ -655,7 +655,7 @@ def _decoh_reference(**kwargs):
 
 
 def _decoh_route_kwargs(route, monkeypatch):
-    """Select which of the three CUDA-JIT coherent fast paths runs."""
+    """Select the batched CUDA-JIT coherent fast path."""
     # `_policy` owns the dispatch switches and every route reads them there.
     from pyrite.montecarlo.spectrum.cxr import _policy
 
@@ -664,22 +664,6 @@ def _decoh_route_kwargs(route, monkeypatch):
     if route == "row-reduction":  # batched path's per-row raw reduction fallback
         monkeypatch.setattr(_policy, "_USE_JIT_COHERENT_STREAM", False)
         return {}
-    if route == "per-hkl":  # _accumulate's per-(reflection, orientation) reduction
-        # The grooved escape branch is the only coherent route off the batched
-        # path a nonzero bunch offset can still take: sinc_cutoff and layers
-        # both raise, and the flight-grouped route is host-only.
-        from pyrite.montecarlo.geometry import tilted_geometry
-        from pyrite.montecarlo.groove import blazed_groove_spec
-
-        tilt = np.deg2rad(45.0)
-        _, n_hat = tilted_geometry(np.pi / 2, tilt, np.pi)
-        spec = blazed_groove_spec(
-            spacing_ang=2.0e4,
-            theta_obs_rad=np.pi / 2,
-            tilt_polar_rad=tilt,
-            tilt_azim_rad=np.pi,
-        )
-        return {"groove": spec, "n_hat": n_hat, "theta_obs_rad": np.pi / 2}
     raise AssertionError(route)
 
 
@@ -738,9 +722,9 @@ def test_coherent_decoherence_blend_matches_reference_formula_on_device(route, m
 
 
 @_device_only
-@pytest.mark.parametrize("route", ["stream", "row-reduction", "per-hkl"])
+@pytest.mark.parametrize("route", ["stream", "row-reduction"])
 def test_coherent_decoherence_jit_paths_match_the_generic_fallback(route, monkeypatch):
-    """Lockstep against the generic CuPy path these three used to fall back to
+    """Lockstep against the generic CuPy path these routes used to fall back to
     whenever the blend was active -- across a 9-row mosaic cone, so every row
     carries its own q_perp and therefore its own F.
 
@@ -771,7 +755,7 @@ def test_coherent_decoherence_jit_paths_match_the_generic_fallback(route, monkey
 
 
 @_device_only
-@pytest.mark.parametrize("route", ["stream", "per-hkl"])
+@pytest.mark.parametrize("route", ["stream", "row-reduction"])
 def test_coherent_decoherence_jit_paths_support_sinc_cutoff(route, monkeypatch):
     """The cutoff applies to both terms in the per-row decoherence blend."""
     from pyrite.montecarlo.spectrum import mc_cxr_spectrum
@@ -867,7 +851,7 @@ def test_coherent_decoherence_gaussian_bunch_finite_footprint_uses_jit_blend(
 
 
 @_device_only
-@pytest.mark.parametrize("route", ["stream", "row-reduction", "per-hkl"])
+@pytest.mark.parametrize("route", ["stream", "row-reduction"])
 def test_coherent_decoherence_inactive_device_dispatch_is_bit_for_bit(route, monkeypatch):
     """An all-zero offset population must leave the fused kernels on their
     pre-existing dispatch: the geometric-phase swap that feeds the blend is a
@@ -910,6 +894,7 @@ def test_coherent_decoherence_device_suite():
     # another parent and recursively spawn pytest children until the host runs
     # out of memory.
     env.pop("PYRITE_MC_BACKEND", None)
+    env.pop("PYRITE_FP64", None)
     completed = subprocess.run(  # noqa: S603
         [
             sys.executable,

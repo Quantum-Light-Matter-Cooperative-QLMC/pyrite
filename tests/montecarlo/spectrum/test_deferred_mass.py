@@ -66,22 +66,12 @@ def test_settle_without_pending_is_a_no_op():
     assert audit == {"electron_mass": 1.0}
 
 
-def _cupy():
-    cp = pytest.importorskip("cupy")
-    try:
-        if int(cp.cuda.runtime.getDeviceCount()) < 1:
-            pytest.skip("CUDA or ROCm device required")
-    except Exception:  # pragma: no cover - depends on the runtime
-        pytest.skip("CUDA or ROCm device required")
-    return cp
-
-
 @pytest.mark.parametrize("seeded", [False, True])
-def test_device_deferral_equals_ordered_bincount_sequence(seeded):
+def test_device_deferral_equals_ordered_bincount_sequence(seeded, cupy_dispatch):
     """Units queued from a non-default stream; repeated runs are bitwise equal too."""
     from pyrite.montecarlo.spectrum._ordered_bincount import ordered_bincount
 
-    cp = _cupy()
+    cp = cupy_dispatch
     n = 37
     units = _units(n)
     seed = np.random.default_rng(7).uniform(0.0, 3.0, n) if seeded else None
@@ -105,8 +95,8 @@ def test_device_deferral_equals_ordered_bincount_sequence(seeded):
     np.testing.assert_array_equal(results[1], results[0])
 
 
-def test_device_deferral_reports_bad_ids_at_settle():
-    cp = _cupy()
+def test_device_deferral_reports_bad_ids_at_settle(cupy_dispatch):
+    cp = cupy_dispatch
     audit = {"n_electrons": 3}
     defer_electron_mass(audit, cp.asarray([0, 5]), cp.ones(2))
     with pytest.raises(ValueError, match="outside the 3 line electrons"):

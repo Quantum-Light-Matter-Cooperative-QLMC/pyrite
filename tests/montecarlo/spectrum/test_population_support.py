@@ -93,18 +93,11 @@ def test_scope_and_common_edges(monkeypatch):
 
 
 @pytest.mark.parametrize("method", ["auto", "sparse"])
-def test_device_reducer_prefix_parity(monkeypatch, method):
-    cp = pytest.importorskip("cupy")
-    try:
-        devices = cp.cuda.runtime.getDeviceCount()
-    except Exception:
-        devices = 0
-    if devices < 1:
-        pytest.skip("CUDA/ROCm device required")
-    from pyrite import _backend
+def test_device_reducer_prefix_parity(cupy_dispatch, method, monkeypatch):
     from pyrite.montecarlo.spectrum.cxr._bin_quadrature import run_bin_mean_reduction_kernel
 
-    monkeypatch.setattr(_backend, "xp", cp)
+    cp = cupy_dispatch
+    monkeypatch.setattr(support, "xp", cp)
     # Irregular common axis: a cropped axis rebuilt from nodes would alter
     # the final cell, whereas the actual common-edge prefix cannot do so.
     edges = np.r_[np.linspace(0.0, 100.0, 301), np.linspace(110.0, 20000.0, 1700)]

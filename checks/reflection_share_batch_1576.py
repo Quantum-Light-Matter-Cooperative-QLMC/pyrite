@@ -3,10 +3,13 @@
 Run remotely in the NVIDIA or AMD environment with PYRITE_FP64=1. The runs
 share one staged trajectory population per workload, use the production FP64
 dispatch thresholds, and alternate the scalar/paired order after warming each.
+Both arms pin ``PYRITE_BREM_FP64_FUSED=fp64``: the paired kernel is all-FP64,
+while CUDA ``auto`` scalar shares use FP32 escape (#1634).
 """
 
 import argparse
 import json
+import os
 import runpy
 from contextlib import nullcontext
 from pathlib import Path
@@ -61,6 +64,7 @@ def run(workload, repeats, seed, revision, output):
 
     if BACKEND.xp.__name__ != "cupy" or REAL != np.float64:
         raise RuntimeError("benchmark requires CuPy FP64 scoring")
+    os.environ["PYRITE_BREM_FP64_FUSED"] = "fp64"
     build = runpy.run_path(Path(__file__).with_name("detector_cone_variance_reduction.py"))["build"]
     material, energy, thickness, histories = WORKLOADS[workload]
     case = build(energy, thickness, 10.0, 100.0, histories, seed, material)

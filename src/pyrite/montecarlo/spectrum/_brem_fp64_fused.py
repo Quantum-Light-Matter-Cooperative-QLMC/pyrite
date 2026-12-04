@@ -27,8 +27,11 @@ _THREADS = 128
 # ROCm, where staging and the ordered reduction dominate.
 _MIN_CELLS = 250_000
 _BAND_MIN_CELLS = 1_000_000
-#: ``PYRITE_BREM_FP64_FUSED`` values; ``auto`` (the default) dispatches eligible calls.
-FUSED_MODES = ("auto", "portable")
+#: ``PYRITE_BREM_FP64_FUSED`` values. ``auto`` (the default) dispatches eligible calls
+#: and contracts admitted shallow escape depths in FP32 (depth limit 32,
+#: capped by layer count; #1634). ``fp64`` keeps the all-FP64 fused route.
+FUSED_MODES = ("auto", "fp64", "portable")
+_AUTO_DEPTH_LIMIT = 32.0
 _BAND_MIN_ROWS_CUDA = 1024
 _BAND_MIN_ROWS_ROCM = 256
 # #1575: eight photon-node chunks per band row and precomputed reciprocals are
@@ -82,6 +85,12 @@ def fp64_fused_observe():
         yield stats
     finally:
         _OBSERVE.reset(token)
+        _resolve_device_counts(stats)
+
+
+def _resolve_device_counts(stats):
+    # P0 depth admission counts on the device (#1634); resolve them once.
+    stats["p0_attenuation_nodes"] = int(stats["p0_attenuation_nodes"])
 
 
 def _fused_mode():
@@ -105,13 +114,21 @@ def continuum_scoring_provenance():
 
 
 def _production_stats():
+    """Production dispatch state; ``auto`` admits FP32 shallow escape (#1634).
+
+    Validation: fp32-escape-depth-admission
+    """
     mode = _fused_mode()
     if mode == "portable":
         return None
     if mode not in FUSED_MODES:
-        raise ValueError("PYRITE_BREM_FP64_FUSED must be auto or portable")
+        raise ValueError("PYRITE_BREM_FP64_FUSED must be one of " + ", ".join(FUSED_MODES))
     stats = _OBSERVE.get()
-    return _new_stats(_ROW_TILE, _MIN_CELLS) if stats is None else stats
+    stats = _new_stats(_ROW_TILE, _MIN_CELLS) if stats is None else stats
+    # Set on every call: one observer dict may outlive a mode change.
+    auto = mode == "auto"
+    stats.update(p0_attenuation=auto, p0_depth_limit=_AUTO_DEPTH_LIMIT if auto else 16.0)
+    return stats
 
 
 def _production_limits(*, hip, band):
@@ -178,9 +195,12 @@ def fp64_fused_trial(
     contraction (the FP32 DDCS ``p0_cells`` trials were dropped in #1635);
     ``p0_inv_t`` (#1625) is now part of the reciprocal route.
     ``p0_control`` runs the new scalar kernel with no precision changes.
-    ``p0_depth_limit`` sweeps shallow-node bounds (default 16, maximum 32).
+    ``p0_depth_limit`` sweeps shallow-node bounds (default 16, maximum 32); the
+    admitted depth is also capped per layer count by ``_brem_cuda_p0.depth_cap``.
     ``p0_restrict`` tests read-only alias annotations independently of precision.
-    Defaults match production geometry. Shell-pair scoring stays on baseline.
+    Defaults match production geometry and score like ``fp64`` mode: the
+    ``auto`` default also enables ``p0_attenuation`` at depth 32.
+    Shell-pair scoring stays on baseline.
     """
     if not 0 < p0_depth_limit <= 32:
         raise ValueError("P0 depth limit must be in (0, 32]")
@@ -209,6 +229,7 @@ def fp64_fused_trial(
         yield stats
     finally:
         _TRIAL.reset(token)
+        _resolve_device_counts(stats)
 
 
 _SOURCE = r"""

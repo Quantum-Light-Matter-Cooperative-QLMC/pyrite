@@ -28,9 +28,10 @@ pytestmark = pytest.mark.skipif(_NDEV < 1, reason="CUDA device required")
 
 @pytest.mark.parametrize("n_layers", [None, 3])
 @pytest.mark.parametrize("n_pol", [1, 2])
-def test_device_grouped_matches_host_kernel(n_pol, n_layers):
+def test_device_grouped_matches_host_kernel(n_pol, n_layers, cupy_dispatch, monkeypatch):
     from pyrite.montecarlo.spectrum.cxr import _grouped
 
+    monkeypatch.setattr(_grouped, "xp", cupy_dispatch)
     rng = np.random.default_rng(1152)
     if n_layers is None:
         lines, d, g_phase, L_esc, coefs, bounds, grids = _case(rng, n_rows=600, n_flights=41)
