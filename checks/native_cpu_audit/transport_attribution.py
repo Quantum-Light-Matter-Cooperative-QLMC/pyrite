@@ -1,0 +1,256 @@
+"""Warm fixed-count transport attribution for #1693. Run on a pinned allocation."""
+
+import argparse
+import json
+import resource
+import runpy
+import sys
+import warnings
+from collections import defaultdict
+from contextlib import nullcontext
+from pathlib import Path
+from time import perf_counter
+from unittest.mock import patch
+
+import numpy as np
+
+import pyrite as pr
+from pyrite._backend import BACKEND
+from pyrite.campaign.trajectories import trajectory_request
+from pyrite.config import ExecutionConfig, FixedSampling, TransportKernelTuning
+from pyrite.detectors import EnergyBins
+from pyrite.montecarlo import runner
+from pyrite.montecarlo.runner.case_tables import case_table_markers
+from pyrite.montecarlo.runner.transport_options import transport_tuning
+from pyrite.montecarlo.transport import host_pass
+
+_AUDIT = Path(__file__).resolve().parents[1] / "native_cpu_audit.py"
+FIXTURES = {
+    "hopg": ("hopg", 300.0, 1e4),
+    "si": ("silicon", 300.0, 2e6),
+    "w": ("tungsten", 1000.0, 1e6),
+    "layered": ("mos2", 300.0, 1e4),
+}
+PHYSICS = {
+    "production": {},
+    "continuous": dict(inelastic_model="continuous", radiative_model="uncoupled", straggling=False),
+    "shell": dict(radiative_model="uncoupled"),
+    "radiative": dict(inelastic_model="continuous", straggling=False),
+    "secondary": dict(secondary_threshold_eV=5000),
+    "mixed-elastic": dict(transport_mode="mixed"),
+    "elastic-deflection": dict(
+        straggling=False,
+        inelastic_model="continuous",
+        radiative_model="uncoupled",
+        atomic_electron_deflection="none",
+    ),
+}
+
+
+def request(fixture, mode, precision, histories):
+    material, energy, thickness = FIXTURES[fixture]
+    beam = pr.Beam(
+        energy_keV=energy, transverse=pr.beams.PointSpot(), longitudinal=pr.beams.PointBunch()
+    )
+    target = pr.geometry.Slab(
+        material, thickness_ang=thickness, tilt_deg=5, width=None, height=None
+    )
+    if fixture == "layered":
+        target = pr.geometry.Stack.on_substrate(
+            material, thickness, "sio2", 1e6, tilt_deg=5, footprint=pr.geometry.Footprint(5, 5)
+        )
+    numerics = pr.Numerics(
+        sampling=FixedSampling(histories, histories),
+        seed=1469,
+        energy_bins=EnergyBins(cxr=np.linspace(1000, 20000, 400), brem=np.arange(1000, 1e5, 1000)),
+        execution=ExecutionConfig(transport=TransportKernelTuning(precision=precision)),
+    )
+    _, case, resolved = trajectory_request(
+        beam, target, pr.Physics(**PHYSICS[mode]), numerics, None
+    )
+    return case, resolved
+
+
+class TransportProbe:
+    """Collect one diagnostic call using existing ranges and transport results."""
+
+    def __init__(self, digest):
+        self.digest = digest
+        self.stack = []
+        self.ranges = defaultdict(list)
+        self.rows = None
+        self.attempts = []
+        self.kernel_events = []
+        self.events = None
+        if BACKEND.name != "cpu":
+            from cupy.cuda import Event
+
+            self.events = Event
+
+    def push(self, name):
+        event = self.events() if self.events and name.endswith(".launch") else None
+        if event is not None:
+            event.record()
+        self.stack.append((name, perf_counter(), event))
+
+    def pop(self):
+        name, start, event = self.stack.pop()
+        if event is not None:
+            end = self.events()
+            end.record()
+            self.kernel_events.append((event, end))
+        if name.startswith("pyrite.transport."):
+            self.ranges[name].append(perf_counter() - start)
+
+    def transport(self, original, *args, **kwargs):
+        out = original(*args, **kwargs)
+        self.rows = out["segs"]
+        return out
+
+    def attempt(self, original, inputs, launch, electron_start, controls):
+        started = perf_counter()
+        record = {
+            "histories": inputs.Ne,
+            "step_budget": inputs.max_steps,
+            "core": controls.transport_core,
+            "secondary_generation": launch is not None,
+        }
+        self.attempts.append(record)
+        try:
+            return original(inputs, launch, electron_start, controls)
+        except Exception as exc:
+            record["error"] = type(exc).__name__
+            raise
+        finally:
+            record["seconds"] = perf_counter() - started
+
+    def record(self):
+        device_ms = []
+        if self.kernel_events:
+            from cupy.cuda import get_elapsed_time
+
+            self.kernel_events[-1][1].synchronize()
+            device_ms = [get_elapsed_time(start, end) for start, end in self.kernel_events]
+        segs = self.rows
+        events, counts = np.unique(segs["event_kind"], return_counts=True)
+        arrays = {key: value for key, value in segs.items() if isinstance(value, np.ndarray)}
+        return {
+            "phase_host_seconds": dict(self.ranges),
+            "launch_range_device_ms": device_ms,
+            "pass_attempts": self.attempts,
+            "rows": int(segs["L_ang"].size),
+            "physical_flights": int(np.count_nonzero(segs["substep_id"] == 0)),
+            "row_end_events": dict(zip(events.tolist(), counts.tolist(), strict=True)),
+            "logical_array_bytes": sum(a.nbytes for a in arrays.values()),
+            "counts": {k: int(v) for k, v in segs.items() if k.startswith("n_") and np.isscalar(v)},
+            "array_digests": {k: self.digest(v) for k, v in arrays.items()},
+        }
+
+
+def measure(case, numerics, core, digest, diagnostic=False):
+    probe = TransportProbe(digest)
+    original = runner._transport_case
+    original_pass = host_pass._run_validated_pass
+    phases = patch.multiple(runner, _nsys_push=probe.push, _nsys_pop=probe.pop)
+    capture = patch.object(
+        runner, "_transport_case", lambda *args, **kw: probe.transport(original, *args, **kw)
+    )
+    attempts = patch.object(
+        host_pass, "_run_validated_pass", lambda *args: probe.attempt(original_pass, *args)
+    )
+    with transport_tuning(numerics), warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        with (
+            phases if diagnostic else nullcontext(),
+            capture if diagnostic else nullcontext(),
+            attempts if diagnostic else nullcontext(),
+        ):
+            started = perf_counter()
+            result = runner.run_case(case, record_timing=True, transport_core=core)
+            elapsed = perf_counter() - started
+    return {
+        "wall_s": elapsed,
+        "case_phase_s": {k: v for k, v in result.items() if k.startswith("_t_")},
+        "spectrum_digests": {k: digest(v) for k, v in result.items() if isinstance(v, np.ndarray)},
+        "warnings": sorted({str(w.message) for w in caught}),
+        **({"diagnostic": probe.record()} if diagnostic else {}),
+    }
+
+
+def attempt(record, key, action):
+    try:
+        record[key] = action()
+    except Exception as exc:
+        record["failure"] = dict(stage=key, type=type(exc).__name__, message=str(exc))
+    return "failure" not in record
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--fixture", choices=FIXTURES, default="si")
+    parser.add_argument("--modes", choices=PHYSICS, nargs="+", default=["production"])
+    parser.add_argument("--histories", type=int, default=2048)
+    parser.add_argument("--repeats", type=int, default=5)
+    parser.add_argument("--warm-only", action="store_true")
+    parser.add_argument("--out", type=Path, required=True)
+    args = parser.parse_args()
+    audit = runpy.run_path(str(_AUDIT))
+    digest = audit["digest"]
+    arms = (
+        (("lockstep", None), ("per-electron", None))
+        if BACKEND.name == "cpu"
+        else (("cuda", "fp64"), ("cuda", "mixed"))
+    )
+    records = []
+    report = {
+        "fixture": args.fixture,
+        "histories": args.histories,
+        "seed": 1469,
+        "environment": {**audit["environment"](), "backend": BACKEND.name},
+        "records": records,
+    }
+
+    def save():
+        report["process_ru_maxrss_kib"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+        args.out.write_text(json.dumps(report, indent=2, default=str) + "\n")
+
+    for mode in args.modes:
+        active = []
+        for core, precision in arms:
+            record = dict(mode=mode, core=core, precision=precision or "fp64", warm=[])
+            records.append(record)
+            started = perf_counter()
+            if attempt(
+                record,
+                "setup",
+                lambda mode=mode, precision=precision: request(
+                    args.fixture, mode, precision, args.histories
+                ),
+            ):
+                case, numerics = record.pop("setup")
+                record["setup_s"] = perf_counter() - started
+                record["case"] = case.to_dict()
+                record["tables"] = case_table_markers(case)
+
+                def run(diagnostic=False, case=case, numerics=numerics, core=core):
+                    return measure(case, numerics, core, digest, diagnostic)
+
+                if attempt(record, "first_call", run):
+                    active.append((record, run))
+            save()
+        for index in range(args.repeats):
+            for record, run in reversed(active) if index % 2 else active:
+                if "failure" not in record and attempt(record, "sample", run):
+                    record["warm"].append(record.pop("sample"))
+                save()
+        if not args.warm_only:
+            for record, run in active:
+                if "failure" not in record:
+                    attempt(record, "diagnostic_call", lambda run=run: run(True))
+                save()
+    if not any(record["warm"] for record in records):
+        sys.exit("All transport arms failed; see the report.")
+
+
+if __name__ == "__main__":
+    main()
