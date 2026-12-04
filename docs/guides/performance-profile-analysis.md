@@ -254,6 +254,13 @@ version, environment override and exit status) and `report.json`. A remote
 capture bundles the same directory as `NAME.gpu-capture.tar.gz` with
 `SHA256SUMS`, next to `NAME.gpu-report.json`.
 
+Each pass runs the Python workload from `workload/<pass>/` inside the capture
+directory. Relative output paths land there, so `nsys` and `ncu` can write the
+same filename and both copies are included in the remote bundle and its
+checksums. Start the capture from the usual directory for your script or
+module. Use absolute paths for input files you would otherwise open relative
+to that directory.
+
 ncu metrics are queried for the device first (`ncu --query-metrics`). A
 metric the device lacks, a refused counter permission (`ERR_NVGPUCTRPERM`) or
 a value the run did not produce is `null` with a reason in the report, never

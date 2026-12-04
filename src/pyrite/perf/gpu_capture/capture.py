@@ -30,7 +30,7 @@ from pathlib import Path
 
 from . import ncu as ncu_driver
 from . import nsys as nsys_driver
-from .launch import BUILD_LOG_ENV
+from .launch import BUILD_LOG_ENV, WORKLOAD_DIR_ENV
 from .report import RECORD_ENV, write_report
 from .tools import find_tool, tool_versions
 
@@ -171,7 +171,7 @@ def code_identity(root: Path | None = None) -> dict:
 class _Capture:
     def __init__(self, config: CaptureConfig, run_dir: Path):
         self.config = config
-        self.run_dir = Path(run_dir)
+        self.run_dir = Path(run_dir).absolute()
         self.python = config.python or sys.executable
         self.manifest: dict = {}
 
@@ -185,6 +185,9 @@ class _Capture:
         overrides = dict(self.config.env)
         if self.config.vendor == "amd":
             overrides.setdefault("PYRITE_MC_BACKEND", "rocm")
+        workload_dir = self.run_dir / "workload" / pass_name
+        workload_dir.mkdir(parents=True, exist_ok=True)
+        overrides[WORKLOAD_DIR_ENV] = str(workload_dir)
         overrides[RECORD_ENV] = str(self.run_dir / f"workload-{pass_name}.json")
         if self.config.line_info:
             overrides["CUPY_CACHE_DIR"] = str(self.run_dir / "kernel-cache")

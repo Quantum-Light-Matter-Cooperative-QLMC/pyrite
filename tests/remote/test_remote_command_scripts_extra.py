@@ -295,7 +295,7 @@ def test_parallel_queue_script_enforces_process_limit(monkeypatch, tmp_path, par
         'if [ "$1" = install ]; then exit 0; fi\n'
         'case "$*" in *"tables verify"*) exit 0 ;; esac\n'
         f'echo "start $$" >> "{trace.as_posix()}"\n'
-        "sleep 0.3\n"
+        f'while [ "$(wc -l < "{trace.as_posix()}")" -lt {parallel_materials} ]; do sleep 0.05; done\n'
         f'echo "end $$" >> "{trace.as_posix()}"\n'
     )
     fake_pixi.chmod(0o755)
@@ -310,7 +310,7 @@ def test_parallel_queue_script_enforces_process_limit(monkeypatch, tmp_path, par
         parallel_materials=parallel_materials,
     )
 
-    result = subprocess.run([bash, "-c", script], capture_output=True, text=True)
+    result = subprocess.run([bash, "-c", script], capture_output=True, text=True, timeout=15)
 
     assert result.returncode == 0, result.stderr
     active = peak = 0
