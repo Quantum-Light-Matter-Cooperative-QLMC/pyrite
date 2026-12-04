@@ -51,7 +51,9 @@ _pyrite_rocm_env() {
   local checkout=$1 shim hip_clang cc lib header roctx_header=""
   local need_flat=0 stub_roctx=0 stub_roctracer=0 wrap_roctx=""
   if [ -z "${ROCM_HOME:-}" ]; then
-    if [ -d /opt/rocm ]; then
+    # A profiler-only SDK can own /opt/rocm without HIP (qlmc-ace's
+    # /opt/rocm/core-*: rocprofv3, no headers); take it only as a HIP root.
+    if [ -e /opt/rocm/include/hip/hip_runtime.h ]; then
       ROCM_HOME=/opt/rocm
     else
       ROCM_HOME=$(hipconfig --rocmpath 2>/dev/null || echo /usr)
