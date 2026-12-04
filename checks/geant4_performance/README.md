@@ -555,6 +555,97 @@ computed. Same-byte deterministic scorer pairing does not establish transport
 common-random-number pairing or CPU/GPU parity. No capture or real replay
 measurement is supplied by the implementation tests.
 
+### Forward source and escape replay (#1664)
+
+On a CUDA compute node, capture the coupled transport rows for an accuracy
+study. Capture-only mode records the audited tracks under a separate sample
+schema and skips cone scoring.
+
+```bash
+pixi run --locked python checks/geant4_performance/pyrite_bench.py si-300keV-100um \
+    --histories 16 --seed 301 --capture-only \
+    --capture-tracks scratch/forward-tracks --output scratch/forward-capture.json
+```
+
+In the matching checkout, replay a cone centered on the incident beam (+z).
+Supply the bin edges in eV as a JSON array. This example uses three diagnostic
+bins.
+
+```bash
+printf '%s\n' '[1000, 10000, 100000, 300000]' > scratch/forward-edges.json
+PYRITE_MC_BACKEND=cpu pixi run --locked python checks/geant4_performance/replay_cone.py \
+    scratch/forward-tracks --bin-edges scratch/forward-edges.json \
+    --half-angle-deg 30 --angular-order 8 --energy-order 6 --photon-tile 128 \
+    --output scratch/forward-replay.json
+```
+
+Refine one order at a time on the same capture. The angular order sets the
+Gauss rule in detector polar cosine and twice as many azimuths. The energy
+order sets the Gauss nodes per panel, with cuts at EPDL2025 edges and the
+incident endpoint. Set `--score-floor-ev` to raise the scoring floor while
+retaining the common bin edges and zero scores below the floor.
+The FP64 scorer refuses physics fallbacks. It writes paired
+count and energy sums (eV) per primary and bin, with source (C) and ray-dependent
+uncollided escape (D) evaluated on the same nodes. The JSON contains binwise
+and aggregate primary moments. The accuracy-only output remains outside
+warm-request timing and cross-engine precision gates.
+
+Use `--source-angular-frame electron-relative` to integrate C in the
+electron's frame. This applies the analytic accepted azimuth at each electron
+polar angle and splits the integral at cone tangencies and BremsLib angular
+knots. The angular order then sets Gauss nodes per C angular panel. D retains
+its detector-frame ray quadrature unless an escape frame is selected. The two
+arms share the same energy rule.
+
+Detector-frame rays under-resolve the forward bremsstrahlung lobe at high
+electron energy. In job 17310, the 10 MeV Si D total changed by 1.5% between
+angular orders 8 and 16. `--escape-angular-frame electron-relative` integrates D
+on the same exact DDCS rings as C. It interpolates the arc-mean survival
+through `--survival-order` nodes per ring region, defaulting to the angular
+order. The nodes use the cosine coordinate on cut rings to regularize their
+tangency edges. With zero attenuation the result equals C. Exit-face switches
+put kinks in survival, so the interpolant converges algebraically: on the
+synthetic W face test, order 16 agrees with 32-order lab rays within 6e-4.
+This route runs on the CPU under every backend, like electron-relative C, and
+needs no escape angle tile.
+
+Use `--escape-angle-tile 8` to batch D across up to eight rays per packet.
+On CPU this runs a portable comparison route. On CUDA, run with
+`PYRITE_MC_BACKEND=cuda PYRITE_FP64=1` and select both the electron-relative
+source and the escape angle tile. The fused band kernel scores the prepared
+ray pieces and the ordered primary reduction holds count and energy sums on
+device until the end of each capture shard. The geometry and EPDL lookups run
+on the host. CUDA out-of-memory errors identify the effective ray, photon
+and row tile sizes. CUDA timing and parity qualification are separate from
+this accuracy study.
+
+Add `--warm-repeats 3` to time replay after one warmup, with separate capture
+read and scoring times. Replay reuses the captured trajectories for every
+repeat.
+
+To time fresh transport and forward scoring together, pass a replay JSON
+with both batched routes to the CUDA harness. Use the same scene and choose
+the pool policy explicitly for each timing arm.
+
+```bash
+PYRITE_MC_BACKEND=cuda PYRITE_FP64=1 pixi run --locked python \
+    checks/geant4_performance/pyrite_bench.py si-300keV-100um \
+    --histories 16 --seed 301 --transport-precision fp64 \
+    --forward-rule scratch/forward-batched-replay.json --forward-pool persistent \
+    --output scratch/forward-request.json
+```
+
+Use `--forward-pool clear` for the paired pool screen. Both arms use the
+same configured pool cap. The forward sample records full warm request,
+transport and scoring time plus per-primary bins, under its own schema.
+
+For a matched scene, pass the resolved #1660 request JSON as
+`--forward-request` and use its scene ID. The request supplies transport
+geometry, composition, acquisition cone, score floor, bin edges and the
+individual C or D workload. The replay rule supplies the quadrature and
+batch sizes. Capture-only mode also accepts the resolved request and records
+its identity with the tracks.
+
 ## ELSEPA regeneration preparation (#1041)
 
 `elsepa-refinement-plan-v1.json` retains the exact nine L1/L2/L3 requests for

@@ -174,6 +174,84 @@ def test_replay_pairs_exact_primaries_and_keeps_misses(tmp_path):
         REPLAY["replay"](root, index, {}, scorer, 100, 1)
 
 
+def test_spectral_replay_command_preserves_paired_bins_and_legacy_capture(tmp_path, monkeypatch):
+    from pyrite.perf import detector_scoring
+    from pyrite.xsgen.bremslib import tables as bremslib
+
+    root = tmp_path / "tracks"
+    metadata = dict(
+        cone={"center_deg": 90},
+        context=dict(composition=[["Si", 1.0]], energy_keV=100.0),
+        transport_arguments={"beam_dir": [0.0, 0.0, 1.0]},
+        pyrite_python_source_sha256=source_fingerprint(),
+        harness_sha256=file_sha256(HERE / "pyrite_bench.py"),
+    )
+    writer = TrackCapture(root, 5, metadata, 1_000_000)
+    writer.append(tracks(), 0, 3)
+    writer.append(tracks(2, (1,)), 3, 2)
+    writer.finish()
+    table = SimpleNamespace(atomic_number=14, key="key", digest="digest")
+    monkeypatch.setattr(bremslib, "load_bremsstrahlung_tables", lambda _: {"Si": table})
+
+    def scorer(rows, **settings):
+        assert settings["center_deg"] == 0
+        assert settings["half_angle_deg"] == 30
+        assert settings["angular_order"] == 4 and settings["energy_order"] == 2
+        assert settings["source_angular_frame"] == "electron-relative"
+        assert settings["escape_angle_tile"] == 3
+        assert settings["bin_edges_eV"] == [1000, 10000, 100000]
+        photons = np.outer(np.bincount(rows["elec_id"], minlength=rows["Ne"]), [1.0, 2.0])
+        return dict(
+            source_photons=photons,
+            escape_photons=photons * 0.5,
+            source_energy_eV=photons * [2000, 20000],
+            escape_energy_eV=photons * [1000, 10000],
+        )
+
+    monkeypatch.setattr(detector_scoring, "replay_cone_spectrum", scorer)
+    output = tmp_path / "spectral.json"
+    edges = tmp_path / "edges.json"
+    edges.write_text("[1000, 10000, 100000]")
+    argv = [
+        "replay_cone.py",
+        str(root),
+        "--output",
+        str(output),
+        "--bin-edges",
+        str(edges),
+        "--half-angle-deg",
+        "30",
+        "--angular-order",
+        "4",
+        "--energy-order",
+        "2",
+        "--source-angular-frame",
+        "electron-relative",
+        "--escape-angle-tile",
+        "3",
+        "--warm-repeats",
+        "2",
+    ]
+    monkeypatch.setattr(sys, "argv", argv + ["--max-score-bytes", "1"])
+    with pytest.raises(ValueError, match="score storage exceeds byte ceiling"):
+        REPLAY["main"]()
+    assert not output.exists()
+    assert not output.with_suffix(".npz").exists()
+    monkeypatch.setattr(sys, "argv", argv)
+    REPLAY["main"]()
+    result = json.loads(output.read_text())
+    assert result["schema"] == "pyrite.geant4-performance.spectral-replay.v1"
+    assert len(result["warm_replays"]) == 2
+    for repeat in result["warm_replays"]:
+        assert repeat["request_s"] >= repeat["score_s"] + repeat["shard_read_s"] > 0
+    assert result["observables"]["source_photons"]["total"]["sum"] == 9
+    assert result["observables"]["escape_photons"]["bins"][0]["sum"] == 1.5
+    with np.load(output.with_suffix(".npz")) as raw:
+        np.testing.assert_array_equal(raw["primary_ids"], np.arange(5))
+        np.testing.assert_array_equal(raw["source_photons"][:, 0], [1, 0, 1, 0, 1])
+        np.testing.assert_array_equal(raw["escape_energy_eV"] * 2, raw["source_energy_eV"])
+
+
 def test_audit_only_needs_no_scorer_tables_or_cuda(tmp_path, monkeypatch):
     root = capture(tmp_path)
     output = tmp_path / "audit.json"
@@ -185,6 +263,20 @@ def test_audit_only_needs_no_scorer_tables_or_cuda(tmp_path, monkeypatch):
     result = json.loads(output.read_text())
     assert result["audit_only"] and result["numerical_gate"] == "unmeasured"
     assert not output.with_suffix(".npz").exists()
+
+
+def test_matched_forward_capture_refuses_the_legacy_replay_scoring_rule(tmp_path, monkeypatch):
+    root = tmp_path / "tracks"
+    writer = TrackCapture(root, 3, {"forward_request": {"workload": "D"}}, 1_000_000)
+    writer.append(tracks(), 0, 3)
+    writer.finish()
+    output = tmp_path / "replay.json"
+    monkeypatch.setitem(sys.modules, "cupy", None)
+    monkeypatch.setattr(sys, "argv", ["replay_cone.py", str(root), "--output", str(output)])
+    with pytest.raises(SystemExit) as error:
+        REPLAY["main"]()
+    assert error.value.code == 2
+    assert not output.exists()
 
 
 def test_changed_payload_after_preflight_and_reordered_ids_are_rejected(tmp_path):
@@ -207,6 +299,7 @@ def test_changed_payload_after_preflight_and_reordered_ids_are_rejected(tmp_path
     "extra",
     [
         [],
+        ["--capture-only", "--spectrum-step-ev", "25"],
         ["--estimator", "continuous", "--no-audit"],
         ["--estimator", "continuous", "--tables-only"],
         ["--estimator", "continuous", "--capture-max-bytes", "0"],
@@ -238,7 +331,72 @@ def test_invalid_capture_requests_fail_before_tables_or_cuda(tmp_path, monkeypat
     assert not (tmp_path / "tracks").exists()
 
 
-def test_harness_captures_only_warm_request_with_global_block_ids(tmp_path, monkeypatch):
+def test_forward_request_admits_declared_geometry_and_rejects_tampering(tmp_path):
+    harness = runpy.run_path(str(HERE / "pyrite_bench.py"))
+    source = dict(
+        id="spectral-v1-tungsten-300kev-tr0.1-0deg",
+        material="tungsten",
+        thickness_um=8.364023522791898,
+        energy_keV=300,
+        composition=[dict(element="W", number_density_ang3=0.06309445392134924)],
+    )
+    request = dict(
+        schema="pyrite.forward-spectral.request.v1",
+        workload="D",
+        scene=source,
+        arm="ss",
+        elastic=dict(pyrite_model="elsepa"),
+        geometry=dict(
+            shape="box",
+            exterior="vacuum",
+            center_xy_mm=[0, 0],
+            z_min_mm=0.0,
+            z_max_mm=source["thickness_um"] / 1000,
+            width_x_mm=40,
+            width_y_mm=40,
+            beam=dict(
+                direction=[0, 0, 1],
+                entrance_xy_mm=[0, 0],
+                particle="electron",
+                energy_keV=300,
+                distribution="monoenergetic-pencil",
+            ),
+        ),
+        acceptance=dict(axis=[0, 0, 1], half_angle_deg=15),
+        fine_edges_keV=[1.0, 10.0, 300.0],
+        score_floor_keV=10,
+        physics=dict(
+            termination="first slab exit or electron tracking cutoff",
+            electron_tracking_cutoff_keV=10,
+            coupled_radiative_loss=True,
+            collisional_straggling=False,
+            charged_secondary_transport=False,
+            secondary_emission_scores=False,
+            atomic_relaxation=False,
+            pxr=False,
+            cbs=False,
+        ),
+        engines=dict(
+            pyrite=dict(stopping="SBETHE", radiative="bremslib-soft-hard", fallbacks_allowed=False)
+        ),
+    )
+    path = tmp_path / "request.json"
+    digest = canonical_json_digest(request)
+    path.write_text(json.dumps(request | {"request_sha256": digest}))
+    resolved = harness["load_forward_request"](path, source["id"])
+    legacy = json.loads((HERE / "scenes.json").read_text())
+    scene, comp = harness["forward_scene_inputs"](resolved, legacy["scenes"])
+    assert scene["thickness_um"] == source["thickness_um"]
+    assert scene["material"] == "W"
+    assert comp == [("W", 0.06309445392134924)]
+    request["geometry"]["width_x_mm"] = 10
+    path.write_text(json.dumps(request | {"request_sha256": digest}))
+    with pytest.raises(ValueError, match="digest"):
+        harness["load_forward_request"](path, source["id"])
+
+
+@pytest.mark.parametrize("mode", ["capture", "capture-only", "clear", "persistent"])
+def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch, mode):
     """Fake transport exercises the actual benchmark loop; no GPU or histories run."""
     from pyrite.montecarlo import transport
     from pyrite.perf import _benchmark_tables, detector_scoring
@@ -263,7 +421,8 @@ def test_harness_captures_only_warm_request_with_global_block_ids(tmp_path, monk
     def no_op(*a, **kw):
         pass
 
-    pool = SimpleNamespace(set_limit=no_op, free_all_blocks=no_op)
+    pool_clears = []
+    pool = SimpleNamespace(set_limit=no_op, free_all_blocks=lambda: pool_clears.append(True))
     cuda = SimpleNamespace(
         Device=lambda: SimpleNamespace(synchronize=no_op),
         runtime=SimpleNamespace(
@@ -295,14 +454,60 @@ def test_harness_captures_only_warm_request_with_global_block_ids(tmp_path, monk
     monkeypatch.setitem(
         main.__globals__, "block_scores", lambda r, n, e: dict(transmitted=np.ones(n))
     )
+    cone_calls = []
+
+    def cone_score(r, n, cone, ctx):
+        cone_calls.append(n)
+        return dict(cone_source_photons_ge10kev=np.zeros(n))
+
     monkeypatch.setitem(
         main.__globals__,
         "continuous_cone_scores",
-        lambda r, n, cone, ctx: dict(cone_source_photons_ge10kev=np.zeros(n)),
+        cone_score,
     )
     monkeypatch.setitem(main.__globals__, "spectrum_grids", lambda *a: {})
     output = tmp_path / "sample.json"
     root = tmp_path / "tracks"
+    forward = mode in ("clear", "persistent")
+    if forward:
+        path = tmp_path / "rule.json"
+        path.write_text(
+            json.dumps(
+                dict(
+                    schema="pyrite.geant4-performance.spectral-replay.v1",
+                    spectral_rule=dict(
+                        bin_edges_eV=[1000.0, 10_000.0, 300_000.0],
+                        source_angular_frame="electron-relative",
+                        center_deg=0.0,
+                        half_angle_deg=30.0,
+                        angular_order=6,
+                        energy_order=4,
+                        escape_angle_tile=8,
+                        photon_tile=16,
+                        chunk=100,
+                    ),
+                )
+            )
+        )
+
+        def score_forward(rows, **kwargs):
+            assert kwargs["escape_angle_tile"] == 8
+            return {"source_photons": np.outer(rows["L_ang"], [1.0, 2.0])}
+
+        monkeypatch.setattr(detector_scoring, "replay_cone_spectrum", score_forward)
+        monkeypatch.setenv("PYRITE_MC_BACKEND", "cuda")
+        monkeypatch.setenv("PYRITE_FP64", "1")
+        mode_args = [
+            "--forward-rule",
+            str(path),
+            "--forward-pool",
+            mode,
+            "--transport-precision",
+            "fp64",
+        ]
+    else:
+        mode_args = ["--capture-tracks", str(root)]
+        mode_args += ["--capture-only"] if mode == "capture-only" else ["--estimator", "continuous"]
     monkeypatch.setattr(
         sys,
         "argv",
@@ -317,26 +522,42 @@ def test_harness_captures_only_warm_request_with_global_block_ids(tmp_path, monk
             "2",
             "--score-rows",
             "1",
-            "--estimator",
-            "continuous",
-            "--capture-tracks",
-            str(root),
+            *mode_args,
             "--output",
             str(output),
         ],
     )
     main()
-    index = load_index(root, 1_000_000)
     assert {301, 1000301, 2000301} == set(seeds)
+    result = json.loads(output.read_text())
+    if forward:
+        assert not root.exists()
+        assert not cone_calls
+        assert result["schema"] == "pyrite.geant4-performance.forward-sample.v1"
+        assert result["forward_pool"] == mode
+        assert result["forward_rule_sha256"] == file_sha256(path)
+        assert bool(pool_clears) == (mode == "clear")
+        assert not result["timing_comparison_eligible"]
+        assert result["observables"]["source_photons"]["total"]["sum"] == 4515
+        with np.load(output.with_suffix(".npz")) as raw:
+            np.testing.assert_array_equal(raw["source_photons"], [[301, 602]] * 5)
+        return
+    index = load_index(root, 1_000_000)
     assert index["metadata"]["seed"] == 301
     assert index["histories"] == len(index["shards"]) == 5
     assert [s["offset"] for s in index["shards"]] == list(range(5))
     for shard in index["shards"]:
         row, _ = read_shard(root, shard)
         np.testing.assert_array_equal(row["L_ang"], [301])
-    result = json.loads(output.read_text())
     assert result["purpose"] == "accuracy-only"
     assert result["track_capture"]["manifest_sha256"] == index["manifest_sha256"]
+    if mode == "capture-only":
+        assert result["schema"] == "pyrite.geant4-performance.capture-sample.v1"
+        assert not result["timing_comparison_eligible"]
+        assert result["cone_scoring"] is None
+        assert not cone_calls
+    else:
+        assert len(cone_calls) == 15
 
 
 @pytest.mark.parametrize("damage", [None, "sources", "tables"])
@@ -384,3 +605,38 @@ def test_replay_command_checks_identity_and_retains_raw_differences(tmp_path, mo
         assert zero["precision_status"] == "unresolved"
         with np.load(output.with_suffix(".npz")) as arrays:
             np.testing.assert_array_equal(arrays["primary_ids"], [0, 1, 2])
+
+
+def test_forward_rule_admits_relative_escape_without_ray_tiles(tmp_path):
+    forward_replay_rule = runpy.run_path(str(HERE / "pyrite_bench.py"))["forward_replay_rule"]
+    rule = dict(
+        bin_edges_eV=[1000.0, 10_000.0],
+        source_angular_frame="electron-relative",
+        escape_angular_frame="electron-relative",
+        center_deg=0.0,
+        half_angle_deg=30.0,
+        angular_order=4,
+        energy_order=4,
+        escape_angle_tile=None,
+        survival_order=None,
+        photon_tile=16,
+        chunk=100,
+    )
+    path = tmp_path / "rule.json"
+    schema = "pyrite.geant4-performance.spectral-replay.v1"
+    for survival_order, valid in ((None, True), (6, True), (0, False)):
+        path.write_text(
+            json.dumps(dict(schema=schema, spectral_rule=rule | {"survival_order": survival_order}))
+        )
+        if valid:
+            settings, _ = forward_replay_rule(path)
+            assert settings["survival_order"] == survival_order
+        else:
+            with pytest.raises(ValueError, match="survival_order"):
+                forward_replay_rule(path)
+    # Lab D still needs its bounded ray packets.
+    path.write_text(
+        json.dumps(dict(schema=schema, spectral_rule=rule | {"escape_angular_frame": "lab"}))
+    )
+    with pytest.raises(ValueError, match="escape_angle_tile"):
+        forward_replay_rule(path)

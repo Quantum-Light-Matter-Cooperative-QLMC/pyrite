@@ -692,14 +692,16 @@ def _launch_tile(xp, table, rows, photons, out, density, plasma, band, first, st
         stats["reduce_launches"] += 1
 
 
-def _score(xp, comp, staged, rows, photons, options, stats, q):
+def _score(xp, comp, staged, rows, photons, options, stats, q, *, dense_positive_band=False):
     grid, mu, layer_mu = photons
     _, plasma, _, _, n, _ = options
     grid = xp.ascontiguousarray(grid, dtype=xp.float64)
     mu_by_layer = xp.ascontiguousarray(mu[None, :] if not layer_mu else xp.stack(layer_mu))
     out = xp.zeros(grid.size if q is None else rows[0].size, dtype=xp.float64)
     band = None
-    if q is not None:
+    if dense_positive_band:
+        band = (q, xp.arange(grid.size, dtype=xp.int32), True)
+    elif q is not None:
         active = xp.flatnonzero(q).astype(xp.int32)
         ascending = bool(xp.all(grid[active[1:]] > grid[active[:-1]]))
         band = (q, active, ascending)
@@ -728,6 +730,20 @@ def _score(xp, comp, staged, rows, photons, options, stats, q):
             stats[counter] += 1
             stats["scored_rows"] += int(tile[0].size)
     return out / (4.0 * xp.pi) / n if q is None else out
+
+
+def _score_prevalidated_positive_band(xp, comp, staged, rows, grid, mu, plasma, weights, stats):
+    """Return fused per-ray-piece FP64 yields on device for a host-validated dense band.
+
+    The caller supplies covered FP64 tables, a strictly ascending positive grid,
+    finite nonnegative paths and attenuation, and finite strictly positive
+    quadrature weights. The dense plan avoids device-side admission reads.
+    """
+    options = ("bremslib", plasma, weights, None, None, None)
+    values = _score(
+        xp, comp, staged, rows, (grid, mu, ()), options, stats, weights, dense_positive_band=True
+    )
+    return values / (4.0 * np.pi)
 
 
 def _node_scale(xp, grid, z):

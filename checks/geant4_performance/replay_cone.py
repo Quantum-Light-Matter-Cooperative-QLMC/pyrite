@@ -1,4 +1,4 @@
-"""Audit/replay source-cone quadrature on identical captured incident primaries.
+"""Audit/replay cone quadrature on identical captured incident primaries.
 
 Never launches transport. Actual replay is explicit compute; --audit-only checks
 retention without importing the scorer, loading tables or accessing a GPU.
@@ -7,7 +7,9 @@ No timing ratio, confidence gate or numerical qualification is produced.
 
 import argparse
 import json
+import resource
 import runpy
+import time
 from pathlib import Path
 
 import numpy as np
@@ -77,6 +79,105 @@ def replay(root, index, tables, scorer, chunk, max_score_bytes):
     return dict(primary_ids=np.arange(n, dtype=np.int64), **values, **differences)
 
 
+def spectral_replay(root, index, tables, settings, max_score_bytes, timing=None):
+    """Replay explicit forward bins and retain paired C/D count and energy arrays."""
+    from pyrite.perf.detector_scoring import replay_cone_spectrum, spectral_bin_edges
+
+    edges = spectral_bin_edges(settings["bin_edges_eV"])
+    n = index["histories"]
+    bins = edges.size - 1
+    max_shard = max(shard["count"] for shard in index["shards"])
+    if 8 * (n + 4 * bins * (n + max_shard)) > max_score_bytes:
+        raise ValueError("spectral replay score storage exceeds byte ceiling")
+    metadata = index["metadata"]
+    if metadata["transport_arguments"]["beam_dir"] != [0.0, 0.0, 1.0]:
+        raise ValueError("forward spectral replay requires the incident beam along +z")
+    context = metadata["context"]
+    values = {
+        f"{stage}_{field}": np.empty((n, bins), dtype=np.float64)
+        for stage in ("source", "escape")
+        for field in ("photons", "energy_eV")
+    }
+    for shard in index["shards"]:
+        started = time.perf_counter()
+        segments, _ = read_shard(root, shard)
+        loaded = time.perf_counter()
+        scores = replay_cone_spectrum(
+            segments,
+            composition=context["composition"],
+            energy_keV=context["energy_keV"],
+            bremslib_tables=tables,
+            **settings,
+        )
+        if timing is not None:
+            timing["shard_read_s"] += loaded - started
+            timing["score_s"] += time.perf_counter() - loaded
+        first = shard["offset"]
+        for name, array in scores.items():
+            if not np.all(np.isfinite(array)) or np.any(array < 0):
+                raise ValueError("spectral replay produced nonfinite or negative scores")
+            values[name][first : first + shard["count"]] = array
+        del scores  # Retain only the request outputs while loading the next shard.
+    return dict(primary_ids=np.arange(n, dtype=np.int64), **values)
+
+
+def _measure_spectral_replay(root, index, tables, settings, max_score_bytes, warm_repeats):
+    args = root, index, tables, settings, max_score_bytes
+    arrays = spectral_replay(*args)
+    timings = []
+    for _ in range(warm_repeats):
+        del arrays
+        phase = dict(shard_read_s=0.0, score_s=0.0)
+        start = time.perf_counter()
+        arrays = spectral_replay(*args, timing=phase)
+        timings.append(dict(request_s=time.perf_counter() - start, **phase))
+    return arrays, timings
+
+
+def spectral_settings(parser, args):
+    options = (args.bin_edges, args.half_angle_deg, args.angular_order, args.energy_order)
+    if all(
+        option is None
+        for option in (
+            *options,
+            args.source_angular_frame,
+            args.escape_angle_tile,
+            args.escape_angular_frame,
+            args.survival_order,
+            args.score_floor_ev,
+        )
+    ):
+        return None
+    if args.audit_only or any(option is None for option in options):
+        parser.error("spectral replay requires all four bin edge, angle and order options")
+    if (
+        not 0 < args.half_angle_deg <= 90
+        or min(args.angular_order, args.energy_order, args.photon_tile, args.chunk) < 1
+    ):
+        parser.error("spectral replay requires a forward cone and positive orders and tile sizes")
+    if args.survival_order is not None and (
+        args.survival_order < 1 or args.escape_angular_frame != "electron-relative"
+    ):
+        parser.error("--survival-order needs a positive value and an electron-relative D frame")
+    from pyrite.perf.detector_scoring import spectral_bin_edges
+
+    edges = spectral_bin_edges(json.loads(args.bin_edges.read_text()))
+    return dict(
+        bin_edges_eV=edges.tolist(),
+        center_deg=0.0,
+        half_angle_deg=args.half_angle_deg,
+        angular_order=args.angular_order,
+        energy_order=args.energy_order,
+        photon_tile=args.photon_tile,
+        chunk=args.chunk,
+        source_angular_frame=args.source_angular_frame or "lab",
+        escape_angle_tile=args.escape_angle_tile,
+        escape_angular_frame=args.escape_angular_frame or "lab",
+        survival_order=args.survival_order,
+        score_floor_eV=args.score_floor_ev,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("capture", type=Path)
@@ -90,10 +191,45 @@ def main():
     parser.add_argument("--max-capture-bytes", type=int, default=512 * 1024**2)
     parser.add_argument("--max-score-bytes", type=int, default=512 * 1024**2)
     parser.add_argument("--chunk", type=int, default=20000)
+    parser.add_argument("--bin-edges", type=Path, help="forward spectral replay, JSON array in eV")
+    parser.add_argument("--half-angle-deg", type=float, help="forward spectral cone half-angle")
+    parser.add_argument("--angular-order", type=int, help="Gauss nodes in cos(theta)")
+    parser.add_argument("--energy-order", type=int, help="Gauss nodes per energy panel")
+    parser.add_argument("--photon-tile", type=int, default=128, help="energy nodes per scorer call")
+    parser.add_argument(
+        "--source-angular-frame",
+        choices=["lab", "electron-relative"],
+        help="source C angular rule for spectral replay (default: lab)",
+    )
+    parser.add_argument(
+        "--escape-angle-tile", type=int, help="rays per bounded D packet for spectral replay"
+    )
+    parser.add_argument(
+        "--escape-angular-frame",
+        choices=["lab", "electron-relative"],
+        help="escape D angular rule: lab rays or CPU electron-relative rings (default: lab)",
+    )
+    parser.add_argument(
+        "--survival-order",
+        type=int,
+        help="electron-relative D survival nodes per ring region (default: angular order)",
+    )
+    parser.add_argument("--score-floor-ev", type=float, help="zero score below this photon energy")
+    parser.add_argument(
+        "--warm-repeats",
+        type=int,
+        default=0,
+        help="repeat spectral replay after warmup, before writing score artifacts",
+    )
     args = parser.parse_args()
+    spectral = spectral_settings(parser, args)
+    if args.warm_repeats < 0 or (args.warm_repeats and spectral is None):
+        parser.error("--warm-repeats is a nonnegative count for spectral replay")
     if args.output.exists() or args.output.with_suffix(".npz").exists():
         parser.error("output JSON/NPZ must be new")
     index = audit(args.capture, args.max_capture_bytes)
+    if not args.audit_only and spectral is None and index["metadata"].get("forward_request"):
+        parser.error("a matched forward capture requires spectral replay options")
     result = dict(
         schema="pyrite.geant4-performance.cone-replay.v1",
         purpose="accuracy-only",
@@ -127,23 +263,44 @@ def main():
                 tuple(v) for v in shard["scalars"]["radiative"]["bremslib_tables"]
             ):
                 raise ValueError("replay BremsLib tables differ from captured transport")
-        scorer = runpy.run_path(str(HERE / "pyrite_bench.py"))["continuous_cone_scores"]
-        arrays = replay(args.capture, index, tables, scorer, args.chunk, args.max_score_bytes)
         from pyrite._backend import BACKEND, REAL
         from pyrite.perf.precision import primary_moments
 
+        if spectral is None:
+            scorer = runpy.run_path(str(HERE / "pyrite_bench.py"))["continuous_cone_scores"]
+            arrays = replay(args.capture, index, tables, scorer, args.chunk, args.max_score_bytes)
+            result.update(rules=rules(), contrasts=contrasts())
+        else:
+            arrays, timings = _measure_spectral_replay(
+                args.capture, index, tables, spectral, args.max_score_bytes, args.warm_repeats
+            )
+            result.update(
+                schema="pyrite.geant4-performance.spectral-replay.v1",
+                spectral_rule=spectral,
+                physics_fallbacks=[],
+            )
+            if timings:
+                result.update(
+                    warm_replays=timings,
+                    replay_peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
+                )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         raw = args.output.with_suffix(".npz")
         with raw.open("xb") as stream:
             np.savez(stream, **arrays)
         result.update(
-            rules=rules(),
-            contrasts=contrasts(),
             backend=BACKEND.name,
             real_dtype=str(np.dtype(REAL)),
             raw_scores_sha256=file_sha256(raw),
             observables={
-                key: primary_moments(value) for key, value in arrays.items() if key != "primary_ids"
+                key: primary_moments(value)
+                if value.ndim == 1
+                else {
+                    "total": primary_moments(value.sum(axis=1)),
+                    "bins": [primary_moments(column) for column in value.T],
+                }
+                for key, value in arrays.items()
+                if key != "primary_ids"
             },
         )
     args.output.parent.mkdir(parents=True, exist_ok=True)

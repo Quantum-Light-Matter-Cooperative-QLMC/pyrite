@@ -239,6 +239,134 @@ def continuous_cone_scores(r, n, cone, ctx):
     return out
 
 
+def forward_replay_rule(path):
+    """Reuse a spectral replay rule for a timed request on newly transported tracks."""
+    from pyrite.perf.detector_scoring import spectral_bin_edges
+
+    raw = path.read_bytes()
+    record = json.loads(raw)
+    if record.get("schema") != "pyrite.geant4-performance.spectral-replay.v1":
+        raise ValueError("--forward-rule requires a spectral replay JSON result")
+    settings = record["spectral_rule"]
+    if (
+        settings.get("source_angular_frame") != "electron-relative"
+        or settings.get("center_deg") != 0.0
+        or not 0 < settings.get("half_angle_deg", 0.0) <= 90
+    ):
+        raise ValueError("the forward request requires electron-relative C about the incident beam")
+    relative_escape = settings.get("escape_angular_frame", "lab") == "electron-relative"
+    names = ["angular_order", "energy_order", "photon_tile", "chunk"]
+    if not relative_escape:
+        names.append("escape_angle_tile")
+    elif settings.get("survival_order") is not None:
+        names.append("survival_order")
+    for name in names:
+        if type(settings.get(name)) is not int or settings[name] <= 0:
+            raise ValueError(f"the forward request requires a positive integer {name}")
+    edges = spectral_bin_edges(settings["bin_edges_eV"])
+    return {**settings, "bin_edges_eV": edges.tolist()}, hashlib.sha256(raw).hexdigest()
+
+
+def load_forward_request(path, scene_id):
+    """Read a digest-pinned C or D request produced by the shared resolver."""
+    from pyrite._util.hashing import canonical_json_digest
+
+    request = json.loads(path.read_text())
+    payload = {key: value for key, value in request.items() if key != "request_sha256"}
+    if (
+        request.get("schema") != "pyrite.forward-spectral.request.v1"
+        or request.get("request_sha256") != canonical_json_digest(payload)
+        or request.get("workload") not in ("C", "D")
+        or request["scene"]["id"] != scene_id
+    ):
+        raise ValueError("forward request schema, digest, workload or scene mismatch")
+    geometry = request["geometry"]
+    beam = geometry["beam"]
+    composition = request["scene"]["composition"]
+    acceptance = request["acceptance"]
+    if (
+        geometry["shape"] != "box"
+        or geometry["exterior"] != "vacuum"
+        or geometry["center_xy_mm"] != [0, 0]
+        or geometry["z_min_mm"] != 0.0
+        or geometry["z_max_mm"] != request["scene"]["thickness_um"] / 1e3
+        or geometry["width_x_mm"] != geometry["width_y_mm"]
+        or not 0 < geometry["width_x_mm"] < math.inf
+        or beam["direction"] != [0, 0, 1]
+        or beam["entrance_xy_mm"] != [0, 0]
+        or beam["particle"] != "electron"
+        or beam["distribution"] != "monoenergetic-pencil"
+        or beam["energy_keV"] != request["scene"]["energy_keV"]
+        or len(composition) != 1
+        or composition[0]["element"] not in ("Si", "W")
+        or acceptance["axis"] != [0, 0, 1]
+        or not 0 < acceptance["half_angle_deg"] <= 90
+    ):
+        raise ValueError("forward request needs a uniform Si/W box and a +z pencil beam")
+    physics = request["physics"]
+    pyrite = request["engines"]["pyrite"]
+    if (
+        physics["termination"] != "first slab exit or electron tracking cutoff"
+        or physics["coupled_radiative_loss"] is not True
+        or any(
+            physics[name]
+            for name in (
+                "collisional_straggling",
+                "charged_secondary_transport",
+                "secondary_emission_scores",
+                "atomic_relaxation",
+                "pxr",
+                "cbs",
+            )
+        )
+        or pyrite["stopping"] != "SBETHE"
+        or pyrite["radiative"] != "bremslib-soft-hard"
+        or pyrite["fallbacks_allowed"] is not False
+        or request["elastic"]["pyrite_model"] != "elsepa"
+        or request["arm"] not in ("ss", "mixed-msc")
+    ):
+        raise ValueError("unsupported PyRITE transport physics in forward request")
+    return request
+
+
+def forward_scene_inputs(request, legacy_scenes):
+    """Use the declared geometry and composition, with legacy row estimates for scheduling."""
+    source = request["scene"]
+    material = source["composition"][0]
+    element = material["element"]
+    scene = dict(
+        source,
+        material=element,
+        rows_per_history=max(
+            row["rows_per_history"] for row in legacy_scenes if row["material"] == element
+        ),
+        max_steps=400_000,
+    )
+    return scene, [(element, float(material["number_density_ang3"]))]
+
+
+def forward_block_scores(r, n, ctx, settings, max_rows):
+    """Retain paired per-primary bins, independent of the bounded row grouping."""
+    import numpy as np
+
+    from pyrite.perf.detector_scoring import replay_cone_spectrum
+
+    outputs = {}
+    for first, count, rows in electron_groups(r, n, max_rows):
+        scores = replay_cone_spectrum(
+            rows,
+            composition=ctx["composition"],
+            energy_keV=ctx["energy_keV"],
+            bremslib_tables=ctx["brem"],
+            **settings,
+        )
+        for key, values in scores.items():
+            if key not in outputs:
+                outputs[key] = np.empty((n, values.shape[1]), dtype=np.float64)
+            outputs[key][first : first + count] = values
+    return outputs
+
+
 def spectrum_grids(args, mat, composition, energy_keV):
     """Diagnostic continuum grids by label: uniform steps and refined geometric counts.
 
@@ -581,10 +709,33 @@ def main():
     parser.add_argument("--moment-level", type=int, choices=range(4), default=None)
     parser.add_argument("--accuracy-only", action="store_true")
     parser.add_argument(
+        "--forward-rule", type=Path, help="spectral replay JSON to measure a fresh forward request"
+    )
+    parser.add_argument(
+        "--forward-request", type=Path, help="resolved #1660 C or D request for the chosen scene"
+    )
+    parser.add_argument(
+        "--forward-pool",
+        choices=["clear", "persistent"],
+        default="clear",
+        help="CUDA pool retention between forward request blocks",
+    )
+    parser.add_argument(
+        "--forward-score-max-bytes",
+        type=int,
+        default=512 * 1024**2,
+        help="host score storage ceiling for a forward request",
+    )
+    parser.add_argument(
         "--capture-tracks",
         type=Path,
         default=None,
         help="accuracy-only whole-primary source-cone capture; new directory required",
+    )
+    parser.add_argument(
+        "--capture-only",
+        action="store_true",
+        help="prepare whole-primary tracks for spectral replay without cone scoring",
     )
     parser.add_argument(
         "--capture-max-bytes",
@@ -703,8 +854,53 @@ def main():
     )
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
+    if args.tally == "absorbing" and (args.forward_request or args.forward_rule):
+        parser.error(
+            "--tally absorbing cannot be combined with --forward-request or --forward-rule"
+        )
+    forward_request = None
+    if args.forward_request is not None:
+        if args.forward_rule is None and not (args.capture_only or args.tables_only):
+            parser.error("--forward-request needs --forward-rule, --capture-only or --tables-only")
+        if any(
+            value is not None
+            for value in (
+                args.electron_cutoff_kev,
+                args.radiative_cutoff_ev,
+                args.mixed_c1,
+                args.mixed_c2,
+                args.mixed_max_step_um,
+                args.inelastic_cutoff_ev,
+            )
+        ):
+            parser.error("--forward-request supplies its own cutoff and scattering controls")
+        forward_request = load_forward_request(args.forward_request, args.scene)
+    forward = None
+    forward_rule_sha256 = None
+    if args.forward_rule is not None:
+        if (
+            args.capture_tracks is not None
+            or args.tables_only
+            or args.no_audit
+            or args.spectrum_step_ev
+            or args.spectrum_geometric_nodes
+            or args.transport_precision != "fp64"
+            or args.transport_core != "cuda"
+            or args.score_rows <= 0
+        ):
+            parser.error(
+                "--forward-rule needs audited CUDA FP64 transport and excludes capture and grids"
+            )
+        forward, forward_rule_sha256 = forward_replay_rule(args.forward_rule)
+    if args.capture_only and (
+        args.capture_tracks is None
+        or args.spectrum_step_ev
+        or args.spectrum_geometric_nodes
+        or args.cone_energy_order is not None
+    ):
+        parser.error("--capture-only needs --capture-tracks and excludes spectral diagnostics")
     if args.capture_tracks is not None and (
-        args.estimator != "continuous"
+        (args.estimator != "continuous" and not args.capture_only)
         or args.tables_only
         or args.no_audit
         or args.capture_max_bytes <= 0
@@ -713,7 +909,8 @@ def main():
         or args.score_rows <= 0
     ):
         parser.error(
-            "--capture-tracks requires continuous audited scoring, a new directory and positive byte ceiling"
+            "--capture-tracks requires continuous or capture-only mode, "
+            "an audit, a new directory and a positive byte ceiling"
         )
     if args.transport_core != "cuda" and (
         args.transport_precision != "fp64"
@@ -750,20 +947,53 @@ def main():
     spec = json.loads((HERE / "scenes.json").read_text())
     # #1013 precision-only anchors are run here but are not Geant4 benchmark scenes.
     scenes = spec["scenes"] + spec.get("precision_scenes", [])
-    scene = next(s for s in scenes if s["id"] == args.scene)
-    mat = spec["materials"][scene["material"]]
+    if forward_request is None:
+        scene = next(s for s in scenes if s["id"] == args.scene)
+        mat = spec["materials"][scene["material"]]
+        comp = [(scene["material"], mat["number_density_ang3"])]
+    else:
+        scene, comp = forward_scene_inputs(forward_request, scenes)
+        mat = spec["materials"][scene["material"]]
+        physics = forward_request["physics"]
+        pyrite = forward_request["engines"]["pyrite"]
+        args.electron_cutoff_kev = physics["electron_tracking_cutoff_keV"]
+        args.radiative_cutoff_ev = pyrite["hard_soft_separator_keV"] * 1e3
+        args.max_de_frac = pyrite["max_fractional_energy_loss_per_step"]
+        if forward_request["arm"] == "mixed-msc":
+            elastic = forward_request["elastic"]
+            args.mixed_c1 = elastic["pyrite_mixed_c1"]
+            args.mixed_c2 = elastic["pyrite_mixed_c2"]
+            args.mixed_max_step_um = elastic["pyrite_mixed_max_step_um"]
     bounds = numerical_bounds(
         spec["bounds"], scene["energy_keV"], args.electron_cutoff_kev, args.radiative_cutoff_ev
     )
+    if forward_request is not None:
+        bounds["width_mm"] = forward_request["geometry"]["width_x_mm"]
+        if forward is not None:
+            forward.update(
+                bin_edges_eV=[1e3 * edge for edge in forward_request["fine_edges_keV"]],
+                score_floor_eV=1e3 * forward_request["score_floor_keV"],
+                half_angle_deg=forward_request["acceptance"]["half_angle_deg"],
+                workload=forward_request["workload"],
+            )
     args.block_rows = args.block_rows or spec["block_rows"]
     args.block = args.block or scene_block(scene, args.block_rows, spec["max_block_histories"])
     args.max_steps = args.max_steps or scene["max_steps"]
+    if forward is not None:
+        edges = forward["bin_edges_eV"]
+        max_histories = max(args.histories, args.warmup_histories)
+        max_block = min(args.block, max_histories)
+        if edges[-1] != 1e3 * scene["energy_keV"]:
+            parser.error("forward replay bins must end at this scene's incident energy")
+        if 32 * (max_histories + 3 * max_block) * (len(edges) - 1) > args.forward_score_max_bytes:
+            parser.error("forward request score storage exceeds byte ceiling")
+        if os.environ.get("PYRITE_MC_BACKEND") != "cuda" or os.environ.get("PYRITE_FP64") != "1":
+            parser.error("forward timing needs PYRITE_MC_BACKEND=cuda and PYRITE_FP64=1")
 
     from pyrite.xsgen.bremslib.tables import load_bremsstrahlung_tables
     from pyrite.xsgen.elsepa.catalog import resolve_layer_tables
     from pyrite.xsgen.sbethe.catalog import resolve_composition_table
 
-    comp = [(scene["material"], mat["number_density_ang3"])]
     entries = resolve_layer_tables(comp)
     stopping = resolve_composition_table(mat["catalog_key"], comp)
     brem = load_bremsstrahlung_tables([scene["material"]])
@@ -787,6 +1017,7 @@ def main():
                     purpose="accuracy-only",
                     scene=scene,
                     bounds=bounds,
+                    **({"forward_request": forward_request} if forward_request is not None else {}),
                     tables=table_audit,
                     moment_policy=moment_policy_record,
                     numerical_gate="unmeasured",
@@ -807,7 +1038,7 @@ def main():
             cp.cuda.Device().synchronize()
 
     def free():
-        if pool is not None:
+        if pool is not None and (forward is None or args.forward_pool == "clear"):
             pool.free_all_blocks()
 
     # WSL2/WDDM pages device memory to host instead of failing an allocation
@@ -826,6 +1057,7 @@ def main():
         vram = DevicePeakSampler(cp)
     import numpy as np
 
+    from pyrite._util.hashing import file_sha256
     from pyrite.montecarlo.transport import TransportLUTConfig
     from pyrite.montecarlo.transport import _simulate_trajectories as simulate_trajectories
     from pyrite.montecarlo.transport.batching import (
@@ -910,6 +1142,8 @@ def main():
         if args.tally == "absorbing"
         else spec["cone"]
     )
+    if forward_request is not None:
+        cone = dict(center_deg=0.0, half_angle_deg=forward_request["acceptance"]["half_angle_deg"])
     ctx = dict(
         tally=args.tally,
         mode=args.cone_mode,
@@ -959,10 +1193,12 @@ def main():
             t2 = time.perf_counter()
             free()
             block = block_scores(r, n, kwargs["E0_keV"])
-            if args.estimator == "continuous":
-                if capture is not None:
-                    for first, count, sub in electron_groups(r, n, args.score_rows):
-                        capture.append(sub, offset + first, count)
+            if capture is not None:
+                for first, count, sub in electron_groups(r, n, args.score_rows):
+                    capture.append(sub, offset + first, count)
+            if forward is not None:
+                block.update(forward_block_scores(r, n, ctx, forward, args.score_rows))
+            elif not args.capture_only and args.estimator == "continuous":
                 parts = [
                     (first, continuous_cone_scores(sub, count, cone, ctx))
                     for first, count, sub in electron_groups(r, n, args.score_rows)
@@ -972,7 +1208,7 @@ def main():
                     for first, part in parts:
                         v[first : first + part[key].size] = part[key]
                     block[key] = v
-            else:
+            elif not args.capture_only:
                 block |= discrete_cone_scores(r, n, cone)
             sync()
             scoring_s += time.perf_counter() - t2
@@ -988,7 +1224,9 @@ def main():
                 )
                 g["chunks"].add(int(chunk))
             for key, v in block.items():
-                scores.setdefault(key, np.empty(histories))[offset : offset + n] = v
+                if key not in scores:
+                    scores[key] = np.empty((histories, *v.shape[1:]), dtype=np.float64)
+                scores[key][offset : offset + n] = v
             del r
         sync()
         grid_s = sum(g["seconds"] for g in grids.values())
@@ -1018,7 +1256,8 @@ def main():
     warmup = args.warmup_histories or args.histories
     if warmup < 0:
         warmup = min(args.histories, args.block)
-    _, cold_s, cold_transport_s, cold_work = request(args.seed + 1_000_000, warmup)
+    cold_scores, cold_s, cold_transport_s, cold_work = request(args.seed + 1_000_000, warmup)
+    del cold_scores
     # Untimed audit request: fail on any PXR/CBS or line-scorer computation.
     calls = set()
 
@@ -1046,6 +1285,7 @@ def main():
             dict(
                 scene=scene,
                 bounds=bounds,
+                **({"forward_request": forward_request} if forward_request is not None else {}),
                 table_audit=table_audit,
                 cone=cone,
                 context={k: v for k, v in ctx.items() if k not in ("brem", "orders")},
@@ -1204,13 +1444,41 @@ def main():
         environment={
             k: os.environ.get(k) for k in ("PYRITE_MC_BACKEND", "PYRITE_MC_TRANSPORT_SCHEDULE")
         },
-        observables={k: primary_moments(v) for k, v in scores.items()},
-        raw_scores_sha256=hashlib.sha256(npz.read_bytes()).hexdigest(),
+        observables={
+            k: primary_moments(v)
+            if v.ndim == 1
+            else {
+                "total": primary_moments(v.sum(axis=1)),
+                "bins": [primary_moments(column) for column in v.T],
+            }
+            for k, v in scores.items()
+        },
+        raw_scores_sha256=file_sha256(npz),
     )
     if numerical_study(args, bounds, spec["bounds"]):
         record["purpose"] = "accuracy-only"
     if capture_record is not None:
         record["track_capture"] = dict(manifest_sha256=capture_record["manifest_sha256"])
+    if args.capture_only:
+        record.update(
+            schema="pyrite.geant4-performance.capture-sample.v1",
+            estimator="capture-only",
+            cone_scoring=None,
+            timing_comparison_eligible=False,
+        )
+    if forward is not None:
+        record.update(
+            schema="pyrite.geant4-performance.forward-sample.v1",
+            estimator="forward-continuous",
+            purpose="forward-timing",
+            cone=dict(center_deg=0.0, half_angle_deg=forward["half_angle_deg"]),
+            cone_scoring=forward,
+            forward_pool=args.forward_pool,
+            forward_rule_sha256=forward_rule_sha256,
+            timing_comparison_eligible=False,
+        )
+    if forward_request is not None:
+        record["forward_request"] = forward_request
     args.output.write_text(json.dumps(record, indent=1, allow_nan=False) + "\n")
     print(
         json.dumps(

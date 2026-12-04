@@ -35,7 +35,7 @@ from typing import Any
 
 import numpy as np
 
-from ..._backend import REAL, _to_cpu, xp
+from ..._backend import REAL, _to_cpu, array_namespace, xp
 from ..._bremslib_table import (
     BREMSSTRAHLUNG_BREMSLIB_MODEL,
     STAGED_RATIO_COUNT,
@@ -199,6 +199,17 @@ def bremslib_segment_state(staged: _StagedBremsLib, T_keV, cos_theta=None, *, br
     )
 
 
+def _integrated_bremslib_segment_state(staged, T_keV, solid_angle_weights):
+    """Contract the linear angular basis at each incident bracket before energy evaluation."""
+    xp, _ = _table_namespace(staged)
+    T, available, row, fraction = _incident_bracket(staged, T_keV)
+    if solid_angle_weights.shape != (T.size, staged.theta_rad.size):
+        raise ValueError("one solid-angle weight is required per row and angular knot")
+    lower = xp.einsum("ra,rak->rk", solid_angle_weights, staged.scaled_ddcs_mb_sr[row])
+    upper = xp.einsum("ra,rak->rk", solid_angle_weights, staged.scaled_ddcs_mb_sr[row + 1])
+    return _BremsLibSegmentState(T, available, row, fraction, lower, upper)
+
+
 def _along_reduced_energy(staged, values, top, reduced):
     """Interpolate ``(M, 18)`` node values linearly in ``k/T`` at ``(M, NE)``.
 
@@ -291,8 +302,8 @@ _ELECTRON_REST_EV = 510998.95
 
 
 def report_segment_fallback(message, requested, used, element, energies, mask, *, stacklevel=3):
-    """Count scored rows on the active backend; download only scalar metrics."""
-    affected = int(_to_cpu(xp.count_nonzero(mask)))
+    """Count scored rows in their owning namespace; download only scalar metrics."""
+    affected = int(_to_cpu(array_namespace(mask).count_nonzero(mask)))
     span = None
     if affected:
         selected = energies[mask]
@@ -334,7 +345,7 @@ def _warn_bremslib_element_missing(element: str, stacklevel: int, energies=None)
             "eedl",
             element,
             energies,
-            xp.ones(energies.shape, dtype=bool),
+            array_namespace(energies).ones(energies.shape, dtype=bool),
             stacklevel=stacklevel + 1,
         )
 
@@ -358,7 +369,7 @@ def _warn_bremslib_out_of_range(
         )
 
 
-def stage_bremslib_elements(comp, tables, seg_E_keV, *, strict=False):
+def stage_bremslib_elements(comp, tables, seg_E_keV, *, strict=False, array_module=None):
     """Stage each composition element's table and whether it covers ``seg_E_keV``.
 
     An element without a table, or a table not covering every segment energy,
@@ -383,7 +394,7 @@ def stage_bremslib_elements(comp, tables, seg_E_keV, *, strict=False):
                 if strict:
                     raise ValueError("dielectric-coupled BremsLib scorer cannot fall back to EEDL")
             _warn_bremslib_out_of_range(table, stacklevel=3, element=element, energies=seg_E_keV)
-            staged[element] = stage_bremslib_table(table)
+            staged[element] = stage_bremslib_table(table, array_module=array_module)
             covers[element] = covered
     return staged, covers
 
@@ -398,7 +409,7 @@ def dielectric_scoring_plasma(plasma_eV, cross_section_model) -> float:
     return plasma
 
 
-def dielectric_scoring_factor(T_keV, photon_eV, plasma_eV):
+def dielectric_scoring_factor(T_keV, photon_eV, plasma_eV, *, array_module=None):
     """Ter--Mikaelian ``k**2/(k**2 + (gamma*Ep)**2)`` on a (segment, photon) grid.
 
     The factor is isotropic at fixed ``(T, k)``, so it scales the DDCS without
@@ -407,8 +418,9 @@ def dielectric_scoring_factor(T_keV, photon_eV, plasma_eV):
 
     Validation: dielectric-suppression
     """
+    module = xp if array_module is None else array_module
     scale = (1.0 + T_keV[:, None] * 1e3 / _ELECTRON_REST_EV) * plasma_eV
-    return xp.square(photon_eV[None, :] / xp.hypot(photon_eV[None, :], scale))
+    return module.square(photon_eV[None, :] / module.hypot(photon_eV[None, :], scale))
 
 
 def resolve_auto_model(segments, comp, bremslib_tables):

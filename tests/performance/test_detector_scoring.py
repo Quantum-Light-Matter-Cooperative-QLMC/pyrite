@@ -5,6 +5,7 @@ import math
 import numpy as np
 import pytest
 
+from pyrite._backend import BACKEND
 from pyrite.perf import detector_scoring
 from pyrite.perf.comparison import cone_solid_angle, validate_primary_scores
 
@@ -108,3 +109,318 @@ def test_uncoupled_or_layered_rows_are_refused(fake_estimator):
     with pytest.raises(ValueError, match="coupled single-layer"):
         detector_scoring.cone_detector_scores(segments() | {"n_layers": 2}, **kwargs)
     assert not fake_estimator
+
+
+@pytest.mark.skipif(BACKEND.name != "cpu", reason="FP64 CPU replay oracle")
+def test_replay_integrates_ray_dependent_survival_and_energy_moments(monkeypatch):
+    """Separately integrate polynomials in photon energy and ray cosine."""
+    from pyrite.montecarlo.spectrum import brem_events
+
+    def score(rows, energies, *, layers, electron_band_weights, n_hat, **kwargs):
+        assert energies.size == 1  # Force even a two-node panel to cross tile boundaries.
+        mu = n_hat[2]
+        survival = mu / 2 if layers[0][2][0][1] else 1
+        by_row = rows["density"] * ((energies / 1e3) @ electron_band_weights)
+        return survival * (1 + mu) * np.bincount(rows["elec_id"], by_row, minlength=rows["Ne"])
+
+    monkeypatch.setattr(brem_events, "mc_coupled_brem_spectrum", score)
+    monkeypatch.setattr(detector_scoring, "absorption_edges_keV", lambda _: [15.0])
+    kwargs = dict(
+        composition=[("Si", 0.05)],
+        energy_keV=30.0,
+        center_deg=0.0,
+        half_angle_deg=60.0,
+        bin_edges_eV=[10e3, 20e3, 40e3, 50e3],
+        bremslib_tables={},
+        photon_tile=1,
+        chunk=4,
+    )
+    actual = detector_scoring.replay_cone_spectrum(
+        segments(), **kwargs, angular_order=2, energy_order=2
+    )
+    density = np.array([2e-6, 0, 3e-6])
+    counts = np.array([20**2 - 10**2, 30**2 - 20**2, 0]) * 500
+    energy = np.array([20**3 - 10**3, 30**3 - 20**3, 0]) * (1e6 / 3)
+    c = 0.5
+    source_omega = 2 * math.pi * ((1 - c) + (1 - c**2) / 2)
+    escape_omega = math.pi * ((1 - c**2) / 2 + (1 - c**3) / 3)
+    for stage, omega in (("source", source_omega), ("escape", escape_omega)):
+        np.testing.assert_allclose(actual[f"{stage}_photons"], omega * np.outer(density, counts))
+        np.testing.assert_allclose(actual[f"{stage}_energy_eV"], omega * np.outer(density, energy))
+
+    raised_floor = detector_scoring.replay_cone_spectrum(
+        segments(), **kwargs, angular_order=2, energy_order=2, score_floor_eV=20e3
+    )
+    for field, values in raised_floor.items():
+        assert np.all(values[:, 0] == 0)
+        np.testing.assert_array_equal(values[:, 1:], actual[field][:, 1:])
+
+    # One angular node preserves the linear source but misses quadratic escape.
+    coarse_angular = detector_scoring.replay_cone_spectrum(
+        segments(), **kwargs, angular_order=1, energy_order=2
+    )
+    np.testing.assert_allclose(coarse_angular["source_photons"], actual["source_photons"])
+    assert coarse_angular["escape_photons"][0, 0] < actual["escape_photons"][0, 0]
+    # One energy node per panel preserves counts but misses the energy moment.
+    coarse_energy = detector_scoring.replay_cone_spectrum(
+        segments(), **kwargs, angular_order=2, energy_order=1
+    )
+    np.testing.assert_allclose(coarse_energy["escape_photons"], actual["escape_photons"])
+    assert coarse_energy["escape_energy_eV"][0, 0] < actual["escape_energy_eV"][0, 0]
+
+
+@pytest.mark.skipif(BACKEND.name != "cpu", reason="FP64 CPU replay oracle")
+def test_replay_with_bremslib_and_epdl_is_invariant_to_energy_tiles():
+    """The production scorer keeps the same escaped spectrum across an edge."""
+    from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
+    from tests.helpers.bremslib import synthetic_bremslib_arrays
+
+    table = prepare_bremslib_table(synthetic_bremslib_arrays(), atomic_number=74)
+    rows = segments() | dict(
+        E_keV=np.array([120.0, 80.0, 65.0, 50.0, 100.0]),
+        L_ang=np.array([10_000.0, 1.0, 0.5, 0.0, 1.0]),
+        r_mid=np.array([[20_700.0, 0.0, 50_000.0]] + [[0.0, 0.0, 50_000.0]] * 4),
+        v_hat=np.array([[0.0, 0.0, 1.0]] * 5),
+        crystal_width_ang=8e4,
+        crystal_height_ang=1e7,
+        radiative={
+            "model": "bremslib-soft-hard",
+            "cutoff_eV": 1000.0,
+            "bremslib_tables": (("W", 74, table.key, table.digest),),
+        },
+    )
+    kwargs = dict(
+        composition=[("W", 0.0631)],
+        energy_keV=120.0,
+        center_deg=0.0,
+        half_angle_deg=30.0,
+        bin_edges_eV=[65e3, 72e3, 80e3, 120e3, 130e3],
+        bremslib_tables={"W": table},
+        angular_order=1,
+        energy_order=2,
+        chunk=2,
+    )
+    assert any(65 < edge < 72 for edge in detector_scoring.absorption_edges_keV([("W", 0.0631)]))
+    reference = detector_scoring.replay_cone_spectrum(rows, **kwargs, photon_tile=128)
+    tiled = detector_scoring.replay_cone_spectrum(rows, **kwargs, photon_tile=1)
+    batched = detector_scoring.replay_cone_spectrum(
+        rows, **kwargs, photon_tile=1, escape_angle_tile=2
+    )
+    masked = detector_scoring.replay_cone_spectrum(
+        rows, **kwargs, photon_tile=1, escape_angle_tile=2, score_floor_eV=72e3
+    )
+    escape_only = detector_scoring.replay_cone_spectrum(
+        rows, **kwargs, photon_tile=1, escape_angle_tile=2, workload="D"
+    )
+    assert set(escape_only) == {"escape_photons", "escape_energy_eV"}
+    for name, values in escape_only.items():
+        np.testing.assert_array_equal(values, batched[name])
+    for name in reference:
+        np.testing.assert_allclose(tiled[name], reference[name], rtol=1e-13, atol=0.0)
+        np.testing.assert_allclose(batched[name], reference[name], rtol=1e-13, atol=0.0)
+        assert np.all(tiled[name][1, :] == 0.0)
+        assert np.all(tiled[name][:, -1] == 0.0)
+        assert np.all(masked[name][:, 0] == 0.0)
+        np.testing.assert_array_equal(masked[name][:, 1:], batched[name][:, 1:])
+    assert 0 < tiled["escape_photons"][0, 0] < tiled["source_photons"][0, 0]
+    mean_eV = tiled["escape_energy_eV"][0, 0] / tiled["escape_photons"][0, 0]
+    assert 65e3 < mean_eV < 72e3
+
+
+@pytest.mark.parametrize("cone_half_deg", [15, 45, 90, 140, 180])
+def test_electron_relative_ring_acceptance_conserves_isotropic_solid_angle(cone_half_deg):
+    from pyrite.perf._source_cone import _ring_basis_weights
+
+    knots = np.radians([0, 0.1, 1, 2, 5, 20, 45, 80, 110, 140, 180])
+    cosines = np.cos(np.radians([0, 0.5, 15, 45, 90, 120, 179.5, 180]))
+    half_angle = math.radians(cone_half_deg)
+    weights = _ring_basis_weights(knots, cosines, half_angle, angular_order=24)
+    assert np.all(weights >= 0)
+    np.testing.assert_allclose(weights.sum(axis=1), cone_solid_angle(half_angle), rtol=5e-9)
+
+
+def test_electron_relative_ring_integrates_linear_theta_in_analytic_hemispheres():
+    from pyrite.perf._source_cone import _ring_basis_weights
+
+    knots = np.array([0.0, 0.3, 1.2, math.pi])
+    weights = _ring_basis_weights(knots, np.array([1.0, 0.0, -1.0]), math.pi / 2, 24)
+    # Integrate theta sin(theta) dtheta. A transverse axis accepts half of every ring.
+    integral = [2 * math.pi, math.pi**2, 2 * math.pi * (math.pi - 1)]
+    np.testing.assert_allclose(weights @ knots, integral, rtol=1e-13)
+
+
+@pytest.mark.skipif(BACKEND.name != "cpu", reason="FP64 CPU replay oracle")
+def test_electron_relative_source_matches_point_scoring_replay():
+    from pyrite.materials import MediumSpec
+    from pyrite.materials.attenuation import plasma_energy_eV
+    from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
+    from tests.helpers.bremslib import synthetic_bremslib_arrays
+
+    table = prepare_bremslib_table(synthetic_bremslib_arrays(), atomic_number=14)
+    comp = [("Si", 0.05)]
+    plasma = plasma_energy_eV(MediumSpec("synthetic", tuple(comp)))
+    theta = np.radians([0, 15, 60, 110, 180])
+    rows = segments() | dict(
+        E_keV=np.full(5, 120.0),
+        E_repr_keV=np.array([118.0, 110.0, 105.0, 90.0, 80.0]),
+        L_ang=np.array([10.0, 1.0, 2.0, 0.0, 1.0]),
+        r_mid=np.array([[0.0, 0.0, 50_000.0]] * 5),
+        v_hat=np.column_stack([np.sin(theta), np.zeros_like(theta), np.cos(theta)]),
+        crystal_width_ang=1e7,
+        crystal_height_ang=1e7,
+        radiative={
+            "model": "bremslib-soft-hard",
+            "cutoff_eV": 1000.0,
+            "bremslib_tables": (("Si", 14, table.key, table.digest),),
+            "dielectric_model": "ter-mikaelian-v1",
+            "plasma_energy_eV_by_layer": (plasma,),
+        },
+    )
+    kwargs = dict(
+        composition=comp,
+        energy_keV=120.0,
+        center_deg=0.0,
+        half_angle_deg=30.0,
+        bin_edges_eV=[50.0, 500.0, 100e3, 120e3],
+        bremslib_tables={"Si": table},
+        angular_order=12,
+        energy_order=3,
+        photon_tile=4,
+        chunk=2,
+    )
+    lab = detector_scoring.replay_cone_spectrum(rows, **kwargs)
+    electron = detector_scoring.replay_cone_spectrum(
+        rows, **kwargs, source_angular_frame="electron-relative"
+    )
+    for name in ("source_photons", "source_energy_eV"):
+        # The independent fixed lab mesh crosses DDCS interpolation knots.
+        np.testing.assert_allclose(electron[name], lab[name], rtol=3e-4, atol=0)
+        assert np.all(electron[name][1] == 0)
+    for name in ("escape_photons", "escape_energy_eV"):
+        np.testing.assert_array_equal(electron[name], lab[name])
+
+
+def _relative_escape_rows():
+    """Tilted W rows near side faces and corners of a finite box."""
+    from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
+    from tests.helpers.bremslib import synthetic_bremslib_arrays
+
+    table = prepare_bremslib_table(synthetic_bremslib_arrays(), atomic_number=74)
+    theta = np.radians([0, 10, 25, 40, 70, 120])
+    phi = np.radians([0, 30, 90, 200, 300, 45])
+    rows = {
+        "Ne": 3,
+        "elec_id": np.array([0, 0, 1, 1, 2, 2]),
+        "thickness_ang": 1e5,
+        "n_layers": 1,
+        "E_keV": np.full(6, 120.0),
+        "L_ang": np.array([3e4, 1e4, 2e4, 5e3, 1e4, 2e4]),
+        "r_mid": np.array(
+            [
+                [3.5e4, 0, 5e4],
+                [0, 3.8e4, 2e4],
+                [-3e4, 1e4, 8e4],
+                [0, 0, 5e4],
+                [3.9e4, -3.9e4, 9e4],
+                [0, 0, 1e4],
+            ]
+        ),
+        "v_hat": np.column_stack(
+            [np.sin(theta) * np.cos(phi), np.sin(theta) * np.sin(phi), np.cos(theta)]
+        ),
+        "crystal_width_ang": 8e4,
+        "crystal_height_ang": 8e4,
+        "radiative": {
+            "model": "bremslib-soft-hard",
+            "cutoff_eV": 1000.0,
+            "bremslib_tables": (("W", 74, table.key, table.digest),),
+        },
+    }
+    kwargs = dict(
+        composition=[("W", 0.0631)],
+        energy_keV=120.0,
+        center_deg=0.0,
+        half_angle_deg=30.0,
+        bin_edges_eV=[20e3, 50e3, 65e3, 72e3, 100e3, 120e3],
+        bremslib_tables={"W": table},
+        energy_order=3,
+        photon_tile=8,
+        chunk=4,
+    )
+    return rows, kwargs
+
+
+def test_box_escape_pieces_match_production_geometry_for_one_direction():
+    from pyrite.montecarlo.spectrum.segment_escape import segment_escape_paths
+    from pyrite.perf._escape_relative import _box_escape_pieces
+
+    rows, _ = _relative_escape_rows()
+    rows["r_mid"][3] = [0.0, 0.0, 2.5e3]  # starts on the entrance face
+    rows["v_hat"][3] = [0.0, 0.0, 1.0]
+    half = 0.5 * rows["L_ang"][:, None]
+    r0, r1 = rows["r_mid"] - half * rows["v_hat"], rows["r_mid"] + half * rows["v_hat"]
+    layers = [(0.0, rows["thickness_ang"], [("W", 0.0631)])]
+    index = np.arange(6)
+    for direction in ([0, 0, 1], [0.6, 0, 0.8], [0.3, -0.5, 0.812404], [1, 0, 0], [0, -0.6, -0.8]):
+        n_hat = np.asarray(direction, dtype=float) / np.linalg.norm(direction)
+        expected = segment_escape_paths(rows, index, n_hat, layers=layers)
+        actual = _box_escape_pieces(rows, r0, r1, np.broadcast_to(n_hat, (6, 3)))
+        np.testing.assert_array_equal(actual[0], expected[0])
+        for got, want in zip(actual[1:], expected[1:], strict=True):
+            np.testing.assert_allclose(got, np.reshape(want, got.shape), rtol=1e-12, atol=1e-9)
+
+
+@pytest.mark.skipif(BACKEND.name != "cpu", reason="FP64 CPU replay oracle")
+def test_relative_escape_without_attenuation_reproduces_relative_source(monkeypatch):
+    import pyrite.materials.attenuation as attenuation
+
+    mu = attenuation._mu_total_inv_ang
+    monkeypatch.setattr(attenuation, "_mu_total_inv_ang", lambda comp, e: 0.0 * mu(comp, e))
+    rows, kwargs = _relative_escape_rows()
+    scores = detector_scoring.replay_cone_spectrum(
+        rows,
+        **kwargs,
+        angular_order=6,
+        survival_order=3,
+        source_angular_frame="electron-relative",
+        escape_angular_frame="electron-relative",
+    )
+    # The survival basis is a partition of unity, so S = 1 recovers C exactly.
+    for field in ("photons", "energy_eV"):
+        np.testing.assert_allclose(
+            scores[f"escape_{field}"], scores[f"source_{field}"], rtol=1e-13, atol=0
+        )
+    assert np.all(scores["escape_photons"] > 0)
+
+
+@pytest.mark.parametrize("half_angle_deg", [0.0, -5.0, 181.0, float("nan")])
+def test_replay_refuses_cone_half_angle_outside_the_sphere(half_angle_deg):
+    rows, kwargs = _relative_escape_rows()
+    kwargs["half_angle_deg"] = half_angle_deg
+    with pytest.raises(ValueError, match="half-angle"):
+        detector_scoring.replay_cone_spectrum(rows, **kwargs, angular_order=4)
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(BACKEND.name != "cpu", reason="FP64 CPU replay oracle")
+def test_relative_escape_matches_refined_lab_replay_across_faces():
+    rows, kwargs = _relative_escape_rows()
+    lab = detector_scoring.replay_cone_spectrum(rows, **kwargs, angular_order=32)
+    relative = {
+        order: detector_scoring.replay_cone_spectrum(
+            rows,
+            **kwargs,
+            angular_order=8,
+            survival_order=order,
+            workload="D",
+            escape_angular_frame="electron-relative",
+        )
+        for order in (4, 16)
+    }
+    for field in ("escape_photons", "escape_energy_eV"):
+        coarse = np.max(np.abs(relative[4][field] / lab[field] - 1))
+        fine = np.max(np.abs(relative[16][field] / lab[field] - 1))
+        # Face switches put kinks in survival, so interpolation converges algebraically.
+        assert fine < 6e-4 < coarse < 1e-2
+    absorbed = 1 - relative[16]["escape_photons"].sum() / lab["source_photons"].sum()
+    assert 0.05 < absorbed < 0.2
