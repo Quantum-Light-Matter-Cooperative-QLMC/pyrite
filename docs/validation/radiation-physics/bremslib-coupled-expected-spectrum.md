@@ -200,6 +200,16 @@ and sampled-mark tests ran and passed on 2026-12-04 (`0bd6b8a8d`); see the
 independent verification below. Historical directional estimator and ledger
 status are unchanged.
 
+Estimator `bremslib-4pi-sdcs-midpoint-log-gauss-v2` (2026-12-04) computes the
+same panels once per row instead of once per bin: the sorted union of the
+row's knots, every bin edge, $k_c$, the score floor and $T$ partitions
+$[\max(a_0,k_{\rm floor}),\min(a_B,T)]$, so each panel lies in one bin and
+one interpolation cell, and its Gauss sums are added to that bin. The
+integrand and quadrature are unchanged; cost falls from (bins × knots) to
+(bins + knots) panels per row. On 10⁵ synthetic Si rows and 64 bins, order 8
+agrees with order 24 to 9e-16, and replay time fell from 72 s to 6.9 s
+(v1, same machine), 91 % of it SDCS evaluation.
+
 ## Independent verification of the angle-integrated extension (#1662, 2026-12-04)
 
 Fresh context at commit `0bd6b8a8d`. The derivation below was written from

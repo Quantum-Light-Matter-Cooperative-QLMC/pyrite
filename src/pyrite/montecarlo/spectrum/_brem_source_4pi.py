@@ -17,7 +17,7 @@ from .brem_bremslib import (
 )
 from .brem_events import _check_transport_partition, _scoring_plasma_eV
 
-ESTIMATOR = "bremslib-4pi-sdcs-midpoint-log-gauss-v1"
+ESTIMATOR = "bremslib-4pi-sdcs-midpoint-log-gauss-v2"
 _REST_EV = 510998.95
 # Bound the largest evaluator packet independent of the caller's row tile.
 _MAX_CELLS = 131072
@@ -50,31 +50,43 @@ def _row_knots(staged, state):
     return energy[:, None] * np.column_stack((nominal, tops, upper_tops))
 
 
-def _log_panels(energy, knots, low, high):
-    # Clip each bin separately to the row's kinematic endpoint. Empty panels
-    # have zero width and are evaluated at a harmless positive energy.
-    hi = np.minimum(high, energy)
-    lo = np.minimum(low, hi)
-    bounds = np.sort(np.column_stack((lo, np.clip(knots, lo[:, None], hi[:, None]), hi)), axis=1)
+def _row_panels(energy, knots, edges, floor, cutoff):
+    """Merge each row's interpolation knots with the shared bins once.
+
+    Points are the knots, every bin edge, kc and k=T, clipped to the scored
+    range [max(a_0, floor), min(a_B, T)]. Consecutive points bound panels
+    that lie in exactly one bin and one interpolation cell. Empty panels have
+    zero width and are evaluated at a harmless positive energy. The physical
+    spectrum is not cut at kc; it is a point solely to keep the integration
+    partition-consistent.
+    """
+    rows = energy.size
+    low = max(float(edges[0]), floor)
+    high = np.maximum(np.minimum(float(edges[-1]), energy), low)
+    shared = np.broadcast_to(np.r_[edges, cutoff, low], (rows, edges.size + 2))
+    points = np.column_stack((knots, shared, energy))
+    bounds = np.sort(np.clip(points, low, high[:, None]), axis=1)
     left, right = bounds[:, :-1], bounds[:, 1:]
-    # log1p retains narrow bins, including the last representable tip cells.
+    # log1p retains narrow panels, including the last representable tip cells.
     with np.errstate(over="ignore"):
         width = np.log1p((right - left) / left)
     width = np.where(np.isfinite(width), width, np.log(right) - np.log(left))
-    return left, width
+    # Every panel lies inside the edge range; a zero-width panel at the top
+    # edge carries no weight, so clamping its index is harmless.
+    bins = np.searchsorted(edges, 0.5 * (left + right), side="right") - 1
+    return left, width, np.clip(bins, 0, edges.size - 2)
 
 
-def _log_gauss_moments(staged, state, knots, low, high, plasma, rule):
-    """Integrate SDCS and k*SDCS on one shared bin for every staged row.
+def _panel_moments(staged, state, left, width, plasma, rule):
+    """Integrate SDCS and k*SDCS on every (row, panel) cell.
 
-    Split at row-specific interpolation knots and k=T. With u=log(k), the
-    infrared 1/k factor cancels the Jacobian. Subdivide wide log panels to
-    width <=1; positive Gauss weights avoid primitive cancellation near tips
-    and in the strongly suppressed low-energy regime. No angular factor.
+    With u=log(k), the infrared 1/k factor cancels the Jacobian. Subdivide
+    wide log panels to width <=1; positive Gauss weights avoid primitive
+    cancellation near tips and in the strongly suppressed low-energy regime.
+    No angular factor.
     """
     energy = state.incident_energy_keV * 1e3
-    left, width = _log_panels(energy, knots, low, high)
-    count = np.zeros(energy.size, dtype=np.float64)
+    count = np.zeros(left.shape, dtype=np.float64)
     first = np.zeros_like(count)
     x, w = rule
     pieces = max(1, math.ceil(float(width.max(initial=0.0))))
@@ -90,8 +102,8 @@ def _log_gauss_moments(staged, state, knots, low, high, plasma, rule):
         if plasma:
             scaled *= np.square(nodes / np.hypot(nodes, suppression))
         weighted = scaled.reshape(weights.shape) * weights
-        count += weighted.sum(axis=(1, 2))
-        first += (weighted * nodes.reshape(weights.shape)).sum(axis=(1, 2))
+        count += weighted.sum(axis=2)
+        first += (weighted * nodes.reshape(weights.shape)).sum(axis=2)
     return count, first
 
 
@@ -123,37 +135,31 @@ def _validate_rows(ids, length, energy, n):
 def _score_element(staged, ids, length, energy, density, bins, controls, scores, timing):
     edges, floor, cutoff = bins
     plasma, rule, chunk = controls
-    # Each panel contributes one energy matrix column per Gauss node. The
-    # nominal knots below k/T=1, two row tip knots and two bin edges bound at
-    # most nominal+2 panels; nominal+3 keeps one spare.
-    cells_per_row = (staged.nominal_reduced_energy.size + 3) * len(rule[0])
-    tile = min(chunk, max(1, _MAX_CELLS // cells_per_row))
+    nbins = edges.size - 1
+    # One energy matrix column per panel and Gauss node: nominal knots below
+    # k/T=1, two row tip knots, every bin edge, kc, the floor and k=T.
+    points = staged.nominal_reduced_energy.size + 1 + edges.size + 3
+    tile = min(chunk, max(1, _MAX_CELLS // (points * len(rule[0]))))
     for start in range(0, ids.size, tile):
         began = perf_counter()
         sl = slice(start, start + tile)
         state = bremslib_segment_state(staged, energy[sl])
-        knots = _row_knots(staged, state)
+        e_eV = energy[sl] * 1e3
+        left, width, panel_bin = _row_panels(e_eV, _row_knots(staged, state), edges, floor, cutoff)
         column = density * length[sl] * 1e16  # [atoms/cm²]
         timing["row_preparation_s"] += perf_counter() - began
-        for j, (low, high) in enumerate(zip(edges[:-1], edges[1:], strict=True)):
-            lo = max(float(low), floor)
-            if lo >= high or lo >= float((energy[sl] * 1e3).max()):
-                continue
-            began = perf_counter()
-            # The physical spectrum is not cut at kc. Split an intersecting
-            # bin there solely to expose partition-consistent integration.
-            if lo < cutoff < high:
-                c, e = _log_gauss_moments(staged, state, knots, lo, cutoff, plasma, rule)
-                c2, e2 = _log_gauss_moments(staged, state, knots, cutoff, high, plasma, rule)
-                c += c2
-                e += e2
-            else:
-                c, e = _log_gauss_moments(staged, state, knots, lo, high, plasma, rule)
-            timing["bin_integration_s"] += perf_counter() - began
-            began = perf_counter()
-            np.add.at(scores[0][:, j], ids[sl], column * c)
-            np.add.at(scores[1][:, j], ids[sl], column * e)
-            timing["reduction_s"] += perf_counter() - began
+        began = perf_counter()
+        count, first = _panel_moments(staged, state, left, width, plasma, rule)
+        timing["bin_integration_s"] += perf_counter() - began
+        began = perf_counter()
+        rows = e_eV.size
+        flat = (np.arange(rows)[:, None] * nbins + panel_bin).ravel()
+        for score, moment in zip(scores, (count, first), strict=True):
+            binned = np.bincount(
+                flat, weights=(moment * column[:, None]).ravel(), minlength=rows * nbins
+            )
+            np.add.at(score, ids[sl], binned.reshape(rows, nbins))
+        timing["reduction_s"] += perf_counter() - began
 
 
 def score_source_4pi(
