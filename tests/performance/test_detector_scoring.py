@@ -393,6 +393,44 @@ def test_relative_escape_without_attenuation_reproduces_relative_source(monkeypa
     assert np.all(scores["escape_photons"] > 0)
 
 
+@pytest.mark.skipif(BACKEND.name != "cuda", reason="FP64 CUDA replay parity")
+def test_relative_escape_cuda_matches_cpu_across_edge_and_endpoints(monkeypatch):
+    from pyrite import _backend
+    from pyrite.montecarlo.spectrum import _ordered_bincount
+
+    rows, kwargs = _relative_escape_rows()
+    rows["Ne"] += 1  # Preserve a primary with no scoring rows.
+    rows["E_keV"][:2] = [64.0, 85.0]  # Endpoints bracket the W K edge.
+    kwargs.update(
+        angular_order=6,
+        survival_order=4,
+        workload="D",
+        escape_angular_frame="electron-relative",
+    )
+    with monkeypatch.context() as cpu:
+        cpu.setattr(_backend, "xp", np)
+        reference = detector_scoring.replay_cone_spectrum(rows, **kwargs)
+
+    reduce = _ordered_bincount._sum_prepared_bins
+    reductions = []
+
+    def device_reduce(xp, values, gather, bounds):
+        assert _backend.is_device_array(values)
+        reductions.append(values.size)
+        return reduce(xp, values, gather, bounds)
+
+    monkeypatch.setattr(_ordered_bincount, "_sum_prepared_bins", device_reduce)
+    actual = detector_scoring.replay_cone_spectrum(rows, **kwargs)
+    repeat = detector_scoring.replay_cone_spectrum(rows, **kwargs)
+    assert reductions
+    for name in reference:
+        np.testing.assert_allclose(actual[name], reference[name], rtol=1e-12, atol=0)
+        np.testing.assert_array_equal(repeat[name], actual[name])
+        np.testing.assert_array_equal(actual[name][-1], 0.0)
+        assert actual[name][0, -1] == 0.0
+        assert np.any(actual[name][1:, -1] > 0.0)
+
+
 @pytest.mark.parametrize("half_angle_deg", [0.0, -5.0, 181.0, float("nan")])
 def test_replay_refuses_cone_half_angle_outside_the_sphere(half_angle_deg):
     rows, kwargs = _relative_escape_rows()

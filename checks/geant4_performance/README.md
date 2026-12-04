@@ -606,8 +606,10 @@ order. The nodes use the cosine coordinate on cut rings to regularize their
 tangency edges. With zero attenuation the result equals C. Exit-face switches
 put kinks in survival, so the interpolant converges algebraically: on the
 synthetic W face test, order 16 agrees with 32-order lab rays within 6e-4.
-This route runs on the CPU under every backend, like electron-relative C, and
-needs no escape angle tile.
+This route needs no escape angle tile. On FP64 CUDA, the host prepares the
+angular basis, exit paths and attenuation coefficients. Scoring retains the
+BremsLib tables, row contractions and ordered primary reduction on device,
+with one score readback per capture shard. Electron-relative C runs on the CPU.
 
 Use `--escape-angle-tile 8` to batch D across up to eight rays per packet.
 On CPU this runs a portable comparison route. On CUDA, run with

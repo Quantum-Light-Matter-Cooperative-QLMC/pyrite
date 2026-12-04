@@ -203,6 +203,20 @@ def _integrated_bremslib_segment_state(staged, T_keV, solid_angle_weights):
     """Contract the linear angular basis at each incident bracket before energy evaluation."""
     xp, _ = _table_namespace(staged)
     T, available, row, fraction = _incident_bracket(staged, T_keV)
+    if solid_angle_weights.ndim == 3:
+        n_rows, n_basis, n_knots = solid_angle_weights.shape
+        if (n_rows, n_knots) != (T.size, staged.theta_rad.size):
+            raise ValueError("one solid-angle weight is required per row, basis and angular knot")
+        lower = xp.einsum("rba,rak->rbk", solid_angle_weights, staged.scaled_ddcs_mb_sr[row])
+        upper = xp.einsum("rba,rak->rbk", solid_angle_weights, staged.scaled_ddcs_mb_sr[row + 1])
+        return _BremsLibSegmentState(
+            xp.repeat(T, n_basis),
+            xp.repeat(available, n_basis),
+            xp.repeat(row, n_basis),
+            xp.repeat(fraction, n_basis),
+            lower.reshape(n_rows * n_basis, lower.shape[-1]),
+            upper.reshape(n_rows * n_basis, upper.shape[-1]),
+        )
     if solid_angle_weights.shape != (T.size, staged.theta_rad.size):
         raise ValueError("one solid-angle weight is required per row and angular knot")
     lower = xp.einsum("ra,rak->rk", solid_angle_weights, staged.scaled_ddcs_mb_sr[row])

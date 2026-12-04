@@ -26,6 +26,8 @@ import math
 
 import numpy as np
 
+from .._gpu_phases import phase
+from ._escape_cone import _photon_tiles
 from ._source_cone import _ring_azimuth, _ring_nodes, _ring_regions
 
 _MAX_TILE_CELLS = 1 << 20
@@ -191,21 +193,34 @@ def _arc_geometry(segments, rows, axis, half_angle, order):
     return geometry
 
 
-def _arc_survival(geometry, n_rows, order, mu):
+def _stage_arc_geometry(xp, geometry):
+    """Pad each direction's ordered exit pieces for a fixed-size device reduction."""
+    staged = []
+    for region, (owner, fraction, start, end), weight in geometry:
+        # Owners are grouped in ascending order, with at most four pieces each.
+        counts = np.bincount(owner, minlength=weight.size)
+        slot = np.arange(owner.size) - (np.cumsum(counts) - counts)[owner]
+        padded = np.zeros((3, _MAX_PIECES, weight.size))
+        padded[:, slot, owner] = (fraction, start, end)
+        staged.append((region, xp.asarray(padded), xp.asarray(weight)))
+    return staged
+
+
+def _arc_survival(xp, geometry, n_rows, order, mu):
     """Arc-mean survival ``(rows, regions*order, energies)`` at the coarse nodes.
 
     Validation: forward-cone-relative-escape
     """
     from pyrite.montecarlo.spectrum.segment_escape import mean_transmission
 
-    out = np.zeros((n_rows, 3 * order, mu.size))
-    for region, (owner, fraction, start, end), weight in geometry:
-        survival = fraction[:, None] * mean_transmission(start[:, None] * mu, end[:, None] * mu)
-        per_direction = np.zeros((weight.size, mu.size))
-        np.add.at(per_direction, owner, survival)
-        averaged = np.einsum(
-            "rmpe,rmp->rme", per_direction.reshape(weight.shape + (mu.size,)), weight
+    out = xp.zeros((n_rows, 3 * order, mu.size), dtype=xp.float64)
+    for region, (fraction, start, end), weight in geometry:
+        survival = fraction[..., None] * mean_transmission(
+            start[..., None] * mu, end[..., None] * mu, xp=xp
         )
+        # Preserve reproducible per-direction summation without atomic scatter.
+        per_direction = survival.sum(axis=0).reshape(weight.shape + (mu.size,))
+        averaged = xp.einsum("rmpe,rmp->rme", per_direction, weight)
         out[:, region * order : (region + 1) * order] = averaged
     return out
 
@@ -228,25 +243,104 @@ def _basis_weights(knots, tilt_cos, half_angle, angular_order, order):
     return out
 
 
+def _accumulate_relative_tile(xp, tally, comp, staged, states, geometry, ids, tiles, plasma, order):
+    from pyrite.montecarlo.spectrum._ordered_bincount import _sum_prepared_bins
+    from pyrite.montecarlo.spectrum.brem_bremslib import (
+        dielectric_scoring_factor,
+        evaluate_bremslib,
+    )
+
+    n_primaries = tally.shape[1]
+    if xp is not np:
+        gather = np.argsort(ids, kind="stable")
+        bounds = xp.asarray(
+            np.searchsorted(ids[gather], np.arange(n_primaries + 1)), dtype=xp.int64
+        )
+        gather = xp.asarray(gather, dtype=xp.int64)
+
+    for col, photon_tile in tiles:
+        with phase("brems.cone_relative_d.photon_upload"):
+            nodes, mu, count_q, energy_q = map(xp.asarray, photon_tile)
+        with phase("brems.cone_relative_d.survival"):
+            survival = _arc_survival(xp, geometry, ids.size, order, mu)
+        with phase("brems.cone_relative_d.score"):
+            yield_ = xp.zeros((ids.size, nodes.size), dtype=xp.float64)
+            for element, _ in comp:
+                column_density, state = states[element]
+                cells = evaluate_bremslib(staged[element], state, nodes)
+                if plasma:
+                    cells *= dielectric_scoring_factor(
+                        state.incident_energy_keV, nodes, plasma, array_module=xp
+                    )
+                cells = cells.reshape(survival.shape)
+                yield_ += column_density[:, None] * xp.sum(cells * survival, axis=1)
+        with phase("brems.cone_relative_d.primary_reduce"):
+            for moment, quadrature in enumerate((count_q, energy_q)):
+                values = yield_ @ quadrature
+                if xp is np:
+                    tally[moment, :, col] += np.bincount(ids, weights=values, minlength=n_primaries)
+                else:
+                    tally[moment, :, col] += _sum_prepared_bins(xp, values, gather, bounds)
+
+
+def _relative_tiles(
+    xp, tally, segments, comp, staged, rows, ids, length, energy, geometry, controls
+):
+    from pyrite.montecarlo.spectrum.brem_bremslib import _integrated_bremslib_segment_state
+
+    axis, half_angle = geometry
+    angular_order, survival_order, row_tile, photon_tiles, plasma = controls
+    tangent = np.asarray(segments["v_hat"], dtype=np.float64)
+    for start in range(0, rows.size, row_tile):
+        tile = slice(start, start + row_tile)
+        source = rows[tile]
+        with phase("brems.cone_relative_d.row_setup"):
+            tilt_cos = tangent[source] @ axis
+            weights = {
+                element: _basis_weights(
+                    table.table.theta_rad, tilt_cos, half_angle, angular_order, survival_order
+                )
+                for element, table in staged.items()
+            }
+            arcs = _arc_geometry(segments, source, axis, half_angle, survival_order)
+        with phase("brems.cone_relative_d.row_upload"):
+            arc_pieces = _stage_arc_geometry(xp, arcs)
+            row_energy = xp.asarray(energy[tile])
+            row_length = xp.asarray(length[tile])
+            states = {
+                element: (
+                    density * row_length * 1e16,
+                    _integrated_bremslib_segment_state(
+                        staged[element], row_energy, xp.asarray(weights[element])
+                    ),
+                )
+                for element, density in comp
+            }
+        _accumulate_relative_tile(
+            xp,
+            tally,
+            comp,
+            staged,
+            states,
+            arc_pieces,
+            ids[source],
+            photon_tiles,
+            plasma,
+            survival_order,
+        )
+
+
 def score_escape_relative(
     segments, composition, tables, cutoff_eV, axis, half_angle, rules, outputs, controls
 ):
-    """Score D on the CPU in the electron frame with interpolated survival.
+    """Score D in bounded FP64 row and photon tiles in the electron frame.
 
     Validation: forward-cone-relative-escape
     """
-    from pyrite.materials.attenuation import (
-        _finite_mu_or_raise,
-        _mu_total_inv_ang,
-        _normalize_composition,
-    )
+    from pyrite._backend import BACKEND, _to_cpu, xp
+    from pyrite.materials.attenuation import _normalize_composition
     from pyrite.montecarlo.spectrum._brem_block_setup import prepare_brem_rows
-    from pyrite.montecarlo.spectrum.brem_bremslib import (
-        _integrated_bremslib_segment_state,
-        dielectric_scoring_factor,
-        evaluate_bremslib,
-        stage_bremslib_elements,
-    )
+    from pyrite.montecarlo.spectrum.brem_bremslib import stage_bremslib_elements
     from pyrite.montecarlo.spectrum.brem_events import (
         _check_transport_partition,
         _scoring_plasma_eV,
@@ -258,55 +352,51 @@ def score_escape_relative(
     _check_transport_partition(segments, cutoff_eV, tables)
     comp = _normalize_composition(None, None, composition)
     plasma = _scoring_plasma_eV(segments, {"composition": comp})
-    ids, rows, length, energy = prepare_brem_rows(segments, segments["Ne"], xp=np, real=np.float64)
-    tangent = np.asarray(segments["v_hat"], dtype=np.float64)
-    staged, _ = stage_bremslib_elements(comp, tables, energy, strict=bool(plasma), array_module=np)
-    n_basis = 3 * survival_order
+    n, cols = outputs["escape_photons"].shape
+    ids, rows, length, energy = prepare_brem_rows(segments, n, xp=np, real=np.float64)
+    photon_tiles = _photon_tiles(comp, rules, photon_tile)
     pieces = _MAX_PIECES * 3 * survival_order * 2 * survival_order
-    largest = max(int(np.prod(table.scaled_ddcs_mb_sr.shape[1:])) for table in staged.values())
-    # Each basis state gathers the incident-row DDCS tables in turn, as C does.
-    row_tile = max(1, min(chunk, _MAX_TILE_CELLS // max(largest, pieces * photon_tile)))
-    for start in range(0, rows.size, row_tile):
-        tile = slice(start, start + row_tile)
-        source = rows[tile]
-        tilt_cos = tangent[source] @ axis
-        weights = {
-            element: _basis_weights(
-                staged[element].theta_rad, tilt_cos, half_angle, angular_order, survival_order
-            )
-            for element, _ in comp
-        }
-        geometry = _arc_geometry(segments, source, axis, half_angle, survival_order)
-        # Ring regions absent from the whole tile carry no weight.
-        states = {
-            element: [
-                (m, _integrated_bremslib_segment_state(staged[element], energy[tile], basis))
-                for m in range(n_basis)
-                if np.any(basis := weights[element][:, m])
-            ]
-            for element, _ in comp
-        }
-        for col, energies, quadrature in rules:
-            for first in range(0, energies.size, photon_tile):
-                sl = slice(first, first + photon_tile)
-                nodes = energies[sl]
-                mu = _finite_mu_or_raise(_mu_total_inv_ang(comp, nodes), nodes, "D relative cone")
-                survival = _arc_survival(geometry, source.size, survival_order, mu)
-                yield_ = np.zeros((source.size, nodes.size))
-                for element, density in comp:
-                    table = staged[element]
-                    # Number density [1/angstrom^3] times row length [angstrom] -> [1/cm^2].
-                    column_density = density * length[tile] * 1e16
-                    for m, state in states[element]:
-                        cells = evaluate_bremslib(table, state, nodes)
-                        if plasma:
-                            cells *= dielectric_scoring_factor(
-                                state.incident_energy_keV, nodes, plasma, array_module=np
-                            )
-                        yield_ += column_density[:, None] * cells * survival[:, m]
-                np.add.at(outputs["escape_photons"][:, col], ids[source], yield_ @ quadrature[sl])
-                np.add.at(
-                    outputs["escape_energy_eV"][:, col],
-                    ids[source],
-                    yield_ @ (nodes * quadrature[sl]),
-                )
+    max_photons = max((tile[0].size for _, tile in photon_tiles), default=1)
+    # Bound both table gathers and the angular contraction inputs and outputs.
+    table_cells = max(
+        max(
+            table.scaled_ddcs_mb_sr.shape[1] * table.theta_rad.size,
+            3 * survival_order * table.theta_rad.size,
+            3 * survival_order * table.scaled_ddcs_mb_sr.shape[1],
+        )
+        for table in tables.values()
+    )
+    cells_per_row = max(table_cells, pieces * max_photons)
+    if cells_per_row > _MAX_TILE_CELLS:
+        raise ValueError("D relative survival and photon tiles exceed the cell budget for one row")
+    row_tile = min(chunk, _MAX_TILE_CELLS // cells_per_row)
+    try:
+        staged, _ = stage_bremslib_elements(
+            comp, tables, energy, strict=bool(plasma), array_module=xp
+        )
+        tally = xp.zeros((2, n, cols), dtype=xp.float64)
+        _relative_tiles(
+            xp,
+            tally,
+            segments,
+            comp,
+            staged,
+            rows,
+            ids,
+            length,
+            energy,
+            (axis, half_angle),
+            (angular_order, survival_order, row_tile, photon_tiles, plasma),
+        )
+        with phase("brems.cone_relative_d.score_readback"):
+            counts, energy_sums = _to_cpu(tally)
+    except Exception as error:
+        if not BACKEND.is_oom_error(error):
+            raise
+        raise RuntimeError(
+            f"D electron-relative FP64 {BACKEND.name} out of memory with {n} primaries, "
+            f"{cols} bins, survival order {survival_order}, photon tile {photon_tile}, "
+            f"row tile {row_tile}"
+        ) from error
+    outputs["escape_photons"][:] = counts
+    outputs["escape_energy_eV"][:] = energy_sums

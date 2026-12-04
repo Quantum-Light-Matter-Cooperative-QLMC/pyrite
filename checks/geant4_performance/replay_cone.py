@@ -207,7 +207,7 @@ def main():
     parser.add_argument(
         "--escape-angular-frame",
         choices=["lab", "electron-relative"],
-        help="escape D angular rule: lab rays or CPU electron-relative rings (default: lab)",
+        help="escape D angular rule: lab rays or electron-relative rings (default: lab)",
     )
     parser.add_argument(
         "--survival-order",

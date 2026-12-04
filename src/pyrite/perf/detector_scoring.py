@@ -207,7 +207,7 @@ def replay_cone_spectrum(
     An escape angle tile selects bounded D batching, with fused band scoring on CUDA.
     The electron-relative D route integrates the DDCS rings exactly and
     interpolates survival through ``survival_order`` (default ``angular_order``)
-    nodes per ring region. Like electron-relative C, it runs on the CPU.
+    nodes per ring region. CUDA keeps D scoring and primary reduction on device.
     """
     from pyrite._physics_fallback import collect_physics_fallbacks
     from pyrite.montecarlo.spectrum._escape_pruning import suspend_escape_pruning
