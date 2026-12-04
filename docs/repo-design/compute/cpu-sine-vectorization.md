@@ -13,6 +13,8 @@ written, what replaced them, and the dependency-stack decision.
   - Accuracy: ≤0.79 ulp measured (libm: 0.52 ulp).
   - Bits are identical on every host checked.
   - `CXR_ESCAPE_MODEL` advanced to `.../fp64-spectrum-sum-v2`.
+  - Superseded in the node-window reducer by strict `sinc2_fast` (#1446,
+    `.../fp64-spectrum-sum-v3`); see [CPU fast math](cpu-fast-math.md#default-reducer-1446).
 - **Rejected:** `fastmath` flags without SVML. They gain only 1–3 % once the
   loop vectorizes, and they would let LLVM contract or reorder operations
   differently per host.

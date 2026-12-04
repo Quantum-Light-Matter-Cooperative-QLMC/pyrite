@@ -69,7 +69,11 @@ from ._temporal import segment_arrival_times
 # fp64-spectrum-sum-v2 (#1459): CPU windowed sinc^2 reduction uses the
 # vectorizable fdlibm-kernel vector_sin (<= 0.79 ulp) instead of libm sin,
 # ~4e-16 relative on the reduced spectrum.
-CXR_ESCAPE_MODEL = "segment-mean-v9-edge-geometric-tables/fp64-spectrum-sum-v2"
+# fp64-spectrum-sum-v3 (#1446): the reproducible CPU windowed reduction takes
+# sinc2_fast (pi reduction, one polynomial, <= 6.6 ulp of sinc^2; absolute
+# sin^2 error < 1e-15) on the direct argument a (E - E_r), compiled without
+# fastmath; ~1e-16 of the peak on the reduced spectrum.
+CXR_ESCAPE_MODEL = "segment-mean-v9-edge-geometric-tables/fp64-spectrum-sum-v3"
 
 
 #: Size of the most recent line setups' tabulation, for performance telemetry.

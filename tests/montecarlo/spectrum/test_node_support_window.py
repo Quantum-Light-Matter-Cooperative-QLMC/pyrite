@@ -442,8 +442,8 @@ def _windowed_rows(rows, weights, mode):
         return _rows(E_BAND, 100.0, *rows, weights)[1]
 
 
-def test_reproducible_window_reducer_is_the_exact_kernel():
-    """``reproducible`` dispatches the unchanged #1459 kernel (#1469)."""
+def test_reproducible_window_reducer_is_the_strict_kernel():
+    """``reproducible`` dispatches the strict (no fastmath) kernel (#1469, #1446)."""
     from pyrite._math_mode import math_mode_scope
     from pyrite.montecarlo.spectrum.cxr import _node_window
 
@@ -474,3 +474,30 @@ def test_fast_window_reducer_stays_within_its_stated_bound():
         scale = np.max(np.abs(a))
         assert np.max(np.abs(b - a)) <= 5e-13 * scale
         assert not np.array_equal(a, b)  # the fast kernel actually ran
+
+
+def test_reproducible_window_reducer_matches_libm_sinc2():
+    """The strict ``sinc2_fast`` reduction tracks libm ``sin`` to ~1e-15 of the peak (#1446).
+
+    Full-grid direct rows (the unresolved lines of fixed-grid crystal cases)
+    against a NumPy ``(sin y / y)**2`` sum in line order.
+    """
+    from pyrite.montecarlo.spectrum.cxr import _node_window
+
+    rng = np.random.default_rng(1446)
+    n_l, n_e = 3000, 400
+    E = np.linspace(1000.0, 20000.0, n_e)
+    E_r = rng.uniform(-2000.0, 25000.0, n_l)
+    a = rng.uniform(3e-5, 0.5, n_l)
+    w = rng.uniform(0.5, 1.0, (1, n_l))
+    full = np.ones(n_l, dtype=np.int64)
+    bounds = _node_window._chunk_bounds(np.full(n_l, float(n_e)))
+    out = np.zeros((bounds.size - 1, 1, n_e))
+    _node_window._sincsq_window_reduce(
+        E_r, a, w, E, np.zeros(n_l, dtype=np.int64), np.zeros(n_l, dtype=np.int64),
+        full * (n_e - 1), full, np.zeros((3, n_l)), float(E[1] - E[0]), bounds, out,
+    )  # fmt: skip
+    y = a[:, None] * (E[None, :] - E_r[:, None])
+    ref = (w[0][:, None] * (np.sin(y) / y) ** 2).sum(0)
+    got = out.sum((0, 1))
+    assert np.max(np.abs(got - ref)) <= 1e-14 * np.max(ref)

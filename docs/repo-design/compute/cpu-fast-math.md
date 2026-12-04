@@ -18,8 +18,9 @@ node-window reducer vectorize and rejected `fastmath` without SVML.
     reduced spectrum moves by at most 2.9e-14 relative on real calls.
   - Complete cases: 1.30x on photon-case and 1.23x on layered (qlmc-queen,
     1 thread), with outputs within 2e-16 of their peak ([Validation](#validation)).
-  - `reproducible` still runs the unchanged #1459 kernel. Identity pins and
-    physics baselines pass without a re-mint.
+  - At adoption `reproducible` still ran the #1459 kernel. Since #1446 it runs
+    the same `sinc2_fast` source without contraction
+    ([Default reducer](#default-reducer-1446)).
 - **Not adopted:**
   - The `reassoc` flag. Together with `nsz` it folds the rounding step
     `(x c + R) - R` of every Cody-Waite reduction to `x c`, which gives 90 %
@@ -265,6 +266,30 @@ ROCm (job 16056).
 The validation passes, but the default stays `reproducible`. The whole-case
 gain (1.07-1.09x at 4 threads, 1.23-1.30x at 1 thread) is too small to give up
 bit-for-bit results by default; see [math mode](math-mode.md#default-flip).
+
+## Default reducer (#1446)
+
+`reproducible` now uses `sinc2_fast` on the direct argument `a(E - E_r)` in
+`_sincsq_window_reduce`, compiled without any fastmath flag. This is the
+`sinc2` strict arm above. It uses only IEEE add, multiply, divide and
+conversion, so its bits do not depend on the host or the thread count; `fast`
+keeps the same source with FMA contraction. `CXR_ESCAPE_MODEL` advanced to
+`.../fp64-spectrum-sum-v3`.
+
+- Accuracy: at most 6.6 ulp of `sinc²` against long double; the absolute
+  error of `sin²` stays below 1e-15. On a 3000-line full-grid test the
+  reduction stays within 1e-14 of the peak of a libm sum.
+- Frozen Cu photon-case calls (18 calls, 5.24M full-grid lines; i7-13620H, one
+  pinned thread, best of 3): 7.46/7.76 s for the #1459 kernel against
+  3.29/3.46 s (2.25x). The largest change was 3.3e-16 of the peak and
+  1.8e-16 of the sum.
+- Complete Cu photon-case, same host, two alternating process pairs of three
+  warm repeats, with #1446's bracket search in both arms: medians
+  13.42/13.09 s against 9.04/8.80 s (1.48x); reducer exclusive time
+  7.74/7.83 s against 3.48/3.44 s. Only the CXR spectrum array changed, by
+  3.3e-16 of its peak; its sum was unchanged.
+- The #1469 arms in `fast_variants.py` keep a frozen copy of the #1459
+  kernel as their "prod" baseline.
 
 ## Reproduce
 

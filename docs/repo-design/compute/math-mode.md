@@ -10,7 +10,7 @@ adopts the `fast` variant. Kernel adoption lives in the CPU (#1469) and GPU
 
 | value | guarantee |
 |---|---|
-| `reproducible` | Today's guarantees, unchanged: no Numba `fastmath`, device kernels compiled with `_backend.exact_rawkernel_options` (`--fmad=false` / `-ffp-contract=off`, #888), the exact `vector_sin` (#1459), and bitwise parity wherever it is pinned now. Identity pins, physics baselines and validation evidence use it. |
+| `reproducible` | Today's guarantees, unchanged: no Numba `fastmath`, device kernels compiled with `_backend.exact_rawkernel_options` (`--fmad=false` / `-ffp-contract=off`, #888), host-independent IEEE sines (`vector_sin`, #1459; strict `sinc2_fast` in the CPU node-window reducer, #1446), and bitwise parity wherever it is pinned now. Identity pins, physics baselines and validation evidence use it. |
 | `fast` | Adopted kernels may use fast-math flags, approximate transcendentals (SVML, a reduced-accuracy sine, device intrinsics) and FMA contraction. See [the `fast` guarantee](#the-fast-guarantee). |
 
 The built-in default is `reproducible`. The goal is `fast` by default, once
