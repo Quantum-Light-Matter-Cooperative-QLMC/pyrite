@@ -226,6 +226,8 @@ def replay_cone_spectrum(
         raise ValueError("escape angle tile size must be positive")
     if not math.isfinite(energy_keV) or energy_keV <= 0 or not math.isfinite(center_deg):
         raise ValueError("invalid incident energy or cone axis")
+    if not 0.0 < half_angle_deg <= 180.0:
+        raise ValueError("cone half-angle must lie in (0, 180] degrees")
     edges = spectral_bin_edges(bin_edges_eV)
     axis = detector_axis(center_deg)
     half_angle = math.radians(half_angle_deg)

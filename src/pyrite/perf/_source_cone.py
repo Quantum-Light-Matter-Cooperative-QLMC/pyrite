@@ -1,4 +1,7 @@
-"""FP64 electron-relative quadrature for the continuous C source benchmark."""
+"""FP64 electron-relative quadrature for the continuous C source benchmark.
+
+Validation: forward-cone-relative-source
+"""
 
 import math
 
@@ -6,7 +9,10 @@ import numpy as np
 
 
 def _ring_azimuth(tilt_cos, tilt_sin, theta, cone_cos):
-    """Accepted azimuth width in radians for an electron-relative ring."""
+    """Accepted azimuth width in radians for an electron-relative ring.
+
+    Validation: forward-cone-relative-source
+    """
     offset = cone_cos - tilt_cos * np.cos(theta)
     span = tilt_sin * np.sin(theta)
     ratio = np.divide(
@@ -23,6 +29,8 @@ def _ring_regions(tilt_cos, half_angle):
 
     Rings below ``|tilt - half_angle|`` (forward) or above the backward tangency
     lie wholly inside the cone; rings between the two tangencies are cut.
+
+    Validation: forward-cone-relative-source
     """
     tilt_cos = np.clip(np.asarray(tilt_cos, dtype=np.float64)[:, None], -1.0, 1.0)
     tilt = np.arccos(tilt_cos)
@@ -46,6 +54,8 @@ def _ring_nodes(knots, tilt_cos, half_angle, angular_order):
     Gauss weight. Panels split at both cone tangencies and every DDCS angular
     knot. A cosine change of variable regularizes the square-root behavior at
     the edges of partial rings. ``alpha`` is the position within each panel.
+
+    Validation: forward-cone-relative-source
     """
     tilt_cos, regions = _ring_regions(tilt_cos, half_angle)
     tilt_sin = np.sqrt((1.0 - tilt_cos) * (1.0 + tilt_cos))
@@ -70,7 +80,10 @@ def _ring_nodes(knots, tilt_cos, half_angle, angular_order):
 
 
 def _ring_basis_weights(knots, tilt_cos, half_angle, angular_order):
-    """Integrate the piecewise-linear angular basis over the accepted ring arcs."""
+    """Integrate the piecewise-linear angular basis over the accepted ring arcs.
+
+    Validation: forward-cone-relative-source
+    """
     out = np.zeros((np.size(tilt_cos), knots.size))
     for _region, _t, measure, alpha in _ring_nodes(knots, tilt_cos, half_angle, angular_order):
         out[:, :-1] += (1.0 - alpha) * measure
@@ -104,7 +117,10 @@ def _accumulate_source_tiles(state, table, rules, weights, ids, outputs, plasma,
 def score_source_cone(
     segments, composition, tables, cutoff_eV, axis, half_angle, rules, outputs, controls
 ):
-    """Score C through angular contraction of the DDCS with no escape weighting."""
+    """Score C through angular contraction of the DDCS with no escape weighting.
+
+    Validation: forward-cone-relative-source
+    """
     from pyrite.materials.attenuation import _normalize_composition
     from pyrite.montecarlo.spectrum._brem_block_setup import prepare_brem_rows
     from pyrite.montecarlo.spectrum.brem_bremslib import (

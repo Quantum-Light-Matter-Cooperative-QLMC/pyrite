@@ -18,6 +18,8 @@ exactly against each Lagrange basis function using the linear DDCS knot basis:
 Arc means use Gauss-Legendre azimuth nodes on cut rings and uniform nodes on
 full rings. The survival interpolant converges with ``order``. With S = 1 the
 basis sums to one, so the result reproduces the C integral.
+
+Validation: forward-cone-relative-escape
 """
 
 import math
@@ -38,6 +40,8 @@ def _box_escape_pieces(segments, r0, r1, directions):
     It cuts where the nearest exit face switches and extrapolates the
     one-sided endpoint paths from 1/4 and 3/4 samples, as the production
     routine does.
+
+    Validation: forward-cone-relative-escape
     """
     from pyrite.montecarlo.geometry import first_prism_exit
     from pyrite.montecarlo.spectrum.segment_escape import _cut_at_zero
@@ -90,7 +94,10 @@ def _box_escape_pieces(segments, r0, r1, directions):
 
 
 def _lagrange(nodes, x):
-    """Lagrange basis on ``nodes`` at ``x``; shape ``x.shape + (nodes.size,)``."""
+    """Lagrange basis on ``nodes`` at ``x``; shape ``x.shape + (nodes.size,)``.
+
+    Validation: forward-cone-relative-escape
+    """
     x = np.asarray(x)[..., None]
     out = np.ones(x.shape[:-1] + (nodes.size,))
     for m, node in enumerate(nodes):
@@ -101,7 +108,10 @@ def _lagrange(nodes, x):
 
 
 def _region_coordinate(t, start, stop, partial):
-    """Map theta to [-1, 1]: linear on full rings, cosine-regularized on cut rings."""
+    """Map theta to [-1, 1]: linear on full rings, cosine-regularized on cut rings.
+
+    Validation: forward-cone-relative-escape
+    """
     width = stop - start
     unit = np.clip((t - start) / np.where(width > 0.0, width, 1.0), 0.0, 1.0)
     if partial:
@@ -114,6 +124,8 @@ def _survival_nodes(tilt_cos, half_angle, order):
 
     ``phi`` is measured from the plane containing the tangent and cone axis.
     The weights average over each accepted arc.
+
+    Validation: forward-cone-relative-escape
     """
     x, w = np.polynomial.legendre.leggauss(order)
     tilt_cos2, regions = _ring_regions(tilt_cos, half_angle)
@@ -136,7 +148,10 @@ def _survival_nodes(tilt_cos, half_angle, order):
 
 
 def _directions(tangent, axis, theta, phi):
-    """Lab directions at electron-relative ``(theta, phi)``; phi = 0 faces the axis."""
+    """Lab directions at electron-relative ``(theta, phi)``; phi = 0 faces the axis.
+
+    Validation: forward-cone-relative-escape
+    """
     cos_tilt = tangent @ axis
     across = axis - cos_tilt[:, None] * tangent
     norm = np.linalg.norm(across, axis=1)
@@ -155,7 +170,10 @@ def _directions(tangent, axis, theta, phi):
 
 
 def _arc_geometry(segments, rows, axis, half_angle, order):
-    """Escape pieces at the coarse survival directions of each row and region."""
+    """Escape pieces at the coarse survival directions of each row and region.
+
+    Validation: forward-cone-relative-escape
+    """
     tangent = np.asarray(segments["v_hat"], dtype=np.float64)[rows]
     r_mid = np.asarray(segments["r_mid"], dtype=np.float64)[rows]
     half = 0.5 * np.asarray(segments["L_ang"], dtype=np.float64)[rows][:, None]
@@ -174,7 +192,10 @@ def _arc_geometry(segments, rows, axis, half_angle, order):
 
 
 def _arc_survival(geometry, n_rows, order, mu):
-    """Arc-mean survival ``(rows, regions*order, energies)`` at the coarse nodes."""
+    """Arc-mean survival ``(rows, regions*order, energies)`` at the coarse nodes.
+
+    Validation: forward-cone-relative-escape
+    """
     from pyrite.montecarlo.spectrum.segment_escape import mean_transmission
 
     out = np.zeros((n_rows, 3 * order, mu.size))
@@ -190,7 +211,10 @@ def _arc_survival(geometry, n_rows, order, mu):
 
 
 def _basis_weights(knots, tilt_cos, half_angle, angular_order, order):
-    """Knot weights ``(rows, regions*order, knots)`` of each survival basis function."""
+    """Knot weights ``(rows, regions*order, knots)`` of each survival basis function.
+
+    Validation: forward-cone-relative-escape
+    """
     _, regions = _ring_regions(tilt_cos, half_angle)
     unit = np.polynomial.legendre.leggauss(order)[0]
     out = np.zeros((np.size(tilt_cos), 3 * order, knots.size))
@@ -207,7 +231,10 @@ def _basis_weights(knots, tilt_cos, half_angle, angular_order, order):
 def score_escape_relative(
     segments, composition, tables, cutoff_eV, axis, half_angle, rules, outputs, controls
 ):
-    """Score D on the CPU in the electron frame with interpolated survival."""
+    """Score D on the CPU in the electron frame with interpolated survival.
+
+    Validation: forward-cone-relative-escape
+    """
     from pyrite.materials.attenuation import (
         _finite_mu_or_raise,
         _mu_total_inv_ang,

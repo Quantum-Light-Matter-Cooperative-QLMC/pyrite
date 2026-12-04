@@ -393,6 +393,14 @@ def test_relative_escape_without_attenuation_reproduces_relative_source(monkeypa
     assert np.all(scores["escape_photons"] > 0)
 
 
+@pytest.mark.parametrize("half_angle_deg", [0.0, -5.0, 181.0, float("nan")])
+def test_replay_refuses_cone_half_angle_outside_the_sphere(half_angle_deg):
+    rows, kwargs = _relative_escape_rows()
+    kwargs["half_angle_deg"] = half_angle_deg
+    with pytest.raises(ValueError, match="half-angle"):
+        detector_scoring.replay_cone_spectrum(rows, **kwargs, angular_order=4)
+
+
 @pytest.mark.slow
 @pytest.mark.skipif(BACKEND.name != "cpu", reason="FP64 CPU replay oracle")
 def test_relative_escape_matches_refined_lab_replay_across_faces():

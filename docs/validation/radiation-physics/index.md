@@ -102,6 +102,8 @@ quantum-shaped-cxr-interference
 self-absorption
 segment-escape-average
 absorption-pruning-escape-bound
+forward-cone-relative-source
+forward-cone-relative-escape
 shi-2024-fig2-intensity-attribution
 sinc-bin-far-envelope
 sinc-bin-integration
