@@ -423,6 +423,10 @@ def make_cpu_transport_core(
                 sr_rate_numer, mott_numer = L_sr_rate_numer[L], L_mott_numer[L]
                 mott_denom1, mott_denom2 = L_mott_denom1[L], L_mott_denom2[L]
                 sr_joy_numer = L_sr_joy_numer[L]
+                # Element selection uses this step's layer and starting energy.
+                reuse_element_rates = not per_electron or (
+                    not mixed and elastic_model_code == 2 and n_el > 1
+                )
                 total_rate = 0.0
                 for i_el in range(n_el):
                     if mixed:
@@ -441,7 +445,7 @@ def make_cpu_transport_core(
                         rate = _scatter_rates_sr_scalar(
                             E_j, sr_rate_numer[i_el], sr_joy_numer[i_el]
                         )
-                    if not per_electron:
+                    if reuse_element_rates:
                         rate_arr[i_el] = rate
                     total_rate += rate
             lam_ang = 1e8 / total_rate
@@ -1117,25 +1121,20 @@ def make_cpu_transport_core(
                         draws[e] += _SM64_ONE
                     cumulative, i_el = 0.0, n_el - 1
                     for k_el in range(n_el):
-                        if per_electron:
-                            if mixed:
-                                rate = _mixed_hard_rate_scalar(
-                                    E_j, el_logE, el_log_rate, mix_hf, el_start[L, k_el], el_len[L, k_el]
-                                )  # fmt: skip
-                            elif elastic_model_code == 2:
-                                rate = _elsepa_rate_scalar(
-                                    E_j, el_logE, el_log_rate, el_start[L, k_el], el_len[L, k_el]
-                                )
-                            elif elastic_model_code == 1:
-                                rate = _scatter_rates_mott_scalar(
-                                    E_j, mott_numer[k_el], mott_denom1[k_el], mott_denom2[k_el]
-                                )
-                            else:
-                                rate = _scatter_rates_sr_scalar(
-                                    E_j, sr_rate_numer[k_el], sr_joy_numer[k_el]
-                                )
-                        else:
+                        if reuse_element_rates:
                             rate = rate_arr[k_el]
+                        elif mixed:
+                            rate = _mixed_hard_rate_scalar(
+                                E_j, el_logE, el_log_rate, mix_hf, el_start[L, k_el], el_len[L, k_el]
+                            )  # fmt: skip
+                        elif elastic_model_code == 1:
+                            rate = _scatter_rates_mott_scalar(
+                                E_j, mott_numer[k_el], mott_denom1[k_el], mott_denom2[k_el]
+                            )
+                        else:
+                            rate = _scatter_rates_sr_scalar(
+                                E_j, sr_rate_numer[k_el], sr_joy_numer[k_el]
+                            )
                         cumulative += rate
                         if cumulative > u:
                             i_el = k_el

@@ -313,9 +313,29 @@ def test_finite_footprint_counts_side_exits():
 
 
 def test_compound_target_selects_between_elements():
-    out = _run(transport_core="per-electron", composition=[("Mo", 0.0186), ("Se", 0.0372)])
-    assert out["L_ang"].size > 0
-    assert np.all(np.isfinite(out["E_keV"]))
+    from pyrite.montecarlo.transport.events import EVENT_ELASTIC
+
+    case = dict(
+        Ne=24,
+        transport_core="per-electron",
+        energy_model="midpoint",
+        radiative_model="uncoupled",
+        layers=[
+            (0.0, 1.0e3, [("Mo", 0.0186), ("Se", 0.0372)]),
+            (1.0e3, 5.0e4, [("O", 0.0441), ("Si", 0.02205)]),
+        ],
+    )
+    base = _run(**case)
+    replayed = _run(
+        **case, per_electron_config=PerElectronTransportConfig(seg_capacity=4, probe_electrons=0)
+    )
+
+    assert set(base["layer"][base["event_kind"] == EVENT_ELASTIC]) == {0, 1}
+    assert np.bincount(base["elec_id"]).max() > 4
+    assert np.all(np.isfinite(base["E_keV"]))
+    assert _identical(base, replayed)
+    for key in ("E_end_keV", "t_end_ang", "event_kind", "flight_id", "substep_id"):
+        assert base[key].tobytes() == replayed[key].tobytes(), key
 
 
 def test_grooved_transport_rejects_the_cuda_core():
