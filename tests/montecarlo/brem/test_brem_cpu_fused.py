@@ -110,6 +110,42 @@ def test_fused_is_thread_and_block_invariant(monkeypatch, tables, band):
         np.testing.assert_array_equal(blocked, threaded)
 
 
+@pytest.mark.parametrize("band", [False, True], ids=["spectrum", "band"])
+def test_fused_ordered_grid_matches_reverse_grid(monkeypatch, tables, band):
+    segments, kwargs = _case(tables, layered=True, plasma=30.0, band=False)
+    # One row makes the faintest nonzero yield at the physical tip observable.
+    segments = {
+        key: value[:1] if isinstance(value, np.ndarray) else value
+        for key, value in segments.items()
+    }
+    tip = 190_000.0
+    grid = np.r_[
+        np.geomspace(800.0, 150_000.0, 201),
+        np.nextafter(tip, 0.0),
+        tip,
+        tip,
+        np.nextafter(tip, np.inf),
+        200_000.0,
+    ]
+    monkeypatch.setattr(brem, "_USE_JIT_BREM_REDUCTION", True)
+    if band:
+        weights = np.zeros(grid.size)
+        weights[-5:] = [1.0, 2.0, 3.0, 4.0, 5.0]
+        kwargs["electron_band_weights"] = weights
+    ordered = brem.mc_brem_spectrum(segments, grid, **kwargs)
+    if band:
+        kwargs["electron_band_weights"] = weights[::-1]
+    reversed_grid = brem.mc_brem_spectrum(segments, grid[::-1], **kwargs)
+    if band:
+        # Band summation follows the supplied grid, so reversing can round differently.
+        assert ordered.sum() > 0.0
+        np.testing.assert_allclose(ordered, reversed_grid, rtol=_RTOL, atol=0.0)
+    else:
+        assert np.all(ordered[-5:-2] > 0.0)
+        np.testing.assert_array_equal(ordered[-2:], 0.0)
+        np.testing.assert_array_equal(ordered, reversed_grid[::-1])
+
+
 def test_uncovered_rows_keep_the_portable_path(monkeypatch, tables):
     segments, kwargs = _case(tables, layered=False, plasma=0.0, band=False)
     segments["E_keV"][3] = 400.0  # above the synthetic table: EEDL fallback rows
