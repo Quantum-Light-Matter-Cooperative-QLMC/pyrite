@@ -394,7 +394,8 @@ def test_relative_escape_without_attenuation_reproduces_relative_source(monkeypa
 
 
 @pytest.mark.skipif(BACKEND.name != "cuda", reason="FP64 CUDA replay parity")
-def test_relative_escape_cuda_matches_cpu_across_edge_and_endpoints(monkeypatch):
+@pytest.mark.parametrize("workload", ["C", "D"])
+def test_relative_cone_cuda_matches_cpu_across_edge_and_endpoints(monkeypatch, workload):
     from pyrite import _backend
     from pyrite.montecarlo.spectrum import _ordered_bincount
 
@@ -404,12 +405,15 @@ def test_relative_escape_cuda_matches_cpu_across_edge_and_endpoints(monkeypatch)
     kwargs.update(
         angular_order=6,
         survival_order=4,
-        workload="D",
+        workload=workload,
+        source_angular_frame="electron-relative",
         escape_angular_frame="electron-relative",
     )
     with monkeypatch.context() as cpu:
         cpu.setattr(_backend, "xp", np)
-        reference = detector_scoring.replay_cone_spectrum(rows, **kwargs)
+        reference = detector_scoring.replay_cone_spectrum(
+            rows, **{**kwargs, "photon_tile": 3, "chunk": 2}
+        )
 
     reduce = _ordered_bincount._sum_prepared_bins
     reductions = []

@@ -243,6 +243,30 @@ def _basis_weights(knots, tilt_cos, half_angle, angular_order, order):
     return out
 
 
+def _relative_photon_packets(xp, comp, rules, photon_tile):
+    """Pack adjacent bins into a shared photon tile and upload the rule once."""
+    tiles = _photon_tiles(comp, rules, photon_tile)
+    if not tiles:
+        return []
+    columns = np.concatenate([np.full(tile[0].size, col) for col, tile in tiles])
+    with phase("brems.cone_relative_d.photon_upload"):
+        fields = tuple(
+            xp.asarray(np.concatenate(parts))
+            for parts in zip(*(tile for _, tile in tiles), strict=True)
+        )
+    packets = []
+    for start in range(0, columns.size, photon_tile):
+        stop = min(start + photon_tile, columns.size)
+        bins = columns[start:stop]
+        boundaries = np.r_[0, np.flatnonzero(np.diff(bins)) + 1, bins.size]
+        spans = tuple(
+            (bins[left], slice(left, right))
+            for left, right in zip(boundaries[:-1], boundaries[1:], strict=True)
+        )
+        packets.append((spans, tuple(field[start:stop] for field in fields)))
+    return packets
+
+
 def _accumulate_relative_tile(xp, tally, comp, staged, states, geometry, ids, tiles, plasma, order):
     from pyrite.montecarlo.spectrum._ordered_bincount import _sum_prepared_bins
     from pyrite.montecarlo.spectrum.brem_bremslib import (
@@ -258,9 +282,7 @@ def _accumulate_relative_tile(xp, tally, comp, staged, states, geometry, ids, ti
         )
         gather = xp.asarray(gather, dtype=xp.int64)
 
-    for col, photon_tile in tiles:
-        with phase("brems.cone_relative_d.photon_upload"):
-            nodes, mu, count_q, energy_q = map(xp.asarray, photon_tile)
+    for spans, (nodes, mu, count_q, energy_q) in tiles:
         with phase("brems.cone_relative_d.survival"):
             survival = _arc_survival(xp, geometry, ids.size, order, mu)
         with phase("brems.cone_relative_d.score"):
@@ -275,12 +297,15 @@ def _accumulate_relative_tile(xp, tally, comp, staged, states, geometry, ids, ti
                 cells = cells.reshape(survival.shape)
                 yield_ += column_density[:, None] * xp.sum(cells * survival, axis=1)
         with phase("brems.cone_relative_d.primary_reduce"):
-            for moment, quadrature in enumerate((count_q, energy_q)):
-                values = yield_ @ quadrature
-                if xp is np:
-                    tally[moment, :, col] += np.bincount(ids, weights=values, minlength=n_primaries)
-                else:
-                    tally[moment, :, col] += _sum_prepared_bins(xp, values, gather, bounds)
+            for col, sl in spans:
+                for moment, quadrature in enumerate((count_q, energy_q)):
+                    values = yield_[:, sl] @ quadrature[sl]
+                    if xp is np:
+                        tally[moment, :, col] += np.bincount(
+                            ids, weights=values, minlength=n_primaries
+                        )
+                    else:
+                        tally[moment, :, col] += _sum_prepared_bins(xp, values, gather, bounds)
 
 
 def _relative_tiles(
@@ -354,9 +379,8 @@ def score_escape_relative(
     plasma = _scoring_plasma_eV(segments, {"composition": comp})
     n, cols = outputs["escape_photons"].shape
     ids, rows, length, energy = prepare_brem_rows(segments, n, xp=np, real=np.float64)
-    photon_tiles = _photon_tiles(comp, rules, photon_tile)
     pieces = _MAX_PIECES * 3 * survival_order * 2 * survival_order
-    max_photons = max((tile[0].size for _, tile in photon_tiles), default=1)
+    max_photons = min(photon_tile, max(1, sum(energies.size for _, energies, _ in rules)))
     # Bound both table gathers and the angular contraction inputs and outputs.
     table_cells = max(
         max(
@@ -374,6 +398,7 @@ def score_escape_relative(
         staged, _ = stage_bremslib_elements(
             comp, tables, energy, strict=bool(plasma), array_module=xp
         )
+        photon_tiles = _relative_photon_packets(xp, comp, rules, photon_tile)
         tally = xp.zeros((2, n, cols), dtype=xp.float64)
         _relative_tiles(
             xp,

@@ -609,7 +609,8 @@ synthetic W face test, order 16 agrees with 32-order lab rays within 6e-4.
 This route needs no escape angle tile. On FP64 CUDA, the host prepares the
 angular basis, exit paths and attenuation coefficients. Scoring retains the
 BremsLib tables, row contractions and ordered primary reduction on device,
-with one score readback per capture shard. Electron-relative C runs on the CPU.
+with one score readback per capture shard. Electron-relative C also
+contracts and reduces on the selected FP64 backend.
 
 Use `--escape-angle-tile 8` to batch D across up to eight rays per packet.
 On CPU this runs a portable comparison route. On CUDA, run with
