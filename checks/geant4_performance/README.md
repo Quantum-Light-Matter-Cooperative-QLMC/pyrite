@@ -954,6 +954,29 @@ escape count/energy spectra on the population's exact edges. With the raw
 audit on, the moments must equal a single direct pass over the raw rows to
 `1e-9` relative tolerance. Zero counts and top scores must match exactly.
 
+### PyRITE replay shards as primary evidence
+
+PyRITE forward scoring (#1664) keeps per-primary `(count, bins)` arrays from
+`replay_cone_spectrum`: `source_photons`, `source_energy_eV`,
+`escape_photons` and `escape_energy_eV`. `_spectral_primary.replay_shard`
+maps them to the Geant4 fine-field names (`source_count`,
+`source_energy_keV`, `escape_count`, `escape_energy_keV`) and converts
+energies from eV to keV. It reduces the arrays through `reduce_block` in
+bounded blocks and seals the shard with `finish_shard`.
+
+The shard must meet these conditions:
+
+- It uses the frozen stream's `pyrite_seed`, which is `stream_key mod 2⁶²`.
+  This leaves room for the harness's warm-up seed offsets.
+- `primary_ids` run `0..count-1` in local order.
+- The eV edges equal 1000 × the population's keV edges.
+
+The replay has no electron aggregates, so exact fields must be fine-field
+projections. With a layout containing only projections and shared fine
+names, the two engines' confirmation populations satisfy
+`freeze_spectral_comparison`. The cross-engine test feeds the same raw
+primaries through both adapters and obtains identical estimates.
+
 The direct-array anchors are in
 [`test_primary_spectral_inference.py`](../../tests/performance/test_primary_spectral_inference.py).
 The Geant4 shard anchor in

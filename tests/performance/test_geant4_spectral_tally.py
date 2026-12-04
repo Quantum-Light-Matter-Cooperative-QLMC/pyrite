@@ -534,3 +534,80 @@ def test_shards_seal_as_primary_spectral_evidence(modules, driver, tmp_path):
     matching = cli(histories=counts[1])
     modules.adapter.frozen_shard(matching)
     assert matching.seed == seed
+
+
+def test_geant4_and_pyrite_shards_share_one_comparison_plan(modules, driver, tmp_path):
+    """Both adapters' records feed one frozen cross-engine comparison."""
+    from pyrite.perf._spectral_equivalence import freeze_spectral_comparison, spectral_equivalence
+    from pyrite.perf._spectral_primary import (
+        freeze_population,
+        merge_population,
+        pyrite_seed,
+        replay_shard,
+    )
+
+    t = modules.tally
+    req = request("D", 1, 45)
+    count, n_shards = 250, 3
+    projections = {
+        "escape_yield": dict(fine="escape_count", bins=[0, t.FINE]),
+        "escape_energy": dict(fine="escape_energy_keV", bins=[0, t.FINE]),
+    }
+
+    def freeze(arm):
+        return freeze_population(
+            scene=req["request_sha256"],
+            arm=arm,
+            role="confirmation",
+            namespace=f"confirm/{arm}",
+            edges_keV=req["fine_edges_keV"],
+            exact=list(projections),
+            fine=["escape_count", "escape_energy_keV"],
+            projections=projections,
+            shards=[
+                dict(id=f"b{i}", batch=f"b{i}", stream=f"b{i}", start=i * count, count=count)
+                for i in range(n_shards)
+            ],
+        )
+
+    g4, py = freeze("geant4"), freeze("pyrite")
+    rng = np.random.default_rng(1665)
+    g4_shards, py_shards = [], []
+    eV = [1e3 * edge for edge in req["fine_edges_keV"]]
+    for i in range(n_shards):
+        events = random_events(req, "D", count, rng, workers=2)
+        lines = header(req, "D", n=count, first=i * count) + events
+        done, stem = run_driver(driver, tmp_path, lines, f"x{i}")
+        assert done.returncode == 0, done.stderr
+        tally = t.read_tally(f"{stem}.tally")
+        g4_seed = t.population_shard(g4, f"b{i}")["seed"]
+        g4_shards.append(t.primary_shard(tally, g4, f"b{i}", seed=g4_seed))
+        photons, terminals = t.read_raw([Path(f"{stem}.w{w}") for w in range(2)])
+        _, _, fine = t.primary_vectors(req, "D", photons, terminals)
+        scores = dict(
+            primary_ids=np.arange(count),
+            escape_photons=fine[:, 2 * t.FINE : 3 * t.FINE],
+            escape_energy_eV=1e3 * fine[:, 3 * t.FINE :],
+        )
+        seed = pyrite_seed(py["namespace"], f"b{i}")
+        py_shards.append(replay_shard(py, f"b{i}", scores, bin_edges_eV=eV, seed=seed))
+    tests = [
+        dict(id="yield", kind="linear", weights=dict(escape_yield=1.0), margin=0.5),
+        dict(
+            id="survival",
+            kind="ratio",
+            numerator="escape_energy",
+            denominator="escape_yield",
+            margin=50.0,
+        ),
+    ]
+    plan = freeze_spectral_comparison(g4, py, tests)
+    result = spectral_equivalence(
+        plan, merge_population(g4, g4_shards), merge_population(py, py_shards)
+    )
+    # Identical primaries in both arms: estimates agree to rounding, so wide
+    # margins (0.5 photons per primary, 50 keV mean escape energy) must pass.
+    for row in result.values():
+        left, right = row["arm_estimates"]
+        assert left == pytest.approx(right, rel=1e-12)
+        assert row["status"] == "equivalent"

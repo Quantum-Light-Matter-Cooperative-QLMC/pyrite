@@ -354,6 +354,63 @@ def stream_key(namespace, stream):
     return int(canonical_json_digest([namespace, stream])[:16], 16)
 
 
+# Fine fields shared with the Geant4 tally, from the keys and units of
+# `pyrite.perf.detector_scoring.replay_cone_spectrum` (photon counts, eV sums).
+REPLAY_FIELDS = {
+    "source_count": ("source_photons", 1.0),
+    "source_energy_keV": ("source_energy_eV", 1e-3),
+    "escape_count": ("escape_photons", 1.0),
+    "escape_energy_keV": ("escape_energy_eV", 1e-3),
+}
+PYRITE_SEED_MODULUS = 2**62  # leaves room for the warm-up offsets below 2**63
+
+
+def pyrite_seed(namespace, stream):
+    """PyRITE transport seed of a frozen (namespace, stream) pair."""
+    return stream_key(namespace, stream) % PYRITE_SEED_MODULUS
+
+
+def replay_shard(population, shard_id, scores, *, bin_edges_eV, seed, block=65536):
+    """Seal one shard of PyRITE per-primary forward scores as primary evidence.
+
+    `scores` maps replay keys to ``(count, bins)`` arrays in local primary
+    order, with ``primary_ids`` equal to ``0..count-1``. The run must have used
+    the frozen stream's `pyrite_seed` and edges equal to the population's keV
+    edges times 1000. Fine fields take the shared tally names; exact fields
+    must be predeclared projections, since the replay has no aggregates.
+    """
+    pop = _open(population)
+    shard = next((row for row in pop["shards"] if row["id"] == shard_id), None)
+    if shard is None:
+        raise ValueError("unknown frozen shard")
+    if seed != pyrite_seed(pop["namespace"], shard["stream"]):
+        raise ValueError("replay seed is not the frozen stream's seed")
+    if list(bin_edges_eV) != [1e3 * edge for edge in pop["edges_keV"]]:
+        raise ValueError("replay edges differ from the frozen population")
+    count = shard["count"]
+    if not np.array_equal(scores.get("primary_ids"), np.arange(count)):
+        raise ValueError("replay does not cover the frozen shard's primaries in order")
+    if set(pop["exact"]) - set(pop["projections"]):
+        raise ValueError("PyRITE replay exact fields must be fine-field projections")
+    fine = {}
+    for name in pop["fine"]:
+        if name not in REPLAY_FIELDS or REPLAY_FIELDS[name][0] not in scores:
+            raise ValueError(f"{name}: not in this PyRITE replay")
+        key, scale = REPLAY_FIELDS[name]
+        fine[name] = np.asarray(scores[key], dtype=float) * scale
+    blocks = [
+        reduce_block(
+            population,
+            shard_id,
+            shard["start"] + first,
+            exact={},
+            fine={name: value[first : first + block] for name, value in fine.items()},
+        )
+        for first in range(0, count, block)
+    ]
+    return finish_shard(population, shard_id, blocks)
+
+
 def _merge(left: _Moments | None, right: _Moments) -> _Moments:
     if left is None:
         return right
