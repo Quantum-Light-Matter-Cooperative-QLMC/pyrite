@@ -196,6 +196,170 @@ The number-density/path-length conversion is $10^{16}n[\mathrm{Å}^{-3}]
 L[\mathrm{Å}]$ atoms/cm². The score uses explicit positive lower edges to
 avoid the vacuum infrared divergence. A separate refinement at higher order,
 adaptive FP64 quadrature, DDCS angular normalization, native hard moments
-and sampled-mark tests are provided; their execution is required before
-claiming a new numerical anchor. Historical directional estimator and ledger
+and sampled-mark tests ran and passed on 2026-12-04 (`0bd6b8a8d`); see the
+independent verification below. Historical directional estimator and ledger
 status are unchanged.
+
+## Independent verification of the angle-integrated extension (#1662, 2026-12-04)
+
+Fresh context at commit `0bd6b8a8d`. The derivation below was written from
+the ledger row and the section above before reading
+`montecarlo/spectrum/_brem_source_4pi.py::score_source_4pi`.
+
+### Derivation
+
+Let the hard-photon intensity on a coupled track be
+$\lambda(s,k)=\sum_Z n_Z\,\sigma'_Z(T(s^-),k)\,F(T(s^-),k)$ for $k\ge k_c$,
+with $\sigma'_Z=d\sigma_Z/dk$. The DDCS is normalized so that
+
+$$
+\int_{4\pi} d\Omega\,\frac{d^2\sigma_Z}{dk\,d\Omega}=\frac{d\sigma_Z}{dk},
+$$
+
+so an angle-integrated observable carries no $4\pi$ and no transmission
+factor. For the bounded predictable mark weight
+$g_j(k)=k^q\,\mathbf 1[k\in I_j,\ k\ge k_{\rm floor}]$, the compensator
+identity gives
+
+$$
+E\Big[\sum_i g_j(k_i)\Big]
+=E\int ds\int_{k_c}^{T(s^-)} dk\,\lambda(s,k)\,g_j(k),
+$$
+
+which is the hard part of $A_{ij}^{(q)}$. Below $k_c$ the soft emission is
+not sampled and the same track-length integral is the deterministic analog
+score. The kinematic limit $k\le T$ is the upper bound of the $k$ integral.
+
+Units: $n_Z$ in $\text{Å}^{-3}$ and $ds$ in Å give $n_Z\,ds$ in
+$\text{Å}^{-2}=10^{16}\ \text{cm}^{-2}$. With
+$\sigma'_Z=10^{-27}Z^2 s_Z(T,k/T)/k$ in cm²/eV, where $s_Z$ is the staged
+scaled SDCS in mb, $A^{(0)}$ is a photon count per primary per bin and
+$A^{(1)}$ is eV per primary per bin.
+
+Ter-Mikaelian suppression with $\gamma=1+T/(m_ec^2)$ and plasma energy
+$E_p$ is $F=k^2/(k^2+(\gamma E_p)^2)$, and $F=1$ for $E_p=0$.
+
+With $u=\ln k$ and $dk=k\,du$:
+
+$$
+\int_a^b k^q\sigma'_Z F\,dk
+=10^{-27}Z^2\int_{\ln a}^{\ln b} k^q\,s_Z(T,k/T)\,F(T,k)\,du,\qquad k=e^u .
+$$
+
+At fixed $T$, $s_Z$ is piecewise linear in $k$ with kinks at
+$T\kappa_n$ for the nominal reduced-energy nodes and at $T\kappa_{\rm top}$
+for both incident-energy brackets, and constant between
+$T\kappa_{\rm top}$ and $T$. Inside each such panel the $u$-integrand is
+smooth, so Gauss–Legendre in $u$ converges exponentially.
+
+### Limiting cases
+
+| Case | Expected | Code | Measured |
+|---|---|---|---|
+| $E_p=0$ | $F=1$ | `if plasma:` guard | matches oracle to $1.8\times10^{-15}$ |
+| bin above $T$ | zero | `hi=min(high,T)`, `lo=min(low,hi)` give zero-width panels | exact zero |
+| bin entirely below floor | zero | `lo=max(low,floor)>=high`: skipped | exact zero |
+| $k\to T$ | finite $s_Z(\kappa_{\rm top})$ held to $\kappa=1$ | nodes clipped to $T$, top knots inserted | matches oracle |
+| vacuum IR, $E_p=0$ | $A^{(0)}\propto\ln(1/k_{\rm floor})$ | positive floor required | $+2.237\times10^{-9}$ per factor 100 in floor, constant |
+| IR, $E_p>0$ | finite, $\sigma' F\sim k$ | same | identical to 7 digits for floors $10^{-2}$ to $10^{-6}$ eV |
+
+### Source-to-code comparison
+
+- `_evaluate` returns $10^{-27}Z^2 s_Z/k$ [cm²/eV], interpolating linearly in
+  $\kappa$ per incident row and linearly in $\ln T$ between rows; it holds
+  the top value above $\kappa_{\rm top}$, as does the transport
+  `_scaled_sdcs_at`. `_log_gauss_moments` multiplies by `nodes`, which is
+  the Jacobian $k$, so `count` is $\int\sigma'F\,dk$ and `first` is
+  $\int k\sigma'F\,dk$.
+- `suppression = (1 + T/510998.95)*plasma`, and the factor is
+  `square(k/hypot(k, suppression))`. This is the same $\gamma$ convention, with
+  kinetic energy, as `dielectric_scale_eV`.
+- `column = density*length*1e16` is in atoms/cm².
+- `_row_knots` gives $T\cdot$ `nominal[:-1]` and both bracket tops. The
+  $\kappa=1$ node is the clip at $T$. `_log_panels` sorts the clipped knots
+  between the clipped bin edges. The panels are split into
+  $\lceil\max\Delta u\rceil$ pieces, so $\Delta u\le1$.
+- The cutoff split (`lo < cutoff < high`) only aligns the bin with the
+  partition and does not change the integral.
+- $T$ is `E_repr_keV`, the row midpoint. Transport freezes the hazard at
+  row start. The difference is the step-quadrature term already recorded in
+  this claim, and the section above states it, not as a Rao–Blackwell
+  property.
+
+### Independent numerical check
+
+A scratch oracle interpolates the raw `prepare_bremslib_table` arrays
+(`incident_energy_keV`, `nominal_reduced_energy`, `top_reduced_energy`,
+`scaled_sdcs_mb`) without calling the staged evaluator. It applies
+$F$ and $10^{16}$ independently and integrates with SciPy `quad`
+(`epsrel=1e-12`) at its own breakpoints. The test case is a two-element
+C+Si composition, three rows at 12.3, 55 and 150 keV on two primaries,
+$k_c=2$ keV, a 1 eV floor, and bins that cross the floor, the cutoff and
+$T$. The maximum relative difference is $1.8\times10^{-15}$ unsuppressed and
+$3.1\times10^{-14}$ with $E_p=25.2$ eV, and the zero patterns match exactly.
+
+The paired ensemble on the inflated-cross-section transport fixture
+(sampled minus continuous, relative to the continuous mean) gave:
+
+| Fixture | Events | Photons: diff (SE) | Energy: diff (SE) |
+|---|---|---|---|
+| $\times10^6$, lockstep | 362 | $-6.1\%$ ($5.4\%$) | $-3.0\%$ ($8.3\%$) |
+| $\times10^6$, per-electron | 379 | $-0.2\%$ ($5.1\%$) | $-1.0\%$ ($7.8\%$) |
+| $\times10^5$, lockstep | 48 | $-11.9\%$ ($11.9\%$) | $-9.0\%$ ($20.3\%$) |
+
+All differences are within $1.2$ SE.
+
+### Anchor independence
+
+- `test_source_bins_against_refined_oracle` uses the same `evaluate_bremslib`
+  and repeats the $F$ and $10^{16}$ expressions. It checks the quadrature,
+  the panels and the floor/endpoint clipping, but not the SDCS evaluation or
+  the units. The raw-table oracle above covers that gap.
+- `test_angle_integral_normalization` checks the staged DDCS against the
+  SDCS on the synthetic table, whose arbitrary $3.7(1+\kappa)$ DDCS scale
+  staging must remove. This supports the no-$4\pi$ convention. It does not
+  test a released table.
+- `test_hard_moments_and_native_sampler` compares against the closed-form
+  cell integrals of `radiative_moments_scalar`, so the quadrature is
+  independent but the table is shared. That is the intended consistency
+  check. Its stratified-quantile bounds ($1/n$ per bin, range$/n$ for the
+  mean) are exact for a monotone quantile function.
+- `test_angle_integrated_compensator_matches_coupled_hard_event_ensemble`
+  compares two independent code paths: event scheduling with analytic CDF
+  inversion against Gauss quadrature. Its tolerance,
+  $5\,\mathrm{SE}+2\%$ with SE about 5 % of the mean, resolves only errors
+  of about 25–30 %. It catches factor errors such as $4\pi$, $Z^2$ or
+  $10^{16}$, not percent-level bias. The 2 % allowance is not derived;
+  earlier measurements put the midpoint term at $10^{-3}$ or less. It only
+  runs the lockstep core.
+
+### Findings
+
+1. **Ledger traceability.** `ledger-transport-background.md`, row
+   `bremslib-coupled-expected-spectrum`, field **Code**, does not list
+   `montecarlo/spectrum/_brem_source_4pi.py::score_source_4pi`. The
+   **Checks** and **Anchor** fields do not list the new tests. The
+   `bremslib-radiative-partition` row does not reference the
+   source B consistency test either. The code carries the markers, but the
+   ledger does not point back to it. Fix: add the symbol and the four tests
+   to those fields and regenerate the ledger views.
+2. **Stale wording.** The extension section says the tests' "execution is
+   required before claiming a new numerical anchor". All 11 tests passed in
+   this verification (`--slow`). Fix: record the execution and state the
+   anchor's resolution, as the existing note does for the 4/√N tolerance.
+3. **Nit.** `_brem_source_4pi.py:126-128`: the comment says "extra four
+   columns", but the code adds 3. The bound is still conservative: there
+   are 20 panels against a bound of 21.
+
+No factor, sign, unit, exponent or convention diverges.
+
+### Verdict
+
+- **Claim**: `bremslib-coupled-expected-spectrum` (angle-integrated
+  extension), `montecarlo/spectrum/_brem_source_4pi.py::score_source_4pi`,
+  from the compensator identity, the SDCS = $\int$ DDCS $d\Omega$
+  normalization and Ter-Mikaelian $F$.
+- **Filters**: units pass; limits pass; signs and conventions pass.
+- **Re-derivation**: `matches`.
+- **Verdict**: `rederived` for the extension. The row stays `rederived`, and
+  human sign-off is pending.

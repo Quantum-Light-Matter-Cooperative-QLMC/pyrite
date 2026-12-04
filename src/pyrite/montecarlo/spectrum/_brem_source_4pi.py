@@ -124,7 +124,8 @@ def _score_element(staged, ids, length, energy, density, bins, controls, scores,
     edges, floor, cutoff = bins
     plasma, rule, chunk = controls
     # Each panel contributes one energy matrix column per Gauss node. The
-    # extra four columns account for the bin edges and two row tip knots.
+    # nominal knots below k/T=1, two row tip knots and two bin edges bound at
+    # most nominal+2 panels; nominal+3 keeps one spare.
     cells_per_row = (staged.nominal_reduced_energy.size + 3) * len(rule[0])
     tile = min(chunk, max(1, _MAX_CELLS // cells_per_row))
     for start in range(0, ids.size, tile):
