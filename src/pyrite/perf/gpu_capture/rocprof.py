@@ -161,6 +161,7 @@ def counter_command(tool: str, output: Path, workload: list[str], target: dict) 
     return [
         tool,
         "profile",
+        "--no-roof",
         "--name",
         "pyrite",
         "--output-directory",

@@ -41,6 +41,7 @@ def test_counter_replay_is_limited_to_verified_warm_iterations(tmp_path):
     target = rocprof.counter_target(tmp_path / "rocprofv3", "^fp64_band$", 1, 1)
     assert target == {"kernel": "fp64_band", "dispatches": [3], "iterations": [3]}
     argv = rocprof.counter_command("rocprof-compute", tmp_path, ["python", "work.py"], target)
+    assert "--no-roof" in argv
     assert argv[-5:] == ["--kernel-iteration-range", "3", "--", "python", "work.py"]
     csv = tmp_path / "pmc_perf.csv"
     csv.write_text("Kernel_Name,Dispatch_ID,SQ_WAVES\nfp64_band,3,16\n")

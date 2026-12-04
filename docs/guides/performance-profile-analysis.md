@@ -269,8 +269,8 @@ attribute cost, and uninstrumented paired runs for speedups.
 ### Capture on ROCm
 
 On an AMD worker, `pyrite-dev performance doctor --vendor amd --probe`
-checks ROCm tools, the HIP runtime, ROCTx availability and the device metric
-catalog. The SDK ROCTx library supplies real ranges even if the legacy
+checks ROCm tools, the HIP runtime, ROCTx availability and counter access on
+one small dispatch. The SDK ROCTx library supplies real ranges even if the legacy
 CuPy `roctx` or `roctracer` shim is present. Marker availability and
 counter permissions are separate capabilities. The counter pass needs the
 profiler to access the selected dispatches on the allocated GPU.
@@ -288,7 +288,8 @@ The bundle retains the full native HIP API, dispatch and marker traces.
 `--rocprof-compute` replays the selected warm iterations in a separate pass
 and verifies the kernel and dispatch IDs against the timeline. This requires a
 deterministic single-process workload and ROCm Compute Profiler's counter CSV
-output (plain or gzip-compressed). The bundle retains the metric catalog and raw counter
+output (plain or gzip-compressed). The counter driver disables the profiler's
+standalone roofline benchmark. The bundle retains the metric catalog and raw counter
 output. Missing counter values carry reasons under
 `amd.rocprof-compute.*`. Use `--telemetry` to sample through AMD SMI on a
 single visible GPU. All timings from these passes are instrumented.

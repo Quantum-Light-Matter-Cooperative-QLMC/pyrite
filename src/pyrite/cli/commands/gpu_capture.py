@@ -35,7 +35,7 @@ def _env_pair(ctx, param, values):
     "--probe/--no-probe",
     default=False,
     show_default=True,
-    help="Probe NVIDIA counter permission or query the AMD device metric catalog.",
+    help="Run a small workload to verify counter access on the selected GPU.",
 )
 @output_option
 def doctor_command(probe, json_output, vendor):
@@ -68,13 +68,14 @@ def doctor_command(probe, json_output, vendor):
 
 def _capture_args(options: dict, workload: tuple[str, ...]) -> list[str]:
     """Remote re-invocation flags for validated capture options."""
-    args = ["--nsys" if options["nsys"] else "--no-nsys"]
     if options.get("vendor") == "amd":
-        args += ["--vendor", "amd"]
-    if options.get("rocprof_compute"):
-        args.append("--rocprof-compute")
-    args.append("--ncu" if options["ncu"] else "--no-ncu")
-    args += ["--capture-range", options["capture_range"]]
+        args = ["--vendor", "amd"]
+        if options.get("rocprof_compute"):
+            args.append("--rocprof-compute")
+    else:
+        args = ["--nsys" if options["nsys"] else "--no-nsys"]
+        args.append("--ncu" if options["ncu"] else "--no-ncu")
+        args += ["--capture-range", options["capture_range"]]
     if options["nvtx_capture"]:
         args += ["--nvtx-capture", options["nvtx_capture"]]
     if options["kernel"]:

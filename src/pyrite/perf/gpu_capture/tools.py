@@ -204,7 +204,7 @@ def doctor(*, vendor: str = "nvidia", probe: bool = False, python: str | None = 
             }
         )
     if vendor == "amd":
-        checks.extend(_amd_checks(tools, probe))
+        checks.extend(_amd_checks(tools, probe, python))
         return _doctor_result(vendor, tools, checks)
     wsl = is_wsl()
     checks.append(
@@ -248,7 +248,7 @@ def _doctor_result(vendor, tools, checks) -> dict:
     }
 
 
-def _amd_checks(tools: dict, probe: bool) -> list[dict]:
+def _amd_checks(tools: dict, probe: bool, python: str | None) -> list[dict]:
     from ..._roctx import load_markers, stubbed_components
     from .telemetry import software_metadata
 
@@ -276,28 +276,55 @@ def _amd_checks(tools: dict, probe: bool) -> list[dict]:
         ),
     ]
     if probe:
-        executable = tools["rocprof-compute"]["path"]
-        detail = "rocprof-compute not found"
-        ok = False
-        if executable:
-            try:
-                result = _run([executable, "profile", "--list-available-metrics"])
-                ok = result.returncode == 0 and bool(result.stdout.strip())
-                detail = (
-                    (result.stderr or result.stdout).strip()
-                    if not ok
-                    else (
-                        "metric catalog readable; actual counter access requires a profiled launch"
-                    )
-                )
-            except (OSError, subprocess.SubprocessError) as exc:
-                detail = str(exc)
+        ready = all(record["ok"] for record in tools.values() if record["required"]) and all(
+            check["ok"] for check in checks if check["required"]
+        )
+        reason = (
+            _probe_amd_counters(python)
+            if ready
+            else "required tool, runtime or marker support missing"
+        )
         checks.append(
             dict(
-                check="rocprof-compute:metric-catalog",
-                ok=ok,
+                check="rocprof-compute:counter-permission",
+                ok=reason is None,
                 required=True,
-                detail=detail or "no metric catalog reported",
+                detail=reason or "verified SQ_WAVES for one warmed probe dispatch",
             )
         )
     return checks
+
+
+def _probe_amd_counters(python: str | None) -> str | None:
+    from pathlib import Path
+    from tempfile import TemporaryDirectory
+
+    from .capture import CaptureConfig, run_capture
+    from .probe import KERNEL
+
+    config = CaptureConfig(
+        benchmark_id="doctor",
+        workload=("-m", "pyrite.perf.gpu_capture.probe", "--size", "1024", "--repetitions", "1"),
+        vendor="amd",
+        rocprof_compute=True,
+        launch_count=1,
+        kernel_regex=f"^{KERNEL}$",
+        extra_metrics=("SQ_WAVES",),
+        timeout_seconds=60,
+        python=python,
+    )
+    with TemporaryDirectory(prefix="pyrite-amd-probe-") as directory:
+        report = run_capture(config, Path(directory))
+        if not report["verification"]["ok"]:
+            reasons = report["verification"]["reasons"]
+            log = Path(directory) / "logs" / "rocprof-compute.log"
+            if log.is_file():
+                denied = [
+                    line.strip()
+                    for line in log.read_text(errors="replace").splitlines()
+                    if "permission" in line.lower() or "denied" in line.lower()
+                ]
+                reasons.extend(denied[:2])
+            return "; ".join(reasons)
+        metric = report["hardware_metrics"][KERNEL]["metrics"]["amd.rocprof-compute.SQ_WAVES"]
+        return metric["reason"] if metric["value"] is None else None
