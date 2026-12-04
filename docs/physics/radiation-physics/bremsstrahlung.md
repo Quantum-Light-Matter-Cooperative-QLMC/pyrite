@@ -274,6 +274,13 @@ energies instead of dividing. Results differ from v2 by at most about 2e-14
 relative and replay bitwise on one route. The reciprocal arithmetic also moves
 fixed-count and CXR-only bremsstrahlung spectra by the same rounding amount;
 those identities omit the marker and do not change.
+The FP32 JIT band reducer groups its FP64 row sums into primaries by vendor
+(#1621). On CUDA, FP64 atomics add them in scheduling order, so per-primary
+band values can differ between reruns by FP64 summation order. On ROCm, they
+are summed in row order and replay bitwise, because consumer RDNA GPUs without
+native global FP64 atomic add serialized the atomics (Radeon 8060S, FP32 Au:
+2.07 s with atomics, 0.30 s in row order; qlmc jobs 17384/17385). The two
+routes agree to FP64 summation order, so the marker does not change.
 
 ## External backgrounds
 

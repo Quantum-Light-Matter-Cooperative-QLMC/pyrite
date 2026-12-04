@@ -605,11 +605,6 @@
       "cc": 21
     },
     {
-      "path": "src/pyrite/remote/performance.py",
-      "name": "prune_remote_performance",
-      "cc": 22
-    },
-    {
       "path": "src/pyrite/remote/transport.py",
       "name": "_sync_code_locked",
       "cc": 37

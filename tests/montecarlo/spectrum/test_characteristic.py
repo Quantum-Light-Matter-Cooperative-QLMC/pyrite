@@ -664,15 +664,15 @@ def test_fused_shell_interpolation_is_bitwise_the_per_shell_chain():
     """One-launch shell interpolation replays the per-shell chain exactly (#1005).
 
     Queries cover table nodes, both ends, out-of-range energies and random
-    interior points. Off CuPy float32 the fused entry declines and the scorer
-    keeps its per-shell chain.
+    interior points. Off CuPy the fused entry declines and the scorer keeps
+    its per-shell chain; on CuPy it serves FP32 and FP64 builds (#1620).
     """
     from pyrite.montecarlo.spectrum import _characteristic_fused as fused
 
     table = characteristic.load_characteristic_cross_sections("W")
     shells = characteristic._device_shell_tables(table)
     packed = fused.pack_shell_tables(shells)
-    if not (_is_cupy() and np.dtype(REAL) == np.float32):
+    if not _is_cupy():
         assert packed is None
         return
     nodes = np.concatenate([np.asarray(e) for e in table.projectile_energy_eV_by_shell])

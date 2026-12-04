@@ -30,6 +30,8 @@ __device__ __forceinline__ double _min_nan(double a, double b) {
 """
 
 _KERNELS: dict = {}
+#: Shell-table dtypes the packed interpolation serves: FP32 and FP64 builds.
+_TABLE_DTYPES = (np.dtype(np.float32), np.dtype(np.float64))
 
 
 def _kernel(name, in_params, out_params, body):
@@ -51,7 +53,8 @@ def _cupy_arrays(*arrays):
 
 
 # ``cupy.searchsorted(fx, x, side="right")`` then CuPy's ``cupy_interp`` body
-# (left/right = fy[0]/fy[-1]), followed by the scorer's
+# (left/right = fy[0]/fy[-1]; ``T`` is float32 or float64, as ``cupy_interp``
+# reads its inputs), followed by the scorer's
 # ``where((x >= fx[0]) & (x <= fx[-1]), interp, 0)`` mask. One element per
 # (segment, shell); shell s owns ``fx/fy[offset[s]:offset[s + 1]]``.
 _INTERP_BODY = r"""
@@ -59,9 +62,9 @@ const long long r = i / n_shell;
 const long long s = i - r * n_shell;
 const long long o = offset[s];
 const long long len = offset[s + 1] - o;
-const float* fx = &energy[o];
-const float* fy = &sigma[o];
-const float xv = x[r];
+const T* fx = &energy[o];
+const T* fy = &sigma[o];
+const T xv = x[r];
 double y;
 if (!((xv >= fx[0]) & (xv <= fx[len - 1]))) {
     y = 0.0;
@@ -104,11 +107,15 @@ sigma_out = y;
 def pack_shell_tables(shell_tables):
     """Concatenate device ``(energy, sigma)`` shell tables for :func:`shell_sigma`.
 
-    Returns ``(energy, sigma, offset)`` or ``None`` off the CuPy float32 path.
+    Returns ``(energy, sigma, offset)`` or ``None`` off CuPy or unless every
+    table is float32, or every table float64 (the FP64 build, #1620).
     """
     if not shell_tables or not _cupy_arrays(*(a for pair in shell_tables for a in pair)):
         return None
-    if any(e.dtype != np.float32 or f.dtype != np.float32 for e, f in shell_tables):
+    dtype = shell_tables[0][0].dtype
+    if dtype not in _TABLE_DTYPES or any(
+        e.dtype != dtype or f.dtype != dtype for e, f in shell_tables
+    ):
         return None
     lengths = [int(e.size) for e, _f in shell_tables]
     offset = xp.asarray(np.concatenate(([0], np.cumsum(lengths))), dtype=np.int64)
@@ -118,12 +125,15 @@ def pack_shell_tables(shell_tables):
 
 
 def shell_sigma(query_eV, packed):
-    """``(n_segment, n_shell)`` float64 masked interpolation, or ``None``."""
-    if packed is None or not _cupy_arrays(query_eV) or query_eV.dtype != np.float32:
+    """``(n_segment, n_shell)`` float64 masked interpolation, or ``None``.
+
+    ``query_eV`` must share the packed tables' dtype (float32 or float64).
+    """
+    if packed is None or not _cupy_arrays(query_eV) or query_eV.dtype != packed[0].dtype:
         return None
     kernel = _kernel(
         "shell_interp",
-        "raw float32 x, raw float32 energy, raw float32 sigma, raw int64 offset, int64 n_shell",
+        "raw T x, raw T energy, raw T sigma, raw int64 offset, int64 n_shell",
         "float64 sigma_out",
         _INTERP_BODY,
     )

@@ -1010,6 +1010,17 @@ def run_bremslib_brem_reduction_kernel(
         from .brem_band_jit import run_bremslib_band_kernel
 
         return run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threads)
+    from ._brem_spectrum_nodes import bremslib_spectrum_kernel, spectrum_nodes
+
+    nodes = spectrum_nodes()
+    if nodes > 1:
+        bremslib_spectrum_kernel(nodes)(
+            ((n_energies + nodes - 1) // nodes,),
+            (n_threads,),
+            arguments,
+            shared_mem=nodes * n_threads * np.dtype(np.float64).itemsize,
+        )
+        return out
     _bremslib_kernel_1e(
         (n_energies,),
         (n_threads,),

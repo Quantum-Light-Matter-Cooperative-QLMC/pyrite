@@ -21,7 +21,7 @@ per-primary band vector), ``synchronize`` (device fence) and ``metadata``.
   (``_EVALUATE_ABSORBED = True``) against the production exact rejection.
   FP32 row sums are compared bitwise through per-launch SHA-256 digests taken
   in an untimed pass; per-primary vectors are compared against each arm's own
-  repeat spread (FP64 primary atomics are unordered).
+  repeat spread (FP64 primary atomics, the CUDA grouping route, are unordered).
 
 Measurement record only; it changes no production path.
 """
@@ -306,14 +306,17 @@ def _row_sum_digests(fixture, evaluate_absorbed):
 
     from pyrite.montecarlo.spectrum import brem_band_jit
 
-    group_rows = brem_band_jit._group_rows
+    group_rows = brem_band_jit._group_primary_rows
     digests = []
 
-    def grouped(grid_dim, block_dim, args):
-        digests.append(hashlib.sha256(cp.asnumpy(args[0]).tobytes()).hexdigest())
-        return group_rows(grid_dim, block_dim, args)
+    def grouped(row_sum, row_electron, out, n_bands):
+        digests.append(hashlib.sha256(cp.asnumpy(row_sum).tobytes()).hexdigest())
+        return group_rows(row_sum, row_electron, out, n_bands)
 
-    with _evaluate_absorbed(evaluate_absorbed), patch.object(brem_band_jit, "_group_rows", grouped):
+    with (
+        _evaluate_absorbed(evaluate_absorbed),
+        patch.object(brem_band_jit, "_group_primary_rows", grouped),
+    ):
         fixture["score"]()
     return digests
 
