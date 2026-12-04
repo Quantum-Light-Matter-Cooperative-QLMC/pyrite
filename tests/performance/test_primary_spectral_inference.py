@@ -196,6 +196,45 @@ def test_primary_precision_targets_match_norm_trace_and_merged_batch_variance():
     assert all(forecast["metrics"][k]["rse"] >= row["rse"] for k, row in held["metrics"].items())
 
 
+def test_precision_finds_integrated_fields_by_projection_and_refuses_flat_batches():
+    # Engine names for the integrated fields; the core group's batch sums are
+    # equal up to summation rounding, so their variance bound is degenerate.
+    projections = dict(
+        escape_yield=dict(fine="yield", bins=[0, 3]), escape_energy=dict(fine="energy", bins=[0, 3])
+    )
+    pop = freeze_population(
+        scene="engine-names",
+        arm="geant4",
+        role="pilot",
+        namespace="flat",
+        edges_keV=[1, 3, 6, 10],
+        exact=("escape_yield", "escape_energy", "source", "endpoint"),
+        fine=FINE,
+        shards=[
+            dict(id=str(b), batch=str(b), stream=str(b), start=100 * b, count=100) for b in range(4)
+        ],
+        projections=projections,
+    )
+    rng = np.random.default_rng(5)
+    shards = []
+    for b in range(4):
+        low = rng.permutation(np.r_[np.full(50, 0.1), np.full(50, 0.7)]) + 0.01 * b
+        fine = np.column_stack([low, 0.8 - low, rng.random(100)])
+        exact = dict(source=np.ones(100), endpoint=np.zeros(100))
+        block = reduce_block(
+            pop, str(b), 100 * b, exact=exact, fine={"yield": fine, "energy": 3 * fine}
+        )
+        shards.append(finish_shard(pop, str(b), [block]))
+    pilot = spectral_comparison_record(pop, shards=shards)
+    core = _core([pilot])
+    assert 0 in core["core"]
+    held = spectral_precision(pilot, core, TARGETS)
+    assert held["metrics"]["integrated"]["rse"] > 0
+    forecast = spectral_precision(pilot, core, TARGETS, pilot_alpha=0.05)
+    assert forecast["metrics"]["core:0:2"]["required_n"] is None
+    assert forecast["status"] == "unresolved"
+
+
 def _tests():
     return [
         dict(id="yield", kind="linear", weights={"integrated_yield": 1}, margin=0.22),

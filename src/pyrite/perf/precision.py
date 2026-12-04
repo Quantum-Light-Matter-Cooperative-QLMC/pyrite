@@ -137,6 +137,19 @@ def _fine_slice(population, field):
     return slice(start, start + bins)
 
 
+def _integrated(population, field):
+    """Index of the exact field declared as ``field`` over every fine bin."""
+    bins = len(population["edges_keV"]) - 1
+    names = [
+        name
+        for name, row in population["projections"].items()
+        if row["fine"] == field and row["bins"] == [0, bins]
+    ]
+    if len(names) != 1:
+        raise ValueError(f"need one exact full-range projection of {field}")
+    return population["exact"].index(names[0])
+
+
 def _metrics(population, core, targets):
     """Indices of exact scalars and linear projections of the fine vector."""
     for name in ("integrated", "spectrum", "core"):
@@ -145,7 +158,7 @@ def _metrics(population, core, targets):
     if set(targets) - {"integrated", "spectrum", "core", "energy", "energy_spectrum"}:
         raise ValueError("unknown spectral precision target")
     metrics = [
-        ("integrated", "integrated", population["exact"].index("integrated_yield")),
+        ("integrated", "integrated", _integrated(population, core["yield_field"])),
         ("spectrum", "spectrum", _fine_slice(population, core["yield_field"])),
     ]
     offset = metrics[-1][2].start
@@ -153,7 +166,7 @@ def _metrics(population, core, targets):
         lo, hi = core["groups"][i]
         metrics.append((f"core:{lo}:{hi}", "core", slice(offset + lo, offset + hi)))
     if "energy" in targets:
-        metrics.append(("energy", "energy", population["exact"].index("integrated_energy_keV")))
+        metrics.append(("energy", "energy", _integrated(population, core["energy_field"])))
     if "energy_spectrum" in targets:
         metrics.append(
             ("energy_spectrum", "energy_spectrum", _fine_slice(population, core["energy_field"]))
@@ -180,7 +193,9 @@ def _metric_sample(means, variances, batches, n_batch, label, index, pilot_alpha
         batch_var = n_batch * np.var(sample, axis=0, ddof=1)
         divisor = chi2.ppf(pilot_alpha / np.size(batch_var), df)
         variance = np.maximum(variance, batch_var * df / divisor)
-        if np.any((batch_var == 0) & (np.asarray(part) > 0)):
+        # Equal batch means (up to summation rounding) give no variance bound.
+        degenerate = np.sqrt(batch_var / n_batch) <= 1e-9 * np.abs(np.mean(sample, axis=0))
+        if np.any(degenerate & (np.asarray(part) > 0)):
             return None
     trace = float(np.sum(variance))
     return trace / norm**2 if norm > 0 and trace > 0 else None
