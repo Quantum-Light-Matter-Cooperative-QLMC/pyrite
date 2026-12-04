@@ -447,9 +447,14 @@ def test_plain_progress_heartbeat_publishes_current_stage(monkeypatch, tmp_path,
         progress.record_activity({"phase": "spectrum", "activity_stage": "lines"})
         progress.record_activity({"phase": "saving"})
         progress.record_activity({"phase": "spectrum", "activity_stage": "brem"})
-        assert json.loads(path.read_text())["activity_stage"] == "lines"
+        progress.record_progress(1, 1, 0)
+        before_poll = json.loads(path.read_text())
+        assert before_poll["activity_stage"] == "lines"
+        assert before_poll["completed_new_cases"] == 0
         ticks[0]()
-        assert json.loads(path.read_text())["activity_stage"] == "brem"
+        after_poll = json.loads(path.read_text())
+        assert after_poll["activity_stage"] == "brem"
+        assert after_poll["completed_new_cases"] == 1
     stdout, stderr = capsys.readouterr()
     assert stdout == ""
     assert "spectrum · brem" in stderr and "elapsed" in stderr

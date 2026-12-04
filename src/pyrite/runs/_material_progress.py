@@ -210,7 +210,14 @@ class MaterialProgress:
                 cached_cases=cached_cases,
                 completed_new_cases=completed_new_cases,
             )
-            self._publish_progress()
+            if self.log_progress:
+                # Sample actual completions for ETA even when their progress
+                # records share a single write at the next heartbeat.
+                if self.timer is not None:
+                    self._timer_snapshot(completed_new_cases, self.latest_cost)
+                self._stage_pending = True
+            else:
+                self._publish_progress()
 
     def _publish_progress(self):
         """Publish a consistent snapshot with the caller holding ``self.lock``."""
@@ -359,7 +366,7 @@ class MaterialProgress:
                 self.latest_case.update(active_case)
             # Plain logs sample activity at the heartbeat cadence. Publish an
             # initial phase immediately, then coalesce later host events with
-            # the next heartbeat or case completion.
+            # the next heartbeat or terminal write.
             if self.log_progress and self._activity_published:
                 self._stage_pending = True
             else:
