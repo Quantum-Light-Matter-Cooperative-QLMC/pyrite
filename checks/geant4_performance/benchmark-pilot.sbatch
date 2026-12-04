@@ -7,6 +7,11 @@ cd "$SLURM_SUBMIT_DIR"
 : "${PYRITE_PILOT_ENV:?set the approved runtime profile}"
 : "${PYRITE_PILOT_PYTHON:?set the absolute interpreter from the staged offline runtime}"
 [[ "$PYRITE_PILOT_PYTHON" == /* && -x "$PYRITE_PILOT_PYTHON" ]]
+: "${PYRITE_PILOT_LOCK_SHA256:?set the SHA-256 of the lock that staged the runtime}"
+if [[ "$(sha256sum pixi.lock | cut -d' ' -f1)" != "$PYRITE_PILOT_LOCK_SHA256" ]]; then
+    echo "PYRITE_PILOT_LOCK_SHA256 does not match this deployment's pixi.lock" >&2
+    exit 1
+fi
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMBA_NUM_THREADS=1
 plan=$1
 geant4=$2

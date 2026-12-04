@@ -961,8 +961,10 @@ the pack or install receipt, and the wheel digest for packed targets. On the
 login host enter the pinned deployment, apply the sync exports, and set
 `PYRITE_PILOT_PYTHON` to the staged interpreter's absolute path,
 `PYRITE_PILOT_ENV` to the profile, and `PYRITE_PILOT_LOCK_SHA256` to the
-recorded lock digest. The compute job verifies the deployment and uses this
-interpreter directly with no package install or build.
+recorded lock digest. Preview and the batch script both refuse a missing
+digest or one that differs from the deployment's `pixi.lock`, so run preview
+and `sbatch` from this same shell. The compute job verifies the deployment
+and uses this interpreter directly with no package install or build.
 
 Stage Geant4 separately using the [11.4.2 source and package pins](../full_track_bremslib/GEANT4_BUILD.md).
 Configure the existing `g4bench` CMake target with
