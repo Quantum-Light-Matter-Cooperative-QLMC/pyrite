@@ -7,7 +7,8 @@ Runs one ``checks/native_cpu_audit.py`` case in one process under one arm:
   upper bound on what per-kernel flags could give, not a production variant:
   it also compiles ``vector_sin`` with fastmath, which its contract forbids.
 - ``--reducer EDIT[:FLAGSET]`` swaps the node-window reducer for a
-  ``fast_variants.build_reducer`` variant (production source unchanged).
+  ``fast_variants.build_reducer`` variant (production source unchanged;
+  ``prod`` is the frozen #1459 kernel, not current production).
 - ``--asm`` records, per active dispatcher, packed vs scalar FP64 arithmetic in
   the generated assembly and the math calls in the LLVM IR. It needs a cold
   Numba cache (cache-loaded overloads carry no IR); the sbatch arm gives it one.

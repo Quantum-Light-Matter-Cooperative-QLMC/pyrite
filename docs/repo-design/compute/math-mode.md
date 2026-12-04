@@ -108,7 +108,7 @@ Each adoption adds a test that `reproducible` is bitwise unchanged and that
 
 | Kernel | `fast` variant | Bound | Issue |
 |---|---|---|---|
-| CPU node-window reducer (`cxr/_node_window.py`) | `_sincsq_window_reduce_fast`: fused `sinc2_fast` (reduction by pi, one polynomial) and `fastmath={"contract"}` | spectrum within 2.9e-14 relative (photon-case calls), 5e-13 of the peak (tested) | #1469, [CPU fast math](cpu-fast-math.md) |
+| CPU node-window reducer (`cxr/_node_window.py`) | `_sincsq_window_reduce_fast`: fused `sinc2_fast` (reduction by pi, one polynomial) and `fastmath={"contract"}` | spectrum within 5e-13 of the peak (tested); 2.9e-14 relative on photon-case calls against the former #1459 kernel | #1469, [CPU fast math](cpu-fast-math.md) |
 
 A `fast` variant whose body differs from the reproducible kernel is its own
 function, decorated with `mode_njit` and called through `for_mode("fast")`
@@ -128,7 +128,8 @@ explicit Monte Carlo tolerances; the `math-fast` CI job runs it with
 ## Default flip
 
 Deferred (owner decision, 2026-11-26). #1469 adopted the CPU node-window
-reducer and passed the validation below, but the whole-case gain was 1.07-1.09x
+reducer and passed the validation below, but the whole-case gain over the
+#1459 kernel was 1.07-1.09x
 at 4 threads and 1.23-1.30x at 1 thread: too small to give up bit-for-bit
 results by default. Revisit when more adopted kernels (CPU, or GPU in #1463)
 give a larger gain. The flip as prepared then is commit `13ae802e5`.

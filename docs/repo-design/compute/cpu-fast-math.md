@@ -16,6 +16,8 @@ node-window reducer vectorize and rejected `fastmath` without SVML.
   - It compiles with `fastmath={"contract"}` (FMA).
   - Kernel speedup: 2.9x on qlmc-queen and 2.6x on the AVX2 laptop. The
     reduced spectrum moves by at most 2.9e-14 relative on real calls.
+    These and the case gains below are against the #1459 kernel, the
+    `reproducible` kernel at adoption, not the #1446 one.
   - Complete cases: 1.30x on photon-case and 1.23x on layered (qlmc-queen,
     1 thread), with outputs within 2e-16 of their peak ([Validation](#validation)).
   - At adoption `reproducible` still ran the #1459 kernel. Since #1446 it runs
@@ -264,7 +266,8 @@ ROCm (job 16056).
   is run-to-run nondeterminism on that device, not a math-mode effect.
 
 The validation passes, but the default stays `reproducible`. The whole-case
-gain (1.07-1.09x at 4 threads, 1.23-1.30x at 1 thread) is too small to give up
+gain over the #1459 kernel (1.07-1.09x at 4 threads, 1.23-1.30x at 1 thread)
+is too small to give up
 bit-for-bit results by default; see [math mode](math-mode.md#default-flip).
 
 ## Default reducer (#1446)

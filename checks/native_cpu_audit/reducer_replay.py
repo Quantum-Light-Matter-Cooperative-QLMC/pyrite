@@ -5,6 +5,10 @@ ARM is EDIT:FLAGSET (fast_variants.EDITS x FLAGSETS). Prints one JSON line per a
 per-call best-of-3 time, max relative change of the reduced spectrum vs the captured
 production output (out_after), the per-call output digest, and for call 0 the error
 against a long-double reference. Calls default to all captured.
+
+"Production" and the ``*_vs_prod`` fields mean the kernel that ran at capture
+time. Since #1446 that is strict ``sinc2_fast``, while the ``prod`` EDIT is the
+frozen #1459 kernel: on newer captures ``prod:strict`` is not bit-identical.
 """
 
 import hashlib

@@ -453,27 +453,39 @@ def test_reproducible_window_reducer_is_the_strict_kernel():
         assert _node_window._window_reducer() is not _node_window._sincsq_window_reduce
 
 
+def _target_fuses_multiply_add():
+    """Whether the Numba CPU target contracts ``a * b + c`` into one FMA."""
+    import numba
+
+    muladd = numba.njit(fastmath={"contract"})(lambda a, b, c: a * b + c)
+    # The unfused product rounds to 1, so only an FMA keeps the -2**-60.
+    return muladd(1.0 + 2.0**-30, 1.0 - 2.0**-30, -1.0) != 0.0
+
+
 @pytest.mark.skipif(
     os.environ.get("NUMBA_DISABLE_JIT") == "1",
     reason="fastmath flags and the fused sinc^2 act only under JIT",
 )
 def test_fast_window_reducer_stays_within_its_stated_bound():
-    """``fast`` (fused ``sinc2_fast`` + FMA) stays within 5e-13 of the peak (#1469).
+    """``fast`` (``sinc2_fast`` + FMA) stays within 5e-13 of the peak (#1469).
 
-    FMA contraction dominates: 1.5e-13 of the peak on these far-pole rows,
-    2.9e-14 relative on the captured photon-case reducer calls, against a
-    windowing error of 1e-4 versus the full-node reference.
+    Against the former #1459 kernel it measured 1.5e-13 of the peak on these
+    far-pole rows and 2.9e-14 relative on the captured photon-case reducer
+    calls; the windowing error versus the full-node reference is 1e-4.
     """
     rng = np.random.default_rng(1469)
     n = 600
     rows = (rng.uniform(-3000.0, 15000.0, n), np.pi / rng.uniform(1.0, 60.0, n))
     weights = [rng.uniform(0.5, 1.0, n) for _ in range(2)]
     exact = _windowed_rows(rows, weights, "reproducible")
+    fuses = _target_fuses_multiply_add()
     fast = _windowed_rows(rows, weights, "fast")
     for a, b in zip(exact, fast, strict=True):
         scale = np.max(np.abs(a))
         assert np.max(np.abs(b - a)) <= 5e-13 * scale
-        assert not np.array_equal(a, b)  # the fast kernel actually ran
+        # Same source as the strict kernel: only fusion can change the bits.
+        if fuses:
+            assert not np.array_equal(a, b)  # the fast kernel actually ran
 
 
 def test_reproducible_window_reducer_matches_libm_sinc2():

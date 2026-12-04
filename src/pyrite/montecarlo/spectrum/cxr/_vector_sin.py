@@ -14,6 +14,9 @@ head/tail pair (Cody-Waite), then evaluate the fdlibm minimax kernels on
 ``|r| <= pi/4`` and pick the quadrant. Measured maximum error is 0.79 ulp
 (libm: 0.52 ulp) for ``|x| < VECTOR_SIN_LIMIT``. Larger arguments need the
 full Payne-Hanek reduction: callers use ``np.sin`` there.
+
+The CPU node-window reducer used :func:`vector_sin` until #1446; it now
+inlines :func:`sinc2_fast`, defined below with the same argument limit.
 """
 
 import numpy as np
@@ -47,7 +50,7 @@ _C1, _C2, _C3, _C4, _C5, _C6 = (
 
 # Numba's on-disk cache keys a caller on its own file: after editing this
 # module, clear the ``__pycache__`` of ``_node_window.py`` or its inlined copy
-# of ``vector_sin`` stays stale.
+# of ``sinc2_fast`` stays stale.
 @njit(inline="always", cache=True)
 def vector_sin(x):  # pragma: no cover - numba
     """``sin(x)`` for ``|x| < VECTOR_SIN_LIMIT``, within 0.79 ulp."""

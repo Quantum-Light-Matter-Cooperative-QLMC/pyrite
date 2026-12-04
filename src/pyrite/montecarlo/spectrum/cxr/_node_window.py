@@ -31,6 +31,9 @@ scene qualification; these formulas are not a universal relative-error bound.
 Validation: node-support-window-tail
 """
 
+from types import FunctionType
+from typing import cast
+
 import numpy as np
 from numba import njit, prange
 
@@ -521,57 +524,12 @@ def _sincsq_window_reduce(  # pragma: no cover - numba
                         out[c, t, e] += weights[t, j] * v
 
 
-@mode_njit(fast={"contract"}, parallel=True, cache=True)
-def _sincsq_window_reduce_fast(  # pragma: no cover - numba
-    E_r, a_width, weights, E_grid, node, lo, hi, mode, mu, step, bounds, out
-):
-    # ``math="fast"`` twin of ``_sincsq_window_reduce`` (#1469): the same
-    # source compiled with FMA contraction, so its bits depend on the host's
-    # FMA support. Only its ``for_mode("fast")`` dispatcher is ever compiled.
-    n_l = E_r.shape[0]
-    n_E = E_grid.shape[0]
-    for c in prange(bounds.shape[0] - 1):
-        buf = np.empty(n_E)
-        for j in range(bounds[c], bounds[c + 1]):
-            if j >= n_l or mode[j] == 2:
-                continue
-            lo_j, hi_j, nd = lo[j], hi[j], node[j]
-            m2, m3, m4 = mu[0, j], mu[1, j], mu[2, j]
-            if hi_j >= lo_j:
-                aj, ej = a_width[j], E_r[j]
-                Es = E_grid[lo_j : hi_j + 1]
-                b = buf[: hi_j - lo_j + 1]
-                if abs(aj) * max(abs(Es[0] - ej), abs(Es[-1] - ej)) < VECTOR_SIN_LIMIT:
-                    for i in range(Es.shape[0]):
-                        y = aj * (Es[i] - ej)
-                        if y == 0.0:
-                            y = np.pi * 1.0e-20
-                        b[i] = sinc2_fast(y)
-                else:
-                    for i in range(Es.shape[0]):
-                        x = aj * (Es[i] - ej) / np.pi
-                        if x == 0.0:
-                            x = 1.0e-20
-                        y = np.pi * x
-                        s = np.sin(y) / y
-                        b[i] = s * s
-                if mode[j] == 0:
-                    for i in range(Es.shape[0]):
-                        b[i] += _tail_correction(lo_j + i, nd, step, 0, m2, m3, m4, n_E)
-                for t in range(weights.shape[0]):
-                    wt = weights[t, j]
-                    o = out[c, t, lo_j : hi_j + 1]
-                    for i in range(Es.shape[0]):
-                        o[i] += wt * b[i]
-            if mode[j] == 1:
-                for e in range(0, min(lo_j, n_E)):
-                    v = _tail_value(m2, m3, m4, (e - nd) * step)
-                    for t in range(weights.shape[0]):
-                        out[c, t, e] += weights[t, j] * v
-                for e in range(max(hi_j + 1, 0), n_E):
-                    v = _tail_value(m2, m3, m4, (e - nd) * step)
-                    for t in range(weights.shape[0]):
-                        out[c, t, e] += weights[t, j] * v
+# ``math="fast"`` twin (#1469): the same source compiled with FMA contraction,
+# so its bits depend on the host's FMA support. Only its ``for_mode("fast")``
+# dispatcher is ever compiled.
+_sincsq_window_reduce_fast = mode_njit(fast={"contract"}, parallel=True, cache=True)(
+    cast("FunctionType", _sincsq_window_reduce.py_func)  # ty reads it as a method
+)
 
 
 def _window_reducer():
@@ -579,10 +537,11 @@ def _window_reducer():
 
     Both kernels use ``sinc2_fast`` on the direct argument (#1446).
     ``reproducible`` compiles it without fastmath, so its bits do not depend
-    on the host or thread count. ``fast`` (#1469) adds FMA contraction: the
-    reduced spectrum moves by at most 2.9e-14 relative on photon-case calls
-    and 1.5e-13 of the peak on synthetic far-pole rows (contraction against
-    the tail correction), far inside the 1e-4 windowing error. Its bits are
+    on the host or thread count. ``fast`` (#1469) adds FMA contraction.
+    Measured against the former #1459 kernel, before #1446, its reduced
+    spectrum moved by at most 2.9e-14 relative on photon-case calls and
+    1.5e-13 of the peak on synthetic far-pole rows, far inside the 1e-4
+    windowing error. Its bits are
     identical on AVX2 and AVX-512 FMA hosts (measured), not on hosts without
     FMA. Design: ``docs/repo-design/compute/cpu-fast-math.md``.
     """

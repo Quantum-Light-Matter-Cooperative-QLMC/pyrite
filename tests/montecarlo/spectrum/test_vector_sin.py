@@ -1,4 +1,4 @@
-"""vector_sin accuracy and host-independent bits (#1459)."""
+"""vector_sin and sinc2_fast accuracy and host-independent bits (#1459, #1446)."""
 
 import hashlib
 
@@ -75,7 +75,7 @@ def _sinc2_fast_array(x):  # pragma: no cover - numba
     np.finfo(np.longdouble).eps >= np.finfo(np.float64).eps, reason="needs extended long double"
 )
 def test_sinc2_fast_is_within_its_stated_bound():
-    """math="fast" sinc^2 (#1469): <= 7 ulp of (sin y / y)^2 off the zeros of sin."""
+    """Reducer sinc^2 (#1469, #1446): <= 7 ulp of (sin y / y)^2 off the zeros of sin."""
     x = _arguments()
     x = x[x != 0.0]
     got = _sinc2_fast_array(x)
@@ -86,3 +86,13 @@ def test_sinc2_fast_is_within_its_stated_bound():
     away = np.abs(np.sin(xl)) > 1e-3
     ulp = err[away] / np.spacing(np.abs(ref[away].astype(np.float64)))
     assert float(ulp.max()) < 7.0
+
+
+def test_sinc2_fast_strict_bits_are_pinned():
+    # The reproducible node-window reducer inlines this without fastmath (#1446).
+    # A new digest means its default output moved: bump CXR_ESCAPE_MODEL.
+    x = _arguments()
+    got = _sinc2_fast_array(x[x != 0.0])
+    assert hashlib.sha256(got.tobytes()).hexdigest() == (
+        "280b44e184d5087c3ff1e074c4fb444fdc16099cadffc73bd214568ebde1597e"
+    )

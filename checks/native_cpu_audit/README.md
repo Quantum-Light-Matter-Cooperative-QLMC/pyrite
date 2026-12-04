@@ -38,7 +38,7 @@ reproducible protocol, the route inventory, the retained measurements
 | `bind.sh` | Sourced by every sbatch file |
 | `fastmath.sbatch` | #1469 CPU job: `cases` (complete cases under global fastmath flag sets, a reducer variant, or `asm` vectorization records) and `replay` (sine micro + captured reducer replay); `PIXI_ENV=svml` for SVML Numba |
 | `fastmath_arms.py` | One complete case under one #1469 arm (`--fastmath`, `--reducer`, `--asm`, `--arrays`) |
-| `fast_variants.py` | #1469 prototypes: reduced-accuracy sines and node-window reducer variants rebuilt from the production source by named edits; not used by production |
+| `fast_variants.py` | #1469 prototypes: reduced-accuracy sines and node-window reducer variants rebuilt from the frozen #1459 source by named edits (`prod` is that kernel); not used by production |
 | `sin_micro.py`, `reducer_replay.py`, `capture_window_inputs.py` | #1469 sine speed/ulp micro, replay of captured reducer calls per `EDIT:FLAGSET` arm, and the input capture (from #1459) |
 | `math_gpu.sbatch` | #1469 math-mode validation on one GPU (gpu-amd by default): each case under `PYRITE_MATH=reproducible` and `fast` |
 | `compare_modes.py` | Compares one case's `--arrays` output under the two math modes (bitwise equality, change over peak, sum change) |
