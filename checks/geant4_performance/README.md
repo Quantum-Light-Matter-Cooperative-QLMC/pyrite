@@ -64,9 +64,10 @@ runs.
 
 ### Absorbing-cone pilot and run plan
 
-Jobs 16947 (Geant4 SS, 1 million primaries per scene) and 16944 (PyRITE CUDA,
-2,000 per scene) populated [the 5% RSE plan](absorbing-plan-v1.json) from pinned
-deployment `c3864e96c1b2`. Regenerate it with
+Geant4 pilot job 17312 (SS, 28 threads, 1 million primaries per scene,
+deployment `421e007047b3`) and PyRITE pilot job 16944 (CUDA, 2,000 per scene,
+deployment `c3864e96c1b2`) populate
+[the 5% RSE plan](absorbing-plan-v2.json). Regenerate it with
 `pixi run --locked python checks/geant4_performance/absorbing_plan.py PILOT_DIR --output PLAN`.
 It uses a 25% variance margin and v3's held-out seeds 104–106. The PyRITE pilot
 selected angular order 4 for W at 1 and 3 MeV and order 8 elsewhere.
@@ -75,11 +76,11 @@ The 50,000-primary minimum applies separately to the accuracy-only tail run.
 Run the Geant4 pilot with `absorbing_geant4_pilot.sbatch`. For the timed
 repeats, submit `absorbing_geant4.sbatch PLAN SCENE` from the pinned
 deployment. All three launchers write under `~/runs/1601/`, outside the
-deployment. The launcher uses 28 threads on qlmc-queen's 28 schedulable CPUs. The
-committed plan predates this: its pilot (job 16947) ran 32 threads on 30 CPUs,
-so its Geant4 `pilot_warm_s` and `predicted_warm_s` do not describe 28-thread
-runs. Regenerating the plan, and accuracy evaluation, require 28-thread Geant4
-records.
+deployment. The launcher uses 28 threads on qlmc-queen's 28 schedulable CPUs. Plan
+generation and accuracy evaluation require 28-thread Geant4 records.
+[The earlier plan](absorbing-plan-v1.json) records the 32-thread campaign (pilot
+16947, 30 CPUs). Its yields and run counts match v2; its Geant4 times do not
+describe 28-thread runs.
 Si 300 keV yielded two escapes in the pilot. Its preliminary 250-million-primary
 forecast exceeds the adapter's in-memory run envelope. Use a larger
 accuracy-only pilot before freezing its repeat count. The pilot mean differences
