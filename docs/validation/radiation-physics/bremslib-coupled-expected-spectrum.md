@@ -157,3 +157,45 @@ For variance, the Si run gives $\operatorname{Var}(\nu_e)/E[\nu_e]$ between $2\t
 ## Resolution
 
 2026-09-27: both findings were applied as wording fixes. The physics page now states the realized intensity $\mu_h(T_{\rm start})\,p(k\mid T(s^-))$ with the measured quadrature term, and replaces the Rao–Blackwell sentence with the variance decomposition and its sufficient condition. The ledger row records status `rederived` from this verdict. No code changed. Human sign-off remains pending.
+
+## Angle-integrated source extension (#1662)
+
+For source B there is no directional density or transmission weight. For a
+shared photon-energy bin $I_j=[a_j,b_j)$ and $q=0,1$, define the predictable
+mark weight $g_j(k)=k^q\mathbf1[k\in I_j,\ k\ge k_{\rm floor}]$. The
+continuous source integral on primary $i$ is
+
+$$
+ A_{ij}^{(q)}=\int_{\mathrm{track}_i}ds\sum_Z n_{Z,l}
+ \int_{I_j\cap[k_{\rm floor},T(s^-)]} dk\; k^q
+ \frac{d\sigma_Z}{dk}(T(s^-),k) F_l(T(s^-),k),
+$$
+
+where $F_l=k^2/(k^2+(\gamma E_{p,l})^2)$ when the transport uses dielectric
+suppression and $F_l=1$ otherwise. The angular integral of the DDCS equals the
+SDCS; there is no additional factor of $4\pi$. For $q=0$ the score is photons
+per primary per bin, and for $q=1$ it is eV per primary per bin. Do not divide
+by bin width or number of primaries before computing primary-level moments.
+
+Above $k_c$, applying the predictable compensator to the actual sampled mark
+sum gives the same ensemble mean under the continuous-state hazard. Below
+$k_c$, the analog control uses the same soft track integral. The finite-step
+transport instead freezes the rate at row start and samples the mark at the
+pre-event state; the midpoint $E_{\rm repr}$ used by B approximates that law
+only up to step quadrature. The energy and path after an event depend on its
+mark: conditioning on a complete realized track is not a Rao–Blackwell proof.
+Use paired primary differences to test the two means, and report variance and
+runtime separately; a variance reduction is not guaranteed by this identity.
+
+`_brem_source_4pi.py` integrates the staged SDCS in $u=\log k$: $dk=k\,du$,
+so the scaled $1/k$ term cancels. Each bin is clipped at the electron's
+kinematic endpoint and split at every nominal knot, both incident-bracket
+tip knots and the hard cutoff if interior. Positive Gauss weights integrate
+both $d\sigma/dk$ and $k\,d\sigma/dk$ with the actual nodes, not bin centers.
+The number-density/path-length conversion is $10^{16}n[\mathrm{Å}^{-3}]
+L[\mathrm{Å}]$ atoms/cm². The score uses explicit positive lower edges to
+avoid the vacuum infrared divergence. A separate refinement at higher order,
+adaptive FP64 quadrature, DDCS angular normalization, native hard moments
+and sampled-mark tests are provided; their execution is required before
+claiming a new numerical anchor. Historical directional estimator and ledger
+status are unchanged.

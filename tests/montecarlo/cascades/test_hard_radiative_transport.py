@@ -155,6 +155,31 @@ def test_expected_value_continuum_matches_the_sampled_photons_on_the_same_tracks
         mc_coupled_brem_spectrum(result, grid, **(scoring | {"cutoff_eV": 2_000.0}))
 
 
+@pytest.mark.slow
+def test_angle_integrated_compensator_matches_coupled_hard_event_ensemble():
+    from pyrite.montecarlo.spectrum._brem_source_4pi import score_source_4pi
+
+    table = _table(1e6)
+    result = _run(table, "lockstep")
+    cutoff = 1000.0
+    # Compare the hard part only. Below kc both estimators use track length.
+    edges = [cutoff, 5000.0, 20000.0, 60000.0]
+    expected = score_source_4pi(result, [("C", 0.1)], {"C": table}, cutoff, edges)
+    photons = np.asarray(result["hard_radiative_k_eV"])
+    event = photons > 0.0
+    ids = np.asarray(result["elec_id"])[event]
+    assert ids.size > 300
+    counts = np.bincount(ids, minlength=result["Ne"])
+    energy = np.bincount(ids, weights=photons[event], minlength=result["Ne"])
+    for key, sampled in (("source_photons", counts), ("source_energy_eV", energy)):
+        continuous = expected[key].sum(axis=1)
+        delta = sampled - continuous
+        se = delta.std(ddof=1) / np.sqrt(delta.size)
+        # Paired primary uncertainty, not Poisson photon errors; permit the
+        # documented representative-energy step quadrature error separately.
+        assert abs(delta.mean()) <= 5.0 * se + 0.02 * continuous.mean()
+
+
 @pytest.mark.parametrize("core", CPU_CORES)
 @pytest.mark.parametrize("straggling", [False, True])
 def test_radiative_mode_replays_and_zero_cross_section_preserves_legacy_tracks(core, straggling):

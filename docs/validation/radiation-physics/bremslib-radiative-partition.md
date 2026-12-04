@@ -142,3 +142,18 @@ stopping-power anchor only, not a full-track benchmark.
 - **Verdict:** `rederived`; anchored to ESTAR to 100 MeV by the section above.
 - **Write-up:** `docs/validation/radiation-physics/bremslib-radiative-partition.md`.
 - **Ledger change:** status `rederived`, linked from the ledger; human sign-off remains pending.
+
+
+### Source B consistency (#1662)
+
+The angle-integrated scorer uses the same staged SDCS, $Z^2$ and mb-to-cm²
+conversion as the partition. Above the same cutoff, summing bins to the
+kinematic endpoint must give its hard zeroth and first moments; below the
+cutoff, a positive score floor omits the corresponding low-energy first
+moment (and the vacuum zeroth moment is infrared divergent at zero).
+The hard mark sampler's conditional bin probabilities are the individual
+hard zeroth moments divided by the total hard rate. Its mean mark energy is
+hard first divided by hard zeroth. `test_brem_source_4pi.py` checks these
+relations with the native Numba moments and inverse CDF, including dielectric
+suppression, using stratified quantiles. This is a proposed regression anchor,
+not a claim of a completed released-table or coupled-transport qualification.
