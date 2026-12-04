@@ -15,6 +15,7 @@ from ...quantum._admission import is_axial_channeling as _is_axial
 from ..case import AxialAdmissionError, admit_axial_channeling_cases
 from . import (
     _RESOURCE_POLICY,
+    _SPECTRUM_PROGRESS,
     _TIMING,
     _TRANSPORT_PROGRESS,
     _admit_cpu_fallback,
@@ -169,6 +170,21 @@ def _progress_bar(**kwargs):
             return tqdm(**kwargs)
         except ImportError:
             return None
+
+
+class _SpectrumActivity:
+    """Expose active host stages while preserving the completion callback protocol."""
+
+    def __init__(self, report, previous):
+        self.report = report
+        self.previous = previous
+
+    def start(self, stage):
+        self.report(stage)
+
+    def __call__(self, stage, done, total):
+        if self.previous is not None:
+            self.previous(stage, done, total)
 
 
 class _TransportProgress:
@@ -831,6 +847,21 @@ class _CaseRun:
             _TRANSPORT_PROGRESS.reset(token)
             sink.close()
 
+    @contextmanager
+    def spectrum_activity(self, i, **metrics):
+        if self.on_activity is None:
+            yield
+            return
+
+        def report(stage):
+            self.activity("spectrum", i, activity_stage=stage, **metrics)
+
+        token = _SPECTRUM_PROGRESS.set(_SpectrumActivity(report, _SPECTRUM_PROGRESS.get()))
+        try:
+            yield
+        finally:
+            _SPECTRUM_PROGRESS.reset(token)
+
     # ---- serial, in this process --------------------------------------------
 
     def serial(self, keep_segments_on_device=False):
@@ -846,7 +877,10 @@ class _CaseRun:
                 self.activity("serial_case", i, in_flight_case_count=1)
 
                 try:
-                    with self.transport_progress(i):
+                    with (
+                        self.transport_progress(i),
+                        self.spectrum_activity(i, in_flight_case_count=1),
+                    ):
                         out = self.serial_case(i, keep_segments_on_device)
                 except Exception as exc:
                     if not self.skip_failed(i, exc):
@@ -943,7 +977,10 @@ class _CaseRun:
                         in_flight_case_count=len(inflight),
                         transport_prefetch_count=prefetch,
                     )
-                    out = self._pipeline_spectrum(i, tp, learned_spec_chunk)
+                    with self.spectrum_activity(
+                        i, in_flight_case_count=len(inflight), transport_prefetch_count=prefetch
+                    ):
+                        out = self._pipeline_spectrum(i, tp, learned_spec_chunk)
                     # The payload is dead here; holding it until the next iteration
                     # rebinds tp would put prefetch + 1 of them in the driver.
                     del tp

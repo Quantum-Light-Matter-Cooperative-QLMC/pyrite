@@ -5,7 +5,79 @@ import math
 import os
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
+
+
+@contextmanager
+def progress_heartbeat(report, interval):
+    """Call a host-only reporter periodically until the enclosing work exits."""
+    stop = threading.Event()
+
+    def heartbeat():
+        while not stop.wait(interval):
+            report()
+
+    thread = threading.Thread(target=heartbeat, daemon=True)
+    thread.start()
+    try:
+        yield
+    finally:
+        stop.set()
+        thread.join()
+
+
+class PhaseProgress:
+    """Rate-limit reports from host boundaries of one phase."""
+
+    def __init__(self, phase, emit, *, unit=None, total=None, interval=10.0, clock=time.monotonic):
+        self.phase = phase
+        self.emit = emit
+        self.unit = unit
+        self.total = total
+        self.interval = interval
+        self.clock = clock
+        self.started = clock()
+        self.last_report = None
+        self.first_completion = None
+        self.completed = None
+        self.lock = threading.Lock()
+
+    def update(self, done=None, *, final=False):
+        with self.lock:
+            self.completed = done
+            self._report(done, final=final)
+
+    def poll(self):
+        """Continue showing the phase during an opaque host call."""
+        with self.lock:
+            self._report(self.completed, final=False, estimate=False)
+
+    def _report(self, done, *, final, estimate=True):
+        now = self.clock()
+        if done and self.first_completion is None:
+            self.first_completion = now, done
+        if not final and self.last_report is not None and now - self.last_report < self.interval:
+            return
+        self.last_report = now
+        elapsed = now - self.started
+        message = f"{self.phase} · {elapsed:.1f}s elapsed"
+        if done is not None:
+            count = f"{done:,}"
+            if self.total is not None:
+                count += f"/{self.total:,}"
+            message += f" · {count} {self.unit}"
+        if final:
+            message += " · complete"
+            if done and elapsed > 0:
+                message += f" · {done / elapsed:,.1f} {self.unit}/s"
+        elif estimate and self.total is not None and done and done < self.total:
+            assert self.first_completion is not None
+            first_time, first_done = self.first_completion
+            if done > first_done and now > first_time:
+                eta = (self.total - done) * (now - first_time) / (done - first_done)
+                message += f" · ETA {eta:.1f}s"
+        self.emit(message)
 
 
 class _ProgressTimer:
@@ -120,6 +192,8 @@ def _write_progress_record(
     phase=None,
     current=None,
     activity=None,
+    activity_stage=None,
+    activity_started_at=None,
     last_completed=None,
     done_cost=None,
     total_cost=None,
@@ -167,6 +241,10 @@ def _write_progress_record(
         record["current"] = current
     if activity is not None:
         record["activity"] = activity
+    if activity_stage is not None:
+        record["activity_stage"] = activity_stage
+    if activity_started_at is not None:
+        record["activity_started_at"] = activity_started_at
     if last_completed:
         record["last_completed"] = last_completed
     if done_cost is not None and total_cost is not None:

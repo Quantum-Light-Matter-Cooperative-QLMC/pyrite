@@ -322,6 +322,15 @@ def test_block_boundaries_report_and_spectrum_starts_before_grid_resolution(monk
     done = [e["transport_electrons_done"] for e in activity if "transport_electrons_done" in e]
     assert all(boundary in done for boundary in (5, 10, 12))
     assert done[-1] == 12
+    assert [event["activity_stage"] for event in activity if "activity_stage" in event] == [
+        "grid preparation",
+        "setup",
+        "lines",
+        "characteristic",
+        "brem",
+        "diffracted brem",
+        "reduction",
+    ]
 
 
 def test_adaptive_stop_reports_realized_count_before_spectrum(monkeypatch, case):

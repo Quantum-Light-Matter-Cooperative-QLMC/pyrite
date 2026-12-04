@@ -45,7 +45,7 @@ from ..spectrum.cxr._temporal import case_temporal_profiles, temporal_outputs
 from ..trajectories import TrajectoryCapture
 from ..transport import TransportLUTConfig
 from ..transport import _simulate_trajectories as simulate_trajectories
-from . import _SPECTRUM_PROGRESS, _TRANSPORT_PROGRESS, SPECTRUM_STAGES
+from . import _TRANSPORT_PROGRESS
 from . import adaptive as _adaptive
 from ._case_geometry import _case_geometry
 from .bandwidth_fallback import spectrum_with_bandwidth_fallback
@@ -74,7 +74,7 @@ from .emission import optional_line_components
 from .fallbacks import spectrum_fallbacks
 from .oom import _maybe_free_pool, _SpectrumPhaseOOM
 from .planar_zone_lines import planar_zone_line_parts
-from .recovery import _spectrum_with_recovery, transport_with_recovery
+from .recovery import RECOVERY_KEYS, _spectrum_with_recovery, transport_with_recovery
 from .shard_scoring import route_shard_sum
 from .stage_chunks import _resolve_spec_chunk, _stage_counters
 from .step_budget import retry_step_budget
@@ -82,6 +82,8 @@ from .transport_options import (
     _beam_kwargs,
     _check_opt_in_transport,
     _resident_transport,
+    _spectrum_stage_done,
+    _spectrum_stage_start,
     _zone_transport,
     report_transport_finished,
     tuned_transport_kwargs,
@@ -89,12 +91,6 @@ from .transport_options import (
 
 # Late-bound owner of process-wide state shared with sibling runner modules.
 from .. import runner as _pkg  # isort: skip
-
-
-def _spectrum_stage_done(stage):
-    sink = _SPECTRUM_PROGRESS.get()
-    if sink is not None:
-        sink(stage, SPECTRUM_STAGES.index(stage) + 1, len(SPECTRUM_STAGES))
 
 
 @guard_runner_entry
@@ -421,6 +417,7 @@ def _transport_case(
     # Monte Carlo job is started for either path; see runner/line_grid.py.
     # A block consumer keeps the rows, so live streaming resolves its own grid
     # (runner/streamed_line_grid.py).
+    _spectrum_stage_start("grid preparation")
     spectrum_inputs = case_spectrum_inputs(
         case, segs_all, Ne, Ne_brem, resolve_grid=block_consumer is None
     )
@@ -430,6 +427,7 @@ def _transport_case(
 
         # Read-only snapshot of exactly what the spectrum phase consumes, so a
         # later spectrum_from_artifact replays it without re-transporting.
+        _spectrum_stage_start("trajectory checkpoint")
         trajectory_capture.write(
             case,
             segs_all,
@@ -902,8 +900,6 @@ def _spectrum_case(case, tp, record_timing=False):
         from .photon_aperture import cached_photon_aperture
 
         out["photon_aperture"] = cached_photon_aperture(case, tp)
-    from .recovery import RECOVERY_KEYS
-
     out.update({key: tp[key] for key in RECOVERY_KEYS if key in tp})
     return out
 
@@ -1038,6 +1034,7 @@ def _spectrum_case_impl(case, tp, record_timing=False):
     # where the union of what it reads is ~48. Stage one device copy for the
     # whole case and they all read it in place. `segs` itself stays host-side --
     # the run summary at the bottom counts segments and backscatter on it.
+    _spectrum_stage_start("setup")
     segs_dev = _segments_on_device(segs)
     Ne_lines = tp["Ne_lines"]
     Ne_brem = tp["Ne_brem"]
@@ -1098,6 +1095,7 @@ def _spectrum_case_impl(case, tp, record_timing=False):
         sink = new_sink()
         return _line_phase(*line_args, *line_audits, sink), sink
 
+    _spectrum_stage_start("lines")
     (
         (
             spec,
@@ -1120,6 +1118,7 @@ def _spectrum_case_impl(case, tp, record_timing=False):
     # incoherent, so one component serves both the PXR/CBS spectrum and its
     # coherent companion. It stays a separate array; consumers combine
     # components through pyrite._spectral_components (issue #123).
+    _spectrum_stage_start("characteristic")
     spec_characteristic = _finished_or_run(
         phase_cache, "characteristic", lambda: _characteristic_phase(emission, batch, Ne_brem)
     )
@@ -1143,6 +1142,7 @@ def _spectrum_case_impl(case, tp, record_timing=False):
     # removes the lattice share of exactly that set (brem-lattice-coherent-fraction).
     from .lattice_share import continuum_case, lattice_share_outputs
 
+    _spectrum_stage_start("brem")
     brem_case = continuum_case(case, reflection_selection)
     with _pkg._nsys_range("pyrite.brem"):
         try:
@@ -1160,11 +1160,13 @@ def _spectrum_case_impl(case, tp, record_timing=False):
     # incoherent line added to both CXR line spectra.
     from .diffracted_brem import case_diffracted_brem
 
+    _spectrum_stage_start("diffracted brem")
     spec_dbr = _finished_or_run(
         phase_cache,
         "diffracted_brem",
         lambda: case_diffracted_brem(case, segs_dev, E_grid, n_hat, Ne_brem),
     )
+    _spectrum_stage_start("reduction")
     spec = spec + spec_dbr
     if spec_coherent is not None:
         spec_coherent = spec_coherent + spec_dbr

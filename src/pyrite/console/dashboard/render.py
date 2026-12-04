@@ -6,6 +6,7 @@ import re
 import shutil
 import sys
 import textwrap
+import time
 
 from ...console import output as _cli_core
 from . import state as _state
@@ -567,6 +568,29 @@ def _format_electron_progress(record):
     return f"pass {record.get('transport_pass_index')} · {label} · {counts}"
 
 
+def _format_activity(record):
+    """Render additive phase fields shared by the dashboard and plain log."""
+    activity = record.get("activity")
+    label = {
+        "loading": "loading checkpoint",
+        "saving": "saving checkpoint",
+        "handoff": "handoff",
+        "spectrum": "spectrum",
+        "computing": "transport / scoring",
+    }.get(activity, "")
+    if not label:
+        return ""
+    stage = record.get("activity_stage")
+    if isinstance(stage, str) and stage:
+        label += f" · {sanitize_terminal(stage[:64])}"
+    if activity == "computing" and (histories := _format_electron_progress(record)):
+        label = histories
+    started = record.get("activity_started_at")
+    if type(started) in (float, int) and 0 < started < math.inf:
+        label += f" · {max(0, time.time() - started):.0f}s elapsed"
+    return label
+
+
 def _format_case_progress(records, materials=(), *, width=None):
     """Render the latest validated atomic case snapshots."""
     if not records:
@@ -600,14 +624,16 @@ def _case_progress_row(record, width):
     activity = record.get("activity")
     computing = state == "running" and activity in {"computing", "spectrum"}
     now = _format_now_testing(record.get("current")) if computing else ""
-    electrons = _format_electron_progress(record) if computing else ""
+    electrons = (
+        _format_activity(record)
+        if computing and (activity == "spectrum" or record.get("activity_started_at") is not None)
+        else _format_electron_progress(record)
+        if computing
+        else ""
+    )
     if electrons:
         now = f"{now} · {electrons}" if now else electrons
-    activity_label = {
-        "loading": "loading checkpoint",
-        "saving": "saving checkpoint",
-        "handoff": "handoff",
-    }.get(activity, "")
+    activity_label = _format_activity(record) if not computing else ""
     tail = (
         activity_label
         or now

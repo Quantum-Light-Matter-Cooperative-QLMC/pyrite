@@ -962,29 +962,30 @@ def _run_material(args, material, max_seconds=None):
             execution_kwargs["executor"] = executor
             if artifact_store is not None:
                 execution_kwargs["artifact_store"] = artifact_store
-        result = run_sweep(
-            cases,
-            results,
-            checkpoint_dir=args.checkpoint_dir,
-            checkpoint_path=ckpt,
-            max_workers=args.workers,
-            resume=getattr(args, "resume_checkpoint", cache_read),
-            content_key_fn=content_key_fn,
-            cache_read=cache_read,
-            cache_write=cache_write,
-            progress=not getattr(args, "no_progress", False),
-            **progress.sweep_callbacks(
-                logged=performance_logger is not None, case_cost_fn=case_cost
-            ),
-            deadline=deadline,
-            max_seconds=(None if deadline is None else max(0.0, deadline - time.monotonic())),
-            dataset_identity=identity,
-            metadata_only_complete=True,
-            **capture_kw,
-            **execution_kwargs,
-            observation=observation,
-            max_case_failures=_max_case_failures(args, execution_kwargs),
-        )
+        with progress.log_activity():
+            result = run_sweep(
+                cases,
+                results,
+                checkpoint_dir=args.checkpoint_dir,
+                checkpoint_path=ckpt,
+                max_workers=args.workers,
+                resume=getattr(args, "resume_checkpoint", cache_read),
+                content_key_fn=content_key_fn,
+                cache_read=cache_read,
+                cache_write=cache_write,
+                progress=progress.show_bars,
+                **progress.sweep_callbacks(
+                    logged=performance_logger is not None, case_cost_fn=case_cost
+                ),
+                deadline=deadline,
+                max_seconds=(None if deadline is None else max(0.0, deadline - time.monotonic())),
+                dataset_identity=identity,
+                metadata_only_complete=True,
+                **capture_kw,
+                **execution_kwargs,
+                observation=observation,
+                max_case_failures=_max_case_failures(args, execution_kwargs),
+            )
         # run_sweep returns a bool (complete?). Only a bare None -- test doubles
         # that predate the budget feature and don't bother returning anything --
         # is read as complete; every other falsy return fails loud as incomplete.

@@ -7,11 +7,19 @@ performance-logger context.
 """
 
 import json
+import sys
 import threading
+import time
+from contextlib import contextmanager
 from pathlib import Path
 from typing import Any
 
-from .._progress import _electron_progress_fields, _ProgressTimer, _write_progress_record
+from .._progress import (
+    _electron_progress_fields,
+    _ProgressTimer,
+    _write_progress_record,
+    progress_heartbeat,
+)
 from ..console.outputs import output_dir
 
 _LAST_TIMING_KEYS = frozenset({"transport_seconds", "spectrum_seconds", "driver_wait_seconds"})
@@ -77,6 +85,13 @@ class MaterialProgress:
         self.progress_file = getattr(args, "progress_file", None)
         self.progress_phase = getattr(args, "progress_phase", None)
         self.has_dashboard = hasattr(args, "_job_records")
+        self.log_progress = (
+            self.progress_file is not None
+            and not self.has_dashboard
+            and not getattr(args, "no_progress", False)
+            and not sys.stderr.isatty()
+        )
+        self.show_bars = not self.log_progress and not getattr(args, "no_progress", False)
         self.latest_progress = _resumed_progress(self.progress_file, material, total_cases)
         self.checkpoint_stems = None
         self.latest_case: dict[str, Any] = {}
@@ -96,8 +111,32 @@ class MaterialProgress:
             "active_case": None,
             "in_flight_case_count": 0,
         }
+        self._activity_key = None
+        self._activity_case = None
+        self._stage_pending = False
         self.performance_state = {"state": "running"}
         self.lock = threading.Lock()
+
+    @contextmanager
+    def log_activity(self, interval=10.0):
+        """Sample the last host-side state while an opaque operation runs."""
+        if not self.log_progress:
+            yield
+            return
+        from ..console.dashboard.render import _format_activity
+
+        def report():
+            with self.lock:
+                if self._stage_pending:
+                    self._publish_progress()
+                activity = dict(self.activity_info)
+                activity["activity"] = activity.pop("phase")
+            detail = _format_activity(activity)
+            if detail:
+                print(f"{self.material} · {detail}", file=sys.stderr, flush=True)
+
+        with progress_heartbeat(report, interval):
+            yield
 
     def _computed_cost(self, cost):
         if self.initial_done_cost is None or "done_cost" not in cost:
@@ -171,15 +210,27 @@ class MaterialProgress:
                 cached_cases=cached_cases,
                 completed_new_cases=completed_new_cases,
             )
-            progress_snapshot = dict(self.latest_progress)
-            cost_snapshot = dict(self.latest_cost)
-            case_snapshot = dict(self.latest_case) or None
-            electron_snapshot = (
-                _electron_progress_fields(self.activity_info) if case_snapshot else {}
-            )
+            self._publish_progress()
+
+    def _publish_progress(self):
+        """Publish a consistent snapshot with the caller holding ``self.lock``."""
+        self._stage_pending = False
+        progress_snapshot = dict(self.latest_progress)
+        cost_snapshot = dict(self.latest_cost)
+        case_snapshot = dict(self.latest_case) or None
+        activity_snapshot = {
+            "activity": self.activity_info.get("phase"),
+            "activity_stage": self.activity_info.get("activity_stage"),
+            "activity_started_at": self.activity_info.get("activity_started_at"),
+        }
+        electron_snapshot = _electron_progress_fields(self.activity_info) if case_snapshot else {}
         if hasattr(self.args, "_job_records"):
             self._update_job_record(
-                progress_snapshot, cost_snapshot, case_snapshot, electron_snapshot
+                progress_snapshot,
+                cost_snapshot,
+                case_snapshot,
+                electron_snapshot,
+                activity_snapshot,
             )
         if self.progress_file is not None:
             _write_progress_record(
@@ -189,7 +240,7 @@ class MaterialProgress:
                 checkpoint_stems=self.checkpoint_stems,
                 state="running",
                 current=case_snapshot,
-                activity=self.activity_info.get("phase"),
+                **activity_snapshot,
                 last_completed=dict(self.last_completed_case) or None,
                 **progress_snapshot,
                 **cost_snapshot,
@@ -198,7 +249,7 @@ class MaterialProgress:
             )
 
     def _update_job_record(
-        self, progress_snapshot, cost_snapshot, case_snapshot, electron_snapshot
+        self, progress_snapshot, cost_snapshot, case_snapshot, electron_snapshot, activity_snapshot
     ):
         rec = {
             "material": self.material,
@@ -209,8 +260,7 @@ class MaterialProgress:
         }
         if case_snapshot:
             rec["current"] = case_snapshot
-        if self.activity_info.get("phase"):
-            rec["activity"] = self.activity_info["phase"]
+        rec.update({key: value for key, value in activity_snapshot.items() if value is not None})
         if self.last_completed_case:
             rec["last_completed"] = dict(self.last_completed_case)
         if "done_cost" in cost_snapshot and "total_cost" in cost_snapshot:
@@ -248,20 +298,39 @@ class MaterialProgress:
     def record_activity(self, info):
         info = dict(info)
         active = info.pop("case", None)
-        active_case = _case_summary(active) if active is not None else None
         raw_phase = info.get("phase")
         phase = raw_phase if raw_phase in _NON_COMPUTING_PHASES | {"spectrum"} else "computing"
         with self.lock:
+            previous = self.activity_info
+            previous_phase = previous.get("phase")
+            stage = info.get("activity_stage")
+            activity_key = (raw_phase, info.get("case_index"), stage)
+            started = (
+                previous.get("activity_started_at")
+                if self._activity_key == activity_key
+                else time.time()
+            )
+            active_case = (
+                previous.get("active_case")
+                if active is not None and self._activity_case is active
+                else _case_summary(active)
+                if active is not None
+                else None
+            )
             self.activity_info.clear()
             self.activity_info.update(info, phase=phase, active_case=active_case)
+            self.activity_info["activity_started_at"] = started
+            self._activity_key = activity_key
+            self._activity_case = active
             self.latest_case.clear()
             if active_case is not None and phase in {"computing", "spectrum"}:
                 self.latest_case.update(active_case)
-        self.record_progress(
-            self.latest_progress["completed_new_cases"],
-            self.latest_progress["total_cases"],
-            self.latest_progress["cached_cases"],
-        )
+            # A short scoring stage need not generate another shared-filesystem
+            # write. If it is still active at the next heartbeat, publish it then.
+            if self.log_progress and phase == previous_phase == "spectrum" and stage:
+                self._stage_pending = True
+            else:
+                self._publish_progress()
 
     def performance_context(self):
         with self.lock:
