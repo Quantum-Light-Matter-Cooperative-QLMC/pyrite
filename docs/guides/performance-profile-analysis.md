@@ -9,6 +9,32 @@ For an editable introduction to history counts, convergence and runtime, use
 [Sampling, convergence and performance](../notebooks/designing/07-sampling-convergence-performance.ipynb).
 This recipe diagnoses an existing run using its execution telemetry.
 
+## Interpret progress and phase summaries
+
+Interactive runs show the active phase in the dashboard. Non-interactive runs
+report activity periodically on stderr, including elapsed time while a phase is
+waiting on an opaque operation. Fixed-total transport can estimate remaining
+time from completed batches. Adaptive stopping shows histories completed
+against the configured ceiling. Scoring reports work only at host boundaries
+that have returned completed results. Use `--no-progress` to suppress these
+messages and the phase summary. JSON output also suppresses them.
+
+The end-of-run summary reports the available host timings and work counts for
+new cases. Transport and scoring times sum elapsed time across cases, so they
+can exceed overall wall time when workers or phases overlap. Scoring setup and
+reduction are shown separately where the runner measures them. Checkpoint I/O
+counts write operations, including consolidation. Replay reports its first
+and warm scoring passes separately and times shard reads and reduction.
+
+Use a performance profile for sampled memory and transport feed wait. Process
+peak RSS comes from the process high-water mark observed at case completion.
+GPU allocator-pool reservation describes the process allocator. It may miss
+peaks between samples and excludes unrelated device allocations. Driver feed
+wait measures the host waiting for transport, which can overlap device work.
+Use a CUDA trace to measure copy duration and GPU idle intervals. Compare
+repeated warm runs with and without diagnostics to quantify their sampling and
+tracing cost.
+
 ## Collect and analyze a run
 
 `PROFILE` must be an existing catalog profile (`pyrite profile list`), not an
