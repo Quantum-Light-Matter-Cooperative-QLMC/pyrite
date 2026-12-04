@@ -461,6 +461,35 @@ def test_copy_audit_folds_line_mass_onto_parents():
     np.testing.assert_array_equal(caller["electron_mass"], [1.0, 1.0, 1.25, 1.75, 1.0])
 
 
+def test_reflection_selection_scores_only_mass_for_copy_strata():
+    from pyrite._backend import _to_cpu
+    from pyrite.montecarlo.runner.emission_adapters import EmissionBatch, select_emission
+    from pyrite.montecarlo.runner.reflection_cutoff import _band_evaluator, axis_band_eV
+
+    n = 24
+    case = _fourier_split(n)
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", ConeSplitLowGainWarning)
+        transport = runner._transport_case(case)
+    segments = transport["segs"]
+    assert segments["cone_split"]["weight"].size > 0
+    grid = transport["E_grid"]
+    band = axis_band_eV(grid, "bin-mean")
+    audit = {"band_eV": band}
+    batch = EmissionBatch(
+        segments, grid, case, transport["n_hat"], groove=transport["groove"], truncation_audit=audit
+    )
+    emission = select_emission(case)
+    spectrum = emission.cxr.evaluate(batch, "spec").values
+    assert np.any(_to_cpu(spectrum) > 0)
+    expected_mass = float(_to_cpu(audit["band_mass"])) / n
+    assert expected_mass > 0
+
+    values, mass = _band_evaluator(emission, batch, n)(case, grid, band)
+    np.testing.assert_array_equal(_to_cpu(values), np.zeros_like(grid))
+    assert mass == pytest.approx(expected_mass, rel=1e-12, abs=0.0)
+
+
 def test_grid_populations_carry_copy_lines_at_their_weight():
     from pyrite.montecarlo.runner.cone_split_strata import copy_strata
     from pyrite.montecarlo.runner.cxr_grid import _direction_populations
