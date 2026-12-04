@@ -1,0 +1,21 @@
+{
+  "issue": 1601,
+  "center_deg": 45.0,
+  "half_angle_deg": 3.0,
+  "stage": "escape: >=10 keV photons created in the cone that leave the slab through any face without interacting (narrow-beam survival); per primary, integrated over the cone",
+  "target_rse": 0.05,
+  "bands_keV": [
+    [
+      10,
+      50
+    ],
+    [
+      50,
+      100
+    ],
+    [
+      100,
+      null
+    ]
+  ]
+}

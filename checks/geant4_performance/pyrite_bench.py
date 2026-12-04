@@ -905,7 +905,11 @@ def main():
         )
     from pyrite.perf.detector_scoring import absorption_edges_keV
 
-    cone = spec["absorbing_cone"] if args.tally == "absorbing" else spec["cone"]
+    cone = (
+        json.loads((HERE / "absorbing-cone.json").read_text())
+        if args.tally == "absorbing"
+        else spec["cone"]
+    )
     ctx = dict(
         tally=args.tally,
         mode=args.cone_mode,

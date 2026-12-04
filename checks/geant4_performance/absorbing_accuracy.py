@@ -94,6 +94,7 @@ def main():
     parser.add_argument("pyrite", type=Path)
     args = parser.parse_args()
     spec = json.loads((HERE / "scenes.json").read_text())
+    spec["absorbing_cone"] = json.loads((HERE / "absorbing-cone.json").read_text())
     print(json.dumps(compare_references(args.geant4, args.pyrite, spec), indent=2, allow_nan=False))
 
 
