@@ -65,30 +65,22 @@ def test_environment_and_observer(monkeypatch):
     assert stats["p0_attenuation_nodes"] == 0
     monkeypatch.setenv("PYRITE_BREM_FP64_FUSED", "fp64")
     stats = _production_stats()
-    assert not stats["p0_attenuation"] and not stats["p0_optional"]
+    assert not stats["p0_attenuation"]
 
 
 def test_auto_sets_fp32_depth_admission(monkeypatch):
     """#1634: the default ``auto`` adds optional depth-32 FP32 attenuation."""
-    from pyrite.montecarlo.spectrum._brem_cuda_p0 import active
-
     monkeypatch.delenv("PYRITE_BREM_FP64_FUSED", raising=False)
     stats = _production_stats()
-    assert stats["p0_attenuation"] and stats["p0_optional"]
+    assert stats["p0_attenuation"]
     assert stats["p0_depth_limit"] == 32.0
     assert not stats["p0_inv_t"] and not stats["p0_control"]
     with fp64_fused_observe():
         assert _production_stats()["p0_attenuation"]
         monkeypatch.setenv("PYRITE_BREM_FP64_FUSED", "fp64")
         opted_out = _production_stats()
-        assert not opted_out["p0_attenuation"] and not opted_out["p0_optional"]
+        assert not opted_out["p0_attenuation"]
         assert opted_out["p0_depth_limit"] == 16.0
-    hip = SimpleNamespace(cuda=SimpleNamespace(runtime=SimpleNamespace(is_hip=True)))
-    cuda = SimpleNamespace(cuda=SimpleNamespace(runtime=SimpleNamespace(is_hip=False)))
-    assert active(cuda, stats) and not active(hip, stats)
-    with fp64_fused_trial(p0_attenuation=True) as trial:
-        # Explicit trials stay mandatory: HIP raises in prepare_element.
-        assert active(hip, trial)
 
 
 def test_gpu_weight_inputs():

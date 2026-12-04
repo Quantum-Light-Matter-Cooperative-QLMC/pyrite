@@ -426,10 +426,8 @@ def test_gpu_row_invariants(plasma):
         {"p0_attenuation": True, "p0_inv_t": True},
     ],
 )
-def test_gpu_cuda_p0_fusion(flags):
+def test_gpu_p0_fusion(flags):
     cp = _cupy()
-    if cp.cuda.runtime.is_hip:
-        pytest.skip("CUDA-only P0 trial")
     rng = np.random.default_rng(1625)
     table = _staged_table(cp, rng)
     t = cp.asarray(np.r_[10.0, rng.uniform(1, 100, 256)])
@@ -472,11 +470,9 @@ def test_gpu_cuda_p0_fusion(flags):
         np.testing.assert_allclose(actual, expected, rtol=1e-5, atol=0)
 
 
-def test_gpu_cuda_p0_deep_nodes_keep_fp64():
+def test_gpu_p0_deep_nodes_keep_fp64():
     """Deep nodes are not admitted; the tile still runs, without a host sync (#1634)."""
     cp = _cupy()
-    if cp.cuda.runtime.is_hip:
-        pytest.skip("CUDA-only P0 trial")
     table = _staged_table(cp, np.random.default_rng(1626))
     t = cp.array([10.0, 20.0])
     rows = (t, cp.ones_like(t), cp.zeros_like(t), cp.ones((2, 1)), cp.ones((2, 1)))

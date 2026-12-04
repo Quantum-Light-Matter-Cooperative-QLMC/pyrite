@@ -28,7 +28,7 @@ _THREADS = 128
 _MIN_CELLS = 250_000
 _BAND_MIN_CELLS = 1_000_000
 #: ``PYRITE_BREM_FP64_FUSED`` values. ``auto`` (the default) dispatches eligible calls
-#: and, on CUDA, contracts admitted shallow escape depths in FP32 (depth limit 32,
+#: and contracts admitted shallow escape depths in FP32 (depth limit 32,
 #: capped by layer count; #1634). ``fp64`` keeps the all-FP64 fused route.
 FUSED_MODES = ("auto", "fp64", "portable")
 _AUTO_DEPTH_LIMIT = 32.0
@@ -59,7 +59,6 @@ def _new_stats(
     p0_control=False,
     p0_depth_limit=16.0,
     p0_restrict=False,
-    p0_optional=False,
 ):
     return dict(
         row_tile=int(row_tile), min_cells=int(min_cells), threads=int(threads),
@@ -72,7 +71,7 @@ def _new_stats(
         p0_attenuation_refused_tiles=0, p0_inv_t_launches=0, p0_baseline_tiles=0,
         p0_pair_baseline_calls=0,
         p0_depth_limit=float(p0_depth_limit), p0_restrict=bool(p0_restrict),
-        p0_kernel_variants={}, p0_optional=bool(p0_optional),
+        p0_kernel_variants={},
         spectrum_launches=0, band_launches=0, reduce_launches=0, scored_rows=0, refusals={},
     )  # fmt: skip
 
@@ -115,7 +114,7 @@ def continuum_scoring_provenance():
 
 
 def _production_stats():
-    """Production dispatch state; ``auto`` admits FP32 shallow escape on CUDA (#1634).
+    """Production dispatch state; ``auto`` admits FP32 shallow escape (#1634).
 
     Validation: fp32-escape-depth-admission
     """
@@ -127,13 +126,8 @@ def _production_stats():
     stats = _OBSERVE.get()
     stats = _new_stats(_ROW_TILE, _MIN_CELLS) if stats is None else stats
     # Set on every call: one observer dict may outlive a mode change.
-    # Optional: HIP and uncovered calls keep the FP64 route instead of raising.
     auto = mode == "auto"
-    stats.update(
-        p0_attenuation=auto,
-        p0_depth_limit=_AUTO_DEPTH_LIMIT if auto else 16.0,
-        p0_optional=auto,
-    )
+    stats.update(p0_attenuation=auto, p0_depth_limit=_AUTO_DEPTH_LIMIT if auto else 16.0)
     return stats
 
 
@@ -205,7 +199,7 @@ def fp64_fused_trial(
     admitted depth is also capped per layer count by ``_brem_cuda_p0.depth_cap``.
     ``p0_restrict`` tests read-only alias annotations independently of precision.
     Defaults match production geometry and score like ``fp64`` mode: the
-    ``auto`` default also enables ``p0_attenuation`` at depth 32 on CUDA.
+    ``auto`` default also enables ``p0_attenuation`` at depth 32.
     Shell-pair scoring stays on baseline.
     """
     if not 0 < p0_depth_limit <= 32:
@@ -741,7 +735,7 @@ def _score(xp, comp, staged, rows, photons, options, stats, q, *, dense_positive
             z = float(table.table.atomic_number)
             node_scale = _node_scale(xp, grid, z)
             plan = (
-                p0.prepare_element(xp, table, mu_by_layer, stats) if p0.active(xp, stats) else None
+                p0.prepare_element(xp, table, mu_by_layer, stats) if p0.enabled(stats) else None
             )
         for first in range(0, rows[0].size, stats["row_tile"]):
             stop = first + stats["row_tile"]
@@ -888,9 +882,9 @@ def _try_share_pair(batch, xp, comp, staged, covers, rows, photons, options, sta
             comp, staged, covers, rows=rows, photons=photons, options=options, xp=xp
         )
         if extra is not None:
-            from ._brem_cuda_p0 import active
+            from ._brem_cuda_p0 import enabled
 
-            if active(xp, stats):
+            if enabled(stats):
                 stats["p0_pair_baseline_calls"] += 1
             return _score_share_pair(
                 xp, comp, staged, extra, rows, photons, options, stats, batch.stats

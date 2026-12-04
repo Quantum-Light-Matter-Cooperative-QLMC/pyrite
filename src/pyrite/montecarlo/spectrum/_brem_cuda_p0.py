@@ -1,7 +1,8 @@
-"""CUDA-only precision-specialized BremsLib kernels.
+"""Precision-specialized fused BremsLib kernels (CUDA and HIP).
 
 The default ``PYRITE_BREM_FP64_FUSED=auto`` route dispatches the FP32
-attenuation kernel on CUDA (#1634); the other switches are benchmark trials.
+attenuation kernel on CUDA and ROCm (#1634); the other switches are benchmark
+trials.
 
 Keep kinematic decisions, bracket searches, physical units, DDCS
 interpolation and reductions in binary64; only eligible optical-depth operands
@@ -207,21 +208,12 @@ def enabled(stats):
     return bool(stats["p0_attenuation"] or stats["p0_inv_t"] or stats["p0_control"])
 
 
-def active(xp, stats):
-    """Whether this call runs P0; the production default skips it on HIP (#1634)."""
-    if not enabled(stats):
-        return False
-    return not (stats.get("p0_optional") and xp.cuda.runtime.is_hip)
-
-
 class _ElementPlan(NamedTuple):
     mu32: Any
 
 
 def prepare_element(xp, table, mu, stats):
     """Stage once per element per scorer invocation; never cache user arrays."""
-    if xp.cuda.runtime.is_hip:
-        raise ValueError("P0 precision trials are CUDA-only")
     mu32 = None
     if stats["p0_attenuation"] and mu.shape[0] <= 8:
         if _representable(xp, mu):
