@@ -226,6 +226,7 @@ def test_band_trailing_zero_nodes_are_skipped_bitwise(monkeypatch, table, tail):
             offsets = brem_band_jit.xp.asarray([0, values.size], dtype=np.uint32)
         return original(arguments, (values, offsets), row_electron, out, n_threads)
 
+    monkeypatch.setattr(brem_band_jit, "GROUPING", "ordered")  # CUDA default is atomic
     monkeypatch.setattr(brem_band_jit, "run_bremslib_band_kernel", lambda *a: launch(*a, full=True))
     reference = brem.mc_brem_spectrum(segments, grid, **kwargs)
     monkeypatch.setattr(
@@ -234,8 +235,8 @@ def test_band_trailing_zero_nodes_are_skipped_bitwise(monkeypatch, table, tail):
     candidate = brem.mc_brem_spectrum(segments, grid, **kwargs)
     assert set(ends) == {grid.size - tail}
     assert np.any(candidate)
-    # Row sums are bitwise equal; the FP64 per-primary atomics are unordered.
-    np.testing.assert_allclose(candidate, reference, rtol=1e-12, atol=0.0)
+    # Row sums are bitwise equal and the ordered route sums primaries in row order (#1621).
+    np.testing.assert_array_equal(candidate, reference)
 
 
 @pytest.mark.parametrize("plasma", [0.0, 2000.0])
@@ -281,15 +282,16 @@ def test_band_zero_transmission_cells_are_skipped_bitwise(monkeypatch, table, pl
         absorbed.append((int((tau > 110.0).sum()), int(tau.size)))
         return original(arguments, band_weights, row_electron, out, n_threads)
 
-    group_rows = brem_band_jit._group_rows
+    group_rows = brem_band_jit._group_rows_ordered
     row_sums = []
 
-    def grouped(grid_dim, block_dim, args):
-        row_sums.append(brem_band_jit.xp.asnumpy(args[0]).copy())
-        return group_rows(grid_dim, block_dim, args)
+    def grouped(row_sum, row_electron, out, n_bands):
+        row_sums.append(brem_band_jit.xp.asnumpy(row_sum).copy())
+        return group_rows(row_sum, row_electron, out, n_bands)
 
     monkeypatch.setattr(brem_band_jit, "run_bremslib_band_kernel", launch)
-    monkeypatch.setattr(brem_band_jit, "_group_rows", grouped)
+    monkeypatch.setattr(brem_band_jit, "_group_rows_ordered", grouped)
+    monkeypatch.setattr(brem_band_jit, "GROUPING", "ordered")  # CUDA default is atomic
     monkeypatch.setattr(brem_band_jit, "_EVALUATE_ABSORBED", True)
     reference = brem.mc_brem_spectrum(segments, grid, **kwargs)
     reference_rows, row_sums[:] = list(row_sums), []
@@ -297,8 +299,51 @@ def test_band_zero_transmission_cells_are_skipped_bitwise(monkeypatch, table, pl
     candidate = brem.mc_brem_spectrum(segments, grid, **kwargs)
     assert absorbed and all(0 < zero < cells for zero, cells in absorbed)
     assert np.all(np.isfinite(reference)) and np.any(reference)
-    # Row sums are bitwise equal; the FP64 per-primary atomics are unordered.
+    # Row sums are bitwise equal and the ordered route sums primaries in row order (#1621).
     assert len(row_sums) == len(reference_rows) > 0
     for rows, expected in zip(row_sums, reference_rows, strict=True):
         np.testing.assert_array_equal(rows, expected)
-    np.testing.assert_allclose(candidate, reference, rtol=1e-12, atol=0.0)
+    np.testing.assert_array_equal(candidate, reference)
+
+
+@pytest.mark.parametrize("n_bands", [1, 2])
+def test_band_row_grouping_routes(n_bands):
+    """Ordered grouping adds each bin's rows in row order, as ``np.bincount`` (#1621).
+
+    Unsorted primaries, an empty primary and an out-of-range id; the result
+    and ``out``'s prior contents are added once, bitwise as the host. The
+    atomic route (CUDA default) agrees to FP64 summation order.
+    """
+    if BACKEND.name not in CUPY_BACKENDS:
+        pytest.skip("JIT band grouping is GPU only")
+    from pyrite.montecarlo.spectrum import brem_band_jit
+
+    xp = brem_band_jit.xp
+    rng = np.random.default_rng(1621)
+    n_rows, n_primaries = 4099, 7
+    primary = rng.integers(0, n_primaries, n_rows)
+    primary[primary == 3] = 4
+    primary[17] = n_primaries  # dropped
+    row_sum = (rng.lognormal(0.0, 3.0, n_rows * n_bands) * 1e-3).astype(np.float32)
+    prior = rng.normal(size=(n_primaries, n_bands))
+    out = xp.asarray(prior)
+    brem_band_jit._group_rows_ordered(
+        xp.asarray(row_sum), xp.asarray(primary.astype(np.int64)), out, n_bands
+    )
+    index = primary[:, None] * n_bands + np.arange(n_bands)
+    totals = np.bincount(
+        index.ravel(), weights=row_sum.astype(np.float64), minlength=(n_primaries + 1) * n_bands
+    )
+    expected = prior + totals[: n_primaries * n_bands].reshape(n_primaries, n_bands)
+    np.testing.assert_array_equal(xp.asnumpy(out), expected)
+    assert np.all(expected[3] == prior[3])
+    atomic = xp.asarray(prior)
+    keep = primary < n_primaries
+    kept_sum = row_sum.reshape(n_rows, n_bands)[keep].ravel()
+    brem_band_jit._group_rows_atomic(
+        xp.asarray(kept_sum), xp.asarray(primary[keep].astype(np.int64)), atomic, n_bands
+    )
+    # Atomics add the same terms in scheduling order: FP64 summation order only.
+    np.testing.assert_allclose(xp.asnumpy(atomic), expected, rtol=1e-12, atol=1e-12)
+    route = "ordered" if xp.cuda.runtime.is_hip else "atomic"
+    assert brem_band_jit.grouping_route() == route

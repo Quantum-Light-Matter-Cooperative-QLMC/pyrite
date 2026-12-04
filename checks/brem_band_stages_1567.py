@@ -44,7 +44,7 @@ STAGES = (
         "pyrite.montecarlo.spectrum.brem_jit_kernel",
         "run_bremslib_brem_reduction_kernel",
     ),
-    ("group_rows", "pyrite.montecarlo.spectrum.brem_band_jit", "_group_rows"),
+    ("group_rows", "pyrite.montecarlo.spectrum.brem_band_jit", "_group_primary_rows"),
 )
 ABSORBED = (1e-3, 1e-6)
 CENSUS_CHUNK = 16384

@@ -1,7 +1,9 @@
 """CuPy JIT (CUDA/ROCm) per-primary band scoring, without segment × photon matrices.
 
 Cell physics and per-row photon quadrature use FP32; original-ID primary
-accumulation uses FP64. Reduction order differs from the portable FP32 GEMV.
+accumulation uses FP64, in row order on ROCm (reruns replay bitwise) and by
+atomics on CUDA (:func:`grouping_route`, #1621). Reduction order differs
+from the portable FP32 GEMV.
 Memory is linear in escaped rows plus staged EEDL panels and layer paths.
 """
 
@@ -217,8 +219,26 @@ def _band_kernel(dtype, evaluate_absorbed=False):
     return jit.rawkernel()(template)
 
 
+# Primary grouping route by vendor (#1621, qlmc jobs 17384/17385, FP32 Au
+# brem_band warm medians): on an RTX 5080 FP64 atomics take 0.127 s and the
+# ordered route 0.179 s; on a Radeon 8060S (gfx1151, no native global FP64
+# atomic add) atomics take 2.07 s and the ordered route 0.295 s. CUDA keeps the
+# atomics, so its output and timing are unchanged and its band values vary by
+# FP64 summation order between reruns; ROCm sums in row order and replays
+# bitwise. Private A/B override: ``"atomic"``, ``"ordered"`` or ``None``.
+GROUPING = None
+
+
+def grouping_route():
+    """``"ordered"`` on ROCm/HIP, ``"atomic"`` on CUDA, unless :data:`GROUPING` is set."""
+    if GROUPING is not None:
+        return GROUPING
+    return "ordered" if xp.cuda.runtime.is_hip else "atomic"
+
+
 @jit.rawkernel()
 def _group_rows(row_sum, row_electron, out, n_rows, n_bands):
+    """Unordered FP64 atomic grouping, the CUDA route (:func:`grouping_route`)."""
     cell = jit.blockIdx.x * jit.blockDim.x + jit.threadIdx.x
     if cell < n_rows * n_bands:
         row = cell // n_bands
@@ -226,11 +246,53 @@ def _group_rows(row_sum, row_electron, out, n_rows, n_bands):
         jit.atomic_add(out, row_electron[row] * n_bands + band, row_sum[cell])
 
 
+def _group_rows_atomic(row_sum, row_electron, out, n_bands):
+    """Add ``(row, band)`` sums into ``out[primary, band]`` with FP64 atomics."""
+    n_rows = int(row_electron.size)
+    # Match the atomic value type to the output (atomicAdd overload).
+    values = row_sum.astype(out.dtype, copy=False)
+    cells = n_rows * n_bands
+    _group_rows(
+        ((cells + 255) // 256,),
+        (256,),
+        (values, row_electron, out.reshape(-1), np.uint32(n_rows), np.uint32(n_bands)),
+    )
+    return out
+
+
+def _group_rows_ordered(row_sum, row_electron, out, n_bands):
+    """Add ``(row, band)`` sums into ``out[primary, band]`` in row order (#1621).
+
+    :func:`.ordered_bincount` sums each (primary, band) bin's rows in input
+    order from ``0.0``, so the result does not depend on scheduling and every
+    rerun is bitwise identical; the per-call totals are then added to ``out``
+    once.
+    """
+    from ._ordered_bincount import ordered_bincount
+
+    n_rows = int(row_electron.size)
+    bins = int(out.size)
+    index = row_electron.astype(xp.int64, copy=False)[:, None] * n_bands + xp.arange(
+        n_bands, dtype=xp.int64
+    )
+    totals = ordered_bincount(index.reshape(-1), row_sum[: n_rows * n_bands], minlength=bins)
+    flat = out.reshape(-1)
+    flat += totals[:bins].astype(out.dtype, copy=False)
+    return out
+
+
+def _group_primary_rows(row_sum, row_electron, out, n_bands):
+    """Group ``(row, band)`` sums into ``out[primary, band]`` by :func:`grouping_route`."""
+    group = _group_rows_ordered if grouping_route() == "ordered" else _group_rows_atomic
+    return group(row_sum, row_electron, out, n_bands)
+
+
 def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threads):
     """Reduce rows to original primary IDs, including histories with no rows.
 
     ``arguments`` has the spectrum kernel's array/scalar layout. Production
-    photon quadrature is FP32 and original-ID primary atomics are FP64.
+    photon quadrature is FP32 and original-ID primary sums are FP64, grouped
+    by the vendor's route (:func:`grouping_route`).
     Private benchmark overrides select other scoring buffers; trajectory
     fields and CXR never change.
     """
@@ -248,12 +310,4 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
         args,
         shared_mem=n_threads * np.dtype(ROW_ACCUMULATION_DTYPE).itemsize,
     )
-    # Match the atomic value type to the output (atomicAdd overload).
-    values = row_sum.astype(out.dtype, copy=False)
-    cells = n_rows * n_bands
-    _group_rows(
-        ((cells + 255) // 256,),
-        (256,),
-        (values, row_electron, out.reshape(-1), np.uint32(n_rows), np.uint32(n_bands)),
-    )
-    return out
+    return _group_primary_rows(row_sum, row_electron, out, n_bands)
