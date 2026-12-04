@@ -73,7 +73,7 @@ def vector_sin(x):  # pragma: no cover - numba
     return -s if (q & 2) else s
 
 
-# ---- math="fast" (#1469) -------------------------------------------------------
+# ---- fused sinc^2 (#1469; default since #1446) -----------------------------------
 # pi in three 33-bit parts (twice the pi/2 parts above, an exact doubling): with
 # |n| < 2**15 for |y| < VECTOR_SIN_LIMIT, n * _PI_1 and n * _PI_2 are exact.
 _PI_1 = 2.0 * _PIO2_1
@@ -97,7 +97,10 @@ _U9, _U8, _U7, _U6, _U5, _U4, _U3, _U2, _U1 = (
 
 @njit(inline="always", cache=True)
 def sinc2_fast(y):  # pragma: no cover - numba
-    """``(sin(y) / y)**2`` for ``0 < |y| < VECTOR_SIN_LIMIT``; ``math="fast"`` only.
+    """``(sin(y) / y)**2`` for ``0 < |y| < VECTOR_SIN_LIMIT``.
+
+    The CPU node-window reducer uses it in both math modes (#1446):
+    ``reproducible`` compiles it without fastmath, ``fast`` with contraction.
 
     Reduces ``y`` by ``pi`` (not ``pi/2``) with a three-part Cody-Waite step
     and evaluates one degree-19 polynomial; the quadrant sign drops out of the

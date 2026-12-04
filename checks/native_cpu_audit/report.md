@@ -55,6 +55,24 @@ bypassing the runner cache); #1435/#1281 fixed it. The first thin30 call
   shows the same sensitivity (39 s serial vs 188 s through a one-thread
   worker, #1422), while HOPG crystal300 1x4 is slower than 1x1: workload
   dependent.
+- **Fixed-grid rebaseline (#1446, jobs 17378 and 17379).** Pinned main
+  `f2e5e7c9865c` and the exact CPU CXR bracket-search candidate
+  `875f14744aed` ran in reproducible FP64 on an AMD Ryzen AI Max+ 395.
+  Each allocation used four logical CPUs on two cores and single-thread BLAS/OpenMP.
+  At one Numba thread, the median of three warm complete-case repeats
+  went from 7.805 s to 6.388 s for Cu (18.2%) and from 30.393 s to
+  25.786 s for MoS₂/Si (15.2%). At four threads, Cu went from
+  6.071 s to 4.692 s (22.7%) and MoS₂/Si went from 24.608 s to
+  20.246 s (17.7%). All audited arrays matched bitwise across revisions
+  and thread counts. Replaying the baseline's captured inputs at 1 and 4
+  threads took 2.809 and 1.122 s for Cu and 9.333 and 3.737 s for MoS₂/Si.
+  Every window used vector sine. The two captures had zero direct-tail bins
+  and no scored reflections outside the selected shells. The largest of the
+  fixed chunks was within 1.9% of its call's mean window-bin count.
+  The bucket table seeds exact left-insertion comparisons on the host.
+  Baseline bracket searches took 1.50–1.53 s for Cu and 4.63–4.68 s for
+  MoS₂/Si in separate instrumented runs.
+  [Issue #1446](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1446)
 - **Other routes (16 histories, 55 segments; routes, not rankings).**
   Bin-mean 0.757 s (host Fourier fixed cost 0.52 s), coherent 0.037 s,
   coherent at 19 001 nodes 0.589 s (15958). Standalone scorers: photon

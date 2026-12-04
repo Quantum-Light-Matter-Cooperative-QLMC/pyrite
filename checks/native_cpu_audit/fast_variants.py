@@ -2,13 +2,10 @@
 
 Nothing here is used by production. Every sine variant uses only IEEE
 add/multiply/convert and no fastmath, so it vectorizes and gives the same bits
-on every host. Reducer variants are _sincsq_window_reduce rebuilt from the
-production source with only the named text edits, so a speed or accuracy
+on every host. Reducer variants are the frozen #1459 _sincsq_window_reduce source
+with only the named text edits, so a speed or accuracy
 difference is attributable to that edit alone.
 """
-
-import inspect
-import textwrap
 
 import numpy as np
 from numba import njit
@@ -80,10 +77,65 @@ def sin_pi_u35_2p(x):  # pragma: no cover - numba
 SINES = {"vector_sin": vector_sin, "sin_pi_u35": sin_pi_u35, "sin_pi_u35_2p": sin_pi_u35_2p}
 
 
-SRC = textwrap.dedent(inspect.getsource(nw._sincsq_window_reduce.py_func))
-SRC = SRC[SRC.index("def ") :]
+# The #1459 reproducible kernel (``vector_sin`` on the /pi, *pi argument), frozen
+# here when #1446 moved production to strict ``sinc2_fast``. Arms stay
+# comparable with the recorded #1469 results; "prod" is this historical kernel.
+SRC = """def _sincsq_window_reduce(  # pragma: no cover - numba
+    E_r, a_width, weights, E_grid, node, lo, hi, mode, mu, step, bounds, out
+):
+    # Zero-based loops over window slices: a loop starting at ``lo[j]`` keeps
+    # Numba's negative-index wraparound check, which blocks LLVM vectorization
+    # (#1459). ``vector_sin`` replaces the scalar libm call so the sinc^2 loop
+    # vectorizes; windows reaching ``VECTOR_SIN_LIMIT`` keep ``np.sin``.
+    n_l = E_r.shape[0]
+    n_E = E_grid.shape[0]
+    for c in prange(bounds.shape[0] - 1):
+        buf = np.empty(n_E)
+        for j in range(bounds[c], bounds[c + 1]):
+            if j >= n_l or mode[j] == 2:
+                continue
+            lo_j, hi_j, nd = lo[j], hi[j], node[j]
+            m2, m3, m4 = mu[0, j], mu[1, j], mu[2, j]
+            if hi_j >= lo_j:
+                aj, ej = a_width[j], E_r[j]
+                Es = E_grid[lo_j : hi_j + 1]
+                b = buf[: hi_j - lo_j + 1]
+                if abs(aj) * max(abs(Es[0] - ej), abs(Es[-1] - ej)) < VECTOR_SIN_LIMIT:
+                    for i in range(Es.shape[0]):
+                        x = aj * (Es[i] - ej) / np.pi
+                        if x == 0.0:
+                            x = 1.0e-20
+                        y = np.pi * x
+                        s = vector_sin(y) / y
+                        b[i] = s * s
+                else:
+                    for i in range(Es.shape[0]):
+                        x = aj * (Es[i] - ej) / np.pi
+                        if x == 0.0:
+                            x = 1.0e-20
+                        y = np.pi * x
+                        s = np.sin(y) / y
+                        b[i] = s * s
+                if mode[j] == 0:
+                    for i in range(Es.shape[0]):
+                        b[i] += _tail_correction(lo_j + i, nd, step, 0, m2, m3, m4, n_E)
+                for t in range(weights.shape[0]):
+                    wt = weights[t, j]
+                    o = out[c, t, lo_j : hi_j + 1]
+                    for i in range(Es.shape[0]):
+                        o[i] += wt * b[i]
+            if mode[j] == 1:
+                for e in range(0, min(lo_j, n_E)):
+                    v = _tail_value(m2, m3, m4, (e - nd) * step)
+                    for t in range(weights.shape[0]):
+                        out[c, t, e] += weights[t, j] * v
+                for e in range(max(hi_j + 1, 0), n_E):
+                    v = _tail_value(m2, m3, m4, (e - nd) * step)
+                    for t in range(weights.shape[0]):
+                        out[c, t, e] += weights[t, j] * v
+"""
 SIN_LINE = "s = vector_sin(y) / y\n                        b[i] = s * s"
-assert SIN_LINE in SRC, "production kernel changed; update the variant edits"
+assert SIN_LINE in SRC
 ARG_LINES = "x = aj * (Es[i] - ej) / np.pi\n                        if x == 0.0:\n                            x = 1.0e-20\n                        y = np.pi * x\n                        s = vector_sin(y)"
 assert ARG_LINES in SRC
 
@@ -108,7 +160,7 @@ def sinc2_pi(y):  # pragma: no cover - numba
 
 
 EDITS = {
-    # reproducible production source (re-jitted, to separate the flags from the cache)
+    # the frozen #1459 reproducible kernel (pre-#1446 production)
     "prod": [],
     # cheaper sine, same argument
     "u35": [("vector_sin(y)", "sin_pi_u35(y)")],
@@ -130,7 +182,7 @@ def build_reducer(edit, fastmath=False):
         assert old in src, (edit, old)
         src = src.replace(old, new)
     ns = dict(vars(nw))
-    ns.update(sin_pi_u35=sin_pi_u35, sinc2_pi=sinc2_pi, np=np)
+    ns.update(sin_pi_u35=sin_pi_u35, sinc2_pi=sinc2_pi, vector_sin=vector_sin, np=np)
     exec(compile(src, f"<reducer-{edit}>", "exec"), ns)
     return njit(parallel=True, fastmath=fastmath)(ns["_sincsq_window_reduce"])
 

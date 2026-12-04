@@ -547,6 +547,19 @@ generation-dependent `case_content_key` and `parameter_sha256` hashes in
 `resolved.json` and `channeling.json`. Every recorded output keeps its
 expectation within its tolerance.
 
+## Strict fused windowed sinc² (#1446)
+
+The CPU support-windowed sinc² reduction under `reproducible` evaluates
+`sinc2_fast` (π reduction, one polynomial, ≤ 6.6 ulp of `sinc²`) on the direct
+argument `a(E - E_r)`, compiled without fastmath, instead of `vector_sin` on
+the `/π`, `·π` argument. Bits remain host and thread independent; outputs move
+by about 3e-16 of the peak. `CXR_ESCAPE_MODEL` advances to
+`/fp64-spectrum-sum-v3`. Re-pinned with `pyrite-dev test-suite identity-pins
+--update-pins`: the generation-dependent `case_content_key` and
+`parameter_sha256` hashes in `resolved.json`, `channeling.json` and
+`identity-pins.json`. Every recorded output keeps its expectation within its
+tolerance.
+
 ## Device line-axis sizing (#1275)
 
 `LINE_BANDWIDTH_DEFAULT_MODEL=resonance-population-default-v2` and
