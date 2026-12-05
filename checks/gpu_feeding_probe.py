@@ -1,0 +1,446 @@
+"""Attribute ordered waits and stop-budget overlap on the real GPU feeders."""
+
+import argparse
+import concurrent.futures as futures
+import hashlib
+import json
+import os
+import runpy
+from collections import defaultdict
+from contextlib import ExitStack, contextmanager, nullcontext
+from pathlib import Path
+from time import perf_counter_ns, sleep
+from unittest.mock import patch
+
+from checks.thread_pipeline_integration import _digest, _environment, _warm_process_pool
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def _transport(worker, case, args, kwargs, delay):
+    from pyrite.montecarlo.runner._thread_transport import thread_payload_bytes
+
+    start = perf_counter_ns()
+    if delay:
+        sleep(delay)
+    payload = worker(case, *args, **kwargs)
+    return payload, start, perf_counter_ns(), thread_payload_bytes(payload)
+
+
+class _ProcessResult:
+    def __init__(self, future, events, index):
+        self.future = future
+        self.events = events
+        self.index = index
+
+    def result(self):
+        self.events(self.index, "wait")
+        payload, start, end, size = self.future.result()
+        self.events(self.index, "bytes", size)
+        self.events(self.index, "consume")
+        self.events(self.index, "start", start)
+        self.events(self.index, "worker_end", end)
+        return payload
+
+
+class Trace:
+    def __init__(self, cp, nvtx, delay):
+        self.cp = cp
+        self.nvtx = nvtx
+        self.delay = delay
+        self.events = defaultdict(dict)
+        self.admission = []
+
+    def event(self, index, name, timestamp=None):
+        self.events[index][name] = perf_counter_ns() if timestamp is None else timestamp
+
+    @contextmanager
+    def span(self, name):
+        if self.nvtx:
+            self.cp.cuda.nvtx.RangePush(name)
+        try:
+            yield
+        finally:
+            if self.nvtx:
+                self.cp.cuda.nvtx.RangePop()
+
+    def anchor(self):
+        if self.nvtx:
+            with self.span(f"feed.clock.{perf_counter_ns()}"):
+                pass
+
+    def score(self, index, call):
+        self.event(index, "score_start")
+        try:
+            with self.span(f"feed.score.{index}"):
+                return call()
+        finally:
+            self.event(index, "score_end")
+
+    def process(self, scope):
+        from pyrite.montecarlo.runner import scheduling
+
+        spectrum = scheduling._CaseRun._pipeline_spectrum
+
+        def submit(run, executor, index):
+            case = run.cases[index]
+            self.event(index, "submit")
+            future = executor.submit(
+                _transport,
+                scheduling._pool_worker(case, transport=True),
+                case,
+                run.timing_args,
+                run.capture_kw,
+                self.delay if index == 0 else 0,
+            )
+
+            def ready(done):
+                if not done.cancelled() and done.exception() is None:
+                    self.event(index, "ready")
+
+            future.add_done_callback(ready)
+            return _ProcessResult(future, self.event, index)
+
+        def score(run, index, payload, learned):
+            return self.score(index, lambda: spectrum(run, index, payload, learned))
+
+        scope.enter_context(patch.object(scheduling._CaseRun, "_submit_transport", submit))
+        scope.enter_context(patch.object(scheduling._CaseRun, "_pipeline_spectrum", score))
+
+    def thread(self, scope):
+        from pyrite.montecarlo.runner import _thread_feed
+        from pyrite.montecarlo.runner._thread_transport import thread_payload_bytes
+
+        feed = _thread_feed._ThreadFeed
+        run_slot = _thread_feed._Slot.run
+        consume = feed.consume
+        score_slot = feed.score_slot
+        reserve = _thread_feed.HostReservationLedger.reserve
+
+        def run(slot, gate, task):
+            def timed_task():
+                self.event(slot.index, "start")
+                if slot.index == 0 and self.delay:
+                    sleep(self.delay)
+                handoff = task()
+                self.event(slot.index, "worker_end")
+                self.event(slot.index, "bytes", thread_payload_bytes(handoff.pending._payload))
+                return handoff
+
+            try:
+                return run_slot(slot, gate, timed_task)
+            finally:
+                if slot.started and slot.error is None:
+                    self.event(slot.index, "ready")
+
+        def take(pipeline, slot):
+            self.event(slot.index, "wait")
+            return consume(pipeline, slot)
+
+        def score(pipeline, slot):
+            self.event(slot.index, "consume")
+            return self.score(slot.index, lambda: score_slot(pipeline, slot))
+
+        def admit(ledger, size, label):
+            index = int(label.rsplit(" ", 1)[-1])
+            start = perf_counter_ns()
+            try:
+                reservation = reserve(ledger, size, label)
+            except _thread_feed.HostMemoryResourceError:
+                self.admission.append([index, start, perf_counter_ns()])
+                raise
+            self.event(index, "submit")
+            return reservation
+
+        scope.enter_context(patch.object(_thread_feed._Slot, "run", run))
+        scope.enter_context(patch.object(feed, "consume", take))
+        scope.enter_context(patch.object(feed, "score_slot", score))
+        scope.enter_context(patch.object(_thread_feed.HostReservationLedger, "reserve", admit))
+
+
+def _wait_attribution(events):
+    """Partition scorer-head waits by readiness and running producer state."""
+    elapsed = defaultdict(int)
+    peak_ready = 0
+    peak_resident = 0
+    for index, head in events.items():
+        if "consume" not in head:
+            continue
+        wait, consume = head["wait"], head["consume"]
+        order_start = max(wait, min(consume, head.get("ready", consume)))
+        elapsed["head_wakeup"] += consume - order_start
+        for start, end in zip(
+            edges := sorted(
+                {
+                    wait,
+                    max(wait, order_start),
+                    *(
+                        row[key]
+                        for row in events.values()
+                        for key in ("ready", "consume", "start", "worker_end")
+                        if key in row and wait < row[key] < order_start
+                    ),
+                }
+            ),
+            edges[1:],
+            strict=False,
+        ):
+            ready = [
+                row
+                for other, row in events.items()
+                if other > index and row.get("ready", end) <= start < row.get("consume", end)
+            ]
+            if ready:
+                elapsed["later_ready"] += end - start
+            elif any(
+                row.get("start", end) <= start < row.get("worker_end", end)
+                for row in events.values()
+            ):
+                elapsed["producer_running"] += end - start
+            else:
+                elapsed["no_ready_no_running"] += end - start
+    for time in (row["ready"] for row in events.values() if "ready" in row):
+        ready = [
+            row
+            for row in events.values()
+            if row.get("ready", time + 1) <= time < row.get("consume", time + 1)
+        ]
+        peak_ready = max(peak_ready, len(ready))
+        peak_resident = max(peak_resident, sum(row.get("bytes", 0) for row in ready))
+    overlap = 0
+    worker_intervals = [
+        (row["start"], row["worker_end"]) for row in events.values() if "worker_end" in row
+    ]
+    for row in events.values():
+        if "score_end" not in row:
+            continue
+        begin, end = row["score_start"], row["score_end"]
+        intervals = sorted((max(begin, a), min(end, b)) for a, b in worker_intervals)
+        covered = begin
+        for a, b in intervals:
+            if b > max(a, covered):
+                overlap += b - max(a, covered)
+                covered = b
+    return {
+        "wait_ns": dict(elapsed),
+        "peak_ready": peak_ready,
+        "peak_ready_bytes": peak_resident,
+        "scorer_transport_overlap_ns": overlap,
+    }
+
+
+def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False):
+    from pyrite.montecarlo import runner
+    from pyrite.montecarlo.runner import _thread_pipeline
+
+    trace = Trace(cp, args.nvtx, args.delay) if args.trace else None
+    outcomes = []
+    publications = []
+    delivered = []
+    reports = []
+    first_stop = None
+    start = perf_counter_ns()
+    expiry = None if deadline is None else start + int(deadline * 1e9)
+
+    def stop():
+        nonlocal first_stop
+        now = perf_counter_ns()
+        expired = expiry is not None and now >= expiry
+        if expired and first_stop is None:
+            first_stop = now
+        return expired
+
+    def callback(index, case, output):
+        publications.append(perf_counter_ns())
+        delivered.append(index)
+        # Digest verification has its own pass so hash work cannot change stop positions.
+        if arm.startswith("verify"):
+            outcomes.append(_digest(output))
+
+    options = dict(
+        workers=2,
+        depth=4,
+        callback=callback,
+        should_stop=None if arm == "open" else stop,
+    )
+    if arm == "verify":
+        options["should_stop"] = None
+    error = None
+    try:
+        with ExitStack() as scope:
+            if trace is not None:
+                if args.route == "process":
+                    trace.process(scope)
+                else:
+                    feed = _thread_pipeline.run_thread_feed
+
+                    def observe_feed(ledger, task_bytes, **options):
+                        if len(task_bytes) == 1:
+                            return feed(ledger, task_bytes, **options)
+                        with ExitStack() as patches:
+                            trace.thread(patches)
+                            return feed(ledger, task_bytes, **options)
+
+                    scope.enter_context(
+                        patch.object(_thread_pipeline, "run_thread_feed", observe_feed)
+                    )
+                trace.anchor()
+                scope.enter_context(trace.span(f"feed.batch.{arm}"))
+            if args.route == "process":
+                plan = runner.runtime_plan(cases, 2, engine="gpu")
+                if plan["engine"] != "gpu-pipeline" or plan["effective_workers"] != 2:
+                    raise RuntimeError(f"process topology refused: {plan}")
+                reports.append(plan)
+            cp.cuda.Device().synchronize()
+            start = perf_counter_ns()
+            expiry = None if deadline is None else start + int(deadline * 1e9)
+            if args.route == "private":
+                reports.append(
+                    _thread_pipeline.run_thread_pipeline_qualification(
+                        cases,
+                        **options,
+                        expected_backend=args.backend,
+                        budget=_thread_pipeline.ThreadPipelineBudget(1536 << 20, 2048 << 20),
+                    )
+                )
+            else:
+                if warm_pool is not None and not cold:
+                    scope.enter_context(
+                        patch.object(
+                            futures, "ProcessPoolExecutor", return_value=nullcontext(warm_pool)
+                        )
+                    )
+                runner.run_cases(
+                    cases,
+                    max_workers=2,
+                    engine="gpu",
+                    progress=False,
+                    keep_results=False,
+                    on_runtime=reports.append,
+                    gpu_transport_executor="thread" if args.route == "public" else "process",
+                    callback=callback,
+                    should_stop=options["should_stop"],
+                )
+            cp.cuda.Device().synchronize()
+    except Exception as exc:
+        import traceback
+
+        error = f"{type(exc).__name__}: {exc}"
+        traceback.print_exc()
+    end = perf_counter_ns()
+    if delivered != list(range(len(delivered))):
+        raise RuntimeError(f"out-of-order delivery: {delivered}")
+    result = dict(
+        arm=arm,
+        cold=cold,
+        deadline_s=deadline,
+        wall_ns=end - start,
+        start_ns=start,
+        first_stop_ns=first_stop,
+        expiry_ns=expiry,
+        delivered=delivered,
+        published_ns=publications,
+        error=error,
+        reports=reports,
+        digests=outcomes,
+    )
+    if trace is not None:
+        result.update(events=dict(trace.events), admission_refusals=trace.admission)
+        if not error:
+            result.update(_wait_attribution(trace.events))
+    return result
+
+
+def main():
+    from dataclasses import asdict, is_dataclass
+
+    from pyrite.montecarlo.runner._thread_pipeline import _validate_device
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("route", choices=("process", "public", "private"))
+    parser.add_argument("--backend", choices=("cuda", "rocm"), required=True)
+    parser.add_argument("--histories", type=int, nargs="+", required=True)
+    parser.add_argument("--cases", type=int, default=6)
+    parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--trace", action="store_true")
+    parser.add_argument("--nvtx", action="store_true")
+    parser.add_argument("--delay", type=float, default=0)
+    parser.add_argument("--output", type=Path, required=True)
+    args = parser.parse_args()
+    if args.cases < 3 or args.repeats < 1 or min(args.histories) < 1:
+        parser.error("require at least three cases and positive histories and repeats")
+    if args.delay < 0 or ((args.delay or args.nvtx) and not args.trace):
+        parser.error("injected delay and NVTX require a trace pass")
+    build = runpy.run_path(str(ROOT / "checks/streamed_scoring_memory.py"))["_case"]
+    cases = [
+        build(
+            "hopg",
+            args.histories[i % len(args.histories)],
+            30,
+            1e4,
+            i,
+            point_spot=True,
+            fixed_reflections=True,
+        )
+        for i in range(args.cases)
+    ]
+    device = _validate_device(args.backend)
+    provenance = _environment(args.backend)
+    provenance.update(
+        lock_sha256=hashlib.sha256((ROOT / "pixi.lock").read_bytes()).hexdigest(),
+        catalog=os.environ.get("PYRITE_CATALOG"),
+        slurm_job=os.environ.get("SLURM_JOB_ID"),
+        node=os.uname().nodename,
+    )
+    report = dict(args=vars(args), provenance=provenance, samples=[])
+
+    def record(sample):
+        report["samples"].append(sample)
+        args.output.write_text(
+            json.dumps(
+                report,
+                indent=2,
+                default=lambda value: asdict(value) if is_dataclass(value) else str(value),
+            )
+            + "\n"
+        )
+        print(
+            sample["arm"],
+            sample["cold"],
+            sample["wall_ns"] / 1e9,
+            len(sample["delivered"]),
+            sample["error"],
+            flush=True,
+        )
+        return sample
+
+    record(_run(cases, args, "open", None, device.cp, cold=True))
+    with ExitStack() as scope:
+        warm_pool = None
+        if args.route == "process":
+            warm_pool = _warm_process_pool(scope, dict(cases[0], Ne=64, Ne_brem=64), 2)
+        warm = record(_run(cases, args, "open", warm_pool, device.cp))
+        if warm["error"]:
+            return
+        for repeat in range(args.repeats):
+            arms = ("open", "bounded") if repeat % 2 == 0 else ("bounded", "open")
+            for arm in arms:
+                record(_run(cases, args, arm, warm_pool, device.cp))
+        if not args.trace:
+            for fraction in (0.0, 0.25, 0.6, 1.1):
+                record(
+                    _run(
+                        cases,
+                        args,
+                        "deadline",
+                        warm_pool,
+                        device.cp,
+                        fraction * warm["wall_ns"] / 1e9,
+                    )
+                )
+            record(_run(cases, args, "verify", warm_pool, device.cp))
+            record(_run(cases, args, "verify-bounded", warm_pool, device.cp))
+
+
+if __name__ == "__main__":
+    main()
