@@ -900,7 +900,8 @@ def frozen(args):
         environment=environment(),
         capture_environment=capture.get("environment"),
         repeats=args.repeats,
-        protocol="cold call, one warm-up per arm, then alternating synchronized repeats",
+        protocol="cold call per arm, then alternating synchronized warm repeats (pool kept); "
+        "separate empty-pool memory pass per arm",
     )
     arms = _arms(capture)
     report["arms"] = arms
@@ -916,16 +917,20 @@ def frozen(args):
     stages = []
     for repeat in range(args.repeats):
         for arm in arms if repeat % 2 == 0 else arms[::-1]:
-            pool_reset()
+            # The warm pool is kept, as in production; memory is a separate pass.
             sync()
             start = time.perf_counter()
             value = np.asarray(to_host(calls[arm]()))
             sync()
             times[arm].append(time.perf_counter() - start)
-            peaks[arm] = max(peaks.get(arm, 0), pool_bytes() or 0)
             rerun[arm] = rerun.get(arm, True) and bool(np.array_equal(value, results[arm]))
             if arm == "staged":
                 stages.append(dict(capture["clock"].totals))
+    for arm in arms:  # pool high-water of one call from an empty pool
+        pool_reset()
+        calls[arm]()
+        sync()
+        peaks[arm] = pool_bytes() or 0
     report["cold_s"] = cold
     report["warm_s"] = {arm: summary_stats(v) for arm, v in times.items()}
     report["pool_high_water_bytes"] = peaks if pool_bytes() is not None else None
