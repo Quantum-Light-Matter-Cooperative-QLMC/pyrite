@@ -2,12 +2,15 @@
 
 import argparse
 import json
+import os
 import resource
 import runpy
+import select
 import sys
 import warnings
 from collections import defaultdict
-from contextlib import contextmanager, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
+from functools import partial
 from pathlib import Path
 from time import perf_counter
 from unittest.mock import patch
@@ -200,6 +203,31 @@ def report_progress(transport_only):
         runner._TRANSPORT_PROGRESS.reset(transport_token)
 
 
+@contextmanager
+def perf_window(paths):
+    """Gate perf stat around one warm transport call using acknowledged commands."""
+    control_path, ack_path = paths
+    with ExitStack() as close:
+        control = os.open(control_path, os.O_WRONLY | os.O_NONBLOCK)
+        close.callback(os.close, control)
+        ack = os.open(ack_path, os.O_RDONLY | os.O_NONBLOCK)
+        close.callback(os.close, ack)
+
+        def command(action):
+            os.write(control, action.encode("ascii") + b"\n")
+            if (
+                not select.select([ack], [], [], 5.0)[0]
+                or os.read(ack, 16).rstrip(b"\0") != b"ack\n"
+            ):
+                raise RuntimeError(f"perf did not acknowledge {action}")
+
+        command("enable")
+        try:
+            yield
+        finally:
+            command("disable")
+
+
 def measure(
     case,
     numerics,
@@ -210,6 +238,7 @@ def measure(
     *,
     progress=False,
     transport_only=False,
+    perf_control=None,
 ):
     probe = TransportProbe(digest)
     original = runner._transport_case
@@ -230,9 +259,10 @@ def measure(
             report_progress(transport_only) if progress else nullcontext(),
         ):
             run = runner._transport_case if transport_only else runner.run_case
-            started = perf_counter()
-            result = run(case, record_timing=True, transport_core=core)
-            elapsed = perf_counter() - started
+            with perf_window(perf_control) if perf_control else nullcontext():
+                started = perf_counter()
+                result = run(case, record_timing=True, transport_core=core)
+                elapsed = perf_counter() - started
     if keep is not None:
         keep.append({k: v for k, v in result.items() if isinstance(v, np.ndarray) and v.size < 1e6})
     arrays = result["segs"] if transport_only else result
@@ -262,6 +292,13 @@ def main():
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--warm-only", action="store_true")
     parser.add_argument("--transport-only", action="store_true", help="skip spectrum scoring")
+    parser.add_argument(
+        "--perf-control",
+        nargs=2,
+        type=Path,
+        metavar=("CONTROL", "ACK"),
+        help="gate perf stat via FIFOs during warm CPU transport",
+    )
     parser.add_argument(
         "--arm",
         choices=("lockstep", "per-electron", "fp64", "mixed"),
@@ -297,6 +334,16 @@ def main():
     ]
     if not arms:
         parser.error(f"--arm {args.arm} is unavailable on {BACKEND.name}")
+    if args.perf_control and (
+        BACKEND.name != "cpu"
+        or not args.transport_only
+        or len(arms) != 1
+        or len(args.modes) != 1
+        or args.repeats < 1
+    ):
+        parser.error(
+            "--perf-control requires one CPU transport-only arm and at least one warm repeat"
+        )
     arrays = {}
     records = []
     report = {
@@ -307,6 +354,7 @@ def main():
         "schedules": args.schedules,
         "progress": args.progress,
         "transport_only": args.transport_only,
+        "perf_scope": "warm CPU transport only" if args.perf_control else None,
         "records": records,
     }
 
@@ -349,7 +397,15 @@ def main():
                 label = f"{mode}/{core}/{record['precision']}/{record['schedule']}"
                 kept = arrays.setdefault(label, []) if args.save_arrays else None
 
-                def run(diagnostic=False, case=case, numerics=numerics, core=core, kept=kept):
+                def run(
+                    diagnostic=False,
+                    *,
+                    warm=False,
+                    case=case,
+                    numerics=numerics,
+                    core=core,
+                    kept=kept,
+                ):
                     return measure(
                         case,
                         numerics,
@@ -359,6 +415,7 @@ def main():
                         None if diagnostic else kept,
                         progress=args.progress,
                         transport_only=args.transport_only,
+                        perf_control=args.perf_control if warm else None,
                     )
 
                 if args.progress:
@@ -376,7 +433,7 @@ def main():
                         file=sys.stderr,
                         flush=True,
                     )
-                if "failure" not in record and attempt(record, "sample", run):
+                if "failure" not in record and attempt(record, "sample", partial(run, warm=True)):
                     record["warm"].append(record.pop("sample"))
                     if args.progress:
                         seconds = record["warm"][-1]["wall_s"]
@@ -394,6 +451,8 @@ def main():
                         )
                     attempt(record, "diagnostic_call", lambda run=run: run(True))
                 save()
+    if args.perf_control and len(records[0]["warm"]) != args.repeats:
+        sys.exit("Incomplete warm transport counter run; see the report.")
     if not any(record["warm"] for record in records):
         sys.exit("All transport arms failed; see the report.")
 
