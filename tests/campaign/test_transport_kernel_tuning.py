@@ -147,16 +147,16 @@ def test_transport_case_receives_the_scheduled_config(monkeypatch):
 def test_simulate_applies_kernel_tuning_around_run_case(monkeypatch):
     seen = []
 
-    def fake_run_case(case, transport_core="auto"):
-        seen.append((_TRANSPORT_TUNING.get(), transport_core))
+    def fake_run_case(case, transport_core="auto", keep_segments_on_device=False):
+        seen.append((_TRANSPORT_TUNING.get(), transport_core, keep_segments_on_device))
         raise _Stop
 
     monkeypatch.setattr(api, "run_case", fake_run_case)
     scene = _scene(pr.Numerics(execution=_tuned(core="cuda")))
     with pytest.raises(_Stop):
         pr.simulate(scene.beam, scene.target, scene.detector, numerics=scene.numerics)
-    ((config, core),) = seen
-    assert core == "cuda"
+    ((config, core, resident),) = seen
+    assert core == "cuda" and resident  # #1704: CUDA rows stay on the device
     assert (config.schedule, config.continuation.rows_per_round) == ("continuation", 64)
 
 

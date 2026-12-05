@@ -265,3 +265,30 @@ def test_simulate_scene_requires_detector():
     beam, target, _, _ = _inputs()
     with pytest.raises(TypeError, match="requires a detector"):
         pr.simulate(pr.Scene(beam, target, detector=None))
+
+
+@pytest.mark.parametrize("core", ["cuda", "lockstep", "per-electron"])
+def test_simulate_keeps_rows_resident_only_for_cuda_core(monkeypatch, core) -> None:
+    """#1704: a CUDA-resolved fixed case scores resident rows, as ``run_cases`` does."""
+    from pyrite.montecarlo import runner
+
+    beam, target, detector, numerics = _inputs()
+    resolved, seen = [], {}
+
+    def resolve(case, requested="auto"):
+        resolved.append(requested)
+        return core
+
+    def fake_run_case(case, **kwargs):
+        seen.update(kwargs)
+        return {"E_grid": np.array([1.0, 2.0]), "spec": np.ones(2), "brem": np.ones(2)}
+
+    monkeypatch.setattr(runner, "_case_transport_core", resolve)
+    monkeypatch.setattr(api, "run_case", fake_run_case)
+    pr.simulate(beam, target, detector, numerics=numerics)
+
+    assert resolved == ["auto"]
+    expected = {"transport_core": "auto"}
+    if core == "cuda":
+        expected["keep_segments_on_device"] = True
+    assert seen == expected

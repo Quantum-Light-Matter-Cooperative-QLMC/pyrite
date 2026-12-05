@@ -378,7 +378,8 @@ def simulate(
             spill.check_writable()
         with transport_tuning(resolved_numerics, streaming=True), run_progress(progress):
             if block is None and memory is None:
-                output = run_case(case, transport_core=resolved_numerics.transport_core)
+                core = resolved_numerics.transport_core
+                output = run_case(case, transport_core=core, **_resident_rows(case, core))
             else:
                 from .montecarlo.runner.stream_sizing import MemoryBlockSizer
                 from .montecarlo.runner.streamed_scoring import run_case_streamed
@@ -396,6 +397,22 @@ def simulate(
 
         output = execute_simulation(request.executor, case, xsgen_tables)
     return _scalar_result(request, case, xsgen_tables, output)
+
+
+def _resident_rows(case: Case, transport_core: str) -> dict[str, bool]:
+    """``run_case`` keywords keeping a CUDA-core case's rows on the device (#1704).
+
+    Mirrors ``run_cases`` (``run.serial(keep_segments_on_device=True)`` for a
+    CUDA run): transport and scoring share this process, so CUDA rows feed the
+    spectrum kernels in place instead of a host join and re-stage. Other cores
+    pass nothing; ``host_pass`` refuses residency off CUDA. Allocation failures
+    still replay on host rows (``transport_with_recovery``).
+    """
+    from .montecarlo import runner
+
+    if runner._case_transport_core(case, transport_core) != "cuda":
+        return {}
+    return {"keep_segments_on_device": True}
 
 
 def _line_sampling(case: Case, energy_eV: object) -> tuple[dict[str, Any], dict[str, Any]]:
