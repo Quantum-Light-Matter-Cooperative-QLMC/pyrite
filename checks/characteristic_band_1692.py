@@ -66,17 +66,30 @@ from pathlib import Path
 
 import numpy as np
 
+# Heavy-element fixtures score no CXR (``cxr_source="none"``) and stop on brem
+# alone: their crystal CXR spectrum took >50 min per CUDA run (job 17582), and
+# the characteristic share is largest without CXR. ``physics`` overrides
+# apply where shell-soft-hard has no conduction-band data; ``policy`` entries
+# override ``POLICY``.
+_HEAVY = dict(
+    physics=dict(inelastic_model="continuous", straggling=True, cxr_source="none"),
+    policy=dict(
+        observables=("brem",),
+        target_rse=0.02,
+        min_histories=500,
+        max_histories=50_000,
+        brem_target_rse=None,
+        brem_max_histories=None,
+    ),
+)
 FIXTURES = {
-    # ``physics`` overrides apply where shell-soft-hard has no conduction-band data.
     # Heavy elements: many L/M lines, the band route's widest line groups.
     "au-thick": dict(
-        material="au",
-        thickness_ang=100_000.0,
-        energy_keV=100.0,
-        tilt_deg=45.0,
-        physics=dict(inelastic_model="continuous", straggling=True),
+        material="au", thickness_ang=100_000.0, energy_keV=100.0, tilt_deg=45.0, **_HEAVY
     ),
-    "w-thick": dict(material="tungsten", thickness_ang=100_000.0, energy_keV=100.0, tilt_deg=45.0),
+    "w-thick": dict(
+        material="tungsten", thickness_ang=100_000.0, energy_keV=100.0, tilt_deg=45.0, **_HEAVY
+    ),
     # Medium Z, K lines only.
     "cu": dict(
         material="cu",
@@ -84,12 +97,17 @@ FIXTURES = {
         energy_keV=30.0,
         tilt_deg=45.0,
         physics=dict(inelastic_model="continuous", straggling=True),
+        policy=dict(max_histories=100_000),
     ),
     # Light compound: B and N K lines.
     "hbn": dict(material="hbn", thickness_ang=50_000.0, energy_keV=30.0, tilt_deg=45.0),
     # Layered: MoS2 film on SiO2/Si (three absorbers, four emitting elements).
     "mos2-layered": dict(
-        material="mos2-on-sio2-si", thickness_ang=None, energy_keV=30.0, tilt_deg=45.0
+        material="mos2-on-sio2-si",
+        thickness_ang=None,
+        energy_keV=30.0,
+        tilt_deg=45.0,
+        policy=dict(max_histories=50_000),
     ),
 }
 POLICY = dict(
@@ -103,6 +121,11 @@ POLICY = dict(
 SEED = 1692
 
 
+def fixture_policy(name, **policy):
+    """``POLICY`` with the fixture's and the caller's overrides."""
+    return {**POLICY, **FIXTURES[name].get("policy", {}), **policy}
+
+
 def scene(name, **policy):
     """The fixture's scalar scene with the adaptive policy (``POLICY`` overrides)."""
     import pyrite as pr
@@ -111,7 +134,7 @@ def scene(name, **policy):
     slab_kwargs = dict(tilt_deg=spec["tilt_deg"], footprint=pr.geometry.Footprint(1.0, 1.0))
     if spec["thickness_ang"] is not None:
         slab_kwargs["thickness_ang"] = spec["thickness_ang"]
-    sampling = pr.config.AdaptiveSampling(**{**POLICY, **policy})
+    sampling = pr.config.AdaptiveSampling(**fixture_policy(name, **policy))
     return pr.Scene(
         pr.Beam(
             energy_keV=spec["energy_keV"],
@@ -543,18 +566,25 @@ def adaptive(args):
     arms = args.arms.split(",")
     overrides = {}
     if args.max_histories:
+        base = fixture_policy(args.fixture)
         overrides = dict(
             max_histories=args.max_histories,
-            min_histories=min(POLICY["min_histories"], args.max_histories),
-            brem_max_histories=min(POLICY["brem_max_histories"], args.max_histories),
+            min_histories=min(base["min_histories"], args.max_histories),
         )
+        if base["brem_max_histories"] is not None:
+            overrides["brem_max_histories"] = min(base["brem_max_histories"], args.max_histories)
     if args.observables:
         # ``characteristic`` opts the band into the brem prefix's stop decision (#1456).
-        overrides["observables"] = tuple(args.observables.split(","))
+        # A leading "+" appends to the fixture's observables.
+        if args.observables.startswith("+"):
+            base = fixture_policy(args.fixture)["observables"]
+            overrides["observables"] = (*base, *args.observables[1:].split(","))
+        else:
+            overrides["observables"] = tuple(args.observables.split(","))
     report = dict(
         fixture=args.fixture,
         spec=FIXTURES[args.fixture],
-        policy=POLICY,
+        policy=fixture_policy(args.fixture, **overrides),
         seed=SEED,
         environment=environment(),
         arms=arms,
