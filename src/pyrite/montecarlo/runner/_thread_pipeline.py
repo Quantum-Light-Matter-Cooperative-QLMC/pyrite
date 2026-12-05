@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 import psutil
 
-from ..._backend import BACKEND, CuPyBackend
+from ..._backend import BACKEND, BackendResourceError, CuPyBackend
 from ..._device_access import (
     DeviceOwnershipError,
     cpu_transport_worker_active,
@@ -148,6 +148,77 @@ def admit_cuda_thread_pipeline(
     }
 
 
+def resolve_auto_thread(cases, max_workers, *, engine, should_stop=None, run_options=None):
+    """Single ``"auto"`` selection point: ``(admitted thread plan, None)`` or ``(None, reason)``.
+
+    The thread route is chosen only where the explicit request would be
+    admitted. Any pre-transport refusal selects the process route silently.
+    ``run_options`` holds the ``run_cases`` options and callback the explicit
+    route validates; ``None`` assumes a streaming run (planning only).
+    """
+    from . import _RESOURCE_POLICY
+    from .scheduling import _validate_thread_run_options
+
+    if not cases:
+        return None, "no cases to run"
+    if engine != "gpu" and not (engine == "auto" and _RESOURCE_POLICY.gpu):
+        return None, f"thread pipeline requires a GPU engine; engine={engine!r}"
+    try:
+        if run_options is not None:
+            options = dict(run_options)
+            callback = options.pop("callback")
+            _validate_thread_run_options(**options)
+            if not callable(callback):
+                raise ValueError("thread pipeline requires a non-retaining coordinator callback")
+        plan = admit_cuda_thread_pipeline(cases, max_workers, engine="gpu", should_stop=should_stop)
+        _refuse_infeasible_budgets(cases)
+    except (ValueError, DeviceOwnershipError, BackendResourceError) as error:
+        return None, str(error)
+    return {**plan, "requested_executor": "auto"}, None
+
+
+def _refuse_infeasible_budgets(cases):
+    """Budget refusals the thread run would only raise during its own setup.
+
+    The host check precedes warmup, so it is necessary rather than sufficient.
+    """
+    from .scheduling import _most_demanding_cases, case_runtime_plan
+
+    for demanding in _most_demanding_cases(cases):
+        case_runtime_plan(demanding)
+    # The constructor refuses a policy budget below one scorer plus one task.
+    _pipeline_host_ledger(
+        resident_bytes=int(psutil.Process().memory_info().rss),
+        scorer_bytes=_CUDA_BUDGET.scorer_bytes + _CUDA_BUDGET.task_bytes,
+    )
+
+
+def _auto_process_plan(plan, reason):
+    """Runtime diagnostics for an ``"auto"`` request resolved to the process route."""
+    return {**plan, "executor": "process", "requested_executor": "auto", "fallback_reason": reason}
+
+
+def resolve_executor(requested, cases, max_workers, **auto_options):
+    """``(admitted auto plan, auto fallback reason)``; both None unless ``"auto"``."""
+    from .scheduling import _thread_requested
+
+    if _thread_requested(requested) or requested == "process":
+        return None, None
+    return resolve_auto_thread(cases, max_workers, **auto_options)
+
+
+def report_auto_fallback(on_runtime, reason, cases, max_workers, engine):
+    if reason is not None and on_runtime is not None:
+        from .scheduling import _process_runtime_plan
+
+        try:
+            plan = _process_runtime_plan(cases, max_workers, engine)
+        except BackendResourceError as error:
+            # Diagnostics must not pre-empt the run's own device-budget fallback.
+            plan = {"runtime_plan_error": str(error)}
+        on_runtime(_auto_process_plan(plan, reason))
+
+
 def _validate_cuda_fixture(case):
     # The shape of the qualified workload is identified by physical
     # capabilities, independently of the catalog alias used for the slab.
@@ -171,6 +242,8 @@ def _validate_cuda_fixture(case):
         "E_cut_brem_keV": 5.0,
     }
     for name, value in qualified.items():
+        if name not in case:
+            raise ValueError(f"thread pipeline requires qualified fixture {name}={value!r}")
         actual = case[name]
         if name == "surface_hkl":
             actual = tuple(actual) if actual is not None else None
@@ -309,6 +382,8 @@ class _QualificationDriver:
     def __init__(self, cases, callback, on_timing, on_payload, payload_bytes):
         from .scheduling import _CaseRun
 
+        self.bar: Any = None
+
         self.run = _CaseRun(
             cases,
             progress_label="thread pipeline qualification",
@@ -367,6 +442,8 @@ class _QualificationDriver:
             self.run.deliver(index, output)
         finally:
             self.run.results[index] = None
+        if self.bar is not None:
+            self.bar.update(1)
 
 
 def _run_thread_pipeline(
@@ -382,6 +459,7 @@ def _run_thread_pipeline(
     expected_backend: str = "rocm",
     on_activity: Callable[[dict[str, Any]], None] | None = None,
     require_host_policy: bool = False,
+    show_bar: bool = False,
 ) -> ThreadPipelineReport:
     """Run the real transport/scoring route for controlled qualification only.
 
@@ -395,7 +473,12 @@ def _run_thread_pipeline(
     _validate_options(cases, workers, depth, callback)
     if thread_feed_poisoned():
         raise DeviceOwnershipError("thread pipeline has an unresolved drain; restart process")
-    from .scheduling import _device_budget_fallback, _ensure_pool_limit
+    from .scheduling import (
+        _case_progress_label,
+        _device_budget_fallback,
+        _ensure_pool_limit,
+        _progress_bar,
+    )
 
     start = perf_counter()
     with thread_run_scope(workers) as check_environment:
@@ -421,6 +504,8 @@ def _run_thread_pipeline(
                     resident_bytes=resident, scorer_bytes=budget.scorer_bytes
                 )
                 ready = perf_counter()
+                if show_bar:
+                    driver.bar = _progress_bar(total=len(cases), desc=_case_progress_label(cases))
                 stats = run_thread_feed(
                     ledger,
                     task_bytes,
@@ -434,6 +519,8 @@ def _run_thread_pipeline(
                     check_environment=check_environment,
                 )
         finally:
+            if driver.bar is not None:
+                driver.bar.close()
             # The feed retains its quarantine storage. Poison guarded
             # legacy entries too, before the exclusive lease unwinds.
             if thread_feed_poisoned():

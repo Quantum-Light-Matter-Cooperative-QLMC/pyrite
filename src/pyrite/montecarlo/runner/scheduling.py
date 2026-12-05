@@ -88,12 +88,26 @@ def _cuda_transport_run(cases):
 
 
 @guard_runner_entry
-def runtime_plan(cases, max_workers=None, engine="auto", *, gpu_transport_executor="process"):
-    """Resolve execution topology and representative chunk sizing for profiling."""
+def runtime_plan(cases, max_workers=None, engine="auto", *, gpu_transport_executor="auto"):
+    """Resolve execution topology and representative chunk sizing for profiling.
+
+    ``"auto"`` assumes a streaming run (``keep_results=False``, a callback).
+    """
     if _thread_requested(gpu_transport_executor):
         from ._thread_pipeline import admit_cuda_thread_pipeline
 
         return admit_cuda_thread_pipeline(cases, max_workers, engine=engine)
+    if gpu_transport_executor == "auto":
+        from ._thread_pipeline import _auto_process_plan, resolve_auto_thread
+
+        plan, reason = resolve_auto_thread(cases, max_workers, engine=engine)
+        if plan is not None:
+            return plan
+        return _auto_process_plan(_process_runtime_plan(cases, max_workers, engine), reason)
+    return _process_runtime_plan(cases, max_workers, engine)
+
+
+def _process_runtime_plan(cases, max_workers, engine):
     n = len(cases)
     use_gpu = _RESOURCE_POLICY.gpu if engine == "auto" else engine == "gpu" and _RESOURCE_POLICY.gpu
     cuda_transport = use_gpu and _cuda_transport_run(cases)
@@ -327,8 +341,9 @@ class _TransportProgress:
 
 
 def _thread_requested(executor):
-    if executor not in ("process", "thread"):
-        raise ValueError("gpu_transport_executor must be 'process' or 'thread'")
+    """Validate the selection; true only for an explicit thread request."""
+    if executor not in ("auto", "process", "thread"):
+        raise ValueError("gpu_transport_executor must be 'auto', 'process' or 'thread'")
     return executor == "thread"
 
 
@@ -358,22 +373,29 @@ def _run_cases_with_threads(
     on_timing,
     on_activity,
     on_runtime,
+    admitted=None,
+    progress=False,
     **options,
 ):
     from dataclasses import asdict
 
     from ._thread_pipeline import _CUDA_BUDGET, _run_thread_pipeline, admit_cuda_thread_pipeline
 
-    plan = {"executor": None}
+    requested = "thread" if admitted is None else "auto"
+    plan: dict[str, Any] = {"executor": None}
     try:
-        if engine != "gpu":
-            raise ValueError("gpu_transport_executor='thread' requires engine='gpu'")
-        _validate_thread_run_options(**options)
-        if not callable(callback):
-            raise ValueError("thread pipeline requires a non-retaining coordinator callback")
-        plan = admit_cuda_thread_pipeline(
-            cases, max_workers, engine=engine, should_stop=should_stop
-        )
+        if admitted is not None:
+            plan = admitted
+        else:
+            if engine != "gpu":
+                raise ValueError("gpu_transport_executor='thread' requires engine='gpu'")
+            _validate_thread_run_options(**options)
+            if not callable(callback):
+                raise ValueError("thread pipeline requires a non-retaining coordinator callback")
+            plan = admit_cuda_thread_pipeline(
+                cases, max_workers, engine=engine, should_stop=should_stop
+            )
+        plan = {**plan, "requested_executor": requested}
         if cases:
             report = _run_thread_pipeline(
                 cases,
@@ -386,14 +408,25 @@ def _run_cases_with_threads(
                 on_activity=on_activity,
                 expected_backend="cuda",
                 require_host_policy=True,
+                # A default ("auto") run keeps the process route's case bar.
+                show_bar=progress
+                and admitted is not None
+                and env_value("PYRITE_LOCAL_DASHBOARD") != "1",
             )
             plan.update(asdict(report))
         else:
             plan.update(executor=None, effective_workers=0, transport_prefetch_depth=0)
     except Exception as error:
+        if admitted is not None and isinstance(error, ValueError):
+            # Payload-byte gate under "auto" (#1705): a completed payload
+            # outside the qualified interval aborts like an explicit request.
+            error.add_note(
+                "gpu_transport_executor='auto' admitted the thread route, which never "
+                "downgrades mid-run; rerun with gpu_transport_executor='process'"
+            )
         if on_runtime is not None:
             try:
-                on_runtime({**plan, "requested_executor": "thread", "refusal_reason": str(error)})
+                on_runtime({**plan, "requested_executor": requested, "refusal_reason": str(error)})
             except Exception as reporting_error:
                 error.add_note(f"runtime reporting failed: {reporting_error}")
         raise
@@ -418,7 +451,7 @@ def run_cases(
     observation_directions=None,
     on_case_error=None,
     *,
-    gpu_transport_executor="process",
+    gpu_transport_executor="auto",
     on_runtime=None,
 ):
     """
@@ -444,12 +477,16 @@ def run_cases(
     engine
         ``"auto"``, ``"gpu"``, or ``"cpu"`` scheduling branch.
     gpu_transport_executor
-        Experimental API-only CUDA option. Use "thread" with engine="gpu",
-        keep_results=False and a non-retaining callback. Requires a qualified
-        fixed-history case and native runtime. The default is "process".
+        Experimental CUDA executor: ``"auto"`` (default), ``"process"`` or
+        ``"thread"``. ``"auto"`` takes the thread route only where explicit
+        ``"thread"`` is admitted (GPU engine, ``keep_results=False``, a
+        non-retaining callback, a qualified fixed-history case and native
+        runtime), else the process route; an admitted payload outside the
+        qualified byte interval aborts, never downgrades. Outputs match.
     on_runtime
-        Optional callback receiving runtime diagnostics for a thread request
-        after drain, or its refusal reason if the run raises.
+        Optional callback receiving diagnostics with ``requested_executor``
+        and ``executor``: after a thread drain or refusal, or before an
+        ``"auto"`` process run (with ``fallback_reason``).
     keep_results
         Retain outputs in the returned list. Set false for callback-owned
         streaming to bound memory.
@@ -562,7 +599,24 @@ def run_cases(
     numba thread (_worker_init) -- N workers x M threads is the classic
     oversubscription freeze.
     """
-    if _thread_requested(gpu_transport_executor):
+    thread_options = {
+        "keep_results": keep_results,
+        "transport_only": transport_only,
+        "trajectory_capture": trajectory_capture,
+        "observation_directions": observation_directions,
+        "on_case_error": on_case_error,
+    }
+    from ._thread_pipeline import report_auto_fallback, resolve_executor
+
+    admitted, fallback = resolve_executor(
+        gpu_transport_executor,
+        cases,
+        max_workers,
+        engine=engine,
+        should_stop=should_stop,
+        run_options={**thread_options, "callback": callback},
+    )
+    if gpu_transport_executor == "thread" or admitted is not None:
         return _run_cases_with_threads(
             cases,
             max_workers,
@@ -572,14 +626,13 @@ def run_cases(
             on_timing=on_timing,
             on_activity=on_activity,
             on_runtime=on_runtime,
-            keep_results=keep_results,
-            transport_only=transport_only,
-            trajectory_capture=trajectory_capture,
-            observation_directions=observation_directions,
-            on_case_error=on_case_error,
+            admitted=admitted,
+            progress=progress,
+            **thread_options,
         )
     if engine not in ("auto", "gpu", "cpu"):
         raise ValueError(f"engine must be one of 'auto', 'gpu', 'cpu'; got {engine!r}")
+    report_auto_fallback(on_runtime, fallback, cases, max_workers, engine)
     admit_axial_channeling_cases(cases)
     use_gpu = _RESOURCE_POLICY.gpu if engine == "auto" else engine == "gpu"
     if any(_is_axial(case) for case in cases):  # admitted envelope is CPU only (#994)

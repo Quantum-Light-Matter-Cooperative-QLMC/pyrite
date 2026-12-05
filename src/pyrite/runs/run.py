@@ -122,6 +122,9 @@ def _configure_thread_sweep(
 
     try:
         if not _thread_requested(selection):
+            # An explicit "process" must reach the local runner, whose default is "auto".
+            if selection == "process" and (executor is None or isinstance(executor, LocalExecutor)):
+                options["gpu_transport_executor"] = "process"
             return
         if (
             executor is not None
@@ -168,14 +171,55 @@ def _validate_executor(executor, run_options, artifact_store):
         validate_store(artifact_store)
 
 
-def _report_sweep_runtime(executor, todo, options, callback):
+def _report_sweep_runtime(executor, todo, options, callback, selection="process", observation=None):
     if callback is None:
         return
     if options.get("gpu_transport_executor") == "thread":
         if not todo:
             callback({"executor": None, "effective_workers": 0, "transport_prefetch_depth": 0})
         return
-    callback(_runtime_plan(executor, todo, options["max_workers"]))
+    if selection != "auto":
+        callback(_runtime_plan(executor, todo, options["max_workers"]))
+        return
+    reason = _select_auto_sweep(executor, todo, options, observation)
+    if reason is None:
+        # run_cases reports the admitted thread route, or its own late fallback.
+        options.update(gpu_transport_executor="auto", on_runtime=callback)
+        return
+    plan = _runtime_plan(executor, todo, options["max_workers"])
+    if executor is None or isinstance(executor, _local_executor()):
+        plan = {**plan, "executor": "process"}
+        # Pin the reported route so the runner cannot re-resolve "auto" differently.
+        options["gpu_transport_executor"] = "process"
+    callback({**plan, "requested_executor": "auto", "fallback_reason": reason})
+
+
+def _local_executor():
+    from ..execution.local import LocalExecutor
+
+    return LocalExecutor
+
+
+def _select_auto_sweep(executor, todo, options, observation):
+    """Resolve ``gpu_transport_executor="auto"`` on pending cases; None admits thread."""
+    from ..montecarlo.runner._thread_pipeline import resolve_auto_thread
+
+    if executor is not None and not isinstance(executor, _local_executor()):
+        return "gpu_transport_executor='auto' selects the thread route only for local execution"
+    _, reason = resolve_auto_thread(
+        todo,
+        options["max_workers"],
+        engine="auto",
+        should_stop=options["should_stop"],
+        run_options={
+            "keep_results": options["keep_results"],
+            "transport_only": options["transport_only"],
+            "trajectory_capture": options.get("trajectory_capture"),
+            "observation_directions": observation,
+            "on_case_error": options.get("on_case_error"),
+        },
+    )
+    return reason
 
 
 def _dispatch_sweep(executor, todo, callback, checkpoint, options):
@@ -188,7 +232,11 @@ def _dispatch_sweep(executor, todo, callback, checkpoint, options):
 def _runtime_plan(executor, cases, max_workers):
     """Describe where ``cases`` run; never the local topology for a foreign executor."""
     if executor is None:
-        return runner.runtime_plan(cases, max_workers)
+        return runner.runtime_plan(cases, max_workers, gpu_transport_executor="process")
+    local = _local_executor()
+    # A subclass overriding runtime_plan keeps the protocol's two-argument signature.
+    if isinstance(executor, local) and type(executor).runtime_plan is local.runtime_plan:
+        return executor.runtime_plan(cases, max_workers, gpu_transport_executor="process")
     planner = getattr(executor, "runtime_plan", None)
     if planner is not None:
         return planner(cases, max_workers)
@@ -344,7 +392,7 @@ def run_sweep(
     executor=None,
     artifact_store=None,
     max_case_failures=0,
-    gpu_transport_executor="process",
+    gpu_transport_executor="auto",
 ):
     """Run ``cases`` into ``results`` (mutated in place).
 
@@ -408,9 +456,15 @@ def run_sweep(
         derives the per-material path above. An explicit ``.pkl`` path retains
         whole-store saves. Resume skips stored ``(name, E0_keV)`` pairs.
     gpu_transport_executor
-        Experimental CUDA thread-fed transport selection. "thread" forces the
-        local GPU engine and validates cases before checkpoint or cache work.
-        External executors must declare supports_thread_gpu_transport.
+        Experimental CUDA thread-fed transport selection: ``"auto"``
+        (default), ``"process"`` or ``"thread"``. ``"auto"`` resolves on the
+        pending cases after resume and uses the thread route only where local
+        execution passes the explicit ``"thread"`` admission, else the
+        process route; ``on_runtime`` then carries ``requested_executor``,
+        ``executor`` and any ``fallback_reason``. External executors always
+        resolve to the process route under ``"auto"``. ``"thread"`` forces
+        the local GPU engine and validates cases before checkpoint or cache
+        work; external executors must declare supports_thread_gpu_transport.
     max_workers
         forwarded to run_cases. None sizes the GPU transport pool or
         the full-case CPU pool automatically; 0 forces serial execution. CPU
@@ -454,6 +508,9 @@ def run_sweep(
         memory policy, representative energy-grid widths, and spectrum/brem chunk
         sizing. With one it holds that executor's ``runtime_plan``, or
         ``engine="external"`` and ``effective_workers=None`` if it has none.
+        When ``gpu_transport_executor="auto"`` admits the thread route, the
+        runner instead calls it after the batch drains (or on a raised error)
+        with thread diagnostics, without the backend and chunk-size fields.
     on_timing
         optional callback(dict) receiving rolling per-case transport,
         spectrum, GPU feed-wait, retry, CuPy-pool, and checkpoint timings.
@@ -635,7 +692,9 @@ def run_sweep(
     )
     with terminal_activity(on_activity):
         if preparation.load(resume, metadata_eligible, transport_only=transport_only):
-            _report_sweep_runtime(executor, [], run_options, on_runtime)
+            _report_sweep_runtime(
+                executor, [], run_options, on_runtime, gpu_transport_executor, observation
+            )
             SweepCompletion(cases, [], group_key, case_cost_fn, on_cost, on_progress, None).report()
             print(f"0 of {len(cases)} cases to run ({len(cases)} cached; metadata proof)")
             return True
@@ -664,7 +723,9 @@ def run_sweep(
 
             trajectory_capture = prepare_sweep_capture(trajectory_capture, observation, cases, todo)
             run_options["trajectory_capture"] = trajectory_capture
-        _report_sweep_runtime(executor, todo, run_options, on_runtime)
+        _report_sweep_runtime(
+            executor, todo, run_options, on_runtime, gpu_transport_executor, observation
+        )
         size_report = _capture_size_report(trajectory_capture, todo)
         completion = SweepCompletion(
             cases, todo, group_key, case_cost_fn, on_cost, on_progress, on_chunk

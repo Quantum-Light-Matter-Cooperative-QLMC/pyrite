@@ -458,3 +458,218 @@ def test_public_gate_refuses_free_threaded_build(monkeypatch):
     monkeypatch.setattr(pipeline.sysconfig, "get_config_var", lambda key: key == "Py_GIL_DISABLED")
     with pytest.raises(ValueError, match="standard GIL-enabled Python build"):
         pipeline.admit_cuda_thread_pipeline([], 2, engine="gpu")
+
+
+# --- Default "auto" executor (#1705) -----------------------------------------
+
+
+class _ProcessRoute(Exception):
+    """Raised where the process route begins, so no real transport runs."""
+
+
+@pytest.fixture
+def admittable(integrated, cuda_fixture, monkeypatch):
+    """Every #1667 admission gate passes; the thread route uses test doubles."""
+    monkeypatch.setattr(pipeline, "_validate_host_policy", lambda: 24 << 30)
+    monkeypatch.setattr(pipeline, "host_headroom_bytes", lambda: 24 << 30)
+    monkeypatch.setattr(pipeline, "validate_thread_runtime", lambda _: "tbb")
+    monkeypatch.setattr(pipeline, "_CUDA_BUDGET", pipeline.ThreadPipelineBudget(64, 512, (32, 32)))
+    monkeypatch.setattr(runner._RESOURCE_POLICY, "gpu", True)
+    from pyrite.montecarlo.runner import host_cpus
+
+    monkeypatch.setattr(host_cpus, "_usable_cpus", lambda: 8)
+
+    def process_route(cases):
+        raise _ProcessRoute
+
+    monkeypatch.setattr(scheduling, "admit_axial_channeling_cases", process_route)
+    return [{**cuda_fixture, "seed": index} for index in range(4)]
+
+
+def _streaming(**overrides):
+    options = {
+        "max_workers": 2,
+        "keep_results": False,
+        "callback": lambda *_: None,
+        "progress": False,
+    }
+    return options | overrides
+
+
+@pytest.mark.parametrize("engine", ["auto", "gpu"])
+def test_auto_default_selects_admitted_thread_route(admittable, engine):
+    reports, outputs = [], []
+    result = runner.run_cases(
+        admittable,
+        engine=engine,
+        **_streaming(callback=lambda _, case, out: outputs.append(out)),
+        on_runtime=reports.append,
+    )
+    assert result == [None] * 4
+    assert outputs == [{"value": index} for index in range(4)]
+    (report,) = reports
+    assert report["executor"] == "thread"
+    assert report["requested_executor"] == "auto"
+    assert report["refusal_reason"] is None
+    assert report["reservations"]["closed"]
+
+
+def test_explicit_thread_report_names_requested_executor(admittable):
+    reports = []
+    runner.run_cases(
+        admittable,
+        engine="gpu",
+        gpu_transport_executor="thread",
+        **_streaming(),
+        on_runtime=reports.append,
+    )
+    assert reports[0]["requested_executor"] == "thread"
+
+
+def _set(target, name, value):
+    return lambda monkeypatch: monkeypatch.setattr(target, name, value)
+
+
+def _refuse_lease(monkeypatch):
+    def scope():
+        raise access.DeviceOwnershipError("exclusive runner lease requires an idle interpreter")
+
+    monkeypatch.setattr(pipeline, "exclusive_runner_scope", scope)
+
+
+def _host_policy(monkeypatch):
+    def refuse():
+        raise ValueError(
+            "thread pipeline requires a visible cgroup v2 memory.max of at least 24 GiB"
+        )
+
+    monkeypatch.setattr(pipeline, "_validate_host_policy", refuse)
+
+
+@pytest.mark.parametrize(
+    "case_overrides,options,patch,reason",
+    [
+        ({"Ne": 4096}, {}, None, "20,000 or 40,000"),
+        ({"channeling": {}}, {}, None, "channeling"),
+        ({"composition": [("Si", 0.1)]}, {}, None, "carbon"),
+        ({}, {"keep_results": True}, None, "keep_results=False"),
+        ({}, {"callback": None}, None, "non-retaining coordinator callback"),
+        ({}, {"transport_only": True}, None, "without capture or directions"),
+        ({}, {"on_case_error": lambda *_: True}, None, "abort-on-error"),
+        ({}, {"engine": "cpu"}, None, "requires a GPU engine"),
+        ({}, {"max_workers": 0}, None, "2 or 4 workers"),
+        ({}, {}, _host_policy, "memory.max"),
+        ({}, {}, _set(pipeline, "host_headroom_bytes", lambda: 0), "host headroom"),
+        ({}, {}, _set(runner._RESOURCE_POLICY, "gpu", False), "requires a GPU engine"),
+        ({}, {}, _refuse_lease, "idle interpreter"),
+        (
+            {},
+            {},
+            _set(sys, "_is_gil_enabled", lambda: False),
+            "standard GIL-enabled Python build",
+        ),
+    ],
+)
+def test_auto_falls_back_to_process_with_reason(
+    admittable, monkeypatch, case_overrides, options, patch, reason
+):
+    if patch is not None:
+        patch(monkeypatch)
+    monkeypatch.setattr(
+        pipeline, "_run_thread_pipeline", lambda *a, **k: pytest.fail("thread route ran")
+    )
+    reports = []
+    cases = [{**case, **case_overrides} for case in admittable]
+    run_options = _streaming(**options)
+    with pytest.raises(_ProcessRoute):
+        runner.run_cases(cases, on_runtime=reports.append, **run_options)
+    (report,) = reports
+    assert report["executor"] == "process"
+    assert report["requested_executor"] == "auto"
+    assert reason in report["fallback_reason"]
+    assert "engine" in report and "effective_workers" in report
+
+
+def test_explicit_process_never_consults_thread_admission(admittable, monkeypatch):
+    def forbidden(*_args, **_kwargs):
+        pytest.fail("explicit process consulted thread admission")
+
+    monkeypatch.setattr(pipeline, "admit_cuda_thread_pipeline", forbidden)
+    reports = []
+    with pytest.raises(_ProcessRoute):
+        runner.run_cases(
+            admittable, gpu_transport_executor="process", on_runtime=reports.append, **_streaming()
+        )
+    assert reports == []
+    plan = runner.runtime_plan(admittable, 2, gpu_transport_executor="process")
+    assert "executor" not in plan and "fallback_reason" not in plan
+
+
+def test_invalid_executor_value_is_refused():
+    with pytest.raises(ValueError, match="'auto', 'process' or 'thread'"):
+        runner.run_cases([], gpu_transport_executor="threads")
+
+
+def test_auto_runtime_plan_reports_resolution(admittable):
+    plan = runner.runtime_plan(admittable, 2)
+    assert plan["executor"] == "thread"
+    assert plan["requested_executor"] == "auto"
+    fallback = runner.runtime_plan([{**case, "Ne": 4096} for case in admittable], 2)
+    assert fallback["executor"] == "process"
+    assert fallback["requested_executor"] == "auto"
+    assert "20,000 or 40,000" in fallback["fallback_reason"]
+    assert fallback["engine"] in ("gpu-pipeline", "serial")
+
+
+def test_auto_payload_gate_aborts_without_downgrade(admittable, monkeypatch, integrated):
+    monkeypatch.setattr(pipeline, "_CUDA_BUDGET", pipeline.ThreadPipelineBudget(64, 512, (33, 64)))
+    reports = []
+    with pytest.raises(ValueError, match="payload 32 bytes is outside") as raised:
+        runner.run_cases(
+            admittable[:1],
+            **_streaming(callback=lambda *_: pytest.fail("refused payload delivered")),
+            on_runtime=reports.append,
+        )
+    assert any("never downgrades" in note for note in raised.value.__notes__)
+    assert integrated.ledger.snapshot().closed
+    assert "photons" not in integrated.events
+    (report,) = reports
+    assert report["requested_executor"] == "auto"
+    assert "payload 32 bytes is outside" in report["refusal_reason"]
+
+
+def test_auto_missing_fixture_field_falls_back(admittable):
+    cases = [{k: v for k, v in case.items() if k != "E_cut_lines_keV"} for case in admittable]
+    plan = runner.runtime_plan(cases, 2)
+    assert plan["executor"] == "process"
+    assert "E_cut_lines_keV" in plan["fallback_reason"]
+
+
+def test_auto_infeasible_host_budget_falls_back(admittable, monkeypatch):
+    budget = pipeline.ThreadPipelineBudget(1 << 60, 512, (32, 32))
+    from pyrite.montecarlo.runner import pool
+
+    monkeypatch.setattr(pipeline, "_CUDA_BUDGET", budget)
+    monkeypatch.setattr(pipeline, "host_headroom_bytes", lambda: 1 << 62)
+    # The fixture stubs the ledger; this refusal comes from the real one.
+    monkeypatch.setattr(pipeline, "_pipeline_host_ledger", pool._pipeline_host_ledger)
+    plan = runner.runtime_plan(admittable, 2)
+    assert plan["executor"] == "process"
+    assert "scorer reservation" in plan["fallback_reason"]
+
+
+@pytest.mark.parametrize("progress", [True, False])
+def test_auto_thread_route_honors_progress(admittable, monkeypatch, progress):
+    updates = []
+
+    class Bar:
+        def update(self, count):
+            updates.append(count)
+
+        def close(self):
+            updates.append("closed")
+
+    monkeypatch.delenv("PYRITE_LOCAL_DASHBOARD", raising=False)
+    monkeypatch.setattr(scheduling, "_progress_bar", lambda **_: Bar())
+    runner.run_cases(admittable, **_streaming(progress=progress))
+    assert updates == ([1, 1, 1, 1, "closed"] if progress else [])
