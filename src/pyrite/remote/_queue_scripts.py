@@ -471,7 +471,7 @@ run_material() {{
     scan_command=(
       "${{scan_launcher[@]}}" -u -m pyrite._entry.scan {config.shell_word(catalog_profile)} -m "$m"{flags}
       "${{checkpoint_flags[@]}}" --progress-file "$JOBDIR/progress/$m.json" \\
-      --progress-phase primary --no-progress
+      --progress-phase primary
     )
     scan_rc=0
     if [ "$nsys_enabled" -eq 1 ]; then
@@ -765,7 +765,7 @@ for m in "${{mats[@]}}"; do
     job_pid=
     trap '[ -z "$job_pid" ] || {{ kill -TERM "$job_pid" 2>/dev/null || true; wait "$job_pid" 2>/dev/null || true; }}; echo 143 > "$JOBDIR/.child_rc"; exit 143' TERM
     {config.shell_job_run()} python -u -m pyrite._entry.scan {config.shell_word(catalog_profile)} -m "$m"{flags} "${{resume_flags[@]}}" --max-minutes "$remaining_min" \
-      --progress-file "$JOBDIR/progress/$m.json" --no-progress >> "$JOBDIR/log" 2>&1 &
+      --progress-file "$JOBDIR/progress/$m.json" >> "$JOBDIR/log" 2>&1 &
     job_pid=$!
     wait "$job_pid"
     echo "$?" > "$JOBDIR/.child_rc"

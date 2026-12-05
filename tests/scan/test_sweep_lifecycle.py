@@ -122,6 +122,7 @@ def test_fresh_cases_persist_before_chunk_and_progress_follows(tmp_path):
         ("progress", 2, 2, 0),
     ]
     assert events.durable_at_chunk == [{"a"}, {"a", "b"}]
+    assert sum(event["phase"] == "saving" for event in events.activity) == 3
     assert events.activity[-1] == IDLE
 
 

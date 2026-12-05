@@ -468,6 +468,7 @@ def run(args):
 
     if use_dashboard:
         args._job_records = job_records
+        args._phase_summaries = []
         set_canonical_env("PYRITE_LOCAL_DASHBOARD", "1")
         detail = getattr(args, "verbose", 0)
         t = threading.Thread(
@@ -529,6 +530,8 @@ def run(args):
                 _dashboard.format_job_status(sections, getattr(args, "verbose", 0))
             )
             _dashboard.render_frame(frame, tty=True)
+            for line in args._phase_summaries:
+                print(line, file=sys.stderr)
             if "PYRITE_LOCAL_DASHBOARD" in os.environ:
                 del os.environ["PYRITE_LOCAL_DASHBOARD"]
 
@@ -931,6 +934,7 @@ def _run_material(args, material, max_seconds=None):
 
         capture_kw["trajectory_capture"] = scan_trajectory_capture(args, identity, stem, material)
     from ..api import source_content_key_fn
+    from ..montecarlo.runner.timing import summary_timing
 
     content_key_fn = source_content_key_fn()
     try:
@@ -962,29 +966,31 @@ def _run_material(args, material, max_seconds=None):
             execution_kwargs["executor"] = executor
             if artifact_store is not None:
                 execution_kwargs["artifact_store"] = artifact_store
-        result = run_sweep(
-            cases,
-            results,
-            checkpoint_dir=args.checkpoint_dir,
-            checkpoint_path=ckpt,
-            max_workers=args.workers,
-            resume=getattr(args, "resume_checkpoint", cache_read),
-            content_key_fn=content_key_fn,
-            cache_read=cache_read,
-            cache_write=cache_write,
-            progress=not getattr(args, "no_progress", False),
-            **progress.sweep_callbacks(
-                logged=performance_logger is not None, case_cost_fn=case_cost
-            ),
-            deadline=deadline,
-            max_seconds=(None if deadline is None else max(0.0, deadline - time.monotonic())),
-            dataset_identity=identity,
-            metadata_only_complete=True,
-            **capture_kw,
-            **execution_kwargs,
-            observation=observation,
-            max_case_failures=_max_case_failures(args, execution_kwargs),
-        )
+        with progress.log_activity(), summary_timing(performance_logger is None):
+            result = run_sweep(
+                cases,
+                results,
+                checkpoint_dir=args.checkpoint_dir,
+                checkpoint_path=ckpt,
+                max_workers=args.workers,
+                resume=getattr(args, "resume_checkpoint", cache_read),
+                content_key_fn=content_key_fn,
+                cache_read=cache_read,
+                cache_write=cache_write,
+                progress=progress.show_bars,
+                **progress.sweep_callbacks(
+                    logged=performance_logger is not None,
+                    case_cost_fn=case_cost,
+                ),
+                deadline=deadline,
+                max_seconds=(None if deadline is None else max(0.0, deadline - time.monotonic())),
+                dataset_identity=identity,
+                metadata_only_complete=True,
+                **capture_kw,
+                **execution_kwargs,
+                observation=observation,
+                max_case_failures=_max_case_failures(args, execution_kwargs),
+            )
         # run_sweep returns a bool (complete?). Only a bare None -- test doubles
         # that predate the budget feature and don't bother returning anything --
         # is read as complete; every other falsy return fails loud as incomplete.

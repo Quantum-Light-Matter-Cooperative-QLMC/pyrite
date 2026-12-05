@@ -189,7 +189,8 @@ def test_streamed_route_bounds_the_monitored_transport(monkeypatch, policy_grid)
     monkeypatch.setattr(recovery, "_streamed_adaptive", switch)
     monkeypatch.setattr(case_driver, "simulate_trajectories", bounded)
     with pytest.warns(RuntimeWarning, match="streamed adaptive"):
-        out = runner.run_case(case, transport_core="per-electron")
+        out = runner.run_case(case, transport_core="per-electron", record_timing=True)
+    assert out["_t_streamed"] > 0
     assert spans
     assert out["_adaptive_route"]["scoring"] == ("measure" if policy_grid else "single")
     assert out["adaptive_sampling"]["realized_electrons"] == 8

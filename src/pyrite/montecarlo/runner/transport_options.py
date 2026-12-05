@@ -291,6 +291,31 @@ def run_progress(progress):
         _TRANSPORT_PROGRESS.reset(tokens[0])
 
 
+def _spectrum_stage_start(stage):
+    from . import _SPECTRUM_PROGRESS
+
+    start = getattr(_SPECTRUM_PROGRESS.get(), "start", None)
+    if start is not None:
+        start(stage)
+
+
+def _spectrum_work(stage, completed, unit):
+    """Report committed host-side work whose eventual total may be unknown."""
+    from . import _SPECTRUM_PROGRESS
+
+    work = getattr(_SPECTRUM_PROGRESS.get(), "work", None)
+    if work is not None:
+        work(stage, completed, unit)
+
+
+def _spectrum_stage_done(stage):
+    from . import _SPECTRUM_PROGRESS, SPECTRUM_STAGES
+
+    sink = _SPECTRUM_PROGRESS.get()
+    if sink is not None:
+        sink(stage, SPECTRUM_STAGES.index(stage) + 1, len(SPECTRUM_STAGES))
+
+
 def report_transport_finished(progress, realized):
     """Flush realized transport progress before population-wide spectrum preparation."""
     if progress is not None:

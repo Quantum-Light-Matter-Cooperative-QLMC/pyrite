@@ -6,6 +6,7 @@ import re
 import shutil
 import sys
 import textwrap
+import time
 
 from ...console import output as _cli_core
 from . import state as _state
@@ -560,11 +561,40 @@ def _format_electron_progress(record):
         counts = f"histories {done:,} (max {total:,})"
     else:
         counts = f"histories {done:,}/{total:,} ({round(100 * done / total)}%)"
+        eta = record.get("transport_eta_seconds")
+        if type(eta) in (float, int) and 0 <= eta < math.inf:
+            counts += f" · ETA {eta:.0f}s"
         if label in ("grid", "scoring"):
             counts += " transported; radiation may still be processing"
     if label is None:
         return counts
     return f"pass {record.get('transport_pass_index')} · {label} · {counts}"
+
+
+def _format_activity(record):
+    """Render additive phase fields shared by the dashboard and plain log."""
+    activity = record.get("activity")
+    label = {
+        "loading": "loading checkpoint",
+        "saving": "saving checkpoint",
+        "handoff": "handoff",
+        "spectrum": "spectrum",
+        "computing": "transport / scoring",
+    }.get(activity, "")
+    if not label:
+        return ""
+    stage = record.get("activity_stage")
+    if isinstance(stage, str) and stage:
+        stage = f" · {sanitize_terminal(stage[:64])}"
+    else:
+        stage = ""
+    if activity == "computing" and (histories := _format_electron_progress(record)):
+        label = histories
+    label += stage
+    started = record.get("activity_started_at")
+    if type(started) in (float, int) and 0 < started < math.inf:
+        label += f" · {max(0, time.time() - started):.0f}s elapsed"
+    return label
 
 
 def _format_case_progress(records, materials=(), *, width=None):
@@ -600,14 +630,21 @@ def _case_progress_row(record, width):
     activity = record.get("activity")
     computing = state == "running" and activity in {"computing", "spectrum"}
     now = _format_now_testing(record.get("current")) if computing else ""
-    electrons = _format_electron_progress(record) if computing else ""
+    electrons = (
+        _format_activity(record)
+        if computing and (activity == "spectrum" or record.get("activity_started_at") is not None)
+        else _format_electron_progress(record)
+        if computing
+        else ""
+    )
     if electrons:
         now = f"{now} · {electrons}" if now else electrons
-    activity_label = {
-        "loading": "loading checkpoint",
-        "saving": "saving checkpoint",
-        "handoff": "handoff",
-    }.get(activity, "")
+    activity_label = ""
+    if activity in {"loading", "saving", "handoff"}:
+        # A finished row keeps its last label but no longer accrues time.
+        activity_label = _format_activity(
+            record if state == "running" else {**record, "activity_started_at": None}
+        )
     tail = (
         activity_label
         or now

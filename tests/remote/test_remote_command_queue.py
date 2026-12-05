@@ -32,7 +32,7 @@ def test_queue_script_has_per_material_scan_calls():
     assert "parallel_materials=1" in s
     assert 'mkdir -p "$JOBDIR/progress"' in s
     assert '--progress-file "$JOBDIR/progress/$m.json"' in s
-    assert "--no-progress" in s
+    assert "--no-progress" not in s  # the job log carries heartbeats and summaries
     assert "/pid" not in s
 
 

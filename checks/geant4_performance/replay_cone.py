@@ -9,11 +9,14 @@ import argparse
 import json
 import resource
 import runpy
+import sys
 import time
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 
 import numpy as np
 
+from pyrite._progress import PhaseProgress, progress_heartbeat
 from pyrite._util.hashing import file_sha256
 from pyrite.perf._track_capture import load_index, read_shard, source_fingerprint
 
@@ -79,7 +82,7 @@ def replay(root, index, tables, scorer, chunk, max_score_bytes):
     return dict(primary_ids=np.arange(n, dtype=np.int64), **values, **differences)
 
 
-def spectral_replay(root, index, tables, settings, max_score_bytes, timing=None):
+def spectral_replay(root, index, tables, settings, max_score_bytes, timing=None, report=None):
     """Replay explicit forward bins and retain the requested count and energy arrays."""
     from pyrite.perf.detector_scoring import replay_cone_spectrum, spectral_bin_edges
 
@@ -101,40 +104,66 @@ def spectral_replay(root, index, tables, settings, max_score_bytes, timing=None)
         for stage in stages
         for field in ("photons", "energy_eV")
     }
-    for shard in index["shards"]:
-        started = time.perf_counter()
-        segments, _ = read_shard(root, shard)
-        loaded = time.perf_counter()
-        scores = replay_cone_spectrum(
-            segments,
-            composition=context["composition"],
-            energy_keV=context["energy_keV"],
-            bremslib_tables=tables,
-            **settings,
-        )
-        if timing is not None:
-            timing["shard_read_s"] += loaded - started
-            timing["score_s"] += time.perf_counter() - loaded
-        first = shard["offset"]
-        for name, array in scores.items():
-            if not np.all(np.isfinite(array)) or np.any(array < 0):
-                raise ValueError("spectral replay produced nonfinite or negative scores")
-            values[name][first : first + shard["count"]] = array
-        del scores  # Retain only the request outputs while loading the next shard.
+    progress = (
+        PhaseProgress("scoring replay", report, unit="histories", total=n)
+        if report is not None
+        else None
+    )
+    if progress is not None:
+        progress.update(0)
+    heartbeat = (
+        progress_heartbeat(progress.poll, progress.interval)
+        if progress is not None
+        else nullcontext()
+    )
+    with heartbeat:
+        for shard in index["shards"]:
+            started = time.perf_counter()
+            segments, _ = read_shard(root, shard)
+            loaded = time.perf_counter()
+            scores = replay_cone_spectrum(
+                segments,
+                composition=context["composition"],
+                energy_keV=context["energy_keV"],
+                bremslib_tables=tables,
+                **settings,
+            )
+            if timing is not None:
+                timing["shard_read_s"] += loaded - started
+                timing["score_s"] += time.perf_counter() - loaded
+            reduced = time.perf_counter() if timing is not None else 0.0
+            first = shard["offset"]
+            for name, array in scores.items():
+                if not np.all(np.isfinite(array)) or np.any(array < 0):
+                    raise ValueError("spectral replay produced nonfinite or negative scores")
+                values[name][first : first + shard["count"]] = array
+            del scores  # Retain only the request outputs while loading the next shard.
+            if timing is not None:
+                timing["reduction_s"] += time.perf_counter() - reduced
+            done = first + shard["count"]
+            if progress is not None and done < n:
+                progress.update(done)
+    if progress is not None:
+        progress.update(n, final=True)
     return dict(primary_ids=np.arange(n, dtype=np.int64), **values)
 
 
-def _measure_spectral_replay(root, index, tables, settings, max_score_bytes, warm_repeats):
+def _measure_spectral_replay(root, index, tables, settings, max_score_bytes, warm_repeats, report):
     args = root, index, tables, settings, max_score_bytes
-    arrays = spectral_replay(*args)
-    timings = []
+
+    def measure():
+        phase = dict(shard_read_s=0.0, score_s=0.0, reduction_s=0.0)
+        start = time.perf_counter()
+        arrays = spectral_replay(*args, timing=phase, report=report)
+        return arrays, dict(request_s=time.perf_counter() - start, **phase)
+
+    arrays, first = measure()
+    warm = []
     for _ in range(warm_repeats):
         del arrays
-        phase = dict(shard_read_s=0.0, score_s=0.0)
-        start = time.perf_counter()
-        arrays = spectral_replay(*args, timing=phase)
-        timings.append(dict(request_s=time.perf_counter() - start, **phase))
-    return arrays, timings
+        arrays, elapsed = measure()
+        warm.append(elapsed)
+    return arrays, first, warm
 
 
 def spectral_settings(parser, args):
@@ -197,6 +226,22 @@ def spectral_settings(parser, args):
     return settings
 
 
+def _log_progress(message):
+    print(message, file=sys.stderr, flush=True)
+
+
+@contextmanager
+def _reported_phase(label, enabled):
+    if not enabled:
+        yield
+        return
+    progress = PhaseProgress(label, _log_progress)
+    progress.update()
+    with progress_heartbeat(progress.poll, progress.interval):
+        yield
+    progress.update(final=True)
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("capture", type=Path)
@@ -207,6 +252,9 @@ def main():
         help="new output JSON; replay also writes an adjacent score NPZ",
     )
     parser.add_argument("--audit-only", action="store_true")
+    parser.add_argument(
+        "--no-progress", action="store_true", help="suppress replay progress on stderr"
+    )
     parser.add_argument("--max-capture-bytes", type=int, default=512 * 1024**2)
     parser.add_argument("--max-score-bytes", type=int, default=512 * 1024**2)
     parser.add_argument("--chunk", type=int, default=20000)
@@ -253,6 +301,7 @@ def main():
     )
     args = parser.parse_args()
     spectral = spectral_settings(parser, args)
+    progress = spectral is not None and not args.no_progress
     if args.warm_repeats < 0 or (args.warm_repeats and spectral is None):
         parser.error("--warm-repeats is a nonnegative count for spectral replay")
     if args.output.exists() or args.output.with_suffix(".npz").exists():
@@ -301,13 +350,20 @@ def main():
             arrays = replay(args.capture, index, tables, scorer, args.chunk, args.max_score_bytes)
             result.update(rules=rules(), contrasts=contrasts())
         else:
-            arrays, timings = _measure_spectral_replay(
-                args.capture, index, tables, spectral, args.max_score_bytes, args.warm_repeats
+            arrays, first, timings = _measure_spectral_replay(
+                args.capture,
+                index,
+                tables,
+                spectral,
+                args.max_score_bytes,
+                args.warm_repeats,
+                _log_progress if progress else None,
             )
             result.update(
                 schema="pyrite.geant4-performance.spectral-replay.v1",
                 spectral_rule=spectral,
                 physics_fallbacks=[],
+                first_replay=first,
             )
             if timings:
                 result.update(
@@ -316,23 +372,24 @@ def main():
                 )
         args.output.parent.mkdir(parents=True, exist_ok=True)
         raw = args.output.with_suffix(".npz")
-        with raw.open("xb") as stream:
+        with _reported_phase("writing replay scores", progress), raw.open("xb") as stream:
             np.savez(stream, **arrays)
-        result.update(
-            backend=BACKEND.name,
-            real_dtype=str(np.dtype(REAL)),
-            raw_scores_sha256=file_sha256(raw),
-            observables={
-                key: primary_moments(value)
-                if value.ndim == 1
-                else {
-                    "total": primary_moments(value.sum(axis=1)),
-                    "bins": [primary_moments(column) for column in value.T],
-                }
-                for key, value in arrays.items()
-                if key != "primary_ids"
-            },
-        )
+        with _reported_phase("reducing replay scores", progress):
+            result.update(
+                backend=BACKEND.name,
+                real_dtype=str(np.dtype(REAL)),
+                raw_scores_sha256=file_sha256(raw),
+                observables={
+                    key: primary_moments(value)
+                    if value.ndim == 1
+                    else {
+                        "total": primary_moments(value.sum(axis=1)),
+                        "bins": [primary_moments(column) for column in value.T],
+                    }
+                    for key, value in arrays.items()
+                    if key != "primary_ids"
+                },
+            )
     args.output.parent.mkdir(parents=True, exist_ok=True)
     with args.output.open("x") as stream:
         json.dump(result, stream, allow_nan=False, indent=1)

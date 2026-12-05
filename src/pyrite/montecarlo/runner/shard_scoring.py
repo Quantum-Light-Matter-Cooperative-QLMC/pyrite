@@ -198,6 +198,7 @@ def score_history_shard(
     refuse_shard_scoring(case)
     _ensure_pool_limit()
     scorer = _scorer(case, plan)
+    scorer.report_block_work = False
     with collect_line_data_coverage(warn=False) as coverage:
         scorer.add(rows)
     partial = scorer.partial()
@@ -258,6 +259,7 @@ def run_case_shard_scored(
     *,
     shards: Sequence[Mapping[str, Any]] | None = None,
     transport_core: str = SHARD_TRANSPORT_CORE,
+    record_timing=False,
 ) -> dict[str, Any]:
     """In-process shard-summed run: transport, plan, score and merge every shard.
 
@@ -268,12 +270,16 @@ def run_case_shard_scored(
     """
     from ..realization import case_scoring
     from .history_shards import refuse_unshardable, shard_ranges, transport_history_shard
+    from .timing import phase_clock
+    from .transport_options import _spectrum_stage_start, _spectrum_work
 
     if case_scoring(case) == "mixed-gpu":
         raise ValueError("mixed-gpu scoring requires ShardedDaskExecutor")
     size = _shard_size(case, shard_electrons)
     refuse_shard_scoring(case)
     core = refuse_unshardable(case, transport_core)
+    clock = phase_clock(record_timing)
+    transport_started = clock() if shards is None else None
     with scoring_scope(case):
         if shards is None:
             shards = [
@@ -286,16 +292,38 @@ def run_case_shard_scored(
         def read_shards():
             return iter(retained)
 
+        spectrum_started = clock()
+        _spectrum_stage_start("shard grid preparation")
         plan = resolve_shard_plan(case, read_shards)
+        setup_seconds = clock() - spectrum_started
         while True:
-            partials = [score_history_shard(case, rows, plan) for rows in retained]
+            partials = []
+            for rows in retained:
+                _spectrum_work("shard scoring", len(partials), "shards")
+                partials.append(score_history_shard(case, rows, plan))
             try:
-                return merge_shard_spectra(case, plan, partials)
+                _spectrum_stage_start("shard reduction")
+                reduction_started = clock()
+                out = merge_shard_spectra(case, plan, partials)
             except CxrGridToleranceError as refusal:
                 # Do not retain old-axis partials during another grid/score pass.
                 partials.clear()
                 refusal.__traceback__ = None
+                _spectrum_stage_start("shard grid extension")
+                setup_started = clock()
                 plan = extend_shard_plan(case, read_shards, plan, refusal)
+                setup_seconds += clock() - setup_started
+            else:
+                break
+    if record_timing:
+        finished = clock()
+        out["_t_spectrum"] = finished - spectrum_started
+        out["_t_spectrum_setup"] = setup_seconds
+        out["_t_reduction"] = finished - reduction_started
+        if transport_started is not None:
+            out["_t_transport"] = spectrum_started - transport_started
+            out["_transport_histories"] = sum(shard["Ne"] for shard in retained)
+    return out
 
 
 def _shard_size(case, shard_electrons):
@@ -325,18 +353,21 @@ def route_shard_sum(run_case):
 
     @wraps(run_case)
     def routed(case, *args, **kwargs):
+        from .. import runner
         from ..realization import case_reduction
 
         if case_reduction(case) is None:
             return run_case(case, *args, **kwargs)
-        # record_timing (positional or keyword) is accepted; shard runs keep no timing.
         if len(args) > 1 or any(
             kwargs.get(key) is not None for key in ("observation_directions", "trajectory_capture")
         ):
             raise ValueError("a shard-sum realization has no directions or trajectory capture")
         core = kwargs.get("transport_core", "auto")
         core = SHARD_TRANSPORT_CORE if core == "auto" else core
-        return run_case_shard_scored(case, transport_core=core)
+        record_timing = args[0] if args else kwargs.get("record_timing", False)
+        return run_case_shard_scored(
+            case, transport_core=core, record_timing=runner._TIMING or record_timing
+        )
 
     return routed
 

@@ -15,6 +15,7 @@ from ...quantum._admission import is_axial_channeling as _is_axial
 from ..case import AxialAdmissionError, admit_axial_channeling_cases
 from . import (
     _RESOURCE_POLICY,
+    _SPECTRUM_PROGRESS,
     _TIMING,
     _TRANSPORT_PROGRESS,
     _admit_cpu_fallback,
@@ -38,6 +39,7 @@ from ._lazy_device_imports import _complete_lazy_device_imports
 from .adaptive import _run_adaptive_case_worker, _transport_adaptive_case_worker
 from .recovery import RECOVERY_KEYS, recovery_engine
 from .stage_chunks import _resolve_brem_chunk, _resolve_spec_chunk
+from .timing import _SUMMARY_TIMING, _TimingMode
 
 
 def case_runtime_plan(case):
@@ -171,6 +173,31 @@ def _progress_bar(**kwargs):
             return None
 
 
+class _SpectrumActivity:
+    """Expose active host stages while preserving the completion callback protocol."""
+
+    def __init__(self, report, previous):
+        self.report = report
+        self.previous = previous
+        self._last_work_at = float("-inf")
+        self._work_stage = None
+
+    def start(self, stage):
+        self._work_stage = None
+        self.report(stage)
+
+    def work(self, stage, completed, unit):
+        now = perf_counter()
+        if stage != self._work_stage or now - self._last_work_at >= _TRANSPORT_ACTIVITY_INTERVAL_S:
+            self._work_stage = stage
+            self._last_work_at = now
+            self.report(f"{stage} · {completed:,} {unit} completed", step=stage)
+
+    def __call__(self, stage, done, total):
+        if self.previous is not None:
+            self.previous(stage, done, total)
+
+
 class _TransportProgress:
     """Within-case electron-batch progress for one in-process transport.
 
@@ -198,6 +225,10 @@ class _TransportProgress:
         self._done = 0
         self._total = None
         self._last_report = None
+        self._first_completion = None
+        self.eta_seconds = None
+        # Block-scoring text carried on the next electron report.
+        self.work_stage = None
 
     def __call__(self, done, total, *, force=False):
         done, total = int(done), int(total)
@@ -218,6 +249,11 @@ class _TransportProgress:
                     self.close()
         if self._report is not None:
             now = perf_counter()
+            if new_pass:
+                self._first_completion = None
+                self.work_stage = None
+            if done and self._first_completion is None:
+                self._first_completion = (done, now)
             if (
                 force
                 or new_pass
@@ -226,7 +262,21 @@ class _TransportProgress:
                 or now - self._last_report >= self._interval
             ):
                 self._last_report = now
+                self.eta_seconds = self._estimate_eta(done, total, now)
                 self._report(done, total)
+
+    @property
+    def mid_pass(self):
+        """Whether the current transport pass still has histories to report."""
+        return self._total is not None and self._done < self._total
+
+    def _estimate_eta(self, done, total, now):
+        if self._first_completion is None or done >= total:
+            return None
+        first_done, first_time = self._first_completion
+        if done > first_done and now > first_time:
+            return (total - done) * (now - first_time) / (done - first_done)
+        return None
 
     def transport_pass(self, label):
         """Name the next full-population transport (``_announce_transport_pass``)."""
@@ -735,8 +785,12 @@ class _CaseRun:
             {} if trajectory_capture is None else {"trajectory_capture": trajectory_capture}
         )
         # Likewise the positional record_timing flag: present only when timed.
-        self.timing_args = (True,) if on_timing is not None else ()
+        self.record_timing = False
+        if on_timing is not None:
+            self.record_timing = _TimingMode.SUMMARY if _SUMMARY_TIMING.get() else True
+        self.timing_args = (self.record_timing,) if on_timing is not None else ()
         self.timing = _TimingAgg() if _TIMING or on_timing is not None else None
+        self._transport_sink = None
 
     # ---- shared driver-side helpers -----------------------------------------
 
@@ -813,8 +867,17 @@ class _CaseRun:
                 in_flight_case_count=1,
                 transport_electrons_done=done,
                 transport_electrons_total=total,
+                transport_eta_seconds=sink.eta_seconds
+                if self.cases[i].get("adaptive_precision") is None and sink.pass_label != "stopping"
+                else None,
                 **_adaptive_fields(),
                 **sink.pass_fields(),
+                # ``activity_step=None`` keeps the stage text from restarting the clock.
+                **(
+                    {"activity_stage": sink.work_stage, "activity_step": None}
+                    if sink.work_stage
+                    else {}
+                ),
             )
 
         sink = _TransportProgress(
@@ -825,11 +888,36 @@ class _CaseRun:
             else lambda: self.activity("spectrum", i, in_flight_case_count=1, **_adaptive_fields()),
         )
         token = _TRANSPORT_PROGRESS.set(sink)
+        self._transport_sink = sink
         try:
             yield
         finally:
+            self._transport_sink = None
             _TRANSPORT_PROGRESS.reset(token)
             sink.close()
+
+    @contextmanager
+    def spectrum_activity(self, i, **metrics):
+        if self.on_activity is None or self.transport_only:
+            yield
+            return
+
+        def report(stage, *, step=None):
+            sink = self._transport_sink
+            if step == "block scoring" and sink is not None and sink.mid_pass:
+                # Interleaves with transport: do not flip the phase every block.
+                sink.work_stage = stage
+                return
+            extra = {} if step is None else {"activity_step": step}
+            if sink is not None and sink.adaptive_progress:
+                extra["adaptive_progress"] = sink.adaptive_progress
+            self.activity("spectrum", i, activity_stage=stage, **extra, **metrics)
+
+        token = _SPECTRUM_PROGRESS.set(_SpectrumActivity(report, _SPECTRUM_PROGRESS.get()))
+        try:
+            yield
+        finally:
+            _SPECTRUM_PROGRESS.reset(token)
 
     # ---- serial, in this process --------------------------------------------
 
@@ -846,21 +934,25 @@ class _CaseRun:
                 self.activity("serial_case", i, in_flight_case_count=1)
 
                 try:
-                    with self.transport_progress(i):
+                    with (
+                        self.transport_progress(i),
+                        self.spectrum_activity(i, in_flight_case_count=1),
+                    ):
                         out = self.serial_case(i, keep_segments_on_device)
                 except Exception as exc:
                     if not self.skip_failed(i, exc):
                         raise
                     continue
 
-                # Both run_case routes report timing; the device-resident one
-                # (CUDA transport) used to skip this and emitted none.
                 if out is not None:
                     if self.fallback_reason is not None:
                         out["_backend_fallback_reason"] = self.fallback_reason
+                    if self.transport_only and self.timing is not None:
+                        out["_transport_histories"] = out["segs"]["Ne"]
                     self.collect_timing(i, out)
 
-                self.deliver(i, out)
+                self.deliver(i, None if self.transport_only else out)
+                del out
 
         self.activity("idle", in_flight_case_count=0)
         self.report_timing("serial", nw=1)
@@ -869,12 +961,12 @@ class _CaseRun:
     def serial_case(self, i, keep_segments_on_device):
         case = self.cases[i]
         if self.transport_only:
-            _transport_case(case, record_timing=self.on_timing is not None, **self.capture_kw)
-            return None
+            tp = _transport_case(case, record_timing=self.record_timing, **self.capture_kw)
+            return tp if self.timing is not None else None
         if keep_segments_on_device:
             return run_case(
                 case,
-                self.on_timing is not None,
+                self.record_timing,
                 keep_segments_on_device=True,
                 **self.capture_kw,
                 **self.direction_kwargs(i),
@@ -930,11 +1022,16 @@ class _CaseRun:
                     in_flight_case_count=len(inflight),
                     transport_prefetch_count=prefetch,
                 )
-                tw0 = perf_counter() if self.timing is not None else 0.0
+                tw0 = (
+                    perf_counter()
+                    if self.timing is not None
+                    and (_TIMING or self.record_timing is not _TimingMode.SUMMARY)
+                    else None
+                )
                 j = i + prefetch
                 try:
                     tp = inflight.pop(i).result()
-                    wait_seconds = perf_counter() - tw0 if self.timing is not None else None
+                    wait_seconds = perf_counter() - tw0 if tw0 is not None else None
                     if not bounded and j < n:
                         inflight[j] = submit(j)
                     self.activity(
@@ -943,7 +1040,10 @@ class _CaseRun:
                         in_flight_case_count=len(inflight),
                         transport_prefetch_count=prefetch,
                     )
-                    out = self._pipeline_spectrum(i, tp, learned_spec_chunk)
+                    with self.spectrum_activity(
+                        i, in_flight_case_count=len(inflight), transport_prefetch_count=prefetch
+                    ):
+                        out = self._pipeline_spectrum(i, tp, learned_spec_chunk)
                     # The payload is dead here; holding it until the next iteration
                     # rebinds tp would put prefetch + 1 of them in the driver.
                     del tp
@@ -989,7 +1089,7 @@ class _CaseRun:
         spectrum = partial(
             _spectrum_with_recovery, spec_chunk_cap=learned_spec_chunk, engine=self.engine
         )
-        out = spectrum(case, tp, record_timing=self.on_timing is not None)
+        out = spectrum(case, tp, record_timing=self.record_timing)
         directions = self.directions(i)
         if directions is not None:
             out["directional"] = _directional_outputs(case, tp, directions, spectrum=spectrum)
@@ -1052,6 +1152,8 @@ class _CaseRun:
                     continue
                 self.collect_timing(i, out)
                 self.deliver(i, out)
+                # Delivery may have saved a checkpoint; workers are still computing.
+                self.activity("cpu_pool", in_flight_case_count=len(pending))
         self.activity("idle", in_flight_case_count=0)
         self.report_timing("CPU-pool", nw=max_workers)
         return self.results

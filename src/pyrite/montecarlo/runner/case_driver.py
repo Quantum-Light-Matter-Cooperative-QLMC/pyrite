@@ -45,7 +45,7 @@ from ..spectrum.cxr._temporal import case_temporal_profiles, temporal_outputs
 from ..trajectories import TrajectoryCapture
 from ..transport import TransportLUTConfig
 from ..transport import _simulate_trajectories as simulate_trajectories
-from . import _SPECTRUM_PROGRESS, _TRANSPORT_PROGRESS, SPECTRUM_STAGES
+from . import _TRANSPORT_PROGRESS
 from . import adaptive as _adaptive
 from ._case_geometry import _case_geometry
 from .bandwidth_fallback import spectrum_with_bandwidth_fallback
@@ -74,14 +74,17 @@ from .emission import optional_line_components
 from .fallbacks import spectrum_fallbacks
 from .oom import _maybe_free_pool, _SpectrumPhaseOOM
 from .planar_zone_lines import planar_zone_line_parts
-from .recovery import _spectrum_with_recovery, transport_with_recovery
+from .recovery import RECOVERY_KEYS, _spectrum_with_recovery, transport_with_recovery
 from .shard_scoring import route_shard_sum
 from .stage_chunks import _resolve_spec_chunk, _stage_counters
 from .step_budget import retry_step_budget
+from .timing import _TimingMode, allocator_pool_metrics, phase_clock
 from .transport_options import (
     _beam_kwargs,
     _check_opt_in_transport,
     _resident_transport,
+    _spectrum_stage_done,
+    _spectrum_stage_start,
     _zone_transport,
     report_transport_finished,
     tuned_transport_kwargs,
@@ -91,19 +94,13 @@ from .transport_options import (
 from .. import runner as _pkg  # isort: skip
 
 
-def _spectrum_stage_done(stage):
-    sink = _SPECTRUM_PROGRESS.get()
-    if sink is not None:
-        sink(stage, SPECTRUM_STAGES.index(stage) + 1, len(SPECTRUM_STAGES))
-
-
 @guard_runner_entry
 @with_case_math_mode
 @with_realization
 @route_shard_sum
 def run_case(
     case: Case | Mapping[str, Any],
-    record_timing: bool = False,
+    record_timing: bool | _TimingMode = False,
     keep_segments_on_device: bool = False,
     transport_core: str = "auto",
     trajectory_capture: TrajectoryCapture | None = None,
@@ -421,6 +418,7 @@ def _transport_case(
     # Monte Carlo job is started for either path; see runner/line_grid.py.
     # A block consumer keeps the rows, so live streaming resolves its own grid
     # (runner/streamed_line_grid.py).
+    _spectrum_stage_start("grid preparation")
     spectrum_inputs = case_spectrum_inputs(
         case, segs_all, Ne, Ne_brem, resolve_grid=block_consumer is None
     )
@@ -430,6 +428,7 @@ def _transport_case(
 
         # Read-only snapshot of exactly what the spectrum phase consumes, so a
         # later spectrum_from_artifact replays it without re-transporting.
+        _spectrum_stage_start("trajectory checkpoint")
         trajectory_capture.write(
             case,
             segs_all,
@@ -883,8 +882,8 @@ def _spectrum_case(case, tp, record_timing=False):
     CUDA context ever touches the device."""
     admit_axial_channeling(case)
     case = _adaptive.realized_case(case, tp)
-    timed = _pkg._TIMING or record_timing
-    if timed:
+    diagnostics = _pkg._TIMING or record_timing is True
+    if diagnostics:
         _cxr_setup.SETUP_STATS.clear()
     with (
         spectrum_fallbacks(case, tp) as fallbacks,
@@ -895,15 +894,13 @@ def _spectrum_case(case, tp, record_timing=False):
         )
     if events := fallbacks.events():
         out["physics_fallbacks"] = events
-    if timed:
+    if diagnostics:
         out.update(_stage_counters(tp))
     _adaptive.attach_sampling(case, tp, out)
     if case.get("photon_transport") is not None:
         from .photon_aperture import cached_photon_aperture
 
         out["photon_aperture"] = cached_photon_aperture(case, tp)
-    from .recovery import RECOVERY_KEYS
-
     out.update({key: tp[key] for key in RECOVERY_KEYS if key in tp})
     return out
 
@@ -1029,7 +1026,8 @@ def _spectrum_case_impl(case, tp, record_timing=False):
     from .line_roulette import line_screen_for
 
     timed = _pkg._TIMING or record_timing
-    t0 = perf_counter() if timed else 0.0
+    clock = phase_clock(timed)
+    t0 = clock()
     E_grid, E_brem, n_hat = tp["E_grid"], tp["E_brem"], tp["n_hat"]
     emission = select_emission(case)
     segs = tp["segs"]
@@ -1038,6 +1036,7 @@ def _spectrum_case_impl(case, tp, record_timing=False):
     # where the union of what it reads is ~48. Stage one device copy for the
     # whole case and they all read it in place. `segs` itself stays host-side --
     # the run summary at the bottom counts segments and backscatter on it.
+    _spectrum_stage_start("setup")
     segs_dev = _segments_on_device(segs)
     Ne_lines = tp["Ne_lines"]
     Ne_brem = tp["Ne_brem"]
@@ -1098,6 +1097,8 @@ def _spectrum_case_impl(case, tp, record_timing=False):
         sink = new_sink()
         return _line_phase(*line_args, *line_audits, sink), sink
 
+    setup_elapsed = clock() - t0
+    _spectrum_stage_start("lines")
     (
         (
             spec,
@@ -1120,6 +1121,7 @@ def _spectrum_case_impl(case, tp, record_timing=False):
     # incoherent, so one component serves both the PXR/CBS spectrum and its
     # coherent companion. It stays a separate array; consumers combine
     # components through pyrite._spectral_components (issue #123).
+    _spectrum_stage_start("characteristic")
     spec_characteristic = _finished_or_run(
         phase_cache, "characteristic", lambda: _characteristic_phase(emission, batch, Ne_brem)
     )
@@ -1143,6 +1145,7 @@ def _spectrum_case_impl(case, tp, record_timing=False):
     # removes the lattice share of exactly that set (brem-lattice-coherent-fraction).
     from .lattice_share import continuum_case, lattice_share_outputs
 
+    _spectrum_stage_start("brem")
     brem_case = continuum_case(case, reflection_selection)
     with _pkg._nsys_range("pyrite.brem"):
         try:
@@ -1160,38 +1163,27 @@ def _spectrum_case_impl(case, tp, record_timing=False):
     # incoherent line added to both CXR line spectra.
     from .diffracted_brem import case_diffracted_brem
 
+    _spectrum_stage_start("diffracted brem")
     spec_dbr = _finished_or_run(
         phase_cache,
         "diffracted_brem",
         lambda: case_diffracted_brem(case, segs_dev, E_grid, n_hat, Ne_brem),
     )
+    _spectrum_stage_start("reduction")
+    reduction_started = clock()
     spec = spec + spec_dbr
     if spec_coherent is not None:
         spec_coherent = spec_coherent + spec_dbr
     with _pkg._nsys_range("pyrite.interpolate"):
         brem = np.interp(E_grid, E_brem, brem_wide)  # brem under the lines (line grid)
+    reduction_elapsed = clock() - reduction_started
     # Return this case's GPU scratch on the A2 cadence so the CuPy memory pool
     # can't accumulate (and fragment) across a long sweep until it fills the card.
+    out_pool = {}
     if _RESOURCE_POLICY.gpu:
         _maybe_free_pool()
-        if timed:
-            stats = BACKEND.allocator_stats()
-            out_pool = {
-                "_allocator_used_mib": stats["used_mib"],
-                "_allocator_reserved_mib": stats["reserved_mib"],
-                "_allocator_peak_mib": stats["peak_mib"],
-                # Additive legacy aliases keep cxr.performance.v1 readers valid.
-                "_cupy_pool_used_mib": stats["used_mib"],
-                "_cupy_pool_reserved_mib": stats["reserved_mib"],
-                "_cupy_pool_peak_mib": stats["peak_mib"],
-                "_backend": BACKEND.name,
-                "_backend_vendor": BACKEND.vendor,
-                "_backend_device": BACKEND.device.name,
-            }
-        else:
-            out_pool = {}
-    else:
-        out_pool = {}
+        if timed is True:
+            out_pool = allocator_pool_metrics(BACKEND)
     out = dict(
         line_data_coverage=line_coverage,
         E_grid=E_grid,
@@ -1241,7 +1233,10 @@ def _spectrum_case_impl(case, tp, record_timing=False):
         # _t_transport through so the CPU-pool path (where transport time only
         # exists inside this worker) can report the split too.
         out["_t_spectrum"] = perf_counter() - t0
+        out["_t_spectrum_setup"] = setup_elapsed
+        out["_t_reduction"] = reduction_elapsed
         if "_t_transport" in tp:
             out["_t_transport"] = tp["_t_transport"]
+            out["_transport_histories"] = segs["Ne"]
         out.update(out_pool)
     return out

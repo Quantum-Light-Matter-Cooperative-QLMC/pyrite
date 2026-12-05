@@ -62,6 +62,23 @@ def test_sqlite_summary_attributes_gpu_busy_to_nvtx_ranges(trace):
     assert summary["verification"]["launches"] == 2
 
 
+def test_nsys_device_gaps_merge_overlaps_and_include_copy_and_memset(trace):
+    import sqlite3
+
+    with sqlite3.connect(trace) as db:
+        db.executescript("""
+            ALTER TABLE CUPTI_ACTIVITY_KIND_KERNEL ADD deviceId INT DEFAULT 0;
+            ALTER TABLE CUPTI_ACTIVITY_KIND_MEMCPY ADD deviceId INT DEFAULT 0;
+            CREATE TABLE CUPTI_ACTIVITY_KIND_MEMSET (start INT, end INT, deviceId INT);
+            INSERT INTO CUPTI_ACTIVITY_KIND_MEMSET VALUES (1900, 2200, 0), (1200, 2400, 1);
+        """)
+    windows = nsys.summarize_sqlite(trace)["device_activity_windows"]["devices"]
+    assert windows == [
+        {"device_id": 0, "window_ns": 4100, "activity_ns": 1350, "gap_ns": 2750},
+        {"device_id": 1, "window_ns": 1200, "activity_ns": 1200, "gap_ns": 0},
+    ]
+
+
 def test_sqlite_summary_fails_verification_for_absent_kernel(trace):
     summary = nsys.summarize_sqlite(trace, "^missing_kernel$")
 

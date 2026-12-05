@@ -5,12 +5,59 @@ spectrum deltas ride back on the result dicts and are stripped here.
 """
 
 import sys
+from contextlib import contextmanager
+from contextvars import ContextVar
+from enum import Enum, auto
+from time import perf_counter
 
 import numpy as np
 
 from ..transport.continuation import pop_continuation_stats
 from .chunking import _RESOURCE_POLICY
 from .recovery import RECOVERY_KEYS
+from .shard_scoring import SHARD_SCORING_KEY
+
+
+def _zero_time():
+    return 0.0
+
+
+def phase_clock(enabled):
+    """Choose the clock once for a series of optional host timings."""
+    return perf_counter if enabled else _zero_time
+
+
+def allocator_pool_metrics(backend):
+    """Private allocator-pool metrics that a timed GPU case rides back on."""
+    stats = backend.allocator_stats()
+    return {
+        "_allocator_used_mib": stats["used_mib"],
+        "_allocator_reserved_mib": stats["reserved_mib"],
+        "_allocator_peak_mib": stats["peak_mib"],
+        # Additive legacy aliases keep cxr.performance.v1 readers valid.
+        "_cupy_pool_used_mib": stats["used_mib"],
+        "_cupy_pool_reserved_mib": stats["reserved_mib"],
+        "_cupy_pool_peak_mib": stats["peak_mib"],
+        "_backend": backend.name,
+        "_backend_vendor": backend.vendor,
+        "_backend_device": backend.device.name,
+    }
+
+
+class _TimingMode(Enum):
+    SUMMARY = auto()
+
+
+_SUMMARY_TIMING = ContextVar("pyrite_summary_timing", default=False)
+
+
+@contextmanager
+def summary_timing(enabled):
+    token = _SUMMARY_TIMING.set(enabled)
+    try:
+        yield
+    finally:
+        _SUMMARY_TIMING.reset(token)
 
 
 class _TimingAgg:
@@ -32,6 +79,9 @@ class _TimingAgg:
 
     def collect(self, out, *, wait_seconds=None):
         """Strip private metrics, accumulate them, and return one profile update."""
+        histories = out.pop("_transport_histories", None)
+        setup = out.pop("_t_spectrum_setup", None)
+        reduction = out.pop("_t_reduction", None)
         t = out.pop("_t_transport", None)
         if t is not None:
             self.transport.append(t)
@@ -84,19 +134,40 @@ class _TimingAgg:
             if key in out
         }
         fallback_reason = out.pop("_backend_fallback_reason", None)
+        streamed = out.pop("_t_streamed", None)
+        grid_pass = out.get("_streamed_line_grid_pass") or (
+            out.get(SHARD_SCORING_KEY, {}).get("grid_pass") or {}
+        )
+        spill_bytes = grid_pass.get("spill_peak_bytes")
         # Continuation quantum/lanes of the passes since the last case (#1396);
         # a GPU run transports in this process, one case at a time.
         chunk_metrics.update(pop_continuation_stats())
         return {
             "timed_case_count": max(len(self.transport), len(self.spectrum)),
             "transport_seconds": t,
+            "transport_histories": histories,
+            "spectrum_setup_seconds": setup,
+            "reduction_seconds": reduction,
             "spectrum_seconds": s,
             "driver_wait_seconds": wait_seconds,
+            "transport_case_count": len(self.transport),
+            "spectrum_case_count": len(self.spectrum),
             "transport_seconds_total": self.transport_total,
             "spectrum_seconds_total": self.spectrum_total,
-            "driver_wait_seconds_total": self.wait_total,
+            **({"driver_wait_seconds_total": self.wait_total} if self.wait else {}),
             "gpu_oom_retry_count": retries + chunk_metrics.get("transport_gpu_oom_retries", 0),
             **({"backend_fallback_reason": fallback_reason} if fallback_reason is not None else {}),
+            **(
+                {"spectrum_segment_rows": out["n_segments"]}
+                if s is not None and "n_segments" in out
+                else {}
+            ),
+            **(
+                {"streamed_seconds": streamed, "streamed_segment_rows": out.get("n_segments")}
+                if streamed is not None
+                else {}
+            ),
+            **({"grid_spill_peak_bytes": spill_bytes} if spill_bytes else {}),
             **chunk_metrics,
             **pool,
         }

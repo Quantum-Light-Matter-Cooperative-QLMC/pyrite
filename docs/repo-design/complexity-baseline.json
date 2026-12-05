@@ -627,7 +627,7 @@
     {
       "path": "src/pyrite/runs/run.py",
       "name": "run_sweep",
-      "cc": 26
+      "cc": 21
     },
     {
       "path": "src/pyrite/runs/scan.py",

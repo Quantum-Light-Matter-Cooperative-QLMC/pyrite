@@ -677,7 +677,12 @@ class _SweepCheckpoint:
         )
         self.unpublished.clear()
 
+    def report_saving(self):
+        if self.on_activity is not None:
+            self.on_activity({"phase": "saving", "case": None, "in_flight_case_count": 0})
+
     def timed_save(self):
+        self.report_saving()
         started = time.perf_counter()
         self.save()
         if self.on_timing is not None:
@@ -690,6 +695,7 @@ class _SweepCheckpoint:
         sweep). The manifest accumulator scans existing/resumed results once,
         then visits only each newly completed config so live viewers retain fresh
         counts without an O(N^2) sweep rescan."""
+        self.report_saving()
         started = time.perf_counter()
         path = Path(self.checkpoint_path)
         _checkpoint_store.save_part(path.name, path.parent, name, self.results[name])
@@ -711,8 +717,6 @@ class _SweepCheckpoint:
         path = Path(self.checkpoint_path)
         if not _checkpoint_store.has_parts(path.name, path.parent):
             return
-        if self.on_activity is not None:
-            self.on_activity({"phase": "saving", "case": None, "in_flight_case_count": 0})
         print("checkpoint: saving completed material")
         self.timed_save()
         _checkpoint_store.clear_parts(path.name, path.parent)

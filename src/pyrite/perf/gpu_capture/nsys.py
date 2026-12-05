@@ -97,6 +97,35 @@ def _union_ns(intervals: list[tuple[int, int]]) -> int:
     return total
 
 
+def _device_activity_windows(db, tables):
+    """Union trace-observed kernel, copy and memset intervals per device."""
+    intervals = defaultdict(list)
+    for table in (
+        "CUPTI_ACTIVITY_KIND_KERNEL",
+        "CUPTI_ACTIVITY_KIND_MEMCPY",
+        "CUPTI_ACTIVITY_KIND_MEMSET",
+    ):
+        if table not in tables:
+            continue
+        if not {"deviceId", "start", "end"} <= _columns(db, table):
+            return {"value": None, "reason": f"trace has no device intervals in {table}"}
+        for device, start, end in db.execute(
+            f"SELECT deviceId, start, end FROM {table} WHERE end > start"
+        ):
+            if device is None:
+                return {"value": None, "reason": f"trace has unassigned activity in {table}"}
+            intervals[device].append((start, end))
+
+    windows = []
+    for device, rows in sorted(intervals.items()):
+        span = max(end for _, end in rows) - min(start for start, _ in rows)
+        active = _union_ns(rows)
+        windows.append(
+            {"device_id": device, "window_ns": span, "activity_ns": active, "gap_ns": span - active}
+        )
+    return {"devices": windows, "scope": "first to last traced kernel, copy or memset per device"}
+
+
 def _kernel_rows(db, tables, strings):
     if "CUPTI_ACTIVITY_KIND_KERNEL" not in tables:
         return None
@@ -304,6 +333,7 @@ def summarize_sqlite(path: Path, kernel_regex: str | None = None) -> dict:
             "synchronization": _missing(_sync(db, tables), "CUPTI_ACTIVITY_KIND_SYNCHRONIZATION"),
             "gpu_busy_ns": busy,
             "kernel_window_ns": window,
+            "device_activity_windows": _device_activity_windows(db, tables),
         }
     finally:
         db.close()

@@ -331,7 +331,7 @@ class _QualificationDriver:
 
     def prepare(self, index, reservation):
         task = prepare_thread_transport(
-            self.run.cases[index], reservation, record_timing=self.run.on_timing is not None
+            self.run.cases[index], reservation, record_timing=self.run.record_timing
         )
 
         def transport():
@@ -343,7 +343,7 @@ class _QualificationDriver:
         from .. import runner
 
         case = self.run.cases[index]
-        self.run.activity("spectrum", index)
+        self.run.activity("spectrum", index, activity_stage="waiting for transport handoff")
         start = perf_counter()
         if self.payload_bytes is not None:
             handoff.pending.check_payload_bytes(self.payload_bytes)
@@ -355,7 +355,8 @@ class _QualificationDriver:
         # process arm. Do not enter legacy OOM recovery: it can drop frames
         # and release pools before the feed's explicit all-stream drain.
         work = dict(case, _spectrum_phase_cache={})
-        return runner._spectrum_case(work, transport, self.run.on_timing is not None)
+        with self.run.spectrum_activity(index):
+            return runner._spectrum_case(work, transport, self.run.record_timing)
 
     def deliver(self, index, output):
         # Timing and user hooks execute after the feed's synchronization, not
