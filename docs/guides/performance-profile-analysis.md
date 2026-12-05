@@ -19,8 +19,9 @@ against the configured ceiling. Scoring reports work only at host boundaries
 that have returned completed results. Use `--no-progress` to suppress these
 messages and the phase summary. JSON output also suppresses them.
 
-The end-of-run summary reports the available host timings and work counts for
-new cases. Transport and scoring times sum elapsed time across cases, so they
+The end-of-run summary reports elapsed time from material-run initialization
+through checkpoint publication and the available host timings and work counts
+for new cases. Transport and scoring times sum elapsed time across cases, so they
 can exceed overall wall time when workers or phases overlap. Scoring setup and
 reduction are shown separately where the runner measures them. Streamed
 transport and scoring share one elapsed time because they alternate within a

@@ -86,6 +86,7 @@ class MaterialProgress:
         self.progress_phase = getattr(args, "progress_phase", None)
         self.has_dashboard = hasattr(args, "_job_records")
         self.show_summary = not getattr(args, "no_progress", False)
+        self._summary_started = time.monotonic() if self.show_summary else None
         self.log_progress = self.show_summary and not self.has_dashboard and not sys.stderr.isatty()
         self.show_bars = self.show_summary and not self.log_progress
         self.latest_progress = _resumed_progress(self.progress_file, material, total_cases)
@@ -390,6 +391,9 @@ class MaterialProgress:
             f"{self.material} phase summary (summed host elapsed times, phases can overlap)",
             file=sys.stderr,
         )
+        if self._summary_started is not None:
+            elapsed = time.monotonic() - self._summary_started
+            print(f"  material run wall time {elapsed:.2f}s", file=sys.stderr)
         for row in rows:
             print(f"  {row}", file=sys.stderr)
         if retries := timing["gpu_oom_retry_count_total"]:
