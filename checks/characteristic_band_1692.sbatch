@@ -21,7 +21,6 @@ export PYRITE_CATALOG="$PWD/src/pyrite/data/catalog"
 echo "code $(grep code_revision .pyrite-sync 2>/dev/null) node $(hostname) vendor $PYRITE_GPU_VENDOR"
 pyrite_gpu_sync || exit 1
 pyrite_gpu_info
-[ "$PYRITE_GPU_VENDOR" = amd ] && { pixi install --locked -e rocm-profiler || exit 1; }
 OUT="${1:?OUTROOT}/${SLURM_JOB_ID}"
 FIXTURES="${2:-au-thick,w-thick,cu,hbn,mos2-layered}"
 MODE="${3:-all}"
@@ -50,11 +49,10 @@ for name in "${names[@]}"; do
                     "${PY[@]}" window "$cap" "$arm" > "$dir/window.log" 2>&1 || status=1
                 nsys export --type sqlite -o "$dir/trace.sqlite" -f true "$dir/trace.nsys-rep" > /dev/null
             else
-                # rocprofv3 from the locked ROCm wheel SDK (pixi `rocm-profiler`);
-                # the untraced frozen pass above already compiled every kernel.
-                PYRITE_GPU_PHASES=1 pixi run --as-is -e rocm-profiler rocprofv3 --hip-trace --kernel-trace --memory-copy-trace \
-                    --marker-trace --output-format csv --output-directory "$dir/trace" -- \
-                    "${PY[@]}" window "$cap" "$arm" > "$dir/window.log" 2>&1 || status=1
+                # ROCm counts need a CuPy wheel built against the locked ROCm SDK and
+                # its rocprofv3 (see the #1620 wheeltrace recipe); not run in this job.
+                echo "rocprofv3 window not run on $PYRITE_GPU_VENDOR" > "$dir/window.log"
+                continue
             fi
             "${PY[@]}" counts "$dir" > "$dir/counts.json" || status=1
         done
