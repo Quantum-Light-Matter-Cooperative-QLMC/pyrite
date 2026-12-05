@@ -182,6 +182,8 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/no_cxr_scoring_1587.py": (),
     # Shared characteristic-scoring fixtures, CPU (#1691) and GPU band (#1692).
     "checks/characteristic_fixtures.py": (),
+    # CPU characteristic attribution and cache scaling (#1691): engineering evidence.
+    "checks/characteristic_cpu_attribution_1691.py": (),
     "checks/reflection_selection_subsample_1281.py": ("reflection-yield-tolerance-selector",),
     # Formerly pinned family share of the automatic selection (#1302).
     "checks/reference_pins_1302.py": ("reflection-yield-tolerance-selector",),
