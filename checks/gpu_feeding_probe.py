@@ -351,6 +351,64 @@ def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False):
     return result
 
 
+def _contrast(cases, args, cp, record):
+    """Compare CPU case feeding with serial and overlapped resident CUDA blocks."""
+    from pyrite.montecarlo.realization import core_pin_override
+    from pyrite.montecarlo.runner import stream_overlap
+    from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
+
+    def streamed(arm, cold):
+        enabled = arm == "cuda-overlap"
+        outcomes = []
+        remaining_blocks = []
+        original = stream_overlap.stream_overlapped
+
+        def observe(*args, **kwargs):
+            remaining = original(*args, **kwargs)
+            remaining_blocks.append(len(remaining))
+            return remaining
+
+        error = None
+        cp.cuda.Device().synchronize()
+        start = perf_counter_ns()
+        try:
+            with (
+                core_pin_override("cuda"),
+                patch.dict(os.environ, {"PYRITE_STREAM_OVERLAP": str(int(enabled))}),
+                patch.object(stream_overlap, "stream_overlapped", observe),
+            ):
+                for case in cases:
+                    output = run_case_streamed(case, args.contrast_block, transport_core="cuda")
+                    outcomes.append(int(output["n_segments"]))
+            cp.cuda.Device().synchronize()
+            if enabled and remaining_blocks != [0] * len(cases):
+                raise RuntimeError(f"GPU overlap did not cover all cases: {remaining_blocks}")
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+        return {
+            "arm": arm,
+            "cold": cold,
+            "wall_ns": perf_counter_ns() - start,
+            "delivered": list(range(len(outcomes))),
+            "error": error,
+            "row_counts": outcomes,
+            "serial_fallback_blocks": remaining_blocks,
+        }
+
+    record(_run(cases, args, "open", None, cp, cold=True))
+    for arm in ("cuda-serial", "cuda-overlap"):
+        record(streamed(arm, True))
+    with ExitStack() as scope:
+        pool = _warm_process_pool(scope, dict(cases[0], Ne=64, Ne_brem=64), 2)
+        for repeat in range(args.repeats):
+            # Rotate all three positions for each group of three repetitions.
+            arms = ("open", "cuda-serial", "cuda-overlap")
+            shift = repeat % len(arms)
+            for arm in arms[shift:] + arms[:shift]:
+                sample = _run(cases, args, arm, pool, cp) if arm == "open" else streamed(arm, False)
+                record(sample)
+
+
 def main():
     from dataclasses import asdict, is_dataclass
 
@@ -365,12 +423,20 @@ def main():
     parser.add_argument("--trace", action="store_true")
     parser.add_argument("--nvtx", action="store_true")
     parser.add_argument("--delay", type=float, default=0)
+    parser.add_argument("--contrast-block", type=int)
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.cases < 3 or args.repeats < 1 or min(args.histories) < 1:
         parser.error("require at least three cases and positive histories and repeats")
     if args.delay < 0 or ((args.delay or args.nvtx) and not args.trace):
         parser.error("injected delay and NVTX require a trace pass")
+    if args.contrast_block is not None and (
+        args.route != "process"
+        or args.backend != "cuda"
+        or args.trace
+        or not 0 < 2 * args.contrast_block <= min(args.histories)
+    ):
+        parser.error("CUDA contrast requires the process route and at least two fixed CUDA blocks")
     build = runpy.run_path(str(ROOT / "checks/streamed_scoring_memory.py"))["_case"]
     cases = [
         build(
@@ -390,6 +456,8 @@ def main():
         lock_sha256=hashlib.sha256((ROOT / "pixi.lock").read_bytes()).hexdigest(),
         catalog=os.environ.get("PYRITE_CATALOG"),
         slurm_job=os.environ.get("SLURM_JOB_ID"),
+        precision="fp64" if os.environ.get("PYRITE_FP64") == "1" else "mixed",
+        math_mode=os.environ.get("PYRITE_MATH"),
         node=os.uname().nodename,
     )
     report = dict(args=vars(args), provenance=provenance, samples=[])
@@ -413,6 +481,10 @@ def main():
             flush=True,
         )
         return sample
+
+    if args.contrast_block is not None:
+        _contrast(cases, args, device.cp, record)
+        return
 
     record(_run(cases, args, "open", None, device.cp, cold=True))
     with ExitStack() as scope:
