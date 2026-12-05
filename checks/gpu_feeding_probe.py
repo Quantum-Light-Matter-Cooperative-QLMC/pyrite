@@ -258,8 +258,8 @@ def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False):
             outcomes.append(_digest(output))
 
     options = dict(
-        workers=2,
-        depth=4,
+        workers=args.workers,
+        depth=args.workers + 2,
         callback=callback,
         should_stop=None if arm == "open" else stop,
     )
@@ -287,8 +287,8 @@ def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False):
                 trace.anchor()
                 scope.enter_context(trace.span(f"feed.batch.{arm}"))
             if args.route == "process":
-                plan = runner.runtime_plan(cases, 2, engine="gpu")
-                if plan["engine"] != "gpu-pipeline" or plan["effective_workers"] != 2:
+                plan = runner.runtime_plan(cases, args.workers, engine="gpu")
+                if plan["engine"] != "gpu-pipeline" or plan["effective_workers"] != args.workers:
                     raise RuntimeError(f"process topology refused: {plan}")
                 reports.append(plan)
             cp.cuda.Device().synchronize()
@@ -354,11 +354,14 @@ def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False):
 def _contrast(cases, args, cp, record):
     """Compare CPU case feeding with serial and overlapped resident CUDA blocks."""
     from pyrite.montecarlo.realization import core_pin_override
-    from pyrite.montecarlo.runner import stream_overlap
+    from pyrite.montecarlo.runner import block_transport, stream_overlap
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
 
-    def streamed(arm, cold):
+    def streamed(arm, cold, *, profile=False):
         enabled = arm == "cuda-overlap"
+        core = "per-electron" if arm == "cpu-block-serial" else "cuda"
+        phase_ns = defaultdict(list)
+        stream_blocks = block_transport._stream_electron_blocks
         outcomes = []
         remaining_blocks = []
         original = stream_overlap.stream_overlapped
@@ -368,17 +371,42 @@ def _contrast(cases, args, cp, record):
             remaining_blocks.append(len(remaining))
             return remaining
 
+        def traced_blocks(simulate, histories, block, consume, replay, on_block, should_stop):
+            def timed(phase, func):
+                def call(*args):
+                    cp.cuda.Device().synchronize()
+                    start = perf_counter_ns()
+                    result = func(*args)
+                    cp.cuda.Device().synchronize()
+                    phase_ns[phase].append(perf_counter_ns() - start)
+                    return result
+
+                return call
+
+            return stream_blocks(
+                timed("transport", simulate),
+                histories,
+                block,
+                timed("score", consume),
+                timed("transport_replay", replay) if replay is not None else None,
+                on_block,
+                should_stop,
+            )
+
         error = None
         cp.cuda.Device().synchronize()
         start = perf_counter_ns()
         try:
             with (
-                core_pin_override("cuda"),
+                core_pin_override(core),
                 patch.dict(os.environ, {"PYRITE_STREAM_OVERLAP": str(int(enabled))}),
                 patch.object(stream_overlap, "stream_overlapped", observe),
+                patch.object(block_transport, "_stream_electron_blocks", traced_blocks)
+                if profile
+                else nullcontext(),
             ):
                 for case in cases:
-                    output = run_case_streamed(case, args.contrast_block, transport_core="cuda")
+                    output = run_case_streamed(case, args.contrast_block, transport_core=core)
                     outcomes.append(int(output["n_segments"]))
             cp.cuda.Device().synchronize()
             if enabled and remaining_blocks != [0] * len(cases):
@@ -393,20 +421,49 @@ def _contrast(cases, args, cp, record):
             "error": error,
             "row_counts": outcomes,
             "serial_fallback_blocks": remaining_blocks,
+            "phase_ns": dict(phase_ns),
+            "profile": profile,
         }
 
-    record(_run(cases, args, "open", None, cp, cold=True))
-    for arm in ("cuda-serial", "cuda-overlap"):
+    streamed_arms = ("cpu-block-serial", "cuda-serial", "cuda-overlap")
+    feeds = (("process", 2), ("process", 4))
+    if os.environ.get("STREAM_CXR", "mc") == "mc":
+        feeds += (("public", 2), ("public", 4))
+    feed_options = {
+        f"{route}-{workers}": argparse.Namespace(
+            **(vars(args) | dict(route=route, workers=workers))
+        )
+        for route, workers in feeds
+    }
+
+    def feed(arm, pool, *, cold=False, profile=False):
+        options = argparse.Namespace(**(vars(feed_options[arm]) | dict(trace=profile)))
+        sample = _run(cases, options, "open", pool, cp, cold=cold)
+        return dict(sample, arm=arm, profile=profile)
+
+    for arm in feed_options:
+        record(feed(arm, None, cold=True))
+    for arm in streamed_arms:
         record(streamed(arm, True))
     with ExitStack() as scope:
-        pool = _warm_process_pool(scope, dict(cases[0], Ne=64, Ne_brem=64), 2)
+        small = dict(cases[0], Ne=64, Ne_brem=64)
+        pools = {
+            arm: _warm_process_pool(scope, small, opts.workers)
+            for arm, opts in feed_options.items()
+            if opts.route == "process"
+        }
+        arms = (*feed_options, *streamed_arms)
         for repeat in range(args.repeats):
-            # Rotate all three positions for each group of three repetitions.
-            arms = ("open", "cuda-serial", "cuda-overlap")
             shift = repeat % len(arms)
             for arm in arms[shift:] + arms[:shift]:
-                sample = _run(cases, args, arm, pool, cp) if arm == "open" else streamed(arm, False)
-                record(sample)
+                if arm in feed_options:
+                    record(feed(arm, pools.get(arm)))
+                else:
+                    record(streamed(arm, False))
+        for arm in feed_options:
+            record(feed(arm, pools.get(arm), profile=True))
+        for arm in ("cpu-block-serial", "cuda-serial"):
+            record(streamed(arm, False, profile=True))
 
 
 def main():
@@ -419,6 +476,7 @@ def main():
     parser.add_argument("--backend", choices=("cuda", "rocm"), required=True)
     parser.add_argument("--histories", type=int, nargs="+", required=True)
     parser.add_argument("--cases", type=int, default=6)
+    parser.add_argument("--workers", type=int, choices=(2, 4), default=2)
     parser.add_argument("--repeats", type=int, default=3)
     parser.add_argument("--trace", action="store_true")
     parser.add_argument("--nvtx", action="store_true")
@@ -490,7 +548,7 @@ def main():
     with ExitStack() as scope:
         warm_pool = None
         if args.route == "process":
-            warm_pool = _warm_process_pool(scope, dict(cases[0], Ne=64, Ne_brem=64), 2)
+            warm_pool = _warm_process_pool(scope, dict(cases[0], Ne=64, Ne_brem=64), args.workers)
         warm = record(_run(cases, args, "open", warm_pool, device.cp))
         if warm["error"]:
             return
