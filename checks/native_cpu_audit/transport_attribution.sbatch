@@ -5,8 +5,8 @@
 #SBATCH --time=00:45:00
 # Use --transport-only --arm ARM --repeats 1 and a short --time for a pilot:
 #   sbatch transport_attribution.sbatch DEPLOY RUNTIME BACKEND NAME [probe args...]
-# BACKEND=cpu with PERF=1 also wraps the probe in `perf stat` when permitted.
-# PERF_BIN selects an alternate perf executable (for example a CAP_PERFMON copy).
+# BACKEND=cpu with PERF=1 counts only warm transport for one --arm ARM.
+# PERF_BIN can override queen's group-restricted /usr/local/bin/perf-pmu.
 set -euo pipefail
 deploy=$1
 runtime=$2
@@ -37,6 +37,9 @@ export NUMBA_CACHE_DIR="$out/numba" CUPY_CACHE_DIR="$out/cupy"
     rocm-smi
 } > "$out/platform.txt" 2>&1 || true
 seal() {
+    if [[ -n "${control:-}" ]]; then
+        rm -f -- "$control" "$ack"
+    fi
     (cd "$out" && find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 |
         sort -z | xargs -0 sha256sum > SHA256SUMS)
 }
@@ -45,15 +48,30 @@ pixi install --locked -e "$runtime" > "$out/install.log" 2>&1
 probe=(pixi run --as-is -e "$runtime" python checks/native_cpu_audit/transport_attribution.py
     --progress)
 wrap=()
-perf_bin=${PERF_BIN:-perf}
-perf_events=cycles:u,instructions:u,branches:u,branch-misses:u,cache-misses:u
-if [[ "$backend" == cpu && "${PERF:-0}" == 1 ]] &&
-    "$perf_bin" stat -e "$perf_events" -- true \
-        > "$out/perf-capability.txt" 2>&1; then
-    wrap=("$perf_bin" stat -o "$out/$name.perf.txt" -e "$perf_events" --)
+perf_file="$out/$name.perf.txt"
+if [[ "${PERF:-0}" == 1 ]]; then
+    if [[ "$backend" != cpu ]]; then
+        printf 'PERF=1 requires the CPU backend\n' >&2
+        exit 2
+    fi
+    perf_bin=${PERF_BIN:-/usr/local/bin/perf-pmu}
+    perf_events=cycles:u,instructions:u,branches:u,branch-misses:u,cache-misses:u
+    "$perf_bin" stat -e "$perf_events" -- true > "$out/perf-capability.txt" 2>&1
+    control="$out/perf-control.fifo"
+    ack="$out/perf-ack.fifo"
+    mkfifo -m 600 "$control" "$ack"
+    wrap=(env LC_ALL=C "$perf_bin" stat --delay=-1 --control="fifo:$control,$ack"
+        -x, -o "$perf_file" -e "$perf_events" --)
+    probe+=(--transport-only --warm-only --perf-control "$control" "$ack")
 fi
 rc=0
 "${wrap[@]}" "${probe[@]}" "$@" --out "$out/$name.json" 2>&1 |
     tee "$out/$name.log" || rc=$?
+if [[ "${PERF:-0}" == 1 && "$rc" == 0 ]] &&
+    ! awk -F, '$1 ~ /^[0-9]+$/ && $3 ~ /:u$/ { events[$3] = 1 }
+               END { exit(length(events) != 5) }' "$perf_file"; then
+    printf 'perf did not report all five warm transport counters\n' | tee -a "$out/$name.log" >&2
+    rc=1
+fi
 printf '%s\t%s\n' "$name" "$rc" >> "$out/probe-status.tsv"
 exit "$rc"
