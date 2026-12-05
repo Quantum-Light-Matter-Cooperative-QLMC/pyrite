@@ -82,7 +82,7 @@ def _environment():
         k: os.environ.get(k) for k in ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
     }
     return dict(
-        revision=current_revision(),
+        revision=os.environ.get("CODE_SHA") or current_revision(),
         backend=BACKEND.name,
         precision=np.dtype(REAL).name,
         numpy=np.__version__,

@@ -43,6 +43,7 @@ from __future__ import annotations
 import contextlib
 import hashlib
 import json
+import os
 from dataclasses import replace
 from pathlib import Path
 
@@ -142,7 +143,7 @@ def freeze(name, directory, histories=None, seed=DEFAULT_SEED):
     scalars = {key: segs[key] for key in _SCALARS if segs.get(key) is not None}
     meta = dict(
         info,
-        revision=current_revision(),
+        revision=os.environ.get("CODE_SHA") or current_revision(),
         backend=BACKEND.name,
         transport_core=TRANSPORT_CORE,
         transport_s=transport_s,
