@@ -312,7 +312,7 @@ def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False):
                     )
                 runner.run_cases(
                     cases,
-                    max_workers=2,
+                    max_workers=args.workers,
                     engine="gpu",
                     progress=False,
                     keep_results=False,
@@ -328,6 +328,10 @@ def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False):
         error = f"{type(exc).__name__}: {exc}"
         traceback.print_exc()
     end = perf_counter_ns()
+    if error is None and args.route != "private":
+        topology = {report.get("effective_workers") for report in reports}
+        if topology and topology != {args.workers}:
+            error = f"worker topology mismatch: requested {args.workers}, effective {topology}"
     if delivered != list(range(len(delivered))):
         raise RuntimeError(f"out-of-order delivery: {delivered}")
     result = dict(
