@@ -50,6 +50,7 @@ if [[ "$backend" == cpu && "${PERF:-0}" == 1 ]] &&
         -e cycles,instructions,branches,branch-misses,cache-misses --)
 fi
 rc=0
-"${wrap[@]}" "${probe[@]}" "$@" --out "$out/$name.json" > "$out/$name.log" 2>&1 || rc=$?
+"${wrap[@]}" "${probe[@]}" "$@" --out "$out/$name.json" 2>&1 |
+    tee "$out/$name.log" || rc=$?
 printf '%s\t%s\n' "$name" "$rc" >> "$out/probe-status.tsv"
 exit "$rc"
