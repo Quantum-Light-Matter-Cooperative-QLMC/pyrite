@@ -728,7 +728,10 @@ def staged_route(clock):
     """Wrap the band route's helpers with synchronized stage seams.
 
     Each wrapped helper is one stage; the time between two helpers is
-    attributed to the inline work after the previous one (``after``).
+    attributed to the inline work after the previous one (``after``). After a
+    reduction the next line group's GEMMs (and the FP64 totals add) follow, so
+    they count as ``contraction``; jobs 17580-17594 label that span
+    ``between_groups``.
     """
     from pyrite.montecarlo.spectrum import _characteristic_fused as fused_mod
     from pyrite.montecarlo.spectrum import characteristic
@@ -740,7 +743,7 @@ def staged_route(clock):
         (characteristic, "_prepared_lines_cached", "preparation", "line_setup"),
         (characteristic, "_interpolate_shell_cross_sections", "interp", "contraction"),
         (fused_mod, "weighted_transmission", "attenuation", "band_mass"),
-        (characteristic, "ordered_bincount", "reduction", "between_groups"),
+        (characteristic, "ordered_bincount", "reduction", "contraction"),
     )
     saved = [(module, name, getattr(module, name)) for module, name, _s, _a in seams]
 
@@ -912,6 +915,21 @@ def _refusals(capture):
     return out
 
 
+def _host_chunks(capture):
+    """On the CPU, re-chunk each arm as the CPU runner would (captures carry device chunks)."""
+    from pyrite._backend import xp
+    from pyrite.montecarlo.runner import stage_chunks
+
+    if getattr(xp, "__name__", "") == "cupy":
+        return
+    entries = [(capture["kwargs"], capture["E_grid_eV"])]
+    if capture.get("spectrum") is not None:
+        entries.append((capture["spectrum"]["kwargs"], capture["spectrum"]["E_grid_eV"]))
+    for kwargs, grid in entries:
+        bins = int(np.asarray(grid).size)
+        kwargs["chunk"] = stage_chunks._admit_chunk(stage_chunks._adaptive_chunk(bins), bins)
+
+
 def frozen(args):
     import tracemalloc
 
@@ -919,6 +937,7 @@ def frozen(args):
     ignored(out.with_suffix(".json"))
     capture = load_capture(args.capture)
     capture["device_segments"] = _device_segments(capture["segments"])
+    _host_chunks(capture)
     seg = capture["segments"]
     report = dict(
         capture=str(args.capture),
