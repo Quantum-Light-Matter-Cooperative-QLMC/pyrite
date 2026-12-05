@@ -42,9 +42,6 @@ _ZSTD_MAGIC = b"\x28\xb5\x2f\xfd"
 
 SCHEMA = "pyrite.result"
 SCHEMA_VERSION = _result_v2.SCHEMA_VERSION
-#: Every container version this module can still read. Version 1 is read
-#: forever; there is no flag day and no migration script.
-READABLE_SCHEMA_VERSIONS = (1, SCHEMA_VERSION)
 IDENTITY_VERSION = 1
 CASE_ELASTIC_DEFAULT_ATTR = "case_elastic_default"
 
@@ -113,6 +110,7 @@ def _read_container(h5: h5py.File) -> Any:
     version = int(h5.attrs.get("schema_version", -1))
     if version == SCHEMA_VERSION:
         return _result_v2.read(h5)
+    # Version 1 is read forever; there is no flag day and no migration script.
     if version == 1:
         return _read_node(h5["value"])
     raise ValueError(f"unsupported result schema version: {version}")

@@ -438,10 +438,6 @@ def best_azimuth(recs):
 
 
 # ---- cross-material case basket ----------------------------------------------
-# Case fields case_label() may show/elide (E0_keV is always shown, so it's not
-# in this set); the same fields case_table_rows() surfaces for the picker.
-_LABEL_FIELDS = ("thickness_ang", "tilt_deg", "tilt_azim_deg")
-
 # Record keys a basket entry needs to be plottable by
 # ``plots._spectrum_frames._record_frame`` / ``metrics.cxr_metrics`` -- the same
 # spectral-array set ``slim_results`` trims to, minus ``E_pk``/``hit_frac``/
@@ -467,11 +463,11 @@ def case_label(case, *, material_label=None, face=None, varying=None):
     ``material_label`` and the beam energy are always shown when present;
     ``varying`` (a set/container of field names, typically the keys of
     :func:`sweep_values` run over just the basket's cases) restricts the rest
-    of :data:`_LABEL_FIELDS` to only those that actually differ across the
-    basket, so a basket that's all one thickness doesn't repeat it on every
-    line. ``varying=None`` (the default) shows every field -- the right choice
-    for a single, standalone label. ``face="blazed"`` appends a trailing
-    ``(blazed)`` marker (mirrors the checkpoint-stem convention in
+    (``thickness_ang``, ``tilt_deg``, ``tilt_azim_deg``) to only those that
+    actually differ across the basket, so a basket that's all one thickness
+    doesn't repeat it on every line. ``varying=None`` (the default) shows every
+    field -- the right choice for a single, standalone label. ``face="blazed"``
+    appends a trailing ``(blazed)`` marker (mirrors the checkpoint-stem convention in
     :func:`pyrite.apps.analyze.face_stem`); any other face is unmarked.
     """
     parts = []

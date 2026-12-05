@@ -52,8 +52,6 @@ def _field_data(metadata):
 
 _BLOCK_ROWS = 1 << 20
 
-# Compatibility aliases name the same arrays as canonical fields.
-_ALIASES = frozenset({"E_keV", "t_ang", "elec_id"})
 
 _VTK_TYPES = {
     np.dtype("int8"): "Int8",

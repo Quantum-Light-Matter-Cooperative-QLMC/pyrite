@@ -16,7 +16,6 @@ from .warning_lines import compact_warning_lines
 # needs ``${...[@]}``), and every stem still reaches remote commands quoted.
 SHELL_TOKEN_RE = _state.SHELL_TOKEN_RE
 
-_STATE_COLORS = _cli_core.COLORS
 # Glyph carried beside every progress track so state is never color-alone
 # (colorblind / NO_COLOR / piped output all still read the state).
 _STATE_GLYPHS = {"done": "✓", "failed": "×", "paused": "Ⅱ"}

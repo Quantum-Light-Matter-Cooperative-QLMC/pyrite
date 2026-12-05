@@ -79,26 +79,6 @@ class SegmentEvent(IntEnum):
 RESERVED_EVENTS = frozenset(
     {SegmentEvent.HARD_INELASTIC, SegmentEvent.HARD_RADIATIVE, SegmentEvent.DELTA}
 )
-# Physical interactions with the medium. Each one is a physical segment
-# boundary: it closes the flight, and default radiation reductions add the
-# flights on either side incoherently.
-PHYSICAL_INTERACTIONS = frozenset(
-    {
-        SegmentEvent.ELASTIC,
-        SegmentEvent.HARD_INELASTIC,
-        SegmentEvent.HARD_RADIATIVE,
-        SegmentEvent.DECHANNEL,
-    }
-)
-GEOMETRY_EVENTS = frozenset(
-    {
-        SegmentEvent.LAYER_BOUNDARY,
-        SegmentEvent.GROOVE_SURFACE,
-        SegmentEvent.EXIT_TOP,
-        SegmentEvent.EXIT_BOTTOM,
-        SegmentEvent.EXIT_SIDE,
-    }
-)
 # Integration nodes, not events: the next row resumes the same flight with the
 # same direction, energy, clock, position, and collision budget.
 FLIGHT_CONTINUING = frozenset({SegmentEvent.SUBSTEP, SegmentEvent.DELTA})

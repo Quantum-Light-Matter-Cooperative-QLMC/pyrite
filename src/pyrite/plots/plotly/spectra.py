@@ -40,7 +40,6 @@ from .._spectrum_frames import (
     spectrum_frame,
 )
 
-_INTENSITY_TITLE = "Intensity (Phs/s/eV/uA)"  # plain: detector figures
 # Per-trace point count above which a line uses WebGL. Measured in Firefox and
 # Chrome (#622, checks/plotly_browser_bench_622.py): SVG renders faster at every
 # size up to 100k points x 12 traces; WebGL only shortens zoom/pan redraws at

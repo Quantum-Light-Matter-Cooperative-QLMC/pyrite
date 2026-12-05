@@ -66,8 +66,3 @@ def off_value(field: str, value: Any, *, warn: bool = True) -> Any:
 def normalize_off_values(values: Mapping[str, Any]) -> dict[str, Any]:
     """Return ``values`` with every off spelling mapped to its field's off value."""
     return {key: off_value(key, value) for key, value in values.items()}
-
-
-def is_on(field: str, value: Any) -> bool:
-    """Whether a stored or typed ``value`` enables off-able ``field``."""
-    return value is not None and off_value(field, value, warn=False) != OFF_VALUES[field]

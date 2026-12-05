@@ -124,17 +124,6 @@ def beams_table(document):
     return beams
 
 
-def detectors_table(document):
-    """Return writable top-level ``[detectors]``, creating it if absent."""
-    detectors = document.get("detectors")
-    if detectors is None:
-        detectors = tomlkit.table()
-        document["detectors"] = detectors
-    elif not isinstance(detectors, dict):
-        raise ValueError("catalog detectors table must be a table")
-    return detectors
-
-
 def existing_profile(document, name):
     profiles = profile_rows(document)
     if name not in profiles:

@@ -79,8 +79,6 @@ CHECKPOINT_SCHEMA = 2
 #: Checkpoint version of the window-refinement ladder (#101). Separate from the
 #: uniform ladder's: its rungs are window plans, not uniform grids.
 WINDOW_CHECKPOINT_SCHEMA = 1
-#: Samples per feature, coarsest first. Each rung halves the window spacing.
-DEFAULT_WINDOW_SAMPLES = (2, 4, 8, 16, 32)
 #: Fixed backbone between windows, the policy's own maximum spacing.
 DEFAULT_WINDOW_BACKBONE_EV = 3.0
 #: Point budget of the dense uniform reference the windowed axis is judged against.

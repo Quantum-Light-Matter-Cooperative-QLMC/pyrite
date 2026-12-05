@@ -5,7 +5,7 @@ import weakref
 from collections.abc import Mapping, Sequence
 from dataclasses import InitVar, dataclass, field, replace
 from itertools import product
-from typing import Any, Literal, cast
+from typing import Any, cast
 
 import numpy as np
 
@@ -25,8 +25,6 @@ from .geometry import Slab, Stack
 from .geometry import Target as LegacyTarget
 from .sweep import BeamSpec
 from .target import Target
-
-BremSource = Literal["mc", "external", "none"]
 
 _SEGMENT = re.compile(r"(?P<name>[A-Za-z_]\w*)(?P<indexes>(?:\[\d+\])*)\Z")
 _INDEX = re.compile(r"\[(\d+)\]")

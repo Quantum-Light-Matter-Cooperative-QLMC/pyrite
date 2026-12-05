@@ -6,9 +6,9 @@ from typing import Any, cast
 import click
 import tomlkit
 
-from pyrite.campaign.observation import filter_from_config, physical_detector_from_config
+from pyrite.campaign.observation import filter_from_config
 from pyrite.cli._unit_params import unit_float, unit_pair
-from pyrite.instrument import FilterPlate, PlanarDetector
+from pyrite.instrument import FilterPlate
 
 
 def filter_cli_options(function):
@@ -93,11 +93,6 @@ def filter_cli_options(function):
 def filter_from_row(row: Mapping[str, object]) -> FilterPlate:
     """Construct the validated public object from one TOML array row."""
     return filter_from_config(row)
-
-
-def physical_detector_from_row(row: Mapping[str, object]) -> PlanarDetector:
-    """Construct a planar pixel detector from the profile TOML table."""
-    return physical_detector_from_config(row)
 
 
 def filter_row(**values):

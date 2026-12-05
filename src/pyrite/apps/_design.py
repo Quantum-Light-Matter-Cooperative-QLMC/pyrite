@@ -295,12 +295,6 @@ def status_badge(mo, state: str):
     )
 
 
-def control_group(mo, label: str, controls):
-    return mo.vstack(
-        [mo.Html(f'<div class="pyrite-shell pyrite-group__label">{escape(label)}</div>'), controls]
-    ).style({"border-left": "2px solid var(--pyrite-rule)", "padding-left": "1rem"})
-
-
 def directional_state(mo, title: str, detail: str, action: str, *, kind: str = "info"):
     return mo.callout(
         mo.md(f"**{title}**\n\n{detail}\n\nNext: `{action}`"),

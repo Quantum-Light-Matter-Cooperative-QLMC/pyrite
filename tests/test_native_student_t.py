@@ -18,12 +18,6 @@ from pyrite.montecarlo.channeling.axial_depth_calibration import _t
 DFS = (1, 2, 3, 4, 5, 7, 10, 30, 100, 1000)
 
 
-def _p_grid():
-    """Log-spaced toward both ends of [1e-12, 1 - 1e-12], plus 0.5 +- 1e-10."""
-    tail = np.geomspace(1e-12, 0.49, 100)
-    return np.concatenate((tail, [0.5 - 1e-10, 0.5 + 1e-10], 1.0 - tail[::-1]))
-
-
 @pytest.fixture(autouse=True)
 def _clean_backend(monkeypatch):
     monkeypatch.delenv("PYRITE_KERNEL_BACKEND", raising=False)

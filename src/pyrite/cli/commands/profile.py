@@ -10,7 +10,6 @@ from pyrite import _catalog_layout
 from pyrite._numerics import TRANSPORT_KEYS
 from pyrite.campaign import (
     _profile_document,
-    profile_detectors,
     profile_lifecycle,
     profile_numerics,
     profile_summary,
@@ -70,13 +69,6 @@ _PROFILE_UPDATE_LABELS = {
     "ne_line": "cxr histories",
     "ne_brem": "brem histories",
 }
-
-#: History-count profile settings (plan P2.4): single-value grids, sweepable.
-_ACTIVE_DETECTOR_FIELDS = profile_detectors.ACTIVE_DETECTOR_FIELDS
-
-
-def _catalog_key(label):
-    return _profile_document.catalog_key(label)
 
 
 def _ne_cli_options(function):
@@ -157,10 +149,6 @@ def _collect_updates(thickness, energy, polar, azimuth, ne_line=None, ne_brem=No
         }.items()
         if value is not None
     }
-
-
-def _unknown_profile(document, name):
-    return _profile_document.unknown_profile(document, name)
 
 
 def _check_name(name):

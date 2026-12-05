@@ -238,8 +238,3 @@ def describe_artifact(path: str | os.PathLike[str], *, counts: bool = True) -> d
                 description["segments_by_generation"] = {str(k): v for k, v in generations.items()}
                 description["max_generation"] = max(generations, default=None)
     return description
-
-
-def segment_field_names(description: dict[str, Any]) -> list[str]:
-    """Per-segment field names of a :func:`describe_artifact` result."""
-    return [record["name"] for record in description["fields"] if record["role"] == "segment"]

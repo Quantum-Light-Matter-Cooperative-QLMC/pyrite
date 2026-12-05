@@ -2416,6 +2416,13 @@ Next:
   `scipy.constants` is literal values, and `laue_mode_intensities` keeps
   only its per-energy preparation in NumPy (libm's `csqrt` is not
   reproduced);
+- `pyrite-dev typecheck` (ty) reports 40 diagnostics, the same before and
+  after the 2026-12-05 dead-code cleanup. 35 are in files the port changed:
+  most are `invalid-argument-type` at `_native` calls (the grouped window
+  and formation reducers, the `grids_energy_*` helpers), and three name
+  `scipy.interpolate._dierckx` members. 5 are in files it did not change
+  (`materials/_cif.py`, `montecarlo/runner/host_cpus.py`). `verify` needs
+  them fixed;
 - the eager Numba imports stay until P9 deletes the Numba kernels (round
   four above);
 - the CUDA paths (P7);

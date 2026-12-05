@@ -63,9 +63,10 @@ DEPRECATIONS: dict[str, Deprecation] = {}
 
 
 #: Paths whose canonical replacement depends on the arguments given, so the
-#: command computes it and calls `warn_self(path, replacement)` from its own
-#: callback. `DeprecatingGroup` leaves these alone rather than pre-empting them
-#: with the registry's generic replacement.
+#: command computes it and warns from its own callback: set `WARNED_META_KEY`,
+#: pop `PENDING_WARNING_META_KEY` and call `warn(path, replacement=...)`.
+#: `DeprecatingGroup` leaves these alone rather than pre-empting them with the
+#: registry's generic replacement, which it uses only on a usage error.
 SELF_WARNING: frozenset[str] = frozenset()
 
 
@@ -138,16 +139,6 @@ def warn(path: str, *, replacement: str | None = None) -> None:
 #: even when a deprecated group and a deprecated leaf both resolve.
 WARNED_META_KEY = "pyrite.deprecation_warned"
 PENDING_WARNING_META_KEY = "pyrite_pending_deprecation"
-
-
-def warn_self(path: str, replacement: str) -> None:
-    """Warn once for a `SELF_WARNING` *path* with its argument-specific *replacement*."""
-    meta = click.get_current_context().meta
-    if meta.get(WARNED_META_KEY):
-        return
-    meta[WARNED_META_KEY] = True
-    meta.pop(PENDING_WARNING_META_KEY, None)
-    warn(path, replacement=replacement)
 
 
 def invocation_path(ctx: click.Context) -> str:

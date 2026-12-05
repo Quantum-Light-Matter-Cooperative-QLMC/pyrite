@@ -156,10 +156,6 @@ HISTORICAL_SELECTOR_OMISSIONS: dict[str, object] = {
 #: Exact CUDA transport kernel precisions (#838). ``auto`` resolves through
 #: ``montecarlo.transport.precision.resolve_transport_precision``.
 TRANSPORT_PRECISIONS = ("auto", "fp64", "mixed")
-#: Quantum channeling-zone selectors (ADR-0018, issue #506). ``"off"`` (the
-#: default) leaves every case, identity and RNG stream unchanged; ``"planar"``
-#: runs the planar density-matrix entrance zone with a one-way handoff.
-CHANNELING_MODELS = ("off", "planar", "axial")
 #: Transition-radiation component selectors (#103). ``"none"`` (the default;
 #: deprecated alias ``"off"``, #1242)
 #: leaves every case and identity unchanged; ``"history"`` sums each primary

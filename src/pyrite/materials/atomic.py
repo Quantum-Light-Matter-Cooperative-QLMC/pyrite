@@ -173,7 +173,7 @@ def _chantler_nodes(element):
     return db.unpack(row.energy), db.unpack(row.f1), db.unpack(row.f2)
 
 
-def _chantler_native(element):
+def _chantler_native():
     """`pyrite._native.materials_chantler_f1f2` when the Rust twin can
     reproduce xraydb's `f1_chantler`/`f2_chantler` here, else ``None``."""
     if kernel_backend() != "rust":
@@ -264,7 +264,7 @@ def henke_dispersion(element, E_eV, on_out_of_range="nan"):
         Ein = Eflat[in_range]
         # The Chantler grid tops out below 1 MeV, so the in-range energies never
         # reach xraydb's >1 MeV warning/clip; the Rust twin clips identically.
-        native = _chantler_native(element)
+        native = _chantler_native()
         if native is not None:
             nodes_e, nodes_f1, nodes_f2 = _chantler_nodes(element)
             f1, f2 = native(Ein, nodes_e, nodes_f1, nodes_f2)
@@ -332,7 +332,7 @@ def load_henke(element):
     E = np.asarray(xraydb.chantler_energies(element), dtype=float)
     E = E[E.min() < E]  # drop the single endpoint where f1_chantler is unstable
     Z = Z_TABLE[element]
-    native = _chantler_native(element)
+    native = _chantler_native()
     if native is not None:
         nodes_e, nodes_f1, nodes_f2 = _chantler_nodes(element)
         fp, f2 = native(E, nodes_e, nodes_f1, nodes_f2)

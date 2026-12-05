@@ -73,11 +73,6 @@ def collect_detector_updates(
     return updates
 
 
-def write_detector_fields(table, updates):
-    for key, value in updates.items():
-        table[key] = value
-
-
 def apply_detector_fields(target, scalar, pixel):
     try:
         patch_detector(target, scalar, pixel)

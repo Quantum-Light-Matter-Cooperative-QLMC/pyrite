@@ -2,7 +2,6 @@
 
 import tomlkit
 
-from pyrite.detectors.editing import _toml_value, merge_pixel_detector
 from pyrite.detectors.spec import Detector, PointDetector
 from pyrite.materials._beam_detector_parse import DETECTOR_KIND_KEY, POINT_DETECTOR_KIND
 
@@ -40,55 +39,6 @@ def _scalar_detector(values):
         **({} if angle is None else {"observation_angle_deg": angle}),
         _legacy_acceptance=(values.get("polar_acceptance_deg"), values.get("solid_angle_sr")),
     )
-
-
-def own_physical_detector(profile):
-    """Return the profile's own ``physical_detector`` table, or ``None``."""
-    table = profile.get("physical_detector")
-    if table is not None and not isinstance(table, dict):
-        raise ValueError("profile physical_detector must be a table")
-    return table
-
-
-def set_physical_detector(
-    document, name, *, geometry, scorer=None, response=None, acquisition=None
-):
-    """Merge updates into ``name``'s physical detector.
-
-    ``response`` with a new ``kind`` replaces that section (parameters of
-    another kind never leak into it); without one, parameters merge into the
-    existing Timepix3 response. An
-    acquisition axis (explicit edges, or min/max/bin width) replaces the other
-    spelling, and ``mode = "expected"`` drops any realization seed.
-    """
-    profile = existing_profile(document, name)
-    table = own_physical_detector(profile)
-    if table is None:
-        if "distance_mm" not in geometry:
-            raise ValueError(
-                f"profile {name!r} has no physical detector; creating one requires --distance-mm"
-            )
-        table = _toml_value({})
-        profile["physical_detector"] = table
-    merge_pixel_detector(
-        table, geometry=geometry, scorer=scorer, response=response, acquisition=acquisition
-    )
-
-
-def reset_physical_detector(document, name, sections=()):
-    """Remove ``name``'s physical detector, or only the named nested sections."""
-    profile = existing_profile(document, name)
-    table = own_physical_detector(profile)
-    if table is None:
-        raise ValueError(f"profile {name!r} has no physical detector")
-    if not sections:
-        profile.pop("physical_detector")
-        return
-    missing = [section for section in sections if section not in table]
-    if missing:
-        raise ValueError(f"profile {name!r} physical detector has no {', '.join(missing)} section")
-    for section in sections:
-        table.pop(section)
 
 
 def detector_table(profile):

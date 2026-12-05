@@ -12,7 +12,6 @@ PHYSICAL_MODEL = "physical-model"
 NUMERICAL_APPROXIMATION = "numerical-approximation"
 SAMPLING_CONVERGENCE = "sampling-convergence"
 KERNEL_TUNING = "kernel-tuning"
-SCHEDULER_RESOURCE = "scheduler-resource"
 
 PHYSICS_FIELD_OWNERS = MappingProxyType(
     {

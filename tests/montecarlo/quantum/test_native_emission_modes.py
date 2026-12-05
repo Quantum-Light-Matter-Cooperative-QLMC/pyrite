@@ -10,7 +10,6 @@ import pytest
 from pyrite import _native
 from pyrite._util import kernel_backend
 from pyrite.montecarlo.channeling import emission_lines
-from pyrite.montecarlo.channeling._native_emission import _spectrum_modes
 from pyrite.montecarlo.channeling.dipole import _denominator
 from pyrite.montecarlo.channeling.emission import LineGroup
 from pyrite.montecarlo.channeling.handoff import zone_solver
@@ -70,6 +69,41 @@ def _yields(catalog):
 def _kinematics(catalog, theta):
     denom = float(_denominator(catalog.gamma, theta))
     return denom, float(np.cos(theta) / (catalog.gamma**2 * catalog.beta * denom))
+
+
+def _spectrum_modes(catalog, yields, denom, kinematic, sigma_gamma_rel):
+    """NumPy reference of ``quantum_emission_modes``: the lab-frame group modes
+    and the weights of the emitting kinds."""
+    offsets = np.empty(len(catalog.groups) + 1, dtype=np.int64)
+    offsets[0] = 0
+    np.cumsum([group.lines.size for group in catalog.groups], out=offsets[1:])
+    masks = np.empty(len(catalog.groups), dtype=np.int64)
+    centre = np.empty(offsets[-1])
+    hwhm = np.empty_like(centre)
+    sigma = np.empty_like(centre)
+    weights = np.zeros((centre.size, 3), dtype=np.complex128)
+    yields = np.asarray(yields)
+    for i, group in enumerate(catalog.groups):
+        sl = slice(offsets[i], offsets[i + 1])
+        members = group.lines
+        kinds = catalog.kind[members]
+        group_yields = yields[members]
+        mode_centre, mode_hwhm, weight = group.modes(group_yields)
+        centre[sl] = mode_centre / denom
+        hwhm[sl] = mode_hwhm / denom
+        strength = catalog.strength_per_ang[members]
+        exponent = float(np.dot(strength, catalog.gamma_exponent[members]) / strength.sum())
+        sigma[sl] = np.abs(centre[sl] * (kinematic + exponent)) * float(sigma_gamma_rel)
+        if np.all(kinds == kinds[0]):
+            kind = int(kinds[0])
+            masks[i] = 1 << kind
+            weights[sl, kind] = weight
+        else:
+            masks[i] = 0
+            for kind in np.unique(kinds):
+                masks[i] |= 1 << int(kind)
+                weights[sl, kind] = group.modes(group_yields, emitting=kinds == kind)[2]
+    return offsets, masks, centre, hwhm, sigma, weights.ravel()
 
 
 def _errors(actual, expected, bounds):

@@ -76,7 +76,6 @@ _EXIT_COUNTS = {
     int(EVENT_EXIT_BOTTOM): "n_transmitted",
     int(EVENT_EXIT_SIDE): "n_side_exited",
 }
-DEFAULT_MAX_SECONDARY_GENERATIONS = 64
 DEFAULT_SECONDARY_TRACKS_PER_PRIMARY = 1000
 # Per-row result arrays joined across generations. Aliases are re-pointed after.
 _ROW_KEYS = (

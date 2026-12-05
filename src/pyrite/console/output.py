@@ -11,7 +11,6 @@ import os
 import sys
 from collections.abc import Mapping, Sequence
 from contextvars import ContextVar
-from copy import copy
 from types import SimpleNamespace
 from typing import Any
 
@@ -94,21 +93,6 @@ class ResumableCLIError(CLIError):
     """Requested work paused with resumable state."""
 
     exit_code = 75
-
-
-def hidden_alias(group: click.Group, command: click.Command, name: str) -> click.Command:
-    """Register *command* under a retired *name* as a hidden alias on *group*.
-
-    The alias is a copy, so hiding the retired spelling never hides the
-    canonical one. Every alias registered here needs a matching row in
-    :mod:`pyrite.cli._deprecations`; `tests/cli/test_deprecations.py` enforces
-    that in both directions.
-    """
-    alias = copy(command)
-    alias.name = name
-    alias.hidden = True
-    group.add_command(alias)
-    return alias
 
 
 class FiniteRange(click.ParamType):
@@ -308,18 +292,14 @@ class _IntCSV(click.ParamType):
 
 COUNT_CSV = _IntCSV("counts")
 
-# Shared geometry CSV param types. ``_TEXT`` variants preserve the raw string for
-# argv relaying (``energy-grid derive``/``submit``); the plain variants return the
-# parsed float list for direct catalog writes (``sweep set``, ``energy-grid defaults``).
-ENERGY_CSV = _CSV("energy", lower=0, lower_open=True)
 #: Detector reporting-bin edges in eV; nonnegative (strict increase is checked by the caller).
 MEASURED_EDGES_CSV = _CSV("measured edges", lower=0)
+
+# Shared geometry CSV param types that preserve the raw string for argv relaying
+# (``energy-grid derive``/``submit``).
 ENERGY_CSV_TEXT = _CSV("energy", lower=0, lower_open=True, preserve_text=True)
-THICKNESS_CSV = _CSV("thickness", lower=0, lower_open=True)
 THICKNESS_CSV_TEXT = _CSV("thickness", lower=0, lower_open=True, preserve_text=True)
-TILT_CSV = _CSV("tilt", lower=0, upper=90, upper_inclusive=False)
 TILT_CSV_TEXT = _CSV("tilt", lower=0, upper=90, upper_inclusive=False, preserve_text=True)
-AZIMUTH_CSV = _CSV("azimuth", lower=90, upper=270, lower_open=True, upper_inclusive=False)
 AZIMUTH_CSV_TEXT = _CSV(
     "azimuth", lower=90, upper=270, lower_open=True, upper_inclusive=False, preserve_text=True
 )

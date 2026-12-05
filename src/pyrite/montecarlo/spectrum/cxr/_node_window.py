@@ -121,9 +121,6 @@ class NodeTail:
                 (node[far], np.asarray(m2)[far], np.asarray(m3)[far], np.asarray(m4)[far])
             )
 
-    def add_direct(self, target, values):
-        self._direct[target] += values
-
     def apply(self, targets):
         """Add the accumulated tails into ``targets`` (NumPy 1-D arrays)."""
         kern_hat = None
@@ -435,7 +432,6 @@ def _endpoint_clusters(fl2, slope, psi_n, e, gammas, kappa, lam, e_span, dom_spa
     order = np.lexsort((slope, fl2))
     fl2, slope, e = fl2[order], slope[order], e[order]
     kappa, lam = kappa[order], lam[order]
-    cluster_heads = _cluster_heads
     if kernel_backend() == "rust":
         from pyrite import _native
 
@@ -443,7 +439,7 @@ def _endpoint_clusters(fl2, slope, psi_n, e, gammas, kappa, lam, e_span, dom_spa
         # indexes the per-flight spans by ``flight`` itself, so gather them.
         heads = _native.spectrum_cluster_heads(fl2, kappa, lam, e_span[fl2], dom_span[fl2])
     else:
-        heads = cluster_heads(fl2, kappa, lam, e_span, dom_span)
+        heads = _cluster_heads(fl2, kappa, lam, e_span, dom_span)
     counts = np.diff(np.r_[heads, fl2.size])
     representative = np.repeat(heads, counts)
     phase_drift = (
