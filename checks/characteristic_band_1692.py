@@ -548,6 +548,9 @@ def adaptive(args):
             min_histories=min(POLICY["min_histories"], args.max_histories),
             brem_max_histories=min(POLICY["brem_max_histories"], args.max_histories),
         )
+    if args.observables:
+        # ``characteristic`` opts the band into the brem prefix's stop decision (#1456).
+        overrides["observables"] = tuple(args.observables.split(","))
     report = dict(
         fixture=args.fixture,
         spec=FIXTURES[args.fixture],
@@ -1065,6 +1068,7 @@ def main():
     a.add_argument("--repeats", type=int, default=2)
     a.add_argument("--arms", default="production,direct")
     a.add_argument("--max-histories", type=int, default=None, help="smoke-test cap")
+    a.add_argument("--observables", default=None, help="e.g. cxr,brem,characteristic")
     a.set_defaults(func=adaptive)
     f = sub.add_parser("frozen")
     f.add_argument("capture")
