@@ -8,7 +8,7 @@
 # usage (from a pinned deployment root, after `pyrite remote sync --pin`):
 #   sbatch -p gpu-cuda|gpu-rocm checks/characteristic_band_1692.sbatch OUTROOT [FIXTURES] [MODE]
 # MODE: all (default) | adaptive | frozen | profile. FIXTURES: comma list (default all).
-# PROBE_OBSERVABLES=cxr,brem,characteristic opts characteristic into stopping (#1456).
+# PROBE_OBSERVABLES=+characteristic opts characteristic into stopping (#1456).
 # Writes OUTROOT/<job>/: per fixture adaptive json/npz/capture, frozen json, and
 # (profile) one nsys or rocprofv3 window per arm with its counts json.
 set -uo pipefail
