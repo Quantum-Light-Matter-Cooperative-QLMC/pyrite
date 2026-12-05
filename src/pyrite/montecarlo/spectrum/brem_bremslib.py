@@ -55,6 +55,7 @@ from ..._physics_fallback import (
 _MB_CM2 = 1.0e-27
 #: Cell unit for FP32 reducers: the table's own millibarn scale (#979).
 _FP32_CELL_UNIT_CM2 = _MB_CM2
+_PHOTON_DIVISOR_MIN_EV = 1.0e-30
 
 
 @dataclass(frozen=True, slots=True)
@@ -263,9 +264,10 @@ def _evaluate(staged: _StagedBremsLib, state: _BremsLibSegmentState, photon_eV, 
     scaled = lower + state.energy_fraction[:, None] * (upper - lower)
     Z = REAL(staged.table.atomic_number)
     physical = (photon_eV > REAL(0.0)) & (reduced <= REAL(1.0))
+    divisor = xp.maximum(photon_eV, REAL(_PHOTON_DIVISOR_MIN_EV))
     return xp.where(
         physical,
-        scaled * REAL(_MB_CM2 / unit_cm2) * Z * Z / xp.maximum(photon_eV, REAL(1.0e-30)),
+        scaled * REAL(_MB_CM2 / unit_cm2) * Z * Z / divisor,
         REAL(0.0),
     )
 

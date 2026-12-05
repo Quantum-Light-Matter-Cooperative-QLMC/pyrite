@@ -11,6 +11,7 @@ import numpy as np
 from ..._backend import BACKEND
 from ...materials.attenuation import _normalize_composition
 from .brem_bremslib import (
+    _PHOTON_DIVISOR_MIN_EV,
     _evaluate,
     bremslib_segment_state,
     stage_bremslib_elements,
@@ -34,8 +35,10 @@ def _edges_and_floor(bin_edges_eV, score_floor_eV):
     ):
         raise ValueError("source B needs positive finite increasing photon-bin edges")
     floor = float(edges[0] if score_floor_eV is None else score_floor_eV)
-    if not math.isfinite(floor) or floor <= 0.0:
-        raise ValueError("source B needs a positive finite photon score floor")
+    if not math.isfinite(floor) or floor < _PHOTON_DIVISOR_MIN_EV:
+        raise ValueError(
+            f"source B needs a finite photon score floor >= {_PHOTON_DIVISOR_MIN_EV:g} eV"
+        )
     return edges, floor
 
 
@@ -71,9 +74,10 @@ def _row_panels(energy, knots, edges, floor, cutoff):
     with np.errstate(over="ignore"):
         width = np.log1p((right - left) / left)
     width = np.where(np.isfinite(width), width, np.log(right) - np.log(left))
-    # Every panel lies inside the edge range; a zero-width panel at the top
-    # edge carries no weight, so clamping its index is harmless.
-    bins = np.searchsorted(edges, 0.5 * (left + right), side="right") - 1
+    # Bin edges are panel bounds, so the left endpoint identifies the bin
+    # even when a panel is one rounding step wide. Only zero-width panels
+    # can start at or above the last edge.
+    bins = np.searchsorted(edges, left, side="right") - 1
     return left, width, np.clip(bins, 0, edges.size - 2)
 
 
@@ -183,7 +187,10 @@ def score_source_4pi(
     tracks. Empty primaries remain zero. It is a midpoint track-length
     compensator approximation, not a conditional expectation of a complete
     realized track. No sampled hard photons are added, and there is no escape
-    or angular weighting. Validation: bremslib-coupled-expected-spectrum.
+    or angular weighting. The photon score floor defaults to the first bin
+    edge and must be at least 1e-30 eV.
+
+    Validation: bremslib-coupled-expected-spectrum.
     """
     edges, floor = _edges_and_floor(bin_edges_eV, score_floor_eV)
     cutoff = float(cutoff_eV)

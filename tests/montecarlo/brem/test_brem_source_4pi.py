@@ -194,3 +194,31 @@ def test_source_refuses_uncovered_and_mismatched_rows():
     del missing["E_repr_keV"]
     with pytest.raises(ValueError, match="E_repr_keV"):
         score_source_4pi(missing, [("C", 0.1)], tables, 1000.0, [1.0, 1e5])
+
+
+@pytest.mark.parametrize("explicit", [False, True])
+def test_source_photon_floor_at_evaluator_limit(explicit):
+    tables = {"C": _table(6)}
+    rows = _segments(tables, [11.0, 37.2, 199.0])
+    minimum = 1e-30
+
+    def score(floor):
+        edges = [1e-31 if explicit else floor, 1.0]
+        return score_source_4pi(
+            rows, [("C", 0.1)], tables, 1000.0, edges, score_floor_eV=floor if explicit else None
+        )
+
+    assert score(minimum)["source_photons"][0, 0] > 0.0
+    with pytest.raises(ValueError, match="photon score floor >= 1e-30 eV"):
+        score(np.nextafter(minimum, 0.0))
+
+
+def test_source_panel_one_ulp_below_tip_stays_in_its_bin():
+    tables = {"C": _table(6)}
+    rows = _segments(tables, [16.0, 16.0, 16.0])
+    tip = 16_000.0
+    edges = [np.nextafter(tip, 0.0), tip, tip + 1.0]
+    scores = score_source_4pi(rows, [("C", 0.1)], tables, 1000.0, edges)
+    for moment in scores.values():
+        assert np.all(moment[[0, 2], 0] > 0.0)
+        np.testing.assert_array_equal(moment[:, 1], 0.0)
