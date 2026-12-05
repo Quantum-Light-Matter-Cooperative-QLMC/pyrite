@@ -31,8 +31,9 @@ run saves the largest band call (segments and keywords) to ``OUT.capture.pkl``.
 ``frozen`` replays a capture warm, alternating arms: ``spectrum`` (production
 fused grid scoring of the same rows), ``band`` (production band route),
 ``direct`` (candidate, CuPy only) and ``staged`` (intrusive: the band route with
-a device synchronization at each stage seam: ``clip_and_escape`` (cutoff clip,
-tables, escape paths), ``preparation`` (cached line data), ``line_setup``,
+a device synchronization at each stage seam: ``entry``, ``tables``, ``clip``
+(cutoff clip), ``row_gather``, ``escape_paths``, ``preparation`` (cached line
+data), ``line_setup``,
 ``interp`` (shell interpolation), ``contraction`` (escape-depth and
 shell-to-line GEMMs), ``attenuation`` (weighted transmission), ``band_mass``
 (row band mass), ``reduction`` (``ordered_bincount``)). It records the
@@ -604,6 +605,15 @@ def adaptive(args):
             rows=timer.capture["rows"],
             sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
         )
+        if "direct" in arms:
+            # Compile the candidate outside the timed runs (the cold run warmed production).
+            capture = dict(
+                timer.capture, device_segments=_device_segments(timer.capture["segments"])
+            )
+            start = time.perf_counter()
+            _arm_call(capture, "direct", {"direct": {}})()
+            sync()
+            report["direct_warmup_s"] = time.perf_counter() - start
     for repeat in range(args.repeats):
         order = arms if repeat % 2 == 0 else arms[::-1]
         for arm in order:
@@ -669,7 +679,7 @@ class StageClock:
     def __init__(self):
         self.totals = {}
         self.mark = None
-        self.state = "clip_and_escape"
+        self.state = "entry"
 
     def tick(self, finished, next_state):
         sync()
@@ -682,52 +692,41 @@ class StageClock:
 
 @contextlib.contextmanager
 def staged_route(clock):
-    """Wrap the band route's helpers with synchronized stage seams."""
+    """Wrap the band route's helpers with synchronized stage seams.
+
+    Each wrapped helper is one stage; the time between two helpers is
+    attributed to the inline work after the previous one (``after``).
+    """
     from pyrite.montecarlo.spectrum import _characteristic_fused as fused_mod
     from pyrite.montecarlo.spectrum import characteristic
 
-    saved = dict(
-        interp=characteristic._interpolate_shell_cross_sections,
-        transmission=fused_mod.weighted_transmission,
-        bincount=characteristic.ordered_bincount,
-        prepared=characteristic._prepared_lines_cached,
+    seams = (  # (module, attribute, stage, inline work that follows it)
+        (characteristic, "_scoring_tables_and_cutoff", "tables", "clip_setup"),
+        (characteristic, "_clip_segments_to_cutoff", "clip", "row_gather"),
+        (characteristic, "segment_escape_paths", "escape_paths", "line_setup"),
+        (characteristic, "_prepared_lines_cached", "preparation", "line_setup"),
+        (characteristic, "_interpolate_shell_cross_sections", "interp", "contraction"),
+        (fused_mod, "weighted_transmission", "attenuation", "band_mass"),
+        (characteristic, "ordered_bincount", "reduction", "between_groups"),
     )
+    saved = [(module, name, getattr(module, name)) for module, name, _s, _a in seams]
 
-    def interp(*a, **k):
-        clock.tick(clock.state, "interp")
-        value = saved["interp"](*a, **k)
-        clock.tick("interp", "contraction")
-        return value
+    def wrap(original, stage, after):
+        def seam(*a, **k):
+            clock.tick(clock.state, stage)
+            value = original(*a, **k)
+            clock.tick(stage, after)
+            return value
 
-    def transmission(*a, **k):
-        clock.tick("contraction", "attenuation")
-        value = saved["transmission"](*a, **k)
-        clock.tick("attenuation", "band_mass")
-        return value
+        return seam
 
-    def bincount(*a, **k):
-        clock.tick("band_mass", "reduction")
-        value = saved["bincount"](*a, **k)
-        clock.tick("reduction", "between_groups")
-        return value
-
-    def prepared(*a, **k):
-        clock.tick(clock.state, "preparation")
-        value = saved["prepared"](*a, **k)
-        clock.tick("preparation", "line_setup")
-        return value
-
-    characteristic._interpolate_shell_cross_sections = interp
-    fused_mod.weighted_transmission = transmission
-    characteristic.ordered_bincount = bincount
-    characteristic._prepared_lines_cached = prepared
+    for (module, name, stage, after), (_m, _n, original) in zip(seams, saved, strict=True):
+        setattr(module, name, wrap(original, stage, after))
     try:
         yield
     finally:
-        characteristic._interpolate_shell_cross_sections = saved["interp"]
-        fused_mod.weighted_transmission = saved["transmission"]
-        characteristic.ordered_bincount = saved["bincount"]
-        characteristic._prepared_lines_cached = saved["prepared"]
+        for module, name, original in saved:
+            setattr(module, name, original)
 
 
 def _arm_call(capture, arm, cache):
@@ -757,7 +756,7 @@ def _arm_call(capture, arm, cache):
             clock = StageClock()
             capture["clock"] = clock
             with staged_route(clock):
-                clock.tick("idle", "clip_and_escape")
+                clock.tick("idle", "entry")
                 value = characteristic.mc_characteristic_spectrum(
                     segments, capture["E_grid_eV"], *capture["args"], **kwargs
                 )
