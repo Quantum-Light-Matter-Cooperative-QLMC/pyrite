@@ -225,6 +225,19 @@ def test_shard_sum_realization_identity():
         TransportRealization(shard_electrons=5)
 
 
+def test_marked_case_reports_timing_without_leaking_private_metrics(plain):
+    case, _ = plain
+    marked = bind_realization(case, TransportRealization(reduction="shard-sum", shard_electrons=5))
+    updates = []
+    (out,) = runner.run_cases([marked], max_workers=0, progress=False, on_timing=updates.append)
+    (update,) = updates
+    assert update["transport_histories"] == max(case["Ne"], case["Ne_brem"])
+    assert update["spectrum_segment_rows"] == out["n_segments"]
+    assert update["spectrum_seconds"] >= update["spectrum_setup_seconds"] > 0
+    assert update["reduction_seconds"] > 0
+    assert not any(key.startswith("_t_") for key in out)
+
+
 def test_marked_case_routes_run_case_and_refuses_joined_scoring(plain):
     case, _ = plain
     marked = bind_realization(case, TransportRealization(reduction="shard-sum", shard_electrons=5))

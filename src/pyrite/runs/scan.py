@@ -940,15 +940,13 @@ def _run_material(args, material, max_seconds=None):
         observation = _sweep_observation(args, identity, settings, stem, content_key_fn)
         execution_kwargs = {}
         selected_execution = getattr(args, "execution", None)
-        distributed = False
         if selected_execution is not None:
             from ..execution.profiles import build_executor, resolve_execution_profile
 
             selected = resolve_execution_profile(
                 selected_execution, config_path=getattr(args, "execution_config", None)
             )
-            distributed = selected.backend in ("slurm", "dask")
-            if distributed:
+            if selected.backend in ("slurm", "dask"):
                 if deadline is not None:
                     raise ValueError("distributed execution does not support --max-minutes yet")
                 if capture_kw:
@@ -980,7 +978,6 @@ def _run_material(args, material, max_seconds=None):
                 **progress.sweep_callbacks(
                     logged=performance_logger is not None,
                     case_cost_fn=case_cost,
-                    distributed=distributed,
                 ),
                 deadline=deadline,
                 max_seconds=(None if deadline is None else max(0.0, deadline - time.monotonic())),

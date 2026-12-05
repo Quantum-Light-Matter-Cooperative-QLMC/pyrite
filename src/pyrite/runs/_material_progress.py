@@ -164,7 +164,7 @@ class MaterialProgress:
                 self.checkpoint_stems.extend(item for item in stems if isinstance(item, str))
         self.checkpoint_stems = sorted({*self.checkpoint_stems, stem})
 
-    def sweep_callbacks(self, *, logged, case_cost_fn, distributed=False):
+    def sweep_callbacks(self, *, logged, case_cost_fn):
         """``run_sweep`` callback keywords; reporters off when nothing observes them."""
         observed = self.progress_file is not None or logged or self.show_summary
         if not observed:
@@ -182,9 +182,7 @@ class MaterialProgress:
             "on_progress": self.record_progress,
             "on_case": self.note_case if cost_observed else None,
             "on_runtime": self.record_runtime if logged else None,
-            "on_timing": self.record_timing
-            if logged or (self.show_summary and not distributed)
-            else None,
+            "on_timing": self.record_timing if logged or self.show_summary else None,
             "on_activity": self.record_activity,
             "case_cost_fn": case_cost_fn if cost_observed else None,
             "on_cost": self.record_cost if cost_observed else None,
@@ -305,15 +303,24 @@ class MaterialProgress:
                 if value is not None:
                     peak_key = f"sampled_{key}"
                     timing[peak_key] = max(value, timing.get(peak_key, 0))
-            for key, total_key in (
-                ("transport_histories", "transport_histories_total"),
-                ("spectrum_setup_seconds", "spectrum_setup_seconds_total"),
-                ("reduction_seconds", "reduction_seconds_total"),
+            for key in (
+                "transport_histories",
+                "spectrum_setup_seconds",
+                "reduction_seconds",
+                "streamed_seconds",
+                "streamed_segment_rows",
+                "slurm_worker_seconds",
             ):
                 if (value := info.get(key)) is not None:
+                    total_key = f"{key}_total"
                     timing[total_key] = timing.get(total_key, 0) + value
                     count_key = f"{key}_count"
                     timing[count_key] = timing.get(count_key, 0) + 1
+            if spill_bytes := info.get("grid_spill_peak_bytes"):
+                timing["grid_spill_cases"] = timing.get("grid_spill_cases", 0) + 1
+                timing["largest_grid_spill_bytes"] = max(
+                    timing.get("largest_grid_spill_bytes", 0), spill_bytes
+                )
             if info.get("backend_fallback_reason") is not None:
                 timing["backend_fallback_count"] = timing.get("backend_fallback_count", 0) + 1
             for key, value in info.items():
@@ -389,6 +396,12 @@ class MaterialProgress:
             print(f"  GPU allocation retries {retries}", file=sys.stderr)
         if fallbacks := timing.get("backend_fallback_count"):
             print(f"  backend fallbacks {fallbacks}", file=sys.stderr)
+        if spills := timing.get("grid_spill_cases"):
+            peak_mib = timing["largest_grid_spill_bytes"] / (1 << 20)
+            print(
+                f"  grid spill in {spills:,} cases · largest peak {peak_mib:,.1f} MiB",
+                file=sys.stderr,
+            )
         for key, label in (
             ("sampled_host_rss_peak_mib", "largest sampled process peak RSS"),
             ("sampled_allocator_peak_mib", "sampled peak GPU allocator-pool reservation"),
@@ -470,6 +483,8 @@ def _phase_summary_rows(timing):
     spectrum = timing.get("spectrum_case_count", 0)
     has_rows = spectrum and spectrum == timing.get("spectrum_counted_cases")
     has_histories = transport and transport == timing.get("transport_histories_count")
+    streamed = timing.get("streamed_seconds_count", 0)
+    has_streamed_rows = streamed and streamed == timing.get("streamed_segment_rows_count")
     setup = timing.get("spectrum_setup_seconds_total", 0.0)
     reduction = timing.get("reduction_seconds_total", 0.0)
     split_spectrum = (
@@ -495,6 +510,18 @@ def _phase_summary_rows(timing):
         ),
         ("scoring setup", setup, timing.get("spectrum_setup_seconds_count"), "cases"),
         ("reduction", reduction, timing.get("reduction_seconds_count"), "cases"),
+        (
+            "streamed transport and scoring",
+            timing.get("streamed_seconds_total"),
+            timing.get("streamed_segment_rows_total") if has_streamed_rows else streamed,
+            "segment rows" if has_streamed_rows else "cases",
+        ),
+        (
+            "Slurm task wall time",
+            timing.get("slurm_worker_seconds_total"),
+            timing.get("slurm_worker_seconds_count"),
+            "reported attempts",
+        ),
         (
             "checkpoint I/O",
             timing["checkpoint_seconds_total"],

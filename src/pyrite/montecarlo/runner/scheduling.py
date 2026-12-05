@@ -919,14 +919,15 @@ class _CaseRun:
                         raise
                     continue
 
-                # Both run_case routes report timing; the device-resident one
-                # (CUDA transport) used to skip this and emitted none.
                 if out is not None:
                     if self.fallback_reason is not None:
                         out["_backend_fallback_reason"] = self.fallback_reason
+                    if self.transport_only and self.timing is not None:
+                        out["_transport_histories"] = out["segs"]["Ne"]
                     self.collect_timing(i, out)
 
-                self.deliver(i, out)
+                self.deliver(i, None if self.transport_only else out)
+                del out
 
         self.activity("idle", in_flight_case_count=0)
         self.report_timing("serial", nw=1)
@@ -935,8 +936,8 @@ class _CaseRun:
     def serial_case(self, i, keep_segments_on_device):
         case = self.cases[i]
         if self.transport_only:
-            _transport_case(case, record_timing=self.record_timing, **self.capture_kw)
-            return None
+            tp = _transport_case(case, record_timing=self.record_timing, **self.capture_kw)
+            return tp if self.timing is not None else None
         if keep_segments_on_device:
             return run_case(
                 case,

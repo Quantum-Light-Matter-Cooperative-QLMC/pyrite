@@ -352,7 +352,9 @@ def _spectrum_with_recovery(
         # Joined scoring would store joined numbers under a shard-sum identity.
         raise ValueError("a shard-sum realization scores its history shards (shard_scoring)")
     if (route := tp.get(STREAMED_ROUTE_KEY)) is not None:
-        return _streamed_adaptive(case, route, tp["transport_core"])
+        return _streamed_adaptive(
+            case, route, tp["transport_core"], runner._TIMING or record_timing
+        )
     if not runner._RESOURCE_POLICY.gpu:
         return runner._spectrum_case(case, tp, record_timing)
     timed = runner._TIMING or record_timing
@@ -405,7 +407,7 @@ def _spectrum_with_recovery(
     return out
 
 
-def _streamed_adaptive(case, route, transport_core):
+def _streamed_adaptive(case, route, transport_core, timed):
     """Score an adaptive case whose retained rows would not fit, streamed (#1280).
 
     The retained transport stopped at its first over-headroom projection and
@@ -422,6 +424,9 @@ def _streamed_adaptive(case, route, transport_core):
         RuntimeWarning,
         stacklevel=3,
     )
+    started = perf_counter() if timed else 0.0
     out = run_case_streamed(case, route.block_electrons, transport_core=transport_core)
+    if timed:
+        out["_t_streamed"] = perf_counter() - started
     out["_adaptive_route"] = {**out.get("_adaptive_route", {}), "reason": str(route)}
     return out

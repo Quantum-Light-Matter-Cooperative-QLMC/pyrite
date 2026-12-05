@@ -409,3 +409,22 @@ def test_announced_passes_number_and_label_each_report(monkeypatch):
         {"transport_pass": "grid", "transport_pass_index": 2},
         {"transport_pass": "scoring", "transport_pass_index": 3},
     ]
+
+
+def test_transport_only_reports_timing_without_delivering_rows(case):
+    updates = []
+    delivered = []
+    results = runner.run_cases(
+        [case],
+        max_workers=0,
+        engine="cpu",
+        transport_only=True,
+        progress=False,
+        on_timing=updates.append,
+        callback=lambda _index, _case, result: delivered.append(result),
+    )
+    assert results == delivered == [None]
+    (update,) = updates
+    assert update["transport_histories"] == max(case["Ne"], case["Ne_brem"])
+    assert update["transport_seconds"] > 0
+    assert update["spectrum_seconds"] is None

@@ -22,9 +22,13 @@ messages and the phase summary. JSON output also suppresses them.
 The end-of-run summary reports the available host timings and work counts for
 new cases. Transport and scoring times sum elapsed time across cases, so they
 can exceed overall wall time when workers or phases overlap. Scoring setup and
-reduction are shown separately where the runner measures them. Checkpoint I/O
-counts write operations, including consolidation. Replay reports its first
-and warm scoring passes separately and times shard reads and reduction.
+reduction are shown separately where the runner measures them. Streamed
+transport and scoring share one elapsed time because they alternate within a
+case. The grid spill summary counts affected cases and reports the largest
+recorded spill. Checkpoint I/O counts write operations, including consolidation.
+For Slurm arrays, reported task time includes setup, computation and
+publication for each reported attempt. Replay reports its first and warm
+scoring passes separately and times shard reads and reduction.
 
 Use a performance profile for sampled memory and transport feed wait. Process
 peak RSS comes from the process high-water mark observed at case completion.
@@ -269,7 +273,12 @@ The workload follows `--` as `-m MODULE ARGS` or `SCRIPT.py ARGS`.
 `python -m pyrite.perf.gpu_capture.probe` is a built-in smoke workload. The
 default `--capture-range cudaProfilerApi` records only the profiler window;
 `nvtx` starts at `--nvtx-capture RANGE`, and `none` records the whole
-process. `--kernel REGEX` filters ncu launches and is a requirement: the
+process. The normalized Nsight report sums copy count, bytes and duration by
+direction. Its `device_activity_windows` records the span from the first to last
+traced kernel, copy or memset on each device. It counts overlapping operations
+once and reports gaps within that span. The gaps describe the captured
+workload, which may share the device with other processes.
+`--kernel REGEX` filters ncu launches and is a requirement: the
 command exits 1 unless a matching kernel ran inside the capture in each pass.
 `--launch-skip`/`--launch-count` bound ncu replay. `--env KEY=VALUE` passes
 an instrumentation switch to the workload.

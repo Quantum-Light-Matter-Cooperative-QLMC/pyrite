@@ -523,3 +523,26 @@ def test_default_phase_summary_uses_measured_work_and_quiet_is_silent(capsys):
     quiet.timing_info.update(progress.timing_info)
     quiet.finish("done")
     assert capsys.readouterr().err == ""
+
+
+def test_summary_includes_interleaved_scoring_spills_and_worker_reports(capsys):
+    from types import SimpleNamespace
+
+    from pyrite.montecarlo.runner.timing import _TimingAgg
+    from pyrite.runs._material_progress import MaterialProgress
+
+    progress = MaterialProgress(SimpleNamespace(), "hopg", 2)
+    timing = _TimingAgg()
+    update = progress.sweep_callbacks(logged=False, case_cost_fn=None)["on_timing"]
+    for elapsed, rows, peak_mib in ((2.0, 100, 2), (3.0, 150, 1)):
+        grid = {"spilled": True, "spill_peak_bytes": peak_mib << 20}
+        result = dict(_t_streamed=elapsed, n_segments=rows, _streamed_line_grid_pass=grid)
+        update(timing.collect(result))
+        assert result == {"n_segments": rows, "_streamed_line_grid_pass": grid}
+    update({"slurm_worker_seconds": 4.0})
+    update({"slurm_worker_seconds": None})
+    progress.finish("done")
+    stderr = capsys.readouterr().err
+    assert "streamed transport and scoring 5.00s · 250 segment rows" in stderr
+    assert "grid spill in 2 cases · largest peak 2.0 MiB" in stderr
+    assert "Slurm task wall time 4.00s · 1 reported attempts" in stderr

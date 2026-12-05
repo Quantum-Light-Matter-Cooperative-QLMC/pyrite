@@ -15,6 +15,7 @@ import numpy as np
 from ..transport.continuation import pop_continuation_stats
 from .chunking import _RESOURCE_POLICY
 from .recovery import RECOVERY_KEYS
+from .shard_scoring import SHARD_SCORING_KEY
 
 
 def _zero_time():
@@ -116,6 +117,11 @@ class _TimingAgg:
             if key in out
         }
         fallback_reason = out.pop("_backend_fallback_reason", None)
+        streamed = out.pop("_t_streamed", None)
+        grid_pass = out.get("_streamed_line_grid_pass") or (
+            out.get(SHARD_SCORING_KEY, {}).get("grid_pass") or {}
+        )
+        spill_bytes = grid_pass.get("spill_peak_bytes")
         # Continuation quantum/lanes of the passes since the last case (#1396);
         # a GPU run transports in this process, one case at a time.
         chunk_metrics.update(pop_continuation_stats())
@@ -139,6 +145,12 @@ class _TimingAgg:
                 if s is not None and "n_segments" in out
                 else {}
             ),
+            **(
+                {"streamed_seconds": streamed, "streamed_segment_rows": out.get("n_segments")}
+                if streamed is not None
+                else {}
+            ),
+            **({"grid_spill_peak_bytes": spill_bytes} if spill_bytes else {}),
             **chunk_metrics,
             **pool,
         }
