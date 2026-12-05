@@ -227,6 +227,8 @@ class _TransportProgress:
         self._last_report = None
         self._first_completion = None
         self.eta_seconds = None
+        # Block-scoring text carried on the next electron report.
+        self.work_stage = None
 
     def __call__(self, done, total, *, force=False):
         done, total = int(done), int(total)
@@ -249,6 +251,7 @@ class _TransportProgress:
             now = perf_counter()
             if new_pass:
                 self._first_completion = None
+                self.work_stage = None
             if done and self._first_completion is None:
                 self._first_completion = (done, now)
             if (
@@ -261,6 +264,11 @@ class _TransportProgress:
                 self._last_report = now
                 self.eta_seconds = self._estimate_eta(done, total, now)
                 self._report(done, total)
+
+    @property
+    def mid_pass(self):
+        """Whether the current transport pass still has histories to report."""
+        return self._total is not None and self._done < self._total
 
     def _estimate_eta(self, done, total, now):
         if self._first_completion is None or done >= total:
@@ -782,6 +790,7 @@ class _CaseRun:
             self.record_timing = _TimingMode.SUMMARY if _SUMMARY_TIMING.get() else True
         self.timing_args = (self.record_timing,) if on_timing is not None else ()
         self.timing = _TimingAgg() if _TIMING or on_timing is not None else None
+        self._transport_sink = None
 
     # ---- shared driver-side helpers -----------------------------------------
 
@@ -863,6 +872,12 @@ class _CaseRun:
                 else None,
                 **_adaptive_fields(),
                 **sink.pass_fields(),
+                # ``activity_step=None`` keeps the stage text from restarting the clock.
+                **(
+                    {"activity_stage": sink.work_stage, "activity_step": None}
+                    if sink.work_stage
+                    else {}
+                ),
             )
 
         sink = _TransportProgress(
@@ -873,20 +888,30 @@ class _CaseRun:
             else lambda: self.activity("spectrum", i, in_flight_case_count=1, **_adaptive_fields()),
         )
         token = _TRANSPORT_PROGRESS.set(sink)
+        self._transport_sink = sink
         try:
             yield
         finally:
+            self._transport_sink = None
             _TRANSPORT_PROGRESS.reset(token)
             sink.close()
 
     @contextmanager
     def spectrum_activity(self, i, **metrics):
-        if self.on_activity is None:
+        if self.on_activity is None or self.transport_only:
             yield
             return
 
         def report(stage, *, step=None):
-            self.activity("spectrum", i, activity_stage=stage, activity_step=step, **metrics)
+            sink = self._transport_sink
+            if step == "block scoring" and sink is not None and sink.mid_pass:
+                # Interleaves with transport: do not flip the phase every block.
+                sink.work_stage = stage
+                return
+            extra = {} if step is None else {"activity_step": step}
+            if sink is not None and sink.adaptive_progress:
+                extra["adaptive_progress"] = sink.adaptive_progress
+            self.activity("spectrum", i, activity_stage=stage, **extra, **metrics)
 
         token = _SPECTRUM_PROGRESS.set(_SpectrumActivity(report, _SPECTRUM_PROGRESS.get()))
         try:
@@ -999,7 +1024,8 @@ class _CaseRun:
                 )
                 tw0 = (
                     perf_counter()
-                    if self.timing is not None and self.record_timing is not _TimingMode.SUMMARY
+                    if self.timing is not None
+                    and (_TIMING or self.record_timing is not _TimingMode.SUMMARY)
                     else None
                 )
                 j = i + prefetch
@@ -1126,6 +1152,8 @@ class _CaseRun:
                     continue
                 self.collect_timing(i, out)
                 self.deliver(i, out)
+                # Delivery may have saved a checkpoint; workers are still computing.
+                self.activity("cpu_pool", in_flight_case_count=len(pending))
         self.activity("idle", in_flight_case_count=0)
         self.report_timing("CPU-pool", nw=max_workers)
         return self.results

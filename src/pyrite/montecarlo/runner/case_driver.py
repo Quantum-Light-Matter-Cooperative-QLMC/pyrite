@@ -78,7 +78,7 @@ from .recovery import RECOVERY_KEYS, _spectrum_with_recovery, transport_with_rec
 from .shard_scoring import route_shard_sum
 from .stage_chunks import _resolve_spec_chunk, _stage_counters
 from .step_budget import retry_step_budget
-from .timing import _TimingMode, phase_clock
+from .timing import _TimingMode, allocator_pool_metrics, phase_clock
 from .transport_options import (
     _beam_kwargs,
     _check_opt_in_transport,
@@ -1179,26 +1179,11 @@ def _spectrum_case_impl(case, tp, record_timing=False):
     reduction_elapsed = clock() - reduction_started
     # Return this case's GPU scratch on the A2 cadence so the CuPy memory pool
     # can't accumulate (and fragment) across a long sweep until it fills the card.
+    out_pool = {}
     if _RESOURCE_POLICY.gpu:
         _maybe_free_pool()
         if timed is True:
-            stats = BACKEND.allocator_stats()
-            out_pool = {
-                "_allocator_used_mib": stats["used_mib"],
-                "_allocator_reserved_mib": stats["reserved_mib"],
-                "_allocator_peak_mib": stats["peak_mib"],
-                # Additive legacy aliases keep cxr.performance.v1 readers valid.
-                "_cupy_pool_used_mib": stats["used_mib"],
-                "_cupy_pool_reserved_mib": stats["reserved_mib"],
-                "_cupy_pool_peak_mib": stats["peak_mib"],
-                "_backend": BACKEND.name,
-                "_backend_vendor": BACKEND.vendor,
-                "_backend_device": BACKEND.device.name,
-            }
-        else:
-            out_pool = {}
-    else:
-        out_pool = {}
+            out_pool = allocator_pool_metrics(BACKEND)
     out = dict(
         line_data_coverage=line_coverage,
         E_grid=E_grid,

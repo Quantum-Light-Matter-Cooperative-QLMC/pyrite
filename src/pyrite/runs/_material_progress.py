@@ -344,7 +344,7 @@ class MaterialProgress:
             activity_key = (
                 raw_phase,
                 info.get("case_index"),
-                info.pop("activity_step", None) or stage,
+                info.pop("activity_step", stage),
             )
             started = (
                 previous.get("activity_started_at")
@@ -381,39 +381,33 @@ class MaterialProgress:
                 self._activity_published = True
                 self._publish_progress()
 
-    def print_timing_summary(self):
-        """Report measured host phases on stderr after checkpoint publication."""
+    def timing_summary(self):
+        """Lines reporting measured host phases after checkpoint publication."""
         timing = self.timing_info
         rows = _phase_summary_rows(timing)
         if not rows:
-            return
-        print(
-            f"{self.material} phase summary (summed host elapsed times, phases can overlap)",
-            file=sys.stderr,
-        )
+            return []
+        lines = [f"{self.material} phase summary (summed host elapsed times, phases can overlap)"]
         if self._summary_started is not None:
             elapsed = time.monotonic() - self._summary_started
-            print(f"  material run wall time {elapsed:.2f}s", file=sys.stderr)
-        for row in rows:
-            print(f"  {row}", file=sys.stderr)
+            lines.append(f"  material run wall time {elapsed:.2f}s")
+        lines.extend(f"  {row}" for row in rows)
         if retries := timing["gpu_oom_retry_count_total"]:
-            print(f"  GPU allocation retries {retries}", file=sys.stderr)
+            lines.append(f"  GPU allocation retries {retries}")
         if fallbacks := timing.get("backend_fallback_count"):
-            print(f"  backend fallbacks {fallbacks}", file=sys.stderr)
+            lines.append(f"  backend fallbacks {fallbacks}")
         if spills := timing.get("grid_spill_cases"):
             peak_mib = timing["largest_grid_spill_bytes"] / (1 << 20)
-            print(
-                f"  grid spill in {spills:,} cases · largest peak {peak_mib:,.1f} MiB",
-                file=sys.stderr,
-            )
+            lines.append(f"  grid spill in {spills:,} cases · largest peak {peak_mib:,.1f} MiB")
         for key, label in (
             ("sampled_host_rss_peak_mib", "largest sampled process peak RSS"),
             ("sampled_allocator_peak_mib", "sampled peak GPU allocator-pool reservation"),
         ):
             if key in timing:
-                print(f"  {label} {timing[key]:,.1f} MiB", file=sys.stderr)
+                lines.append(f"  {label} {timing[key]:,.1f} MiB")
         if (wait := timing.get("gpu_feed_wait_fraction")) is not None:
-            print(f"  scoring-driver transport wait {wait:.1%}", file=sys.stderr)
+            lines.append(f"  scoring-driver transport wait {wait:.1%}")
+        return lines
 
     def performance_context(self):
         with self.lock:
@@ -462,7 +456,13 @@ class MaterialProgress:
     def finish(self, state):
         """Publish the terminal ``done``/``paused`` state to dashboard and file."""
         if self.show_summary:
-            self.print_timing_summary()
+            # The live dashboard clears the screen, so it prints these when it exits.
+            deferred = getattr(self.args, "_phase_summaries", None)
+            if deferred is None:
+                for line in self.timing_summary():
+                    print(line, file=sys.stderr)
+            else:
+                deferred.extend(self.timing_summary())
         if hasattr(self.args, "_job_records") and self.material in self.args._job_records:
             self.args._job_records[self.material]["state"] = state
         if self.progress_file is None:

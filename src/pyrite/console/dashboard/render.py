@@ -585,9 +585,12 @@ def _format_activity(record):
         return ""
     stage = record.get("activity_stage")
     if isinstance(stage, str) and stage:
-        label += f" · {sanitize_terminal(stage[:64])}"
+        stage = f" · {sanitize_terminal(stage[:64])}"
+    else:
+        stage = ""
     if activity == "computing" and (histories := _format_electron_progress(record)):
         label = histories
+    label += stage
     started = record.get("activity_started_at")
     if type(started) in (float, int) and 0 < started < math.inf:
         label += f" · {max(0, time.time() - started):.0f}s elapsed"
@@ -636,7 +639,12 @@ def _case_progress_row(record, width):
     )
     if electrons:
         now = f"{now} · {electrons}" if now else electrons
-    activity_label = _format_activity(record) if not computing else ""
+    activity_label = ""
+    if activity in {"loading", "saving", "handoff"}:
+        # A finished row keeps its last label but no longer accrues time.
+        activity_label = _format_activity(
+            record if state == "running" else {**record, "activity_started_at": None}
+        )
     tail = (
         activity_label
         or now

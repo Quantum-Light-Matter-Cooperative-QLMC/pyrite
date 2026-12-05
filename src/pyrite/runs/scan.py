@@ -468,6 +468,7 @@ def run(args):
 
     if use_dashboard:
         args._job_records = job_records
+        args._phase_summaries = []
         set_canonical_env("PYRITE_LOCAL_DASHBOARD", "1")
         detail = getattr(args, "verbose", 0)
         t = threading.Thread(
@@ -529,6 +530,8 @@ def run(args):
                 _dashboard.format_job_status(sections, getattr(args, "verbose", 0))
             )
             _dashboard.render_frame(frame, tty=True)
+            for line in args._phase_summaries:
+                print(line, file=sys.stderr)
             if "PYRITE_LOCAL_DASHBOARD" in os.environ:
                 del os.environ["PYRITE_LOCAL_DASHBOARD"]
 

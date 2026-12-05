@@ -27,6 +27,23 @@ def phase_clock(enabled):
     return perf_counter if enabled else _zero_time
 
 
+def allocator_pool_metrics(backend):
+    """Private allocator-pool metrics that a timed GPU case rides back on."""
+    stats = backend.allocator_stats()
+    return {
+        "_allocator_used_mib": stats["used_mib"],
+        "_allocator_reserved_mib": stats["reserved_mib"],
+        "_allocator_peak_mib": stats["peak_mib"],
+        # Additive legacy aliases keep cxr.performance.v1 readers valid.
+        "_cupy_pool_used_mib": stats["used_mib"],
+        "_cupy_pool_reserved_mib": stats["reserved_mib"],
+        "_cupy_pool_peak_mib": stats["peak_mib"],
+        "_backend": backend.name,
+        "_backend_vendor": backend.vendor,
+        "_backend_device": backend.device.name,
+    }
+
+
 class _TimingMode(Enum):
     SUMMARY = auto()
 
