@@ -113,6 +113,10 @@ def test_source_bins_against_refined_oracle(name, z, density, suppressed):
         np.testing.assert_allclose(got[key], target, rtol=2e-9, atol=0)
         np.testing.assert_allclose(got[key], refined[key], rtol=2e-9, atol=0)
         assert not np.any(got[key][1])
+    # A row's panels do not depend on which rows share its tile.
+    tiled = score_source_4pi(rows, composition, tables, 1000.0, edges, score_floor_eV=0.05)
+    for key, value in tiled.items():
+        np.testing.assert_allclose(got[key], value, rtol=1e-15, atol=0)
     assert set(timing) == {
         "transfer_s",
         "row_preparation_s",
@@ -222,3 +226,20 @@ def test_source_panel_one_ulp_below_tip_stays_in_its_bin():
     for moment in scores.values():
         assert np.all(moment[[0, 2], 0] > 0.0)
         np.testing.assert_array_equal(moment[:, 1], 0.0)
+
+
+@pytest.mark.parametrize(
+    "extra,match",
+    [
+        (dict(n_layers=2), "single-layer"),
+        (dict(secondary_tracks={}), "primary-only"),
+        (dict(generation=np.zeros(3)), "primary-only"),
+        (dict(cone_split={}), "cone-split"),
+        (dict(channeling_flux=np.full((3, 1), 2.0)), "flux weights"),
+    ],
+)
+def test_source_refuses_rows_it_has_no_model_for(extra, match):
+    table = _table(6)
+    rows = _segments({"C": table}, [20.0, 40.0, 30.0]) | extra
+    with pytest.raises(ValueError, match=match):
+        score_source_4pi(rows, [("C", 0.1)], {"C": table}, 1000.0, [1.0, 1e5])

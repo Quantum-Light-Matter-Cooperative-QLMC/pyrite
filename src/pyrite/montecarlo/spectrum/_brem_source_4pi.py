@@ -18,7 +18,7 @@ from .brem_bremslib import (
 )
 from .brem_events import _check_transport_partition, _scoring_plasma_eV
 
-ESTIMATOR = "bremslib-4pi-sdcs-midpoint-log-gauss-v2"
+ESTIMATOR = "bremslib-4pi-sdcs-midpoint-log-gauss-v3"
 _REST_EV = 510998.95
 # Bound the largest evaluator packet independent of the caller's row tile.
 _MAX_CELLS = 131072
@@ -53,21 +53,29 @@ def _row_knots(staged, state):
     return energy[:, None] * np.column_stack((nominal, tops, upper_tops))
 
 
-def _row_panels(energy, knots, edges, floor, cutoff):
+def _shared_points(edges, floor, cutoff):
+    """Lowest scored energy and the panel bounds every row shares.
+
+    The bounds are the bin edges, kc, the floor and unit steps in log(k) above
+    the floor. The steps keep every panel at most 1 wide in log(k), so a panel
+    needs one Gauss rule and a row's sum does not depend on which rows share
+    its tile. kc is not a physical cut, only a partition-consistent point.
+    """
+    low = max(float(edges[0]), floor)
+    steps = np.arange(1.0, math.log(float(edges[-1])) - math.log(low))
+    return low, np.r_[edges, np.exp(math.log(low) + steps), cutoff, low]
+
+
+def _row_panels(energy, knots, edges, low, shared):
     """Merge each row's interpolation knots with the shared bins once.
 
-    Points are the knots, every bin edge, kc and k=T, clipped to the scored
+    Points are the knots, the shared bounds and k=T, clipped to the scored
     range [max(a_0, floor), min(a_B, T)]. Consecutive points bound panels
     that lie in exactly one bin and one interpolation cell. Empty panels have
-    zero width and are evaluated at a harmless positive energy. The physical
-    spectrum is not cut at kc; it is a point solely to keep the integration
-    partition-consistent.
+    zero width and are evaluated at a harmless positive energy.
     """
-    rows = energy.size
-    low = max(float(edges[0]), floor)
     high = np.maximum(np.minimum(float(edges[-1]), energy), low)
-    shared = np.broadcast_to(np.r_[edges, cutoff, low], (rows, edges.size + 2))
-    points = np.column_stack((knots, shared, energy))
+    points = np.column_stack((knots, np.broadcast_to(shared, (energy.size, shared.size)), energy))
     bounds = np.sort(np.clip(points, low, high[:, None]), axis=1)
     left, right = bounds[:, :-1], bounds[:, 1:]
     # log1p retains narrow panels, including the last representable tip cells.
@@ -84,31 +92,22 @@ def _row_panels(energy, knots, edges, floor, cutoff):
 def _panel_moments(staged, state, left, width, plasma, rule):
     """Integrate SDCS and k*SDCS on every (row, panel) cell.
 
-    With u=log(k), the infrared 1/k factor cancels the Jacobian. Subdivide
-    wide log panels to width <=1; positive Gauss weights avoid primitive
-    cancellation near tips and in the strongly suppressed low-energy regime.
-    No angular factor.
+    With u=log(k), the infrared 1/k factor cancels the Jacobian. Panels are at
+    most 1 wide in u; positive Gauss weights avoid primitive cancellation near
+    tips and in the strongly suppressed low-energy regime. No angular factor.
     """
     energy = state.incident_energy_keV * 1e3
-    count = np.zeros(left.shape, dtype=np.float64)
-    first = np.zeros_like(count)
     x, w = rule
-    pieces = max(1, math.ceil(float(width.max(initial=0.0))))
-    delta = width / pieces
-    weights = delta[:, :, None] * (w / 2.0)
-    suppression = (1.0 + energy[:, None] / _REST_EV) * plasma
-    for piece in range(pieces):
-        exponent = delta[:, :, None] * (piece + (x + 1.0) / 2.0)
-        nodes = (left[:, :, None] * np.exp(exponent)).reshape(energy.size, -1)
-        # Roundoff at a clipped k=T endpoint must not suppress a valid node.
-        nodes = np.minimum(nodes, energy[:, None])
-        scaled = _evaluate(staged, state, nodes) * nodes
-        if plasma:
-            scaled *= np.square(nodes / np.hypot(nodes, suppression))
-        weighted = scaled.reshape(weights.shape) * weights
-        count += weighted.sum(axis=2)
-        first += (weighted * nodes.reshape(weights.shape)).sum(axis=2)
-    return count, first
+    nodes = left[:, :, None] * np.exp(width[:, :, None] * ((x + 1.0) / 2.0))
+    # Roundoff at a clipped k=T endpoint must not suppress a valid node.
+    nodes = np.minimum(nodes.reshape(energy.size, -1), energy[:, None])
+    scaled = _evaluate(staged, state, nodes) * nodes
+    if plasma:
+        suppression = (1.0 + energy[:, None] / _REST_EV) * plasma
+        scaled *= np.square(nodes / np.hypot(nodes, suppression))
+    weights = width[:, :, None] * (w / 2.0)
+    weighted = scaled.reshape(weights.shape) * weights
+    return weighted.sum(axis=2), (weighted * nodes.reshape(weights.shape)).sum(axis=2)
 
 
 def _host_rows(segments):
@@ -140,16 +139,18 @@ def _score_element(staged, ids, length, energy, density, bins, controls, scores,
     edges, floor, cutoff = bins
     plasma, rule, chunk = controls
     nbins = edges.size - 1
-    # One energy matrix column per panel and Gauss node: nominal knots below
-    # k/T=1, two row tip knots, every bin edge, kc, the floor and k=T.
-    points = staged.nominal_reduced_energy.size + 1 + edges.size + 3
+    low, shared = _shared_points(edges, floor, cutoff)
+    # Energy-matrix columns per Gauss node: nominal knots below k/T=1, two row
+    # tip knots, the shared bounds and k=T bound the panels.
+    points = staged.nominal_reduced_energy.size + 1 + shared.size + 1
     tile = min(chunk, max(1, _MAX_CELLS // (points * len(rule[0]))))
     for start in range(0, ids.size, tile):
         began = perf_counter()
         sl = slice(start, start + tile)
         state = bremslib_segment_state(staged, energy[sl])
         e_eV = energy[sl] * 1e3
-        left, width, panel_bin = _row_panels(e_eV, _row_knots(staged, state), edges, floor, cutoff)
+        knots = _row_knots(staged, state)
+        left, width, panel_bin = _row_panels(e_eV, knots, edges, low, shared)
         column = density * length[sl] * 1e16  # [atoms/cm²]
         timing["row_preparation_s"] += perf_counter() - began
         began = perf_counter()
@@ -166,6 +167,23 @@ def _score_element(staged, ids, length, energy, density, bins, controls, scores,
         timing["reduction_s"] += perf_counter() - began
 
 
+def _check_scope(segments):
+    """Refuse rows source B has no model for, instead of scoring them as analog.
+
+    A cascade joins secondaries and positrons under their primary's ID, cone
+    splitting keeps its weighted copies apart from truncated primaries, and
+    channeling zones carry a local flux weight this scorer does not apply.
+    """
+    if not segments.get("radiative") or int(segments.get("n_layers", 1)) != 1:
+        raise ValueError("source B needs single-layer coupled transport rows")
+    if any(segments.get(key) is not None for key in ("secondary_tracks", "generation")):
+        raise ValueError("source B needs primary-only rows, not a secondary cascade")
+    if segments.get("cone_split") is not None:
+        raise ValueError("source B cannot score cone-split rows")
+    if segments.get("channeling_flux") is not None:
+        raise ValueError("source B does not apply channeling flux weights")
+
+
 def score_source_4pi(
     segments,
     composition,
@@ -180,24 +198,22 @@ def score_source_4pi(
 ):
     """Return unnormalized (primary, bin) photon counts and photon-energy sums [eV].
 
-    Single-layer electron-only coupled tracks, with the emitting composition
-    from the captured transport context. The existing coupled identity and
-    dielectric checks apply; missing/out-of-range tables are never replaced
-    by EEDL. This is an explicit FP64 CPU path, including for captured device
-    tracks. Empty primaries remain zero. It is a midpoint track-length
-    compensator approximation, not a conditional expectation of a complete
-    realized track. No sampled hard photons are added, and there is no escape
-    or angular weighting. The photon score floor defaults to the first bin
-    edge and must be at least 1e-30 eV.
-
-    Validation: bremslib-coupled-expected-spectrum.
+    Single-layer, primary-only electron coupled tracks, with the emitting
+    composition from the captured transport context. Layered, cascade,
+    cone-split and channeling-weighted rows are refused. The photon score floor
+    defaults to the first bin edge and must be at least 1e-30 eV. The existing
+    coupled identity and dielectric checks apply; missing/out-of-range tables
+    are never replaced by EEDL. This is an explicit FP64 CPU path, including
+    for captured device tracks. Empty primaries remain zero. It is a midpoint
+    track-length compensator approximation, not a conditional expectation of
+    a complete realized track. No sampled hard photons are added, and there is no escape
+    or angular weighting. Validation: bremslib-coupled-expected-spectrum.
     """
     edges, floor = _edges_and_floor(bin_edges_eV, score_floor_eV)
     cutoff = float(cutoff_eV)
     if not math.isfinite(cutoff) or cutoff <= 0.0 or order < 1 or chunk < 1:
         raise ValueError("source B needs positive cutoff, quadrature order and row tile")
-    if not segments.get("radiative") or int(segments.get("n_layers", 1)) != 1:
-        raise ValueError("source B needs single-layer coupled transport rows")
+    _check_scope(segments)
     _check_transport_partition(segments, cutoff, tables)
     comp = _normalize_composition(None, None, composition)
     if not comp or any(not math.isfinite(density) or density <= 0 for _, density in comp):

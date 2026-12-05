@@ -68,6 +68,17 @@ def test_capture_preserves_dtypes_rows_and_all_zero_score_primaries(tmp_path):
     np.testing.assert_array_equal(ids, [3, 4])
 
 
+@pytest.mark.parametrize(
+    "extra",
+    [dict(n_layers=2), dict(secondary_tracks={}), dict(generation=[0, 1]), dict(cone_split={})],
+)
+def test_capture_refuses_rows_whose_markers_a_shard_would_drop(tmp_path, extra):
+    writer = TrackCapture(tmp_path / "tracks", 3, {}, 1_000_000)
+    with pytest.raises(ValueError, match="single-layer, primary-only"):
+        writer.append(tracks() | extra, 0, 3)
+    assert writer.offset == 0 and not list(writer.root.iterdir())
+
+
 def test_partial_and_over_budget_captures_never_publish_completion(tmp_path):
     root = tmp_path / "partial"
     writer = TrackCapture(root, 5, {}, 1_000_000)
@@ -282,7 +293,8 @@ def test_spectral_replay_command_preserves_paired_bins_and_legacy_capture(
         np.testing.assert_array_equal(arrays["escape_photons"][:, 0], [0.5, 0.0, 0.5, 0.0, 0.5])
 
 
-def test_source_4pi_replay_binds_workload_b_and_refuses_cone_options(tmp_path, monkeypatch):
+def test_source_4pi_replay_binds_workload_b_and_refuses_cone_options(tmp_path, monkeypatch, capsys):
+    from pyrite import _backend
     from pyrite.montecarlo.spectrum._brem_source_4pi import ESTIMATOR
     from pyrite.perf import _source_4pi
     from pyrite.xsgen.bremslib import tables as bremslib
@@ -306,10 +318,16 @@ def test_source_4pi_replay_binds_workload_b_and_refuses_cone_options(tmp_path, m
         assert composition == [["Si", 1.0]] and tables == {"Si": table} and cutoff == 1000.0
         assert list(edges) == [1000, 10000, 100000] and order == 3 and chunk == 7
         assert score_floor_eV == 500.0
+        timing.update(bin_integration_s=2e-8, reduction_s=1e-8)
         photons = np.outer(np.bincount(rows["elec_id"], minlength=rows["Ne"]), [1.0, 2.0])
         return dict(source_photons=photons, source_energy_eV=photons * [2000, 20000])
 
     monkeypatch.setattr(_source_4pi, "score_source_4pi", scorer)
+    ticks = iter((start + tick) * 1e-8 for start in range(0, 24, 6) for tick in (0, 1, 4, 5))
+    monkeypatch.setattr(_source_4pi, "time", SimpleNamespace(perf_counter=lambda: next(ticks)))
+    # B is host FP64 even when the process is configured otherwise.
+    monkeypatch.setattr(_backend, "BACKEND", SimpleNamespace(name="cuda"))
+    monkeypatch.setattr(_backend, "REAL", np.float32)
     output = tmp_path / "source-b.json"
     edges = tmp_path / "edges.json"
     edges.write_text("[1000, 10000, 100000]")
@@ -320,11 +338,22 @@ def test_source_4pi_replay_binds_workload_b_and_refuses_cone_options(tmp_path, m
         with pytest.raises(SystemExit):
             REPLAY["main"]()
     assert not output.exists()
+    capsys.readouterr()
     monkeypatch.setattr(sys, "argv", argv + ["--warm-repeats", "1"])
     REPLAY["main"]()
+    stdout, stderr = capsys.readouterr()
+    assert json.loads(stdout)["histories"] == 5
+    assert "0/5 histories" in stderr
+    assert "5/5 histories · complete" in stderr
     result = json.loads(output.read_text())
     rule = result["spectral_rule"]
     assert rule["workload"] == "B" and rule["estimator"] == ESTIMATOR
+    assert result["backend"] == "cpu" and result["real_dtype"] == "float64"
+    for phase in [result["first_replay"], *result["warm_replays"]]:
+        # Each shard spends two ticks integrating and one tick on each reduction.
+        assert phase["score_s"] == pytest.approx(4e-8, abs=1e-20)
+        assert phase["reduction_s"] == pytest.approx(4e-8, abs=1e-20)
+        assert phase["bin_integration_s"] == pytest.approx(4e-8, abs=1e-20)
     assert set(result["observables"]) == {"source_photons", "source_energy_eV"}
     assert result["observables"]["source_photons"]["total"]["sum"] == 9
     with np.load(output.with_suffix(".npz")) as arrays:

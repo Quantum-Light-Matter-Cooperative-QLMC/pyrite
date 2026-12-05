@@ -89,7 +89,9 @@ def spectral_replay(root, index, tables, settings, max_score_bytes, timing=None,
     if settings.get("workload") == "B":
         from pyrite.perf._source_4pi import replay_source_capture
 
-        return replay_source_capture(root, index, tables, settings, max_score_bytes, timing)
+        return replay_source_capture(
+            root, index, tables, settings, max_score_bytes, timing=timing, report=report
+        )
     edges = spectral_bin_edges(settings["bin_edges_eV"])
     n = index["histories"]
     bins = edges.size - 1
@@ -422,10 +424,12 @@ def main():
         raw = args.output.with_suffix(".npz")
         with _reported_phase("writing replay scores", progress), raw.open("xb") as stream:
             np.savez(stream, **arrays)
+        # Source B stages and scores in NumPy FP64 whatever backend is configured.
+        host_only = spectral is not None and spectral.get("workload") == "B"
         with _reported_phase("reducing replay scores", progress):
             result.update(
-                backend=BACKEND.name,
-                real_dtype=str(np.dtype(REAL)),
+                backend="cpu" if host_only else BACKEND.name,
+                real_dtype="float64" if host_only else str(np.dtype(REAL)),
                 raw_scores_sha256=file_sha256(raw),
                 observables={
                     key: primary_moments(value)

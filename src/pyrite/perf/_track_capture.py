@@ -51,6 +51,11 @@ def _positive_integer(value: Any) -> bool:
 def _arrays(segments: dict, count: int) -> dict[str, np.ndarray]:
     if segments.get("Ne") != count or segments.get("channeling_flux") is not None:
         raise ValueError("source capture needs the exact unweighted incident population")
+    # Shards keep no layer, lineage or copy fields, so replay could not refuse these.
+    if int(segments.get("n_layers", 1)) != 1 or any(
+        segments.get(key) is not None for key in ("secondary_tracks", "generation", "cone_split")
+    ):
+        raise ValueError("source capture needs single-layer, primary-only analog tracks")
     if segments.get("_stream_escape_recovery") is not None:
         raise ValueError("callback-based tracks cannot be serialized for replay")
     fields = ARRAY_FIELDS + (("E_repr_keV",) if segments.get("E_repr_keV") is not None else ())
