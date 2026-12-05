@@ -8,6 +8,7 @@
 # usage (from a pinned deployment root, after `pyrite remote sync --pin`):
 #   sbatch -p gpu-cuda|gpu-rocm checks/characteristic_band_1692.sbatch OUTROOT [FIXTURES] [MODE]
 # MODE: all (default) | adaptive | frozen | profile. FIXTURES: comma list (default all).
+# PROBE_OBSERVABLES=cxr,brem,characteristic opts characteristic into stopping (#1456).
 # Writes OUTROOT/<job>/: per fixture adaptive json/npz/capture, frozen json, and
 # (profile) one nsys or rocprofv3 window per arm with its counts json.
 set -uo pipefail
@@ -31,7 +32,8 @@ status=0
 IFS=, read -r -a names <<< "$FIXTURES"
 for name in "${names[@]}"; do
     if [ "$MODE" = all ] || [ "$MODE" = adaptive ]; then
-        "${PY[@]}" adaptive "$OUT/$name" --fixture "$name" --repeats 2 || status=1
+        "${PY[@]}" adaptive "$OUT/$name" --fixture "$name" --repeats 2 \
+            ${PROBE_OBSERVABLES:+--observables "$PROBE_OBSERVABLES"} || status=1
     fi
     cap="$OUT/$name.capture.pkl"
     [ -f "$cap" ] || cap="${1}/captures/$name.capture.pkl"
