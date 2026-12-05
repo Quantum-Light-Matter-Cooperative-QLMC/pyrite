@@ -148,6 +148,8 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/thread_pipeline_integration.py": (),
     "checks/thread_pipeline_native.py": (),
     "checks/thread_pipeline_prepare.py": (),
+    # Production trajectory row and movement census (#1688).
+    "checks/trajectory_movement.py": (),
     # Bin-mean reducer profile and A/B replay (#1003, #286): engineering evidence.
     "checks/cxr_bin_mean_profile_1003.py": (),
     # Fixed-line population/shape qualification (#944, #945, #1230): measurements.
