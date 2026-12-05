@@ -58,6 +58,8 @@ run heterogeneous-host --histories 20000 40000 --trace --repeats 1
 run injected-host --histories 20000 --trace --delay 3 --repeats 1
 
 if [[ "$backend" == cuda ]]; then
+    export TMPDIR="$out/nsys-tmp"
+    mkdir -p "$TMPDIR"
     nsys profile --trace=cuda,nvtx --sample=none --cpuctxsw=none --force-overwrite=true \
         --output="$out/heterogeneous-device" "${probe[@]}" --trace --nvtx --repeats 1 \
         --histories 20000 40000 --output "$out/heterogeneous-device.json" \
