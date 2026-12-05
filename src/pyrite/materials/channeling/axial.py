@@ -42,7 +42,6 @@ from ..crystal import (
     E2_EV_ANG,
     _direct_lattice_vectors,
     _reciprocal_basis,
-    bonding_charge_correction,
 )
 from .potential import _EXTINCTION_RTOL, F0_S_MAX_INV_ANG, _coprime
 from .thermal import thermal_b_factor
@@ -316,7 +315,11 @@ def axial_profile(
     electrons = (f_sites * structure).sum(1)
     if bonding_charge:
         # dF(-G) in this module's exp(-i G.R) convention (bonding-charge-structure-factors).
-        delta = np.array([bonding_charge_correction(crystal, -row) for row in hkl]) * debye.mean(1)
+        # The zone rows are integers, for which bonding_charge_correction is an
+        # exact table lookup; look the ~1e4 rows up directly instead of per call.
+        table = CRYSTALS[crystal].get("bonding_dF") or {}
+        delta = np.array([complex(table.get(tuple(row), 0.0)) for row in (-hkl).tolist()])
+        delta = delta * debye.mean(1)
         screening, electrons = screening - delta, electrons + delta
     potential = -4.0 * np.pi * E2_EV_ANG / volume * screening / g_mag**2
     nuclear = structure.sum(1) / volume

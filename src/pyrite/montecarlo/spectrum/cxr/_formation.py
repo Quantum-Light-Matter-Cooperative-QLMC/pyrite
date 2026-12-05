@@ -49,6 +49,7 @@ import numpy as np
 from ...._backend import REAL, xp
 from ...transport import beta_from_keV
 from ..segment_escape import segment_escape_paths
+from . import _native_line
 from ._kernels import _SEG_ARRAYS
 from ._position_twins import F64_TWINS
 from ._recoil import _recoil_formation_line
@@ -93,6 +94,10 @@ def formation_factor(v, apb, bma, q, xp=np):
     sinc envelope, so a sinc cutoff on ``|v|`` stays a conservative tail cut.
     Validation: coherent-formation-absorption
     """
+    native = _native_line.formation_parts(v, apb, bma, q, FORMATION_SERIES_W2, xp)
+    if native is not None:
+        re, im = native
+        return re + 1j * im
     w2 = q * q + v * v
     series = w2 < FORMATION_SERIES_W2
     safe = xp.where(series, 1.0, 2.0 * w2)

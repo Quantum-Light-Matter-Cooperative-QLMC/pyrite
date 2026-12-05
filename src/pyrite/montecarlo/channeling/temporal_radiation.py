@@ -450,7 +450,7 @@ def _deposit(
     line_energies: np.ndarray, yields: np.ndarray, edges: np.ndarray, sigma_eV: float
 ) -> np.ndarray:
     """Photons per eV in each bin for line yields ``(C, L)`` (delta or Gaussian response)."""
-    from scipy.special import ndtr
+    from ..._util.native_special import ndtr
 
     out = np.zeros((yields.shape[0], edges.size - 1))
     if sigma_eV == 0:

@@ -26,7 +26,7 @@ from ...transport import (
 from ...transport._continuation_join import _copy_bytes
 from .._device_sizing import collect_lines
 from .._ordered_bincount import ordered_bincount
-from . import _fused
+from . import _fused, _native_line
 from ._band_mass import sincsq_band_mass
 from ._line_tables import fill_tables_in_batches
 from ._position_twins import shorten_position_twin, stage_row, with_position_twins
@@ -731,9 +731,8 @@ def _in_medium_kinematics(denom_vac, v_dot_g, delta_tab, E_tab, v_dot_grad=None,
     line-recoil-in-medium-root
     """
     _xp = array_namespace(denom_vac, v_dot_g, delta_tab, E_tab)
-    if v_dot_grad is None:
-        v_dot_grad = denom_vac - 1.0  # bulk: grad L = -n_hat
-    # One launch for the ~47-call chain below on the CuPy float32 path (#906).
+    v_dot_grad = denom_vac - 1.0 if v_dot_grad is None else v_dot_grad  # bulk: grad L = -n_hat
+    # One CuPy float32 launch for the ~47-call chain below (#906), else one fused native pass.
     fused = _fused.in_medium_root(
         denom_vac,
         v_dot_g,
@@ -743,7 +742,7 @@ def _in_medium_kinematics(denom_vac, v_dot_g, delta_tab, E_tab, v_dot_grad=None,
         E_tab,
         hbarc=HBARC_EV_ANG,
         rtol=_RESONANCE_ROOT_RTOL,
-    )
+    ) or _native_line.in_medium_root(denom_vac, v_dot_g, delta_tab, E_tab, v_dot_grad, grad2)
     if fused is not None:
         return fused
     denom = denom_vac
@@ -751,8 +750,10 @@ def _in_medium_kinematics(denom_vac, v_dot_g, delta_tab, E_tab, v_dot_grad=None,
     previous = denom
     for _ in range(3):
         E_res = HBARC_EV_ANG * (v_dot_g / denom)
-        _ix, _fr, _blw, _abv = _interp_index(E_res, E_tab)
-        delta = _interp_gather1d(_ix, _fr, _blw, _abv, delta_tab)
+        bracket = _native_line.interp_index(E_res, E_tab) or _interp_index(E_res, E_tab)
+        delta = _native_line.interp_gather1d(*bracket, delta_tab)
+        if delta is None:
+            delta = _interp_gather1d(*bracket, delta_tab)
         previous = denom
         denom = denom_vac - delta * v_dot_grad
     # NaN denominators compare False here and stay NaN, which is the wanted

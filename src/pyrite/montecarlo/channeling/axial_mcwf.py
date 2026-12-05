@@ -33,8 +33,11 @@ import numpy as np
 import scipy.fft
 
 from ..._units import reject_quantity
+from ..._util.kernel_backend import kernel_backend
 from ...materials.crystal import HBAR2_2M_EV_ANG2
 from ...quantum.state import TransverseStateSpec
+from ._native_axial import native_axial_advance, native_axial_stepper
+from ._native_fft import native_fft
 from .axial_dissipator import AxialDissipator
 from .bloch import longitudinal_kinematics
 from .mcwf import _rng
@@ -311,6 +314,9 @@ class AxialMCWF:
         absorbed = 0
         area = self.grid.cell_area_ang2
         cells = self.grid.shape[0] * self.grid.shape[1]
+        # Under the rust kernel backend the per-step split-step loop runs in
+        # the native batch stepper; the numba reference loop stays below.
+        stepper = native_axial_stepper(potential_phase, self.grid.shape, area, cells)
 
         batch = batch_size
         for start in range(0, histories, batch):
@@ -333,10 +339,18 @@ class AxialMCWF:
             local_jumps = dict.fromkeys(jumps, 0)
             for index, target in enumerate(steps):
                 while step < target and live.any():
-                    lagged *= full
-                    lagged = _fft2(potential_phase * _ifft2(lagged))
-                    step += 1
-                    norms = np.sum(np.abs(lagged) ** 2, axis=(1, 2)) * area / cells
+                    lagged, taken, norms = _advance_batch(
+                        stepper,
+                        lagged,
+                        full,
+                        live,
+                        thresholds,
+                        target - step,
+                        potential_phase,
+                        area,
+                        cells,
+                    )
+                    step += taken
                     for b in np.flatnonzero(live & (norms <= thresholds)):
                         state = _ifft2(lagged[b] * half[b]) / np.sqrt(norms[b])
                         kind, state, tilts[b] = self._jump(state, tilts[b], rngs[b])
@@ -413,10 +427,21 @@ def _enter(hook, start, phi, tilt, area):
 def _observe(observable, lagged, half, live, tilts, area, total):
     """Add ``observable`` over the live, normalized physical states to ``total``.
 
-    ``total`` is ``None`` until a live state is observed.
+    ``total`` is ``None`` until a live state is observed. Under the rust
+    kernel backend an observable that projects a whole batch at once (a
+    :class:`.vortex.CylindricalProjection`) gets all live states in one
+    native call; every other observable keeps the per-state loop below.
     """
     states = _ifft2(lagged[live] * half[live])
-    for b, state in zip(np.flatnonzero(live), states, strict=True):
+    indices = np.flatnonzero(live)
+    batch = getattr(observable, "project_batch", None) if kernel_backend() == "rust" else None
+    if batch is not None:
+        norms = np.sum(np.abs(states) ** 2, axis=(1, 2)) * area
+        scaled = states / np.sqrt(norms)[:, None, None]
+        for value in np.asarray(batch(scaled, [tilts[b] for b in indices])):
+            total = value if total is None else total + value
+        return total
+    for b, state in zip(indices, states, strict=True):
         state = state / np.sqrt(np.sum(np.abs(state) ** 2) * area)
         value = np.asarray(observable(state, tilts[b]))
         total = value if total is None else total + value
@@ -442,11 +467,34 @@ def _apply_hook(hook, electron, state, tilt, area):
 
 
 def _fft2(values: np.ndarray) -> np.ndarray:
+    result = native_fft(values, inverse=False, last_two_axes=True)
+    if result is not None:
+        return result
     return scipy.fft.fft2(values, axes=(-2, -1), workers=-1)
 
 
 def _ifft2(values: np.ndarray) -> np.ndarray:
+    result = native_fft(values, inverse=True, last_two_axes=True)
+    if result is not None:
+        return result
     return scipy.fft.ifft2(values, axes=(-2, -1), workers=-1)
+
+
+def _advance_batch(
+    stepper, lagged, full, live, thresholds, remaining, potential_phase, area, cells
+):
+    """Advance the batch one reference step or one native advance.
+
+    Returns ``(lagged, steps_taken, norms)``. The reference loop takes exactly
+    one step; the native stepper runs up to ``remaining`` steps and stops after
+    the first step at which a live electron crosses its threshold.
+    """
+    if stepper is None:
+        lagged *= full
+        lagged = _fft2(potential_phase * _ifft2(lagged))
+        norms = np.sum(np.abs(lagged) ** 2, axis=(1, 2)) * area / cells
+        return lagged, 1, norms
+    return native_axial_advance(stepper, lagged, full, live, thresholds, remaining)
 
 
 def _choose(rng: np.random.Generator, weights) -> int:

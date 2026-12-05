@@ -29,8 +29,8 @@ from dataclasses import asdict, dataclass, field, replace
 from pathlib import Path
 
 import numpy as np
-from scipy.optimize import brentq, minimize_scalar
 
+from ._scipy import brentq, minimize_bounded
 from .optical_ctr_jitter import ChargeJitterModel, jitter_profile_at_sigma
 from .optical_energy import CalibratedPulseEnergyDetector
 from .optical_interferometer import (
@@ -470,14 +470,13 @@ def _refined_profile(profile, lower, upper, points):
         if values[i] <= values[i - 1] and values[i] <= values[i + 1]
     ]
     for i in candidates[2:]:
-        solution = minimize_scalar(
+        log_sigma, success = minimize_bounded(
             lambda z: profile(np.exp(z))[0],
-            bounds=(np.log(grid[i - 1]), np.log(grid[i + 1])),
-            method="bounded",
-            options={"xatol": 1e-11},
+            (np.log(grid[i - 1]), np.log(grid[i + 1])),
+            xatol=1e-11,
         )
-        if solution.success:
-            s = float(np.exp(solution.x))
+        if success:
+            s = float(np.exp(log_sigma))
             v = profile(s)[0]
             if v < values[i]:
                 grid = np.append(grid, s)

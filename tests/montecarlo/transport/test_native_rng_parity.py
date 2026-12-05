@@ -6,6 +6,9 @@ integer-to-float conversions, so any difference from
 a porting bug, never rounding. ``SeedSequence`` is compared with NumPy itself.
 """
 
+import subprocess
+import sys
+
 import numpy as np
 import pytest
 
@@ -69,6 +72,48 @@ def test_counter_uniforms_match(start):
         got = _native.counter_uniforms(root, 33, 6, start=start)
         assert got.shape == want.shape == (33, 6)
         assert_same_bits(got, want)
+
+
+def test_last_uint64_electron_and_wrap():
+    last = 2**64 - 1
+    assert_same_bits(
+        _native.counter_uniforms(0, 2, 1, start=last),
+        kinematics.counter_uniforms(0, 2, 1, start=last),
+    )
+    for start, n in ((last, 1), (last - 1, 2), (last - 1, 3)):
+        np.testing.assert_array_equal(
+            _native.stream_keys(0, n, start=start), kinematics.stream_keys(0, n, start=start)
+        )
+    # arange converts its second element before it starts wrapping.
+    for stream_keys in (_native.stream_keys, kinematics.stream_keys):
+        with pytest.raises(OverflowError):
+            stream_keys(0, 2, start=last)
+
+
+@pytest.mark.parametrize(
+    "call",
+    [
+        "counter_uniforms(0, 1, 2**61)",
+        "counter_uniforms(0, 0, 2**61)",
+        "keyed_uniforms(np.array([0], dtype=np.uint64), 2**61)",
+        "stream_keys(0, 2**61)",
+        "seed_sequence_state(0, 2**62)",
+    ],
+)
+def test_rng_array_byte_capacity(call):
+    # An oversized zero-length shape previously crashed the interpreter.
+    script = f"""\
+import numpy as np
+from pyrite import _native
+try:
+    _native.{call}
+except (MemoryError, ValueError):
+    pass
+else:
+    raise AssertionError("expected a Python capacity error")
+"""
+    result = subprocess.run([sys.executable, "-c", script], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
 
 
 def test_keyed_uniforms_match():
@@ -137,3 +182,8 @@ def test_array_arguments_are_checked():
         _native.keyed_uniforms(_keys(3).astype(np.int64), 2)
     with pytest.raises(ValueError, match="C-contiguous"):
         _native.keyed_uniforms(_keys(8)[::2], 2)
+
+
+@pytest.fixture(autouse=True)
+def _reference_backend(monkeypatch):
+    monkeypatch.delenv("PYRITE_KERNEL_BACKEND", raising=False)

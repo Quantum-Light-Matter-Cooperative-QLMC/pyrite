@@ -27,7 +27,7 @@ import numpy as np
 from .hard_inelastic import INELASTIC_MODELS, POSITRON_BRANCH_OFFSET
 from .shell_gos import ShellGOSMoments
 from .shell_partition import catalog_shell_partition
-from .shell_rates import catalog_shell_oscillators
+from .shell_rates import _catalog_stopping, catalog_shell_oscillators, shared_catalog_inputs
 
 __all__ = [
     "INELASTIC_MODELS",
@@ -197,6 +197,7 @@ def _node_range(log_energy: np.ndarray, E_min_keV: float, E_max_keV: float) -> t
     return lo, hi
 
 
+@shared_catalog_inputs()
 def build_shell_inelastic_tables(
     materials: str | Sequence[str],
     cutoff_eV: float,
@@ -228,8 +229,6 @@ def build_shell_inelastic_tables(
 
     Validation: shell-soft-hard-transport, bhabha-close
     """
-    from ...xsgen.sbethe.catalog import resolve_catalog_table
-
     if isinstance(materials, str):
         materials = (materials,)
     materials = tuple(str(key) for key in materials)
@@ -241,10 +240,7 @@ def build_shell_inelastic_tables(
     soft_tables = []
     layer_rows = []
     for key, (log_e, log_s) in zip(materials, stopping_tables, strict=True):
-        energy_eV = np.asarray(
-            resolve_catalog_table(key, projectile=projectile).arrays()["stopping_energy_eV"],
-            float,
-        )
+        energy_eV = _catalog_stopping(key, projectile)[0]
         if energy_eV.shape != log_e.shape or not np.allclose(
             np.log(energy_eV * 1e-3), log_e, rtol=0.0, atol=1e-12
         ):

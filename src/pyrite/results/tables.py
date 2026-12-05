@@ -12,7 +12,6 @@ from collections.abc import Hashable, Sequence
 from typing import cast
 
 import numpy as np
-import pandas as pd
 
 from .._spectral_components import cxr_spectrum
 from .._util.formatting import fmt_thickness
@@ -44,6 +43,8 @@ def results_dataframe(
         (defaults to ``Settings()``). False -> just the case knobs + the cheap
         stored scalars (``E_pk``, ``eta``), skipping the peak-finding.
     """
+    import pandas as pd  # deferred: importing pyrite.results must not load pandas
+
     if settings is None:
         settings = Settings()
     rows = []
@@ -104,6 +105,8 @@ def summary_table(recs, settings):
         One row per record. Non-empty results use a two-level column index with
         geometry under ``"config"``; empty input returns an empty frame.
     """
+    import pandas as pd  # deferred: importing pyrite.results must not load pandas
+
     rows = []
     for r in sorted(
         recs,

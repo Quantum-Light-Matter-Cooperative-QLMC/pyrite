@@ -62,6 +62,7 @@ from ..materials.crystal import (
     absorption_length_ang,
     optical_constants,
 )  # h*c [eV*Angstrom]
+from ._scipy import gaussian_filter1d_constant
 from ._si_sensor import FANO_SI, SI_N_PER_ANG3, W_EHP_EV
 from ._tabulated import TabulatedEfficiency
 from .alexs_response import (
@@ -850,7 +851,5 @@ def detected_image_physical(
     sigma_um = float(charge_cloud_sigma_um(E_mean, active_um=active_um, v_dep=v_dep, temp_c=temp_c))
     sigma_px = (sigma_um * 1.0e-3) / ccd.pixel_mm  # um -> mm -> pixels
     if sigma_px > 0:
-        from scipy.ndimage import gaussian_filter1d
-
-        counts = gaussian_filter1d(counts, sigma_px, mode="constant", cval=0.0)
+        counts = gaussian_filter1d_constant(counts, sigma_px)
     return centers, counts

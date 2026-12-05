@@ -81,6 +81,25 @@ def test_root_discovery_and_metadata_do_not_resolve_domain_exports():
     assert result.stdout == result.stderr == ""
 
 
+def test_simulation_imports_defer_pandas_and_h5py():
+    """Results tables and the observation store load pandas and h5py on use."""
+    result = subprocess.run(
+        [
+            sys.executable,
+            "-c",
+            "import sys, pyrite; "
+            "pyrite.simulate; "
+            "import pyrite.results.tables, pyrite.results.scoring, pyrite.observations.store; "
+            "loaded = {'pandas', 'h5py'} & set(sys.modules); "
+            "assert not loaded, sorted(loaded)",
+        ],
+        capture_output=True,
+        text=True,
+        check=False,
+    )
+    assert result.returncode == 0, result.stderr
+
+
 def test_star_import_exports_curated_root_names():
     namespace = {}
     with warnings.catch_warnings():

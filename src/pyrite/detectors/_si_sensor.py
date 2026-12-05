@@ -12,7 +12,13 @@ response model keeps its own detector physics (charge-sharing MC, QE table,
 
 import numpy as np
 
-from .._grid_semantics import grid_identity, is_uniform_grid, node_bin_edges_and_widths
+from .._grid_semantics import (
+    _validate_node_grid,
+    grid_identity,
+    is_uniform_grid,
+    node_bin_edges_and_widths,
+)
+from .._util.kernel_backend import kernel_backend
 
 # ---- silicon sensor physics (fixed material constants) -----------------------
 W_EHP_EV = 3.65  # mean energy to make one electron-hole pair [eV]
@@ -46,13 +52,22 @@ def prep_spectrum(spec, E_grid_eV, module_name):
     poisoning the result; a grid-size mismatch raises with a pointer to that
     module's `get_response`."""
     E = np.asarray(E_grid_eV, dtype=float)
-    spec = np.nan_to_num(np.asarray(spec, dtype=float), nan=0.0, posinf=0.0, neginf=0.0)
+    spec = np.asarray(spec, dtype=float)
     if spec.shape != E.shape:
         raise ValueError(
             f"spec length {spec.shape} != response grid {E.shape}. "
             f"Build a matching response with {module_name}.get_response(E_grid, ...)."
         )
-    return spec
+    # The native binding takes a one-dimensional response grid.
+    if kernel_backend() == "rust" and E.ndim == 1 and isinstance(module_name, str):
+        from pyrite import _native
+
+        return _native.detectors_prep_spectrum(
+            np.require(spec, requirements=("C", "A")),
+            np.require(E, requirements=("C", "A")),
+            module_name,
+        )
+    return np.nan_to_num(spec, nan=0.0, posinf=0.0, neginf=0.0)
 
 
 def poisson_core(E_grid_eV, detected_per_s, time_s, rng):
@@ -63,13 +78,31 @@ def poisson_core(E_grid_eV, detected_per_s, time_s, rng):
     own the `None` -> `np.random.default_rng()` default so they can reuse the
     same stream for any follow-on noise they add). Returns (counts, expected)."""
     E = np.asarray(E_grid_eV, dtype=float)
-    _, widths = node_bin_edges_and_widths(E)
-    if is_uniform_grid(E):
-        # Preserve the historical uniform path bit-for-bit, including grids
-        # whose constructed nodes carry harmless floating-point jitter.
-        widths = float(E[1] - E[0])
+    # Array-valued time can broadcast over the density in the reference.
+    use_native = (
+        kernel_backend() == "rust"
+        and "raise" not in np.geterr().values()
+        and type(time_s) in (float, int, np.float64)
+    )
+    if use_native:
+        _validate_node_grid(E)
+    else:
+        _, widths = node_bin_edges_and_widths(E)
+        if is_uniform_grid(E):
+            # Preserve the historical uniform path bit-for-bit, including grids
+            # whose constructed nodes carry harmless floating-point jitter.
+            widths = float(E[1] - E[0])
     density = np.asarray(detected_per_s, dtype=float)
     if density.shape != E.shape:
         raise ValueError(f"detected density shape {density.shape} != energy grid {E.shape}")
-    expected = np.clip(density * widths * time_s, 0.0, None)
+    if use_native:
+        from pyrite import _native
+
+        expected = _native.detectors_poisson_expected(
+            np.require(E, requirements=("C", "A")),
+            np.require(density, requirements=("C", "A")),
+            time_s,
+        )
+    else:
+        expected = np.clip(density * widths * time_s, 0.0, None)
     return rng.poisson(expected), expected

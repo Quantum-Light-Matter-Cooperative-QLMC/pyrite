@@ -14,12 +14,15 @@ from scipy.constants import elementary_charge as _E_CHARGE
 from scipy.constants import epsilon_0 as _EPS_0
 from scipy.constants import hbar as _HBAR
 
+from .._util.kernel_backend import kernel_backend, native_rounding_verified
 from . import CATALOG, MediumSpec
 from ._composition import has_positive_number_densities, resolve_composition
 from .atomic import Z_TABLE
 from .photon_cross_sections import (
     EPDL_E_MAX_EV,
     EPDL_E_MIN_EV,
+    _contiguous,
+    _total_photon_cross_section_ang2,
     total_photon_cross_section_ang2,
 )
 
@@ -231,11 +234,37 @@ def _mu_total_inv_ang(comp, E_eV):
     from .._backend import REAL, _to_cpu, is_device_array, xp
 
     E_cpu = _to_cpu(E_eV)
-    mu = 0.0
-    for el, n_i in comp:
-        mu = mu + n_i * total_photon_cross_section_ang2(el, E_cpu)
-    if is_device_array(E_eV):
+    on_device = is_device_array(E_eV)
+    if not on_device and kernel_backend() == "rust":
+        return _mu_total_host(comp, E_cpu)
+
+    mu = _mu_total_reference(comp, E_cpu, use_rust=False)
+    if on_device:
         return xp.asarray(mu, dtype=REAL)
+    return mu
+
+
+def _mu_total_host(comp, energy):
+    from pyrite import _native
+
+    if not isinstance(comp, (tuple, list)):
+        comp = tuple(comp)
+    if not comp or not _native_densities(comp):
+        return _mu_total_reference(comp, energy, use_rust=True)
+    elements = [(n, total_photon_cross_section_ang2(el, energy)) for el, n in comp]
+    result = _native.materials_mu_total_inv_ang(elements)
+    return result if result.ndim else result[()]
+
+
+def _native_densities(comp):
+    return all(type(n) in (float, int, np.float64) for _, n in comp)
+
+
+def _mu_total_reference(comp, energy, *, use_rust):
+    mu = 0.0
+    for el, n in comp:
+        total = _total_photon_cross_section_ang2(el, energy, use_rust=use_rust)
+        mu = mu + n * total
     return mu
 
 
@@ -272,6 +301,16 @@ def _layer_dz(z_mid, n_z, z_top, z_bot):
     along n_hat (z-component n_z) crosses on its way out: toward z=0 when n_z<0
     (the entrance face) or the back face when n_z>0. numpy ufuncs are used so the
     same code serves numpy or cupy z_mid. Returns an array shaped like z_mid."""
+    if (
+        kernel_backend() == "rust"
+        and native_rounding_verified("numpy_signed_zero")
+        and _native_geometry(z_mid, n_z, z_top, z_bot)
+    ):
+        from pyrite import _native
+
+        z = _contiguous(np.asarray(z_mid))
+        result = _native.materials_layer_dz(z, n_z, z_top, z_bot)
+        return result if result.ndim else result[()]
     if n_z < 0:  # escape ray spans depths [0, z_mid]
         return np.maximum(np.minimum(z_mid, z_bot) - z_top, 0.0)
     return np.maximum(z_bot - np.maximum(z_mid, z_top), 0.0)  # spans [z_mid, z_total]
@@ -286,6 +325,19 @@ def _layer_path_length(z_mid, n_z, exit_distance_ang, z_top, z_bot):
     double counting at shared layer boundaries.  NumPy ufunc dispatch preserves
     the NumPy/CuPy backend of array arguments.
     """
+    if (
+        kernel_backend() == "rust"
+        and native_rounding_verified("numpy_signed_zero")
+        and _native_geometry(z_mid, n_z, z_top, z_bot)
+        and _f64_host(exit_distance_ang)
+    ):
+        from pyrite import _native
+
+        z, exit_distance = np.broadcast_arrays(z_mid, exit_distance_ang)
+        result = _native.materials_layer_path_length(
+            _contiguous(z), n_z, _contiguous(exit_distance), z_top, z_bot
+        )
+        return result if result.ndim or n_z == 0.0 else result[()]
     if n_z == 0.0:
         in_layer = (z_mid >= z_top) & (z_mid < z_bot)
         return np.where(in_layer, exit_distance_ang, 0.0)
@@ -310,6 +362,22 @@ def _stack_tau(layers, z_mid, n_z, E, *, exit_distance_ang=None):
 
     Validation: self-absorption
     """
+    E = _distinct_energies(E, z_mid, exit_distance_ang)
+    if (
+        kernel_backend() == "rust"
+        and native_rounding_verified("numpy_signed_zero")
+        and isinstance(layers, (tuple, list))
+        and layers
+        and _native_geometry(z_mid, n_z)
+        and (exit_distance_ang is None or _f64_host(exit_distance_ang))
+        and all(
+            isinstance(comp, (list, tuple)) and _native_densities(comp) for _, _, comp in layers
+        )
+    ):
+        from .._backend import is_device_array
+
+        if not is_device_array(E):
+            return _stack_tau_host(layers, z_mid, n_z, E, exit_distance_ang)
     if exit_distance_ang is not None:
         tau = 0.0
         for z_top, z_bot, comp in layers:
@@ -323,6 +391,57 @@ def _stack_tau(layers, z_mid, n_z, E, *, exit_distance_ang=None):
         dz = _layer_dz(z_mid, n_z, float(z_top), float(z_bot))
         tau = tau + _mu_total_inv_ang(comp, E) * dz * inv
     return tau
+
+
+def _distinct_energies(E, *operands):
+    """``E`` cut to one entry along each broadcast (zero-stride) axis.
+
+    Channeling spectra broadcast one line energy across every depth. ``mu(E)``
+    is elementwise, so evaluating it once per distinct energy and letting the
+    depth operands broadcast it back is bit-identical, and skips the repeated
+    cross-section work and the memo hash of the full grid. An axis is dropped
+    only when another operand spans it, so the result shape never changes.
+    """
+    if type(E) is not np.ndarray or E.size == 0 or 0 not in E.strides:
+        return E
+    base = E[tuple(slice(0, 1) if stride == 0 else slice(None) for stride in E.strides)]
+    shapes = [np.shape(operand) for operand in operands if operand is not None]
+    try:
+        same = np.broadcast_shapes(base.shape, *shapes) == np.broadcast_shapes(E.shape, *shapes)
+    except ValueError:
+        return E
+    return base if same else E
+
+
+def _f64_host(value):
+    return type(value) in (float, np.float64) or (
+        type(value) is np.ndarray
+        and value.dtype == np.float64
+        and (value.ndim <= 1 or value.flags.c_contiguous)
+    )
+
+
+def _native_geometry(z, *scalars):
+    return _f64_host(z) and all(type(v) in (float, int, np.float64) for v in scalars)
+
+
+def _stack_tau_host(layers, z_mid, n_z, energy, exit_distance):
+    from pyrite import _native
+
+    coefficients = [
+        ((float(top), float(bottom)), _mu_total_inv_ang(comp, energy))
+        for top, bottom, comp in layers
+    ]
+    grid = [z_mid, *(mu for _, mu in coefficients)]
+    if exit_distance is not None:
+        grid.append(exit_distance)
+    z, *rest = np.broadcast_arrays(*grid)
+    exit_grid = _contiguous(rest.pop()) if exit_distance is not None else None
+    native_layers = [
+        (bounds, _contiguous(mu)) for (bounds, _), mu in zip(coefficients, rest, strict=True)
+    ]
+    result = _native.materials_stack_tau(_contiguous(z), n_z, native_layers, exit_grid)
+    return result if result.ndim else result[()]
 
 
 __all__ = ["linear_attenuation_inv_mm", "plasma_energy_eV"]

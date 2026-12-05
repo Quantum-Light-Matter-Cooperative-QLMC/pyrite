@@ -28,8 +28,9 @@ from functools import lru_cache
 
 import numpy as np
 import scipy.fft as sf
-from numba import njit, prange
+from numba import get_num_threads, njit, prange
 
+from ...transport._kernel_backend import kernel_backend
 from ._bin_broad import broad_bin_mean_reduce, broad_width_for_axis
 from ._bin_fourier import (
     FOURIER_MAX_LINE_MODES,
@@ -95,7 +96,12 @@ def host_es_mode_transform(phase, strengths, j0, j1, *, eps=1e-12):
     phase = np.ascontiguousarray(phase, dtype=np.float64)
     sources = np.ascontiguousarray(strengths * np.exp(-1j * shift * phase), dtype=np.complex128)
     grid = np.zeros((2, n_fine), dtype=np.complex128)
-    _es_spread(phase, sources, n_fine, width, _BETA_PER_WIDTH * width, grid)
+    spread = _es_spread
+    if kernel_backend() == "rust":
+        from pyrite import _native
+
+        spread = _native.spectrum_es_spread
+    spread(phase, sources, n_fine, width, _BETA_PER_WIDTH * width, grid)
     spectrum = sf.fft(grid, axis=1)
     centred = np.arange(-(modes // 2), modes - modes // 2) % n_fine
     factors = (
@@ -155,7 +161,16 @@ def host_es_mode_evaluate(coeffs, j0, x, *, eps=1e-12, factors=None):
     grid[np.arange(-(modes // 2), modes - modes // 2) % n_fine] = coeffs * factors
     grid = n_fine * sf.ifft(grid)
     out = np.empty(x.size, dtype=np.complex128)
-    _es_interp(x, grid, width, _BETA_PER_WIDTH * width, out)
+    interp = _es_interp
+    kwargs = {}
+    if kernel_backend() == "rust":
+        from pyrite import _native
+
+        # The rayon pool gets Numba's thread count, matching the ``prange``
+        # width of the Numba kernel.
+        interp = _native.spectrum_es_interp
+        kwargs["threads"] = get_num_threads()
+    interp(x, grid, width, _BETA_PER_WIDTH * width, out, **kwargs)
     return out * np.exp(1j * shift * x)
 
 
@@ -219,7 +234,16 @@ def _positive_modes(E, a, w, c0, period, eps):
         & (modes >= _NUFFT_MIN_MODES)
         & (sources * modes >= _NUFFT_MIN_WORK)
     )
-    _direct_rectangles(phase, constant, linear, rectangles[~large], dt, positive)
+    direct = _direct_rectangles
+    kwargs = {}
+    if kernel_backend() == "rust":
+        from pyrite import _native
+
+        # The rayon pool gets Numba's thread count, matching the ``prange``
+        # width of the Numba kernel.
+        direct = _native.spectrum_direct_rectangles
+        kwargs["threads"] = get_num_threads()
+    direct(phase, constant, linear, rectangles[~large], dt, positive, **kwargs)
 
     def transform(rect):
         j0, j1, lo, hi = rect
@@ -238,8 +262,6 @@ def _positive_modes(E, a, w, c0, period, eps):
 
 def _transform_workers(n_jobs):
     """Worker threads for the host ES rectangles: numba's thread budget, at least one."""
-    from numba import get_num_threads
-
     return max(1, min(int(n_jobs), get_num_threads()))
 
 
@@ -278,7 +300,16 @@ def _host_node_sums(E_res, q, nodes, P):
     E = np.ascontiguousarray(E_res, dtype=np.float64)
     nodes = np.ascontiguousarray(nodes, dtype=np.float64)
     partial = np.zeros(((E.size + _NODE_SUM_BLOCK - 1) // _NODE_SUM_BLOCK, nodes.size))
-    _node_sum_blocks(E, np.ascontiguousarray(q, dtype=np.float64), nodes, np.pi / P, partial)
+    node_sums = _node_sum_blocks
+    kwargs = {}
+    if kernel_backend() == "rust":
+        from pyrite import _native
+
+        # The rayon pool gets Numba's thread count, matching the ``prange``
+        # width of the Numba kernel.
+        node_sums = _native.spectrum_node_sum_blocks
+        kwargs["threads"] = get_num_threads()
+    node_sums(E, np.ascontiguousarray(q, dtype=np.float64), nodes, np.pi / P, partial, **kwargs)
     return partial.sum(axis=0) if partial.shape[0] else np.zeros(nodes.size)
 
 

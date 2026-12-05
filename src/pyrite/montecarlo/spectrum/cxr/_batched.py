@@ -13,20 +13,17 @@ from typing import Any
 import numpy as np
 
 from ...._backend import REAL, _to_cpu, xp
-from ....materials.crystal import ALPHA_FS, HBARC_EV_ANG, reciprocal_g_vector
+from ....materials.crystal import ALPHA_FS, HBARC_EV_ANG, reciprocal_g_vectors
 from ..segment_escape import piece_mean_transmission
-from . import _fused, _policy
+from . import _fused, _native_line, _policy
 from ._attribution import record_cxr_attribution
 from ._batched_finalize import _batched_coherent_finalize as _batched_coherent_finalize
 from ._bin_quadrature import (
     resolve_bin_reduction,
     run_bin_mean_reduction_kernel,
-    sincsq_bin_lineshape,
 )
 from ._bin_queue import flush_bin_line_queues, open_host_bin_line_queues
-from ._block_prologue import block_n_dot_g, block_recoil_pair, block_slope_keep
-from ._cpu_reduce import accumulate_sincsq
-from ._cpu_reduce import numpy_backend as _numpy_backend
+from ._block_prologue import block_kinematics, block_recoil_pair, block_slope_keep
 from ._escape_mu import escape_mu, escape_mu_tables
 from ._formation import formation_coefficients
 from ._kernels import (
@@ -35,7 +32,6 @@ from ._kernels import (
     _accumulate_edge_truncation,
     _audit_skips_reduction,
     _cxr_amp_sq_core,
-    _cxr_kin_core,
     _cxr_weight_core,
     _escape_length,
     _in_medium_kinematics,
@@ -47,9 +43,9 @@ from ._kernels import (
     _reflection_tables,
     _rowdot3,
     _segment_escape_distance,
-    _sincsq_lineshape,
 )
 from ._line_amplitude import _cxr_amp_sq_total_core
+from ._line_reduce import escape_survivors, reduce_lines
 from ._node_window import accumulate_sincsq_windowed
 from ._per_hkl import (
     _flat_energy_keep,
@@ -292,8 +288,11 @@ def _batched_reflection_tables(st):
             crystal, hkl_list, E_tab, B_ang2, use_henke
         )
         orients = ((None, 1.0),) if mosaic_quad is None else mosaic_quad
-        for i_hkl, hkl in enumerate(hkl_list):
-            g_vec, _g = reciprocal_g_vector(hkl, info["lattice"])
+        # One batched projection per table build: row i is bit-identical to
+        # the scalar reciprocal_g_vector(hkl_list[i], lattice) call.
+        g_vecs = reciprocal_g_vectors(hkl_list, info["lattice"])
+        for i_hkl, _hkl in enumerate(hkl_list):
+            g_vec = g_vecs[i_hkl]
             if R_orient is not None:
                 g_vec = R_orient @ g_vec
             for R_m, wm in orients:
@@ -446,12 +445,27 @@ def _line_bracket(omega_res, delta, grad2, cxr_electron, E_tab_g, lo_keep, hi_ke
     )
     if fused is not None:
         return fused
+    # The twin's rayon pool gets Numba's thread count, as the Numba kernels do.
+    native = _native_line.line_bracket(
+        omega_res, delta, grad2, cxr_electron, E_tab_g, HBARC_EV_ANG, lo_keep, hi_keep
+    )
+    if native is not None:
+        return native
     k_mag = omega_res * xp.sqrt(xp.where(grad2 == 0.0, 1.0, 1.0 - 2.0 * delta + delta**2 * grad2))
     E_res = HBARC_EV_ANG * omega_res
     keep = cxr_electron & (E_res > lo_keep) & (E_res > 10.0) & (E_res < hi_keep)
     idx, frac, below, above = _interp_index(E_res, E_tab_g)
     log_frac = _log_interp_fraction(E_res, E_tab_g, idx)
     return k_mag, E_res, keep, idx, frac, log_frac, below, above
+
+
+def _gather_line_tables(*args):
+    """Step-3 gather: the fused ``pyrite._native`` twin under ``rust``, else
+    the NumPy reference of ``_interp_gather_cxr_tables`` with the same args."""
+    native = _native_line.gather_line_tables(*args)
+    if native is not None:
+        return native
+    return _interp_gather_cxr_tables(*args)
 
 
 def _batched_block(st, bt, sb):
@@ -463,10 +477,6 @@ def _batched_block(st, bt, sb):
     delta_tab_g = st.delta_tab_g
     lo_keep = bt.lo_keep
     hi_keep = bt.hi_keep
-    gx = bt.gx
-    gy = bt.gy
-    gz = bt.gz
-    g2 = bt.g2
     gamma_full = bt.gamma_full
     t_L_full = bt.t_L_full
     CHI_RE = bt.CHI_RE
@@ -494,15 +504,15 @@ def _batched_block(st, bt, sb):
         grad2,
     )
     grad = st.escape_gradient[sb]
-    n_dot_g_blk = block_n_dot_g(bt, grad, delta)
     t_L = t_L_full[sb]
     L_esc = L_esc_full[sb]
 
     # -- 1+4. resonance energy + photon kinematics (fused kernel) --------
-    # steps 1 and 4 are reduced algebraically inside one fused launch;
-    # g-only invariants are hoisted outside the segment-block loop.
-    omega_res, v_dot_g, detuning, k_dot_g, v_dot_kg, k_dot_v = _cxr_kin_core(
-        vx, vy, vz, gx, gy, gz, denom, g2, n_dot_g_blk, r_num, r_den
+    # steps 1 and 4 are reduced algebraically inside one fused launch, after
+    # the Snell shift of n.g; g-only invariants are hoisted outside the
+    # segment-block loop.
+    omega_res, v_dot_g, detuning, k_dot_g, v_dot_kg, k_dot_v = block_kinematics(
+        bt, grad, delta, vx, vy, vz, denom, r_num, r_den
     )
     vdg = v_dot_g
     # -- 3. couplings at each resonance energy (shared interp index) -----
@@ -513,18 +523,8 @@ def _batched_block(st, bt, sb):
         omega_res, delta, grad2, cxr_electron[sb][:, None], E_tab_g, lo_keep, hi_keep
     )
     slope, keep = block_slope_keep(denom, omega_res, inv_E, gamma, keep)
-    chi_re, chi_im, u_re, u_im, mu = _interp_gather_cxr_tables(
-        _ix,
-        _fr,
-        _log_fr,
-        _blw,
-        _abv,
-        CHI_RE,
-        CHI_IM,
-        U_RE,
-        U_IM,
-        log_mu_tab_g,
-        bt.ROW_TABLE,
+    chi_re, chi_im, u_re, u_im, mu = _gather_line_tables(
+        _ix, _fr, _log_fr, _blw, _abv, CHI_RE, CHI_IM, U_RE, U_IM, log_mu_tab_g, bt.ROW_TABLE
     )
     return _BatchedBlock(
         sb=sb,
@@ -578,9 +578,6 @@ def _batched_coherent_block(st, bt, blk, coh_blocks, coh_counts):
     G_DOT_ES = bt.G_DOT_ES
     G_DOT_EP = bt.G_DOT_EP
     sb = blk.sb
-    vx = blk.vx
-    vy = blk.vy
-    vz = blk.vz
     gamma = blk.gamma
     t_L = blk.t_L
     L_esc = blk.L_esc
@@ -605,16 +602,9 @@ def _batched_coherent_block(st, bt, blk, coh_blocks, coh_counts):
     pol_A = []
     for E_pol, g_dot_e in ((ES, G_DOT_ES[None, :]), (EP, G_DOT_EP[None, :])):
         ex, ey, ez = E_pol[:, 0][None, :], E_pol[:, 1][None, :], E_pol[:, 2][None, :]
-        v_dot_e = vx * ex + vy * ey + vz * ez  # (nb, N_g)
-        grad = st.escape_gradient[blk.sb]
-        # External e is transverse to n_hat, not to the refracted k_eff.
-        # Maxwell inverse numerator uses (k+g).e, including k_eff.e.
-        delta = blk.delta
-        k_dot_e = (
-            omega_res
-            * delta
-            * (grad[:, 0, None] * ex + grad[:, 1, None] * ey + grad[:, 2, None] * ez)
-        )
+        # External e is transverse to n_hat, not to the refracted k_eff;
+        # the Maxwell inverse numerator uses (k+g).e, including k_eff.e.
+        v_dot_e, k_dot_e = _polarization_terms(st, blk, ex, ey, ez)  # (nb, N_g)
         # Exact second-order elements (_quantum_line_factors).
         pxr_num, f_cbs = _quantum_line_factors(
             h, gamma, vdg, k_dot_v, k_dot_g, bt.g2, k_mag**2, v_dot_e, g_dot_e, k_dot_e
@@ -691,6 +681,9 @@ def _polarization_terms(st, blk, ex, ey, ez):
     fused = _fused.polarization_terms(vx, vy, vz, ex, ey, ez, g0, g1, g2, omega_res, delta)
     if fused is not None:
         return fused
+    host = _native_line.polarization_terms(vx, vy, vz, ex, ey, ez, g0, g1, g2, omega_res, delta)
+    if host is not None:
+        return host
     v_dot_e = vx * ex + vy * ey + vz * ez  # (nb, N_g)
     return v_dot_e, omega_res * delta * (g0 * ex + g1 * ey + g2 * ez)
 
@@ -713,6 +706,13 @@ def _escape_weights(st, blk, A2, WM, mu_tables=None):
         T_abs = _fused.piece_transmission(frac, path_start, path_end, mu[..., 0], piece_fraction)
     if T_abs is None:
         T_abs = piece_mean_transmission(frac, path_start, path_end, mu, xp=xp)
+        native = _native_line.escape_weights(
+            blk.omega_res, blk.t_L, T_abs, piece_fraction, blk.slope, A2, WM,
+            ALPHA_FS, _PREF_C1, 2.0 * HBARC_EV_ANG,
+        )  # fmt: skip
+        if native is not None:
+            T_abs, pref, a_width, weight, ok = native
+            return T_abs, pref, a_width, weight, blk.keep & ok
         T_abs *= piece_fraction
     denom, t_L, keep = blk.slope, blk.t_L, blk.keep
     pref = _cxr_weight_core(blk.omega_res, t_L, T_abs, ALPHA_FS, _PREF_C1)
@@ -791,6 +791,11 @@ def _line_amplitudes(st, bt, blk, with_components):
     first polarization seeds each sum (``0 + a2 == a2`` bit for bit, as
     ``|A|^2 >= 0``), saving the zero fill and one add (#862).
     """
+    # One fused native pass over both polarizations under the rust backend on
+    # the NumPy (CPU) path; `None` keeps the reference loop below.
+    native = _native_line.line_amplitudes(st, bt, blk, with_components)
+    if native is not None:
+        return native
     A2 = A2_pxr = A2_cbs = None
     for E_pol, g_dot_e in ((bt.ES, bt.G_DOT_ES[None, :]), (bt.EP, bt.G_DOT_EP[None, :])):
         ex, ey, ez = E_pol[:, 0][None, :], E_pol[:, 1][None, :], E_pol[:, 2][None, :]
@@ -839,29 +844,54 @@ def _batched_incoherent_block(st, bt, blk, cxr_batch):
     from ...runner import _nsys_pop, _nsys_push
 
     req = st.request
-    chunk = req.chunk
     components = req.components
-    E_grid = st.E_grid
-    spec = st.spec
-    spec_pxr = st.spec_pxr
-    spec_cbs = st.spec_cbs
-    WM = bt.WM
-    E_res = blk.E_res
 
     # -- 5. |A|^2 summed over both polarizations ------------------------
     audit = req.truncation_audit
     with_components = bool(components) or (audit is not None and "attribute" in audit)
-    A2, A2_pxr, A2_cbs = _line_amplitudes(st, bt, blk, with_components)
+    amplitudes = _line_amplitudes(st, bt, blk, with_components)
 
     # -- 6+7. Beer-Lambert escape factor + weights (fused prefactor) -----
+    # The production route (no audit, components or device batch) reads the
+    # weights back only at the surviving lines, so under ``rust`` one native
+    # pass returns just those, in ``flatnonzero`` order.
+    survivors = None
+    if audit is None and not components and cxr_batch is None:
+        survivors = escape_survivors(st, blk, amplitudes[0], bt.WM, bt.escape_mu)
+    if survivors is not None:
+        gm_idx, E_r_f, aw_f, w_f = survivors
+        lines = (E_r_f, aw_f, [(w_f, st.spec)]) if gm_idx.size else None
+    else:
+        lines = _scored_lines(st, bt, blk, cxr_batch, amplitudes)
+    if lines is None:
+        return
+
+    _nsys_push("pyrite.lines.accum")
+    reduce_lines(st, *lines)
+    _nsys_pop()
+
+
+def _scored_lines(st, bt, blk, cxr_batch, amplitudes):
+    """The surviving lines of one block by the reference route: steps 6+7, the
+    survivor gathers, line attribution, the device line batch and the
+    truncation audit.
+
+    Returns ``(E_r, a_width, targets)`` with each target's weights gathered
+    at the survivors, or ``None`` when nothing is left to reduce here (no
+    survivor, lines queued for the device, or an audit-only pass).
+    """
+    req = st.request
+    audit = req.truncation_audit
+    A2, A2_pxr, A2_cbs = amplitudes
+    WM = bt.WM
     T_abs, pref, a_width, weight, good = _escape_weights(st, blk, A2, WM, bt.escape_mu)
     # Resolve the mask once. CuPy otherwise performs one blocking
     # survivor-count readback for ``any`` and one for every boolean
     # gather below. Integer gathers preserve the same flattened order.
     gm_idx = xp.flatnonzero(good.reshape(-1))
     if gm_idx.size == 0:
-        return
-    E_r_f = E_res.reshape(-1)[gm_idx]
+        return None
+    E_r_f = blk.E_res.reshape(-1)[gm_idx]
     aw_f = a_width.reshape(-1)[gm_idx]
     w_f = weight.reshape(-1)[gm_idx]
     record_cxr_attribution(
@@ -878,53 +908,15 @@ def _batched_incoherent_block(st, bt, blk, cxr_batch):
     electron = None if audit is None else st.seg_elec_id[blk.sb][gm_idx // bt.N_g]
     if cxr_batch is not None:
         _queue_unit_lines(audit, cxr_batch, bt, blk, gm_idx, (E_r_f, aw_f, w_f), electron)
-        return
+        return None
     _accumulate_edge_truncation(audit, E_r_f, aw_f, w_f, electron)
     if _audit_skips_reduction(audit):
-        return
-
-    _nsys_push("pyrite.lines.accum")
-
-    # Existing accumulation retained as the CPU / compatibility fallback.
-    targets = [(weight, spec)]
-    if components:
-        targets.append((pref * A2_pxr * WM, spec_pxr))
-        targets.append((pref * A2_cbs * WM, spec_cbs))
-    if st.row_tail is not None:  # Validation: node-support-window-tail
-        accumulate_sincsq_windowed(
-            E_r_f,
-            aw_f,
-            [w.reshape(-1)[gm_idx] for w, _ in targets],
-            E_grid,
-            [tgt for _, tgt in targets],
-            st.row_tail,
-            range(len(targets)),
-        )
-        targets = []
-    elif st.bin_line_queues is not None:  # Validation: cxr-line-fourier-reduction
-        st.bin_line_queues.add(
-            [(w.reshape(-1)[gm_idx], tgt) for w, tgt in targets], E_r_f, aw_f, slice(None)
-        )
-        targets = []
-    elif st.bin_edges is None and _numpy_backend():
-        accumulate_sincsq(
-            E_r_f,
-            aw_f,
-            [w.reshape(-1)[gm_idx] for w, _ in targets],
-            E_grid,
-            [tgt for _, tgt in targets],
-        )
-        targets = []
-    for w, tgt in targets:
-        w_f = w.reshape(-1)[gm_idx]
-        for j0 in range(0, E_r_f.size, chunk):
-            sl2 = slice(j0, min(j0 + chunk, E_r_f.size))
-            if st.bin_edges is not None:  # Validation: sinc-bin-integration
-                S = sincsq_bin_lineshape(aw_f[sl2], E_r_f[sl2], st.bin_edges, st.bin_inv_width)
-            else:
-                S = _sincsq_lineshape(aw_f[sl2][:, None], E_grid[None, :], E_r_f[sl2][:, None])
-            tgt += w_f[sl2] @ S
-    _nsys_pop()
+        return None
+    targets = [(w_f, st.spec)]
+    if req.components:
+        targets.append(((pref * A2_pxr * WM).reshape(-1)[gm_idx], st.spec_pxr))
+        targets.append(((pref * A2_cbs * WM).reshape(-1)[gm_idx], st.spec_cbs))
+    return E_r_f, aw_f, targets
 
 
 def _accumulate_batched(st):
@@ -1012,8 +1004,6 @@ def _accumulate_batched(st):
         and sinc_cutoff is None
     )
 
-    if _use_jit_cxr_reduction:
-        pass
     # Coherent CUDA fast path: stream one bounded segment block at a time
     # through a fused (segment, g) prologue and into persistent per-g complex
     # field planes.  The field, not the intensity, is additive across segment
@@ -1212,6 +1202,8 @@ def _accumulate_batched(st):
                 _stream_segment_block(sb, sb.stop - sb.start)
             continue
 
+        if _native_line.accumulate_incoherent_block(st, bt, sb, cxr_batch):
+            continue
         blk = _batched_block(st, bt, sb)
         if coherent:
             _batched_coherent_block(st, bt, blk, coh_blocks, coh_counts)

@@ -16,6 +16,8 @@ from pathlib import Path
 import numpy as np
 from numba import njit
 
+from ..._util.kernel_backend import kernel_backend
+
 logger = logging.getLogger(__name__)
 
 A0_SQ_CM2 = 2.8002852e-17  # Bohr radius squared [cm^2] (NIST SRD 64 unit)
@@ -187,13 +189,30 @@ def _mott_alpha_table(element, Z):
     MottTableUnavailableError
         If no table for ``element`` is configured.
     """
-    return _mott_alpha_from_table(str(_mott_table_path(element)), float(Z))
+    path, Z = str(_mott_table_path(element)), float(Z)
+    if kernel_backend() == "rust":
+        return _native_mott_alpha_from_table(path, Z)
+    return _mott_alpha_from_table(path, Z)
 
 
 @cache
 def _mott_alpha_from_table(path, Z):
     E_eV, sig_tr = _read_mott_transport(path)
     sig_el = _sigma_browning_cm2(Z, E_eV / 1e3)
+    alpha = _alpha_from_first_moment(sig_tr / sig_el)
+    return np.log10(E_eV), np.log10(alpha)
+
+
+@cache
+def _native_mott_alpha_from_table(path, Z):
+    """:func:`_mott_alpha_from_table` with the bit-exact Rust Browning totals."""
+    E_eV, sig_tr = _read_mott_transport(path)
+    energy_keV = E_eV / 1e3
+    if np.any(energy_keV == 0.0):  # keep the reference's zero-energy division error
+        return _mott_alpha_from_table(path, Z)
+    from pyrite import _native
+
+    sig_el = _native.scattering_sigma_browning_cm2(Z, energy_keV)
     alpha = _alpha_from_first_moment(sig_tr / sig_el)
     return np.log10(E_eV), np.log10(alpha)
 

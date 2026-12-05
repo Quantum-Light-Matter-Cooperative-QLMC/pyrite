@@ -17,6 +17,7 @@ from typing import NamedTuple
 import numpy as np
 
 from ..._planar_geometry import PlanarPose
+from ..._util.kernel_backend import kernel_backend, native_rounding_verified
 from ...materials import CATALOG, MediumSpec
 from ...materials._composition import resolve_composition
 from ...materials.photon_cross_sections import EPDL_E_MAX_EV, EPDL_E_MIN_EV, _atomic_number
@@ -408,7 +409,7 @@ def _validate_ids(history: np.ndarray, event: np.ndarray) -> tuple[np.ndarray, n
     return history.astype(np.int64), event.astype(np.int64)
 
 
-def _root_keys(seed, history, event, stream_key) -> np.ndarray:
+def _root_keys(seed, history, event, stream_key, *, native=False) -> np.ndarray | None:
     """Lineage keys of the source photons; each must name a unique stream.
 
     Validation: photon-charged-coupling
@@ -416,7 +417,7 @@ def _root_keys(seed, history, event, stream_key) -> np.ndarray:
     if stream_key is None:
         if len({(int(h), int(e)) for h, e in zip(history, event, strict=True)}) != history.size:
             raise ValueError("(history_id, event_id) pairs must be unique")
-        return photon_stream_key(seed, history, event)
+        return None if native else photon_stream_key(seed, history, event)
     keys = np.asarray(stream_key)
     if keys.shape != history.shape or (keys.size and keys.dtype != np.uint64):
         raise ValueError("stream_key must be a uint64 array of shape (N,)")
@@ -629,6 +630,21 @@ def track_photon_histories(
     footprint = {"width_ang": width_ang, "height_ang": height_ang}
     surfaces = () if aperture is None else (aperture.region(),)
     validate_photon_regions(layers, boxes, surfaces=surfaces, **footprint)
+    if (
+        cuda is None
+        and kernel_backend() == "rust"
+        and native_rounding_verified(
+            "blas_dot", "blas_gemv", "blas_gemm", "numpy_interp", "numpy_signed_zero"
+        )
+    ):
+        from ._photon_history_tables import track_native
+
+        return PhotonHistories(*track_native(
+            (position, direction, energy, weight, history, event),
+            _root_keys(seed, history, event, stream_key, native=True), kinds, seed,
+            layers, boxes, footprint, aperture, relaxation,
+            (photon_cutoff_eV, electron_cutoff_eV, max_generations),
+        ))  # fmt: skip
     compositions = [layer[2] for layer in layers] + [box.composition for box in boxes]
     histories, rows = np.unique(history, return_inverse=True)
     queue = _Queue(histories, float(photon_cutoff_eV), float(electron_cutoff_eV))

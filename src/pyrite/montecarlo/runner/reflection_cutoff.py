@@ -23,7 +23,7 @@ integrated yield is exact at any bin width.
 
 from collections.abc import Callable, Iterable, Iterator, Sequence
 from dataclasses import dataclass
-from functools import partial
+from functools import lru_cache, partial
 
 import numpy as np
 
@@ -32,7 +32,7 @@ from ...materials.crystal import (
     CRYSTALS,
     _reflection_families,
     dominant_reflections,
-    reciprocal_g_vector,
+    reciprocal_g_vectors,
 )
 
 __all__ = [
@@ -120,7 +120,10 @@ def reflection_shells(
         raise ValueError(f"g_max_invang must lie in (0, {F0_RANGE_INVANG:.1f}] 1/Angstrom")
     hkls = dominant_reflections(crystal, n_families=10**9, B_ang2=B_ang2, g_max_invang=g_max_invang)
     lattice = CRYSTALS[crystal]["lattice"]
-    g = np.array([np.linalg.norm(reciprocal_g_vector(hkl, lattice)[0]) for hkl in hkls])
+    # One batched projection; each row equals the scalar call's vector, and the
+    # per-row norm below keeps the scalar reduction.
+    g_vecs = reciprocal_g_vectors(hkls, lattice)
+    g = np.array([np.linalg.norm(g_vec) for g_vec in g_vecs])
     edges = np.arange(width_invang, g_max_invang + width_invang, width_invang)
     edges[-1] = max(edges[-1], g_max_invang)
     shell = np.searchsorted(edges, g - 1e-9 * g_max_invang)
@@ -151,15 +154,24 @@ def iter_reflection_shells(
     """
     if not 0.0 < g_max_invang <= F0_RANGE_INVANG:
         raise ValueError(f"g_max_invang must lie in (0, {F0_RANGE_INVANG:.1f}] 1/Angstrom")
+
+    @lru_cache(maxsize=32768)
+    def rounded_key(g, metric):
+        return round(g, 6), round(metric, 9)
+
+    # Successive cutoffs regroup the prefix. Reuse exact Python rounding of
+    # repeated magnitude/metric pairs in the native path. Candidate metrics
+    # are still computed at each cutoff because NumPy's arithmetic can
+    # depend on the full candidate count.
+    families_at = partial(
+        _reflection_families, crystal, 1000.0, B_ang2, False, rounded_key=rounded_key
+    )
     # dominant_reflections drops families below 1e-9 of the strongest one it
     # enumerated. The strongest family is low order, so fix it once from the
     # production enumeration; a tiny first cutoff holding only forbidden
     # families would otherwise keep them.
     floor = 1e-9 * max(
-        (
-            m
-            for _, m in _reflection_families(crystal, 1000.0, B_ang2, False, min(g_max_invang, 8.0))
-        ),
+        (m for _, m in families_at(min(g_max_invang, 8.0))),
         default=0.0,
     )
     seen: set = set()
@@ -168,7 +180,7 @@ def iter_reflection_shells(
         upper = min(upper + width_invang, g_max_invang)
         if g_max_invang - upper < 1e-9 * g_max_invang:
             upper = g_max_invang
-        families = _reflection_families(crystal, 1000.0, B_ang2, False, upper)
+        families = families_at(upper)
         members = [
             hkl
             for (_, m), hkls in sorted(families.items(), key=lambda kv: -kv[0][1])

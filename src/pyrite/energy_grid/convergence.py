@@ -43,6 +43,7 @@ import numpy as np
 from .._cxr_grid_policy import DEFAULT_RTOL
 from .._grid_semantics import resolution_num
 from .._util.arrays import host_array as _host
+from .._util.kernel_backend import kernel_backend, native_rounding_verified
 from ..detectors.spec import EagleXO, Timepix3
 from ..results.metrics import cxr_metrics
 
@@ -235,6 +236,10 @@ def representative_spacing(E_grid_eV: object) -> float:
     steps = np.diff(E)
     if not np.all(np.isfinite(E)) or np.any(steps <= 0.0):
         raise ValueError("ladder grid must be finite and strictly increasing")
+    if kernel_backend() == "rust" and native_rounding_verified("numpy_signed_zero"):
+        from pyrite import _native
+
+        return _native.grids_energy_representative_spacing(np.require(E, requirements="A"))
     return float(steps.max())
 
 
@@ -251,10 +256,26 @@ def nested_uniform_ladder(
     if int(n_rungs) != n_rungs or n_rungs < 1:
         raise ValueError("n_rungs must be a positive integer")
     intervals = resolution_num(start_eV, stop_eV, coarsest_spacing_eV) - 1
+    # NumPy owns lower-precision spacing arithmetic and oversized allocations.
+    if (
+        kernel_backend() == "rust"
+        and all(_native_ladder_scalar(value) for value in (start_eV, stop_eV, coarsest_spacing_eV))
+        and int(n_rungs) < 61
+        and (intervals << (int(n_rungs) - 1)) < 2**53
+    ):
+        from pyrite import _native
+
+        return _native.grids_energy_nested_uniform_ladder(
+            float(start_eV), float(stop_eV), float(coarsest_spacing_eV), int(n_rungs)
+        )
     return [
         np.linspace(float(start_eV), float(stop_eV), intervals * 2**rung + 1)
         for rung in range(int(n_rungs))
     ]
+
+
+def _native_ladder_scalar(value):
+    return type(value) in (float, np.float64) or (type(value) is int and abs(value) <= 2**52)
 
 
 def segment_fingerprint(segments: Mapping[str, Any]) -> dict[str, Any]:
@@ -324,6 +345,50 @@ def spectrum_observables(
     background = np.asarray(_host(background_density), dtype=float)
     if cxr.shape != E.shape or background.shape != E.shape:
         raise ValueError("line and background densities must match the grid shape")
+    out = _source_observables(E, cxr, background, rel_prominence)
+    responses = (
+        {"timepix3_counts": Timepix3(), "eaglexo_counts": EagleXO()}
+        if detectors is None
+        else detectors
+    )
+    for name, response in responses.items():
+        detected = response.score(E, cxr, fwhm_eV=None, scale=1.0)
+        out[name] = float(np.trapezoid(np.asarray(detected, dtype=float), E))
+        continuum_detected = response.score(E, background, fwhm_eV=None, scale=1.0)
+        out[f"{name.removesuffix('_counts')}_continuum_counts"] = float(
+            np.trapezoid(np.asarray(continuum_detected, dtype=float), E)
+        )
+    return out
+
+
+def _native_observable_grid(E):
+    # The native peak/window routines take a nonempty ascending physical axis.
+    # Empty, multidimensional or unordered axes keep the reference's behavior.
+    return (
+        E.ndim == 1
+        and E.size > 0
+        and math.isfinite(E[0])
+        and math.isfinite(E[-1])
+        and (E[1:] > E[:-1]).all()
+    )
+
+
+def _source_observables(E, cxr, background, rel_prominence):
+    if (
+        kernel_backend() == "rust"
+        and native_rounding_verified("numpy_interp", "numpy_signed_zero")
+        and type(rel_prominence) in (float, int, np.float64)
+        and "raise" not in np.geterr().values()
+        and _native_observable_grid(E)
+    ):
+        from pyrite import _native
+
+        return _native.grids_energy_spectrum_observables(
+            np.require(E, requirements="A"),
+            np.require(cxr, requirements="A"),
+            np.require(background, requirements="A"),
+            rel_prominence=rel_prominence,
+        )
     total = float(np.trapezoid(cxr, E))
     centroid = float(np.trapezoid(E * cxr, E) / total) if total > 0.0 else float("nan")
     continuum_total = float(np.trapezoid(background, E))
@@ -340,7 +405,7 @@ def spectrum_observables(
     )
     fwhm = float(metrics["fwhm_eV"]) if total > 0.0 else float("nan")
     ratio = float(metrics["line_brem_ratio"]) if total > 0.0 else float("nan")
-    out = {
+    return {
         "yield": total,
         "centroid_eV": centroid,
         "continuum_yield": continuum_total,
@@ -348,19 +413,6 @@ def spectrum_observables(
         "fwhm_eV": fwhm if fwhm > 0.0 else float("nan"),
         "line_background_ratio": ratio,
     }
-    responses = (
-        {"timepix3_counts": Timepix3(), "eaglexo_counts": EagleXO()}
-        if detectors is None
-        else detectors
-    )
-    for name, response in responses.items():
-        detected = response.score(E, cxr, fwhm_eV=None, scale=1.0)
-        out[name] = float(np.trapezoid(np.asarray(detected, dtype=float), E))
-        continuum_detected = response.score(E, background, fwhm_eV=None, scale=1.0)
-        out[f"{name.removesuffix('_counts')}_continuum_counts"] = float(
-            np.trapezoid(np.asarray(continuum_detected, dtype=float), E)
-        )
-    return out
 
 
 def _host_peak_rss_mib() -> float:
@@ -444,6 +496,20 @@ def _observable_verdict(
     near_zero: bool,
 ) -> ObservableVerdict:
     coarse, middle, fine = (float(value) for value in values)
+    # Custom tolerance scalars keep their arithmetic and return types.
+    if (
+        kernel_backend() == "rust"
+        and type(name) is str
+        and type(rtol) is float
+        and type(atol) is float
+    ):
+        from pyrite import _native
+
+        return ObservableVerdict(
+            **_native.grids_energy_observable_verdict(
+                name, (coarse, middle, fine), rtol=rtol, atol=atol, near_zero=bool(near_zero)
+            )
+        )
     if near_zero:
         return ObservableVerdict(name, 0.0, 0.0, 0.0, True, "near-zero")
     if not all(math.isfinite(value) for value in (coarse, middle, fine)):
@@ -470,6 +536,18 @@ def _observable_verdict(
 
 def _coarsest_consistent(spacings: Sequence[float], passed: Sequence[bool]) -> float | None:
     """Coarsest spacing whose triple and every finer triple passed."""
+    # The reference short-circuits strict zip and preserves the spacing objects.
+    if (
+        kernel_backend() == "rust"
+        and type(spacings) in (list, tuple)
+        and type(passed) in (list, tuple)
+        and len(spacings) == len(passed)
+        and all(type(spacing) is float for spacing in spacings)
+        and all(type(ok) is bool for ok in passed)
+    ):
+        from pyrite import _native
+
+        return _native.grids_energy_coarsest_consistent(spacings, passed)
     accepted = None
     for spacing, ok in zip(reversed(spacings), reversed(passed), strict=True):
         if not ok:
@@ -512,6 +590,12 @@ def richardson_acceptance(
     unknown = sorted(set(gated.values()) - set(tolerances))
     if unknown:
         raise ValueError(f"no relative tolerance for observable classes {unknown}")
+    # Dataclass metadata stays on the original rung objects. Non-float spacings
+    # keep their original scalar type in the reference report.
+    if kernel_backend() == "rust" and _native_richardson_supported(
+        rungs, tolerances, floors, gated, diagnostics, yield_floor
+    ):
+        return _native_richardson_report(rungs, tolerances, floors, gated, diagnostics, yield_floor)
     triples: list[TripleVerdict] = []
     for index in range(len(rungs) - 2):
         window = rungs[index : index + 3]
@@ -545,6 +629,18 @@ def richardson_acceptance(
         )
         for index, name in enumerate(gated)
     }
+    diagnostic = _diagnostic_spacings(rungs, diagnostics, spacings, floors, yield_floor)
+    return LadderReport(
+        rungs=tuple(rungs),
+        triples=tuple(triples),
+        accepted_spacing_eV=_coarsest_consistent(spacings, [t.accepted for t in triples]),
+        rtol={category: float(tolerances[category]) for category in sorted(set(gated.values()))},
+        observable_accepted_spacing_eV=per_observable,
+        diagnostic_accepted_spacing_eV=diagnostic,
+    )
+
+
+def _diagnostic_spacings(rungs, diagnostics, spacings, floors, yield_floor):
     diagnostic: dict[str, float | None] = {}
     for name, diagnostic_rtol in diagnostics.items():
         if not all(name in rung.observables for rung in rungs):
@@ -568,17 +664,61 @@ def richardson_acceptance(
                 ).accepted
             )
         diagnostic[name] = _coarsest_consistent(spacings, passed)
-    return LadderReport(
-        rungs=tuple(rungs),
-        triples=tuple(triples),
-        accepted_spacing_eV=_coarsest_consistent(spacings, [t.accepted for t in triples]),
-        rtol={category: float(tolerances[category]) for category in sorted(set(gated.values()))},
-        observable_accepted_spacing_eV=per_observable,
-        diagnostic_accepted_spacing_eV=diagnostic,
+    return diagnostic
+
+
+def _native_richardson_supported(rungs, tolerances, floors, gated, diagnostics, yield_floor):
+    # The binding eagerly converts mappings, while Python only reads the
+    # tolerances and observations it uses. Keep custom mappings and scalars there.
+    maps = (tolerances, floors, diagnostics)
+    return (
+        type(yield_floor) in (float, np.float64)
+        and all(type(category) is str and type(name) is str for name, category in gated.items())
+        and all(
+            type(rung.spacing_eV) is float
+            and type(rung.observables) is dict
+            and all(
+                type(key) is str and type(value) in (float, np.float64)
+                for key, value in rung.observables.items()
+            )
+            for rung in rungs
+        )
+        and all(
+            type(key) is str and type(value) in (float, np.float64)
+            for mapping in maps
+            for key, value in mapping.items()
+        )
     )
 
 
+def _native_richardson_report(rungs, tolerances, floors, gated, diagnostics, yield_floor):
+    from pyrite import _native
+
+    result = _native.grids_energy_richardson_acceptance(
+        [(rung.spacing_eV, rung.observables) for rung in rungs],
+        rtol=tolerances,
+        atol=floors,
+        gated=dict(gated),
+        diagnostics=dict(diagnostics),
+        yield_floor=yield_floor,
+    )
+    triples = tuple(
+        TripleVerdict(
+            triple["spacing_eV"],
+            triple["accepted"],
+            tuple(ObservableVerdict(**obs) for obs in triple["observables"]),
+        )
+        for triple in result.pop("triples")
+    )
+    return LadderReport(rungs=tuple(rungs), triples=triples, **result)
+
+
 def _relative(candidate: float, reference: float) -> float:
+    # Non-float operands can change arithmetic precision or the result type.
+    if kernel_backend() == "rust" and type(candidate) is float and type(reference) is float:
+        from pyrite import _native
+
+        return _native.grids_energy_relative(candidate, reference)
     if not (math.isfinite(candidate) and math.isfinite(reference)) or reference == 0.0:
         return float("nan")
     return abs(candidate - reference) / abs(reference)
@@ -607,6 +747,23 @@ def lineshape_deviation(
     candidate = np.asarray(_host(candidate_line), dtype=float)
     if reference.shape != E.shape or candidate.shape != E.shape or E_candidate.shape != E.shape:
         raise ValueError("reference, candidate, and both grids must share one node count")
+    if (
+        kernel_backend() == "rust"
+        and native_rounding_verified("numpy_interp", "numpy_signed_zero")
+        and type(rel_prominence) in (float, int, np.float64)
+        and "raise" not in np.geterr().values()
+        and _native_observable_grid(E)
+        and (E_candidate is E or _native_observable_grid(E_candidate))
+    ):
+        from pyrite import _native
+
+        return _native.grids_energy_lineshape_deviation(
+            np.require(E, requirements="A"),
+            np.require(reference, requirements="A"),
+            np.require(candidate, requirements="A"),
+            candidate_nodes=None if E_candidate is E else np.require(E_candidate, requirements="A"),
+            rel_prominence=rel_prominence,
+        )
     zeros = np.zeros_like(E)
     ref = spectrum_observables(E, reference, zeros, rel_prominence=rel_prominence, detectors={})
     cand = spectrum_observables(

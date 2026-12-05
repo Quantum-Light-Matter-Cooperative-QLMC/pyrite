@@ -16,6 +16,42 @@ from ....materials.crystal import HBARC_EV_ANG, M_E_EV
 _RECOIL_HBARC_EV_ANG = HBARC_EV_ANG
 
 
+def _host_routed(args):
+    """The arguments as float64 scalars/arrays when the Rust twin takes them.
+
+    Under ``PYRITE_KERNEL_BACKEND=rust`` on the CPU (NumPy) path, the host
+    routines route to their ``pyrite._native`` twins (no rounding site is
+    reached: elementwise IEEE arithmetic and exact ``sqrt``); the twin
+    broadcasts the arguments with NumPy's rules, any shape and strides.
+    Returns the arguments unchanged, or ``None`` to keep the reference: on
+    another array backend (CuPy/GPU), under ``numba``, for a non-float64
+    dtype, or for an argument that is neither a real scalar nor a float64
+    ndarray.
+    """
+    if getattr(xp, "__name__", "") != "numpy":
+        return None
+    from ...transport._kernel_backend import kernel_backend
+
+    if kernel_backend() != "rust":
+        return None
+    routed = []
+    for value in args:
+        if isinstance(value, xp.ndarray):
+            if value.dtype == xp.float64:
+                routed.append(value)
+                continue
+            return None
+        if isinstance(value, bool):
+            return None
+        if isinstance(value, (int, float, xp.floating)):
+            if isinstance(value, xp.floating) and value.dtype != xp.float64:
+                return None
+            routed.append(float(value))
+            continue
+        return None
+    return routed
+
+
 def _recoil_inverse_energy(gamma):
     """``hbar c / E`` [Angstrom] with ``E = gamma m c^2``; zero under the hook.
 
@@ -55,6 +91,18 @@ def _quantum_line_factors(h, gamma, vdg, k_dot_v, k_dot_g, g2, k2, v_dot_e, g_do
 
     Validation: cbs-amplitude
     """
+    routed = _host_routed((h, gamma, vdg, k_dot_v, k_dot_g, g2, k2, v_dot_e, g_dot_e, k_dot_e))
+    if routed is not None:
+        from numba import get_num_threads
+
+        from pyrite import _native
+
+        pxr_num, f_cbs = _native.spectrum_host_quantum_line_factors(
+            *routed, threads=get_num_threads()
+        )
+        if any(isinstance(value, xp.ndarray) for value in routed):
+            return pxr_num, f_cbs
+        return xp.float64(pxr_num), xp.float64(f_cbs)
     gg = gamma * gamma
     n_1 = h * g2 - 2.0 * gamma * vdg
     n_2 = n_1 + 2.0 * h * k_dot_g
@@ -90,6 +138,23 @@ def _line_recoil_terms(gamma, g2, n_dot_g):
 
     Validation: line-recoil-in-medium-root
     """
+    # The twin pins the production ``HBARC_EV_ANG``; the ``hbar -> 0`` test
+    # hook (``_RECOIL_HBARC_EV_ANG = 0``) keeps the reference.
+    routed = _host_routed((gamma, g2, n_dot_g)) if _RECOIL_HBARC_EV_ANG == HBARC_EV_ANG else None
+    if routed is not None:
+        from numba import get_num_threads
+
+        from pyrite import _native
+
+        r_num, r_den, inv_e = _native.spectrum_host_line_recoil_terms(
+            *routed, threads=get_num_threads()
+        )
+        if any(isinstance(value, xp.ndarray) for value in routed):
+            # The reference's ``inv_E`` has ``gamma``'s shape; the twin's spans
+            # the broadcast, so reuse it only where ``gamma`` already does.
+            spans = isinstance(gamma, xp.ndarray) and gamma.shape == inv_e.shape
+            return r_num, r_den, inv_e if spans else _recoil_inverse_energy(gamma)
+        return xp.float64(r_num), xp.float64(r_den), xp.float64(inv_e)
     inv_E = _recoil_inverse_energy(gamma)
     return 0.5 * g2 * inv_E, n_dot_g * inv_E, inv_E
 

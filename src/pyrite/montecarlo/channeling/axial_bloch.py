@@ -17,8 +17,14 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..._util.kernel_backend import kernel_backend
 from ...materials.channeling.axial import AxialProfile
 from ...materials.crystal import HBAR2_2M_EV_ANG2
+from ._native_density import (
+    native_hermitian_eigh,
+    native_hermitian_eigh_batch,
+    native_hermitian_eigvalsh,
+)
 
 
 @dataclass(frozen=True)
@@ -88,12 +94,82 @@ def axial_states(
     """
     if gamma < 1.0:
         raise ValueError("gamma must be >= 1")
+    orders = _axial_orders(max_order)
+    hamiltonian = _axial_hamiltonian(profile, gamma, k_inv_ang, max_order)
+    native = native_hermitian_eigh(hamiltonian)
+    if native is None:
+        energies, vectors = np.linalg.eigh(hamiltonian)
+    else:
+        energies, vectors = native
+    return AxialStates(
+        profile=profile,
+        gamma=float(gamma),
+        k_inv_ang=(float(k_inv_ang[0]), float(k_inv_ang[1])),
+        orders=orders,
+        energies_eV=energies,
+        coefficients=vectors,
+    )
+
+
+def axial_catalog_solves(
+    profile: AxialProfile,
+    gamma: float,
+    edges: list[tuple[float, float]],
+    max_order: tuple[int, int] | int,
+):
+    """The ``k = 0`` eigenstates and band-edge energies of a line catalog.
+
+    Under ``rust`` the three Hamiltonians (``k = 0`` plus every band edge in
+    ``edges``) are built up front and solved by one batched native call, so
+    the solves run concurrently, each bit-identical to the single-matrix
+    native call. Under ``numba`` return ``None`` so the caller keeps the
+    reference path.
+
+    Returns
+    -------
+    tuple
+        ``(states, edge_energies)``: the ``k = 0`` :class:`AxialStates` and
+        the ascending band-edge eigenvalues of every ``k`` in ``edges``.
+
+    Validation: cr-axial-2d-eigenproblem
+    """
+    if kernel_backend() != "rust":
+        return None
+    ks = [(0.0, 0.0), *edges]
+    matrices = np.stack([_axial_hamiltonian(profile, gamma, k, max_order) for k in ks])
+    want_vectors = np.array([True] + [False] * len(edges))
+    energies, vectors = native_hermitian_eigh_batch(matrices, want_vectors)
+    states = AxialStates(
+        profile=profile,
+        gamma=float(gamma),
+        k_inv_ang=(0.0, 0.0),
+        orders=_axial_orders(max_order),
+        energies_eV=energies[0],
+        # Copy out of the batch: its values-only blocks are zero padding that a
+        # cached catalog should not keep alive.
+        coefficients=vectors[0].copy(),
+    )
+    return states, list(energies[1:])
+
+
+def _axial_orders(max_order: tuple[int, int] | int) -> np.ndarray:
+    """Plane-wave orders ``(m, n)`` of the basis, shape ``(n_basis, 2)``."""
     if isinstance(max_order, int):
         mx = my = max_order
     else:
         mx, my = (int(v) for v in max_order)
     om, on = np.meshgrid(np.arange(-mx, mx + 1), np.arange(-my, my + 1), indexing="ij")
-    orders = np.stack([om.ravel(), on.ravel()], 1)
+    return np.stack([om.ravel(), on.ravel()], 1)
+
+
+def _axial_hamiltonian(
+    profile: AxialProfile,
+    gamma: float,
+    k_inv_ang: tuple[float, float],
+    max_order: tuple[int, int] | int,
+) -> np.ndarray:
+    """The plane-wave Hamiltonian of :func:`axial_states` at one Bloch ``k``."""
+    orders = _axial_orders(max_order)
     gx, gy = profile.g_inv_ang
     kx = k_inv_ang[0] + orders[:, 0] * gx
     ky = k_inv_ang[1] + orders[:, 1] * gy
@@ -104,16 +180,28 @@ def axial_states(
     u = np.where(
         inside, profile.potential_eV[np.clip(dm + pm, 0, 2 * pm), np.clip(dn + pn, 0, 2 * pn)], 0.0
     )
-    hamiltonian = u + np.diag(HBAR2_2M_EV_ANG2 / gamma * (kx**2 + ky**2))
-    energies, vectors = np.linalg.eigh(hamiltonian)
-    return AxialStates(
-        profile=profile,
-        gamma=float(gamma),
-        k_inv_ang=(float(k_inv_ang[0]), float(k_inv_ang[1])),
-        orders=orders,
-        energies_eV=energies,
-        coefficients=vectors,
-    )
+    return u + np.diag(HBAR2_2M_EV_ANG2 / gamma * (kx**2 + ky**2))
+
+
+def _axial_energies(
+    profile: AxialProfile,
+    gamma: float,
+    k_inv_ang: tuple[float, float],
+    max_order: tuple[int, int] | int,
+) -> np.ndarray:
+    """Ascending band energies at one Bloch ``k``, without eigenvectors.
+
+    Under ``numba`` this is ``np.linalg.eigh(H)[0]``, bit-identical to
+    ``axial_states(...).energies_eV``; under ``rust`` the values-only native
+    solve.
+
+    Validation: cr-axial-2d-eigenproblem
+    """
+    hamiltonian = _axial_hamiltonian(profile, gamma, k_inv_ang, max_order)
+    native = native_hermitian_eigvalsh(hamiltonian)
+    if native is None:
+        return np.linalg.eigh(hamiltonian)[0]
+    return native
 
 
 __all__ = ["AxialStates", "axial_states"]

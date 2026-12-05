@@ -15,7 +15,14 @@ crate-type = ["cdylib"]
 workspace = true
 
 [dependencies]
+pyrite-reference.workspace = true
 numpy.workspace = true
 pyo3.workspace = true
+pyrite-core.workspace = true
+pyrite-detectors.workspace = true
+pyrite-materials.workspace = true
+pyrite-quantum.workspace = true
 pyrite-rng.workspace = true
+pyrite-special.workspace = true
+pyrite-spectrum.workspace = true
 pyrite-transport.workspace = true

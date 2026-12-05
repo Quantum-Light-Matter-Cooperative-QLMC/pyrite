@@ -112,6 +112,69 @@ Design decisions (#1462):
   `[tool.uv] cache-keys`. The cargo gates are `pixi run cargo fmt --all
   --check`, `pixi run cargo clippy --workspace --all-targets -- -D warnings`
   and `pixi run cargo test --workspace --exclude pyrite-py`.
+- **Rust kernel backend.** `PYRITE_KERNEL_BACKEND=numba|rust` is a private,
+  CPU-only selector, read at call time by
+  `pyrite._util.kernel_backend.kernel_backend()`. `numba` (the default, unset
+  or blank) changes nothing. `rust` routes these to their `pyrite._native`
+  twins:
+  - every CPU transport-core specialization (`host_pass`,
+    `core_specializations`), the photon history queue and the
+    radiative-moment host calls;
+  - the transport host entry points: the layer and LUT tables (including
+    the Mott screening table), flight diagnostics, shell secondary
+    directions, straggling moments, the cone-split weight ladder and the
+    groove facet search;
+  - the CPU spectrum kernels and their NumPy host routines, including the
+    batched CXR scorer's in-medium root, recoil-pair tail, block kinematics,
+    slope guard, two-polarization amplitude, escape weights, surviving-line
+    compaction, exact escape attenuation and window plan, the coherent
+    formation factor, and the bremsstrahlung lattice-share correction's
+    reflection potentials and angle integrals;
+  - the channeling emission (coherence-transfer generators, Faddeeva line
+    shapes, line rates, line-group modes and spectra);
+  - the planar density solver (Bloch eigenbasis, no-jump propagators, the
+    CPU depth step and the spatial density), the planar MCWF loop, and the
+    planar spectrum's transition catalog, line clusters, depth segments and
+    detector-direction sums;
+  - the axial tier: the dissipator build, the TDS jump kernels, the line
+    catalog's eigensolves and orbitals, the MCWF split steps, the OAM disk
+    interpolation and the fused OAM projection of the observed states;
+  - the continuum grid, the counter draws, the prism exit and the
+    continuation copies;
+  - the crystal routines and reflection setup, EPDL attenuation, the
+    Chantler f′/f″ lookup and the Debye thermal model;
+  - SciPy's spline numerics behind the coherent dispersion law and the
+    BremsLib reduced-energy refinement;
+  - SciPy's special functions at their remaining callers: Brent roots with
+    explicit tolerances, the normal CDF and quantile, Bessel `k0`/`k1`,
+    `expm` and the Student-t quantile;
+  - the energy-grid numerics and the detector response.
+
+  CUDA paths ignore the backend. So does the kind of core
+  (`PYRITE_MC_TRANSPORT_CORE`). The selector sits outside physical identity
+  (ADR-0025): both backends give bit-identical output. The exception is the
+  quantum-channeling family (`montecarlo/channeling/`). It replaces LAPACK,
+  SciPy's `expm` and FFTs with `faer`, a port of SciPy's `expm` and
+  `rustfft`, so it holds bounded parity. Each compared quantity has an rtol
+  or ULP bound documented beside its test, and eigenvectors are compared up
+  to phase. Monte Carlo fates match where no draw lands within rounding of
+  a threshold, and the physics checks still pass under `rust`.
+  - **Fallback.** Each routed function keeps its reference for inputs its
+    twin does not take.
+  - **Calibration.** Some twins emulate rounding that depends on how NumPy,
+    SciPy, BLAS or Numba was built. They route only when
+    `native_rounding_verified(*sites)` holds. The first call in a process
+    that needs a site probes the installed library once for it
+    (`pyrite._util.native_reference.calibrate`) and installs the matching
+    rounding. An unreproducible site keeps the reference.
+  - **Threads.** Twins of parallel Numba kernels get Numba's thread count
+    (`numba.get_num_threads()`). Per-electron cores opt in with
+    `PYRITE_NATIVE_THREADS`. It defaults to 1, so process pools do not
+    oversubscribe; at one thread no kernel fans out to rayon's global pool.
+    The thread count never changes an output bit.
+
+  The `*_kernel_backend.py` selector tests pin the dispatch, and the
+  `test_native_*_parity.py` files pin each twin bit for bit.
 
 Select an environment with `-e`, for example `pixi run -e nvidia pyrite-dev
 test tests/montecarlo/spectrum/test_sinc_bin_integration_cuda.py`. After

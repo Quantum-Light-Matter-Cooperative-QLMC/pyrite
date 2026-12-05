@@ -699,8 +699,7 @@ def axial_energy_spectrum(
     """
     from importlib import import_module
 
-    from scipy.special import ndtr
-
+    from ..._util.native_special import ndtr
     from .axial_propagation import propagate_axial
 
     app = import_module("pyrite.apps.axial_channeling")

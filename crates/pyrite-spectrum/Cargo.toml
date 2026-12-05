@@ -1,0 +1,19 @@
+[package]
+name = "pyrite-spectrum"
+description = "PyRITE CPU coherent-X-ray (CXR) scoring kernels: vector sine, sinc^2 bin means, fused line reductions."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+pyrite-parallel.workspace = true
+pyrite-reference.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+pyrite-reference = { workspace = true, features = ["test-util"] }

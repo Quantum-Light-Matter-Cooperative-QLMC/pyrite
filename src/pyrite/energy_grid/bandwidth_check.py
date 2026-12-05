@@ -36,6 +36,7 @@ from typing import Any
 import numpy as np
 
 from .._cxr_grid_policy import RESONANCE_BANDWIDTH_POLICY
+from .._util.kernel_backend import kernel_backend, native_rounding_verified
 
 PAYLOAD_SCHEMA = 1
 #: Largest axis piece evaluated at once; an 11 GiB device refuses 1.4 M nodes.
@@ -94,11 +95,34 @@ def reference_axis(
     start, stop = float(measured[0]), float(measured[-1])
     step = float(spacing_eV) if spacing_eV is not None else (stop - start) / (measured.size - 1)
     count = int(np.floor((float(ceiling_eV) - start) / step)) + 1
+    # The native axis takes float64 vectors and has a bounded allocation size.
+    if kernel_backend() == "rust" and _float64_vectors(measured) and count <= 2**53:
+        from pyrite import _native
+
+        return _native.grids_energy_reference_axis(measured, float(ceiling_eV), spacing_ev=step)
     return start + step * np.arange(max(count, measured.size))
+
+
+def _float64_vectors(*arrays):
+    # Other inputs retain NumPy's dtype promotion, broadcasting, and errors.
+    return all(
+        type(a) is np.ndarray and a.ndim == 1 and a.dtype == np.dtype(float) and a.flags.aligned
+        for a in arrays
+    )
 
 
 def truncated_fraction(E_grid: np.ndarray, density: np.ndarray, stop_eV: float) -> float:
     """Share of the trapezoid integral over ``E_grid`` lying above ``stop_eV``."""
+    if (
+        kernel_backend() == "rust"
+        and _float64_vectors(E_grid, density)
+        and E_grid.shape == density.shape
+        and type(stop_eV) in (float, np.float64)
+        and "raise" not in np.geterr().values()
+    ):
+        from pyrite import _native
+
+        return _native.grids_energy_truncated_fraction(E_grid, density, float(stop_eV))
     total = float(np.trapezoid(density, E_grid))
     if total <= 0.0:
         return 0.0
@@ -120,6 +144,15 @@ def _piecewise(evaluate, grid: np.ndarray, piece: int = PIECE_POINTS) -> np.ndar
 
 
 def _yield_and_centroid(E_grid: np.ndarray, density: np.ndarray) -> tuple[float, float]:
+    if (
+        kernel_backend() == "rust"
+        and _float64_vectors(E_grid, density)
+        and E_grid.shape == density.shape
+        and "raise" not in np.geterr().values()
+    ):
+        from pyrite import _native
+
+        return _native.grids_energy_yield_and_centroid(E_grid, density)
     total = float(np.trapezoid(density, E_grid))
     return total, float(np.trapezoid(density * E_grid, E_grid)) / total if total else float("nan")
 
@@ -142,6 +175,20 @@ def _bin_masses(
     midpoint cells, so the cumulative steps at those cell edges. Mass is linear
     within a cell, so a cell straddling a bin edge splits linearly.
     """
+    if (
+        kernel_backend() == "rust"
+        and native_rounding_verified("numpy_interp")
+        and "raise" not in np.geterr().values()
+        and type(quadrature) is str
+        and _float64_vectors(E_grid, density, edges)
+        and E_grid.shape == density.shape
+        and E_grid.size >= 2
+        and np.isfinite(E_grid[[0, -1]]).all()
+        and (E_grid[1:] > E_grid[:-1]).all()
+    ):
+        from pyrite import _native
+
+        return _native.grids_energy_bin_masses(E_grid, density, edges, quadrature=quadrature)
     if quadrature == "bin-mean":
         from ..montecarlo.spectrum.cxr._bin_quadrature import bin_axis
 
@@ -162,6 +209,16 @@ def _to_host(value):
 
 def _histogram_deviation(reference: np.ndarray, candidate: np.ndarray) -> dict[str, float]:
     """L1 and peak-normalized worst-bin difference of two histograms."""
+    if (
+        kernel_backend() == "rust"
+        and native_rounding_verified("numpy_signed_zero")
+        and _float64_vectors(reference, candidate)
+        and reference.shape == candidate.shape
+        and "raise" not in np.geterr().values()
+    ):
+        from pyrite import _native
+
+        return _native.grids_energy_histogram_deviation(reference, candidate)
     total = float(np.abs(reference).sum())
     peak = float(np.abs(reference).max()) if reference.size else 0.0
     difference = np.abs(candidate - reference)
@@ -172,6 +229,11 @@ def _histogram_deviation(reference: np.ndarray, candidate: np.ndarray) -> dict[s
 
 
 def _relative(candidate: float, reference: float) -> float:
+    # Other scalar types retain their precision and return type.
+    if kernel_backend() == "rust" and type(candidate) is float and type(reference) is float:
+        from pyrite import _native
+
+        return _native.grids_energy_relative(candidate, reference, signed=True)
     return (candidate - reference) / reference if reference else float("nan")
 
 
@@ -179,7 +241,18 @@ def _cells(E_grid: np.ndarray, quadrature: str) -> np.ndarray:
     """Cell edges the density's mass lives on: ``bin_axis`` midpoint cells under
     ``bin-mean``; the nodes themselves (trapezoid cells) under ``node``."""
     if quadrature != "bin-mean":
+        # The original node array is itself the cell axis, including its identity.
         return E_grid
+    # Short/other-shaped input needs the characteristic-grid validation message.
+    if (
+        kernel_backend() == "rust"
+        and _float64_vectors(E_grid)
+        and E_grid.size >= 2
+        and "raise" not in np.geterr().values()
+    ):
+        from pyrite import _native
+
+        return _native.grids_energy_cells(E_grid, quadrature)
     from ..montecarlo.spectrum.cxr._bin_quadrature import bin_axis
 
     return np.asarray(_to_host(bin_axis(E_grid)[0]), dtype=float)
@@ -203,6 +276,17 @@ def _intrinsic_bins(
     interior edges, over the total. An ``l1_rel`` below it cannot be told
     apart from the sub-cell ambiguity.
     """
+    if (
+        kernel_backend() == "rust"
+        and native_rounding_verified("numpy_interp", "numpy_signed_zero")
+        and "raise" not in np.geterr().values()
+        and _native_intrinsic_bins_supported(ref_E, ref, cand_E, cand, bin_eV, quadrature)
+    ):
+        from pyrite import _native
+
+        return _native.grids_energy_intrinsic_bins(
+            ref_E, ref, cand_E, cand, bin_ev=bin_eV, quadrature=quadrature
+        )
     cand_cells = _cells(cand_E, quadrature)
     lo, hi = float(cand_E[0]), float(cand_E[-1])
     nominal = lo + bin_eV * np.arange(1, int(np.ceil((hi - lo) / bin_eV)))
@@ -228,10 +312,39 @@ def _intrinsic_bins(
     }
 
 
+def _native_intrinsic_bins_supported(ref_E, ref, cand_E, cand, bin_eV, quadrature):
+    # The port expects ascending vectors, a float width and a usable interior
+    # cell. Keep NumPy's indexing and bin-width errors on degenerate inputs.
+    return (
+        type(quadrature) is str
+        and type(bin_eV) is float
+        and 0.0 < bin_eV < np.inf
+        and _float64_vectors(ref_E, ref, cand_E, cand)
+        and ref_E.shape == ref.shape
+        and cand_E.shape == cand.shape
+        and ref_E.size >= 2
+        and cand_E.size >= 3
+        and (cand_E[-1] - cand_E[0]) / bin_eV < 2**53
+        and np.isfinite(ref_E[[0, -1]]).all()
+        and (ref_E[1:] > ref_E[:-1]).all()
+        and (cand_E[1:] > cand_E[:-1]).all()
+    )
+
+
 def _dominant_fwhm_eV(E_grid: np.ndarray, density: np.ndarray) -> float:
     """FWHM of the highest line: linear half-maximum crossings either side of
     the global peak. O(n), unlike prominence peak-finding, which is quadratic
     on multi-million-node reference axes."""
+    if (
+        kernel_backend() == "rust"
+        and _float64_vectors(E_grid, density)
+        and E_grid.shape == density.shape
+        and density.size
+        and "raise" not in np.geterr().values()
+    ):
+        from pyrite import _native
+
+        return _native.grids_energy_dominant_fwhm_eV(E_grid, density)
     peak = int(np.argmax(density))
     half = 0.5 * float(density[peak])
     if not half > 0.0:

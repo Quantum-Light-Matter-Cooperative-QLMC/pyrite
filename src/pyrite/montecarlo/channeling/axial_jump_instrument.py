@@ -12,9 +12,9 @@ from dataclasses import dataclass, field
 from numbers import Integral
 
 import numpy as np
-from scipy.linalg import expm
-from scipy.optimize import brentq
 
+from ..._util.native_special import brentq
+from ._native_expm import expm
 from .axial_phase_space import sample_density_phase_space
 
 #: Local outgoing rate below this fraction of the window-mean rate refuses.

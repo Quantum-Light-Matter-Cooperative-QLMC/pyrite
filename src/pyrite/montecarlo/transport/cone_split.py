@@ -31,6 +31,7 @@ from dataclasses import dataclass
 import numpy as np
 from numba import njit
 
+from ..._util.kernel_backend import kernel_backend
 from .kinematics import (
     _SM64_GOLDEN,
     _SM64_ONE,
@@ -155,9 +156,16 @@ def weight_ladder(weights, split_keys, flights):
     # weight an ulp above 2**k maps to 2**(k+1) (never below itself).
     ladder = np.where(ladder / 2.0 >= w, ladder / 2.0, ladder)
     ladder = np.where(ladder < w, 2.0 * ladder, ladder)
-    u = _ladder_uniforms(
-        np.asarray(split_keys, dtype=np.uint64), np.asarray(flights, dtype=np.int64)
-    )
+    keys = np.asarray(split_keys, dtype=np.uint64)
+    flights = np.asarray(flights, dtype=np.int64)
+    if kernel_backend() == "rust" and keys.ndim == flights.ndim == 1 and flights.size >= keys.size:
+        from pyrite import _native
+
+        u = _native.cone_split_ladder_uniforms(
+            np.ascontiguousarray(keys), np.ascontiguousarray(flights)
+        )
+    else:
+        u = _ladder_uniforms(keys, flights)
     return u < w / ladder, ladder
 
 

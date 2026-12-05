@@ -62,6 +62,7 @@ from functools import cache
 import numpy as np
 
 from ...._backend import REAL, _to_cpu, xp
+from ...._util.kernel_backend import kernel_backend, native_rounding_verified
 from ._sine_integral import SI_RATIONAL_PREAMBLE
 
 #: Line quadratures ``mc_cxr_spectrum`` accepts. ``"node"`` is the default.
@@ -291,12 +292,19 @@ def si_minus_half_pi(t: object) -> np.ndarray:
 
     Validation: sinc-bin-integration
     """
-    from scipy.special import sici
-
     t = np.asarray(t, dtype=np.float64)
     out = np.empty_like(t)
     near = t < _SI_ASYMPTOTIC_T
-    out[near] = sici(t[near])[0] - 0.5 * np.pi
+    if kernel_backend() == "rust" and native_rounding_verified("scipy"):
+        # The Cephes ``sici`` twin follows SciPy's fused build (verified on
+        # macOS arm64 only); an unverified platform keeps the reference.
+        from pyrite import _native
+
+        out[near] = _native.special_sici(t[near])[0] - 0.5 * np.pi
+    else:
+        from scipy.special import sici
+
+        out[near] = sici(t[near])[0] - 0.5 * np.pi
     far = t[~near]
     y = 1.0 / (far * far)
     d, g = _asymptotic_series(y)

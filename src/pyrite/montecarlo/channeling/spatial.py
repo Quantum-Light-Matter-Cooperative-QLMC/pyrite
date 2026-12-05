@@ -3,6 +3,7 @@
 import numpy as np
 
 from ..._units import reject_quantity
+from ..._util.kernel_backend import kernel_backend
 
 
 def spatial_density(
@@ -58,6 +59,20 @@ def spatial_density(
         raise ValueError("coefficients, density and Bloch grid shapes do not match")
     if not np.all(np.isfinite(rho)) or not np.all(np.isfinite(vectors)):
         raise ValueError("density and coefficients must be finite")
+    if kernel_backend() == "rust":
+        from numba import get_num_threads
+
+        from pyrite import _native
+
+        return _native.quantum_spatial_density(
+            np.ascontiguousarray(x),
+            np.ascontiguousarray(rho),
+            np.ascontiguousarray(vectors),
+            np.ascontiguousarray(h),
+            np.ascontiguousarray(kappa),
+            float(np.asarray(period_ang).item()),
+            threads=get_num_threads(),
+        )
     # Process blocks separately: temporary storage scales with one cell basis.
     result = np.zeros(x.size)
     for block, k in enumerate(kappa):

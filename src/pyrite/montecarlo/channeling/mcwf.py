@@ -84,6 +84,14 @@ def _rng(seed: int, electron: int) -> np.random.Generator:
     return np.random.Generator(np.random.Philox(key=int(mcwf_stream_key(seed, electron))))
 
 
+def _check_run_args(n_electrons, thickness_ang, dz_ang, entry_state, divergence_rad) -> None:
+    """Validate :meth:`MCWFSolver.run`'s arguments; raise ``ValueError`` naming them."""
+    if n_electrons < 1 or thickness_ang <= 0.0 or dz_ang <= 0.0:
+        raise ValueError("n_electrons, thickness_ang and dz_ang must be positive")
+    if entry_state is not None and divergence_rad:
+        raise ValueError("entry_state carries its own momentum spread; leave divergence_rad 0")
+
+
 @dataclass(frozen=True)
 class MCWFResult:
     """Ensemble statistics of an MCWF channeling run.
@@ -258,8 +266,58 @@ class MCWFSolver:
 
         Validation: cr-mcwf-unravelling, cr-entry-state-projection
         """
-        if n_electrons < 1 or thickness_ang <= 0.0 or dz_ang <= 0.0:
-            raise ValueError("n_electrons, thickness_ang and dz_ang must be positive")
+        _check_run_args(n_electrons, thickness_ang, dz_ang, entry_state, divergence_rad)
+        from ._native_mcwf import native_mcwf_run
+
+        native = native_mcwf_run(
+            self,
+            n_electrons,
+            thickness_ang,
+            dz_ang,
+            seed=seed,
+            incidence_rad=incidence_rad,
+            divergence_rad=divergence_rad,
+            record_every=record_every,
+            first_electron=first_electron,
+            stopping_eV_per_ang=stopping_eV_per_ang,
+            reprojection_tolerance=reprojection_tolerance,
+            entry_state=entry_state,
+            entry_impact=entry_impact,
+        )
+        if native is not None:
+            return native
+        return self._run_reference(
+            n_electrons,
+            thickness_ang,
+            dz_ang,
+            seed=seed,
+            incidence_rad=incidence_rad,
+            divergence_rad=divergence_rad,
+            record_every=record_every,
+            first_electron=first_electron,
+            stopping_eV_per_ang=stopping_eV_per_ang,
+            reprojection_tolerance=reprojection_tolerance,
+            entry_state=entry_state,
+            entry_impact=entry_impact,
+        )
+
+    def _run_reference(
+        self,
+        n_electrons: int,
+        thickness_ang: float,
+        dz_ang: float,
+        *,
+        seed: int,
+        incidence_rad: float = 0.0,
+        divergence_rad: float = 0.0,
+        record_every: int = 1,
+        first_electron: int = 0,
+        stopping_eV_per_ang: float = 0.0,
+        reprojection_tolerance: float = 1e-4,
+        entry_state=None,
+        entry_impact: str = "averaged",
+    ) -> MCWFResult:
+        """The NumPy reference loop of :meth:`run`, used under the ``numba`` backend."""
         solver = self.solver
         # A shared density solver may have left its basis at a slowed-down gamma.
         solver.restore_entry_basis()
@@ -274,10 +332,6 @@ class MCWFSolver:
         else:
             from .states import planar_entry_density
 
-            if divergence_rad:
-                raise ValueError(
-                    "entry_state carries its own momentum spread; leave divergence_rad 0"
-                )
             mixture = self._entry_mixture(
                 *planar_entry_density(
                     solver, entry_state, incidence_rad=incidence_rad, impact=entry_impact

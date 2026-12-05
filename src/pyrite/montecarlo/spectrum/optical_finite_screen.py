@@ -31,9 +31,9 @@ from importlib import import_module
 from typing import Any
 
 import numpy as np
-from scipy.special import k0, k1
 
 from ..._backend import BACKEND, array_namespace
+from ..._util.native_special import k0, k1
 
 __all__ = [
     "PECCircularScreen",

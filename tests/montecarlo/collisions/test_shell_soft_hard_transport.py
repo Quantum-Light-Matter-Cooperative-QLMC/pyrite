@@ -270,3 +270,77 @@ def test_mode_rejects_invalid_configuration():
         simulate_trajectories(
             20.0, 4, 2.0e4, element="Si", n_atoms_per_ang3=0.05, inelastic_model="x"
         )
+
+
+def test_cold_build_loads_each_sbethe_table_once(monkeypatch):
+    """One catalog load per material and build; the tables keep every bit."""
+    from pyrite.montecarlo.transport import shell_rates, shell_transport
+
+    real = shell_rates.resolve_catalog_table
+    calls = []
+
+    def counting(key, *, projectile="electron"):
+        calls.append((key, projectile))
+        return real(key, projectile=projectile)
+
+    prepared = [prepare_sbethe_stopping_table(_table("silicon"))]
+
+    def cold_build():
+        calls.clear()
+        shell_transport._node_moments.cache_clear()
+        return build_shell_inelastic_tables(["silicon"], 50.0, prepared, 5.0, 30.0)
+
+    monkeypatch.setattr(shell_rates, "resolve_catalog_table", counting)
+    shared = cold_build()
+    assert calls == [("silicon", "electron")]
+    monkeypatch.setattr(shell_rates, "_shared", lambda key, load: load())
+    fresh = cold_build()
+    assert len(calls) > shared.log_energy_keV.shape[-1]  # once per node without the memo
+    shell_transport._node_moments.cache_clear()
+
+    def arrays(tables):
+        soft = [array for pair in tables.soft_stopping_tables for array in pair]
+        names = (
+            "n_grid",
+            "log_energy_keV",
+            "hard_rate_per_ang",
+            "soft_straggling_keV2_per_ang",
+            "n_channels",
+            "channel_rate_per_ang",
+            "channel_ionization_eV",
+            "channel_resonance_eV",
+            "channel_branch",
+            "channel_code",
+        )
+        return soft + [getattr(tables, name) for name in names]
+
+    for a, b in zip(arrays(shared), arrays(fresh), strict=True):
+        assert a.dtype == b.dtype and a.shape == b.shape and a.tobytes() == b.tobytes()
+    assert shared.channels == fresh.channels
+
+
+def test_catalog_inputs_are_shared_only_inside_the_block(monkeypatch):
+    from pyrite.montecarlo.transport import shell_rates
+
+    real = shell_rates.resolve_catalog_table
+    calls = []
+    monkeypatch.setattr(
+        shell_rates,
+        "resolve_catalog_table",
+        lambda key, *, projectile="electron": calls.append(key) or real(key, projectile=projectile),
+    )
+    energy_eV = 2.0e4
+    outside = shell_rates.adopted_stopping_cs("silicon", energy_eV)
+    shell_rates.adopted_stopping_cs("silicon", energy_eV)
+    assert len(calls) == 2
+    calls.clear()
+    with shell_rates.shared_catalog_inputs():
+        inside = shell_rates.adopted_stopping_cs("silicon", energy_eV)
+        shell_rates.adopted_stopping_cs("silicon", energy_eV)
+        assert shell_rates.catalog_shell_oscillators("silicon") is (
+            shell_rates.catalog_shell_oscillators("silicon")
+        )
+    assert len(calls) == 1 and inside == outside
+    assert shell_rates.catalog_shell_oscillators("silicon") is not (
+        shell_rates.catalog_shell_oscillators("silicon")
+    )

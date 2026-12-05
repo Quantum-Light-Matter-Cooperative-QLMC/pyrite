@@ -9,6 +9,7 @@ from dataclasses import dataclass
 import numpy as np
 from numba import njit
 
+from ..._util.kernel_backend import kernel_backend
 from .stopping import _dEds_spliced_compound, sbethe_stopping_keV_per_ang
 
 _LN10 = np.log(10.0)
@@ -126,6 +127,15 @@ def _lut_lerp_3d(table, row, col, i, f):
     return table[row, col, i] + f * (table[row, col, i + 1] - table[row, col, i])
 
 
+def _spliced_compound_stopping(J, k, coeff, E_cross, E_keV):
+    """Spliced stopping on the LUT nodes; the Rust twin is bit-exact without a site."""
+    if kernel_backend() == "rust":
+        from pyrite import _native
+
+        return _native.stopping_spliced_compound(J, k, coeff, E_cross, 0.0, E_keV)
+    return _dEds_spliced_compound(J, k, coeff, E_cross, 0.0, E_keV)
+
+
 def _evaluate_transport_nodes(
     E_grid,
     elastic_model_code,
@@ -170,12 +180,11 @@ def _evaluate_transport_nodes(
 
         # The LUT bakes dE/ds, so it must carry the same spliced model the direct
         # cores evaluate or the LUT paths would silently keep the old physics.
-        dEds[L] = _dEds_spliced_compound(
-            np.asarray(L_Js[L], dtype=np.float64),
-            np.asarray(L_ks[L], dtype=np.float64),
-            np.asarray(L_coeffs[L], dtype=np.float64),
-            np.asarray(L_E_cross[L], dtype=np.float64),
-            0.0,
+        dEds[L] = _spliced_compound_stopping(
+            np.ascontiguousarray(L_Js[L], dtype=np.float64),
+            np.ascontiguousarray(L_ks[L], dtype=np.float64),
+            np.ascontiguousarray(L_coeffs[L], dtype=np.float64),
+            np.ascontiguousarray(L_E_cross[L], dtype=np.float64),
             E_grid.copy(),
         )
 

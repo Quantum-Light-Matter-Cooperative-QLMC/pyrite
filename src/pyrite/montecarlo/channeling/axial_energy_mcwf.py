@@ -24,8 +24,8 @@ from math import prod
 from typing import Any, Literal, NamedTuple
 
 import numpy as np
-from scipy.special import ndtr, ndtri
 
+from ..._util.native_special import ndtr, ndtri
 from .energy_ensemble import IncidentEnergyEnsemble, _conditional_density
 from .mcwf import mcwf_stream_key
 

@@ -30,9 +30,11 @@ from typing import Any
 import numpy as np
 
 from ..._backend import _to_cpu
+from ..._util.kernel_backend import kernel_backend
 from ...materials.crystal import HBARC_EV_ANG
 from ..geometry import beam_entry_basis, beam_entry_jacobian
 from ..transport.kinematics import beta_from_keV_scalar
+from ..transport.stopping import _MC2_KEV
 
 #: Gaussian standard deviations of the face spot that must clear the footprint
 #: edge after the offset-free emission and escape reach. Two-sided tail mass
@@ -90,7 +92,14 @@ def transverse_spot(record):
         raise ValueError("spot_covariance_ang2 must be a finite 2 x 2 matrix")
     J = beam_entry_jacobian(tilt, azim)
     _, _, b = beam_entry_basis(tilt, azim)
-    beta = beta_from_keV_scalar(float(record["E0_keV"]))
+    energy = float(record["E0_keV"])
+    beta_kernel = beta_from_keV_scalar
+    # Numba raises on the zero denominator at this energy.
+    if kernel_backend() == "rust" and energy != -_MC2_KEV:
+        from pyrite import _native
+
+        beta_kernel = _native.kinematics_beta_from_kev_scalar
+    beta = beta_kernel(energy)
     time_gradient_face = np.zeros(2)
     if record.get("bunch_front_gradient") is not None:
         time_gradient_face = np.linalg.solve(J.T, np.asarray(record["bunch_front_gradient"]))

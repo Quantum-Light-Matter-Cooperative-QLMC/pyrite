@@ -3,6 +3,7 @@
 import numpy as np
 from numba import int64, njit, uint64
 
+from ..._util.kernel_backend import kernel_backend
 from ...materials._transport_data import TRANSPORT_ELEMENTS
 from .kinematics import _SM64_GOLDEN, _SM64_ONE, _splitmix64, _stream_uniform_scalar
 from .stopping import _BS_PREFACTOR, _LN2, _MC2_KEV, _element_crossover_keV
@@ -400,15 +401,27 @@ def urban_loss_moments_keV(composition, E_keV, s_ang, delta=0.0):
     Validation: energy-loss-straggling
     """
     Z_arr, J_arr, k_arr, coeff_arr, E_cross_arr = urban_element_table(composition)
+    if not Z_arr.size:
+        return 0.0, 0.0
+
+    energy = float(E_keV)
+    # At singular energies the reference can raise on a zero divisor.
+    use_native = kernel_backend() == "rust" and abs(1.0 + energy / _MC2_KEV) != 1.0
+    moments = _urban_moments_element_scalar
+    if use_native:
+        from pyrite import _native
+
+        energies = np.array([energy])
+        moments = _native.urban_moments_element
     mean = 0.0
     var = 0.0
     for i in range(Z_arr.size):
-        C_i = -_dEds_spliced_element_scalar(
-            J_arr[i], k_arr[i], coeff_arr[i], E_cross_arr[i], delta, float(E_keV)
-        )
-        m_i, v_i = _urban_moments_element_scalar(
-            Z_arr[i], J_arr[i], C_i, float(E_keV), float(s_ang)
-        )
+        args = J_arr[i], k_arr[i], coeff_arr[i], E_cross_arr[i], delta
+        if use_native:
+            C_i = -_native.stopping_spliced_element(*args, energies)[0]
+        else:
+            C_i = -_dEds_spliced_element_scalar(*args, energy)
+        m_i, v_i = moments(Z_arr[i], J_arr[i], C_i, energy, float(s_ang))
         mean += m_i
         var += v_i
     return mean, var

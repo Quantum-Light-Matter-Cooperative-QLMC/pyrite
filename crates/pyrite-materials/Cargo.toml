@@ -1,0 +1,18 @@
+[package]
+name = "pyrite-materials"
+description = "PyRITE crystal geometry, Debye-Waller and structure-factor kernels."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+pyrite-reference.workspace = true
+pyrite-special.workspace = true
+
+[dev-dependencies]
+pyrite-reference = { workspace = true, features = ["test-util"] }

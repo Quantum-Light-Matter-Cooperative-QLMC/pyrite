@@ -47,17 +47,22 @@ from __future__ import annotations
 
 from collections.abc import Sequence
 from dataclasses import dataclass
+from functools import cached_property
 from typing import Any
 
 import numpy as np
 from scipy.linalg import eig
-from scipy.special import voigt_profile, wofz
 
-from ...materials.attenuation import _resolve_composition, _stack_tau
-from ...materials.crystal import HBAR2_2M_EV_ANG2, HBARC_EV_ANG, M_E_EV
+from ...materials.attenuation import _resolve_composition as _resolve_composition
+from ...materials.crystal import HBAR2_2M_EV_ANG2, HBARC_EV_ANG
+from . import _native_emission
+from ._coherence import coherence_generators
+from ._native_special import voigt_profile
+from ._planar_spectrum import _cluster_rows, detector_spectra, segment_advance
+from ._planar_spectrum import _direction_nodes as _direction_nodes
 from .bloch import _hamiltonian
 from .density import DensityMatrixSolver
-from .dipole import _beta, _denominator, boosted_dipole_pattern, dipole_rate_per_ang, dipole_stokes
+from .dipole import _beta, _denominator, dipole_rate_per_ang
 
 DEFAULT_CAPTURE_THRESHOLD = 0.03
 
@@ -107,7 +112,7 @@ def _complex_profile(detuning_eV, hwhm_eV, sigma_eV):
     out = np.empty(x.shape, dtype=complex)
     gauss = s > 0.0
     root = np.sqrt(2.0) * np.where(gauss, s, 1.0)
-    out[gauss] = (wofz((x + 1j * h) / root) / (root * np.sqrt(np.pi)))[gauss]
+    out[gauss] = (_native_emission.faddeeva((x + 1j * h) / root) / (root * np.sqrt(np.pi)))[gauss]
     with np.errstate(divide="ignore", invalid="ignore"):
         out[~gauss] = (1j / np.pi / (x + 1j * h))[~gauss]
     return out
@@ -235,6 +240,8 @@ class EmissionLines:
         """Number of lines."""
         return int(self.block.size)
 
+    _native_pack = cached_property(_native_emission.catalog_pack)
+
     def rates(self, rho: np.ndarray) -> np.ndarray:
         """Expected photon yield per unit path of each line [1/angstrom].
 
@@ -246,6 +253,9 @@ class EmissionLines:
 
         Validation: cr-yield-assembly, cr-capture-yield
         """
+        native = _native_emission.rates(self, rho)
+        if native is not None:
+            return native
         out = np.zeros(self.size)
         for line, (lower, upper, amplitude) in enumerate(self.members):
             sub = rho[self.block[line]][np.ix_(upper, upper)]
@@ -271,7 +281,7 @@ class EmissionLines:
         (``D = 1 - beta cos theta_e``) and the complex Voigt ``F`` of RMS
         ``sigma = |E_m| s sigma_gamma_rel`` (``s = d ln E_c / d ln gamma``, see
         :func:`channeling_spectrum`). Multiply by the angular density
-        :func:`boosted_dipole_pattern` for photons/eV/sr.
+        :func:`.dipole.boosted_dipole_pattern` for photons/eV/sr.
 
         Validation: cr-line-shape, cr-yield-assembly
         """
@@ -299,6 +309,11 @@ class EmissionLines:
         energies = np.asarray(photon_energy_eV, dtype=float)
         denom = float(_denominator(self.gamma, theta_e_rad))
         kinematic = np.cos(theta_e_rad) / (self.gamma**2 * self.beta * denom)
+        native = _native_emission.kind_spectra(
+            self, energies, yields, denom, kinematic, sigma_gamma_rel
+        )
+        if native is not None:
+            return native
         out = [np.zeros(energies.shape) for _ in range(3)]
         for group in self.groups:
             members = group.lines
@@ -479,6 +494,21 @@ def emission_lines(
     for block in range(solver.n_cells):
         if not final_ok[block].any() or np.count_nonzero(initial_ok[block]) < 2:
             continue
+        native = _native_emission.block_transitions(
+            solver,
+            block,
+            initial_ok[block],
+            final_ok[block],
+            bound[block],
+            shifted,
+            gamma_step,
+            relative_cut,
+            _block_dipoles,
+            FREE_FREE_FLOOR_EV,
+        )
+        if native is not None:
+            pairs.extend(native)
+            continue
         found = _block_transitions(
             solver, block, initial_ok[block], final_ok[block], bound[block], shifted, gamma_step
         )
@@ -496,20 +526,9 @@ def emission_lines(
     by_pair: dict[tuple[int, int, bool], list[int]] = {}
     for index, item in enumerate(pairs):
         by_pair.setdefault(_group_key(item), []).append(index)
-    generators: dict[tuple[int, int, bool], np.ndarray] = {}
+    generators = coherence_generators(solver, pairs, by_pair, hbar_v, loss)
     for key, indices in by_pair.items():
-        upper, lower, _ = key
-        matrix = np.zeros((len(indices), len(indices)), dtype=complex)
-        blocks = [pairs[j]["block"] for j in indices]
-        for col, j in enumerate(indices):
-            rho = np.zeros((solver.n_cells, size, size), dtype=complex)
-            rho[blocks[col], lower, upper] = 1.0
-            inside, _, _ = solver.jump(rho)
-            matrix[:, col] = inside[blocks, lower, upper]
-            matrix[col, col] += 1j * pairs[j]["delta"] / hbar_v - 0.5 * (
-                loss(blocks[col], upper) + loss(blocks[col], lower)
-            )
-        generators[key] = matrix
+        matrix = generators[key]
         amps = np.array([_gauge(pairs[j]["amp"]) for j in indices])
         for col, j in enumerate(indices):
             gain = np.conj(amps) @ matrix[:, col] * amps[col] / abs(amps[col]) ** 2
@@ -520,49 +539,7 @@ def emission_lines(
         range(len(pairs)),
         key=lambda j: (pairs[j]["block"], pairs[j]["lower"], pairs[j]["delta"]),
     )
-    clusters: list[list[int]] = []
-    for j in order:
-        if clusters:
-            last = pairs[clusters[-1][-1]]
-            item = pairs[j]
-            if last["block"] == item["block"] and last["lower"] == item["lower"]:
-                tol = (
-                    0.5 * (last["hwhm"] + item["hwhm"])
-                    if cluster_tol_eV is None
-                    else float(cluster_tol_eV)
-                )
-                if item["delta"] - last["delta"] <= tol:
-                    clusters[-1].append(j)
-                    continue
-        clusters.append([j])
-    rows: list[dict[str, Any]] = []
-    for cluster in clusters:
-        items = [pairs[j] for j in cluster]
-        weight = np.array([item["rate"] for item in items])
-        strongest = items[int(np.argmax(weight))]
-
-        def mean(key, items=items, weight=weight):
-            return float(np.dot(weight, [item[key] for item in items]) / weight.sum())
-
-        rows.append(
-            {
-                "block": strongest["block"],
-                "kind": strongest["kind"],
-                "upper": strongest["upper"],
-                "lower": strongest["lower"],
-                "amp": strongest["amp"],
-                "delta": mean("delta"),
-                "hwhm": mean("hwhm"),
-                "max_hwhm": max(item["hwhm"] for item in items),
-                "exponent": mean("exponent"),
-                "strength": float(weight.sum()),
-                "members": (
-                    np.array([item["lower"] for item in items]),
-                    np.array([item["upper"] for item in items]),
-                    np.array([item["amp"] for item in items], dtype=complex),
-                ),
-            }
-        )
+    rows = _cluster_rows(pairs, order, cluster_tol_eV)
 
     # 4. line groups from the representatives
     groups: list[LineGroup] = []
@@ -738,6 +715,8 @@ def _depth_history(
     entry_state=None,
     impact: str = "averaged",
     entry_initial=None,
+    *,
+    stopping_eV_per_ang: float = 0.0,
 ) -> _History:
     if thickness_ang <= 0.0 or dz_ang <= 0.0 or sample_ang <= 0.0:
         raise ValueError("thickness_ang, dz_ang and sample_ang must be positive")
@@ -761,12 +740,12 @@ def _depth_history(
         entry = float(free.sum()) + outside
     z, rates, bound = [0.0], [lines.rates(rho)], [solver.bound_population(rho)]
     populations = [np.einsum("rii->ri", rho).real]
+    advance = segment_advance(solver, seg, step, stopping_eV_per_ang)
     for index in range(1, segments + 1):
-        result = solver.propagate(seg, step, initial=(rho, entry))
-        rho, entry = result.final_density, result.total_flux[-1]
+        rho, entry, endpoint_bound = advance(rho, entry)
         z.append(index * seg)
         rates.append(lines.rates(rho))
-        bound.append(float(result.bound_population[-1]))
+        bound.append(endpoint_bound)
         populations.append(np.einsum("rii->ri", rho).real)
     return _History(
         z_ang=np.asarray(z),
@@ -845,20 +824,6 @@ class ChannelingSpectrum:
         return QuantifiedChannelingSpectrum.from_spectrum(self)
 
 
-def _direction_nodes(aperture_rad: float, n_aperture: int):
-    """Offsets ``(r, chi, weight)`` over a cone of half angle ``aperture_rad``."""
-    if aperture_rad <= 0.0:
-        return np.zeros(1), np.zeros(1), np.ones(1)
-    x, w = np.polynomial.legendre.leggauss(n_aperture)
-    radius = 0.5 * aperture_rad * (x + 1.0)
-    radial = 0.5 * aperture_rad * w * np.sin(radius)
-    n_chi = 2 * n_aperture
-    chi = 2.0 * np.pi * (np.arange(n_chi) + 0.5) / n_chi
-    r_grid, chi_grid = np.meshgrid(radius, chi, indexing="ij")
-    weight = np.repeat(radial[:, None], n_chi, axis=1) * (2.0 * np.pi / n_chi)
-    return r_grid.ravel(), chi_grid.ravel(), (weight / weight.sum()).ravel()
-
-
 def channeling_spectrum(
     solver: DensityMatrixSolver,
     thickness_ang: float,
@@ -898,7 +863,7 @@ def channeling_spectrum(
     ``include_capture`` (reported separately as ``capture_spectrum``).
     ``rho(z)`` is propagated by ``solver`` from the divergence-averaged entry
     state at constant energy, sampled every ``sample_ang`` and integrated by
-    the trapezoid rule; ``P`` is :func:`boosted_dipole_pattern` in the
+    the trapezoid rule; ``P`` is :func:`.dipole.boosted_dipole_pattern` in the
     electron frame (photon angle ``theta_e`` to the electron velocity) and
     ``F_m`` the complex Voigt mode profile of :meth:`EmissionLines.spectrum`:
     centres ``/ (1 - beta cos theta_e)``, half widths likewise, Gaussian
@@ -1000,7 +965,6 @@ def channeling_spectrum(
     theta, phi = np.broadcast_arrays(
         np.asarray(theta_rad, dtype=float), np.asarray(phi_rad, dtype=float)
     )
-    shape = theta.shape
     normal = np.asarray((0.0, 0.0, 1.0) if surface_normal is None else surface_normal, dtype=float)
     if normal.shape != (3,) or not np.all(np.isfinite(normal)) or np.linalg.norm(normal) == 0:
         raise ValueError("surface_normal must be a finite nonzero three-vector")
@@ -1028,67 +992,24 @@ def channeling_spectrum(
     if path_limits_ang is not None:
         history = history.censored(path_limits_ang)
     line_yield = history.integrate(history.rates)
-    spectrum = np.zeros(shape + (energies.size,))
-    capture = np.zeros_like(spectrum)
-    free_free = np.zeros_like(spectrum)
-    q_sum = np.zeros_like(spectrum)
-    u_sum = np.zeros_like(spectrum)
-    if lines.size and np.any(line_yield > 0.0):
-        if absorption and layers is None:
-            layers = [
-                (
-                    0.0,
-                    float(thickness_ang) * normal[2],
-                    _resolve_composition(solver.profile.crystal),
-                )
-            ]
-        gamma = lines.gamma
-        sigma_gamma_rel = float(energy_spread_eV) / M_E_EV / gamma
-        radius, chi, ap_weight = _direction_nodes(float(aperture_rad), n_aperture)
-        if divergence_y_rad > 0.0:
-            nodes, psi_weight = np.polynomial.hermite_e.hermegauss(n_divergence)
-            psi = divergence_y_rad * nodes
-            psi_weight = psi_weight / psi_weight.sum()
-        else:
-            psi, psi_weight = np.zeros(1), np.ones(1)
-        flat = [a.reshape(-1, energies.size) for a in (spectrum, capture, q_sum, u_sum, free_free)]
-        for d, (t0, p0) in enumerate(zip(theta.ravel(), phi.ravel(), strict=True)):
-            n0 = np.array([np.sin(t0) * np.cos(p0), np.sin(t0) * np.sin(p0), np.cos(t0)])
-            t1 = np.array([np.cos(t0) * np.cos(p0), np.cos(t0) * np.sin(p0), -np.sin(t0)])
-            t2 = np.array([-np.sin(p0), np.cos(p0), 0.0])
-            for r, c, wa in zip(radius, chi, ap_weight, strict=True):
-                n = np.cos(r) * n0 + np.sin(r) * (np.cos(c) * t1 + np.sin(c) * t2)
-                normal_cosine = float(n @ normal)
-                if absorption and abs(normal_cosine) < 1e-12:
-                    continue
-                for s, wp in zip(psi, psi_weight, strict=True):
-                    ye = n[1] * np.cos(s) - n[2] * np.sin(s)
-                    ze = n[1] * np.sin(s) + n[2] * np.cos(s)
-                    theta_e = float(np.arctan2(np.hypot(n[0], ye), ze))
-                    phi_e = float(np.arctan2(ye, n[0]))
-                    if absorption:
-                        centre = lines.delta_eV / float(_denominator(gamma, theta_e))
-                        e_grid = np.broadcast_to(centre[:, None], (lines.size, history.z_ang.size))
-                        tau = _stack_tau(
-                            layers, history.z_ang[None, :] * normal[2], normal_cosine, e_grid
-                        )
-                        attenuated = np.exp(-np.asarray(tau, dtype=float))
-                        yields = history.integrate(history.rates * attenuated.T)
-                    else:
-                        yields = line_yield
-                    weight = wa * wp * float(boosted_dipole_pattern(theta_e, phi_e, gamma))
-                    bound_part, capture_part, free_part = lines.kind_spectra(
-                        energies, yields, theta_e, sigma_gamma_rel
-                    )
-                    total = weight * (bound_part + capture_part + free_part)
-                    stokes = dipole_stokes(theta_e, phi_e, gamma)
-                    flat[0][d] += total
-                    flat[1][d] += weight * capture_part
-                    flat[2][d] += total * stokes[0]
-                    flat[3][d] += total * stokes[1]
-                    flat[4][d] += weight * free_part
-    with np.errstate(divide="ignore", invalid="ignore"):
-        stokes_out = np.stack([q_sum / spectrum, u_sum / spectrum], axis=-1)
+    spectrum, capture, free_free, stokes_out = detector_spectra(
+        solver,
+        lines,
+        history,
+        line_yield,
+        energies,
+        theta,
+        phi,
+        normal,
+        thickness_ang=thickness_ang,
+        absorption=absorption,
+        layers=layers,
+        energy_spread_eV=energy_spread_eV,
+        aperture_rad=aperture_rad,
+        divergence_y_rad=divergence_y_rad,
+        n_aperture=n_aperture,
+        n_divergence=n_divergence,
+    )
     return ChannelingSpectrum(
         photon_energy_eV=energies,
         theta_rad=theta,

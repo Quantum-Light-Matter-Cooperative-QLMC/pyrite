@@ -30,12 +30,23 @@ from types import MappingProxyType
 
 import numpy as np
 
+from .._util.kernel_backend import kernel_backend
 from ._cif import (
     crystals_crystal_to_crystal_info as crystals_crystal_to_crystal_info,
 )
 from ._cif import load_crystal_from_cif as load_crystal_from_cif
 from ._identity import reduce_indices
-from ._structure_factors import bonding_corrections
+from ._native_reflections import coupling_tables, group_reflections, reflection_families
+from ._native_reflections import reciprocal_g_vectors as reciprocal_g_vectors
+from ._structure_factors import (
+    _native_chi_inputs,
+    _native_crystal_math,
+    _native_debye_inputs,
+    _native_float,
+    _native_structure_factor,
+    _packed_bonding_table,
+    bonding_corrections,
+)
 from .atomic import (
     Z_TABLE,
     atomic_form_factor,
@@ -60,6 +71,38 @@ _EDGE_PRONE = {"P", "Si", "Fe", "Ge", "Mo", "Nb", "Se", "Te", "Ta", "Re", "Bi"}
 
 
 # ---- lattice geometry --------------------------------------------------------
+def _native_lattice_args(lattice):
+    system = lattice["system"]
+    axes = (
+        {
+            "cubic": "a",
+            "tetragonal": "ac",
+            "orthorhombic": "abc",
+            "hexagonal": "ac",
+            "general": "abc",
+        }.get(system)
+        if type(system) is str
+        else None
+    )
+    if axes is None:
+        return None
+    lengths = tuple(lattice[axis] if axis in axes else 0.0 for axis in "abc")
+    angles = (
+        tuple(lattice[angle] for angle in ("alpha", "beta", "gamma"))
+        if system == "general"
+        else (90.0, 90.0, 90.0)
+    )
+    # Other dtypes, singular cells and extreme lengths keep NumPy's promotion
+    # and exceptional arithmetic.
+    if all(
+        _native_float(x) and 0.0 < x < 1e100
+        for x, axis in zip(lengths, "abc", strict=True)
+        if axis in axes
+    ) and all(_native_float(x) and 0.0 < x < 180.0 for x in angles):
+        return system, lengths, angles
+    return None
+
+
 def _direct_lattice_vectors(lattice):
     """
     Direct lattice vectors (a1, a2, a3) [Angstrom] from a lattice dict:
@@ -70,6 +113,10 @@ def _direct_lattice_vectors(lattice):
         {"system": "general",     "a": a, "b": b, "c": c,
          "alpha": alpha, "beta": beta, "gamma": gamma}   # angles in DEGREES
     """
+    if _native_crystal_math() and (args := _native_lattice_args(lattice)) is not None:
+        from pyrite import _native
+
+        return tuple(np.asarray(row) for row in _native.materials_direct_lattice_vectors(*args))
     sysname = lattice["system"]
     if sysname == "cubic":
         a = lattice["a"]
@@ -116,6 +163,17 @@ def _direct_lattice_vectors(lattice):
 
 def _cross3(u, v):
     """Cross product for plain 3-vectors (much faster than np.cross)."""
+    # Other shapes or element dtypes use the original indexing and arithmetic.
+    if _native_crystal_math() and all(
+        type(vec) is np.ndarray
+        and vec.shape == (3,)
+        and vec.dtype == np.float64
+        and np.all(np.isfinite(vec))
+        for vec in (u, v)
+    ):
+        from pyrite import _native
+
+        return np.asarray(_native.materials_cross3(tuple(u), tuple(v)))
     return np.array(
         [
             u[1] * v[2] - u[2] * v[1],
@@ -131,11 +189,19 @@ _RECIP_BASIS_CACHE = {}
 def _reciprocal_basis(lattice):
     """Rows are b1, b2, b3 [1/Angstrom]; cached per lattice (hot path)."""
     key = tuple(sorted(lattice.items()))
+    args = _native_lattice_args(lattice) if _native_crystal_math("blas_dot") else None
+    if args is not None:
+        key = ("rust", key)
     B = _RECIP_BASIS_CACHE.get(key)
     if B is None:
-        a1, a2, a3 = _direct_lattice_vectors(lattice)
-        V = np.dot(a1, _cross3(a2, a3))
-        B = 2.0 * np.pi * np.array([_cross3(a2, a3), _cross3(a3, a1), _cross3(a1, a2)]) / V
+        if args is not None:
+            from pyrite import _native
+
+            B = np.asarray(_native.materials_reciprocal_basis(*args))
+        else:
+            a1, a2, a3 = _direct_lattice_vectors(lattice)
+            V = np.dot(a1, _cross3(a2, a3))
+            B = 2.0 * np.pi * np.array([_cross3(a2, a3), _cross3(a3, a1), _cross3(a1, a2)]) / V
         _RECIP_BASIS_CACHE[key] = B
     return B
 
@@ -157,7 +223,19 @@ def reciprocal_g_vector(hkl, lattice):
         Three-vector and scalar magnitude in inverse angstroms. The convention
         is ``|g| = 2*pi/d_hkl``.
     """
-    g_vec = np.asarray(hkl, dtype=float) @ _reciprocal_basis(lattice)
+    hkl = np.asarray(hkl, dtype=float)
+    # The binding accepts one finite triple; NumPy also supports batches.
+    if (
+        _native_crystal_math("blas_dot", "blas_gemv")
+        and hkl.shape == (3,)
+        and np.all(np.isfinite(hkl))
+        and (args := _native_lattice_args(lattice)) is not None
+    ):
+        from pyrite import _native
+
+        vector, magnitude = _native.materials_reciprocal_g_vector(tuple(hkl), *args)
+        return np.asarray(vector), np.float64(magnitude)
+    g_vec = hkl @ _reciprocal_basis(lattice)
     return g_vec, np.linalg.norm(g_vec)
 
 
@@ -267,6 +345,18 @@ def bonding_charge_correction(crystal, hkl):
         return 0.0 + 0.0j
     values = np.asarray(hkl, dtype=float)
     key = tuple(int(v) for v in np.rint(values))
+    # Keep Python's integer conversion and its errors for NaN/inf. The native
+    # lookup takes a triple and only int64 keys.
+    if (
+        kernel_backend() == "rust"
+        and values.shape == (3,)
+        and all(-(2**63) <= v < 2**63 for v in key)
+    ):
+        from pyrite import _native
+
+        return _native.materials_bonding_charge_correction(
+            tuple(values), *_packed_bonding_table(table)
+        )
     if not np.array_equal(values, key):
         return 0.0 + 0.0j
     return complex(table.get(key, 0.0))
@@ -277,12 +367,23 @@ CRYSTALS = load_crystals()
 
 # ---- kinematics -------------------------------------------------------------
 def beta_from_Ee(Ee_eV):
+    # Other dtypes and extreme or negative energies retain NumPy/Python
+    # promotion, overflow and division semantics.
+    if _native_crystal_math() and _native_float(Ee_eV) and 0 <= Ee_eV < 1e150:
+        from pyrite import _native
+
+        return np.float64(_native.materials_beta_from_Ee(Ee_eV))
     g = 1.0 + Ee_eV / M_E_EV
     return np.sqrt(1.0 - 1.0 / g**2)
 
 
 def g_mag(d_ang):
     """|g| = 2 pi / d  [1/Angstrom]."""
+    # Keep the reference's division behavior for zero and non-float64 inputs.
+    if kernel_backend() == "rust" and _native_float(d_ang) and abs(d_ang) >= 1e-300:
+        from pyrite import _native
+
+        return (np.float64 if type(d_ang) is np.float64 else float)(_native.materials_g_mag(d_ang))
     return 2.0 * np.pi / d_ang
 
 
@@ -294,6 +395,12 @@ def debye_waller(g_invang, B_ang2):
 
     Validation: structure-factor
     """
+    # The binding takes scalar float64 inputs. Arrays and other dtypes keep
+    # NumPy broadcasting and promotion.
+    if _native_crystal_math() and _native_debye_inputs(g_invang, B_ang2):
+        from pyrite import _native
+
+        return np.float64(_native.materials_debye_waller(g_invang, B_ang2))
     s = g_invang / (4.0 * np.pi)
     return np.exp(-B_ang2 * s**2)
 
@@ -361,10 +468,15 @@ def structure_factor(
     hkl = np.asarray(hkl, dtype=float)
     _, g = reciprocal_g_vector(hkl, info["lattice"])
     dwf = debye_waller(g, B_ang2)
+    basis = info["basis"]
+    factors = _basis_F(basis, g, photon_E_eV, use_henke)
+    if _native_crystal_math("blas_dot", "numpy_complex_mul") and type(bonding_charge) is bool:
+        correction = (lambda: bonding_charge_correction(crystal, hkl)) if bonding_charge else None
+        amplitude = _native_structure_factor(hkl, basis, factors, g, B_ang2, correction)
+        if amplitude is not None:
+            return amplitude, g
     S = 0.0 + 0.0j
-    for (_el, R), F in zip(
-        info["basis"], _basis_F(info["basis"], g, photon_E_eV, use_henke), strict=False
-    ):
+    for (_el, R), F in zip(basis, factors, strict=False):
         phase = np.exp(1j * 2.0 * np.pi * np.dot(hkl, R))
         S += F * phase * dwf
     if bonding_charge:
@@ -413,6 +525,12 @@ def chi_g(crystal, hkl, photon_E_eV, B_ang2=0.0, use_henke=False, *, bonding_cha
     S, _ = structure_factor(
         crystal, hkl, photon_E_eV, B_ang2, use_henke, bonding_charge=bonding_charge
     )
+    if _native_crystal_math() and _native_chi_inputs(S, photon_E_eV, CRYSTALS[crystal]["V_cell"]):
+        from pyrite import _native
+
+        amplitude = complex(S) if np.isscalar(S) else S
+        result = _native.materials_chi_g(amplitude, photon_E_eV, CRYSTALS[crystal]["V_cell"])
+        return np.complex128(result) if np.isscalar(photon_E_eV) else result
     lam = HC_EV_ANG / photon_E_eV  # wavelength [Angstrom]
     return -R_E_ANG * lam**2 / (np.pi * CRYSTALS[crystal]["V_cell"]) * S
 
@@ -651,13 +769,14 @@ def reflection_coupling_tables(
         if el not in dispersive and (use_henke or el in _EDGE_PRONE):
             fp, fpp = henke_dispersion(el, E_host)
             dispersive[el] = (xp.asarray(fp), xp.asarray(fpp))
+    tables = coupling_tables(info, hkl_list, E, B_ang2, dispersive, bonding_charge, xp)
+    if tables is not None:
+        return tables
     chi_scale = -R_E_ANG * (HC_EV_ANG / E) ** 2 / (np.pi * info["V_cell"])
     u_scale = 4.0 * np.pi * E2_EV_ANG / info["V_cell"] / M_E_EV
-    # Per-reflection scalars on the host, then whole-table array operations:
-    # a row-by-row fill issued several device operations per reflection, the
-    # dominant selection cost at tens of thousands of reflections (#1200).
-    # Every element sees the row fill's operations in the same order, so the
-    # tables are bit-identical to it.
+    # Per-reflection scalars on the host, then whole-table array operations.
+    # Each element follows the row fill's operation order, preserving its bits
+    # without issuing several device operations per reflection (#1200).
     n_hkl = len(hkl_list)
     dwf = np.empty(n_hkl)
     u_coef = np.empty(n_hkl)
@@ -945,7 +1064,7 @@ def _orientation_R(
 
 
 # ---- reflection ranking -----------------------------------------------------
-def _reflection_families(crystal, E_ref_eV, B_ang2, use_henke, g_max_invang):
+def _reflection_families(crystal, E_ref_eV, B_ang2, use_henke, g_max_invang, *, rounded_key=None):
     """Reflections with ``|g| <= g_max`` grouped as symmetry families.
 
     Members share ``(|g|, |S(g)| exp(-W) / g^2)`` to rounding, the
@@ -963,6 +1082,9 @@ def _reflection_families(crystal, E_ref_eV, B_ang2, use_henke, g_max_invang):
     Validation: reflection-yield-tolerance-selector
     """
     info = CRYSTALS[crystal]
+    args = (info, E_ref_eV, B_ang2, use_henke, g_max_invang)
+    if (fams := reflection_families(*args, rounded_key=rounded_key)) is not None:
+        return fams
     B = _reciprocal_basis(info["lattice"])
     if info.get("texture") == "fiber":
         axis = np.asarray(reduce_indices(info["texture_axis_hkl"]), dtype=float)
@@ -989,12 +1111,7 @@ def _reflection_families(crystal, E_ref_eV, B_ang2, use_henke, g_max_invang):
         S += F_el[el] * np.exp(2j * np.pi * (hkl @ R_frac)) * dwf
     metric = np.abs(S) / g_mag**2
 
-    # group symmetry mates: identical (|g|, metric) to rounding
-    fams = {}
-    for i in range(hkl.shape[0]):
-        key = (round(float(g_mag[i]), 6), round(float(metric[i]), 9))
-        fams.setdefault(key, []).append(tuple(int(x) for x in hkl[i]))
-    return fams
+    return group_reflections(hkl, g_mag, metric)
 
 
 def dominant_reflections(

@@ -19,6 +19,7 @@ import numpy as np
 from numba import njit
 
 from .._planar_geometry import PixelGrid, PlanarPose, planar_rays
+from .._util.kernel_backend import kernel_backend
 from ..materials.crystal import _orientation_R as _crystal_orientation_R
 from ..materials.crystal import _rotation_between
 
@@ -184,6 +185,31 @@ def first_prism_exit(
             width_numba = width_ang
             height_numba = height_ang
 
+        # The binding requires float64 triples. Numba also handles other
+        # dtypes (and returns distances in the origin dtype).
+        if (
+            kernel_backend() == "rust"
+            and r.dtype == d.dtype == np.float64
+            and r.ndim == 2
+            and r.shape[1] == 3
+            and d.shape == r.shape
+            and all(
+                type(z) in (float, np.float64, np.int64)
+                or (type(z) is int and -(2**63) <= z < 2**64)
+                for z in (z_min_ang, z_max_ang)
+            )
+        ):
+            from pyrite import _native
+
+            return _native.geometry_first_prism_exit(
+                np.require(r, requirements=["C", "A"]),
+                np.require(d, requirements=["C", "A"]),
+                z_min_ang,
+                z_max_ang,
+                finite_xy,
+                width_numba,
+                height_numba,
+            )
         return _first_prism_exit_numba(
             r,
             d,

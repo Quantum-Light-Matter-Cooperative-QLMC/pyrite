@@ -21,6 +21,7 @@ from scipy.interpolate import PPoly, make_interp_spline
 
 from ...materials.atomic import Z_TABLE
 from ...materials.crystal import CRYSTALS, HBARC_EV_ANG, HC_EV_ANG, R_E_ANG
+from . import _native_dispersion
 
 
 def _outward(lo: float, hi: float, scale: float = 0.0) -> tuple[float, float]:
@@ -152,6 +153,7 @@ class CoherentDispersionLaw:
             np.asarray([self.start, self.stop, self.prefactor, use_henke], dtype=float).tobytes()
         )
         breaks = [self.start, self.stop]
+        use_native = use_henke and _native_dispersion.enabled()
         populations = Counter(element for element, _position in info["basis"])
         for element, count in populations.items():
             digest.update(f"{element}:{count}:{Z_TABLE[element]}".encode())
@@ -189,17 +191,18 @@ class CoherentDispersionLaw:
                 raise ValueError(f"invalid Chantler interpolation data for {element}")
             for array in (energies, anomalous, imaginary):
                 digest.update(array.tobytes())
-            spline = PPoly.from_spline(make_interp_spline(energies, anomalous, k=3))
             # Add Z to the cubic's constant coefficients; it is not part of
             # either derivative. This is chi_0's forward-factor convention.
-            spline.c[-1] += Z_TABLE[element]
-            self.atoms.append(
-                _AtomLaw(
-                    count, (spline, spline.derivative(), spline.derivative(2)), energies, imaginary
-                )
-            )
+            if use_native:
+                polynomials = _native_dispersion.build(energies, anomalous, Z_TABLE[element])
+            else:
+                spline = PPoly.from_spline(make_interp_spline(energies, anomalous, k=3))
+                spline.c[-1] += Z_TABLE[element]
+                polynomials = (spline, spline.derivative(), spline.derivative(2))
+            self.atoms.append(_AtomLaw(count, polynomials, energies, imaginary))
             breaks.extend(energies[(energies > self.start) & (energies < self.stop)])
-            breaks.extend(spline.x[(spline.x > self.start) & (spline.x < self.stop)])
+            knots = polynomials[0].x
+            breaks.extend(knots[(knots > self.start) & (knots < self.stop)])
         self.breaks = np.unique(breaks)
         self.fingerprint = digest.hexdigest()
 
@@ -209,8 +212,14 @@ class CoherentDispersionLaw:
         if np.any(~np.isfinite(energy)) or np.any((energy < self.start) | (energy > self.stop)):
             raise ValueError("dispersion evaluation must remain inside its certified full axis")
         forward = np.full(energy.shape, complex(self.forward_constant))
+        use_native = bool(self.atoms) and _native_dispersion.enabled()
         for atom in self.atoms:
-            forward += atom.count * (atom.f1[0](energy) + 1j * atom.imaginary(energy))
+            f1 = (
+                _native_dispersion.evaluate(atom.f1[0], energy)
+                if use_native
+                else atom.f1[0](energy)
+            )
+            forward += atom.count * (f1 + 1j * atom.imaginary(energy))
         chi = -self.prefactor * forward / energy**2
         return (1.0 - np.sqrt(1.0 + chi).real) * energy / HBARC_EV_ANG
 

@@ -32,10 +32,12 @@ Validation: node-support-window-tail
 """
 
 import numpy as np
-from numba import njit, prange
+from numba import get_num_threads, njit, prange
 
 from ...._math_mode import active_math_mode, mode_njit
+from ...._util.kernel_backend import native_rounding_verified
 from ....materials.crystal import HBARC_EV_ANG
+from ...transport._kernel_backend import kernel_backend
 from ._vector_sin import VECTOR_SIN_LIMIT, sinc2_fast, vector_sin
 
 #: Default window parameter: exact within ``|v| <= x_c`` of each flight.
@@ -222,6 +224,38 @@ def _radius(tail, reach):
     return np.minimum(np.ceil(reach / tail.step), 2.0**52).astype(np.int64)
 
 
+def _native_window_plan(tail, E_r, a):
+    """The bit-exact ``spectrum_host_window_plan`` twin of :func:`row_window_plan`.
+
+    ``None`` (keep the NumPy plan) unless the backend is ``rust`` and the lines
+    are 1-D float64 NumPy arrays of one length. NumPy's ``raise`` error state
+    also keeps the reference, whose NaN casts would raise there.
+    """
+    if (
+        kernel_backend() != "rust"
+        or type(E_r) is not np.ndarray
+        or type(a) is not np.ndarray
+        or E_r.ndim != 1
+        or a.shape != E_r.shape
+        or "raise" in np.geterr().values()
+    ):
+        return None
+    from pyrite import _native
+
+    return _native.spectrum_host_window_plan(
+        np.ascontiguousarray(E_r),
+        np.ascontiguousarray(a),
+        float(tail.E0),
+        float(tail.step),
+        float(tail.x_c),
+        int(tail.n),
+        int(tail.pad),
+        int(tail.length),
+        bool(tail.resolved_only),
+        threads=get_num_threads(),
+    )
+
+
 def row_window_plan(tail, E_r, a_width):
     """Per-line ``(node, lo, hi, mode, mu2, mu3, mu4)`` of the ``sinc^2`` route.
 
@@ -229,6 +263,8 @@ def row_window_plan(tail, E_r, a_width):
     """
     E_r = np.asarray(E_r, dtype=np.float64)
     a = np.asarray(a_width, dtype=np.float64)
+    if (native := _native_window_plan(tail, E_r, a)) is not None:
+        return native
     node = np.rint((E_r - tail.E0) / tail.step).astype(np.int64)
     eps = E_r - (tail.E0 + node * tail.step)
     R = _radius(tail, np.abs(eps) + tail.x_c / a)
@@ -399,7 +435,15 @@ def _endpoint_clusters(fl2, slope, psi_n, e, gammas, kappa, lam, e_span, dom_spa
     order = np.lexsort((slope, fl2))
     fl2, slope, e = fl2[order], slope[order], e[order]
     kappa, lam = kappa[order], lam[order]
-    heads = _cluster_heads(fl2, kappa, lam, e_span, dom_span)
+    cluster_heads = _cluster_heads
+    if kernel_backend() == "rust":
+        from pyrite import _native
+
+        # The native binding takes one span per endpoint row; the Numba kernel
+        # indexes the per-flight spans by ``flight`` itself, so gather them.
+        heads = _native.spectrum_cluster_heads(fl2, kappa, lam, e_span[fl2], dom_span[fl2])
+    else:
+        heads = cluster_heads(fl2, kappa, lam, e_span, dom_span)
     counts = np.diff(np.r_[heads, fl2.size])
     representative = np.repeat(heads, counts)
     phase_drift = (
@@ -591,6 +635,24 @@ def _window_reducer():
     return _sincsq_window_reduce
 
 
+def _routed_window_reducer():
+    """The window reducer for the active math mode and kernel backend.
+
+    Under ``rust`` this is the ``pyrite._native`` twin of
+    :func:`_window_reducer` -- the fast-math twin included; the default
+    backend keeps :func:`_window_reducer` unchanged.
+    """
+    if kernel_backend() != "rust" or (
+        active_math_mode() == "fast" and not native_rounding_verified("numba_fastmath")
+    ):
+        return _window_reducer()
+    from pyrite import _native
+
+    if active_math_mode() == "fast":
+        return _native.spectrum_sincsq_window_reduce_fast
+    return _native.spectrum_sincsq_window_reduce
+
+
 def accumulate_sincsq_windowed(E_r, a_width, weights, E_grid, targets, tail, target_ids):
     """Windowed :func:`._cpu_reduce.accumulate_sincsq` plus tail deposits.
 
@@ -612,7 +674,29 @@ def accumulate_sincsq_windowed(E_r, a_width, weights, E_grid, targets, tail, tar
     out = np.zeros((bounds.size - 1, w.shape[0], tail.n))
     E_grid = np.ascontiguousarray(E_grid, dtype=np.float64)
     mu = np.ascontiguousarray(np.stack((mu2, mu3, mu4)))
-    _window_reducer()(E_r, a_width, w, E_grid, node, lo, hi, mode, mu, tail.step, bounds, out)
+    reducer = _routed_window_reducer()
+    if kernel_backend() == "rust" and (
+        active_math_mode() != "fast" or native_rounding_verified("numba_fastmath")
+    ):
+        # The rayon pool gets Numba's thread count, matching the ``prange``
+        # width of the Numba kernel.
+        reducer(
+            E_r,
+            a_width,
+            w,
+            E_grid,
+            node,
+            lo,
+            hi,
+            mode,
+            mu,
+            tail.step,
+            bounds,
+            out,
+            threads=get_num_threads(),
+        )
+    else:
+        reducer(E_r, a_width, w, E_grid, node, lo, hi, mode, mu, tail.step, bounds, out)
     total = out.sum(0)
     keep = mode != _MODE_DIRECT
     for t, (tgt, slot) in enumerate(zip(targets, target_ids, strict=True)):
@@ -705,10 +789,20 @@ def accumulate_grouped_windowed(lines, d, g_phase, L_esc, coefs, starts, grids, 
     bounds = _chunk_bounds(work.astype(np.float64))
     acc = np.zeros((bounds.size - 1, tail.n))
     mom = np.ascontiguousarray(np.stack((m2, m3, m4)))
-    _grouped_window_reduce(
-        *f64, cstack, starts, *grid64, float(FORMATION_SERIES_W2),
-        node, lo, hi, mode, mom, tail.step, bounds, acc,
-    )  # fmt: skip
+    if kernel_backend() == "rust":
+        from pyrite import _native
+
+        # The rayon pool gets Numba's thread count, matching the ``prange``
+        # width of the Numba kernel.
+        _native.spectrum_grouped_window_reduce(
+            *f64, cstack, starts, *grid64, float(FORMATION_SERIES_W2),
+            node, lo, hi, mode, mom, tail.step, bounds, acc, threads=get_num_threads(),
+        )  # fmt: skip
+    else:
+        _grouped_window_reduce(
+            *f64, cstack, starts, *grid64, float(FORMATION_SERIES_W2),
+            node, lo, hi, mode, mom, tail.step, bounds, acc,
+        )  # fmt: skip
     out += acc.sum(0) * weight
     keep = mode != _MODE_DIRECT
     tail.deposit(0, node[keep], m2[keep] * weight, m3[keep] * weight, m4[keep] * weight)

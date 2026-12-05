@@ -31,9 +31,10 @@ Validation: bremslib-angular-model, segment-escape-average, dielectric-suppressi
 """
 
 import numpy as np
-from numba import njit, prange
+from numba import get_num_threads, njit, prange
 
 from ..._backend import REAL, xp
+from ..transport._kernel_backend import kernel_backend
 
 #: Rows per tile: their node values stay cache-resident while every thread
 #: sweeps its photon bins over them.
@@ -227,6 +228,11 @@ def accumulate_bremslib_fused(
     E = _f64(E_grid)
     if n_rows == 0 or E.size == 0 or not staged_tables:
         return
+    rust = kernel_backend() == "rust"
+    native = None
+    if rust:
+        from pyrite import _native as native
+
     mu = _f64(np.reshape(layer_mu, (-1, E.size)))
     table = (
         _f64([staged.nominal_reduced_energy for staged in staged_tables]),
@@ -243,12 +249,26 @@ def accumulate_bremslib_fused(
         weight = _f64([w[block] for w in row_weights])
         if q is not None:
             partial = _f64(out[block])
-            _band_rows(rows, weight, q, E, mu, table, partial)
+            if rust:
+                # The rayon pool gets Numba's thread count, matching the
+                # ``prange`` width of the Numba kernel.
+                native.spectrum_brem_band_rows(
+                    rows, weight, q, E, mu, table, partial, threads=get_num_threads()
+                )
+            else:
+                _band_rows(rows, weight, q, E, mu, table, partial)
             out[block] = partial
             continue
         for tile in range(0, weight.shape[1], _ROW_TILE):
             stop = min(tile + _ROW_TILE, weight.shape[1])
-            _spectrum_tile(rows, weight, tile, stop, E, mu, table, out)
+            if rust:
+                # The rayon pool gets Numba's thread count, matching the
+                # ``prange`` width of the Numba kernel.
+                native.spectrum_brem_spectrum_tile(
+                    rows, weight, tile, stop, E, mu, table, out, threads=get_num_threads()
+                )
+            else:
+                _spectrum_tile(rows, weight, tile, stop, E, mu, table, out)
 
 
 def score_covered_bremslib(

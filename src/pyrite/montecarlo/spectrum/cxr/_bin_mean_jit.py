@@ -22,8 +22,9 @@ Validation: sinc-bin-far-envelope
 """
 
 import numpy as np
-from numba import njit, prange
+from numba import get_num_threads, njit, prange
 
+from ...transport._kernel_backend import kernel_backend
 from ._sine_integral import SI_RATIONAL_COEFFICIENTS
 
 _PI = np.pi
@@ -201,7 +202,30 @@ def host_near_far_edges_reduce(E_res, a_width, weight, edges, inv_width=None, *,
     e_head = E.astype(f32)
     e_carry = (E - e_head.astype(np.float64)).astype(f32)
     scale32 = a.astype(f32) * _INV_PI_F32
-    _near_far_bins(
-        E, a, w, e_head, e_carry, scale32, edges, head, carry, inv_width, f32(widths), out
-    )
+    if kernel_backend() == "rust":
+        from pyrite import _native
+
+        # The native twin takes ``limit`` as float64 and casts it to float32
+        # itself, exactly the ``f32(widths)`` the Numba kernel receives. The
+        # ``prange`` loop runs on a rayon pool of Numba's thread count, so the
+        # Rust kernel uses exactly the parallel width Numba would.
+        _native.spectrum_near_far_bins(
+            E,
+            a,
+            w,
+            e_head,
+            e_carry,
+            scale32,
+            edges,
+            head,
+            carry,
+            inv_width,
+            float(widths),
+            out,
+            threads=get_num_threads(),
+        )
+    else:
+        _near_far_bins(
+            E, a, w, e_head, e_carry, scale32, edges, head, carry, inv_width, f32(widths), out
+        )
     return out

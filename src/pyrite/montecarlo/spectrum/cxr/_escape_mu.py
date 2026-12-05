@@ -29,6 +29,7 @@ from typing import Any
 import numpy as np
 
 from ...._backend import REAL, xp
+from ...._util.kernel_backend import kernel_backend
 from ....materials.atomic import Z_TABLE
 from ....materials.photon_cross_sections import (
     EPDL_E_MAX_EV,
@@ -49,11 +50,45 @@ class ExactMuTable:
     def __call__(self, energy_eV):
         """``mu`` at ``energy_eV`` (any shape), as ``REAL`` on the table's device."""
         E = energy_eV.astype(np.float64)
+        native = _native_exact_mu(self, E)
+        if native is not None:
+            return native
         j = xp.clip(xp.searchsorted(self.knots, E, side="right") - 1, 0, self.knots.size - 1)
         mu = self.value[j] + (E - self.knots[j]) * self.slope[j]
         mu = xp.where(E < self.knots[0], 0.0, mu)
         mu = xp.where((E >= EPDL_E_MIN_EV) & (E <= EPDL_E_MAX_EV), mu, np.nan)
         return mu.astype(REAL)
+
+
+def _native_exact_mu(table, E):
+    """The bit-exact ``spectrum_host_exact_mu`` twin of :meth:`ExactMuTable.__call__`.
+
+    ``None`` (keep the array code) unless the backend is ``rust``, ``REAL`` is
+    float64, and the table and ``E`` are host NumPy float64 arrays with at
+    least two knots.
+    """
+    columns = (table.knots, table.value, table.slope)
+    if not (
+        kernel_backend() == "rust"
+        and np.dtype(REAL) == np.float64
+        and type(E) is np.ndarray
+        and all(type(a) is np.ndarray and a.dtype == np.float64 and a.ndim == 1 for a in columns)
+        and table.knots.size >= 2
+        and table.value.size == table.slope.size == table.knots.size
+    ):
+        return None
+    from numba import get_num_threads
+
+    from pyrite import _native
+
+    mu = _native.spectrum_host_exact_mu(
+        *(np.ascontiguousarray(a) for a in columns),
+        np.ascontiguousarray(E).reshape(-1),
+        float(EPDL_E_MIN_EV),
+        float(EPDL_E_MAX_EV),
+        threads=get_num_threads(),
+    )
+    return mu.reshape(E.shape)
 
 
 def exact_mu_table(composition):

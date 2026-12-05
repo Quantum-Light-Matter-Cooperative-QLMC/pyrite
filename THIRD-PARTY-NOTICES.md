@@ -353,12 +353,566 @@ require derived or adapted material to be marked as such.
   attributed to their original authors; no license to the source articles or
   compilation is asserted here.
 
-## Cephes sine-integral auxiliary fits (SciPy xsf)
+## NumPy (Rust random number generators and scalar math)
 
-The coefficients in `src/pyrite/montecarlo/spectrum/cxr/_sine_integral.py`
-are adapted from [SciPy xsf `sici.h`](https://github.com/scipy/xsf/blob/55c14c958e42b7457071978f5b8ab8097174c172/include/xsf/cephes/sici.h).
-Original Cephes copyright 1984, 1987, 1989 by Stephen L. Moshier.
-The adaptation retains the following [SciPy xsf license](https://github.com/scipy/xsf/blob/55c14c958e42b7457071978f5b8ab8097174c172/LICENSE):
+- **License**: BSD-3-Clause.
+- **Source**: [NumPy 2.5.5 random module](https://github.com/numpy/numpy/tree/v2.5.5/numpy/random)
+  [`compiled_base.c`](https://github.com/numpy/numpy/blob/v2.5.5/numpy/_core/src/multiarray/compiled_base.c)
+  and [`scalarmath.c.src`](https://github.com/numpy/numpy/blob/v2.5.5/numpy/_core/src/umath/scalarmath.c.src).
+- **Use**: `crates/pyrite-rng/src/` adapts `SeedSequence`, the PCG64 and
+  Philox wrappers and streams, and `Generator` distributions and choice.
+  `crates/pyrite-materials/src/chantler.rs` adapts `arr_interp` (`np.interp`
+  with its default end values).
+  `crates/pyrite-reference/src/lib.rs` reproduces NumPy's libm scalar power
+  at the endpoints of the not-a-knot CubicSpline system.
+
+NumPy's distribution license is reproduced below.
+
+```text
+Copyright (c) 2005-2025, NumPy Developers.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+    * Redistributions of source code must retain the above copyright
+       notice, this list of conditions and the following disclaimer.
+
+    * Redistributions in binary form must reproduce the above
+       copyright notice, this list of conditions and the following
+       disclaimer in the documentation and/or other materials provided
+       with the distribution.
+
+    * Neither the name of the NumPy Developers nor the names of any
+       contributors may be used to endorse or promote products derived
+       from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+NumPy random module BSD-3-Clause option.
+
+```text
+Copyright (c) 2019 Kevin Sheppard. All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+
+1. Redistributions of source code must retain the above copyright notice,
+   this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above copyright notice,
+   this list of conditions and the following disclaimer in the documentation
+   and/or other materials provided with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its contributors
+   may be used to endorse or promote products derived from this software
+   without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT HOLDER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR
+CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF
+SUBSTITUTE GOODS OR SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS
+INTERRUPTION) HOWEVER CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN
+CONTRACT, STRICT LIABILITY, OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE)
+ARISING IN ANY WAY OUT OF THE USE OF THIS SOFTWARE, EVEN IF ADVISED OF
+THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+NumPy's distribution kernels also carry the following notices.
+
+```text
+Copyright (c) 2005-2017, NumPy Developers.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+* Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above
+   copyright notice, this list of conditions and the following
+   disclaimer in the documentation and/or other materials provided
+   with the distribution.
+
+* Neither the name of the NumPy Developers nor the names of any
+   contributors may be used to endorse or promote products derived
+   from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+```text
+The ziggurat methods were derived from Julia.
+
+Copyright (c) 2009-2019: Jeff Bezanson, Stefan Karpinski, Viral B. Shah,
+and other contributors:
+
+https://github.com/JuliaLang/julia/contributors
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+Philox was originally written at D. E. Shaw Research.
+
+```text
+Copyright 2010-2012, D. E. Shaw Research.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+* Redistributions of source code must retain the above copyright
+  notice, this list of conditions, and the following disclaimer.
+
+* Redistributions in binary form must reproduce the above copyright
+  notice, this list of conditions, and the following disclaimer in the
+  documentation and/or other materials provided with the distribution.
+
+* Neither the name of D. E. Shaw Research nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## SciPy (Rust root solver, special functions, matrix exponential, splines and peak finding)
+
+- **License**: BSD-3-Clause.
+- **Source**: [SciPy 1.18.1](https://github.com/scipy/scipy/tree/v1.18.1),
+  including [Brent's implementation](https://github.com/scipy/scipy/blob/v1.18.1/scipy/optimize/Zeros/brentq.c)
+  and [bounded Brent minimization](https://github.com/scipy/scipy/blob/v1.18.1/scipy/optimize/_optimize.py)
+  and the [matrix exponential wrapper](https://github.com/scipy/scipy/blob/v1.18.1/scipy/linalg/_matfuncs.py)
+  and [complex implementation](https://github.com/scipy/scipy/blob/v1.18.1/scipy/linalg/src/_matfuncs_expm.c),
+  the [FITPACK C translation](https://github.com/scipy/scipy/blob/v1.18.1/scipy/interpolate/src/dfitpack.c),
+  and the interpolation sources
+  [`_bsplines.py`](https://github.com/scipy/scipy/blob/v1.18.1/scipy/interpolate/_bsplines.py),
+  [`_cubic.py`](https://github.com/scipy/scipy/blob/v1.18.1/scipy/interpolate/_cubic.py),
+  [`__fitpack.cc`](https://github.com/scipy/scipy/blob/v1.18.1/scipy/interpolate/src/__fitpack.cc),
+  [`__fitpack.h`](https://github.com/scipy/scipy/blob/v1.18.1/scipy/interpolate/src/__fitpack.h),
+  [`_interpolate.py`](https://github.com/scipy/scipy/blob/v1.18.1/scipy/interpolate/_interpolate.py),
+  [`_ppoly.pyx`](https://github.com/scipy/scipy/blob/v1.18.1/scipy/interpolate/_ppoly.pyx)
+  and [`_poly_common.pxi`](https://github.com/scipy/scipy/blob/v1.18.1/scipy/interpolate/_poly_common.pxi),
+  with solver dispatch from
+  [`_basic.py`](https://github.com/scipy/scipy/blob/v1.18.1/scipy/linalg/_basic.py)
+  and [`_linalg_solve.hh`](https://github.com/scipy/scipy/blob/v1.18.1/scipy/linalg/src/_linalg_solve.hh),
+  and peak finding from
+  [`_peak_finding.py`](https://github.com/scipy/scipy/blob/v1.18.1/scipy/signal/_peak_finding.py)
+  and [`_peak_finding_utils.pyx`](https://github.com/scipy/scipy/blob/v1.18.1/scipy/signal/_peak_finding_utils.pyx).
+- **Use**: `crates/pyrite-materials/src/chantler.rs` adapts FITPACK's
+  `curfit`/`fpcurf` (interpolating `s = 0` path), `fpbspl`, `fpgivs`,
+  `fprota`, `fpback` and `splev`.
+  `crates/pyrite-materials/src/spline.rs` adapts not-a-knot construction,
+  Dierckx collocation, FITPACK `splder` and the scalar power-basis conversion,
+  derivative and evaluation paths of `PPoly`.
+  `crates/pyrite-materials/src/spline/reduced_energy.rs` adapts the not-a-knot
+  `CubicSpline` derivative systems and Hermite coefficients, cubic
+  `BSpline` evaluation, and weighted Dierckx `data_matrix`, `qr_reduce`
+  and `fpback`.
+  `crates/pyrite-special/src/roots.rs` adapts `brentq` and its
+  argument and error handling. `crates/pyrite-special/src/minimize.rs` adapts
+  the bounded Brent iteration in `_minimize_scalar_bounded`, also used by
+  `fminbound`. SciPy's xsf dependency redistributes the
+  Cephes routines used by `crates/pyrite-special/src/cephes.rs` and
+  `crates/pyrite-special/src/sici.rs` and `crates/pyrite-special/src/spence.rs`.
+  `crates/pyrite-quantum/src/expm.rs` adapts the complex-double Padé order
+  selection, evaluation and scaling and squaring from SciPy; its
+  large-matrix one-norm estimator is listed under Reference LAPACK below.
+  `crates/pyrite-core/src/peaks.rs` adapts local maxima with plateaus,
+  the height, prominence and width conditions, unrestricted prominence
+  searches, and half-prominence width interpolation.
+
+SciPy's distribution license is reproduced below.
+
+```text
+Copyright (c) 2001-2002 Enthought, Inc. 2003, SciPy Developers.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions
+are met:
+
+1. Redistributions of source code must retain the above copyright
+   notice, this list of conditions and the following disclaimer.
+
+2. Redistributions in binary form must reproduce the above
+   copyright notice, this list of conditions and the following
+   disclaimer in the documentation and/or other materials provided
+   with the distribution.
+
+3. Neither the name of the copyright holder nor the names of its
+   contributors may be used to endorse or promote products derived
+   from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+Cephes BSD-3-Clause notice from the [xsf bundled licenses](https://github.com/scipy/xsf/blob/f7b85f505a94fd398024478d2e747b01dd2d7a6d/LICENSES_bundled.txt).
+
+```text
+Distributed under 3-clause BSD license with permission from the author,
+see https://lists.debian.org/debian-legal/2004/12/msg00295.html
+
+Cephes Math Library Release 2.8:  June, 2000
+Copyright 1984, 1995, 2000 by Stephen L. Moshier
+
+This software is derived from the Cephes Math Library and is
+incorporated herein by permission of the author.
+
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are met:
+    * Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+    * Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in the
+      documentation and/or other materials provided with the distribution.
+    * Neither the name of the <organization> nor the
+      names of its contributors may be used to endorse or promote products
+      derived from this software without specific prior written permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS" AND
+ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE IMPLIED
+WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE ARE
+DISCLAIMED. IN NO EVENT SHALL <COPYRIGHT HOLDER> BE LIABLE FOR ANY
+DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES;
+LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND
+ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE OF THIS
+SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+Additional notice from SciPy's `_optimize.py`.
+
+```text
+optimize.py module by Travis E. Oliphant
+
+You may copy and use this module as you see fit with no
+guarantee implied provided you keep this notice in all copies.
+```
+
+## Reference LAPACK (Rust one-norm estimator and spline solvers)
+
+- **License**: modified BSD (Reference LAPACK's license).
+- **Source**: [Reference LAPACK 3.12.1 `zlacn2.f`](https://github.com/Reference-LAPACK/lapack/blob/v3.12.1/SRC/zlacn2.f).
+- **Use**: `crates/pyrite-quantum/src/expm.rs` adapts ZLACN2, the one-norm
+  estimator behind SciPy's large-matrix Padé order selection.
+  `crates/pyrite-materials/src/spline.rs` adapts the unblocked factorization
+  and single-right-hand-side solve from
+  [`dgbtf2.f`](https://github.com/Reference-LAPACK/lapack/blob/v3.12.0/SRC/dgbtf2.f)
+  and [`dgbtrs.f`](https://github.com/Reference-LAPACK/lapack/blob/v3.12.0/SRC/dgbtrs.f),
+  as called by [`dgbsv.f`](https://github.com/Reference-LAPACK/lapack/blob/v3.12.0/SRC/dgbsv.f)
+  and [`dgbtrf.f`](https://github.com/Reference-LAPACK/lapack/blob/v3.12.0/SRC/dgbtrf.f)
+  at cubic spline bandwidth.
+  `crates/pyrite-materials/src/spline/reduced_energy.rs` adapts the
+  single-right-hand-side tridiagonal solve
+  [`dgtsv.f`](https://github.com/Reference-LAPACK/lapack/blob/v3.12.1/SRC/dgtsv.f)
+  and the scaled Givens rotation
+  [`dlartg.f90`](https://github.com/Reference-LAPACK/lapack/blob/v3.12.1/SRC/dlartg.f90).
+  The dense three-node special cases use the
+  [`dgesv.f`](https://github.com/Reference-LAPACK/lapack/blob/v3.12.1/SRC/dgesv.f)
+  factorization and solve sequence and
+  [`dpotrs.f`](https://github.com/Reference-LAPACK/lapack/blob/v3.12.1/SRC/dpotrs.f)
+  for the symmetric system.
+
+Reference LAPACK's license is reproduced below.
+
+```text
+Copyright (c) 1992-2023 The University of Tennessee and The University
+                        of Tennessee Research Foundation.  All rights
+                        reserved.
+Copyright (c) 2000-2023 The University of California Berkeley. All
+                        rights reserved.
+Copyright (c) 2006-2023 The University of Colorado Denver.  All rights
+                        reserved.
+
+$COPYRIGHT$
+
+Additional copyrights may follow
+
+$HEADER$
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+- Redistributions of source code must retain the above copyright
+  notice, this list of conditions and the following disclaimer.
+
+- Redistributions in binary form must reproduce the above copyright
+  notice, this list of conditions and the following disclaimer listed
+  in this license in the documentation and/or other materials
+  provided with the distribution.
+
+- Neither the name of the copyright holders nor the names of its
+  contributors may be used to endorse or promote products derived from
+  this software without specific prior written permission.
+
+The copyright holders provide no reassurances that the source code
+provided does not infringe any patent, copyright, or any other
+intellectual property rights of third parties.  The copyright holders
+disclaim any liability to any recipient for claims brought against
+recipient by any third party for infringement of that parties
+intellectual property rights.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+"AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## OpenBLAS (Rust spline band and dense solvers)
+
+- **License**: BSD-3-Clause (project and AArch64 DAXPY), BSD-2-Clause
+  (DGER, DTBSV and the small dense solve drivers).
+- **Source**: [OpenBLAS 0.3.34](https://github.com/OpenMathLib/OpenBLAS/tree/v0.3.34),
+  [`ger.c`](https://github.com/OpenMathLib/OpenBLAS/blob/v0.3.34/kernel/generic/ger.c),
+  [`tbsv_U.c`](https://github.com/OpenMathLib/OpenBLAS/blob/v0.3.34/driver/level2/tbsv_U.c)
+  and [`axpy.S`](https://github.com/OpenMathLib/OpenBLAS/blob/v0.3.34/kernel/arm64/axpy.S).
+  The small dense paths use
+  [`getrf_single.c`](https://github.com/OpenMathLib/OpenBLAS/blob/v0.3.34/lapack/getrf/getrf_single.c),
+  [`getf2_k.c`](https://github.com/OpenMathLib/OpenBLAS/blob/v0.3.34/lapack/getf2/getf2_k.c),
+  [`getrs_single.c`](https://github.com/OpenMathLib/OpenBLAS/blob/v0.3.34/lapack/getrs/getrs_single.c)
+  (built as `getrs_N_single`),
+  [`trsv_L.c`](https://github.com/OpenMathLib/OpenBLAS/blob/v0.3.34/driver/level2/trsv_L.c),
+  [`trsv_U.c`](https://github.com/OpenMathLib/OpenBLAS/blob/v0.3.34/driver/level2/trsv_U.c),
+  [`potf2_U.c`](https://github.com/OpenMathLib/OpenBLAS/blob/v0.3.34/lapack/potf2/potf2_U.c)
+  and [`trsm_L.c`](https://github.com/OpenMathLib/OpenBLAS/blob/v0.3.34/driver/level3/trsm_L.c).
+- **Use**: `crates/pyrite-materials/src/spline.rs` adapts the column updates
+  in DGER, the upper non-transposed DTBSV solve and their short DAXPY updates.
+  `crates/pyrite-materials/src/spline/reduced_energy.rs` adapts the left-looking
+  GETF2 column updates, the single-RHS triangular solves and the fixed
+  three-node upper Cholesky factorization and solve.
+
+```text
+Copyright (c) 2011-2014, The OpenBLAS Project
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+
+   1. Redistributions of source code must retain the above copyright
+      notice, this list of conditions and the following disclaimer.
+
+   2. Redistributions in binary form must reproduce the above copyright
+      notice, this list of conditions and the following disclaimer in
+      the documentation and/or other materials provided with the
+      distribution.
+   3. Neither the name of the OpenBLAS project nor the names of
+      its contributors may be used to endorse or promote products
+      derived from this software without specific prior written
+      permission.
+
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT OWNER OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+```text
+Copyright 2009, 2010 The University of Texas at Austin.
+All rights reserved.
+
+Redistribution and use in source and binary forms, with or
+without modification, are permitted provided that the following
+conditions are met:
+
+1. Redistributions of source code must retain the above
+copyright notice, this list of conditions and the following
+disclaimer.
+
+2. Redistributions in binary form must reproduce the above
+copyright notice, this list of conditions and the following
+disclaimer in the documentation and/or other materials
+provided with the distribution.
+
+THIS  SOFTWARE IS PROVIDED  BY THE  UNIVERSITY OF  TEXAS AT
+AUSTIN  ``AS IS''  AND ANY  EXPRESS OR  IMPLIED WARRANTIES,
+INCLUDING, BUT  NOT LIMITED  TO, THE IMPLIED  WARRANTIES OF
+MERCHANTABILITY  AND FITNESS FOR  A PARTICULAR  PURPOSE ARE
+DISCLAIMED.  IN  NO EVENT SHALL THE UNIVERSITY  OF TEXAS AT
+AUSTIN OR CONTRIBUTORS BE  LIABLE FOR ANY DIRECT, INDIRECT,
+INCIDENTAL,  SPECIAL, EXEMPLARY,  OR  CONSEQUENTIAL DAMAGES
+(INCLUDING, BUT  NOT LIMITED TO,  PROCUREMENT OF SUBSTITUTE
+GOODS  OR  SERVICES; LOSS  OF  USE,  DATA,  OR PROFITS;  OR
+BUSINESS INTERRUPTION) HOWEVER CAUSED  AND ON ANY THEORY OF
+LIABILITY, WHETHER  IN CONTRACT, STRICT  LIABILITY, OR TORT
+(INCLUDING NEGLIGENCE OR OTHERWISE)  ARISING IN ANY WAY OUT
+OF  THE  USE OF  THIS  SOFTWARE,  EVEN  IF ADVISED  OF  THE
+POSSIBILITY OF SUCH DAMAGE.
+
+The views and conclusions contained in the software and
+documentation are those of the authors and should not be
+interpreted as representing official policies, either expressed
+or implied, of The University of Texas at Austin.
+```
+
+```text
+Copyright (c) 2015, The OpenBLAS Project
+All rights reserved.
+Redistribution and use in source and binary forms, with or without
+modification, are permitted provided that the following conditions are
+met:
+1. Redistributions of source code must retain the above copyright
+notice, this list of conditions and the following disclaimer.
+2. Redistributions in binary form must reproduce the above copyright
+notice, this list of conditions and the following disclaimer in
+the documentation and/or other materials provided with the
+distribution.
+3. Neither the name of the OpenBLAS project nor the names of
+its contributors may be used to endorse or promote products
+derived from this software without specific prior written permission.
+THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS "AS IS"
+AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT LIMITED TO, THE
+IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR A PARTICULAR PURPOSE
+ARE DISCLAIMED. IN NO EVENT SHALL THE OPENBLAS PROJECT OR CONTRIBUTORS BE
+LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL, SPECIAL, EXEMPLARY, OR CONSEQUENTIAL
+DAMAGES (INCLUDING, BUT NOT LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR
+SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
+CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
+OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE
+USE OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## Faddeeva (Rust complex error function)
+
+- **License**: MIT.
+- **Source**: Steven G. Johnson’s [Faddeeva package], as distributed in
+  [SciPy’s xsf dependency](https://github.com/scipy/xsf/blob/f7b85f505a94fd398024478d2e747b01dd2d7a6d/include/xsf/faddeeva.h).
+- **Use**: `crates/pyrite-special/src/faddeeva.rs` adapts the machine-precision
+  Faddeeva function and its real-axis and imaginary-axis approximations.
+
+[Faddeeva package]: http://ab-initio.mit.edu/Faddeeva
+
+```text
+Copyright (c) 2012 Massachusetts Institute of Technology
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the
+"Software"), to deal in the Software without restriction, including
+without limitation the rights to use, copy, modify, merge, publish,
+distribute, sublicense, and/or sell copies of the Software, and to
+permit persons to whom the Software is furnished to do so, subject to
+the following conditions:
+
+The above copyright notice and this permission notice shall be
+included in all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND,
+EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF
+MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND
+NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR COPYRIGHT HOLDERS BE
+LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER IN AN ACTION
+OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN CONNECTION
+WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+## xsf (Cephes special-function adaptations)
+
+- **License**: BSD-3-Clause. See also the Cephes notice in the SciPy section.
+- **Source**: [SciPy 1.18.1's xsf revision](https://github.com/scipy/xsf/tree/f7b85f505a94fd398024478d2e747b01dd2d7a6d).
+- **Use**: `crates/pyrite-special/src/cephes.rs` adapts the standard normal
+  CDF and quantile, error functions and polynomial evaluation routines.
+  Original Cephes copyright 1984, 1987, 1988, 1989, 1992, 1995 by
+  Stephen L. Moshier.
+- **Use**: `crates/pyrite-special/src/modified_bessel.rs` adapts the modified
+  Bessel functions from `k0.h` and `k1.h`, their small-argument first-kind
+  terms from `i0.h` and `i1.h`, and the Chebyshev recurrence from `chbevl.h`.
+  Original Cephes copyright 1984, 1985, 1987, 2000 by Stephen L. Moshier.
+- **Use**: `crates/pyrite-special/src/sici.rs` adapts the sine and cosine
+  integrals (`sici.h`): the power series below 4, the rational auxiliary fits
+  between 4 and infinity (split at 8) and the polynomial evaluation routines.
+  Original Cephes copyright 1984, 1987, 1989 by Stephen L. Moshier.
+- **Use**: `crates/pyrite-special/src/spence.rs` adapts the rational
+  approximation and transformations in
+  [xsf `spence.h`](https://github.com/scipy/xsf/blob/f7b85f505a94fd398024478d2e747b01dd2d7a6d/include/xsf/cephes/spence.h).
+  Original Cephes copyright 1985, 1987, 1989 by Stephen L. Moshier.
+- **Use**: The coefficients in
+  `src/pyrite/montecarlo/spectrum/cxr/_sine_integral.py` are adapted from
+  [xsf `sici.h`](https://github.com/scipy/xsf/blob/55c14c958e42b7457071978f5b8ab8097174c172/include/xsf/cephes/sici.h).
+  Original Cephes copyright 1984, 1987, 1989 by Stephen L. Moshier.
+
+xsf's distribution license is reproduced below.
 
 ```text
 BSD 3-Clause License
@@ -389,4 +943,66 @@ SERVICES; LOSS OF USE, DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER
 CAUSED AND ON ANY THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY,
 OR TORT (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
 OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+```
+
+## PCG (PCG64 and SeedSequence)
+
+- **License**: MIT.
+- **Source**: [NumPy's PCG64 implementation](https://github.com/numpy/numpy/tree/v2.5.5/numpy/random/src/pcg64)
+  and [NumPy's SeedSequence implementation](https://github.com/numpy/numpy/blob/v2.5.5/numpy/random/bit_generator.pyx).
+- **Use**: `crates/pyrite-rng/src/pcg64.rs` adapts the PCG64 stream.
+  `crates/pyrite-rng/src/seed_sequence.rs` adapts NumPy's SeedSequence,
+  which derives from Melissa E. O'Neill's C++ SeedSequence.
+
+PCG64 MIT notice as distributed by NumPy, with both authors credited in its source header.
+
+```text
+The MIT License
+
+PCG Random Number Generation for C.
+
+Copyright 2014 Melissa O'Neill <oneill@pcg-random.org>
+Copyright 2015 Robert Kern <robert.kern@gmail.com>
+
+Permission is hereby granted, free of charge, to any person obtaining
+a copy of this software and associated documentation files (the "Software"),
+to deal in the Software without restriction, including without limitation
+the rights to use, copy, modify, merge, publish, distribute, sublicense, and/or sell copies of the Software, and to permit persons to whom the Software is furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS
+FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE AUTHORS OR
+COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER LIABILITY, WHETHER
+IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM, OUT OF OR IN
+CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE SOFTWARE.
+```
+
+SeedSequence MIT notice from NumPy's source.
+
+```text
+The MIT License (MIT)
+
+Copyright (c) 2015 Melissa E. O'Neill
+Copyright (c) 2019 NumPy Developers
+
+Permission is hereby granted, free of charge, to any person obtaining a copy
+of this software and associated documentation files (the "Software"), to deal
+in the Software without restriction, including without limitation the rights
+to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+copies of the Software, and to permit persons to whom the Software is
+furnished to do so, subject to the following conditions:
+
+The above copyright notice and this permission notice shall be included in
+all copies or substantial portions of the Software.
+
+THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+SOFTWARE.
 ```

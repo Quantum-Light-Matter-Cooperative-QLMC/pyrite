@@ -92,6 +92,19 @@ def pytest_configure(config):
     sys.addaudithook(TableStoreWriteGuard(roots))
 
 
+@pytest.fixture(scope="session", autouse=True)
+def _calibrate_native_reference():
+    """Use the installed reference build's rounding for native parity tests."""
+    try:
+        from pyrite import _native  # noqa: F401
+    except ImportError:
+        return
+
+    from pyrite._util.native_reference import calibrate
+
+    calibrate()
+
+
 @pytest.fixture(autouse=True)
 def _isolate_config_store(monkeypatch, tmp_path):
     """Give every test an empty config store.

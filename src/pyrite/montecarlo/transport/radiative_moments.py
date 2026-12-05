@@ -18,6 +18,7 @@ import numpy as np
 from numba import njit
 
 from ..._bremslib_table import BREMSSTRAHLUNG_BREMSLIB_MODEL
+from ..._util.kernel_backend import kernel_backend
 from ._jit_radiative import radiative_moments_scalar
 from .hard_radiative import pack_radiative_layer_tables
 
@@ -85,6 +86,12 @@ class PreparedRadiativeMoments:
     def evaluate(self, layer, energy_eV):
         if not 0 <= layer < len(self.moments):
             raise ValueError("invalid radiative moment layer")
+        if kernel_backend() == "rust":
+            from pyrite import _native
+
+            return _native.radiative_interpolate_moments(
+                self.energy_eV[layer], self.log_energy[layer], self.moments[layer], energy_eV
+            )
         return interpolate_moments(
             self.energy_eV[layer], self.log_energy[layer], self.moments[layer], energy_eV
         )
@@ -116,6 +123,15 @@ def _exact_layer(packed, layer, energies_eV, cutoff_eV, uncut=False):
     return out
 
 
+def _exact_layer_host(packed, layer, energies_eV, cutoff_eV, uncut=False):
+    """Host dispatch of ``_exact_layer``: the Rust twin under ``rust``, else the Numba kernel."""
+    if kernel_backend() == "rust":
+        from pyrite import _native
+
+        return _native.radiative_exact_layer(*packed, layer, energies_eV, cutoff_eV, uncut)
+    return _exact_layer(packed, layer, energies_eV, cutoff_eV, uncut)
+
+
 def _budget_error(actual, expected, policy):
     return np.abs(actual - expected) / (np.asarray(policy.atol) + policy.rtol * np.abs(expected))
 
@@ -142,13 +158,13 @@ def _refine(packed, layer, grid, cutoff, policy):
     for _ in range(32):
         if grid.size > policy.max_nodes:
             raise ValueError("radiative moment refinement exceeded max_nodes")
-        values = _exact_layer(packed, layer, grid, cutoff)
+        values = _exact_layer_host(packed, layer, grid, cutoff)
         if not np.all(np.isfinite(values)) or np.any(values < 0):
             raise ValueError("exact radiative moments must be finite and nonnegative")
         logs = np.log(grid)
         fractions = np.array([0.25, 0.5, 0.75])
         probe = np.exp(logs[:-1, None] + np.diff(logs)[:, None] * fractions)
-        exact = _exact_layer(packed, layer, probe.ravel(), cutoff).reshape(-1, 3, 3)
+        exact = _exact_layer_host(packed, layer, probe.ravel(), cutoff).reshape(-1, 3, 3)
         approx = (1 - fractions[None, :, None]) * values[:-1, None, :] + (
             fractions[None, :, None] * values[1:, None, :]
         )
@@ -166,10 +182,10 @@ def _validate(packed, layer, grid, values, cutoff, policy):
         policy.held_out_count
     )
     energy = np.exp(x)
-    expected = _exact_layer(packed, layer, energy, cutoff)
+    expected = _exact_layer_host(packed, layer, energy, cutoff)
     actual = np.column_stack([np.interp(x, np.log(grid), values[:, i]) for i in range(3)])
     error = float(np.max(_budget_error(actual, expected, policy)))
-    total = _exact_layer(packed, layer, energy, cutoff, uncut=True)[:, 0]
+    total = _exact_layer_host(packed, layer, energy, cutoff, uncut=True)[:, 0]
     closure = np.abs(actual[:, 0] + actual[:, 2] - total) / (
         policy.atol[0] + policy.rtol * np.abs(total)
     )

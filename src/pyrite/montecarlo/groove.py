@@ -39,6 +39,8 @@ from dataclasses import dataclass
 import numpy as np
 from numba import njit
 
+from .._util.kernel_backend import kernel_backend
+
 _THETA_TOL = 1e-9
 
 
@@ -265,8 +267,7 @@ def first_surface_event(
     """Return nearest strictly forward exact sawtooth crossing distance [Ang].
 
     The public wrapper retains validation and ``GrooveSpec`` handling; the hot
-    scalar ray/facet search is implemented by a Numba helper so transport can
-    call the exact same geometry without leaving compiled code.
+    scalar ray/facet search uses the selected compiled backend.
 
     ``transition`` may select material-to-vacuum ``"exit"`` or
     vacuum-to-material ``"entry"``; ``None`` accepts either transition.
@@ -285,19 +286,26 @@ def first_surface_event(
     tp = spec.tilt_polar_rad
     st = np.sin(tp)
     ct = np.cos(tp)
-    return float(
-        _first_surface_event_scalar_numba(
-            p[0],
-            p[2],
-            d[0],
-            d[2],
-            float(spec.spacing_ang),
-            float(spec.depth_ang),
-            float(st),
-            float(ct),
-            code,
-        )
+    args = (
+        p[0],
+        p[2],
+        d[0],
+        d[2],
+        float(spec.spacing_ang),
+        float(spec.depth_ang),
+        float(st),
+        float(ct),
+        code,
     )
+    if kernel_backend() == "rust":
+        from pyrite import _native
+
+        try:
+            return _native.geometry_first_surface_event_scalar(*args)
+        except ValueError:
+            # The reference handles inputs outside the binding's period index range.
+            pass
+    return float(_first_surface_event_scalar_numba(*args))
 
 
 def escape_distance_ang(x, z, spec):

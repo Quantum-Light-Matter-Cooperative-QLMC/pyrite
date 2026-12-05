@@ -68,7 +68,8 @@ import numpy as np
 from ...materials.attenuation import plasma_energy_eV
 from ...materials.channeling.axial import AxialProfile
 from ...materials.crystal import HBAR2_2M_EV_ANG2, M_E_EV
-from .axial_bloch import AxialStates, axial_states
+from ._native_density import native_axial_orbitals
+from .axial_bloch import AxialStates, _axial_energies, axial_catalog_solves, axial_states
 from .bloch import doppler_denominator, longitudinal_kinematics
 from .dipole import dipole_rate_per_ang
 from .realspace import RealSpaceGrid
@@ -208,6 +209,9 @@ class AxialLineCatalog:
         y = grid.y - center_ang[1]
         inside = (np.abs(x)[:, None] <= lx / 2) & (np.abs(y)[None, :] <= ly / 2)
         sx, sy = self._string_ang
+        native = native_axial_orbitals(self.states, self.levels, x + sx, y + sy, inside)
+        if native is not None:
+            return native
         return [
             np.stack(
                 [
@@ -235,14 +239,17 @@ def axial_line_catalog(
     Validation: cr-axial-helicity-emission
     """
     gamma, _ = longitudinal_kinematics(float(kinetic_energy_eV))
-    states = axial_states(profile, gamma, max_order=max_order)
     gx, gy = profile.g_inv_ang
     edges = [(0.5 * gx, 0.0), (0.5 * gx, 0.5 * gy)]
+    solved = axial_catalog_solves(profile, gamma, edges, max_order)
+    if solved is None:
+        states = axial_states(profile, gamma, max_order=max_order)
+        edge_energies = [_axial_energies(profile, gamma, k, max_order=max_order) for k in edges]
+    else:
+        states, edge_energies = solved
     barrier = profile.extrema()[1]
     bound = int(np.searchsorted(states.energies_eV, barrier))
-    others = [
-        axial_states(profile, gamma, k, max_order=max_order).energies_eV[:bound] for k in edges
-    ]
+    others = [e[:bound] for e in edge_energies]
     levels: list[AxialLevel] = []
     start = 0
     while start < bound:

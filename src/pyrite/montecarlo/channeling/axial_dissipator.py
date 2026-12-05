@@ -172,6 +172,11 @@ class AxialDissipator:
         ``offset_ang`` may be a stack of shape ``(n, 2)``; the result is then
         ``(n, nx, ny)``.
         """
+        from ._native_axial_dissipator import native_tds_phase
+
+        native = native_tds_phase(self, source, offset_ang)
+        if native is not None:
+            return native
         src = self.tds_sources[source]
         kx = self.grid.kx[:, None]
         ky = self.grid.ky[None, :]
@@ -196,6 +201,11 @@ class AxialDissipator:
         a 2x-oversampled momentum grid (FFT layout, ``2n_x x 2n_y``) and the
         expansion is exact for every displacement.
         """
+        from ._native_axial_dissipator import native_tds_weight_spectrum
+
+        native = native_tds_weight_spectrum(self, source, density)
+        if native is not None:
+            return native
         src = self.tds_sources[source]
         nx, ny = self.grid.shape
         area = self.grid.cell_area_ang2
@@ -231,6 +241,11 @@ class AxialDissipator:
 
     def tds_weight(self, coefficients: np.ndarray, offsets) -> np.ndarray:
         """Evaluate :meth:`tds_weight_spectrum` coefficients at displacements ``(n, 2)``."""
+        from ._native_axial_dissipator import native_tds_weight
+
+        native = native_tds_weight(self, coefficients, offsets)
+        if native is not None:
+            return native
         fine = RealSpaceGrid(self.grid.extent_ang, coefficients.shape)
         u = np.atleast_2d(np.asarray(offsets, dtype=float))
         ex = np.exp(-1j * np.multiply.outer(u[:, 0], fine.kx))
@@ -245,6 +260,11 @@ class AxialDissipator:
         bound ``sum_K |w_K| |K| delta / sqrt 2`` (every point lies within
         ``delta / sqrt 2`` of a lattice node).
         """
+        from ._native_axial_dissipator import native_tds_weight_envelope
+
+        native = native_tds_weight_envelope(self, coefficients, edges_ang)
+        if native is not None:
+            return native
         edges = np.asarray(edges_ang, dtype=float)
         fine = RealSpaceGrid(self.grid.extent_ang, coefficients.shape)
         delta = edges[-1] / 64.0
@@ -330,6 +350,13 @@ def axial_dissipator(
     grid = RealSpaceGrid((profile.period_ang[0] * cx, profile.period_ang[1] * cy), tuple(shape))
     nx, ny = grid.shape
     hbar_v = _kinematics(kinetic_energy_eV)
+    from ._native_axial_dissipator import native_axial_dissipator
+
+    native = native_axial_dissipator(
+        profile, grid, (cx, cy), hbar_v, kinetic_energy_eV, mechanisms, oscillators
+    )
+    if native is not None:
+        return native
     zero = np.zeros(grid.shape)
     kx = grid.kx[:, None]
     ky = grid.ky[None, :]

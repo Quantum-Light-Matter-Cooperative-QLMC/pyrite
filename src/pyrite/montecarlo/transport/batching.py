@@ -9,6 +9,7 @@ import numpy as np
 
 from ..._util.arrays import host_array
 from ..._util.env import env_value
+from ..._util.kernel_backend import kernel_backend
 from .continuation import (
     TransportContinuationConfig,
     _drive_continuation_rounds,
@@ -24,8 +25,9 @@ from .cores import (
 )
 from .host_memory import admit_batch_download
 from .kinematics import _beta_array, stream_keys
+from .lut import _spliced_compound_stopping
 from .scattering import _elsepa_rate_scalar, _sigma_browning_cm2
-from .stopping import _dEds_spliced_compound
+from .stopping import _MC2_KEV, _dEds_spliced_compound
 
 logger = logging.getLogger(__name__)
 
@@ -109,6 +111,49 @@ def _percentile_summary(values):
     }
 
 
+def _diagnostic_stopping(J, k, coeff, E_cross, energy):
+    tables = J, k, coeff, E_cross
+    # Numba raises on zero divisors where the native kernel uses IEEE division.
+    if (
+        kernel_backend() == "rust"
+        and all(isinstance(table, np.ndarray) and table.ndim == 1 for table in tables)
+        and all(table.dtype == np.float64 and table.size == J.size for table in tables)
+        and np.all(np.abs(1.0 + energy / _MC2_KEV) != 1.0)
+    ):
+        return _spliced_compound_stopping(
+            *(np.ascontiguousarray(table) for table in tables), energy
+        )
+    return _dEds_spliced_compound(*tables, 0.0, energy)
+
+
+def _diagnostic_elsepa_rate(energy, log_energy, log_rate, start, length):
+    if (
+        kernel_backend() == "rust"
+        and all(
+            isinstance(table, np.ndarray) and table.ndim == 1 and table.dtype == np.float64
+            for table in (log_energy, log_rate)
+        )
+        and start >= 0
+        and length >= 2
+        and start + length <= min(log_energy.size, log_rate.size)
+    ):
+        from pyrite import _native
+
+        return _native.scattering_elsepa_rate_scalar(
+            energy, np.ascontiguousarray(log_energy), np.ascontiguousarray(log_rate), start, length
+        )
+    return _elsepa_rate_scalar(energy, log_energy, log_rate, start, length)
+
+
+def _diagnostic_browning(Z, energy):
+    # Keep the reference's zero-energy error.
+    if kernel_backend() == "rust" and not np.any(energy == 0.0):
+        from pyrite import _native
+
+        return _native.scattering_sigma_browning_cm2(Z, energy)
+    return _sigma_browning_cm2(Z, energy)
+
+
 def _flight_diagnostic_summary(
     E_start_keV,
     L_ang,
@@ -146,7 +191,7 @@ def _flight_diagnostic_summary(
         E = E_start[mask]
         if E.size == 0:
             continue
-        stopping[mask] = _dEds_spliced_compound(J_arr, k_arr, coeff_arr, E_cross_arr, 0.0, E.copy())
+        stopping[mask] = _diagnostic_stopping(J_arr, k_arr, coeff_arr, E_cross_arr, E)
 
     E_end = E_start + stopping * length
     hazard_start = np.zeros(n_flights, dtype=float)
@@ -165,12 +210,12 @@ def _flight_diagnostic_summary(
                 _, el_start, el_len, el_logE, el_log_rate = elsepa_group[:5]
                 for values, total in ((start, start_total), (end, end_total)):
                     for j, E in enumerate(values):
-                        total[j] += _elsepa_rate_scalar(
+                        total[j] += _diagnostic_elsepa_rate(
                             E, el_logE, el_log_rate, el_start[L, i_el], el_len[L, i_el]
                         )
             elif elastic_model == "mott":
-                start_total += _sigma_browning_cm2(Z, start) * ncm3
-                end_total += _sigma_browning_cm2(Z, end) * ncm3
+                start_total += _diagnostic_browning(Z, start) * ncm3
+                end_total += _diagnostic_browning(Z, end) * ncm3
             else:
                 alpha_start = 3.4e-3 * Z**0.67 / start
                 alpha_end = 3.4e-3 * Z**0.67 / end

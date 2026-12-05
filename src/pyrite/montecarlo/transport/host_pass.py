@@ -16,6 +16,7 @@ import numpy as np
 
 from ..._numerics import DEFAULT_RADIATIVE_CUTOFF_EV
 from ..geometry import validate_transverse_dimensions
+from ._kernel_backend import select_cpu_core
 from .arguments import TransportInputs, resolve_cutoffs_by_electron, resolve_layers_and_elastic
 from .batching import (
     _flight_diagnostic_summary,
@@ -276,12 +277,11 @@ def _run_validated_pass(p, launch, electron_start, c):
     # BIT-FOR-BIT. Lockstep/grooved cores key it by ``stragg_stream_keys``;
     # per-electron cores reuse their own stream keys. ``stragg_layer_tables``
     # gives the per-electron LUT cores (CPU and CUDA) the per-element split
-    # the LUT lacks.
+    # the LUT lacks. The packed columns are passed even with straggling off:
+    # they are the LUT cores' ``materials`` argument, whose shape every core
+    # validates, and ``straggle_on`` alone gates reading them.
     straggle_on = bool(p.straggling)
-    if straggle_on:
-        stragg_layer_tables = pack_layer_tables(*stack.layer_arrays)[:5] + sbethe_group
-    else:
-        stragg_layer_tables = (np.zeros((1, 1), dtype=np.float64),) * 5 + sbethe_group
+    stragg_layer_tables = pack_layer_tables(*stack.layer_arrays)[:5] + sbethe_group
     prepared = _Pass(
         p,
         c,
@@ -768,8 +768,15 @@ def _per_electron_core(t, lut):
         return make_cuda_transport_lut_core(_launch_config(t))
     if lut:
         if shell_mode:
-            return _transport_core_ungrooved_perelectron_lut_inelastic, np
-        return _transport_core_ungrooved_perelectron_lut, np
+            return select_cpu_core(
+                _transport_core_ungrooved_perelectron_lut_inelastic,
+                per_electron=True,
+                lut=True,
+                inelastic=True,
+            ), np
+        return select_cpu_core(
+            _transport_core_ungrooved_perelectron_lut, per_electron=True, lut=True
+        ), np
     if cuda:
         from ._jit_launch import make_cuda_transport_core
 
@@ -792,7 +799,8 @@ def _grooved_core(t):
     )
     # Only the capacity headroom is read; the CPU core never continues.
     config = t.inputs.per_electron_config
-    return GroovedVacuumCore(_transport_core_grooved_perelectron, geometry, config)
+    core = select_cpu_core(_transport_core_grooved_perelectron, grooved=True, per_electron=True)
+    return GroovedVacuumCore(core, geometry, config)
 
 
 def _run_per_electron(t, *, lut):
@@ -934,7 +942,11 @@ def _run_lockstep_lut(t):
     s, lut = t.stack, t.transport_lut
     control, state, segments, straggling = _lockstep_args(t)
     shell_mode = t.controls.shell_mode
-    core = _transport_core_ungrooved_lut_inelastic if shell_mode else _transport_core_ungrooved_lut
+    core = select_cpu_core(
+        _transport_core_ungrooved_lut_inelastic if shell_mode else _transport_core_ungrooved_lut,
+        lut=True,
+        inelastic=shell_mode,
+    )
     counts = core(
         t.inputs.Ne,
         t.rng,
@@ -995,7 +1007,8 @@ def _run_grooved(t):
 
     tp = float(groove.tilt_polar_rad)
     control, state, segments, straggling = _lockstep_args(t)
-    nseg, nvac, *counts = _transport_core_grooved(
+    core = select_cpu_core(_transport_core_grooved, grooved=True)
+    nseg, nvac, *counts = core(
         p.Ne,
         t.rng,
         control,

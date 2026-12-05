@@ -10,9 +10,9 @@ full metrics bundle (:func:`cxr_metrics`) they feed.
 import warnings
 
 import numpy as np
-from scipy.signal import find_peaks, peak_widths
 
 from .._spectral_components import cxr_spectrum
+from ._peaks import find_peaks_props, peak_width_at
 from .store import beam_current_na
 
 
@@ -30,9 +30,9 @@ def _find_peaks_props(spec, rel_prominence):
         # and scipy applies the height condition before the (expensive)
         # prominence/width passes, so peaks that fail it could never clear the
         # prominence floor anyway.
-        peaks, props = find_peaks(spec, height=floor, prominence=floor, width=0)
+        peaks, props = find_peaks_props(spec, floor, filter_height=True)
     else:
-        peaks, props = find_peaks(spec, prominence=floor, width=0)
+        peaks, props = find_peaks_props(spec, floor, filter_height=False)
     return peaks, props, smax
 
 
@@ -254,7 +254,7 @@ def cxr_metrics(r, settings, rel_prominence=0.03, n_fwhm=3.0, metric="sharpness"
         # broad filter on this one call) rather than spamming the scan log.
         with warnings.catch_warnings():
             warnings.simplefilter("ignore")
-            widths = peak_widths(spec, [idx], rel_height=0.5)
+            widths = peak_width_at(spec, idx)
             left_eV = _sample_energy(E, float(widths[2][0]))
             right_eV = _sample_energy(E, float(widths[3][0]))
             fwhm_eV = right_eV - left_eV

@@ -176,3 +176,39 @@ def test_mismatched_element_columns_are_rejected():
     Z, J, k, coeff, e_cross = _table(COMPOUNDS["quartz"])
     with pytest.raises(ValueError, match="coeff has length"):
         _native.urban_sample_compound(Z, J, k, coeff[:1], e_cross, 0.0, 10.0, 1.0, 1, 0)
+
+
+def test_poisson_unsampleable_means_raise_value_error():
+    # lam / 64 rounds to zero for the smallest subnormals: Numba then divides
+    # by the zero chunk count and raises ZeroDivisionError.
+    with pytest.raises(ZeroDivisionError):
+        straggling._urban_poisson_scalar(5e-324, U64(1), U64(0))
+    for lam in (5e-324, 1e-323, np.inf, np.nan, 1.0e300):
+        with pytest.raises(ValueError, match="non-finite or too large"):
+            _native.urban_poisson(lam, 1, 0)
+    # Non-positive means (including -inf) keep the Numba result, no error.
+    assert _native.urban_poisson(-np.inf, 1, 7) == (0, 7)
+    assert _native.urban_poisson(0.0, 1, 7) == (0, 7)
+    assert _native.urban_poisson(-1.0, 1, 7) == (0, 7)
+
+
+def test_sample_element_and_compound_propagate_poisson_errors():
+    Z, J, k, coeff, e_cross = _table([("C", 0.05)])
+    # A huge step makes sigma * s_ang overflow to inf: unsampleable.
+    with pytest.raises(ValueError, match="non-finite or too large"):
+        _native.urban_sample_element(Z[0], J[0], 1.0, 1.0e5, 1.0e308, 1, 0)
+    with pytest.raises(ValueError, match="non-finite or too large"):
+        _native.urban_sample_compound(Z, J, k, coeff, e_cross, 0.0, 1.0e5, 1.0e308, 1, 0)
+    with pytest.raises(ValueError, match="non-finite or too large"):
+        _native.urban_sample_compound_batch(
+            Z,
+            J,
+            k,
+            coeff,
+            e_cross,
+            0.0,
+            np.array([1.0e5]),
+            np.array([1.0e308]),
+            np.array([1], dtype=np.uint64),
+            np.array([0], dtype=np.uint64),
+        )

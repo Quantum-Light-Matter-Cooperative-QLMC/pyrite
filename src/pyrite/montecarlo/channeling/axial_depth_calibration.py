@@ -55,6 +55,7 @@ from math import log, sqrt
 import numpy as np
 from scipy.stats import t as student_t
 
+from ..._util.kernel_backend import kernel_backend
 from .axial_depth_budget import AxialPhotonDepthEvidence
 from .axial_depth_measurements import (
     AxialPhotonPairedProbe,
@@ -106,7 +107,12 @@ def batch_mean_se(values: np.ndarray, counts: np.ndarray) -> tuple[np.ndarray, n
 
 
 def _t(alpha: float, batches: int) -> float:
-    return float(student_t.ppf(1.0 - alpha, batches - 1))
+    df = batches - 1
+    if kernel_backend() == "rust" and isinstance(df, int) and 1 <= df <= 1000:
+        from pyrite import _native
+
+        return float(_native.special_t_ppf(1.0 - alpha, df))
+    return float(student_t.ppf(1.0 - alpha, df))
 
 
 def _hoeffding(n: int, alpha: float) -> float:

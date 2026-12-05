@@ -15,9 +15,10 @@ Validation: line-hkl-batch
 """
 
 import numpy as np
-from numba import njit, prange
+from numba import get_num_threads, njit, prange
 
 from ...._backend import xp
+from ...transport._kernel_backend import kernel_backend
 
 _PI = np.pi
 
@@ -70,13 +71,18 @@ def accumulate_sincsq(E_r, a_width, weights, E_grid, targets):
     for t, row in enumerate(weights):
         w[t] = row
     out = np.zeros((3, E_grid.size), dtype=dtype)
-    _sincsq_reduce(
-        np.ascontiguousarray(E_r, dtype=dtype),
-        np.ascontiguousarray(a_width, dtype=dtype),
-        w,
-        np.ascontiguousarray(E_grid, dtype=dtype),
-        out,
-    )
+    E_in = np.ascontiguousarray(E_r, dtype=dtype)
+    a_in = np.ascontiguousarray(a_width, dtype=dtype)
+    grid_in = np.ascontiguousarray(E_grid, dtype=dtype)
+    # The native twin is float64-only; other dtypes keep the Numba kernel.
+    if kernel_backend() == "rust" and dtype == np.dtype(np.float64):
+        from pyrite import _native
+
+        # The rayon pool gets Numba's thread count, matching the ``prange``
+        # width of the Numba kernel.
+        _native.spectrum_sincsq_reduce(E_in, a_in, w, grid_in, out, threads=get_num_threads())
+    else:
+        _sincsq_reduce(E_in, a_in, w, grid_in, out)
     for t, tgt in enumerate(targets):
         tgt += out[t]
 
@@ -196,12 +202,27 @@ def accumulate_grouped_formation(lines, d, g_phase, L_esc, coefs, starts, grids,
     if f64[2].shape[1] != grid64[2].shape[0] or f64[-1].shape[1] != grid64[2].shape[0]:
         raise ValueError("per-layer escape paths and delta-omega rows must agree")
     acc = np.zeros(E_grid.size, dtype=np.float64)
-    _grouped_formation_reduce(
-        *f64,
-        np.ascontiguousarray(np.stack(coefs), dtype=np.complex128),
-        np.ascontiguousarray(starts, dtype=np.int64),
-        *grid64,
-        float(FORMATION_SERIES_W2),
-        acc,
-    )
+    if kernel_backend() == "rust":
+        from pyrite import _native
+
+        # The rayon pool gets Numba's thread count, matching the ``prange``
+        # width of the Numba kernel.
+        _native.spectrum_grouped_formation_reduce(
+            *f64,
+            np.ascontiguousarray(np.stack(coefs), dtype=np.complex128),
+            np.ascontiguousarray(starts, dtype=np.int64),
+            *grid64,
+            float(FORMATION_SERIES_W2),
+            acc,
+            threads=get_num_threads(),
+        )
+    else:
+        _grouped_formation_reduce(
+            *f64,
+            np.ascontiguousarray(np.stack(coefs), dtype=np.complex128),
+            np.ascontiguousarray(starts, dtype=np.int64),
+            *grid64,
+            float(FORMATION_SERIES_W2),
+            acc,
+        )
     out += acc * weight

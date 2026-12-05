@@ -36,7 +36,6 @@ from pathlib import Path
 from types import MappingProxyType
 from typing import Any
 
-import h5py
 import numpy as np
 
 from ..console.outputs import output_dir
@@ -438,6 +437,8 @@ class ObservationStore:
     # -- true objects -------------------------------------------------------
 
     def _write_true(self, observation: StoredObservation) -> None:
+        import h5py  # deferred: only writing or reading true objects needs HDF5
+
         spatial = observation.spatial
         path = self.true_path(observation.identity.true_spatial_digest)
         tmp = self._temporary(path)
@@ -482,6 +483,8 @@ class ObservationStore:
     def _read_true(
         self, true_spatial_digest: str
     ) -> tuple[Mapping[str, Any], PixelRayMap, np.ndarray, dict[str, SpectralFactors]]:
+        import h5py
+
         path = self.true_path(true_spatial_digest)
         if not path.exists():
             raise ObservationStoreError(f"missing true-spatial object {path}")

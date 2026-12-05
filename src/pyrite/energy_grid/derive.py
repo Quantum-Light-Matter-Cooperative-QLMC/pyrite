@@ -33,10 +33,15 @@ import numpy as np
 
 from pyrite._cxr_grid_policy import COVERAGE_BANDWIDTH_POLICY, NYQUIST_RESOLUTION_POLICY
 from pyrite._util.io import atomic_write_json
+from pyrite._util.kernel_backend import kernel_backend
 from pyrite.campaign.config import material_sweep
 from pyrite.campaign.sweep import _unique_angles, build_cases
 from pyrite.energy_grid.bounds import coverage_energy, cxr_start_eV, margined_stop
-from pyrite.energy_grid.floor import floored_lattice_start_eV
+from pyrite.energy_grid.floor import (
+    continuum_medium_key,
+    floored_lattice_start_eV,
+    photon_continuum_floor_eV,
+)
 from pyrite.energy_grid.semantics import resolution_num
 from pyrite.materials import CATALOG
 from pyrite.montecarlo.runner import run_cases
@@ -129,7 +134,12 @@ def wide_brem_grid(material, stop_eV=None, step_eV=WIDE_BREM_STEP_EV):
     step = float(step_eV)
     if step <= 0.0:
         raise ValueError("brem grid step must be positive")
-    start = floored_lattice_start_eV(material, step)
+    use_native = kernel_backend() == "rust" and np.isfinite(step)
+    if use_native:
+        floor = photon_continuum_floor_eV(continuum_medium_key(material))
+        start = float(step * np.ceil(floor / step))
+    else:
+        start = floored_lattice_start_eV(material, step)
     first = int(round(start / step))
     count = int(np.ceil(stop / step))
     if first >= count:
@@ -138,6 +148,11 @@ def wide_brem_grid(material, stop_eV=None, step_eV=WIDE_BREM_STEP_EV):
             f"at or above the derived floor, {start:g} eV, is already at or above the "
             f"{stop:g} eV ceiling"
         )
+    # Beyond float64's exact integer range NumPy owns arange's conversion.
+    if use_native and max(abs(first), abs(count)) <= 2**53:
+        from pyrite import _native
+
+        return _native.grids_energy_wide_brem_grid(floor, stop, step)
     return step * np.arange(first, count, dtype=float)
 
 
@@ -551,6 +566,20 @@ def _brem_grid_for_rows(rows, step_eV=WIDE_BREM_STEP_EV):
     ``step_eV`` controls downstream production-grid spacing; diagnostic
     bremsstrahlung sampling remains independently fixed by ``WIDE_BREM_STEP_EV``.
     """
+    # Arbitrary iterables and non-float row fields keep Python's selection
+    # semantics: in particular, only the winning row needs a raw energy.
+    if kernel_backend() == "rust" and type(rows) in (list, tuple):
+        packed = [
+            (row["brem_stop_eV"], row["brem_raw_eV"])
+            for row in rows
+            if type(row) is dict
+            and type(row.get("brem_stop_eV")) is float
+            and type(row.get("brem_raw_eV")) is float
+        ]
+        if len(packed) == len(rows):
+            from pyrite import _native
+
+            return _native.grids_energy_brem_grid_for_rows(packed, float(step_eV))
     driver = max(rows, key=lambda row: row["brem_stop_eV"])
     return {
         "stop_eV": driver["brem_stop_eV"],

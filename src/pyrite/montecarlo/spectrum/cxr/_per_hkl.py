@@ -14,7 +14,7 @@ from dataclasses import replace
 import numpy as np
 
 from ...._backend import REAL, _to_cpu, xp
-from ....materials.crystal import ALPHA_FS, HBARC_EV_ANG, reciprocal_g_vector
+from ....materials.crystal import ALPHA_FS, HBARC_EV_ANG, reciprocal_g_vectors
 from ..coherent_population import mixed_row_power, pair_scale
 from ..coherent_transverse import transverse_envelope, transverse_form_factor
 from ..segment_escape import piece_mean_transmission
@@ -1207,10 +1207,10 @@ def _accumulate_per_hkl(st):
         flush_bin_line_queues(st)
         return
     orients = ((None, 1.0),) if mosaic_quad is None else mosaic_quad
-    for i_hkl, hkl in enumerate(hkl_list):
-        # reciprocal vector in the sample frame: construction frame by default
-        # ([001] along the slab normal), rotated if beam_uvw given
-        g_vec, _g = reciprocal_g_vector(hkl, info["lattice"])
+    g_vecs = reciprocal_g_vectors(hkl_list, info["lattice"])
+    for i_hkl, _hkl in enumerate(hkl_list):
+        # sample-frame reciprocal vector; row i of the batched projection
+        g_vec = g_vecs[i_hkl]
         if R_orient is not None:
             g_vec = R_orient @ g_vec
         for R_m, wm in orients:  # None -> perfect crystal, one orientation, weight 1

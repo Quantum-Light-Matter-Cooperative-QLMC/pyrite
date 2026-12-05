@@ -32,6 +32,7 @@ from scipy import constants
 from scipy.optimize import brentq
 
 from ... import DATA_DIR
+from ..._util.kernel_backend import kernel_backend, native_rounding_verified
 
 THERMAL_DATA_PATH = DATA_DIR / "channeling_thermal.toml"
 
@@ -43,6 +44,7 @@ _DEBYE_PREFACTOR_ANG2_K = (
     * 1e20
 )
 _GL_NODES, _GL_WEIGHTS = np.polynomial.legendre.leggauss(64)
+_MAX_SQUARE_ROOT = np.sqrt(np.finfo(float).max)
 
 
 class ChannelingDataError(ValueError):
@@ -185,6 +187,28 @@ class UniaxialThermalSite:
         return self.u_basal_ang2 * np.eye(3) + (self.u_c_ang2 - self.u_basal_ang2) * np.outer(c, c)
 
 
+def _thermal_result(result: np.ndarray, original: np.ndarray) -> np.ndarray | float:
+    if not original.ndim:
+        return float(result)
+    if original.flags.c_contiguous:
+        return result
+    out = np.empty_like(original)
+    out[...] = result
+    return out
+
+
+def _native_debye_parameters(weight, theta):
+    # Small integer squares are exact. Keep Python's arbitrary-precision
+    # integer and overflow handling for other integer or extreme inputs.
+    theta_supported = type(theta) in (float, np.float64) or (type(theta) is int and theta <= 2**26)
+    return (
+        type(weight) in (float, int, np.float64)
+        and weight != 0.0
+        and theta_supported
+        and 0.0 < theta <= _MAX_SQUARE_ROOT
+    )
+
+
 def debye_integral(y):
     """Return the Debye integral ``phi(y) = (1/y) * int_0^y x / (exp(x) - 1) dx``.
 
@@ -204,6 +228,13 @@ def debye_integral(y):
     y_arr = np.asarray(y, dtype=float)
     if np.any(y_arr <= 0.0):
         raise ValueError("Debye integral requires y > 0")
+    if kernel_backend() == "rust":
+        from pyrite import _native
+
+        result = _native.materials_debye_integral(
+            np.require(y_arr, requirements="C"), _GL_NODES, _GL_WEIGHTS
+        )
+        return _thermal_result(result, y_arr)
     half = 0.5 * y_arr[..., None]
     x = half * (_GL_NODES + 1.0)
     # Gauss--Legendre nodes are interior, so x > 0; overflow -> integrand 0.
@@ -239,6 +270,18 @@ def debye_b_factor(temperature_K, atomic_weight, debye_temperature_K):
     t = np.asarray(temperature_K, dtype=float)
     if np.any(t <= 0.0):
         raise ValueError("temperature_K must be positive")
+    if kernel_backend() == "rust" and _native_debye_parameters(atomic_weight, debye_temperature_K):
+        from pyrite import _native
+
+        result = _native.materials_debye_b_factor(
+            np.require(t, requirements="C"),
+            atomic_weight,
+            debye_temperature_K,
+            _DEBYE_PREFACTOR_ANG2_K,
+            _GL_NODES,
+            _GL_WEIGHTS,
+        )
+        return _thermal_result(result, t)
     y = debye_temperature_K / t
     b = (
         _DEBYE_PREFACTOR_ANG2_K
@@ -260,6 +303,29 @@ def fit_debye_temperature(B_ang2, temperature_K, atomic_weight):
     """
     if B_ang2 <= 0.0:
         raise ValueError("B_ang2 must be positive")
+    if (
+        kernel_backend() == "rust"
+        and native_rounding_verified("scipy_brent")
+        and all(type(v) in (float, int, np.float64) for v in (B_ang2, temperature_K, atomic_weight))
+        and temperature_K > 0.0
+        and atomic_weight > 0.0
+    ):
+        from pyrite import _native
+
+        try:
+            root, _ = _native.materials_fit_debye_temperature(
+                B_ang2,
+                temperature_K,
+                atomic_weight,
+                _DEBYE_PREFACTOR_ANG2_K,
+                _GL_NODES,
+                _GL_WEIGHTS,
+            )
+        except ValueError:
+            # Delegate error reporting to SciPy, including the offending point for NaNs.
+            pass
+        else:
+            return root
     return float(
         brentq(
             lambda theta: debye_b_factor(temperature_K, atomic_weight, theta) - B_ang2,

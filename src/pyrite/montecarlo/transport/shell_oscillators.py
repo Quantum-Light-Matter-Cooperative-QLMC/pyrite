@@ -12,9 +12,9 @@ from pathlib import Path
 
 import numpy as np
 import xraydb
-from scipy.optimize import brentq
 
 from ... import DATA_DIR
+from ..._util.native_special import brentq
 from ..shell_configuration import AtomicShell
 
 CONDUCTION_BAND_PATH = DATA_DIR / "conduction_band.toml"

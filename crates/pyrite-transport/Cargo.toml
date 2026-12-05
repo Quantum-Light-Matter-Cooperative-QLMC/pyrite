@@ -11,4 +11,10 @@ repository.workspace = true
 workspace = true
 
 [dependencies]
+pyrite-parallel.workspace = true
+pyrite-reference.workspace = true
 pyrite-rng.workspace = true
+rayon.workspace = true
+
+[dev-dependencies]
+pyrite-reference = { workspace = true, features = ["test-util"] }

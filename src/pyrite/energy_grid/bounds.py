@@ -8,10 +8,8 @@ See docs/adr/0005-energy-grid-schema-decisions.md.
 import numpy as np
 from scipy.constants import physical_constants
 
-# Catalog convention for a line-grid row's ``start_eV``. The implementation
-# moved to ``pyrite._cxr_grid_policy`` so ``campaign`` and the runner can reach
-# it without importing this driver-side package; re-exported here unchanged.
-from .._cxr_grid_policy import cxr_start_eV as cxr_start_eV
+from .._cxr_grid_policy import cxr_start_eV as _reference_cxr_start_eV
+from .._util.kernel_backend import kernel_backend
 
 _ELECTRON_REST_KEV = physical_constants["electron mass energy equivalent in MeV"][0] * 1.0e3
 
@@ -57,6 +55,23 @@ def coverage_energy(
     spec = np.asarray(spec, dtype=float)
     if E_grid.size < 2:
         raise ValueError("E_grid must have at least two points")
+    # Keep NumPy broadcasting and its shape/index errors on nonmatching arrays.
+    if (
+        kernel_backend() == "rust"
+        and E_grid.ndim == 1
+        and spec.shape == E_grid.shape
+        and type(coverage) in (float, int, np.float64)
+        and type(allow_shortfall) is bool
+        and "raise" not in np.geterr().values()
+    ):
+        from pyrite import _native
+
+        return _native.grids_energy_coverage_energy(
+            np.require(E_grid, requirements="A"),
+            np.require(spec, requirements="A"),
+            coverage,
+            allow_shortfall=allow_shortfall,
+        )
     increments = np.diff(E_grid) * (spec[:-1] + spec[1:]) / 2.0
     total = increments.sum()
     if total <= 0.0:
@@ -77,6 +92,13 @@ def margined_stop(raw_energy_eV: float, margin: float = 0.15, round_to: float = 
     nearest ``round_to`` eV, so the catalog ``stop`` clears the measured
     coverage energy even for materials/geometries the empirical scan didn't
     sample exactly."""
+    # Nonstandard scalar types retain their own division and rounding behavior.
+    if kernel_backend() == "rust" and all(
+        type(value) in (float, int) for value in (raw_energy_eV, margin, round_to)
+    ):
+        from pyrite import _native
+
+        return _native.grids_energy_margined_stop(raw_energy_eV, margin, round_to)
     margined = raw_energy_eV * (1.0 + margin)
     return float(np.ceil(margined / round_to) * round_to)
 
@@ -117,7 +139,20 @@ def line_shift_fraction(
 
     Validation: beam-energy-spread-injection
     """
-    gamma = 1.0 + float(energy_keV) / _ELECTRON_REST_KEV
+    energy = float(energy_keV)
+    gamma = 1.0 + energy / _ELECTRON_REST_KEV
+    # Outside the physical domain, retain NumPy's zero/invalid arithmetic.
+    if (
+        kernel_backend() == "rust"
+        and 1.0 < gamma < 1e100
+        and type(cos_theta_obs) in (float, int, np.float64)
+        and abs(cos_theta_obs) <= 1.0
+        and type(energy_spread_frac) in (float, int, np.float64)
+        and "raise" not in np.geterr().values()
+    ):
+        from pyrite import _native
+
+        return _native.grids_energy_line_shift_fraction(energy, energy_spread_frac, cos_theta_obs)
     beta_sq = 1.0 - 1.0 / gamma**2
     doppler = 1.0 - np.sqrt(beta_sq) * float(cos_theta_obs)
     sensitivity = (gamma - 1.0) / (gamma**3 * beta_sq * doppler)
@@ -128,4 +163,21 @@ def spacing_num(start_eV: float, stop_eV: float, target_spacing_eV: float = 3.0)
     """The endpoint-inclusive ``num`` for ``linspace(start_eV, stop_eV, num)``
     closest to ``target_spacing_eV`` uniform spacing -- the convention already
     used by every ``E_grid_line_by_energy`` row in the material catalog."""
+    # Preserve integer subtraction when input coordinates cannot fit in float64.
+    if kernel_backend() == "rust" and all(
+        type(value) is float or (type(value) is int and abs(value) <= 2**52)
+        for value in (start_eV, stop_eV, target_spacing_eV)
+    ):
+        from pyrite import _native
+
+        return _native.grids_energy_spacing_num(start_eV, stop_eV, target_spacing_eV)
     return int(round((stop_eV - start_eV) / target_spacing_eV)) + 1
+
+
+def cxr_start_eV(energy_keV: float) -> float:
+    """Catalog line-grid start energy in eV for a beam energy in keV."""
+    if kernel_backend() == "rust":
+        from pyrite import _native
+
+        return _native.grids_energy_cxr_start_eV(float(energy_keV))
+    return _reference_cxr_start_eV(energy_keV)

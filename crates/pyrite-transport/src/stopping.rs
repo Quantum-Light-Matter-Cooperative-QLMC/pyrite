@@ -43,6 +43,14 @@ fn bethe_term(j: f64, coeff: f64, tau: f64, f_minus: f64, delta: f64) -> f64 {
     coeff * ((tau * tau * (tau + 2.0) / (2.0 * i_rel * i_rel)).ln() + f_minus - delta)
 }
 
+fn packed_row(table: &[f64], width: usize, row: usize, count: usize) -> Option<&[f64]> {
+    if width == 0 || count > width {
+        return None;
+    }
+    let start = row.checked_mul(width)?;
+    table.get(start..start.checked_add(width)?)?.get(..count)
+}
+
 /// Joy--Luo compound stopping power (`_dEds_compound_scalar`).
 ///
 /// Validation: relativistic-bethe-stopping
@@ -69,6 +77,28 @@ pub fn bethe_compound(j_kev: &[f64], coeff: &[f64], delta: f64, e_kev: f64) -> f
         total += bethe_term(j, coeff, tau, f_minus, delta);
     }
     -BS_PREFACTOR / beta_sq * total
+}
+
+/// Berger--Seltzer stopping power for a packed layer (`_dEds_bs_packed_scalar`).
+///
+/// The element tables are row-major with a shared nonzero `width`.
+/// Returns `None` if the row or element count is outside the tables.
+#[must_use]
+pub fn bethe_packed(
+    j_kev: &[f64],
+    coeff: &[f64],
+    deltas: &[f64],
+    width: usize,
+    row: usize,
+    n_el: usize,
+    e_kev: f64,
+) -> Option<f64> {
+    Some(bethe_compound(
+        packed_row(j_kev, width, row, n_el)?,
+        packed_row(coeff, width, row, n_el)?,
+        *deltas.get(row)?,
+        e_kev,
+    ))
 }
 
 /// Spliced compound stopping power (`_dEds_spliced_compound_scalar`).
@@ -101,6 +131,33 @@ pub fn spliced_compound(
     -JOY_LUO_PREFACTOR / e_kev * joy_luo_total - BS_PREFACTOR / beta_sq * bethe_total
 }
 
+/// Spliced stopping power for a packed layer (`_dEds_spliced_packed_scalar`).
+///
+/// The element tables are row-major with a shared nonzero `width`.
+/// Returns `None` if the row or element count is outside the tables.
+#[must_use]
+#[allow(clippy::too_many_arguments)]
+pub fn spliced_packed(
+    j_kev: &[f64],
+    k: &[f64],
+    coeff: &[f64],
+    e_cross_kev: &[f64],
+    delta: f64,
+    width: usize,
+    row: usize,
+    n_el: usize,
+    e_kev: f64,
+) -> Option<f64> {
+    Some(spliced_compound(
+        packed_row(j_kev, width, row, n_el)?,
+        packed_row(k, width, row, n_el)?,
+        packed_row(coeff, width, row, n_el)?,
+        packed_row(e_cross_kev, width, row, n_el)?,
+        delta,
+        e_kev,
+    ))
+}
+
 /// One element's spliced stopping power (`_dEds_spliced_element_scalar`).
 ///
 /// Deliberately not a one-element [`spliced_compound`]: the products are
@@ -128,7 +185,15 @@ pub fn spliced_element(j: f64, k: f64, coeff: f64, e_cross: f64, delta: f64, e_k
 /// Validation: sbethe-corrected-stopping
 #[must_use]
 pub fn sbethe(log_energy_kev: &[f64], log_stopping: &[f64], e_kev: f64) -> f64 {
-    let log_e = e_kev.ln();
+    sbethe_at_log_energy(log_energy_kev, log_stopping, e_kev.ln(), None)
+}
+
+pub(crate) fn sbethe_at_log_energy(
+    log_energy_kev: &[f64],
+    log_stopping: &[f64],
+    log_e: f64,
+    hint: Option<&mut usize>,
+) -> f64 {
     if log_e.is_nan() {
         return f64::NAN;
     }
@@ -140,11 +205,38 @@ pub fn sbethe(log_energy_kev: &[f64], log_stopping: &[f64], e_kev: f64) -> f64 {
         return -log_stopping[last].exp();
     }
     // np.searchsorted(..., side="left"): the first node not below log_e.
-    let hi = log_energy_kev.partition_point(|&node| node < log_e);
+    let hi = if hint.is_some() {
+        crate::energy_bracket::bracket::<false>(log_energy_kev, log_e, hint) + 1
+    } else {
+        log_energy_kev.partition_point(|&node| node < log_e)
+    };
     let lo = hi - 1;
     let fraction = (log_e - log_energy_kev[lo]) / (log_energy_kev[hi] - log_energy_kev[lo]);
     let log_s = log_stopping[lo] + fraction * (log_stopping[hi] - log_stopping[lo]);
     -log_s.exp()
+}
+
+/// Interpolation of a packed SBETHE layer (`_dEds_sbethe_packed_scalar`).
+///
+/// The tables are row-major with a shared `width`. Returns `None` for an
+/// out-of-bounds row or a count outside `1..=width`.
+#[must_use]
+pub fn sbethe_packed(
+    log_energy_kev: &[f64],
+    log_stopping: &[f64],
+    width: usize,
+    row: usize,
+    count: usize,
+    e_kev: f64,
+) -> Option<f64> {
+    if count == 0 {
+        return None;
+    }
+    Some(sbethe(
+        packed_row(log_energy_kev, width, row, count)?,
+        packed_row(log_stopping, width, row, count)?,
+        e_kev,
+    ))
 }
 
 #[cfg(test)]

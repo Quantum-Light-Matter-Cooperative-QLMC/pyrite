@@ -1,11 +1,21 @@
 [package]
 name = "pyrite-rng"
-description = "PyRITE's counter-addressed SplitMix64 streams and NumPy-compatible seeding."
+description = "PyRITE's counter-addressed SplitMix64 and NumPy-compatible PCG64 streams."
 version.workspace = true
 edition.workspace = true
 rust-version.workspace = true
 publish.workspace = true
 repository.workspace = true
 
+[features]
+default = ["std"]
+std = []
+
 [lints]
 workspace = true
+
+[dependencies]
+pyrite-reference.workspace = true
+
+[dev-dependencies]
+pyrite-reference = { workspace = true, features = ["test-util"] }

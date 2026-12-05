@@ -7,6 +7,8 @@ transient near :data:`TABLE_BATCH_BYTES`; rows are independent and the cast is
 elementwise, so the result is bit-identical to one unbatched call.
 """
 
+import numpy as np
+
 from ...._backend import REAL, xp
 
 #: Float64 working-set cap of one tabulation batch.
@@ -22,11 +24,30 @@ def _batch_rows(n_hkl, n_tab):
 def fill_tables_in_batches(build, hkl_list, n_tab):
     """Fill four ``(N_hkl, n_tab)`` REAL tables from ``build(hkl_batch)``.
 
-    ``build`` returns the four float64 tables of one reflection batch.
+    ``build`` returns the four float64 tables of one reflection batch and must
+    hand out fresh, uncached arrays on every call: when the whole table fits
+    in one batch and the built tables already match the REAL dtype and shape
+    and are C-contiguous, they are returned directly instead of being copied
+    into preallocated outputs (the only caller,
+    :func:`~._kernels._reflection_tables`, builds fresh tables and never
+    mutates its results).
     """
     n_hkl = len(hkl_list)
-    out = tuple(xp.empty((n_hkl, n_tab), dtype=REAL) for _ in range(4))
     step = max(1, _batch_rows(n_hkl, n_tab))
+    if step >= n_hkl:
+        tables = tuple(build(hkl_list))
+        if len(tables) == 4 and all(
+            table.shape == (n_hkl, n_tab)
+            and table.dtype == np.dtype(REAL)
+            and table.flags.c_contiguous
+            for table in tables
+        ):
+            return tables
+        out = tuple(xp.empty((n_hkl, n_tab), dtype=REAL) for _ in range(4))
+        for dst, table in zip(out, tables, strict=True):
+            dst[0:n_hkl] = table
+        return out
+    out = tuple(xp.empty((n_hkl, n_tab), dtype=REAL) for _ in range(4))
     for i0 in range(0, n_hkl, step):
         i1 = min(i0 + step, n_hkl)
         for dst, table in zip(out, build(hkl_list[i0:i1]), strict=True):

@@ -1,0 +1,15 @@
+[package]
+name = "pyrite-special"
+description = "SciPy-compatible special functions and root finding for PyRITE sampling."
+version.workspace = true
+edition.workspace = true
+rust-version.workspace = true
+publish.workspace = true
+repository.workspace = true
+
+[lints]
+workspace = true
+
+[dependencies]
+pyrite-reference.workspace = true
+pyrite-rng.workspace = true

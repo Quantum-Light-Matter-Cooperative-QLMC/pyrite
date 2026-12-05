@@ -29,6 +29,8 @@ from functools import cache, lru_cache
 import numpy as np
 import xraydb
 
+from .._util.kernel_backend import kernel_backend, native_rounding_verified
+
 
 # ---- atomic numbers ---------------------------------------------------------
 @cache
@@ -61,11 +63,61 @@ Z_TABLE = _ElementZTable()
 
 
 # ---- f0(g): non-resonant, energy-independent --------------------------------
+#: xraydb versions whose `f0` row scan and Waasmaier unpack this module
+#: reproduces bit for bit (same coefficients, same accumulation order); any
+#: other version keeps the xraydb reference.
+_F0_XRAYDB_VERSIONS = frozenset({"4.6.1"})
+
+
+@cache
+def _f0_coefficients(ion):
+    """``(offset, scales, exponents)`` exactly as ``xraydb.f0`` reads them, or
+    ``None`` when the installed xraydb version or the input is not covered."""
+    if xraydb.__version__ not in _F0_XRAYDB_VERSIONS:
+        return None
+    if isinstance(ion, bool) or not isinstance(ion, (str, int)):
+        return None
+    db = xraydb.get_xraydb()
+    f0_rows = db.get_cache("Waasmaier")
+    if isinstance(ion, int):
+        rows = [r for r in f0_rows if ion == r.atomic_number]
+    else:
+        rows = [r for r in f0_rows if ion.title() == r.ion]
+    if len(rows) == 0:
+        # xraydb raises ValueError here; keep that by falling back to it.
+        return None
+    row = rows[0]
+    return row.offset, db.unpack(row.scale), db.unpack(row.exponents)
+
+
+def _f0_array(element, s):
+    """``xraydb.f0(element, s)`` with the per-element coefficients unpacked once.
+
+    Evaluates ``f0 = offset; for s, e in zip(scales, exponents):
+    f0 += s * np.exp(-e*q*q)`` with the same NumPy operations, in the same
+    order, on the same array as ``xraydb.f0``, so the result is bit-identical;
+    any other xraydb version or input keeps the xraydb call.
+    """
+    coefficients = (
+        _f0_coefficients(element)
+        if isinstance(element, (str, int)) and not isinstance(element, bool)
+        else None
+    )
+    if coefficients is None:
+        return np.asarray(xraydb.f0(element, s), dtype=float)
+    offset, scales, exponents = coefficients
+    q = np.asarray(s)
+    f0 = offset
+    for scale, exponent in zip(scales, exponents, strict=True):
+        f0 += scale * np.exp(-exponent * q * q)
+    return f0
+
+
 @lru_cache(maxsize=4096)
 def _scalar_f0(element, g):
     """A bounded cache of immutable energy-independent reflection factors."""
     s = np.array([g / (4.0 * np.pi)])
-    return float(np.asarray(xraydb.f0(element, s), dtype=float)[0])
+    return float(np.asarray(_f0_array(element, s), dtype=float)[0])
 
 
 def cromer_mann_f0(element, g):
@@ -93,8 +145,7 @@ def cromer_mann_f0(element, g):
         # Return a fresh array: callers may mutate their scalar-shaped result.
         return np.asarray(_scalar_f0(element, float(g_arr)))
     s = (g_arr / (4.0 * np.pi)).ravel()
-    f0 = np.asarray(xraydb.f0(element, s), dtype=float)
-    return f0.reshape(g_arr.shape)
+    return _f0_array(element, s).reshape(g_arr.shape)
 
 
 # ---- f'(E), f''(E): resonant dispersion + absorption ------------------------
@@ -103,6 +154,37 @@ def _chantler_bounds(element):
     """(Emin, Emax) [eV] of the element's tabulated Chantler/FFAST grid."""
     E = np.asarray(xraydb.chantler_energies(element), dtype=float)
     return float(E.min()), float(E.max())
+
+
+#: xraydb versions whose `_from_chantler` the Rust Chantler twin reproduces
+#: bit for bit; any other version keeps the xraydb reference.
+_CHANTLER_XRAYDB_VERSIONS = frozenset({"4.6.1"})
+#: Rounding sites the Chantler twin reaches: FMA contraction in SciPy's
+#: FITPACK, and NumPy's float64 interp/log/exp.
+_CHANTLER_SITES = ("scipy_fitpack", "numpy_interp", "numpy_log", "numpy_exp")
+
+
+@cache
+def _chantler_nodes(element):
+    """One element's full Chantler node arrays (E, f1, f2) [eV, electrons],
+    read once per element through xraydb's own row cache and `unpack`."""
+    db = xraydb.get_xraydb()
+    row = db.get_cache("Chantler", column="element", value=db.symbol(element))[0]
+    return db.unpack(row.energy), db.unpack(row.f1), db.unpack(row.f2)
+
+
+def _chantler_native(element):
+    """`pyrite._native.materials_chantler_f1f2` when the Rust twin can
+    reproduce xraydb's `f1_chantler`/`f2_chantler` here, else ``None``."""
+    if kernel_backend() != "rust":
+        return None
+    if xraydb.__version__ not in _CHANTLER_XRAYDB_VERSIONS:
+        return None
+    if not native_rounding_verified(*_CHANTLER_SITES):
+        return None
+    from pyrite import _native
+
+    return _native.materials_chantler_f1f2
 
 
 # f'(E)/f''(E) depend only on (element, energy grid), never on g/hkl, but the
@@ -180,8 +262,17 @@ def henke_dispersion(element, E_eV, on_out_of_range="nan"):
     fpp = np.full(Eflat.shape, np.nan)
     if in_range.any():
         Ein = Eflat[in_range]
-        fp[in_range] = np.asarray(xraydb.f1_chantler(element, Ein), dtype=float)
-        fpp[in_range] = np.asarray(xraydb.f2_chantler(element, Ein), dtype=float)
+        # The Chantler grid tops out below 1 MeV, so the in-range energies never
+        # reach xraydb's >1 MeV warning/clip; the Rust twin clips identically.
+        native = _chantler_native(element)
+        if native is not None:
+            nodes_e, nodes_f1, nodes_f2 = _chantler_nodes(element)
+            f1, f2 = native(Ein, nodes_e, nodes_f1, nodes_f2)
+            fp[in_range] = f1
+            fpp[in_range] = f2
+        else:
+            fp[in_range] = np.asarray(xraydb.f1_chantler(element, Ein), dtype=float)
+            fpp[in_range] = np.asarray(xraydb.f2_chantler(element, Ein), dtype=float)
     out_fp, out_fpp = fp.reshape(shape), fpp.reshape(shape)
 
     if on_out_of_range != "raise":
@@ -241,6 +332,11 @@ def load_henke(element):
     E = np.asarray(xraydb.chantler_energies(element), dtype=float)
     E = E[E.min() < E]  # drop the single endpoint where f1_chantler is unstable
     Z = Z_TABLE[element]
-    fp = np.asarray(xraydb.f1_chantler(element, E), dtype=float)
-    f2 = np.asarray(xraydb.f2_chantler(element, E), dtype=float)
+    native = _chantler_native(element)
+    if native is not None:
+        nodes_e, nodes_f1, nodes_f2 = _chantler_nodes(element)
+        fp, f2 = native(E, nodes_e, nodes_f1, nodes_f2)
+    else:
+        fp = np.asarray(xraydb.f1_chantler(element, E), dtype=float)
+        f2 = np.asarray(xraydb.f2_chantler(element, E), dtype=float)
     return E, Z + fp, f2

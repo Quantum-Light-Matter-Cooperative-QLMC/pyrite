@@ -54,6 +54,7 @@ from collections.abc import Mapping
 import numpy as np
 from scipy.interpolate import CubicSpline, make_interp_spline, make_lsq_spline
 
+from . import _native_bremslib
 from ._physics_fallback import PhysicsFallbackWarning
 
 #: ``k/T1`` sub-nodes inserted between the library's 0 and 0.1 nodes.
@@ -106,11 +107,17 @@ def refine_reduced_energy(t1_MeV, reduced, sdcs, shape, born=None):
     inserted = np.asarray(SMALL_REDUCED_ENERGY_NODES, dtype=np.float64)
     w = inserted / reduced[0, 1]
     born = _repair_born(born)
-    sdcs_sub = np.empty((sdcs.shape[0], inserted.size), dtype=np.float64)
-    for row, t1 in enumerate(np.asarray(t1_MeV, dtype=np.float64)):
-        sdcs_sub[row] = _sub_node_sdcs(
-            float(t1), reduced[row], sdcs[row], _born_row(born, float(t1)), inserted
-        )
+    t1_MeV = np.asarray(t1_MeV, dtype=np.float64)
+    born_rows = sdcs_sub = None
+    if _native_bremslib.can_refine_rows(t1_MeV, reduced, sdcs):
+        born_rows = [_born_row(born, float(t1)) for t1 in t1_MeV]
+        linear = (t1_MeV < SPLINE_T1_MIN_MEV).tolist()
+        sdcs_sub = _native_bremslib.sub_nodes(reduced, sdcs, inserted, linear, born_rows)
+    if sdcs_sub is None:
+        sdcs_sub = np.empty((sdcs.shape[0], inserted.size), dtype=np.float64)
+        for row, t1 in enumerate(t1_MeV):
+            born_row = _born_row(born, float(t1)) if born_rows is None else born_rows[row]
+            sdcs_sub[row] = _sub_node_sdcs(float(t1), reduced[row], sdcs[row], born_row, inserted)
     shape_sub = (1.0 - w)[:, None] * shape[:, :1] + w[:, None] * shape[:, 1:2]
     return (
         np.concatenate([sdcs[:, :1], sdcs_sub, sdcs[:, 1:]], axis=1),
@@ -148,8 +155,11 @@ def _repair_born(born: Mapping[str, np.ndarray] | None):
         inside[: valid[0]] = inside[valid[-1] + 1 :] = False
         if not inside.any():
             continue
-        spline = CubicSpline(log_t1[good], np.log(values[good, column]), bc_type="not-a-knot")
-        repaired[inside, column] = np.exp(spline(log_t1[inside]))
+        nodes, ordinates, queries = log_t1[good], np.log(values[good, column]), log_t1[inside]
+        spline_values = _native_bremslib.cubic_values(nodes, ordinates, queries)
+        if spline_values is None:
+            spline_values = CubicSpline(nodes, ordinates, bc_type="not-a-knot")(queries)
+        repaired[inside, column] = np.exp(spline_values)
     return {**born, "born_sdcs_mb": repaired}
 
 

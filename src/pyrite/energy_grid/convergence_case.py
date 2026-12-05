@@ -37,10 +37,12 @@ from typing import Any
 import numpy as np
 
 from .._backend import BACKEND, _to_cpu
+from .._continuum_grid import DETECTOR_PATH_ELEMENTS, _baseline_marks, _native_marks
 from .._cxr_grid_policy import DEFAULT_RTOL
 from .._cxr_windows import build_window_plan
 from .._grid_semantics import resolution_num
 from .._util.io import atomic_write_json
+from .._util.kernel_backend import kernel_backend, native_rounding_verified
 from ..campaign.config import material_sweep
 from ..campaign.sweep import build_cases
 from ..materials import CATALOG
@@ -56,6 +58,7 @@ from ..montecarlo.spectrum.diagnostics import sinc_feature_spacing
 from .convergence import (
     Rung,
     SpectrumSample,
+    _native_ladder_scalar,
     evaluate_ladder,
     nested_uniform_ladder,
     require_identical_segments,
@@ -68,7 +71,7 @@ from .convergence_job import (
     add_ladder_arguments,
     add_window_arguments,
 )
-from .floor import geometric_continuum_grid
+from .floor import geometric_continuum_grid, photon_continuum_floor_eV
 from .refine import case_endpoint_eV, refined_continuum_grid
 
 # Schema 2 adds direct per-rung continuum evaluation and continuum observables.
@@ -297,6 +300,11 @@ def continuum_ladder_grids(
 
     ``counts`` are endpoint-inclusive node counts, coarsest first.
     """
+    if kernel_backend() == "rust" and "raise" not in np.geterr().values():
+        return [
+            _native_continuum_rung(material, stop_eV, int(count), endpoint_eV, refine)
+            for count in counts
+        ]
     grids = []
     for count in counts:
         if refine:
@@ -308,11 +316,52 @@ def continuum_ladder_grids(
     return grids
 
 
+def _native_continuum_rung(material, stop_eV, count, endpoint_eV, refine):
+    floor = photon_continuum_floor_eV(material)
+    stop = float(stop_eV)
+    if not np.isfinite(stop) or stop <= floor:
+        raise ValueError(f"stop_eV must be finite and above the floor {floor:.6g} eV")
+    if count < 2:
+        raise ValueError("num must be an integer of at least 2")
+    # NumPy owns exotic endpoints and large geomspace allocations.
+    if not 0.0 < floor < stop or count > 2**53:
+        if refine:
+            return refined_continuum_grid(material, stop, count, endpoint_eV=endpoint_eV)
+        return geometric_continuum_grid(material, stop, count)
+    from pyrite import _native
+
+    packed = None
+    if refine:
+        log_step = _native.grids_baseline_log_step(np.array([floor, stop])) / (count - 1)
+        marks, _ = _baseline_marks(
+            material, floor, stop, log_step, endpoint_eV, DETECTOR_PATH_ELEMENTS, ()
+        )
+        row = _native_marks(marks)
+        # Custom marks and oversized mark lattices keep the continuum reference.
+        if row is None:
+            return refined_continuum_grid(material, stop, count, endpoint_eV=endpoint_eV)
+        packed = [row]
+    return _native.grids_energy_continuum_ladder_grids(floor, stop, [count], marks=packed)[0]
+
+
 def ladder_grids(start_eV: float, stop_eV: float, spacings_eV: Sequence[float]) -> list[np.ndarray]:
     """Nested exact-halving grids when the spacings halve; independent otherwise."""
     spacings = [float(value) for value in spacings_eV]
     if any(b >= a for a, b in zip(spacings, spacings[1:], strict=False)):
         raise ValueError("ladder spacings must be strictly decreasing")
+    # Empty sequences keep the reference's list index error. NumPy's linspace
+    # supports scalar types whose arithmetic does not round like float64.
+    if (
+        kernel_backend() == "rust"
+        and 0 < len(spacings) < 61
+        and _native_ladder_scalar(start_eV)
+        and _native_ladder_scalar(stop_eV)
+        and 0.0 < spacings[-1]
+        and (float(stop_eV) - float(start_eV)) / spacings[-1] <= 2**52
+    ):
+        from pyrite import _native
+
+        return _native.grids_energy_ladder_grids(start_eV, stop_eV, spacings)
     if all(
         math.isclose(a, 2.0 * b, rel_tol=1e-12)
         for a, b in zip(spacings, spacings[1:], strict=False)
@@ -391,6 +440,19 @@ def reference_grid(
     span = float(stop_eV) - float(start_eV)
     spacing = max(float(spacing_eV), span / float(max_points))
     num = resolution_num(start_eV, stop_eV, spacing)
+    # Preserve NumPy's promotion and oversized-allocation errors.
+    if (
+        kernel_backend() == "rust"
+        and native_rounding_verified("numpy_signed_zero")
+        and num <= 2**53
+        and _native_ladder_scalar(start_eV)
+        and _native_ladder_scalar(stop_eV)
+    ):
+        from pyrite import _native
+
+        return _native.grids_energy_reference_grid(
+            start_eV, stop_eV, float(spacing_eV), max_points=float(max_points)
+        )
     grid = np.linspace(start_eV, stop_eV, num)
     return grid, float(np.diff(grid).max())
 
@@ -406,6 +468,16 @@ def _relative_differences(
     candidate: Mapping[str, float], reference: Mapping[str, float]
 ) -> dict[str, float]:
     """Relative difference per observable, NaN where the reference is zero."""
+    # The binding takes string keys and float values. The reference also
+    # accepts mappings with missing/None values and preserves scalar types.
+    if kernel_backend() == "rust" and all(
+        type(mapping) is dict
+        and all(type(key) is str and type(value) is float for key, value in mapping.items())
+        for mapping in (candidate, reference)
+    ):
+        from pyrite import _native
+
+        return _native.grids_energy_relative_differences(candidate, reference)
     out = {}
     for name, value in reference.items():
         other = candidate.get(name)

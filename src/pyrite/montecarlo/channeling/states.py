@@ -49,11 +49,11 @@ from pathlib import Path
 from typing import TYPE_CHECKING
 
 import numpy as np
-from scipy.special import airy as _airy
-from scipy.special import eval_genlaguerre, eval_hermite, ive, jv
 
 from ..._units import normalize_unit
 from ...materials.crystal import HBARC_EV_ANG, M_E_EV
+from ._native_special import airy_ai as _airy_ai
+from ._native_special import eval_genlaguerre, eval_hermite, ive, jv
 from .bloch import longitudinal_kinematics
 
 #: Envelope level treated as negligible when sizing momentum quadratures.
@@ -600,7 +600,7 @@ def airy_wavefunction(x, *, scale_ang: float, truncation: float, center_ang: flo
     norm = 1.0 / np.sqrt(
         scale_ang * np.exp(2.0 * truncation**3 / 3.0) / np.sqrt(8.0 * np.pi * truncation)
     )
-    return norm * _airy(s)[0] * np.exp(truncation * s)
+    return norm * _airy_ai(s) * np.exp(truncation * s)
 
 
 #: Polar aberration coefficients accepted by :func:`aperture_probe`: ``C_nm`` with

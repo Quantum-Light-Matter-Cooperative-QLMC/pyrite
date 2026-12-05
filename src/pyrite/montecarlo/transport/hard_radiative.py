@@ -12,6 +12,7 @@ import numpy as np
 
 from ..._backend import BACKEND
 from ..._physics_fallback import PhysicsFallbackWarning
+from ..._util.kernel_backend import kernel_backend
 from ...materials._transport_data import TRANSPORT_ELEMENTS
 from ..spectrum.brem_bremslib import (
     BremsLibBremsstrahlungTable,
@@ -28,6 +29,24 @@ _MB_CM2 = 1.0e-27
 _ELECTRON_REST_EV = 510998.95
 # Per-row photon vectors at least this large are mapped lazily (#825).
 _LAZY_ZERO_BYTES = 64 << 20
+
+
+def _dielectric_scale(energy_eV, plasma_eV):
+    """``dielectric_scale_eV`` routed to its Rust twin under ``rust``."""
+    if kernel_backend() == "rust":
+        from pyrite import _native
+
+        return _native.radiative_dielectric_scale_ev(energy_eV, plasma_eV)
+    return dielectric_scale_eV(energy_eV, plasma_eV)
+
+
+def _dielectric_cell(left, right, chi_left, chi_right, scale_eV):
+    """``dielectric_cell_moments`` routed to its Rust twin under ``rust``."""
+    if kernel_backend() == "rust":
+        from pyrite import _native
+
+        return _native.radiative_dielectric_cell_moments(left, right, chi_left, chi_right, scale_eV)
+    return dielectric_cell_moments(left, right, chi_left, chi_right, scale_eV)
 
 
 def _cell_moments(
@@ -81,7 +100,7 @@ class RadiativePartition:
         left, right = self.photon_grid_eV[cell : cell + 2]
         chi_left, chi_right = self.scaled_sdcs_mb[cell : cell + 2]
         scale = _MB_CM2 * self.table.atomic_number**2
-        suppression_scale = dielectric_scale_eV(self.incident_energy_eV, self.plasma_energy_eV)
+        suppression_scale = _dielectric_scale(self.incident_energy_eV, self.plasma_energy_eV)
         low, high = float(left), float(right)
         for _ in range(52):
             mid = 0.5 * (low + high)
@@ -89,7 +108,7 @@ class RadiativePartition:
             if suppression_scale == 0.0:
                 partial, _ = _cell_moments(float(left), mid, float(chi_left), float(chi_mid))
             else:
-                partial, _ = dielectric_cell_moments(
+                partial, _ = _dielectric_cell(
                     float(left), mid, float(chi_left), float(chi_mid), suppression_scale
                 )
             if scale * partial < target:
@@ -131,7 +150,7 @@ def build_radiative_partition(
         raise ValueError("incident energy and radiative cutoff must be positive and finite")
     if not np.isfinite(plasma) or plasma < 0.0:
         raise ValueError("plasma_energy_eV must be finite and nonnegative")
-    suppression_scale = dielectric_scale_eV(energy, plasma)
+    suppression_scale = _dielectric_scale(energy, plasma)
     T_keV = energy / 1.0e3
     if (
         T_keV < table.minimum_incident_energy_keV
@@ -176,7 +195,7 @@ def build_radiative_partition(
                 continue
             rate, first = _cell_moments(float(left), float(right), float(chi[i]), float(chi[i + 1]))
         else:
-            rate, first = dielectric_cell_moments(
+            rate, first = _dielectric_cell(
                 float(left), float(right), float(chi[i]), float(chi[i + 1]), suppression_scale
             )
         if right <= cutoff:

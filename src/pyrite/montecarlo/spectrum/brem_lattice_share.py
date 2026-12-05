@@ -34,7 +34,7 @@ Validation: brem-lattice-coherent-fraction
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from functools import lru_cache
+from functools import lru_cache, partial
 
 import numpy as np
 
@@ -93,6 +93,47 @@ def _frame(theta: float) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray
     e1 = np.array([1.0, 0.0, 0.0])
     e2 = np.array([0.0, 1.0, 0.0])
     return v, e1, e2, np.cos(theta) * v + np.sin(theta) * e1
+
+
+def _host_kernel(kernel) -> bool:
+    """Whether the Rust twin takes this kernel's node grid.
+
+    Under ``PYRITE_KERNEL_BACKEND=rust`` the host interpolation routes to its
+    ``pyrite._native`` twin (no rounding site is reached: ``searchsorted``,
+    comparison-``clip``, pairwise ``sum``, ``where``, ``unique``/``diff`` and
+    the libm ``log``/``exp``/``cos``). Returns ``False`` under ``numba`` or
+    when the kernel's arrays are not C-contiguous float64 of the expected
+    shape (other dtypes, layouts or ragged grids keep the reference).
+    """
+    from ..transport._kernel_backend import kernel_backend
+
+    if kernel_backend() != "rust":
+        return False
+    mass = kernel.mass
+    grids = (kernel.g_invang, kernel.T_keV, kernel.theta_deg, kernel.x_edges)
+    return (
+        mass.dtype == np.float64
+        and mass.ndim == 4
+        and mass.flags.c_contiguous
+        and all(
+            grid.dtype == np.float64 and grid.ndim == 1 and grid.flags.c_contiguous
+            for grid in grids
+        )
+        and mass.shape[0] == kernel.g_invang.size >= 2
+        and mass.shape[1] == kernel.T_keV.size >= 2
+        and mass.shape[2] == kernel.theta_deg.size >= 1
+        and mass.shape[3] + 1 == kernel.x_edges.size >= 2
+    )
+
+
+def _host_rows(rows) -> bool:
+    """Whether ``rows`` is ``None`` or a C-contiguous 1-D int64 index array."""
+    return rows is None or (
+        isinstance(rows, np.ndarray)
+        and rows.dtype == np.int64
+        and rows.ndim == 1
+        and rows.flags.c_contiguous
+    )
 
 
 def _line_weights(gvec, v_hat, n_hat, T_keV):
@@ -241,7 +282,7 @@ class LatticeShareKernel:
 _MB_PER_ANG2 = 1.0e11
 
 
-def _incoherent_u2(element: str, g: np.ndarray) -> np.ndarray:
+def _incoherent_u2(element: str, g: np.ndarray, *, batched: bool = False) -> np.ndarray:
     """``|u_j(g)|^2`` of the static Mott--Bethe atomic potential [eV^2 Angstrom^6].
 
     ``u = 4 pi e^2 (Z - f0(g)) / g^2`` with Cromer--Mann ``f0`` within its
@@ -250,7 +291,13 @@ def _incoherent_u2(element: str, g: np.ndarray) -> np.ndarray:
     from ...materials.crystal import E2_EV_ANG, Z_TABLE, cromer_mann_f0
 
     g = np.atleast_1d(np.asarray(g, dtype=float))
-    f0 = np.array([cromer_mann_f0(element, x) if x / (4 * np.pi) <= 6.0 else 0.0 for x in g])
+    if batched:
+        valid = g / (4 * np.pi) <= 6.0
+        f0 = np.zeros_like(g)
+        if valid.any():
+            f0[valid] = cromer_mann_f0(element, g[valid])
+    else:
+        f0 = np.array([cromer_mann_f0(element, x) if x / (4 * np.pi) <= 6.0 else 0.0 for x in g])
     return (4.0 * np.pi * E2_EV_ANG * (Z_TABLE[element] - f0) / g**2) ** 2
 
 
@@ -264,17 +311,26 @@ def reflection_shell_weights(crystal, hkls, B_ang2, composition):
 
     Validation: brem-lattice-coherent-fraction
     """
+    from ...materials._native_reflections import reflection_potentials
     from ...materials.crystal import CRYSTALS, U_g, reciprocal_g_vector
 
     lattice = CRYSTALS[crystal]["lattice"]
     shells: dict[float, float] = {}
-    for hkl in hkls:
-        g = round(float(reciprocal_g_vector(tuple(hkl), lattice)[1]), 9)
-        u = complex(np.asarray(U_g(crystal, tuple(hkl), 5000.0, B_ang2=B_ang2)).ravel()[0])
-        shells[g] = shells.get(g, 0.0) + abs(u) ** 2
+    if (batch := reflection_potentials(crystal, hkls, B_ang2)) is None:
+        for hkl in hkls:
+            g = round(float(reciprocal_g_vector(tuple(hkl), lattice)[1]), 9)
+            u = complex(np.asarray(U_g(crystal, tuple(hkl), 5000.0, B_ang2=B_ang2)).ravel()[0])
+            shells[g] = shells.get(g, 0.0) + abs(u) ** 2
+    else:
+        magnitudes, potentials = batch
+        for magnitude, u in zip(magnitudes.tolist(), potentials.tolist(), strict=True):
+            g = round(magnitude, 9)
+            shells[g] = shells.get(g, 0.0) + abs(u) ** 2
     g = np.array(sorted(shells))
     total = np.array([shells[x] for x in g])
-    incoherent = {el: float(n) * _incoherent_u2(el, g) for el, n in composition}
+    incoherent = {
+        el: float(n) * _incoherent_u2(el, g, batched=batch is not None) for el, n in composition
+    }
     norm = sum(incoherent.values())
     return g, {el: total * w / norm for el, w in incoherent.items()}
 
@@ -292,6 +348,14 @@ def _kernel_at_T(
     t = float(np.log(T_keV))
     if not lt[0] <= t <= lt[-1]:
         return None
+    if _host_kernel(kernel) and _host_rows(rows):
+        from numba import get_num_threads
+
+        from pyrite import _native
+
+        return _native.spectrum_host_kernel_at_T(
+            kernel.mass, kernel.T_keV, rows, float(T_keV), threads=get_num_threads()
+        )
     i = int(np.clip(np.searchsorted(lt, t) - 1, 0, lt.size - 2))
     w = (t - lt[i]) / (lt[i + 1] - lt[i])
     g_nodes = slice(None) if rows is None else rows
@@ -323,6 +387,45 @@ def _share_profiles(kernel, g, T_keV, k, used=None):
     rows = np.flatnonzero(in_range if used is None else in_range & used)
     if rows.size == 0:
         return None
+    lt = np.log(kernel.T_keV)
+    t = float(np.log(T_keV))
+    if (
+        lt[0] <= t <= lt[-1]
+        and _host_kernel(kernel)
+        and g.dtype == np.float64
+        and g.ndim == 1
+        and g.flags.c_contiguous
+        and k.dtype == np.float64
+        and k.ndim == 1
+        and k.flags.c_contiguous
+        and (
+            used is None
+            or (
+                used.dtype == np.bool_
+                and used.ndim == 1
+                and used.shape == g.shape
+                and used.flags.c_contiguous
+            )
+        )
+    ):
+        from numba import get_num_threads
+
+        from pyrite import _native
+
+        # The twin recomputes ``rows`` (and returns ``None`` when empty); the
+        # ``used`` mask keeps only the rows some weight set uses.
+        return _native.spectrum_host_share_profiles(
+            kernel.g_invang,
+            g,
+            kernel.T_keV,
+            kernel.mass,
+            kernel.theta_deg,
+            kernel.x_edges,
+            float(T_keV),
+            k,
+            used,
+            threads=get_num_threads(),
+        )
     g = g[rows]
     lg = np.log(kernel.g_invang)
     ig = np.clip(np.searchsorted(lg, np.log(g)) - 1, 0, lg.size - 2)
@@ -461,31 +564,60 @@ def _corrected_group(entries, kernel, g, T_floor_keV):
     first = entries[0][0]
     T = np.asarray(first.incident_energy_keV, dtype=float)
     kap = np.asarray(first.nominal_reduced_energy, dtype=float)
+    top_reduced = np.asarray(first.top_reduced_energy, dtype=float)
     theta_deg = np.rad2deg(np.asarray(first.theta_rad, dtype=float))
+    interpolate = _theta_interpolator(theta_deg, kernel.theta_deg)
     lo, hi = max(float(kernel.T_keV[0]), T_floor_keV), float(kernel.T_keV[-1])
     ddcs = [np.asarray(table.scaled_ddcs_mb_sr, dtype=float).copy() for table, *_ in entries]
     weights = [np.asarray(w, dtype=float) for *_, w in entries]
     norms = [float(n) * float(table.atomic_number) ** 2 for table, _, n, _ in entries]
     shape = (kernel.theta_deg.size, kap.size)
     used = np.logical_or.reduce([w > 0 for w in weights])
+    used_any = bool(used.any())
     for i, Ti in enumerate(T):
         if not lo <= Ti <= hi:
             continue
         kr = kap.copy()
-        kr[-1] = float(first.top_reduced_energy[i])
+        kr[-1] = top_reduced[i]
         k = kr * Ti * 1e3
-        profiles = _share_profiles(kernel, g, Ti, k, used) if used.any() else None
+        profiles = _share_profiles(kernel, g, Ti, k, used) if used_any else None
         for d, w, norm in zip(ddcs, weights, norms, strict=True):
             S = _share_from_profiles(profiles, w, shape)  # (Th_kernel, K)
             delta = _MB_PER_ANG2 * k[None, :] * S / norm
-            d[i] -= np.array(
-                [np.interp(theta_deg, kernel.theta_deg, delta[:, m]) for m in range(k.size)]
-            )
+            d[i] -= interpolate(np.ascontiguousarray(delta))
     in_range = (T >= lo) & (T <= hi)
     return [
         _finish_table(table, element, d, in_range)
         for (table, element, _, _), d in zip(entries, ddcs, strict=True)
     ]
+
+
+def _theta_interpolator(theta, nodes):
+    from ..._util.kernel_backend import native_rounding_verified
+
+    if (
+        native_rounding_verified("numpy_interp")
+        and theta.ndim == 1
+        and np.ndim(nodes) == 1
+        and np.isfinite(nodes).all()
+        and (np.diff(nodes) > 0).all()
+        and len(nodes) > 0
+    ):
+        from numba import get_num_threads
+
+        from pyrite import _native
+
+        return partial(
+            _native.spectrum_host_share_theta_delta,
+            np.ascontiguousarray(theta),
+            np.ascontiguousarray(nodes, dtype=float),
+            threads=get_num_threads(),
+        )
+
+    def interpolate(delta):
+        return np.array([np.interp(theta, nodes, col) for col in delta.T])
+
+    return interpolate
 
 
 def _finish_table(table, element, ddcs, in_range):
@@ -494,17 +626,12 @@ def _finish_table(table, element, ddcs, in_range):
     Only rows the correction or the clamp can change are integrated: any other
     row keeps its DDCS, so its ratio is exactly one.
     """
-    from ..._bremslib_table import solid_angle_integral
-
     T = np.asarray(table.incident_energy_keV, dtype=float)
     base = np.asarray(table.scaled_ddcs_mb_sr, dtype=float)
     clamped = int((ddcs < 0).sum())
     ddcs = np.maximum(ddcs, 0.0)
     touched = in_range | (base < 0).any(axis=(1, 2))
-    old = np.zeros(base.shape[:-1])
-    new = np.zeros(base.shape[:-1])
-    old[touched] = solid_angle_integral(table.theta_rad, base[touched])
-    new[touched] = solid_angle_integral(table.theta_rad, ddcs[touched])
+    old, new = _share_integrals(table.theta_rad, base, ddcs, touched)
     ratio = np.ones(base.shape[:-1])
     with np.errstate(divide="ignore", invalid="ignore"):
         ratio[touched] = np.where(old[touched] > 0, new[touched] / old[touched], 1.0)
@@ -517,6 +644,46 @@ def _finish_table(table, element, ddcs, in_range):
         scaled_sdcs_mb=sdcs.astype(np.asarray(table.scaled_sdcs_mb).dtype),
     )
     return corrected, LatticeShare(element, removed, clamped, outside)
+
+
+def _share_integrals(theta_rad, base, ddcs, touched):
+    from ..._bremslib_table import solid_angle_integral
+    from ..._util.kernel_backend import kernel_backend
+
+    theta = np.asarray(theta_rad, dtype=float)
+    if (
+        kernel_backend() == "rust"
+        and "raise" not in np.geterr().values()
+        and theta.ndim == 1
+        and theta.size > 0
+        and base.ndim == 3
+        and base.shape[-1] == theta.size
+        and base.flags.c_contiguous
+        and ddcs.flags.c_contiguous
+        and np.isfinite(theta).all()
+        and (np.diff(theta) > 0).all()
+    ):
+        from numba import get_num_threads
+
+        from pyrite import _native
+
+        a, b = theta[:-1], theta[1:]
+        widths = b - a
+        ca, cb = np.cos(a), np.cos(b)
+        return _native.spectrum_host_share_integrals(
+            base,
+            ddcs,
+            touched,
+            widths,
+            ca - cb,
+            np.sin(b) - np.sin(a) - widths * cb,
+            threads=get_num_threads(),
+        )
+    old = np.zeros(base.shape[:-1])
+    new = np.zeros(base.shape[:-1])
+    old[touched] = solid_angle_integral(theta, base[touched])
+    new[touched] = solid_angle_integral(theta, ddcs[touched])
+    return old, new
 
 
 def lattice_share_model(bremsstrahlung_model: str | None) -> str:

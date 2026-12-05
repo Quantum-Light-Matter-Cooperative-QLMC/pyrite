@@ -346,7 +346,6 @@ ignore_imports = [
     "pyrite.montecarlo.shell_configuration -> pyrite.xsgen._errors",
     "pyrite.montecarlo.transport.arguments -> pyrite.xsgen.elsepa.catalog",
     "pyrite.montecarlo.transport.shell_rates -> pyrite.xsgen.sbethe.catalog",
-    "pyrite.montecarlo.transport.shell_transport -> pyrite.xsgen.sbethe.catalog",
     "pyrite.montecarlo.transport.secondaries -> pyrite.xsgen.sbethe.catalog",
     "pyrite.montecarlo.transport.secondaries -> pyrite.xsgen.elsepa.catalog",
 ]

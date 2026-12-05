@@ -414,3 +414,34 @@ def test_degenerate_span_collapses_to_two_distinct_nodes():
     assert lut.n_energy == 2
     assert np.isfinite(lut.inv_dlogE)
     assert lut.E_max_keV > lut.E_min_keV
+
+
+def test_node_stopping_routes_to_the_bit_exact_rust_twin(monkeypatch):
+    # The LUT bakes dE/ds on its nodes: under rust the compound stopping comes
+    # from the Rust twin, and every table stays bit-identical to the Numba build.
+    from dataclasses import fields
+    from unittest.mock import Mock
+
+    from pyrite import _native
+
+    spy = Mock(wraps=_native.stopping_spliced_compound)
+    monkeypatch.setattr(_native, "stopping_spliced_compound", spy)
+    built = {}
+    for backend in ("numba", "rust"):
+        monkeypatch.setenv("PYRITE_KERNEL_BACKEND", backend)
+        built[backend] = t.build_transport_energy_lut(
+            5.0,
+            30.0,
+            0,
+            *_synthetic_layer(two_elements=True),
+            [[None, None]],
+            config=t.TransportLUTConfig(min_points=2),
+        )
+        assert spy.called == (backend == "rust")
+    for field in fields(built["numba"]):
+        want, got = getattr(built["numba"], field.name), getattr(built["rust"], field.name)
+        if isinstance(want, np.ndarray):
+            assert (got.dtype, got.shape) == (want.dtype, want.shape), field.name
+            assert got.tobytes() == want.tobytes(), field.name
+        else:
+            assert got == want, field.name

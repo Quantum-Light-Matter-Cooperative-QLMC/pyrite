@@ -29,9 +29,9 @@ Validation: mosaic-mc-sampled
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.special import ndtri
 
 from ...._backend import REAL, xp
+from ...._util.native_special import ndtri
 from ...transport.kinematics import child_stream_root, counter_uniforms
 
 #: ``SeedSequence(seed).spawn(MOSAIC_CHILD[0])[MOSAIC_CHILD[1]]`` owns the draws.

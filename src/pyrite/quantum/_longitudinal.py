@@ -16,8 +16,8 @@ from __future__ import annotations
 
 import numpy as np
 from numpy.typing import ArrayLike, NDArray
-from scipy.special import jv
 
+from pyrite._util.native_special import jv as _jv
 from pyrite.materials.crystal import HBARC_EV_ANG, M_E_EV
 
 __all__: list[str] = []
@@ -77,7 +77,7 @@ def pinem_amplitudes(coupling: complex, orders: ArrayLike) -> NDArray[np.complex
     """
     order = _orders(orders)
     g = complex(coupling)
-    return jv(order, 2.0 * abs(g)) * np.exp(1j * order * np.angle(g))
+    return _jv(order, 2.0 * abs(g)) * np.exp(1j * order * np.angle(g))
 
 
 def bunching_coefficient(
@@ -115,7 +115,7 @@ def pinem_bunching_closed_form(coupling: complex, harmonic: int, z_over_talbot: 
     """
     ell = int(harmonic)
     argument = 4.0 * abs(complex(coupling)) * np.sin(2.0 * np.pi * ell * z_over_talbot)
-    return float(abs(jv(ell, argument)))
+    return float(abs(_jv(ell, argument)))
 
 
 def klystron_bunching(harmonic: int, bunching_parameter: float) -> float:
@@ -124,7 +124,7 @@ def klystron_bunching(harmonic: int, bunching_parameter: float) -> float:
     Validation: longitudinal-quantum-bunching
     """
     ell = int(harmonic)
-    return float(abs(jv(ell, ell * bunching_parameter)))
+    return float(abs(_jv(ell, ell * bunching_parameter)))
 
 
 def pair_amplitude(rho: ArrayLike, amplitudes: ArrayLike, harmonic: int) -> complex:

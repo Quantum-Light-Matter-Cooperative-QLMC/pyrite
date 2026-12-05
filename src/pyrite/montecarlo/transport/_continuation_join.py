@@ -17,7 +17,9 @@ copy, so results are bitwise unchanged.
 from __future__ import annotations
 
 import numpy as np
-from numba import njit, prange
+from numba import get_num_threads, njit, prange
+
+from ..._util.kernel_backend import kernel_backend
 
 # Device bytes of one run-table row: int32 round, int64 dest/source/length.
 RUN_BYTES = 4 + 3 * 8
@@ -68,7 +70,7 @@ def _word_bytes(row_bytes):
 
 
 @njit(parallel=True, cache=True)
-def _copy_runs(dst, src, dst_start, src_start, length):  # pragma: no cover - compiled
+def _copy_runs_numba(dst, src, dst_start, src_start, length):  # pragma: no cover - compiled
     """``dst[d:d+n] = src[s:s+n]`` for every run; runs never overlap in ``dst``."""
     for r in prange(dst_start.size):
         d, s, n = dst_start[r], src_start[r], length[r]
@@ -76,13 +78,92 @@ def _copy_runs(dst, src, dst_start, src_start, length):  # pragma: no cover - co
 
 
 @njit(parallel=True, cache=True)
-def _copy_bytes(dst, src):  # pragma: no cover - compiled
+def _copy_bytes_numba(dst, src):  # pragma: no cover - compiled
     """Parallel ``dst[:] = src`` for flat byte arrays of equal size."""
     block = 1 << 20
     for b in prange((src.size + block - 1) // block):
         lo = b * block
         hi = min(lo + block, src.size)
         dst[lo:hi] = src[lo:hi]
+
+
+def _native_copy_buffers(dst, src):
+    # Native byte views require contiguous, writable, non-overlapping NumPy
+    # storage. Numba also handles strided views and typed assignment.
+    return (
+        type(dst) in (np.ndarray, np.memmap)
+        and type(src) in (np.ndarray, np.memmap)
+        and dst.ndim == src.ndim
+        and dst.shape[1:] == src.shape[1:]
+        and dst.flags.c_contiguous
+        and src.flags.c_contiguous
+        and dst.flags.aligned
+        and src.flags.aligned
+        and dst.flags.writeable
+        and not np.may_share_memory(dst, src)
+    )
+
+
+def _native_row_runs(dst, src, dst_start, src_start, length):
+    if not _native_copy_buffers(dst, src) or dst.ndim not in (1, 2):
+        return False
+    # Raw bytes preserve equal native numeric dtypes only. Keep Numba's
+    # casting/broadcasting semantics and its behavior for clipped row slices.
+    if (
+        dst.dtype != src.dtype
+        or not dst.dtype.isnative
+        or dst.dtype.kind not in "biufc"
+        or dst.dtype.type in (np.float16, np.longdouble, np.clongdouble)
+    ):
+        return False
+    if not all(
+        type(a) is np.ndarray
+        and a.dtype == np.int64
+        and a.shape == dst_start.shape
+        and a.ndim == 1
+        and a.flags.c_contiguous
+        and a.flags.aligned
+        for a in (dst_start, src_start, length)
+    ):
+        return False
+    return (
+        np.all(length >= 0)
+        and np.all(dst_start >= 0)
+        and np.all(src_start >= 0)
+        and np.all(dst_start <= dst.shape[0] - length)
+        and np.all(src_start <= src.shape[0] - length)
+    )
+
+
+def _copy_runs(dst, src, dst_start, src_start, length):
+    if kernel_backend() == "rust" and _native_row_runs(dst, src, dst_start, src_start, length):
+        from pyrite import _native
+
+        width = (dst.shape[1] if dst.ndim == 2 else 1) * dst.itemsize
+        return _native.continuation_copy_runs(
+            dst.reshape(-1).view(np.uint8),
+            src.reshape(-1).view(np.uint8),
+            dst_start * width,
+            src_start * width,
+            length * width,
+            threads=get_num_threads(),
+        )
+    return _copy_runs_numba(dst, src, dst_start, src_start, length)
+
+
+def _copy_bytes(dst, src):
+    # The binding accepts equal-length uint8 buffers only.
+    if (
+        kernel_backend() == "rust"
+        and _native_copy_buffers(dst, src)
+        and dst.ndim == 1
+        and dst.dtype == src.dtype == np.uint8
+        and dst.size == src.size
+    ):
+        from pyrite import _native
+
+        return _native.continuation_copy_bytes(dst, src, threads=get_num_threads())
+    return _copy_bytes_numba(dst, src)
 
 
 def _cat(parts):

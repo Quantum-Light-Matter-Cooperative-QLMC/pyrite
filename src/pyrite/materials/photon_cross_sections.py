@@ -42,6 +42,7 @@ from functools import cache
 
 import numpy as np
 
+from .._util.kernel_backend import kernel_backend
 from .atomic import Z_TABLE
 
 EPDL_TABLE_SHA256 = "fcc2f00c5bb969e99bc84cac16762f13e939f071d585c433a5c0f420913fcfc9"
@@ -117,6 +118,30 @@ def _interpolate(knots_e: np.ndarray, knots_s: np.ndarray, energy: np.ndarray) -
 
     Validation: narrow-beam-total-attenuation
     """
+    if (
+        kernel_backend() == "rust"
+        and energy.dtype == knots_e.dtype == knots_s.dtype == np.float64
+        and knots_e.ndim == knots_s.ndim == 1
+        and knots_e.size == knots_s.size >= 2
+    ):
+        from pyrite import _native
+
+        result = _native.materials_interpolate(
+            _contiguous(knots_e), _contiguous(knots_s), _contiguous(energy)
+        )
+        if energy.flags.c_contiguous:
+            return result
+        out = np.empty_like(energy)
+        out[...] = result
+        return out
+    return _interpolate_reference(knots_e, knots_s, energy)
+
+
+def _contiguous(array: np.ndarray) -> np.ndarray:
+    return array if array.flags.c_contiguous else array.copy(order="C")
+
+
+def _interpolate_reference(knots_e, knots_s, energy):
     out = np.zeros_like(energy)
     inside = energy >= knots_e[0]
     x = energy[inside]
@@ -152,12 +177,27 @@ def photon_cross_sections_ang2(element: str, E_eV: object) -> dict[str, np.ndarr
     """
     tables = _table()[_atomic_number(element)]
     energy = np.asarray(E_eV, dtype=float)
+    if kernel_backend() == "rust":
+        from pyrite import _native
+
+        values = _native.materials_photon_cross_sections(
+            _contiguous(energy), _channel_knots(tables), (EPDL_E_MIN_EV, EPDL_E_MAX_EV)
+        )
+        return dict(zip(PHOTON_CHANNELS, values, strict=True))
+    return _photon_cross_sections_reference(tables, energy)
+
+
+def _channel_knots(tables):
+    return tuple(tables[mt] for mt in PHOTON_CHANNELS.values())
+
+
+def _photon_cross_sections_reference(tables, energy):
     flat = np.atleast_1d(energy).ravel()
     in_band = (flat >= EPDL_E_MIN_EV) & (flat <= EPDL_E_MAX_EV)
     out = {}
     for name, mt in PHOTON_CHANNELS.items():
         values = np.full(flat.shape, np.nan)
-        values[in_band] = _interpolate(*tables[mt], flat[in_band])
+        values[in_band] = _interpolate_reference(*tables[mt], flat[in_band])
         out[name] = values.reshape(energy.shape)
     return out
 
@@ -176,6 +216,10 @@ def total_photon_cross_section_ang2(element: str, E_eV: object) -> np.ndarray:
 
     Validation: narrow-beam-total-attenuation
     """
+    return _total_photon_cross_section_ang2(element, E_eV, use_rust=kernel_backend() == "rust")
+
+
+def _total_photon_cross_section_ang2(element, E_eV, *, use_rust):
     energy = np.asarray(E_eV, dtype=float)
     key = (
         element,
@@ -186,8 +230,16 @@ def total_photon_cross_section_ang2(element: str, E_eV: object) -> np.ndarray:
     if cached is not None:
         _TOTAL_MEMO.move_to_end(key)
         return cached
-    channels = photon_cross_sections_ang2(element, energy)
-    total = sum(channels[name] for name in PHOTON_CHANNELS)
+    tables = _table()[_atomic_number(element)]
+    if use_rust:
+        from pyrite import _native
+
+        total = _native.materials_total_photon_cross_section(
+            _contiguous(energy), _channel_knots(tables), (EPDL_E_MIN_EV, EPDL_E_MAX_EV)
+        )
+    else:
+        channels = _photon_cross_sections_reference(tables, energy)
+        total = sum(channels[name] for name in PHOTON_CHANNELS)
     total = np.asarray(total, dtype=float)
     total.flags.writeable = False
     _TOTAL_MEMO[key] = total

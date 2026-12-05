@@ -14,7 +14,8 @@ from dataclasses import dataclass
 from numbers import Integral
 
 import numpy as np
-from scipy.linalg import expm
+
+from ._native_expm import expm
 
 
 @dataclass(frozen=True)

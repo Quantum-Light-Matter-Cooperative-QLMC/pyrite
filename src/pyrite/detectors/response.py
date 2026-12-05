@@ -3,6 +3,7 @@
 import numpy as np
 
 from .._grid_semantics import is_uniform_grid, node_bin_edges_and_widths
+from .._util.kernel_backend import kernel_backend, native_rounding_verified
 from ..materials.attenuation import _mu_total_inv_ang
 
 
@@ -40,11 +41,27 @@ def detector_efficiency(E_eV, polymer_nm=300.0, al_nm=40.0, grid_open=0.78):
     E = np.asarray(E_eV, dtype=float)
     # polyimide C22 H10 N2 O5: formula units per Ang^3 at rho = 1.42 g/cm^3
     n_f = 1.42 / 382.31 * 0.602214076
+    n_al = 2.70 / 26.982 * 0.602214076
+    # Array-valued window parameters use NumPy broadcasting and promotion.
+    if (
+        kernel_backend() == "rust"
+        and "raise" not in np.geterr().values()
+        and all(type(value) in (float, int, np.float64) for value in (polymer_nm, al_nm, grid_open))
+    ):
+        from pyrite import _native
+
+        mu = [
+            np.require(_mu_total_inv_ang([(el, density)], E), dtype=float, requirements="C")
+            for el, density in (("C", n_f), ("H", n_f), ("N", n_f), ("O", n_f), ("Al", n_al))
+        ]
+        result = _native.detectors_detector_efficiency(
+            np.require(E, requirements="C"), *mu, polymer_nm, al_nm, grid_open
+        )
+        return result[()] if E.ndim == 0 else result
     mu_poly = sum(
         count * _mu_total_inv_ang([(el, n_f)], E)
         for el, count in (("C", 22), ("H", 10), ("N", 2), ("O", 5))
     )
-    n_al = 2.70 / 26.982 * 0.602214076
     mu_al = _mu_total_inv_ang([("Al", n_al)], E)
     # Below the EPDL floor (1 eV, e.g. an E=0 plotting node) the window
     # attenuation is undefined (NaN); treat it as zero -> QE -> grid_open rather
@@ -60,6 +77,30 @@ def detector_efficiency(E_eV, polymer_nm=300.0, al_nm=40.0, grid_open=0.78):
 
 def _gaussian_outside_mass(E, values, sigma_eV):
     """Gaussian-blurred source mass below and above the grid's cell edges."""
+    # Broadcasting and strided reductions can change the reference sum order.
+    # The Cephes ``ndtr`` twin follows SciPy's fused build (verified on macOS
+    # arm64 only).
+    if (
+        kernel_backend() == "rust"
+        and native_rounding_verified("scipy")
+        and "raise" not in np.geterr().values()
+        and isinstance(E, np.ndarray)
+        and E.ndim == 1
+        and E.dtype == np.dtype(float)
+        and isinstance(values, np.ndarray)
+        and values.ndim >= 1
+        and values.shape[-1] == E.size
+        and values.dtype == np.dtype(float)
+        and values.flags.c_contiguous
+        and type(sigma_eV) in (float, np.float64)
+    ):
+        from pyrite import _native
+
+        return _native.detectors_gaussian_outside_mass(
+            np.require(E, requirements=("C", "A")),
+            np.require(values, requirements=("C", "A")),
+            sigma_eV,
+        )
     from scipy.special import ndtr
 
     edges, widths = node_bin_edges_and_widths(E)
@@ -113,7 +154,24 @@ def convolve_detector(E_grid_eV, spec, fwhm_eV, *, return_outside=False):
     E = np.asarray(E_grid_eV, dtype=float)
     values = np.asarray(spec, dtype=float)
     sigma_eV = fwhm_eV / (2.0 * np.sqrt(2.0 * np.log(2.0)))
-    if is_uniform_grid(E):
+    if (
+        kernel_backend() == "rust"
+        and "raise" not in np.geterr().values()
+        and _native_convolution_supported(E, values, sigma_eV)
+        and native_rounding_verified(
+            "ndimage_correlate"
+            if is_uniform_grid(E)
+            else ("blas_gemv" if values.size == E.size else "blas_gemm")
+        )
+    ):
+        from pyrite import _native
+
+        blurred = _native.detectors_convolve_detector(
+            np.require(E, requirements=("C", "A")),
+            np.require(values, requirements=("C", "A")),
+            float(fwhm_eV),
+        )
+    elif is_uniform_grid(E):
         from scipy.ndimage import gaussian_filter1d
 
         dE = E[1] - E[0]
@@ -131,3 +189,23 @@ def convolve_detector(E_grid_eV, spec, fwhm_eV, *, return_outside=False):
     if return_outside:
         return blurred, _gaussian_outside_mass(E, values, sigma_eV)
     return blurred
+
+
+def _native_convolution_supported(E, values, sigma):
+    # SciPy accepts differently sized axes. The nonuniform reference reshapes
+    # by total size, and reports its own errors for invalid axes and broadcasts.
+    if E.ndim != 1 or E.size < 2 or values.ndim == 0 or values.shape[-1] != E.size:
+        return False
+    if type(sigma) is not np.float64 or not 0.0 < sigma < np.inf:
+        return False
+    # Keep SciPy's zero-step behavior and allocations above the port's
+    # maximum kernel length (2**28 taps).
+    step = E[1] - E[0]
+    if not 0.0 < step < np.inf or 4.0 * (sigma / step) + 0.5 >= 2**27:
+        return False
+    # Packed OpenBLAS dgemm accumulation is unverified for several long rows.
+    # Strided inputs can select a different BLAS path after reshape. The
+    # uniform SciPy path supports either case.
+    if not values.flags.c_contiguous or (E.size > 512 and values.size > E.size):
+        return is_uniform_grid(E)
+    return True

@@ -25,8 +25,8 @@ from dataclasses import dataclass
 from numbers import Integral
 
 import numpy as np
-from scipy.optimize import brentq
 
+from ..._util.native_special import brentq
 from .axial_phase_space import phase_space_stream, sample_phase_space
 from .axial_tds_continuum import (
     StringChannel,

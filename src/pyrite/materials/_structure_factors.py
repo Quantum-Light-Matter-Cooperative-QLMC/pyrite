@@ -46,7 +46,11 @@ from typing import cast
 
 import numpy as np
 
+from .._util.kernel_backend import kernel_backend, native_rounding_verified
 from ._catalog_decode import _direction, _Errors, _number, _table
+
+# The crystal twins reproduce NumPy's fused complex multiply and three-term
+# dot, verified on macOS arm64 only.
 
 _CONVENTIONS = frozenset({"dynamic-per-atom"})
 _TEXT_KEYS = ("validation_id", "citation", "doi", "temperature")
@@ -219,6 +223,110 @@ def parse_measured_structure_factors(
     )
 
 
+def _native_crystal_math(*sites):
+    # NumPy can raise on floating-point conditions that Rust evaluates silently.
+    return (
+        kernel_backend() == "rust"
+        and "raise" not in np.geterr().values()
+        and (not sites or native_rounding_verified(*sites))
+    )
+
+
+def _native_float(value):
+    # Small Python ints enter the reference operations as float64 as well.
+    if type(value) is int:
+        return abs(value) < 2**26
+    return type(value) in (float, np.float64) and np.isfinite(value)
+
+
+# The native bonding lookup's (keys, values) arrays, packed once per table
+# object: axial_profile looks up hundreds of thousands of reflections. Catalog
+# tables are not mutated after loading; a replaced table repacks.
+_BONDING_PACKED: dict[int, tuple[dict, np.ndarray, np.ndarray]] = {}
+
+
+def _packed_bonding_table(table):
+    entry = _BONDING_PACKED.get(id(table))
+    if entry is None or entry[0] is not table:
+        keys = np.asarray(list(table), dtype=np.int64)
+        entry = (table, keys, np.asarray(list(table.values()), dtype=np.complex128))
+        _BONDING_PACKED[id(table)] = entry
+    return entry[1], entry[2]
+
+
+def _native_debye_inputs(g, b):
+    return _native_float(g) and _native_float(b) and abs(g) < 1e150
+
+
+def _native_form_factors(factors):
+    # The twin uses finite complex128 with an atom axis at the end. Retain
+    # NumPy's promotion and layout for other element types, shapes or strides.
+    if len(factors) == 0:
+        return None
+    values = [np.asarray(factor) for factor in factors]
+    shape = max((value.shape for value in values), key=len)
+    if not all(
+        value.dtype == np.complex128
+        and value.flags.c_contiguous
+        and value.shape in ((), shape)
+        and np.all(np.isfinite(value))
+        for value in values
+    ):
+        return None
+    return np.stack([np.broadcast_to(value, shape) for value in values], axis=-1)
+
+
+def _native_structure_factor(hkl, basis, factors, g, b, correction):
+    # The native reduction requires one finite reflection and a scalar B.
+    if hkl.shape != (3,) or not _native_debye_inputs(g, b):
+        return None
+    factors_last = _native_form_factors(factors)
+    if factors_last is None:
+        return None
+    positions = np.asarray([r for _, r in basis], dtype=np.float64)
+    if positions.shape != (factors_last.shape[-1], 3) or not np.all(np.isfinite(positions)):
+        return None
+    from pyrite import _native
+
+    amplitude = _native.materials_structure_factor(
+        tuple(hkl), positions, factors_last, g, b, correction() if correction is not None else None
+    )
+    return np.complex128(amplitude) if factors_last.ndim == 1 else amplitude
+
+
+def _native_chi_inputs(amplitude, energy, volume):
+    # Native chi uses scalar or matching contiguous float64/complex128 arrays.
+    # Other dtypes, broadcasting, and exceptional division stay in Python.
+    if (
+        not _native_float(volume)
+        or volume <= 0.0
+        or not native_rounding_verified("numpy_complex_mul")
+    ):
+        return False
+    scalar = type(amplitude) is np.complex128 and np.isfinite(amplitude)
+    if type(energy) in (float, int):
+        return scalar and _native_float(energy) and energy > 1e-100
+    return (
+        type(energy) is np.ndarray
+        and energy.ndim > 0
+        and energy.dtype == np.float64
+        and energy.flags.c_contiguous
+        and energy.flags.aligned
+        and np.all(np.isfinite(energy) & (energy > 0.0))
+        and (
+            scalar
+            or (
+                type(amplitude) is np.ndarray
+                and amplitude.shape == energy.shape
+                and amplitude.dtype == np.complex128
+                and amplitude.flags.c_contiguous
+                and amplitude.flags.aligned
+                and np.all(np.isfinite(amplitude))
+            )
+        )
+    )
+
+
 def _family(hkl: tuple[int, int, int]) -> set[tuple[int, int, int]]:
     """All ``m-3m`` equivalents (signed permutations) of ``hkl``."""
     members: set[tuple[int, int, int]] = set()
@@ -249,8 +357,27 @@ def bonding_corrections(
             s = g / (4.0 * math.pi)
             undo = math.exp(record.B_ang2 * s * s)
             P = complex(np.exp(2j * math.pi * positions @ h).sum())
-            if abs(P) > _EXTINCT_ATOL:
-                out[hkl] = (reflection.F * undo - float(f0_of(element, g))) * P
+            allowed = abs(P) > _EXTINCT_ATOL
+            f0 = float(f0_of(element, g)) if allowed else 0.0
+            # The binding needs triples and finite scalar inputs. Keep Python's
+            # overflow checks and only look up f0 for allowed reflections.
+            if (
+                _native_crystal_math("blas_dot", "blas_gemv")
+                and positions.shape == (len(basis), 3)
+                and origin.shape == (3,)
+                and type(record.B_ang2) is float
+                and type(reflection.F) is float
+                and np.isfinite(P)
+                and np.isfinite(f0)
+                and np.isfinite(undo)
+            ):
+                from pyrite import _native
+
+                out[hkl] = _native.materials_bonding_corrections(
+                    tuple(h), positions, g, f0, reflection.F, record.B_ang2, tuple(origin)
+                )
+            elif allowed:
+                out[hkl] = (reflection.F * undo - f0) * P
             else:
                 phase = complex(np.exp(2j * math.pi * float(h @ origin)))
                 out[hkl] = len(basis) * reflection.F * undo * phase

@@ -46,6 +46,7 @@ from typing import Any, Literal, overload
 import numpy as np
 
 from ._photon_continuum_floor import photon_continuum_floor_eV
+from ._util.kernel_backend import kernel_backend
 from .materials import MediumSpec
 
 __all__ = [
@@ -222,6 +223,8 @@ def continuum_refinement_marks(
 
     Validation: continuum-node-refinement
     """
+    # The native grid kernels start from prepared marks. Edge tables and
+    # material resolution are owned by Python.
     from .montecarlo.spectrum.cxr_seeds import absorption_edge_brackets
 
     floor, stop = float(floor_eV), float(stop_eV)
@@ -303,6 +306,52 @@ def continuum_refinement_marks(
     return marks, summary
 
 
+def _native_grid_math():
+    # NumPy may be configured to raise where the float64 bindings do not.
+    return kernel_backend() == "rust" and "raise" not in np.geterr().values()
+
+
+def _mark_coordinate_supported(value):
+    if type(value) is int:
+        return abs(value) < 2**52
+    return (
+        type(value) in (float, np.float64)
+        and np.isfinite(value)
+        and (value != 0.0 or not np.signbit(value))
+    )
+
+
+def _native_marks(marks):
+    # The binding takes plain float64 marks. Custom methods and unusual
+    # coordinates keep Python's arithmetic and exception behavior.
+    if type(marks) not in (list, tuple):
+        return None
+    packed = []
+    for mark in marks:
+        if type(mark) is not RefinementMark:
+            return None
+        coords = (mark.first_eV, mark.last_eV, mark.spacing_eV)
+        if not (
+            type(mark.kind) is str
+            and type(mark.label) is str
+            and type(mark.centred) is bool
+            and type(mark.anchors_eV) is tuple
+            and all(_mark_coordinate_supported(x) for x in (*mark.anchors_eV, *coords))
+        ):
+            return None
+        if mark.last_eV > mark.first_eV and mark.spacing_eV > 0:
+            # Preserve errors for empty anchors and oversized sample lattices.
+            count = (float(mark.last_eV) - float(mark.first_eV)) / float(mark.spacing_eV)
+            # The Rust kernel caps the samples at 100 million. NumPy owns
+            # allocation and errors above that limit.
+            if not mark.anchors_eV or count >= 100_000_000:
+                return None
+        packed.append(
+            (mark.kind, mark.label, np.asarray(mark.anchors_eV, dtype=float), *coords, mark.centred)
+        )
+    return packed
+
+
 def _join_overlapping_pairs(
     marks: Sequence[RefinementMark], lo: float, hi: float
 ) -> tuple[list[RefinementMark], int]:
@@ -321,6 +370,16 @@ def _join_overlapping_pairs(
 
     Returns the marks (re-anchored where joined) and how many were re-anchored.
     """
+    if _native_grid_math() and (packed := _native_marks(marks)) is not None:
+        from pyrite import _native
+
+        anchors, joined = _native.grids_join_overlapping_pairs(packed, lo, hi)
+        return [
+            mark
+            if mark.anchors_eV == tuple(values)
+            else replace(mark, anchors_eV=tuple(values.tolist()))
+            for mark, values in zip(marks, anchors, strict=True)
+        ], joined
     result = list(marks)
     centred = sorted(
         (sum(mark.anchors_eV) / 2.0, index)
@@ -383,6 +442,17 @@ def _split_mark_nodes(
     ``pairs`` is ``(n, 2)``: the span of every mark with two or more interior
     anchors, the interval the mark needs to stay a single grid interval.
     """
+    if _native_grid_math() and (packed := _native_marks(marks)) is not None:
+        from pyrite import _native
+
+        anchors, anchor_guard, samples, sample_guard, pairs = _native.grids_split_mark_nodes(
+            packed, lo, hi
+        )
+        if samples.size:
+            # Match the reference's column views and their strides.
+            table = np.column_stack((samples, sample_guard))
+            samples, sample_guard = table[:, 0], table[:, 1]
+        return anchors, anchor_guard, samples, sample_guard, pairs
     anchor_parts: list[tuple[float, float]] = []
     sample_parts: list[tuple[float, float]] = []
     pairs: list[tuple[float, float]] = []
@@ -421,6 +491,21 @@ def _split_mark_nodes(
 
 def _strictly_inside_pairs(values: np.ndarray, pairs: np.ndarray) -> np.ndarray:
     """Whether each value lies strictly between the two anchors of some pair."""
+    # The native binding takes a float64 vector and a float64 array of pairs.
+    if (
+        kernel_backend() == "rust"
+        and type(values) is type(pairs) is np.ndarray
+        and values.dtype == pairs.dtype == np.float64
+        and values.ndim == 1
+        and pairs.ndim == 2
+        and pairs.shape[1] == 2
+    ):
+        from pyrite import _native
+
+        return _native.grids_strictly_inside_pairs(
+            np.require(values, requirements=["C", "A"]),
+            np.require(pairs, requirements=["C", "A"]),
+        )
     if values.size == 0 or pairs.size == 0:
         return np.zeros(values.size, dtype=bool)
     return np.any(
@@ -457,6 +542,22 @@ def refine_continuum_nodes(
         raise ValueError("baseline grid must be 1-D with at least two nodes")
     if not np.all(np.isfinite(baseline)) or np.any(np.diff(baseline) <= 0.0):
         raise ValueError("baseline nodes must be finite and strictly increasing")
+    # NumPy and Rust can choose different signs when deduplicating signed zeros.
+    if (
+        _native_grid_math()
+        and (packed := _native_marks(marks)) is not None
+        and not np.any((baseline == 0.0) & np.signbit(baseline))
+    ):
+        from pyrite import _native
+
+        return _native.grids_refine_continuum_nodes(
+            np.require(baseline, requirements=["C", "A"]), packed
+        )
+    return _merge_continuum_nodes(baseline, marks)
+
+
+def _merge_continuum_nodes(baseline, marks):
+    """Merge marks into a validated baseline using the Python reference."""
     if not marks:
         return baseline.copy(), {"baseline_nodes": int(baseline.size), "added_nodes": 0}
 
@@ -583,11 +684,30 @@ def refined_continuum_grid(
     baseline = geometric_continuum_grid(material, stop_eV, num, floor_eV=floor_eV)
     # The baseline's own log step is what a geometric grid would place at the
     # endpoint, so the endpoint anchors match the local resolution there.
-    log_step = np.log(float(baseline[-1]) / float(baseline[0])) / (baseline.size - 1)
-    nodes, summary = _refine_baseline(
-        material, baseline, log_step, endpoint_eV=endpoint_eV, path_elements=path_elements
+    log_step = _baseline_log_step(baseline)
+    floor, stop = float(baseline[0]), float(baseline[-1])
+    marks, summary = _baseline_marks(
+        material, floor, stop, log_step, endpoint_eV, path_elements, ()
     )
+    if _native_grid_math() and (packed := _native_marks(marks)) is not None:
+        from pyrite import _native
+
+        nodes, cost = _native.grids_refined_continuum_grid(
+            floor, stop, baseline.size, packed, return_summary=True
+        )
+    else:
+        nodes, cost = refine_continuum_nodes(baseline, marks)
+        cost = {**cost, "marks": len(marks)}
+    summary = {**summary, **cost}
     return (nodes, summary) if return_summary else nodes
+
+
+def _baseline_log_step(baseline):
+    if _native_grid_math() and 0 < baseline[0] <= baseline[-1] < np.inf:
+        from pyrite import _native
+
+        return np.float64(_native.grids_baseline_log_step(baseline))
+    return np.log(float(baseline[-1]) / float(baseline[0])) / (baseline.size - 1)
 
 
 def _refine_baseline(
@@ -600,7 +720,22 @@ def _refine_baseline(
     stack_media: Sequence[str | MediumSpec] = (),
 ) -> tuple[np.ndarray, dict[str, Any]]:
     floor, stop = float(baseline[0]), float(baseline[-1])
-    marks, summary = continuum_refinement_marks(
+    marks, summary = _baseline_marks(
+        material, floor, stop, log_step, endpoint_eV, path_elements, stack_media
+    )
+    if _native_grid_math() and floor > 0.0 and (packed := _native_marks(marks)) is not None:
+        from pyrite import _native
+
+        nodes, cost = _native.grids_refine_baseline(
+            np.require(baseline, dtype=np.float64, requirements=["C", "A"]), packed
+        )
+        return nodes, {**summary, **cost}
+    nodes, cost = refine_continuum_nodes(baseline, marks)
+    return nodes, {**summary, **cost, "marks": len(marks)}
+
+
+def _baseline_marks(material, floor, stop, log_step, endpoint_eV, path_elements, stack_media):
+    return continuum_refinement_marks(
         material,
         floor,
         stop,
@@ -613,8 +748,6 @@ def _refine_baseline(
         ),
         stack_media=stack_media,
     )
-    nodes, cost = refine_continuum_nodes(baseline, marks)
-    return nodes, {**summary, **cost, "marks": len(marks)}
 
 
 def geometric_continuum_grid(
@@ -669,6 +802,16 @@ def geometric_continuum_grid(
         raise ValueError(f"stop_eV must be finite and above the floor {floor:.6g} eV")
     if int(num) != num or int(num) < 2:
         raise ValueError("num must be an integer of at least 2")
+    # The binding receives the node count as float64. NumPy owns large-count
+    # conversion and allocation errors.
+    if _native_grid_math() and int(num) <= 2**53:
+        from pyrite import _native
+
+        try:
+            return _native.grids_geometric_continuum_grid(floor, stop, int(num))
+        except ValueError as error:
+            if str(error) != "num is too large to tabulate":
+                raise
     return np.geomspace(floor, stop, int(num))
 
 
@@ -688,6 +831,20 @@ def _exp_series(x: float, terms: int = 14) -> float:
     between machines; ``+``, ``*`` and ``/`` on float64 do not. The automatic
     continuum grid is part of case identity, so it may use nothing else.
     """
+    # Keep Python's arithmetic for other scalar types and large range bounds.
+    if (
+        kernel_backend() == "rust"
+        and type(x) is float
+        and type(terms) is int
+        and -(2**63) <= terms < 2**63
+    ):
+        from pyrite import _native
+
+        return _native.grids_exp_series(x, terms)
+    return _exp_series_python(x, terms)
+
+
+def _exp_series_python(x: float, terms: int = 14) -> float:
     term = total = 1.0
     for k in range(1, terms + 1):
         term = term * x / k
@@ -697,7 +854,7 @@ def _exp_series(x: float, terms: int = 14) -> float:
 
 #: Per-node ratio of the default continuum grid, ``exp(CONTINUUM_LOG_STEP)``
 #: evaluated once by :func:`_exp_series`, so every machine builds the same bits.
-CONTINUUM_RATIO = _exp_series(CONTINUUM_LOG_STEP)
+CONTINUUM_RATIO = _exp_series_python(CONTINUUM_LOG_STEP)
 
 #: Identity of the default continuum-grid policy. It joins a sweep's hashed
 #: payload whenever a case's continuum grid comes from
@@ -725,6 +882,16 @@ def _deterministic_geometric_nodes(floor: float, stop: float, ratio: float) -> n
     interval narrower than half a step is absorbed by dropping the last lattice
     node, so no interval is finer than half the baseline spacing.
     """
+    # Other scalar types keep Python's multiplication and promotion rules.
+    if (
+        kernel_backend() == "rust"
+        and all(type(x) is float for x in (floor, stop, ratio))
+        and 0.0 < floor < stop < np.inf
+        and floor * ratio > floor
+    ):
+        from pyrite import _native
+
+        return _native.grids_deterministic_geometric_nodes(floor, stop, ratio)
     nodes = [floor]
     value = floor
     while True:
@@ -776,6 +943,17 @@ def automatic_continuum_grid(
         raise ValueError(
             f"endpoint {endpoint:.6g} eV is not above the continuum floor {floor:.6g} eV"
         )
+    if _native_grid_math() and 0.0 < floor < stop < np.inf and floor * ratio > floor:
+        from pyrite import _native
+
+        marks, _ = _baseline_marks(
+            material, floor, stop, step, endpoint, DETECTOR_PATH_ELEMENTS, stack_media
+        )
+        if (packed := _native_marks(marks)) is not None:
+            return _native.grids_automatic_continuum_grid(floor, endpoint, step, packed)
+        baseline = _deterministic_geometric_nodes(floor, stop, ratio)
+        nodes, _ = refine_continuum_nodes(baseline, marks)
+        return nodes
     baseline = _deterministic_geometric_nodes(floor, stop, ratio)
     nodes, _ = _refine_baseline(
         material,

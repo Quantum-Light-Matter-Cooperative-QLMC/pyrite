@@ -39,7 +39,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 
 import numpy as np
-from scipy.optimize import minimize_scalar
+
+from ._scipy import minimize_bounded
 
 __all__ = ["ChargeJitterModel"]
 
@@ -177,12 +178,11 @@ def jitter_profile_at_sigma(
     scale = 1.0
     if fit_scale:
         center = np.log(scale_guess if scale_guess > 0 else 1.0)
-        solution = minimize_scalar(
+        log_scale, _ = minimize_bounded(
             lambda z: objective(float(np.exp(z)))[0],
-            bounds=(center - 3.0, center + 3.0),
-            method="bounded",
-            options={"xatol": 1e-10},
+            (center - 3.0, center + 3.0),
+            xatol=1e-10,
         )
-        scale = float(np.exp(solution.x))
+        scale = float(np.exp(log_scale))
     value, offsets, predicted, quadratic = objective(scale)
     return value, scale, (float(offsets[0]), float(offsets[1])), predicted, quadratic

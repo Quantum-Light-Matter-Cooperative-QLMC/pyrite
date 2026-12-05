@@ -11,8 +11,8 @@ from dataclasses import dataclass
 
 import numpy as np
 from scipy.constants import c, e, epsilon_0, hbar, m_e, physical_constants
-from scipy.optimize import brentq
 
+from ..._util.native_special import brentq
 from .inelastic import _qmin_ev
 from .shell_oscillators import MaterialShellOscillators, ShellOscillator
 

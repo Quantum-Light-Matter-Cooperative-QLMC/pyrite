@@ -153,17 +153,29 @@ pub fn moments_element(
 /// Poisson variate with mean `lam`, returning `(n, counter)` (`_urban_poisson_scalar`).
 ///
 /// Inverse CDF per chunk of mean at most [`URBAN_POISSON_CHUNK_MAX`], one
-/// uniform per chunk. A NaN mean returns zero where Numba raises
-/// `ZeroDivisionError`; no caller passes one.
+/// uniform per chunk. Returns `None` where Numba raises instead of sampling
+/// and the bindings turn that into a `ValueError`: a positive `lam` whose
+/// `lam / 64` rounds to zero (Numba's `lam / n_chunks` then raises
+/// `ZeroDivisionError`), a non-finite `lam`, and a chunk count that does not
+/// fit in an `i64` (Numba's conversion is undefined there; the saturating
+/// cast would otherwise schedule a near-endless loop).
 ///
 /// Validation: energy-loss-straggling
 #[must_use]
-pub fn poisson(lam: f64, key: u64, mut counter: u64) -> (i64, u64) {
+pub fn poisson(lam: f64, key: u64, mut counter: u64) -> Option<(i64, u64)> {
     if lam <= 0.0 {
-        return (0, counter);
+        return Some((0, counter));
+    }
+    if !lam.is_finite() {
+        return None;
     }
     // Python's int() truncates; ceil() has already made the value integral.
-    let n_chunks = (lam / URBAN_POISSON_CHUNK_MAX).ceil() as i64;
+    let n_chunks_f = (lam / URBAN_POISSON_CHUNK_MAX).ceil();
+    // 2**63 is the first value that does not fit in an i64 loop count.
+    if !(1.0..9_223_372_036_854_775_808.0).contains(&n_chunks_f) {
+        return None;
+    }
+    let n_chunks = n_chunks_f as i64;
     let chunk_lam = lam / n_chunks as f64;
     let mut total: i64 = 0;
     for _ in 0..n_chunks {
@@ -184,7 +196,7 @@ pub fn poisson(lam: f64, key: u64, mut counter: u64) -> (i64, u64) {
         }
         total += k;
     }
-    (total, counter)
+    Some((total, counter))
 }
 
 /// Inverse CDF of the `1/E^2` continuum on `[E_0, T_up]` [keV] (`_urban_ionisation_keV`).
@@ -200,7 +212,8 @@ pub fn ionisation_kev(u: f64, t_up: f64) -> f64 {
 ///
 /// `dE` is a positive loss in keV. Where the parameterisation has no admissible
 /// form, or `s_ang <= 0`, the deterministic `C s` is returned and no draw is
-/// consumed.
+/// consumed. Returns `None` where a Poisson mean is unsampleable (see
+/// [`poisson`]), which the bindings raise as `ValueError`.
 ///
 /// Validation: energy-loss-straggling
 #[must_use]
@@ -212,17 +225,17 @@ pub fn sample_element(
     s_ang: f64,
     key: u64,
     counter: u64,
-) -> (f64, u64) {
+) -> Option<(f64, u64)> {
     let Some(ch) = channels(z, j_kev, c_kev_per_ang, e_kev) else {
-        return (c_kev_per_ang * s_ang, counter);
+        return Some((c_kev_per_ang * s_ang, counter));
     };
     if s_ang <= 0.0 {
-        return (c_kev_per_ang * s_ang, counter);
+        return Some((c_kev_per_ang * s_ang, counter));
     }
 
-    let (n_1, counter) = poisson(ch.sigma_1 * s_ang, key, counter);
-    let (n_2, counter) = poisson(ch.sigma_2 * s_ang, key, counter);
-    let (n_3, mut counter) = poisson(ch.sigma_3 * s_ang, key, counter);
+    let (n_1, counter) = poisson(ch.sigma_1 * s_ang, key, counter)?;
+    let (n_2, counter) = poisson(ch.sigma_2 * s_ang, key, counter)?;
+    let (n_3, mut counter) = poisson(ch.sigma_3 * s_ang, key, counter)?;
 
     let mut de = n_1 as f64 * ch.e_1 + n_2 as f64 * ch.e_2;
     let t_up = 0.5 * e_kev;
@@ -231,7 +244,7 @@ pub fn sample_element(
         counter = counter.wrapping_add(1);
         de += ionisation_kev(u, t_up);
     }
-    (de, counter)
+    Some((de, counter))
 }
 
 /// Per-element parameters of a compound (`urban_element_table`).
@@ -276,7 +289,8 @@ impl<'a> ElementTable<'a> {
 /// Sample a compound's loss over `s_ang`, returning `(dE, counter)` (`_urban_sample_compound_keV`).
 ///
 /// Bragg-additive: one independent Urban draw per element with that element's
-/// own spliced `|dE/dx|`, scaled by `stopping_scale`.
+/// own spliced `|dE/dx|`, scaled by `stopping_scale`. Returns `None` where any
+/// element's Poisson mean is unsampleable (see [`poisson`]).
 ///
 /// Validation: energy-loss-straggling
 #[must_use]
@@ -288,7 +302,7 @@ pub fn sample_compound(
     key: u64,
     mut counter: u64,
     stopping_scale: f64,
-) -> (f64, u64) {
+) -> Option<(f64, u64)> {
     let mut de = 0.0;
     for i in 0..table.z.len() {
         let mut c_i = -spliced_element(
@@ -301,11 +315,11 @@ pub fn sample_compound(
         );
         c_i *= stopping_scale;
         let (loss, next) =
-            sample_element(table.z[i], table.j_kev[i], c_i, e_kev, s_ang, key, counter);
+            sample_element(table.z[i], table.j_kev[i], c_i, e_kev, s_ang, key, counter)?;
         counter = next;
         de += loss;
     }
-    (de, counter)
+    Some((de, counter))
 }
 
 #[cfg(test)]
@@ -323,11 +337,23 @@ mod tests {
 
     #[test]
     fn poisson_consumes_one_draw_per_chunk() {
-        assert_eq!(poisson(0.0, 1, 5), (0, 5));
-        assert_eq!(poisson(-1.0, 1, 5), (0, 5));
-        assert_eq!(poisson(0.5, 1, 5).1, 6);
-        assert_eq!(poisson(64.0, 1, 0).1, 1);
-        assert_eq!(poisson(64.5, 1, 0).1, 2);
+        assert_eq!(poisson(0.0, 1, 5), Some((0, 5)));
+        assert_eq!(poisson(-1.0, 1, 5), Some((0, 5)));
+        assert_eq!(poisson(-f64::INFINITY, 1, 5), Some((0, 5)));
+        assert_eq!(poisson(0.5, 1, 5).map(|(_, c)| c), Some(6));
+        assert_eq!(poisson(64.0, 1, 0).map(|(_, c)| c), Some(1));
+        assert_eq!(poisson(64.5, 1, 0).map(|(_, c)| c), Some(2));
+    }
+
+    #[test]
+    fn poisson_is_none_where_numba_raises() {
+        // lam / 64 rounds to zero: Numba divides by the zero chunk count.
+        assert_eq!(poisson(5e-324, 1, 5), None);
+        assert_eq!(poisson(1e-323, 1, 5), None);
+        // Non-finite means and chunk counts that do not fit an i64.
+        assert_eq!(poisson(f64::NAN, 1, 5), None);
+        assert_eq!(poisson(f64::INFINITY, 1, 5), None);
+        assert_eq!(poisson(1.0e300, 1, 5), None);
     }
 
     #[test]
@@ -336,7 +362,9 @@ mod tests {
         let n = 200_000_u64;
         let mut total = 0_i64;
         for e in 0..n {
-            total += poisson(lam, pyrite_rng::counter::stream_key(42, e), 0).0;
+            total += poisson(lam, pyrite_rng::counter::stream_key(42, e), 0)
+                .unwrap()
+                .0;
         }
         let mean = total as f64 / n as f64;
         // Standard error sqrt(lam / n) = 0.0035; allow six of them.
@@ -358,8 +386,11 @@ mod tests {
         assert!(channels(6.0, 0.078, 0.1, 0.02).is_none());
         assert_eq!(
             sample_element(6.0, 0.078, 0.1, 0.02, 3.0, 1, 9),
-            (0.1 * 3.0, 9)
+            Some((0.1 * 3.0, 9))
         );
-        assert_eq!(sample_element(6.0, 0.078, 0.1, 10.0, 0.0, 1, 9), (0.0, 9));
+        assert_eq!(
+            sample_element(6.0, 0.078, 0.1, 10.0, 0.0, 1, 9),
+            Some((0.0, 9))
+        );
     }
 }

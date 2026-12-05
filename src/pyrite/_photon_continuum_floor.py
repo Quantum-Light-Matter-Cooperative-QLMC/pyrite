@@ -101,6 +101,8 @@ def photon_continuum_floor_eV(material: str | MediumSpec) -> float:
 
     Validation: photon-continuum-floor
     """
+    # The native grid bindings take the resolved floor. The material plasma
+    # energy and packaged table limits are resolved here.
     return max(plasma_energy_eV(material), data_support_floor_eV())
 
 

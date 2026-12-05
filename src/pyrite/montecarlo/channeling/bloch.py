@@ -24,6 +24,7 @@ import numpy as np
 
 from ...materials.channeling.potential import PlanarProfile
 from ...materials.crystal import HBAR2_2M_EV_ANG2, HBARC_EV_ANG, M_E_EV
+from ._native_density import native_bloch_basis, native_bloch_hamiltonian
 
 DEFAULT_PLANE_WAVES = 32
 
@@ -114,9 +115,13 @@ class TransverseStates:
 
 def _hamiltonian(profile: PlanarProfile, gamma: float, k: float, orders: np.ndarray):
     g = profile.g_inv_ang
-    kinetic = HBAR2_2M_EV_ANG2 / gamma * (k + orders * g) ** 2
-    size = orders.size
     coeff = profile.potential_eV
+    kinetic_scale = HBAR2_2M_EV_ANG2 / gamma
+    native = native_bloch_hamiltonian(orders, coeff, g, kinetic_scale, k)
+    if native is not None:
+        return native
+    kinetic = kinetic_scale * (k + orders * g) ** 2
+    size = orders.size
     # U_{m-m'} with U_{-j} = conj(U_j); harmonics beyond the profile are zero.
     lag = orders[:, None] - orders[None, :]
     padded = np.zeros(2 * size, dtype=complex)
@@ -159,7 +164,13 @@ def transverse_states(
     if np.isclose(k, -0.5 * g):
         k = 0.5 * g
     orders = np.arange(-n_plane_waves, n_plane_waves + 1)
-    energies, vectors = np.linalg.eigh(_hamiltonian(profile, gamma, k, orders))
+    native = native_bloch_basis(
+        orders, profile.potential_eV, g, HBAR2_2M_EV_ANG2 / gamma, np.array([k])
+    )
+    if native is None:
+        energies, vectors = np.linalg.eigh(_hamiltonian(profile, gamma, k, orders))
+    else:
+        energies, vectors = native[0][0], native[1][0]
     _, barrier = profile.extrema()
     return TransverseStates(
         profile=profile,

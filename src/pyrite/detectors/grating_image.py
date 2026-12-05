@@ -16,6 +16,7 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ._scipy import ndtr
 from .grating import (
     Grating,
     SimpleCCD,
@@ -180,8 +181,6 @@ def _gauss_integrals(v, sigma):
     ``B(v) = (v^2 + s^2)/2 Phi(v/s) + v s/2 phi(v/s)``; for ``s -> 0`` they
     become ``max(v, 0)`` and ``max(v, 0)^2 / 2`` (the step CDF).
     """
-    from scipy.special import ndtr
-
     gauss = sigma > _ZERO_WIDTH_MM
     s = np.where(gauss, sigma, 1.0)
     z = v / s

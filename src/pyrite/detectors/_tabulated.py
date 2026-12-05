@@ -15,6 +15,8 @@ from typing import TYPE_CHECKING
 
 import numpy as np
 
+from .._util.kernel_backend import kernel_backend, native_rounding_verified
+
 if TYPE_CHECKING:
     from ..materials import MaterialCatalog
 
@@ -94,11 +96,27 @@ class TabulatedEfficiency:
         """Boolean mask of energies inside the tabulated band."""
         E = np.asarray(E_eV, dtype=float)
         low, high = self.band_eV
+        if kernel_backend() == "rust":
+            from pyrite import _native
+
+            mask = _native.detectors_tabulated_covers(
+                np.require(E, requirements=("C", "A")), low, high
+            )
+            return mask[()] if E.ndim == 0 else mask
         return (E >= low) & (E <= high)
 
     def __call__(self, E_eV) -> np.ndarray:
         """Interpolated efficiency at ``E_eV``; zero outside the band."""
         E = np.asarray(E_eV, dtype=float)
+        if kernel_backend() == "rust" and native_rounding_verified("numpy_interp"):
+            from pyrite import _native
+
+            result = _native.detectors_tabulated_call(
+                np.require(E, requirements=("C", "A")),
+                np.asarray(self.energy_eV),
+                np.asarray(self.value),
+            )
+            return result[()] if E.ndim == 0 else result
         return np.interp(E, self.energy_eV, self.value, left=0.0, right=0.0)
 
 

@@ -9,7 +9,6 @@ here (:func:`top_geometries` / :func:`show_top`).
 """
 
 import numpy as np
-import pandas as pd
 
 from .metrics import _cached_cxr_metrics
 from .selection import records
@@ -76,6 +75,8 @@ def top_geometries(
     share of the total. Ranks across all
     thicknesses in the store, so the thickness column disambiguates otherwise
     identical geometries. ``names`` restricts to those configs (e.g. one material)."""
+    import pandas as pd  # deferred: importing pyrite.results must not load pandas
+
     recs = records(results, names)
     if not recs:
         return pd.DataFrame()

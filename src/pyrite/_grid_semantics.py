@@ -22,6 +22,8 @@ import hashlib
 
 import numpy as np
 
+from ._util.kernel_backend import kernel_backend
+
 __all__ = [
     "NonuniformEnergyGridError",
     "grid_identity",
@@ -70,15 +72,23 @@ def node_bin_edges_and_widths(E_grid_eV: object) -> tuple[np.ndarray, np.ndarray
     widths is therefore a per-bin mass, including on a nonuniform grid.
     """
     E = np.asarray(E_grid_eV, dtype=float)
-    if E.ndim != 1 or E.size < 2:
-        raise ValueError("energy grid must be 1-D with at least two nodes")
-    if not np.all(np.isfinite(E)) or np.any(np.diff(E) <= 0.0):
-        raise ValueError("energy-grid nodes must be finite and strictly increasing")
+    _validate_node_grid(E)
+    if kernel_backend() == "rust" and "raise" not in np.geterr().values():
+        from pyrite import _native
+
+        return _native.detectors_node_bin_edges_and_widths(np.require(E, requirements=("C", "A")))
     edges = np.empty(E.size + 1, dtype=float)
     edges[1:-1] = 0.5 * (E[:-1] + E[1:])
     edges[0] = E[0] - 0.5 * (E[1] - E[0])
     edges[-1] = E[-1] + 0.5 * (E[-1] - E[-2])
     return edges, np.diff(edges)
+
+
+def _validate_node_grid(E):
+    if E.ndim != 1 or E.size < 2:
+        raise ValueError("energy grid must be 1-D with at least two nodes")
+    if not np.all(np.isfinite(E)) or np.any(np.diff(E) <= 0.0):
+        raise ValueError("energy-grid nodes must be finite and strictly increasing")
 
 
 def zero_based_detector_edges(E_grid_eV: object) -> tuple[np.ndarray, np.ndarray, bool]:
@@ -179,6 +189,10 @@ def spacing_spread(E_grid_eV) -> float:
         # Fewer than three nodes define at most one spacing, so nothing can
         # disagree with anything: treat it as uniform.
         return 0.0
+    if kernel_backend() == "rust" and dtype == np.dtype(float) and _native_spacing_supported(E):
+        from pyrite import _native
+
+        return _native.detectors_spacing_spread(np.require(E, requirements=("C", "A")))
     d = np.diff(E)
     reference = float(np.median(np.abs(d)))
     if not np.isfinite(reference) or reference <= 0.0:
@@ -189,7 +203,21 @@ def spacing_spread(E_grid_eV) -> float:
 
 def is_uniform_grid(E_grid_eV, *, rtol: float = DEFAULT_UNIFORM_RTOL) -> bool:
     """Whether every adjacent spacing agrees to within ``rtol``."""
+    if kernel_backend() == "rust" and type(rtol) is float:
+        E = np.asarray(E_grid_eV)
+        # NumPy keeps the original floating dtype for its representation allowance.
+        if E.dtype.kind != "f":
+            E = E.astype(float, copy=False)
+        if E.dtype == np.dtype(float) and _native_spacing_supported(E):
+            from pyrite import _native
+
+            return _native.detectors_is_uniform_grid(np.require(E, requirements=("C", "A")), rtol)
     return spacing_spread(E_grid_eV) <= rtol
+
+
+def _native_spacing_supported(E):
+    # Preserve the NumPy median's NaN handling and configured floating-point errors.
+    return E.ndim == 1 and "raise" not in np.geterr().values() and np.isfinite(E).all()
 
 
 def require_uniform_grid(

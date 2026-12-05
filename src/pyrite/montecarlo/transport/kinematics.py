@@ -7,6 +7,8 @@ import numpy as np
 from numba import float64, int64, njit, uint64
 from scipy.special import ndtri
 
+from ..._util.kernel_backend import kernel_backend, native_rounding_verified
+
 # Speed of light in transport-clock units: the electron clock sum(L/beta) is in
 # Angstrom (c=1), so a longitudinal bunch length in fs converts via
 # c = 2997.924580 Ang/fs. Mirrors sweep.C_ANG_PER_FS / plots.trajectories
@@ -273,12 +275,29 @@ def counter_uniforms(root, n_electrons, n_draws, *, start=0):
     with a 52-bit mantissa so the half-offset is exact. It depends only on
     ``(root, e, c)``: never on the electron count, the block, or other draws.
     """
+    root, count, draws, start = _counter_draw_args(root, n_electrons, n_draws, start)
+    if kernel_backend() == "rust" and _native_counter_shape(count, draws):
+        from pyrite import _native
+
+        try:
+            return _native.counter_uniforms(int(root), count, draws, start=int(start))
+        except MemoryError:
+            # The reference owns the allocation error for this shape.
+            pass
+    return _counter_uniforms_kernel(root, count, draws, start)
+
+
+def _counter_draw_args(root, n_electrons, n_draws, start):
     start = int(start)
     if start < 0 or n_electrons < 0:
         raise ValueError("counter_uniforms needs a non-negative start and count")
-    return _counter_uniforms_kernel(
-        np.uint64(root), int(n_electrons), max(0, int(n_draws)), np.uint64(start)
-    )
+    return np.uint64(root), int(n_electrons), max(0, int(n_draws)), np.uint64(start)
+
+
+def _native_counter_shape(count, draws):
+    # Keep Numba's shape/overflow errors for dimensions outside the native ABI.
+    limit = np.iinfo(np.intp).max // np.dtype(np.float64).itemsize
+    return max(count, 1) * max(draws, 1) <= limit
 
 
 @njit(cache=True, nogil=True)
@@ -308,4 +327,19 @@ def counter_normals(root, n_electrons, n_draws, *, start=0):
 
     Validation: beam-phase-space-injection, longitudinal-bunch-sampling
     """
-    return ndtri(counter_uniforms(root, n_electrons, n_draws, start=start))
+    root, count, draws, start = _counter_draw_args(root, n_electrons, n_draws, start)
+    # The Cephes ``ndtri`` twin follows SciPy's fused build (verified on macOS
+    # arm64 only).
+    if (
+        kernel_backend() == "rust"
+        and native_rounding_verified("scipy")
+        and _native_counter_shape(count, draws)
+    ):
+        from pyrite import _native
+
+        try:
+            return _native.special_counter_normals(int(root), count, draws, start=int(start))
+        except MemoryError:
+            # Match the uniform allocation check used by the reference.
+            pass
+    return ndtri(_counter_uniforms_kernel(root, count, draws, start))

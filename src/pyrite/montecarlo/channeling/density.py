@@ -47,11 +47,12 @@ from dataclasses import dataclass, field, fields, replace
 from typing import Any, Literal
 
 import numpy as np
-from scipy import fft as sp_fft
 from scipy.linalg import expm
 
 from ...materials.channeling.potential import PlanarProfile
-from ...materials.crystal import HBARC_EV_ANG, M_E_EV
+from ...materials.crystal import HBAR2_2M_EV_ANG2, HBARC_EV_ANG, M_E_EV
+from ._native_density import native_bloch_basis, native_density_steps, native_propagators
+from ._native_fft import fft_axis0
 from .bloch import _hamiltonian, longitudinal_kinematics
 from .metrics import EnsembleMetrics, density_metrics
 from .operators import ScatteringKernel
@@ -128,6 +129,19 @@ def _array_namespace(backend: str) -> Any:
 
         return select_cupy_backend().xp
     raise ValueError("backend must be 'cpu' or 'cuda'")
+
+
+def _depth_intervals(steps, record_every, can_batch, stopping):
+    """Yield each interval's end step and length, ending at every record."""
+    # Stopping can trigger a flush and a basis change at any step.
+    if not can_batch or stopping:
+        for step in range(1, steps + 1):
+            yield step, 1
+        return
+    batch_size = int(record_every)
+    for start in range(0, steps, batch_size):
+        end = min(start + batch_size, steps)
+        yield end, end - start
 
 
 @dataclass(frozen=True)
@@ -208,7 +222,7 @@ class _Basis:
     energies: np.ndarray  # (n_cells, N)
     vectors: np.ndarray  # (n_cells, N, N); column n is state n in plane waves
     subspace: np.ndarray = field(init=False)  # (n_cells, N) bool, set by the solver
-    operators: dict = field(default_factory=dict, repr=False)  # cached _JumpOperators
+    operators: dict = field(default_factory=dict, repr=False)  # jump maps and native stepper
 
 
 @dataclass(frozen=True)
@@ -338,17 +352,30 @@ class DensityMatrixSolver:
         return np.where(lag >= 0, padded[np.abs(lag)], np.conj(padded[np.abs(lag)]))
 
     def _basis(self, gamma: float) -> _Basis:
-        energies, vectors = [], []
-        for kappa in self.kappa:
-            e, v = np.linalg.eigh(_hamiltonian(self.profile, gamma, kappa, self.orders))
-            energies.append(e)
-            vectors.append(v)
+        native = native_bloch_basis(
+            self.orders,
+            self.profile.potential_eV,
+            self.profile.g_inv_ang,
+            HBAR2_2M_EV_ANG2 / gamma,
+            self.kappa,
+        )
+        if native is None:
+            energies, vectors = [], []
+            for kappa in self.kappa:
+                e, v = np.linalg.eigh(_hamiltonian(self.profile, gamma, kappa, self.orders))
+                energies.append(e)
+                vectors.append(v)
+        else:
+            energies, vectors = native
         basis = _Basis(gamma, np.array(energies), np.array(vectors))
         basis.subspace = basis.energies < self.cutoff_eV
         return basis
 
     def _propagators(self, dz: float, hbar_v: float) -> np.ndarray:
         """Half-step no-jump propagators ``exp(-i H_eff dz / (2 hbar v))`` per block."""
+        native = native_propagators(self.basis, self._loss_toeplitz, dz, hbar_v, self._scale)
+        if native is not None:
+            return native
         size = self.orders.size
         out = np.zeros((self.n_cells, size, size), dtype=complex)
         for r in range(self.n_cells):
@@ -411,11 +438,9 @@ class DensityMatrixSolver:
         factor = self._scale / float(self.n_grid) ** 2
         grid = ops.to_grid @ rho @ ops.from_grid
         if xp is np:
-            # ``scipy.fft`` in place; callers may raise its thread count with
-            # ``scipy.fft.set_workers``.
-            product = sp_fft.fft(grid, axis=0, overwrite_x=True)
+            product = fft_axis0(grid)
             product *= ops.cell_kernel
-            back = sp_fft.ifft(product, axis=0, overwrite_x=True)
+            back = fft_axis0(product, inverse=True)
         else:
             back = xp.fft.ifft(xp.fft.fft(grid, axis=0) * ops.cell_kernel, axis=0)
         eigen = ops.from_grid @ back @ ops.to_grid * factor
@@ -581,6 +606,29 @@ class DensityMatrixSolver:
         rho = _sandwich(half, rho)
         return 0.5 * (rho + _adjoint(rho)), source, free, overflow
 
+    def _depth_steps(self, host_ops, xp, backend, jump_source_observer):
+        """Bind a depth step to the current basis and report batching support."""
+        native_steps = native_density_steps(self.basis, host_ops, xp, backend)
+        if native_steps is not None:
+            if jump_source_observer is None:
+                return native_steps, True
+
+            def observed_step(half, rho, dz, scale):
+                rho, free, overflow, source = native_steps(half, rho, dz, scale, with_source=True)
+                jump_source_observer(_sandwich(host_ops.vectors, source) * scale)
+                return rho, free, overflow
+
+            return observed_step, False
+        ops = host_ops.on(xp)
+
+        def reference_step(half, rho, dz, scale):
+            rho, source, free, overflow = self._strang_step(ops, half, rho, dz)
+            if jump_source_observer is not None:
+                jump_source_observer(_sandwich(host_ops.vectors, _host(source)) * scale)
+            return rho, free, overflow
+
+        return reference_step, False
+
     def propagate(
         self,
         thickness_ang: float,
@@ -713,12 +761,14 @@ class DensityMatrixSolver:
         # The no-jump propagator is zero outside S, so the step runs on the slots
         # holding a subspace state; ``rho`` stays restricted to them until output.
         host_ops = self._operators(restricted=True)
-        ops = host_ops.on(xp)
+        advance, can_batch = self._depth_steps(host_ops, xp, backend, jump_source_observer)
         half, rho = xp.asarray(host_ops.restrict(half)), xp.asarray(host_ops.restrict(rho))
-        for step in range(1, steps + 1):
-            rho, source, free_step, overflow_step = self._strang_step(ops, half, rho, dz)
-            if jump_source_observer is not None:
-                jump_source_observer(_sandwich(host_ops.vectors, _host(source)) * self._scale)
+        for step, n_steps in _depth_intervals(steps, record_every, can_batch, stopping_eV_per_ang):
+            if n_steps == 1:
+                rho, free_step, overflow_step = advance(half, rho, dz, self._scale)
+            else:
+                # Rust sums flux step by step from zero, as pending does between flushes.
+                rho, free_step, overflow_step = advance(half, rho, dz, self._scale, n_steps=n_steps)
             pending["free"] = pending["free"] + free_step
             pending["overflow"] = pending["overflow"] + overflow_step
             if stopping_eV_per_ang:
@@ -733,7 +783,7 @@ class DensityMatrixSolver:
                     gamma_basis, hbar_v = gamma, HBARC_EV_ANG * beta
                     self._scale = (self.beta0 / beta) ** 2
                     host_ops = self._operators(restricted=True)
-                    ops = host_ops.on(xp)
+                    advance, _ = self._depth_steps(host_ops, xp, backend, jump_source_observer)
                     half = xp.asarray(host_ops.restrict(self._propagators(dz, hbar_v)))
                     rho = xp.asarray(host_ops.restrict(full))
             if step % record_every == 0 or step == steps:

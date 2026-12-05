@@ -17,6 +17,8 @@ adds them in the same order as before.
 import numpy as np
 from numba import njit
 
+from ..transport._kernel_backend import kernel_backend
+
 _FLOATS = (np.dtype(np.float32), np.dtype(np.float64))
 
 
@@ -65,6 +67,13 @@ def tail_products(energy, weight, width, stop, out):
     arrays = (energy, weight, width)
     if any(array.dtype not in _FLOATS for array in arrays):
         return _tail_products_numpy(energy, weight, width, stop, out)
+    if kernel_backend() == "rust":
+        from pyrite import _native
+
+        # The native twin takes ``stop`` as float64 and applies the array's
+        # own dtype cast itself, exactly the ``energy.dtype.type(stop)`` the
+        # Numba kernel receives.
+        return int(_native.spectrum_tail_products_kernel(energy, weight, width, float(stop), out))
     return int(_tail_products_kernel(energy, weight, width, energy.dtype.type(stop), out))
 
 

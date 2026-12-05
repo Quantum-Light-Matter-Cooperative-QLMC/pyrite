@@ -38,7 +38,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 
 import numpy as np
-from scipy.special import spence
+
+from ._scipy import spence
 
 __all__ = [
     "FormFactorUncertainty",

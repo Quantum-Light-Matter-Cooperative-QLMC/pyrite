@@ -7,6 +7,8 @@ transport mode.
 """
 
 from collections.abc import Mapping
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 
 import numpy as np
@@ -30,6 +32,46 @@ from .shell_oscillators import (
 DEFAULT_INNER_SHELL_THRESHOLD_EV = 50.0
 _INNER_SHELL_SERIES = frozenset("KLMN")
 _OUTER_SHELL_SERIES = frozenset("OPQ")
+_CATALOG_MEMO: ContextVar[dict | None] = ContextVar("shell_rates_catalog_memo", default=None)
+
+
+@contextmanager
+def shared_catalog_inputs():
+    """Reuse each material's SBETHE stopping table and shell oscillators in a block.
+
+    A builder that evaluates many energy nodes wraps its node loop in this (or
+    is decorated with ``@shared_catalog_inputs()``), so a catalog table is
+    resolved and loaded once per material instead of once per node. Values are
+    unchanged; outside the block every call reads the catalog afresh, so a table
+    fetched or regenerated later is never stale.
+    """
+    token = _CATALOG_MEMO.set({})
+    try:
+        yield
+    finally:
+        _CATALOG_MEMO.reset(token)
+
+
+def _shared(key, build):
+    memo = _CATALOG_MEMO.get()
+    if memo is None:
+        return build()
+    if key not in memo:
+        memo[key] = build()
+    return memo[key]
+
+
+def _catalog_stopping(key: str, projectile: str) -> tuple[np.ndarray, np.ndarray]:
+    """``(energy_eV, stopping_cs_eV_cm2)`` nodes of a material's SBETHE table."""
+
+    def load():
+        arrays = resolve_catalog_table(key, projectile=projectile).arrays()
+        return (
+            np.asarray(arrays["stopping_energy_eV"], dtype=np.float64),
+            np.asarray(arrays["stopping_cs_eV_cm2"], dtype=np.float64),
+        )
+
+    return _shared(("stopping", key, projectile), load)
 
 
 @dataclass(frozen=True, slots=True)
@@ -260,9 +302,7 @@ def adopted_stopping_cs(key: str, energy_eV: float, *, projectile: str = "electr
 
     Validation: penelope-shell-rate-closure, sbethe-positron-stopping
     """
-    arrays = resolve_catalog_table(key, projectile=check_projectile(projectile)).arrays()
-    grid = np.asarray(arrays["stopping_energy_eV"], dtype=np.float64)
-    stopping = np.asarray(arrays["stopping_cs_eV_cm2"], dtype=np.float64)
+    grid, stopping = _catalog_stopping(key, check_projectile(projectile))
     if not np.isfinite(energy_eV) or energy_eV < grid[0] or energy_eV > grid[-1]:
         raise ValueError(f"{key}: energy is outside the SBETHE stopping table")
     return float(np.exp(np.interp(np.log(energy_eV), np.log(grid), np.log(stopping))))
@@ -281,6 +321,13 @@ def catalog_shell_oscillators(
 
     Validation: penelope-shell-oscillators
     """
+    return _shared(
+        ("oscillators", key, conduction_resonance_eV),
+        lambda: _catalog_shell_oscillators(key, conduction_resonance_eV),
+    )
+
+
+def _catalog_shell_oscillators(key, conduction_resonance_eV):
     bands = load_conduction_bands()
     if key not in bands:
         raise ValueError(

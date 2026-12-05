@@ -65,7 +65,6 @@ from dataclasses import dataclass
 from functools import cache
 
 import numpy as np
-from scipy.special import ive, j0, jv
 
 from ...materials.atomic import Z_TABLE, cromer_mann_f0
 from ...materials.channeling.potential import F0_S_MAX_INV_ANG, PlanarProfile
@@ -82,6 +81,7 @@ from ..transport.inelastic import _qmin_ev
 from ..transport.shell_gos import _PREF_EV_CM2, _triangle_moments, max_energy_loss_eV
 from ..transport.shell_oscillators import MaterialShellOscillators
 from ..transport.shell_rates import catalog_shell_oscillators
+from ._native_special import ive, j0, jv
 from .bloch import longitudinal_kinematics
 
 DEFAULT_CELLS = 32
@@ -611,6 +611,12 @@ def _tds_strength(element, cov, p, harmonic_g, q_y):
     return 2.0 * (v_ket * v_bra * bracket) @ weights / (2.0 * np.pi) ** 2
 
 
+# Axial solvers rebuild their dissipator per energy, but the transform depends
+# only on (element, a2, k) and the potential, so identical requests repeat.
+_TDS_TRANSFORM_MEMO: dict[tuple, np.ndarray] = {}
+_TDS_TRANSFORM_MEMO_MAX = 64
+
+
 def _tds_transform(element: str, a2: float, k) -> np.ndarray:
     """Isotropic 2D TDS transform for the axial dissipator [eV² Å⁴].
 
@@ -618,12 +624,26 @@ def _tds_transform(element: str, a2: float, k) -> np.ndarray:
     scattering still uses its isotropic transverse-displacement approximation.
     The Coulomb peaks at ``r = k / 2`` fall inside wide geometric radial panels,
     so large ``k`` needs order 16 there; more angles do not help (#887).
+    Results are memoized on the exact inputs (and the current ``_potential``)
+    and returned read-only.
     Validation: cr-lindblad-jump-operators
     """
+    k = np.asarray(k, dtype=float)
+    key = (element, float(a2), k.shape, k.tobytes(), _potential)
+    out = _TDS_TRANSFORM_MEMO.get(key)
+    if out is None:
+        out = _tds_transform_values(element, a2, k)
+        out.flags.writeable = False
+        if len(_TDS_TRANSFORM_MEMO) >= _TDS_TRANSFORM_MEMO_MAX:
+            _TDS_TRANSFORM_MEMO.pop(next(iter(_TDS_TRANSFORM_MEMO)))
+        _TDS_TRANSFORM_MEMO[key] = out
+    return out
+
+
+def _tds_transform_values(element: str, a2: float, k: np.ndarray) -> np.ndarray:
     radius, w_r = _panels(_geometric_edges(0.05, _Q_MAX_INV_ANG), 16)
     angle, w_a = _GL[24]
     angle, w_a = 0.5 * np.pi * (angle + 1.0), 0.5 * np.pi * w_a
-    k = np.asarray(k, dtype=float)
     out = np.empty(k.size)
     for index, value in enumerate(k.ravel()):
         half = 0.5 * value

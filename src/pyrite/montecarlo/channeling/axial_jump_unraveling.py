@@ -14,9 +14,9 @@ from dataclasses import dataclass
 from numbers import Integral
 
 import numpy as np
-from scipy.linalg import expm
-from scipy.optimize import brentq
 
+from ..._util.native_special import brentq
+from ._native_expm import expm
 from .axial_phase_space import phase_space_stream, sample_phase_space
 
 # Versioned domain, independent of MCWF, entry-selection and measurement streams.

@@ -6,7 +6,64 @@
 //! `spawn` and `generate_state`; it uses NumPy's default pool size of four
 //! words.
 
-use alloc::vec::Vec;
+// Ported from NumPy v2.5.5, numpy/random/bit_generator.pyx.
+// NumPy license (BSD-3-Clause):
+//
+// Copyright (c) 2005-2025, NumPy Developers.
+// All rights reserved.
+//
+// Redistribution and use in source and binary forms, with or without
+// modification, are permitted provided that the following conditions are
+// met:
+//
+//     * Redistributions of source code must retain the above copyright
+//        notice, this list of conditions and the following disclaimer.
+//
+//     * Redistributions in binary form must reproduce the above
+//        copyright notice, this list of conditions and the following
+//        disclaimer in the documentation and/or other materials provided
+//        with the distribution.
+//
+//     * Neither the name of the NumPy Developers nor the names of any
+//        contributors may be used to endorse or promote products derived
+//        from this software without specific prior written permission.
+//
+// THIS SOFTWARE IS PROVIDED BY THE COPYRIGHT HOLDERS AND CONTRIBUTORS
+// "AS IS" AND ANY EXPRESS OR IMPLIED WARRANTIES, INCLUDING, BUT NOT
+// LIMITED TO, THE IMPLIED WARRANTIES OF MERCHANTABILITY AND FITNESS FOR
+// A PARTICULAR PURPOSE ARE DISCLAIMED. IN NO EVENT SHALL THE COPYRIGHT
+// OWNER OR CONTRIBUTORS BE LIABLE FOR ANY DIRECT, INDIRECT, INCIDENTAL,
+// SPECIAL, EXEMPLARY, OR CONSEQUENTIAL DAMAGES (INCLUDING, BUT NOT
+// LIMITED TO, PROCUREMENT OF SUBSTITUTE GOODS OR SERVICES; LOSS OF USE,
+// DATA, OR PROFITS; OR BUSINESS INTERRUPTION) HOWEVER CAUSED AND ON ANY
+// THEORY OF LIABILITY, WHETHER IN CONTRACT, STRICT LIABILITY, OR TORT
+// (INCLUDING NEGLIGENCE OR OTHERWISE) ARISING IN ANY WAY OUT OF THE USE
+// OF THIS SOFTWARE, EVEN IF ADVISED OF THE POSSIBILITY OF SUCH DAMAGE.
+//
+// The upstream SeedSequence source also carries this MIT notice:
+//
+// Copyright (c) 2015 Melissa E. O'Neill
+// Copyright (c) 2019 NumPy Developers
+//
+// Permission is hereby granted, free of charge, to any person obtaining a copy
+// of this software and associated documentation files (the "Software"), to deal
+// in the Software without restriction, including without limitation the rights
+// to use, copy, modify, merge, publish, distribute, sublicense, and/or sell
+// copies of the Software, and to permit persons to whom the Software is
+// furnished to do so, subject to the following conditions:
+//
+// The above copyright notice and this permission notice shall be included in
+// all copies or substantial portions of the Software.
+//
+// THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR
+// IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY,
+// FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. IN NO EVENT SHALL THE
+// AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
+// LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
+// OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
+// SOFTWARE.
+
+use alloc::{collections::TryReserveError, vec::Vec};
 
 const INIT_A: u32 = 0x43b0_d7e5;
 const MULT_A: u32 = 0x931e_8875;
@@ -104,15 +161,26 @@ impl SeedSequence {
     /// `generate_state(n_words, np.uint32)`.
     #[must_use]
     pub fn generate_state_u32(&self, n_words: usize) -> Vec<u32> {
+        self.try_generate_state_u32(n_words)
+            .expect("failed to allocate SeedSequence state")
+    }
+
+    /// Generate uint32 state words with a fallible allocation.
+    ///
+    /// # Errors
+    ///
+    /// Returns an error if the requested output cannot be allocated.
+    pub fn try_generate_state_u32(&self, n_words: usize) -> Result<Vec<u32>, TryReserveError> {
+        let mut words = Vec::new();
+        words.try_reserve_exact(n_words)?;
         let mut hash_const = INIT_B;
-        (0..n_words)
-            .map(|i| {
-                let mut value = self.pool[i % POOL_SIZE] ^ hash_const;
-                hash_const = hash_const.wrapping_mul(MULT_B);
-                value = value.wrapping_mul(hash_const);
-                value ^ (value >> XSHIFT)
-            })
-            .collect()
+        words.extend((0..n_words).map(|i| {
+            let mut value = self.pool[i % POOL_SIZE] ^ hash_const;
+            hash_const = hash_const.wrapping_mul(MULT_B);
+            value = value.wrapping_mul(hash_const);
+            value ^ (value >> XSHIFT)
+        }));
+        Ok(words)
     }
 
     /// `generate_state(n_words, np.uint64)`: pairs of 32-bit words read as

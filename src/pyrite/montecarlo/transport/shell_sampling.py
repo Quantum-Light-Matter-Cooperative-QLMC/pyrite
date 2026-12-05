@@ -4,8 +4,9 @@ from dataclasses import dataclass
 
 import numpy as np
 from scipy.constants import c, e, m_e
-from scipy.optimize import brentq
 
+from ..._util.kernel_backend import kernel_backend
+from ..._util.native_special import brentq
 from .core_geometry import _rotate_direction_scalar
 from .inelastic import _qmin_ev
 from .shell_gos import (
@@ -83,14 +84,17 @@ def shell_collision_world_directions(
     ):
         raise ValueError("incoming flight direction must be a finite unit vector")
     dx, dy, dz = (float(x) for x in direction)
-    primary = _rotate_direction_scalar(dx, dy, dz, collision.cos_primary, collision.azimuth_rad)
+    rotate = _rotate_direction_scalar
+    if kernel_backend() == "rust":
+        from pyrite import _native
+
+        rotate = _native.geometry_rotate_direction_scalar
+    primary = rotate(dx, dy, dz, collision.cos_primary, collision.azimuth_rad)
     secondary = None
     if collision.cos_secondary is not None:
         if collision.secondary_azimuth_rad is None:
             raise ValueError("secondary polar angle needs an azimuth")
-        secondary = _rotate_direction_scalar(
-            dx, dy, dz, collision.cos_secondary, collision.secondary_azimuth_rad
-        )
+        secondary = rotate(dx, dy, dz, collision.cos_secondary, collision.secondary_azimuth_rad)
     return ShellWorldDirections(primary, secondary)
 
 

@@ -66,6 +66,15 @@ _HBARC_EV_ANG = 1973.269804
 _DEPTH_BINS = 64
 _WIDTHS = 200.0
 _MAX_NODES = 40000
+#: Rounding sites of the ``rust`` grid twin of :func:`laue_mode_intensities`.
+_LAUE_SITES = (
+    "numpy_complex_mul",
+    "numpy_complex_abs",
+    "numpy_complex_rhs_elision",
+    "numpy_complex_div",
+    "numpy_complex_exp",
+    "numpy_complex_expm1",
+)
 
 
 def laue_mode_intensities(energy_eV, n_hat, g, s_hat, chi_g_abs, chi_0, depth_ang, cross=False):
@@ -83,7 +92,19 @@ def laue_mode_intensities(energy_eV, n_hat, g, s_hat, chi_g_abs, chi_0, depth_an
     absorption (#1176).
 
     Validation: diffracted-bremsstrahlung, diffracted-characteristic-radiation
+
+    Under ``PYRITE_KERNEL_BACKEND=rust`` the ``(depth, energy)`` grid runs in
+    its bit-identical twin ``pyrite._native.spectrum_host_laue_modes`` once
+    the complex multiply, ``abs``, division, ``exp`` and ``expm1`` rounding
+    sites and NumPy's operand elision are calibrated. The per-energy
+    preparation stays in NumPy: its complex ``sqrt`` is libm's ``csqrt``,
+    which no composition of scalar libm calls reproduces.
     """
+    return _laue_modes(energy_eV, n_hat, g, s_hat, chi_g_abs, chi_0, depth_ang, cross, True)
+
+
+def _laue_modes(energy_eV, n_hat, g, s_hat, chi_g_abs, chi_0, depth_ang, cross, need_t2):
+    """:func:`laue_mode_intensities`, or its ``D2`` alone when ``need_t2`` is false."""
     E = np.atleast_1d(np.asarray(energy_eV, dtype=float))
     u = np.atleast_1d(np.asarray(depth_ang, dtype=float))
     n = np.asarray(n_hat, float)
@@ -98,9 +119,7 @@ def laue_mode_intensities(energy_eV, n_hat, g, s_hat, chi_g_abs, chi_0, depth_an
     es = np.cross(n, g)
     es /= np.linalg.norm(es)
     Qhat = Q / np.linalg.norm(Q, axis=1)[:, None]
-    T2 = np.zeros((u.size, E.size))
-    D2 = np.zeros((u.size, E.size))
-    X = np.zeros((u.size, E.size), dtype=complex)
+    modes = []
     for e in (es, np.cross(es, n)):
         C = np.linalg.norm(e[None, :] - Qhat * (Qhat @ e)[:, None], axis=1)
         b2 = k**4 * chi_g_abs**2 * C**2 / (4.0 * Qs**2)
@@ -111,7 +130,14 @@ def laue_mode_intensities(energy_eV, n_hat, g, s_hat, chi_g_abs, chi_0, depth_an
         # exp(i (lambda_1 - lambda_2) u) bounded in thick absorbing crystals.
         root = np.where(root.imag < 0.0, -root, root)
         lam2 = 0.5 * (kap0 + q + kaph) - root
-        split = 2.0 * root  # lambda_1 - lambda_2
+        modes.append((C, b2, lam2, 2.0 * root))  # split = lambda_1 - lambda_2
+    grids = _native_grids(u, modes, q, kaph, cross, need_t2)
+    if grids is not None:
+        return grids
+    T2 = np.zeros((u.size, E.size))
+    D2 = np.zeros((u.size, E.size))
+    X = np.zeros((u.size, E.size), dtype=complex)
+    for C, b2, lam2, split in modes:
         x = split[None, :] * u[:, None]
         ratio = np.where(
             np.abs(x) > 1e-6,
@@ -121,10 +147,57 @@ def laue_mode_intensities(energy_eV, n_hat, g, s_hat, chi_g_abs, chi_0, depth_an
         phase = np.exp(1j * lam2[None, :] * u[:, None])
         diffracted = np.sqrt(b2)[None, :] * phase * ratio
         D2 += 0.5 * np.abs(diffracted) ** 2
+        if not need_t2:
+            continue
         transmitted = phase * ((lam2 - q - kaph)[None, :] * ratio + np.exp(1j * x))
         T2 += 0.5 * np.abs(transmitted) ** 2
         if cross:
             X += C[None, :] * np.conj(transmitted) * diffracted
+    if not need_t2:
+        return D2
+    return (T2, D2, X) if cross else (T2, D2)
+
+
+def _native_grids(u, modes, q, kaph, cross, need_t2):
+    """The ``rust`` twin of the grid loop of :func:`_laue_modes`, or ``None``.
+
+    ``modes`` holds each polarization's ``(C, b2, lam2, split)``. The twin
+    models complex ``lam2`` and ``split`` (a complex ``chi_0``) with real
+    ``b2``; it also stands down where a complex ``exp`` argument leaves its
+    modeled domain. Each per-energy term is the value the NumPy loop forms.
+    """
+    from ..._util.kernel_backend import kernel_backend, native_rounding_verified
+
+    if (
+        kernel_backend() != "rust"
+        or "raise" in np.geterr().values()
+        or kaph.dtype != np.complex128
+        or any(lam2.dtype != np.complex128 or b2.dtype != np.float64 for _, b2, lam2, _ in modes)
+        or not native_rounding_verified(*_LAUE_SITES)
+    ):
+        return None
+    from numba import get_num_threads
+
+    from pyrite import _native
+
+    terms = np.empty((2, q.size, 10))
+    for p, (C, b2, lam2, split) in enumerate(modes):
+        parts = (split, np.where(split == 0, 1.0, split), 1j * lam2, lam2 - q - kaph)
+        for i, z in enumerate(parts):
+            terms[p, :, 2 * i] = z.real
+            terms[p, :, 2 * i + 1] = z.imag
+        terms[p, :, 8] = np.sqrt(b2)
+        terms[p, :, 9] = C
+    shape = (u.size, q.size)
+    D2 = np.empty(shape)
+    T2 = np.empty(shape) if need_t2 else None
+    X = np.empty(shape, dtype=complex) if cross else None
+    x = None if X is None else X.view(np.float64).reshape(*shape, 2)
+    depth = np.ascontiguousarray(u)
+    if not _native.spectrum_host_laue_modes(depth, terms, D2, T2, x, threads=get_num_threads()):
+        return None
+    if not need_t2:
+        return D2
     return (T2, D2, X) if cross else (T2, D2)
 
 
@@ -133,7 +206,7 @@ def laue_diffracted_intensity(energy_eV, n_hat, g, s_hat, chi_g_abs, chi_0, dept
 
     Validation: diffracted-bremsstrahlung
     """
-    return laue_mode_intensities(energy_eV, n_hat, g, s_hat, chi_g_abs, chi_0, depth_ang)[1]
+    return _laue_modes(energy_eV, n_hat, g, s_hat, chi_g_abs, chi_0, depth_ang, False, False)
 
 
 def _segment_density(segments, energy_eV, direction, composition, *, model, tables, Ne, E_cut_keV):

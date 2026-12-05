@@ -20,9 +20,9 @@ from pathlib import Path
 from typing import Protocol
 
 import numpy as np
-from scipy.linalg import expm
 
 from ...quantum.state import TransverseStateSpec
+from ._native_expm import expm
 from .axial_mcwf import (
     AxialMCWF,
     AxialMCWFResult,

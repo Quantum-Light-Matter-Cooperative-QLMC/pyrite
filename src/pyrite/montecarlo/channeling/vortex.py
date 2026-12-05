@@ -45,7 +45,14 @@ from typing import Literal
 
 import numpy as np
 
+from ..._util.kernel_backend import kernel_backend
 from ...materials.channeling.axial import AxialProfile
+from ._native_vortex import (
+    native_disk_interpolator,
+    native_disk_values,
+    native_vortex_project,
+    native_vortex_projector,
+)
 from .realspace import RealSpaceGrid
 
 #: Azimuthal nodes added above twice the largest occupied ``|l|``.
@@ -138,6 +145,13 @@ class CylindricalProjection:
     site_order: int | None = field(init=False, default=None)
     _rho: np.ndarray = field(init=False, repr=False)
     _rho_weight: np.ndarray = field(init=False, repr=False)
+    # Polar nodes and Fourier bases per angular node count: they depend only on
+    # the disk and grid, and one projection serves every observation of a run.
+    # The last entry is the native disk interpolator, or None on the Numba path.
+    _bases: dict = field(init=False, repr=False, compare=False, default_factory=dict)
+    # The native fused batch projector per angular node count, or None on the
+    # Numba path (built together with the bases).
+    _projectors: dict = field(init=False, repr=False, compare=False, default_factory=dict)
 
     def __post_init__(self) -> None:
         if not 0.0 < self.radius_ang <= 0.5 * min(self.grid.extent_ang):
@@ -183,6 +197,26 @@ class CylindricalProjection:
         need = 2 * (int(np.ceil(k_max * self.radius_ang)) + self.max_ell) + _THETA_MARGIN
         return 1 << int(np.ceil(np.log2(need)))
 
+    def _basis(self, n_theta: int):
+        """Return ``(x, y, ex, ey, interpolator)`` for ``n_theta``, building it once."""
+        if n_theta not in self._bases:
+            theta = 2.0 * np.pi * np.arange(n_theta) / n_theta
+            x = self.center_ang[0] + self._rho[:, None] * np.cos(theta)
+            y = self.center_ang[1] + self._rho[:, None] * np.sin(theta)
+            ex = _fourier_basis(self.grid.kx, x)
+            ey = _fourier_basis(self.grid.ky, y)
+            self._bases[n_theta] = (x, y, ex, ey, native_disk_interpolator(ex, ey))
+            self._projectors[n_theta] = native_vortex_projector(
+                ex, ey, x, y, self._rho_weight, self.ells
+            )
+        return self._bases[n_theta]
+
+    def _projector(self, n_theta: int):
+        """The native fused batch projector for ``n_theta``, or None (Numba path)."""
+        if n_theta not in self._bases:
+            self._basis(n_theta)
+        return self._projectors.get(n_theta)
+
     def harmonics(self, phi: np.ndarray, tilt_inv_ang=(0.0, 0.0)) -> np.ndarray:
         """Return ``a_l(rho_j)`` for all ``n_theta`` harmonics, shape ``(n_radial, n_theta)``.
 
@@ -193,15 +227,14 @@ class CylindricalProjection:
         if phi.shape != self.grid.shape:
             raise ValueError(f"phi must have the grid shape {self.grid.shape}")
         n_theta = self._theta_nodes(tilt_inv_ang)
-        theta = 2.0 * np.pi * np.arange(n_theta) / n_theta
-        x = self.center_ang[0] + self._rho[:, None] * np.cos(theta)
-        y = self.center_ang[1] + self._rho[:, None] * np.sin(theta)
+        x, y, ex, ey, interpolator = self._basis(n_theta)
         # Exact band-limited interpolation: phi(r) = (1/N) sum_k phi~_k e^{i k.r}.
         spectrum = np.fft.fft2(phi) / phi.size
-        ey = _fourier_basis(self.grid.ky, y)
-        partial = np.einsum("ab,rtb->rta", spectrum, ey)
-        ex = _fourier_basis(self.grid.kx, x)
-        values = np.einsum("rta,rta->rt", ex, partial)
+        if interpolator is not None:
+            values = native_disk_values(interpolator, spectrum)
+        else:
+            partial = np.einsum("ab,rtb->rta", spectrum, ey)
+            values = np.einsum("rta,rta->rt", ex, partial)
         values *= np.exp(1j * (tilt_inv_ang[0] * x + tilt_inv_ang[1] * y))
         return np.fft.fft(values, axis=1) * (np.sqrt(2.0 * np.pi) / n_theta)
 
@@ -212,9 +245,48 @@ class CylindricalProjection:
 
     def project(self, phi: np.ndarray, tilt_inv_ang=(0.0, 0.0)) -> np.ndarray:
         """Return ``P_l`` for :attr:`ells` of ``phi`` as given (not renormalized)."""
+        phi = np.asarray(phi, dtype=complex)
+        if phi.shape != self.grid.shape:
+            raise ValueError(f"phi must have the grid shape {self.grid.shape}")
+        if kernel_backend() == "rust":
+            # One fused native call per state (grid FFT, disk interpolation,
+            # tilt phase, azimuthal FFT and the |a|^2 contraction).
+            return self.project_batch(phi[None], [tilt_inv_ang])[0]
         a = self.harmonics(phi, tilt_inv_ang)
         columns = np.mod(self.ells, a.shape[1])
         return self._rho_weight @ (np.abs(a[:, columns]) ** 2)
+
+    def project_batch(self, phis, tilts) -> np.ndarray:
+        """Return ``P_l`` of every state, shape ``(B, len(ells))``.
+
+        ``phis`` holds one grid-shaped state per entry of ``tilts`` (a
+        ``(k_x, k_y)`` carrier tilt), used as given (not renormalized). Under
+        the rust kernel backend the states of each angular node count are
+        projected by one native batch call; otherwise this loops over
+        :meth:`project`.
+        """
+        phis = np.asarray(phis, dtype=complex)
+        if phis.ndim != 3 or phis.shape[1:] != self.grid.shape:
+            raise ValueError(
+                f"phis must have shape (B, {self.grid.shape[0]}, {self.grid.shape[1]})"
+            )
+        tilts = [(float(tilt[0]), float(tilt[1])) for tilt in tilts]
+        if len(tilts) != len(phis):
+            raise ValueError("tilts must hold one (k_x, k_y) pair per state")
+        out = np.zeros((len(phis), len(self.ells)))
+        groups: dict[int, list[int]] = {}
+        for b, tilt in enumerate(tilts):
+            groups.setdefault(self._theta_nodes(tilt), []).append(b)
+        for n_theta, indices in groups.items():
+            projector = self._projector(n_theta)
+            if projector is not None:
+                out[indices] = native_vortex_project(
+                    projector, phis[indices], [tilts[b] for b in indices]
+                )
+            else:
+                for b in indices:
+                    out[b] = self.project(phis[b], tilts[b])
+        return out
 
     def __call__(self, phi: np.ndarray, tilt_inv_ang) -> np.ndarray:
         return self.project(phi, tilt_inv_ang)

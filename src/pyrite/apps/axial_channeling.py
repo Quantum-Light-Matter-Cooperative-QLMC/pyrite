@@ -107,8 +107,14 @@ def solve_axial_demo(
 
 
 @lru_cache(maxsize=4)
+def _profile(crystal, axis, temperature_K):
+    # Energy-independent: catalogs at every energy of one crystal axis share it.
+    return axial_profile(crystal, axis, temperature_K)
+
+
+@lru_cache(maxsize=4)
 def _catalog(crystal, axis, kinetic_energy_eV, temperature_K) -> AxialLineCatalog | None:
-    profile = axial_profile(crystal, axis, temperature_K)
+    profile = _profile(crystal, axis, temperature_K)
     if len(profile.strings) != 1 or np.hypot(*profile.strings[0].position_ang) > 1e-9:
         return None  # on-column orbitals need one string per cell, at the origin
     catalog = axial_line_catalog(profile, kinetic_energy_eV)

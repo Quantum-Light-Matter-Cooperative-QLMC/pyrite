@@ -288,6 +288,32 @@ def segment_escape_paths(segments, index, n_hat, *, layers=None, groove=None, xp
     return evaluate(segments, index, n_hat, layers=layers, groove=groove, xp=xp)
 
 
+def _host_transmission_ok(xp, *arrays):
+    """Whether the Rust twin takes ``arrays`` on this call's array backend.
+
+    Under ``PYRITE_KERNEL_BACKEND=rust`` on the CPU (NumPy) path with the
+    signed-zero tie ordering of ``xp.minimum`` verified, the host routines
+    route to their ``pyrite._native`` twins. Returns ``False`` on another
+    array backend (CuPy/GPU), under ``numba``, when the site is not
+    reproducible, or for an array that is not a C-contiguous float64 array of
+    the expected rank (other dtypes, layouts or ranks keep the reference).
+    """
+    if getattr(xp, "__name__", "") != "numpy":
+        return False
+    from ..._util.kernel_backend import native_rounding_verified
+    from ..transport._kernel_backend import kernel_backend
+
+    if kernel_backend() != "rust" or not native_rounding_verified("numpy_signed_zero"):
+        return False
+    return all(
+        isinstance(a, np.ndarray)
+        and a.dtype == np.float64
+        and a.ndim == rank
+        and a.flags.c_contiguous
+        for a, rank in arrays
+    )
+
+
 def mean_transmission(tau_start, tau_end, xp=np):
     """Segment mean of ``exp(-tau)`` for ``tau`` linear between the endpoints.
 
@@ -295,6 +321,14 @@ def mean_transmission(tau_start, tau_end, xp=np):
     and its series ``1 - d/2 + d^2/6`` below ``d = 1e-4``, where the direct
     ratio loses digits. Validation: segment-escape-average
     """
+    if _host_transmission_ok(xp, (tau_start, 1), (tau_end, 1)) and tau_start.shape == tau_end.shape:
+        from numba import get_num_threads
+
+        from pyrite import _native
+
+        return _native.spectrum_host_mean_transmission(
+            tau_start, tau_end, threads=get_num_threads()
+        )
     lo = xp.minimum(tau_start, tau_end)
     d = xp.abs(tau_end - tau_start)
     safe = xp.where(d > 1.0e-4, d, 1.0)
@@ -341,6 +375,21 @@ def piece_mean_transmission(fraction, path_start, path_end, mu, xp=np):
     fraction-weighted sum of :func:`mean_transmission` over each row's pieces.
     Validation: segment-escape-average
     """
+    shapes_ok = (
+        fraction.shape[0] == path_start.shape[0] == path_end.shape[0] == mu.shape[0]
+        and fraction.shape[1] == path_start.shape[1] == path_end.shape[1]
+        and path_start.shape[2] == path_end.shape[2] == mu.shape[2]
+    )
+    if shapes_ok and _host_transmission_ok(
+        xp, (fraction, 2), (path_start, 3), (path_end, 3), (mu, 3)
+    ):
+        from numba import get_num_threads
+
+        from pyrite import _native
+
+        return _native.spectrum_host_piece_mean_transmission(
+            fraction, path_start, path_end, mu, threads=get_num_threads()
+        )
     total = None
     for p in range(int(fraction.shape[1])):
         tau_start = xp.sum(path_start[:, None, p, :] * mu, axis=-1)

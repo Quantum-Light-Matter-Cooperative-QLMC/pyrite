@@ -35,6 +35,7 @@ from typing import Any, cast
 
 import numpy as np
 
+from .._util.kernel_backend import kernel_backend, native_rounding_verified
 from .convergence import lineshape_deviation, segment_fingerprint
 
 PAYLOAD_SCHEMA = 1
@@ -49,10 +50,20 @@ LOCATOR_STEP_EV = 2.0
 #: of an ulp and an irrational relative stretch of the spacing.
 LATTICE_TOP_OFFSET_ULPS = 0.3819660112501051
 LATTICE_SPACING_STRETCH = 1.0 / (1000.0 * np.pi)
+_FLOAT32_MAX = float(np.finfo(np.float32).max)
 
 
 def float32_ulp(energy_eV: float) -> float:
     """Float32 unit in the last place at ``energy_eV``, in eV."""
+    # NumPy owns casts of arrays and float32 overflow/invalid diagnostics.
+    if (
+        kernel_backend() == "rust"
+        and type(energy_eV) in (float, int, np.float32, np.float64)
+        and abs(energy_eV) < _FLOAT32_MAX
+    ):
+        from pyrite import _native
+
+        return _native.grids_energy_float32_ulp(energy_eV)
     return float(np.spacing(np.float32(energy_eV)))
 
 
@@ -74,6 +85,17 @@ def ulp_window_grid(
         step *= 1.0 + LATTICE_SPACING_STRETCH
         top += LATTICE_TOP_OFFSET_ULPS * ulp
     intervals = max(int(round(float(window_eV) / step)), 2)
+    # The twin receives a float64 top, which must preserve its float32 cast.
+    if (
+        kernel_backend() == "rust"
+        and type(top_eV) in (float, int, np.float32, np.float64)
+        and intervals <= 2**53
+    ):
+        from pyrite import _native
+
+        return _native.grids_energy_ulp_window_grid(
+            float(top_eV), float(spacing_over_ulp), float(window_eV), off_lattice=bool(off_lattice)
+        )
     return np.linspace(top - intervals * step, top, intervals + 1)
 
 
@@ -81,6 +103,18 @@ def cast_statistics(E_grid_eV: object, dtype=np.float32) -> dict[str, float]:
     """How a float64 grid's nodes and steps move when cast to ``dtype``."""
     E = np.asarray(E_grid_eV, dtype=float)
     resolved = np.dtype(dtype)
+    # NumPy handles other dtype protocols and empty or multidimensional reductions.
+    if (
+        kernel_backend() == "rust"
+        and native_rounding_verified("numpy_signed_zero")
+        and E.ndim == 1
+        and E.size >= 2
+        and resolved.type in (np.float32, np.float64)
+        and "raise" not in np.geterr().values()
+    ):
+        from pyrite import _native
+
+        return _native.grids_energy_cast_statistics(np.require(E, requirements="A"), resolved)
     cast = E.astype(resolved).astype(float)
     spacing = float(np.diff(E).max())
     steps = np.diff(cast)
@@ -224,6 +258,17 @@ def _load_evaluation(path: str | Path) -> tuple[dict[str, Any], Mapping[str, np.
 
 
 def _loglog_slope(ratios: Sequence[float], values: Sequence[float]) -> float:
+    # Unequal sequences keep Python's directional strict-zip error.
+    if (
+        kernel_backend() == "rust"
+        and _native_log_sequence(ratios)
+        and _native_log_sequence(values)
+        and len(ratios) == len(values)
+        and "raise" not in np.geterr().values()
+    ):
+        from pyrite import _native
+
+        return _native.grids_energy_loglog_slope(ratios, values)
     points = [
         (math.log(r), math.log(abs(v)))
         for r, v in zip(ratios, values, strict=True)
@@ -233,6 +278,17 @@ def _loglog_slope(ratios: Sequence[float], values: Sequence[float]) -> float:
         return float("nan")
     x, y = np.array(points).T
     return float(np.polyfit(x, y, 1)[0])
+
+
+def _native_log_sequence(values):
+    # The binding eagerly converts all samples to float64, including discarded pairs.
+    if type(values) is np.ndarray:
+        return values.ndim == 1 and values.dtype.kind in "fiu" and values.dtype.itemsize <= 8
+    return type(values) in (list, tuple) and all(
+        type(value) in (float, np.float32, np.float64)
+        or (type(value) is int and value.bit_length() < 1024)
+        for value in values
+    )
 
 
 def compare(
