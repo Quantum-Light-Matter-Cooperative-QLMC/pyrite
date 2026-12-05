@@ -6,6 +6,7 @@
 # One probe invocation per job, so a timeout loses only that arm (#1693):
 #   sbatch transport_attribution.sbatch DEPLOY RUNTIME BACKEND NAME [probe args...]
 # BACKEND=cpu with PERF=1 also wraps the probe in `perf stat` when permitted.
+# PERF_BIN selects an alternate perf executable (for example a CAP_PERFMON copy).
 set -euo pipefail
 deploy=$1
 runtime=$2
@@ -43,11 +44,12 @@ trap seal EXIT
 pixi install --locked -e "$runtime" > "$out/install.log" 2>&1
 probe=(pixi run --as-is -e "$runtime" python checks/native_cpu_audit/transport_attribution.py)
 wrap=()
+perf_bin=${PERF_BIN:-perf}
+perf_events=cycles:u,instructions:u,branches:u,branch-misses:u,cache-misses:u
 if [[ "$backend" == cpu && "${PERF:-0}" == 1 ]] &&
-    perf stat -e cycles,instructions,branches,branch-misses,cache-misses -- true \
+    "$perf_bin" stat -e "$perf_events" -- true \
         > "$out/perf-capability.txt" 2>&1; then
-    wrap=(perf stat -o "$out/$name.perf.txt"
-        -e cycles,instructions,branches,branch-misses,cache-misses --)
+    wrap=("$perf_bin" stat -o "$out/$name.perf.txt" -e "$perf_events" --)
 fi
 rc=0
 "${wrap[@]}" "${probe[@]}" "$@" --out "$out/$name.json" 2>&1 |
