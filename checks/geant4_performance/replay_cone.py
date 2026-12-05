@@ -83,9 +83,15 @@ def replay(root, index, tables, scorer, chunk, max_score_bytes):
 
 
 def spectral_replay(root, index, tables, settings, max_score_bytes, timing=None, report=None):
-    """Replay explicit forward bins and retain the requested count and energy arrays."""
+    """Replay B or explicit forward bins, retaining per-primary count and energy arrays."""
     from pyrite.perf.detector_scoring import replay_cone_spectrum, spectral_bin_edges
 
+    if settings.get("workload") == "B":
+        from pyrite.perf._source_4pi import replay_source_capture
+
+        return replay_source_capture(
+            root, index, tables, settings, max_score_bytes, timing=timing, report=report
+        )
     edges = spectral_bin_edges(settings["bin_edges_eV"])
     n = index["histories"]
     bins = edges.size - 1
@@ -166,7 +172,48 @@ def _measure_spectral_replay(root, index, tables, settings, max_score_bytes, war
     return arrays, first, warm
 
 
+def _source_4pi_settings(parser, args):
+    from pyrite.montecarlo.spectrum._brem_source_4pi import ESTIMATOR
+    from pyrite.perf.detector_scoring import spectral_bin_edges
+
+    if args.audit_only or args.bin_edges is None:
+        parser.error("--source-4pi needs --bin-edges and an actual replay")
+    if (
+        any(
+            value is not None
+            for value in (
+                args.half_angle_deg,
+                args.angular_order,
+                args.source_angular_frame,
+                args.escape_angle_tile,
+                args.escape_angular_frame,
+                args.survival_order,
+                args.photon_endpoint,
+                args.workload,
+            )
+        )
+        or args.photon_tile != 128
+    ):
+        parser.error(
+            "--source-4pi does not use angular, escape, endpoint, workload or tile options"
+        )
+    order = 8 if args.energy_order is None else args.energy_order
+    if min(order, args.chunk) < 1:
+        parser.error("source B requires positive energy order and row chunk")
+    edges = spectral_bin_edges(json.loads(args.bin_edges.read_text()))
+    return dict(
+        workload="B",
+        estimator=ESTIMATOR,
+        bin_edges_eV=edges.tolist(),
+        energy_order=order,
+        chunk=args.chunk,
+        score_floor_eV=args.score_floor_ev,
+    )
+
+
 def spectral_settings(parser, args):
+    if args.source_4pi:
+        return _source_4pi_settings(parser, args)
     options = (args.bin_edges, args.half_angle_deg, args.angular_order, args.energy_order)
     if all(
         option is None
@@ -258,7 +305,10 @@ def main():
     parser.add_argument("--max-capture-bytes", type=int, default=512 * 1024**2)
     parser.add_argument("--max-score-bytes", type=int, default=512 * 1024**2)
     parser.add_argument("--chunk", type=int, default=20000)
-    parser.add_argument("--bin-edges", type=Path, help="forward spectral replay, JSON array in eV")
+    parser.add_argument("--bin-edges", type=Path, help="spectral replay, JSON array in eV")
+    parser.add_argument(
+        "--source-4pi", action="store_true", help="continuous B source: SDCS, no cone or escape"
+    )
     parser.add_argument("--half-angle-deg", type=float, help="forward spectral cone half-angle")
     parser.add_argument("--angular-order", type=int, help="Gauss nodes in cos(theta)")
     parser.add_argument("--energy-order", type=int, help="Gauss nodes per energy panel")
@@ -374,10 +424,12 @@ def main():
         raw = args.output.with_suffix(".npz")
         with _reported_phase("writing replay scores", progress), raw.open("xb") as stream:
             np.savez(stream, **arrays)
+        # Source B stages and scores in NumPy FP64 whatever backend is configured.
+        host_only = spectral is not None and spectral.get("workload") == "B"
         with _reported_phase("reducing replay scores", progress):
             result.update(
-                backend=BACKEND.name,
-                real_dtype=str(np.dtype(REAL)),
+                backend="cpu" if host_only else BACKEND.name,
+                real_dtype="float64" if host_only else str(np.dtype(REAL)),
                 raw_scores_sha256=file_sha256(raw),
                 observables={
                     key: primary_moments(value)

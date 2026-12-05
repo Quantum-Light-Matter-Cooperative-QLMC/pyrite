@@ -1102,6 +1102,31 @@ the same raw primaries. This workflow has its own frozen populations and tests a
 legacy #1041 design and margins. Cross-engine timing and equivalence
 need admitted runs under the forward scene contract (#1660).
 
+### Continuous angle-integrated source B (#1662)
+
+Use the same capture and explicit shared photon-bin edges, but select the
+separate 4π source estimator (no angular quadrature, attenuation or sampled
+hard-event addition):
+
+```bash
+pixi run --locked python checks/geant4_performance/replay_cone.py CAPTURE \
+    --source-4pi --bin-edges edges-eV.json --energy-order 8 \
+    --score-floor-ev 1000 --warm-repeats 3 --output source-B.json
+```
+
+Use order 24 (separate output) for the refined FP64 replay. The JSON binds
+workload `B`, its SDCS estimator identity and controls; the NPZ contains only
+`primary_ids`, `source_photons` and `source_energy_eV`. Freeze a B population
+with only the two source fine fields; do not compare it with a C cone or D
+escape population. Warm timing splits row preparation, transfer, table
+staging, bin integration and reduction. Captures must originate from the
+matching checkout with `E_repr_keV`, coupled table/cutoff identity, and
+primary-only single-layer transport: capture refuses layered, cascade,
+cone-split and channeling-weighted rows. B always scores in FP64 on the CPU
+and records that backend in its JSON. The score floor is independent of the
+transport hard cutoff. The replay records the numerical gate as unmeasured.
+End-to-end statistical qualification is tracked under #1666.
+
 ### Fine covariance collection benchmark
 
 ```bash

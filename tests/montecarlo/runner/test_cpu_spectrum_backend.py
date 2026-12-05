@@ -4,6 +4,7 @@ import numpy as np
 import pytest
 
 from pyrite.montecarlo.runner.chunking import _cpu_spectrum_backend
+from pyrite.montecarlo.spectrum import _brem_source_4pi
 from pyrite.montecarlo.spectrum.cxr import (
     _history_batch,
     _history_geometry_gpu,
@@ -23,6 +24,7 @@ def test_cpu_context_switches_leaf_staging_and_restores_on_error(monkeypatch):
     monkeypatch.setattr(_history_batch, "xp", device)
     monkeypatch.setattr(_history_geometry_gpu, "BACKEND", backend)
     monkeypatch.setattr(_history_tuning, "BACKEND", backend)
+    monkeypatch.setattr(_brem_source_4pi, "BACKEND", backend)
     monkeypatch.setenv("PYRITE_FUSED_HISTORY_GEOMETRY", "1")
     monkeypatch.setenv("PYRITE_HISTORY_GPU_STAGE", "batch")
     monkeypatch.setenv("PYRITE_HISTORY_MANY_BANDS", "1")
@@ -31,6 +33,7 @@ def test_cpu_context_switches_leaf_staging_and_restores_on_error(monkeypatch):
     with pytest.raises(RuntimeError, match="restore"), _cpu_spectrum_backend():  # noqa: PT012 - the raise exercises the context manager's exit path
         assert _history_batch.xp is np
         assert _history_tuning.history_execution_identity() == "reference"
+        assert _brem_source_4pi.BACKEND.name == "cpu"
         with _kernels._RowStager() as stage:
             np.testing.assert_array_equal(stage(row), row)
             np.testing.assert_array_equal(_position_twins.stage_row("r_mid_f64", row, stage), row)
@@ -40,6 +43,7 @@ def test_cpu_context_switches_leaf_staging_and_restores_on_error(monkeypatch):
     assert _history_batch.xp is device
     assert _history_geometry_gpu.BACKEND is backend
     assert _history_tuning.BACKEND is backend
+    assert _brem_source_4pi.BACKEND is backend
 
 
 def test_backend_binding_inventory_and_module_scope():
