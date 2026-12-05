@@ -30,6 +30,7 @@ from pyrite.montecarlo.spectrum.cxr import _kernels
 from pyrite.montecarlo.transport import batching, continuation
 
 ROOT = Path(__file__).resolve().parents[1]
+EXPECTED_REFUSALS = {"adaptive-coherent": "adaptive precision does not support coherent emission"}
 
 
 def _arrays(value, prefix=""):
@@ -58,6 +59,11 @@ def census(rows):
             "alias_of": None if first == name else first,
         }
     return columns
+
+
+def _row_bytes(columns):
+    """Bytes per row over enabled columns; disabled columns have zero rows."""
+    return sum(int(np.prod(col.shape[1:])) * col.dtype.itemsize for col in columns if col.shape[0])
 
 
 class Movement:
@@ -178,8 +184,8 @@ class Movement:
         def compact(xp, runs, retained, columns, nseg, targets=None, stats=None):
             # One logical destination write per ordered row. The CUDA trace
             # measures DMA separately; this is not a DRAM traffic count.
-            widths = [int(np.prod(col.shape[1:])) * col.dtype.itemsize for col in columns]
-            with self.span("continuation.join", rows=nseg, destination_bytes=nseg * sum(widths)):
+            written = nseg * _row_bytes(columns)
+            with self.span("continuation.join", rows=nseg, destination_bytes=written):
                 joined = join(xp, runs, retained, columns, nseg, targets, stats)
             if stats:
                 self.events.append(dict(name="continuation.join.stats", **stats))
@@ -190,10 +196,17 @@ class Movement:
         scope.enter_context(patch.object(continuation, "join_rounds", compact))
 
     def transport_hooks(self, scope):
+        scatter = continuation._scatter_host
         append = continuation._Retained.append
         round_buffers = continuation._round_buffers
         compact = batching._download_compacted_batch
         batch_vectors = batching._batch_status_vectors
+
+        def scattered(chunks, rows_total, retained, targets, nseg):
+            # Host-retained (unstaged or spilled) rounds bypass join_rounds.
+            written = nseg * _row_bytes([target[:nseg] for target in targets])
+            with self.span("continuation.scatter_host", rows=nseg, destination_bytes=written):
+                return scatter(chunks, rows_total, retained, targets, nseg)
 
         def gathered(retained, columns, lanes=0):
             written = sum(int(array.nbytes) for array in columns)
@@ -234,6 +247,7 @@ class Movement:
             )
             return count, exit_code
 
+        scope.enter_context(patch.object(continuation, "_scatter_host", scattered))
         scope.enter_context(patch.object(continuation._Retained, "append", gathered))
         scope.enter_context(patch.object(continuation, "_round_buffers", scratch))
         scope.enter_context(patch.object(batching, "_download_compacted_batch", compact_batch))
@@ -268,9 +282,10 @@ def pin_copy_hook(audit, upload):
     return observed
 
 
-def run_arm(arm, cases, options, pool, cp, audit=None):
+def run_arm(arm, cases, options, pool, cp, repeat, audit=None):
     core = "cuda" if cp is not None else "per-electron"
-    capture_path = options.output.with_name(f"{options.output.stem}-{arm}.h5")
+    # One capture per sample, so every recorded checksum keeps its file.
+    capture_path = options.output.with_name(f"{options.output.stem}-{arm}-{repeat + 1}.h5")
     error = None
     fields = {}
     span = audit.span if audit else lambda *_args, **_kwargs: nullcontext()
@@ -292,7 +307,8 @@ def run_arm(arm, cases, options, pool, cp, audit=None):
                 if cp is not None:
                     cp.cuda.Device().synchronize()
         except ValueError as exc:
-            if arm not in {"adaptive-coherent", "weighted", "thread"}:
+            refusal = EXPECTED_REFUSALS.get(arm)
+            if refusal is None or refusal not in str(exc):
                 raise
             output = None
             error = f"{type(exc).__name__}: {exc}"
@@ -336,13 +352,21 @@ def spectra(result):
     }
 
 
+def require_process_plan(cases, workers):
+    """Check process-feeder admission outside the timed region."""
+    plan = runner.runtime_plan(cases, workers, engine="gpu", gpu_transport_executor="process")
+    if (
+        plan["engine"] != "gpu-pipeline"
+        or plan["effective_workers"] != workers
+        or plan["transport_core"] != "per-electron"
+    ):
+        raise RuntimeError(f"process GPU feeding was not admitted: {plan}")
+
+
 def execute(arm, cases, options, pool, core, span, audit, capture_path):
     case = cases[0]
     if arm == "process":
         result = []
-        plan = runner.runtime_plan(cases, options.workers, engine="gpu")
-        if plan["engine"] != "gpu-pipeline" or plan["effective_workers"] != options.workers:
-            raise RuntimeError(f"process GPU feeding was not admitted: {plan}")
         with patch.object(
             concurrent.futures, "ProcessPoolExecutor", return_value=nullcontext(pool)
         ):
@@ -350,6 +374,7 @@ def execute(arm, cases, options, pool, core, span, audit, capture_path):
                 cases,
                 max_workers=options.workers,
                 engine="gpu",
+                gpu_transport_executor="process",
                 progress=False,
                 keep_results=False,
                 callback=lambda _i, _c, out: result.append(spectra(out)),
@@ -486,6 +511,8 @@ def main():
 
         cp = BACKEND.xp
     provenance.update(
+        # After _environment, which hashes its own module as the driver.
+        driver_sha256=file_sha256(Path(__file__)),
         lock_sha256=file_sha256(ROOT / "pixi.lock"),
         node=os.uname().nodename,
         catalog=os.getenv("PYRITE_CATALOG"),
@@ -502,6 +529,9 @@ def main():
     with ExitStack() as scope:
         pool = None
         if "process" in args.arms:
+            # Workers cannot see core_pin_override; they inherit this at launch.
+            os.environ["PYRITE_MC_TRANSPORT_CORE"] = "per-electron"
+            require_process_plan(cases, args.workers)
             pool_start = perf_counter_ns()
             pool = _warm_process_pool(scope, dict(cases[0], Ne=64, Ne_brem=64), args.workers)
             report["pool_setup_ns"] = perf_counter_ns() - pool_start
@@ -510,7 +540,7 @@ def main():
             arms = args.arms if repeat % 2 else reversed(args.arms)
             for arm in arms:
                 audit = Movement(cp, args.nvtx) if diagnostic else None
-                sample = run_arm(arm, cases, args, pool, cp, audit)
+                sample = run_arm(arm, cases, args, pool, cp, repeat, audit)
                 sample.update(repeat=repeat, cold=repeat == -1, diagnostic=diagnostic)
                 report["samples"].append(sample)
                 scratch = args.output.with_suffix(".tmp")

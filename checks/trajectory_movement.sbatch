@@ -11,9 +11,13 @@ cd "$PYRITE_HOME"
 ./preflight
 export PATH="$HOME/.pixi/bin:$PATH"
 if [[ "$backend" == rocm ]]; then
+    # env.sh selects the bundled catalogs; keep the caller's, as on CUDA.
+    catalog="$PYRITE_CATALOG" user_catalog="${PYRITE_USER_CATALOG:-}"
     set +u
     source checks/rocm/env.sh
     set -u
+    export PYRITE_CATALOG="$catalog"
+    if [[ -n "$user_catalog" ]]; then export PYRITE_USER_CATALOG="$user_catalog"; fi
 fi
 export PYRITE_MC_BACKEND="$backend" PYRITE_MC_TRANSPORT_CORE=per-electron PYRITE_MATH=reproducible
 export NUMBA_THREADING_LAYER=threadsafe NUMBA_NUM_THREADS=1 OMP_NUM_THREADS=1
