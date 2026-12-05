@@ -3,7 +3,7 @@
 #SBATCH --cpus-per-task=4
 #SBATCH --mem=20G
 #SBATCH --time=00:45:00
-# One probe invocation per job, so a timeout loses only that arm (#1693):
+# Use --transport-only --arm ARM --repeats 1 and a short --time for a pilot:
 #   sbatch transport_attribution.sbatch DEPLOY RUNTIME BACKEND NAME [probe args...]
 # BACKEND=cpu with PERF=1 also wraps the probe in `perf stat` when permitted.
 # PERF_BIN selects an alternate perf executable (for example a CAP_PERFMON copy).
@@ -42,7 +42,8 @@ seal() {
 }
 trap seal EXIT
 pixi install --locked -e "$runtime" > "$out/install.log" 2>&1
-probe=(pixi run --as-is -e "$runtime" python checks/native_cpu_audit/transport_attribution.py)
+probe=(pixi run --as-is -e "$runtime" python checks/native_cpu_audit/transport_attribution.py
+    --progress)
 wrap=()
 perf_bin=${PERF_BIN:-perf}
 perf_events=cycles:u,instructions:u,branches:u,branch-misses:u,cache-misses:u

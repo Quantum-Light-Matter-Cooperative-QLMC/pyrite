@@ -17,6 +17,7 @@ import numpy as np
 import pyrite as pr
 from pyrite._backend import BACKEND
 from pyrite._progress import PhaseProgress, progress_heartbeat
+from pyrite._util.io import atomic_write_text
 from pyrite.campaign.trajectories import trajectory_request
 from pyrite.config import ExecutionConfig, FixedSampling, TransportKernelTuning
 from pyrite.detectors import EnergyBins
@@ -160,7 +161,7 @@ class TransportProbe:
 
 
 @contextmanager
-def report_progress():
+def report_progress(transport_only):
     """Log runner activity and heartbeat during opaque transport or scoring."""
 
     def emit(message):
@@ -178,10 +179,15 @@ def report_progress():
         if step is not None:
             emit(stage)
 
+    def report_transport(done, total):
+        eta = transport.eta_seconds
+        estimate = "" if eta is None else f" · ETA {eta:.1f}s"
+        emit(f"Transport · {done:,}/{total:,} histories{estimate}")
+
     transport = _TransportProgress(
         False,
-        lambda done, total: emit(f"Transport · {done:,}/{total:,} histories"),
-        on_complete=lambda: scoring("Spectrum"),
+        report_transport,
+        on_complete=None if transport_only else lambda: scoring("Spectrum"),
     )
     spectrum = _SpectrumActivity(scoring, None)
     transport_token = runner._TRANSPORT_PROGRESS.set(transport)
@@ -194,7 +200,17 @@ def report_progress():
         runner._TRANSPORT_PROGRESS.reset(transport_token)
 
 
-def measure(case, numerics, core, digest, diagnostic=False, keep=None, progress=False):
+def measure(
+    case,
+    numerics,
+    core,
+    digest,
+    diagnostic=False,
+    keep=None,
+    *,
+    progress=False,
+    transport_only=False,
+):
     probe = TransportProbe(digest)
     original = runner._transport_case
     original_pass = host_pass._run_validated_pass
@@ -211,17 +227,20 @@ def measure(case, numerics, core, digest, diagnostic=False, keep=None, progress=
             phases if diagnostic else nullcontext(),
             capture if diagnostic else nullcontext(),
             attempts if diagnostic else nullcontext(),
-            report_progress() if progress else nullcontext(),
+            report_progress(transport_only) if progress else nullcontext(),
         ):
+            run = runner._transport_case if transport_only else runner.run_case
             started = perf_counter()
-            result = runner.run_case(case, record_timing=True, transport_core=core)
+            result = run(case, record_timing=True, transport_core=core)
             elapsed = perf_counter() - started
     if keep is not None:
         keep.append({k: v for k, v in result.items() if isinstance(v, np.ndarray) and v.size < 1e6})
+    arrays = result["segs"] if transport_only else result
+    digest_key = "trajectory_digests" if transport_only else "spectrum_digests"
     return {
         "wall_s": elapsed,
         "case_phase_s": {k: v for k, v in result.items() if k.startswith("_t_")},
-        "spectrum_digests": {k: digest(v) for k, v in result.items() if isinstance(v, np.ndarray)},
+        digest_key: {k: digest(v) for k, v in arrays.items() if isinstance(v, np.ndarray)},
         "warnings": sorted({str(w.message) for w in caught}),
         **({"diagnostic": probe.record()} if diagnostic else {}),
     }
@@ -242,6 +261,12 @@ def main():
     parser.add_argument("--histories", type=int, default=2048)
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--warm-only", action="store_true")
+    parser.add_argument("--transport-only", action="store_true", help="skip spectrum scoring")
+    parser.add_argument(
+        "--arm",
+        choices=("lockstep", "per-electron", "fp64", "mixed"),
+        help="run a single CPU core or GPU precision (default: both)",
+    )
     parser.add_argument("--progress", action="store_true", help="log active runner phases")
     parser.add_argument(
         "--schedules",
@@ -256,6 +281,8 @@ def main():
     )
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
+    if args.transport_only and args.save_arrays:
+        parser.error("--save-arrays requires spectrum scoring")
     audit = runpy.run_path(str(_AUDIT))
     digest = audit["digest"]
     arms = [
@@ -266,7 +293,10 @@ def main():
             else (("cuda", "fp64"), ("cuda", "mixed"))
         )
         for schedule in args.schedules or (None,)
+        if args.arm is None or args.arm == (precision or core)
     ]
+    if not arms:
+        parser.error(f"--arm {args.arm} is unavailable on {BACKEND.name}")
     arrays = {}
     records = []
     report = {
@@ -276,12 +306,13 @@ def main():
         "environment": {**audit["environment"](), "backend": BACKEND.name},
         "schedules": args.schedules,
         "progress": args.progress,
+        "transport_only": args.transport_only,
         "records": records,
     }
 
     def save():
         report["process_ru_maxrss_kib"] = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-        args.out.write_text(json.dumps(report, indent=2, default=str) + "\n")
+        atomic_write_text(args.out, json.dumps(report, indent=2, default=str) + "\n")
         if args.save_arrays:
             flat = {
                 f"{label}/{index}/{name}": value
@@ -327,10 +358,12 @@ def main():
                         diagnostic,
                         None if diagnostic else kept,
                         progress=args.progress,
+                        transport_only=args.transport_only,
                     )
 
                 if args.progress:
                     print(f"{label} · first call", file=sys.stderr, flush=True)
+                save()
                 if attempt(record, "first_call", run):
                     active.append((record, run))
             save()
@@ -345,6 +378,9 @@ def main():
                     )
                 if "failure" not in record and attempt(record, "sample", run):
                     record["warm"].append(record.pop("sample"))
+                    if args.progress:
+                        seconds = record["warm"][-1]["wall_s"]
+                        print(f"Warm sample complete · {seconds:.2f}s", file=sys.stderr, flush=True)
                 save()
         if not args.warm_only:
             for record, run in active:
