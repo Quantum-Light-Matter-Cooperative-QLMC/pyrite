@@ -167,10 +167,13 @@ def temporal_profile_for(segments, E_grid_eV, n_hats, *, max_samples=TEMPORAL_MA
     span_E = float(E_grid[-1] - E_grid[0]) if E_grid.size > 1 else 0.0
     if span_E <= 0.0:
         raise ValueError("temporal profile needs a line axis with nonzero energy span")
+    # Resident CUDA rows (#1704): window them on the host, exactly as host rows.
+    keys = ("L_ang", "E_keV", "E_repr_keV", "r_mid", "t_ang", "t0_ang")
+    segments = {k: _to_cpu(segments[k]) for k in keys if segments.get(k) is not None}
     lo, hi = np.inf, -np.inf
     for n_hat in np.atleast_2d(np.asarray(n_hats, dtype=float)):
         n_hat = n_hat / np.linalg.norm(n_hat)
-        if int(np.asarray(segments["L_ang"]).shape[0]) == 0:
+        if segments["L_ang"].shape[0] == 0:
             continue
         d, t_L = segment_arrival_times(segments, n_hat, xp=np)
         lo = min(lo, float(np.min(d - t_L)))
