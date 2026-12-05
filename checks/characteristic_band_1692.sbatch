@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
-#SBATCH --mem=48G
+#SBATCH --mem=20G
 #SBATCH -t 06:00:00
 #SBATCH -o char1692-%j.log
 # #1692 characteristic primary-band attribution (checks/characteristic_band_1692.py).
@@ -17,7 +17,7 @@ export TMPDIR="/scratch/$USER/jobs/$SLURM_JOB_ID"; mkdir -p "$TMPDIR"
 . checks/rocm/env.sh
 export PATH="$PATH:/usr/local/cuda/bin"
 export PYRITE_CATALOG="$PWD/src/pyrite/data/catalog"
-echo "code $(cat CODE_SHA 2>/dev/null || git rev-parse HEAD 2>/dev/null) node $(hostname) vendor $PYRITE_GPU_VENDOR"
+echo "code $(grep code_revision .pyrite-sync 2>/dev/null) node $(hostname) vendor $PYRITE_GPU_VENDOR"
 pyrite_gpu_sync || exit 1
 pyrite_gpu_info
 [ "$PYRITE_GPU_VENDOR" = amd ] && { pixi install --locked -e rocm-profiler || exit 1; }
@@ -44,7 +44,7 @@ for name in "${names[@]}"; do
             mkdir -p "$dir"
             if [ "$PYRITE_GPU_VENDOR" = nvidia ]; then
                 nsys profile --trace=cuda,nvtx --sample=none --cpuctxsw=none \
-                    --capture-range=cudaProfilerApi -o "$dir/trace" -f true \
+                    --capture-range=cudaProfilerApi --capture-range-end=stop -o "$dir/trace" -f true \
                     "${PY[@]}" window "$cap" "$arm" > "$dir/window.log" 2>&1 || status=1
                 nsys export --type sqlite -o "$dir/trace.sqlite" -f true "$dir/trace.nsys-rep" > /dev/null
             else
