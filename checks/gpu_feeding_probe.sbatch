@@ -19,7 +19,7 @@ fi
 export PYRITE_MC_BACKEND="$backend" PYRITE_MC_TRANSPORT_CORE=per-electron PYRITE_MATH=reproducible
 export NUMBA_THREADING_LAYER=threadsafe NUMBA_NUM_THREADS=1 OMP_NUM_THREADS=1
 export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
-export STREAM_GRID=final STREAM_CXR=mc MALLOC_MMAP_THRESHOLD_=16777216
+export STREAM_GRID=final STREAM_CXR=mc MALLOC_MMAP_THRESHOLD_=16777216 PYRITE_FP64=0
 out="$HOME/runs/1694/$SLURM_JOB_ID"
 mkdir -p "$out"
 trap 'cd "$out"; find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS' EXIT
@@ -27,7 +27,11 @@ printf 'source=%s lock=%s catalog=%s\n' "$CODE_SHA" "$(sha256sum pixi.lock)" "$P
 pixi install --locked -e "$env_name"
 pixi run --as-is -e "$env_name" pyrite tables verify > "$out/tables.txt" 2>&1
 find "$PYRITE_CATALOG" -type f -print0 | sort -z | xargs -0 -r sha256sum > "$out/catalog.sha256"
-probe=(pixi run --as-is -e "$env_name" python -m checks.gpu_feeding_probe "$route" --backend "$backend")
+probe_route="$route"
+if [[ "$route" == contrast ]]; then
+    probe_route=process
+fi
+probe=(pixi run --as-is -e "$env_name" python -m checks.gpu_feeding_probe "$probe_route" --backend "$backend")
 run() {
     local tag="$1"
     shift
@@ -36,6 +40,13 @@ run() {
         { cat "$out/$tag.log"; return 1; }
     cat "$out/$tag.log"
 }
+
+if [[ "$route" == contrast ]]; then
+    run overlap-lines --histories 20000 --contrast-block 5000
+    export STREAM_CXR=none
+    run overlap-brem --histories 20000 --contrast-block 5000
+    exit 0
+fi
 
 if [[ "$route" != public ]]; then
     run small --histories 1024
