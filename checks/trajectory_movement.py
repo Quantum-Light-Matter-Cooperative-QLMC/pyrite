@@ -4,6 +4,7 @@ import argparse
 import concurrent.futures
 import json
 import os
+from collections.abc import Mapping
 from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import replace
 from functools import wraps
@@ -15,14 +16,28 @@ from unittest.mock import patch
 import numpy as np
 
 from checks.streamed_scoring_memory import _case
-from checks.thread_pipeline_integration import _digest, _environment, _warm_process_pool
+from checks.thread_pipeline_integration import (
+    _digest,
+    _environment,
+    _MemorySampler,
+    _warm_process_pool,
+)
 from pyrite._util.hashing import file_sha256
 from pyrite.montecarlo import runner, trajectories
+from pyrite.montecarlo.realization import core_pin_override
 from pyrite.montecarlo.runner import artifacts, scheduling, streamed_scoring
 from pyrite.montecarlo.spectrum.cxr import _kernels
-from pyrite.montecarlo.transport import continuation
+from pyrite.montecarlo.transport import batching, continuation
 
 ROOT = Path(__file__).resolve().parents[1]
+
+
+def _arrays(value, prefix=""):
+    if isinstance(value, Mapping):
+        for key, item in value.items():
+            yield from _arrays(item, f"{prefix}.{key}" if prefix else key)
+    elif hasattr(value, "nbytes"):
+        yield prefix, value
 
 
 def census(rows):
@@ -30,7 +45,7 @@ def census(rows):
     primary = trajectories.row_fields()
     names = {}
     columns = {}
-    for name, array in rows.items():
+    for name, array in _arrays(rows):
         if not hasattr(array, "nbytes"):
             continue
         first = names.setdefault(id(array), name)
@@ -67,6 +82,8 @@ class Movement:
 
     def rows(self, name, rows):
         self.events.append(dict(name=name, time_ns=perf_counter_ns(), columns=census(rows)))
+        if self.cp is not None:
+            self.pool(f"{name}.pool")
 
     def pool(self, name):
         pool = self.cp.get_default_memory_pool()
@@ -83,6 +100,8 @@ class Movement:
     def pipe(self, scope, pool):
         reader = pool._result_queue._reader
         receive = Connection._recv
+        message = Connection.recv
+        reads = []
 
         @wraps(receive)
         def counted(connection, size, *args, **kwargs):
@@ -90,7 +109,7 @@ class Movement:
                 return receive(connection, size, *args, **kwargs)
             start_ns = perf_counter_ns()
             buffer = receive(connection, size, *args, **kwargs)
-            self.events.append(
+            reads.append(
                 dict(
                     name="result_pipe_read",
                     start_ns=start_ns,
@@ -101,7 +120,29 @@ class Movement:
             )
             return buffer
 
+        @wraps(message)
+        def decoded(connection):
+            if connection is not reader:
+                return message(connection)
+            reads.clear()
+            item = message(connection)
+            decoded_ns = perf_counter_ns()
+            self.events.extend(reads)
+            payload = getattr(item, "result", None)
+            if isinstance(payload, Mapping) and reads:
+                self.events.append(
+                    dict(
+                        name="result_decoded",
+                        worker_return=payload.get("_t_worker_return"),
+                        wire_bytes=sum(read["bytes"] for read in reads),
+                        time_ns=decoded_ns,
+                        decode_after_last_read_ns=decoded_ns - reads[-1]["end_ns"],
+                    )
+                )
+            return item
+
         scope.enter_context(patch.object(Connection, "_recv", counted))
+        scope.enter_context(patch.object(Connection, "recv", decoded))
 
     def hooks(self, scope, pool):
         if pool is not None:
@@ -111,26 +152,13 @@ class Movement:
         join = continuation.join_rounds
         stage = _kernels._RowStager.__call__
         upload = _kernels._RowStager._upload
-
-        def stage_row(stager, source):
-            location = "host" if isinstance(source, np.ndarray) else "device"
-            with self.span("scorer.stage", input_bytes=int(source.nbytes), source=location):
-                dest = stage(stager, source)
-            self.events.append(
-                dict(
-                    name="scorer.stage.result",
-                    time_ns=perf_counter_ns(),
-                    dtype=str(dest.dtype),
-                    shape=dest.shape,
-                    bytes=int(dest.nbytes),
-                    reused=dest is source,
-                )
-            )
-            return dest
-
-        def pin_copy(stager, source, dest, cast):
-            with self.span("scorer.pinned_ring", host_copy_bytes=int(source.nbytes)):
-                return upload(stager, source, dest, cast)
+        scope.enter_context(
+            patch.object(_kernels._RowStager, "__call__", stage_row_hook(self, stage))
+        )
+        scope.enter_context(
+            patch.object(_kernels._RowStager, "_upload", pin_copy_hook(self, upload))
+        )
+        self.transport_hooks(scope)
 
         def process(run, index, payload, learned):
             case = run.cases[index]
@@ -152,18 +180,97 @@ class Movement:
             # measures DMA separately; this is not a DRAM traffic count.
             widths = [int(np.prod(col.shape[1:])) * col.dtype.itemsize for col in columns]
             with self.span("continuation.join", rows=nseg, destination_bytes=nseg * sum(widths)):
-                return join(xp, runs, retained, columns, nseg, targets, stats)
+                joined = join(xp, runs, retained, columns, nseg, targets, stats)
+            if stats:
+                self.events.append(dict(name="continuation.join.stats", **stats))
+            return joined
 
         scope.enter_context(patch.object(scheduling._CaseRun, "_pipeline_spectrum", process))
         scope.enter_context(patch.object(streamed_scoring.BlockSpectrumScorer, "add", block))
         scope.enter_context(patch.object(continuation, "join_rounds", compact))
-        scope.enter_context(patch.object(_kernels._RowStager, "__call__", stage_row))
-        scope.enter_context(patch.object(_kernels._RowStager, "_upload", pin_copy))
+
+    def transport_hooks(self, scope):
+        append = continuation._Retained.append
+        round_buffers = continuation._round_buffers
+        compact = batching._download_compacted_batch
+        batch_vectors = batching._batch_status_vectors
+
+        def gathered(retained, columns, lanes=0):
+            written = sum(int(array.nbytes) for array in columns)
+            with self.span("continuation.gathered", row_write_bytes=written, lanes=lanes):
+                result = append(retained, columns, lanes)
+            if retained.xp is self.cp:
+                self.pool("continuation.retained.pool")
+            return result
+
+        def scratch(*args):
+            rows, count, exit_code = round_buffers(*args)
+            self.events.append(
+                dict(
+                    name="continuation.scratch",
+                    reserved_row_bytes=sum(int(array.nbytes) for array in rows),
+                    initialized_status_bytes=int(count.nbytes + exit_code.nbytes),
+                )
+            )
+            return rows, count, exit_code
+
+        def compact_batch(xp, out, slots, keep, nseg, total, to_host):
+            sizes = (
+                slot.dtype.itemsize * int(np.prod(slot.shape[2:]))
+                for slot in slots
+                if slot is not None
+            )
+            written = total * sum(sizes)
+            with self.span("batch.compact", row_write_bytes=written, destination_bytes=written):
+                return compact(xp, out, slots, keep, nseg, total, to_host)
+
+        def status(*args):
+            count, exit_code = batch_vectors(*args)
+            self.events.append(
+                dict(
+                    name="batch.status",
+                    initialized_status_bytes=int(count.nbytes + exit_code.nbytes),
+                )
+            )
+            return count, exit_code
+
+        scope.enter_context(patch.object(continuation._Retained, "append", gathered))
+        scope.enter_context(patch.object(continuation, "_round_buffers", scratch))
+        scope.enter_context(patch.object(batching, "_download_compacted_batch", compact_batch))
+        scope.enter_context(patch.object(batching, "_batch_status_vectors", status))
+
+
+def stage_row_hook(audit, stage):
+    def observed(stager, source):
+        location = "host" if isinstance(source, np.ndarray) else "device"
+        with audit.span("scorer.stage", input_bytes=int(source.nbytes), source=location):
+            dest = stage(stager, source)
+        audit.events.append(
+            dict(
+                name="scorer.stage.result",
+                time_ns=perf_counter_ns(),
+                dtype=str(dest.dtype),
+                shape=dest.shape,
+                bytes=int(dest.nbytes),
+                reused=dest is source,
+            )
+        )
+        return dest
+
+    return observed
+
+
+def pin_copy_hook(audit, upload):
+    def observed(stager, source, dest, cast):
+        with audit.span("scorer.pinned_ring", host_copy_bytes=int(source.nbytes)):
+            return upload(stager, source, dest, cast)
+
+    return observed
 
 
 def run_arm(arm, cases, options, pool, cp, audit=None):
     core = "cuda" if cp is not None else "per-electron"
-    capture_path = options.output.parent / f"{arm}.h5"
+    capture_path = options.output.with_name(f"{options.output.stem}-{arm}.h5")
     error = None
     fields = {}
     span = audit.span if audit else lambda *_args, **_kwargs: nullcontext()
@@ -172,11 +279,15 @@ def run_arm(arm, cases, options, pool, cp, audit=None):
     if cp is not None:
         cp.cuda.Device().synchronize()
     with ExitStack() as scope:
+        memory = scope.enter_context(_MemorySampler()) if audit and not audit.nvtx else None
         if audit:
-            audit.hooks(scope, pool)
+            audit.hooks(scope, pool if arm == "process" else None)
         start = perf_counter_ns()
         try:
-            with span(arm):
+            pinned_core = (
+                core if arm in {"host", "resident", "streamed", "export"} else "per-electron"
+            )
+            with span(arm), core_pin_override(pinned_core):
                 output = execute(arm, cases, options, pool, core, span, audit, capture_path)
                 if cp is not None:
                     cp.cuda.Device().synchronize()
@@ -188,6 +299,19 @@ def run_arm(arm, cases, options, pool, cp, audit=None):
         wall = perf_counter_ns() - start
     if audit and cp is not None:
         audit.pool("pool.after")
+    if memory is not None:
+        fields["host_memory"] = memory.report()
+    if audit and output:
+        arrays_path = options.output.with_name(f"{options.output.stem}-{arm}-spectra.npz")
+        np.savez(
+            arrays_path,
+            **{
+                f"{index}.{key}": value
+                for index, item in enumerate(output)
+                for key, value in spectra(item).items()
+            },
+        )
+        fields["spectra_artifact"] = dict(path=arrays_path.name, sha256=file_sha256(arrays_path))
     if capture_path.exists():
         fields["artifact"] = dict(
             path=capture_path.name,
@@ -288,6 +412,7 @@ def execute(arm, cases, options, pool, core, span, audit, capture_path):
         generated.replace(capture_path)
         if audit:
             audit.rows("export.live_rows", payload["segs"])
+        require_residency(payload, device=core == "cuda")
         with span("export.live_score"):
             live = runner._spectrum_case(case, payload)
         del payload
@@ -305,10 +430,18 @@ def execute(arm, cases, options, pool, core, span, audit, capture_path):
         payload = runner._transport_case(
             case, transport_core=core, keep_segments_on_device=arm == "resident"
         )
+    require_residency(payload, device=arm == "resident")
     if audit:
         audit.rows("fixed.rows", payload["segs"])
     with span("fixed.score"):
         return [runner._spectrum_case(case, payload)]
+
+
+def require_residency(payload, *, device):
+    actual = trajectories.is_device_array(payload["segs"]["L_ang"])
+    if actual != device:
+        recovery = {key: value for key, value in payload.items() if "recovery" in key}
+        raise RuntimeError(f"row residency differed from request ({device=}): {recovery}")
 
 
 def main():

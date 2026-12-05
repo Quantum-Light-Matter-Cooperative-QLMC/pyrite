@@ -37,4 +37,11 @@ if [[ "$backend" == cuda ]]; then
         --output="$out/movement" "${probe[@]}" --arms process thread host resident streamed \
         --histories 20000 --block 5000 --repeats 0 --audit --nvtx --output "$out/device.json"
     nsys export --type sqlite --force-overwrite=true --output="$out/movement.sqlite" "$out/movement.nsys-rep"
+    nsys profile --trace=cuda,nvtx --sample=none --cpuctxsw=none --force-overwrite=true \
+        --output="$out/export-movement" "${probe[@]}" --arms export --histories 1024 \
+        --block 256 --repeats 0 --audit --nvtx --output "$out/export-device.json"
+    nsys export --type sqlite --force-overwrite=true --output="$out/export-movement.sqlite" \
+        "$out/export-movement.nsys-rep"
+else
+    command -v rocprofv3 > "$out/rocprofv3.txt" || echo unavailable > "$out/rocprofv3.txt"
 fi
