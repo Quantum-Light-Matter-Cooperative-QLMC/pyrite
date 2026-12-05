@@ -148,6 +148,55 @@ def admit_cuda_thread_pipeline(
     }
 
 
+def resolve_auto_thread(cases, max_workers, *, engine, should_stop=None, run_options=None):
+    """Single ``"auto"`` selection point: ``(admitted thread plan, None)`` or ``(None, reason)``.
+
+    The thread route is chosen only where the explicit request would be
+    admitted. Any pre-transport refusal selects the process route silently.
+    ``run_options`` holds the ``run_cases`` options and callback the explicit
+    route validates; ``None`` assumes a streaming run (planning only).
+    """
+    from . import _RESOURCE_POLICY
+    from .scheduling import _validate_thread_run_options
+
+    if not cases:
+        return None, "no cases to run"
+    if engine != "gpu" and not (engine == "auto" and _RESOURCE_POLICY.gpu):
+        return None, f"thread pipeline requires a GPU engine; engine={engine!r}"
+    try:
+        if run_options is not None:
+            options = dict(run_options)
+            callback = options.pop("callback")
+            _validate_thread_run_options(**options)
+            if not callable(callback):
+                raise ValueError("thread pipeline requires a non-retaining coordinator callback")
+        plan = admit_cuda_thread_pipeline(cases, max_workers, engine="gpu", should_stop=should_stop)
+    except (ValueError, DeviceOwnershipError) as error:
+        return None, str(error)
+    return {**plan, "requested_executor": "auto"}, None
+
+
+def _auto_process_plan(plan, reason):
+    """Runtime diagnostics for an ``"auto"`` request resolved to the process route."""
+    return {**plan, "executor": "process", "requested_executor": "auto", "fallback_reason": reason}
+
+
+def resolve_executor(requested, cases, max_workers, **auto_options):
+    """``(admitted auto plan, auto fallback reason)``; both None unless ``"auto"``."""
+    from .scheduling import _thread_requested
+
+    if _thread_requested(requested) or requested == "process":
+        return None, None
+    return resolve_auto_thread(cases, max_workers, **auto_options)
+
+
+def report_auto_fallback(on_runtime, reason, cases, max_workers, engine):
+    if reason is not None and on_runtime is not None:
+        from .scheduling import _process_runtime_plan
+
+        on_runtime(_auto_process_plan(_process_runtime_plan(cases, max_workers, engine), reason))
+
+
 def _validate_cuda_fixture(case):
     # The shape of the qualified workload is identified by physical
     # capabilities, independently of the catalog alias used for the slab.

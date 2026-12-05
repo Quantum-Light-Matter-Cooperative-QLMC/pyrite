@@ -2,6 +2,8 @@
 
 Use fresh interpreters for each arm/pass, and retain scalar data and scientific
 digests. The thread arm uses the experimental public CUDA option by default.
+The auto arm omits the option (default ``"auto"``, #1705) and asserts the
+resolved executor named by ``--expect-executor``.
 ``--samples`` includes the first batch, which the report marks separately.
 """
 
@@ -87,7 +89,7 @@ def _process_arm(cases, args, callback, on_payload, on_timing, warm_pool):
     from pyrite.montecarlo.runner import scheduling
 
     workers = args.workers
-    plan = runner.runtime_plan(cases, workers, engine="gpu")
+    plan = runner.runtime_plan(cases, workers, engine="gpu", gpu_transport_executor="process")
     if (
         plan["engine"] != "gpu-pipeline"
         or plan["effective_workers"] != workers
@@ -137,6 +139,7 @@ def _process_arm(cases, args, callback, on_payload, on_timing, warm_pool):
             on_timing=on_timing,
             on_activity=activity,
             progress=False,
+            gpu_transport_executor="process",
         )
     if args.match_depth and peak != args.depth:
         raise RuntimeError(f"observed {peak} live process payload slots, expected {args.depth}")
@@ -172,6 +175,46 @@ def _thread_api_arm(cases, args, callback, on_payload, on_timing):
     (report,) = reports
     if report["executor"] != "thread":
         raise RuntimeError(f"comparison did not use the thread executor: {report}")
+    return report
+
+
+def _auto_arm(cases, args, callback, on_payload, on_timing):
+    """Default option: observe whichever route ``"auto"`` resolves to."""
+    from pyrite.montecarlo import runner
+    from pyrite.montecarlo.runner import _thread_pipeline, scheduling
+
+    complete = _thread_pipeline._ScoringHandoff.complete
+    original = scheduling._CaseRun._pipeline_spectrum
+    payload_index = iter(range(len(cases)))
+    reports = []
+
+    def observe_thread(handoff):
+        payload = complete(handoff)
+        index = next(payload_index)
+        on_payload(index, cases[index], payload)
+        return payload
+
+    def observe_process(run, index, payload, learned):
+        on_payload(index, run.cases[index], payload)
+        return original(run, index, payload, learned)
+
+    with (
+        patch.object(_thread_pipeline._ScoringHandoff, "complete", observe_thread),
+        patch.object(scheduling._CaseRun, "_pipeline_spectrum", observe_process),
+    ):
+        runner.run_cases(
+            cases,
+            engine="gpu",
+            max_workers=args.workers,
+            progress=False,
+            callback=callback,
+            keep_results=False,
+            on_timing=on_timing,
+            on_runtime=reports.append,
+        )
+    (report,) = reports
+    if report.get("requested_executor") != "auto" or report["executor"] != args.expect_executor:
+        raise RuntimeError(f"auto resolved unexpectedly: {report}")
     return report
 
 
@@ -360,7 +403,8 @@ class _MemorySampler:
 
 def _args():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("arm", choices=("process", "process-warm", "thread"))
+    parser.add_argument("arm", choices=("process", "process-warm", "thread", "auto"))
+    parser.add_argument("--expect-executor", choices=("thread", "process"), default="thread")
     parser.add_argument("--backend", choices=("rocm", "cuda"), default="rocm")
     parser.add_argument("--material", choices=("hopg", "silicon"), default="hopg")
     parser.add_argument("--histories", type=int, default=64)
@@ -437,15 +481,19 @@ def _run_batch(cases, args, warm_pool):
 
     with _MemorySampler(args.max_cgroup_mib) as memory:
         start = perf_counter()
-        if args.arm == "thread":
-            thread_arm = _thread_arm if args.private_qualification else _thread_api_arm
+        if args.arm in ("process", "process-warm"):
+            report = _process_arm(cases, args, callback, on_payload, timings.append, warm_pool)
+        else:
+            if args.arm == "auto":
+                thread_arm = _auto_arm
+            else:
+                thread_arm = _thread_arm if args.private_qualification else _thread_api_arm
             report = thread_arm(cases, args, callback, on_payload, timings.append)
+        if report.get("executor") == "thread":
             if not report["reservations"]["closed"] or report["reservations"]["claimed_bytes"]:
                 raise RuntimeError("qualification ended with outstanding host allocations")
             if args.match_depth and report["stats"]["peak_slots"] != args.depth:
                 raise RuntimeError("thread admission reduced the matched payload depth")
-        else:
-            report = _process_arm(cases, args, callback, on_payload, timings.append, warm_pool)
         wall = perf_counter() - start
     if list(outputs) != list(payloads) or len(outputs) != len(cases):
         raise RuntimeError("qualification did not deliver all cases in order")

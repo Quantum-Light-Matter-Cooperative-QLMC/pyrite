@@ -636,6 +636,10 @@ def test_execute_only_executor_reports_external_runtime(tmp_path, forbid_local_p
             "executor": "Executor",
             "requested_workers": 2,
             "effective_workers": None,
+            "requested_executor": "auto",
+            "fallback_reason": (
+                "gpu_transport_executor='auto' selects the thread route only for local execution"
+            ),
         }
     ]
 
@@ -684,8 +688,8 @@ def test_distributed_runtime_plan_describes_the_allocation(
 def test_local_executor_and_default_report_the_local_plan(tmp_path, monkeypatch):
     calls = []
 
-    def recording_plan(cases, max_workers=None):
-        calls.append((len(cases), max_workers))
+    def recording_plan(cases, max_workers=None, *, gpu_transport_executor):
+        calls.append((len(cases), max_workers, gpu_transport_executor))
         return {"engine": "serial"}
 
     monkeypatch.setattr(run_mod.runner, "runtime_plan", recording_plan)
@@ -702,8 +706,85 @@ def test_local_executor_and_default_report_the_local_plan(tmp_path, monkeypatch)
         max_workers=0,
         on_runtime=plans.append,
     )
-    assert calls == [(1, 0)]
+    # Default "auto" falls back (max_workers=0 is outside the thread envelope)
+    # and reports the process topology with the reason.
+    assert calls == [(1, 0, "process")]
+    (plan,) = plans
+    assert plan.pop("fallback_reason")
+    assert plan == {"engine": "serial", "executor": "process", "requested_executor": "auto"}
+
+
+def test_auto_never_forwards_the_thread_option_to_an_external_executor(tmp_path):
+    class ThreadCapable(Executor):
+        supports_thread_gpu_transport = True
+
+    executor = ThreadCapable()
+    plans = []
+    run_sweep(
+        [_fake_case("a", 20.0)],
+        {},
+        checkpoint_path=_path(tmp_path),
+        executor=executor,
+        on_runtime=plans.append,
+    )
+    assert "gpu_transport_executor" not in executor.options
+    assert "on_runtime" not in executor.options
+    assert plans[0]["executor"].endswith("ThreadCapable")
+    assert plans[0]["requested_executor"] == "auto"
+    assert "only for local execution" in plans[0]["fallback_reason"]
+
+
+def test_auto_admitted_sweep_lets_the_runner_report(tmp_path, monkeypatch, forbid_local_plan):
+    from pyrite.montecarlo.runner import _thread_pipeline
+
+    admitted = []
+
+    def resolve(cases, max_workers, **kwargs):
+        admitted.append((len(cases), kwargs["run_options"]["keep_results"]))
+        return {"executor": "thread"}, None
+
+    monkeypatch.setattr(_thread_pipeline, "resolve_auto_thread", resolve)
+    observed = {}
+
+    def runner(cases, *, callback, **options):
+        observed.update(options)
+        return [callback(i, case, fake_out(case)) for i, case in enumerate(cases)]
+
+    plans = []
+    run_sweep(
+        [_fake_case("a", 20.0)],
+        {},
+        checkpoint_path=_path(tmp_path),
+        executor=LocalExecutor(runner),
+        on_runtime=plans.append,
+    )
+    assert admitted == [(1, False)]
+    assert observed["gpu_transport_executor"] == "auto"
+    assert observed["on_runtime"] == plans.append
+    assert plans == []  # the runner, not the sweep, reports the resolved route
+
+
+def test_explicit_process_sweep_reports_the_unchanged_plan(tmp_path, monkeypatch):
+    def recording_plan(cases, max_workers=None, *, gpu_transport_executor):
+        return {"engine": "serial"}
+
+    monkeypatch.setattr(run_mod.runner, "runtime_plan", recording_plan)
+    observed, plans = {}, []
+
+    def runner(cases, *, callback, **options):
+        observed.update(options)
+        return [callback(i, case, fake_out(case)) for i, case in enumerate(cases)]
+
+    run_sweep(
+        [_fake_case("a", 20.0)],
+        {},
+        checkpoint_path=_path(tmp_path),
+        executor=LocalExecutor(runner),
+        on_runtime=plans.append,
+        gpu_transport_executor="process",
+    )
     assert plans == [{"engine": "serial"}]
+    assert "gpu_transport_executor" not in observed
 
 
 # --- Budget clock and precedence ----------------------------------------------

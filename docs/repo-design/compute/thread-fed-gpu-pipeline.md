@@ -259,13 +259,39 @@ Do not add a generic second case executor or duplicate recovery/scoring logic.
 
 ## Experimental CUDA admission and opt-in
 
-Set the keyword-only `gpu_transport_executor="thread"` on
-`pyrite.montecarlo.run_cases` with `engine="gpu"`, `keep_results=False` and a
-coordinator callback that releases the delivered arrays. The checkpointed
-`run_sweep` API also accepts the keyword and requests the GPU engine. The
-default is `"process"`. External executors must explicitly declare
-`supports_thread_gpu_transport=True` to receive the option. The option is
-available through Python only.
+The keyword-only `gpu_transport_executor` on `pyrite.montecarlo.run_cases`,
+`runtime_plan`, `LocalExecutor` and the checkpointed `run_sweep` API takes
+`"auto"` (the default since
+[#1705](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1705)),
+`"process"` or `"thread"`. The option is available through Python only.
+
+- `"auto"` selects the thread route only where an explicit `"thread"`
+  request would be admitted by the checks below. These include a GPU
+  engine, `keep_results=False` and a coordinator callback that releases the
+  delivered arrays. Any pre-transport refusal selects the process-fed
+  pipeline silently, without a warning. `on_runtime` and `runtime_plan` then
+  report `requested_executor="auto"`, `executor="process"` and the
+  `fallback_reason`. `run_sweep` resolves `"auto"` on the pending cases after
+  resume. It never forwards the option to an external executor, so external
+  executors always run their own route.
+- `"thread"` requires `engine="gpu"` (`run_sweep` requests it). It refuses
+  outside the envelope and never downgrades. External executors must
+  explicitly declare `supports_thread_gpu_transport=True` to receive it.
+- `"process"` keeps the process-fed pipeline and never consults the thread
+  admission.
+
+Both routes produce bitwise-identical payloads and spectra on the qualified
+fixture (#1667 job 17407, #1688). The executor stays outside scientific
+identity, so no model marker changes. The memory gates below mean `"auto"`
+rarely selects thread outside qlmc-style allocations.
+
+The payload-byte gate is evaluated on the completed worker payload, after
+the process route is no longer available. Under `"auto"` an admitted run
+whose payload falls outside the qualified interval aborts exactly like an
+explicit `"thread"` request, with a note to rerun with `"process"`. This keeps
+the gate's memory-safety role. Scoring out-of-interval payloads would rely on
+reservation-ledger claims that are not a qualified memory bound, and no
+pre-transport byte predictor has been measured.
 
 - Select CUDA explicitly with `PYRITE_MC_BACKEND=cuda`. The runtime requires
   one visible GPU, a standard GIL-enabled Python build and the exclusive
@@ -286,9 +312,9 @@ available through Python only.
   realizations, adaptive sampling, automatic grids, channeling, layered
   targets, trajectory capture and directional observations. A refusal
   raises an actionable error and aborts the requested route.
-- `on_runtime` receives the actual executor, workers, depth, budgets and
-  ledger after drain, or the refusal reason on failure. These diagnostics
-  stay outside scientific identity.
+- `on_runtime` receives the actual executor, `requested_executor`, workers,
+  depth, budgets and ledger after drain, or the refusal reason on failure.
+  These diagnostics stay outside scientific identity.
 
 ## Task context, CPU pinning and one GPU owner
 
@@ -812,7 +838,10 @@ until requalified; no-go at 4,096 histories and below; the route stays private
 and the process-fed path remains the production default**. See the decision
 under "Production-gate qualification (#1645)". The earlier 2026-12-02
 recommendation (conditional go for large payloads on both devices) is superseded:
-repeat measurements did not clear the four-worker ROCm gate.
+repeat measurements did not clear the four-worker ROCm gate. Since #1705 the
+CUDA envelope is the default through `gpu_transport_executor="auto"` (see
+"Experimental CUDA admission and opt-in"); the process-fed pipeline remains
+the default everywhere else and the reference.
 
 - Go: continue to staged implementation on CUDA only, within the envelope in
   the decision above.

@@ -34,6 +34,8 @@ class Executor(Protocol):
     A class that supports the experimental thread-fed GPU option may declare
     ``supports_thread_gpu_transport = True``. Its execute method must honor
     ``gpu_transport_executor="thread"`` and its runtime reporting callback.
+    ``run_sweep``'s default ``"auto"`` never forwards the option to an
+    external executor: it resolves to the executor's own (process) route.
 
     An opt-in read-only ``transport_realization`` record binds the numerical
     CPU core to cases before identity, resume and dispatch. Currently only

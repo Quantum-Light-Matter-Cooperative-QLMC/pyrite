@@ -165,3 +165,20 @@ def test_local_executor_forwards_thread_option():
         [], engine="gpu", gpu_transport_executor="thread"
     )
     assert result == ([], {"callback": None, "engine": "gpu", "gpu_transport_executor": "thread"})
+
+
+def test_local_executor_plan_resolves_the_default_auto_executor(monkeypatch):
+    from pyrite.execution.local import LocalExecutor
+    from pyrite.montecarlo import runner
+
+    calls = []
+    monkeypatch.setattr(runner, "runtime_plan", lambda *args, **kwargs: calls.append(kwargs))
+    executor = LocalExecutor()
+    executor.runtime_plan([], 2)
+    executor.runtime_plan([], 2, gpu_transport_executor="process")
+    executor.runtime_plan([], 2, gpu_transport_executor="thread")
+    assert calls == [
+        {"gpu_transport_executor": "auto"},
+        {"gpu_transport_executor": "process"},
+        {"engine": "gpu", "gpu_transport_executor": "thread"},
+    ]

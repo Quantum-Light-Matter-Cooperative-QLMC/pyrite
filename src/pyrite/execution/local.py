@@ -22,15 +22,17 @@ class LocalExecutor:
         cases: Sequence[Any],
         max_workers: int | None = None,
         *,
-        gpu_transport_executor: str = "process",
+        gpu_transport_executor: str = "auto",
     ) -> dict[str, Any]:
         """The topology ``run_cases`` resolves for ``cases`` on this host."""
         from ..montecarlo import runner
 
-        if gpu_transport_executor == "process":
-            return runner.runtime_plan(cases, max_workers)
+        if gpu_transport_executor == "thread":
+            return runner.runtime_plan(
+                cases, max_workers, engine="gpu", gpu_transport_executor="thread"
+            )
         return runner.runtime_plan(
-            cases, max_workers, engine="gpu", gpu_transport_executor=gpu_transport_executor
+            cases, max_workers, gpu_transport_executor=gpu_transport_executor
         )
 
     def execute(
