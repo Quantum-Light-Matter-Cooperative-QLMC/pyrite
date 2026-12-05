@@ -1,0 +1,64 @@
+#!/bin/bash
+#SBATCH --cpus-per-task=5
+#SBATCH --mem=24G
+#SBATCH --time=01:20:00
+set -euo pipefail
+
+source "$1"
+backend="$2"
+env_name="$3"
+route="$4"
+cd "$PYRITE_HOME"
+./preflight
+export PATH="$HOME/.pixi/bin:$PATH"
+if [[ "$backend" == rocm ]]; then
+    set +u
+    source checks/rocm/env.sh
+    set -u
+fi
+export PYRITE_MC_BACKEND="$backend" PYRITE_MC_TRANSPORT_CORE=per-electron PYRITE_MATH=reproducible
+export NUMBA_THREADING_LAYER=threadsafe NUMBA_NUM_THREADS=1 OMP_NUM_THREADS=1
+export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+export STREAM_GRID=final STREAM_CXR=mc MALLOC_MMAP_THRESHOLD_=16777216
+out="$HOME/runs/1694/$SLURM_JOB_ID"
+mkdir -p "$out"
+trap 'cd "$out"; find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS' EXIT
+printf 'source=%s lock=%s catalog=%s\n' "$CODE_SHA" "$(sha256sum pixi.lock)" "$PYRITE_CATALOG"
+pixi install --locked -e "$env_name"
+pixi run --as-is -e "$env_name" pyrite tables verify > "$out/tables.txt" 2>&1
+find "$PYRITE_CATALOG" -type f -print0 | sort -z | xargs -0 -r sha256sum > "$out/catalog.sha256"
+probe=(pixi run --as-is -e "$env_name" python -m checks.gpu_feeding_probe "$route" --backend "$backend")
+run() {
+    local tag="$1"
+    shift
+    echo "starting $route $tag $(date -Iseconds)"
+    "${probe[@]}" --output "$out/$tag.json" "$@" > "$out/$tag.log" 2>&1 ||
+        { cat "$out/$tag.log"; return 1; }
+    cat "$out/$tag.log"
+}
+
+if [[ "$route" != public ]]; then
+    run small --histories 1024
+    run small-host --histories 1024 --trace --repeats 1
+fi
+run large --histories 20000
+run heterogeneous --histories 20000 40000
+run heterogeneous-host --histories 20000 40000 --trace --repeats 1
+run injected-host --histories 20000 --trace --delay 3 --repeats 1
+
+if [[ "$backend" == cuda ]]; then
+    nsys profile --trace=cuda,nvtx --sample=none --cpuctxsw=none --force-overwrite=true \
+        --output="$out/heterogeneous-device" "${probe[@]}" --trace --nvtx --repeats 1 \
+        --histories 20000 40000 --output "$out/heterogeneous-device.json" \
+        > "$out/heterogeneous-device.log" 2>&1
+    nsys export --type sqlite --force-overwrite=true --output="$out/heterogeneous-device.sqlite" \
+        "$out/heterogeneous-device.nsys-rep"
+else
+    if command -v rocprofv3 >/dev/null; then
+        rocprofv3 --kernel-trace --memory-copy-trace --output-format json --output-directory "$out" \
+            -- "${probe[@]}" --trace --repeats 1 --histories 20000 40000 \
+            --output "$out/heterogeneous-device.json" > "$out/heterogeneous-device.log" 2>&1
+    else
+        echo 'rocprofv3 unavailable on allocation' > "$out/heterogeneous-device.log"
+    fi
+fi
