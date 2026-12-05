@@ -32,6 +32,7 @@ slow-test-audit
 concurrent-case-audit
 independent-gpu-pipelines
 thread-fed-gpu-pipeline
+heterogeneous-execution
 phase-retention
 transport-precision-experiment
 bremslib-precision-profile
