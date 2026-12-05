@@ -42,9 +42,9 @@ run() {
 }
 
 if [[ "$route" == contrast ]]; then
-    run overlap-lines --histories 20000 --contrast-block 5000
+    run overlap-lines --histories 20000 --contrast-block 5000 --repeats 7
     export STREAM_CXR=none
-    run overlap-brem --histories 20000 --contrast-block 5000
+    run overlap-brem --histories 20000 --contrast-block 5000 --repeats 5
     exit 0
 fi
 
