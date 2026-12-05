@@ -6,6 +6,7 @@ Lowering and precedence only; schedule exactness on a device is covered by
 
 import pickle
 from dataclasses import replace
+from types import SimpleNamespace
 
 import pytest
 
@@ -152,6 +153,8 @@ def test_simulate_applies_kernel_tuning_around_run_case(monkeypatch):
         raise _Stop
 
     monkeypatch.setattr(api, "run_case", fake_run_case)
+    monkeypatch.setattr(runner._RESOURCE_POLICY, "gpu", True)
+    monkeypatch.setattr(runner, "BACKEND", SimpleNamespace(name="cuda"))
     scene = _scene(pr.Numerics(execution=_tuned(core="cuda")))
     with pytest.raises(_Stop):
         pr.simulate(scene.beam, scene.target, scene.detector, numerics=scene.numerics)

@@ -7,6 +7,9 @@ resolution) on those segments, as often as needed, under any detector,
 observation, acquisition, filters or spectral grid. It never transports.
 ``score_spectra(simulate_trajectories(...), detector)`` is
 ``pyrite.simulate(...)`` for the same components, bit for bit on one backend.
+One exception: ``simulate`` keeps CUDA rows on the device, so a case near the
+device memory limit may split its line sum differently and then agrees only to
+float32 rounding.
 
 A request whose lowered case differs from the transported one in any field the
 transport read is refused before spectrum work, naming the field.

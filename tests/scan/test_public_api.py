@@ -1,4 +1,5 @@
 import json
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -267,8 +268,11 @@ def test_simulate_scene_requires_detector():
         pr.simulate(pr.Scene(beam, target, detector=None))
 
 
-@pytest.mark.parametrize("core", ["cuda", "lockstep", "per-electron"])
-def test_simulate_keeps_rows_resident_only_for_cuda_core(monkeypatch, core) -> None:
+@pytest.mark.parametrize(
+    ("core", "backend"),
+    [("cuda", "cuda"), ("cuda", "cpu"), ("lockstep", "cuda"), ("per-electron", "cuda")],
+)
+def test_simulate_keeps_rows_resident_only_for_cuda_core(monkeypatch, core, backend) -> None:
     """#1704: a CUDA-resolved fixed case scores resident rows, as ``run_cases`` does."""
     from pyrite.montecarlo import runner
 
@@ -285,10 +289,12 @@ def test_simulate_keeps_rows_resident_only_for_cuda_core(monkeypatch, core) -> N
 
     monkeypatch.setattr(runner, "_case_transport_core", resolve)
     monkeypatch.setattr(api, "run_case", fake_run_case)
+    monkeypatch.setattr(runner._RESOURCE_POLICY, "gpu", backend != "cpu")
+    monkeypatch.setattr(runner, "BACKEND", SimpleNamespace(name=backend))
     pr.simulate(beam, target, detector, numerics=numerics)
 
-    assert resolved == ["auto"]
+    assert resolved == ([] if backend == "cpu" else ["auto"])
     expected = {"transport_core": "auto"}
-    if core == "cuda":
+    if (core, backend) == ("cuda", "cuda"):
         expected["keep_segments_on_device"] = True
     assert seen == expected

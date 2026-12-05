@@ -405,11 +405,16 @@ def _resident_rows(case: Case, transport_core: str) -> dict[str, bool]:
     Mirrors ``run_cases`` (``run.serial(keep_segments_on_device=True)`` for a
     CUDA run): transport and scoring share this process, so CUDA rows feed the
     spectrum kernels in place instead of a host join and re-stage. Other cores
-    pass nothing; ``host_pass`` refuses residency off CUDA. Allocation failures
-    still replay on host rows (``transport_with_recovery``).
+    pass nothing (``host_pass`` refuses residency off CUDA), as does a non-CuPy
+    spectrum backend, which cannot read device rows. Transport and spectrum
+    allocation failures still fall back to host rows; the line-grid resolution
+    between them does not, as in ``run_cases``.
     """
+    from ._backend import CUPY_BACKENDS
     from .montecarlo import runner
 
+    if not (runner._RESOURCE_POLICY.gpu and runner.BACKEND.name in CUPY_BACKENDS):
+        return {}
     if runner._case_transport_core(case, transport_core) != "cuda":
         return {}
     return {"keep_segments_on_device": True}
