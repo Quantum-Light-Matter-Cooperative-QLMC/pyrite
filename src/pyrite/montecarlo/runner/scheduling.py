@@ -374,6 +374,7 @@ def _run_cases_with_threads(
     on_activity,
     on_runtime,
     admitted=None,
+    progress=False,
     **options,
 ):
     from dataclasses import asdict
@@ -407,6 +408,10 @@ def _run_cases_with_threads(
                 on_activity=on_activity,
                 expected_backend="cuda",
                 require_host_policy=True,
+                # A default ("auto") run keeps the process route's case bar.
+                show_bar=progress
+                and admitted is not None
+                and env_value("PYRITE_LOCAL_DASHBOARD") != "1",
             )
             plan.update(asdict(report))
         else:
@@ -622,6 +627,7 @@ def run_cases(
             on_activity=on_activity,
             on_runtime=on_runtime,
             admitted=admitted,
+            progress=progress,
             **thread_options,
         )
     if engine not in ("auto", "gpu", "cpu"):

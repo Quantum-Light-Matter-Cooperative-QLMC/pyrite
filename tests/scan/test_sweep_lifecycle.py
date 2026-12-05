@@ -784,7 +784,7 @@ def test_explicit_process_sweep_reports_the_unchanged_plan(tmp_path, monkeypatch
         gpu_transport_executor="process",
     )
     assert plans == [{"engine": "serial"}]
-    assert "gpu_transport_executor" not in observed
+    assert observed["gpu_transport_executor"] == "process"
 
 
 # --- Budget clock and precedence ----------------------------------------------

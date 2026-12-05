@@ -122,6 +122,9 @@ def _configure_thread_sweep(
 
     try:
         if not _thread_requested(selection):
+            # An explicit "process" must reach the local runner, whose default is "auto".
+            if selection == "process" and (executor is None or isinstance(executor, LocalExecutor)):
+                options["gpu_transport_executor"] = "process"
             return
         if (
             executor is not None
@@ -186,6 +189,8 @@ def _report_sweep_runtime(executor, todo, options, callback, selection="process"
     plan = _runtime_plan(executor, todo, options["max_workers"])
     if executor is None or isinstance(executor, _local_executor()):
         plan = {**plan, "executor": "process"}
+        # Pin the reported route so the runner cannot re-resolve "auto" differently.
+        options["gpu_transport_executor"] = "process"
     callback({**plan, "requested_executor": "auto", "fallback_reason": reason})
 
 
@@ -228,7 +233,9 @@ def _runtime_plan(executor, cases, max_workers):
     """Describe where ``cases`` run; never the local topology for a foreign executor."""
     if executor is None:
         return runner.runtime_plan(cases, max_workers, gpu_transport_executor="process")
-    if isinstance(executor, _local_executor()):
+    local = _local_executor()
+    # A subclass overriding runtime_plan keeps the protocol's two-argument signature.
+    if isinstance(executor, local) and type(executor).runtime_plan is local.runtime_plan:
         return executor.runtime_plan(cases, max_workers, gpu_transport_executor="process")
     planner = getattr(executor, "runtime_plan", None)
     if planner is not None:
@@ -501,6 +508,9 @@ def run_sweep(
         memory policy, representative energy-grid widths, and spectrum/brem chunk
         sizing. With one it holds that executor's ``runtime_plan``, or
         ``engine="external"`` and ``effective_workers=None`` if it has none.
+        When ``gpu_transport_executor="auto"`` admits the thread route, the
+        runner instead calls it after the batch drains (or on a raised error)
+        with thread diagnostics, without the backend and chunk-size fields.
     on_timing
         optional callback(dict) receiving rolling per-case transport,
         spectrum, GPU feed-wait, retry, CuPy-pool, and checkpoint timings.

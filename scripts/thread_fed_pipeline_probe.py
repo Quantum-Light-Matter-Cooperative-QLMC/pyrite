@@ -414,6 +414,7 @@ class Pipeline:
                     on_timing=timing.append,
                     should_stop=should_stop,
                     on_case_error=trial.get("on_case_error"),
+                    gpu_transport_executor="process",
                 )
             except Exception as exc:  # trials only
                 error = repr(exc)

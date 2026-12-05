@@ -268,8 +268,9 @@ The keyword-only `gpu_transport_executor` on `pyrite.montecarlo.run_cases`,
 - `"auto"` selects the thread route only where an explicit `"thread"`
   request would be admitted by the checks below. These include a GPU
   engine, `keep_results=False` and a coordinator callback that releases the
-  delivered arrays. Any pre-transport refusal selects the process-fed
-  pipeline silently, without a warning. `on_runtime` and `runtime_plan` then
+  delivered arrays. An admission or budget refusal selects the process-fed
+  pipeline silently, without a warning; a failure during thread-run setup
+  still aborts. `on_runtime` and `runtime_plan` then
   report `requested_executor="auto"`, `executor="process"` and the
   `fallback_reason`. `run_sweep` resolves `"auto"` on the pending cases after
   resume. It never forwards the option to an external executor, so external

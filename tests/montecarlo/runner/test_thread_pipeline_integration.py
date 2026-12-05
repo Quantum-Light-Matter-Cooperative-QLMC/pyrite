@@ -636,3 +636,40 @@ def test_auto_payload_gate_aborts_without_downgrade(admittable, monkeypatch, int
     (report,) = reports
     assert report["requested_executor"] == "auto"
     assert "payload 32 bytes is outside" in report["refusal_reason"]
+
+
+def test_auto_missing_fixture_field_falls_back(admittable):
+    cases = [{k: v for k, v in case.items() if k != "E_cut_lines_keV"} for case in admittable]
+    plan = runner.runtime_plan(cases, 2)
+    assert plan["executor"] == "process"
+    assert "E_cut_lines_keV" in plan["fallback_reason"]
+
+
+def test_auto_infeasible_host_budget_falls_back(admittable, monkeypatch):
+    budget = pipeline.ThreadPipelineBudget(1 << 60, 512, (32, 32))
+    from pyrite.montecarlo.runner import pool
+
+    monkeypatch.setattr(pipeline, "_CUDA_BUDGET", budget)
+    monkeypatch.setattr(pipeline, "host_headroom_bytes", lambda: 1 << 62)
+    # The fixture stubs the ledger; this refusal comes from the real one.
+    monkeypatch.setattr(pipeline, "_pipeline_host_ledger", pool._pipeline_host_ledger)
+    plan = runner.runtime_plan(admittable, 2)
+    assert plan["executor"] == "process"
+    assert "scorer reservation" in plan["fallback_reason"]
+
+
+@pytest.mark.parametrize("progress", [True, False])
+def test_auto_thread_route_honors_progress(admittable, monkeypatch, progress):
+    updates = []
+
+    class Bar:
+        def update(self, count):
+            updates.append(count)
+
+        def close(self):
+            updates.append("closed")
+
+    monkeypatch.delenv("PYRITE_LOCAL_DASHBOARD", raising=False)
+    monkeypatch.setattr(scheduling, "_progress_bar", lambda **_: Bar())
+    runner.run_cases(admittable, **_streaming(progress=progress))
+    assert updates == ([1, 1, 1, 1, "closed"] if progress else [])
