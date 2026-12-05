@@ -7,7 +7,7 @@ import runpy
 import sys
 import warnings
 from collections import defaultdict
-from contextlib import nullcontext
+from contextlib import contextmanager, nullcontext
 from pathlib import Path
 from time import perf_counter
 from unittest.mock import patch
@@ -16,11 +16,13 @@ import numpy as np
 
 import pyrite as pr
 from pyrite._backend import BACKEND
+from pyrite._progress import PhaseProgress, progress_heartbeat
 from pyrite.campaign.trajectories import trajectory_request
 from pyrite.config import ExecutionConfig, FixedSampling, TransportKernelTuning
 from pyrite.detectors import EnergyBins
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner.case_tables import case_table_markers
+from pyrite.montecarlo.runner.scheduling import _SpectrumActivity, _TransportProgress
 from pyrite.montecarlo.runner.transport_options import transport_tuning
 from pyrite.montecarlo.transport import host_pass
 
@@ -157,7 +159,42 @@ class TransportProbe:
         }
 
 
-def measure(case, numerics, core, digest, diagnostic=False, keep=None):
+@contextmanager
+def report_progress():
+    """Log runner activity and heartbeat during opaque transport or scoring."""
+
+    def emit(message):
+        print(message, file=sys.stderr, flush=True)
+
+    phase = PhaseProgress("Transport", emit)
+    phase.update()
+
+    def scoring(stage, *, step=None):
+        nonlocal phase
+        name = stage if step is None else step
+        if phase.phase != name:
+            phase = PhaseProgress(name, emit)
+            phase.update()
+        if step is not None:
+            emit(stage)
+
+    transport = _TransportProgress(
+        False,
+        lambda done, total: emit(f"Transport · {done:,}/{total:,} histories"),
+        on_complete=lambda: scoring("Spectrum"),
+    )
+    spectrum = _SpectrumActivity(scoring, None)
+    transport_token = runner._TRANSPORT_PROGRESS.set(transport)
+    spectrum_token = runner._SPECTRUM_PROGRESS.set(spectrum)
+    try:
+        with progress_heartbeat(lambda: phase.poll(), 10.0):
+            yield
+    finally:
+        runner._SPECTRUM_PROGRESS.reset(spectrum_token)
+        runner._TRANSPORT_PROGRESS.reset(transport_token)
+
+
+def measure(case, numerics, core, digest, diagnostic=False, keep=None, progress=False):
     probe = TransportProbe(digest)
     original = runner._transport_case
     original_pass = host_pass._run_validated_pass
@@ -174,6 +211,7 @@ def measure(case, numerics, core, digest, diagnostic=False, keep=None):
             phases if diagnostic else nullcontext(),
             capture if diagnostic else nullcontext(),
             attempts if diagnostic else nullcontext(),
+            report_progress() if progress else nullcontext(),
         ):
             started = perf_counter()
             result = runner.run_case(case, record_timing=True, transport_core=core)
@@ -204,6 +242,7 @@ def main():
     parser.add_argument("--histories", type=int, default=2048)
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--warm-only", action="store_true")
+    parser.add_argument("--progress", action="store_true", help="log active runner phases")
     parser.add_argument(
         "--schedules",
         nargs="+",
@@ -236,6 +275,7 @@ def main():
         "seed": 1469,
         "environment": {**audit["environment"](), "backend": BACKEND.name},
         "schedules": args.schedules,
+        "progress": args.progress,
         "records": records,
     }
 
@@ -280,20 +320,42 @@ def main():
 
                 def run(diagnostic=False, case=case, numerics=numerics, core=core, kept=kept):
                     return measure(
-                        case, numerics, core, digest, diagnostic, None if diagnostic else kept
+                        case,
+                        numerics,
+                        core,
+                        digest,
+                        diagnostic,
+                        None if diagnostic else kept,
+                        progress=args.progress,
                     )
 
+                if args.progress:
+                    print(f"{label} · first call", file=sys.stderr, flush=True)
                 if attempt(record, "first_call", run):
                     active.append((record, run))
             save()
         for index in range(args.repeats):
             for record, run in reversed(active) if index % 2 else active:
+                if args.progress and "failure" not in record:
+                    print(
+                        f"{mode}/{record['core']}/{record['precision']}/{record['schedule']}"
+                        f" · warm {index + 1}/{args.repeats}",
+                        file=sys.stderr,
+                        flush=True,
+                    )
                 if "failure" not in record and attempt(record, "sample", run):
                     record["warm"].append(record.pop("sample"))
                 save()
         if not args.warm_only:
             for record, run in active:
                 if "failure" not in record:
+                    if args.progress:
+                        print(
+                            f"{mode}/{record['core']}/{record['precision']}/{record['schedule']}"
+                            " · diagnostic",
+                            file=sys.stderr,
+                            flush=True,
+                        )
                     attempt(record, "diagnostic_call", lambda run=run: run(True))
                 save()
     if not any(record["warm"] for record in records):
