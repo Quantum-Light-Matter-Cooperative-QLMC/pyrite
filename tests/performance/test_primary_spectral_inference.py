@@ -552,6 +552,87 @@ def test_spectral_scripts_plan_and_analyze_without_legacy_inputs(tmp_path):
         plan_spectral_resources([pilot], _core([pilot]), options, spec["timings"])
 
 
+@pytest.mark.parametrize(("arm", "role"), [("geant4", "profiling"), ("pyrite", "confirmation")])
+def test_assemble_spectral_adapter_records(tmp_path, arm, role):
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from pyrite._util.hashing import file_sha256
+    from pyrite.perf._spectral_primary import geant4_seed
+
+    pop = _population(arm, role, f"assemble-{arm}", 8)
+    expected, shards = _evidence(pop)
+    population_path = tmp_path / "population.json"
+    population_path.write_text(json.dumps(pop))
+    paths = []
+    for i, (declared, evidence) in enumerate(zip(pop["shards"], shards, strict=True)):
+        artifact = tmp_path / f"{i}.primary.json"
+        artifact.write_text(json.dumps(evidence))
+        path = tmp_path / f"{i}.json"
+        record = dict(
+            engine="geant4" if arm == "geant4" else "pyrite-cuda",
+            purpose=role,
+            primary_evidence=dict(
+                path=artifact.name,
+                population_sha256=pop["sha256"],
+                shard=declared["id"],
+                namespace=pop["namespace"],
+                sha256=file_sha256(artifact),
+            ),
+            timing_boundary=warm_request_boundary(arm),
+            warmup_histories=2,
+            timings_s=dict(warm_request=i + 1),
+        )
+        key = pop["namespace"], declared["stream"]
+        if arm == "geant4":
+            record.update(
+                schema="pyrite.geant4-performance.spectral-shard.v1",
+                request_sha256=pop["scene"],
+                shard=dict(
+                    first_primary=declared["start"],
+                    histories=declared["count"],
+                    seed=geant4_seed(*key),
+                ),
+                executable_sha256="exe",
+                threads=8,
+                source_cotally=False,
+                memory=dict(peak_rss_kib=101 + i),
+            )
+        else:
+            record.update(
+                schema="pyrite.geant4-performance.forward-sample.v1",
+                forward_request=dict(request_sha256=pop["scene"]),
+                histories=declared["count"],
+                seed=pyrite_seed(*key),
+                device="CUDA",
+                controls={},
+                table_audit={},
+                forward_pool="clear",
+                cone_scoring={},
+                peak_rss_kib=101 + i,
+                vram_telemetry=dict(peak_device_used_bytes=2048),
+            )
+        path.write_text(json.dumps(record))
+        paths.append(path)
+    script = Path(__file__).resolve().parents[2] / "checks/geant4_performance/precision_plan.py"
+    command = [sys.executable, script, "--assemble-spectral", population_path, *reversed(paths)]
+    result = json.loads(subprocess.check_output(command))
+    assert result["elapsed_s"] == 10
+    assert result["peak_memory_bytes"] == 104 * 1024
+    assert result["timing_boundary"] == warm_request_boundary(arm)
+    if role == "profiling":
+        assert result["status"] == "ok" and result["n"] == 32 and result["population"] == pop
+        assert result["peak_device_bytes"] == 0
+    else:
+        assert result["evidence"] == expected
+        assert result["peak_device_bytes"] == 2048
+    artifact.write_text(artifact.read_text() + "\n")
+    corrupted = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert corrupted.returncode == 2
+    assert "primary evidence file digest differs" in corrupted.stderr
+
+
 def test_pyrite_replay_shards_match_direct_reduction_and_refuse_drift():
     """#1664 replay arrays (counts, eV sums) seal as the shared keV fine fields."""
     edges = [1.0, 3.0, 6.0, 10.0]

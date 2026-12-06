@@ -1107,10 +1107,19 @@ spectral mode of the existing scripts.
 
 ```bash
 pixi run --locked python checks/geant4_performance/precision_plan.py \
+  --assemble-spectral POPULATION.json RUN_0.json RUN_1.json --output EVIDENCE.json
+pixi run --locked python checks/geant4_performance/precision_plan.py \
   --spectral SPEC.json PILOT_A.json PILOT_B.json --output PLAN.json
 pixi run --locked python checks/geant4_performance/analyze.py \
   --spectral --plan PLAN.json HELD_OUT_A.json HELD_OUT_B.json --output REPORT.json
 ```
+
+Pass the adapter run records with their sealed primary files alongside them.
+Assembly requires a complete frozen population. For pilots it emits merged
+evidence. For profiling it emits one `timing_repeats` entry. For confirmation
+it emits an `analyze.py --spectral` submission. Warm assembly verifies the
+adapter boundary and consistent runtime settings within the population,
+sums shard times, and keeps the largest host and device memory observations.
 
 - `core` declares `yield_field`, `energy_field` and `groups`. Groups
   partition the frozen edges by half-open bin-index ranges. This freezes
