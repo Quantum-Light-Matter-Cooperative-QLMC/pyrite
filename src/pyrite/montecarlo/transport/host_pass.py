@@ -9,7 +9,7 @@ Accelerator modules stay lazily imported.
 Validation: sbethe-corrected-stopping
 """
 
-from dataclasses import dataclass, replace
+from dataclasses import dataclass
 from typing import Any
 
 import numpy as np
@@ -54,6 +54,7 @@ from .core_specializations import (
     mixed_elastic_core,
 )
 from .events import TransportStepLimitError
+from .fixed_buffers import replay_fixed_buffers, row_schema
 from .grooved_batches import GroovedVacuumCore
 from .hard_inelastic import hard_keys_from_stream_keys, validate_inelastic_args
 from .hard_radiative import validate_radiative_args
@@ -204,9 +205,6 @@ _NO_VACUUM = (
     np.empty(0, dtype=float),
     np.empty(0, dtype=np.int64),
 )
-#: First fixed lockstep/grooved row budget per electron; see ``_replay_fixed_buffers``.
-FIXED_BUFFER_INITIAL_STEPS = 20_000
-
 # Segment buffer names in the lockstep ``segments`` tuple order.
 _ROW_FIELDS = (
     "seg_dir",
@@ -224,29 +222,13 @@ _ROW_FIELDS = (
 )
 
 
-def _replay_fixed_buffers(p, launch, electron_start, c):
-    """Grow lockstep's fixed row buffers by replay up to ``p.max_steps``.
-
-    Lockstep and grooved kernels need arrays of ``Ne * max_steps`` rows, so the
-    limit must not be the first reservation. Trajectories depend on the seed
-    alone, so a completed replay is exactly the run at the full limit.
-    """
-    budget = FIXED_BUFFER_INITIAL_STEPS
-    while budget < p.max_steps:
-        try:
-            return _run_validated_pass(replace(p, max_steps=budget), launch, electron_start, c)
-        except TransportStepLimitError:
-            budget *= 2
-    return _run_validated_pass(p, launch, electron_start, c)
-
-
 def run_transport_pass(p: TransportInputs):
     """Transport one population (primaries, a block, or one cascade generation)."""
     electron_start = int(p._electron_start)
     launch = None if p._secondary is None else p._secondary.launch
     c = _validated_controls(p, launch, electron_start)
-    if c.transport_core == "lockstep" and p.max_steps > FIXED_BUFFER_INITIAL_STEPS:
-        return _replay_fixed_buffers(p, launch, electron_start, c)
+    if c.transport_core == "lockstep":
+        return replay_fixed_buffers(p, launch, electron_start, c, _run_validated_pass)
     return _run_validated_pass(p, launch, electron_start, c)
 
 
@@ -705,36 +687,9 @@ _ELASTIC_CODES = {"sr": 0, "mott": 1, "elsepa": 2}
 
 
 def _row_buffers(p, c, sec_on):
-    """Allocate lockstep rows eagerly; grow per-electron rows as emitted.
-
-    ``max_steps`` is a termination guard, not a forecast of retained rows.
-    Reserving ``Ne * max_steps`` on CUDA silently overcommits enormous host
-    arrays, even though batches/continuation only fill their actual rows.
-    The growable destination preserves identical output array types and order.
-    """
+    """Reserve fixed lockstep rows and grow per-electron rows as emitted."""
     n_rows = 0 if p.keep_segments_on_device else p.Ne * p.max_steps
-    n_end_rows = n_rows if p.energy_model == "midpoint" else 0
-    n_hard_rows = n_end_rows if c.shell_mode else 0
-    n_rad_rows = n_end_rows if c.radiative_mode else 0
-    schema = {
-        "seg_mid": (n_rows, (3,), float),
-        "seg_dir": (n_rows, (3,), float),
-        "seg_len": (n_rows, (), float),
-        "seg_E": (n_rows, (), float),
-        "seg_t0": (n_rows, (), float),
-        "seg_id": (n_rows, (), np.int64),
-        "seg_lay": (n_rows, (), np.int16),
-        "seg_E_end": (n_end_rows, (), float),
-        "seg_t_end": (n_end_rows, (), float),
-        "seg_flight": (n_end_rows, (), np.int64),
-        "seg_substep": (n_end_rows, (), np.int64),
-        "seg_event": (n_end_rows, (), np.int8),
-        "seg_hard_W": (n_hard_rows, (), float),
-        "seg_hard_ch": (n_hard_rows, (), np.int16),
-        "seg_hard_dir": (n_hard_rows if sec_on else 0, (3,), float),
-        "seg_rad_k": (n_rad_rows, (), float),
-        "seg_rad_Z": (n_rad_rows, (), np.int16),
-    }
+    schema = row_schema(p, c, sec_on, n_rows)
     if c.transport_core != "lockstep" and not p.keep_segments_on_device:
         grow = GrowingHostRows(
             {name: (tail, dtype) for name, (n, tail, dtype) in schema.items() if n}
