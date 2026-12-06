@@ -1,0 +1,653 @@
+{
+  "schema": "pyrite.forward-spectral.pilot-amendment.v1",
+  "contract_sha256": "41db4940172e5f155d5d99d6ef615bc6bca1ebe136b74446e9996a8be0926e5b",
+  "status": "provisional",
+  "submission_ready": false,
+  "scope": "Pilot evidence checkpoint. Request defaults, physics, and candidate IDs are inherited from the base contract. Confirmation belongs to #1666.",
+  "suitability": {
+    "min_discrete_accepted_yield_per_primary": 0.001,
+    "preferred_discrete_accepted_yield_per_primary": 0.01,
+    "min_expected_discrete_nonzero_primaries_per_core_bin_at_forecast_n": 100,
+    "core_coverage_of_both_yield_and_energy": 0.95,
+    "max_vov_where_estimable": 0.05,
+    "min_independent_batches": 3,
+    "wall_budget_s_by_integrated_relative_se": {
+      "0.05": 900,
+      "0.02": 3600
+    },
+    "forecast": "Use pilot primary variance and independent batch stability to forecast fixed N for each arm, then apply its own absolute wall, memory and charged cost forecast. No relative speed ranking enters suitability.",
+    "amendments": "Retain every original candidate ID with a disposition and reason; include base contract digest, evidence digests, and any proposed replacements as additional IDs. Freeze before confirmation."
+  },
+  "source_B": {
+    "implementation_commit": "990294f4e",
+    "implementation_issue": 1662,
+    "scope": "The continuous FP64 SDCS creation scorer is available for 4\u03c0 replay. These archives include a Geant4 B raw tally audit. Matched B qualification for the campaign belongs to #1666."
+  },
+  "table_coverage": {
+    "artifact": "forward-spectral-pyrite-table-audit-v1.json",
+    "sha256": "a9089fd89dcca69ddf45f198416addf0ab85730e72a352677d91af492b1f8ab7",
+    "scope": "Nominal Si/W table envelope from 10 keV to 10 MeV. Effective table identities and zero fallbacks are established only for the captured PyRITE pilot requests here."
+  },
+  "open_evidence": {
+    "cone_width": "Paired 15/30/45/90 degree and 10/40 mm screens on deep Si and absorption-heavy W, with terminal side exits and photon escape face attribution.",
+    "floor": "Both 1 and 10 keV scoring floors on the same 300 keV scene and transport settings, using shared bins and retaining exact-zero masked bins.",
+    "runtime": "Relativistic C/D refinement and full warm requests; matched mixed/MSC runtime and effective Geant4 restricted radiative-loss split. The Geant4 1 keV production threshold and PyRITE 1 keV hard/soft separator are distinct identities.",
+    "suitability": "Independent same-request matched pilots for discrete yield, core occupancy, variance stability and absolute resource forecasts."
+  },
+  "evidence": {
+    "qlmc-17662": {
+      "archive": "QLMC ~/runs/1664/17662/",
+      "files_sha256": {
+        "SHA256SUMS": "3589d68c396f1a42be69b932364398606ae17b4f0af5ef56efa2f34be440c7aa",
+        "C-baseline.json": "e39ef2ad7b61adc0756311d371039022149be58497bc3650d105ffe965740da3",
+        "C-fresh.json": "05b4714555c937b94d43fc51b7c5d0dc6be626af621fa5552f149c063a57a062",
+        "request-C.json": "20991d94233c1c329fb7608b13b7fd343c6e7372d7d50e24ff790f349e5542ac",
+        "energy.json": "6f3b6084edad8185386ca849147c070462c1d6340a8eaf48b7a9111ad08a252f",
+        "D-baseline.json": "63eb28a3d65c8367defec7b88964f7231381029a15a8d6013345b8d687cd6f19",
+        "D-fresh.json": "40237c44d0609faa83c4a72c21b9defbb8517f50de60b9e5bd273dec8adcfb2d",
+        "request-D.json": "572eafe5bc9577b47b8b151950ba991f18ab7911d1c59a2a5af53fd58d8cba9b",
+        "survival.json": "e3fe0eea03bddfb4441e1c009fcd2ae31beac0645490a6a1b7b9d2970dcd8245"
+      },
+      "case": "spectral-v1-silicon-300kev-tr0.1-0deg",
+      "scope": "Same-track numerical pilot on RTX 5080 with seed 301 and one 16-primary capture. Refined orders bound only observed differences on this capture.",
+      "deployment": "97e4617ed23dd8fd10bcf6b79e35fa3c7498258d",
+      "primaries": 16,
+      "independent_batches": 1,
+      "score_floor_keV": 1,
+      "half_angle_deg": 30,
+      "width_mm": 10,
+      "physics_fallbacks": [],
+      "transport_bounds": {
+        "electron_cutoff_keV": 10,
+        "hard_photon_cutoff_eV": 1000.0,
+        "width_mm": 10,
+        "termination": "first slab exit or electron cutoff",
+        "delta_rays": false,
+        "energy_loss_fluctuations": false,
+        "fluorescence_auger_pixe": false,
+        "secondary_transport": false,
+        "pxr": false,
+        "cbs": false
+      },
+      "transport_table_identities": {
+        "sbethe": "86c73cd7a10433ce547de2ae9458e3fd7c09da3c394e8e07e5f7f9415bfaff32",
+        "sbethe_digest": "cd6144893da65f70656bd7880c6083642862cd6068b34aaeb0d36bf73e7fe20f",
+        "bremslib": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+        "elsepa": [
+          "240a6150bdcf027eac2d9c13171f33776cc96556c258ab8277342d9b83dad860",
+          "47fa2c31dd413cb42b6569105e85862d1a141b35be26d54d8e5a679b8765d1be"
+        ]
+      },
+      "table_refinement_gaps": {
+        "sbethe_energy_grid": "unsupported: current generator has no independent density control",
+        "elsepa_angular_grid": "unresolved: native angular/inverse-CDF grid held fixed",
+        "bremslib_source_mesh": "unresolved: staged refinement adds no independent source information",
+        "moment_tolerance_ladder": "unmeasured: --moment-level 0..3 available; no numerical gate"
+      },
+      "candidate_orders_angular_survival_energy": [
+        4,
+        8,
+        8
+      ],
+      "endpoint": "row-clipped",
+      "relative_error_reference_peak_fraction": 0.001,
+      "arms": {
+        "C": {
+          "request_sha256": "31867e920f4d4f8f4c5d4131a267a45d4aa5ab05e6726fdebb5aeab8f910a081",
+          "count_per_primary": 0.0012019502331380677,
+          "keV_per_primary": 0.034686907729532784,
+          "count_per_primary_sample_variance": 9.845433690454265e-09,
+          "keV_per_primary_sample_variance": 6.9237906865169145e-06,
+          "nonzero_fine_bins": 256,
+          "warm_replay_s": [
+            19.31887907700002,
+            19.26872115199876
+          ],
+          "fresh_warm_request_s": 19.630430252000224,
+          "fresh_peak_rss_kib": 911588,
+          "fresh_peak_device_used_bytes": 1545142272,
+          "same_track_max_relative_error": {
+            "total": 5.167507999247975e-06,
+            "bin": 6.217616667830173e-06,
+            "primary_bin": 8.598324065043905e-06,
+            "primary_total_variance": 1.8006781793299633e-05,
+            "primary_bin_variance": 1.909446562592248e-05
+          },
+          "reference_orders_angular_survival_energy": [
+            8,
+            8,
+            16
+          ]
+        },
+        "D": {
+          "request_sha256": "3eab652c6b545abc69f3ad5460d9b319169f1d82144c22745a25ba62b3a6b763",
+          "count_per_primary": 0.0007302270422485139,
+          "keV_per_primary": 0.033008199436431324,
+          "count_per_primary_sample_variance": 4.215894026382163e-09,
+          "keV_per_primary_sample_variance": 6.333903571645421e-06,
+          "nonzero_fine_bins": 256,
+          "warm_replay_s": [
+            39.25993832999666,
+            39.310679299000185
+          ],
+          "fresh_warm_request_s": 40.74734875200011,
+          "fresh_peak_rss_kib": 946968,
+          "fresh_peak_device_used_bytes": 1578696704,
+          "same_track_max_relative_error": {
+            "total": 5.374633783921724e-06,
+            "bin": 2.0724211397942788e-05,
+            "primary_bin": 2.4677618206306338e-05,
+            "primary_total_variance": 1.6111307571364762e-05,
+            "primary_bin_variance": 4.071729678833169e-05
+          },
+          "reference_orders_angular_survival_energy": [
+            8,
+            16,
+            16
+          ]
+        }
+      }
+    },
+    "qlmc-17663": {
+      "archive": "QLMC ~/runs/1664/17663/",
+      "files_sha256": {
+        "SHA256SUMS": "1c5655769cd97e444234d54155e7a5eb8b7185bf06f6114ff6d7c4f4356f737b",
+        "C-baseline.json": "11d3cf81dbe9ad6eea2a6f820fb7924804edab6105f8a4118fa37771765dd761",
+        "C-fresh.json": "911cae79815c46ab95f32274339f39ea193ec061cb65ce8e0a2f1609bf15b9ae",
+        "request-C.json": "9cf212d467ef94b6db834ca4ac2c893b13ac3d26aaf3ba8fd3253dc494f056cd",
+        "energy.json": "d8c08ed5fbf5ba655eb10b03b4942181a7d118264f7d6b4e6f7fecf59ead4421",
+        "D-baseline.json": "333a7fafa8add48be127df3d9f39daa5ad46102e4a066ca76c3f1657451a21b9",
+        "D-fresh.json": "a4132bfaf1b767fbfb14729d92d9332733d0042291de3e10a96676a7523e0e91",
+        "request-D.json": "c7da4879abb386729ebd4b44a0aacad4dd25f3261c13c4f6c93e843e94b09656",
+        "survival.json": "347d5f495dff4d4843cc44f7d8b453dc0c8138485e6511857dbf8fb3fc3749a7"
+      },
+      "case": "spectral-v1-tungsten-300kev-tr0.1-0deg",
+      "scope": "Same-track numerical pilot on RTX 5080 with seed 301 and one 16-primary capture. Refined orders bound only observed differences on this capture.",
+      "deployment": "97e4617ed23dd8fd10bcf6b79e35fa3c7498258d",
+      "primaries": 16,
+      "independent_batches": 1,
+      "score_floor_keV": 10,
+      "half_angle_deg": 30,
+      "width_mm": 10,
+      "physics_fallbacks": [],
+      "transport_bounds": {
+        "electron_cutoff_keV": 10,
+        "hard_photon_cutoff_eV": 1000.0,
+        "width_mm": 10,
+        "termination": "first slab exit or electron cutoff",
+        "delta_rays": false,
+        "energy_loss_fluctuations": false,
+        "fluorescence_auger_pixe": false,
+        "secondary_transport": false,
+        "pxr": false,
+        "cbs": false
+      },
+      "transport_table_identities": {
+        "sbethe": "a72fecd59690721f52992b5fc5e14d5c558bfb7744d7066a66ab7cd6b2ad7710",
+        "sbethe_digest": "55319eb5e872d2b468f3be604cbe4ebc48df4af576c9574f5c59cb059354458d",
+        "bremslib": "3d31cdff91ec6ac4e237a6780d9fc6216a42961a992372224097adfcebb383e8",
+        "elsepa": [
+          "016589c75e4b80a0737fedab58d71817c45159b6f5b18c9216ab335b9a38dd63",
+          "7a56b372e99d5fb2689e7b18fb256979fa2af15b2437c2c5c8a3adf8b7a2071c"
+        ]
+      },
+      "table_refinement_gaps": {
+        "sbethe_energy_grid": "unsupported: current generator has no independent density control",
+        "elsepa_angular_grid": "unresolved: native angular/inverse-CDF grid held fixed",
+        "bremslib_source_mesh": "unresolved: staged refinement adds no independent source information",
+        "moment_tolerance_ladder": "unmeasured: --moment-level 0..3 available; no numerical gate"
+      },
+      "candidate_orders_angular_survival_energy": [
+        4,
+        8,
+        8
+      ],
+      "endpoint": "row-clipped",
+      "relative_error_reference_peak_fraction": 0.001,
+      "arms": {
+        "C": {
+          "request_sha256": "b4685f3ece4554c5c1ce1fbf862254623d898dced7071e5fe709fbdf7489d523",
+          "count_per_primary": 0.0033503032769026725,
+          "keV_per_primary": 0.21321049615382154,
+          "count_per_primary_sample_variance": 1.265169803923155e-06,
+          "keV_per_primary_sample_variance": 0.004409862430218722,
+          "nonzero_fine_bins": 192,
+          "warm_replay_s": [
+            72.4326722400001,
+            72.55032194899832
+          ],
+          "fresh_warm_request_s": 73.80597867399774,
+          "fresh_peak_rss_kib": 878628,
+          "fresh_peak_device_used_bytes": 1545142272,
+          "same_track_max_relative_error": {
+            "total": 7.998060527137659e-06,
+            "bin": 8.104734041699268e-06,
+            "primary_bin": 9.752114735054418e-06,
+            "primary_total_variance": 1.7306037183596893e-05,
+            "primary_bin_variance": 1.7590361862030503e-05
+          },
+          "reference_orders_angular_survival_energy": [
+            8,
+            8,
+            16
+          ]
+        },
+        "D": {
+          "request_sha256": "1f5d5b063ca25b03648a9e7a72da98f0760eceb4abefd96da68ed4ca58758b4e",
+          "count_per_primary": 0.002450659384127251,
+          "keV_per_primary": 0.19361057690465905,
+          "count_per_primary_sample_variance": 7.76508863917048e-07,
+          "keV_per_primary_sample_variance": 0.0037918757566392323,
+          "nonzero_fine_bins": 192,
+          "warm_replay_s": [
+            174.81693998300034,
+            173.06761283200103
+          ],
+          "fresh_warm_request_s": 174.29640450999796,
+          "fresh_peak_rss_kib": 892508,
+          "fresh_peak_device_used_bytes": 1649999872,
+          "same_track_max_relative_error": {
+            "total": 7.993143315707676e-06,
+            "bin": 1.2352647040635648e-05,
+            "primary_bin": 1.8632658229883435e-05,
+            "primary_total_variance": 1.6679245343951424e-05,
+            "primary_bin_variance": 2.128876835683216e-05
+          },
+          "reference_orders_angular_survival_energy": [
+            8,
+            16,
+            16
+          ]
+        }
+      }
+    },
+    "qlmc-17311": {
+      "archive": "QLMC ~/dev/pyrite-benches/1663-bounded-geant4-recording/17311/",
+      "files_sha256": {
+        "SHA256SUMS": "481efc32e943003e50af6d937a278de1de304d359c416f634283ea0355df55a0",
+        "audit-A.json": "cee6fe51faf1ac58179ff9c580b0249be49dfac0b595da78baaa84ec8dce0dbc",
+        "audit-B.json": "a8cc29a22c5a5e30d29e781e85eedadcc28278ac927202e89c4e9da83f2adba0",
+        "audit-C.json": "0ba361f470391dbfdee4b7b01879eec3eb85184494dea05578a4c4def60a6f08",
+        "audit-D.json": "a11355a5a965245de321578f00727c5b1ca10da94f558e63fb6d5e5769c55fa2"
+      },
+      "case": "spectral-v1-tungsten-300kev-tr0.3-0deg",
+      "scope": "Release+MT Geant4 SS runtime and raw-tally audits for A\u2013D. The C and D settings differ.",
+      "arm_request_sha256": {
+        "A": "f464360f77c3f1b35283ced0913e9757233f5395d14c52e67d89f926d18ac639",
+        "B": "96d65174f24079e6f9409deb98ab85d9ba73818b88a28f19096b917f0ad35188",
+        "C": "d8c8d7e384eba4583bc90810756497bf55d0fa33aea692306ff938caee66ed5b",
+        "D": "2356348aaab398a858336ab78a8dc404ab1c79ba86c512da5fb21d467635e099"
+      },
+      "raw_audit_photon_rows": {
+        "A": 885,
+        "B": 885,
+        "C": 885,
+        "D": 970
+      },
+      "electron_processes": [
+        "CoulombScat",
+        "Transportation",
+        "eBrem",
+        "eIoni"
+      ],
+      "photon_processes": [
+        "Rayl",
+        "Transportation",
+        "compt",
+        "conv",
+        "phot"
+      ],
+      "em_flags": {
+        "fluo": 0,
+        "auger": 0,
+        "pixe": 0,
+        "loss_fluctuations": 0
+      },
+      "numerics": {
+        "electron_cutoff_keV": 10.0,
+        "bins_per_decade": 7.0,
+        "msc_range_factor": 0.04,
+        "msc_theta_limit_rad": 0.0,
+        "msc_skin": 1.0,
+        "step_dr": 0.2,
+        "step_final_um": 1000.0
+      },
+      "thresholds": {
+        "gamma": "1 keV",
+        "electron": "9.54993 GeV"
+      },
+      "material": {
+        "effective_a_g_mol": 183.84,
+        "requested_a_g_mol": 183.84,
+        "effective_density_g_cm3": 19.26106491224035,
+        "requested_density_g_cm3": 19.261064912240354,
+        "isotopes": 5
+      },
+      "models": [
+        {
+          "particle": "e-",
+          "process": "eIoni",
+          "model": "MollerBhabha",
+          "emin_keV": 0.1,
+          "emax_keV": 100000000000.0
+        },
+        {
+          "particle": "e-",
+          "process": "eBrem",
+          "model": "eBremSB",
+          "emin_keV": 1.0,
+          "emax_keV": 1000000.0
+        },
+        {
+          "particle": "e-",
+          "process": "eBrem",
+          "model": "eBremLPM",
+          "emin_keV": 1000000.0,
+          "emax_keV": 100000000000.0
+        },
+        {
+          "particle": "e-",
+          "process": "CoulombScat",
+          "model": "eDPWACoulombScattering",
+          "emin_keV": 0.1,
+          "emax_keV": 100000.0
+        },
+        {
+          "particle": "gamma",
+          "process": "phot",
+          "model": "LivermorePhElectric",
+          "emin_keV": 0.1,
+          "emax_keV": 100000000000.0
+        },
+        {
+          "particle": "gamma",
+          "process": "compt",
+          "model": "LivermoreCompton",
+          "emin_keV": 0.1,
+          "emax_keV": 100000000000.0
+        },
+        {
+          "particle": "gamma",
+          "process": "Rayl",
+          "model": "LivermoreRayleigh",
+          "emin_keV": 0.1,
+          "emax_keV": 100000000000.0
+        },
+        {
+          "particle": "gamma",
+          "process": "conv",
+          "model": "LivermoreConversion",
+          "emin_keV": 1021.9978199999999,
+          "emax_keV": 100000000000.0
+        }
+      ],
+      "geant4_version": "11.4.2",
+      "photon_data": "EMLOW 8.8"
+    },
+    "qlmc-17395": {
+      "archive": "QLMC ~/runs/1665/17395/",
+      "files_sha256": {
+        "SHA256SUMS": "dc9bd1de48cc7ecfaa90f2e1300e4d54d06173c0ab56e5890f414548464f1069",
+        "pilot-evidence.json": "9efbb8684b3217773875dcc7e8c841d9ed6f0c836edba4cb433558b9641dfe0c",
+        "plan.json": "b08ddf7bcc0e40db0188b73416c34811bb48b12a429e3c37e9465dca22226652"
+      },
+      "case": "spectral-v1-tungsten-300kev-tr0.3-0deg",
+      "request_sha256": "2356348aaab398a858336ab78a8dc404ab1c79ba86c512da5fb21d467635e099",
+      "scope": "Geant4-only independent SS D pilot at 30 degrees, 10 mm, and a 1 keV score floor. Integrated forecasts here target count RSE. Joint spectral cost uses the separate #1665 forecast.",
+      "primaries": 4000000,
+      "independent_batches": 16,
+      "count_per_primary": 0.004157250000000001,
+      "keV_per_primary": 0.3376064192375131,
+      "integrated_count_vov": 6.021640629601579e-05,
+      "integrated_energy_vov": 0.0001867951506098684,
+      "core_bins_at_resolution_32": [
+        7,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31
+      ],
+      "core_coverage": {
+        "escape_count": 0.9712550363822238,
+        "escape_energy_keV": 0.9958180373457439
+      },
+      "integrated_count_forecasts": {
+        "0.05": {
+          "integrated_count_forecast_n": 786948,
+          "warm_wall_s": 81.612642253134,
+          "minimum_conservative_core_occupancy_at_n": 7.476006,
+          "minimum_core_occupancy_upper_bound_at_n": 38.166978
+        },
+        "0.02": {
+          "integrated_count_forecast_n": 4918425,
+          "warm_wall_s": 510.0790140820875,
+          "minimum_conservative_core_occupancy_at_n": 46.7250375,
+          "minimum_core_occupancy_upper_bound_at_n": 238.5436125
+        }
+      },
+      "separate_joint_precision_forecast": {
+        "status": "over-budget",
+        "n": 834511848,
+        "seconds_per_repeat": 86545.38407471108,
+        "binding": "spectrum"
+      }
+    }
+  },
+  "candidates": [
+    {
+      "id": "spectral-v1-silicon-30kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-30kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-50kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-50kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-100kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-100kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-300kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "FP64 C/D refinement evidence at 1 keV; the same-scene 10 keV overlap and independent suitability batches are missing.",
+      "evidence_sha256": [
+        "304dedabd6d5b3447b75bb6f7a53c80fc34f2af5de9cb273cf92b75fedc888fd"
+      ]
+    },
+    {
+      "id": "spectral-v1-silicon-300kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-1000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-1000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-3000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-3000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-5000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-5000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-10000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Gated 10 MeV candidate awaiting relativistic C/D qualification and a matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-10000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Gated 10 MeV deep-Si width and cone screen; the thinner relativistic C/D qualification is pending.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-30kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-30kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Deep absorption-heavy W width and cone screens remain unmeasured, as does matched C/D suitability.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-50kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-50kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-100kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-100kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-300kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "FP64 C/D refinement evidence at 10 keV; the same-scene 1 keV overlap and independent suitability batches are missing.",
+      "evidence_sha256": [
+        "2707016b225ca8b0d830136bb01fb815cccd9e2c8efeb82df02afdeb1fee1b25"
+      ]
+    },
+    {
+      "id": "spectral-v1-tungsten-300kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Geant4 1 keV SS runtime and variance pilots cover this request; matched PyRITE qualification and suitability evidence are missing.",
+      "evidence_sha256": [
+        "09d27ac4fc6505b3b2a2f9e11fd3248dc0a85ac0651bfdaa13c1453e3611e28d",
+        "c4f143060dfc23844875f97dcbb7cd3460d04431db429e26604521abff1aa848"
+      ]
+    },
+    {
+      "id": "spectral-v1-tungsten-1000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-1000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-3000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-3000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-5000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-5000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-10000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Gated 10 MeV candidate awaiting relativistic C/D qualification and a matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-10000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Gated 10 MeV candidate awaiting relativistic C/D qualification and a matched suitability pilot.",
+      "evidence_sha256": []
+    }
+  ]
+}

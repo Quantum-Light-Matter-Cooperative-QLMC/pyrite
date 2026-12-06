@@ -130,6 +130,29 @@ def test_pilot_amendment_preserves_candidate_ids(contract):
         validate_spectral_amendment(contract, amendment)
 
 
+def test_recorded_pilot_amendment_pins_evidence_to_frozen_candidates(contract):
+    amendment = json.loads(
+        (MANIFEST.parent / "forward-spectral-pilot-amendment-v1.json").read_text()
+    )
+    validate_spectral_amendment(contract, amendment)
+    assert amendment["suitability"] == contract["pilot"]["suitability"]
+    assert amendment["status"] == "provisional"
+    assert amendment["submission_ready"] is False
+    evidence_by_digest = {
+        canonical_json_digest(record): record["case"] for record in amendment["evidence"].values()
+    }
+    assert [row["id"] for row in amendment["candidates"]] == [
+        case["id"] for case in contract["cases"]
+    ]
+    for row in amendment["candidates"]:
+        assert row["disposition"] == "unresolved"
+        for digest in row.get("evidence_sha256", []):
+            assert evidence_by_digest[digest] == row["id"]
+    assert {
+        digest for row in amendment["candidates"] for digest in row.get("evidence_sha256", [])
+    } == evidence_by_digest.keys()
+
+
 def test_hemisphere_and_weighted_pairing_use_the_same_photon_energies(contract):
     creation = resolve_spectral_request(contract, SI, "C", "mixed-msc", half_angle_deg=90)
     escape = resolve_spectral_request(contract, SI, "D", "mixed-msc", half_angle_deg=90)
