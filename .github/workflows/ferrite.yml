@@ -78,6 +78,14 @@ jobs:
           "$RUNNER_TEMP/ferrite-installer/bin/python" -m pip --isolated install \
             --no-deps --no-index --target "$RUNNER_TEMP/ferrite-site" "$wheel_dir"/*.whl
 
+      - name: Test installed Ferrite Debye parity
+        env:
+          PYRITE_TEST_FERRITE_DEBYE_SITE: ${{ runner.temp }}/ferrite-site
+        run: |
+          PYTHONPATH="$PYRITE_TEST_FERRITE_DEBYE_SITE" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/materials/test_ferrite_debye.py tests/materials/test_channeling_thermal.py
+
       - name: Require the installed native extension
         run: |
           PYTHONPATH="$RUNNER_TEMP/ferrite-site" PYRITE_FERRITE_CXR=1 PYRITE_FERRITE_RNG=1 \

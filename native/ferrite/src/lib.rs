@@ -16,6 +16,7 @@ mod line_interp;
 mod peak_kernel;
 mod peaks;
 mod rng;
+mod thermal;
 mod transport;
 
 mod prism_exit;
@@ -63,5 +64,7 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
         formation::spectrum_host_formation_factor,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(thermal::materials_debye_integral, module)?)?;
+    module.add_function(wrap_pyfunction!(thermal::materials_debye_b_factor, module)?)?;
     Ok(())
 }
