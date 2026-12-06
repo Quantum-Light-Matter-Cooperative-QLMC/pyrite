@@ -56,7 +56,7 @@ STAGES = {
         "block_n_dot_g": "reflection recoil kinematics",
         "_cxr_kin_core": "reflection recoil kinematics",
         "_in_medium_kinematics": "Snell solve and interpolation",
-        "_interp_gather_cxr_tables": "coupling and attenuation gathers",
+        "_gather_line_tables": "coupling and attenuation gathers",
         "block_slope_keep": "recoil slope and selection",
         "escape_mu_tables": "attenuation table setup",
         "compact_block": "compaction and selection",

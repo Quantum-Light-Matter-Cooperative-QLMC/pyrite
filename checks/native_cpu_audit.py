@@ -185,7 +185,7 @@ def coherent_case(energy_keV, thickness_ang, histories, cxr_nodes=400):
     return dataclasses.replace(case, E_cut_lines_keV=5.0, E_cut_brem_keV=5.0, seed=1432)
 
 
-def case_workload(name):
+def case_workload(name, *, record_selection=False):
     from pyrite.montecarlo.runner import run_case
     from pyrite.montecarlo.runner.case_tables import case_table_markers
 
@@ -245,6 +245,7 @@ def case_workload(name):
         arrays = {k: digest(v) for k, v in out.items() if isinstance(v, np.ndarray)}
         return {
             "arrays": arrays,
+            **({"selection": out["reflection_selection"]} if record_selection else {}),
             "phases": {k: v for k, v in out.items() if k.startswith("_t_")},
             "n_segments": out.get("n_segments"),
             "fallbacks": {k: v for k, v in out.items() if "fallback" in k},
@@ -257,7 +258,7 @@ def case_workload(name):
     }
 
 
-def photon_case_workload():
+def photon_case_workload(*, record_selection=False):
     import pyrite as pr
     from pyrite import api
     from pyrite.config import FixedSampling
@@ -295,6 +296,7 @@ def photon_case_workload():
         arrays = {k: digest(v) for k, v in out.items() if isinstance(v, np.ndarray)}
         return {
             "arrays": arrays,
+            **({"selection": out["reflection_selection"]} if record_selection else {}),
             "phases": {k: v for k, v in out.items() if k.startswith("_t_")},
             "fallbacks": {k: v for k, v in out.items() if "fallback" in k},
         }
