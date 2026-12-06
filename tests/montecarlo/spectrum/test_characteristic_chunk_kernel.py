@@ -36,9 +36,9 @@ def _segments(seed=1455, n=6_000):
     }
 
 
-def _scoring_inputs(element, layers=LAYERS, weighted=False):
+def _scoring_inputs(element, layers=LAYERS, weighted=False, n=6_000):
     """The grouped scorer's arguments for one emitting element."""
-    segments = _segments()
+    segments = _segments(n=n)
     index = xp.arange(segments["L_ang"].size)
     n_hat = np.array([0.3, 0.0, -0.95])
     n_hat /= np.linalg.norm(n_hat)
@@ -275,3 +275,60 @@ def test_device_kernel_matches_grouped_chain_and_twin(monkeypatch, element, weig
     np.testing.assert_allclose(kernel, _twin(inputs, 997), rtol=RTOL, atol=0.0)
     # No atomics: a rerun is bitwise identical.
     np.testing.assert_array_equal(_grouped(inputs, 997), kernel)
+
+
+@pytest.mark.parametrize(
+    ("element", "chunk", "rows", "expected"),
+    [
+        ("Au", 65_536, 65_536, True),
+        ("W", 65_536, 65_536, True),
+        ("W", 65_535, 65_536, False),
+        ("W", 65_536, 65_535, False),
+        ("Si", 65_536, 65_536, False),
+    ],
+)
+def test_default_band_scope(monkeypatch, element, chunk, rows, expected):
+    monkeypatch.delenv(fused.KERNEL_ENV, raising=False)
+    assert fused.band_selected(element, chunk, rows) is expected
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(not ON_DEVICE, reason="needs a CuPy device")
+def test_default_gpu_band_matches_grouped_primary_yields(monkeypatch):
+    chunk = fused.FUSED_MIN_CHUNK_ROWS
+    inputs = _scoring_inputs("W", weighted=True, n=chunk + 4)
+    n_rows = int(inputs["seg_E"].size)
+    ids = xp.arange(n_rows) % 31
+    mass = xp.linspace(0.0, 1.0, inputs["response"].shape[1])
+    scorer = fused.band_yields
+    outcomes = []
+
+    def track(*args, **kwargs):
+        result = scorer(*args, **kwargs)
+        outcomes.append(result is not None)
+        return result
+
+    def score():
+        totals = xp.zeros(32, dtype=xp.float64)
+        characteristic._accumulate_line_yields(
+            **inputs, chunk=chunk, history_band=(ids, mass, totals)
+        )
+        return characteristic._to_cpu(totals)
+
+    monkeypatch.setattr(fused, "band_yields", track)
+    monkeypatch.setenv(fused.KERNEL_ENV, "grouped")
+    reference = score()
+    assert not outcomes
+    monkeypatch.delenv(fused.KERNEL_ENV)
+    actual = score()
+    np.testing.assert_array_equal(score(), actual)
+    assert outcomes == [True, True]
+    assert np.all(reference[:-1] > 0) and reference[-1] == 0.0
+    np.testing.assert_allclose(actual, reference, rtol=RTOL, atol=0.0)
+
+    def allocation_failure(*args, **kwargs):
+        raise xp.cuda.memory.OutOfMemoryError(1, 2, 3)
+
+    monkeypatch.setattr(fused, "ordered_bincount", allocation_failure)
+    np.testing.assert_array_equal(score(), reference)
+    assert outcomes[-1] is False
