@@ -167,6 +167,13 @@ jobs:
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/coherent/test_ferrite_formation.py
 
+      - name: Test installed Ferrite cutoff bounds against compiled Numba
+        env:
+          PYRITE_TEST_FERRITE_CUTOFF_SITE: ${{ runner.temp }}/ferrite-site
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+          NUMBA_DISABLE_JIT: "0"
+        run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/transport/test_ferrite_cutoff_bound.py
+
       - name: Test CXR, RNG and transport kernel parity
         run: |
           PYTHONPATH="$RUNNER_TEMP/ferrite-site" \

@@ -9,6 +9,7 @@ mod si_sensor;
 use pyo3::prelude::*;
 mod arrays;
 mod attenuation;
+mod cutoff_bound;
 mod detector_gaussian;
 mod elsepa;
 mod formation;
@@ -53,6 +54,7 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     peaks::register(module)?;
+    cutoff_bound::register(module)?;
     module.add_function(wrap_pyfunction!(
         continuum_grid::continuum_geometric_nodes,
         module
