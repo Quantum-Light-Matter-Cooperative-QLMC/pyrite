@@ -88,8 +88,9 @@ jobs:
           "$RUNNER_TEMP/ferrite-installer/bin/python" -m pip --isolated install \
             --no-deps --no-index --target "$RUNNER_TEMP/ferrite-site" "$wheel_dir"/*.whl
 
-      - name: Fetch the pinned EPDL attenuation table
-        run: pixi run --locked -e "$FERRITE_TEST_ENV" pyrite tables fetch epdl
+      - uses: ./.github/actions/fetch-tables
+        with:
+          environment: ${{ matrix.environment }}
 
       - name: Test installed Ferrite segment transmission and CPU CXR scoring parity
         env:
@@ -273,11 +274,6 @@ jobs:
           PYTHONPATH="$RUNNER_TEMP/ferrite-site" PYRITE_TEST_FERRITE_BIN_MEAN=1 NUMBA_NUM_THREADS=1 \
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/spectrum/test_native_cxr_bin_mean_parity.py
-
-      - uses: ./.github/actions/fetch-tables
-        if: runner.os == 'Linux' || inputs.qualify_cxr
-        with:
-          environment: ${{ matrix.environment }}
 
       - name: Test deterministic replay through the Linux shell cascade
         if: runner.os == 'Linux'
