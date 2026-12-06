@@ -237,3 +237,122 @@ def test_thick_absorbing_grazing_laue_stays_finite():
     E = E_B + np.linspace(-5.0, 5.0, 11)
     got = db.laue_diffracted_intensity(E, n, G, S_HAT, 3e-6, complex(-2e-5, 2e-5), [1e5, 1e6, 1e7])
     assert np.all(np.isfinite(got)) and np.all(got >= 0.0)
+
+
+def test_laue_default_and_gpu_skip_ferrite(monkeypatch):
+    from types import SimpleNamespace
+
+    def unexpected(**_):
+        pytest.fail("Laue modes attempted to load Ferrite")
+
+    monkeypatch.setattr(db, "load_native_cpu", unexpected)
+    monkeypatch.delenv("PYRITE_FERRITE_LAUE_MODES", raising=False)
+    args = (E_B, N_HAT, G, S_HAT, 3e-5, -2e-5 + 4e-7j, [0.0, 10.0])
+    expected = db.laue_mode_intensities(*args, cross=True)
+    monkeypatch.setenv("PYRITE_FERRITE_LAUE_MODES", "1")
+    monkeypatch.setattr(db, "BACKEND", SimpleNamespace(name="cuda"))
+    np.testing.assert_array_equal(db.laue_mode_intensities(*args, cross=True), expected)
+
+
+@pytest.fixture
+def ferrite_laue(monkeypatch):
+    required = db.env_value("PYRITE_FERRITE_LAUE_MODES") == "1"
+    if required:
+        import _pyrite_ferrite as native
+    else:
+        native = pytest.importorskip("_pyrite_ferrite")
+        if not hasattr(native, "spectrum_host_laue_modes"):
+            pytest.skip("wheel predates Ferrite Laue modes")
+    calls = []
+    binding = native.spectrum_host_laue_modes
+
+    def spy(depth, terms, transmitted, cross):
+        result = binding(depth, terms, transmitted, cross)
+        calls.append((transmitted, cross, result is not None))
+        return result
+
+    monkeypatch.setattr(native, "spectrum_host_laue_modes", spy)
+    return calls
+
+
+@pytest.mark.parametrize("shape", [(3, 4), (8, 300), (64, 301), (1, 20001), (4, 0), (0, 7)])
+@pytest.mark.parametrize("cross", [False, True])
+def test_ferrite_laue_grid_matches_numpy(monkeypatch, ferrite_laue, shape, cross):
+    n_depth, n_energy = shape
+    energy = E_B + np.linspace(-40.0, 40.0, n_energy)
+    if n_depth == 1:
+        depth = np.array([5000.0])
+    elif n_depth:
+        depth = np.r_[0.0, 1e-3, np.geomspace(1.0, 2e5, n_depth - 2)]
+    else:
+        depth = np.empty(0)
+    args = (energy, N_HAT, G, S_HAT, 3e-5, -2e-5 + 4e-7j, depth)
+    monkeypatch.setenv("PYRITE_FERRITE_LAUE_MODES", "0")
+    want = db.laue_mode_intensities(*args, cross=cross)
+    monkeypatch.setenv("PYRITE_FERRITE_LAUE_MODES", "1")
+    got = db.laue_mode_intensities(*args, cross=cross)
+    assert ferrite_laue == [(True, cross, True)]
+    assert len(got) == len(want)
+    for actual, expected in zip(got, want, strict=True):
+        assert actual.shape == expected.shape == shape
+        assert actual.dtype == expected.dtype
+        # Libm and complex division round differently. The absolute floor
+        # covers cancellation around zeros on these unit-amplitude grids.
+        np.testing.assert_allclose(actual, expected, rtol=5e-13, atol=5e-15)
+    if n_depth > 1:
+        np.testing.assert_array_equal(got[0][0], 1.0)
+        for grid in got[1:]:
+            np.testing.assert_array_equal(grid[0], 0.0)
+
+    d2 = db.laue_diffracted_intensity(*args)
+    assert ferrite_laue[-1] == (False, False, True)
+    assert d2.tobytes() == got[1].tobytes()
+
+
+def test_ferrite_laue_zero_coupling(monkeypatch, ferrite_laue):
+    monkeypatch.setenv("PYRITE_FERRITE_LAUE_MODES", "1")
+    t2, d2, x = db.laue_mode_intensities(E_B, N_HAT, G, S_HAT, 0.0, 0.0, [0.0, 100.0], cross=True)
+    assert ferrite_laue == [(True, True, True)]
+    np.testing.assert_allclose(t2, 1.0, rtol=0, atol=5e-15)
+    np.testing.assert_array_equal(d2, 0.0)
+    np.testing.assert_array_equal(x, 0.0)
+
+
+def test_ferrite_laue_unmodeled_grid_keeps_numpy(monkeypatch, ferrite_laue):
+    args = (E_B, N_HAT, G, S_HAT, 3e-5, -2e-5 - 1e-4j, [0.0, 2e8])
+    with np.errstate(over="ignore", invalid="ignore"):
+        monkeypatch.setenv("PYRITE_FERRITE_LAUE_MODES", "0")
+        want = db.laue_mode_intensities(*args, cross=True)
+        monkeypatch.setenv("PYRITE_FERRITE_LAUE_MODES", "1")
+        got = db.laue_mode_intensities(*args, cross=True)
+    assert ferrite_laue == [(True, True, False)]
+    for actual, expected in zip(got, want, strict=True):
+        assert actual.tobytes() == expected.tobytes()
+
+
+def test_ferrite_laue_kossel_caller(monkeypatch, ferrite_laue):
+    from pyrite.montecarlo.spectrum.diffracted_characteristic import kossel_term
+
+    edges = np.linspace(0.0, 20000.0, 65)
+    weights = np.linspace(1.0, 0.0, 64)
+    weights /= weights.sum()
+    energy = E_B + np.linspace(-5.0, 5.0, 301)
+    args = (weights, edges, N_HAT, G, S_HAT, energy, 3e-5, -2e-5 + 4e-7j)
+    phase = np.exp(0.8j)
+    monkeypatch.setenv("PYRITE_FERRITE_LAUE_MODES", "0")
+    want = kossel_term(*args, phase=phase)
+    without_cross = kossel_term(*args)
+    monkeypatch.setenv("PYRITE_FERRITE_LAUE_MODES", "1")
+    got = kossel_term(*args, phase=phase)
+    assert ferrite_laue == [(True, True, True)]
+    assert np.max(np.abs(want - without_cross)) > 1e-3
+    np.testing.assert_allclose(got, want, rtol=5e-13, atol=5e-15)
+
+
+def test_ferrite_laue_binding_rejects_invalid_layout(ferrite_laue):
+    import _pyrite_ferrite as native
+
+    with pytest.raises(ValueError, match="terms must have shape"):
+        native.spectrum_host_laue_modes(np.ones(3), np.zeros((2, 3, 4), complex), True, True)
+    with pytest.raises(ValueError, match="depth must be C-contiguous"):
+        native.spectrum_host_laue_modes(np.ones(6)[::2], np.zeros((2, 3, 5), complex), True, True)

@@ -23,6 +23,7 @@ mod grid_diagnostics;
 mod groove;
 mod grouped_formation;
 mod lattice_share;
+mod laue_modes;
 mod line_interp;
 mod line_recoil;
 mod mixed_elastic;
@@ -53,6 +54,10 @@ fn abi_version() -> u32 {
 #[pymodule(gil_used = true)]
 fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(abi_version, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        laue_modes::spectrum_host_laue_modes,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(brem_cpu_fused::brem_accumulate, module)?)?;
     module.add_function(wrap_pyfunction!(
         detector_gaussian::detector_gaussian_filter,

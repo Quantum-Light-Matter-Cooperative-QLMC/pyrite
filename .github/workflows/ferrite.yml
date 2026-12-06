@@ -82,7 +82,9 @@ jobs:
             tests/montecarlo/spectrum/test_node_support_window.py \
             tests/montecarlo/transport/test_photon_navigation.py \
             tests/montecarlo/transport/test_ferrite_photon_navigation.py \
-            tests/montecarlo/brem/test_bremslib_reduced_energy.py
+            tests/montecarlo/brem/test_bremslib_reduced_energy.py \
+            tests/montecarlo/spectrum/test_diffracted_brem.py \
+            tests/montecarlo/spectrum/test_diffracted_characteristic.py
 
       - name: Test grouped CXR formation without the optional wheel
         env:
@@ -390,6 +392,17 @@ jobs:
           pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/spectrum/test_ferrite_fourier_node_sums.py \
             tests/montecarlo/spectrum/test_fourier_host.py
+
+      - name: Test forced native Laue modes
+        env:
+          PYRITE_FERRITE_LAUE_MODES: '1'
+          PYRITE_MC_BACKEND: cpu
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+          OPENBLAS_NUM_THREADS: '1'
+        run: |
+          pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/montecarlo/spectrum/test_diffracted_brem.py \
+            tests/montecarlo/spectrum/test_diffracted_characteristic.py
 
       - name: Compare whole Cu 30 keV cases
         if: inputs.qualify_cxr
