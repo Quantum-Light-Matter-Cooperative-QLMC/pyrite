@@ -1,0 +1,8 @@
+[package]
+name = "ferrite-quantum"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+faer = { version = "0.24.4", default-features = false, features = ["std"] }
