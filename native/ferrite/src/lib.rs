@@ -1,5 +1,14 @@
 //! Private PyRITE CPU extension. The binding approach comes from Ferrite
 //! commit 061da137324ce077e2d108e1075ac501777c3e58 (crates/pyrite-py/src/lib.rs).
+//!
+//! Detached kernels must own their input data or use storage whose lifetime and
+//! immutability are enforced for the duration of the call. NumPy read-only
+//! borrows alone do not qualify.
+//!
+//! Any imported Rayon helper must run width-one work inline with serial
+//! iterators. This lets independent outer workers use their own CPU allocation
+//! without funneling through the archive's cached single-worker pool. Verify
+//! concurrent progress at the adopting call site.
 
 mod bin_mean;
 mod continuum_grid;

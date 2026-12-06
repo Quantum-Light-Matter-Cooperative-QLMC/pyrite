@@ -1,5 +1,10 @@
 //! Energy-grid diagnostics from Ferrite 061da137324ce077e2d108e1075ac501777c3e58.
 //! Sources: crates/pyrite-core/src/energy_grid.rs and crates/pyrite-py/src/grids.rs.
+//!
+//! Validate the NumPy layout while attached. Snapshot inputs before detaching:
+//! a NumPy read-only borrow does not prevent writes through a Python alias.
+//! Detached kernels use only Rust-owned buffers and scalars. Callers must
+//! synchronize any native writers with the input copy.
 
 use std::borrow::Cow;
 
@@ -24,11 +29,9 @@ fn midpoint_cells(nodes: &[f64]) -> Result<Vec<f64>, &'static str> {
     Ok(edges)
 }
 
-fn cells(nodes: &[f64], bin_mean: bool) -> PyResult<Cow<'_, [f64]>> {
+fn cells(nodes: &[f64], bin_mean: bool) -> Result<Cow<'_, [f64]>, &'static str> {
     if bin_mean {
-        return midpoint_cells(nodes)
-            .map(Cow::Owned)
-            .map_err(PyValueError::new_err);
+        return midpoint_cells(nodes).map(Cow::Owned);
     }
     Ok(Cow::Borrowed(nodes))
 }
@@ -76,11 +79,9 @@ struct CellMasses<'a> {
 }
 
 impl<'a> CellMasses<'a> {
-    fn new(coords: &'a [f64], density: &'a [f64], bin_mean: bool) -> PyResult<Self> {
+    fn new(coords: &'a [f64], density: &'a [f64], bin_mean: bool) -> Result<Self, &'static str> {
         if coords.is_empty() || coords.len() - usize::from(bin_mean) != density.len() {
-            return Err(PyValueError::new_err(
-                "coordinates and density must describe the same cells",
-            ));
+            return Err("coordinates and density must describe the same cells");
         }
         Ok(Self {
             coords,
@@ -189,9 +190,9 @@ fn grid_midpoint_cells<'py>(
     py: Python<'py>,
     nodes: PyReadonlyArray1<'py, f64>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
-    let nodes = contiguous("nodes", &nodes)?;
+    let nodes = contiguous("nodes", &nodes)?.to_vec();
     let edges = py
-        .detach(|| midpoint_cells(nodes))
+        .detach(move || midpoint_cells(&nodes))
         .map_err(PyValueError::new_err)?;
     Ok(edges.into_pyarray(py))
 }
@@ -206,7 +207,8 @@ fn grid_yield_and_centroid(
     let nodes = contiguous("nodes", &nodes)?;
     let density = contiguous("density", &density)?;
     require_matching(nodes, density)?;
-    Ok(py.detach(|| moments(nodes, density, positive_only)))
+    let (nodes, density) = (nodes.to_vec(), density.to_vec());
+    Ok(py.detach(move || moments(&nodes, &density, positive_only)))
 }
 
 #[pyfunction]
@@ -220,10 +222,13 @@ fn grid_bin_masses<'py>(
     let nodes = contiguous("nodes", &nodes)?;
     let density = contiguous("density", &density)?;
     let edges = contiguous("edges", &edges)?;
-    let masses = py.detach(|| {
-        let coords = cells(nodes, bin_mean)?;
-        Ok::<_, PyErr>(CellMasses::new(&coords, density, bin_mean)?.bin_masses(edges))
-    })?;
+    let (nodes, density, edges) = (nodes.to_vec(), density.to_vec(), edges.to_vec());
+    let masses = py
+        .detach(move || -> Result<_, &'static str> {
+            let coords = cells(&nodes, bin_mean)?;
+            Ok(CellMasses::new(&coords, &density, bin_mean)?.bin_masses(&edges))
+        })
+        .map_err(PyValueError::new_err)?;
     Ok(masses.into_pyarray(py))
 }
 
@@ -236,7 +241,8 @@ fn grid_histogram_deviation(
     let reference = contiguous("reference", &reference)?;
     let candidate = contiguous("candidate", &candidate)?;
     require_matching(reference, candidate)?;
-    Ok(py.detach(|| deviations(reference, candidate)))
+    let (reference, candidate) = (reference.to_vec(), candidate.to_vec());
+    Ok(py.detach(move || deviations(&reference, &candidate)))
 }
 
 #[pyfunction]
@@ -254,12 +260,19 @@ fn grid_intrinsic_deviation(
     let candidate_cells = contiguous("candidate cells", &candidate_cells)?;
     let candidate = contiguous("candidate density", &candidate)?;
     let edges = contiguous("diagnostic edges", &edges)?;
-    py.detach(|| {
-        let ref_coords = cells(reference_nodes, bin_mean)?;
-        let ref_cells = CellMasses::new(&ref_coords, reference, bin_mean)?;
-        let cand_cells = CellMasses::new(candidate_cells, candidate, bin_mean)?;
-        let ref_masses = ref_cells.bin_masses(edges);
-        let cand_masses = cand_cells.bin_masses(edges);
+    let (reference_nodes, reference, candidate_cells, candidate, edges) = (
+        reference_nodes.to_vec(),
+        reference.to_vec(),
+        candidate_cells.to_vec(),
+        candidate.to_vec(),
+        edges.to_vec(),
+    );
+    py.detach(move || -> Result<_, &'static str> {
+        let ref_coords = cells(&reference_nodes, bin_mean)?;
+        let ref_cells = CellMasses::new(&ref_coords, &reference, bin_mean)?;
+        let cand_cells = CellMasses::new(&candidate_cells, &candidate, bin_mean)?;
+        let ref_masses = ref_cells.bin_masses(&edges);
+        let cand_masses = cand_cells.bin_masses(&edges);
         let (l1, worst) = deviations(&ref_masses, &cand_masses);
         let total = pairwise_sum(&ref_masses);
         let bound = if total > 0.0 {
@@ -277,6 +290,7 @@ fn grid_intrinsic_deviation(
         };
         Ok((l1, worst, bound))
     })
+    .map_err(PyValueError::new_err)
 }
 
 pub(crate) fn register(module: &Bound<'_, PyModule>) -> PyResult<()> {
