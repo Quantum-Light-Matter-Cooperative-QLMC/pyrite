@@ -244,6 +244,15 @@ def _spectrum_totals(output):
     }
 
 
+def _spectrum_bins(output):
+    import numpy as np
+
+    return {
+        key: np.asarray(output[key], dtype=np.float64).tolist()
+        for key in ("spec", "brem_wide", "spec_characteristic")
+    }
+
+
 def _observe_payloads(scope, digests, route):
     from pyrite.montecarlo.runner import _thread_pipeline, scheduling
 
@@ -274,6 +283,7 @@ def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False):
     outcomes = []
     payload_digests = []
     spectrum_totals = []
+    spectrum_bins = []
     timings = []
     publications = []
     delivered = []
@@ -298,6 +308,8 @@ def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False):
             outcomes.append(_digest(output))
             if args.production_screen:
                 spectrum_totals.append(_spectrum_totals(output))
+            if args.production_screen and arm == "verify":
+                spectrum_bins.append(_spectrum_bins(output))
 
     options = dict(
         workers=args.workers,
@@ -422,6 +434,7 @@ def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False):
         digests=outcomes,
         payload_digests=payload_digests,
         spectrum_totals=spectrum_totals,
+        spectrum_bins=spectrum_bins,
         timings=timings,
     )
     if trace is not None:
@@ -444,6 +457,7 @@ def _contrast(cases, args, cp, record):
         stream_blocks = block_transport._stream_electron_blocks
         outcomes = []
         spectrum_totals = []
+        spectrum_bins = []
         remaining_blocks = []
         original = stream_overlap.stream_overlapped
 
@@ -491,6 +505,7 @@ def _contrast(cases, args, cp, record):
                     outcomes.append(int(output["n_segments"]))
                     if verify:
                         spectrum_totals.append(_spectrum_totals(output))
+                        spectrum_bins.append(_spectrum_bins(output))
             cp.cuda.Device().synchronize()
             if enabled and remaining_blocks != [0] * len(cases):
                 raise RuntimeError(f"GPU overlap did not cover all cases: {remaining_blocks}")
@@ -507,6 +522,7 @@ def _contrast(cases, args, cp, record):
             "phase_ns": dict(phase_ns),
             "profile": profile,
             "spectrum_totals": spectrum_totals,
+            "spectrum_bins": spectrum_bins,
         }
 
     streamed_arms = (
@@ -701,6 +717,135 @@ def _production_refusals(cases, args, cp, record):
         raise RuntimeError("same-process retry after a drained refusal failed")
 
 
+def _production_replay(cases, args, record):
+    """Exercise the real sweep, publication and restart paths at width six."""
+    from dataclasses import replace
+
+    from pyrite.checkpoints.persistence import load_checkpoint
+    from pyrite.montecarlo import runner
+    from pyrite.montecarlo.runner import _thread_pipeline
+    from pyrite.runs.run import run_sweep
+
+    cases = [replace(case, name=f"gpu-feed-{case['seed']:03d}") for case in cases]
+    original_admit = _thread_pipeline.admit_cuda_thread_pipeline
+    original_ledger = _thread_pipeline._pipeline_host_ledger
+    original_score = runner._spectrum_case
+
+    def admit(work, workers, *, engine, should_stop=None):
+        if workers != 6:
+            raise RuntimeError(f"replay probe expected width six, got {workers}")
+        plan = original_admit(work, 4, engine=engine, should_stop=should_stop)
+        with _thread_pipeline.exclusive_runner_scope():
+            _thread_pipeline.validate_thread_runtime(workers)
+        return plan | dict(
+            effective_workers=workers, transport_prefetch_depth=1 if should_stop else workers + 2
+        )
+
+    def run(label, directory, expected, *, fault=None):
+        published, reports, dispatch, ledgers, injected = [], [], [], [], []
+
+        def observe_ledger(**kwargs):
+            ledger = original_ledger(**kwargs)
+            ledgers.append(ledger)
+            return ledger
+
+        def observe_case(case):
+            published.append(case["seed"])
+            if fault is KeyboardInterrupt and len(published) == 2:
+                raise KeyboardInterrupt("injected after storing the second case")
+
+        def score(case, *values, **options):
+            if fault is MemoryError and case["seed"] == 2:
+                injected.append(case["seed"])
+                raise MemoryError("injected scoring allocation failure")
+            return original_score(case, *values, **options)
+
+        error = None
+        start = perf_counter_ns()
+        with (
+            patch.object(_thread_pipeline, "_pipeline_host_ledger", observe_ledger),
+            patch.object(runner, "_spectrum_case", score),
+        ):
+            try:
+                complete = run_sweep(
+                    cases,
+                    {},
+                    checkpoint_dir=str(directory),
+                    max_workers=6,
+                    progress=False,
+                    cache_read=False,
+                    cache_write=False,
+                    gpu_transport_executor="thread",
+                    on_case=observe_case,
+                    on_runtime=reports.append,
+                    _on_sweep_dispatch=dispatch.append,
+                )
+            except (KeyboardInterrupt, MemoryError) as exc:
+                error = f"{type(exc).__name__}: {exc}"
+                if type(exc) is not fault:
+                    raise
+            else:
+                if fault is not None or not complete:
+                    raise RuntimeError(f"{label} completed={complete}, expected fault={fault}")
+
+        stored = load_checkpoint(cases[0]["crystal"], str(directory))
+        digests = {
+            case["seed"]: _digest(
+                {
+                    key: value
+                    for key, value in stored[case["name"]][case["E0_keV"]].items()
+                    if key != "case"
+                }
+            )
+            for case in cases
+            if case["name"] in stored
+        }
+        snapshots = [ledger.snapshot() for ledger in ledgers]
+        record(
+            dict(
+                arm=label,
+                cold=False,
+                wall_ns=perf_counter_ns() - start,
+                delivered=published,
+                error=error,
+                reports=reports,
+                dispatch=dispatch,
+                reservations=snapshots,
+                stored_digests=digests,
+                injected_scoring_failures=injected,
+            )
+        )
+        if published != expected or not snapshots:
+            raise RuntimeError(f"{label} published {published}, expected {expected}")
+        if any(not snap.closed or snap.claimed_bytes or snap.reserved_bytes for snap in snapshots):
+            raise RuntimeError(f"{label} left a reservation outstanding")
+        if fault is MemoryError and injected != [2]:
+            raise RuntimeError(f"{label} retried the injected scoring failure in flight")
+        (event,) = dispatch
+        runtime = event["sweep_dispatch"]
+        if (
+            runtime["feeder"] != "thread"
+            or runtime["effective_workers"] != 6
+            or runtime["prefetch_depth"] != 8
+        ):
+            raise RuntimeError(f"{label} selected an unexpected topology: {runtime}")
+        return digests
+
+    seeds = [case["seed"] for case in cases]
+    root = args.output.with_suffix("")
+    with patch.object(_thread_pipeline, "admit_cuda_thread_pipeline", admit):
+        reference = run("uninterrupted", root / "reference", seeds)
+        for fault in (KeyboardInterrupt, MemoryError):
+            label = fault.__name__
+            directory = root / label
+            prefix = run(label, directory, seeds[:2], fault=fault)
+            if prefix != {seed: reference[seed] for seed in seeds[:2]}:
+                raise RuntimeError(f"{label} checkpoint did not contain the expected prefix")
+            resumed = run(f"{label}-resume", directory, seeds[2:])
+            if resumed != reference:
+                raise RuntimeError(f"{label} resumed checkpoint disagrees with uninterrupted run")
+
+
 def main():
     from dataclasses import asdict, is_dataclass
 
@@ -720,6 +865,7 @@ def main():
     parser.add_argument("--width-screen", action="store_true")
     parser.add_argument("--production-screen", action="store_true")
     parser.add_argument("--production-refusals", action="store_true")
+    parser.add_argument("--production-replay", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.cases < 3 or args.repeats < 1 or min(args.histories) < 1:
@@ -732,10 +878,10 @@ def main():
         args.width_screen or args.contrast_block is None or args.cases < 8 or args.repeats < 7
     ):
         parser.error("production screen requires a CUDA contrast, at least 8 cases and 7 repeats")
-    if args.production_refusals and (
+    if (args.production_refusals or args.production_replay) and (
         args.route != "process" or args.backend != "cuda" or args.contrast_block is not None
     ):
-        parser.error("production refusal checks require CUDA and no contrast block")
+        parser.error("production failure checks require CUDA and no contrast block")
     if args.contrast_block is not None and (
         args.route != "process"
         or args.backend != "cuda"
@@ -792,6 +938,9 @@ def main():
 
     if args.production_refusals:
         _production_refusals(cases, args, device.cp, record)
+        return
+    if args.production_replay:
+        _production_replay(cases, args, record)
         return
     if args.contrast_block is not None:
         _contrast(cases, args, device.cp, record)

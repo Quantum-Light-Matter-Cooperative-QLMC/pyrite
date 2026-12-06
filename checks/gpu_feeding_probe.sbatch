@@ -22,15 +22,19 @@ export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 export STREAM_GRID=final STREAM_CXR=mc MALLOC_MMAP_THRESHOLD_=16777216 PYRITE_FP64=0
 out="$HOME/runs/1694/$SLURM_JOB_ID"
 mkdir -p "$out"
-trap 'cd "$out"; find . -maxdepth 1 -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS' EXIT
+hash_scope=(-maxdepth 1)
+if [[ "$route" == qualification ]]; then
+    hash_scope=()
+fi
+trap 'cd "$out"; find . "${hash_scope[@]}" -type f ! -name SHA256SUMS -print0 | sort -z | xargs -0 -r sha256sum > SHA256SUMS' EXIT
 printf 'source=%s lock=%s catalog=%s\n' "$CODE_SHA" "$(sha256sum pixi.lock)" "$PYRITE_CATALOG"
 pixi install --locked -e "$env_name"
 pixi run --as-is -e "$env_name" pyrite tables verify > "$out/tables.txt" 2>&1
 find "$PYRITE_CATALOG" -type f -print0 | sort -z | xargs -0 -r sha256sum > "$out/catalog.sha256"
 probe_route="$route"
-if [[ "$route" == contrast || "$route" == width || "$route" == production || "$route" == refusals ]]; then
-    probe_route=process
-fi
+case "$route" in
+    contrast|width|production|refusals|qualification) probe_route=process ;;
+esac
 probe=(pixi run --as-is -e "$env_name" python -m checks.gpu_feeding_probe "$probe_route" --backend "$backend")
 run() {
     local tag="$1"
@@ -41,7 +45,7 @@ run() {
     cat "$out/$tag.log"
 }
 
-if [[ "$route" == width || "$route" == production || "$route" == refusals ]]; then
+if [[ "$route" == width || "$route" == production || "$route" == refusals || "$route" == qualification ]]; then
     lscpu > "$out/lscpu.txt"
     cat /proc/self/cgroup > "$out/cgroup-memory.txt"
     pixi run --as-is -e "$env_name" python -c 'from pyrite.montecarlo.transport.host_memory import _cgroup_headroom_bytes, _cgroup_limit_bytes; print("limit", _cgroup_limit_bytes(), "headroom", _cgroup_headroom_bytes())' >> "$out/cgroup-memory.txt"
@@ -54,8 +58,12 @@ if [[ "$route" == width || "$route" == production || "$route" == refusals ]]; th
         run production-40k-12 --histories 40000 --cases 12 "${screen[@]}"
         export STREAM_CXR=none
         run production-cxr-off-40k-12 --histories 40000 --cases 12 "${screen[@]}"
-    else
+    elif [[ "$route" == refusals ]]; then
         run production-refusals --histories 20000 --cases 8 --production-refusals
+    else
+        nvidia-smi -q > "$out/nvidia-smi.txt"
+        run production-replay --histories 20000 --cases 8 --production-replay
+        run production-40k-12 --histories 40000 --cases 12 --contrast-block 5000 --production-screen --repeats 7
     fi
     exit 0
 fi
