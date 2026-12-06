@@ -2,6 +2,7 @@
 
 import inspect
 from dataclasses import replace
+from threading import local
 
 import numpy as np
 import pytest
@@ -11,7 +12,7 @@ from pyrite.campaign.sweep import build_cases
 from pyrite.campaign.trajectories import simulate_trajectories as public_simulate_trajectories
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner.step_budget import retry_step_budget
-from pyrite.montecarlo.transport import TransportStepLimitError, host_pass
+from pyrite.montecarlo.transport import TransportStepLimitError, fixed_buffers, host_pass
 from pyrite.montecarlo.transport import _simulate_trajectories as simulate_trajectories
 
 
@@ -113,7 +114,8 @@ def _lockstep_si(**overrides):
 
 def _reserved_budgets(monkeypatch, first):
     """Budgets of the fixed buffers actually reserved, from a first one of ``first``."""
-    monkeypatch.setattr(host_pass, "FIXED_BUFFER_INITIAL_STEPS", first)
+    monkeypatch.setattr(fixed_buffers, "FIXED_BUFFER_INITIAL_STEPS", first)
+    monkeypatch.setattr(fixed_buffers, "_FIXED_BUFFER_HINT", local())
     budgets = []
     reserve = host_pass._row_buffers
 
@@ -126,9 +128,9 @@ def _reserved_budgets(monkeypatch, first):
 
 
 def test_default_step_limit_does_not_size_the_first_lockstep_buffers(monkeypatch):
-    budgets = _reserved_budgets(monkeypatch, host_pass.FIXED_BUFFER_INITIAL_STEPS)
+    budgets = _reserved_budgets(monkeypatch, fixed_buffers.FIXED_BUFFER_INITIAL_STEPS)
     _lockstep_si()
-    assert budgets == [host_pass.FIXED_BUFFER_INITIAL_STEPS]
+    assert budgets == [fixed_buffers.FIXED_BUFFER_INITIAL_STEPS]
 
 
 def test_lockstep_buffer_replay_is_the_run_at_the_full_limit(monkeypatch):
@@ -147,6 +149,52 @@ def test_lockstep_buffer_replay_stops_at_the_requested_limit(monkeypatch):
     with pytest.raises(TransportStepLimitError, match="max_steps=5"):
         _lockstep_si(max_steps=5)
     assert budgets == [2, 4, 5]
+
+
+def test_warm_lockstep_reuses_budget_with_bitwise_trajectories(monkeypatch):
+    def tungsten(**overrides):
+        return simulate_trajectories(
+            E0_keV=1000.0,
+            Ne=4,
+            thickness_ang=1.0e6,
+            element="W",
+            n_atoms_per_ang3=0.0631,
+            seed=1469,
+            transport_core="lockstep",
+            elastic_model="sr",
+            energy_model="midpoint",
+            radiative_model="uncoupled",
+            **overrides,
+        )
+
+    reference = tungsten(max_steps=20_000)
+    first = int(np.bincount(reference["elec_id"]).max()) // 2
+    budgets = _reserved_budgets(monkeypatch, first)
+    cold = tungsten()
+    assert budgets[0] == first and len(budgets) > 1
+    successful_budget = budgets[-1]
+    budgets.clear()
+
+    warm = tungsten()
+    assert budgets == [successful_budget]
+    for key, expected in reference.items():
+        for actual in (cold[key], warm[key]):
+            if isinstance(expected, np.ndarray):
+                assert (actual.dtype, actual.shape) == (expected.dtype, expected.shape)
+                assert actual.tobytes() == expected.tobytes(), key
+            else:
+                assert actual == expected, key
+
+    # A smaller explicit ceiling is still respected when reusing the hint.
+    budgets.clear()
+    tungsten(max_steps=20_000)
+    assert budgets == [20_000]
+
+    # The optional larger reservation is skipped when current headroom is low.
+    monkeypatch.setattr(fixed_buffers, "host_headroom_bytes", lambda: 0)
+    budgets.clear()
+    tungsten()
+    assert budgets[0] == first and budgets[-1] == successful_budget
 
 
 def test_every_default_step_limit_agrees():
