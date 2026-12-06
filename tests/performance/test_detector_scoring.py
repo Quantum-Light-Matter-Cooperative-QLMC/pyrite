@@ -412,6 +412,38 @@ def test_relative_escape_shrinks_the_photon_tile_to_fit_one_row(monkeypatch):
         np.testing.assert_allclose(scores[key], values, rtol=1e-12, atol=0)
 
 
+@pytest.mark.parametrize("workload", ["C", "D"])
+def test_relative_cone_reports_allocation_failure_with_effective_tiles(monkeypatch, workload):
+    from pyrite.montecarlo.spectrum import brem_bremslib
+    from pyrite.perf import _escape_relative
+
+    rows, kwargs = _relative_escape_rows()
+    # Force D to shrink its tile from 5 to 2 photons, then fail at allocation.
+    monkeypatch.setattr(_escape_relative, "_MAX_TILE_CELLS", 4500)
+
+    def fail_allocation(*args, **kwargs):
+        raise MemoryError("injected allocation failure")
+
+    monkeypatch.setattr(brem_bremslib, "stage_bremslib_elements", fail_allocation)
+    monkeypatch.setattr(BACKEND, "oom_exceptions", (MemoryError,))
+    tile = 5 if workload == "C" else 2
+    message = (
+        rf"{workload} electron-relative FP64 {BACKEND.name} out of memory "
+        rf"with 3 primaries, 5 bins, .*photon tile {tile}, row tile [1-9][0-9]*"
+    )
+    with pytest.raises(RuntimeError, match=message) as exc:
+        detector_scoring.replay_cone_spectrum(
+            rows,
+            **{**kwargs, "photon_tile": 5},
+            angular_order=6,
+            workload=workload,
+            survival_order=8,
+            source_angular_frame="electron-relative",
+            escape_angular_frame="electron-relative",
+        )
+    assert isinstance(exc.value.__cause__, MemoryError)
+
+
 @pytest.mark.skipif(BACKEND.name != "cuda", reason="FP64 CUDA replay parity")
 @pytest.mark.parametrize("photon_endpoint", ["shared", "row-clipped"])
 @pytest.mark.parametrize("workload", ["C", "D"])
