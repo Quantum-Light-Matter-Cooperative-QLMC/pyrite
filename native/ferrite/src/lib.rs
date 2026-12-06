@@ -20,6 +20,7 @@ mod formation;
 mod fourier_node_sums;
 mod grid_diagnostics;
 mod groove;
+mod grouped_formation;
 mod lattice_share;
 mod line_interp;
 mod line_recoil;
@@ -103,6 +104,10 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(
         continuum_grid::continuum_geometric_nodes,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        grouped_formation::spectrum_grouped_formation_reduce,
         module
     )?)?;
     continuum_refinement::register(module)?;
