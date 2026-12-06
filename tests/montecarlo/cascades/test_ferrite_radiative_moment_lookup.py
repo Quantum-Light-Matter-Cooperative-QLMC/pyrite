@@ -33,10 +33,11 @@ def backend(monkeypatch, request):
         if kernel is None and not site:
             pytest.skip("installed wheel lacks the radiative-moment batch kernel")
         assert isbuiltin(kernel)
-        assert isinstance(native.__spec__.loader, ExtensionFileLoader)
+        compiled = import_module(kernel.__module__)
+        assert isinstance(compiled.__spec__.loader, ExtensionFileLoader)
         if site:
             assert not config.DISABLE_JIT
-            assert Path(native.__file__).resolve().is_relative_to(Path(site).resolve())
+            assert Path(compiled.__file__).resolve().is_relative_to(Path(site).resolve())
 
         def forbid_fallback(*_args):
             pytest.fail("forced Ferrite dispatch used the Numba fallback")
