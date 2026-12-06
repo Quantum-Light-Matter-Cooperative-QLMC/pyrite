@@ -12,20 +12,10 @@ use numpy::{
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
+use crate::arrays::contiguous;
+
 fn invalid(message: &str) -> PyErr {
     PyValueError::new_err(message.to_owned())
-}
-
-fn contiguous<'a, T: Element, D: numpy::ndarray::Dimension>(
-    name: &str,
-    array: &'a numpy::PyReadonlyArray<'_, T, D>,
-) -> PyResult<&'a [T]> {
-    if !array.is_c_contiguous() {
-        return Err(invalid(&format!("{name} must be C-contiguous")));
-    }
-    array
-        .as_slice()
-        .map_err(|_| invalid(&format!("{name} must be C-contiguous")))
 }
 
 fn shaped<'py, T: Element>(

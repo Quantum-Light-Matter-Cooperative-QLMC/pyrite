@@ -13,6 +13,13 @@ name = "ferrite-rng"
 version = "0.1.0"
 
 [[package]]
+name = "ferrite-transport"
+version = "0.1.0"
+dependencies = [
+ "ferrite-rng",
+]
+
+[[package]]
 name = "heck"
 version = "0.5.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
@@ -184,6 +191,7 @@ name = "pyrite-ferrite"
 version = "0.1.0"
 dependencies = [
  "ferrite-rng",
+ "ferrite-transport",
  "numpy",
  "pyo3",
 ]
