@@ -493,16 +493,25 @@ def summary(args):
         if "headline" not in rec:
             continue
         fixture = rec["fixture"]["fixture"]
-        workers = rec.get("workers") or "1"
+        worker = rec.get("worker")
+        workers = int(rec.get("workers") or 1)
+        chunk = rec.get("characteristic_chunk_env") or "production"
+        job = rec.get("slurm_job") or ""
         for variant, h in rec["headline"].items():
-            key = (fixture, variant, workers)
-            nodes.setdefault(key, []).append(h["rows_per_s"])
+            if worker is not None:
+                key = (job, fixture, variant, chunk, workers)
+                rates = nodes.setdefault(key, {})
+                worker_index = int(worker)
+                if worker_index in rates or not 0 <= worker_index < workers:
+                    raise ValueError(f"invalid or duplicate worker {worker} for {key}")
+                rates[worker_index] = h["rows_per_s"]
             if rec.get("stages", {}).get(variant):
                 st = rec["stages"][variant]
                 share = {k: v / st["wall_s"] for k, v in st["seconds"].items()}
             else:
                 share = None
-            rows.append(dict(file=path, fixture=fixture, variant=variant, workers=workers,
+            rows.append(dict(file=path, fixture=fixture, variant=variant, chunk=chunk,
+                             workers=workers,
                              median_s=h["median_s"], rows_per_s=h["rows_per_s"],
                              relative_range=h["relative_range"], stage_share=share,
                              split=rec.get("split", {}).get(variant),
@@ -511,14 +520,23 @@ def summary(args):
                                                  peak_MiB=c["transient_peak_MiB"])
                                          for k, c in rec.get("candidates", {}).get(variant, {}).items()},
                              maxrss_MiB=rec.get("maxrss_MiB") or rec.get("maxrss_after_headline_MiB")))  # fmt: skip
-    node = [dict(fixture=f, variant=v, workers=w, processes=len(r), node_rows_per_s=float(sum(r)),
-                 per_worker_rows_per_s=float(np.median(r)))
-            for (f, v, w), r in sorted(nodes.items())]  # fmt: skip
+    node = []
+    for (job, fixture, variant, chunk, workers), rates in sorted(nodes.items()):
+        values = list(rates.values())
+        node.append(dict(slurm_job=job, fixture=fixture, variant=variant, chunk=chunk,
+                         workers=workers, processes=len(values),
+                         node_rows_per_s=sum(values) if len(values) == workers else None,
+                         per_worker_rows_per_s=float(np.median(values))))  # fmt: skip
     out = dict(records=rows, node_throughput=node)
     Path(args.out).write_text(json.dumps(out, indent=1, default=str) + "\n")
     for n in node:
-        print(f"{n['fixture']:>12} {n['variant']:<28} workers={n['workers']:>3} "
-              f"node {n['node_rows_per_s']:.3e} rows/s  per-worker {n['per_worker_rows_per_s']:.3e}")  # fmt: skip
+        rate = n["node_rows_per_s"]
+        throughput = f"{rate:.3e} rows/s" if rate is not None else "incomplete"
+        print(
+            f"{n['fixture']:>12} {n['variant']:<28} chunk={n['chunk']:>10} "
+            f"workers={n['processes']}/{n['workers']}  node {throughput}  "
+            f"per-worker {n['per_worker_rows_per_s']:.3e}"
+        )
 
 
 def main():
