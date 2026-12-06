@@ -6,5 +6,6 @@
 pub mod cutoff_bound;
 pub mod elsepa;
 pub mod geometry;
+pub mod photon_navigation;
 pub mod stopping;
 pub mod straggling;
