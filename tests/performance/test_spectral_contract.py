@@ -4,6 +4,7 @@ import json
 import math
 import subprocess
 import sys
+from hashlib import sha256
 from pathlib import Path
 
 import numpy as np
@@ -145,7 +146,10 @@ def test_recorded_pilot_amendment_pins_evidence_to_frozen_candidates(contract):
         case["id"] for case in contract["cases"]
     ]
     for row in amendment["candidates"]:
-        assert row["disposition"] == "unresolved"
+        expected = (
+            "over-budget" if row["id"] == "spectral-v1-tungsten-300kev-tr0.1-0deg" else "unresolved"
+        )
+        assert row["disposition"] == expected
         for digest in row.get("evidence_sha256", []):
             assert evidence_by_digest[digest] == row["id"]
     assert {
@@ -186,3 +190,31 @@ def test_recorded_table_audit_matches_frozen_contract(contract):
         assert material["elsepa"]["join_eV"] == [1000000.0, 1250000.0]
         assert material["epdl"]["tested_band_eV"] == [1000, 10000000]
         assert material["radiative_moments"]["max_held_out_error_fraction"] <= 1
+
+
+def test_frozen_inference_request_matches_the_common_contract(contract):
+    amendment_path = MANIFEST.parent / "forward-spectral-pilot-amendment-v1.json"
+    amendment = json.loads(amendment_path.read_text())
+    handoff = amendment["inference_handoff"]
+    raw = (MANIFEST.parent / handoff["request_file"]).read_bytes()
+    request = json.loads(raw)
+
+    assert request == resolve_spectral_request(
+        contract,
+        "spectral-v1-tungsten-300kev-tr0.1-0deg",
+        "D",
+        "ss",
+        half_angle_deg=30,
+        width_mm=10,
+        score_floor_keV=10,
+    )
+    assert request["request_sha256"] == handoff["request_sha256"]
+    assert request["request_sha256"] == (
+        "1f5d5b063ca25b03648a9e7a72da98f0760eceb4abefd96da68ed4ca58758b4e"
+    )
+    assert handoff["status"] == "frozen-for-pilot-and-profiling"
+    assert handoff["confirmation_ready"] is False
+    evidence = amendment["evidence"][handoff["evidence"]]
+    assert evidence["request_sha256"] == request["request_sha256"]
+    assert sha256(raw).hexdigest() == evidence["request_file_sha256"]
+    assert evidence["case"] == request["scene"]["id"]

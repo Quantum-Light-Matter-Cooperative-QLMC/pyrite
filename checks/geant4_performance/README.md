@@ -135,6 +135,20 @@ yield, occupancy, batch variance and projected cost. Use
 `validate_spectral_amendment` to carry forward all candidate IDs with a
 disposition, reason, and evidence digests where applicable.
 
+The [frozen #1665 request](forward-spectral-w300-d-ss-v1.json) selects 300 keV
+electrons on W at 0.10 ESTAR CSDA range for SS workload D, with a 10 mm slab
+width, a 30° cone and a 10 keV score floor. Pass the file as PyRITE's
+`--forward-request`. For Geant4, resolve
+`spectral-v1-tungsten-300kev-tr0.1-0deg --workload D --arm ss --width 10 --half-angle 30 --floor 10`.
+Both engines bind the population's `scene` to the JSON's `request_sha256`.
+
+The [pilot amendment](forward-spectral-pilot-amendment-v1.json) preserves the
+32 candidates and records the matched evidence from jobs 17711 and 17710.
+The frozen request is available for pilot and profiling populations. Its
+four-batch integrated forecast exceeds the PyRITE warm wall budget at the
+observed rates. Confirmation still requires scorer qualification, saturation
+evidence, and an affordable precision plan.
+
 ## Bounded spectral recording (#1663)
 
 `geant4_spectral.py run CASE --workload A|B|C|D` lowers one resolved #1660
