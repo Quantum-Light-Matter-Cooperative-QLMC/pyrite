@@ -114,6 +114,9 @@ def test_timing_aggregate_exposes_phase_totals_and_strips_private_metrics():
     aggregate = runner._TimingAgg()
     out = {
         "_t_transport": 2.0,
+        "_transport_histories": 128,
+        "_t_spectrum_setup": 0.25,
+        "_t_reduction": 0.125,
         "_t_spectrum": 3.0,
         "_gpu_oom_retries": 1,
         "_cupy_pool_used_mib": 4.0,
@@ -127,8 +130,13 @@ def test_timing_aggregate_exposes_phase_totals_and_strips_private_metrics():
     assert metrics == {
         "timed_case_count": 1,
         "transport_seconds": 2.0,
+        "transport_histories": 128,
+        "spectrum_setup_seconds": 0.25,
+        "reduction_seconds": 0.125,
         "spectrum_seconds": 3.0,
         "driver_wait_seconds": 0.5,
+        "transport_case_count": 1,
+        "spectrum_case_count": 1,
         "transport_seconds_total": 2.0,
         "spectrum_seconds_total": 3.0,
         "driver_wait_seconds_total": 0.5,
