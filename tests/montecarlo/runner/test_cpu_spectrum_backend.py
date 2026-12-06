@@ -10,6 +10,7 @@ from pyrite.montecarlo.spectrum.cxr import (
     _history_geometry_gpu,
     _history_tuning,
     _kernels,
+    _line_interp,
     _position_twins,
 )
 
@@ -22,6 +23,7 @@ def test_cpu_context_switches_leaf_staging_and_restores_on_error(monkeypatch):
     monkeypatch.setattr(_kernels, "xp", device)
     monkeypatch.setattr(_position_twins, "xp", device)
     monkeypatch.setattr(_history_batch, "xp", device)
+    monkeypatch.setattr(_line_interp, "xp", device)
     monkeypatch.setattr(_history_geometry_gpu, "BACKEND", backend)
     monkeypatch.setattr(_history_tuning, "BACKEND", backend)
     monkeypatch.setattr(_brem_source_4pi, "BACKEND", backend)
@@ -32,6 +34,7 @@ def test_cpu_context_switches_leaf_staging_and_restores_on_error(monkeypatch):
     row = np.arange(9, dtype=np.float64).reshape(3, 3)
     with pytest.raises(RuntimeError, match="restore"), _cpu_spectrum_backend():  # noqa: PT012 - the raise exercises the context manager's exit path
         assert _history_batch.xp is np
+        assert _line_interp.xp is np
         assert _history_tuning.history_execution_identity() == "reference"
         assert _brem_source_4pi.BACKEND.name == "cpu"
         with _kernels._RowStager() as stage:
@@ -41,6 +44,7 @@ def test_cpu_context_switches_leaf_staging_and_restores_on_error(monkeypatch):
     assert _kernels.xp is device
     assert _position_twins.xp is device
     assert _history_batch.xp is device
+    assert _line_interp.xp is device
     assert _history_geometry_gpu.BACKEND is backend
     assert _history_tuning.BACKEND is backend
     assert _brem_source_4pi.BACKEND is backend

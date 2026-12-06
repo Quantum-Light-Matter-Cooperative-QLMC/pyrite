@@ -309,6 +309,7 @@ _SPECTRUM_BACKEND_MODULES = (
     "cxr._history_tuning",
     "cxr._kernels",
     "cxr._line_amplitude",
+    "cxr._line_interp",
     "cxr._line_tables",
     "cxr._mosaic_sampled",
     "cxr._per_hkl",

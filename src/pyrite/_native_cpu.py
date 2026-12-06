@@ -3,6 +3,8 @@
 from importlib import import_module
 from types import ModuleType
 
+from ._util.env import env_value
+
 _NATIVE_MODULE = "_pyrite_ferrite"
 _NATIVE_ABI = 1
 
@@ -25,4 +27,17 @@ def load_native_cpu(*, force: bool = False) -> ModuleType | None:
             f"Incompatible pyrite-ferrite wheel. Expected native CPU ABI {_NATIVE_ABI}."
         )
 
+    return native
+
+
+def load_cxr_cpu() -> ModuleType | None:
+    """Require the Ferrite CXR kernels when the CPU pilot is enabled."""
+    if env_value("PYRITE_FERRITE_CXR") != "1":
+        return None
+
+    native = load_native_cpu(force=True)
+    if native is None or not all(
+        callable(getattr(native, name, None)) for name in ("line_bracket", "line_gather")
+    ):
+        raise RuntimeError("PYRITE_FERRITE_CXR=1 requires a pyrite-ferrite wheel with CXR kernels.")
     return native
