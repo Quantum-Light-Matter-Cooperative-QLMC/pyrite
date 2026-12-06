@@ -3,6 +3,7 @@
 
 use pyo3::prelude::*;
 mod arrays;
+mod elsepa;
 mod line_interp;
 mod rng;
 mod transport;
@@ -21,6 +22,8 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(rng::stream_keys, module)?)?;
     module.add_function(wrap_pyfunction!(rng::daughter_keys, module)?)?;
     module.add_function(wrap_pyfunction!(rng::keyed_uniforms, module)?)?;
+    module.add_function(wrap_pyfunction!(elsepa::elsepa_rate_batch, module)?)?;
+    module.add_function(wrap_pyfunction!(elsepa::elsepa_cosine_batch, module)?)?;
     module.add_function(wrap_pyfunction!(transport::stopping_sbethe_packed, module)?)?;
     module.add_function(wrap_pyfunction!(
         transport::stopping_spliced_packed,
