@@ -81,7 +81,8 @@ jobs:
             tests/montecarlo/cascades/test_ferrite_dielectric_cells.py \
             tests/montecarlo/spectrum/test_node_support_window.py \
             tests/montecarlo/transport/test_photon_navigation.py \
-            tests/montecarlo/transport/test_ferrite_photon_navigation.py
+            tests/montecarlo/transport/test_ferrite_photon_navigation.py \
+            tests/montecarlo/brem/test_bremslib_reduced_energy.py
 
       - name: Test grouped CXR formation without the optional wheel
         env:
@@ -114,6 +115,12 @@ jobs:
           PYTHONPATH: ${{ runner.temp }}/ferrite-site
           NUMBA_NUM_THREADS: '1'
         run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/brem/test_ferrite_brem_cpu_fused.py
+
+      - name: Require native CPU BremsLib spline parity
+        env:
+          PYRITE_REQUIRE_FERRITE_BREMSLIB_SPLINE: "1"
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+        run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/brem/test_bremslib_reduced_energy.py
 
       - name: Test installed Ferrite Debye parity
         env:

@@ -34,6 +34,7 @@ mod photon;
 mod photon_navigation;
 mod polarization;
 mod population_tail;
+mod reduced_energy;
 mod rng;
 mod segment_transmission;
 mod tabulated_efficiency;
@@ -98,6 +99,10 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     photon::register(module)?;
     compton_profiles::register(module)?;
+    module.add_function(wrap_pyfunction!(
+        reduced_energy::bremslib_sub_nodes,
+        module
+    )?)?;
     cutoff_bound::register(module)?;
     module.add_function(wrap_pyfunction!(
         dielectric_radiative::dielectric_cell_moments_batch,
