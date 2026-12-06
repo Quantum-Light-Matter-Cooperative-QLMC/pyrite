@@ -534,7 +534,7 @@ def _batched_block(st, bt, sb, *, pack_incoherent=False):
 def _gather_block_couplings(st, bt, blk, bracket, native):
     """Populate the line-coupling fields from a shared interpolation bracket."""
     blk.chi_re, blk.chi_im, blk.u_re, blk.u_im, blk.mu = _gather_line_tables(
-        native, *bracket, bt.CHI_RE, bt.CHI_IM, bt.U_RE, bt.U_IM, st.log_mu_tab_g, bt.ROW_TABLE
+        native, bracket, bt.ROW_TABLE, bt.CHI_RE, bt.CHI_IM, bt.U_RE, bt.U_IM, st.log_mu_tab_g
     )
     return blk
 

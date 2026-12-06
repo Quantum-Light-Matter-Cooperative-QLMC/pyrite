@@ -193,3 +193,148 @@ def test_native_first_flight_matches_numba(native_flight, monkeypatch, compound,
         assert selected == ({0, 1} if compound else {0})
         assert draws == ({4} if compound else {3})
     assert visited == list(range(kwargs["Ne"]))
+
+
+def _assert_prefix_replay(short, full):
+    for before, after in zip(short, full[: len(short)], strict=True):
+        assert before[4:] == after[4:]
+        np.testing.assert_array_equal(
+            np.asarray((*before[:3], *before[3])).view(np.uint64),
+            np.asarray((*after[:3], *after[3])).view(np.uint64),
+        )
+
+
+def _assert_history_rows(rows, segments, electron, lane, cap, entrance):
+    position, direction, energy, clock = entrance
+    directions, midpoints, lengths, energies, times, ids, layers = segments[:7]
+    end_energy, end_time, flight, substep, event = segments[7:]
+    distance = 0.0
+    for flight_id, row in enumerate(rows):
+        length, end, elapsed, next_direction, element, counter = row
+        slot = lane * cap + flight_id
+        assert (ids[slot], layers[slot], flight[slot], substep[slot]) == (electron, 0, flight_id, 0)
+        assert event[slot] == (EVENT_CUTOFF if element is None else EVENT_ELASTIC)
+        assert counter == 4 * flight_id + (1 if element is None else 4)
+        np.testing.assert_allclose(
+            [lengths[slot], energies[slot], times[slot], end_energy[slot], end_time[slot]],
+            [length, energy, clock, end, clock + elapsed],
+            rtol=RTOL,
+            atol=0,
+        )
+        np.testing.assert_allclose(directions[slot], direction, rtol=RTOL, atol=DIRECTION_ATOL)
+        distance += length
+        np.testing.assert_allclose(
+            midpoints[slot],
+            position + 0.5 * length * direction,
+            rtol=RTOL,
+            atol=DIRECTION_ATOL * distance,
+        )
+        position = position + length * direction
+        direction, energy, clock = np.asarray(next_direction), end, clock + elapsed
+    return position, direction, energy, clock
+
+
+@pytest.mark.slow  # The first-flight module also covers cold Numba compilation.
+def test_native_material_history_matches_capacity_replay(native_flight, monkeypatch):
+    native = import_module(native_flight.__module__).transport_material_history
+    assert isbuiltin(native)
+    reference = host_pass.exact_ungrooved_core
+    prefixes = {}
+    replayed = set()
+    max_flights = 96
+    electron_count = 6
+
+    def lookup(**flags):
+        assert flags == dict(per_electron=True, inelastic=False, radiative=False)
+        core = reference(**flags)
+
+        def compare(run, control, geometry, materials, mott, state, segments, outputs, straggling):
+            start, count, cap, keys = run
+            stopping, mu, elastic = _packed_inputs(materials, mott)
+            _, clocks, positions, directions, energies, cutoffs = state
+            entrances = [
+                (positions[e].copy(), directions[e].copy(), energies[e], clocks[e])
+                for e in range(start, start + count)
+            ]
+            result = core(
+                run, control, geometry, materials, mott, state, segments, outputs, straggling
+            )
+            seg_count, exits = outputs
+            for lane, entrance in enumerate(entrances):
+                e = start + lane
+                _, direction, energy, _ = entrance
+                native_inputs = (
+                    (int(keys[e]), energy, cutoffs[e], direction),
+                    stopping,
+                    mu,
+                    elastic,
+                )
+                needed, stopped, rows = native(*native_inputs, max_flights, cap)
+                assert needed == seg_count[lane] and len(rows) == min(needed, cap)
+                assert stopped and exits[lane] == EXIT_CUTOFF_STOPPED
+                if e == 0 and cap == 1:
+                    assert native(*native_inputs, max_flights, 0) == (needed, True, [])
+                    limited_count, limited_stopped, limited_rows = native(*native_inputs, 1, 1)
+                    assert (limited_count, limited_stopped) == (1, False)
+                    _assert_prefix_replay(limited_rows, rows)
+                sample = np.asarray((*entrance[0], *direction, energy, entrance[3])).view(np.uint64)
+                if e in prefixes:
+                    old_key, old_sample, old_rows = prefixes.pop(e)
+                    assert keys[e] == old_key
+                    np.testing.assert_array_equal(sample, old_sample)
+                    _assert_prefix_replay(old_rows, rows)
+                    replayed.add(e)
+                final = _assert_history_rows(rows, segments, e, lane, cap, entrance)
+                if needed > cap:
+                    prefixes[e] = (keys[e], sample, rows)
+                    continue
+                pos, direction, energy, clock = final
+                assert energy == energies[e] == cutoffs[e]
+                np.testing.assert_allclose(clock, clocks[e], rtol=RTOL, atol=0)
+                np.testing.assert_allclose(pos, positions[e], rtol=RTOL, atol=DIRECTION_ATOL)
+                np.testing.assert_allclose(direction, directions[e], rtol=RTOL, atol=DIRECTION_ATOL)
+            return result
+
+        return compare
+
+    monkeypatch.setattr(host_pass, "exact_ungrooved_core", lookup)
+    # Tight forward lobes keep the sampled paths away from the slab exit.
+    # The high rate and near entrance cutoff force a small, bounded replay.
+    mu = np.r_[np.linspace(0.0, 0.005, 16), 1.0]
+    tables = [
+        _elsepa_table(scale, mu)
+        | dict(
+            mu=mu,
+            dcs_cm2_sr=np.broadcast_to(
+                np.maximum(1e-14, np.exp(-mu / width)), (ENERGY_EV.size, mu.size)
+            ).copy(),
+        )
+        for scale, width in [(65.0, 0.0002), (90.0, 0.0004)]
+    ]
+    result = simulate(
+        E0_keV=25.0,
+        E_cut_keV=24.5,
+        thickness_ang=20_000.0,
+        Ne=electron_count,
+        seed=19,
+        max_steps=max_flights,
+        transport_core="per-electron",
+        per_electron_config=PerElectronTransportConfig(
+            seg_capacity=1, max_batch=electron_count, probe_electrons=0
+        ),
+        composition=[("C", 0.1136), ("Si", 0.075)],
+        elastic_tables=[tables],
+        stopping_tables=[
+            dict(
+                stopping_energy_eV=ENERGY_EV,
+                stopping_eV_per_angstrom=np.array([7.0, 4.0, 2.0, 1.0]),
+            )
+        ],
+        radiative_model="uncoupled",
+    )
+    assert not prefixes
+    assert replayed == set(range(electron_count))
+    assert result["n_cutoff_stopped"] == electron_count
+    counts = np.bincount(result["elec_id"], minlength=electron_count)
+    assert np.all(counts > 1)
+    np.testing.assert_array_equal(result["elec_id"], np.repeat(np.arange(electron_count), counts))

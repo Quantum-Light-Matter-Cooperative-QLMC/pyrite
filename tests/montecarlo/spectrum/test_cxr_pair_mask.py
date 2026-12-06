@@ -101,7 +101,8 @@ def test_layered_pairs_preserve_components_and_audits(monkeypatch):
         assert ref.tobytes() == candidate.tobytes()
 
 
-def test_native_cxr_keeps_dense_columns():
+def test_native_cxr_keeps_dense_columns_by_default(monkeypatch):
+    monkeypatch.delenv("PYRITE_FERRITE_CXR_MASK", raising=False)
     st = SimpleNamespace(request=None)
     tables, block, bracket = object(), object(), object()
     prepared = _pair_mask.prepare(st, tables, block, bracket, native=object(), limit=0.60)
