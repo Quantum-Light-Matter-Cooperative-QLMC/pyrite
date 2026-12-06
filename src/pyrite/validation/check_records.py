@@ -189,6 +189,10 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     # CPU characteristic attribution and cache scaling (#1691): engineering evidence.
     "checks/characteristic_cpu_attribution_1691.py": (),
     "checks/reflection_selection_subsample_1281.py": ("reflection-yield-tolerance-selector",),
+    "checks/reflection_split_selection.py": (
+        "detector-cone-variance-reduction",
+        "reflection-yield-tolerance-selector",
+    ),
     # Formerly pinned family share of the automatic selection (#1302).
     "checks/reference_pins_1302.py": ("reflection-yield-tolerance-selector",),
     # Streamed vs retained adaptive memory/wall/parity A/B (#1281): engineering evidence.
