@@ -292,6 +292,7 @@ def test_default_band_scope(monkeypatch, element, chunk, rows, expected):
     assert fused.band_selected(element, chunk, rows) is expected
 
 
+@pytest.mark.slow
 @pytest.mark.skipif(not ON_DEVICE, reason="needs a CuPy device")
 def test_default_gpu_band_matches_grouped_primary_yields(monkeypatch):
     chunk = fused.FUSED_MIN_CHUNK_ROWS
