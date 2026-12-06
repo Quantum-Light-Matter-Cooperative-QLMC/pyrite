@@ -16,6 +16,7 @@ mod detector_gaussian;
 mod detector_graded;
 mod elsepa;
 mod formation;
+mod fourier_node_sums;
 mod grid_diagnostics;
 mod groove;
 mod lattice_share;
@@ -121,6 +122,10 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(
         formation::spectrum_host_formation_factor,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        fourier_node_sums::spectrum_node_sum_blocks,
         module
     )?)?;
     module.add_function(wrap_pyfunction!(

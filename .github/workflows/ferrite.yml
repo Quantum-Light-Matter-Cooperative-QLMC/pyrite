@@ -324,6 +324,16 @@ jobs:
             tests/energy-grid/test_line_grid_host_search.py \
             tests/montecarlo/spectrum/test_population_support.py
 
+      - name: Test forced native Fourier node sums
+        env:
+          PYRITE_FERRITE_FOURIER_NODE_SUMS: '1'
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+          NUMBA_NUM_THREADS: '1'
+        run: |
+          pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/montecarlo/spectrum/test_ferrite_fourier_node_sums.py \
+            tests/montecarlo/spectrum/test_fourier_host.py
+
       - name: Compare whole Cu 30 keV cases
         if: inputs.qualify_cxr
         env:
