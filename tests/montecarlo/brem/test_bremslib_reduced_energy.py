@@ -10,7 +10,7 @@ Validation: bremslib-electron-electron
 
 import os
 import warnings
-from functools import partial
+from functools import cache, partial
 from pathlib import Path
 from types import SimpleNamespace
 
@@ -26,6 +26,8 @@ from pyrite._bremslib_reduced_energy import (
 from pyrite._bremslib_table import prepare_bremslib_table, top_reduced_energy
 from pyrite._native_cpu import load_native_cpu
 from pyrite._physics_fallback import PhysicsFallbackWarning
+from pyrite.xsgen._errors import TableNotFoundError
+from pyrite.xsgen.bremslib import tables
 from tests.helpers.bremslib import extend_synthetic_arrays, synthetic_bremslib_arrays
 
 NOMINAL = np.array([0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.975, 1.0])
@@ -274,6 +276,69 @@ def test_ferrite_fresh_table_staging(native, monkeypatch):
         np.testing.assert_allclose(
             getattr(actual, name), getattr(expected, name), rtol=1e-13, atol=0
         )
+
+
+@pytest.mark.skipif(os.name != "posix", reason="POSIX prepared BremsLib cache")
+@pytest.mark.slow
+def test_ferrite_released_si_table_and_prepared_cache(native, monkeypatch, tmp_path):
+    try:
+        raw = tables.resolve_element_table(14)
+    except TableNotFoundError:
+        if os.environ.get("PYRITE_REQUIRE_FERRITE_BREMSLIB_SPLINE") == "1":
+            raise
+        pytest.skip("pinned Si BremsLib table is absent")
+
+    # Isolate both cache layers so the native build cannot reuse a SciPy table.
+    prepared = cache(tables._prepared.__wrapped__)
+    monkeypatch.setattr(tables, "_prepared", prepared)
+    monkeypatch.setenv("PYRITE_PREPARED_BREMSLIB_CACHE", str(tmp_path / "scipy"))
+    expected = tables.load_bremsstrahlung_tables(["Si"])["Si"]
+
+    kernel = native.bremslib_sub_nodes
+    calls = []
+
+    def track(x, y, inserted, born):
+        calls.append(born is not None)
+        return kernel(x, y, inserted, born)
+
+    monkeypatch.setattr(native, "bremslib_sub_nodes", track)
+    monkeypatch.setattr(
+        refinement, "refine_reduced_energy", partial(refine_reduced_energy, _force_native=True)
+    )
+    monkeypatch.setenv("PYRITE_PREPARED_BREMSLIB_CACHE", str(tmp_path / "ferrite"))
+    actual = tables.load_bremsstrahlung_tables(["Si"])["Si"]
+    assert any(calls) and not all(calls)  # Both the Born-ratio and SDCS-only fits ran.
+    assert actual.atomic_number == expected.atomic_number == 14
+    identity = {raw.key: raw.digest}
+    assert (
+        tables.table_identity({"Si": actual}) == tables.table_identity({"Si": expected}) == identity
+    )
+
+    def unexpected_refinement(*args, **kwargs):
+        pytest.fail("warm prepared table load must bypass the spline")
+
+    monkeypatch.setattr(refinement, "refine_reduced_energy", unexpected_refinement)
+    assert tables.load_bremsstrahlung_tables(["Si"])["Si"] is actual
+    prepared.cache_clear()
+    reloaded = tables.load_bremsstrahlung_tables(["Si"])["Si"]
+    assert isinstance(reloaded.scaled_ddcs_mb_sr, np.memmap)
+    assert not reloaded.scaled_ddcs_mb_sr.flags.writeable
+
+    for field in (
+        "incident_energy_keV",
+        "nominal_reduced_energy",
+        "top_reduced_energy",
+        "theta_rad",
+    ):
+        assert getattr(actual, field).tobytes() == getattr(expected, field).tobytes()
+    original = [0, *range(6, 18)]
+    for field in ("scaled_sdcs_mb", "scaled_ddcs_mb_sr"):
+        got, reference = getattr(actual, field), getattr(expected, field)
+        np.testing.assert_array_equal(getattr(reloaded, field).view(np.uint64), got.view(np.uint64))
+        assert got[:, original].tobytes() == reference[:, original].tobytes()
+        # Only the inserted nodes can differ. Carry the short-QR relative budget
+        # through the common positive incident-energy interpolation and scaling.
+        np.testing.assert_allclose(got[:, 1:6], reference[:, 1:6], rtol=1e-13, atol=0.0)
 
 
 def test_ferrite_archived_boron_rows(native):

@@ -126,7 +126,11 @@ jobs:
         env:
           PYRITE_REQUIRE_FERRITE_BREMSLIB_SPLINE: "1"
           PYTHONPATH: ${{ runner.temp }}/ferrite-site
-        run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/brem/test_bremslib_reduced_energy.py
+        run: |
+          module=tests/montecarlo/brem/test_bremslib_reduced_energy.py
+          pixi run --locked -e "$FERRITE_TEST_ENV" test "$module"
+          pixi run --locked -e "$FERRITE_TEST_ENV" test --slow \
+            "$module::test_ferrite_released_si_table_and_prepared_cache"
 
       - name: Test installed Ferrite Debye parity
         env:
