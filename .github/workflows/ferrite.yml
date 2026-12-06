@@ -42,6 +42,13 @@ jobs:
         with:
           persist-credentials: false
 
+      - name: Install FFTW for the macOS pyFFTW source build
+        if: runner.os == 'macOS'
+        run: |
+          brew install fftw
+          fftw_prefix=$(brew --prefix fftw)
+          echo "PYFFTW_FFTW_PREFIX=$fftw_prefix" >> "$GITHUB_ENV"
+
       - uses: ./.github/actions/setup-pyrite
         with:
           environment: ${{ matrix.environment }}
