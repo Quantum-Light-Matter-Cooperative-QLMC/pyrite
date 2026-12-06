@@ -578,6 +578,8 @@ def adaptive(args):
         )
         if base["brem_max_histories"] is not None:
             overrides["brem_max_histories"] = min(base["brem_max_histories"], args.max_histories)
+    if args.target_rse is not None:
+        overrides["target_rse"] = args.target_rse
     if args.observables:
         # ``characteristic`` opts the band into the brem prefix's stop decision (#1456).
         # A leading "+" appends to the fixture's observables.
@@ -1016,6 +1018,106 @@ def qualify(args):
     assert all(report[arm]["bitwise_repeat"] for arm in ("band", "direct"))
 
 
+def cascade(args):
+    """Compare band arms on real primary and descendant tracks in silicon."""
+    import pyrite as pr
+    from pyrite import api
+    from pyrite._backend import xp
+    from pyrite.montecarlo import runner
+    from pyrite.montecarlo.spectrum.cxr import _SEG_ARRAYS
+
+    out = Path(args.out)
+    ignored(out.with_suffix(".json"))
+    n = args.histories
+    scene = pr.Scene(
+        pr.Beam(energy_keV=150.0, transverse=pr.beams.Spot(), longitudinal=pr.beams.PointBunch()),
+        pr.geometry.Slab(
+            "silicon", thickness_ang=2e5, tilt_deg=30.0, footprint=pr.geometry.Footprint(5.0, 5.0)
+        ),
+        pr.Detector(observation_angle_deg=135.0),
+        physics=pr.Physics(cxr_source="none", secondary_threshold_eV=2000.0),
+        numerics=pr.Numerics(
+            sampling=pr.config.FixedSampling(cxr_histories=n, brem_histories=n), seed=SEED
+        ),
+    )
+    case = api.build_case(scene)
+    transport = runner._transport_case(case, transport_core="per-electron")
+    segments = transport["segs"]
+    generation = np.asarray(to_host(segments["generation"]))
+    ids = np.asarray(to_host(segments["elec_id"]))
+    tracks = segments["secondary_tracks"]
+    np.testing.assert_array_equal(ids, tracks["electron_id"][to_host(segments["track_id"])])
+    track_counts = segments["secondaries"]["tracks_per_generation"]
+    assert len(track_counts) > 1 and track_counts[0] == n, track_counts
+    _, _, _, direction, groove = runner._case_geometry(case)
+    band = (1400.0, 2100.0)
+    grid = np.array(band)
+    populations = {"total": segments}
+    for name, mask in (("primary", generation == 0), ("descendant", generation > 0)):
+        populations[name] = {
+            key: value[mask] if key in _SEG_ARRAYS and value is not None else value
+            for key, value in segments.items()
+        }
+
+    report = dict(
+        environment=environment(),
+        histories=n,
+        seed=SEED,
+        band_eV=band,
+        tracks_per_generation=track_counts,
+        rows=int(ids.size),
+        descendant_rows=int(np.count_nonzero(generation)),
+    )
+    arrays = {}
+    arms = ("band", "direct") if xp.__name__ == "cupy" else ("band",)
+    for arm in arms:
+        DIRECT_DECLINES.clear()
+        context = direct_route() if arm == "direct" else contextlib.nullcontext()
+        cache = {}
+
+        def score(rows, cache=cache):
+            return runner._characteristic_from_segments(
+                rows,
+                grid,
+                case,
+                direction,
+                case.get("abs_layers"),
+                groove=groove,
+                Ne=n,
+                table_cache=cache,
+                electron_band_eV=band,
+            )
+
+        with context:
+            values = {name: np.asarray(to_host(score(rows))) for name, rows in populations.items()}
+            repeated = np.asarray(to_host(score(segments)))
+        arrays.update({f"{arm}_{name}": value for name, value in values.items()})
+        covariance = float(np.cov(values["primary"], values["descendant"])[0, 1])
+        report[arm] = dict(
+            covariance=covariance,
+            bitwise_repeat=bool(np.array_equal(repeated, values["total"])),
+            declines=sorted(set(DIRECT_DECLINES)),
+            nonzero_descendant_primaries=int(np.count_nonzero(values["descendant"])),
+        )
+    np.savez(out.with_suffix(".npz"), **arrays)
+    write_json(out.with_suffix(".json"), report)
+    for arm in arms:
+        primary, descendant, total = (
+            arrays[f"{arm}_{k}"] for k in ("primary", "descendant", "total")
+        )
+        assert report[arm]["bitwise_repeat"] and not report[arm]["declines"], report[arm]
+        assert report[arm]["covariance"] != 0
+        np.testing.assert_allclose(total, primary + descendant, rtol=2e-12, atol=0)
+    if "direct" in arms:
+        for name in populations:
+            np.testing.assert_allclose(
+                arrays[f"direct_{name}"], arrays[f"band_{name}"], rtol=2e-12, atol=0
+            )
+        np.testing.assert_allclose(
+            report["direct"]["covariance"], report["band"]["covariance"], rtol=2e-12, atol=0
+        )
+
+
 def frozen(args):
     import tracemalloc
 
@@ -1208,6 +1310,7 @@ def main():
     a.add_argument("--repeats", type=int, default=2)
     a.add_argument("--arms", default="production,direct")
     a.add_argument("--max-histories", type=int, default=None, help="smoke-test cap")
+    a.add_argument("--target-rse", type=float, default=None)
     a.add_argument("--observables", default=None, help="e.g. cxr,brem,characteristic")
     a.set_defaults(func=adaptive)
     f = sub.add_parser("frozen")
@@ -1219,6 +1322,10 @@ def main():
     q.add_argument("capture")
     q.add_argument("out")
     q.set_defaults(func=qualify)
+    cascade_parser = sub.add_parser("cascade")
+    cascade_parser.add_argument("out")
+    cascade_parser.add_argument("--histories", type=int, default=64)
+    cascade_parser.set_defaults(func=cascade)
     w = sub.add_parser("window")
     w.add_argument("capture")
     w.add_argument("arm", choices=("band", "spectrum", "direct"))
