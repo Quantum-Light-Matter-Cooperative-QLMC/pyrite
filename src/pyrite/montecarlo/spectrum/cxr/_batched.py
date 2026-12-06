@@ -131,11 +131,11 @@ class _BatchedBlock:
     delta: Any
     E_res: Any
     keep: Any
-    chi_re: Any
-    chi_im: Any
-    u_re: Any
-    u_im: Any
-    mu: Any
+    chi_re: Any = None
+    chi_im: Any = None
+    u_re: Any = None
+    u_im: Any = None
+    mu: Any = None
 
 
 class _CxrBatch:
@@ -440,7 +440,6 @@ def _batched_block(st, bt, sb):
     cxr_electron = st.cxr_electron
     v_all = st.v_all
     E_tab_g = st.E_tab_g
-    log_mu_tab_g = st.log_mu_tab_g
     delta_tab_g = st.delta_tab_g
     lo_keep = bt.lo_keep
     hi_keep = bt.hi_keep
@@ -450,10 +449,6 @@ def _batched_block(st, bt, sb):
     g2 = bt.g2
     gamma_full = bt.gamma_full
     t_L_full = bt.t_L_full
-    CHI_RE = bt.CHI_RE
-    CHI_IM = bt.CHI_IM
-    U_RE = bt.U_RE
-    U_IM = bt.U_IM
     L_esc_full = bt.L_esc_full
 
     vx = v_all[sb, 0][:, None]  # (nb, 1)F
@@ -495,21 +490,7 @@ def _batched_block(st, bt, sb):
         omega_res, delta, grad2, cxr_electron[sb][:, None], E_tab_g, lo_keep, hi_keep, native=native
     )
     slope, keep = block_slope_keep(denom, omega_res, inv_E, gamma, keep)
-    chi_re, chi_im, u_re, u_im, mu = _gather_line_tables(
-        native,
-        _ix,
-        _fr,
-        _log_fr,
-        _blw,
-        _abv,
-        CHI_RE,
-        CHI_IM,
-        U_RE,
-        U_IM,
-        log_mu_tab_g,
-        bt.ROW_TABLE,
-    )
-    return _BatchedBlock(
+    blk = _BatchedBlock(
         sb=sb,
         vx=vx,
         vy=vy,
@@ -529,12 +510,16 @@ def _batched_block(st, bt, sb):
         delta=delta,
         E_res=E_res,
         keep=keep,
-        chi_re=chi_re,
-        chi_im=chi_im,
-        u_re=u_re,
-        u_im=u_im,
-        mu=mu,
     )
+    return _gather_block_couplings(st, bt, blk, (_ix, _fr, _log_fr, _blw, _abv), native)
+
+
+def _gather_block_couplings(st, bt, blk, bracket, native):
+    """Populate the line-coupling fields from a shared interpolation bracket."""
+    blk.chi_re, blk.chi_im, blk.u_re, blk.u_im, blk.mu = _gather_line_tables(
+        native, *bracket, bt.CHI_RE, bt.CHI_IM, bt.U_RE, bt.U_IM, st.log_mu_tab_g, bt.ROW_TABLE
+    )
+    return blk
 
 
 def _batched_coherent_block(st, bt, blk, coh_blocks, coh_counts):

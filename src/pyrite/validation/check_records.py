@@ -27,6 +27,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/geant4_performance/audit_primary_pairing.py": (),  # #1041 planning only
     "checks/geant4_performance/amend_convergence_design.py": (),  # #1041 planning only
     "checks/native_cpu_audit.py": (),  # #1432 performance inventory, no physics claim
+    "checks/native_cpu_audit/cxr_mask_1716.py": (),  # #1716 CPU pair masking experiment
     "checks/native_cpu_audit/cxr_prep_1690.py": (),  # #1690 CPU attribution
     "checks/native_cpu_audit/transport_attribution.py": (),  # #1693 performance attribution
     "checks/gpu_fast_math_1463.py": (),  # #1463 device fast-math arms, no physics claim
