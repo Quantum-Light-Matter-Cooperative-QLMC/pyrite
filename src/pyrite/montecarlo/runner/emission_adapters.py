@@ -210,8 +210,16 @@ class EmissionSelection:
                 )
 
 
-#: Caller audit settings a copy stratum's own audit shares (#379).
-_COPY_AUDIT_SETTINGS = ("start_eV", "stop_eV", "band_eV", "ceiling_eV", "extension_stops_eV")
+#: Keep reflection selection's mass-only request on each stratum so it can
+#: accumulate the band audit without reducing a spectrum.
+_COPY_AUDIT_SETTINGS = (
+    "start_eV",
+    "stop_eV",
+    "band_eV",
+    "ceiling_eV",
+    "extension_stops_eV",
+    "mass_only",
+)
 #: Un-normalized audit sums a copy stratum adds at its weight.
 _COPY_AUDIT_SUMS = ("line_mass", "mass_above", "mass_below", "band_mass", "mass_above_extension")
 
