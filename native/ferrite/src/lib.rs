@@ -10,6 +10,7 @@ mod arrays;
 mod attenuation;
 mod detector_gaussian;
 mod elsepa;
+mod formation;
 mod line_interp;
 mod peak_kernel;
 mod peaks;
@@ -54,6 +55,10 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(
         transport::urban_sample_compound_batch,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        formation::spectrum_host_formation_factor,
         module
     )?)?;
     Ok(())
