@@ -1,5 +1,6 @@
 """Dask history shards: exact join across process workers, per-shard resume (#1387)."""
 
+import json
 import os
 from dataclasses import replace
 from types import SimpleNamespace
@@ -256,8 +257,6 @@ def test_sharded_final_cannot_reuse_ordinary_artifact(tmp_path, client):
 
 
 def test_staged_plan_rejects_legacy_format_or_unmarked_input(tmp_path):
-    import json
-
     from pyrite.execution.dask_shards import _stage, _staged
 
     executor = _executor(tmp_path, None, shard_electrons=4)
@@ -352,6 +351,9 @@ def test_shard_sum_selection_runs_on_the_workers(tmp_path, client):
     executor = _executor(tmp_path, client, shard_electrons=3, reduction="shard-sum")
     got = executor.store.load(executor.execute([plain])[0])
     _assert_identical(got, ref)
+    plan = json.loads((executor.last_run_dir / "plan.json").read_text())
+    provenance = json.loads((executor.last_run_dir / "execution.json").read_text())
+    assert provenance["continuum_scoring"] == plan["continuum_scoring"]
     names = {
         task["key"][0] if isinstance(task["key"], tuple) else task["key"]
         for task in client.get_task_stream()

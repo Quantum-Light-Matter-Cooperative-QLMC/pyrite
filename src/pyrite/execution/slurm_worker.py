@@ -9,6 +9,7 @@ import traceback
 from pathlib import Path
 from time import perf_counter
 
+from ._scoring_policy import require_scoring_policy
 from ._worker_artifacts import publish_worker_case, recover_worker_case
 from .artifacts import CaseArtifactStore
 from .slurm import _atomic_json
@@ -20,6 +21,7 @@ def execute_unit(run_dir: Path, unit_index: int) -> None:
     plan = json.loads((run_dir / "plan.json").read_text(encoding="utf-8"))
     if plan.get("format") != "pyrite.slurm-array.v1" or not 0 <= unit_index < plan["tasks"]:
         raise ValueError("invalid SLURM array plan or unit index")
+    require_scoring_policy(plan)
     from ..checkpoints import _checkpoint_io
     from ..montecarlo import run_cases
 

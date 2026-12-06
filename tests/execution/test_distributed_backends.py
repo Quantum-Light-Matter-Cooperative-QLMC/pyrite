@@ -22,6 +22,7 @@ from pyrite.execution import (
     inspect_execution,
     load_directional_result,
 )
+from pyrite.execution._scoring_policy import PLAN_KEY, requested_scoring_policy
 from pyrite.execution.profiles import execution_profile_from_dict
 from pyrite.execution.slurm_worker import execute_unit
 from tests.execution.test_dask_lifecycle import ReadyQueue, TrackedFuture
@@ -154,6 +155,7 @@ def test_slurm_worker_publishes_separate_directions_and_reuses(monkeypatch, tmp_
         tmp_path / "plan.json",
         {
             "format": "pyrite.slurm-array.v1",
+            PLAN_KEY: requested_scoring_policy(),
             "tasks": 1,
             "cases_per_task": 1,
             "artifact_root": str(tmp_path),
@@ -192,6 +194,7 @@ def test_dask_futures_callback_refs_and_resume(tmp_path, monkeypatch, fake_runne
     module = types.ModuleType("distributed")
     module.as_completed = ReadyQueue
     monkeypatch.setitem(sys.modules, "distributed", module)
+    monkeypatch.setenv("PYRITE_BREM_FP64_FUSED", "portable")
     store = CaseArtifactStore(tmp_path)
     client = SynchronousClient()
     executor = DaskExecutor(
@@ -216,7 +219,10 @@ def test_dask_futures_callback_refs_and_resume(tmp_path, monkeypatch, fake_runne
     assert returned == [None] * 3
     assert len(client.submitted) == 2
     assert client.submitted[0][1]["resources"] == {}
-    assert json.loads((executor.last_run_dir / "execution.json").read_text())["backend"] == "dask"
+    provenance = json.loads((executor.last_run_dir / "execution.json").read_text())
+    plan = json.loads((executor.last_run_dir / "plan.json").read_text())
+    assert provenance["backend"] == "dask"
+    assert provenance[PLAN_KEY] == plan[PLAN_KEY] == requested_scoring_policy()
     collected2 = []
     executor.execute(inputs, callback=lambda i, c, ref: collected2.append(i))
     assert sorted(collected2) == [0, 1, 2]

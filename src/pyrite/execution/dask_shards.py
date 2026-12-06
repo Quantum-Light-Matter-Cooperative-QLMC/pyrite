@@ -25,6 +25,7 @@ from pathlib import Path
 from typing import Any
 
 from . import _dask_gpu
+from ._scoring_policy import PLAN_KEY, requested_scoring_policy, require_scoring_policy
 from .artifacts import ArtifactIntegrityError, CaseArtifactRef, CaseArtifactStore
 from .dask import DaskExecutor, single_native_thread
 from .inspection import run_provenance
@@ -90,6 +91,7 @@ def _staged(run_dir: str, case_index: int) -> tuple[dict[str, Any], dict[str, An
     plan = json.loads((root / "plan.json").read_text(encoding="utf-8"))
     if plan.get("format") != _PLAN_FORMAT or not 0 <= case_index < len(plan["cases"]):
         raise ValueError("invalid Dask staged shard plan")
+    require_scoring_policy(plan)
     entry = plan["cases"][case_index]
     (record,) = _checkpoint_io.load(str(root / "inputs" / f"{case_index}.h5"))["cases"]
     if record["index"] != entry["index"] or record["content_key"] != entry["content_key"]:
@@ -240,7 +242,7 @@ def _distribution(plan, case):
     # would hold the GPU resource its subtasks wait for.
     if plan["transport_realization"].get("scoring", "cpu") != "cpu":
         return None
-    return lambda held: _scattered_selection(case, held)
+    return lambda held: _scattered_selection(case, held, plan[PLAN_KEY])
 
 
 def _require_mixed_backend(plan, shard_index=None):
@@ -249,7 +251,7 @@ def _require_mixed_backend(plan, shard_index=None):
 
 
 @contextmanager
-def _scattered_selection(case, held):
+def _scattered_selection(case, held, scoring_policy):
     """Score the selection's pilots on the workers, one subtask per held shard (#1395).
 
     The held shards are scattered once; each pilot submits one task per shard
@@ -267,7 +269,16 @@ def _scattered_selection(case, held):
             if len(raw) != len(held) or any(a is not b for a, b in zip(raw, held, strict=True)):
                 return [fn(part) for part in parts()]  # not the held shards
             tasks = [
-                client.submit(_selection_part, case, fn, f, parts.header, parts.prefix, pure=False)
+                client.submit(
+                    _selection_part,
+                    case,
+                    fn,
+                    f,
+                    parts.header,
+                    parts.prefix,
+                    scoring_policy,
+                    pure=False,
+                )
                 for f in futures
             ]
             return ordered_values(parts, fn, client.gather(tasks))
@@ -276,12 +287,13 @@ def _scattered_selection(case, held):
             yield
 
 
-def _selection_part(case, fn, part, header, prefix):
+def _selection_part(case, fn, part, header, prefix, scoring_policy):
     """Dask subtask: one held shard's share of one selection pilot."""
 
     from ..montecarlo.runner.part_map import staged_part_result
     from ..montecarlo.runner.shard_scoring import scoring_scope
 
+    require_scoring_policy({PLAN_KEY: scoring_policy})
     with single_native_thread(), scoring_scope(case):
         return staged_part_result(fn, part, header, prefix)
 
@@ -429,7 +441,9 @@ def _load_shards(store, material, keys):
     return rows
 
 
-def _stage(executor, cases: Sequence[Any], keys: list[str]) -> tuple[Path, list[dict[str, Any]]]:
+def _stage(
+    executor, cases: Sequence[Any], keys: list[str], *, scoring_policy=None
+) -> tuple[Path, list[dict[str, Any]]]:
     """Write the case inputs and the shard plan; refuse unshardable cases first."""
     from ..montecarlo.runner.history_shards import refuse_unshardable, shard_ranges
     from ..montecarlo.runner.shard_scoring import refuse_shard_scoring
@@ -469,6 +483,7 @@ def _stage(executor, cases: Sequence[Any], keys: list[str]) -> tuple[Path, list[
             "transport_realization": dict(executor.transport_realization),
             "block_electrons": policy.block_electrons,
             "keep_shards": policy.keep_shards,
+            PLAN_KEY: requested_scoring_policy() if scoring_policy is None else scoring_policy,
             "cases": entries,
         },
     )
@@ -491,9 +506,11 @@ def execute_sharded(executor, cases: Sequence[Any], *, callback=None, **options:
 
     cases = prepare_executor_cases(executor, cases)
     keys = [executor.case_key(case) for case in cases]
-    run_dir, entries = _stage(executor, cases, keys)
+    scoring_policy = requested_scoring_policy()
+    run_dir, entries = _stage(executor, cases, keys, scoring_policy=scoring_policy)
     executor.last_run_dir = run_dir
     provenance = {
+        PLAN_KEY: scoring_policy,
         "history_shards": asdict(executor.sharding),
         "transport_realization": dict(executor.transport_realization),
     }

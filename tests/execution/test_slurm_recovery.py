@@ -394,3 +394,5 @@ def test_callback_failure_keeps_artifact_and_finalizes_execution(monkeypatch, tm
     provenance = json.loads((ex.last_run_dir / "execution.json").read_text())
     assert provenance["state"] == "failed"
     assert provenance["submitted_job_ids"] == ["1"]
+    plan = json.loads((ex.last_run_dir / "plan.json").read_text())
+    assert provenance["continuum_scoring"] == plan["continuum_scoring"]
