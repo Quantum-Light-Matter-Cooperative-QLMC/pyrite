@@ -43,7 +43,8 @@ run() {
 
 if [[ "$route" == width ]]; then
     lscpu > "$out/lscpu.txt"
-    cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.current > "$out/cgroup-memory.txt"
+    cat /proc/self/cgroup > "$out/cgroup-memory.txt"
+    pixi run --as-is -e "$env_name" python -c 'from pyrite.montecarlo.transport.host_memory import _cgroup_headroom_bytes, _cgroup_limit_bytes; print("limit", _cgroup_limit_bytes(), "headroom", _cgroup_headroom_bytes())' >> "$out/cgroup-memory.txt"
     run width-lines --histories 20000 --cases 24 --contrast-block 5000 --width-screen --repeats 7
     exit 0
 fi
