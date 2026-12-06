@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod compton_profiles;
 pub mod cutoff_bound;
 pub mod elsepa;
 pub mod geometry;

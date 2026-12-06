@@ -6,11 +6,13 @@ conditional samplers own no RNG or tracking; the opt-in photon history queue
 """
 
 import math
-from collections.abc import Iterable
+from collections.abc import Callable, Iterable
 from dataclasses import dataclass
+from typing import NamedTuple
 
 import numpy as np
 
+from ..._native_cpu import load_native_cpu
 from ...materials.crystal import ALPHA_FS, HC_EV_ANG, M_E_EV
 from ...materials.photon_differential import (
     coherent_form_factor_table,
@@ -183,6 +185,32 @@ def _doppler_ratio(momentum: float, tau_c: float, delta: float, tau_max: float) 
             if error < miss:
                 best, miss = root, error
     return best
+
+
+class _ComptonProfileKernels(NamedTuple):
+    cdf: Callable[[float, float], float]
+    inverse: Callable[[float, float], float]
+    projected_momentum: Callable[[float, float, float], float]
+    doppler_ratio: Callable[[float, float, float, float], float]
+
+
+def _load_compton_profile_kernels(*, force_native: bool = False) -> _ComptonProfileKernels:
+    """Select deterministic kernels for CPU qualification outside the event sampler."""
+    if not force_native:
+        return _ComptonProfileKernels(
+            _profile_cdf, _profile_inverse, _projected_momentum, _doppler_ratio
+        )
+
+    native = load_native_cpu(force=True)
+    cdf = getattr(native, "photon_profile_cdf", None)
+    inverse = getattr(native, "photon_profile_inverse", None)
+    projected = getattr(native, "photon_projected_momentum", None)
+    ratio = getattr(native, "photon_doppler_ratio", None)
+    if not (callable(cdf) and callable(inverse) and callable(projected) and callable(ratio)):
+        raise RuntimeError(
+            "Compton profile qualification requires a pyrite-ferrite wheel with the kernels."
+        )
+    return _ComptonProfileKernels(cdf, inverse, projected, ratio)
 
 
 def _shell_support(

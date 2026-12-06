@@ -10,6 +10,7 @@ use pyo3::prelude::*;
 mod arrays;
 mod attenuation;
 mod brem_cpu_fused;
+mod compton_profiles;
 mod crystal;
 mod cutoff_bound;
 mod detector_gaussian;
@@ -89,6 +90,7 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     photon::register(module)?;
+    compton_profiles::register(module)?;
     cutoff_bound::register(module)?;
     module.add_function(wrap_pyfunction!(
         moment_lookup::radiative_table_moments_batch,
