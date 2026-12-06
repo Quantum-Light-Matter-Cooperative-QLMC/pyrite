@@ -23,6 +23,7 @@ mod lattice_share;
 mod line_interp;
 mod line_recoil;
 mod mixed_elastic;
+mod moment_lookup;
 mod peak_kernel;
 mod peaks;
 mod photon;
@@ -89,6 +90,10 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     photon::register(module)?;
     cutoff_bound::register(module)?;
+    module.add_function(wrap_pyfunction!(
+        moment_lookup::radiative_table_moments_batch,
+        module
+    )?)?;
     crystal::register(module)?;
     module.add_function(wrap_pyfunction!(
         mixed_elastic::mixed_elastic_batch,

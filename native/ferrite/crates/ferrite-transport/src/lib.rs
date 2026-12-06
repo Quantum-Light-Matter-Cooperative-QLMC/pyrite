@@ -8,6 +8,7 @@ pub mod elsepa;
 pub mod geometry;
 pub mod groove;
 pub mod mixed_elastic;
+pub mod moment_lookup;
 pub mod photon_navigation;
 pub mod stopping;
 pub mod straggling;
