@@ -10,22 +10,27 @@ use pyo3::prelude::*;
 mod arrays;
 mod attenuation;
 mod brem_cpu_fused;
+mod compton_profiles;
 mod crystal;
 mod cutoff_bound;
 mod detector_gaussian;
 mod detector_graded;
 mod elsepa;
 mod formation;
+mod fourier_node_sums;
 mod grid_diagnostics;
 mod groove;
 mod lattice_share;
 mod line_interp;
 mod line_recoil;
 mod mixed_elastic;
+mod moment_lookup;
 mod peak_kernel;
 mod peaks;
 mod photon;
 mod photon_navigation;
+mod polarization;
+mod population_tail;
 mod rng;
 mod segment_transmission;
 mod tabulated_efficiency;
@@ -65,6 +70,10 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
         line_recoil::spectrum_host_line_recoil_terms,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(
+        polarization::spectrum_host_polarization_terms,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(bin_mean::spectrum_near_far_bins, module)?)?;
     module.add_function(wrap_pyfunction!(
         window_plan::spectrum_host_window_plan,
@@ -72,8 +81,21 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     peaks::register(module)?;
     photon_navigation::register(module)?;
+    module.add_function(wrap_pyfunction!(
+        population_tail::population_tail_products_f32,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        population_tail::population_tail_products_f64,
+        module
+    )?)?;
     photon::register(module)?;
+    compton_profiles::register(module)?;
     cutoff_bound::register(module)?;
+    module.add_function(wrap_pyfunction!(
+        moment_lookup::radiative_table_moments_batch,
+        module
+    )?)?;
     crystal::register(module)?;
     module.add_function(wrap_pyfunction!(
         mixed_elastic::mixed_elastic_batch,
@@ -107,6 +129,10 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(
         formation::spectrum_host_formation_factor,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        fourier_node_sums::spectrum_node_sum_blocks,
         module
     )?)?;
     module.add_function(wrap_pyfunction!(

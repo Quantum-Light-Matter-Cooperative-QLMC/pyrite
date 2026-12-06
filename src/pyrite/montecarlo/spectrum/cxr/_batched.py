@@ -55,7 +55,13 @@ from ._per_hkl import (
     _flat_view,
     _row_decoherence_factor,
 )
-from ._polarization import _polarization_pairs
+from ._polarization import (
+    _FERRITE_POLARIZATION,
+    _polarization_pairs,
+)
+from ._polarization import (
+    _ferrite_polarization_override as _ferrite_polarization_override,
+)
 from ._recoil import (
     _quantum_line_factors,
     _recoil_compton_ang,
@@ -679,6 +685,11 @@ def _polarization_terms(st, blk, ex, ey, ez):
     fused = _fused.polarization_terms(vx, vy, vz, ex, ey, ez, g0, g1, g2, omega_res, delta)
     if fused is not None:
         return fused
+    native = _FERRITE_POLARIZATION.get()
+    if native is not None:
+        args = (vx, vy, vz, ex, ey, ez, g0, g1, g2, omega_res, delta)
+        if all(getattr(arg, "dtype", None) == np.float64 for arg in args):
+            return native(*args)
     v_dot_e = vx * ex + vy * ey + vz * ez  # (nb, N_g)
     return v_dot_e, omega_res * delta * (g0 * ex + g1 * ey + g2 * ez)
 

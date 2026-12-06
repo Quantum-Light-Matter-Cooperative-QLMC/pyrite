@@ -31,6 +31,8 @@ import numpy as np
 import scipy.fft as sf
 from numba import njit, prange
 
+from ...._native_cpu import load_native_cpu
+from ...._util.env import env_value
 from ._bin_broad import broad_bin_mean_reduce, broad_width_for_axis
 from ._bin_fourier import (
     FOURIER_MAX_LINE_MODES,
@@ -305,17 +307,25 @@ def _node_sum_blocks(E, q, nodes, scale, partial):  # pragma: no cover - numba
 
 
 def _host_node_sums(E_res, q, nodes, P):
-    """Numba ``_envelope_node_sums``: line blocks in parallel, summed in block order (#1390).
+    """Host ``_envelope_node_sums``: line blocks summed in block order (#1390).
 
     Same ``1/sin^2 x - 1/x^2`` series/closed-form split as
     ``_inv_sin_sq_minus_inv_sq``; FP64 summation order differs only.
 
     Validation: cxr-line-fourier-reduction
     """
-    E = np.ascontiguousarray(E_res, dtype=np.float64)
-    nodes = np.ascontiguousarray(nodes, dtype=np.float64)
-    partial = np.zeros(((E.size + _NODE_SUM_BLOCK - 1) // _NODE_SUM_BLOCK, nodes.size))
-    _node_sum_blocks(E, np.ascontiguousarray(q, dtype=np.float64), nodes, np.pi / P, partial)
+    if env_value("PYRITE_FERRITE_FOURIER_NODE_SUMS") == "1":
+        native = load_native_cpu(force=True)
+        kernel = getattr(native, "spectrum_node_sum_blocks", None)
+        if not callable(kernel):
+            raise RuntimeError("Fourier node sums require a pyrite-ferrite wheel with the kernel.")
+        E, q, nodes = (np.require(a, np.float64, ("C", "A")) for a in (E_res, q, nodes))
+        partial = kernel(E, q, nodes, np.pi / P)
+    else:
+        E = np.ascontiguousarray(E_res, dtype=np.float64)
+        nodes = np.ascontiguousarray(nodes, dtype=np.float64)
+        partial = np.zeros(((E.size + _NODE_SUM_BLOCK - 1) // _NODE_SUM_BLOCK, nodes.size))
+        _node_sum_blocks(E, np.ascontiguousarray(q, dtype=np.float64), nodes, np.pi / P, partial)
     return partial.sum(axis=0) if partial.shape[0] else np.zeros(nodes.size)
 
 
