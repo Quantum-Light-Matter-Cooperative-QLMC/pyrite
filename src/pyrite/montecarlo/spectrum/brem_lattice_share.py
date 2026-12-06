@@ -34,7 +34,7 @@ Validation: brem-lattice-coherent-fraction
 from __future__ import annotations
 
 from dataclasses import dataclass, replace
-from functools import lru_cache
+from functools import lru_cache, partial
 
 import numpy as np
 
@@ -379,8 +379,9 @@ class ProfileCache:
     pass ``max_bytes``.
     """
 
-    def __init__(self, max_bytes=256 << 20):
+    def __init__(self, max_bytes=256 << 20, *, _compute_rows=None):
         self.max_bytes = int(max_bytes)
+        self._compute_rows = _compute_rows
         self.kernel = None
         self.store: dict[tuple, np.ndarray] = {}
         self.nbytes = 0
@@ -397,7 +398,8 @@ class ProfileCache:
         missing = [i for i, key in enumerate(keys) if key not in store]
         if not missing:
             return np.stack([store[key] for key in keys])
-        fresh = _profile_rows(kernel, g[missing], T_keV, k)
+        compute = _profile_rows if self._compute_rows is None else self._compute_rows
+        fresh = compute(kernel, g[missing], T_keV, k)
         if fresh is None or len(missing) == len(keys):
             self._keep(store, [keys[i] for i in missing], fresh)
             return fresh
@@ -419,6 +421,53 @@ class ProfileCache:
 
 #: Process-wide row cache of the corrected-table route (#1481).
 _PROFILE_CACHE = ProfileCache()
+
+
+class _FerriteShare:
+    """Explicit CPU qualification with a profile cache isolated from NumPy."""
+
+    def __init__(self):
+        from ..._native_cpu import load_native_cpu
+
+        native = load_native_cpu(force=True)
+        names = ("share_profiles", "share_theta_delta", "share_integrals")
+        if native is None or not all(
+            callable(getattr(native, f"spectrum_host_{name}", None)) for name in names
+        ):
+            raise RuntimeError("Lattice-share qualification requires the matching Ferrite wheel.")
+        self.native = native
+        self.cache = ProfileCache(_compute_rows=partial(self.profile_rows, native))
+
+    @staticmethod
+    def profile_rows(native, kernel, g, T, k):
+        _, beta = _kinematics(T)
+        result = native.spectrum_host_share_profiles(
+            np.ascontiguousarray(kernel.g_invang, dtype=float),
+            np.ascontiguousarray(g, dtype=float),
+            np.log(kernel.T_keV),
+            np.ascontiguousarray(kernel.mass, dtype=float),
+            np.ascontiguousarray(kernel.x_edges, dtype=float),
+            1.0 - beta * np.cos(np.deg2rad(kernel.theta_deg)),
+            beta,
+            HBARC_EV_ANG,
+            np.log(T),
+            np.ascontiguousarray(k, dtype=float),
+        )
+        return None if result is None else result[1]
+
+    def theta_delta(self, theta, nodes, delta):
+        return self.native.spectrum_host_share_theta_delta(
+            np.ascontiguousarray(theta, dtype=float),
+            np.ascontiguousarray(nodes, dtype=float),
+            np.ascontiguousarray(delta, dtype=float),
+        )
+
+    def integral(self, theta, ddcs, touched):
+        from ..._bremslib_table import _solid_angle_geometry
+
+        return self.native.spectrum_host_share_integrals(
+            np.ascontiguousarray(ddcs, dtype=float), touched, np.stack(_solid_angle_geometry(theta))
+        )
 
 
 def _share_from_profiles(profiles, weights, shape):
@@ -495,7 +544,7 @@ def _grid_signature(table) -> tuple[bytes, ...]:
     )
 
 
-def _lattice_share_tables(entries, kernel, g, *, T_floor_keV: float = 0.0):
+def _lattice_share_tables(entries, kernel, g, *, T_floor_keV: float = 0.0, _ferrite=None):
     """:func:`lattice_share_table` of several ``(table, element, n, weights)`` entries.
 
     Entries on one node grid share each node's :func:`_share_profiles` (the
@@ -513,14 +562,16 @@ def _lattice_share_tables(entries, kernel, g, *, T_floor_keV: float = 0.0):
     for members in groups.values():
         for index, result in zip(
             members,
-            _corrected_group([entries[i] for i in members], kernel, g, float(T_floor_keV)),
+            _corrected_group(
+                [entries[i] for i in members], kernel, g, float(T_floor_keV), _ferrite
+            ),
             strict=True,
         ):
             out[index] = result
     return out
 
 
-def _corrected_group(entries, kernel, g, T_floor_keV):
+def _corrected_group(entries, kernel, g, T_floor_keV, ferrite):
     """Corrected tables of entries sharing one node grid (see :func:`_lattice_share_tables`).
 
     Validation: brem-lattice-coherent-fraction
@@ -535,27 +586,31 @@ def _corrected_group(entries, kernel, g, T_floor_keV):
     norms = [float(n) * float(table.atomic_number) ** 2 for table, _, n, _ in entries]
     shape = (kernel.theta_deg.size, kap.size)
     used = np.logical_or.reduce([w > 0 for w in weights])
+    cache = _PROFILE_CACHE if ferrite is None else ferrite.cache
     for i, Ti in enumerate(T):
         if not lo <= Ti <= hi:
             continue
         kr = kap.copy()
         kr[-1] = float(first.top_reduced_energy[i])
         k = kr * Ti * 1e3
-        profiles = _share_profiles(kernel, g, Ti, k, used, _PROFILE_CACHE) if used.any() else None
+        profiles = _share_profiles(kernel, g, Ti, k, used, cache) if used.any() else None
         for d, w, norm in zip(ddcs, weights, norms, strict=True):
             S = _share_from_profiles(profiles, w, shape)  # (Th_kernel, K)
             delta = _MB_PER_ANG2 * k[None, :] * S / norm
-            d[i] -= np.array(
-                [np.interp(theta_deg, kernel.theta_deg, delta[:, m]) for m in range(k.size)]
-            )
+            if ferrite is None:
+                d[i] -= np.array(
+                    [np.interp(theta_deg, kernel.theta_deg, delta[:, m]) for m in range(k.size)]
+                )
+            else:
+                d[i] -= ferrite.theta_delta(theta_deg, kernel.theta_deg, delta)
     in_range = (T >= lo) & (T <= hi)
     return [
-        _finish_table(table, element, d, in_range)
+        _finish_table(table, element, d, in_range, ferrite)
         for (table, element, _, _), d in zip(entries, ddcs, strict=True)
     ]
 
 
-def _finish_table(table, element, ddcs, in_range):
+def _finish_table(table, element, ddcs, in_range, ferrite):
     """Clamp ``ddcs``, rescale the SDCS by the solid-angle ratio, and record it.
 
     Only rows the correction or the clamp can change are integrated: any other
@@ -568,10 +623,14 @@ def _finish_table(table, element, ddcs, in_range):
     clamped = int((ddcs < 0).sum())
     ddcs = np.maximum(ddcs, 0.0)
     touched = in_range | (base < 0).any(axis=(1, 2))
-    old = np.zeros(base.shape[:-1])
-    new = np.zeros(base.shape[:-1])
-    old[touched] = solid_angle_integral(table.theta_rad, base[touched])
-    new[touched] = solid_angle_integral(table.theta_rad, ddcs[touched])
+    if ferrite is None:
+        old = np.zeros(base.shape[:-1])
+        new = np.zeros(base.shape[:-1])
+        old[touched] = solid_angle_integral(table.theta_rad, base[touched])
+        new[touched] = solid_angle_integral(table.theta_rad, ddcs[touched])
+    else:
+        old = ferrite.integral(table.theta_rad, base, touched)
+        new = ferrite.integral(table.theta_rad, ddcs, touched)
     ratio = np.ones(base.shape[:-1])
     with np.errstate(divide="ignore", invalid="ignore"):
         ratio[touched] = np.where(old[touched] > 0, new[touched] / old[touched], 1.0)
@@ -619,11 +678,21 @@ def isotropic_share_sigma(kernel, g, weights, n_atoms_per_ang3, T_keV, k_eV):
 
     Validation: brem-lattice-share-isotropic
     """
+    return _isotropic_share_sigma(kernel, g, weights, n_atoms_per_ang3, T_keV, k_eV, None)
+
+
+def _isotropic_share_sigma(kernel, g, weights, n, T, k, ferrite):
     from ..._bremslib_table import solid_angle_integral
 
-    S = lattice_share_density(kernel, g, weights, T_keV, k_eV)  # (theta, K)
-    sigma = solid_angle_integral(np.deg2rad(kernel.theta_deg), S.T)
-    return sigma * _CM2_PER_ANG2 / float(n_atoms_per_ang3)
+    theta = np.deg2rad(kernel.theta_deg)
+    if ferrite is None:
+        density = lattice_share_density(kernel, g, weights, T, k)
+        sigma = solid_angle_integral(theta, density.T)
+    else:
+        profiles = _share_profiles(kernel, g, T, k, weights > 0, ferrite.cache)
+        density = _share_from_profiles(profiles, weights, (theta.size, k.size))
+        sigma = ferrite.integral(theta, density.T[None, ...], np.ones(1, dtype=bool))[0]
+    return sigma * _CM2_PER_ANG2 / float(n)
 
 
 class IsotropicLatticeShare:
@@ -645,6 +714,8 @@ class IsotropicLatticeShare:
 
     Validation: brem-lattice-share-isotropic
     """
+
+    _ferrite: _FerriteShare | None = None
 
     def __init__(self, kernel, g, weights, n_atoms_per_ang3, *, T_floor_keV: float = 0.0):
         self.kernel = kernel
@@ -686,8 +757,14 @@ class IsotropicLatticeShare:
             nodes = k if direct else np.geomspace(lo, hi, count)
             table = np.empty((self.log_T.size, k.size))
             for i, T in enumerate(self.T_keV):
-                row = isotropic_share_sigma(
-                    self.kernel, self.g, self.weights, self.n_atoms_per_ang3, T, nodes
+                row = _isotropic_share_sigma(
+                    self.kernel,
+                    self.g,
+                    self.weights,
+                    self.n_atoms_per_ang3,
+                    T,
+                    nodes,
+                    self._ferrite,
                 )
                 if direct:
                     table[i] = row

@@ -119,6 +119,14 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
         lattice_share::spectrum_host_share_profiles,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(
+        lattice_share::spectrum_host_share_integrals,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        lattice_share::spectrum_host_share_theta_delta,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(thermal::materials_debye_integral, module)?)?;
     module.add_function(wrap_pyfunction!(thermal::materials_debye_b_factor, module)?)?;
     module.add_function(wrap_pyfunction!(

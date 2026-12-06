@@ -241,7 +241,7 @@ jobs:
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/spectrum/test_ferrite_row_window.py
 
-      - name: Require native lattice-share interpolation parity
+      - name: Require native lattice-share interpolation and staging parity
         env:
           PYRITE_REQUIRE_FERRITE_LATTICE_SHARE: '1'
         run: |
