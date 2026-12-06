@@ -37,9 +37,9 @@
     "scope": "Nominal Si/W table envelope from 10 keV to 10 MeV. Effective table identities and zero fallbacks are established only for the captured PyRITE pilot requests here."
   },
   "open_evidence": {
-    "cone_width": "Paired 15/30/45/90 degree and 10/40 mm screens on deep Si and absorption-heavy W, with terminal side exits and photon escape face attribution.",
-    "floor": "Both 1 and 10 keV scoring floors on the same 300 keV scene and transport settings, using shared bins and retaining exact-zero masked bins.",
-    "runtime": "Relativistic C/D refinement and full warm requests; matched mixed/MSC runtime and effective Geant4 restricted radiative-loss split. The Geant4 1 keV production threshold and PyRITE 1 keV hard/soft separator are distinct identities.",
+    "cone_width": "Geant4 completed raw-audited 15/30/45/90 degree and 10/40 mm screens on deep Si and absorption-heavy W. The corresponding paired PyRITE screen and independent suitability forecasts remain open.",
+    "floor": "Screened on the frozen 300 keV tungsten slab in both engines. Above 10 keV, all recorded shared Geant4 fine-bin sums and all PyRITE per-primary scores were identical. Both recorded exact zeros in the 64 masked bins.",
+    "runtime": "Geant4 SS and a W 300 keV mixed/MSC run passed the effective-process and raw-score audits. Relativistic C/D refinement, PyRITE mixed runtime, and the effective Geant4 restricted radiative-loss split remain open.",
     "suitability": "The frozen W 300 keV request has matched exploratory evidence. The recorded PyRITE arm screened over the absolute time budget under the four-batch bound. Saturated timing, scorer qualification, and suitability for the remaining requests are still open."
   },
   "evidence": {
@@ -616,6 +616,572 @@
           "saturation_primaries": null
         }
       }
+    },
+    "qlmc-17721": {
+      "archive": "QLMC ~/runs/1660/17721/",
+      "files_sha256": {
+        "SHA256SUMS": "66e25df04c51833f777d692c9ee061ce25fcf463628537c4fe7fd8c203c18cc3",
+        "floor-1.json": "2dc6691c22378ec33a519dd29ff1d493cdf860fd00bd9e8ff1abac0e3016b895",
+        "floor-1.npz": "0cffe0bef0b773dd6e17842b491ac720053133c11b40412d53226a622eed88af",
+        "submit.sbatch": "1a2928b865b0938bb1e128b5ec9a6dbcc688796a1617793131a54bf94094db96"
+      },
+      "case": "spectral-v1-tungsten-300kev-tr0.1-0deg",
+      "capture_manifest_sha256": "3516299a45c3e82905155c7b400532b1cd37863560590ba79cff9706f31d4512",
+      "primaries": 16,
+      "physics_fallbacks": [],
+      "positive_floor_overlap": {
+        "source_photons": {
+          "floor_1_per_primary": 0.006403959622130022,
+          "floor_10_per_primary": 0.0033503032769026725,
+          "masked_fine_bins": 64,
+          "overlap_max_abs_difference": 0.0
+        },
+        "source_energy_eV": {
+          "floor_1_per_primary": 225.09392609605266,
+          "floor_10_per_primary": 213.21049615382157,
+          "masked_fine_bins": 64,
+          "overlap_max_abs_difference": 0.0
+        },
+        "escape_photons": {
+          "floor_1_per_primary": 0.0026598874527552748,
+          "floor_10_per_primary": 0.002450659384127251,
+          "masked_fine_bins": 64,
+          "overlap_max_abs_difference": 0.0
+        },
+        "escape_energy_eV": {
+          "floor_1_per_primary": 195.0990966023811,
+          "floor_10_per_primary": 193.61057690465904,
+          "masked_fine_bins": 64,
+          "overlap_max_abs_difference": 0.0
+        }
+      },
+      "scope": "Same-track FP64 C/D score-floor replay using the 17663 capture. Energy values follow the replay field units (eV)."
+    },
+    "qlmc-17722-floor-and-msc": {
+      "archive": "QLMC ~/runs/1660/17722/",
+      "files_sha256": {
+        "SHA256SUMS": "b4f970b900e082d0e5b303cd3efd0fd8f8eb1496c7a7a5844aee4032bb0a785f",
+        "floor-1.json": "453c2e822b1ee05b1be544a94f4f8264abf3c5ee3252b87ae0e2b7f55ba694fa",
+        "floor-10.json": "3fb0c2a0d60f0059caf32b6948056f22418c4dcc96cb7fb042084a655d9ae982",
+        "mixed-msc.json": "635312d1914738f87dab21ae88a183a046c00d64e6c7649fcefa4b56e1da3ca3",
+        "submit.sbatch": "3c0483669887af8c3ca7aabdaa122f4737c11f80e75c67aea70689d1e414ed92"
+      },
+      "case": "spectral-v1-tungsten-300kev-tr0.1-0deg",
+      "scope": "The floor pair has identical run seed and transport controls. Compare the shared fine-bin totals. The mixed/MSC run is a separate 4000-primary raw-audited Geant4 smoke.",
+      "floor": {
+        "requests": [
+          "f327115b18905a253aa757db46ad0cd225fe05ade794cee5dbe4ce26c36defcc",
+          "1f5d5b063ca25b03648a9e7a72da98f0760eceb4abefd96da68ed4ca58758b4e"
+        ],
+        "primaries": 16000,
+        "overlap": {
+          "source_count": {
+            "floor_1_per_primary": 0.0064375,
+            "floor_10_per_primary": 0.0035,
+            "floor_1_above_10_per_primary": 0.0035,
+            "shared_bin_max_abs_mean_difference": 0.0,
+            "shared_bin_count_with_differences": 0,
+            "masked_fine_bins": 64
+          },
+          "source_energy_keV": {
+            "floor_1_per_primary": 0.3112220980953143,
+            "floor_10_per_primary": 0.3015692544940605,
+            "floor_1_above_10_per_primary": 0.30156925449406047,
+            "shared_bin_max_abs_mean_difference": 0.0,
+            "shared_bin_count_with_differences": 0,
+            "masked_fine_bins": 64
+          },
+          "escape_count": {
+            "floor_1_per_primary": 0.0028125,
+            "floor_10_per_primary": 0.00275,
+            "floor_1_above_10_per_primary": 0.00275,
+            "shared_bin_max_abs_mean_difference": 0.0,
+            "shared_bin_count_with_differences": 0,
+            "masked_fine_bins": 64
+          },
+          "escape_energy_keV": {
+            "floor_1_per_primary": 0.2796920158026615,
+            "floor_10_per_primary": 0.27915719842642256,
+            "floor_1_above_10_per_primary": 0.27915719842642256,
+            "shared_bin_max_abs_mean_difference": 0.0,
+            "shared_bin_count_with_differences": 0,
+            "masked_fine_bins": 64
+          }
+        }
+      },
+      "mixed_msc": {
+        "request_sha256": "37848dfc9d1c4c24181a641a4f549c15a90e16c0761bcd7e1ac5a1bc87ad4839",
+        "primaries": 4000,
+        "numerics": {
+          "electron_cutoff_keV": 10.0,
+          "bins_per_decade": 7.0,
+          "msc_range_factor": 0.08,
+          "msc_theta_limit_rad": 0.0,
+          "msc_skin": 3.0,
+          "step_dr": 0.2,
+          "step_final_um": 1000.0
+        },
+        "active_electron_processes": [
+          "Transportation",
+          "eBrem",
+          "eIoni",
+          "msc"
+        ],
+        "active_electron_models": [
+          {
+            "particle": "e-",
+            "process": "eIoni",
+            "model": "MollerBhabha",
+            "emin_keV": 0.1,
+            "emax_keV": 100000000000.0
+          },
+          {
+            "particle": "e-",
+            "process": "eBrem",
+            "model": "eBremSB",
+            "emin_keV": 1.0,
+            "emax_keV": 1000000.0
+          },
+          {
+            "particle": "e-",
+            "process": "eBrem",
+            "model": "eBremLPM",
+            "emin_keV": 1000000.0,
+            "emax_keV": 100000000000.0
+          },
+          {
+            "particle": "e-",
+            "process": "msc",
+            "model": "GoudsmitSaunderson",
+            "emin_keV": 0.1,
+            "emax_keV": 100000000000.0
+          }
+        ]
+      }
+    },
+    "qlmc-17722-silicon-angle-width": {
+      "archive": "QLMC ~/runs/1660/17722/",
+      "files_sha256": {
+        "SHA256SUMS": "b4f970b900e082d0e5b303cd3efd0fd8f8eb1496c7a7a5844aee4032bb0a785f"
+      },
+      "case": "spectral-v1-silicon-10000kev-tr0.3-0deg",
+      "scope": "Bounded Geant4 SS D source and escape screen. Every request was raw-audited. Runs reuse the seed. Reported standard errors are marginal for each request.",
+      "primaries_per_request": 2000,
+      "independent_batch_screen": false,
+      "requests": [
+        {
+          "width_mm": 10,
+          "half_angle_deg": 15,
+          "request_sha256": "76733616341fabc3b8aff3e710373778ec3f10c216b090a5bdcc9d5efba616c3",
+          "record_sha256": "0aeab5c3d651aabc7e3b7baf25ea800dcacf6b0075085991186455cef260ad7f",
+          "mean_per_primary": {
+            "source_count": 0.3215,
+            "source_energy_keV": 232.2609594632531,
+            "escape_count": 0.219,
+            "escape_energy_keV": 220.08110200180855,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.219,
+            "escape_downstream_energy_keV": 220.08110200180855,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0665
+          },
+          "standard_error": {
+            "source_count": 0.012773036061372117,
+            "escape_count": 0.010539214274259698,
+            "escape_energy_keV": 19.291560635820197,
+            "side_exited": 0.005572647683202353
+          }
+        },
+        {
+          "width_mm": 10,
+          "half_angle_deg": 30,
+          "request_sha256": "7078b72b27ef01c66ef021043cfd2b98020cdadc6e44b5f4637dca743d77936a",
+          "record_sha256": "7c15760c1fd635c1a8fa7c56a805d9354162d6a85e85d1854af5665cf3eccfc2",
+          "mean_per_primary": {
+            "source_count": 0.541,
+            "source_energy_keV": 391.1980387348866,
+            "escape_count": 0.376,
+            "escape_energy_keV": 372.7062447325403,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.3755,
+            "escape_downstream_energy_keV": 372.6746801157899,
+            "escape_side_count": 0.0005,
+            "escape_side_energy_keV": 0.03156461675040227,
+            "side_exited": 0.0665
+          },
+          "standard_error": {
+            "source_count": 0.016727205376268026,
+            "escape_count": 0.013978902133301678,
+            "escape_energy_keV": 24.602061406302667,
+            "side_exited": 0.005572647683202353
+          }
+        },
+        {
+          "width_mm": 10,
+          "half_angle_deg": 45,
+          "request_sha256": "69d725da57a560bb7634fbf0a06679cc71c3612d02007c059c9668bf2ac63061",
+          "record_sha256": "435dda1af6360ca82e522f2792b43d021b828da45372e9a1aa7d7ef74535205b",
+          "mean_per_primary": {
+            "source_count": 0.631,
+            "source_energy_keV": 444.82792109688495,
+            "escape_count": 0.4405,
+            "escape_energy_keV": 424.79212473774396,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.439,
+            "escape_downstream_energy_keV": 424.6375939135979,
+            "escape_side_count": 0.0015,
+            "escape_side_energy_keV": 0.15453082414600652,
+            "side_exited": 0.0665
+          },
+          "standard_error": {
+            "source_count": 0.01797445522179351,
+            "escape_count": 0.014877518115352316,
+            "escape_energy_keV": 25.838316471001953,
+            "side_exited": 0.005572647683202353
+          }
+        },
+        {
+          "width_mm": 10,
+          "half_angle_deg": 90,
+          "request_sha256": "0adfe04c14dc3dc1828916cadf19ca746df162e2ebbb8b061603b20b812f87fe",
+          "record_sha256": "b3417b24ba68181902fea22e9b641c218999fb4477cecc1b216a114e6bf02cc6",
+          "mean_per_primary": {
+            "source_count": 0.6745,
+            "source_energy_keV": 475.7184640950782,
+            "escape_count": 0.4695,
+            "escape_energy_keV": 453.15748778953207,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.455,
+            "escape_downstream_energy_keV": 434.5271585876526,
+            "escape_side_count": 0.0145,
+            "escape_side_energy_keV": 18.63032920187956,
+            "side_exited": 0.0665
+          },
+          "standard_error": {
+            "source_count": 0.01849177784649064,
+            "escape_count": 0.015236500598078209,
+            "escape_energy_keV": 26.57940176602476,
+            "side_exited": 0.005572647683202353
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 15,
+          "request_sha256": "6c67e10f90d50d2b438f55a75c29d31184d84ca16014716911889cc9de918f88",
+          "record_sha256": "81a5a9b701b58b2f54420626e9fd83c672e4c40e9eebd721d35e0cf4fe5d6d05",
+          "mean_per_primary": {
+            "source_count": 0.3215,
+            "source_energy_keV": 232.2609594632531,
+            "escape_count": 0.2175,
+            "escape_energy_keV": 215.21236916852087,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.2175,
+            "escape_downstream_energy_keV": 215.21236916852087,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.012773036061372117,
+            "escape_count": 0.010495329960296043,
+            "escape_energy_keV": 19.01454876727481,
+            "side_exited": 0.0
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 30,
+          "request_sha256": "dda1662f84330dda729949a80658b6c242c632005bb3eef2f893d5b2ba6c67ab",
+          "record_sha256": "3d7416e82b846a20b99903fec9fba41279f0c1b0836978064e204392958160ce",
+          "mean_per_primary": {
+            "source_count": 0.5415,
+            "source_energy_keV": 391.21096693020417,
+            "escape_count": 0.374,
+            "escape_energy_keV": 365.276309301641,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.374,
+            "escape_downstream_energy_keV": 365.276309301641,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.016726588545850917,
+            "escape_count": 0.013934097729661936,
+            "escape_energy_keV": 24.264076811143976,
+            "side_exited": 0.0
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 45,
+          "request_sha256": "4380d3bd4ce7ffbaad1eac25bd6a241357ce254b488958ffaaf882d284137d06",
+          "record_sha256": "89ef90632312dee7c86732383d19931b50c9af884385ca4e68f62b69f074fdd9",
+          "mean_per_primary": {
+            "source_count": 0.6325,
+            "source_energy_keV": 445.0001239371011,
+            "escape_count": 0.44,
+            "escape_energy_keV": 417.02110523568496,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.44,
+            "escape_downstream_energy_keV": 417.02110523568496,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.01796895424498402,
+            "escape_count": 0.014893317476396129,
+            "escape_energy_keV": 25.525188390149424,
+            "side_exited": 0.0
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 90,
+          "request_sha256": "153b0badc26e6a9f1121f1944ffbf492069c0f107f468de4cf1433d386377ef2",
+          "record_sha256": "37e031509a39ba012471fade170a49233acf3202b578cb183933aef54cebe518",
+          "mean_per_primary": {
+            "source_count": 0.686,
+            "source_energy_keV": 477.50503071278075,
+            "escape_count": 0.474,
+            "escape_energy_keV": 446.5329386985613,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.473,
+            "escape_downstream_energy_keV": 443.01421063373544,
+            "escape_side_count": 0.001,
+            "escape_side_energy_keV": 3.5187280648257837,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.01877173910682085,
+            "escape_count": 0.015403916395519681,
+            "escape_energy_keV": 26.295425325396717,
+            "side_exited": 0.0
+          }
+        }
+      ]
+    },
+    "qlmc-17722-tungsten-angle-width": {
+      "archive": "QLMC ~/runs/1660/17722/",
+      "files_sha256": {
+        "SHA256SUMS": "b4f970b900e082d0e5b303cd3efd0fd8f8eb1496c7a7a5844aee4032bb0a785f"
+      },
+      "case": "spectral-v1-tungsten-30kev-tr0.3-0deg",
+      "scope": "Bounded Geant4 SS D source and escape screen. Every request was raw-audited. Runs reuse the seed. Reported standard errors are marginal for each request.",
+      "primaries_per_request": 16000,
+      "independent_batch_screen": false,
+      "requests": [
+        {
+          "width_mm": 10,
+          "half_angle_deg": 15,
+          "request_sha256": "0df4774794724aa1540bf81760f2a1b4cd823e300b1fb139d1d4d9600ee7cd7f",
+          "record_sha256": "f2f25e4143e566be90ccdf3b2994b3abbc5180c9f278a2467cde8461611f3810",
+          "mean_per_primary": {
+            "source_count": 0.0001875,
+            "source_energy_keV": 0.0013263864144773697,
+            "escape_count": 6.25e-05,
+            "escape_energy_keV": 0.00036552021801093654,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 6.25e-05,
+            "escape_downstream_energy_keV": 0.00036552021801093654,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.00010824640901522573,
+            "escape_count": 6.25e-05,
+            "escape_energy_keV": 0.00036552021801093654,
+            "side_exited": 0.0
+          }
+        },
+        {
+          "width_mm": 10,
+          "half_angle_deg": 30,
+          "request_sha256": "02b1bd0389c2870d94b860153ae7546001ab1c3f20a415e59961b9902b71d1fb",
+          "record_sha256": "4313c107e6f40a846215a7961bdf6f42b8188962a3066d60296723a7f7cb49ed",
+          "mean_per_primary": {
+            "source_count": 0.00075,
+            "source_energy_keV": 0.0039567298440689805,
+            "escape_count": 0.0003125,
+            "escape_energy_keV": 0.001417897718770147,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.0003125,
+            "escape_downstream_energy_keV": 0.001417897718770147,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.00021643190943854363,
+            "escape_count": 0.00013973677712866123,
+            "escape_energy_keV": 0.0006858437387944195,
+            "side_exited": 0.0
+          }
+        },
+        {
+          "width_mm": 10,
+          "half_angle_deg": 45,
+          "request_sha256": "54dfe6ee8d00b5a48d66c97770091de8bc7e6a28f91c700652e9ffc681276363",
+          "record_sha256": "f22b25dee3f85c295ea40ef1f50e1e191287da43401ab5b8bc1cdecd3ea1ae56",
+          "mean_per_primary": {
+            "source_count": 0.0018125,
+            "source_energy_keV": 0.010388634048989187,
+            "escape_count": 0.000875,
+            "escape_energy_keV": 0.0065366997072218505,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.000875,
+            "escape_downstream_energy_keV": 0.0065366997072218505,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.0003362781518647753,
+            "escape_count": 0.0002337585584079796,
+            "escape_energy_keV": 0.002067786564858101,
+            "side_exited": 0.0
+          }
+        },
+        {
+          "width_mm": 10,
+          "half_angle_deg": 90,
+          "request_sha256": "c17b11fc1beecc654b617bd6d61cebf4c6f711730cdd174c25aead91cf6626e9",
+          "record_sha256": "7bf5f833957d46d6ca27d9061706d25cb75b41ac1b04ffe1d01797d3d104ace4",
+          "mean_per_primary": {
+            "source_count": 0.0053125,
+            "source_energy_keV": 0.03551872378820904,
+            "escape_count": 0.002,
+            "escape_energy_keV": 0.019759652650934646,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.002,
+            "escape_downstream_energy_keV": 0.019759652650934646,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.0005747068617851509,
+            "escape_count": 0.0003532106982557793,
+            "escape_energy_keV": 0.004274017676240214,
+            "side_exited": 0.0
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 15,
+          "request_sha256": "33da86a6e976f069a98c9afba8d1e5efb64dbc743bbd060b3d1f5b5e5ba271ec",
+          "record_sha256": "497f9b37dfe3b6f596891d3afca182bfa2ef5a3931f86b10d537bfe4eb4eb12a",
+          "mean_per_primary": {
+            "source_count": 0.0001875,
+            "source_energy_keV": 0.0013263864144773699,
+            "escape_count": 6.25e-05,
+            "escape_energy_keV": 0.00036552021801093654,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 6.25e-05,
+            "escape_downstream_energy_keV": 0.00036552021801093654,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.00010824640901522573,
+            "escape_count": 6.25e-05,
+            "escape_energy_keV": 0.00036552021801093654,
+            "side_exited": 0.0
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 30,
+          "request_sha256": "a003136a7319bcd14586a1f2aab41c0c5ffc290cf9fdd5e619c678ca967a9d91",
+          "record_sha256": "389f5e30f2bf5a8846935039d77b441d8f52e9bd92aba0f9c611aade28137cc4",
+          "mean_per_primary": {
+            "source_count": 0.00075,
+            "source_energy_keV": 0.00395672984406898,
+            "escape_count": 0.0003125,
+            "escape_energy_keV": 0.001417897718770147,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.0003125,
+            "escape_downstream_energy_keV": 0.001417897718770147,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.00021643190943854363,
+            "escape_count": 0.00013973677712866123,
+            "escape_energy_keV": 0.0006858437387944195,
+            "side_exited": 0.0
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 45,
+          "request_sha256": "dfb935971c1990c9fe48ec15a7117154be4a01f5a222cbf0b93c34dab17900ac",
+          "record_sha256": "14300936af779a2e14652397c8295608b5b7589514a7bd0f16606d278f49eaf4",
+          "mean_per_primary": {
+            "source_count": 0.0018125,
+            "source_energy_keV": 0.010388634048989187,
+            "escape_count": 0.000875,
+            "escape_energy_keV": 0.0065366997072218505,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.000875,
+            "escape_downstream_energy_keV": 0.0065366997072218505,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.0003362781518647753,
+            "escape_count": 0.0002337585584079796,
+            "escape_energy_keV": 0.002067786564858101,
+            "side_exited": 0.0
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 90,
+          "request_sha256": "b1acfe257028f7f5e617081e9f05876a0cbf67af1656c78321c71b2d52229410",
+          "record_sha256": "4b0a602c20326ca2b9d91947914f054aa7d7b07d3b3605f3d215b0691279954c",
+          "mean_per_primary": {
+            "source_count": 0.0053125,
+            "source_energy_keV": 0.03551872378820904,
+            "escape_count": 0.002,
+            "escape_energy_keV": 0.019759652650934642,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.002,
+            "escape_downstream_energy_keV": 0.019759652650934642,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.0005747068617851509,
+            "escape_count": 0.0003532106982557793,
+            "escape_energy_keV": 0.004274017676240214,
+            "side_exited": 0.0
+          }
+        }
+      ]
     }
   },
   "candidates": [
@@ -714,8 +1280,10 @@
     {
       "id": "spectral-v1-silicon-10000kev-tr0.3-0deg",
       "disposition": "unresolved",
-      "reason": "Gated 10 MeV deep-Si width and cone screen; the thinner relativistic C/D qualification is pending.",
-      "evidence_sha256": []
+      "reason": "The Geant4 10 mm slab has 6.65% terminal side exits. The 40 mm slab had none observed and stays a width control. Relativistic scoring qualification and matched suitability remain open.",
+      "evidence_sha256": [
+        "f360f666ded4e1e7712b1e94204a244e2b27b6d66af65e74731e7455c891ecf7"
+      ]
     },
     {
       "id": "spectral-v1-tungsten-30kev-tr0.1-0deg",
@@ -726,8 +1294,10 @@
     {
       "id": "spectral-v1-tungsten-30kev-tr0.3-0deg",
       "disposition": "unresolved",
-      "reason": "Deep absorption-heavy W width and cone screens remain unmeasured, as does matched C/D suitability.",
-      "evidence_sha256": []
+      "reason": "Geant4 at 30 degrees measured 0.0003125 escaped photons per primary, below the yield screen, and found no terminal side exits at either width. The 90 degree screen measured 0.002. Matched suitability and independent batch evidence remain open.",
+      "evidence_sha256": [
+        "63874888c6f69762df431edeedb57ecb407ae6436223d60ccc0bb4bd2bf04628"
+      ]
     },
     {
       "id": "spectral-v1-tungsten-50kev-tr0.1-0deg",
@@ -759,7 +1329,9 @@
       "reason": "For D/SS at 30 degrees, 10 mm and a 10 keV floor, the four-batch integrated forecast exceeds the absolute warm budgets on the measured FP64 PyRITE configuration, even using its fastest observed profiling rate. The same request is frozen for pilot and profiling only. Alternative settings and campaign confirmation remain unresolved.",
       "evidence_sha256": [
         "2707016b225ca8b0d830136bb01fb815cccd9e2c8efeb82df02afdeb1fee1b25",
-        "fc5bd63dfc0e1c0e3983ef4df081bd2763416ef8966320c47c36c75f80bffabf"
+        "fc5bd63dfc0e1c0e3983ef4df081bd2763416ef8966320c47c36c75f80bffabf",
+        "df54f9d400496cc3457c0642da4083c2ad895983d97bf0c6fce5022c8b041869",
+        "f6d124dcc257748e0b65630050854140fd8bada8e84bc370d59998ee1ea1a9c1"
       ]
     },
     {
