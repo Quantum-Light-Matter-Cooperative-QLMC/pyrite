@@ -15,6 +15,7 @@ mod detector_gaussian;
 mod detector_graded;
 mod elsepa;
 mod formation;
+mod groove;
 mod lattice_share;
 mod line_interp;
 mod line_recoil;
@@ -79,6 +80,11 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(elsepa::elsepa_rate_batch, module)?)?;
     module.add_function(wrap_pyfunction!(elsepa::elsepa_cosine_batch, module)?)?;
     module.add_function(wrap_pyfunction!(prism_exit::first_prism_exit, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        groove::groove_first_surface_batch,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(groove::groove_reentry_batch, module)?)?;
     module.add_function(wrap_pyfunction!(transport::stopping_sbethe_packed, module)?)?;
     module.add_function(wrap_pyfunction!(
         transport::stopping_spliced_packed,

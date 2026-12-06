@@ -185,6 +185,15 @@ jobs:
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/transport/test_ferrite_prism_exit.py
 
+      - name: Test installed Ferrite groove events against compiled Numba
+        env:
+          PYRITE_TEST_FERRITE_GROOVE_SITE: ${{ runner.temp }}/ferrite-site
+          NUMBA_DISABLE_JIT: '0'
+        run: |
+          PYTHONPATH="$PYRITE_TEST_FERRITE_GROOVE_SITE" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/montecarlo/transport/test_ferrite_groove.py
+
       - name: Test installed Ferrite CXR line-recoil parity
         env:
           PYRITE_TEST_FERRITE_RECOIL_SITE: ${{ runner.temp }}/ferrite-site
