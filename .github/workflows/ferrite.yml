@@ -324,10 +324,18 @@ jobs:
       - name: Require native lattice-share interpolation and staging parity
         env:
           PYRITE_REQUIRE_FERRITE_LATTICE_SHARE: '1'
+          NUMBA_NUM_THREADS: '1'
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+          VECLIB_MAXIMUM_THREADS: '1'
+          PYRITE_FFT_THREADS: '1'
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
         run: |
-          PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
-            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+          pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/spectrum/test_ferrite_lattice_share.py
+          pixi run --locked -e "$FERRITE_TEST_ENV" python \
+            .github/qualification/ferrite_lattice_case.py parity
 
       - name: Test forced native CXR bin-mean parity
         run: |
