@@ -59,6 +59,7 @@ import numpy as np
 from ..._backend import BACKEND, _to_cpu, xp
 from ..._native_cpu import load_native_cpu
 from ..._util.env import env_value
+from ._ordered_bincount import ordered_bincount
 
 #: Native two-beam Laue model marker: DBR in the line spectra (#1166) and the
 #: Kossel term of the characteristic spectrum (v2, #1176).
@@ -236,9 +237,10 @@ def _depth_histogram(z0, z1, weight, thickness, bins):
     ``weight`` is ``(n_row,)`` or ``(n_row, m)``; the result is ``(bins,)`` or
     ``(bins, m)`` on the host. Ranges are clipped to the slab; a zero-width row
     deposits in the bin holding it (none at ``z = thickness``). The scatter runs
-    on the array backend in ``O(n_row)``: a row's partial first and last bins
+    in input order in ``O(n_row)``: a row's partial first and last bins
     are deposited directly and its full interior bins through a difference
-    array, so only the ``bins``-row result leaves the device.
+    array. The ordered sum runs on the host to keep GPU sort workspace out
+    of the depth-scoring memory budget.
 
     Validation: diffracted-bremsstrahlung
     """
@@ -268,8 +270,11 @@ def _depth_histogram(z0, z1, weight, thickness, bins):
     fraction = xp.concatenate([head, tail, inner, -inner])
     out = xp.empty((bins, m))
     for c in range(m):
-        both = xp.bincount(
-            index, weights=fraction * xp.tile(columns[:, c], 4), minlength=2 * (bins + 1)
+        both = ordered_bincount(
+            index,
+            weights=fraction * xp.tile(columns[:, c], 4),
+            minlength=2 * (bins + 1),
+            route="host",
         )
         out[:, c] = both[:bins] + xp.cumsum(both[bins + 1 :])[:bins]
     out = _to_cpu(out)
