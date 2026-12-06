@@ -92,6 +92,7 @@ jobs:
           native = load_cxr_cpu()
           assert native is not None
           assert load_rng_cpu() is native
+          assert callable(native.first_prism_exit)
           compiled = import_module(native.abi_version.__module__)
           assert isinstance(compiled.__spec__.loader, ExtensionFileLoader)
           assert Path(compiled.__file__).resolve().is_relative_to(Path(os.environ["PYTHONPATH"]).resolve())
@@ -114,6 +115,14 @@ jobs:
 
       - name: Fetch the pinned EPDL attenuation table
         run: pixi run --locked -e "$FERRITE_TEST_ENV" pyrite tables fetch epdl
+
+      - name: Test prism exit parity against compiled Numba
+        env:
+          NUMBA_DISABLE_JIT: "0"
+        run: |
+          PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/montecarlo/transport/test_ferrite_prism_exit.py
 
       - name: Test CXR, RNG and transport kernel parity
         run: |

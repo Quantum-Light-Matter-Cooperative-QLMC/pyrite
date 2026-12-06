@@ -15,6 +15,8 @@ mod peaks;
 mod rng;
 mod transport;
 
+mod prism_exit;
+
 /// Return the version of the private interface understood by this extension.
 #[pyfunction]
 fn abi_version() -> u32 {
@@ -39,6 +41,7 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(rng::keyed_uniforms, module)?)?;
     module.add_function(wrap_pyfunction!(elsepa::elsepa_rate_batch, module)?)?;
     module.add_function(wrap_pyfunction!(elsepa::elsepa_cosine_batch, module)?)?;
+    module.add_function(wrap_pyfunction!(prism_exit::first_prism_exit, module)?)?;
     module.add_function(wrap_pyfunction!(transport::stopping_sbethe_packed, module)?)?;
     module.add_function(wrap_pyfunction!(
         transport::stopping_spliced_packed,
