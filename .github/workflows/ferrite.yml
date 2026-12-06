@@ -226,6 +226,13 @@ jobs:
             tests/montecarlo/collisions/test_ferrite_stopping_straggling.py \
             tests/montecarlo/transport/test_ferrite_rng.py
 
+      - name: Test installed Ferrite mixed-elastic rates and hinge moments
+        env:
+          PYRITE_TEST_FERRITE_MIXED_SITE: ${{ runner.temp }}/ferrite-site
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+          NUMBA_DISABLE_JIT: "0"
+        run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/collisions/test_ferrite_mixed_elastic.py
+
       - name: Require native CXR row-window parity
         env:
           PYRITE_REQUIRE_FERRITE_ROW_WINDOW: '1'

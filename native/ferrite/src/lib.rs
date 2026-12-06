@@ -19,6 +19,7 @@ mod groove;
 mod lattice_share;
 mod line_interp;
 mod line_recoil;
+mod mixed_elastic;
 mod peak_kernel;
 mod peaks;
 mod photon_navigation;
@@ -69,6 +70,10 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     photon_navigation::register(module)?;
     cutoff_bound::register(module)?;
     crystal::register(module)?;
+    module.add_function(wrap_pyfunction!(
+        mixed_elastic::mixed_elastic_batch,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(
         continuum_grid::continuum_geometric_nodes,
         module

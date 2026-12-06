@@ -4,7 +4,11 @@
 /// Clamped interval and log-energy fraction for one packed element.
 #[inline]
 fn bracket(nodes: &[f64], energy_kev: f64) -> (usize, f64) {
-    let query = (energy_kev * 1e3).ln();
+    bracket_log(nodes, (energy_kev * 1e3).ln())
+}
+
+#[inline]
+pub(crate) fn bracket_log(nodes: &[f64], query: f64) -> (usize, f64) {
     let mut lo = 0;
     let mut hi = nodes.len() - 1;
     if query <= nodes[lo] {
