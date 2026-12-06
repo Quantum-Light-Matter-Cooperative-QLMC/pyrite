@@ -88,6 +88,9 @@ jobs:
           "$RUNNER_TEMP/ferrite-installer/bin/python" -m pip --isolated install \
             --no-deps --no-index --target "$RUNNER_TEMP/ferrite-site" "$wheel_dir"/*.whl
 
+      - name: Fetch the pinned EPDL attenuation table
+        run: pixi run --locked -e "$FERRITE_TEST_ENV" pyrite tables fetch epdl
+
       - name: Test installed Ferrite segment transmission and CPU CXR scoring parity
         env:
           PYRITE_TEST_FERRITE_SEGMENT_TRANSMISSION_SITE: ${{ runner.temp }}/ferrite-site
