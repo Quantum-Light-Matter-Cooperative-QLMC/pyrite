@@ -164,6 +164,14 @@ jobs:
             tests/montecarlo/collisions/test_ferrite_stopping_straggling.py \
             tests/montecarlo/transport/test_ferrite_rng.py
 
+      - name: Require native CXR row-window parity
+        env:
+          PYRITE_REQUIRE_FERRITE_ROW_WINDOW: '1'
+        run: |
+          PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/montecarlo/spectrum/test_ferrite_row_window.py
+
       - name: Test forced native CXR bin-mean parity
         run: |
           PYTHONPATH="$RUNNER_TEMP/ferrite-site" PYRITE_TEST_FERRITE_BIN_MEAN=1 NUMBA_NUM_THREADS=1 \

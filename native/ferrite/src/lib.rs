@@ -19,6 +19,7 @@ mod rng;
 mod tabulated_efficiency;
 mod thermal;
 mod transport;
+mod window_plan;
 
 mod prism_exit;
 
@@ -40,6 +41,10 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(line_interp::line_bracket, module)?)?;
     module.add_function(wrap_pyfunction!(line_interp::line_gather, module)?)?;
     module.add_function(wrap_pyfunction!(bin_mean::spectrum_near_far_bins, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        window_plan::spectrum_host_window_plan,
+        module
+    )?)?;
     peaks::register(module)?;
     module.add_function(wrap_pyfunction!(
         continuum_grid::continuum_geometric_nodes,
