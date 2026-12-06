@@ -260,13 +260,13 @@ def _relative_photon_packets(xp, comp, rules, photon_tile):
     """Pack adjacent bins into a shared photon tile and upload the rule once."""
     tiles = _photon_tiles(comp, rules, photon_tile)
     if not tiles:
-        return []
+        return np.empty(0), []
     columns = np.concatenate([np.full(tile[0].size, col) for col, tile in tiles])
+    energies, *weights = (
+        np.concatenate(parts) for parts in zip(*(tile for _, tile in tiles), strict=True)
+    )
     with phase("brems.cone_relative_d.photon_upload"):
-        fields = tuple(
-            xp.asarray(np.concatenate(parts))
-            for parts in zip(*(tile for _, tile in tiles), strict=True)
-        )
+        fields = tuple(xp.asarray(field) for field in (energies, *weights))
     packets = []
     for start in range(0, columns.size, photon_tile):
         stop = min(start + photon_tile, columns.size)
@@ -277,7 +277,7 @@ def _relative_photon_packets(xp, comp, rules, photon_tile):
             for left, right in zip(boundaries[:-1], boundaries[1:], strict=True)
         )
         packets.append((spans, tuple(field[start:stop] for field in fields)))
-    return packets
+    return energies[::photon_tile], packets
 
 
 def _relative_yield(xp, comp, staged, states, survival, nodes, plasma):
@@ -374,10 +374,20 @@ def _relative_tiles(
 
     axis, half_angle = geometry
     angular_order, survival_order, row_tile, photon_tiles, plasma, endpoint = controls
+    first_photons, packets = photon_tiles
     tangent = np.asarray(segments["v_hat"], dtype=np.float64)
     for start in range(0, rows.size, row_tile):
         tile = slice(start, start + row_tile)
         source = rows[tile]
+        endpoint_eV = 1e3 * energy[tile]
+        # A shared packet whose first node exceeds every row endpoint has
+        # zero BremsLib yield. Retain equality, and handle clipped bins below.
+        active_packets = np.searchsorted(first_photons, endpoint_eV.max(), side="right")
+        clip = None if endpoint is None else row_endpoint_rule(endpoint[0], endpoint_eV)
+        if clip is not None and not np.any(clip.columns >= 0):
+            clip = None
+        if not active_packets and clip is None:
+            continue
         with phase("brems.cone_relative_d.row_setup"):
             tilt_cos = tangent[source] @ axis
             weights = {
@@ -392,7 +402,6 @@ def _relative_tiles(
             active_columns = np.concatenate(
                 [region * survival_order + np.arange(survival_order) for region, *_ in arcs]
             )
-        clip = None if endpoint is None else row_endpoint_rule(endpoint[0], 1e3 * energy[tile])
         with phase("brems.cone_relative_d.row_upload"):
             arc_pieces = _stage_arc_geometry(xp, arcs)
             row_energy = xp.asarray(energy[tile])
@@ -414,7 +423,7 @@ def _relative_tiles(
             states,
             arc_pieces,
             ids[source],
-            photon_tiles,
+            packets[:active_packets],
             plasma,
             survival_order,
             clip,

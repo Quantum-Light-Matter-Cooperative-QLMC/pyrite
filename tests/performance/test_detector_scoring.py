@@ -412,6 +412,33 @@ def test_relative_escape_shrinks_the_photon_tile_to_fit_one_row(monkeypatch):
         np.testing.assert_allclose(scores[key], values, rtol=1e-12, atol=0)
 
 
+def test_relative_escape_skips_shared_packets_above_every_row_endpoint(monkeypatch):
+    from pyrite.perf import _escape_relative
+
+    rows, kwargs = _relative_escape_rows()
+    # These rows can contribute through the clipped first bin, below the first shared node.
+    rows["E_keV"][:] = 21.0
+    kwargs.update(
+        angular_order=4,
+        survival_order=3,
+        workload="D",
+        escape_angular_frame="electron-relative",
+    )
+    evaluate = _escape_relative._relative_yield
+
+    def clipped_only(xp, comp, staged, states, survival, nodes, plasma):
+        assert nodes.ndim == 2
+        return evaluate(xp, comp, staged, states, survival, nodes, plasma)
+
+    monkeypatch.setattr(_escape_relative, "_relative_yield", clipped_only)
+    shared = detector_scoring.replay_cone_spectrum(rows, **kwargs, photon_endpoint="shared")
+    clipped = detector_scoring.replay_cone_spectrum(rows, **kwargs, photon_endpoint="row-clipped")
+    for field, values in clipped.items():
+        np.testing.assert_array_equal(shared[field], 0.0)
+        assert np.all(values[:, 0] > 0.0)
+        np.testing.assert_array_equal(values[:, 1:], 0.0)
+
+
 @pytest.mark.parametrize("workload", ["C", "D"])
 def test_relative_cone_reports_allocation_failure_with_effective_tiles(monkeypatch, workload):
     from pyrite.montecarlo.spectrum import brem_bremslib
