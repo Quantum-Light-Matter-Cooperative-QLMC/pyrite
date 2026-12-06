@@ -62,6 +62,11 @@ def poisson_core(E_grid_eV, detected_per_s, time_s, rng):
     both detectors' `poisson_counts`; `rng` must already be resolved (callers
     own the `None` -> `np.random.default_rng()` default so they can reuse the
     same stream for any follow-on noise they add). Returns (counts, expected)."""
+    expected = _poisson_expected(E_grid_eV, detected_per_s, time_s)
+    return rng.poisson(expected), expected
+
+
+def _poisson_expected(E_grid_eV, detected_per_s, time_s):
     E = np.asarray(E_grid_eV, dtype=float)
     _, widths = node_bin_edges_and_widths(E)
     if is_uniform_grid(E):
@@ -71,5 +76,4 @@ def poisson_core(E_grid_eV, detected_per_s, time_s, rng):
     density = np.asarray(detected_per_s, dtype=float)
     if density.shape != E.shape:
         raise ValueError(f"detected density shape {density.shape} != energy grid {E.shape}")
-    expected = np.clip(density * widths * time_s, 0.0, None)
-    return rng.poisson(expected), expected
+    return np.clip(density * widths * time_s, 0.0, None)

@@ -330,4 +330,35 @@ def _stack_tau(layers, z_mid, n_z, E, *, exit_distance_ang=None):
     return tau
 
 
+def _ferrite_stack_tau(layers, z_mid, n_z, *, exit_distance_ang=None):
+    """Force the private CPU qualification binding on resolved float64 attenuation rows.
+
+    Each layer supplies its top and bottom depths and its resolved coefficient
+    in inverse Angstrom. Broadcast views keep scalar and strided inputs cheap.
+    """
+    from .._native_cpu import load_native_cpu
+
+    native = load_native_cpu(force=True)
+    kernel = getattr(native, "materials_stack_tau", None)
+    if not callable(kernel):
+        raise RuntimeError(
+            "Layer attenuation qualification requires a wheel with materials_stack_tau."
+        )
+    layers = tuple(layers)
+    if not layers:
+        return 0.0
+
+    rows = [z_mid, *(mu for _, _, mu in layers)]
+    if exit_distance_ang is not None:
+        rows.append(exit_distance_ang)
+    z, *rows = np.broadcast_arrays(*(np.asarray(row, dtype=np.float64) for row in rows))
+    exit_row = rows.pop() if exit_distance_ang is not None else None
+    resolved = [
+        ((float(top), float(bottom)), row)
+        for (top, bottom, _), row in zip(layers, rows, strict=True)
+    ]
+    tau = kernel(z, float(n_z), resolved, exit_row)
+    return tau[()] if tau.ndim == 0 else tau
+
+
 __all__ = ["linear_attenuation_inv_mm", "plasma_energy_eV"]

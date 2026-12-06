@@ -98,6 +98,20 @@ jobs:
           print(f"Loaded {compiled.__file__}, ABI {native.abi_version()}", flush=True)
           PY
 
+      - name: Test forced Ferrite layer attenuation parity
+        env:
+          PYRITE_TEST_FERRITE_ATTENUATION_SITE: ${{ runner.temp }}/ferrite-site
+        run: |
+          PYTHONPATH="$PYRITE_TEST_FERRITE_ATTENUATION_SITE" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/materials/test_ferrite_attenuation.py
+
+      - name: Test forced Ferrite result peak parity
+        env:
+          PYRITE_TEST_FERRITE_PEAKS: '1'
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+        run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/results/test_ferrite_peaks.py
+
       - name: Fetch the pinned EPDL attenuation table
         run: pixi run --locked -e "$FERRITE_TEST_ENV" pyrite tables fetch epdl
 
@@ -111,6 +125,12 @@ jobs:
             tests/montecarlo/collisions/test_ferrite_stopping_straggling.py \
             tests/montecarlo/transport/test_ferrite_rng.py
 
+      - name: Test forced native CXR bin-mean parity
+        run: |
+          PYTHONPATH="$RUNNER_TEMP/ferrite-site" PYRITE_TEST_FERRITE_BIN_MEAN=1 NUMBA_NUM_THREADS=1 \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/montecarlo/spectrum/test_native_cxr_bin_mean_parity.py
+
       - uses: ./.github/actions/fetch-tables
         if: runner.os == 'Linux' || inputs.qualify_cxr
         with:
@@ -122,6 +142,21 @@ jobs:
           PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/cascades/test_cascade_lineage.py::test_forced_ferrite_shell_cascade_is_invariant_to_primary_blocks
+
+      - name: Require native silicon Poisson expectation parity
+        env:
+          PYRITE_REQUIRE_FERRITE_SI_POISSON: '1'
+        run: |
+          PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/detectors/test_ferrite_si_poisson.py
+
+      - name: Test forced native continuum-grid parity
+        env:
+          PYRITE_FERRITE_CONTINUUM_GRID: "1"
+        run: |
+          PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test tests/energy-grid/test_ferrite_continuum_grid.py
 
       - name: Compare whole Cu 30 keV cases
         if: inputs.qualify_cxr

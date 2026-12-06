@@ -179,6 +179,15 @@ def host_near_far_edges_reduce(E_res, a_width, weight, edges, inv_width=None, *,
 
     Validation: sinc-bin-integration, sinc-bin-far-envelope
     """
+    return _host_near_far_edges_reduce(
+        _near_far_bins, E_res, a_width, weight, edges, inv_width, exact_widths=exact_widths
+    )
+
+
+def _host_near_far_edges_reduce(
+    kernel, E_res, a_width, weight, edges, inv_width=None, *, exact_widths=None
+):
+    # Share preparation with the explicit private Ferrite qualification.
     from ._bin_quadrature import BIN_MEAN_EXACT_WIDTHS
 
     widths = BIN_MEAN_EXACT_WIDTHS if exact_widths is None else exact_widths
@@ -201,7 +210,5 @@ def host_near_far_edges_reduce(E_res, a_width, weight, edges, inv_width=None, *,
     e_head = E.astype(f32)
     e_carry = (E - e_head.astype(np.float64)).astype(f32)
     scale32 = a.astype(f32) * _INV_PI_F32
-    _near_far_bins(
-        E, a, w, e_head, e_carry, scale32, edges, head, carry, inv_width, f32(widths), out
-    )
+    kernel(E, a, w, e_head, e_carry, scale32, edges, head, carry, inv_width, f32(widths), out)
     return out
