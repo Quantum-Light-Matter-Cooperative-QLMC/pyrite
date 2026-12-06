@@ -16,6 +16,7 @@ mod line_interp;
 mod peak_kernel;
 mod peaks;
 mod rng;
+mod segment_transmission;
 mod tabulated_efficiency;
 mod thermal;
 mod transport;
@@ -68,6 +69,14 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(
         formation::spectrum_host_formation_factor,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        segment_transmission::spectrum_host_mean_transmission,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        segment_transmission::spectrum_host_piece_mean_transmission,
         module
     )?)?;
     module.add_function(wrap_pyfunction!(thermal::materials_debye_integral, module)?)?;

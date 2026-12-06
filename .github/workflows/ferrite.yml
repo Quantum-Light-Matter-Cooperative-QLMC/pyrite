@@ -78,6 +78,12 @@ jobs:
           "$RUNNER_TEMP/ferrite-installer/bin/python" -m pip --isolated install \
             --no-deps --no-index --target "$RUNNER_TEMP/ferrite-site" "$wheel_dir"/*.whl
 
+      - name: Test installed Ferrite segment transmission parity
+        env:
+          PYRITE_TEST_FERRITE_SEGMENT_TRANSMISSION_SITE: ${{ runner.temp }}/ferrite-site
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+        run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/spectrum/test_ferrite_segment_transmission.py
+
       - name: Test installed Ferrite Debye parity
         env:
           PYRITE_TEST_FERRITE_DEBYE_SITE: ${{ runner.temp }}/ferrite-site
