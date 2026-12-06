@@ -28,7 +28,7 @@ pixi install --locked -e "$env_name"
 pixi run --as-is -e "$env_name" pyrite tables verify > "$out/tables.txt" 2>&1
 find "$PYRITE_CATALOG" -type f -print0 | sort -z | xargs -0 -r sha256sum > "$out/catalog.sha256"
 probe_route="$route"
-if [[ "$route" == contrast ]]; then
+if [[ "$route" == contrast || "$route" == width ]]; then
     probe_route=process
 fi
 probe=(pixi run --as-is -e "$env_name" python -m checks.gpu_feeding_probe "$probe_route" --backend "$backend")
@@ -40,6 +40,13 @@ run() {
         { cat "$out/$tag.log"; return 1; }
     cat "$out/$tag.log"
 }
+
+if [[ "$route" == width ]]; then
+    lscpu > "$out/lscpu.txt"
+    cat /sys/fs/cgroup/memory.max /sys/fs/cgroup/memory.current > "$out/cgroup-memory.txt"
+    run width-lines --histories 20000 --cases 24 --contrast-block 5000 --width-screen --repeats 7
+    exit 0
+fi
 
 if [[ "$route" == contrast ]]; then
     run overlap-lines --histories 20000 --contrast-block 5000 --repeats 7

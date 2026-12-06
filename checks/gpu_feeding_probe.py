@@ -125,6 +125,7 @@ class Trace:
                 handoff = task()
                 self.event(slot.index, "worker_end")
                 self.event(slot.index, "bytes", thread_payload_bytes(handoff.pending._payload))
+                self.event(slot.index, "rows", int(handoff.pending._payload["segs"]["L_ang"].size))
                 return handoff
 
             try:
@@ -259,7 +260,7 @@ def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False):
 
     options = dict(
         workers=args.workers,
-        depth=args.workers + 2,
+        depth=10 if args.width_screen and args.route == "private" else args.workers + 2,
         callback=callback,
         should_stop=None if arm == "open" else stop,
     )
@@ -300,7 +301,11 @@ def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False):
                         cases,
                         **options,
                         expected_backend=args.backend,
-                        budget=_thread_pipeline.ThreadPipelineBudget(1536 << 20, 2048 << 20),
+                        budget=_thread_pipeline.ThreadPipelineBudget(
+                            1536 << 20,
+                            2048 << 20,
+                            (77_489_575, 157_197_275) if args.width_screen else None,
+                        ),
                     )
                 )
             else:
@@ -332,6 +337,8 @@ def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False):
         topology = {report.get("effective_workers") for report in reports}
         if topology and topology != {args.workers}:
             error = f"worker topology mismatch: requested {args.workers}, effective {topology}"
+    if args.width_screen and error is None and len(delivered) != len(cases):
+        error = f"incomplete delivery: {len(delivered)}/{len(cases)}"
     if delivered != list(range(len(delivered))):
         raise RuntimeError(f"out-of-order delivery: {delivered}")
     result = dict(
@@ -429,9 +436,17 @@ def _contrast(cases, args, cp, record):
             "profile": profile,
         }
 
-    streamed_arms = ("cpu-block-serial", "cuda-serial", "cuda-overlap")
-    feeds = (("process", 2), ("process", 4))
-    if os.environ.get("STREAM_CXR", "mc") == "mc":
+    streamed_arms = (
+        ("cuda-serial",)
+        if args.width_screen
+        else ("cpu-block-serial", "cuda-serial", "cuda-overlap")
+    )
+    feeds = (
+        (("private", 4), ("private", 6), ("private", 8), ("public", 4))
+        if args.width_screen
+        else (("process", 2), ("process", 4))
+    )
+    if not args.width_screen and os.environ.get("STREAM_CXR", "mc") == "mc":
         feeds += (("public", 2), ("public", 4))
     feed_options = {
         f"{route}-{workers}": argparse.Namespace(
@@ -466,8 +481,17 @@ def _contrast(cases, args, cp, record):
                     record(streamed(arm, False))
         for arm in feed_options:
             record(feed(arm, pools.get(arm), profile=True))
-        for arm in ("cpu-block-serial", "cuda-serial"):
+        for arm in ("cuda-serial",) if args.width_screen else ("cpu-block-serial", "cuda-serial"):
             record(streamed(arm, False, profile=True))
+        if args.width_screen:
+            verification = []
+            for arm in feed_options:
+                sample = _run(cases, feed_options[arm], "verify", pools.get(arm), cp)
+                verification.append(record(dict(sample, arm=arm, verification=True)))
+            if any(sample["error"] for sample in verification):
+                raise RuntimeError("width-screen verification arm failed")
+            if any(sample["digests"] != verification[0]["digests"] for sample in verification[1:]):
+                raise RuntimeError("width-screen feeder result digests differ")
 
 
 def main():
@@ -486,12 +510,15 @@ def main():
     parser.add_argument("--nvtx", action="store_true")
     parser.add_argument("--delay", type=float, default=0)
     parser.add_argument("--contrast-block", type=int)
+    parser.add_argument("--width-screen", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.cases < 3 or args.repeats < 1 or min(args.histories) < 1:
         parser.error("require at least three cases and positive histories and repeats")
     if args.delay < 0 or ((args.delay or args.nvtx) and not args.trace):
         parser.error("injected delay and NVTX require a trace pass")
+    if args.width_screen and (args.contrast_block is None or args.cases < 8 or args.repeats < 7):
+        parser.error("width screen requires --contrast-block, at least 8 cases and 7 repeats")
     if args.contrast_block is not None and (
         args.route != "process"
         or args.backend != "cuda"
@@ -542,6 +569,8 @@ def main():
             sample["error"],
             flush=True,
         )
+        if args.width_screen and sample["error"]:
+            raise RuntimeError(f"width-screen arm failed: {sample['arm']}: {sample['error']}")
         return sample
 
     if args.contrast_block is not None:
