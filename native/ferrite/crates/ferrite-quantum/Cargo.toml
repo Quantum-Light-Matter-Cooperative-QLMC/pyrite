@@ -6,3 +6,4 @@ publish = false
 
 [dependencies]
 faer = { version = "0.24.4", default-features = false, features = ["std"] }
+rustfft = "=6.4.1"

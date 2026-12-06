@@ -1,6 +1,6 @@
-"""Compare axial CPU FFT allocation at equal cache residency (#1797).
+"""Compare axial CPU FFT workspaces at equal cache residency (#1797).
 
-The temporary FFT replacement is scoped to these standalone fixtures.
+The FFT and depth-step replacements are scoped to these standalone fixtures.
 They have no user callbacks that could retain overwritten arrays.
 """
 
@@ -41,8 +41,24 @@ def inverse(x):
     return fft.ifft2(x, axes=(-2, -1), workers=-1, overwrite_x=True)
 
 
-def arm(overwrite):
-    return patch.multiple(mc, _fft2=forward, _ifft2=inverse) if overwrite else nullcontext()
+def prepare_ferrite(phase):
+    from _pyrite_ferrite import QuantumAxialStep
+
+    workspace = QuantumAxialStep(np.ascontiguousarray(phase))
+
+    def advance(lagged, full):
+        workspace.step(lagged, full)
+        return lagged
+
+    return advance
+
+
+def arm(mode):
+    if mode == "native":
+        return patch.object(mc, "_prepare_cpu_step", prepare_ferrite)
+    if mode == "overwrite":
+        return patch.multiple(mc, _fft2=forward, _ifft2=inverse)
+    return nullcontext()
 
 
 def same_result(a, b):
@@ -96,8 +112,8 @@ def profile(call):
     return dict(total=stats.total_tt, functions=by_name, exclusive=top)
 
 
-def memory(call, overwrite):
-    with arm(overwrite):
+def memory(call, mode):
+    with arm(mode):
         tracemalloc.start()
         result = call()
         _, peak = tracemalloc.get_traced_memory()
@@ -106,17 +122,18 @@ def memory(call, overwrite):
         return peak, resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
 
 
-def measure(call, repeats):
+def measure(call, repeats, candidate):
+    modes = ("current", candidate)
     pairs = []
     cold, a = timed(call)
-    with arm(True):
+    with arm(candidate):
         _, b = timed(call)
     errors = same_result(a, b)
     del a, b
     for i in range(repeats):
         pair = [None, None]
         for mode in (i % 2, 1 - i % 2):
-            with arm(mode):
+            with arm(modes[mode]):
                 pair[mode], r = timed(call)
             del r
         pairs.append(pair)
@@ -125,11 +142,11 @@ def measure(call, repeats):
         pairs=pairs,
         errors=errors,
         base_profile=profile(call),
-        memory=[memory(call, mode) for mode in (False, True)],
+        memory=[memory(call, mode) for mode in modes],
     )
 
 
-def cache_probe(call):
+def cache_probe(call, candidate):
     seen = []
     original = _EnergySolvers.get
 
@@ -145,7 +162,7 @@ def cache_probe(call):
         return r
 
     per_arm = []
-    for mode in (False, True):
+    for mode in ("current", candidate):
         tracemalloc.start()
         with patch.object(_EnergySolvers, "get", measured), arm(mode):
             call()
@@ -156,7 +173,7 @@ def cache_probe(call):
     return per_arm
 
 
-def run_caller(shape, steps, repeats):
+def run_caller(shape, steps, repeats, candidate):
     beam = IncidentEnergyEnsemble(1e6, energy_spread_frac=0.01, order=3)
     cfg = AxialPropagationConfig(
         mode="mcwf",
@@ -171,8 +188,8 @@ def run_caller(shape, steps, repeats):
     def caller():
         return axial_energy_mcwf(beam, cfg, options=options, electron_energies_eV=energies)
 
-    data = measure(caller, repeats)
-    data["cache"] = cache_probe(caller)
+    data = measure(caller, repeats, candidate)
+    data["cache"] = cache_probe(caller, candidate)
     assert [entry[1] for entry in data["cache"][0]] == [1, 2, 3]
     r = caller()
     np.testing.assert_array_equal(r.bin_counts, [8, 8, 8])
@@ -180,7 +197,7 @@ def run_caller(shape, steps, repeats):
     return data
 
 
-def run_direct(shape, batch, repeats):
+def run_direct(shape, batch, repeats, candidate):
     crystal = axial_profile("silicon", (0, 0, 1), 293.15)
     solver = mc.AxialMCWF(
         axial_dissipator(crystal, 1e6, (1, 1), shape), 1e6, crystal.on_grid((1, 1), shape)
@@ -192,18 +209,65 @@ def run_direct(shape, batch, repeats):
             entry, (0.0, 500.0, 1000.0), batch, seed=17, step_ang=10.0, batch_size=batch
         )
 
-    data = measure(direct, repeats)
+    data = measure(direct, repeats, candidate)
     r = direct()
     data["result"] = dict(jumps=r.jumps, survival=r.surviving.tolist())
     return data
 
 
+def run_step(shape, batch, repeats, candidate):
+    rng = np.random.default_rng(17)
+    phase = np.exp(-1j * rng.random(shape))
+    full = np.exp(-1j * rng.random((batch, *shape)))
+    initial = np.ascontiguousarray(rng.normal(size=full.shape) + 1j * rng.normal(size=full.shape))
+    steps = 100
+
+    with arm(candidate):
+        plan_setup = [timed(lambda: mc._prepare_cpu_step(phase))[0] for _ in range(repeats + 1)]
+
+    def one_run(mode):
+        with arm(mode):
+            advance = mc._prepare_cpu_step(phase)
+            lagged = initial.copy()
+
+            def propagate():
+                nonlocal lagged
+                for _ in range(steps):
+                    lagged = advance(lagged, full)
+                return lagged
+
+            return timed(propagate)
+
+    _, base = one_run("current")
+    _, experimental = one_run(candidate)
+    np.testing.assert_allclose(experimental, base, atol=1e-11, rtol=1e-11)
+    pairs = []
+    for i in range(repeats):
+        pair = [None, None]
+        for mode in (i % 2, 1 - i % 2):
+            pair[mode], _ = one_run(("current", candidate)[mode])
+        pairs.append(pair)
+    buffer_bytes = None
+    if candidate == "native":
+        from _pyrite_ferrite import QuantumAxialStep
+
+        buffer_bytes = QuantumAxialStep(phase).buffer_bytes
+    return dict(
+        steps=steps,
+        pairs=pairs,
+        plan_setup=plan_setup,
+        explicit_bytes=buffer_bytes,
+        max_error=float(np.max(np.abs(experimental - base))),
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__.splitlines()[0])
-    parser.add_argument("mode", choices=("caller", "direct"))
+    parser.add_argument("mode", choices=("caller", "direct", "step"))
     parser.add_argument("grid", type=int, help="square grid side length")
-    parser.add_argument("work", type=int, help="caller depth steps or direct batch size")
+    parser.add_argument("work", type=int, help="caller depth steps or batch size")
     parser.add_argument("--repeats", type=int, default=9, help="number of warm pairs")
+    parser.add_argument("--candidate", choices=("overwrite", "native"), default="overwrite")
     args = parser.parse_args()
     print(
         dict(
@@ -215,8 +279,10 @@ def main():
         ),
         flush=True,
     )
-    run = run_caller if args.mode == "caller" else run_direct
-    print(json.dumps(run((args.grid, args.grid), args.work, args.repeats)), flush=True)
+    run = {"caller": run_caller, "direct": run_direct, "step": run_step}[args.mode]
+    print(
+        json.dumps(run((args.grid, args.grid), args.work, args.repeats, args.candidate)), flush=True
+    )
 
 
 if __name__ == "__main__":
