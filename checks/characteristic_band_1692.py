@@ -3,6 +3,7 @@
 Usage:
   characteristic_band_1692.py adaptive OUT --fixture NAME [--repeats R] [--arms production,direct]
   characteristic_band_1692.py frozen CAPTURE OUT [--repeats R]
+  characteristic_band_1692.py qualify CAPTURE OUT
   characteristic_band_1692.py window CAPTURE ARM            (one profiled call; run under nsys/rocprofv3)
   characteristic_band_1692.py counts PROFILE_DIR            (launch/copy/sync counts of one window)
 
@@ -39,6 +40,10 @@ shell-to-line GEMMs), ``attenuation`` (weighted transmission), ``band_mass``
 (row band mass), ``reduction`` (``ordered_bincount``)). It records the
 device pool high-water per arm, bitwise reruns, the candidate's per-primary
 differences, and the refusal/decline behavior of every route.
+
+``qualify`` adds synthetic channeling flux weights to a bounded Au/W prefix
+and partitions its rows into two components with shared primary IDs. It
+checks score additivity and component covariance for the ordered reduction.
 
 ``window`` runs one warm call of an arm inside
 :func:`pyrite._gpu_phases.capture_window`; ``counts`` reads the Nsight Systems
@@ -930,6 +935,87 @@ def _host_chunks(capture):
         kwargs["chunk"] = stage_chunks._admit_chunk(stage_chunks._adaptive_chunk(bins), bins)
 
 
+def qualify(args):
+    """Check weighted scoring and covariance on synthetic same-primary components."""
+    from pyrite._backend import REAL, xp
+
+    if xp.__name__ != "cupy":
+        raise ValueError("qualification requires the CuPy candidate")
+    out = Path(args.out)
+    ignored(out.with_suffix(".json"))
+    capture = load_capture(args.capture)
+    atomic_number = {"au-thick": 79, "w-thick": 74}[capture["fixture"]]
+    segments = capture["segments"]
+    ids = segments["elec_id"]
+    primaries = min(256, int(capture["kwargs"].get("electron_limit") or segments["Ne"]))
+    selected = np.flatnonzero(ids < primaries)
+    captures = {}
+    for name, rows in (("all", selected), ("even", selected[::2]), ("odd", selected[1::2])):
+        subset = {
+            key: value[rows]
+            if isinstance(value, np.ndarray) and value.ndim and value.shape[0] == ids.size
+            else value
+            for key, value in segments.items()
+        }
+        # These synthetic weights enter via the production channeling-flux columns.
+        subset["channeling_flux_keys"] = (f"{atomic_number}:K", f"{atomic_number}:L3")
+        subset["channeling_flux"] = np.column_stack(
+            (0.25 + (rows % 17) / 8, 0.5 + (rows % 13) / 6)
+        ).astype(REAL)
+        captures[name] = dict(
+            capture,
+            device_segments=_device_segments(subset),
+            kwargs=dict(capture["kwargs"], electron_limit=primaries),
+        )
+
+    results = {}
+    with Path(args.capture).open("rb") as stream:
+        capture_digest = hashlib.file_digest(stream, "sha256").hexdigest()
+    report = dict(
+        fixture=capture["fixture"],
+        capture_sha256=capture_digest,
+        environment=environment(),
+        rows=int(selected.size),
+        primaries=primaries,
+    )
+    unweighted = dict(captures["all"])
+    unweighted["device_segments"] = {
+        key: value
+        for key, value in captures["all"]["device_segments"].items()
+        if key not in {"channeling_flux", "channeling_flux_keys"}
+    }
+    control = np.asarray(to_host(_arm_call(unweighted, "band", {"band": {}})()))
+    results["unweighted_total"] = control
+    for arm in ("band", "direct"):
+        DIRECT_DECLINES.clear()
+        cache = {arm: {}}
+        all_call = _arm_call(captures["all"], arm, cache)
+        total = np.asarray(to_host(all_call()))
+        even, odd = (
+            np.asarray(to_host(_arm_call(captures[name], arm, cache)())) for name in ("even", "odd")
+        )
+        np.testing.assert_allclose(total, even + odd, rtol=2e-12, atol=0)
+        results.update({f"{arm}_total": total, f"{arm}_even": even, f"{arm}_odd": odd})
+        report[arm] = dict(
+            bitwise_repeat=bool(np.array_equal(total, to_host(all_call()))),
+            covariance=float(np.cov(even, odd)[0, 1]),
+            declines=sorted(set(DIRECT_DECLINES)),
+        )
+    np.savez(out.with_suffix(".npz"), **results)
+    write_json(out.with_suffix(".json"), report)
+    assert not np.array_equal(control, results["band_total"])
+    assert report["band"]["covariance"] != 0
+    assert not report["direct"]["declines"], report["direct"]["declines"]
+    for name in ("total", "even", "odd"):
+        np.testing.assert_allclose(
+            results[f"direct_{name}"], results[f"band_{name}"], rtol=2e-12, atol=0
+        )
+    np.testing.assert_allclose(
+        report["direct"]["covariance"], report["band"]["covariance"], rtol=2e-12, atol=0
+    )
+    assert all(report[arm]["bitwise_repeat"] for arm in ("band", "direct"))
+
+
 def frozen(args):
     import tracemalloc
 
@@ -1129,6 +1215,10 @@ def main():
     f.add_argument("out")
     f.add_argument("--repeats", type=int, default=5)
     f.set_defaults(func=frozen)
+    q = sub.add_parser("qualify")
+    q.add_argument("capture")
+    q.add_argument("out")
+    q.set_defaults(func=qualify)
     w = sub.add_parser("window")
     w.add_argument("capture")
     w.add_argument("arm", choices=("band", "spectrum", "direct"))
