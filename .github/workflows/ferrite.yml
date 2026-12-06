@@ -152,6 +152,13 @@ jobs:
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/transport/test_ferrite_prism_exit.py
 
+      - name: Test installed Ferrite CXR line-recoil parity
+        env:
+          PYRITE_TEST_FERRITE_RECOIL_SITE: ${{ runner.temp }}/ferrite-site
+        run: |
+          PYTHONPATH="$PYRITE_TEST_FERRITE_RECOIL_SITE" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/spectrum/test_ferrite_line_recoil.py
+
       - name: Require native coherent formation parity
         env:
           PYRITE_REQUIRE_FERRITE_FORMATION: '1'

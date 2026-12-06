@@ -13,6 +13,7 @@ mod detector_gaussian;
 mod elsepa;
 mod formation;
 mod line_interp;
+mod line_recoil;
 mod peak_kernel;
 mod peaks;
 mod rng;
@@ -41,6 +42,10 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(si_sensor::si_poisson_expected, module)?)?;
     module.add_function(wrap_pyfunction!(line_interp::line_bracket, module)?)?;
     module.add_function(wrap_pyfunction!(line_interp::line_gather, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        line_recoil::spectrum_host_line_recoil_terms,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(bin_mean::spectrum_near_far_bins, module)?)?;
     module.add_function(wrap_pyfunction!(
         window_plan::spectrum_host_window_plan,
