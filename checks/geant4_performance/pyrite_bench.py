@@ -1601,6 +1601,10 @@ def main():
                 sha256=file_sha256(primary_path),
             ),
         )
+        if record["purpose"] in ("tuning", "profiling", "confirmation") and profiler is None:
+            from pyrite.perf._spectral_resources import warm_request_boundary
+
+            record["timing_boundary"] = warm_request_boundary("pyrite")
     args.output.write_text(json.dumps(record, indent=1, allow_nan=False) + "\n")
     print(
         json.dumps(

@@ -20,7 +20,11 @@ from pyrite.perf._spectral_primary import (
     reduce_block,
     replay_shard,
 )
-from pyrite.perf._spectral_resources import analyze_spectral_confirmation, plan_spectral_resources
+from pyrite.perf._spectral_resources import (
+    analyze_spectral_confirmation,
+    plan_spectral_resources,
+    warm_request_boundary,
+)
 from pyrite.perf.comparison import spectral_comparison_record
 from pyrite.perf.precision import freeze_spectral_core, grouped_scores, spectral_precision
 
@@ -384,7 +388,7 @@ def test_planner_freezes_scenarios_and_keeps_missing_and_failed_repeats():
     )
     forecast = plan["arms"]["a"]
     assert forecast["scenarios"]["fixed_n"]["n"] == 400
-    assert forecast["scenarios"]["fixed_budget"]["n"] == 1000
+    assert forecast["scenarios"]["fixed_budget"]["n"] == 500
     assert len(forecast["timing"]["timing_repeats"]) == 2
     assert plan["relative_rates"]["seconds_per_primary_ratio_right_over_left"] == 2
     assert forecast["scenarios"]["equal_precision"]["binding"] in forecast["precision"]["metrics"]
@@ -410,6 +414,67 @@ def test_planner_freezes_scenarios_and_keeps_missing_and_failed_repeats():
     assert report["comparisons"][0]["repeats"][1]["yield"]["status"] == "missing"
     with pytest.raises(ValueError, match="duplicate"):
         analyze_spectral_confirmation(plan, [*submissions, submissions[0]])
+
+
+def test_profiling_capacity_counts_per_shard():
+    pilot, _ = _evidence(_population("a", "pilot", "pilot-capacity", 100))
+    options = dict(
+        targets=TARGETS,
+        fixed_n=600,
+        repeats=1,
+        batches=4,
+        alpha=0.1,
+        confirmation_namespace="held-capacity",
+        limits=dict(budget_s=4.0, max_n=2000, max_host_bytes=200, max_device_bytes=0),
+    )
+    timing = _timing("a")  # 500 primaries per repeat in four 125-primary shards
+    plan = plan_spectral_resources([pilot], _core([pilot]), options, {"a": timing})
+    arm = plan["arms"]["a"]
+    assert arm["timing"]["capacity"] == 125
+    assert arm["scenarios"]["fixed_budget"]["n"] == 500
+    assert arm["scenarios"]["fixed_n"]["status"] == "over-budget"
+    timing["saturation_n"] = 126
+    with pytest.raises(ValueError, match="shard below"):
+        plan_spectral_resources([pilot], _core([pilot]), options, {"a": timing})
+
+
+def test_adapters_share_a_warm_request_without_sharing_endpoint_labels():
+    arms = ("geant4", "pyrite")
+    pilots = [_evidence(_population(arm, "pilot", f"pilot-warm-{arm}", 100))[0] for arm in arms]
+    options = dict(
+        targets=TARGETS,
+        fixed_n=400,
+        repeats=1,
+        batches=4,
+        alpha=0.1,
+        confirmation_namespace="held-warm",
+        limits=dict(budget_s=4.0, max_n=2000, max_host_bytes=200, max_device_bytes=0),
+    )
+    timings = {
+        arm: dict(_timing(arm, scale), timing_boundary=warm_request_boundary(arm))
+        for scale, arm in enumerate(arms, start=1)
+    }
+    for arm, timing in timings.items():
+        for run in timing["timing_repeats"]:
+            run["timing_boundary"] = warm_request_boundary(arm)
+    core = _core(pilots)
+    plan = plan_spectral_resources(pilots, core, options, timings)
+    assert plan["relative_rates"]["seconds_per_primary_ratio_right_over_left"] == 2
+    row = plan["arms"]["pyrite"]
+    population = row["confirmation"]["fixed_n"][0]
+    evidence, _ = _evidence(population)
+    submission = dict(
+        evidence=evidence, elapsed_s=1, timing_boundary=warm_request_boundary("geant4")
+    )
+    report = analyze_spectral_confirmation(plan, [submission])
+    assert report["arms"]["pyrite"]["fixed_n"]["repeats"][0]["status"] == "unqualified"
+    run = timings["pyrite"]["timing_repeats"][0]
+    run["timing_boundary"] = warm_request_boundary("geant4")
+    with pytest.raises(ValueError, match="profiling repeat changed"):
+        plan_spectral_resources(pilots, core, options, timings)
+    timings["pyrite"]["timing_boundary"]["stop"] = "after serialization"
+    with pytest.raises(ValueError, match="measured interval"):
+        plan_spectral_resources(pilots, core, options, timings)
 
 
 def test_spectral_scripts_plan_and_analyze_without_legacy_inputs(tmp_path):

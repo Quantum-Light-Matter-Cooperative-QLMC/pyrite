@@ -10,6 +10,29 @@ from .precision import spectral_precision
 PLAN_SCHEMA = "pyrite.spectral-precision-plan.v1"
 BASELINE_D = dict(integrated=0.02, spectrum=0.02, core=0.05)
 TIMING_PHASES = {"setup", "transport", "scoring", "reduction", "output", "warmup"}
+WARM_REQUEST_PHASES = {"transport", "scoring", "reduction"}
+WARM_REQUEST_KIND = "spectral-warm-request-v1"
+WARM_REQUEST_ENDPOINTS = {
+    "geant4": ("after warm-up BeamOn, before measured reseed", "worker tally merge complete"),
+    "pyrite": (
+        "after warm-up and audit, before first transport block",
+        "final CUDA synchronization",
+    ),
+}
+
+
+def warm_request_boundary(engine):
+    """Describe the adapter interval charged once per warm spectral shard."""
+    start, stop = WARM_REQUEST_ENDPOINTS[engine]
+    return dict(
+        kind=WARM_REQUEST_KIND,
+        engine=engine,
+        start=start,
+        stop=stop,
+        synchronized=True,
+        included_phases=sorted(WARM_REQUEST_PHASES),
+        excluded_phases=sorted(TIMING_PHASES - WARM_REQUEST_PHASES),
+    )
 
 
 def _timing_boundary(boundary):
@@ -21,12 +44,17 @@ def _timing_boundary(boundary):
         or boundary["synchronized"] is not True
         or included | excluded != TIMING_PHASES
         or included & excluded
-        or not {"transport", "scoring", "reduction"} <= included
+        or not WARM_REQUEST_PHASES <= included
     ):
         raise ValueError(
             "timing boundary must define synchronized elapsed work and excluded phases"
         )
-    return dict(boundary, included_phases=sorted(included), excluded_phases=sorted(excluded))
+    normalized = dict(boundary, included_phases=sorted(included), excluded_phases=sorted(excluded))
+    if boundary.get("kind") == WARM_REQUEST_KIND:
+        engine = boundary.get("engine")
+        if engine not in WARM_REQUEST_ENDPOINTS or normalized != warm_request_boundary(engine):
+            raise ValueError("warm request boundary does not match the adapter's measured interval")
+    return normalized
 
 
 def _validate_profiling_repeats(repeats, pilot):
@@ -45,6 +73,12 @@ def _validate_profiling_repeats(repeats, pilot):
 def _timing(config, pilot):
     """Conservative rate across all declared saturated timing repeats."""
     boundary = _timing_boundary(config["timing_boundary"])
+    if (
+        boundary.get("kind") == WARM_REQUEST_KIND
+        and pilot["arm"] in WARM_REQUEST_ENDPOINTS
+        and boundary["engine"] != pilot["arm"]
+    ):
+        raise ValueError("warm request boundary belongs to a different adapter")
     repeats = config["timing_repeats"]
     _validate_profiling_repeats(repeats, pilot)
     if not all(isinstance(config[key], str) and config[key] for key in ("hardware", "runtime")):
@@ -57,12 +91,18 @@ def _timing(config, pilot):
             timing_repeats=repeats,
             timing_boundary=boundary,
         )
-    rates, peaks, device_peaks = [], [], []
+    rates, peaks, device_peaks, capacities = [], [], [], []
     for run in repeats:
+        if boundary.get("kind") == WARM_REQUEST_KIND and (
+            not run.get("timing_boundary") or _timing_boundary(run["timing_boundary"]) != boundary
+        ):
+            raise ValueError("profiling repeat changed the adapter timing boundary")
         n = _integer(run["n"], "timing count")
         seconds = _positive(run["elapsed_s"], "measured elapsed")
-        if n < saturation:
-            raise ValueError("throughput repeat below the measured saturation count")
+        counts = [shard["count"] for shard in run["population"]["shards"]]
+        if min(counts) < saturation:
+            raise ValueError("profiling shard below the measured saturation count")
+        capacities.append(max(counts))
         rates.append(seconds / n)
         peaks.append(_integer(run["peak_memory_bytes"], "peak memory"))
         device_peaks.append(_integer(run["peak_device_bytes"], "device memory", zero=True))
@@ -76,7 +116,7 @@ def _timing(config, pilot):
         seconds_per_primary=max(rates),
         rates_s_per_primary=rates,
         saturation_n=saturation,
-        capacity=min(run["n"] for run in repeats),
+        capacity=min(capacities),
         host_bytes=math.ceil(max(peaks) * margin),
         device_bytes=math.ceil(max(device_peaks) * margin),
         hardware=config["hardware"],
@@ -175,11 +215,11 @@ def _relative_rates(arms):
         return {}
     a, b = arms.values()
     ta, tb = a["timing"], b["timing"]
-    if (
-        ta["status"] != "ok"
-        or tb["status"] != "ok"
-        or ta["timing_boundary"] != tb["timing_boundary"]
-    ):
+    if ta["status"] != "ok" or tb["status"] != "ok":
+        return dict(status="unqualified", reason="incomparable timing boundaries")
+    left, right = ta["timing_boundary"], tb["timing_boundary"]
+    shared_warm_request = left.get("kind") == right.get("kind") == WARM_REQUEST_KIND
+    if left != right and not shared_warm_request:
         return dict(status="unqualified", reason="incomparable timing boundaries")
     rate_ratio = tb["seconds_per_primary"] / ta["seconds_per_primary"]
     pa, pb = a["precision"]["metrics"], b["precision"]["metrics"]

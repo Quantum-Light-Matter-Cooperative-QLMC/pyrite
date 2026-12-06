@@ -1138,13 +1138,19 @@ pixi run --locked python checks/geant4_performance/analyze.py \
   Supply each repeat's ID, status, frozen `profiling` population, count `n`, `elapsed_s`,
   `peak_memory_bytes` and `peak_device_bytes`. The timing boundary records
   synchronized start/stop and which phases are included or excluded.
-  It must account for setup, transport, scoring, reduction, output and
-  warmup. Timing ratios require the same boundary. The planner charges the
+  The adapters emit a common warm-request kind with engine-specific
+  endpoints. Include that boundary in each profiling repeat. Geant4 measures
+  from warm-up completion through worker tally
+  merge. PyRITE starts after its warm-up and audit and stops after the last
+  in-memory reduction and CUDA synchronization. Both include transport,
+  scoring and reduction and exclude setup, warm-up and serialization.
+  Sum individual warm-shard times within a repeat. The planner uses the
   slowest measured saturated seconds per primary and the largest observed
-  memory footprint with its margin. Per-batch counts stay within the
-  measured saturation range. A successful submission carries `evidence`,
-  `elapsed_s` and the same `timing_boundary`. All planned repeats are
-  retained in the report, including absent submissions and failed rows.
+  memory footprint with its margin. Every profiling shard must reach the
+  declared saturation count. Confirmation shards may be at most the smallest
+  of the profiling repeats' largest shard counts. A successful submission
+  carries `evidence`, `elapsed_s` and its adapter's `timing_boundary`.
+  The report retains all planned repeats, including absent and failed runs.
 - Optional `comparisons` entries bind `left`, `right`, `scenario`, `alpha`
   and a list of tests to the frozen confirmation repeats. Every test has
   an ID and kind. Use `linear` with exact-field weights for yield, cumulative

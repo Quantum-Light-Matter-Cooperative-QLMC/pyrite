@@ -401,6 +401,10 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             namespace=population["namespace"],
             sha256=hashlib.sha256(primary_path.read_bytes()).hexdigest(),
         )
+        if args.purpose in TIMING_PURPOSES and args.warmup > 0 and not args.raw_audit:
+            from pyrite.perf._spectral_resources import warm_request_boundary
+
+            record["timing_boundary"] = warm_request_boundary("geant4")
     args.output.write_text(json.dumps(record, indent=1, allow_nan=False) + "\n")
     return record
 

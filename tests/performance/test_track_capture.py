@@ -504,7 +504,9 @@ def test_forward_request_admits_declared_geometry_and_rejects_tampering(tmp_path
         harness["load_forward_request"](path, source["id"])
 
 
-@pytest.mark.parametrize("mode", ["capture", "capture-only", "clear", "persistent", "population"])
+@pytest.mark.parametrize(
+    "mode", ["capture", "capture-only", "clear", "persistent", "population", "profiling"]
+)
 def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch, capsys, mode):
     """Fake transport exercises the actual benchmark loop; no GPU or histories run."""
     from pyrite.montecarlo import transport
@@ -514,13 +516,15 @@ def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch,
     from pyrite.xsgen.sbethe import catalog as sbethe
 
     seeds = []
+    frozen = mode in ("population", "profiling")
+    role = "profiling" if mode == "profiling" else "pilot"
 
     def simulate(**kwargs):
         n = kwargs["Ne"]
         seed = kwargs["seed"]
         seeds.append(seed)
         row = tracks(n, tuple(range(n)))
-        if mode == "population":
+        if frozen:
             row["L_ang"][:] = np.arange(n) + kwargs["_electron_start"]
         else:
             row["L_ang"][:] = seed
@@ -580,7 +584,7 @@ def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch,
     monkeypatch.setitem(main.__globals__, "spectrum_grids", lambda *a: {})
     output = tmp_path / "sample.json"
     root = tmp_path / "tracks"
-    forward = mode in ("clear", "persistent", "population")
+    forward = frozen or mode in ("clear", "persistent")
     population = None
     seed = 301
     if forward:
@@ -615,11 +619,11 @@ def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch,
             "--forward-rule",
             str(path),
             "--forward-pool",
-            "persistent" if mode == "population" else mode,
+            "persistent" if frozen else mode,
             "--transport-precision",
             "fp64",
         ]
-        if mode == "population":
+        if frozen:
             from pyrite.perf._spectral_primary import freeze_population, pyrite_seed
 
             request = dict(
@@ -651,8 +655,8 @@ def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch,
             population = freeze_population(
                 scene="request",
                 arm="pyrite",
-                role="pilot",
-                namespace="test-pilot",
+                role=role,
+                namespace=f"test-{role}",
                 edges_keV=request["fine_edges_keV"],
                 exact=["yield"],
                 fine=["source_count"],
@@ -672,7 +676,7 @@ def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch,
                 "--population-shard",
                 "b",
             ]
-            seed = pyrite_seed("test-pilot", "b")
+            seed = pyrite_seed(population["namespace"], "b")
     else:
         mode_args = ["--capture-tracks", str(root)]
         mode_args += ["--capture-only"] if mode == "capture-only" else ["--estimator", "continuous"]
@@ -697,6 +701,7 @@ def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch,
     result = json.loads(output.read_text())
     if population:
         from pyrite.perf._spectral_primary import finish_shard, reduce_block
+        from pyrite.perf._spectral_resources import warm_request_boundary
 
         shard = json.loads(output.with_suffix(".primary.json").read_text())
         direct = reduce_block(
@@ -708,7 +713,11 @@ def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch,
         assert shard["moments"]["zeros"] == [1, 1, 1]
         for key in ("mean", "m2", "m3", "m4", "scatter", "top"):
             np.testing.assert_allclose(shard["moments"][key], expected["moments"][key], atol=1e-12)
-        assert result["purpose"] == "pilot"
+        assert result["purpose"] == role
+        if role == "profiling":
+            assert result["timing_boundary"] == warm_request_boundary("pyrite")
+        else:
+            assert "timing_boundary" not in result
         assert result["primary_evidence"]["sha256"] == file_sha256(
             output.with_suffix(".primary.json")
         )
