@@ -1,7 +1,11 @@
-//! Serial fused continuum reduction from Ferrite 061da137324ce077e2d108e1075ac501777c3e58
+//! Fused continuum reduction from Ferrite 061da137324ce077e2d108e1075ac501777c3e58
 //! (`crates/pyrite-spectrum/src/brem_cpu_fused.rs`, `crates/pyrite-py/src/spectrum_brem.rs`).
 //! The current PyRITE caller stages both the eV cutoff and dielectric scale.
+//! Experimental job ownership follows the archived band-row decomposition
+//! (56dc57a7607bb6fc78db136081ed79a12fab8113).
 //! Validation: bremslib-angular-model, segment-escape-average, dielectric-suppression
+
+use std::thread;
 
 use numpy::{
     PyArrayDescrMethods, PyReadonlyArray, PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3,
@@ -100,42 +104,67 @@ impl Inputs<'_> {
         (suppression, transmission(tau0, tau1))
     }
 
-    fn add_spectrum(&self, out: &mut [f64], ordered: bool, positive: usize) {
-        for (tile, bins) in out[positive..].chunks_mut(PHOTON_TILE).enumerate() {
-            let first = positive + tile * PHOTON_TILE;
-            let photons = &self.energy[first..first + bins.len()];
-            let mut factors = [(0.0, 0.0); PHOTON_TILE];
-            for (row, &cutoff) in self.cutoff.iter().enumerate() {
-                let end = if ordered {
-                    photons.partition_point(|&k| k <= cutoff)
-                } else {
-                    photons.len()
-                };
-                let active = &photons[..end];
-                for (i, &k) in active.iter().enumerate() {
-                    if ordered || (0.0 < k && k <= cutoff) {
-                        factors[i] = self.factor(row, first + i);
-                    }
+    fn add_spectrum(&self, out: &mut [f64], ordered: bool, positive: usize, threads: usize) {
+        for_output_chunks(
+            &mut out[positive..],
+            PHOTON_TILE,
+            threads,
+            |offset, bins| {
+                for (tile, bins) in bins.chunks_mut(PHOTON_TILE).enumerate() {
+                    self.add_spectrum_tile(bins, positive + offset + tile * PHOTON_TILE, ordered);
                 }
-                for element in 0..self.z.len() {
-                    let cells = self.cell_row(element, row);
-                    let partial = &mut bins[..end];
-                    let factors = &factors[..end];
-                    if ordered {
-                        cells.add_ordered(active, factors, partial);
-                    } else {
-                        cells.add_unordered(active, factors, partial);
-                    }
+            },
+        );
+    }
+
+    fn add_spectrum_tile(&self, bins: &mut [f64], first: usize, ordered: bool) {
+        let photons = &self.energy[first..first + bins.len()];
+        let mut factors = [(0.0, 0.0); PHOTON_TILE];
+        for (row, &cutoff) in self.cutoff.iter().enumerate() {
+            let end = if ordered {
+                photons.partition_point(|&k| k <= cutoff)
+            } else {
+                photons.len()
+            };
+            let active = &photons[..end];
+            for (i, &k) in active.iter().enumerate() {
+                if ordered || (0.0 < k && k <= cutoff) {
+                    factors[i] = self.factor(row, first + i);
+                }
+            }
+            for element in 0..self.z.len() {
+                let cells = self.cell_row(element, row);
+                let partial = &mut bins[..end];
+                let factors = &factors[..end];
+                if ordered {
+                    cells.add_ordered(active, factors, partial);
+                } else {
+                    cells.add_unordered(active, factors, partial);
                 }
             }
         }
     }
 
-    fn add_band(&self, out: &mut [f64], q: &[f64], ordered: bool, positive: usize) {
+    fn add_band(&self, out: &mut [f64], q: &[f64], ordered: bool, positive: usize, threads: usize) {
+        for_output_chunks(out, 1, threads, |first, rows| {
+            self.add_band_rows(rows, first, q, ordered, positive);
+        });
+    }
+
+    fn add_band_rows(
+        &self,
+        out: &mut [f64],
+        first: usize,
+        q: &[f64],
+        ordered: bool,
+        positive: usize,
+    ) {
         let mut acc = vec![0.0; self.z.len()];
         let mut hints = vec![0; self.z.len()];
         let mut cells = Vec::with_capacity(self.z.len());
-        for (row, (total, &cutoff)) in out.iter_mut().zip(self.cutoff).enumerate() {
+        for (local, total) in out.iter_mut().enumerate() {
+            let row = first + local;
+            let cutoff = self.cutoff[row];
             acc.fill(0.0);
             hints.fill(0);
             cells.clear();
@@ -163,6 +192,36 @@ impl Inputs<'_> {
             }
         }
     }
+}
+
+// Each job owns complete serial tiles (or complete band rows). The calling
+// thread handles one job so the requested width includes the caller.
+fn for_output_chunks(
+    out: &mut [f64],
+    grain: usize,
+    threads: usize,
+    add: impl Fn(usize, &mut [f64]) + Sync,
+) {
+    let units = out.len().div_ceil(grain);
+    if threads <= 1 || units <= 1 {
+        add(0, out);
+        return;
+    }
+    let width = threads.min(thread::available_parallelism().map_or(1, usize::from));
+    if width == 1 {
+        add(0, out);
+        return;
+    }
+    let chunk_size = units.div_ceil(width) * grain;
+    let mut chunks = out.chunks_mut(chunk_size);
+    let first = chunks.next().expect("nonempty output");
+    thread::scope(|scope| {
+        for (i, chunk) in chunks.enumerate() {
+            let add = &add;
+            scope.spawn(move || add((i + 1) * chunk_size, chunk));
+        }
+        add(0, first);
+    });
 }
 
 struct CellRow<'a> {
@@ -269,7 +328,8 @@ fn transmission(start: f64, end: f64) -> f64 {
 }
 
 #[pyfunction]
-#[pyo3(signature = (rows, weight, energy, layer_mu, table, out, band_weights=None))]
+#[pyo3(signature = (rows, weight, energy, layer_mu, table, out, band_weights=None, *, threads=1))]
+#[allow(clippy::too_many_arguments)]
 pub(crate) fn brem_accumulate(
     rows: StagedRows<'_>,
     weight: PyReadonlyArray2<'_, f64>,
@@ -278,7 +338,11 @@ pub(crate) fn brem_accumulate(
     table: StagedTable<'_>,
     mut out: PyReadwriteArray1<'_, f64>,
     band_weights: Option<PyReadonlyArray1<'_, f64>>,
+    threads: usize,
 ) -> PyResult<()> {
+    if threads == 0 {
+        return Err(PyValueError::new_err("threads must be positive"));
+    }
     let (cutoff, fraction, top_lo, top_hi, lower, upper, start, end, scale) = rows;
     let (nominal, z, plasma) = table;
     let n_rows = cutoff.len();
@@ -348,9 +412,9 @@ pub(crate) fn brem_accumulate(
         0
     };
     if let Some(q) = band_weights {
-        inputs.add_band(out, borrow("band_weights", &q)?, ordered, positive);
+        inputs.add_band(out, borrow("band_weights", &q)?, ordered, positive, threads);
     } else {
-        inputs.add_spectrum(out, ordered, positive);
+        inputs.add_spectrum(out, ordered, positive, threads);
     }
     Ok(())
 }

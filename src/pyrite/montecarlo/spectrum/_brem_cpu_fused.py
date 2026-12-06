@@ -33,6 +33,8 @@ Each output retains a fixed accumulation order:
 Validation: bremslib-angular-model, segment-escape-average, dielectric-suppression
 """
 
+from functools import partial as bind
+
 import numpy as np
 from numba import njit, prange
 
@@ -314,6 +316,20 @@ def _staged_rows(staged_tables, T_keV, cos_theta, path_start, path_end, n_layers
     )
 
 
+def _native_accumulator():
+    native = load_native_cpu(force=env_value("PYRITE_FERRITE_BREM") == "1")
+    if native is None:
+        return None
+    accumulate_native = getattr(native, "brem_accumulate", None)
+    if not callable(accumulate_native):
+        raise RuntimeError(
+            "PYRITE_FERRITE_BREM=1 requires a pyrite-ferrite wheel with BremsLib kernels."
+        )
+    # Omit the keyword by default to keep compatibility with older wheels.
+    threads = env_value("PYRITE_FERRITE_BREM_THREADS")
+    return bind(accumulate_native, threads=int(threads)) if threads else accumulate_native
+
+
 def accumulate_bremslib_fused(
     staged_tables,
     row_weights,
@@ -355,12 +371,7 @@ def accumulate_bremslib_fused(
         float(plasma_eV),
     )
     q = None if band_weights is None else _f64(band_weights)
-    native = load_native_cpu(force=env_value("PYRITE_FERRITE_BREM") == "1")
-    accumulate_native = getattr(native, "brem_accumulate", None)
-    if native is not None and not callable(accumulate_native):
-        raise RuntimeError(
-            "PYRITE_FERRITE_BREM=1 requires a pyrite-ferrite wheel with BremsLib kernels."
-        )
+    accumulate_native = _native_accumulator()
     ordered = bool(np.all(E[1:] >= E[:-1]))
     positive = int(np.searchsorted(E, 0.0, side="right")) if ordered else 0
     for first in range(0, n_rows, FUSED_ROW_BLOCK):

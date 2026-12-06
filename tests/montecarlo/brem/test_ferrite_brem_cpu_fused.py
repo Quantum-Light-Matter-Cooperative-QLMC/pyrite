@@ -70,13 +70,16 @@ def test_ferrite_fused_scores_real_caller(native, tables, monkeypatch, band, lay
         kwargs["electron_band_weights"] = q
     monkeypatch.setattr(brem, "_USE_JIT_BREM_REDUCTION", True)
     monkeypatch.delenv("PYRITE_FERRITE_BREM", raising=False)
+    monkeypatch.delenv("PYRITE_FERRITE_BREM_THREADS", raising=False)
     expected = brem.mc_brem_spectrum(segments, photons, **kwargs)
     original = native.brem_accumulate
     sizes = []
 
-    def record(rows, weight, energy, layer_mu, table, out, band_weights):
-        sizes.append((rows[0].size, layer_mu.shape[0], band_weights is not None))
-        return original(rows, weight, energy, layer_mu, table, out, band_weights)
+    def record(rows, weight, energy, layer_mu, table, out, band_weights, **options):
+        sizes.append(
+            (rows[0].size, layer_mu.shape[0], band_weights is not None, options.get("threads"))
+        )
+        return original(rows, weight, energy, layer_mu, table, out, band_weights, **options)
 
     monkeypatch.setattr(native, "brem_accumulate", record)
     monkeypatch.setenv("PYRITE_FERRITE_BREM", "1")
@@ -84,7 +87,7 @@ def test_ferrite_fused_scores_real_caller(native, tables, monkeypatch, band, lay
     actual = brem.mc_brem_spectrum(segments, photons, **kwargs)
     # Crossing the layer boundary splits one input segment.
     last_block = 7 if layered else 6
-    assert sizes == [(n, 2 if layered else 1, band) for n in (17, 17, 17, last_block)]
+    assert sizes == [(n, 2 if layered else 1, band, None) for n in (17, 17, 17, last_block)]
     assert np.any(expected > 0.0)
     np.testing.assert_array_equal(actual == 0.0, expected == 0.0)
     np.testing.assert_allclose(actual, expected, rtol=_RTOL, atol=0.0)
@@ -93,6 +96,21 @@ def test_ferrite_fused_scores_real_caller(native, tables, monkeypatch, band, lay
     if not band:
         assert np.all(actual[-4:-2] > 0.0)
         np.testing.assert_array_equal(actual[-2:], 0.0)
+
+    for threads in ("2", "4"):
+        sizes.clear()
+        monkeypatch.setenv("PYRITE_FERRITE_BREM_THREADS", threads)
+        parallel = brem.mc_brem_spectrum(segments, photons, **kwargs)
+        assert sizes == [
+            (n, 2 if layered else 1, band, int(threads)) for n in (17, 17, 17, last_block)
+        ]
+        assert parallel.tobytes() == actual.tobytes()
+
+    sizes.clear()
+    monkeypatch.setattr(fused, "FUSED_ROW_BLOCK", 1 << 16)
+    combined = brem.mc_brem_spectrum(segments, photons, **kwargs)
+    assert sizes == [(51 + last_block, 2 if layered else 1, band, 4)]
+    assert combined.tobytes() == actual.tobytes()
 
 
 @pytest.mark.parametrize("band", [False, True], ids=["spectrum", "band"])
@@ -133,3 +151,50 @@ def test_forced_ferrite_missing_reducer_fails_closed(native, tables, monkeypatch
     monkeypatch.delattr(native, "brem_accumulate")
     with pytest.raises(RuntimeError, match="wheel with BremsLib kernels"):
         brem.mc_brem_spectrum(segments, np.array([1000.0, 2000.0]), **kwargs)
+
+
+@pytest.mark.parametrize("band", [False, True], ids=["spectrum", "band"])
+@pytest.mark.parametrize("order", ["sorted", "reversed", "empty"])
+def test_native_tiles_preserve_prefill_and_row_order(native, tables, band, order):
+    staged = [stage_bremslib_table(table) for table in tables.values()]
+    energies = np.resize([10.0, 20.0, 50.0], 257)
+    paths = np.linspace(0.0, 12.0, 2 * energies.size).reshape(-1, 2)
+    weights = (1.0 + paths.T.copy()) * 1e13
+    photons = np.r_[-1.0, 0.0, np.linspace(1500.0, 50_000.0, 253), 55_000.0]
+    if order == "reversed":
+        photons = photons[::-1].copy()
+    elif order == "empty":
+        photons = photons[:0]
+    mu = np.linspace(0.001, 0.01, 2 * photons.size).reshape(2, -1)
+    q = np.linspace(0.0, 2.0, photons.size) if band else None
+    table = (
+        np.array([s.nominal_reduced_energy for s in staged]),
+        np.array([s.table.atomic_number for s in staged], dtype=np.float64),
+        30.0,
+    )
+    rows = fused._staged_rows(staged, energies, paths[:, 0] / 12, paths, paths + 0.01, 2, 30.0)
+    initial = np.arange(1, (energies.size if band else photons.size) + 1) * 1e-18
+    serial = initial.copy()
+    hints = bool(np.all(photons[1:] >= photons[:-1]))
+    if band:
+        positive = np.searchsorted(photons, 0.0, side="right") if hints else 0
+        numba = initial.copy()
+        fused._band_rows(rows, weights, q, photons, mu, table, numba, hints, positive)
+    elif hints and photons.size:
+        numba = initial.copy()
+        fused._spectrum_photon_tiles(rows, weights, photons, mu, table, 2, numba)
+    else:
+        numba = initial.copy()
+        fused._spectrum_tile(rows, weights, 0, energies.size, photons, mu, table, numba)
+
+    native.brem_accumulate(rows, weights, photons, mu, table, serial, q)
+    np.testing.assert_allclose(serial, numba, rtol=_RTOL, atol=0.0)
+    if photons.size and not band:
+        inactive = (photons <= 0.0) | (photons > energies.max() * 1e3)
+        np.testing.assert_array_equal(serial[inactive], initial[inactive])
+    if not photons.size:
+        assert serial.tobytes() == initial.tobytes()
+    for threads in (1, 2, 4):
+        actual = initial.copy()
+        native.brem_accumulate(rows, weights, photons, mu, table, actual, q, threads=threads)
+        assert actual.tobytes() == serial.tobytes()

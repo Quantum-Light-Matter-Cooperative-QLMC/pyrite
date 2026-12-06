@@ -78,6 +78,7 @@ jobs:
         run: |
           pixi run --locked -e "$FERRITE_TEST_ENV" python -c 'from importlib.util import find_spec; assert find_spec("_pyrite_ferrite") is None'
           pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/montecarlo/channeling/test_ferrite_bloch.py \
             tests/montecarlo/cascades/test_dielectric_radiative.py \
             tests/montecarlo/cascades/test_ferrite_dielectric_cells.py \
             tests/montecarlo/spectrum/test_node_support_window.py \
@@ -101,6 +102,12 @@ jobs:
           pixi run --locked -e "$FERRITE_TEST_ENV" python -m venv "$RUNNER_TEMP/ferrite-installer"
           "$RUNNER_TEMP/ferrite-installer/bin/python" -m pip --isolated install \
             --no-deps --no-index --target "$RUNNER_TEMP/ferrite-site" "$wheel_dir"/*.whl
+
+      - name: Require installed Ferrite Hermitian Bloch parity
+        env:
+          PYRITE_TEST_FERRITE_BLOCH_SITE: ${{ runner.temp }}/ferrite-site
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+        run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/channeling/test_ferrite_bloch.py
 
       - name: Test installed Ferrite segment transmission and CPU CXR scoring parity
         env:
@@ -317,10 +324,18 @@ jobs:
       - name: Require native lattice-share interpolation and staging parity
         env:
           PYRITE_REQUIRE_FERRITE_LATTICE_SHARE: '1'
+          NUMBA_NUM_THREADS: '1'
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+          VECLIB_MAXIMUM_THREADS: '1'
+          PYRITE_FFT_THREADS: '1'
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
         run: |
-          PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
-            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+          pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/spectrum/test_ferrite_lattice_share.py
+          pixi run --locked -e "$FERRITE_TEST_ENV" python \
+            .github/qualification/ferrite_lattice_case.py parity
 
       - name: Test forced native CXR bin-mean parity
         run: |

@@ -1,5 +1,14 @@
 //! Private PyRITE CPU extension. The binding approach comes from Ferrite
 //! commit 061da137324ce077e2d108e1075ac501777c3e58 (crates/pyrite-py/src/lib.rs).
+//!
+//! Detached kernels must own their input data or use storage whose lifetime and
+//! immutability are enforced for the duration of the call. NumPy read-only
+//! borrows alone do not qualify.
+//!
+//! Any imported Rayon helper must run width-one work inline with serial
+//! iterators. This lets independent outer workers use their own CPU allocation
+//! without funneling through the archive's cached single-worker pool. Verify
+//! concurrent progress at the adopting call site.
 
 mod bin_mean;
 mod continuum_grid;
@@ -35,6 +44,7 @@ mod photon;
 mod photon_navigation;
 mod polarization;
 mod population_tail;
+mod quantum;
 mod reduced_energy;
 mod rng;
 mod segment_transmission;
@@ -54,6 +64,11 @@ fn abi_version() -> u32 {
 #[pymodule(gil_used = true)]
 fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(abi_version, module)?)?;
+    module.add_function(wrap_pyfunction!(quantum::quantum_hermitian_eigh, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        quantum::quantum_hermitian_eigvalsh,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(
         laue_modes::spectrum_host_laue_modes,
         module

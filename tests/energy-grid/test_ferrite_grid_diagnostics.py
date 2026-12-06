@@ -1,9 +1,11 @@
 """Parity for the optional CPU energy-grid diagnostic boundary."""
 
 import os
+from concurrent.futures import ThreadPoolExecutor
 from importlib import import_module
 from importlib.machinery import ExtensionFileLoader
 from pathlib import Path
+from threading import Barrier
 
 import numpy as np
 import pytest
@@ -165,13 +167,66 @@ def test_default_and_strided_layout_use_numpy(monkeypatch):
     assert _diagnostics._yield_and_centroid(nodes[::2], density[::2]) == (8.0, 5.0)
 
 
-def test_direct_binding_rejects_incompatible_input(native):
-    with pytest.raises(ValueError, match="C-contiguous"):
-        native.grid_yield_and_centroid(np.arange(8.0)[::2], np.ones(4), False)
-    with pytest.raises(ValueError, match="matching lengths"):
-        native.grid_histogram_deviation(np.ones(4), np.ones(3))
-    with pytest.raises(ValueError, match="strictly increasing"):
-        native.grid_midpoint_cells(np.array([1.0, 1.0]))
+@pytest.mark.parametrize("callers", [2, 4])
+def test_independent_callers_and_output_lifetime(native, callers):
+    start = Barrier(callers, timeout=10)
+
+    def compute(height):
+        nodes = np.arange(1.0, 8194.0)
+        edges = nodes[::2].copy()
+        density = np.full_like(nodes, height)
+        start.wait()
+        masses = native.grid_bin_masses(nodes, density, edges, False)
+        # The output must survive overwrites and release of all caller buffers.
+        for source in (nodes, density, edges):
+            source.fill(np.nan)
+        return masses
+
+    with ThreadPoolExecutor(max_workers=callers) as pool:
+        results = list(pool.map(compute, range(1, callers + 1)))
+    for height, masses in enumerate(results, start=1):
+        np.testing.assert_array_equal(masses, np.full(4096, 2.0 * height))
+
+
+@pytest.mark.parametrize(
+    ("binding", "args", "message"),
+    [
+        ("grid_midpoint_cells", ("bad_order",), "must be finite and strictly increasing"),
+        ("grid_yield_and_centroid", ("strided", "unit", False), "nodes must be C-contiguous"),
+        ("grid_yield_and_centroid", ("unit", "short", False), "must have matching lengths"),
+        ("grid_bin_masses", ("nodes", "unit", "reversed", False), "edges must be C-contiguous"),
+        (
+            "grid_bin_masses",
+            ("nodes", "short", "nodes", False),
+            "coordinates and density must describe the same cells",
+        ),
+        ("grid_histogram_deviation", ("unit", "short"), "must have matching lengths"),
+        (
+            "grid_intrinsic_deviation",
+            ("nodes", "unit", "nodes", "unit", "strided", False),
+            "diagnostic edges must be C-contiguous",
+        ),
+        (
+            "grid_intrinsic_deviation",
+            ("nodes", "unit", "nodes", "short", "nodes", False),
+            "coordinates and density must describe the same cells",
+        ),
+    ],
+)
+def test_direct_binding_rejects_incompatible_input(native, binding, args, message):
+    nodes = np.arange(1.0, 5.0)
+    arrays = {
+        "bad_order": np.array([1.0, 1.0]),
+        "nodes": nodes,
+        "reversed": nodes[::-1],
+        "short": np.ones(3),
+        "strided": np.arange(8.0)[::2],
+        "unit": np.ones(4),
+    }
+    values = [arrays[arg] if isinstance(arg, str) else arg for arg in args]
+    for _ in range(2):
+        with pytest.raises(ValueError, match=message):
+            getattr(native, binding)(*values)
 
 
 def test_reference_split_uses_right_hand_cell_on_exact_edge(native, monkeypatch):
