@@ -1,6 +1,10 @@
 //! Hermitian Bloch eigensolve from Ferrite archive 56dc57a7607b,
 //! crates/pyrite-quantum/src/bloch.rs.
 
+mod axial_step;
+
+pub use axial_step::AxialStepWorkspace;
+
 use std::cmp::Ordering;
 
 use faer::diag::Diag;

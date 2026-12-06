@@ -44,3 +44,49 @@ pub(crate) fn quantum_hermitian_eigvalsh<'py>(
         .map_err(PyValueError::new_err)?;
     Ok(values.into_pyarray(py))
 }
+
+/// Qualification-only, simulation-local FFT plans, phase, and scratch.
+#[pyclass(module = "_pyrite_ferrite")]
+pub(crate) struct QuantumAxialStep {
+    workspace: ferrite_quantum::AxialStepWorkspace,
+}
+
+#[pymethods]
+impl QuantumAxialStep {
+    #[new]
+    fn new(phase: PyReadonlyArray2<'_, Complex64>) -> PyResult<Self> {
+        let [rows, columns] = [phase.shape()[0], phase.shape()[1]];
+        let phase = contiguous("phase", &phase)?.to_vec();
+        let workspace = ferrite_quantum::AxialStepWorkspace::new(rows, columns, phase)
+            .map_err(PyValueError::new_err)?;
+        Ok(Self { workspace })
+    }
+
+    #[getter]
+    fn buffer_bytes(&self) -> usize {
+        self.workspace.buffer_bytes()
+    }
+
+    /// Mutate the Python-owned spectrum while the GIL and array borrows are held.
+    fn step(
+        &mut self,
+        mut lagged: numpy::PyReadwriteArray3<'_, Complex64>,
+        full: numpy::PyReadonlyArray3<'_, Complex64>,
+    ) -> PyResult<()> {
+        if lagged.shape() != full.shape() || lagged.shape()[1..] != self.workspace.shape() {
+            return Err(PyValueError::new_err(
+                "lagged and full must match the prepared grid",
+            ));
+        }
+        if !lagged.is_c_contiguous() {
+            return Err(PyValueError::new_err("lagged must be C-contiguous"));
+        }
+        let full = contiguous("full", &full)?;
+        let lagged = lagged
+            .as_slice_mut()
+            .map_err(|err| PyValueError::new_err(err.to_string()))?;
+        self.workspace
+            .step(lagged, full)
+            .map_err(PyValueError::new_err)
+    }
+}

@@ -303,6 +303,7 @@ class AxialMCWF:
         mix = np.array([w for w, _ in components])
         base_tilt = (self.momentum * tilt_rad[0], self.momentum * tilt_rad[1])
         potential_phase = np.exp(-1j * step_ang * self._complex_potential / self.hbar_v)
+        advance = _prepare_cpu_step(potential_phase)
         sums: list[np.ndarray | None] = [None] * steps.size
         alive = np.zeros(steps.size)
         sinks: list[float] = []
@@ -333,8 +334,7 @@ class AxialMCWF:
             local_jumps = dict.fromkeys(jumps, 0)
             for index, target in enumerate(steps):
                 while step < target and live.any():
-                    lagged *= full
-                    lagged = _fft2(potential_phase * _ifft2(lagged))
+                    lagged = advance(lagged, full)
                     step += 1
                     norms = np.sum(np.abs(lagged) ** 2, axis=(1, 2)) * area / cells
                     for b in np.flatnonzero(live & (norms <= thresholds)):
@@ -439,6 +439,18 @@ def _apply_hook(hook, electron, state, tilt, area):
     if out.shape != state.shape or not np.isfinite(norm) or norm <= 0.0:
         raise ValueError("jump_hook must return a finite nonzero state of the grid shape")
     return out / np.sqrt(norm)
+
+
+def _prepare_cpu_step(
+    potential_phase: np.ndarray,
+) -> Callable[[np.ndarray, np.ndarray], np.ndarray]:
+    """Set up the deterministic CPU depth step once per simulation."""
+
+    def advance(lagged: np.ndarray, full: np.ndarray) -> np.ndarray:
+        lagged *= full
+        return _fft2(potential_phase * _ifft2(lagged))
+
+    return advance
 
 
 def _fft2(values: np.ndarray) -> np.ndarray:
