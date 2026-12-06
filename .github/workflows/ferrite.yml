@@ -98,6 +98,14 @@ jobs:
           print(f"Loaded {compiled.__file__}, ABI {native.abi_version()}", flush=True)
           PY
 
+      - name: Test forced Ferrite layer attenuation parity
+        env:
+          PYRITE_TEST_FERRITE_ATTENUATION_SITE: ${{ runner.temp }}/ferrite-site
+        run: |
+          PYTHONPATH="$PYRITE_TEST_FERRITE_ATTENUATION_SITE" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/materials/test_ferrite_attenuation.py
+
       - name: Fetch the pinned EPDL attenuation table
         run: pixi run --locked -e "$FERRITE_TEST_ENV" pyrite tables fetch epdl
 

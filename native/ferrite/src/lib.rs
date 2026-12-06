@@ -3,6 +3,7 @@
 
 use pyo3::prelude::*;
 mod arrays;
+mod attenuation;
 mod elsepa;
 mod line_interp;
 mod rng;
@@ -17,6 +18,7 @@ fn abi_version() -> u32 {
 #[pymodule(gil_used = true)]
 fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(abi_version, module)?)?;
+    module.add_function(wrap_pyfunction!(attenuation::materials_stack_tau, module)?)?;
     module.add_function(wrap_pyfunction!(line_interp::line_bracket, module)?)?;
     module.add_function(wrap_pyfunction!(line_interp::line_gather, module)?)?;
     module.add_function(wrap_pyfunction!(rng::stream_keys, module)?)?;
