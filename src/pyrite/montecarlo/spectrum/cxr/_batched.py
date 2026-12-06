@@ -7,13 +7,16 @@ reductions whenever :mod:`._policy` disables a CUDA fast path or the backend is
 not CuPy.
 """
 
+from collections.abc import Callable
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
 
 from ...._backend import REAL, _to_cpu, xp
-from ...._native_cpu import load_cxr_cpu
+from ...._native_cpu import load_cxr_cpu, load_native_cpu
 from ....materials.crystal import ALPHA_FS, HBARC_EV_ANG, reciprocal_g_vector
 from .._escape_pruning import cxr_batched_keep, queue_kept_lines
 from . import _fused, _pair_mask, _policy
@@ -667,6 +670,27 @@ def _batched_coherent_block(st, bt, blk, coh_blocks, coh_counts):
     coh_counts.append(good.sum(axis=0))  # (N_g,), still on device
 
 
+_FERRITE_POLARIZATION: ContextVar[Callable[..., tuple[np.ndarray, np.ndarray]] | None] = ContextVar(
+    "cxr_ferrite_polarization", default=None
+)
+
+
+@contextmanager
+def _ferrite_polarization_override():
+    """Require Ferrite for float64 batched CPU polarization during qualification."""
+    if not _numpy_backend():
+        raise RuntimeError("Ferrite CXR polarization qualification requires the CPU backend.")
+    native = load_native_cpu(force=True)
+    kernel = getattr(native, "spectrum_host_polarization_terms", None)
+    if not callable(kernel):
+        raise RuntimeError("Ferrite CXR polarization requires a wheel with polarization terms.")
+    token = _FERRITE_POLARIZATION.set(kernel)
+    try:
+        yield
+    finally:
+        _FERRITE_POLARIZATION.reset(token)
+
+
 def _polarization_terms(st, blk, ex, ey, ez):
     """``(v.e, k_eff.e)`` over the block for one polarization ``e``.
 
@@ -679,6 +703,11 @@ def _polarization_terms(st, blk, ex, ey, ez):
     fused = _fused.polarization_terms(vx, vy, vz, ex, ey, ez, g0, g1, g2, omega_res, delta)
     if fused is not None:
         return fused
+    native = _FERRITE_POLARIZATION.get()
+    if native is not None:
+        args = (vx, vy, vz, ex, ey, ez, g0, g1, g2, omega_res, delta)
+        if all(getattr(arg, "dtype", None) == np.float64 for arg in args):
+            return native(*args)
     v_dot_e = vx * ex + vy * ey + vz * ez  # (nb, N_g)
     return v_dot_e, omega_res * delta * (g0 * ex + g1 * ey + g2 * ez)
 

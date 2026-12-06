@@ -221,6 +221,12 @@ jobs:
           PYTHONPATH="$PYRITE_TEST_FERRITE_RECOIL_SITE" \
             pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/spectrum/test_ferrite_line_recoil.py
 
+      - name: Test forced Ferrite CXR polarization
+        env:
+          PYRITE_TEST_FERRITE_POLARIZATION_SITE: ${{ runner.temp }}/ferrite-site
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+        run: pixi run --locked -e "$FERRITE_TEST_ENV" test --slow tests/montecarlo/spectrum/test_ferrite_polarization.py
+
       - name: Require native coherent formation parity
         env:
           PYRITE_REQUIRE_FERRITE_FORMATION: '1'

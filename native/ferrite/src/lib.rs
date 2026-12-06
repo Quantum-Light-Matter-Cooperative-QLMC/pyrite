@@ -26,6 +26,7 @@ mod peak_kernel;
 mod peaks;
 mod photon;
 mod photon_navigation;
+mod polarization;
 mod rng;
 mod segment_transmission;
 mod tabulated_efficiency;
@@ -63,6 +64,10 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(line_interp::line_gather, module)?)?;
     module.add_function(wrap_pyfunction!(
         line_recoil::spectrum_host_line_recoil_terms,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        polarization::spectrum_host_polarization_terms,
         module
     )?)?;
     module.add_function(wrap_pyfunction!(bin_mean::spectrum_near_far_bins, module)?)?;
