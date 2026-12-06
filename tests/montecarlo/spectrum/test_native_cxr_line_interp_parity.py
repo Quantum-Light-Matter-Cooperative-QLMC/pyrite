@@ -190,7 +190,15 @@ def test_line_bracket_spans_matches_dense_bytes(native, shape, grid):
 )
 @pytest.mark.parametrize(
     ("spans", "mask_edge"),
-    [(True, None), (False, "natural"), (True, "natural"), (False, "empty"), (False, "full")],
+    [
+        (True, None),
+        (False, "natural"),
+        (True, "natural"),
+        (False, "empty"),
+        (True, "empty"),
+        (False, "full"),
+        (True, "full"),
+    ],
 )
 def test_ferrite_arms_preserve_layered_spectra_and_audit(native, monkeypatch, spans, mask_edge):
     grid = np.arange(500.0, 4000.0, 8.0)
@@ -217,9 +225,11 @@ def test_ferrite_arms_preserve_layered_spectra_and_audit(native, monkeypatch, sp
     original_slope_keep = _batched.block_slope_keep
     masks = []
     calls = []
+    units = []
 
     def small_units(st):
         tables = original_tables(st)
+        assert tables.escape_mu is not None
         tables.seg_block = 7
         return tables
 
@@ -236,17 +246,26 @@ def test_ferrite_arms_preserve_layered_spectra_and_audit(native, monkeypatch, sp
         calls.append(args)
         return gather(*args)
 
+    reduce = _batched.accumulate_sincsq_windowed
+
+    def observe_unit(energy, width, weights, *args):
+        units.append(tuple(a.tobytes() for a in (energy, width, *weights)))
+        return reduce(energy, width, weights, *args)
+
     monkeypatch.setattr(_batched, "_batched_tables", small_units)
     monkeypatch.setattr(_batched, "block_slope_keep", slope_keep)
+    monkeypatch.setattr(_batched, "accumulate_sincsq_windowed", observe_unit)
     monkeypatch.setattr(native, "line_gather", observe_gather)
     monkeypatch.setenv("PYRITE_FERRITE_CXR", "1")
     monkeypatch.delenv("PYRITE_FERRITE_CXR_SPANS", raising=False)
     monkeypatch.delenv("PYRITE_FERRITE_CXR_MASK", raising=False)
     dense, dense_audit = score()
     reference = list(zip(masks, calls, strict=True))
+    dense_units = units.copy()
     assert len(reference) > 1
     masks.clear()
     calls.clear()
+    units.clear()
 
     span_bracket = native.line_bracket_spans
     invoked = []
@@ -281,6 +300,9 @@ def test_ferrite_arms_preserve_layered_spectra_and_audit(native, monkeypatch, sp
             assert (actual.shape, actual.dtype) == (ref.shape, ref.dtype)
             assert actual.tobytes() == ref.tobytes()
 
+    assert bool(dense_units) == (mask_edge != "empty")
+    assert len(dense_units) > 1 or mask_edge == "empty"
+    assert units == dense_units
     assert ("electron_mass" in dense_audit) == (mask_edge != "empty")
     assert candidate_audit == dense_audit
     for actual, expected_spectrum in zip(candidate, dense, strict=True):
