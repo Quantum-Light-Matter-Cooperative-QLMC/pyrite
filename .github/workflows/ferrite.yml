@@ -70,8 +70,9 @@ jobs:
           cargo clippy --manifest-path native/ferrite/Cargo.toml --workspace --locked --all-targets -- -D warnings
           cargo test --manifest-path native/ferrite/Cargo.toml --workspace --release --locked
 
-      - name: Fetch the pinned EPDL attenuation table
-        run: pixi run --locked -e "$FERRITE_TEST_ENV" pyrite tables fetch epdl
+      - uses: ./.github/actions/fetch-tables
+        with:
+          environment: ${{ matrix.environment }}
 
       - name: Test focused fallback paths without the optional wheel
         run: |
@@ -100,10 +101,6 @@ jobs:
           pixi run --locked -e "$FERRITE_TEST_ENV" python -m venv "$RUNNER_TEMP/ferrite-installer"
           "$RUNNER_TEMP/ferrite-installer/bin/python" -m pip --isolated install \
             --no-deps --no-index --target "$RUNNER_TEMP/ferrite-site" "$wheel_dir"/*.whl
-
-      - uses: ./.github/actions/fetch-tables
-        with:
-          environment: ${{ matrix.environment }}
 
       - name: Test installed Ferrite segment transmission and CPU CXR scoring parity
         env:
