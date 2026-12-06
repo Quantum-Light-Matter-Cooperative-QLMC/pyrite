@@ -13,6 +13,7 @@ from typing import Any
 import numpy as np
 
 from ...._backend import REAL, _to_cpu, xp
+from ...._native_cpu import load_cxr_cpu
 from ....materials.crystal import ALPHA_FS, HBARC_EV_ANG, reciprocal_g_vector
 from .._escape_pruning import cxr_batched_keep, queue_kept_lines
 from . import _fused, _policy
@@ -39,10 +40,7 @@ from ._kernels import (
     _cxr_weight_core,
     _escape_length,
     _in_medium_kinematics,
-    _interp_gather_cxr_tables,
-    _interp_index,
     _line_keep_window,
-    _log_interp_fraction,
     _matvec3,
     _reflection_tables,
     _rowdot3,
@@ -50,6 +48,7 @@ from ._kernels import (
     _sincsq_lineshape,
 )
 from ._line_amplitude import _cxr_amp_sq_total_core
+from ._line_interp import _gather_line_tables, _line_bracket
 from ._node_window import accumulate_sincsq_windowed
 from ._per_hkl import (
     _flat_energy_keep,
@@ -436,32 +435,6 @@ def _batched_tables(st):
     )
 
 
-def _line_bracket(omega_res, delta, grad2, cxr_electron, E_tab_g, lo_keep, hi_keep):
-    """Refracted ``|k|``, ``E_res``, the keep mask and the shared bracket.
-
-    Returns ``(k_mag, E_res, keep, idx, frac, log_frac, below, above)``; on
-    CuPy float32/float64 one launch replays the chain bit for bit (#906, #1588).
-    """
-    fused = _fused.line_bracket(
-        omega_res,
-        delta,
-        grad2,
-        cxr_electron,
-        E_tab_g,
-        hbarc=HBARC_EV_ANG,
-        lo_keep=lo_keep,
-        hi_keep=hi_keep,
-    )
-    if fused is not None:
-        return fused
-    k_mag = omega_res * xp.sqrt(xp.where(grad2 == 0.0, 1.0, 1.0 - 2.0 * delta + delta**2 * grad2))
-    E_res = HBARC_EV_ANG * omega_res
-    keep = cxr_electron & (E_res > lo_keep) & (E_res > 10.0) & (E_res < hi_keep)
-    idx, frac, below, above = _interp_index(E_res, E_tab_g)
-    log_frac = _log_interp_fraction(E_res, E_tab_g, idx)
-    return k_mag, E_res, keep, idx, frac, log_frac, below, above
-
-
 def _batched_block(st, bt, sb):
     """Solve each piece/reflection's Snell root and gather frozen couplings."""
     cxr_electron = st.cxr_electron
@@ -516,12 +489,14 @@ def _batched_block(st, bt, sb):
     # -- 3. couplings at each resonance energy (shared interp index) -----
     # chi/U real+imag all sample the SAME E_res on the SAME E_tab_g grid,
     # so bracket ONCE (_interp_index) and gather per table -- kills the
-    # fourfold-redundant searchsorted/clip. Bit-for-bit vs _batch_interp.
+    # fourfold-redundant searchsorted/clip.
+    native = load_cxr_cpu() if _numpy_backend() else None
     k_mag, E_res, keep, _ix, _fr, _log_fr, _blw, _abv = _line_bracket(
-        omega_res, delta, grad2, cxr_electron[sb][:, None], E_tab_g, lo_keep, hi_keep
+        omega_res, delta, grad2, cxr_electron[sb][:, None], E_tab_g, lo_keep, hi_keep, native=native
     )
     slope, keep = block_slope_keep(denom, omega_res, inv_E, gamma, keep)
-    chi_re, chi_im, u_re, u_im, mu = _interp_gather_cxr_tables(
+    chi_re, chi_im, u_re, u_im, mu = _gather_line_tables(
+        native,
         _ix,
         _fr,
         _log_fr,
