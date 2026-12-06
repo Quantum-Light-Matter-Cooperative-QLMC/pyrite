@@ -180,7 +180,9 @@ jobs:
           PYRITE_FERRITE_CONTINUUM_GRID: "1"
         run: |
           PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
-            pixi run --locked -e "$FERRITE_TEST_ENV" test tests/energy-grid/test_ferrite_continuum_grid.py
+            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/energy-grid/test_ferrite_continuum_grid.py \
+            tests/energy-grid/test_ferrite_continuum_refinement.py
 
       - name: Compare whole Cu 30 keV cases
         if: inputs.qualify_cxr

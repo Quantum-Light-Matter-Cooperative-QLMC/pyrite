@@ -3,6 +3,7 @@
 
 mod bin_mean;
 mod continuum_grid;
+mod continuum_refinement;
 mod si_sensor;
 
 use pyo3::prelude::*;
@@ -42,6 +43,7 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
         continuum_grid::continuum_geometric_nodes,
         module
     )?)?;
+    continuum_refinement::register(module)?;
     module.add_function(wrap_pyfunction!(rng::stream_keys, module)?)?;
     module.add_function(wrap_pyfunction!(rng::daughter_keys, module)?)?;
     module.add_function(wrap_pyfunction!(rng::keyed_uniforms, module)?)?;
