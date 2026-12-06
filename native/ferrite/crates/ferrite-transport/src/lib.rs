@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod cutoff_bound;
 pub mod elsepa;
 pub mod geometry;
 pub mod stopping;

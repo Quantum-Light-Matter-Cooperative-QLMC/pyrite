@@ -5,12 +5,14 @@
 //! The endpoint coefficients keep the closed form bounded for opaque pieces.
 //! Validation: coherent-formation-absorption
 
-use numpy::ndarray::{ArrayD, ArrayViewD, Zip};
+use numpy::ndarray::{ArrayD, Zip};
 use numpy::{
     IntoPyArray, PyArrayDescrMethods, PyArrayDyn, PyReadonlyArrayDyn, PyUntypedArrayMethods,
 };
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
+
+use crate::arrays::broadcast_shape;
 
 // Separate calls prevent LLVM from fusing them into a platform sincos with
 // different rounding from the separate NumPy ufuncs.
@@ -44,23 +46,6 @@ fn formation_parts(v: f64, apb: f64, bma: f64, q: f64, series_w2: f64) -> (f64, 
     }
 }
 
-fn broadcast_shape(args: &[ArrayViewD<'_, f64>]) -> PyResult<Vec<usize>> {
-    let rank = args.iter().map(|arg| arg.ndim()).max().unwrap_or(0);
-    let mut shape = vec![1; rank];
-    for arg in args {
-        for (out, &extent) in shape.iter_mut().rev().zip(arg.shape().iter().rev()) {
-            if *out == 1 {
-                *out = extent;
-            } else if extent != 1 && extent != *out {
-                return Err(PyValueError::new_err(
-                    "formation inputs cannot broadcast together",
-                ));
-            }
-        }
-    }
-    Ok(shape)
-}
-
 type FormationArrays<'py> = (Bound<'py, PyArrayDyn<f64>>, Bound<'py, PyArrayDyn<f64>>);
 
 /// Return separate real and imaginary parts on the broadcast grid.
@@ -86,16 +71,7 @@ pub(crate) fn spectrum_host_formation_factor<'py>(
         }
     }
     let args = inputs.map(PyReadonlyArrayDyn::as_array);
-    let shape = broadcast_shape(&args)?;
-    let bytes = shape
-        .iter()
-        .filter(|&&extent| extent != 0)
-        .try_fold(size_of::<f64>(), |bytes, &extent| bytes.checked_mul(extent));
-    if bytes.is_none_or(|bytes| bytes > isize::MAX as usize) {
-        return Err(PyValueError::new_err(
-            "formation broadcast grid is too large",
-        ));
-    }
+    let shape = broadcast_shape(&args, "formation")?;
     let [v, apb, bma, q] = args.each_ref().map(|arg| {
         arg.broadcast(shape.as_slice())
             .expect("broadcast shape was checked")

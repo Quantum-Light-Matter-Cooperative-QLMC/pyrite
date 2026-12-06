@@ -78,6 +78,12 @@ jobs:
           "$RUNNER_TEMP/ferrite-installer/bin/python" -m pip --isolated install \
             --no-deps --no-index --target "$RUNNER_TEMP/ferrite-site" "$wheel_dir"/*.whl
 
+      - name: Test installed Ferrite segment transmission parity
+        env:
+          PYRITE_TEST_FERRITE_SEGMENT_TRANSMISSION_SITE: ${{ runner.temp }}/ferrite-site
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+        run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/spectrum/test_ferrite_segment_transmission.py
+
       - name: Test installed Ferrite Debye parity
         env:
           PYRITE_TEST_FERRITE_DEBYE_SITE: ${{ runner.temp }}/ferrite-site
@@ -128,6 +134,13 @@ jobs:
           PYTHONPATH="$PYRITE_TEST_FERRITE_DETECTOR_GAUSSIAN_SITE" \
             pixi run --locked -e "$FERRITE_TEST_ENV" test tests/detectors/test_ferrite_detector_gaussian.py
 
+      - name: Test installed Ferrite tabulated detector parity
+        env:
+          PYRITE_TEST_FERRITE_TABULATED_SITE: ${{ runner.temp }}/ferrite-site
+        run: |
+          PYTHONPATH="$PYRITE_TEST_FERRITE_TABULATED_SITE" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test tests/detectors/test_ferrite_tabulated_efficiency.py
+
       - name: Fetch the pinned EPDL attenuation table
         run: pixi run --locked -e "$FERRITE_TEST_ENV" pyrite tables fetch epdl
 
@@ -139,6 +152,13 @@ jobs:
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/transport/test_ferrite_prism_exit.py
 
+      - name: Test installed Ferrite CXR line-recoil parity
+        env:
+          PYRITE_TEST_FERRITE_RECOIL_SITE: ${{ runner.temp }}/ferrite-site
+        run: |
+          PYTHONPATH="$PYRITE_TEST_FERRITE_RECOIL_SITE" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/spectrum/test_ferrite_line_recoil.py
+
       - name: Require native coherent formation parity
         env:
           PYRITE_REQUIRE_FERRITE_FORMATION: '1'
@@ -146,6 +166,13 @@ jobs:
           PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/coherent/test_ferrite_formation.py
+
+      - name: Test installed Ferrite cutoff bounds against compiled Numba
+        env:
+          PYRITE_TEST_FERRITE_CUTOFF_SITE: ${{ runner.temp }}/ferrite-site
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+          NUMBA_DISABLE_JIT: "0"
+        run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/transport/test_ferrite_cutoff_bound.py
 
       - name: Test CXR, RNG and transport kernel parity
         run: |
@@ -156,6 +183,22 @@ jobs:
             tests/montecarlo/collisions/test_ferrite_elsepa.py \
             tests/montecarlo/collisions/test_ferrite_stopping_straggling.py \
             tests/montecarlo/transport/test_ferrite_rng.py
+
+      - name: Require native CXR row-window parity
+        env:
+          PYRITE_REQUIRE_FERRITE_ROW_WINDOW: '1'
+        run: |
+          PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/montecarlo/spectrum/test_ferrite_row_window.py
+
+      - name: Require native lattice-share interpolation parity
+        env:
+          PYRITE_REQUIRE_FERRITE_LATTICE_SHARE: '1'
+        run: |
+          PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/montecarlo/spectrum/test_ferrite_lattice_share.py
 
       - name: Test forced native CXR bin-mean parity
         run: |
