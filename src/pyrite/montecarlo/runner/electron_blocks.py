@@ -92,7 +92,18 @@ def iter_electron_blocks(segments, n_blocks):
         for key in _SEG_ARRAYS:
             if key in block:
                 block[key] = _take(block[key], rows)
+        _partition_copy_parents(block, sorted_ids, start, stop)
         yield block
+
+
+def _partition_copy_parents(block, sorted_ids, start, stop):
+    record = block.get("cone_split")
+    if record is None:
+        return
+    low, high = record.get("parent_range", (0, sys.maxsize))
+    first = low if start == 0 else max(low, int(sorted_ids[start]))
+    last = high if stop == sorted_ids.size else min(high, int(sorted_ids[stop]))
+    block["cone_split"] = {**record, "parent_range": (first, last)}
 
 
 def iter_sized_electron_blocks(segments, block_rows):
@@ -114,8 +125,6 @@ def iter_sized_electron_blocks(segments, block_rows):
     ordered = bool(np.all(ids[1:] >= ids[:-1]))
     order = None if ordered else np.argsort(ids, kind="stable")
     sorted_ids = ids if ordered else ids[order]
-    record = segments.get("cone_split")
-    low, high = (record or {}).get("parent_range", (0, sys.maxsize))
     start = 0
     while start < n:
         if start:
@@ -132,10 +141,7 @@ def iter_sized_electron_blocks(segments, block_rows):
         for key in _SEG_ARRAYS:
             if key in block:
                 block[key] = _take(block[key], rows)
-        if record is not None:
-            first = low if start == 0 else int(sorted_ids[start])
-            last = high if stop == n else int(sorted_ids[stop])
-            block["cone_split"] = {**record, "parent_range": (first, last)}
+        _partition_copy_parents(block, sorted_ids, start, stop)
         yield block
         start = stop
 
@@ -162,27 +168,36 @@ def electron_prefix(segments, n_electrons):
     return block
 
 
-def row_budget_prefix(blocks, cap, rows):
-    """``(k, rows(elec_id < k))``: the smallest ``k <= cap`` whose rows reach ``rows``.
+def family_row_counts(block, cap):
+    """Primary and copy rows per global primary ID below the history cap."""
+    from ..._backend import array_namespace
+    from .cone_split_strata import copy_parent_ids, has_copy_rows
 
-    The row-budget selection prefix (#1368). ``blocks`` are electron-aligned
-    segment tables in any order; only their ``elec_id < cap`` rows are counted,
-    on the device that holds them. A population whose first ``cap`` electrons
-    leave fewer than ``rows`` rows gives ``k = cap``.
+    key = "electron_id" if "electron_id" in block else "elec_id"
+    ids = block[key]
+    xp = array_namespace(ids)
+    counts = np.asarray(_to_cpu(xp.bincount(ids[ids < cap], minlength=cap)), dtype=np.int64)
+    if has_copy_rows(block):
+        record = block["cone_split"]
+        parents, eligible = copy_parent_ids(record, cap)
+        per_copy = np.bincount(_electron_ids(record["copies"]), minlength=parents.size)
+        np.add.at(counts, parents[eligible], per_copy[eligible])
+    return counts
+
+
+def row_budget_prefix(blocks, cap, rows):
+    """Smallest primary prefix reaching the row budget, and its actual row count.
+
+    Count each row once across the union of the CXR and continuum prefixes.
+    A family that crosses the threshold stays whole. If the budget is never
+    reached, return the history cap and the rows it contains.
 
     Validation: reflection-yield-tolerance-selector
     """
-    from ..._backend import array_namespace
-
     cap = int(cap)
     counts = np.zeros(max(cap, 0), dtype=np.int64)
     for block in blocks:
-        key = "electron_id" if "electron_id" in block else "elec_id"
-        ids = block[key]
-        xp = array_namespace(ids)
-        kept = ids[ids < cap]
-        if kept.size:
-            counts += np.asarray(_to_cpu(xp.bincount(kept, minlength=cap)), dtype=np.int64)
+        counts += family_row_counts(block, cap)
     cumulative = np.cumsum(counts)
     k = min(cap, int(np.searchsorted(cumulative, int(rows), side="left")) + 1)
     return k, int(cumulative[k - 1]) if k > 0 else 0

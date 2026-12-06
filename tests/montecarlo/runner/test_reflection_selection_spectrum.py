@@ -527,3 +527,72 @@ def test_formerly_pinned_wte2_selects_beyond_its_old_basal_pin(monkeypatch):
     assert any(h or k for h, k, _ in hkls)  # in-plane/oblique reflections now radiate
     digest = hashlib.sha256(json.dumps(sorted(hkls), separators=(",", ":")).encode()).hexdigest()
     assert digest[:16] == "1770ab10da0a3545"
+
+
+def test_family_row_budget_agrees_across_retained_stream_and_shards(monkeypatch):
+    from pyrite.montecarlo.runner import reflection_cutoff, streamed_selection
+    from pyrite.montecarlo.runner.electron_blocks import (
+        electron_prefix,
+        iter_electron_blocks,
+        row_budget_prefix,
+    )
+    from pyrite.montecarlo.runner.emission_adapters import EmissionBatch
+    from pyrite.montecarlo.runner.part_map import StagedParts
+    from pyrite.montecarlo.runner.shard_scoring import _prefix_shards
+
+    # The second block's first family has only descendant rows. Parent IDs
+    # are local to the second block and the last family is outside the view.
+    first = {"elec_id": np.array([0, 0, 1]), "L_ang": np.ones(3), "Ne": 2}
+    copies = {"elec_id": np.array([0, 0, 0, 1, 1, 2]), "L_ang": np.ones(6)}
+    split = {
+        "electron_start": 2,
+        "parent": np.array([0, 0, 1]),
+        "parent_range": (2, 3),
+        "copies": copies,
+        "weight": np.array([0.25, 0.125, 0.25]),
+    }
+    second = {"elec_id": np.array([], dtype=int), "L_ang": np.ones(0), "Ne": 2, "cone_split": split}
+    third = {"elec_id": np.array([4, 5]), "L_ang": np.ones(2), "Ne": 2}
+    blocks = [first, second, third]
+    retained = {
+        **third,
+        "elec_id": np.array([0, 0, 1, 4, 5]),
+        "L_ang": np.ones(5),
+        "Ne": 6,
+        "cone_split": split,
+    }
+
+    assert row_budget_prefix(blocks, 6, 4) == (3, 8)
+    assert row_budget_prefix([retained], 6, 4) == (3, 8)
+    assert row_budget_prefix(blocks, 2, 4) == (2, 3)
+    assert row_budget_prefix(blocks, 6, 100) == (6, 10)
+    assert row_budget_prefix([retained | {"cone_split": {**split, "copies": None}}], 6, 4) == (5, 4)
+
+    assert _prefix_shards(iter(blocks), 6, 4) == [first, second]
+    monkeypatch.setattr(reflection_cutoff, "SELECTION_ROWS", 4)
+    scorer = streamed_selection.PrefixSelectingScorer({}, {"Ne_lines": 2, "Ne_brem": 6})
+    selected = []
+    monkeypatch.setattr(scorer, "_select", lambda: selected.extend(scorer._held.values()))
+    scorer.add(first)
+    scorer.add(first)  # a retried block must not advance the budget twice
+    assert not selected
+    scorer.add(second)
+    assert selected == [first, second]
+
+    batch = EmissionBatch(
+        retained, np.array([100.0, 200.0]), {}, None, None, None, electron_limit=2
+    )
+    expected = {"lines": 2, "continuum": 3, "rows": 8, "row_budget": 4}
+    assert reflection_cutoff._batch_selection(None, batch, 6, None)["histories"] == expected
+    assert (
+        reflection_cutoff._batch_selection(None, batch, 6, None, parts=lambda: iter(selected))[
+            "histories"
+        ]
+        == expected
+    )
+    # The empty primary view must still reach the staged scorer.
+    assert any(
+        part.get("cone_split") for part in StagedParts(lambda: iter(selected), {"Ne": 6}, 3)()
+    )
+    assert row_budget_prefix([electron_prefix(retained, 3)], 3, 4) == (3, 8)
+    assert row_budget_prefix(iter_electron_blocks(retained, 3), 6, 100) == (6, 10)

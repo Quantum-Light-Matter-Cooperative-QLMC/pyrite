@@ -71,11 +71,13 @@ class StagedParts:
             yield _segments_on_device(block)
 
     def __call__(self) -> Iterator[dict[str, Any]]:
+        from .cone_split_strata import has_copy_rows
+
         staged = 0
         empty = None
         for part in self.parts():
             segments = self.cut(part)
-            if int(segments["L_ang"].shape[0]) == 0:
+            if int(segments["L_ang"].shape[0]) == 0 and not has_copy_rows(segments):
                 empty = segments if empty is None else empty
                 continue
             staged += 1
@@ -119,8 +121,10 @@ def staged_part_result(fn, part, header, prefix):
     empty, applies ``fn`` to :meth:`StagedParts.empty_block` of the first empty
     cut, as the in-process iteration does.
     """
+    from .cone_split_strata import has_copy_rows
+
     segments = StagedParts(lambda: (), header, prefix).cut(part)
-    if int(segments["L_ang"].shape[0]) == 0:
+    if int(segments["L_ang"].shape[0]) == 0 and not has_copy_rows(segments):
         return "empty", segments
     return "values", _mapped(StagedParts.staged(segments), fn)
 

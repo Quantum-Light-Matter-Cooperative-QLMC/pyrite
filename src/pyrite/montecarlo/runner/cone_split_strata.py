@@ -29,6 +29,13 @@ def has_copy_rows(segments: Mapping[str, Any]) -> bool:
     return copies is not None and int(copies["L_ang"].shape[0]) > 0
 
 
+def copy_parent_ids(record, limit):
+    """Global primary IDs and the mask admitted by the row view and prefix."""
+    parent = int(record["electron_start"]) + np.asarray(record["parent"])
+    low, high = record.get("parent_range", (0, limit))
+    return parent, (parent >= int(low)) & (parent < min(int(high), int(limit)))
+
+
 def copy_strata(
     segments: Mapping[str, Any], n_norm: int
 ) -> Iterator[tuple[float, dict[str, Any], int]]:
@@ -44,9 +51,7 @@ def copy_strata(
     copies = record["copies"]
     weight = np.asarray(record["weight"], dtype=np.float64)
     n_copies = int(weight.size)
-    parent = int(record["electron_start"]) + np.asarray(record["parent"])
-    low, high = record.get("parent_range", (0, n_norm))
-    in_limit = (parent >= int(low)) & (parent < min(int(high), int(n_norm)))
+    parent, in_limit = copy_parent_ids(record, n_norm)
     ids = np.asarray(_electron_ids(copies), dtype=np.int64)
     extra = {k: v for k, v in segments.items() if k.startswith("_stream")}
     for ladder in np.unique(weight[in_limit]):

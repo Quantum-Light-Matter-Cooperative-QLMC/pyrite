@@ -51,18 +51,20 @@ correction disabled) keep the line-yield metric, a tail fraction of the kept
 line yield.
 
 The selection scores a prefix of the counter-addressed population (#1281):
-the first `SELECTION_HISTORIES` (4096) line and continuum electrons, or
-fewer when their segment rows reach `SELECTION_ROWS` first (#1368). Its cost
-therefore grows neither with the history count nor with target thickness; the
-selected set is then scored on every history. Thin films reach the history
-cap first. Smaller populations select on every history. Streamed runs hold
-the leading blocks on the host until the prefix is complete and select on
-them one block at a time, summing the blocks, so streamed and retained runs
-score the same set (yields agree to summation order) while the device holds
-one block. The record's `selection_histories` gives the prefix electrons,
-its rows and the row budget.
-`CXR_REFLECTION_SELECTION_MODEL` is `measured-shell-cutoff-v9` since #1368,
-so older measured-selection checkpoints do not resume.
+the first `SELECTION_HISTORIES` (4096) line and continuum histories, or
+fewer when their segment rows reach `SELECTION_ROWS` first (#1368). The
+budget counts each row once across the union of the line and continuum
+prefixes. For a split population it includes descendant rows at their
+original primary ID. The family that crosses the threshold stays whole and
+can overshoot it. Final scoring uses all realized histories and their
+existing weights.
+
+Streamed runs hold the leading blocks on the host until the prefix is
+complete. They sum selection scores one block at a time. The
+`selection_histories` record for a shortened population gives the two
+prefix counts, the actual rows in their union, and the row budget.
+`CXR_REFLECTION_SELECTION_MODEL` is `measured-shell-cutoff-v10` for the
+family-aware budget (#1774).
 
 ## Fiber texture
 
