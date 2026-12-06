@@ -113,6 +113,13 @@ jobs:
           PYTHONPATH: ${{ runner.temp }}/ferrite-site
         run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/results/test_ferrite_peaks.py
 
+      - name: Test installed Ferrite detector Gaussian parity
+        env:
+          PYRITE_TEST_FERRITE_DETECTOR_GAUSSIAN_SITE: ${{ runner.temp }}/ferrite-site
+        run: |
+          PYTHONPATH="$PYRITE_TEST_FERRITE_DETECTOR_GAUSSIAN_SITE" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test tests/detectors/test_ferrite_detector_gaussian.py
+
       - name: Fetch the pinned EPDL attenuation table
         run: pixi run --locked -e "$FERRITE_TEST_ENV" pyrite tables fetch epdl
 

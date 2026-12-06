@@ -8,6 +8,7 @@ mod si_sensor;
 use pyo3::prelude::*;
 mod arrays;
 mod attenuation;
+mod detector_gaussian;
 mod elsepa;
 mod line_interp;
 mod peak_kernel;
@@ -26,6 +27,10 @@ fn abi_version() -> u32 {
 #[pymodule(gil_used = true)]
 fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(abi_version, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        detector_gaussian::detector_gaussian_filter,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(attenuation::materials_stack_tau, module)?)?;
     module.add_function(wrap_pyfunction!(si_sensor::si_poisson_expected, module)?)?;
     module.add_function(wrap_pyfunction!(line_interp::line_bracket, module)?)?;
