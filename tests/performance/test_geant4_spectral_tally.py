@@ -611,3 +611,18 @@ def test_geant4_and_pyrite_shards_share_one_comparison_plan(modules, driver, tmp
         left, right = row["arm_estimates"]
         assert left == pytest.approx(right, rel=1e-12)
         assert row["status"] == "equivalent"
+
+
+def test_runtime_audit_records_the_brems_split_separately_from_score_floor(modules):
+    req = request("D", 10, 30)
+    audit = modules.adapter.audit_spectral
+    log = fake_log(req) + "\nG4BENCH_BREM_SPLIT beam_keV=300 gamma_cut_keV=1 model_min_keV=0 "
+    log += "restricted_keV_per_mm=2 total_keV_per_mm=12\n"
+    split = audit(log, req, 2)["brems_split"]
+    assert split["gamma_cut_keV"] == 1
+    assert split["effective_cut_keV"] == 1
+    assert split["restricted_keV_per_mm"] == 2
+    assert split["total_keV_per_mm"] == 12
+    assert "brems_split" not in audit(fake_log(req), req, 2)
+    with pytest.raises(RuntimeError, match="bremsstrahlung split"):
+        audit(log.replace("total_keV_per_mm=12", "total_keV_per_mm=1"), req, 2)

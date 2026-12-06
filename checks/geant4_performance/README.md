@@ -123,6 +123,13 @@ actual table and numerical identities.
 The legacy Geant4 harness fixes a 10 mm width and the historical W density.
 Its optional spectrum uses 24 bins above 10 keV. Its dump exposes effective
 cut-table energies, electron tracking cutoff, EM grid, step and MSC parameters.
+The spectral harness also probes the initialized bremsstrahlung model at the
+incident electron energy. It records the converted gamma production cut,
+model minimum and restricted and total radiative stopping powers in keV/mm.
+The probe runs after the measured intervals. It uses the model directly,
+independent of the scoring floor and energy-loss table interpolation.
+See [Geant4's model manager](https://github.com/Geant4/geant4/blob/v11.4.2/source/processes/electromagnetic/utils/src/G4EmModelManager.cc#L439-L536)
+and [Seltzer–Berger implementation](https://github.com/Geant4/geant4/blob/v11.4.2/source/processes/electromagnetic/standard/src/G4SeltzerBergerModel.cc#L243-L283).
 [#1663](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1663)
 owns the matched request path and the expanded effective-process audit.
 [#1662](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1662)

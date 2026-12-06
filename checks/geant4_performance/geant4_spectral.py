@@ -148,6 +148,24 @@ def _fields(text: str, tag: str) -> dict[str, str]:
     return dict(re.findall(r"(\w+)=(\S+)", lines[0]))
 
 
+def _audit_brems_split(text: str, request: dict[str, Any]) -> dict[str, float]:
+    tag = "G4BENCH_BREM_SPLIT"
+    values = {k: float(v) for k, v in _fields(text, tag).items()}
+    gamma_cut = values["gamma_cut_keV"]
+    model_min = values["model_min_keV"]
+    expected = request["engines"]["geant4"]["gamma_production_threshold_keV"]
+    if (
+        not math.isclose(values["beam_keV"], request["scene"]["energy_keV"])
+        or not math.isclose(gamma_cut, expected)
+        or not math.isfinite(model_min)
+        or model_min < 0
+        or not math.isfinite(values["total_keV_per_mm"])
+        or not 0 <= values["restricted_keV_per_mm"] <= values["total_keV_per_mm"]
+    ):
+        raise RuntimeError(f"invalid effective bremsstrahlung split: {values}")
+    return dict(values, effective_cut_keV=max(gamma_cut, model_min))
+
+
 def audit_spectral(text: str, request: dict[str, Any], threads: int) -> dict[str, Any]:
     """Compare the effective runtime with the request; return the audit record."""
     scene, geometry = request["scene"], request["geometry"]
@@ -204,7 +222,7 @@ def audit_spectral(text: str, request: dict[str, Any], threads: int) -> dict[str
     )
     if not any(m[1] == "eBrem" for m in models):
         raise RuntimeError("coupled radiative loss (eBrem) is not active")
-    return dict(
+    audit = dict(
         geometry=geo,
         material_deviation=material_deviation,
         em_flags=flags,
@@ -216,6 +234,9 @@ def audit_spectral(text: str, request: dict[str, Any], threads: int) -> dict[str
             for p, q, m, lo, hi in models
         ],
     )
+    if re.search(r"^G4BENCH_BREM_SPLIT ", text, re.MULTILINE):
+        audit["brems_split"] = _audit_brems_split(text, request)
+    return audit
 
 
 def frozen_shard(args: argparse.Namespace) -> dict[str, Any] | None:
