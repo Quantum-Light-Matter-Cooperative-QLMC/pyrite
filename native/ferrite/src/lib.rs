@@ -1,6 +1,8 @@
 //! Private PyRITE CPU extension. The binding approach comes from Ferrite
 //! commit 061da137324ce077e2d108e1075ac501777c3e58 (crates/pyrite-py/src/lib.rs).
 
+mod si_sensor;
+
 use pyo3::prelude::*;
 mod arrays;
 mod attenuation;
@@ -19,6 +21,7 @@ fn abi_version() -> u32 {
 fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(abi_version, module)?)?;
     module.add_function(wrap_pyfunction!(attenuation::materials_stack_tau, module)?)?;
+    module.add_function(wrap_pyfunction!(si_sensor::si_poisson_expected, module)?)?;
     module.add_function(wrap_pyfunction!(line_interp::line_bracket, module)?)?;
     module.add_function(wrap_pyfunction!(line_interp::line_gather, module)?)?;
     module.add_function(wrap_pyfunction!(rng::stream_keys, module)?)?;

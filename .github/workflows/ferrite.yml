@@ -131,6 +131,14 @@ jobs:
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/cascades/test_cascade_lineage.py::test_forced_ferrite_shell_cascade_is_invariant_to_primary_blocks
 
+      - name: Require native silicon Poisson expectation parity
+        env:
+          PYRITE_REQUIRE_FERRITE_SI_POISSON: '1'
+        run: |
+          PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/detectors/test_ferrite_si_poisson.py
+
       - name: Compare whole Cu 30 keV cases
         if: inputs.qualify_cxr
         env:
