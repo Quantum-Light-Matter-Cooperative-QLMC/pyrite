@@ -268,6 +268,7 @@ def _adapter_shard(path, population, planned):
 
 
 def _warm_shard(run, engine):
+    from pyrite._util.hashing import canonical_json_digest
     from pyrite.perf._convergence_resources import _integer, _positive
     from pyrite.perf._spectral_resources import warm_request_boundary
 
@@ -284,9 +285,15 @@ def _warm_shard(run, engine):
             run[key]
             for key in ("device", "controls", "table_audit", "forward_pool", "cone_scoring")
         ]
+        identity.extend(run.get(key) for key in ("block", "block_rows", "tables", "environment"))
         host_kib = run["peak_rss_kib"]
         device = _integer(run["vram_telemetry"]["peak_device_used_bytes"], "CUDA peak bytes")
-    return elapsed, _integer(host_kib, "peak RSS KiB") * 1024, device, identity
+    return (
+        elapsed,
+        _integer(host_kib, "peak RSS KiB") * 1024,
+        device,
+        canonical_json_digest([engine, identity]),
+    )
 
 
 def assemble_spectral_population(population_path, paths):
@@ -307,12 +314,13 @@ def assemble_spectral_population(population_path, paths):
     role = population["role"]
     if role not in ("profiling", "confirmation"):
         return evidence
-    elapsed, rss, device, identities = zip(*(_warm_shard(run, engine) for run in runs), strict=True)
-    if any(identity != identities[0] for identity in identities[1:]):
+    elapsed, rss, device, digests = zip(*(_warm_shard(run, engine) for run in runs), strict=True)
+    if len(set(digests)) != 1:
         raise ValueError("warm shards changed adapter runtime configuration")
     timing = dict(
         elapsed_s=math.fsum(elapsed),
         timing_boundary=warm_request_boundary(engine),
+        runtime_sha256=digests[0],
         peak_memory_bytes=max(rss),
         peak_device_bytes=max(device),
     )

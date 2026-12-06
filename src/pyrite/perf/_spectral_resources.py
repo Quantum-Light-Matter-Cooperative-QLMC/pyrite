@@ -1,10 +1,17 @@
 """Resource and population forecasts for fixed spectral evidence."""
 
 import math
+import re
 
 from ._convergence_resources import _integer, _positive
 from ._spectral_equivalence import freeze_spectral_comparison, spectral_equivalence
-from ._spectral_primary import _open, _sealed, admit_populations, freeze_population
+from ._spectral_primary import (
+    _open,
+    _sealed,
+    admit_populations,
+    freeze_population,
+    population_outcome,
+)
 from .precision import spectral_precision
 
 PLAN_SCHEMA = "pyrite.spectral-precision-plan.v1"
@@ -70,6 +77,23 @@ def _validate_profiling_repeats(repeats, pilot):
             raise ValueError("timing repeat must bind a separate, matching profiling population")
 
 
+def _profiling_runtime_digest(repeats):
+    digests = [run.get("runtime_sha256") for run in repeats]
+    if all(digest is None for digest in digests):
+        return None
+    if (
+        any(
+            not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+            for digest in digests
+        )
+        or len(set(digests)) != 1
+    ):
+        raise ValueError(
+            "profiling repeats changed adapter runtime configuration or lack its digest"
+        )
+    return digests[0]
+
+
 def _timing(config, pilot):
     """Keep measured rates and admit a forecast only at established saturation."""
     boundary = _timing_boundary(config["timing_boundary"])
@@ -121,6 +145,9 @@ def _timing(config, pilot):
         hardware=config["hardware"],
         runtime=config["runtime"],
     )
+    digest = _profiling_runtime_digest(repeats)
+    if digest is not None:
+        timing["runtime_sha256"] = digest
     if saturation is None:
         return dict(
             timing,
@@ -373,6 +400,17 @@ def analyze_spectral_confirmation(plan, submissions):
     )
     if set(admitted) - {pop["sha256"] for pop in populations}:
         raise ValueError("unplanned confirmation population")
+    for pop in populations:
+        key = pop["sha256"]
+        submission = admitted.get(key)
+        if submission is None or submission["evidence"]["status"] != "ok":
+            continue
+        expected = plan["arms"][pop["arm"]]["timing"].get("runtime_sha256")
+        if expected is not None and submission.get("runtime_sha256") != expected:
+            evidence = population_outcome(
+                pop, "unqualified", "held-out adapter runtime configuration changed"
+            )
+            admitted[key] = dict(submission, evidence=evidence)
     return dict(
         arms={arm: _held_out(row, admitted, plan) for arm, row in plan["arms"].items()},
         comparisons=_review_comparisons(plan["comparisons"], admitted),

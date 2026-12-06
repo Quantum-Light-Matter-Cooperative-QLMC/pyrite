@@ -485,18 +485,50 @@ def test_adapters_share_a_warm_request_without_sharing_endpoint_labels():
     for arm, timing in timings.items():
         for run in timing["timing_repeats"]:
             run["timing_boundary"] = warm_request_boundary(arm)
+            run["runtime_sha256"] = "1" * 64
     core = _core(pilots)
-    plan = plan_spectral_resources(pilots, core, options, timings)
+    comparison = dict(
+        scenario="fixed_n", left="geant4", right="pyrite", alpha=0.05, tests=_tests()[-1:]
+    )
+    plan = plan_spectral_resources(pilots, core, options, timings, [comparison])
     assert plan["relative_rates"]["seconds_per_primary_ratio_right_over_left"] == 2
     row = plan["arms"]["pyrite"]
     population = row["confirmation"]["fixed_n"][0]
     evidence, _ = _evidence(population)
     submission = dict(
-        evidence=evidence, elapsed_s=1, timing_boundary=warm_request_boundary("geant4")
+        evidence=evidence,
+        elapsed_s=1,
+        timing_boundary=warm_request_boundary("geant4"),
+        runtime_sha256="1" * 64,
     )
-    report = analyze_spectral_confirmation(plan, [submission])
-    assert report["arms"]["pyrite"]["fixed_n"]["repeats"][0]["status"] == "unqualified"
+    left_pop = plan["arms"]["geant4"]["confirmation"]["fixed_n"][0]
+    left_evidence, _ = _evidence(left_pop)
+    submissions = [dict(submission, evidence=left_evidence), submission]
+    report = analyze_spectral_confirmation(plan, submissions)
+    repeat = report["arms"]["pyrite"]["fixed_n"]["repeats"][0]
+    assert repeat["status"] == "unqualified"
+    assert repeat["reason"] == "held-out timing boundary changed"
+    submission["timing_boundary"] = warm_request_boundary("pyrite")
+    for identity in (None, "2" * 64):
+        submission["runtime_sha256"] = identity
+        report = analyze_spectral_confirmation(plan, submissions)
+        repeat = report["arms"]["pyrite"]["fixed_n"]["repeats"][0]
+        assert repeat["status"] == "unqualified"
+        assert repeat["reason"] == "held-out adapter runtime configuration changed"
+        result = report["comparisons"][0]["repeats"][0]["endpoint"]
+        assert result["status"] == "unqualified"
+        assert result["arms"]["right"]["reason"] == repeat["reason"]
+    submission["runtime_sha256"] = "1" * 64
+    report = analyze_spectral_confirmation(plan, submissions)
+    assert report["arms"]["pyrite"]["fixed_n"]["repeats"][0]["elapsed_s"] == 1
+    assert report["comparisons"][0]["repeats"][0]["endpoint"]["status"] == "exact-zero"
+
     run = timings["pyrite"]["timing_repeats"][0]
+    for identity in (None, "2" * 64):
+        run["runtime_sha256"] = identity
+        with pytest.raises(ValueError, match="profiling repeats changed adapter runtime"):
+            plan_spectral_resources(pilots, core, options, timings)
+    run["runtime_sha256"] = "1" * 64
     run["timing_boundary"] = warm_request_boundary("geant4")
     with pytest.raises(ValueError, match="profiling repeat changed"):
         plan_spectral_resources(pilots, core, options, timings)
@@ -649,12 +681,18 @@ def test_assemble_spectral_adapter_records(tmp_path, arm, role):
     assert result["elapsed_s"] == 10
     assert result["peak_memory_bytes"] == 104 * 1024
     assert result["timing_boundary"] == warm_request_boundary(arm)
+    assert len(result["runtime_sha256"]) == 64
     if role == "profiling":
         assert result["status"] == "ok" and result["n"] == 32 and result["population"] == pop
         assert result["peak_device_bytes"] == 0
     else:
         assert result["evidence"] == expected
         assert result["peak_device_bytes"] == 2048
+    record["threads" if arm == "geant4" else "forward_pool"] = 16 if arm == "geant4" else "keep"
+    paths[-1].write_text(json.dumps(record))
+    inconsistent = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert inconsistent.returncode == 2
+    assert "warm shards changed adapter runtime configuration" in inconsistent.stderr
     artifact.write_text(artifact.read_text() + "\n")
     corrupted = subprocess.run(command, capture_output=True, text=True, check=False)
     assert corrupted.returncode == 2

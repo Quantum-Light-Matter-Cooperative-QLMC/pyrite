@@ -1120,6 +1120,10 @@ evidence. For profiling it emits one `timing_repeats` entry. For confirmation
 it emits an `analyze.py --spectral` submission. Warm assembly verifies the
 adapter boundary and consistent runtime settings within the population,
 sums shard times, and keeps the largest host and device memory observations.
+It emits a `runtime_sha256` digest of the recorded adapter settings.
+Profiling repeats with a digest must all share it, and the held-out
+submission must match it for timed precision and equivalence admission.
+Archived profiling sets with no digest still use timing-boundary admission.
 
 - `core` declares `yield_field`, `energy_field` and `groups`. Groups
   partition the frozen edges by half-open bin-index ranges. This freezes
