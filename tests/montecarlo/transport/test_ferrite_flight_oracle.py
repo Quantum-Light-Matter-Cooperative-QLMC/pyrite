@@ -409,3 +409,255 @@ def test_native_hard_photon_moments_and_payload_match_numba(native_flight):
                 assert 300.0 <= photon <= energy
                 np.testing.assert_allclose(moments, expected_moments, rtol=RTOL, atol=0)
                 np.testing.assert_allclose(photon, expected_photon, rtol=RTOL, atol=0)
+
+
+def _coupled_layers(geometry, materials, mott, n_histories):
+    """Synthetic two-element tables make both rare hard processes observable."""
+    n_layers, interfaces, _, _, _, _, _, tops, bottoms = geometry
+    n_stop, log_e, log_s = materials[-3:]
+    has, starts, counts, el_e, el_r, cdf, pdf, mu, guides = mott[5:]
+    grid = np.log([1.0, 10.0, 30.0, 80.0])
+    channel_rates = np.array([[0.002] * 4, [0.008] * 4])
+    ionization = np.array([0.0, 100.0])
+    resonance = np.array([70.0, 160.0])
+    branch = np.array([0, 2], dtype=np.int64)
+    code = np.array([0, 1], dtype=np.int64)
+    shell = (
+        50.0,
+        grid,
+        channel_rates.sum(axis=0),
+        np.full(4, 4e-5),
+        (channel_rates, ionization, resonance, branch, code),
+    )
+    element = (
+        np.array([1.0, 30.0, 80.0]),
+        np.array([0.0, 0.05, 0.3, 1.0]),
+        np.array([0.85, 0.95, 0.99]),
+        1e8 * np.array([[1.0, 1.2, 1.5, 1.1], [1.3, 1.2, 1.6, 1.4], [1.2, 1.4, 1.3, 1.7]]),
+    )
+    layers = []
+    for layer in range(n_layers):
+        stop = slice(0, n_stop[layer])
+        elastic = []
+        for offset, length in zip(
+            starts[layer, has[layer]], counts[layer, has[layer]], strict=True
+        ):
+            rows = slice(offset, offset + length)
+            elastic.append((el_e[rows], el_r[rows], cdf[rows], pdf[rows], guides[rows]))
+        layers.append(
+            (
+                (tops[layer], bottoms[layer]),
+                (log_e[layer, stop], log_s[layer, stop]),
+                elastic,
+                shell,
+                [(6, 1e23, element), (14, 1e23, element)],
+            )
+        )
+    shell_args = (
+        np.arange(n_histories, dtype=np.uint64) + 100,
+        50.0,
+        np.full(n_layers, grid.size, dtype=np.int64),
+        np.stack([grid] * n_layers),
+        np.stack([shell[2]] * n_layers),
+        np.stack([shell[3]] * n_layers),
+        np.full(n_layers, 2, dtype=np.int64),
+        *(np.stack([column] * n_layers) for column in shell[4]),
+    )
+    rad_args = (
+        np.arange(n_histories, dtype=np.uint64) + 200,
+        500.0,
+        np.full(n_layers, 2, dtype=np.int32),
+        np.full((n_layers, 2), 3, dtype=np.int32),
+        np.tile(np.array([6, 14], dtype=np.int32), (n_layers, 1)),
+        np.full((n_layers, 2), 1e23),
+        *(np.tile(column, (n_layers, 2) + (1,) * column.ndim) for column in element),
+        np.full(n_layers, 20.0),
+    )
+    return layers, interfaces, mu, shell_args, rad_args
+
+
+def _with_prepared_moments(rad):
+    from pyrite.montecarlo.transport._jit_moment_lookup import exact_moments
+
+    energy = np.geomspace(9_000.0, 27_000.0, 32)
+    n_layers = rad[2].size
+    energies = np.tile(energy, n_layers)
+    rates = np.empty(rad[4].shape[1])
+    values = np.array(
+        [
+            (*exact_moments(rad, layer, value, rates), 0.0)
+            for layer in range(n_layers)
+            for value in energy
+        ]
+    )
+    return (
+        *rad[:-1],
+        np.concatenate(
+            [
+                rad[-1],
+                energy.size * np.arange(n_layers),
+                np.full(n_layers, energy.size),
+                energies,
+                np.log(energies),
+                values.ravel(),
+            ]
+        ),
+    )
+
+
+def _assert_coupled_row(actual, columns, index, electron):
+    (direction, midpoint), scalars, discrete, payload, counters = actual
+    layer, flight, substep, event = discrete
+    assert (electron, layer, flight, substep, event) == tuple(
+        columns[i][index] for i in (5, 6, 9, 10, 11)
+    )
+    hard_loss, channel, secondary, photon_energy, z = payload
+    assert (channel, z) == (columns[13][index], columns[16][index])
+    np.testing.assert_allclose(direction, columns[0][index], rtol=RTOL, atol=DIRECTION_ATOL)
+    np.testing.assert_allclose(midpoint, columns[1][index], rtol=RTOL, atol=2e-11)
+    np.testing.assert_allclose(
+        scalars, [columns[i][index] for i in (2, 3, 4, 7, 8)], rtol=RTOL, atol=0
+    )
+    np.testing.assert_allclose(
+        [hard_loss, photon_energy], [columns[12][index], columns[15][index]], rtol=RTOL, atol=0
+    )
+    np.testing.assert_allclose(secondary, columns[14][index], rtol=RTOL, atol=DIRECTION_ATOL)
+    return counters
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize(
+    ("straggling", "prepared"),
+    ((False, False), (True, False), (False, True)),
+)
+def test_native_coupled_history_rows_and_replay(native_flight, monkeypatch, straggling, prepared):
+    from pyrite.montecarlo.transport.batching import _alloc_batch_scratch
+    from pyrite.montecarlo.transport.events import (
+        EVENT_HARD_INELASTIC,
+        EVENT_HARD_RADIATIVE,
+        EVENT_LAYER_BOUNDARY,
+        EVENT_SUBSTEP,
+    )
+
+    native = import_module(native_flight.__module__).transport_electron_history
+    original = host_pass.exact_ungrooved_core
+    n_histories = 8
+    max_steps = 256
+    events = set()
+
+    def lookup(**flags):
+        ordinary = original(**flags)
+        reference = original(per_electron=True, inelastic=True, radiative=True)
+
+        def compare(run, controls, geometry, materials, mott, state, segments, out, soft):
+            start, count, _, keys = run
+            layers, interfaces, mu, shell, rad = _coupled_layers(
+                geometry, materials, mott, n_histories
+            )
+            bound = None
+            if prepared:
+                from pyrite.montecarlo.transport import _jit_cutoff_bound as cutoff_bound
+
+                rad = _with_prepared_moments(rad)
+                bound = np.zeros(geometry[0])
+                ok = cutoff_bound.sbethe_cutoff_bound(bound, *materials[11:13], materials[14])
+                ok = cutoff_bound.add_soft_moment_bound(ok, bound, rad[2], rad[-1], state[-1])
+                assert cutoff_bound.widen_cutoff_bound(ok, bound)
+            reference_controls = (max_steps, n_histories * max_steps, 2, 1, 0.0015)
+            copies = tuple(column.copy() for column in state)
+            reference_rows = _alloc_batch_scratch(
+                np, count, max_steps, True, True, True, secondaries=True
+            )
+            counts, exits = np.empty(count, np.int64), np.empty(count, np.int8)
+            loss = np.zeros(n_histories)
+            reference(
+                (start, count, max_steps, keys),
+                reference_controls,
+                geometry,
+                materials,
+                mott,
+                copies,
+                reference_rows,
+                (counts, exits),
+                (straggling, loss),
+                shell,
+                rad,
+            )
+            alive, clock, pos, directions, energy, cutoff = state
+            for lane, electron in enumerate(range(start, start + count)):
+                entrance = (
+                    (int(keys[electron]), int(shell[0][electron]), int(rad[0][electron])),
+                    (pos[electron], directions[electron], energy[electron], clock[electron]),
+                    cutoff[electron],
+                    alive[electron],
+                )
+                args = (
+                    entrance,
+                    (max_steps, reference_controls[-1], True, straggling),
+                    layers,
+                    interfaces,
+                    None,
+                    mu,
+                    (rad[1], rad[-1]),
+                    bound,
+                )
+                full = native(*args, max_steps)
+                short = native(*args, 1)
+                final, needed, code, lost, counters, rows = full
+                assert (needed, code) == (counts[lane], exits[lane])
+                assert full[:-1] == short[:-1] and rows[:1] == short[-1]
+                assert full == native(*args, max_steps)
+                expected_draws = np.zeros(3, dtype=np.uint64)
+                for row, index in zip(
+                    rows, range(lane * max_steps, lane * max_steps + needed), strict=True
+                ):
+                    events.add(row[2][-1])
+                    row_counters = _assert_coupled_row(row, reference_rows, index, electron)
+                    if reference_rows[10][index] == 0:
+                        expected_draws += 1  # Three optical depths at flight start.
+                    if reference_rows[11][index] == EVENT_ELASTIC:
+                        expected_draws[0] += 3  # Compound element, angle, azimuth.
+                    if reference_rows[13][index] >= 0:
+                        expected_draws[1] += 4  # Channel, transfer, recoil, azimuth.
+                    if reference_rows[15][index] > 0:
+                        expected_draws[2] += 2  # Photon element and energy.
+                    np.testing.assert_array_equal(row_counters, expected_draws)
+                if rows:
+                    assert rows[-1][-1] == counters
+                for result, expected in zip(
+                    final, (copies[2], copies[3], copies[4], copies[1]), strict=True
+                ):
+                    np.testing.assert_allclose(result, expected[electron], rtol=RTOL, atol=2e-11)
+                np.testing.assert_allclose(lost, loss[electron], rtol=RTOL, atol=0)
+            return ordinary(run, controls, geometry, materials, mott, state, segments, out, soft)
+
+        return compare
+
+    monkeypatch.setattr(host_pass, "exact_ungrooved_core", lookup)
+    mu = np.linspace(0.0, 1.0, 17)
+    composition = [("C", 0.1136), ("Si", 0.075)]
+    elastic = [_elsepa_table(5.0, mu), _elsepa_table(8.0, 1.0 - mu)]
+    stopping = dict(
+        stopping_energy_eV=ENERGY_EV,
+        stopping_eV_per_angstrom=np.array([7.0, 4.0, 2.0, 1.0]),
+    )
+    simulate(
+        E0_keV=25.0,
+        E_cut_keV=10.0,
+        thickness_ang=500.0,
+        Ne=n_histories,
+        seed=91,
+        max_steps=max_steps,
+        transport_core="per-electron",
+        per_electron_config=PerElectronTransportConfig(seg_capacity=max_steps, max_batch=3),
+        layers=[(0.0, 5.0, composition), (5.0, 500.0, composition)],
+        elastic_tables=[elastic, elastic],
+        stopping_tables=[stopping, stopping],
+        radiative_model="uncoupled",
+    )
+    assert {
+        EVENT_LAYER_BOUNDARY,
+        EVENT_HARD_INELASTIC,
+        EVENT_HARD_RADIATIVE,
+        EVENT_SUBSTEP,
+    } <= events

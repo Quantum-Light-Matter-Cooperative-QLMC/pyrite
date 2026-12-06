@@ -6,6 +6,7 @@
 pub mod compton_profiles;
 pub mod cutoff_bound;
 pub mod dielectric_radiative;
+pub mod electron;
 pub mod elsepa;
 mod energy_bracket;
 pub mod flight_oracle;

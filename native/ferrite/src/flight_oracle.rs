@@ -280,3 +280,212 @@ pub fn transport_hard_photon(
     .map_err(|error| PyValueError::new_err(error.message()))?;
     Ok((moments, photon))
 }
+
+type ShellInputs<'py> = (
+    f64,
+    FloatRow<'py>,
+    FloatRow<'py>,
+    FloatRow<'py>,
+    ShellChannels<'py>,
+);
+type BremsElement<'py> = (i32, f64, BremsTable<'py>);
+type LayerInputs<'py> = (
+    [f64; 2],
+    StoppingInput<'py>,
+    Vec<ElasticInput<'py>>,
+    ShellInputs<'py>,
+    Vec<BremsElement<'py>>,
+);
+type ElectronState = ([f64; 3], [f64; 3], f64, f64);
+type ElectronRow = (
+    ([f64; 3], [f64; 3]),
+    [f64; 5],
+    (usize, u64, u64, i8),
+    (f64, i64, [f64; 3], f64, i16),
+    [u64; 3],
+);
+type ElectronOutcome = (ElectronState, usize, i8, f64, [u64; 3], Vec<ElectronRow>);
+
+fn shell_model<'a>(
+    inputs: &'a ShellInputs<'_>,
+) -> PyResult<ferrite_transport::electron::Shell<'a>> {
+    use ferrite_transport::electron::{ChannelTable, Shell};
+    let (cutoff_ev, grid, hard_rate, variance, (rate, ionization, resonance, branch, code)) =
+        inputs;
+    let grid = contiguous("shell energy grid", grid)?;
+    let hard_rate = contiguous("shell total hard rate", hard_rate)?;
+    let soft_variance = contiguous("shell soft variance", variance)?;
+    let channels = code.len();
+    let stride = rate.shape()[1];
+    if !active_table(grid, hard_rate)
+        || soft_variance.len() != grid.len()
+        || rate.shape()[0] != channels
+        || stride < grid.len()
+        || ionization.len() != channels
+        || resonance.len() != channels
+        || branch.len() != channels
+    {
+        return Err(PyValueError::new_err("invalid electron shell table"));
+    }
+    Ok(Shell {
+        grid,
+        hard_rate,
+        soft_variance,
+        cutoff_ev: *cutoff_ev,
+        channels: ChannelTable {
+            stride,
+            rate: contiguous("shell channel rates", rate)?,
+            ionization: contiguous("shell ionization", ionization)?,
+            resonance: contiguous("shell resonance", resonance)?,
+            branch: contiguous("shell branch", branch)?,
+            code: contiguous("shell channel", code)?,
+        },
+    })
+}
+
+fn brems_element<'a>(
+    (atomic_number, density_cm3, (incident, nominal, top, sdcs)): &'a BremsElement<'_>,
+) -> PyResult<ferrite_transport::electron::BremsElement<'a>> {
+    if incident.len() < 2
+        || nominal.len() < 2
+        || top.len() != incident.len()
+        || sdcs.shape() != [incident.len(), nominal.len()]
+    {
+        return Err(PyValueError::new_err("invalid electron BremsLib table"));
+    }
+    Ok(ferrite_transport::electron::BremsElement {
+        atomic_number: *atomic_number,
+        density_cm3: *density_cm3,
+        incident: contiguous("BremsLib incident", incident)?,
+        nominal: contiguous("BremsLib nominal", nominal)?,
+        top: contiguous("BremsLib top", top)?,
+        sdcs: contiguous("BremsLib SDCS", sdcs)?,
+    })
+}
+
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+pub fn transport_electron_history(
+    entrance: ([u64; 3], ElectronState, f64, bool),
+    limits: (usize, f64, bool, bool),
+    layers: Vec<LayerInputs<'_>>,
+    interfaces: Vec<f64>,
+    footprint: Option<[f64; 2]>,
+    mu: FloatRow<'_>,
+    radiation: (f64, FloatRow<'_>),
+    bound: Option<Vec<f64>>,
+    capacity: usize,
+) -> PyResult<ElectronOutcome> {
+    use ferrite_transport::{
+        electron::{self, Control, Entrance, Layer, Radiative, Scratch, Stack, State},
+        moment_lookup::layer_tables,
+    };
+    let (keys, (position, direction, energy, clock), cutoff, alive) = entrance;
+    validate_entrance(energy, cutoff, direction)?;
+    if layers.is_empty()
+        || interfaces.len() + 1 != layers.len()
+        || bound.as_ref().is_some_and(|v| v.len() != layers.len())
+    {
+        return Err(PyValueError::new_err("invalid electron layer stack"));
+    }
+
+    let (cutoff_ev, plasma) = &radiation;
+    let plasma = contiguous("radiative plasma and moments", plasma)?;
+    let n_layers = layers.len();
+    let moments = if plasma.len() == n_layers {
+        None
+    } else {
+        Some(layer_tables(plasma, n_layers).map_err(PyValueError::new_err)?)
+    };
+    let layers = layers
+        .iter()
+        .enumerate()
+        .map(|(i, (bounds, stopping, elastic, shell, brems))| {
+            let elastic = flight_tables(stopping, &mu, elastic)?;
+            Ok(Layer {
+                bounds: *bounds,
+                stopping: elastic.stopping,
+                elastic: elastic.elements,
+                cutoff_bound: bound.as_ref().map(|v| v[i]),
+                shell: shell_model(shell)?,
+                radiative: Radiative {
+                    elements: brems.iter().map(brems_element).collect::<PyResult<_>>()?,
+                    cutoff_ev: *cutoff_ev,
+                    plasma_ev: plasma[i],
+                    prepared_moments: moments.as_ref().map(|tables| &tables[i]),
+                },
+            })
+        })
+        .collect::<PyResult<Vec<_>>>()?;
+    let stack = Stack {
+        interfaces: &interfaces,
+        thickness: layers[n_layers - 1].bounds[1],
+        layers: &layers,
+        footprint,
+    };
+    let (max_steps, max_de_frac, secondaries, straggling) = limits;
+    let control = Control {
+        max_steps,
+        max_de_frac,
+        secondaries,
+        straggling,
+    };
+    let mut rows = Vec::new();
+    rows.try_reserve_exact(capacity.min(max_steps))
+        .map_err(|_| {
+            pyo3::exceptions::PyMemoryError::new_err("electron history output allocation failed")
+        })?;
+    let outcome = electron::run(
+        Entrance {
+            state: State {
+                position,
+                direction,
+                energy,
+                clock,
+            },
+            alive,
+            cutoff,
+            keys,
+        },
+        &control,
+        &stack,
+        &mut Scratch::new(&stack),
+        capacity,
+        |_, row| {
+            rows.push((
+                (row.direction, row.midpoint),
+                [
+                    row.length,
+                    row.energy,
+                    row.clock,
+                    row.end_energy,
+                    row.end_clock,
+                ],
+                (row.layer, row.flight, row.substep, row.event as i8),
+                (
+                    row.hard_loss,
+                    row.channel,
+                    row.secondary,
+                    row.photon_energy,
+                    row.photon_z,
+                ),
+                row.counters,
+            ))
+        },
+    )
+    .map_err(|e| PyValueError::new_err(format!("invalid electron flight: {e:?}")))?;
+    let State {
+        position,
+        direction,
+        energy,
+        clock,
+    } = outcome.state;
+    Ok((
+        (position, direction, energy, clock),
+        outcome.count,
+        outcome.exit as i8,
+        outcome.straggling_loss,
+        outcome.counters,
+        rows,
+    ))
+}

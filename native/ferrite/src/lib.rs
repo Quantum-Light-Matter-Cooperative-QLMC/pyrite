@@ -177,6 +177,10 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
         flight_oracle::transport_hard_photon,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(
+        flight_oracle::transport_electron_history,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(transport::stopping_sbethe_packed, module)?)?;
     module.add_function(wrap_pyfunction!(
         transport::stopping_spliced_packed,

@@ -11,16 +11,12 @@
 use ferrite_rng::counter::stream_uniform;
 
 use crate::{
-    elsepa::{self, Angles},
+    elsepa,
     geometry::rotate,
-    stopping::{MC2_KEV, sbethe},
+    stopping::{beta, sbethe},
 };
 
-pub struct Element<'a> {
-    pub log_energy: &'a [f64],
-    pub log_rate: &'a [f64],
-    pub angles: Angles<'a>,
-}
+pub use crate::elsepa::Element;
 
 pub struct Flight {
     pub length: f64,
@@ -171,9 +167,4 @@ fn material_flight(
         element: Some(element),
         next_counter: counter.wrapping_add(2),
     })
-}
-
-fn beta(energy: f64) -> f64 {
-    let gamma = 1.0 + energy / MC2_KEV;
-    (1.0 - 1.0 / (gamma * gamma)).sqrt()
 }

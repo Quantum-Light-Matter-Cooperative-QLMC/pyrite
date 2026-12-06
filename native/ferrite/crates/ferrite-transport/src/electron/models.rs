@@ -1,0 +1,213 @@
+//! Layer borrows for the exact per-electron shell/BremsLib specialization.
+
+use crate::{
+    elsepa::Element,
+    hard_inelastic::{log_grid_frac_hinted, sample_hard_collision},
+    moment_lookup::MomentTable,
+    radiative::{radiative_moments_scalar, sample_hard_photon_energy_scalar},
+    stopping::sbethe_with_hint,
+};
+
+use super::{Error, Stream};
+
+pub struct Layer<'a> {
+    pub bounds: [f64; 2],
+    pub elastic: Vec<Element<'a>>,
+    pub stopping: (&'a [f64], &'a [f64]),
+    pub cutoff_bound: Option<f64>,
+    pub shell: Shell<'a>,
+    pub radiative: Radiative<'a>,
+}
+
+impl Layer<'_> {
+    pub(super) fn stopping(&self, energy: f64, hint: &mut usize) -> f64 {
+        sbethe_with_hint(self.stopping.0, self.stopping.1, energy, Some(hint))
+    }
+
+    pub(super) fn midpoint_stopping(
+        &self,
+        energy: f64,
+        hint: &mut usize,
+        rates: &mut [f64],
+    ) -> Result<f64, Error> {
+        let (soft, _) = self.radiative.moments(energy * 1e3, rates)?;
+        Ok(self.stopping(energy, hint) - soft * 1e-3)
+    }
+}
+
+pub struct Shell<'a> {
+    pub grid: &'a [f64],
+    pub hard_rate: &'a [f64],
+    pub soft_variance: &'a [f64],
+    pub cutoff_ev: f64,
+    pub channels: ChannelTable<'a>,
+}
+
+pub struct ChannelTable<'a> {
+    pub stride: usize,
+    pub rate: &'a [f64],
+    pub ionization: &'a [f64],
+    pub resonance: &'a [f64],
+    pub branch: &'a [i64],
+    pub code: &'a [i64],
+}
+
+pub(super) struct ShellRate {
+    lower: usize,
+    fraction: f64,
+    pub hazard: f64,
+    pub variance: f64,
+}
+
+pub(super) struct Collision {
+    pub energy: f64,
+    pub channel: i64,
+    pub cosine: f64,
+    pub azimuth: f64,
+    pub secondary: [f64; 3],
+    pub absorbed: bool,
+}
+
+impl Shell<'_> {
+    pub(super) fn rates(&self, energy: f64, hint: &mut usize) -> Result<ShellRate, Error> {
+        let (lower, fraction) =
+            log_grid_frac_hinted(self.grid, self.grid.len(), energy.ln(), Some(hint))
+                .ok_or(Error::ShellTable)?;
+        let interpolate = |row: &[f64]| {
+            row.get(lower)
+                .zip(row.get(lower + 1))
+                .map(|(&lo, &hi)| lo + fraction * (hi - lo))
+        };
+        Ok(ShellRate {
+            lower,
+            fraction,
+            hazard: interpolate(self.hard_rate).ok_or(Error::ShellTable)?,
+            variance: interpolate(self.soft_variance).ok_or(Error::ShellTable)?,
+        })
+    }
+
+    pub(super) fn collide(
+        &self,
+        rates: ShellRate,
+        energies: [f64; 3],
+        [dx, dy, dz]: [f64; 3],
+        stream: &mut Stream,
+        secondaries: bool,
+    ) -> Result<Collision, Error> {
+        let [initial_kev, end_kev, cutoff_kev] = energies;
+        let (energy, channel, cosine, azimuth, sx, sy, sz, absorbed) = sample_hard_collision(
+            stream.uniform() * rates.hazard,
+            initial_kev * 1e3,
+            end_kev,
+            cutoff_kev,
+            stream.uniform(),
+            stream.uniform(),
+            stream.uniform(),
+            dx,
+            dy,
+            dz,
+            self.channels.rate,
+            self.channels.stride,
+            self.channels.code.len(),
+            rates.lower,
+            rates.fraction,
+            self.channels.ionization,
+            self.channels.resonance,
+            self.channels.branch,
+            self.channels.code,
+            self.cutoff_ev,
+            secondaries,
+        )
+        .ok_or(Error::ShellTable)?;
+        Ok(Collision {
+            energy,
+            channel,
+            cosine,
+            azimuth,
+            secondary: [sx, sy, sz],
+            absorbed,
+        })
+    }
+}
+
+pub struct Radiative<'a> {
+    pub elements: Vec<BremsElement<'a>>,
+    pub cutoff_ev: f64,
+    pub plasma_ev: f64,
+    pub prepared_moments: Option<&'a MomentTable<'a>>,
+}
+
+pub struct BremsElement<'a> {
+    pub atomic_number: i32,
+    pub density_cm3: f64,
+    pub incident: &'a [f64],
+    pub nominal: &'a [f64],
+    pub top: &'a [f64],
+    pub sdcs: &'a [f64],
+}
+
+impl Radiative<'_> {
+    pub(super) fn moments(&self, energy_ev: f64, rates: &mut [f64]) -> Result<(f64, f64), Error> {
+        if let Some(table) = self.prepared_moments {
+            let [soft, hard] = table.lookup(energy_ev).map_err(Error::RadiativeMoments)?;
+            return Ok((soft, hard));
+        }
+        Ok(self.exact_moments(energy_ev, rates))
+    }
+
+    fn exact_moments(&self, energy_ev: f64, rates: &mut [f64]) -> (f64, f64) {
+        let (mut soft, mut hard) = (0.0, 0.0);
+        for (element, slot) in self.elements.iter().zip(rates) {
+            let (soft_moment, hard_rate, _) = radiative_moments_scalar(
+                element.incident,
+                element.nominal,
+                element.top,
+                element.sdcs,
+                f64::from(element.atomic_number),
+                energy_ev,
+                self.cutoff_ev,
+                self.plasma_ev,
+            );
+            let density = element.density_cm3 * 1e-8;
+            soft += density * soft_moment;
+            *slot = density * hard_rate;
+            hard += *slot;
+        }
+        (soft, hard)
+    }
+
+    pub(super) fn emit(
+        &self,
+        energy_ev: f64,
+        rates: &mut [f64],
+        stream: &mut Stream,
+    ) -> Result<(f64, i16), Error> {
+        let (_, total) = self.exact_moments(energy_ev, rates);
+        let target = stream.uniform() * total;
+        let xi = stream.uniform();
+        let mut cumulative = 0.0;
+        let chosen = self.elements.iter().zip(rates).find(|(_, rate)| {
+            cumulative += **rate;
+            cumulative > target
+        });
+        let element = chosen
+            .map(|(element, _)| element)
+            .or_else(|| self.elements.last())
+            .ok_or(Error::RadiativeMoments("empty radiative layer"))?;
+        let photon = sample_hard_photon_energy_scalar(
+            element.incident,
+            element.nominal,
+            element.top,
+            element.sdcs,
+            f64::from(element.atomic_number),
+            energy_ev,
+            self.cutoff_ev,
+            xi,
+            self.plasma_ev,
+        )
+        .map_err(|e| Error::RadiativeMoments(e.message()))?;
+        let atomic_number = i16::try_from(element.atomic_number)
+            .map_err(|_| Error::RadiativeMoments("atomic number does not fit int16"))?;
+        Ok((photon, atomic_number))
+    }
+}
