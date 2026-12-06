@@ -6,6 +6,11 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+    inputs:
+      qualify_cxr:
+        description: Measure and compare the full Cu 30 keV case on both runners
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -41,6 +46,13 @@ jobs:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
+
+      - name: Install FFTW for the macOS pyFFTW source build
+        if: runner.os == 'macOS'
+        run: |
+          brew install fftw
+          fftw_prefix=$(brew --prefix fftw)
+          echo "PYFFTW_FFTW_PREFIX=$fftw_prefix" >> "$GITHUB_ENV"
 
       - uses: ./.github/actions/setup-pyrite
         with:
@@ -98,7 +110,7 @@ jobs:
             tests/montecarlo/transport/test_ferrite_rng.py
 
       - uses: ./.github/actions/fetch-tables
-        if: runner.os == 'Linux'
+        if: runner.os == 'Linux' || inputs.qualify_cxr
         with:
           environment: ${{ matrix.environment }}
 
@@ -108,3 +120,41 @@ jobs:
           PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/cascades/test_cascade_lineage.py::test_forced_ferrite_shell_cascade_is_invariant_to_primary_blocks
+
+      - name: Compare whole Cu 30 keV cases
+        if: inputs.qualify_cxr
+        env:
+          NUMBA_NUM_THREADS: '1'
+          OPENBLAS_NUM_THREADS: '1'
+          OMP_NUM_THREADS: '1'
+          MKL_NUM_THREADS: '1'
+          VECLIB_MAXIMUM_THREADS: '1'
+          PYRITE_FFT_THREADS: '1'
+          PYRITE_FERRITE_RNG: '0'
+        run: |
+          results="$RUNNER_TEMP/ferrite-cxr-qualification"
+          mkdir -p "$results"
+          export PYTHONPATH="$RUNNER_TEMP/ferrite-site"
+          export PYRITE_CATALOG="$GITHUB_WORKSPACE/src/pyrite/data/catalog"
+          export PYRITE_USER_CATALOG="$RUNNER_TEMP/ferrite-empty-catalog"
+          {
+            rustc --version
+            cargo --version
+            shasum -a 256 pixi.lock "$RUNNER_TEMP"/ferrite-wheels/*.whl
+          } > "$results/build.txt"
+
+          probe=.github/qualification/ferrite_cxr.py
+          baseline_cache=$(mktemp -d "$RUNNER_TEMP/ferrite-baseline-numba.XXXXXX")
+          native_cache=$(mktemp -d "$RUNNER_TEMP/ferrite-native-numba.XXXXXX")
+          PYRITE_FERRITE_CXR=0 NUMBA_CACHE_DIR="$baseline_cache" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" python "$probe" baseline "$results"
+          PYRITE_FERRITE_CXR=1 NUMBA_CACHE_DIR="$native_cache" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" python "$probe" ferrite "$results"
+          pixi run --locked -e "$FERRITE_TEST_ENV" python -u "$probe" compare "$results" \
+            | tee "$results/comparison.md" >> "$GITHUB_STEP_SUMMARY"
+
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
+        if: ${{ always() && inputs.qualify_cxr }}
+        with:
+          name: ferrite-cxr-${{ matrix.os }}
+          path: ${{ runner.temp }}/ferrite-cxr-qualification
