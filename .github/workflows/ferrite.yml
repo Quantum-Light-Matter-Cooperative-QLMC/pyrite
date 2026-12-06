@@ -101,12 +101,13 @@ jobs:
       - name: Fetch the pinned EPDL attenuation table
         run: pixi run --locked -e "$FERRITE_TEST_ENV" pyrite tables fetch epdl
 
-      - name: Test CXR parity and RNG determinism
+      - name: Test CXR, RNG and transport kernel parity
         run: |
           PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/spectrum/test_native_cxr_line_interp_parity.py \
             tests/montecarlo/spectrum/test_layered_batched_route.py \
+            tests/montecarlo/collisions/test_ferrite_stopping_straggling.py \
             tests/montecarlo/transport/test_ferrite_rng.py
 
       - uses: ./.github/actions/fetch-tables
