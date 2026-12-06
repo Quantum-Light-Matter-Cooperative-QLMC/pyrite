@@ -430,6 +430,7 @@ parallel_materials={parallel_materials}
 # co-tenant scan processes share the one GPU; each divides its CuPy pool cap
 # (_GPU_POOL_FRAC) by this so N processes cap at FRAC total, not N*FRAC.
 export PYRITE_MC_GPU_SHARE={parallel_materials}
+export PYRITE_SWEEP_LAUNCH_PATH=remote-unchunked
 performance_repetitions={performance_repetitions}{runtime_exports}
 nsys_enabled={int(bool(nsys))}
 py_spy_enabled={int(bool(py_spy))}
@@ -742,6 +743,7 @@ echo "started: $(date -Is)" >> "$JOBDIR/meta"
 mats=({mats})
 total=${{#mats[@]}}
 chunk_seconds={chunk_seconds}
+export PYRITE_SWEEP_LAUNCH_PATH=remote-chunked
 {runtime_exports.lstrip()}
 {_chunked_timeout_setup()}
 slice_start=$(date +%s)

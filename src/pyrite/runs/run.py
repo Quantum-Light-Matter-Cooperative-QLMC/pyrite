@@ -171,7 +171,27 @@ def _validate_executor(executor, run_options, artifact_store):
         validate_store(artifact_store)
 
 
-def _report_sweep_runtime(executor, todo, options, callback, selection="process", observation=None):
+def _report_sweep_runtime(
+    executor,
+    todo,
+    options,
+    on_runtime,
+    selection,
+    observation,
+    *,
+    total_cases,
+    on_dispatch,
+    case_callback=None,
+):
+    _report_runtime_plan(executor, todo, options, on_runtime, selection, observation, case_callback)
+    record = options.get("_dispatch_record")
+    if record is not None:
+        record.pending_case_count = len(todo)
+        if not todo:
+            on_dispatch(record.record("cached" if total_cases else "empty"))
+
+
+def _report_runtime_plan(executor, todo, options, callback, selection, observation, case_callback):
     if callback is None:
         return
     if options.get("gpu_transport_executor") == "thread":
@@ -179,18 +199,21 @@ def _report_sweep_runtime(executor, todo, options, callback, selection="process"
             callback({"executor": None, "effective_workers": 0, "transport_prefetch_depth": 0})
         return
     if selection != "auto":
-        callback(_runtime_plan(executor, todo, options["max_workers"]))
+        callback(_sweep_profile_plan(executor, todo, options["max_workers"]))
         return
-    reason = _select_auto_sweep(executor, todo, options, observation)
+    reason = _select_auto_sweep(executor, todo, options, observation, case_callback)
     if reason is None:
         # run_cases reports the admitted thread route, or its own late fallback.
         options.update(gpu_transport_executor="auto", on_runtime=callback)
         return
-    plan = _runtime_plan(executor, todo, options["max_workers"])
+    plan = _sweep_profile_plan(executor, todo, options["max_workers"])
     if executor is None or isinstance(executor, _local_executor()):
         plan = {**plan, "executor": "process"}
         # Pin the reported route so the runner cannot re-resolve "auto" differently.
         options["gpu_transport_executor"] = "process"
+    record = options.get("_dispatch_record")
+    if record is not None:
+        record.executor_fallback_reason = reason
     callback({**plan, "requested_executor": "auto", "fallback_reason": reason})
 
 
@@ -200,7 +223,7 @@ def _local_executor():
     return LocalExecutor
 
 
-def _select_auto_sweep(executor, todo, options, observation):
+def _select_auto_sweep(executor, todo, options, observation, case_callback):
     """Resolve ``gpu_transport_executor="auto"`` on pending cases; None admits thread."""
     from ..montecarlo.runner._thread_pipeline import resolve_auto_thread
 
@@ -217,16 +240,80 @@ def _select_auto_sweep(executor, todo, options, observation):
             "trajectory_capture": options.get("trajectory_capture"),
             "observation_directions": observation,
             "on_case_error": options.get("on_case_error"),
+            "callback": case_callback,
         },
     )
     return reason
 
 
-def _dispatch_sweep(executor, todo, callback, checkpoint, options):
+def _prepare_dispatch_record(executor, options, selection, on_dispatch):
+    if on_dispatch is None:
+        return
+    local = _local_executor()
+    if executor is not None and (type(executor) is not local or executor._runner is not None):
+        return
+    from ..montecarlo.runner._dispatch_record import SweepDispatch
+
+    options["_dispatch_record"] = SweepDispatch(selection, options["should_stop"] is not None)
+
+
+def _report_dispatch_error(record, on_dispatch, error):
+    status = "refused" if record.execution_mode is None else "failed"
+    try:
+        on_dispatch(record.record(status, error))
+    except Exception as reporting_error:
+        error.add_note(f"dispatch reporting failed: {reporting_error}")
+
+
+def _configure_sweep_executor(
+    executor, cases, options, selection, *, observation, max_case_failures, on_runtime, on_dispatch
+):
+    _prepare_dispatch_record(executor, options, selection, on_dispatch)
+    try:
+        _configure_thread_sweep(
+            executor,
+            cases,
+            options,
+            selection,
+            observation=observation,
+            max_case_failures=max_case_failures,
+            on_runtime=on_runtime,
+        )
+    except Exception as error:
+        record = options.get("_dispatch_record")
+        if record is not None:
+            _report_dispatch_error(record, on_dispatch, error)
+        raise
+
+
+def _dispatch_sweep(executor, todo, callback, checkpoint, options, on_dispatch):
     if not todo and (executor is not None or options.get("gpu_transport_executor") == "thread"):
         return
     dispatch = run_cases if executor is None else executor.execute
-    _dispatch_publishing_interrupts(dispatch, todo, callback, checkpoint, options)
+    record = options.get("_dispatch_record")
+    try:
+        _dispatch_publishing_interrupts(dispatch, todo, callback, checkpoint, options)
+    except BaseException as error:
+        if record is not None and todo:
+            _report_dispatch_error(record, on_dispatch, error)
+        raise
+    if record is not None and todo:
+        status = "unobserved"
+        if record.execution_mode is not None:
+            status = "ran" if record.dispatched_case_count else "stopped"
+        on_dispatch(record.record(status))
+
+
+def _sweep_profile_plan(executor, cases, max_workers):
+    from .._backend import BackendResourceError
+
+    if executor is not None and not isinstance(executor, _local_executor()):
+        return _runtime_plan(executor, cases, max_workers)
+    try:
+        return _runtime_plan(executor, cases, max_workers)
+    except BackendResourceError as error:
+        # The actual dispatch owns device-budget refusal and CPU fallback.
+        return {"runtime_plan_error": str(error)}
 
 
 def _runtime_plan(executor, cases, max_workers):
@@ -393,6 +480,7 @@ def run_sweep(
     artifact_store=None,
     max_case_failures=0,
     gpu_transport_executor="auto",
+    _on_sweep_dispatch=None,
 ):
     """Run ``cases`` into ``results`` (mutated in place).
 
@@ -651,7 +739,7 @@ def run_sweep(
         on_timing,
         on_activity,
     )
-    _configure_thread_sweep(
+    _configure_sweep_executor(
         executor,
         cases,
         run_options,
@@ -659,6 +747,7 @@ def run_sweep(
         observation=observation,
         max_case_failures=max_case_failures,
         on_runtime=on_runtime,
+        on_dispatch=_on_sweep_dispatch,
     )
     _validate_executor(executor, run_options, artifact_store)
     failure_budget = _case_failure_budget(max_case_failures, executor, run_options)
@@ -693,7 +782,14 @@ def run_sweep(
     with terminal_activity(on_activity):
         if preparation.load(resume, metadata_eligible, transport_only=transport_only):
             _report_sweep_runtime(
-                executor, [], run_options, on_runtime, gpu_transport_executor, observation
+                executor,
+                [],
+                run_options,
+                on_runtime,
+                gpu_transport_executor,
+                observation,
+                total_cases=len(cases),
+                on_dispatch=_on_sweep_dispatch,
             )
             SweepCompletion(cases, [], group_key, case_cost_fn, on_cost, on_progress, None).report()
             print(f"0 of {len(cases)} cases to run ({len(cases)} cached; metadata proof)")
@@ -723,18 +819,27 @@ def run_sweep(
 
             trajectory_capture = prepare_sweep_capture(trajectory_capture, observation, cases, todo)
             run_options["trajectory_capture"] = trajectory_capture
-        _report_sweep_runtime(
-            executor, todo, run_options, on_runtime, gpu_transport_executor, observation
-        )
         size_report = _capture_size_report(trajectory_capture, todo)
         completion = SweepCompletion(
             cases, todo, group_key, case_cost_fn, on_cost, on_progress, on_chunk
         )
-        completion.report()
-        completion.prepare_groups(todo, work.observation_only)
         callback = _case_callback(
             results, preparation, checkpoint, work, completion, artifact_store, size_report, on_case
         )
+
+        _report_sweep_runtime(
+            executor,
+            todo,
+            run_options,
+            on_runtime,
+            gpu_transport_executor,
+            observation,
+            total_cases=len(cases),
+            on_dispatch=_on_sweep_dispatch,
+            case_callback=callback,
+        )
+        completion.report()
+        completion.prepare_groups(todo, work.observation_only)
 
         # Replay cached groups before launching new work, including observation-only
         # work whose scalar group is already complete.
@@ -746,7 +851,7 @@ def run_sweep(
 
         budget.start()
         t0 = time.perf_counter()
-        _dispatch_sweep(executor, todo, callback, checkpoint, run_options)
+        _dispatch_sweep(executor, todo, callback, checkpoint, run_options, _on_sweep_dispatch)
         print(f"{len(todo)} cases in {time.perf_counter() - t0:.0f} s")
         _publish_partly_failed(failure_budget, checkpoint)
         # Publication follows what is stored; transport-only execution stores nothing.

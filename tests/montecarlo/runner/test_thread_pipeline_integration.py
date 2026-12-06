@@ -14,6 +14,7 @@ from pyrite import _device_access as access
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner import _thread_feed, _thread_run, scheduling
 from pyrite.montecarlo.runner import _thread_pipeline as pipeline
+from pyrite.montecarlo.runner._dispatch_record import SweepDispatch
 from pyrite.montecarlo.runner._thread_transport import PendingThreadTransport
 from pyrite.montecarlo.transport._host_array_claims import (
     host_array_claims,
@@ -405,13 +406,15 @@ def test_cuda_policy_checks_cgroup_and_startup(monkeypatch, limit, startup, reas
         pipeline._validate_host_policy()
 
 
-def test_public_thread_path_owns_real_feed(integrated, cuda_fixture, monkeypatch):
+@pytest.mark.parametrize("bounded, depth", [(False, 4), (True, 1)])
+def test_public_thread_path_owns_real_feed(integrated, cuda_fixture, monkeypatch, bounded, depth):
     monkeypatch.setattr(pipeline, "_validate_host_policy", lambda: 24 << 30)
     monkeypatch.setattr(pipeline, "host_headroom_bytes", lambda: 24 << 30)
     monkeypatch.setattr(pipeline, "validate_thread_runtime", lambda _: "tbb")
     monkeypatch.setattr(pipeline, "_CUDA_BUDGET", pipeline.ThreadPipelineBudget(64, 512, (32, 32)))
     cases = [{**cuda_fixture, "name": "alias", "seed": index} for index in range(4)]
     reports, outputs = [], []
+    dispatch = SweepDispatch("thread", bounded)
     result = runner.run_cases(
         cases,
         engine="gpu",
@@ -420,13 +423,22 @@ def test_public_thread_path_owns_real_feed(integrated, cuda_fixture, monkeypatch
         keep_results=False,
         callback=lambda _, case, out: outputs.append((case["seed"], out)),
         on_runtime=reports.append,
+        should_stop=(lambda: len(outputs) >= 2) if bounded else None,
+        _dispatch_record=dispatch,
     )
     assert result == [None] * len(cases)
-    assert outputs == [(index, {"value": index}) for index in range(4)]
+    count = 2 if bounded else 4
+    assert outputs == [(index, {"value": index}) for index in range(count)]
+    assert dispatch.execution_mode == "gpu-pipeline"
+    assert dispatch.feeder == "thread"
+    assert dispatch.effective_workers == 2
+    assert dispatch.prefetch_depth == depth
+    assert dispatch.dispatched_case_count == count
+    assert dispatch.started
     (report,) = reports
     assert report["executor"] == "thread"
     assert report["workers"] == 2
-    assert report["depth"] == 4
+    assert report["depth"] == depth
     assert report["budget"]["payload_bytes"] == (32, 32)
     assert report["reservations"]["closed"]
 

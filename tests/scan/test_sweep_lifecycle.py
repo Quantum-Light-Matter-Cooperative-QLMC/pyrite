@@ -16,6 +16,7 @@ transport-only     yes        transport_only              on_progress only
 =================  =========  ==========================  =======================
 """
 
+from contextlib import nullcontext
 from hashlib import sha256
 
 import pytest
@@ -741,6 +742,7 @@ def test_auto_admitted_sweep_lets_the_runner_report(tmp_path, monkeypatch, forbi
 
     def resolve(cases, max_workers, **kwargs):
         admitted.append((len(cases), kwargs["run_options"]["keep_results"]))
+        assert callable(kwargs["run_options"]["callback"])
         return {"executor": "thread"}, None
 
     monkeypatch.setattr(_thread_pipeline, "resolve_auto_thread", resolve)
@@ -874,3 +876,56 @@ def test_max_seconds_zero_is_bounded_and_unbounded_passes_no_hook(tmp_path):
         executor=unbounded,
     )
     assert unbounded.options["should_stop"] is None
+
+
+def test_sweep_dispatch_observes_serial_fallback_and_no_work(tmp_path, monkeypatch):
+    from pyrite.montecarlo.runner import scheduling
+
+    monkeypatch.setattr(scheduling._RESOURCE_POLICY, "gpu", True)
+    monkeypatch.setattr(scheduling, "_device_budget_fallback", lambda *_: "fake budget refusal")
+    monkeypatch.setattr(scheduling, "_cpu_spectrum_backend", nullcontext)
+    monkeypatch.setattr(scheduling, "run_case", fake_out)
+
+    cases = _two_groups()
+    events = []
+    options = {
+        "checkpoint_path": _path(tmp_path),
+        "progress": False,
+        "max_workers": 0,
+        "_on_sweep_dispatch": lambda info: events.append(info["sweep_dispatch"]),
+        "on_runtime": lambda _plan: None,
+    }
+    assert run_sweep(cases, {}, max_seconds=1000, **options)
+    assert run_sweep(cases, {}, **options)
+    assert run_sweep([], {}, **{**options, "checkpoint_path": tmp_path / "empty"})
+    assert [event["status"] for event in events] == ["ran", "cached", "empty"]
+    executed, cached, empty = events
+    assert executed["execution_mode"] == "cpu-serial"
+    assert executed["executor_fallback_reason"]
+    assert executed["backend_fallback_reason"] == "fake budget refusal"
+    assert executed["stop_predicate"] is True
+    assert executed["transport_started"] is True
+    assert executed["dispatched_case_count"] == 2
+    for event in (cached, empty):
+        assert event["transport_started"] is False
+        assert event["dispatched_case_count"] == 0
+
+
+def test_sweep_dispatch_records_explicit_thread_refusal_before_work(tmp_path):
+    events = []
+    with pytest.raises(ValueError, match="joined scoring"):
+        run_sweep(
+            _two_groups(),
+            {},
+            checkpoint_path=_path(tmp_path),
+            transport_only=True,
+            gpu_transport_executor="thread",
+            _on_sweep_dispatch=events.append,
+        )
+    (event,) = events
+    dispatch = event["sweep_dispatch"]
+    assert dispatch["status"] == "refused"
+    assert dispatch["requested_executor"] == "thread"
+    assert dispatch["execution_mode"] is None
+    assert dispatch["transport_started"] is False
+    assert "joined scoring" in dispatch["refusal_reason"]

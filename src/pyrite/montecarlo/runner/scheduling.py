@@ -363,78 +363,6 @@ def _validate_thread_run_options(
         raise ValueError("thread pipeline requires abort-on-error; omit on_case_error")
 
 
-def _run_cases_with_threads(
-    cases,
-    max_workers,
-    *,
-    engine,
-    callback,
-    should_stop,
-    on_timing,
-    on_activity,
-    on_runtime,
-    admitted=None,
-    progress=False,
-    **options,
-):
-    from dataclasses import asdict
-
-    from ._thread_pipeline import _CUDA_BUDGET, _run_thread_pipeline, admit_cuda_thread_pipeline
-
-    requested = "thread" if admitted is None else "auto"
-    plan: dict[str, Any] = {"executor": None}
-    try:
-        if admitted is not None:
-            plan = admitted
-        else:
-            if engine != "gpu":
-                raise ValueError("gpu_transport_executor='thread' requires engine='gpu'")
-            _validate_thread_run_options(**options)
-            if not callable(callback):
-                raise ValueError("thread pipeline requires a non-retaining coordinator callback")
-            plan = admit_cuda_thread_pipeline(
-                cases, max_workers, engine=engine, should_stop=should_stop
-            )
-        plan = {**plan, "requested_executor": requested}
-        if cases:
-            report = _run_thread_pipeline(
-                cases,
-                workers=plan["effective_workers"],
-                depth=max(plan["transport_prefetch_depth"], plan["effective_workers"]),
-                budget=_CUDA_BUDGET,
-                callback=callback,
-                should_stop=should_stop,
-                on_timing=on_timing,
-                on_activity=on_activity,
-                expected_backend="cuda",
-                require_host_policy=True,
-                # A default ("auto") run keeps the process route's case bar.
-                show_bar=progress
-                and admitted is not None
-                and env_value("PYRITE_LOCAL_DASHBOARD") != "1",
-            )
-            plan.update(asdict(report))
-        else:
-            plan.update(executor=None, effective_workers=0, transport_prefetch_depth=0)
-    except Exception as error:
-        if admitted is not None and isinstance(error, ValueError):
-            # Payload-byte gate under "auto" (#1705): a completed payload
-            # outside the qualified interval aborts like an explicit request.
-            error.add_note(
-                "gpu_transport_executor='auto' admitted the thread route, which never "
-                "downgrades mid-run; rerun with gpu_transport_executor='process'"
-            )
-        if on_runtime is not None:
-            try:
-                on_runtime({**plan, "requested_executor": requested, "refusal_reason": str(error)})
-            except Exception as reporting_error:
-                error.add_note(f"runtime reporting failed: {reporting_error}")
-        raise
-    if on_runtime is not None:
-        on_runtime(plan)
-    return [None] * len(cases)
-
-
 @guard_runner_entry
 def run_cases(
     cases,
@@ -453,6 +381,7 @@ def run_cases(
     *,
     gpu_transport_executor="auto",
     on_runtime=None,
+    _dispatch_record=None,
 ):
     """
     Run typed cases or compatibility mappings through ``run_case``.
@@ -606,7 +535,7 @@ def run_cases(
         "observation_directions": observation_directions,
         "on_case_error": on_case_error,
     }
-    from ._thread_pipeline import report_auto_fallback, resolve_executor
+    from ._thread_pipeline import _run_cases_with_threads, report_auto_fallback, resolve_executor
 
     admitted, fallback = resolve_executor(
         gpu_transport_executor,
@@ -628,10 +557,13 @@ def run_cases(
             on_runtime=on_runtime,
             admitted=admitted,
             progress=progress,
+            dispatch_record=_dispatch_record,
             **thread_options,
         )
     if engine not in ("auto", "gpu", "cpu"):
         raise ValueError(f"engine must be one of 'auto', 'gpu', 'cpu'; got {engine!r}")
+    if _dispatch_record is not None and fallback is not None:
+        _dispatch_record.executor_fallback_reason = fallback
     report_auto_fallback(on_runtime, fallback, cases, max_workers, engine)
     admit_axial_channeling_cases(cases)
     use_gpu = _RESOURCE_POLICY.gpu if engine == "auto" else engine == "gpu"
@@ -674,22 +606,27 @@ def run_cases(
         observation_directions=observation_directions,
         fallback_reason=fallback_reason,
         on_case_error=on_case_error,
+        dispatch_record=_dispatch_record,
     )
 
-    # ---- GPU: pipeline CPU transport (worker pool) behind the serial GPU ------
-    if use_gpu:
-        if _cuda_transport_run(cases):
+    return _execute_case_run(run, max_workers)
+
+
+def _execute_case_run(run, max_workers):
+    """Select a scheduler after backend and device-budget admission."""
+    if run.use_gpu:
+        if _cuda_transport_run(run.cases):
             # Transport is on the same device as the spectrum, so the pipeline's
             # premise -- CPU transport hidden behind GPU work -- is gone, and a
             # worker pool would put N CUDA contexts on the one card. Run in this
             # process instead, and let the segments stay where the kernel made
             # them: the spectrum kernels read them in place.
-            return run.serial(keep_segments_on_device=not transport_only)
+            return run.serial(keep_segments_on_device=not run.transport_only)
         if max_workers == 0:
             return run.serial()
         # RAM-capped (_mem_worker_cap): an uncapped ncpu//2 transport pool OOM'd
         # a worker at pool startup on the box -> BrokenProcessPool lost the run.
-        nw = _gpu_pipeline_workers(max_workers, n)
+        nw = _gpu_pipeline_workers(max_workers, run.n)
         if nw < 2:
             return run.serial()
         return run.gpu_pipeline(nw)
@@ -697,7 +634,7 @@ def run_cases(
     # ---- no GPU: serial in-process, or a full-case worker pool ---------------
     if max_workers == 0:
         return run.serial()
-    return run.cpu_pool(_cpu_pool_workers(max_workers, n))
+    return run.cpu_pool(_cpu_pool_workers(max_workers, run.n))
 
 
 # Private timing/recovery keys stripped from an output when no one aggregates them.
@@ -816,6 +753,7 @@ class _CaseRun:
         observation_directions,
         fallback_reason,
         on_case_error=None,
+        dispatch_record=None,
     ):
         self.cases = cases
         self.n = len(cases)
@@ -833,6 +771,9 @@ class _CaseRun:
         self.observation_directions = observation_directions
         self.fallback_reason = fallback_reason
         self.on_case_error = on_case_error
+        self.dispatch = dispatch_record
+        if self.dispatch is not None:
+            self.dispatch.backend_fallback_reason = fallback_reason or BACKEND.fallback_reason
         # Passed only when requested so capture-free calls keep their exact shape.
         self.capture_kw = (
             {} if trajectory_capture is None else {"trajectory_capture": trajectory_capture}
@@ -897,6 +838,16 @@ class _CaseRun:
 
     def stop_requested(self):
         return self.should_stop is not None and self.should_stop()
+
+    def select_dispatch(self, mode, workers, *, feeder=None, depth=None):
+        if self.dispatch is not None:
+            self.dispatch.select(mode, workers, feeder=feeder, depth=depth)
+
+    def worker_result(self, future):
+        result = future.result()
+        if self.dispatch is not None:
+            self.dispatch.started = True
+        return result
 
     def report_timing(self, label, nw):
         if _TIMING and self.timing is not None:
@@ -975,6 +926,11 @@ class _CaseRun:
     # ---- serial, in this process --------------------------------------------
 
     def serial(self, keep_segments_on_device=False):
+        if self.dispatch is not None:
+            mode = "gpu-serial" if self.use_gpu else "cpu-serial"
+            if self.use_gpu and _cuda_transport_run(self.cases):
+                mode = "gpu-device-serial"
+            self.dispatch.select(mode, 1)
         force_cpu = not self.use_gpu and _RESOURCE_POLICY.gpu
         with (
             recovery_engine(self.engine),
@@ -991,6 +947,9 @@ class _CaseRun:
                         self.transport_progress(i),
                         self.spectrum_activity(i, in_flight_case_count=1),
                     ):
+                        if self.dispatch is not None:
+                            self.dispatch.dispatched_case_count += 1
+                            self.dispatch.started = True
                         out = self.serial_case(i, keep_segments_on_device)
                 except Exception as exc:
                     if not self.skip_failed(i, exc):
@@ -1044,6 +1003,7 @@ class _CaseRun:
         from concurrent.futures import ProcessPoolExecutor
 
         prefetch = 1 if bounded else _gpu_pipeline_prefetch(nw, n)
+        self.select_dispatch("gpu-pipeline", nw, feeder="process", depth=prefetch)
         if self.stop_requested():
             return self.results
         # Transport-only workers select the CPU backend before importing the
@@ -1083,7 +1043,7 @@ class _CaseRun:
                 )
                 j = i + prefetch
                 try:
-                    tp = inflight.pop(i).result()
+                    tp = self.worker_result(inflight.pop(i))
                     wait_seconds = perf_counter() - tw0 if tw0 is not None else None
                     if not bounded and j < n:
                         inflight[j] = submit(j)
@@ -1133,9 +1093,12 @@ class _CaseRun:
         # Workers are pinned to the CPU core and backend by _worker_init: none may
         # open a device context on the device this process is driving.
         case = self.cases[i]
-        return ex.submit(
+        future = ex.submit(
             _pool_worker(case, transport=True), case, *self.timing_args, **self.capture_kw
         )
+        if self.dispatch is not None:
+            self.dispatch.dispatched_case_count += 1
+        return future
 
     def _pipeline_spectrum(self, i, tp, learned_spec_chunk):
         case = self.cases[i]
@@ -1162,6 +1125,7 @@ class _CaseRun:
         cases keep their ``None`` slots; in-flight cases still drain.
         """
         bounded = self.should_stop is not None
+        self.select_dispatch("cpu-pool", max_workers)
         if self.stop_requested():
             self.activity("idle", in_flight_case_count=0)
             return self.results
@@ -1191,6 +1155,8 @@ class _CaseRun:
                         **self.direction_kwargs(i),
                     )
                 ] = i
+                if self.dispatch is not None:
+                    self.dispatch.dispatched_case_count += 1
 
             for i in range(min(max_workers, self.n) if bounded else self.n):
                 submit(i)
@@ -1198,7 +1164,7 @@ class _CaseRun:
             completions = self._pool_completions(pending, submit, bounded)
             for fut, i in self.maybe_bar(completions):
                 try:
-                    out = fut.result()
+                    out = self.worker_result(fut)
                 except Exception as exc:
                     if not self.skip_failed(i, exc):
                         raise
