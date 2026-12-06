@@ -416,16 +416,17 @@ def _prefix_shards(shards: Iterable[Mapping[str, Any]], prefix: int, rows: int) 
     ``prefix``, or the held rows reach the row budget ``rows`` (#1368), and
     selects on all of them (their summed ``Ne`` is the selection header's).
     """
-    from .electron_blocks import _electron_ids
+    from .cone_split_strata import has_copy_rows
+    from .electron_blocks import _electron_ids, family_row_counts
 
     held, count = [], 0
     for block in shards:
         ids = _electron_ids(block)
-        if ids.size == 0:
+        if ids.size == 0 and not has_copy_rows(block):
             continue
         held.append(block)
-        count += int(block["L_ang"].shape[0])
-        if int(ids.max()) >= prefix or count >= rows:
+        count += int(family_row_counts(block, prefix).sum())
+        if (ids.size and int(ids.max()) >= prefix) or count >= rows:
             break
     return held
 

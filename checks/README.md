@@ -87,6 +87,7 @@ run through the collector.
 | `brem_band_stages_1567.py` | Fenced stage times, NVTX capture and skippable-cell census of CUDA FP32 BremsLib band scoring. |
 | `brem_band_absorption_1589.py` | Kernel-faithful exact-zero transmission census, per-edge omitted yield, and exact absorption-rejection A/B for CUDA FP32 BremsLib band scoring. |
 | `reflection_share_batch_1576.py` | Paired FP64 reflection selection and continuum correction comparison on frozen thick and thin trajectories. |
+| `reflection_split_selection.py` | Paired family-row budgets and continuum setup reuse on frozen FP64 h-BN tracks. |
 | `score_qualification_1567_1568.py` | Paired frozen-input BremsLib batch and additive escape-pruning comparisons with numerical and timing diagnostics. |
 | `escape_pruning_profile_1568.py` | Runs the paired pruning sweep on one retained production trajectory and its native grid. |
 | `absorption_pruning_production_1568.py` | Scores one production case with and without the public `absorption_pruning` record, joined and live-streamed, with continuum and absorption-edge band errors. |
@@ -530,6 +531,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `brem_band_stages_1567.py` | Remote CUDA GPU; workload-dependent | Frozen-batch fixture | Measurement record (no gate) |
 | `brem_band_absorption_1589.py` | Remote CUDA GPU; workload-dependent | Frozen-batch fixture | Measurement record (no gate) |
 | `reflection_share_batch_1576.py` | Remote GPU, three warm pairs per workload | Pinned catalog and transport tables | Measurement record (no gate) |
+| `reflection_split_selection.py` | CPU FP64, bounded paired selector replay | Bundled catalog and transport tables | Measurement record (no gate) |
 | `score_qualification_1567_1568.py` | Workload-dependent; use remote for GPU sweeps | Frozen-input fixture | Measurement record (no gate) |
 | `escape_pruning_profile_1568.py` | Remote GPU for thick targets; one transport plus warm paired scores | Pinned catalog/tables | Measurement record (no gate) |
 | `absorption_pruning_production_1568.py` | Remote GPU for thick targets; one joined transport, warm paired spectra, two streamed transports | Pinned catalog/tables | Measurement record (no gate) |

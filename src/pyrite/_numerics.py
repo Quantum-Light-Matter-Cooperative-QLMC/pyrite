@@ -80,7 +80,8 @@ def _emission_selection(value: object) -> tuple[EmissionMode, ...]:
 # v6 (#1281): select on the electron prefix ``elec_id < SELECTION_HISTORIES``.
 # v8 (#1326): exact band-mass decision yield; a prefix-covered population is scored once.
 # v9 (#1368): the prefix ends at a segment-row budget, capped at SELECTION_HISTORIES.
-CXR_REFLECTION_SELECTION_MODEL = "measured-shell-cutoff-v9"
+# v10 (#1774): the row budget includes cone-split descendants by original primary.
+CXR_REFLECTION_SELECTION_MODEL = "measured-shell-cutoff-v10"
 
 #: Collision-loss schemes a run may select: legacy ``"auto"`` plus the
 #: ``simulate_trajectories`` schemes of

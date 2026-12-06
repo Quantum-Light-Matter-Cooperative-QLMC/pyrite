@@ -66,6 +66,7 @@ class PrefixSelectingScorer:
         #: Held rows that end the prefix before the history cap (#1368).
         self.rows = SELECTION_ROWS
         self._held: dict[int, Mapping[str, Any]] = {}
+        self._held_rows: dict[int, int] = {}
         self.scorer: Any = None
         self.record: dict | None = None
 
@@ -79,14 +80,22 @@ class PrefixSelectingScorer:
         if self.scorer is not None:
             self.scorer.add(segs)
             return
-        from .electron_blocks import _electron_ids
+        from .cone_split_strata import has_copy_rows
+        from .electron_blocks import _electron_ids, family_row_counts
 
         ids = _electron_ids(segs)
-        if ids.size == 0:
+        if ids.size == 0 and not has_copy_rows(segs):
             return
-        self._held[int(ids.min())] = _held_copy(segs)
-        held = sum(int(b["L_ang"].shape[0]) for b in self._held.values())
-        if int(ids.max()) >= self.prefix or held >= self.rows:
+        record = segs.get("cone_split")
+        if record is None:
+            first = int(ids.min())
+        else:
+            first = int(record.get("parent_range", (record["electron_start"], None))[0])
+        self._held[first] = _held_copy(segs)
+        self._held_rows[first] = int(family_row_counts(self._held[first], self.prefix).sum())
+        if (ids.size and int(ids.max()) >= self.prefix) or sum(
+            self._held_rows.values()
+        ) >= self.rows:
             self._select()
 
     def _select(self, case=None, inputs=None):
@@ -103,6 +112,7 @@ class PrefixSelectingScorer:
         # Commit only after every held block scored (a raised OOM retries all).
         self.scorer, self.record = scorer, record
         self._held.clear()
+        self._held_rows.clear()
         return scorer
 
     def result(self, population=None, realized_case=None, **counts) -> dict[str, Any]:
@@ -132,11 +142,11 @@ class PrefixSelectingScorer:
     def snapshot(self):
         """State :meth:`restore` rolls a failed :meth:`add` back to (#1397)."""
         inner = None if self.scorer is None else self.scorer.snapshot()
-        return dict(self._held), self.scorer, self.record, inner
+        return dict(self._held), dict(self._held_rows), self.scorer, self.record, inner
 
     def restore(self, state) -> None:
-        held, scorer, record, inner = state
-        self._held, self.scorer, self.record = held, scorer, record
+        held, held_rows, scorer, record, inner = state
+        self._held, self._held_rows, self.scorer, self.record = held, held_rows, scorer, record
         if scorer is not None:
             scorer.restore(inner)
 
@@ -200,7 +210,7 @@ def _header(blocks) -> dict[str, Any]:
     """Scalar fields of the joined ``blocks`` (counts added) over zero rows."""
     from .block_transport import _ADDITIVE_COUNTS, _is_array
 
-    header = {k: v for k, v in blocks[0].items() if not _is_array(v)}
+    header = {k: v for k, v in blocks[0].items() if not _is_array(v) and k != "cone_split"}
     for key in _ADDITIVE_COUNTS:
         if key in header:
             header[key] = sum(int(b[key]) for b in blocks)
