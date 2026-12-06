@@ -312,6 +312,7 @@ _SPECTRUM_BACKEND_MODULES = (
     "cxr._line_interp",
     "cxr._line_tables",
     "cxr._mosaic_sampled",
+    "cxr._pair_mask",
     "cxr._per_hkl",
     "cxr._population_support",
     "cxr._position_twins",
