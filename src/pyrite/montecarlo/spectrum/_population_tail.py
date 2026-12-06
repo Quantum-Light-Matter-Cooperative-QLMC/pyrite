@@ -9,13 +9,17 @@ order of the NumPy expression, so the values are bit-identical, and the caller
 keeps NumPy's pairwise ``sum`` over the compacted products, so block sums are
 unchanged too.
 
-:func:`block_tail_sums` evaluates the blocks on threads (the kernel releases
-the GIL) and returns their sums in block order, so the caller's running total
-adds them in the same order as before.
+:func:`block_tail_sums` returns sums in block order, keeping the caller's
+running total in the same order. The default kernel releases the GIL so
+blocks can run concurrently. The optional Ferrite qualifier borrows arrays
+under the GIL and preserves each block's NumPy sum.
 """
 
 import numpy as np
 from numba import njit
+
+from ..._native_cpu import load_native_cpu
+from ..._util.env import env_value
 
 _FLOATS = (np.dtype(np.float32), np.dtype(np.float64))
 
@@ -68,6 +72,33 @@ def tail_products(energy, weight, width, stop, out):
     return int(_tail_products_kernel(energy, weight, width, energy.dtype.type(stop), out))
 
 
+def _qualified_tail_products():
+    native = load_native_cpu(force=env_value("PYRITE_FERRITE_POPULATION_TAIL") == "1")
+    if native is None:
+        return tail_products
+    kernels = {
+        dtype: getattr(native, f"population_tail_products_{name}", None)
+        for dtype, name in zip(_FLOATS, ("f32", "f64"), strict=True)
+    }
+    if not all(callable(kernel) for kernel in kernels.values()):
+        raise RuntimeError(
+            "PYRITE_FERRITE_POPULATION_TAIL=1 requires a pyrite-ferrite wheel "
+            "with population-tail kernels."
+        )
+
+    def products(energy, weight, width, stop, out):
+        dtype = energy.dtype
+        arrays = (energy, weight, width)
+        if dtype in kernels and all(
+            a.dtype == dtype and a.ndim == 1 and a.flags.c_contiguous and a.flags.aligned
+            for a in arrays
+        ):
+            return kernels[dtype](*arrays, stop, out)
+        return tail_products(*arrays, stop, out)
+
+    return products
+
+
 def block_tail_sums(blocks, stop, pool=None):
     """Per-block ``sum(mass * tail bound)`` at ``stop``, in block order.
 
@@ -77,10 +108,11 @@ def block_tail_sums(blocks, stop, pool=None):
 
     Validation: line-grid-resonance-bandwidth
     """
+    products = _qualified_tail_products()
 
     def one(block):
         out = np.empty(block[0].size)
-        count = tail_products(*block, stop, out)
+        count = products(*block, stop, out)
         return float(out[:count].sum()) if count else 0.0
 
     return list(map(one, blocks) if pool is None else pool.map(one, blocks))

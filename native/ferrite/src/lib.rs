@@ -27,6 +27,7 @@ mod peaks;
 mod photon;
 mod photon_navigation;
 mod polarization;
+mod population_tail;
 mod rng;
 mod segment_transmission;
 mod tabulated_efficiency;
@@ -77,6 +78,14 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     peaks::register(module)?;
     photon_navigation::register(module)?;
+    module.add_function(wrap_pyfunction!(
+        population_tail::population_tail_products_f32,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        population_tail::population_tail_products_f64,
+        module
+    )?)?;
     photon::register(module)?;
     cutoff_bound::register(module)?;
     crystal::register(module)?;

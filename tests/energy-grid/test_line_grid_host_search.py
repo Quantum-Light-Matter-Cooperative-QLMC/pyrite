@@ -102,6 +102,61 @@ def test_tail_products_match_the_numpy_expression_bitwise(dtype):
         assert out[:count].sum() == expected.sum()
 
 
+@pytest.fixture
+def forced_population_tail(monkeypatch):
+    if os.environ.get("PYRITE_FERRITE_POPULATION_TAIL") != "1":
+        pytest.skip("requires forced Ferrite population-tail qualification")
+    monkeypatch.setenv("PYRITE_FERRITE_POPULATION_TAIL", "1")
+    return _population_tail._qualified_tail_products()
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+@pytest.mark.parametrize("mask", ["dense", "sparse", "empty", "zero_length"])
+def test_ferrite_tail_products_preserve_count_order_and_bits(forced_population_tail, dtype, mask):
+    energy = np.array([4999, 5000.499, 5000.5, 5001, np.nan, 5010, 5020, 5030], dtype=dtype)
+    width = np.array([0.25, 1.0, 2.5, 0.75, 3.25, 1.5, 0.5, 0.125], dtype=dtype)
+    weight = np.arange(1, energy.size + 1, dtype=dtype)
+    if mask == "sparse":
+        weight[[0, 3, 4, 6]] = [0.0, np.inf, -1.0, np.nan]
+    elif mask == "empty":
+        weight[:] = 0.0
+    elif mask == "zero_length":
+        energy, weight, width = energy[:0], weight[:0], width[:0]
+    out = np.full(energy.size + 2, -1.0)
+    expected = out.copy()
+    stop = 5000.4999
+    count = _population_tail.tail_products(energy, weight, width, stop, expected)
+    native_count = forced_population_tail(energy, weight, width, stop, out)
+    assert native_count == count
+    np.testing.assert_array_equal(out.view(np.uint64), expected.view(np.uint64))
+
+
+@pytest.mark.parametrize("dtype", [np.float32, np.float64])
+def test_ferrite_executes_in_the_host_stop_search(forced_population_tail, monkeypatch, dtype):
+    rng = np.random.default_rng(609)
+    sparse = _population(rng, 2048, dtype)
+    sparse.weight[::2] = 0.0
+    empty = _population(rng, 1024, dtype)
+    empty.weight[:] = 0.0
+    populations = [_population(rng, 4096, dtype), sparse, empty, _population(rng, 0, dtype)]
+    kwargs = {"ceiling_eV": 1.75e5, "truncation_limit": 0.01}
+    monkeypatch.delenv("PYRITE_FERRITE_POPULATION_TAIL")
+    baseline_stop, baseline_summary = resonance_population_stop_eV(populations, **kwargs)
+    assert baseline_stop is not None and not baseline_summary["capped"]
+    assert (baseline_stop, baseline_summary["proxy_truncated_fraction"]) == _reference_stop(
+        populations, **kwargs
+    )
+
+    def reject_fallback(*args):
+        pytest.fail("the forced host search called the Numba kernel")
+
+    monkeypatch.setenv("PYRITE_FERRITE_POPULATION_TAIL", "1")
+    monkeypatch.setattr(_population_tail, "_tail_products_kernel", reject_fallback)
+    stop, summary = resonance_population_stop_eV(populations, **kwargs)
+    assert stop == baseline_stop
+    assert summary == baseline_summary
+
+
 @pytest.mark.parametrize("dtype", [np.float32, np.float64])
 @pytest.mark.parametrize("limit", [1.0e-3, 1.0e-2, 0.3])
 def test_lattice_search_reproduces_the_float_bisection(dtype, limit):
