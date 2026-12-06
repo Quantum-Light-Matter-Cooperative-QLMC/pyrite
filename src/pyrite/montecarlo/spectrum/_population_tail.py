@@ -89,11 +89,12 @@ def _qualified_tail_products():
     def products(energy, weight, width, stop, out):
         dtype = energy.dtype
         arrays = (energy, weight, width)
-        if dtype in kernels and all(
+        kernel = kernels.get(dtype)
+        if callable(kernel) and all(
             a.dtype == dtype and a.ndim == 1 and a.flags.c_contiguous and a.flags.aligned
             for a in arrays
         ):
-            return kernels[dtype](*arrays, stop, out)
+            return kernel(*arrays, stop, out)
         return tail_products(*arrays, stop, out)
 
     return products

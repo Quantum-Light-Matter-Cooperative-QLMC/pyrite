@@ -12,7 +12,7 @@ import pytest
 from pyrite._backend import BACKEND
 from pyrite._native_cpu import load_native_cpu
 from pyrite.montecarlo import mc_cxr_spectrum
-from pyrite.montecarlo.spectrum.cxr import _batched, _policy
+from pyrite.montecarlo.spectrum.cxr import _batched, _polarization, _policy
 from tests.montecarlo.spectrum.test_layered_batched_route import (
     HKLS,
     LAYERS,
@@ -97,7 +97,7 @@ def test_default_never_loads_extension(monkeypatch):
     def unexpected(**kwargs):
         pytest.fail("Default polarization attempted to load Ferrite.")
 
-    monkeypatch.setattr(_batched, "load_native_cpu", unexpected)
+    monkeypatch.setattr(_polarization, "load_native_cpu", unexpected)
     column = np.arange(2.0)[:, None]
     row = np.array([[1.0, 0.0, -1.0]])
     st = SimpleNamespace(escape_gradient=np.arange(6.0).reshape(2, 3))
@@ -112,7 +112,7 @@ def test_forced_override_leaves_float32_on_default_path(monkeypatch):
         pytest.fail("Float32 polarization attempted to dispatch to Ferrite.")
 
     candidate = SimpleNamespace(spectrum_host_polarization_terms=unexpected)
-    monkeypatch.setattr(_batched, "load_native_cpu", lambda **kwargs: candidate)
+    monkeypatch.setattr(_polarization, "load_native_cpu", lambda **kwargs: candidate)
     column = np.ones((2, 1), dtype=np.float32)
     row = np.ones((1, 3), dtype=np.float32)
     st = SimpleNamespace(escape_gradient=np.ones((2, 3), dtype=np.float32))

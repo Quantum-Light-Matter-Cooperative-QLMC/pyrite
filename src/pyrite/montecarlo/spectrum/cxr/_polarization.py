@@ -4,8 +4,14 @@ Separate from :mod:`._kernels` so the batched table builder can form every
 reflection row's basis in whole-array operations.
 """
 
+from collections.abc import Callable
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 import numpy as np
 
+from ...._native_cpu import load_native_cpu
+from ._cpu_reduce import numpy_backend as _numpy_backend
 from ._kernels import _polarization_pair
 
 
@@ -36,3 +42,24 @@ def _polarization_pairs(k_hat, g_rows):
     for i in np.flatnonzero(degenerate):
         e_s[i], e_p[i] = _polarization_pair(k_hat, g_rows[i])
     return e_s, e_p
+
+
+_FERRITE_POLARIZATION: ContextVar[Callable[..., tuple[np.ndarray, np.ndarray]] | None] = ContextVar(
+    "cxr_ferrite_polarization", default=None
+)
+
+
+@contextmanager
+def _ferrite_polarization_override():
+    """Require Ferrite for float64 batched CPU polarization during qualification."""
+    if not _numpy_backend():
+        raise RuntimeError("Ferrite CXR polarization qualification requires the CPU backend.")
+    native = load_native_cpu(force=True)
+    kernel = getattr(native, "spectrum_host_polarization_terms", None)
+    if not callable(kernel):
+        raise RuntimeError("Ferrite CXR polarization requires a wheel with polarization terms.")
+    token = _FERRITE_POLARIZATION.set(kernel)
+    try:
+        yield
+    finally:
+        _FERRITE_POLARIZATION.reset(token)

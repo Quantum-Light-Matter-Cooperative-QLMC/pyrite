@@ -7,16 +7,13 @@ reductions whenever :mod:`._policy` disables a CUDA fast path or the backend is
 not CuPy.
 """
 
-from collections.abc import Callable
-from contextlib import contextmanager
-from contextvars import ContextVar
 from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
 
 from ...._backend import REAL, _to_cpu, xp
-from ...._native_cpu import load_cxr_cpu, load_native_cpu
+from ...._native_cpu import load_cxr_cpu
 from ....materials.crystal import ALPHA_FS, HBARC_EV_ANG, reciprocal_g_vector
 from .._escape_pruning import cxr_batched_keep, queue_kept_lines
 from . import _fused, _pair_mask, _policy
@@ -58,7 +55,13 @@ from ._per_hkl import (
     _flat_view,
     _row_decoherence_factor,
 )
-from ._polarization import _polarization_pairs
+from ._polarization import (
+    _FERRITE_POLARIZATION,
+    _polarization_pairs,
+)
+from ._polarization import (
+    _ferrite_polarization_override as _ferrite_polarization_override,
+)
 from ._recoil import (
     _quantum_line_factors,
     _recoil_compton_ang,
@@ -668,27 +671,6 @@ def _batched_coherent_block(st, bt, blk, coh_blocks, coh_counts):
         [xp.ascontiguousarray(xp.broadcast_to(f, shape).T).reshape(-1)[gm] for f in per_cxr]
     )
     coh_counts.append(good.sum(axis=0))  # (N_g,), still on device
-
-
-_FERRITE_POLARIZATION: ContextVar[Callable[..., tuple[np.ndarray, np.ndarray]] | None] = ContextVar(
-    "cxr_ferrite_polarization", default=None
-)
-
-
-@contextmanager
-def _ferrite_polarization_override():
-    """Require Ferrite for float64 batched CPU polarization during qualification."""
-    if not _numpy_backend():
-        raise RuntimeError("Ferrite CXR polarization qualification requires the CPU backend.")
-    native = load_native_cpu(force=True)
-    kernel = getattr(native, "spectrum_host_polarization_terms", None)
-    if not callable(kernel):
-        raise RuntimeError("Ferrite CXR polarization requires a wheel with polarization terms.")
-    token = _FERRITE_POLARIZATION.set(kernel)
-    try:
-        yield
-    finally:
-        _FERRITE_POLARIZATION.reset(token)
 
 
 def _polarization_terms(st, blk, ex, ey, ez):
