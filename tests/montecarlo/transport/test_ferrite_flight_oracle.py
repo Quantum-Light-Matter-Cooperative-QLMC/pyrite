@@ -421,7 +421,7 @@ def _coupled_layers(geometry, materials, mott, n_histories):
     ionization = np.array([0.0, 100.0])
     resonance = np.array([70.0, 160.0])
     branch = np.array([0, 2], dtype=np.int64)
-    code = np.array([0, 1], dtype=np.int64)
+    code = np.array([0, 1], dtype=np.int16)
     shell = (
         50.0,
         grid,
@@ -661,3 +661,113 @@ def test_native_coupled_history_rows_and_replay(native_flight, monkeypatch, stra
         EVENT_HARD_RADIATIVE,
         EVENT_SUBSTEP,
     } <= events
+
+
+@pytest.mark.slow
+def test_native_copy_producer_preserves_cascade_lineage(native_flight, monkeypatch):
+    from dataclasses import replace
+
+    from pyrite.materials import CATALOG
+    from pyrite.montecarlo import shell_configuration
+    from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
+    from pyrite.montecarlo.transport.events import check_segment_event_contract
+    from pyrite.montecarlo.transport.secondaries import secondary_energy_balance
+    from pyrite.xsgen.sbethe.catalog import resolve_catalog_table
+    from tests.helpers.bremslib import synthetic_bremslib_arrays
+
+    if not shell_configuration._default_path().is_file():
+        pytest.skip("pinned SBETHE reference data have not been fetched")
+
+    native = load_native_cpu(force=True)
+    run_batch = native.transport_electron_batch
+    assert isbuiltin(run_batch) and run_batch.__module__ == native_flight.__module__
+    ranges = []
+
+    def record(ranges_and_capacity, *args):
+        outputs = run_batch(ranges_and_capacity, *args)
+        ranges.append((ranges_and_capacity, outputs[1][0].copy()))
+        return outputs
+
+    table = prepare_bremslib_table(synthetic_bremslib_arrays(), atomic_number=14)
+    table = replace(
+        table,
+        incident_energy_keV=np.r_[1.0, table.incident_energy_keV[1:-1], 200.0],
+        scaled_sdcs_mb=table.scaled_sdcs_mb * 2.5e4,
+        scaled_ddcs_mb_sr=table.scaled_ddcs_mb_sr * 2.5e4,
+    )
+    material = "silicon"
+    kwargs = dict(
+        E0_keV=30.0,
+        E_cut_keV=5.0,
+        thickness_ang=40_000.0,
+        Ne=24,
+        seed=11,
+        max_steps=20_000,
+        transport_core="per-electron",
+        energy_model="midpoint",
+        elastic_model="elsepa",
+        composition=CATALOG.crystal(material).composition,
+        elastic_tables=[[_elsepa_table(20.0, np.linspace(0.0, 1.0, 17))]],
+        stopping_tables=[resolve_catalog_table(material).arrays()],
+        inelastic_model="shell-soft-hard",
+        inelastic_cutoff_eV=50.0,
+        inelastic_materials=[material],
+        secondary_threshold_eV=1_000.0,
+        radiative_model="bremslib-soft-hard",
+        radiative_moments="exact",
+        radiative_cutoff_eV=1_000.0,
+        bremslib_tables={"Si": table},
+    )
+    monkeypatch.setenv("PYRITE_MC_TRANSPORT_CORE", "per-electron")
+    monkeypatch.delenv("PYRITE_FERRITE_TRANSPORT", raising=False)
+    expected = simulate(**kwargs, per_electron_config=PerElectronTransportConfig(seg_capacity=512))
+    monkeypatch.setenv("PYRITE_FERRITE_TRANSPORT", "1")
+    monkeypatch.setattr(native, "transport_electron_batch", record)
+    actual = simulate(
+        **kwargs,
+        per_electron_config=PerElectronTransportConfig(
+            seg_capacity=1, max_batch=3, probe_electrons=0
+        ),
+    )
+    assert ranges
+    assert any(counts.max() > specs[2] for specs, counts in ranges), ranges
+    assert any(specs[0] > 0 for specs, _ in ranges)
+    assert np.any(actual["generation"] > 0)
+    replayed = simulate(
+        **kwargs, per_electron_config=PerElectronTransportConfig(seg_capacity=512, max_batch=7)
+    )
+    for field in (
+        "electron_id",
+        "track_id",
+        "generation",
+        "flight_id",
+        "substep_id",
+        "event_kind",
+        "hard_channel",
+        "hard_radiative_Z",
+    ):
+        np.testing.assert_array_equal(actual[field], expected[field], err_msg=field)
+        np.testing.assert_array_equal(actual[field], replayed[field], err_msg=field)
+    for field in (
+        "r_mid",
+        "v_hat",
+        "L_ang",
+        "E_start_keV",
+        "E_end_keV",
+        "hard_W_keV",
+        "hard_radiative_k_eV",
+    ):
+        np.testing.assert_allclose(
+            actual[field], expected[field], rtol=RTOL, atol=2e-11, err_msg=field
+        )
+        np.testing.assert_array_equal(actual[field], replayed[field], err_msg=field)
+    for field in ("lineage_key", "parent_hard_ordinal", "launch_kind"):
+        np.testing.assert_array_equal(
+            actual["secondary_tracks"][field],
+            expected["secondary_tracks"][field],
+            err_msg=field,
+        )
+    check_segment_event_contract(dict(actual, electron_id=actual["track_id"]))
+    energy = secondary_energy_balance(actual)
+    assert energy["radiated_keV"] > 0.0
+    assert abs(energy["residual_keV"]) <= 1e-9 * energy["incident_keV"]

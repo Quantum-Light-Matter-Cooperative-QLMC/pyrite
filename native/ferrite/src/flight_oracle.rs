@@ -9,7 +9,7 @@ use pyo3::{exceptions::PyValueError, prelude::*};
 
 use crate::arrays::contiguous;
 
-type FloatRow<'py> = PyReadonlyArray1<'py, f64>;
+pub(crate) type FloatRow<'py> = PyReadonlyArray1<'py, f64>;
 type FloatMatrix<'py> = PyReadonlyArray2<'py, f64>;
 type StoppingInput<'py> = (FloatRow<'py>, FloatRow<'py>);
 type ElasticInput<'py> = (
@@ -22,9 +22,9 @@ type ElasticInput<'py> = (
 type Outcome = (f64, f64, f64, [f64; 3], Option<usize>, u64);
 type HistoryOutcome = (usize, bool, Vec<Outcome>);
 
-struct FlightTables<'a> {
-    stopping: (&'a [f64], &'a [f64]),
-    elements: Vec<Element<'a>>,
+pub(crate) struct FlightTables<'a> {
+    pub(crate) stopping: (&'a [f64], &'a [f64]),
+    pub(crate) elements: Vec<Element<'a>>,
 }
 
 fn table_error() -> PyErr {
@@ -52,7 +52,7 @@ fn validate_entrance(energy: f64, cutoff: f64, direction: [f64; 3]) -> PyResult<
     Ok(())
 }
 
-fn flight_tables<'a>(
+pub(crate) fn flight_tables<'a>(
     stopping: &'a StoppingInput<'_>,
     mu: &'a FloatRow<'_>,
     elastic: &'a [ElasticInput<'_>],
@@ -286,10 +286,16 @@ type ShellInputs<'py> = (
     FloatRow<'py>,
     FloatRow<'py>,
     FloatRow<'py>,
-    ShellChannels<'py>,
+    (
+        FloatMatrix<'py>,
+        FloatRow<'py>,
+        FloatRow<'py>,
+        PyReadonlyArray1<'py, i64>,
+        PyReadonlyArray1<'py, i16>,
+    ),
 );
 type BremsElement<'py> = (i32, f64, BremsTable<'py>);
-type LayerInputs<'py> = (
+pub(crate) type LayerInputs<'py> = (
     [f64; 2],
     StoppingInput<'py>,
     Vec<ElasticInput<'py>>,
@@ -306,7 +312,7 @@ type ElectronRow = (
 );
 type ElectronOutcome = (ElectronState, usize, i8, f64, [u64; 3], Vec<ElectronRow>);
 
-fn shell_model<'a>(
+pub(crate) fn shell_model<'a>(
     inputs: &'a ShellInputs<'_>,
 ) -> PyResult<ferrite_transport::electron::Shell<'a>> {
     use ferrite_transport::electron::{ChannelTable, Shell};
@@ -343,7 +349,7 @@ fn shell_model<'a>(
     })
 }
 
-fn brems_element<'a>(
+pub(crate) fn brems_element<'a>(
     (atomic_number, density_cm3, (incident, nominal, top, sdcs)): &'a BremsElement<'_>,
 ) -> PyResult<ferrite_transport::electron::BremsElement<'a>> {
     if incident.len() < 2

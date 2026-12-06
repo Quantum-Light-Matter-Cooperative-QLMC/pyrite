@@ -581,7 +581,7 @@ pub fn soft_loss_sample_kev(mean: f64, variance: f64, key: u64, mut counter: u64
 #[must_use]
 #[allow(clippy::too_many_arguments)]
 #[allow(clippy::type_complexity)]
-pub fn sample_hard_collision(
+pub fn sample_hard_collision<C: Copy + Into<i64>>(
     target: f64,
     e_ev: f64,
     e_end_kev: f64,
@@ -600,7 +600,7 @@ pub fn sample_hard_collision(
     channel_u: &[f64],
     channel_w: &[f64],
     channel_branch: &[i64],
-    channel_code: &[i64],
+    channel_code: &[C],
     cutoff_ev: f64,
     secondaries: bool,
 ) -> Option<(f64, i64, f64, f64, f64, f64, f64, bool)> {
@@ -641,7 +641,7 @@ pub fn sample_hard_collision(
         sec_y = sy;
         sec_z = sz;
     }
-    let code = *channel_code.get(ch)?;
+    let code = (*channel_code.get(ch)?).into();
     if e_end_kev - w_kev <= e_cut_kev {
         return Some((w_kev, code, 1.0, 0.0, sec_x, sec_y, sec_z, true));
     }

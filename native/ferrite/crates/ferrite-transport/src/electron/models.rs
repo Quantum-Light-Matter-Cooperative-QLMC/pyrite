@@ -49,7 +49,7 @@ pub struct ChannelTable<'a> {
     pub ionization: &'a [f64],
     pub resonance: &'a [f64],
     pub branch: &'a [i64],
-    pub code: &'a [i64],
+    pub code: &'a [i16],
 }
 
 pub(super) struct ShellRate {
