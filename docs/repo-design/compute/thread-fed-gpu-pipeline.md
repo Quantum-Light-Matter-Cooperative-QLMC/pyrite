@@ -265,8 +265,8 @@ The keyword-only `gpu_transport_executor` on `pyrite.montecarlo.run_cases`,
 [#1705](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1705)),
 `"process"` or `"thread"`. The option is available through Python only.
 
-- `"auto"` selects the thread route only where an explicit `"thread"`
-  request would be admitted by the checks below. These include a GPU
+- `"auto"` selects the admitted two- or four-worker thread route.
+  Admission checks include a GPU
   engine, `keep_results=False` and a coordinator callback that releases the
   delivered arrays. An admission or budget refusal selects the process-fed
   pipeline silently, without a warning; a failure during thread-run setup
@@ -278,6 +278,13 @@ The keyword-only `gpu_transport_executor` on `pyrite.montecarlo.run_cases`,
 - `"thread"` requires `engine="gpu"` (`run_sweep` requests it). It refuses
   outside the envelope and never downgrades. External executors must
   explicitly declare `supports_thread_gpu_transport=True` to receive it.
+  For local execution, set `max_workers=6` explicitly to use the qualified
+  six-producer route. The six-worker configuration requires one visible
+  RTX 5080, FP32 arrays and at least 12 usable logical CPUs. It uses depth
+  eight for open sweeps and depth one for sweeps with a stop predicate.
+  Admission requires headroom for the scorer and the slots the batch can
+  fill. A refusal can be retried with `max_workers=4` or
+  `gpu_transport_executor="process"`.
 - `"process"` keeps the process-fed pipeline and never consults the thread
   admission.
 
@@ -296,9 +303,9 @@ pre-transport byte predictor has been measured.
 
 - Select CUDA explicitly with `PYRITE_MC_BACKEND=cuda`. The runtime requires
   one visible GPU, a standard GIL-enabled Python build and the exclusive
-  runner lease. Use two or four transport workers, with at least one extra
-  CPU for the coordinator, one native thread per worker and a thread-safe
-  Numba threading layer.
+  runner lease. Two- and four-worker runs require at least one extra CPU
+  for the coordinator. All widths require one native thread per worker
+  and a thread-safe Numba threading layer.
 - The qualified fixture uses reproducible math, an explicit CPU
   `per-electron` transport pin, a point beam and a homogeneous carbon slab
   with fixed basal reflections, energy grids and joined scoring. The

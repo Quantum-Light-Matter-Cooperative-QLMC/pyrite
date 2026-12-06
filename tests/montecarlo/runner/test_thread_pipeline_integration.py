@@ -406,19 +406,32 @@ def test_cuda_policy_checks_cgroup_and_startup(monkeypatch, limit, startup, reas
         pipeline._validate_host_policy()
 
 
-@pytest.mark.parametrize("bounded, depth", [(False, 4), (True, 1)])
-def test_public_thread_path_owns_real_feed(integrated, cuda_fixture, monkeypatch, bounded, depth):
+@pytest.mark.parametrize(
+    "workers, bounded, depth", [(2, False, 4), (2, True, 1), (6, False, 8), (6, True, 1)]
+)
+def test_public_thread_path_owns_real_feed(
+    integrated, cuda_fixture, monkeypatch, workers, bounded, depth
+):
+    from pyrite.montecarlo.runner import host_cpus
+
+    monkeypatch.setattr(host_cpus, "_usable_cpus", lambda: 12)
+    monkeypatch.setattr(pipeline, "REAL", np.float32)
+    monkeypatch.setattr(
+        pipeline,
+        "_validate_device",
+        lambda _: SimpleNamespace(device=SimpleNamespace(name="NVIDIA GeForce RTX 5080")),
+    )
     monkeypatch.setattr(pipeline, "_validate_host_policy", lambda: 24 << 30)
     monkeypatch.setattr(pipeline, "host_headroom_bytes", lambda: 24 << 30)
     monkeypatch.setattr(pipeline, "validate_thread_runtime", lambda _: "tbb")
     monkeypatch.setattr(pipeline, "_CUDA_BUDGET", pipeline.ThreadPipelineBudget(64, 512, (32, 32)))
-    cases = [{**cuda_fixture, "name": "alias", "seed": index} for index in range(4)]
+    cases = [{**cuda_fixture, "name": "alias", "seed": index} for index in range(8)]
     reports, outputs = [], []
     dispatch = SweepDispatch("thread", bounded)
     result = runner.run_cases(
         cases,
         engine="gpu",
-        max_workers=2,
+        max_workers=workers,
         gpu_transport_executor="thread",
         keep_results=False,
         callback=lambda _, case, out: outputs.append((case["seed"], out)),
@@ -427,20 +440,54 @@ def test_public_thread_path_owns_real_feed(integrated, cuda_fixture, monkeypatch
         _dispatch_record=dispatch,
     )
     assert result == [None] * len(cases)
-    count = 2 if bounded else 4
+    count = 2 if bounded else len(cases)
     assert outputs == [(index, {"value": index}) for index in range(count)]
     assert dispatch.execution_mode == "gpu-pipeline"
     assert dispatch.feeder == "thread"
-    assert dispatch.effective_workers == 2
+    assert dispatch.effective_workers == workers
     assert dispatch.prefetch_depth == depth
     assert dispatch.dispatched_case_count == count
     assert dispatch.started
     (report,) = reports
     assert report["executor"] == "thread"
-    assert report["workers"] == 2
+    assert report["workers"] == workers
     assert report["depth"] == depth
     assert report["budget"]["payload_bytes"] == (32, 32)
     assert report["reservations"]["closed"]
+
+
+@pytest.mark.parametrize(
+    "cpus, device, real, headroom, reason",
+    [
+        (11, "NVIDIA GeForce RTX 5080", np.float32, 1024, "12 usable CPUs"),
+        (12, "NVIDIA GeForce RTX 5090", np.float32, 1024, "RTX 5080 with FP32"),
+        (12, "NVIDIA GeForce RTX 5080", np.float64, 1024, "RTX 5080 with FP32"),
+        (12, "NVIDIA GeForce RTX 5080", np.float32, 1023, "1024 bytes of host headroom"),
+    ],
+)
+def test_explicit_six_refusal_reports_reason(
+    admittable, monkeypatch, cpus, device, real, headroom, reason
+):
+    from pyrite.montecarlo.runner import host_cpus
+
+    monkeypatch.setattr(host_cpus, "_usable_cpus", lambda: cpus)
+    monkeypatch.setattr(pipeline, "REAL", real)
+    monkeypatch.setattr(
+        pipeline, "_validate_device", lambda _: SimpleNamespace(device=SimpleNamespace(name=device))
+    )
+    monkeypatch.setattr(pipeline, "host_headroom_bytes", lambda: headroom)
+    reports = []
+    with pytest.raises(ValueError, match=reason):
+        runner.run_cases(
+            admittable * 2,
+            engine="gpu",
+            gpu_transport_executor="thread",
+            on_runtime=reports.append,
+            **_streaming(max_workers=6),
+        )
+    (report,) = reports
+    assert report["executor"] is None
+    assert reason in report["refusal_reason"]
 
 
 def test_public_payload_refusal_drains_before_photon_completion(
@@ -570,6 +617,7 @@ def _host_policy(monkeypatch):
         ({}, {"on_case_error": lambda *_: True}, None, "abort-on-error"),
         ({}, {"engine": "cpu"}, None, "requires a GPU engine"),
         ({}, {"max_workers": 0}, None, "2 or 4 workers"),
+        ({}, {"max_workers": 6}, None, "2 or 4 workers"),
         ({}, {}, _host_policy, "memory.max"),
         ({}, {}, _set(pipeline, "host_headroom_bytes", lambda: 0), "host headroom"),
         ({}, {}, _set(runner._RESOURCE_POLICY, "gpu", False), "requires a GPU engine"),

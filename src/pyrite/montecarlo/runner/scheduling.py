@@ -407,11 +407,13 @@ def run_cases(
         ``"auto"``, ``"gpu"``, or ``"cpu"`` scheduling branch.
     gpu_transport_executor
         Experimental CUDA executor: ``"auto"`` (default), ``"process"`` or
-        ``"thread"``. ``"auto"`` takes the thread route only where explicit
-        ``"thread"`` is admitted (GPU engine, ``keep_results=False``, a
-        non-retaining callback, a qualified fixed-history case and native
-        runtime), else the process route; an admitted payload outside the
-        qualified byte interval aborts, never downgrades. Outputs match.
+        ``"thread"``. ``"auto"`` selects the admitted two- or four-worker
+        thread route or uses processes. Thread admission requires a GPU
+        engine, ``keep_results=False``, a non-retaining callback, qualified
+        fixed-history cases and native runtime. Explicit ``"thread"`` with
+        ``max_workers=6`` also supports a single RTX 5080 with FP32 arrays
+        and at least 12 usable CPUs, subject to host memory admission.
+        An out-of-envelope payload aborts the admitted run.
     on_runtime
         Optional callback receiving diagnostics with ``requested_executor``
         and ``executor``: after a thread drain or refusal, or before an

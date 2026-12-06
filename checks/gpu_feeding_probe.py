@@ -787,21 +787,10 @@ def _production_replay(cases, args, record):
     from pyrite.runs.run import run_sweep
 
     cases = [replace(case, name=f"gpu-feed-{case['seed']:03d}") for case in cases]
-    original_admit = _thread_pipeline.admit_cuda_thread_pipeline
     original_ledger = _thread_pipeline._pipeline_host_ledger
     original_score = runner._spectrum_case
 
-    def admit(work, workers, *, engine, should_stop=None):
-        if workers != 6:
-            raise RuntimeError(f"replay probe expected width six, got {workers}")
-        plan = original_admit(work, 4, engine=engine, should_stop=should_stop)
-        with _thread_pipeline.exclusive_runner_scope():
-            _thread_pipeline.validate_thread_runtime(workers)
-        return plan | dict(
-            effective_workers=workers, transport_prefetch_depth=1 if should_stop else workers + 2
-        )
-
-    def run(label, directory, expected, *, fault=None):
+    def run(label, directory, expected, *, fault=None, bounded=False):
         published, reports, dispatch, ledgers, injected = [], [], [], [], []
 
         def observe_ledger(**kwargs):
@@ -835,6 +824,8 @@ def _production_replay(cases, args, record):
                     progress=False,
                     cache_read=False,
                     cache_write=False,
+                    max_seconds=2.0 if bounded else None,
+                    time_fn=(lambda: float(len(published))) if bounded else None,
                     gpu_transport_executor="thread",
                     on_case=observe_case,
                     on_runtime=reports.append,
@@ -845,7 +836,7 @@ def _production_replay(cases, args, record):
                 if type(exc) is not fault:
                     raise
             else:
-                if fault is not None or not complete:
+                if fault is not None or complete != (not bounded):
                     raise RuntimeError(f"{label} completed={complete}, expected fault={fault}")
 
         stored = load_checkpoint(cases[0]["crystal"], str(directory))
@@ -886,24 +877,28 @@ def _production_replay(cases, args, record):
         if (
             runtime["feeder"] != "thread"
             or runtime["effective_workers"] != 6
-            or runtime["prefetch_depth"] != 8
+            or runtime["prefetch_depth"] != (1 if bounded else 8)
+            or (bounded and runtime["dispatched_case_count"] != len(expected))
         ):
             raise RuntimeError(f"{label} selected an unexpected topology: {runtime}")
         return digests
 
     seeds = [case["seed"] for case in cases]
     root = args.output.with_suffix("")
-    with patch.object(_thread_pipeline, "admit_cuda_thread_pipeline", admit):
-        reference = run("uninterrupted", root / "reference", seeds)
-        for fault in (KeyboardInterrupt, MemoryError):
-            label = fault.__name__
-            directory = root / label
-            prefix = run(label, directory, seeds[:2], fault=fault)
-            if prefix != {seed: reference[seed] for seed in seeds[:2]}:
-                raise RuntimeError(f"{label} checkpoint did not contain the expected prefix")
-            resumed = run(f"{label}-resume", directory, seeds[2:])
-            if resumed != reference:
-                raise RuntimeError(f"{label} resumed checkpoint disagrees with uninterrupted run")
+    reference = run("uninterrupted", root / "reference", seeds)
+    for fault in (KeyboardInterrupt, MemoryError):
+        label = fault.__name__
+        directory = root / label
+        prefix = run(label, directory, seeds[:2], fault=fault)
+        if prefix != {seed: reference[seed] for seed in seeds[:2]}:
+            raise RuntimeError(f"{label} checkpoint did not contain the expected prefix")
+        resumed = run(f"{label}-resume", directory, seeds[2:])
+        if resumed != reference:
+            raise RuntimeError(f"{label} resumed checkpoint disagrees with uninterrupted run")
+
+    bounded = run("bounded", root / "bounded", seeds[:2], bounded=True)
+    if bounded != {seed: reference[seed] for seed in seeds[:2]}:
+        raise RuntimeError("bounded checkpoint did not contain the expected prefix")
 
 
 def main():

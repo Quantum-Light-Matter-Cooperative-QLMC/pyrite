@@ -247,7 +247,7 @@ PixelMetadata = { target = "pyrite.results.model:PixelMetadata", status = "advan
 [package_exports."pyrite.execution"]
 warm_cache = { target = "pyrite.execution.cache:warm_cache", status = "advanced-stable" }
 # gpu_transport_executor= (#1667) is an experimental keyword; default "auto" (#1705)
-# selects thread only inside the CUDA admission envelope, else process.
+# selects thread for admitted widths 2/4, else process. Width 6 is explicit-only (#1694).
 run_sweep = { target = "pyrite.runs.run:run_sweep", status = "advanced-stable" }
 
 [package_exports."pyrite.execution.dask_shards"]
@@ -392,7 +392,7 @@ capture_beam_metrics = { target = "pyrite.campaign.beam_metrics:capture_beam_met
 [package_exports."pyrite.montecarlo.runner"]
 run_case = { target = "pyrite.montecarlo.runner:run_case", status = "advanced-stable" }
 # gpu_transport_executor= and on_runtime= (#1667) are experimental keywords;
-# default "auto" (#1705) selects thread only inside the CUDA admission envelope.
+# default "auto" (#1705) selects admitted thread widths 2/4. Width 6 is explicit-only (#1694).
 run_cases = { target = "pyrite.montecarlo.runner:run_cases", status = "advanced-stable" }
 
 [package_exports."pyrite.montecarlo.channeling.spatial"]
