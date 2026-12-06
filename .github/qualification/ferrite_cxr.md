@@ -117,3 +117,24 @@ an adoption conclusion. Compare survivors against dense and combined against
 spans on the full-occupancy control to check the cost of mask admission on
 the dense fallback. The gathered-pair count should remain unchanged in both
 comparisons. The x86-64 complete-case adoption gate remains open.
+
+### ARM smoke parity
+
+The probe at `645609320` passed all four arms on the Cu and layered MoS₂/Si
+complete cases and the 45% and 100% HOPG controls. Single-thread Linux
+aarch64 replays matched every output array hash and complete reflection
+selection record. The installed Ferrite 0.1.0 ABI 1 extension had SHA-256
+`6cbd3ff36a0f0ee2acd589e616871b4d35b110f292364e1aedd6c2f061e7c39a`.
+
+| Workload | Dense and spans gather pairs | Survivors and combined gather pairs | Packed blocks | Max packed payload plus index scratch, bytes |
+| --- | ---: | ---: | ---: | ---: |
+| Cu 30 keV | 11,962,314 | 5,282,401 | 18 | 113,322,612 |
+| Layered MoS₂/Si 100 keV | 37,281,906 | 17,410,059 | 48 | 119,053,506 |
+| HOPG 45% | 600,000 | 270,000 | 1 | 66,690,000 |
+| HOPG 100% | 120,000 | 120,000 | 0 | 0 |
+
+The forced-wheel layered unit tests also matched the ordered line arrays
+within each reduction call, the PXR and CBS component spectra, and the
+truncation audit with natural, empty, and full masks. The ARM runs establish
+local parity and block allocation evidence. Pinned x86-64 timing and peak RSS
+comparisons remain open.
