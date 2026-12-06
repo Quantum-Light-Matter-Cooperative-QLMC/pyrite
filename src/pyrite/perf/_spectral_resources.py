@@ -71,7 +71,7 @@ def _validate_profiling_repeats(repeats, pilot):
 
 
 def _timing(config, pilot):
-    """Conservative rate across all declared saturated timing repeats."""
+    """Keep measured rates and admit a forecast only at established saturation."""
     boundary = _timing_boundary(config["timing_boundary"])
     if (
         boundary.get("kind") == WARM_REQUEST_KIND
@@ -83,7 +83,9 @@ def _timing(config, pilot):
     _validate_profiling_repeats(repeats, pilot)
     if not all(isinstance(config[key], str) and config[key] for key in ("hardware", "runtime")):
         raise ValueError("timing needs hardware and runtime identities")
-    saturation = _integer(config["saturation_n"], "measured saturation onset")
+    saturation = config["saturation_n"]
+    if saturation is not None:
+        _integer(saturation, "measured saturation onset")
     if any(run["status"] != "ok" for run in repeats):
         return dict(
             status="unqualified",
@@ -100,7 +102,7 @@ def _timing(config, pilot):
         n = _integer(run["n"], "timing count")
         seconds = _positive(run["elapsed_s"], "measured elapsed")
         counts = [shard["count"] for shard in run["population"]["shards"]]
-        if min(counts) < saturation:
+        if saturation is not None and min(counts) < saturation:
             raise ValueError("profiling shard below the measured saturation count")
         capacities.append(max(counts))
         rates.append(seconds / n)
@@ -109,19 +111,24 @@ def _timing(config, pilot):
     margin = _positive(config["memory_margin"], "memory margin")
     if margin < 1:
         raise ValueError("memory margin must be at least one")
-    return dict(
-        status="ok",
+    timing = dict(
         timing_boundary=boundary,
         timing_repeats=repeats,
-        seconds_per_primary=max(rates),
         rates_s_per_primary=rates,
         saturation_n=saturation,
-        capacity=min(capacities),
         host_bytes=math.ceil(max(peaks) * margin),
         device_bytes=math.ceil(max(device_peaks) * margin),
         hardware=config["hardware"],
         runtime=config["runtime"],
     )
+    if saturation is None:
+        return dict(
+            timing,
+            status="unqualified",
+            reason="profiling did not establish a saturation count",
+            max_observed_shard_n=max(capacities),
+        )
+    return dict(timing, status="ok", seconds_per_primary=max(rates), capacity=min(capacities))
 
 
 def _scenario(n, timing, limits, repeats, batches):
@@ -146,10 +153,17 @@ def _arm_plan(pilot, core, options, config):
     targets = options["targets"]
     fixed_n = options["fixed_n"]
     precision = spectral_precision(pilot, core, targets, pilot_alpha=options["alpha"])
-    timing = _timing(config, pilot["population"])
+    timing = (
+        _timing(config, pilot["population"])
+        if config is not None
+        else dict(status="missing", reason="timing evidence unavailable")
+    )
     scenarios = {}
     if timing["status"] != "ok":
-        scenarios = {key: timing.copy() for key in ("fixed_n", "fixed_budget", "equal_precision")}
+        scenarios = {
+            key: dict(status=timing["status"], reason=timing["reason"])
+            for key in ("fixed_n", "fixed_budget", "equal_precision")
+        }
         return dict(precision=precision, timing=timing, scenarios=scenarios)
     per_batch = min(
         timing["capacity"],
@@ -216,7 +230,7 @@ def _relative_rates(arms):
     a, b = arms.values()
     ta, tb = a["timing"], b["timing"]
     if ta["status"] != "ok" or tb["status"] != "ok":
-        return dict(status="unqualified", reason="incomparable timing boundaries")
+        return dict(status="unqualified", reason="both arms need qualified timing evidence")
     left, right = ta["timing_boundary"], tb["timing_boundary"]
     shared_warm_request = left.get("kind") == right.get("kind") == WARM_REQUEST_KIND
     if left != right and not shared_warm_request:
@@ -260,18 +274,7 @@ def plan_spectral_resources(pilots, core, options, timings, comparisons=()):
         arm = pilot["population"]["arm"]
         if arm in arms:
             raise ValueError("combine each arm's designated variance pilot before planning")
-        if arm not in timings:
-            arms[arm] = dict(
-                precision={"metrics": {}},
-                timing={"status": "missing"},
-                scenarios={
-                    key: dict(status="missing", reason="timing evidence unavailable")
-                    for key in ("fixed_n", "fixed_budget", "equal_precision")
-                },
-                confirmation={},
-            )
-            continue
-        row = _arm_plan(pilot, core, options, timings[arm])
+        row = _arm_plan(pilot, core, options, timings.get(arm))
         row["confirmation"] = _repeat_populations(pilot, row["scenarios"], options)
         arms[arm] = row
     confirmations = [

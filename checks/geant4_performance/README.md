@@ -1160,6 +1160,10 @@ sums shard times, and keeps the largest host and device memory observations.
   of the profiling repeats' largest shard counts. A successful submission
   carries `evidence`, `elapsed_s` and its adapter's `timing_boundary`.
   The report retains all planned repeats, including absent and failed runs.
+  Set `saturation_n` to `null` for an exploratory timing ladder without an
+  established saturation count. The plan keeps measured rates, memory and
+  pilot precision forecasts. Timed scenarios and confirmation counts require
+  qualified timing.
 - Optional `comparisons` entries bind `left`, `right`, `scenario`, `alpha`
   and a list of tests to the frozen confirmation repeats. Every test has
   an ID and kind. Use `linear` with exact-field weights for yield, cumulative

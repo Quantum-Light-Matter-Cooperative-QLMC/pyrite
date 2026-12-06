@@ -438,6 +438,34 @@ def test_profiling_capacity_counts_per_shard():
         plan_spectral_resources([pilot], _core([pilot]), options, {"a": timing})
 
 
+def test_planner_keeps_pilot_and_rates_without_a_qualified_timing_model():
+    pilots = [_evidence(_population(arm, "pilot", f"pilot-{arm}", 100))[0] for arm in ("a", "b")]
+    options = dict(
+        targets=TARGETS,
+        fixed_n=400,
+        repeats=1,
+        batches=4,
+        alpha=0.1,
+        confirmation_namespace="held-unsaturated",
+        limits=dict(budget_s=4.0, max_n=2000, max_host_bytes=200, max_device_bytes=0),
+    )
+    timing = dict(_timing("a"), saturation_n=None)
+    core = _core(pilots)
+    plan = plan_spectral_resources(pilots, core, options, {"a": timing})
+    a, b = (plan["arms"][arm] for arm in ("a", "b"))
+    assert a["timing"]["status"] == "unqualified"
+    assert a["timing"]["rates_s_per_primary"] == [0.001, 0.002]
+    assert a["timing"]["max_observed_shard_n"] == 125
+    assert a["timing"]["host_bytes"] == 120
+    assert "seconds_per_primary" not in a["timing"]
+    assert b["timing"]["status"] == "missing"
+    assert plan["relative_rates"]["status"] == "unqualified"
+    for arm, pilot in zip((a, b), pilots, strict=True):
+        assert arm["precision"] == spectral_precision(pilot, core, TARGETS, pilot_alpha=0.1)
+        assert arm["scenarios"]["equal_precision"]["status"] == arm["timing"]["status"]
+        assert arm["confirmation"] == {}
+
+
 def test_adapters_share_a_warm_request_without_sharing_endpoint_labels():
     arms = ("geant4", "pyrite")
     pilots = [_evidence(_population(arm, "pilot", f"pilot-warm-{arm}", 100))[0] for arm in arms]
