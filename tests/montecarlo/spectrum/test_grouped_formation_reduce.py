@@ -15,6 +15,7 @@ from pyrite.montecarlo.spectrum.cxr._formation import (
     formation_factor,
     formation_profile,
 )
+from tests.helpers import host_backend_only
 
 
 def _reference(lines, d, g_phase, L_esc, coefs, bounds, grids):
@@ -265,6 +266,46 @@ def ferrite_grouped():
     ):
         pytest.skip("optional pyrite-ferrite wheel unavailable")
     return load_native_cpu(force=True).spectrum_grouped_formation_reduce
+
+
+@host_backend_only("Ferrite grouped formation uses the CPU full-grid reducer")
+def test_ferrite_grouped_spectrum_through_two_materials(ferrite_grouped, monkeypatch):
+    """The per-reflection caller passes grouped rows and both escape layers."""
+    from pyrite._native_cpu import load_native_cpu
+    from pyrite.montecarlo.spectrum import mc_cxr_spectrum, subdivide_flights
+    from tests.montecarlo.spectrum.test_substep_invariance import (
+        CARBON,
+        CXR_GRID_EV,
+        CXR_KWARGS,
+        _flights,
+        _hopg_carbon,
+    )
+
+    hopg = _hopg_carbon()
+    rows, _ = subdivide_flights(_flights(Ne=8), composition=CARBON, max_dE_frac=1e-3)
+    layers = [(0.0, 1500.0, [("Si", 0.04994)]), (1500.0, 4000.0, hopg)]
+    kwargs = dict(CXR_KWARGS, composition=hopg, layers=layers)
+    switch = "PYRITE_FERRITE_GROUPED_FORMATION"
+    monkeypatch.setenv(switch, "0")
+    reference = mc_cxr_spectrum(rows, CXR_GRID_EV, **kwargs)
+    assert reference.max() > 0
+
+    layered_groups = []
+
+    def record_native(*args):
+        escape, bounds, dispersion = args[8], args[10], args[13]
+        assert escape.shape[1] == dispersion.shape[0] == len(layers)
+        layered_groups.append(np.any(np.diff(bounds) > 1) and np.any(escape[:, 1]))
+        return ferrite_grouped(*args)
+
+    module = load_native_cpu(force=True)
+    monkeypatch.setattr(module, "spectrum_grouped_formation_reduce", record_native)
+    monkeypatch.setenv(switch, "1")
+    actual = mc_cxr_spectrum(rows, CXR_GRID_EV, **kwargs)
+
+    assert any(layered_groups)
+    # Allow FP64 roundoff in phase and field sums, including near cancellation.
+    np.testing.assert_allclose(actual, reference, rtol=1e-11, atol=1e-13 * reference.max())
 
 
 @pytest.mark.parametrize(("n_layers", "n_pol", "n_flights"), [(1, 1, 1), (1, 2, 7), (3, 2, 7)])
