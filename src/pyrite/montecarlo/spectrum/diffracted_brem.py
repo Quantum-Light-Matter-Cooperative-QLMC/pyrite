@@ -190,7 +190,7 @@ def _segment_density(segments, energy_eV, direction, composition, *, model, tabl
     from .brem_bremslib import stage_bremslib_elements
     from .brem_fallbacks import _prepare_mc_eedl_contexts
     from .channeling_flux import flux_scaled_length
-    from .cxr import _clip_segments_to_cutoff
+    from .cxr import _clip_segments_to_cutoff, _matvec3
 
     segments = _clip_segments_to_cutoff(segments, E_cut_keV, composition)
     rows = xp.flatnonzero(xp.asarray(segments["elec_id"]) < Ne)
@@ -206,7 +206,9 @@ def _segment_density(segments, energy_eV, direction, composition, *, model, tabl
     staged, covers = {}, {}
     if model == "bremslib":
         staged, covers = stage_bremslib_elements(composition, tables, T)
-        cos_theta = v @ xp.asarray(direction, dtype=float)
+        direction_device = xp.asarray(direction, dtype=float)
+        # Keep the row-wise addition order independent of the GPU BLAS launch.
+        cos_theta = v @ direction_device if xp is np else _matvec3(v, direction_device)
     contexts = _prepare_mc_eedl_contexts(composition, T, E, tables if staged else None)
     for element, n_i in composition:
         context = contexts.get(element)
