@@ -412,6 +412,7 @@ def run_thread_feed(
     should_stop: Callable[[], bool] | None = None,
     on_case_error: Callable[[int, Exception], bool] | None = None,
     check_environment: Callable[[], None] | None = None,
+    dispatch_record=None,
 ) -> ThreadFeedStats:
     """Consume a feed in index order, with at most depth live task tokens.
 
@@ -450,6 +451,11 @@ def run_thread_feed(
         feed.gate.abort(error)
         raise
     finally:
+        if dispatch_record is not None:
+            dispatch_record.dispatched_case_count = feed.submitted
+            dispatch_record.started = feed.started > 0 or any(
+                slot.started for slot in feed.slots.values()
+            )
         feed.cleanup(pool, primary)
     return ThreadFeedStats(
         feed.submitted,

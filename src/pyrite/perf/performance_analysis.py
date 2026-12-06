@@ -13,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 from ..console.outputs import output_dir
+from ._sweep_census import CENSUS_FIELDS, session_dispatch_fields, sweep_census_rows
 from .performance_profile import PROFILE_SCHEMA
 
 TERMINAL_EVENTS = {"done", "paused", "failed"}
@@ -679,6 +680,7 @@ def analyze_performance_profile(
         interval_rows.extend(rows)
         row = _session_row(profile, job, material, session_id, source, records, warnings)
         row["revision"] = _revision_and_job(profile_root, source)[0]
+        row.update(session_dispatch_fields(records))
         session_rows.append(row)
         _plot_timeline(
             timeline_root
@@ -692,6 +694,9 @@ def analyze_performance_profile(
     session_fields = list(dict.fromkeys(key for row in session_rows for key in row))
     _write_csv(analysis_root / "sessions.csv", session_rows, session_fields)
     _write_csv(analysis_root / "intervals.csv", interval_rows, list(INTERVAL_FIELDS))
+    _write_csv(
+        analysis_root / "sweep-census.csv", sweep_census_rows(session_rows), list(CENSUS_FIELDS)
+    )
     _write_summary(analysis_root / "summary.md", profile, session_rows)
     return {
         "profile": profile,

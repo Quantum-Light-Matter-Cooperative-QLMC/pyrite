@@ -266,3 +266,49 @@ def test_analyze_separates_deployment_revision_from_job(tmp_path):
         ("b" * 12, "job-7"),
     }
     assert "multiple code revisions" in (analysis / "summary.md").read_text()
+
+
+def test_sweep_dispatch_census_counts_sessions_including_missing_coverage(tmp_path):
+    bounded = {
+        "launch_path": "remote-chunked",
+        "execution_mode": "gpu-pipeline",
+        "feeder": "process",
+        "stop_predicate": True,
+        "effective_workers": 2,
+        "prefetch_depth": 1,
+        "dispatched_case_count": 3,
+        "transport_started": True,
+        "status": "ran",
+    }
+    idle = {
+        **bounded,
+        "status": "stopped",
+        "dispatched_case_count": 0,
+        "transport_started": False,
+    }
+    _write_profile(
+        tmp_path,
+        [
+            _record(0, "start"),
+            _record(5, "tick", sweep_dispatch=bounded),
+            _record(10, "paused", sweep_dispatch=bounded),
+            _record(0, "start", session_id="idle"),
+            _record(5, "paused", session_id="idle", sweep_dispatch=idle),
+            _record(0, "start", session_id="older"),
+            _record(5, "done", session_id="older"),
+        ],
+    )
+    result = performance_analysis.analyze_performance_profile(
+        "baseline", tmp_path / "performance-profiles"
+    )
+    with (result["analysis_root"] / "sweep-census.csv").open() as stream:
+        rows = {
+            row["launch_path"]: row
+            for row in csv.DictReader(stream)
+            if row["execution_mode"] == "all"
+        }
+    assert rows["all"]["observed_sessions"] == "3"
+    assert rows["all"]["unknown_sessions"] == "1"
+    assert rows["remote-chunked"]["eligible_dispatches"] == "1"
+    assert rows["remote-chunked"]["bounded_feeder_dispatches"] == "1"
+    assert rows["remote-chunked"]["no_transport_sessions"] == "1"

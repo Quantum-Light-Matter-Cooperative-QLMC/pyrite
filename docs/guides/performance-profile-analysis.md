@@ -83,12 +83,63 @@ The analyzer writes to `pyrite-output/performance/<profile>/analysis/`:
 | --- | --- |
 | `sessions.csv` | One row per session: throughput, wall time, timings, and resource peaks. |
 | `intervals.csv` | Rates calculated from adjacent valid telemetry samples. |
+| `sweep-census.csv` | Dispatch and missing-coverage counts by launch path and effective route. |
 | `summary.md` | Session comparison and interpretation template. |
 | `timelines/*.png` | Time-aligned phase, utilization, memory, and progress plots. |
 
 Keep the source `.ndjson` logs unchanged. A `paused` or `failed` session is not a
 completed benchmark; inspect its status before comparing it with successful
 runs. Missing GPU counters are **unknown**, not zero.
+
+## Count depth-one GPU feeder dispatches
+
+For a small comparison, collect a local profile and an explicitly chunked
+remote profile. Use a fresh checkpoint directory for the local comparison.
+
+```bash
+pyrite-dev perf standard -m hopg --quick --workers 0 --checkpoint-dir /tmp/pyrite-local-census
+pyrite-dev perf standard -m hopg --quick --workers 2 --remote --chunk-minutes 5 --detach
+# After the remote job finishes
+pyrite remote performance pull standard
+pyrite-dev performance analyze standard
+```
+
+Each profiled material invocation, including each remote slice that reaches
+the scan, has its own NDJSON session. The final sample carries a
+`sweep_dispatch` record when the sweep reports its outcome. It records the
+requested feeder selection, effective execution mode, feeder, worker count,
+prefetch limit, pending and dispatched case counts, and evidence that
+transport started. It also records a sweep stop predicate, which comes from
+the sweep deadline or wall-time budget. Per-case adaptive history stopping
+does not set that field. The legacy runtime plan can still describe a route
+before it runs. Use the `sweep_*` columns in `sessions.csv` for actual dispatch
+coverage, and inspect the fallback or refusal reason there when needed.
+Per-case scoring recovery can occur inside the recorded scheduler route.
+
+Use the `all` totals in `sweep-census.csv` and the rows grouped by launch
+path, mode, and feeder. For example, if one chunked process-fed sweep ran with
+a predicate at depth one, one local CPU sweep ran, and one earlier session
+has no dispatch record, the total is 1 depth-one bounded feeder dispatch out
+of 2 eligible dispatches, with 1 of 3 sessions missing coverage.
+
+- `eligible_dispatches` counts sessions with observed transport, a known
+  route and predicate, and at least one submitted or in-process case.
+- `gpu_feeder_dispatches` is the subset that used CPU transport workers to
+  feed GPU scoring. `bounded_feeder_dispatches` counts that subset with a
+  sweep stop predicate, and `depth_one_bounded_feeder_dispatches` requires
+  a prefetch limit of one.
+- `no_transport_sessions` counts observed empty, cached, stopped-before-start,
+  or refused dispatches with zero submitted cases. A selected route can
+  appear on a stopped record.
+- Report missing coverage as `unknown_sessions / observed_sessions`.
+  A legacy session, an interrupted session without retained dispatch
+  telemetry, or a submission with unconfirmed transport start stays unknown.
+  The analyzer counts a sampling session once even if several samples carry
+  the dispatch record.
+
+These fractions describe the selected profile logs. Unprofiled runs and
+allocations that never reached the performance logger are outside that
+population.
 
 ## Make comparisons reproducible
 

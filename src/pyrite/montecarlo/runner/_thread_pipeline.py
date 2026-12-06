@@ -446,6 +446,79 @@ class _QualificationDriver:
             self.bar.update(1)
 
 
+def _run_cases_with_threads(
+    cases,
+    max_workers,
+    *,
+    engine,
+    callback,
+    should_stop,
+    on_timing,
+    on_activity,
+    on_runtime,
+    admitted=None,
+    progress=False,
+    dispatch_record=None,
+    **options,
+):
+    from .scheduling import _validate_thread_run_options
+
+    requested = "thread" if admitted is None else "auto"
+    plan: dict[str, Any] = {"executor": None}
+    diagnostics = {"dispatch_record": dispatch_record} if dispatch_record is not None else {}
+    try:
+        if admitted is not None:
+            plan = admitted
+        else:
+            if engine != "gpu":
+                raise ValueError("gpu_transport_executor='thread' requires engine='gpu'")
+            _validate_thread_run_options(**options)
+            if not callable(callback):
+                raise ValueError("thread pipeline requires a non-retaining coordinator callback")
+            plan = admit_cuda_thread_pipeline(
+                cases, max_workers, engine=engine, should_stop=should_stop
+            )
+        plan = {**plan, "requested_executor": requested}
+        if cases:
+            report = _run_thread_pipeline(
+                cases,
+                workers=plan["effective_workers"],
+                depth=max(plan["transport_prefetch_depth"], plan["effective_workers"]),
+                budget=_CUDA_BUDGET,
+                callback=callback,
+                should_stop=should_stop,
+                on_timing=on_timing,
+                on_activity=on_activity,
+                expected_backend="cuda",
+                require_host_policy=True,
+                # A default ("auto") run keeps the process route's case bar.
+                **diagnostics,
+                show_bar=progress
+                and admitted is not None
+                and env_value("PYRITE_LOCAL_DASHBOARD") != "1",
+            )
+            plan.update(asdict(report))
+        else:
+            plan.update(executor=None, effective_workers=0, transport_prefetch_depth=0)
+    except Exception as error:
+        if admitted is not None and isinstance(error, ValueError):
+            # Payload-byte gate under "auto" (#1705): a completed payload
+            # outside the qualified interval aborts like an explicit request.
+            error.add_note(
+                "gpu_transport_executor='auto' admitted the thread route, which never "
+                "downgrades mid-run; rerun with gpu_transport_executor='process'"
+            )
+        if on_runtime is not None:
+            try:
+                on_runtime({**plan, "requested_executor": requested, "refusal_reason": str(error)})
+            except Exception as reporting_error:
+                error.add_note(f"runtime reporting failed: {reporting_error}")
+        raise
+    if on_runtime is not None:
+        on_runtime(plan)
+    return [None] * len(cases)
+
+
 def _run_thread_pipeline(
     cases: Sequence[Mapping[str, Any]],
     *,
@@ -460,6 +533,7 @@ def _run_thread_pipeline(
     on_activity: Callable[[dict[str, Any]], None] | None = None,
     require_host_policy: bool = False,
     show_bar: bool = False,
+    dispatch_record=None,
 ) -> ThreadPipelineReport:
     """Run the real transport/scoring route for controlled qualification only.
 
@@ -506,6 +580,13 @@ def _run_thread_pipeline(
                 ready = perf_counter()
                 if show_bar:
                     driver.bar = _progress_bar(total=len(cases), desc=_case_progress_label(cases))
+                if dispatch_record is not None:
+                    dispatch_record.select(
+                        "gpu-pipeline",
+                        workers,
+                        feeder="thread",
+                        depth=1 if should_stop is not None else depth,
+                    )
                 stats = run_thread_feed(
                     ledger,
                     task_bytes,
@@ -517,6 +598,7 @@ def _run_thread_pipeline(
                     synchronize=lambda: _synchronize_device(backend),
                     should_stop=should_stop,
                     check_environment=check_environment,
+                    dispatch_record=dispatch_record,
                 )
         finally:
             if driver.bar is not None:

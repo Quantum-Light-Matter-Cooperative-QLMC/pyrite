@@ -20,6 +20,7 @@ from .._progress import (
     _write_progress_record,
     progress_heartbeat,
 )
+from .._util.env import env_value
 from ..console.outputs import output_dir
 
 _LAST_TIMING_KEYS = frozenset({"transport_seconds", "spectrum_seconds", "driver_wait_seconds"})
@@ -183,6 +184,7 @@ class MaterialProgress:
             "on_progress": self.record_progress,
             "on_case": self.note_case if cost_observed else None,
             "on_runtime": self.record_runtime if logged else None,
+            "_on_sweep_dispatch": self.record_sweep_dispatch if logged else None,
             "on_timing": self.record_timing if logged or self.show_summary else None,
             "on_activity": self.record_activity,
             "case_cost_fn": case_cost_fn if cost_observed else None,
@@ -283,6 +285,13 @@ class MaterialProgress:
         with self.lock:
             self.runtime_info.clear()
             self.runtime_info.update(info)
+
+    def record_sweep_dispatch(self, info):
+        with self.lock:
+            self.runtime_info["sweep_dispatch"] = {
+                **info["sweep_dispatch"],
+                "launch_path": env_value("PYRITE_SWEEP_LAUNCH_PATH", "local"),
+            }
 
     def record_timing(self, info):
         with self.lock:

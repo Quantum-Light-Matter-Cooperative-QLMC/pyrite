@@ -7,6 +7,7 @@ import pytest
 
 import pyrite.montecarlo.runner as runner
 from pyrite.montecarlo.runner import recovery, scheduling
+from pyrite.montecarlo.runner._dispatch_record import SweepDispatch
 
 
 class DummyOOM(Exception):
@@ -789,3 +790,33 @@ def test_allocation_retry_counts_pruning_diagnostics_once(monkeypatch):
     assert failures
     assert reference["absorption_pruning"]["counts"]["brem"]["calls"] == 1
     assert retried["absorption_pruning"] == reference["absorption_pruning"]
+
+
+@pytest.mark.parametrize("bounded, depth, count", [(False, 3, 3), (True, 1, 2)])
+def test_process_gpu_dispatch_records_actual_depth(monkeypatch, bounded, depth, count):
+    monkeypatch.setattr(runner._RESOURCE_POLICY, "gpu", True)
+    monkeypatch.setattr(scheduling, "_gpu_pipeline_workers", lambda *_: 2)
+    monkeypatch.setattr(scheduling, "_gpu_pipeline_prefetch", lambda *_: 3)
+    monkeypatch.setattr(scheduling, "_device_budget_fallback", lambda *_: None)
+    monkeypatch.setattr(scheduling, "_ensure_pool_limit", lambda: None)
+    monkeypatch.setattr(scheduling, "_process_pool_kwargs", lambda **_: {})
+    monkeypatch.setattr(scheduling, "_transport_case", lambda case: case)
+    monkeypatch.setattr(scheduling, "_spectrum_with_recovery", lambda *_, **kw: {})
+    monkeypatch.setattr("concurrent.futures.ProcessPoolExecutor", _SyncProcessPoolExecutor)
+    completed = []
+    record = SweepDispatch("process", bounded)
+    runner.run_cases(
+        [{"name": f"case-{index}"} for index in range(3)],
+        gpu_transport_executor="process",
+        should_stop=(lambda: len(completed) >= count) if bounded else None,
+        callback=lambda index, *_: completed.append(index),
+        progress=False,
+        _dispatch_record=record,
+    )
+    assert completed == list(range(count))
+    assert record.execution_mode == "gpu-pipeline"
+    assert record.feeder == "process"
+    assert record.effective_workers == 2
+    assert record.prefetch_depth == depth
+    assert record.dispatched_case_count == count
+    assert record.started
