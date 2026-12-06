@@ -8,6 +8,7 @@ import os
 import runpy
 from collections import defaultdict
 from contextlib import ExitStack, contextmanager, nullcontext
+from itertools import accumulate
 from pathlib import Path
 from time import perf_counter_ns, sleep
 from unittest.mock import patch
@@ -275,7 +276,7 @@ def _observe_payloads(scope, digests, route):
         scope.enter_context(patch.object(_thread_pipeline._ScoringHandoff, "complete", observe))
 
 
-def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False):
+def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False, prefetch_depth=None):
     from pyrite.montecarlo import runner
     from pyrite.montecarlo.runner import _thread_pipeline
 
@@ -311,9 +312,11 @@ def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False):
             if args.production_screen and arm == "verify":
                 spectrum_bins.append(_spectrum_bins(output))
 
+    if prefetch_depth is None:
+        prefetch_depth = 10 if args.width_screen and args.route == "private" else args.workers + 2
     options = dict(
         workers=args.workers,
-        depth=10 if args.width_screen and args.route == "private" else args.workers + 2,
+        depth=prefetch_depth,
         callback=callback,
         should_stop=None if arm == "open" else stop,
     )
@@ -644,6 +647,63 @@ def _production_screen(cases, args, cp, record, feed_options, feed, streamed):
                 record(dict(sample, arm=arm, verification=True, bounded=True))
 
 
+def _producer_sweep(cases, args, cp, record):
+    """Compare producer widths at fixed depth with the public route as a control."""
+    topologies = {"public-4": ("public", 4, 6)}
+    topologies.update({f"private-{width}": ("private", width, 10) for width in (4, 5, 6, 8)})
+
+    def measure(arm, mode="open", *, cold=False, trace=False):
+        route, workers, depth = topologies[arm]
+        settings = vars(args) | dict(
+            route=route, workers=workers, production_screen=True, trace=trace
+        )
+        sample = _run(
+            cases, argparse.Namespace(**settings), mode, None, cp, cold=cold, prefetch_depth=depth
+        )
+        return dict(sample, arm=arm, requested_workers=workers, requested_depth=depth)
+
+    admitted = []
+    for arm in topologies:
+        if record(dict(measure(arm, cold=True), pass_kind="first-use"))["error"] is None:
+            admitted.append(arm)
+    if not admitted:
+        raise RuntimeError("producer sweep could not admit any topology")
+
+    for repeat in range(args.repeats):
+        shift = repeat % len(admitted)
+        order = admitted[shift:] + admitted[:shift]
+        if (repeat // len(admitted)) % 2:
+            order.reverse()
+        for position, arm in enumerate(order):
+            record(dict(measure(arm), pass_kind="warm", rotation=repeat, position=position))
+
+    verification = {}
+    for arm in admitted:
+        with _MemorySampler(max_cgroup_mib=32 << 10) as memory:
+            sample = measure(arm)
+        record(dict(sample, pass_kind="memory", memory=memory.report()))
+
+        sample = measure(arm, trace=True)
+        edges = sorted(
+            event
+            for row in sample.get("events", {}).values()
+            if "start" in row and "worker_end" in row
+            for event in ((row["start"], 1), (row["worker_end"], -1))
+        )
+        peak = max(accumulate(delta for _, delta in edges), default=0)
+        record(dict(sample, pass_kind="trace", peak_overlapping_producers=peak))
+
+        verification[arm] = record(dict(measure(arm, "verify"), pass_kind="verification"))
+
+    reference = verification.get("public-4")
+    if reference is None or reference["error"]:
+        raise RuntimeError("producer sweep could not verify the public control")
+    for arm, sample in verification.items():
+        for key in ("payload_digests", "digests"):
+            if sample["error"] or len(sample[key]) != len(cases) or sample[key] != reference[key]:
+                raise RuntimeError(f"producer sweep {arm} failed {key} verification")
+
+
 def _production_refusals(cases, args, cp, record):
     """Exercise the measured six-worker candidate against admission and drain failures."""
     from dataclasses import replace
@@ -866,6 +926,7 @@ def main():
     parser.add_argument("--production-screen", action="store_true")
     parser.add_argument("--production-refusals", action="store_true")
     parser.add_argument("--production-replay", action="store_true")
+    parser.add_argument("--producer-sweep", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.cases < 3 or args.repeats < 1 or min(args.histories) < 1:
@@ -882,6 +943,15 @@ def main():
         args.route != "process" or args.backend != "cuda" or args.contrast_block is not None
     ):
         parser.error("production failure checks require CUDA and no contrast block")
+    if args.producer_sweep and (
+        args.route != "process"
+        or args.backend != "cuda"
+        or args.contrast_block is not None
+        or args.trace
+        or args.cases < 10
+        or args.repeats % 10
+    ):
+        parser.error("producer sweep requires CUDA, at least 10 cases and batches of 10 rotations")
     if args.contrast_block is not None and (
         args.route != "process"
         or args.backend != "cuda"
@@ -941,6 +1011,9 @@ def main():
         return
     if args.production_replay:
         _production_replay(cases, args, record)
+        return
+    if args.producer_sweep:
+        _producer_sweep(cases, args, device.cp, record)
         return
     if args.contrast_block is not None:
         _contrast(cases, args, device.cp, record)
