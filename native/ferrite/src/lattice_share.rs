@@ -8,33 +8,7 @@ use numpy::{
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
 
-use crate::arrays::contiguous;
-
-/// Match NumPy's sum over the contiguous photon axis.
-/// Adapted from numpy/_core/src/umath/loops_utils.h.src, NumPy Developers (BSD-3-Clause).
-/// See LICENSE-NUMPY.
-fn pairwise_sum(values: &[f64]) -> f64 {
-    const BLOCK: usize = 128;
-    if values.len() < 8 {
-        return values.iter().copied().fold(-0.0, |sum, x| sum + x);
-    }
-    if values.len() <= BLOCK {
-        let mut accum = [0.0; 8];
-        accum.copy_from_slice(&values[..8]);
-        let chunks = values[8..].chunks_exact(8);
-        let remainder = chunks.remainder();
-        for chunk in chunks {
-            for (sum, &x) in accum.iter_mut().zip(chunk) {
-                *sum += x;
-            }
-        }
-        let sum = ((accum[0] + accum[1]) + (accum[2] + accum[3]))
-            + ((accum[4] + accum[5]) + (accum[6] + accum[7]));
-        return remainder.iter().copied().fold(sum, |sum, x| sum + x);
-    }
-    let mid = (values.len() / 2) & !7;
-    pairwise_sum(&values[..mid]) + pairwise_sum(&values[mid..])
-}
+use crate::arrays::{contiguous, pairwise_sum};
 
 fn left_bracket(nodes: &[f64], value: f64) -> usize {
     let upper = if value.is_nan() {

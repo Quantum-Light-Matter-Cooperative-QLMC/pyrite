@@ -293,6 +293,16 @@ jobs:
             tests/energy-grid/test_ferrite_continuum_grid.py \
             tests/energy-grid/test_ferrite_continuum_refinement.py
 
+      - name: Test forced native energy-grid diagnostics
+        env:
+          PYRITE_FERRITE_GRID_DIAGNOSTICS: '1'
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+        run: |
+          pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/energy-grid/test_ferrite_grid_diagnostics.py \
+            tests/energy-grid/test_line_grid_bandwidth.py \
+            tests/energy-grid/test_convergence.py
+
       - name: Compare whole Cu 30 keV cases
         if: inputs.qualify_cxr
         env:

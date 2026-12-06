@@ -45,6 +45,7 @@ from .._grid_semantics import resolution_num
 from .._util.arrays import host_array as _host
 from ..detectors.spec import EagleXO, Timepix3
 from ..results.metrics import cxr_metrics
+from ._diagnostics import _yield_and_centroid
 
 __all__ = [
     "DEFAULT_ATOL",
@@ -324,14 +325,8 @@ def spectrum_observables(
     background = np.asarray(_host(background_density), dtype=float)
     if cxr.shape != E.shape or background.shape != E.shape:
         raise ValueError("line and background densities must match the grid shape")
-    total = float(np.trapezoid(cxr, E))
-    centroid = float(np.trapezoid(E * cxr, E) / total) if total > 0.0 else float("nan")
-    continuum_total = float(np.trapezoid(background, E))
-    continuum_centroid = (
-        float(np.trapezoid(E * background, E) / continuum_total)
-        if continuum_total > 0.0
-        else float("nan")
-    )
+    total, centroid = _yield_and_centroid(E, cxr, positive_only=True)
+    continuum_total, continuum_centroid = _yield_and_centroid(E, background, positive_only=True)
     metrics = cxr_metrics(
         {"E_grid": E, "spec": cxr, "brem": background, "scale": 1.0},
         None,
