@@ -11,6 +11,7 @@ mod arrays;
 mod attenuation;
 mod cutoff_bound;
 mod detector_gaussian;
+mod detector_graded;
 mod elsepa;
 mod formation;
 mod lattice_share;
@@ -38,6 +39,14 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(abi_version, module)?)?;
     module.add_function(wrap_pyfunction!(
         detector_gaussian::detector_gaussian_filter,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        detector_graded::detector_graded_kernel,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        detector_graded::detector_graded_outside_mass,
         module
     )?)?;
     module.add_function(wrap_pyfunction!(attenuation::materials_stack_tau, module)?)?;

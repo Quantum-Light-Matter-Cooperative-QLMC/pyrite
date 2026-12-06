@@ -134,6 +134,13 @@ jobs:
           PYTHONPATH="$PYRITE_TEST_FERRITE_DETECTOR_GAUSSIAN_SITE" \
             pixi run --locked -e "$FERRITE_TEST_ENV" test tests/detectors/test_ferrite_detector_gaussian.py
 
+      - name: Test installed Ferrite graded-grid detector response parity
+        env:
+          PYRITE_TEST_FERRITE_DETECTOR_GRADED_SITE: ${{ runner.temp }}/ferrite-site
+        run: |
+          PYTHONPATH="$PYRITE_TEST_FERRITE_DETECTOR_GRADED_SITE" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test tests/detectors/test_ferrite_detector_graded.py
+
       - name: Test installed Ferrite tabulated detector parity
         env:
           PYRITE_TEST_FERRITE_TABULATED_SITE: ${{ runner.temp }}/ferrite-site

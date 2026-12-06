@@ -3,7 +3,10 @@
 import numpy as np
 
 from .._grid_semantics import is_uniform_grid, node_bin_edges_and_widths
+from .._native_cpu import load_native_cpu
 from ..materials.attenuation import _mu_total_inv_ang
+
+_FWHM_PER_SIGMA = 2.0 * np.sqrt(2.0 * np.log(2.0))
 
 
 def detector_efficiency(E_eV, polymer_nm=300.0, al_nm=40.0, grid_open=0.78):
@@ -58,19 +61,60 @@ def detector_efficiency(E_eV, polymer_nm=300.0, al_nm=40.0, grid_open=0.78):
     return grid_open * np.exp(-mu_poly * polymer_nm * 10.0 - mu_al * al_nm * 10.0)
 
 
-def _gaussian_outside_mass(E, values, sigma_eV):
-    """Gaussian-blurred source mass below and above the grid's cell edges."""
+def _gaussian_window_probabilities(E, edges, sigma_eV):
     from scipy.special import ndtr
 
+    below = ndtr((edges[0] - E) / sigma_eV)
+    above = ndtr((E - edges[-1]) / sigma_eV)
+    return below, above
+
+
+def _gaussian_outside_mass(E, values, sigma_eV):
+    """Gaussian-blurred source mass below and above the grid's cell edges."""
     edges, widths = node_bin_edges_and_widths(E)
     source_mass = values * widths
-    below_probability = ndtr((edges[0] - E) / sigma_eV)
-    above_probability = ndtr((E - edges[-1]) / sigma_eV)
+    below_probability, above_probability = _gaussian_window_probabilities(E, edges, sigma_eV)
     below = np.sum(source_mass * below_probability, axis=-1)
     above = np.sum(source_mass * above_probability, axis=-1)
     if values.ndim == 1:
         return float(below), float(above)
     return below, above
+
+
+def _graded_response_kernel(E, widths, sigma_eV):
+    # Each source density contributes in proportion to its own cell width.
+    kernel = np.exp(-0.5 * ((E[:, None] - E[None, :]) / sigma_eV) ** 2)
+    kernel *= widths[None, :] / (sigma_eV * np.sqrt(2.0 * np.pi))
+    return kernel
+
+
+def _ferrite_convolve_graded(E_grid_eV, spec, fwhm_eV, *, return_outside=False):
+    """Require the private Ferrite kernel for a graded-grid CPU comparison."""
+    energy = np.asarray(E_grid_eV, dtype=float)
+    edges, widths = node_bin_edges_and_widths(energy)
+    if is_uniform_grid(energy):
+        raise ValueError("Ferrite graded response requires a nonuniform grid")
+    values = np.asarray(spec, dtype=float)
+    if values.ndim == 0 or values.shape[-1] != energy.size:
+        raise ValueError("spectrum last axis must match the energy grid")
+    sigma = fwhm_eV / _FWHM_PER_SIGMA
+    native = load_native_cpu(force=True)
+    kernel_fn = getattr(native, "detector_graded_kernel", None)
+    mass_fn = getattr(native, "detector_graded_outside_mass", None)
+    if kernel_fn is None or mass_fn is None:
+        raise RuntimeError("Graded response requires a pyrite-ferrite wheel with graded kernels.")
+
+    energy = np.require(energy, requirements=["C", "A"])
+    flattened = values.reshape(-1, energy.size)
+    kernel = kernel_fn(energy, widths, sigma)
+    blurred = (flattened @ kernel.T).reshape(values.shape)
+    if not return_outside:
+        return blurred
+    below, above = _gaussian_window_probabilities(energy, edges, sigma)
+    low, high = mass_fn(np.require(flattened, requirements=["C", "A"]), widths, below, above)
+    if values.ndim == 1:
+        return blurred, (float(low[0]), float(high[0]))
+    return blurred, (low.reshape(values.shape[:-1]), high.reshape(values.shape[:-1]))
 
 
 def convolve_detector(E_grid_eV, spec, fwhm_eV, *, return_outside=False):
@@ -112,7 +156,7 @@ def convolve_detector(E_grid_eV, spec, fwhm_eV, *, return_outside=False):
     """
     E = np.asarray(E_grid_eV, dtype=float)
     values = np.asarray(spec, dtype=float)
-    sigma_eV = fwhm_eV / (2.0 * np.sqrt(2.0 * np.log(2.0)))
+    sigma_eV = fwhm_eV / _FWHM_PER_SIGMA
     if is_uniform_grid(E):
         from scipy.ndimage import gaussian_filter1d
 
@@ -120,12 +164,8 @@ def convolve_detector(E_grid_eV, spec, fwhm_eV, *, return_outside=False):
         sigma_bins = sigma_eV / dE
         blurred = gaussian_filter1d(values, sigma_bins, mode="constant", cval=0.0)
     else:
-        # Direct quadrature in physical energy: kernel[i, j] is the Gaussian
-        # response at E[i] to a unit-density source at E[j], weighted by E[j]'s
-        # own local width so density * width is the per-node mass being blurred.
         _, widths = node_bin_edges_and_widths(E)
-        kernel = np.exp(-0.5 * ((E[:, None] - E[None, :]) / sigma_eV) ** 2)
-        kernel *= widths[None, :] / (sigma_eV * np.sqrt(2.0 * np.pi))
+        kernel = _graded_response_kernel(E, widths, sigma_eV)
         flattened = values.reshape(-1, E.size)
         blurred = (flattened @ kernel.T).reshape(values.shape)
     if return_outside:
