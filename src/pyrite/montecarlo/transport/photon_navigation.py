@@ -1,8 +1,7 @@
-"""Host first-collision reference for the optional photon tracker (#341).
+"""Host first-collision navigation for the optional photon tracker (#341).
 
-This module is not called by production transport. It consumes explicit draws;
-it owns no RNG, scattering kinematics, descendant queue, or detector scoring.
-Coordinates are in the sample frame, matching the analytic stack geometry.
+The CPU photon history queue supplies explicit draws. Clipping and collision
+selection use sample-frame coordinates, matching the analytic stack geometry.
 """
 
 from collections.abc import Sequence
@@ -10,6 +9,8 @@ from dataclasses import dataclass
 
 import numpy as np
 
+from ..._native_cpu import load_native_cpu
+from ..._util.env import env_value
 from ...materials.photon_cross_sections import (
     EPDL_E_MAX_EV,
     EPDL_E_MIN_EV,
@@ -19,6 +20,36 @@ from ...materials.photon_cross_sections import (
 from ..geometry import validate_transverse_dimensions
 
 PHOTON_CHANNEL_ORDER = tuple(PHOTON_CHANNELS)
+
+
+def _load_photon_navigation_cpu():
+    if env_value("PYRITE_FERRITE_PHOTON_NAVIGATION") != "1":
+        return None
+    native = load_native_cpu(force=True)
+    if not all(
+        callable(getattr(native, name, None))
+        for name in ("photon_clip_axes", "photon_collision_distances")
+    ):
+        raise RuntimeError("The pyrite-ferrite wheel needs the photon navigation kernels.")
+    return native
+
+
+def _packed_f64(array):
+    return np.require(array, dtype=np.float64, requirements=("C", "A"))
+
+
+def _host_clip_axes(origins, directions, bounds, k, *, xp=np):
+    native = _load_photon_navigation_cpu()
+    # Keep NumPy promotion for extended-precision layer faces.
+    if native is None or any(
+        np.result_type(origins, lower, upper) != np.dtype(float) for _, lower, upper in bounds
+    ):
+        return _clip_axes(origins, directions, bounds, k, xp=xp)
+    packed_bounds = [
+        (axis, _packed_f64(np.atleast_1d(lower)), _packed_f64(np.atleast_1d(upper)))
+        for axis, lower, upper in bounds
+    ]
+    return native.photon_clip_axes(_packed_f64(origins), _packed_f64(directions), packed_bounds, k)
 
 
 def _validate_layers(layers: Sequence) -> None:
@@ -66,18 +97,9 @@ def ray_layer_intervals(
     origins, directions = _validate_rays(origins, directions)
     _validate_layers(layers)
     width_ang, height_ang = validate_transverse_dimensions(width_ang, height_ang, unit="Ang")
-    return _layer_intervals(origins, directions, layers, width_ang, height_ang)
-
-
-def _layer_intervals(origins, directions, layers, width_ang, height_ang, *, xp=np):
-    """Clip validated rays/layers on the selected array backend."""
-    bounds = [
-        (2, xp.asarray([layer[0] for layer in layers]), xp.asarray([layer[1] for layer in layers]))
-    ]
-    if width_ang is not None:
-        assert height_ang is not None  # validated as a pair above
-        bounds.extend([(0, -width_ang / 2, width_ang / 2), (1, -height_ang / 2, height_ang / 2)])
-    return _clip_axes(origins, directions, bounds, len(layers), xp=xp)
+    return _layer_intervals(
+        origins, directions, layers, width_ang, height_ang, clip=_host_clip_axes
+    )
 
 
 def _clip_axes(origins, directions, bounds, k: int, *, xp=np):
@@ -98,6 +120,17 @@ def _clip_axes(origins, directions, bounds, k: int, *, xp=np):
         start, end = xp.maximum(start, near), xp.minimum(end, far)
     hit = end > start
     return xp.where(hit, start, 0.0), xp.where(hit, end, 0.0)
+
+
+def _layer_intervals(origins, directions, layers, width_ang, height_ang, *, xp=np, clip=_clip_axes):
+    """Clip validated rays/layers on the selected array backend."""
+    bounds = [
+        (2, xp.asarray([layer[0] for layer in layers]), xp.asarray([layer[1] for layer in layers]))
+    ]
+    if width_ang is not None:
+        assert height_ang is not None  # validated as a pair above
+        bounds.extend([(0, -width_ang / 2, width_ang / 2), (1, -height_ang / 2, height_ang / 2)])
+    return clip(origins, directions, bounds, len(layers), xp=xp)
 
 
 @dataclass(frozen=True, slots=True)
@@ -140,10 +173,10 @@ def ray_box_intervals(origins, directions, boxes: Sequence[PhotonBox]):
     path length. Validation: photon-scene-navigation
     """
     origins, directions = _validate_rays(origins, directions)
-    return _box_intervals(origins, directions, boxes)
+    return _box_intervals(origins, directions, boxes, clip=_host_clip_axes)
 
 
-def _box_intervals(origins, directions, boxes, *, xp=np):
+def _box_intervals(origins, directions, boxes, *, xp=np, clip=_clip_axes):
     """Clip validated rays/boxes on the selected array backend."""
     start = xp.zeros((origins.shape[0], len(boxes)))
     end = xp.zeros_like(start)
@@ -153,7 +186,7 @@ def _box_intervals(origins, directions, boxes, *, xp=np):
         local_o = (origins - xp.asarray(box.center_ang, dtype=float)) @ axes.T
         local_d = directions @ axes.T
         bounds = [(axis, -half[axis], half[axis]) for axis in range(3)]
-        lo, hi = _clip_axes(local_o, local_d, bounds, 1, xp=xp)
+        lo, hi = clip(local_o, local_d, bounds, 1, xp=xp)
         start[:, j], end[:, j] = lo[:, 0], hi[:, 0]
     return start, end
 
@@ -172,6 +205,14 @@ def _coefficients(composition, energies):
 
 def _collision_distances(start, end, mu, optical_depth, *, xp=np):
     """Invert accumulated depth along positive material intervals."""
+    if xp is np:
+        native = _load_photon_navigation_cpu()
+        if native is not None and all(
+            array.dtype == np.dtype(float) for array in (start, end, mu, optical_depth)
+        ):
+            return native.photon_collision_distances(
+                *map(_packed_f64, (start, end, mu, optical_depth))
+            )
     with np.errstate(invalid="ignore"):
         depths = xp.where((end > start) & (mu > 0.0), mu * (end - start), 0.0)
     order = xp.argsort(start, axis=1, kind="stable")

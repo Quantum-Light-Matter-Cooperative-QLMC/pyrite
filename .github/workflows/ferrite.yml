@@ -70,6 +70,16 @@ jobs:
           cargo clippy --manifest-path native/ferrite/Cargo.toml --workspace --locked --all-targets -- -D warnings
           cargo test --manifest-path native/ferrite/Cargo.toml --workspace --release --locked
 
+      - name: Fetch the pinned EPDL attenuation table
+        run: pixi run --locked -e "$FERRITE_TEST_ENV" pyrite tables fetch epdl
+
+      - name: Test photon navigation without the optional wheel
+        run: |
+          pixi run --locked -e "$FERRITE_TEST_ENV" python -c 'from importlib.util import find_spec; assert find_spec("_pyrite_ferrite") is None'
+          pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/montecarlo/transport/test_photon_navigation.py \
+            tests/montecarlo/transport/test_ferrite_photon_navigation.py
+
       - name: Build and install the optional wheel
         run: |
           wheel_dir="$RUNNER_TEMP/ferrite-wheels"
@@ -91,6 +101,15 @@ jobs:
           PYTHONPATH="$PYRITE_TEST_FERRITE_DEBYE_SITE" \
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/materials/test_ferrite_debye.py tests/materials/test_channeling_thermal.py
+
+      - name: Require installed Ferrite reflection geometry parity
+        env:
+          PYRITE_TEST_FERRITE_REFLECTION_SITE: ${{ runner.temp }}/ferrite-site
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+        run: |
+          pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/materials/test_crystal_lattice.py tests/materials/test_crystallography.py \
+            tests/materials/test_ferrite_reflection_geometry.py
 
       - name: Require the installed native extension
         run: |
@@ -134,6 +153,13 @@ jobs:
           PYTHONPATH="$PYRITE_TEST_FERRITE_DETECTOR_GAUSSIAN_SITE" \
             pixi run --locked -e "$FERRITE_TEST_ENV" test tests/detectors/test_ferrite_detector_gaussian.py
 
+      - name: Test installed Ferrite graded-grid detector response parity
+        env:
+          PYRITE_TEST_FERRITE_DETECTOR_GRADED_SITE: ${{ runner.temp }}/ferrite-site
+        run: |
+          PYTHONPATH="$PYRITE_TEST_FERRITE_DETECTOR_GRADED_SITE" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test tests/detectors/test_ferrite_detector_graded.py
+
       - name: Test installed Ferrite tabulated detector parity
         env:
           PYRITE_TEST_FERRITE_TABULATED_SITE: ${{ runner.temp }}/ferrite-site
@@ -141,8 +167,15 @@ jobs:
           PYTHONPATH="$PYRITE_TEST_FERRITE_TABULATED_SITE" \
             pixi run --locked -e "$FERRITE_TEST_ENV" test tests/detectors/test_ferrite_tabulated_efficiency.py
 
-      - name: Fetch the pinned EPDL attenuation table
-        run: pixi run --locked -e "$FERRITE_TEST_ENV" pyrite tables fetch epdl
+      - name: Require native photon navigation parity
+        env:
+          PYRITE_FERRITE_PHOTON_NAVIGATION: "1"
+          PYRITE_TEST_FERRITE_PHOTON_NAVIGATION_SITE: ${{ runner.temp }}/ferrite-site
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+        run: |
+          pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/montecarlo/transport/test_photon_navigation.py \
+            tests/montecarlo/transport/test_ferrite_photon_navigation.py
 
       - name: Test prism exit parity against compiled Numba
         env:
@@ -151,6 +184,15 @@ jobs:
           PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/transport/test_ferrite_prism_exit.py
+
+      - name: Test installed Ferrite groove events against compiled Numba
+        env:
+          PYRITE_TEST_FERRITE_GROOVE_SITE: ${{ runner.temp }}/ferrite-site
+          NUMBA_DISABLE_JIT: '0'
+        run: |
+          PYTHONPATH="$PYRITE_TEST_FERRITE_GROOVE_SITE" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/montecarlo/transport/test_ferrite_groove.py
 
       - name: Test installed Ferrite CXR line-recoil parity
         env:
@@ -183,6 +225,13 @@ jobs:
             tests/montecarlo/collisions/test_ferrite_elsepa.py \
             tests/montecarlo/collisions/test_ferrite_stopping_straggling.py \
             tests/montecarlo/transport/test_ferrite_rng.py
+
+      - name: Test installed Ferrite mixed-elastic rates and hinge moments
+        env:
+          PYRITE_TEST_FERRITE_MIXED_SITE: ${{ runner.temp }}/ferrite-site
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+          NUMBA_DISABLE_JIT: "0"
+        run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/collisions/test_ferrite_mixed_elastic.py
 
       - name: Require native CXR row-window parity
         env:

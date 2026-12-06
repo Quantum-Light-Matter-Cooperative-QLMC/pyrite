@@ -9,15 +9,20 @@ mod si_sensor;
 use pyo3::prelude::*;
 mod arrays;
 mod attenuation;
+mod crystal;
 mod cutoff_bound;
 mod detector_gaussian;
+mod detector_graded;
 mod elsepa;
 mod formation;
+mod groove;
 mod lattice_share;
 mod line_interp;
 mod line_recoil;
+mod mixed_elastic;
 mod peak_kernel;
 mod peaks;
+mod photon_navigation;
 mod rng;
 mod segment_transmission;
 mod tabulated_efficiency;
@@ -40,6 +45,14 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
         detector_gaussian::detector_gaussian_filter,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(
+        detector_graded::detector_graded_kernel,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        detector_graded::detector_graded_outside_mass,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(attenuation::materials_stack_tau, module)?)?;
     module.add_function(wrap_pyfunction!(si_sensor::si_poisson_expected, module)?)?;
     module.add_function(wrap_pyfunction!(line_interp::line_bracket, module)?)?;
@@ -54,7 +67,13 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     peaks::register(module)?;
+    photon_navigation::register(module)?;
     cutoff_bound::register(module)?;
+    crystal::register(module)?;
+    module.add_function(wrap_pyfunction!(
+        mixed_elastic::mixed_elastic_batch,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(
         continuum_grid::continuum_geometric_nodes,
         module
@@ -66,6 +85,11 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(elsepa::elsepa_rate_batch, module)?)?;
     module.add_function(wrap_pyfunction!(elsepa::elsepa_cosine_batch, module)?)?;
     module.add_function(wrap_pyfunction!(prism_exit::first_prism_exit, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        groove::groove_first_surface_batch,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(groove::groove_reentry_batch, module)?)?;
     module.add_function(wrap_pyfunction!(transport::stopping_sbethe_packed, module)?)?;
     module.add_function(wrap_pyfunction!(
         transport::stopping_spliced_packed,
