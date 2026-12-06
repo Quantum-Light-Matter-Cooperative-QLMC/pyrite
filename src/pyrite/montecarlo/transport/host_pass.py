@@ -422,7 +422,7 @@ def _checked_core(p, launch, electron_start):
         )
     if transport_core == "lockstep" and effective_schedule(p.per_electron_config) == "auto":
         resolve_schedule(
-            p.per_electron_config, p.Ne, cuda=False, lut=False, launched=False, gdf=False
+            p.per_electron_config, p.Ne, cuda=False, lut=False, external_launch=False, gdf=False
         )
     validate_transport_precision(p.transport_precision)
     if p.transport_precision == "mixed" and transport_core != "cuda":
@@ -813,13 +813,18 @@ def _run_per_electron(t, *, lut):
         c.E_cut,
     )
     rows = tuple(b[name] for name in _ROW_FIELDS)
+    secondary = p._secondary
     options = {
         "config": resolve_schedule(
             p.per_electron_config,
             p.Ne,
             cuda=c.transport_core == "cuda",
             lut=lut,
-            launched=p._secondary is not None,
+            external_launch=(
+                secondary is not None
+                and secondary.launch is not None
+                and not secondary.cascade_daughter
+            ),
             gdf=p.gdf_source is not None,
         ),
         "keep_on_device": p.keep_segments_on_device,

@@ -233,15 +233,14 @@ def effective_schedule(config):
     return "full-history" if config.continuation is None else "continuation"
 
 
-def _auto_fallback_reason(*, cuda, lut, launched, gdf):
+def _auto_fallback_reason(*, cuda, lut, external_launch, gdf):
     """Why ``auto`` keeps full-history for this pass, or None to continue."""
     if not cuda:
         return "the transport core is not 'cuda'"
     if lut:
         return "the CUDA transport LUT core has no continuation"
-    if launched:
-        # Cascade generations are covered (#797); the channeling handoff is not.
-        return "launched passes (cascade generations, channeling handoff) stay full-history"
+    if external_launch:
+        return "external launches (including channeling handoffs) stay full-history"
     if gdf:
         return "GDF beams have no continuation regression"
     return None

@@ -267,7 +267,7 @@ def _shell(config, *, secondaries=False, straggling=False, radiative=False, **kw
     if not shell_configuration._default_path().is_file():
         pytest.skip("pinned SBETHE reference data have not been fetched")
     if secondaries:
-        kw["secondary_threshold_eV"] = 10_000.0
+        kw.setdefault("secondary_threshold_eV", 10_000.0)
     if radiative:
         kw |= {
             "radiative_model": "bremslib-soft-hard",
@@ -322,6 +322,26 @@ def test_shell_rows_match_full_history(mode, rows_per_round, active, staging):
     if not mode.get("secondaries"):
         # Cascade output appends secondary histories; the row contract is per pass.
         check_segment_event_contract(result)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("precision", ["fp64", "mixed"])
+def test_cascade_auto_continues_every_generation(precision):
+    mode = dict(
+        secondaries=True, secondary_threshold_eV=1000.0, Ne=64, transport_precision=precision
+    )
+    continuation_module.pop_continuation_stats()
+    reference = _shell(replace(REFERENCE, schedule="full-history"), **mode)
+    assert not continuation_module.pop_continuation_stats()
+    generations = reference["secondaries"]["n_generations"]
+    assert generations > 1
+    for schedule in ("continuation", "auto"):
+        result = _shell(replace(REFERENCE, schedule=schedule), **mode)
+        _assert_identical(reference, result)
+        assert (
+            continuation_module.pop_continuation_stats().get("continuation_passes", 0)
+            == generations
+        )
 
 
 def test_shell_refill_order_and_small_population(monkeypatch):
