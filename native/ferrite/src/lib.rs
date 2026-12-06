@@ -27,6 +27,7 @@ mod line_interp;
 mod line_recoil;
 mod mixed_elastic;
 mod moment_lookup;
+mod node_window;
 mod peak_kernel;
 mod peaks;
 mod photon;
@@ -79,6 +80,10 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(bin_mean::spectrum_near_far_bins, module)?)?;
     module.add_function(wrap_pyfunction!(
         window_plan::spectrum_host_window_plan,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        node_window::spectrum_sincsq_window_reduce,
         module
     )?)?;
     peaks::register(module)?;

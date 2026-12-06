@@ -442,15 +442,21 @@ def _windowed_rows(rows, weights, mode):
         return _rows(E_BAND, 100.0, *rows, weights)[1]
 
 
-def test_reproducible_window_reducer_is_the_strict_kernel():
-    """``reproducible`` dispatches the strict (no fastmath) kernel (#1469, #1446)."""
+def test_default_node_window_does_not_load_ferrite(monkeypatch):
+    """Dispatch the strict default and keep fast math on its existing kernel."""
     from pyrite._math_mode import math_mode_scope
-    from pyrite.montecarlo.spectrum.cxr import _node_window
+    from pyrite.montecarlo.spectrum.cxr import _node_window as window
 
+    def fail_load(*, force):
+        pytest.fail(f"Unexpected Ferrite load with {force=}")
+
+    monkeypatch.delenv("PYRITE_FERRITE_NODE_WINDOW", raising=False)
+    monkeypatch.setattr(window, "load_native_cpu", fail_load)
     with math_mode_scope("reproducible"):
-        assert _node_window._window_reducer() is _node_window._sincsq_window_reduce
+        assert window._window_reducer() is window._sincsq_window_reduce
+    monkeypatch.setenv("PYRITE_FERRITE_NODE_WINDOW", "1")
     with math_mode_scope("fast"):
-        assert _node_window._window_reducer() is not _node_window._sincsq_window_reduce
+        assert window._window_reducer() is window._sincsq_window_reduce_fast.for_mode("fast")
 
 
 def _target_fuses_multiply_add():
@@ -513,3 +519,59 @@ def test_reproducible_window_reducer_matches_libm_sinc2():
     ref = (w[0][:, None] * (np.sin(y) / y) ** 2).sum(0)
     got = out.sum((0, 1))
     assert np.max(np.abs(got - ref)) <= 1e-14 * np.max(ref)
+
+
+@pytest.mark.skipif(
+    os.environ.get("PYRITE_FERRITE_NODE_WINDOW") != "1",
+    reason="requires the compiled Ferrite qualification wheel",
+)
+def test_forced_node_window_reducer_parity():
+    import numba
+
+    from pyrite._math_mode import math_mode_scope
+    from pyrite._native_cpu import load_native_cpu
+    from pyrite.montecarlo.spectrum.cxr import _node_window as window
+
+    assert not numba.config.DISABLE_JIT
+    native = load_native_cpu(force=True)
+    assert native is not None
+    with math_mode_scope("reproducible"):
+        reducer = window._window_reducer()
+    assert reducer is native.spectrum_sincsq_window_reduce
+
+    # Adapted from Ferrite's archive _sincsq_hand_case. Keep every row in its
+    # own chunk to compare untouched locations and tail corrections separately.
+    grid = 7900.0 + np.arange(24)
+    center = np.array([7902.0, 7905.0, 7910.0, 7900.0, 7915.0, 7923.0, 7870.0, 7905.0])
+    center[-1] = np.nextafter(center[-1], np.inf)
+    width = np.array([1.0, 5e4, 3.0, 5e4, 2.0, 1.0, 3.0, 2.0])
+    node = np.array([2, 5, 10, 0, 3, 23, -30, 5], dtype=np.int64)
+    lo = np.array([0, 3, 0, 0, 5, 18, 0, 5], dtype=np.int64)
+    hi = np.array([4, 7, 23, -1, 4, 23, 3, 5], dtype=np.int64)
+    mode = np.array([0, 0, 1, 0, 2, 0, 1, 0], dtype=np.int64)
+    rng = np.random.default_rng(703)
+    weights = rng.uniform(-1.0, 1.0, (2, center.size))
+    moments = rng.uniform(-1.0, 1.0, (3, center.size))
+    bounds = np.arange(center.size + 1, dtype=np.int64)
+    initial = rng.uniform(-1.0, 1.0, (center.size, 2, grid.size))
+    args = center, width, weights, grid, node, lo, hi, mode, moments, 1.0, bounds
+    expected, actual = initial.copy(), initial.copy()
+    window._sincsq_window_reduce(*args, expected)
+    reducer(*args, actual)
+
+    # Fixed accumulation order and the same strict arithmetic. Allow libm
+    # sine variation and cancellation near zeros at a few FP64 rounding units.
+    np.testing.assert_allclose(actual, expected, rtol=0, atol=8 * np.finfo(float).eps)
+    np.testing.assert_array_equal(actual[[3, 4]], initial[[3, 4]], strict=True)
+    np.testing.assert_array_equal(actual[-1, :, :5], initial[-1, :, :5], strict=True)
+    np.testing.assert_array_equal(actual[-1, :, 6:], initial[-1, :, 6:], strict=True)
+    for case in (np.array([0], dtype=np.int64), np.array([], dtype=np.int64)):
+        reducer(*args[:-1], case, actual[:0])
+
+    bad_hi = hi.copy()
+    bad_hi[-1] = grid.size
+    invalid = (*args[:6], bad_hi, *args[7:])
+    before = actual.copy()
+    with pytest.raises(ValueError, match="lies outside E_grid"):
+        reducer(*invalid, actual)
+    np.testing.assert_array_equal(actual, before, strict=True)

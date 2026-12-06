@@ -73,12 +73,13 @@ jobs:
       - name: Fetch the pinned EPDL attenuation table
         run: pixi run --locked -e "$FERRITE_TEST_ENV" pyrite tables fetch epdl
 
-      - name: Test photon navigation and dielectric moments without the optional wheel
+      - name: Test focused fallback paths without the optional wheel
         run: |
           pixi run --locked -e "$FERRITE_TEST_ENV" python -c 'from importlib.util import find_spec; assert find_spec("_pyrite_ferrite") is None'
           pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/cascades/test_dielectric_radiative.py \
             tests/montecarlo/cascades/test_ferrite_dielectric_cells.py \
+            tests/montecarlo/spectrum/test_node_support_window.py \
             tests/montecarlo/transport/test_photon_navigation.py \
             tests/montecarlo/transport/test_ferrite_photon_navigation.py
 
@@ -290,6 +291,14 @@ jobs:
           PYTHONPATH: ${{ runner.temp }}/ferrite-site
           NUMBA_DISABLE_JIT: "0"
         run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/collisions/test_ferrite_mixed_elastic.py
+
+      - name: Require native CXR node-window reduction parity
+        env:
+          PYRITE_FERRITE_NODE_WINDOW: '1'
+          NUMBA_DISABLE_JIT: '0'
+          NUMBA_NUM_THREADS: '1'
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+        run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/spectrum/test_node_support_window.py
 
       - name: Require native CXR row-window parity
         env:

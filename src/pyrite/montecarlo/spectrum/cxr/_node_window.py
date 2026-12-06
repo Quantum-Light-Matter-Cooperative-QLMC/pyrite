@@ -38,6 +38,8 @@ import numpy as np
 from numba import njit, prange
 
 from ...._math_mode import active_math_mode, mode_njit
+from ...._native_cpu import load_native_cpu
+from ...._util.env import env_value
 from ....materials.crystal import HBARC_EV_ANG
 from ._vector_sin import VECTOR_SIN_LIMIT, sinc2_fast
 
@@ -547,6 +549,12 @@ def _window_reducer():
     """
     if active_math_mode() == "fast":
         return _sincsq_window_reduce_fast.for_mode("fast")
+    if env_value("PYRITE_FERRITE_NODE_WINDOW") == "1":
+        native = load_native_cpu(force=True)
+        reducer = getattr(native, "spectrum_sincsq_window_reduce", None)
+        if not callable(reducer):
+            raise RuntimeError("The pyrite-ferrite wheel lacks the CXR node-window reducer.")
+        return reducer
     return _sincsq_window_reduce
 
 
