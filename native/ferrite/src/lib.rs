@@ -15,22 +15,27 @@ mod crystal;
 mod cutoff_bound;
 mod detector_gaussian;
 mod detector_graded;
+mod dielectric_radiative;
 mod elsepa;
 mod formation;
 mod fourier_node_sums;
 mod grid_diagnostics;
 mod groove;
+mod grouped_formation;
 mod lattice_share;
+mod laue_modes;
 mod line_interp;
 mod line_recoil;
 mod mixed_elastic;
 mod moment_lookup;
+mod node_window;
 mod peak_kernel;
 mod peaks;
 mod photon;
 mod photon_navigation;
 mod polarization;
 mod population_tail;
+mod reduced_energy;
 mod rng;
 mod segment_transmission;
 mod tabulated_efficiency;
@@ -49,6 +54,10 @@ fn abi_version() -> u32 {
 #[pymodule(gil_used = true)]
 fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(abi_version, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        laue_modes::spectrum_host_laue_modes,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(brem_cpu_fused::brem_accumulate, module)?)?;
     module.add_function(wrap_pyfunction!(
         detector_gaussian::detector_gaussian_filter,
@@ -79,6 +88,10 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
         window_plan::spectrum_host_window_plan,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(
+        node_window::spectrum_sincsq_window_reduce,
+        module
+    )?)?;
     peaks::register(module)?;
     photon_navigation::register(module)?;
     module.add_function(wrap_pyfunction!(
@@ -91,7 +104,15 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     photon::register(module)?;
     compton_profiles::register(module)?;
+    module.add_function(wrap_pyfunction!(
+        reduced_energy::bremslib_sub_nodes,
+        module
+    )?)?;
     cutoff_bound::register(module)?;
+    module.add_function(wrap_pyfunction!(
+        dielectric_radiative::dielectric_cell_moments_batch,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(
         moment_lookup::radiative_table_moments_batch,
         module
@@ -103,6 +124,10 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(
         continuum_grid::continuum_geometric_nodes,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        grouped_formation::spectrum_grouped_formation_reduce,
         module
     )?)?;
     continuum_refinement::register(module)?;

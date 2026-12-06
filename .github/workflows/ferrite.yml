@@ -70,15 +70,29 @@ jobs:
           cargo clippy --manifest-path native/ferrite/Cargo.toml --workspace --locked --all-targets -- -D warnings
           cargo test --manifest-path native/ferrite/Cargo.toml --workspace --release --locked
 
-      - name: Fetch the pinned EPDL attenuation table
-        run: pixi run --locked -e "$FERRITE_TEST_ENV" pyrite tables fetch epdl
+      - uses: ./.github/actions/fetch-tables
+        with:
+          environment: ${{ matrix.environment }}
 
-      - name: Test photon navigation without the optional wheel
+      - name: Test focused fallback paths without the optional wheel
         run: |
           pixi run --locked -e "$FERRITE_TEST_ENV" python -c 'from importlib.util import find_spec; assert find_spec("_pyrite_ferrite") is None'
           pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/montecarlo/cascades/test_dielectric_radiative.py \
+            tests/montecarlo/cascades/test_ferrite_dielectric_cells.py \
+            tests/montecarlo/spectrum/test_node_support_window.py \
             tests/montecarlo/transport/test_photon_navigation.py \
-            tests/montecarlo/transport/test_ferrite_photon_navigation.py
+            tests/montecarlo/transport/test_ferrite_photon_navigation.py \
+            tests/montecarlo/brem/test_bremslib_reduced_energy.py \
+            tests/montecarlo/spectrum/test_diffracted_brem.py \
+            tests/montecarlo/spectrum/test_diffracted_characteristic.py
+
+      - name: Test grouped CXR formation without the optional wheel
+        env:
+          NUMBA_NUM_THREADS: '1'
+        run: |
+          pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/montecarlo/spectrum/test_grouped_formation_reduce.py
 
       - name: Build and install the optional wheel
         run: |
@@ -87,10 +101,6 @@ jobs:
           pixi run --locked -e "$FERRITE_TEST_ENV" python -m venv "$RUNNER_TEMP/ferrite-installer"
           "$RUNNER_TEMP/ferrite-installer/bin/python" -m pip --isolated install \
             --no-deps --no-index --target "$RUNNER_TEMP/ferrite-site" "$wheel_dir"/*.whl
-
-      - uses: ./.github/actions/fetch-tables
-        with:
-          environment: ${{ matrix.environment }}
 
       - name: Test installed Ferrite segment transmission and CPU CXR scoring parity
         env:
@@ -104,6 +114,12 @@ jobs:
           PYTHONPATH: ${{ runner.temp }}/ferrite-site
           NUMBA_NUM_THREADS: '1'
         run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/brem/test_ferrite_brem_cpu_fused.py
+
+      - name: Require native CPU BremsLib spline parity
+        env:
+          PYRITE_REQUIRE_FERRITE_BREMSLIB_SPLINE: "1"
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+        run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/brem/test_bremslib_reduced_energy.py
 
       - name: Test installed Ferrite Debye parity
         env:
@@ -258,6 +274,13 @@ jobs:
           NUMBA_DISABLE_JIT: "0"
         run: pixi run --locked -e "$FERRITE_TEST_ENV" test --slow tests/montecarlo/cascades/test_ferrite_radiative_moment_lookup.py
 
+      - name: Test installed Ferrite dielectric cell moments against compiled Numba
+        env:
+          PYRITE_TEST_FERRITE_DIELECTRIC_SITE: ${{ runner.temp }}/ferrite-site
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+          NUMBA_DISABLE_JIT: "0"
+        run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/cascades/test_ferrite_dielectric_cells.py
+
       - name: Test CXR, RNG and transport kernel parity
         run: |
           PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
@@ -274,6 +297,14 @@ jobs:
           PYTHONPATH: ${{ runner.temp }}/ferrite-site
           NUMBA_DISABLE_JIT: "0"
         run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/collisions/test_ferrite_mixed_elastic.py
+
+      - name: Require native CXR node-window reduction parity
+        env:
+          PYRITE_FERRITE_NODE_WINDOW: '1'
+          NUMBA_DISABLE_JIT: '0'
+          NUMBA_NUM_THREADS: '1'
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+        run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/spectrum/test_node_support_window.py
 
       - name: Require native CXR row-window parity
         env:
@@ -296,6 +327,15 @@ jobs:
           PYTHONPATH="$RUNNER_TEMP/ferrite-site" PYRITE_TEST_FERRITE_BIN_MEAN=1 NUMBA_NUM_THREADS=1 \
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/spectrum/test_native_cxr_bin_mean_parity.py
+
+      - name: Test forced native CXR grouped formation parity
+        env:
+          PYRITE_FERRITE_GROUPED_FORMATION: '1'
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+          NUMBA_NUM_THREADS: '1'
+        run: |
+          pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/montecarlo/spectrum/test_grouped_formation_reduce.py
 
       - name: Test deterministic replay through the Linux shell cascade
         if: runner.os == 'Linux'
@@ -349,6 +389,17 @@ jobs:
           pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/spectrum/test_ferrite_fourier_node_sums.py \
             tests/montecarlo/spectrum/test_fourier_host.py
+
+      - name: Test forced native Laue modes
+        env:
+          PYRITE_FERRITE_LAUE_MODES: '1'
+          PYRITE_MC_BACKEND: cpu
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+          OPENBLAS_NUM_THREADS: '1'
+        run: |
+          pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/montecarlo/spectrum/test_diffracted_brem.py \
+            tests/montecarlo/spectrum/test_diffracted_characteristic.py
 
       - name: Compare whole Cu 30 keV cases
         if: inputs.qualify_cxr

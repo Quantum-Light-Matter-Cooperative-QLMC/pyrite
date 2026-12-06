@@ -56,7 +56,9 @@ from __future__ import annotations
 
 import numpy as np
 
-from ..._backend import _to_cpu, xp
+from ..._backend import BACKEND, _to_cpu, xp
+from ..._native_cpu import load_native_cpu
+from ..._util.env import env_value
 
 #: Native two-beam Laue model marker: DBR in the line spectra (#1166) and the
 #: Kossel term of the characteristic spectrum (v2, #1176).
@@ -84,8 +86,34 @@ def laue_mode_intensities(energy_eV, n_hat, g, s_hat, chi_g_abs, chi_0, depth_an
 
     Validation: diffracted-bremsstrahlung, diffracted-characteristic-radiation
     """
+    return _laue_modes(energy_eV, n_hat, g, s_hat, chi_g_abs, chi_0, depth_ang, cross=cross)
+
+
+def _laue_modes(
+    energy_eV, n_hat, g, s_hat, chi_g_abs, chi_0, depth_ang, *, cross=False, diffracted_only=False
+):
     E = np.atleast_1d(np.asarray(energy_eV, dtype=float))
     u = np.atleast_1d(np.asarray(depth_ang, dtype=float))
+    terms = _laue_mode_terms(E, n_hat, g, s_hat, chi_g_abs, chi_0)
+    if BACKEND.name == "cpu" and env_value("PYRITE_FERRITE_LAUE_MODES") == "1":
+        native = load_native_cpu(force=True)
+        kernel = getattr(native, "spectrum_host_laue_modes", None)
+        if not callable(kernel):
+            raise RuntimeError("PYRITE_FERRITE_LAUE_MODES=1 requires a wheel with Laue modes.")
+        terms = tuple(terms)
+        if u.ndim == 1 and all(term.shape == E.shape for pol in terms for term in pol):
+            packed = np.stack([np.column_stack(pol) for pol in terms]).astype(
+                np.complex128, copy=False
+            )
+            result = kernel(
+                np.require(u, requirements=["C", "A"]), packed, not diffracted_only, cross
+            )
+            if result is not None:
+                return result if cross else result[:2]
+    return _numpy_laue_modes(E, u, terms, cross)
+
+
+def _laue_mode_terms(E, n_hat, g, s_hat, chi_g_abs, chi_0):
     n = np.asarray(n_hat, float)
     g = np.asarray(g, float)
     k = E / _HBARC_EV_ANG
@@ -98,9 +126,6 @@ def laue_mode_intensities(energy_eV, n_hat, g, s_hat, chi_g_abs, chi_0, depth_an
     es = np.cross(n, g)
     es /= np.linalg.norm(es)
     Qhat = Q / np.linalg.norm(Q, axis=1)[:, None]
-    T2 = np.zeros((u.size, E.size))
-    D2 = np.zeros((u.size, E.size))
-    X = np.zeros((u.size, E.size), dtype=complex)
     for e in (es, np.cross(es, n)):
         C = np.linalg.norm(e[None, :] - Qhat * (Qhat @ e)[:, None], axis=1)
         b2 = k**4 * chi_g_abs**2 * C**2 / (4.0 * Qs**2)
@@ -112,6 +137,14 @@ def laue_mode_intensities(energy_eV, n_hat, g, s_hat, chi_g_abs, chi_0, depth_an
         root = np.where(root.imag < 0.0, -root, root)
         lam2 = 0.5 * (kap0 + q + kaph) - root
         split = 2.0 * root  # lambda_1 - lambda_2
+        yield split, lam2, lam2 - q - kaph, np.sqrt(b2), C
+
+
+def _numpy_laue_modes(E, u, terms, cross):
+    T2 = np.zeros((u.size, E.size))
+    D2 = np.zeros((u.size, E.size))
+    X = np.zeros((u.size, E.size), dtype=complex)
+    for split, lam2, mode, coupling, C in terms:
         x = split[None, :] * u[:, None]
         ratio = np.where(
             np.abs(x) > 1e-6,
@@ -119,9 +152,9 @@ def laue_mode_intensities(energy_eV, n_hat, g, s_hat, chi_g_abs, chi_0, depth_an
             1j * u[:, None] * (1.0 + 0.5j * x),
         )
         phase = np.exp(1j * lam2[None, :] * u[:, None])
-        diffracted = np.sqrt(b2)[None, :] * phase * ratio
+        diffracted = coupling[None, :] * phase * ratio
         D2 += 0.5 * np.abs(diffracted) ** 2
-        transmitted = phase * ((lam2 - q - kaph)[None, :] * ratio + np.exp(1j * x))
+        transmitted = phase * (mode[None, :] * ratio + np.exp(1j * x))
         T2 += 0.5 * np.abs(transmitted) ** 2
         if cross:
             X += C[None, :] * np.conj(transmitted) * diffracted
@@ -133,7 +166,9 @@ def laue_diffracted_intensity(energy_eV, n_hat, g, s_hat, chi_g_abs, chi_0, dept
 
     Validation: diffracted-bremsstrahlung
     """
-    return laue_mode_intensities(energy_eV, n_hat, g, s_hat, chi_g_abs, chi_0, depth_ang)[1]
+    return _laue_modes(
+        energy_eV, n_hat, g, s_hat, chi_g_abs, chi_0, depth_ang, diffracted_only=True
+    )[1]
 
 
 def _segment_density(segments, energy_eV, direction, composition, *, model, tables, Ne, E_cut_keV):

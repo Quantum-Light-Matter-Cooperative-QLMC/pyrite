@@ -18,6 +18,8 @@ import numpy as np
 from numba import njit, prange
 
 from ...._backend import xp
+from ...._native_cpu import load_native_cpu
+from ...._util.env import env_value
 
 _PI = np.pi
 
@@ -195,13 +197,22 @@ def accumulate_grouped_formation(lines, d, g_phase, L_esc, coefs, starts, grids,
     grid64[2] = np.ascontiguousarray(np.reshape(grid64[2], (-1, E_grid.size)))
     if f64[2].shape[1] != grid64[2].shape[0] or f64[-1].shape[1] != grid64[2].shape[0]:
         raise ValueError("per-layer escape paths and delta-omega rows must agree")
-    acc = np.zeros(E_grid.size, dtype=np.float64)
-    _grouped_formation_reduce(
+    args = (
         *f64,
         np.ascontiguousarray(np.stack(coefs), dtype=np.complex128),
         np.ascontiguousarray(starts, dtype=np.int64),
         *grid64,
         float(FORMATION_SERIES_W2),
-        acc,
     )
+    if numpy_backend() and env_value("PYRITE_FERRITE_GROUPED_FORMATION") == "1":
+        native = load_native_cpu(force=True)
+        reduce = getattr(native, "spectrum_grouped_formation_reduce", None)
+        if not callable(reduce):
+            raise RuntimeError(
+                "Forced grouped formation requires a wheel with the grouped reducer."
+            )
+        acc, _ = reduce(*args)
+    else:
+        acc = np.zeros(E_grid.size, dtype=np.float64)
+        _grouped_formation_reduce(*args, acc)
     out += acc * weight

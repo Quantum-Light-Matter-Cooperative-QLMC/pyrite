@@ -53,6 +53,7 @@ from collections.abc import Mapping
 
 import numpy as np
 
+from ._native_cpu import load_native_cpu
 from ._physics_fallback import PhysicsFallbackWarning
 
 #: ``k/T1`` sub-nodes inserted between the library's 0 and 0.1 nodes.
@@ -74,7 +75,7 @@ _RATIO_COLUMNS = 10
 _RATIO_KNOT_COLUMNS = (0, 2, 4, 5, 7, 8, 9)
 
 
-def refine_reduced_energy(t1_MeV, reduced, sdcs, shape, born=None):
+def refine_reduced_energy(t1_MeV, reduced, sdcs, shape, born=None, *, _force_native=False):
     """Insert :data:`SMALL_REDUCED_ENERGY_NODES` at every library ``T1`` row.
 
     Parameters
@@ -105,9 +106,10 @@ def refine_reduced_energy(t1_MeV, reduced, sdcs, shape, born=None):
     inserted = np.asarray(SMALL_REDUCED_ENERGY_NODES, dtype=np.float64)
     w = inserted / reduced[0, 1]
     born = _repair_born(born)
+    sub_nodes = _native_sub_node_sdcs(_force_native)
     sdcs_sub = np.empty((sdcs.shape[0], inserted.size), dtype=np.float64)
     for row, t1 in enumerate(np.asarray(t1_MeV, dtype=np.float64)):
-        sdcs_sub[row] = _sub_node_sdcs(
+        sdcs_sub[row] = sub_nodes(
             float(t1), reduced[row], sdcs[row], _born_row(born, float(t1)), inserted
         )
     shape_sub = (1.0 - w)[:, None] * shape[:, :1] + w[:, None] * shape[:, 1:2]
@@ -195,6 +197,34 @@ def _sub_node_sdcs(t1_MeV, x, y, born, inserted):
 
     ends = fit(x[:2])
     return fit(inserted) + (1.0 - w) * (y[0] - ends[0]) + w * (y[1] - ends[1])
+
+
+def _native_sub_node_sdcs(force):
+    """Select the row evaluator for an uncached CPU qualification."""
+    if not force:
+        return _sub_node_sdcs
+    native = load_native_cpu(force=True)
+    kernel = getattr(native, "bremslib_sub_nodes", None)
+    if not callable(kernel):
+        raise RuntimeError("Native BremsLib qualification requires a wheel with spline kernels.")
+
+    def evaluate(t1_MeV, x, y, born, inserted):
+        if t1_MeV < SPLINE_T1_MIN_MEV:
+            return _sub_node_sdcs(t1_MeV, x, y, born, inserted)
+        born_samples = None
+        if born is not None:
+            from scipy.interpolate import make_interp_spline
+
+            spline = make_interp_spline(born[0], born[1], k=3)
+            born_samples = [spline(x[:_RATIO_COLUMNS]), spline(np.r_[x[:2], inserted])]
+        return kernel(
+            np.ascontiguousarray(x, dtype=np.float64),
+            np.ascontiguousarray(y, dtype=np.float64),
+            inserted,
+            born_samples,
+        )
+
+    return evaluate
 
 
 def _lsq_spline(x, y, knot_columns):

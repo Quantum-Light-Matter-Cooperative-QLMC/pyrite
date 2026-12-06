@@ -8,18 +8,25 @@ the program rather than re-derived from it.
 Validation: bremslib-electron-electron
 """
 
+import os
 import warnings
+from functools import partial
+from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from pyrite import _bremslib_reduced_energy as refinement
 from pyrite._bremslib_reduced_energy import (
     SMALL_REDUCED_ENERGY_NODES,
     _repair_born,
     refine_reduced_energy,
 )
-from pyrite._bremslib_table import top_reduced_energy
+from pyrite._bremslib_table import prepare_bremslib_table, top_reduced_energy
+from pyrite._native_cpu import load_native_cpu
 from pyrite._physics_fallback import PhysicsFallbackWarning
+from tests.helpers.bremslib import extend_synthetic_arrays, synthetic_bremslib_arrays
 
 NOMINAL = np.array([0.0, 0.1, 0.2, 0.3, 0.4, 0.5, 0.6, 0.7, 0.8, 0.9, 0.95, 0.975, 1.0])
 
@@ -56,13 +63,13 @@ INTERPOLATE_DCS = {
 }
 
 
-def _refine(t1_MeV, sdcs, born=None):
+def _refine(t1_MeV, sdcs, born=None, **kwargs):
     t1 = np.asarray(t1_MeV, dtype=float)
     sdcs = np.atleast_2d(np.asarray(sdcs, dtype=float))
     reduced = np.broadcast_to(NOMINAL, sdcs.shape).copy()
     reduced[:, -1] = top_reduced_energy(t1)
     shape = np.ones((*sdcs.shape, 3))
-    return refine_reduced_energy(t1, reduced, sdcs, shape, born)
+    return refine_reduced_energy(t1, reduced, sdcs, shape, born, **kwargs)
 
 
 def _born(values=LI_BORN_1MEV, t1_MeV=1.0):
@@ -195,3 +202,93 @@ def test_an_unrepairable_born_value_falls_back_to_the_sdcs_spline_with_a_warning
     np.testing.assert_array_equal(guarded, plain)
     # The plain spline stays within 1.5 % of the Born-ratio scheme here.
     np.testing.assert_allclose(plain[0, 1:6], INTERPOLATE_DCS[1.0], rtol=1.5e-2)
+
+
+@pytest.fixture
+def native():
+    if os.environ.get("PYRITE_REQUIRE_FERRITE_BREMSLIB_SPLINE") != "1":
+        pytest.importorskip("_pyrite_ferrite")
+    return load_native_cpu(force=True)
+
+
+def test_default_refinement_does_not_load_ferrite(monkeypatch):
+    def unexpected_load(**kwargs):
+        pytest.fail("default refinement must skip the native loader")
+
+    monkeypatch.setattr(refinement, "load_native_cpu", unexpected_load)
+    _refine([0.5], LI_SDCS[0.5])
+
+
+def test_forced_refinement_rejects_a_wheel_without_the_kernel(monkeypatch):
+    monkeypatch.setattr(refinement, "load_native_cpu", lambda **kwargs: SimpleNamespace())
+    with pytest.raises(RuntimeError, match="wheel with spline kernels"):
+        _refine([0.5], LI_SDCS[0.5], _force_native=True)
+
+
+def test_ferrite_refinement_branches_and_original_nodes(native, monkeypatch):
+    kernel = native.bremslib_sub_nodes
+    calls = []
+
+    def track(x, y, inserted, born):
+        calls.append(born is not None)
+        return kernel(x, y, inserted, born)
+
+    monkeypatch.setattr(native, "bremslib_sub_nodes", track)
+    t1 = [0.02, 0.03, 0.5, 0.999, 1.0, 1.5, 2.0, 3.0]
+    rows = np.array([LI_SDCS[0.5]] * 4 + [LI_SDCS[1.0]] * 4)
+    born = _born_column_table(np.array([17.0, 0.0, 16.0, 0.0]))
+    with pytest.warns(PhysicsFallbackWarning, match="T1 = 3 MeV"):
+        expected, shape_expected = _refine(t1, rows, born)
+    with pytest.warns(PhysicsFallbackWarning, match="T1 = 3 MeV"):
+        actual, shape_actual = _refine(t1, rows, born, _force_native=True)
+
+    assert calls == [False, False, False, True, True, True, False]
+    assert actual[0].tobytes() == expected[0].tobytes()
+    assert actual[:, [0, *range(6, 18)]].tobytes() == rows.tobytes()
+    assert shape_actual.tobytes() == shape_expected.tobytes()
+    # Different QR arithmetic may round differently. Allow 450 eps relative
+    # for the short spline fits and their endpoint residual correction.
+    np.testing.assert_allclose(actual, expected, rtol=1e-13, atol=0.0)
+
+
+def test_ferrite_fresh_table_staging(native, monkeypatch):
+    t1 = np.array([0.02, 0.03, 0.5, 1.0, 1.5, 2.0, 3.0, 30.0])
+    arrays = synthetic_bremslib_arrays(t1, theta_step_deg=0.5)
+    arrays["sdcs_mb"][:7] = [LI_SDCS[0.5]] * 3 + [LI_SDCS[1.0]] * 4
+    born = _born_column_table(np.array([17.0, 16.5, 16.0, 0.0, 15.0, 14.0]))
+    arrays = extend_synthetic_arrays({**arrays, **born}, [45.0, 100.0])
+    expected = prepare_bremslib_table(arrays, atomic_number=5, key="test", digest="test")
+    monkeypatch.setattr(
+        refinement, "refine_reduced_energy", partial(refine_reduced_energy, _force_native=True)
+    )
+    actual = prepare_bremslib_table(arrays, atomic_number=5, key="test", digest="test")
+    assert (actual.atomic_number, actual.key, actual.digest) == (5, "test", "test")
+    for name in (
+        "incident_energy_keV",
+        "nominal_reduced_energy",
+        "top_reduced_energy",
+        "theta_rad",
+    ):
+        assert getattr(actual, name).tobytes() == getattr(expected, name).tobytes()
+    for name in ("scaled_sdcs_mb", "scaled_ddcs_mb_sr"):
+        np.testing.assert_allclose(
+            getattr(actual, name), getattr(expected, name), rtol=1e-13, atol=0
+        )
+
+
+def test_ferrite_archived_boron_rows(native):
+    # Ferrite 56dc57a captured these staged rows from Andrius Poškus's BremsLib v2.0.8
+    # (doi:10.17632/6zfsc9xsz8.9, CC BY 4.0; see THIRD-PARTY-NOTICES.md).
+    # Five staging rows include the 3 MeV Born zero and a 50 MeV extension.
+    fixture = Path(__file__).parents[2] / "data/xsgen/bremslib-z5-refinement.npz"
+    with np.load(fixture) as arrays:
+        born = {name: arrays[name] for name in arrays.files if name.startswith("born_")}
+        args = (arrays["t1_MeV"], arrays["reduced"], arrays["sdcs"], arrays["shape"], born)
+    assert born["born_sdcs_mb"][2, 6] == 0.0
+    with warnings.catch_warnings():
+        warnings.simplefilter("error")
+        expected, expected_shape = refine_reduced_energy(*args)
+        actual, actual_shape = refine_reduced_energy(*args, _force_native=True)
+    assert actual_shape.tobytes() == expected_shape.tobytes()
+    assert actual[:, [0, *range(6, 18)]].tobytes() == expected[:, [0, *range(6, 18)]].tobytes()
+    np.testing.assert_allclose(actual, expected, rtol=1e-13, atol=0.0)

@@ -206,6 +206,8 @@ def test_grouped_spectrum_is_invariant_to_a_large_translation(
     grouped phase twin must still read float64 midpoints, or each row's
     ``n_hat.r`` picks up ~1 Angstrom of quantization (#1152).
     """
+    from pyrite._native_cpu import load_native_cpu
+    from pyrite._util.env import env_value
     from pyrite.montecarlo.spectrum import mc_cxr_spectrum, subdivide_flights
     from pyrite.montecarlo.spectrum.cxr import _formation, _kernels, _position_twins
     from tests.montecarlo.spectrum.test_substep_invariance import (
@@ -217,7 +219,27 @@ def test_grouped_spectrum_is_invariant_to_a_large_translation(
 
     kwargs = dict(CXR_KWARGS, E_cut_keV=E_cut_keV)
     rows, _ = subdivide_flights(_flights(Ne=6), composition=CARBON, max_dE_frac=1e-3)
-    ref = mc_cxr_spectrum(rows, CXR_GRID_EV, **kwargs)
+    switch = "PYRITE_FERRITE_GROUPED_FORMATION"
+    forced = env_value(switch) == "1"
+    if forced:
+        # Exercise the full-grid reducer instead of the default window planner.
+        kwargs["node_support_cutoff"] = None
+    with monkeypatch.context() as baseline:
+        baseline.setenv(switch, "0")
+        ref = mc_cxr_spectrum(rows, CXR_GRID_EV, **kwargs)
+
+    native_calls = 0
+    if forced:
+        module = load_native_cpu(force=True)
+        reduce = module.spectrum_grouped_formation_reduce
+
+        def record_native(*args):
+            nonlocal native_calls
+            native_calls += 1
+            return reduce(*args)
+
+        monkeypatch.setattr(module, "spectrum_grouped_formation_reduce", record_native)
+
     shifted = dict(rows)
     shifted["r_mid"] = rows["r_mid"] + np.array([1.3e7, -0.9e7, 0.0])
     for module in (_formation, _kernels, _position_twins):
@@ -225,4 +247,116 @@ def test_grouped_spectrum_is_invariant_to_a_large_translation(
     if staged:
         shifted = _kernels._segments_on_device(shifted)
     got = mc_cxr_spectrum(shifted, CXR_GRID_EV, **kwargs)
+    if forced:
+        assert native_calls > 0
     np.testing.assert_allclose(got, ref, rtol=1e-6, atol=1e-6 * ref.max())
+
+
+@pytest.fixture
+def ferrite_grouped():
+    from importlib.util import find_spec
+
+    from pyrite._native_cpu import load_native_cpu
+    from pyrite._util.env import env_value
+
+    if (
+        env_value("PYRITE_FERRITE_GROUPED_FORMATION") != "1"
+        and find_spec("_pyrite_ferrite") is None
+    ):
+        pytest.skip("optional pyrite-ferrite wheel unavailable")
+    return load_native_cpu(force=True).spectrum_grouped_formation_reduce
+
+
+@pytest.mark.parametrize(("n_layers", "n_pol", "n_flights"), [(1, 1, 1), (1, 2, 7), (3, 2, 7)])
+def test_ferrite_fields_and_accumulated_intensity(
+    ferrite_grouped, n_layers, n_pol, n_flights, monkeypatch
+):
+    rng = np.random.default_rng(1785)
+    lines, d, phase, escape, coefs, bounds, grids = layered_case(
+        rng, n_layers, n_rows=40, n_flights=n_flights, n_E=47
+    )
+    energy, omega, delta = grids
+    e_vac, a_vac, half_dl, apb, bma, q = lines
+    # Adjacent rows in the first flight have opposite coefficients and equal
+    # phase. The narrow resonance samples both the series and closed form.
+    e_vac[:2] = energy[7]
+    a_vac[:2] = 1e4
+    half_dl[:2] = 0.0
+    apb[:2], bma[:2], q[:2] = 2.0, 0.0, 0.0
+    d[:2], phase[:2], escape[:2] = 0.0, 0.0, 0.0
+    coefs = np.stack(coefs[:n_pol])
+    coefs[:, 1] = -coefs[:, 0]
+    bounds = np.unique(np.r_[0, 2, bounds[1:]]) if n_flights > 1 else bounds
+    bounds = bounds[bounds != 1].astype(np.int64)
+
+    args = (*lines, d, phase, escape, coefs, bounds, *grids, FORMATION_SERIES_W2)
+    intensity, fields = ferrite_grouped(*args, fields=True)
+    v = a_vac[:, None] * (energy - e_vac[:, None]) - half_dl @ delta
+    profile = formation_factor(v, apb[:, None], bma[:, None], q[:, None], xp=np)
+    arg = d[:, None] * omega - phase[:, None] - escape @ delta
+    rows = coefs[:, :, None] * profile * np.exp(1j * arg)
+    ref = np.add.reduceat(rows, bounds[:-1], axis=1).transpose(2, 1, 0)
+
+    # The dense oracle uses different complex products and summation order.
+    # Scale the absolute floor by the field before cancellation, so a small
+    # residual near zero does not require an ill-conditioned relative bound.
+    np.testing.assert_allclose(fields, ref, rtol=1e-11, atol=1e-13 * np.max(np.abs(rows)))
+    if n_flights > 1:
+        np.testing.assert_array_equal(fields[:, 0], 0.0)
+    np.testing.assert_allclose(
+        intensity, (np.abs(ref) ** 2).sum(axis=(1, 2)), rtol=1e-11, atol=1e-13 * intensity.max()
+    )
+
+    expected = np.full(energy.size, 3.0)
+    actual = expected.copy()
+    monkeypatch.setenv("PYRITE_FERRITE_GROUPED_FORMATION", "0")
+    accumulate_grouped_formation(lines, d, phase, escape, coefs, bounds, grids, expected, 0.25)
+    monkeypatch.setenv("PYRITE_FERRITE_GROUPED_FORMATION", "1")
+    accumulate_grouped_formation(lines, d, phase, escape, coefs, bounds, grids, actual, 0.25)
+    np.testing.assert_allclose(actual, expected, rtol=1e-11, atol=1e-13 * intensity.max())
+
+
+@pytest.mark.parametrize("bad_bounds", [[], [0, 4], [0, 2, 1], [-1, 2]])
+def test_ferrite_archived_group_offsets(ferrite_grouped, bad_bounds):
+    # Archived three-row, two-group fixture.
+    row = np.array([1.0, 2.0, 3.0])
+    path = np.array([[0.0], [0.1], [0.2]])
+    grid = np.array([1.0, 4.0])
+    coefs = np.array([[1.0, 1j, 0.5 - 0.5j]])
+    args = (
+        row,
+        row / 10,
+        path,
+        np.array([1.0, 1.1, 1.2]),
+        np.array([0.5, 0.6, 0.7]),
+        np.array([1e-4, 0.5, 0.6]),
+        10 * row,
+        row / 10,
+        np.array([[0.0], [0.3], [0.4]]),
+        coefs,
+    )
+    grids = (grid, 2 * grid, np.array([[0.01, 0.02]]))
+    with pytest.raises(ValueError, match="group offsets"):
+        ferrite_grouped(*args, np.asarray(bad_bounds, dtype=np.int64), *grids, FORMATION_SERIES_W2)
+    out, fields = ferrite_grouped(*args, np.array([0, 2, 3]), *grids, FORMATION_SERIES_W2)
+    assert fields is None
+    assert (out > 0).all()
+
+
+def test_grouped_default_does_not_load_wheel(monkeypatch):
+    from pyrite.montecarlo.spectrum.cxr import _cpu_reduce
+
+    def missing_wheel(*, force):
+        assert force
+        raise RuntimeError("wheel unavailable")
+
+    monkeypatch.setattr(_cpu_reduce, "load_native_cpu", missing_wheel)
+    monkeypatch.delenv("PYRITE_FERRITE_GROUPED_FORMATION", raising=False)
+    case = _case(np.random.default_rng(1785), n_rows=4, n_flights=2, n_E=3)
+    out = np.zeros(3)
+    accumulate_grouped_formation(*case, out, 1.0)
+    assert (out > 0).all()
+
+    monkeypatch.setenv("PYRITE_FERRITE_GROUPED_FORMATION", "1")
+    with pytest.raises(RuntimeError, match="wheel unavailable"):
+        accumulate_grouped_formation(*case, out, 1.0)

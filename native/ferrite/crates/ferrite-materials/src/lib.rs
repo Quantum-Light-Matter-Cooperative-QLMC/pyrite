@@ -2,6 +2,8 @@
 
 use std::f64::consts::TAU;
 
+pub mod reduced_energy;
+
 pub type Basis = [[f64; 3]; 3];
 
 pub enum Lattice {
