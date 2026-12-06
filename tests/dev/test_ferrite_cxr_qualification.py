@@ -105,5 +105,5 @@ def test_cxr_qualification_requires_exact_hashes_for_other_arrays(compare, repor
     diagnostic["array_hashes"]["ferrite"]["brem"] = "changed"
     report_path.write_text(json.dumps(report))
     diagnostic_path.write_text(json.dumps(diagnostic))
-    with pytest.raises(RuntimeError, match="Bitwise mismatch.*brem"):
+    with pytest.raises(RuntimeError, match=r"Bitwise mismatch.*brem"):
         compare(reports)
