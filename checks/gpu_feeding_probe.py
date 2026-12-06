@@ -12,7 +12,12 @@ from pathlib import Path
 from time import perf_counter_ns, sleep
 from unittest.mock import patch
 
-from checks.thread_pipeline_integration import _digest, _environment, _warm_process_pool
+from checks.thread_pipeline_integration import (
+    _digest,
+    _environment,
+    _MemorySampler,
+    _warm_process_pool,
+)
 
 ROOT = Path(__file__).resolve().parents[1]
 
@@ -230,12 +235,46 @@ def _wait_attribution(events):
     }
 
 
+def _spectrum_totals(output):
+    import numpy as np
+
+    return {
+        key: float(np.sum(output[key], dtype=np.float64))
+        for key in ("spec", "brem_wide", "spec_characteristic")
+    }
+
+
+def _observe_payloads(scope, digests, route):
+    from pyrite.montecarlo.runner import _thread_pipeline, scheduling
+
+    if route == "process":
+        spectrum = scheduling._CaseRun._pipeline_spectrum
+
+        def observe(run, index, payload, learned):
+            digests.append(_digest(payload))
+            return spectrum(run, index, payload, learned)
+
+        scope.enter_context(patch.object(scheduling._CaseRun, "_pipeline_spectrum", observe))
+    else:
+        complete = _thread_pipeline._ScoringHandoff.complete
+
+        def observe(handoff):
+            payload = complete(handoff)
+            digests.append(_digest(payload))
+            return payload
+
+        scope.enter_context(patch.object(_thread_pipeline._ScoringHandoff, "complete", observe))
+
+
 def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False):
     from pyrite.montecarlo import runner
     from pyrite.montecarlo.runner import _thread_pipeline
 
     trace = Trace(cp, args.nvtx, args.delay) if args.trace else None
     outcomes = []
+    payload_digests = []
+    spectrum_totals = []
+    timings = []
     publications = []
     delivered = []
     reports = []
@@ -257,6 +296,8 @@ def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False):
         # Digest verification has its own pass so hash work cannot change stop positions.
         if arm.startswith("verify"):
             outcomes.append(_digest(output))
+            if args.production_screen:
+                spectrum_totals.append(_spectrum_totals(output))
 
     options = dict(
         workers=args.workers,
@@ -269,6 +310,8 @@ def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False):
     error = None
     try:
         with ExitStack() as scope:
+            if args.production_screen and arm.startswith("verify"):
+                _observe_payloads(scope, payload_digests, args.route)
             if trace is not None:
                 if args.route == "process":
                     trace.process(scope)
@@ -288,7 +331,9 @@ def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False):
                 trace.anchor()
                 scope.enter_context(trace.span(f"feed.batch.{arm}"))
             if args.route == "process":
-                plan = runner.runtime_plan(cases, args.workers, engine="gpu")
+                plan = runner.runtime_plan(
+                    cases, args.workers, engine="gpu", gpu_transport_executor="process"
+                )
                 if plan["engine"] != "gpu-pipeline" or plan["effective_workers"] != args.workers:
                     raise RuntimeError(f"process topology refused: {plan}")
                 reports.append(plan)
@@ -296,16 +341,24 @@ def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False):
             start = perf_counter_ns()
             expiry = None if deadline is None else start + int(deadline * 1e9)
             if args.route == "private":
+                if args.production_screen:
+                    # Validate the current public fixture/device/runtime and host
+                    # policy before trying the wider, private topology.
+                    _thread_pipeline.admit_cuda_thread_pipeline(cases, 4, engine="gpu")
+                    _thread_pipeline.validate_thread_runtime(args.workers)
+                budget = _thread_pipeline.ThreadPipelineBudget(
+                    1536 << 20,
+                    2048 << 20,
+                    (77_489_575, 157_197_275) if args.width_screen else None,
+                )
                 reports.append(
                     _thread_pipeline.run_thread_pipeline_qualification(
                         cases,
                         **options,
                         expected_backend=args.backend,
-                        budget=_thread_pipeline.ThreadPipelineBudget(
-                            1536 << 20,
-                            2048 << 20,
-                            (77_489_575, 157_197_275) if args.width_screen else None,
-                        ),
+                        budget=_thread_pipeline._CUDA_BUDGET if args.production_screen else budget,
+                        require_host_policy=args.production_screen,
+                        on_timing=timings.append if arm.startswith("verify") else None,
                     )
                 )
             else:
@@ -324,6 +377,7 @@ def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False):
                     on_runtime=reports.append,
                     gpu_transport_executor="thread" if args.route == "public" else "process",
                     callback=callback,
+                    on_timing=timings.append if arm.startswith("verify") else None,
                     should_stop=options["should_stop"],
                 )
             cp.cuda.Device().synchronize()
@@ -337,8 +391,20 @@ def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False):
         topology = {report.get("effective_workers") for report in reports}
         if topology and topology != {args.workers}:
             error = f"worker topology mismatch: requested {args.workers}, effective {topology}"
-    if args.width_screen and error is None and len(delivered) != len(cases):
+    full_batch = (args.width_screen or args.production_screen) and arm in ("open", "verify")
+    if full_batch and error is None and len(delivered) != len(cases):
         error = f"incomplete delivery: {len(delivered)}/{len(cases)}"
+    if args.production_screen and error is None:
+        if args.route == "private":
+            reservations = reports[0].reservations
+        elif args.route == "public":
+            reservations = argparse.Namespace(**reports[0]["reservations"])
+        else:
+            reservations = None
+        if reservations is not None and (not reservations.closed or reservations.claimed_bytes):
+            error = "thread reservation ledger did not close"
+        if any(row["gpu_oom_retry_count"] or row.get("backend_fallback_reason") for row in timings):
+            error = "GPU OOM retry or backend fallback"
     if delivered != list(range(len(delivered))):
         raise RuntimeError(f"out-of-order delivery: {delivered}")
     result = dict(
@@ -354,6 +420,9 @@ def _run(cases, args, arm, warm_pool, cp, deadline=None, *, cold=False):
         error=error,
         reports=reports,
         digests=outcomes,
+        payload_digests=payload_digests,
+        spectrum_totals=spectrum_totals,
+        timings=timings,
     )
     if trace is not None:
         result.update(events=dict(trace.events), admission_refusals=trace.admission)
@@ -368,12 +437,13 @@ def _contrast(cases, args, cp, record):
     from pyrite.montecarlo.runner import block_transport, stream_overlap
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
 
-    def streamed(arm, cold, *, profile=False):
+    def streamed(arm, cold, *, profile=False, verify=False):
         enabled = arm == "cuda-overlap"
         core = "per-electron" if arm == "cpu-block-serial" else "cuda"
         phase_ns = defaultdict(list)
         stream_blocks = block_transport._stream_electron_blocks
         outcomes = []
+        spectrum_totals = []
         remaining_blocks = []
         original = stream_overlap.stream_overlapped
 
@@ -419,6 +489,8 @@ def _contrast(cases, args, cp, record):
                 for case in cases:
                     output = run_case_streamed(case, args.contrast_block, transport_core=core)
                     outcomes.append(int(output["n_segments"]))
+                    if verify:
+                        spectrum_totals.append(_spectrum_totals(output))
             cp.cuda.Device().synchronize()
             if enabled and remaining_blocks != [0] * len(cases):
                 raise RuntimeError(f"GPU overlap did not cover all cases: {remaining_blocks}")
@@ -434,11 +506,12 @@ def _contrast(cases, args, cp, record):
             "serial_fallback_blocks": remaining_blocks,
             "phase_ns": dict(phase_ns),
             "profile": profile,
+            "spectrum_totals": spectrum_totals,
         }
 
     streamed_arms = (
         ("cuda-serial",)
-        if args.width_screen
+        if args.width_screen or args.production_screen
         else ("cpu-block-serial", "cuda-serial", "cuda-overlap")
     )
     feeds = (
@@ -446,7 +519,9 @@ def _contrast(cases, args, cp, record):
         if args.width_screen
         else (("process", 2), ("process", 4))
     )
-    if not args.width_screen and os.environ.get("STREAM_CXR", "mc") == "mc":
+    if args.production_screen:
+        feeds = (("public", 4), ("private", 6), ("process", 4))
+    elif not args.width_screen and os.environ.get("STREAM_CXR", "mc") == "mc":
         feeds += (("public", 2), ("public", 4))
     feed_options = {
         f"{route}-{workers}": argparse.Namespace(
@@ -459,6 +534,10 @@ def _contrast(cases, args, cp, record):
         options = argparse.Namespace(**(vars(feed_options[arm]) | dict(trace=profile)))
         sample = _run(cases, options, "open", pool, cp, cold=cold)
         return dict(sample, arm=arm, profile=profile)
+
+    if args.production_screen:
+        _production_screen(cases, args, cp, record, feed_options, feed, streamed)
+        return
 
     for arm in feed_options:
         record(feed(arm, None, cold=True))
@@ -494,6 +573,61 @@ def _contrast(cases, args, cp, record):
                 raise RuntimeError("width-screen feeder result digests differ")
 
 
+def _production_screen(cases, args, cp, record, feed_options, feed, streamed):
+    arms = {arm: lambda cold=False, arm=arm: feed(arm, None, cold=cold) for arm in feed_options}
+    arms["cuda-serial"] = lambda cold=False: streamed("cuda-serial", cold)
+    admitted = []
+    warm_elapsed = defaultdict(list)
+    for arm, run in arms.items():
+        if record(run(cold=True))["error"] is None:
+            admitted.append(arm)
+    for repeat in range(args.repeats):
+        for arm in admitted[:: 1 if repeat % 2 == 0 else -1]:
+            sample = record(arms[arm]())
+            if sample["error"] is None:
+                warm_elapsed[arm].append(sample["wall_ns"] / 1e9)
+    for arm in admitted:
+        with _MemorySampler(max_cgroup_mib=32 << 10) as memory:
+            sample = arms[arm]()
+        record(dict(sample, memory=memory.report(), profile=True))
+
+    verification = {}
+    for arm in admitted:
+        if arm == "cuda-serial":
+            sample = streamed(arm, False, verify=True)
+        else:
+            sample = _run(cases, feed_options[arm], "verify", None, cp)
+        verification[arm] = record(dict(sample, arm=arm, verification=True))
+
+    if "private-6" in verification:
+        options = argparse.Namespace(**(vars(feed_options["process-4"]) | dict(workers=6)))
+        sample = _run(cases, options, "verify", None, cp)
+        verification["process-6"] = record(dict(sample, arm="process-6", verification=True))
+    reference = verification.get("process-4")
+    for arm, sample in verification.items():
+        if sample["error"]:
+            continue
+        if arm != "cuda-serial" and reference is not None and reference["error"] is None:
+            for key in ("payload_digests", "digests"):
+                if len(sample[key]) != len(cases) or sample[key] != reference[key]:
+                    raise RuntimeError(f"{arm} {key} differ from process-4")
+    if "public-4" in admitted:
+        for arm in ("public-4", "private-6"):
+            if arm not in admitted:
+                continue
+            opts = feed_options[arm]
+            bounded = _run(cases, opts, "verify-bounded", None, cp)
+            record(dict(bounded, arm=arm, verification=True, bounded=True))
+            if bounded["error"] or bounded["digests"] != verification[arm]["digests"]:
+                raise RuntimeError(f"{arm} depth-one spectrum parity failed")
+            for fraction in (0.0, 0.25, 0.6):
+                if not warm_elapsed[arm]:
+                    break
+                deadline = fraction * min(warm_elapsed[arm])
+                sample = _run(cases, opts, "deadline", None, cp, deadline=deadline)
+                record(dict(sample, arm=arm, verification=True, bounded=True))
+
+
 def main():
     from dataclasses import asdict, is_dataclass
 
@@ -511,6 +645,7 @@ def main():
     parser.add_argument("--delay", type=float, default=0)
     parser.add_argument("--contrast-block", type=int)
     parser.add_argument("--width-screen", action="store_true")
+    parser.add_argument("--production-screen", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.cases < 3 or args.repeats < 1 or min(args.histories) < 1:
@@ -519,6 +654,10 @@ def main():
         parser.error("injected delay and NVTX require a trace pass")
     if args.width_screen and (args.contrast_block is None or args.cases < 8 or args.repeats < 7):
         parser.error("width screen requires --contrast-block, at least 8 cases and 7 repeats")
+    if args.production_screen and (
+        args.width_screen or args.contrast_block is None or args.cases < 8 or args.repeats < 7
+    ):
+        parser.error("production screen requires a CUDA contrast, at least 8 cases and 7 repeats")
     if args.contrast_block is not None and (
         args.route != "process"
         or args.backend != "cuda"
