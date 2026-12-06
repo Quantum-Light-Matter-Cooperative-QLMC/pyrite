@@ -119,6 +119,12 @@ jobs:
             tests/montecarlo/collisions/test_ferrite_stopping_straggling.py \
             tests/montecarlo/transport/test_ferrite_rng.py
 
+      - name: Test forced native CXR bin-mean parity
+        run: |
+          PYTHONPATH="$RUNNER_TEMP/ferrite-site" PYRITE_TEST_FERRITE_BIN_MEAN=1 NUMBA_NUM_THREADS=1 \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/montecarlo/spectrum/test_native_cxr_bin_mean_parity.py
+
       - uses: ./.github/actions/fetch-tables
         if: runner.os == 'Linux' || inputs.qualify_cxr
         with:
