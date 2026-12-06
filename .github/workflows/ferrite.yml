@@ -151,6 +151,13 @@ jobs:
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/detectors/test_ferrite_si_poisson.py
 
+      - name: Test forced native continuum-grid parity
+        env:
+          PYRITE_FERRITE_CONTINUUM_GRID: "1"
+        run: |
+          PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test tests/energy-grid/test_ferrite_continuum_grid.py
+
       - name: Compare whole Cu 30 keV cases
         if: inputs.qualify_cxr
         env:
