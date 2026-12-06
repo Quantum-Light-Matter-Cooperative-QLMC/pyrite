@@ -37,6 +37,8 @@ import numpy as np
 from numba import njit, prange
 
 from ..._backend import REAL, xp
+from ..._native_cpu import load_native_cpu
+from ..._util.env import env_value
 
 #: Scalar spectrum path: keep the row node values cache-resident.
 _ROW_TILE = 256
@@ -353,6 +355,12 @@ def accumulate_bremslib_fused(
         float(plasma_eV),
     )
     q = None if band_weights is None else _f64(band_weights)
+    native = load_native_cpu(force=env_value("PYRITE_FERRITE_BREM") == "1")
+    accumulate_native = getattr(native, "brem_accumulate", None)
+    if native is not None and not callable(accumulate_native):
+        raise RuntimeError(
+            "PYRITE_FERRITE_BREM=1 requires a pyrite-ferrite wheel with BremsLib kernels."
+        )
     ordered = bool(np.all(E[1:] >= E[:-1]))
     positive = int(np.searchsorted(E, 0.0, side="right")) if ordered else 0
     for first in range(0, n_rows, FUSED_ROW_BLOCK):
@@ -362,6 +370,13 @@ def accumulate_bremslib_fused(
             mu.shape[0], plasma_eV,
         )  # fmt: skip
         weight = _f64([w[block] for w in row_weights])
+        if accumulate_native is not None:
+            selected = out if q is None else out[block]
+            partial = _f64(selected)
+            accumulate_native(rows, weight, E, mu, table, partial, q)
+            if partial is not selected:
+                selected[:] = partial
+            continue
         if q is not None:
             partial = _f64(out[block])
             _band_rows(rows, weight, q, E, mu, table, partial, ordered, positive)

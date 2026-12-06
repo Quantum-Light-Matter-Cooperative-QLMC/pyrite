@@ -9,6 +9,7 @@ mod si_sensor;
 use pyo3::prelude::*;
 mod arrays;
 mod attenuation;
+mod brem_cpu_fused;
 mod crystal;
 mod cutoff_bound;
 mod detector_gaussian;
@@ -43,6 +44,7 @@ fn abi_version() -> u32 {
 #[pymodule(gil_used = true)]
 fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(abi_version, module)?)?;
+    module.add_function(wrap_pyfunction!(brem_cpu_fused::brem_accumulate, module)?)?;
     module.add_function(wrap_pyfunction!(
         detector_gaussian::detector_gaussian_filter,
         module
