@@ -93,6 +93,21 @@ def test_batch_progress_covers_every_secondary_generation_without_changing_rows(
         np.testing.assert_array_equal(off[field], on[field])
 
 
+@pytest.mark.parametrize("core", [pytest.param("lockstep", marks=pytest.mark.slow), "per-electron"])
+def test_cpu_cascade_auto_matches_full_history(core):
+    reference = _run(
+        Ne=8,
+        transport_core=core,
+        per_electron_config=PerElectronTransportConfig(schedule="full-history"),
+    )
+    auto = _run(
+        Ne=8, transport_core=core, per_electron_config=PerElectronTransportConfig(schedule="auto")
+    )
+
+    assert reference["secondaries"]["n_generations"] > 1
+    np.testing.assert_equal(reference, auto)
+
+
 @pytest.mark.parametrize("key", ("silicon", "mos2"))
 @pytest.mark.parametrize("energy_eV", (6.0e3, 3.0e4))
 def test_in_kernel_secondary_direction_matches_host_sampler(key, energy_eV):

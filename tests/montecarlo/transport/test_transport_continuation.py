@@ -592,7 +592,7 @@ def test_host_cores_reject_continuation(core, config):
 
 
 # Every ``auto`` support flag off: a supported CUDA pass.
-SUPPORTED = dict(cuda=True, lut=False, launched=False, gdf=False)
+SUPPORTED = dict(cuda=True, lut=False, external_launch=False, gdf=False)
 AUTO = PerElectronTransportConfig(schedule="auto")
 
 
@@ -629,7 +629,7 @@ def test_auto_continues_every_supported_pass(Ne, caplog):
     [
         ("cuda", "not 'cuda'"),
         ("lut", "transport LUT"),
-        ("launched", "launched passes"),
+        ("external_launch", "external launches"),
         ("gdf", "GDF"),
     ],
 )

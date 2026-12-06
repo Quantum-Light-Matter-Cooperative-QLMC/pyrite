@@ -149,6 +149,7 @@ class SecondaryPass:
     ``projectile`` selects the electron or positron (Bhabha) shell tables.
     ``lineage`` (cascades, #923) instead keys each hard photon's directions by
     its track's lineage key and photon ordinal, so ``photon_seed`` is unused.
+    ``cascade_daughter`` marks launches generated inside this cascade.
     """
 
     launch: LaunchState | None
@@ -156,6 +157,7 @@ class SecondaryPass:
     photon_seed: int
     projectile: str = "electron"
     lineage: bool = False
+    cascade_daughter: bool = False
 
 
 def secondary_stream_keys(seed, parent_track, parent_ordinal, *, salt=_SECONDARY_STREAM_SALT):
@@ -668,7 +670,9 @@ def transport_secondary_cascade(simulate, kw, *, launch: LaunchState | None = No
             call.update(E0_keV=float(np.max(harvest["E_keV"][part])), Ne=part.stop - part.start)
             species_result = simulate(
                 **call,
-                _secondary=SecondaryPass(launch, table_range, seed, projectile, lineage=True),
+                _secondary=SecondaryPass(
+                    launch, table_range, seed, projectile, lineage=True, cascade_daughter=True
+                ),
             )
             if positron_step:
                 species_result = _annihilate_positrons(
