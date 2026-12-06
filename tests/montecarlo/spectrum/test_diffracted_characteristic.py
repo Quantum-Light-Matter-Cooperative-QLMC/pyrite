@@ -445,3 +445,44 @@ def test_block_depth_accumulation_equals_the_joined_terms(germanium):
     np.testing.assert_allclose(
         dbr, want_dbr, rtol=1e-9, atol=1e-12 * max(np.abs(want_dbr).max(), 1e-300)
     )
+
+
+def test_device_blocks_match_the_unbounded_terms(germanium, monkeypatch):
+    """Headroom-sized and OOM-doubled electron blocks equal one unbounded call (#1711)."""
+    from pyrite.montecarlo import runner
+    from pyrite.montecarlo.runner import diffracted_brem, electron_blocks
+    from pyrite.montecarlo.spectrum import diffracted_brem as spectrum_dbr
+
+    case, transport = germanium
+    segs = transport["segs"]
+    Ne = int(segs["Ne"])  # every transported electron scores, so each block holds rows
+    _, n = _kossel_direction(case, (-4, 0, 0), _ka1()[0])
+    grid = np.asarray(transport["E_grid"], dtype=float)
+    terms = (diffracted_brem.case_diffracted_brem, diffracted_brem.case_diffracted_characteristic)
+    want = [term(case, segs, grid, n, Ne) for term in terms]
+    assert all(np.abs(w).max() > 0.0 for w in want)
+
+    rows = int(np.asarray(segs["L_ang"]).shape[0])
+    per_row = diffracted_brem.DIFFRACTED_DEVICE_BYTES_PER_ROW
+    monkeypatch.setattr(electron_blocks, "device_headroom_bytes", lambda: rows * per_row // 3)
+    blocked = [term(case, segs, grid, n, Ne) for term in terms]
+
+    class FakeOOM(MemoryError):
+        pass
+
+    failures = []
+
+    def fail_once(*args, **kwargs):
+        failures.append(1)
+        raise FakeOOM
+
+    monkeypatch.setattr(electron_blocks, "device_headroom_bytes", lambda: None)
+    monkeypatch.setattr(runner, "_is_gpu_oom", lambda error: isinstance(error, FakeOOM))
+    monkeypatch.setattr(spectrum_dbr, "diffracted_brem_spectrum", fail_once)
+    retried = diffracted_brem.case_diffracted_brem(case, segs, grid, n, Ne)
+    assert failures == [1]
+
+    for got in (*blocked, retried):
+        assert got.shape == grid.shape
+    for got, ref in zip((*blocked, retried), (*want, want[0]), strict=True):
+        np.testing.assert_allclose(got, ref, rtol=1e-12, atol=1e-14 * np.abs(ref).max())

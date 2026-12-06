@@ -7,13 +7,14 @@
 #   sbatch transport_attribution.sbatch DEPLOY RUNTIME BACKEND NAME [probe args...]
 # BACKEND=cpu with PERF=1 counts only warm transport for one --arm ARM.
 # PERF_BIN can override queen's group-restricted /usr/local/bin/perf-pmu.
+# RUN_ROOT (default ~/runs/1693) holds one directory per job.
 set -euo pipefail
 deploy=$1
 runtime=$2
 backend=$3
 name=$4
 shift 4
-out="$HOME/runs/1693/$SLURM_JOB_ID"
+out="${RUN_ROOT:-$HOME/runs/1693}/$SLURM_JOB_ID"
 mkdir -p "$out"
 cd "$deploy"
 ./preflight > "$out/preflight.txt" 2>&1 || exit 1

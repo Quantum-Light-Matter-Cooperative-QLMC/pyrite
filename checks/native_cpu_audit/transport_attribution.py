@@ -7,6 +7,7 @@ import resource
 import runpy
 import select
 import sys
+import traceback
 import warnings
 from collections import defaultdict
 from contextlib import ExitStack, contextmanager, nullcontext
@@ -25,6 +26,7 @@ from pyrite.campaign.trajectories import trajectory_request
 from pyrite.config import ExecutionConfig, FixedSampling, TransportKernelTuning
 from pyrite.detectors import EnergyBins
 from pyrite.montecarlo import runner
+from pyrite.montecarlo.runner import case_driver
 from pyrite.montecarlo.runner.case_tables import case_table_markers
 from pyrite.montecarlo.runner.scheduling import _SpectrumActivity, _TransportProgress
 from pyrite.montecarlo.runner.transport_options import transport_tuning
@@ -163,6 +165,89 @@ class TransportProbe:
         }
 
 
+class MemoryTrace:
+    """Per-stage CuPy pool peaks and large-allocation sites for one call (#1711)."""
+
+    def __init__(self, threshold_bytes=256 << 20):
+        import cupy
+
+        self.cupy = cupy
+        self.pool = cupy.get_default_memory_pool()
+        self.threshold = threshold_bytes
+        self.stage = "setup"
+        self.stages = {}
+        self.large = []
+        trace = self
+
+        class Hook(cupy.cuda.MemoryHook):
+            name = "pyrite-1711-trace"
+
+            def alloc_preprocess(self, **kwargs):
+                trace.requested(int(kwargs["mem_size"]))
+
+            def alloc_postprocess(self, **kwargs):
+                trace.allocated()
+
+        self.hook = Hook()
+
+    def snapshot(self):
+        free, total = self.cupy.cuda.runtime.memGetInfo()
+        return dict(
+            pool_used=int(self.pool.used_bytes()),
+            pool_total=int(self.pool.total_bytes()),
+            pool_limit=int(self.pool.get_limit()),
+            device_free=int(free),
+            device_total=int(total),
+        )
+
+    def enter(self, stage):
+        self.stage = stage
+        self.stages.setdefault(stage, {"entry": self.snapshot(), "peak_used": 0})
+
+    def allocated(self):
+        entry = self.stages.setdefault(self.stage, {"entry": None, "peak_used": 0})
+        entry["peak_used"] = max(entry["peak_used"], int(self.pool.used_bytes()))
+
+    def requested(self, size):
+        """Log a large request before it can fail, so an OOM keeps its site."""
+        if size >= self.threshold:
+            used = int(self.pool.used_bytes())
+            frames = [
+                f"{Path(f.filename).name}:{f.lineno}:{f.name}"
+                for f in traceback.extract_stack()[:-3]
+                if "pyrite" in f.filename
+            ]
+            self.large.append(
+                dict(stage=self.stage, bytes=size, pool_used=used, stack=frames[-12:])
+            )
+
+    @contextmanager
+    def active(self):
+        original_transport = runner._transport_case
+        original_stage = case_driver._spectrum_stage_start
+
+        def transport(*args, **kwargs):
+            self.enter("transport")
+            out = original_transport(*args, **kwargs)
+            self.enter("transport_done")
+            return out
+
+        def stage(name):
+            self.enter(f"spectrum:{name}")
+            return original_stage(name)
+
+        with (
+            self.hook,
+            patch.object(runner, "_transport_case", transport),
+            patch.object(case_driver, "_spectrum_stage_start", stage),
+        ):
+            self.enter("start")
+            try:
+                yield self
+            finally:
+                self.enter("end")
+
+
 @contextmanager
 def report_progress(transport_only):
     """Log runner activity and heartbeat during opaque transport or scoring."""
@@ -239,6 +324,7 @@ def measure(
     progress=False,
     transport_only=False,
     perf_control=None,
+    memory_trace=None,
 ):
     probe = TransportProbe(digest)
     original = runner._transport_case
@@ -257,6 +343,7 @@ def measure(
             capture if diagnostic else nullcontext(),
             attempts if diagnostic else nullcontext(),
             report_progress(transport_only) if progress else nullcontext(),
+            memory_trace.active() if memory_trace is not None else nullcontext(),
         ):
             run = runner._transport_case if transport_only else runner.run_case
             with perf_window(perf_control) if perf_control else nullcontext():
@@ -280,7 +367,12 @@ def attempt(record, key, action):
     try:
         record[key] = action()
     except Exception as exc:
-        record["failure"] = dict(stage=key, type=type(exc).__name__, message=str(exc))
+        record["failure"] = dict(
+            stage=key,
+            type=type(exc).__name__,
+            message=str(exc),
+            traceback=traceback.format_exception(exc)[-40:],
+        )
     return "failure" not in record
 
 
@@ -316,10 +408,26 @@ def main():
         action="store_true",
         help="write spectrum arrays to <out>.arrays.npz; index 0 is the cold first call",
     )
+    parser.add_argument(
+        "--trace-memory",
+        action="store_true",
+        help="record per-stage GPU pool peaks and >=256 MiB allocation sites (#1711)",
+    )
+    parser.add_argument(
+        "--diffracted-bytes-per-row",
+        type=int,
+        help="override the DBR/Kossel per-row device estimate to force electron blocks (#1711)",
+    )
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
+    if args.trace_memory and BACKEND.name == "cpu":
+        parser.error("--trace-memory requires a CuPy backend")
     if args.transport_only and args.save_arrays:
         parser.error("--save-arrays requires spectrum scoring")
+    if args.diffracted_bytes_per_row is not None:
+        from pyrite.montecarlo.runner import diffracted_brem
+
+        diffracted_brem.DIFFRACTED_DEVICE_BYTES_PER_ROW = args.diffracted_bytes_per_row
     audit = runpy.run_path(str(_AUDIT))
     digest = audit["digest"]
     arms = [
@@ -354,6 +462,7 @@ def main():
         "schedules": args.schedules,
         "progress": args.progress,
         "transport_only": args.transport_only,
+        "diffracted_bytes_per_row": args.diffracted_bytes_per_row,
         "perf_scope": "warm CPU transport only" if args.perf_control else None,
         "records": records,
     }
@@ -405,7 +514,12 @@ def main():
                     numerics=numerics,
                     core=core,
                     kept=kept,
+                    record=record,
                 ):
+                    trace = MemoryTrace() if args.trace_memory and not warm else None
+                    if trace is not None:
+                        record.setdefault("memory_trace", []).append(trace.stages)
+                        record.setdefault("large_allocations", []).append(trace.large)
                     return measure(
                         case,
                         numerics,
@@ -416,6 +530,7 @@ def main():
                         progress=args.progress,
                         transport_only=args.transport_only,
                         perf_control=args.perf_control if warm else None,
+                        memory_trace=trace,
                     )
 
                 if args.progress:

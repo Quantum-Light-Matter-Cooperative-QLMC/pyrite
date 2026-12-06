@@ -99,7 +99,7 @@ DBR therefore keeps no depletion term, and its output is unchanged. The omission
 3. `kossel_term`: the bracket above (with $\phi_Z$) for every depth bin on the reflection's Bragg window (`bragg_window`, step at most FWHM/8 of the nearest line).
 4. `diffracted_characteristic_spectrum`: per reflection, the lines within 1.5 keV plus 100 FWHM of $E_B$, then $\mathcal L(E)\,(w\cdot\text{bracket}_Z)$ with the line's element $Z$, deposited with `line_quadrature`.
 
-`runner/diffracted_brem.py::case_diffracted_characteristic` adds the result to `spec_characteristic` in `_spectrum_case_impl` and in streamed blocks, for the same perfect single-slab cases as DBR.
+`runner/diffracted_brem.py::case_diffracted_characteristic` adds the result to `spec_characteristic` in `_spectrum_case_impl` and in streamed blocks, for the same perfect single-slab cases as DBR. Like DBR, the live case sums line depth yields over device-sized electron blocks (#1711).
 
 ## Assumptions
 
