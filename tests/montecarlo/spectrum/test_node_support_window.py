@@ -575,3 +575,64 @@ def test_forced_node_window_reducer_parity():
     with pytest.raises(ValueError, match="lies outside E_grid"):
         reducer(*invalid, actual)
     np.testing.assert_array_equal(actual, before, strict=True)
+
+
+@pytest.mark.skipif(
+    os.environ.get("PYRITE_FERRITE_NODE_WINDOW") != "1",
+    reason="requires the compiled Ferrite qualification wheel",
+)
+@pytest.mark.parametrize("batched", [True, False], ids=["batched", "per-hkl"])
+def test_forced_node_window_preserves_layered_components(monkeypatch, batched):
+    """Compare finalized spectra after native window updates and tail convolution."""
+    from pyrite._math_mode import math_mode_scope
+    from pyrite._native_cpu import load_native_cpu
+    from pyrite.montecarlo.spectrum import mc_cxr_spectrum
+    from pyrite.montecarlo.spectrum.cxr import _node_window, _policy
+    from tests.montecarlo.spectrum.test_layered_batched_route import (
+        HKLS,
+        LAYERS,
+        TILTED_N_HAT,
+        _segments,
+    )
+
+    native = load_native_cpu(force=True)
+    assert native is not None
+    native_reduce = native.spectrum_sincsq_window_reduce
+    seen_modes = set()
+
+    def record_reduction(*args):
+        seen_modes.update(args[7])  # Per-row window mode at the binding.
+        return native_reduce(*args)
+
+    monkeypatch.setattr(native, "spectrum_sincsq_window_reduce", record_reduction)
+    monkeypatch.setattr(_policy, "_BATCH_LAYERED_ESCAPE", batched)
+    monkeypatch.delenv("PYRITE_FERRITE_CXR", raising=False)
+    monkeypatch.delenv("PYRITE_FERRITE_NODE_WINDOW")
+    rows = _segments()
+    # Increase flight lengths so narrow lines use convolution rather than
+    # falling back to the direct reducer for broad supports.
+    rows["L_ang"] *= 8
+    grid = np.arange(500.0, 4000.0, 4.0)
+    kwargs = dict(
+        crystal="hopg",
+        hkl_list=HKLS,
+        B_ang2=0.8,
+        layers=LAYERS,
+        n_hat=TILTED_N_HAT,
+        components=True,
+        node_support_cutoff=10.0,
+    )
+
+    with math_mode_scope("reproducible"):
+        expected = mc_cxr_spectrum(rows, grid, **kwargs)
+        assert not seen_modes
+        monkeypatch.setenv("PYRITE_FERRITE_NODE_WINDOW", "1")
+        actual = mc_cxr_spectrum(rows, grid, **kwargs)
+
+    assert _node_window._MODE_CONV in seen_modes
+    for got, ref in zip(actual, expected, strict=True):
+        peak = np.max(np.abs(ref))
+        assert peak > 0.0
+        # Allow FP64 roundoff through the row sums and tail recombination,
+        # scaled by each component's peak to accommodate near-zero bins.
+        np.testing.assert_allclose(got, ref, rtol=0, atol=64 * np.finfo(float).eps * peak)
