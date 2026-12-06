@@ -37,8 +37,8 @@
     "scope": "Nominal Si/W table envelope from 10 keV to 10 MeV. Effective table identities and zero fallbacks are established only for the captured PyRITE pilot requests here."
   },
   "open_evidence": {
-    "cone_width": "Geant4 completed raw-audited 15/30/45/90 degree and 10/40 mm screens on deep Si and absorption-heavy W. The corresponding paired PyRITE screen and independent suitability forecasts remain open.",
-    "runtime": "Geant4 SS, W 300 keV mixed/MSC and the initialized bremsstrahlung split passed runtime probes. Relativistic PyRITE C/D refinement and the PyRITE mixed transport capture remain open.",
+    "cone_width": "Geant4 completed raw-audited Si/W 15/30/45/90 degree and 10/40 mm screens. PyRITE completed the tungsten angular/width replay and the paired deep-Si terminal-width captures. The nested 32-bin Si angular/width replay is pending.",
+    "runtime": "Relativistic PyRITE C/D reference refinement and full warm scoring qualification belong to #1664.",
     "suitability": "The frozen W 300 keV request has matched exploratory evidence. The recorded PyRITE arm screened over the absolute time budget under the four-batch bound. Saturated timing, scorer qualification, and suitability for the remaining requests are still open."
   },
   "evidence": {
@@ -1589,6 +1589,349 @@
       ],
       "paired_uncertainty": "Paired width standard errors use 16 equal modulo-primary-ID batches sharing the run seed. These are pilot uncertainty estimates.",
       "resource_basis": "Point forecasts use primary escape count variance and the same run's measured BeamOn plus reduction time per primary. These raw-audited runs have no warm-up or saturation credit."
+    },
+    "qlmc-17724-tungsten-angle-width": {
+      "archive": "QLMC ~/runs/1660/17724/",
+      "files_sha256": {
+        "W-SHA256SUMS": "f9d93ba050bf3b75a91b234bac70c88506a4020e72414da79795593631e9e9ff"
+      },
+      "case": "spectral-v1-tungsten-30kev-tr0.3-0deg",
+      "scope": "Bounded FP64 C/D replay at angular, survival and energy orders 2/2/4. All angles share exactly the same capture at each width. Paired width differences use the common-seed primary IDs. Replay energies are in eV. This screen carries no scoring qualification.",
+      "physics_fallbacks": [],
+      "requests": [
+        {
+          "width_mm": 10,
+          "half_angle_deg": 15,
+          "request_sha256": "0df4774794724aa1540bf81760f2a1b4cd823e300b1fb139d1d4d9600ee7cd7f",
+          "record_sha256": "c4da39a82aa5fc628b757024f241c1d11a47952077bd77c25565398f016ad260",
+          "primaries": 16,
+          "fine_grid_stride": 1,
+          "first_replay_s": 35.707841645999,
+          "retained_rows": 5587,
+          "terminal_side_exit_fraction": 0.0,
+          "mean_per_primary": {
+            "source_photons": 0.00014577533917287317,
+            "source_energy_eV": 0.9878057557585667,
+            "escape_photons": 8.505871334036422e-05,
+            "escape_energy_eV": 0.7839954976941383
+          }
+        },
+        {
+          "width_mm": 10,
+          "half_angle_deg": 30,
+          "request_sha256": "02b1bd0389c2870d94b860153ae7546001ab1c3f20a415e59961b9902b71d1fb",
+          "record_sha256": "f59e143f274f846c11fd9c2acef487623aa5809d8efb408543a5df7ad25e1763",
+          "primaries": 16,
+          "fine_grid_stride": 1,
+          "first_replay_s": 34.27080701599334,
+          "retained_rows": 5587,
+          "terminal_side_exit_fraction": 0.0,
+          "mean_per_primary": {
+            "source_photons": 0.0005745898445542611,
+            "source_energy_eV": 3.9203206884301003,
+            "escape_photons": 0.0003276388778655662,
+            "escape_energy_eV": 3.0771075657932676
+          }
+        },
+        {
+          "width_mm": 10,
+          "half_angle_deg": 45,
+          "request_sha256": "54dfe6ee8d00b5a48d66c97770091de8bc7e6a28f91c700652e9ffc681276363",
+          "record_sha256": "a28dd646ed338e74fe54251dac4ca457da90e028e476f821ba1b0612c9eced9a",
+          "primaries": 16,
+          "fine_grid_stride": 1,
+          "first_replay_s": 38.219414006998704,
+          "retained_rows": 5587,
+          "terminal_side_exit_fraction": 0.0,
+          "mean_per_primary": {
+            "source_photons": 0.0012569800719674407,
+            "source_energy_eV": 8.644406852698742,
+            "escape_photons": 0.0006874949006434901,
+            "escape_energy_eV": 6.643550222392567
+          }
+        },
+        {
+          "width_mm": 10,
+          "half_angle_deg": 90,
+          "request_sha256": "c17b11fc1beecc654b617bd6d61cebf4c6f711730cdd174c25aead91cf6626e9",
+          "record_sha256": "c1390299355fbf3ee725316923fba4d486052f042eed8b69f0e8fcf11fcad1e5",
+          "primaries": 16,
+          "fine_grid_stride": 1,
+          "first_replay_s": 40.46891535799659,
+          "retained_rows": 5587,
+          "terminal_side_exit_fraction": 0.0,
+          "mean_per_primary": {
+            "source_photons": 0.004207597153301866,
+            "source_energy_eV": 29.21435913456724,
+            "escape_photons": 0.0016134603138871046,
+            "escape_energy_eV": 17.642766984202677
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 15,
+          "request_sha256": "33da86a6e976f069a98c9afba8d1e5efb64dbc743bbd060b3d1f5b5e5ba271ec",
+          "record_sha256": "f38e390d047f47ce096eaab5d3b387a4e51f3c307d36d04341d56b62ba0eebde",
+          "primaries": 16,
+          "fine_grid_stride": 1,
+          "first_replay_s": 34.849317774001975,
+          "retained_rows": 5587,
+          "terminal_side_exit_fraction": 0.0,
+          "mean_per_primary": {
+            "source_photons": 0.00014577533917287317,
+            "source_energy_eV": 0.9878057557585667,
+            "escape_photons": 8.505871334036422e-05,
+            "escape_energy_eV": 0.7839954976941383
+          },
+          "paired_40_minus_10": {
+            "source_photons": 0.0,
+            "source_energy_eV": 0.0,
+            "escape_photons": 0.0,
+            "escape_energy_eV": 0.0
+          },
+          "paired_40_minus_10_se": {
+            "source_photons": 0.0,
+            "source_energy_eV": 0.0,
+            "escape_photons": 0.0,
+            "escape_energy_eV": 0.0
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 30,
+          "request_sha256": "a003136a7319bcd14586a1f2aab41c0c5ffc290cf9fdd5e619c678ca967a9d91",
+          "record_sha256": "77cf27819f713a415ba9af33c2422b3af362fcfabb7260a00fe2c066b41b82b8",
+          "primaries": 16,
+          "fine_grid_stride": 1,
+          "first_replay_s": 38.88266009600193,
+          "retained_rows": 5587,
+          "terminal_side_exit_fraction": 0.0,
+          "mean_per_primary": {
+            "source_photons": 0.0005745898445542611,
+            "source_energy_eV": 3.9203206884301003,
+            "escape_photons": 0.0003276388778655662,
+            "escape_energy_eV": 3.0771075657932676
+          },
+          "paired_40_minus_10": {
+            "source_photons": 0.0,
+            "source_energy_eV": 0.0,
+            "escape_photons": 0.0,
+            "escape_energy_eV": 0.0
+          },
+          "paired_40_minus_10_se": {
+            "source_photons": 0.0,
+            "source_energy_eV": 0.0,
+            "escape_photons": 0.0,
+            "escape_energy_eV": 0.0
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 45,
+          "request_sha256": "dfb935971c1990c9fe48ec15a7117154be4a01f5a222cbf0b93c34dab17900ac",
+          "record_sha256": "cfefbe488618b17b441d28fdaa15f77cffafc94ad8029fac6db980e35fe53b89",
+          "primaries": 16,
+          "fine_grid_stride": 1,
+          "first_replay_s": 39.11228061099973,
+          "retained_rows": 5587,
+          "terminal_side_exit_fraction": 0.0,
+          "mean_per_primary": {
+            "source_photons": 0.0012569800719674407,
+            "source_energy_eV": 8.644406852698742,
+            "escape_photons": 0.0006874949006434901,
+            "escape_energy_eV": 6.643550222392567
+          },
+          "paired_40_minus_10": {
+            "source_photons": 0.0,
+            "source_energy_eV": 0.0,
+            "escape_photons": 0.0,
+            "escape_energy_eV": 0.0
+          },
+          "paired_40_minus_10_se": {
+            "source_photons": 0.0,
+            "source_energy_eV": 0.0,
+            "escape_photons": 0.0,
+            "escape_energy_eV": 0.0
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 90,
+          "request_sha256": "b1acfe257028f7f5e617081e9f05876a0cbf67af1656c78321c71b2d52229410",
+          "record_sha256": "d9600fb7d5e94f71b3ccd10480f8bb9e49da67086f54cb6caa5aee1c9a548181",
+          "primaries": 16,
+          "fine_grid_stride": 1,
+          "first_replay_s": 36.952060932002496,
+          "retained_rows": 5587,
+          "terminal_side_exit_fraction": 0.0,
+          "mean_per_primary": {
+            "source_photons": 0.004207597153301866,
+            "source_energy_eV": 29.21435913456724,
+            "escape_photons": 0.0016134603138871046,
+            "escape_energy_eV": 17.642766984202677
+          },
+          "paired_40_minus_10": {
+            "source_photons": 0.0,
+            "source_energy_eV": 0.0,
+            "escape_photons": -1.6940658945086007e-21,
+            "escape_energy_eV": 0.0
+          },
+          "paired_40_minus_10_se": {
+            "source_photons": 0.0,
+            "source_energy_eV": 0.0,
+            "escape_photons": 1.6940658945086007e-21,
+            "escape_energy_eV": 0.0
+          }
+        }
+      ]
+    },
+    "qlmc-17726-deep-si-width": {
+      "archive": "QLMC ~/runs/1660/17726/",
+      "files_sha256": {
+        "SHA256SUMS": "78e7be3bf1c7e22b3786c95e1d770a0bab0e5c96de0b561aef0e2704e3b4f663"
+      },
+      "case": "spectral-v1-silicon-10000kev-tr0.3-0deg",
+      "scope": "Paired FP64 transport-only Si width screen.",
+      "captures": [
+        {
+          "name": "deep-si-10",
+          "case": "spectral-v1-silicon-10000kev-tr0.3-0deg",
+          "request_sha256": "7078b72b27ef01c66ef021043cfd2b98020cdadc6e44b5f4637dca743d77936a",
+          "capture_file_sha256": "da9d2dabd878d50eb12c996b3c89c0f0db93711c9379f1cfd2d3c5f3b5961151",
+          "score_file_sha256": "a50388c60ee068299d49f0b10bda48d7b93ef855899c522d979ab1c09d2b7084",
+          "arm": "ss",
+          "width_mm": 10,
+          "primaries": 128,
+          "terminal_side_exits": 5,
+          "transport_bounds": {
+            "electron_cutoff_keV": 10,
+            "hard_photon_cutoff_eV": 1000.0,
+            "width_mm": 10,
+            "termination": "first slab exit or electron cutoff",
+            "delta_rays": false,
+            "energy_loss_fluctuations": false,
+            "fluorescence_auger_pixe": false,
+            "secondary_transport": false,
+            "pxr": false,
+            "cbs": false
+          },
+          "table_audit_sha256": "04c50a4c493c4f74feec43d4f8097780a1b732b81a5dc7f9f9ddb0c09585c413",
+          "effective_tables": {
+            "sbethe": "86c73cd7a10433ce547de2ae9458e3fd7c09da3c394e8e07e5f7f9415bfaff32",
+            "sbethe_digest": "cd6144893da65f70656bd7880c6083642862cd6068b34aaeb0d36bf73e7fe20f",
+            "bremslib": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+            "elsepa": [
+              "240a6150bdcf027eac2d9c13171f33776cc96556c258ab8277342d9b83dad860",
+              "47fa2c31dd413cb42b6569105e85862d1a141b35be26d54d8e5a679b8765d1be"
+            ]
+          },
+          "controls": {
+            "transport_core": "cuda",
+            "transport_precision": "fp64",
+            "mixed_c1": null,
+            "mixed_c2": null,
+            "mixed_max_step_um": null
+          },
+          "retained_rows": 4819888,
+          "warm_transport_s": 2.029314915998839
+        },
+        {
+          "name": "deep-si-40",
+          "case": "spectral-v1-silicon-10000kev-tr0.3-0deg",
+          "request_sha256": "dda1662f84330dda729949a80658b6c242c632005bb3eef2f893d5b2ba6c67ab",
+          "capture_file_sha256": "e0916559efdcf3338609cb28324b8b8281df5e4366c7a0b22077178aa4d20f5f",
+          "score_file_sha256": "60768885d3fb6294d64b10e350fae8c1246aa10edde5733f965a57e0df064f55",
+          "arm": "ss",
+          "width_mm": 40,
+          "primaries": 128,
+          "terminal_side_exits": 0,
+          "transport_bounds": {
+            "electron_cutoff_keV": 10,
+            "hard_photon_cutoff_eV": 1000.0,
+            "width_mm": 40,
+            "termination": "first slab exit or electron cutoff",
+            "delta_rays": false,
+            "energy_loss_fluctuations": false,
+            "fluorescence_auger_pixe": false,
+            "secondary_transport": false,
+            "pxr": false,
+            "cbs": false
+          },
+          "paired_side_exit_delta": -0.0390625,
+          "paired_side_exit_delta_se": 0.017191973290465488,
+          "table_audit_sha256": "04c50a4c493c4f74feec43d4f8097780a1b732b81a5dc7f9f9ddb0c09585c413",
+          "effective_tables": {
+            "sbethe": "86c73cd7a10433ce547de2ae9458e3fd7c09da3c394e8e07e5f7f9415bfaff32",
+            "sbethe_digest": "cd6144893da65f70656bd7880c6083642862cd6068b34aaeb0d36bf73e7fe20f",
+            "bremslib": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+            "elsepa": [
+              "240a6150bdcf027eac2d9c13171f33776cc96556c258ab8277342d9b83dad860",
+              "47fa2c31dd413cb42b6569105e85862d1a141b35be26d54d8e5a679b8765d1be"
+            ]
+          },
+          "controls": {
+            "transport_core": "cuda",
+            "transport_precision": "fp64",
+            "mixed_c1": null,
+            "mixed_c2": null,
+            "mixed_max_step_um": null
+          },
+          "retained_rows": 4948440,
+          "warm_transport_s": 3.514653628997621
+        }
+      ]
+    },
+    "qlmc-17726-mixed-w": {
+      "archive": "QLMC ~/runs/1660/17726/",
+      "files_sha256": {
+        "SHA256SUMS": "78e7be3bf1c7e22b3786c95e1d770a0bab0e5c96de0b561aef0e2704e3b4f663"
+      },
+      "case": "spectral-v1-tungsten-300kev-tr0.1-0deg",
+      "scope": "FP64 mixed transport smoke. The capture audits transport and table identities.",
+      "captures": [
+        {
+          "name": "mixed-w",
+          "case": "spectral-v1-tungsten-300kev-tr0.1-0deg",
+          "request_sha256": "37848dfc9d1c4c24181a641a4f549c15a90e16c0761bcd7e1ac5a1bc87ad4839",
+          "capture_file_sha256": "7ec92689995de5e6d8ad9e005d644ab2b97ab30b3db12d79ffa205c040a67b05",
+          "score_file_sha256": "645ae88d262c2d4333e1804170ad970c55672c02b674aede397dd69cffc3976c",
+          "arm": "mixed-msc",
+          "width_mm": 10,
+          "primaries": 128,
+          "terminal_side_exits": 0,
+          "transport_bounds": {
+            "electron_cutoff_keV": 10,
+            "hard_photon_cutoff_eV": 1000.0,
+            "width_mm": 10,
+            "termination": "first slab exit or electron cutoff",
+            "delta_rays": false,
+            "energy_loss_fluctuations": false,
+            "fluorescence_auger_pixe": false,
+            "secondary_transport": false,
+            "pxr": false,
+            "cbs": false
+          },
+          "table_audit_sha256": "f59aeecc6b946e12e771ff12044822176ca5fcd3cda0e030743fd61c30129f9e",
+          "effective_tables": {
+            "sbethe": "a72fecd59690721f52992b5fc5e14d5c558bfb7744d7066a66ab7cd6b2ad7710",
+            "sbethe_digest": "55319eb5e872d2b468f3be604cbe4ebc48df4af576c9574f5c59cb059354458d",
+            "bremslib": "3d31cdff91ec6ac4e237a6780d9fc6216a42961a992372224097adfcebb383e8",
+            "elsepa": [
+              "016589c75e4b80a0737fedab58d71817c45159b6f5b18c9216ab335b9a38dd63",
+              "7a56b372e99d5fb2689e7b18fb256979fa2af15b2437c2c5c8a3adf8b7a2071c"
+            ]
+          },
+          "controls": {
+            "transport_core": "cuda",
+            "transport_precision": "fp64",
+            "mixed_c1": 0.05,
+            "mixed_c2": 0.05,
+            "mixed_max_step_um": 0.8364023522791899
+          },
+          "retained_rows": 69373,
+          "warm_transport_s": 0.19081526700028917
+        }
+      ]
     }
   },
   "candidates": [
@@ -1689,7 +2032,8 @@
       "disposition": "unresolved",
       "reason": "The Geant4 10 mm slab has 6.65% terminal side exits. The 40 mm slab had none observed and stays a width control. Relativistic scoring qualification and matched suitability remain open.",
       "evidence_sha256": [
-        "f928b899532ea61c13bfbab5812680a8ab16eadd136a3505fbb2d4d705cc51dc"
+        "f928b899532ea61c13bfbab5812680a8ab16eadd136a3505fbb2d4d705cc51dc",
+        "8b2a2b101aab08b5bb7ee9659906d48e01e592dbe1da60d5cee04f17f6472685"
       ]
     },
     {
@@ -1703,7 +2047,8 @@
       "disposition": "unresolved",
       "reason": "Geant4 at 30 degrees measured 0.0003125 escaped photons per primary, below the yield screen, and found no terminal side exits at either width. The 90 degree screen measured 0.002. Matched suitability and independent batch evidence remain open.",
       "evidence_sha256": [
-        "c8e320cf7e9c76e19a76daf29180e87b8a0d252dc44a0d7ad8764f16d97b8856"
+        "c8e320cf7e9c76e19a76daf29180e87b8a0d252dc44a0d7ad8764f16d97b8856",
+        "6390d2d06564fcf70133e0a29a2918bf5983dd37fe4e4955fbcadc384ee2cbc8"
       ]
     },
     {
@@ -1738,7 +2083,8 @@
         "2707016b225ca8b0d830136bb01fb815cccd9e2c8efeb82df02afdeb1fee1b25",
         "fc5bd63dfc0e1c0e3983ef4df081bd2763416ef8966320c47c36c75f80bffabf",
         "df54f9d400496cc3457c0642da4083c2ad895983d97bf0c6fce5022c8b041869",
-        "f6d124dcc257748e0b65630050854140fd8bada8e84bc370d59998ee1ea1a9c1"
+        "f6d124dcc257748e0b65630050854140fd8bada8e84bc370d59998ee1ea1a9c1",
+        "9af736a51fc98b76e8f2e0436a1acb9558fcac62840a8894bfffecd60167e4a2"
       ]
     },
     {
@@ -2063,6 +2409,7 @@
     ]
   },
   "resolved_evidence": {
-    "floor": "Screened on the frozen 300 keV tungsten slab in both engines. Above 10 keV, all recorded shared Geant4 fine-bin sums and all PyRITE per-primary scores were identical. Both recorded exact zeros in the 64 masked bins."
+    "floor": "Screened on the frozen 300 keV tungsten slab in both engines. Above 10 keV, all recorded shared Geant4 fine-bin sums and all PyRITE per-primary scores were identical. Both recorded exact zeros in the 64 masked bins.",
+    "runtime": "Geant4 SS and mixed/MSC runtime audits and initialized restricted-loss probes passed. PyRITE mixed transport completed a 128-primary FP64 capture with live table identities."
   }
 }
