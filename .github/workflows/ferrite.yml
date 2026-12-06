@@ -55,8 +55,8 @@ jobs:
           PYO3_PYTHON="$(pixi run --locked -e "$FERRITE_TEST_ENV" python -c 'import sys; print(sys.executable)')"
           export PYO3_PYTHON
           cargo fmt --manifest-path native/ferrite/Cargo.toml --all --check
-          cargo clippy --manifest-path native/ferrite/Cargo.toml --locked --all-targets -- -D warnings
-          cargo test --manifest-path native/ferrite/Cargo.toml --release --locked
+          cargo clippy --manifest-path native/ferrite/Cargo.toml --workspace --locked --all-targets -- -D warnings
+          cargo test --manifest-path native/ferrite/Cargo.toml --workspace --release --locked
 
       - name: Build and install the optional wheel
         run: |
@@ -68,17 +68,18 @@ jobs:
 
       - name: Require the installed native extension
         run: |
-          PYTHONPATH="$RUNNER_TEMP/ferrite-site" PYRITE_FERRITE_CXR=1 \
+          PYTHONPATH="$RUNNER_TEMP/ferrite-site" PYRITE_FERRITE_CXR=1 PYRITE_FERRITE_RNG=1 \
             pixi run --locked -e "$FERRITE_TEST_ENV" python - <<'PY'
           import os
           from importlib import import_module
           from importlib.machinery import ExtensionFileLoader
           from pathlib import Path
 
-          from pyrite._native_cpu import load_cxr_cpu
+          from pyrite._native_cpu import load_cxr_cpu, load_rng_cpu
 
           native = load_cxr_cpu()
           assert native is not None
+          assert load_rng_cpu() is native
           compiled = import_module(native.abi_version.__module__)
           assert isinstance(compiled.__spec__.loader, ExtensionFileLoader)
           assert Path(compiled.__file__).resolve().is_relative_to(Path(os.environ["PYTHONPATH"]).resolve())
@@ -88,9 +89,22 @@ jobs:
       - name: Fetch the pinned EPDL attenuation table
         run: pixi run --locked -e "$FERRITE_TEST_ENV" pyrite tables fetch epdl
 
-      - name: Test CXR binding parity and the production scorer
+      - name: Test CXR parity and RNG determinism
         run: |
           PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/spectrum/test_native_cxr_line_interp_parity.py \
-            tests/montecarlo/spectrum/test_layered_batched_route.py
+            tests/montecarlo/spectrum/test_layered_batched_route.py \
+            tests/montecarlo/transport/test_ferrite_rng.py
+
+      - uses: ./.github/actions/fetch-tables
+        if: runner.os == 'Linux'
+        with:
+          environment: ${{ matrix.environment }}
+
+      - name: Test deterministic replay through the Linux shell cascade
+        if: runner.os == 'Linux'
+        run: |
+          PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/montecarlo/cascades/test_cascade_lineage.py::test_forced_ferrite_shell_cascade_is_invariant_to_primary_blocks

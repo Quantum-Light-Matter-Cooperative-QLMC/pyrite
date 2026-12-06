@@ -41,3 +41,22 @@ def load_cxr_cpu() -> ModuleType | None:
     ):
         raise RuntimeError("PYRITE_FERRITE_CXR=1 requires a pyrite-ferrite wheel with CXR kernels.")
     return native
+
+
+def load_rng_cpu() -> ModuleType | None:
+    """Require Ferrite's counter streams when explicitly enabled on CPU."""
+    if env_value("PYRITE_FERRITE_RNG") != "1":
+        return None
+
+    from ._backend import BACKEND
+
+    if BACKEND.name != "cpu":
+        return None
+
+    native = load_native_cpu(force=True)
+    if native is None or not all(
+        callable(getattr(native, name, None))
+        for name in ("stream_keys", "daughter_keys", "keyed_uniforms")
+    ):
+        raise RuntimeError("PYRITE_FERRITE_RNG=1 requires a pyrite-ferrite wheel with RNG kernels.")
+    return native
