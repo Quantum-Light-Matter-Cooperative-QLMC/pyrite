@@ -3,17 +3,23 @@
 
 mod bin_mean;
 mod continuum_grid;
+mod continuum_refinement;
 mod si_sensor;
 
 use pyo3::prelude::*;
 mod arrays;
 mod attenuation;
+mod detector_gaussian;
 mod elsepa;
+mod formation;
 mod line_interp;
 mod peak_kernel;
 mod peaks;
 mod rng;
+mod thermal;
 mod transport;
+
+mod prism_exit;
 
 /// Return the version of the private interface understood by this extension.
 #[pyfunction]
@@ -24,6 +30,10 @@ fn abi_version() -> u32 {
 #[pymodule(gil_used = true)]
 fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(abi_version, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        detector_gaussian::detector_gaussian_filter,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(attenuation::materials_stack_tau, module)?)?;
     module.add_function(wrap_pyfunction!(si_sensor::si_poisson_expected, module)?)?;
     module.add_function(wrap_pyfunction!(line_interp::line_bracket, module)?)?;
@@ -34,11 +44,13 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
         continuum_grid::continuum_geometric_nodes,
         module
     )?)?;
+    continuum_refinement::register(module)?;
     module.add_function(wrap_pyfunction!(rng::stream_keys, module)?)?;
     module.add_function(wrap_pyfunction!(rng::daughter_keys, module)?)?;
     module.add_function(wrap_pyfunction!(rng::keyed_uniforms, module)?)?;
     module.add_function(wrap_pyfunction!(elsepa::elsepa_rate_batch, module)?)?;
     module.add_function(wrap_pyfunction!(elsepa::elsepa_cosine_batch, module)?)?;
+    module.add_function(wrap_pyfunction!(prism_exit::first_prism_exit, module)?)?;
     module.add_function(wrap_pyfunction!(transport::stopping_sbethe_packed, module)?)?;
     module.add_function(wrap_pyfunction!(
         transport::stopping_spliced_packed,
@@ -48,5 +60,11 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
         transport::urban_sample_compound_batch,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(
+        formation::spectrum_host_formation_factor,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(thermal::materials_debye_integral, module)?)?;
+    module.add_function(wrap_pyfunction!(thermal::materials_debye_b_factor, module)?)?;
     Ok(())
 }

@@ -7,7 +7,7 @@ name = "pyrite-ferrite"
 version = "0.1.0"
 description = "Optional native CPU component for PyRITE"
 requires-python = ">=3.13"
-license-files = ["LICENSE-SCIPY"]
+license-files = ["LICENSE-SCIPY", "LICENSE-SCIPY-NDIMAGE"]
 
 [tool.maturin]
 module-name = "_pyrite_ferrite"

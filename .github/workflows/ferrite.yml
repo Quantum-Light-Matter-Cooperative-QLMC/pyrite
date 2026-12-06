@@ -78,6 +78,14 @@ jobs:
           "$RUNNER_TEMP/ferrite-installer/bin/python" -m pip --isolated install \
             --no-deps --no-index --target "$RUNNER_TEMP/ferrite-site" "$wheel_dir"/*.whl
 
+      - name: Test installed Ferrite Debye parity
+        env:
+          PYRITE_TEST_FERRITE_DEBYE_SITE: ${{ runner.temp }}/ferrite-site
+        run: |
+          PYTHONPATH="$PYRITE_TEST_FERRITE_DEBYE_SITE" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/materials/test_ferrite_debye.py tests/materials/test_channeling_thermal.py
+
       - name: Require the installed native extension
         run: |
           PYTHONPATH="$RUNNER_TEMP/ferrite-site" PYRITE_FERRITE_CXR=1 PYRITE_FERRITE_RNG=1 \
@@ -92,6 +100,7 @@ jobs:
           native = load_cxr_cpu()
           assert native is not None
           assert load_rng_cpu() is native
+          assert callable(native.first_prism_exit)
           compiled = import_module(native.abi_version.__module__)
           assert isinstance(compiled.__spec__.loader, ExtensionFileLoader)
           assert Path(compiled.__file__).resolve().is_relative_to(Path(os.environ["PYTHONPATH"]).resolve())
@@ -112,8 +121,31 @@ jobs:
           PYTHONPATH: ${{ runner.temp }}/ferrite-site
         run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/results/test_ferrite_peaks.py
 
+      - name: Test installed Ferrite detector Gaussian parity
+        env:
+          PYRITE_TEST_FERRITE_DETECTOR_GAUSSIAN_SITE: ${{ runner.temp }}/ferrite-site
+        run: |
+          PYTHONPATH="$PYRITE_TEST_FERRITE_DETECTOR_GAUSSIAN_SITE" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test tests/detectors/test_ferrite_detector_gaussian.py
+
       - name: Fetch the pinned EPDL attenuation table
         run: pixi run --locked -e "$FERRITE_TEST_ENV" pyrite tables fetch epdl
+
+      - name: Test prism exit parity against compiled Numba
+        env:
+          NUMBA_DISABLE_JIT: "0"
+        run: |
+          PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/montecarlo/transport/test_ferrite_prism_exit.py
+
+      - name: Require native coherent formation parity
+        env:
+          PYRITE_REQUIRE_FERRITE_FORMATION: '1'
+        run: |
+          PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/montecarlo/coherent/test_ferrite_formation.py
 
       - name: Test CXR, RNG and transport kernel parity
         run: |
@@ -156,7 +188,9 @@ jobs:
           PYRITE_FERRITE_CONTINUUM_GRID: "1"
         run: |
           PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
-            pixi run --locked -e "$FERRITE_TEST_ENV" test tests/energy-grid/test_ferrite_continuum_grid.py
+            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/energy-grid/test_ferrite_continuum_grid.py \
+            tests/energy-grid/test_ferrite_continuum_refinement.py
 
       - name: Compare whole Cu 30 keV cases
         if: inputs.qualify_cxr

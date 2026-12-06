@@ -4,5 +4,6 @@
 #![forbid(unsafe_code)]
 
 pub mod elsepa;
+pub mod geometry;
 pub mod stopping;
 pub mod straggling;
