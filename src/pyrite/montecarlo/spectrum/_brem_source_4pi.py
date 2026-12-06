@@ -178,7 +178,7 @@ def _check_scope(segments):
         raise ValueError("source B needs single-layer coupled transport rows")
     if any(segments.get(key) is not None for key in ("secondary_tracks", "generation")):
         raise ValueError("source B needs primary-only rows, not a secondary cascade")
-    if segments.get("cone_split") is not None:
+    if any(segments.get(key) is not None for key in ("cone_split", "_cone_split_copy")):
         raise ValueError("source B cannot score cone-split rows")
     if segments.get("channeling_flux") is not None:
         raise ValueError("source B does not apply channeling flux weights")

@@ -556,6 +556,7 @@ def test_continuum_folds_copies_exactly_once(monkeypatch, blocks):
     added = brem(segs, n) - brem({k: v for k, v in segs.items() if k != "cone_split"}, n)
     # Independent: every copy scored on its own population, weighted, over N.
     copies = record["copies"]
+    assert copies["_cone_split_copy"] is True
     expected = np.zeros_like(added)
     ids = np.asarray(copies["elec_id"])
     for c, w in enumerate(record["weight"]):
@@ -579,6 +580,7 @@ def test_retained_block_join_keeps_every_split_record(monkeypatch):
     for key in ("parent", "weight", "flight", "killed"):
         np.testing.assert_array_equal(a[key], b[key])
     assert a["copies"]["Ne"] == b["copies"]["Ne"] == a["weight"].size > 0
+    assert a["copies"]["_cone_split_copy"] is b["copies"]["_cone_split_copy"] is True
     for key in ("brem_wide", "spec"):
         np.testing.assert_allclose(spectra[1][key], spectra[0][key], rtol=1e-12)
 
