@@ -148,3 +148,57 @@ all three native staging bindings. The existing numerical budget applies.
 The Ge table digest was
 `b56ed3f4eb99c54ee486c3d8543b94cba2de6f6929bb74033c9b7abe9fe52ba4`.
 The silicon table and lattice kernel digests matched the HOPG/Si run.
+
+The comparison used PyRITE `f70fd2a2a2cbe0db839c6acb8509a3d21c273065` on
+the i7-13620H, pinned to CPU 13 without an SMT sibling. The batch-9
+Linux x86-64 ABI3 wheel SHA-256 was
+`074c4feb32530f3fca2b82ab1b404ee4e3c159f446323f3ff27be62edc441934`.
+The Pixi lock and numerical library versions match the first fixture.
+Use the same environment exports as above. Run each arm in a fresh
+process and swap arm order and cache-regime order for even pairs.
+
+```sh
+probe=.github/qualification/ferrite_lattice_case.py
+PYTHONPATH="$wheel_site" taskset -c 13 pixi run --locked python "$probe" --fixture ge-si python
+PYTHONPATH="$wheel_site" taskset -c 13 pixi run --locked python "$probe" --fixture ge-si ferrite
+```
+
+Pair 2 had a warm sample with a process CPU-to-wall ratio below 97%.
+The five retained pairs had minimum warm ratios of 99.2% or higher.
+Time ranges are medians [min, max] in milliseconds. Positive paired
+wall reductions favor Ferrite.
+
+| Regime | Python whole case | Ferrite whole case | Paired wall reduction | Python / Ferrite staging |
+| --- | ---: | ---: | ---: | ---: |
+| Empty | 1,021 [941, 1,386] | 653 [625, 919] | 34.6% [2.4%, 52.9%] | 727 [684, 1,073] / 353 [329, 453] |
+| Partial | 834 [809, 898] | 595 [543, 824] | 31.3% [−0.7%, 34.9%] | 539 [512, 590] / 278 [256, 445] |
+| Warm | 493 [461, 544] | 453 [409, 507] | 11.7% [−7.3%, 17.1%] | 208 [191, 218] / 147 [133, 168] |
+| Corrected-table hit | 281 [254, 317] | 288 [283, 329] | −3.9% [−18.3%, 9.4%] | 0 / 0 |
+
+Whole-case samples in milliseconds, ordered empty, partial, warm, and
+corrected-table hit in each cell.
+
+| Pair | Python | Ferrite |
+| --- | --- | --- |
+| 1 | 941, 842, 461, 254 | 919, 595, 461, 287 |
+| 3 | 1,134, 898, 544, 317 | 650, 617, 453, 329 |
+| 4 | 1,021, 818, 472, 277 | 811, 824, 507, 327 |
+| 5 | 956, 809, 496, 313 | 625, 550, 438, 284 |
+| 6 | 1,386, 834, 493, 281 | 653, 543, 409, 283 |
+
+Median first-case wall time was 2,721 ms for Python and 2,316 ms for
+Ferrite. Median staging within those first cases was 1,239 and 835 ms,
+respectively. Median case lowering was 354 and 369 ms. The maximum
+process RSS across retained runs was 852.6 MiB for Python and 853.8 MiB
+for Ferrite. Numba disk caches were already warm.
+
+**Disposition.** The staging gain on corrected-table misses carries
+over to Ge/Si with similar peak memory. Whole-case gains vary with
+cache regime and timing variation is visible even in the table-hit
+control, where neither arm stages. Keep Ferrite opt-in pending caller
+measurements of the production miss rate and profile-cache mix.
+
+The Ge/Si no-wheel probe matched the installed-wheel output hashes.
+The HOPG/Si default still passed installed-wheel parity, and all 13
+focused lattice-share tests passed. The second fixture is a manual
+qualification using the existing forced-native workflow coverage.
