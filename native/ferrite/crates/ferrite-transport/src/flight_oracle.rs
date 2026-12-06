@@ -12,6 +12,7 @@ use ferrite_rng::counter::stream_uniform;
 
 use crate::{
     elsepa::{self, Angles},
+    geometry::rotate,
     stopping::{MC2_KEV, sbethe},
 };
 
@@ -175,25 +176,4 @@ fn material_flight(
 fn beta(energy: f64) -> f64 {
     let gamma = 1.0 + energy / MC2_KEV;
     (1.0 - 1.0 / (gamma * gamma)).sqrt()
-}
-
-fn rotate([dx, dy, dz]: [f64; 3], cos_t: f64, phi: f64) -> [f64; 3] {
-    let sin_t = (1.0 - cos_t * cos_t).max(0.0).sqrt();
-    let (refx, refy) = if dx.abs() < 0.9 {
-        (1.0, 0.0)
-    } else {
-        (0.0, 1.0)
-    };
-    let (ux, uy, uz) = (-dz * refy, dz * refx, dx * refy - dy * refx);
-    let u_mag = (ux * ux + uy * uy + uz * uz).sqrt();
-    let (ux, uy, uz) = (ux / u_mag, uy / u_mag, uz / u_mag);
-    let (wx, wy, wz) = (dy * uz - dz * uy, dz * ux - dx * uz, dx * uy - dy * ux);
-    let (a, b) = (sin_t * phi.cos(), sin_t * phi.sin());
-    let (x, y, z) = (
-        cos_t * dx + a * ux + b * wx,
-        cos_t * dy + a * uy + b * wy,
-        cos_t * dz + a * uz + b * wz,
-    );
-    let mag = (x * x + y * y + z * z).sqrt();
-    [x / mag, y / mag, z / mag]
 }

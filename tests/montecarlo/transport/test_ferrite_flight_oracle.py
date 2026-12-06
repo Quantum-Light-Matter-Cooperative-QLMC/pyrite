@@ -338,3 +338,74 @@ def test_native_material_history_matches_capacity_replay(native_flight, monkeypa
     counts = np.bincount(result["elec_id"], minlength=electron_count)
     assert np.all(counts > 1)
     np.testing.assert_array_equal(result["elec_id"], np.repeat(np.arange(electron_count), counts))
+
+
+def test_native_hard_shell_payload_matches_numba(native_flight):
+    from pyrite.montecarlo.transport.hard_inelastic import _sample_hard_collision
+
+    native = import_module(native_flight.__module__)
+    rates = np.array([[1.0, 3.0], [2.0, 4.0], [4.0, 2.0]])
+    channels = (
+        rates,
+        np.array([0.0, 100.0, 100.0]),
+        np.array([70.0, 200.0, 200.0]),
+        np.arange(3, dtype=np.int64),
+        np.array([11, 31, 32], dtype=np.int64),
+    )
+    direction = (0.6, 0.0, 0.8)
+    codes, absorption = set(), set()
+    for target in (0.5, 2.0, 5.0):
+        for end_energy, secondaries in ((1.001, True), (24.0, True), (24.0, False)):
+            energies = (25_000.0, end_energy, 1.0, 50.0)
+            for uniform in (0.0, 0.1, 0.5, np.nextafter(1.0, 0.0)):
+                uniforms = (uniform, 0.62, 0.71)
+                result = native.transport_hard_collision(
+                    target, energies, uniforms, direction, channels, (0, 0.25), secondaries
+                )
+                expected = _sample_hard_collision(
+                    target,
+                    *energies[:3],
+                    *uniforms,
+                    *direction,
+                    rates,
+                    3,
+                    0,
+                    0.25,
+                    *channels[1:],
+                    energies[3],
+                    secondaries,
+                )
+                assert (result[1], result[-1]) == (expected[1], expected[-1])
+                codes.add(result[1])
+                absorption.add(result[-1])
+                np.testing.assert_allclose(result[0], expected[0], rtol=RTOL, atol=0)
+                np.testing.assert_allclose(
+                    result[2:7], expected[2:7], rtol=RTOL, atol=DIRECTION_ATOL
+                )
+    assert codes == {11, 31, 32}
+    assert absorption == {False, True}
+
+
+def test_native_hard_photon_moments_and_payload_match_numba(native_flight):
+    from pyrite.montecarlo.transport._jit_radiative import (
+        radiative_moments_scalar,
+        sample_hard_photon_energy_scalar,
+    )
+
+    native = import_module(native_flight.__module__)
+    table = (
+        np.array([10.0, 30.0, 80.0]),
+        np.array([0.0, 0.05, 0.3, 1.0]),
+        np.array([0.85, 0.95, 0.99]),
+        np.array([[1.0, 1.2, 1.5, 1.1], [1.3, 1.2, 1.6, 1.4], [1.2, 1.4, 1.3, 1.7]]),
+    )
+    for energy in (10_000.0, 25_000.0, 80_000.0):
+        for plasma in (0.0, 20.0):
+            expected_moments = radiative_moments_scalar(*table, 6.0, energy, 300.0, plasma)
+            for uniform in (0.01, 0.25, 0.99):
+                args = (6.0, energy, 300.0, uniform, plasma)
+                moments, photon = native.transport_hard_photon(table, *args)
+                expected_photon = sample_hard_photon_energy_scalar(*table, *args)
+                assert 300.0 <= photon <= energy
+                np.testing.assert_allclose(moments, expected_moments, rtol=RTOL, atol=0)
+                np.testing.assert_allclose(photon, expected_photon, rtol=RTOL, atol=0)
