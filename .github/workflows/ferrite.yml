@@ -302,6 +302,15 @@ jobs:
             tests/montecarlo/collisions/test_ferrite_stopping_straggling.py \
             tests/montecarlo/transport/test_ferrite_rng.py
 
+      - name: Test installed Ferrite RNG in Dask history workers
+        env:
+          PYRITE_TEST_FERRITE_DASK_SITE: ${{ runner.temp }}/ferrite-site
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+          NUMBA_NUM_THREADS: '1'
+        run: |
+          pixi run --locked -e "$FERRITE_TEST_ENV" test --slow \
+            tests/execution/test_dask_history_shards.py::test_installed_ferrite_rng_replays_across_dask_history_workers -n 0
+
       - name: Test installed Ferrite mixed-elastic rates and hinge moments
         env:
           PYRITE_TEST_FERRITE_MIXED_SITE: ${{ runner.temp }}/ferrite-site

@@ -3,6 +3,9 @@
 import json
 import os
 from dataclasses import replace
+from importlib import import_module
+from importlib.machinery import ExtensionFileLoader
+from pathlib import Path
 from types import SimpleNamespace
 
 import numpy as np
@@ -10,12 +13,18 @@ import pytest
 
 from pyrite.campaign.sweep import BeamSpec, Sweep, build_cases
 from pyrite.execution import CaseArtifactStore, DaskConfig, RetryPolicy
+from pyrite.execution.dask import single_native_thread
 from pyrite.execution.dask_shards import ShardedDaskExecutor
 from pyrite.execution.shards import HistoryShardStore, ShardPolicy, shard_content_key
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.realization import TransportRealization, bind_realization
-from pyrite.montecarlo.runner.history_shards import shard_ranges, transport_history_shard
+from pyrite.montecarlo.runner.history_shards import (
+    run_case_from_shards,
+    shard_ranges,
+    transport_history_shard,
+)
 from pyrite.montecarlo.runner.scheduling import _UNTIMED_OUTPUT_KEYS
+from tests.helpers.backend import ON_DEVICE
 
 KEY = "c" * 64
 
@@ -83,6 +92,67 @@ def _executor(root, client, **policy):
         client=client,
         sharding=ShardPolicy(**policy),
     )
+
+
+def _ferrite_rng_shard(case, span, site):
+    import numba
+
+    from pyrite._native_cpu import load_rng_cpu
+
+    calls = []
+    with pytest.MonkeyPatch.context() as patch, single_native_thread():
+        patch.setenv("PYRITE_FERRITE_RNG", "1")
+        native = load_rng_cpu()
+        compiled = import_module("_pyrite_ferrite._pyrite_ferrite")
+        spec = compiled.__spec__
+        assert isinstance(spec.loader, ExtensionFileLoader)
+        assert Path(spec.origin).resolve().is_relative_to(site)
+        stream_keys = native.stream_keys
+
+        def record(seed, count, start):
+            calls.append((start, count, numba.get_num_threads()))
+            return stream_keys(seed, count, start)
+
+        patch.setattr(native, "stream_keys", record)
+        rows = transport_history_shard(case, *span)
+    return os.getpid(), calls, rows
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(
+    ON_DEVICE or "PYRITE_TEST_FERRITE_DASK_SITE" not in os.environ,
+    reason="requires an explicitly staged Ferrite wheel and CPU backend",
+)
+def test_installed_ferrite_rng_replays_across_dask_history_workers(client, monkeypatch):
+    site = Path(os.environ["PYRITE_TEST_FERRITE_DASK_SITE"]).resolve()
+    case = _case()
+    ranges = shard_ranges(case, 6)
+    workers = sorted(client.scheduler_info()["workers"])
+
+    # Submit the later range first and join in history order.
+    jobs = [
+        client.submit(_ferrite_rng_shard, case, span, site, workers=[worker], pure=False)
+        for span, worker in reversed(list(zip(ranges, workers, strict=True)))
+    ]
+    histories = client.gather(jobs)[::-1]
+    assert len({pid for pid, _, _ in histories}) == 2
+    for (start, stop), (pid, calls, _) in zip(ranges, histories, strict=True):
+        assert pid != os.getpid()
+        assert set(calls) == {(start, stop - start, 1)}
+
+    replay_pid, replay_calls, replay_rows = client.submit(
+        _ferrite_rng_shard, case, ranges[0], site, workers=[workers[1]], pure=False
+    ).result()
+    assert replay_pid == histories[1][0]
+    assert set(replay_calls) == set(histories[0][1])
+    _assert_identical(replay_rows, histories[0][2])
+
+    monkeypatch.setenv("PYRITE_FERRITE_RNG", "1")
+    reference = runner.run_case(case, transport_core="per-electron")
+    for key in _UNTIMED_OUTPUT_KEYS:
+        reference.pop(key, None)
+    joined = run_case_from_shards(case, [rows for _, _, rows in histories])
+    _assert_identical(joined, reference)
 
 
 @pytest.mark.slow
