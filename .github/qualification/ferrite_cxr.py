@@ -32,7 +32,7 @@ THREAD_LIMITS = (
 )
 
 
-def measure(output, *, forced):
+def qualification_environment(forced):
     if BACKEND.name != "cpu" or np.dtype(REAL) != np.float64:
         raise RuntimeError("Qualification requires the float64 CPU backend")
     if os.environ.get("PYRITE_FERRITE_CXR") != str(int(forced)):
@@ -43,8 +43,17 @@ def measure(output, *, forced):
     if numba.get_num_threads() != 1 or set(thread_limits.values()) != {"1"}:
         raise RuntimeError("Qualification requires one thread per numerical pool")
 
+    return thread_limits
+
+
+def workload(**options):
     audit = runpy.run_path("checks/native_cpu_audit.py")
-    run, parameters = audit["photon_case_workload"]()
+    return audit["photon_case_workload"](**options)
+
+
+def measure(output, *, forced):
+    thread_limits = qualification_environment(forced)
+    run, parameters = workload()
     native = load_native_cpu(force=True)
     real_gather = native.line_gather
     gather_calls = gather_pairs = 0

@@ -453,8 +453,13 @@ jobs:
             pixi run --locked -e "$FERRITE_TEST_ENV" python "$probe" baseline "$results"
           PYRITE_FERRITE_CXR=1 NUMBA_CACHE_DIR="$native_cache" \
             pixi run --locked -e "$FERRITE_TEST_ENV" python "$probe" ferrite "$results"
+          diagnostic_status=0
+          NUMBA_CACHE_DIR="$native_cache" pixi run --locked -e "$FERRITE_TEST_ENV" \
+            python .github/qualification/ferrite_cxr_diagnostic.py "$results" \
+            | tee "$results/diagnostic-summary.txt" >> "$GITHUB_STEP_SUMMARY" || diagnostic_status=$?
           pixi run --locked -e "$FERRITE_TEST_ENV" python -u "$probe" compare "$results" \
             | tee "$results/comparison.md" >> "$GITHUB_STEP_SUMMARY"
+          exit "$diagnostic_status"
 
       - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6
         if: ${{ always() && inputs.qualify_cxr }}
