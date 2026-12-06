@@ -37,6 +37,7 @@ ARRAYS = ("E_grid", "E_grid_brem", "spec", "spec_characteristic", "brem", "brem_
 # Radius (cm) and density (g/cm³) used to key the released fixture tables.
 # The lattice calculation can differ in its last bits across platforms.
 ELSEPA_FIXTURE_SOLIDS = {
+    "ge": (1.2248933407316531e-08, 5.32809830618012),
     "hopg": (7.1042950623783435e-09, 2.266455299255964),
     "silicon": (1.175824341353227e-08, 2.3291534103942357),
 }
@@ -55,17 +56,21 @@ THREADS = (
 )
 
 
-def build_case():
+def build_case(fixture):
     histories = 16
+    if fixture == "ge-si":
+        energy_keV, tilt = 65.0, 30.0
+        layers = (pr.geometry.Layer("ge", 1200.0), pr.geometry.Layer("silicon", 2600.0))
+    else:
+        energy_keV, tilt = 100.0, 45.0
+        layers = (pr.geometry.Layer("hopg", 2000.0), pr.geometry.Layer("silicon", 3000.0))
     scene = pr.Scene(
         pr.Beam(
-            energy_keV=100.0, transverse=pr.beams.PointSpot(), longitudinal=pr.beams.PointBunch()
+            energy_keV=energy_keV,
+            transverse=pr.beams.PointSpot(),
+            longitudinal=pr.beams.PointBunch(),
         ),
-        pr.geometry.Stack(
-            (pr.geometry.Layer("hopg", 2000.0), pr.geometry.Layer("silicon", 3000.0)),
-            45.0,
-            footprint=None,
-        ),
+        pr.geometry.Stack(layers, tilt, footprint=None),
         pr.detectors.PlanarDetector(pr.detectors.PlanarPose((0, 0, 10)), size_mm=(1.0, 1.0)),
         physics=pr.Physics(
             inelastic_model="continuous",
@@ -78,7 +83,7 @@ def build_case():
             cxr_reflections=CxrReflections(n_families=8),
             seed=1793,
             energy_bins=pr.detectors.EnergyBins(
-                cxr=np.linspace(1e3, 2e4, 100), brem=np.geomspace(1e3, 9.9e4, 96)
+                cxr=np.linspace(1e3, 2e4, 100), brem=np.geomspace(1e3, (energy_keV - 1) * 1e3, 96)
             ),
         ),
     )
@@ -362,6 +367,7 @@ def measure(case, *, native, reverse):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("mode", choices=("parity", "fallback", "python", "ferrite"))
+    parser.add_argument("--fixture", choices=("hopg-si", "ge-si"), default="hopg-si")
     parser.add_argument("--reverse", action="store_true", help="Reverse within-arm regime order")
     args = parser.parse_args()
     assert BACKEND.name == "cpu" and np.dtype(REAL) == np.float64
@@ -371,7 +377,7 @@ def main():
     for name in ("CXR", "RNG", "BREM"):
         assert os.environ.get(f"PYRITE_FERRITE_{name}", "0") == "0"
     start = perf_counter()
-    case = build_case()
+    case = build_case(args.fixture)
     setup_s = perf_counter() - start
     assert case.get("reflection_selection") is None
     if args.mode == "fallback":
@@ -390,6 +396,7 @@ def main():
         kernel_digest = hashlib.file_digest(handle, "sha256").hexdigest()
     report = {
         "revision": current_revision(),
+        "fixture": args.fixture,
         "mode": args.mode,
         "platform": platform.platform(),
         "python": sys.version,

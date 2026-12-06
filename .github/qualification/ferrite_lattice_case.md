@@ -125,3 +125,26 @@ without isolating either as a remaining hotspot.
 The existing #1763 forced-native workflow step now runs the complete-case
 parity probe on both wheel builders. Local Linux installed-wheel and no-wheel
 parity passed. Hosted Linux and macOS results await publication.
+
+## Ge/Si follow-up
+
+The `--fixture ge-si` case exercises the same production path with 16
+primaries at 65 keV through 120 nm of germanium and 260 nm of silicon at
+30°. It uses seed 1793, the same detector and transport settings, and
+96 continuum nodes from 1 to 64 keV. The probe pins the released germanium
+and silicon ELSEPA request inputs. The HOPG/Si fixture remains the default.
+
+On Linux x86-64, the installed wheel reproduced all six Python output
+arrays, both layers' staged DDCS and SDCS, and the integrated continuum
+yield of `2.5318321432295826e-5 photons / incident electron / sr` byte for
+byte in every cache regime. Both arms transported 87 Ge and 83 Si
+segments with identical row ordering. The probe touched 94 energy rows
+per element. Empty, partial, and warm profile caches hit 0, 752, and
+1,504 of 1,504 unique profiles, respectively. Fresh corrected-table
+construction called the compiled angular interpolation 188 times and
+the integration binding four times. Reusing corrected tables bypassed
+all three native staging bindings. The existing numerical budget applies.
+
+The Ge table digest was
+`b56ed3f4eb99c54ee486c3d8543b94cba2de6f6929bb74033c9b7abe9fe52ba4`.
+The silicon table and lattice kernel digests matched the HOPG/Si run.
