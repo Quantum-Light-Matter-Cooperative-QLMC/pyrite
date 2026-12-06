@@ -42,6 +42,7 @@ reproducible protocol, the route inventory, the retained measurements
 | `sin_micro.py`, `reducer_replay.py`, `capture_window_inputs.py` | #1469 sine speed/ulp micro, replay of captured reducer calls per `EDIT:FLAGSET` arm, and the input capture (from #1459) |
 | `math_gpu.sbatch` | #1469 math-mode validation on one GPU (gpu-amd by default): each case under `PYRITE_MATH=reproducible` and `fast` |
 | `compare_modes.py` | Compares one case's `--arrays` output under the two math modes (bitwise equality, change over peak, sum change) |
+| `cxr_prep_1690.py`, `cxr_prep_1690.sbatch` | Matched one/four-thread CXR preparation attribution with incremental timing and a separate stage, cProfile and reuse pass. [Job 17619 results](results/job-17619/report.md). |
 | `inventory.json` | Code-referenced routes and explicit unknowns |
 | `report.md` | Findings, rank, coverage gaps, evidence index |
 | `results/job-<id>/` | Retained evidence per job: `summary.json`, `manifest.json` (SHA-256 of retained and dropped files), selected raw JSON |
@@ -92,3 +93,23 @@ allocation. Free-threaded Python is a separate environment axis: record
 [Numba parallel loops](https://numba.readthedocs.io/en/stable/user/parallel.html),
 [Dask workers](https://distributed.dask.org/en/stable/worker.html) and
 [CPython extension support](https://docs.python.org/3/howto/free-threading-extensions.html).
+
+## CXR preparation attribution (#1690)
+
+Run on a CPU partition from a `pyrite remote sync --pin` deployment using
+the printed exports. The driver verifies Slurm’s four-CPU affinity before the first
+case and emits each repetition as soon as it finishes. Use a node or partition
+with a cached default environment. An install check that takes more than 90 s
+ends the allocation before the benchmark starts.
+
+```bash
+# On the submission host after applying the exports from sync --pin.
+# For the historical SHA, use the benchmark files from this audit checkout.
+sbatch -p CPU_PARTITION -w CPU_NODE \
+  /path/to/cxr_prep_1690.sbatch /path/to/evidence \
+  /path/to/pinned-deployment /path/to/cxr_prep_1690.py
+```
+
+The release of the probe in this tree records the deployment SHA directly and
+counts truncated direct windows separately. The [historical report](results/job-17619/report.md)
+documents the original field names and source identity.
