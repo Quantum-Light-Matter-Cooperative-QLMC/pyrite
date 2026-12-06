@@ -7,6 +7,7 @@ pub mod compton_profiles;
 pub mod cutoff_bound;
 pub mod dielectric_radiative;
 pub mod elsepa;
+pub mod flight_oracle;
 pub mod geometry;
 pub mod groove;
 pub mod mixed_elastic;

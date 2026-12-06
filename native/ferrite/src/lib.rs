@@ -26,6 +26,7 @@ mod detector_gaussian;
 mod detector_graded;
 mod dielectric_radiative;
 mod elsepa;
+mod flight_oracle;
 mod formation;
 mod fourier_node_sums;
 mod grid_diagnostics;
@@ -159,6 +160,10 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     module.add_function(wrap_pyfunction!(groove::groove_reentry_batch, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        flight_oracle::transport_first_flight,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(transport::stopping_sbethe_packed, module)?)?;
     module.add_function(wrap_pyfunction!(
         transport::stopping_spliced_packed,
