@@ -4,10 +4,19 @@ import numpy as np
 import pytest
 
 from pyrite import _native_cpu
+from pyrite._backend import REAL
+from pyrite.montecarlo import mc_cxr_spectrum
+from pyrite.montecarlo.spectrum.cxr import _pair_mask
 from pyrite.montecarlo.spectrum.cxr._kernels import (
     _interp_gather_cxr_tables,
     _interp_index,
     _log_interp_fraction,
+)
+from tests.montecarlo.spectrum.test_layered_batched_route import (
+    HKLS,
+    LAYERS,
+    TILTED_N_HAT,
+    _segments,
 )
 
 
@@ -110,3 +119,83 @@ def test_bindings_reject_bad_inputs(native):
         native.line_gather(idx, frac[None, :], log_frac, below, above, *tables, rows)
     with pytest.raises(ValueError, match="table shape"):
         native.line_gather(*bracket, *tables[:4], np.ones((3, 2)), rows)
+
+
+@pytest.mark.parametrize("shape", [(20,), (4, 5), (3, 0)])
+@pytest.mark.parametrize("grid", [[10.0, 20.0, 50.0], [10.0, 10.0, 20.0, 20.0, 50.0, 50.0]])
+def test_line_bracket_spans_matches_dense_bytes(native, shape, grid):
+    grid = np.array(grid)
+    x = np.array(
+        [
+            -np.inf,
+            -0.0,
+            0.0,
+            np.nextafter(10.0, -np.inf),
+            10.0,
+            np.nextafter(10.0, np.inf),
+            15.0,
+            np.nextafter(20.0, -np.inf),
+            20.0,
+            np.nextafter(20.0, np.inf),
+            30.0,
+            np.nextafter(50.0, -np.inf),
+            50.0,
+            np.nextafter(50.0, np.inf),
+            100.0,
+            np.inf,
+            np.nan,
+            -np.nan,
+            12.0,
+            21.0,
+        ]
+    )[: np.prod(shape)].reshape(shape)
+    dense = native.line_bracket(x, grid)
+    spans = native.line_bracket_spans(x, grid)
+    for actual, expected in zip(spans, dense, strict=True):
+        assert (actual.shape, actual.dtype) == (expected.shape, expected.dtype)
+        assert actual.tobytes() == expected.tobytes()
+
+
+@pytest.mark.skipif(
+    not _pair_mask.numpy_backend() or REAL != np.float64, reason="FP64 NumPy scorer only"
+)
+def test_line_bracket_spans_preserves_layered_spectra_and_audit(native, monkeypatch):
+    grid = np.arange(500.0, 4000.0, 8.0)
+    hkls = HKLS + [tuple(-axis for axis in hkl) for hkl in HKLS]
+    segments = _segments()
+
+    def score():
+        audit = {"start_eV": grid[0], "stop_eV": grid[-1], "n_electrons": 4}
+        with np.errstate(over="ignore"):
+            spectra = mc_cxr_spectrum(
+                segments,
+                grid,
+                crystal="hopg",
+                hkl_list=hkls,
+                n_hat=TILTED_N_HAT,
+                layers=LAYERS,
+                components=True,
+                truncation_audit=audit,
+                B_ang2=0.8,
+            )
+        return spectra, {key: np.asarray(value).tobytes() for key, value in audit.items()}
+
+    monkeypatch.setenv("PYRITE_FERRITE_CXR", "1")
+    monkeypatch.delenv("PYRITE_FERRITE_CXR_SPANS", raising=False)
+    dense, dense_audit = score()
+
+    span_bracket = native.line_bracket_spans
+    invoked = []
+
+    def observe(*args):
+        invoked.append(args[0].shape)
+        return span_bracket(*args)
+
+    monkeypatch.setattr(native, "line_bracket_spans", observe)
+    monkeypatch.setenv("PYRITE_FERRITE_CXR_SPANS", "1")
+    spans, spans_audit = score()
+    assert invoked
+    assert "electron_mass" in dense_audit
+    assert spans_audit == dense_audit
+    for actual, expected in zip(spans, dense, strict=True):
+        assert actual.tobytes() == expected.tobytes()
