@@ -185,6 +185,20 @@ pub fn spliced_element(j: f64, k: f64, coeff: f64, e_cross: f64, delta: f64, e_k
 /// Validation: sbethe-corrected-stopping
 #[must_use]
 pub fn sbethe(log_energy_kev: &[f64], log_stopping: &[f64], e_kev: f64) -> f64 {
+    sbethe_with_hint(log_energy_kev, log_stopping, e_kev, None)
+}
+
+/// Evaluate SBETHE with the previous lower bracket from this history.
+///
+/// The active energy nodes must be ordered. Start each history with an
+/// out-of-range hint, such as `usize::MAX`.
+#[must_use]
+pub fn sbethe_with_hint(
+    log_energy_kev: &[f64],
+    log_stopping: &[f64],
+    e_kev: f64,
+    hint: Option<&mut usize>,
+) -> f64 {
     let log_e = e_kev.ln();
     if log_e.is_nan() {
         return f64::NAN;
@@ -197,11 +211,49 @@ pub fn sbethe(log_energy_kev: &[f64], log_stopping: &[f64], e_kev: f64) -> f64 {
         return -log_stopping[last].exp();
     }
     // np.searchsorted(..., side="left"): the first node not below log_e.
-    let hi = log_energy_kev.partition_point(|&node| node < log_e);
+    let hi = match hint {
+        Some(hint) => {
+            *hint = hinted_lower_bracket(log_energy_kev, log_e, *hint);
+            *hint + 1
+        }
+        None => log_energy_kev.partition_point(|&node| node < log_e),
+    };
     let lo = hi - 1;
     let fraction = (log_e - log_energy_kev[lo]) / (log_energy_kev[hi] - log_energy_kev[lo]);
     let log_s = log_stopping[lo] + fraction * (log_stopping[hi] - log_stopping[lo]);
     -log_s.exp()
+}
+
+/// Specialization of archived `energy_bracket.rs` for SBETHE's left search.
+/// Endpoint clamps in the caller guarantee the first node is below the query
+/// and the last node is at or above it.
+#[inline]
+fn hinted_lower_bracket(nodes: &[f64], query: f64, hint: usize) -> usize {
+    let (mut lo, mut hi) = (0, nodes.len() - 1);
+    if hint < hi {
+        if hint == 0 || nodes[hint] < query {
+            lo = hint;
+            if nodes[hint + 1] < query {
+                lo += 1;
+            } else {
+                hi = hint + 1;
+            }
+        } else {
+            hi = hint;
+            if nodes[hint - 1] < query {
+                lo = hint - 1;
+            }
+        }
+    }
+    while hi - lo > 1 {
+        let mid = lo + (hi - lo) / 2;
+        if nodes[mid] < query {
+            lo = mid;
+        } else {
+            hi = mid;
+        }
+    }
+    lo
 }
 
 /// Interpolation of a packed SBETHE layer (`_dEds_sbethe_packed_scalar`).
@@ -286,5 +338,21 @@ mod tests {
             (-(-2.5_f64).exp()).to_bits()
         );
         assert!(sbethe(&log_e, &log_s, f64::NAN).is_nan());
+    }
+
+    #[test]
+    fn sbethe_hints_preserve_left_brackets_on_repeated_nodes() {
+        // Adapted from the archive's adversarial energy_bracket fixture.
+        let log_e = [0.0, 0.0, 1.0, 1.0, 1.0, 2.0, 2.0];
+        let log_s = [-1.0, -1.1, -2.0, -2.1, -2.2, -3.0, -3.1];
+        for log_query in [0.1_f64, 0.5, 1.0, 1.5, 1.9] {
+            let energy = log_query.exp();
+            for initial in (0..log_e.len()).chain([usize::MAX]) {
+                let mut hint = initial;
+                let rate = sbethe_with_hint(&log_e, &log_s, energy, Some(&mut hint));
+                assert_eq!(rate.to_bits(), sbethe(&log_e, &log_s, energy).to_bits());
+                assert_eq!(hint + 1, log_e.partition_point(|&node| node < energy.ln()));
+            }
+        }
     }
 }

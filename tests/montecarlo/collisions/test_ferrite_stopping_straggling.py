@@ -89,6 +89,34 @@ def test_sbethe_stopping_matches_numba(native, layer):
     )
 
 
+@pytest.mark.parametrize("layer", [0, 1])
+def test_sbethe_history_hints_preserve_rates(native, layer):
+    grids, log_energy, log_stopping, counts = stopping_inputs()
+    nodes = grids[layer]
+    energies = np.r_[nodes[::-1], nodes[[2, -2, 1, -3, 1]], nodes[0] / 2, nodes[-1] * 2]
+    offsets = np.array([0, nodes.size, nodes.size, energies.size], dtype=np.uintp)
+    args = log_energy, log_stopping, layer, counts[layer], energies
+    hinted = native.stopping_sbethe_packed(*args, history_offsets=offsets)
+    unhinted = native.stopping_sbethe_packed(*args)
+    np.testing.assert_array_equal(hinted.view(np.uint64), unhinted.view(np.uint64))
+    np.testing.assert_allclose(hinted, sbethe_batch(*args), rtol=RATE_RTOL, atol=0)
+
+
+def test_sbethe_rejects_invalid_history_inputs(native):
+    _, log_energy, log_stopping, counts = stopping_inputs()
+    energies = np.array([3.0, 5.0])
+    args = log_energy, log_stopping, 0, counts[0], energies
+    for offsets in ([], [1, 2], [0, 1], [0, 2, 1, 2]):
+        with pytest.raises(ValueError, match="history_offsets"):
+            native.stopping_sbethe_packed(*args, history_offsets=np.array(offsets, dtype=np.uintp))
+
+    call = partial(native.stopping_sbethe_packed, history_offsets=np.array([0], dtype=np.uintp))
+    assert call(log_energy, log_stopping, 0, counts[0], np.empty(0)).size == 0
+    log_energy[0, :2] = log_energy[0, :2][::-1]
+    with pytest.raises(ValueError, match="ordered"):
+        call(log_energy, log_stopping, 0, counts[0], np.empty(0))
+
+
 @pytest.mark.parametrize("layer,count", [(0, 1), (1, 2), (2, 1)])
 def test_spliced_stopping_matches_numba(native, layer, count):
     j, k, coeff, crossover = packed_materials()

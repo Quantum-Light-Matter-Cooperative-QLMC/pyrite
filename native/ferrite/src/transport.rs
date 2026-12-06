@@ -25,6 +25,7 @@ fn packed_row<'a>(
 }
 
 #[pyfunction]
+#[pyo3(signature = (log_energy, log_stopping, layer, count, energies, *, history_offsets = None))]
 pub(crate) fn stopping_sbethe_packed<'py>(
     py: Python<'py>,
     log_energy: PyReadonlyArray2<'py, f64>,
@@ -32,6 +33,7 @@ pub(crate) fn stopping_sbethe_packed<'py>(
     layer: usize,
     count: usize,
     energies: PyReadonlyArray1<'py, f64>,
+    history_offsets: Option<PyReadonlyArray1<'py, usize>>,
 ) -> PyResult<Bound<'py, PyArray1<f64>>> {
     if count == 0 || log_energy.shape() != log_stopping.shape() {
         return Err(PyValueError::new_err("incompatible SBETHE tables or count"));
@@ -39,11 +41,52 @@ pub(crate) fn stopping_sbethe_packed<'py>(
     let grid = packed_row("log_energy", &log_energy, layer, count)?;
     let rates = packed_row("log_stopping", &log_stopping, layer, count)?;
     let energies = contiguous("energies", &energies)?;
-    let result: Vec<_> = energies
-        .iter()
-        .map(|&energy| stopping::sbethe(grid, rates, energy))
-        .collect();
+    let result = if let Some(offsets) = history_offsets {
+        sbethe_histories(
+            grid,
+            rates,
+            energies,
+            contiguous("history_offsets", &offsets)?,
+        )?
+    } else {
+        energies
+            .iter()
+            .map(|&energy| stopping::sbethe(grid, rates, energy))
+            .collect()
+    };
     Ok(result.into_pyarray(py))
+}
+
+fn sbethe_histories(
+    grid: &[f64],
+    rates: &[f64],
+    energies: &[f64],
+    offsets: &[usize],
+) -> PyResult<Vec<f64>> {
+    if offsets.first() != Some(&0)
+        || offsets.last() != Some(&energies.len())
+        || offsets.windows(2).any(|pair| pair[0] > pair[1])
+    {
+        return Err(PyValueError::new_err(
+            "history_offsets must be nondecreasing and span the energy batch",
+        ));
+    }
+    if !grid.iter().all(|node| node.is_finite()) || !grid.windows(2).all(|pair| pair[0] <= pair[1])
+    {
+        return Err(PyValueError::new_err(
+            "SBETHE grid must be finite and ordered",
+        ));
+    }
+    let mut result = Vec::with_capacity(energies.len());
+    for pair in offsets.windows(2) {
+        let mut hint = usize::MAX;
+        result.extend(
+            energies[pair[0]..pair[1]]
+                .iter()
+                .map(|&energy| stopping::sbethe_with_hint(grid, rates, energy, Some(&mut hint))),
+        );
+    }
+    Ok(result)
 }
 
 #[pyfunction]
