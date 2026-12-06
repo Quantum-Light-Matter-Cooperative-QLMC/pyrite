@@ -116,7 +116,12 @@ def case_diffracted_brem(case, segments, E_grid, n_hat, Ne) -> np.ndarray:
 
     Validation: diffracted-bremsstrahlung
     """
-    from ..spectrum.diffracted_brem import bragg_reflections, diffracted_brem_spectrum
+    from ..spectrum.diffracted_brem import (
+        bragg_reflections,
+        dbr_depth_weights,
+        dbr_from_depth_weights,
+        diffracted_brem_spectrum,
+    )
 
     grid = np.asarray(E_grid, dtype=float)
     out = np.zeros(grid.size)
@@ -125,21 +130,22 @@ def case_diffracted_brem(case, segments, E_grid, n_hat, Ne) -> np.ndarray:
     reflections = bragg_reflections(case, n_hat, grid)
     if not reflections:
         return out
-    return _with_copies(
-        segments,
-        Ne,
-        lambda rows, n: diffracted_brem_spectrum(
-            rows,
-            grid,
-            reflections,
-            n_hat,
-            case["composition"],
-            float(case["thickness_ang"]),
-            Ne=n,
-            quadrature=case.get("line_quadrature", "node"),
-            **_dbr_options(case),
+    composition, thickness = case["composition"], float(case["thickness_ang"])
+    quadrature, options = case.get("line_quadrature", "node"), _dbr_options(case)
+    blocked = _DeviceBlocks(
+        whole=lambda rows, n: diffracted_brem_spectrum(
+            rows, grid, reflections, n_hat, composition, thickness,
+            Ne=n, quadrature=quadrature, **options,
         ),
-    )
+        part=lambda rows, n: dbr_depth_weights(
+            rows, reflections, n_hat, composition, thickness, Ne=n, **options
+        ),
+        merge=lambda a, b: [x + y for x, y in zip(a, b, strict=True)],
+        finish=lambda weights: dbr_from_depth_weights(
+            weights, grid, reflections, n_hat, thickness, quadrature=quadrature
+        ),
+    )  # fmt: skip
+    return _with_copies(segments, Ne, blocked)
 
 
 def case_diffracted_characteristic(case, segments, E_grid, n_hat, Ne) -> np.ndarray:
@@ -153,7 +159,11 @@ def case_diffracted_characteristic(case, segments, E_grid, n_hat, Ne) -> np.ndar
 
     Validation: diffracted-characteristic-radiation
     """
-    from ..spectrum.diffracted_characteristic import diffracted_characteristic_spectrum
+    from ..spectrum.diffracted_characteristic import (
+        diffracted_characteristic_spectrum,
+        kossel_from_yields,
+        line_depth_yields,
+    )
 
     grid = np.asarray(E_grid, dtype=float)
     if not _in_claim(case, segments):
@@ -161,21 +171,103 @@ def case_diffracted_characteristic(case, segments, E_grid, n_hat, Ne) -> np.ndar
     reflections = _kossel_reflections(case, n_hat, grid)
     if not reflections:
         return np.zeros(grid.size)
-    return _with_copies(
-        segments,
-        Ne,
-        lambda rows, n: diffracted_characteristic_spectrum(
-            rows,
-            grid,
-            reflections,
-            n_hat,
-            case["composition"],
-            float(case["thickness_ang"]),
-            Ne=n,
-            quadrature=case.get("line_quadrature", "node"),
-            **_yield_options(case),
+    composition, thickness = case["composition"], float(case["thickness_ang"])
+    quadrature, options = case.get("line_quadrature", "node"), _yield_options(case)
+
+    def finish(state):
+        edges, lines = state
+        lines = [tuple(line) for line in lines.values()]
+        return kossel_from_yields(edges, lines, grid, reflections, n_hat, quadrature=quadrature)
+
+    blocked = _DeviceBlocks(
+        whole=lambda rows, n: diffracted_characteristic_spectrum(
+            rows, grid, reflections, n_hat, composition, thickness,
+            Ne=n, quadrature=quadrature, **options,
         ),
-    )
+        part=lambda rows, n: _keyed_yields(
+            line_depth_yields(rows, composition, thickness, Ne=n, **options)
+        ),
+        merge=_merge_yields,
+        finish=finish,
+    )  # fmt: skip
+    return _with_copies(segments, Ne, blocked)
+
+
+def _keyed_yields(yields):
+    """``(edges, {(element, E_line): [E_line, fwhm, weight, element]})`` of one block."""
+    edges, lines = yields
+    return edges, {(line[3], line[0]): list(line) for line in lines}
+
+
+def _merge_yields(total, block):
+    """Add one block's keyed line depth yields into ``total``."""
+    lines = total[1]
+    for key, (energy, fwhm, weight, element) in block[1].items():
+        if key in lines:
+            lines[key][2] = lines[key][2] + weight
+        else:
+            lines[key] = [energy, fwhm, weight, element]
+    return block[0], lines
+
+
+#: Peak device bytes per segment row of one DBR or Kossel depth-weight pass
+#: (#1711): row-length float64 temporaries -- the Kossel shell cross sections
+#: and per-shell weights (one column per shell), BremsLib angular gathers and
+#: the four-part depth scatter. W 1 MeV, 2048 histories (31 M rows) peaked at
+#: ~530 B/row above the staged rows (ROCm job 17731).
+DIFFRACTED_DEVICE_BYTES_PER_ROW = 768
+
+
+class _DeviceBlocks:
+    """``score(rows, n)`` of a depth-weighted term in electron blocks that fit the device.
+
+    DBR and Kossel lines are linear in their 64-bin depth weights (as in
+    :class:`DiffractedDepthAccumulator`), so whole-electron blocks add their
+    weights (``part``, ``merge``) and the two-beam mode is solved once
+    (``finish``). A population that fits runs as one unchanged ``whole`` call;
+    blocked results differ only in summation order. A block OOM releases the
+    pool and doubles the block count up to ``MAX_ELECTRON_BLOCKS`` (#1711).
+
+    Validation: diffracted-bremsstrahlung, diffracted-characteristic-radiation
+    """
+
+    def __init__(self, *, whole, part, merge, finish):
+        self.whole, self.part, self.merge, self.finish = whole, part, merge, finish
+
+    def __call__(self, segments, Ne):
+        from ..._backend import BACKEND
+        from .electron_blocks import (
+            MAX_ELECTRON_BLOCKS,
+            device_headroom_bytes,
+            electron_block_count,
+        )
+
+        n_rows = int(segments["L_ang"].shape[0])
+        n_blocks = electron_block_count(
+            n_rows, device_headroom_bytes(), DIFFRACTED_DEVICE_BYTES_PER_ROW
+        )
+        while True:
+            try:
+                return self._score(segments, Ne, n_blocks)
+            except Exception as error:
+                from .. import runner
+
+                if not runner._is_gpu_oom(error) or n_blocks >= MAX_ELECTRON_BLOCKS:
+                    raise
+            # Outside the handler, so the failed block's frames are released.
+            BACKEND.release_memory()
+            n_blocks = min(MAX_ELECTRON_BLOCKS, 2 * n_blocks)
+
+    def _score(self, segments, Ne, n_blocks):
+        from .electron_blocks import iter_electron_blocks
+
+        if n_blocks == 1:
+            return self.whole(segments, Ne)
+        total = None
+        for block in iter_electron_blocks(segments, n_blocks):
+            part = self.part(block, Ne)
+            total = part if total is None else self.merge(total, part)
+        return self.finish(total)
 
 
 def _with_copies(segments, Ne, spectrum):

@@ -51,7 +51,7 @@ which is linear in the remaining depth. Averaged over a uniform emission depth t
 3. $S(E)=\sum_k w_k\,\tfrac12\sum_s|D_s(L-z_k,E)|^2$, on a grid resolving $2\pi/L$ in $q$ over $\pm200$ kinematic widths plus 20 Pendellösung widths, capped at ±1.5 keV.
 4. Bin-mean averaging (band conserving) or node sampling onto the line grid, following `line_quadrature`.
 
-`runner/diffracted_brem.py` adds the result to `spec` and `spec_coherent` for perfect single-slab crystal cases. Layer stacks, mosaic crystals and grooved faces add nothing.
+`runner/diffracted_brem.py` adds the result to `spec` and `spec_coherent` for perfect single-slab crystal cases. Layer stacks, mosaic crystals and grooved faces add nothing. A population whose rows exceed the device pool headroom scores in whole-electron blocks that add their depth weights before the mode is solved once (`_DeviceBlocks`, #1711); one block is the unchanged call, more differ only in summation order.
 
 ## Checks
 
