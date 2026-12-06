@@ -61,8 +61,9 @@ the grouped chain below 64k rows.
 
 import numpy as np
 
-from ..._backend import xp
+from ..._backend import BACKEND, xp
 from ..._util.env import env_value
+from ._ordered_bincount import ordered_bincount
 
 #: Rows per block; a power of two for the shared-memory tree reduction.
 BLOCK_ROWS = 256
@@ -73,7 +74,7 @@ KERNEL_ENV = "PYRITE_MC_CHARACTERISTIC_KERNEL"
 #: Smallest chunk (rows) for which the default takes the fused kernel (job 15970).
 FUSED_MIN_CHUNK_ROWS = 1 << 16
 
-SOURCE = r"""
+_ROW_HELPERS = r"""
 __device__ __forceinline__ double _nan_f64() { return __longlong_as_double(0x7ff8000000000000LL); }
 
 __device__ __forceinline__ double _min_nan(double a, double b) {
@@ -121,7 +122,11 @@ __device__ __forceinline__ double _line_yield(double t0, double t1, double path,
     const double ratio = big ? direct : series;
     return (path * sigma) * (exp(-lo) * ratio);
 }
+"""
 
+SOURCE = (
+    _ROW_HELPERS
+    + r"""
 extern "C" __global__ void characteristic_chunk_yield(
     const REAL_T* seg_E,         // keV, (n_segment,)
     const double* path_cm,       // n * L, (n_segment,)
@@ -191,8 +196,54 @@ extern "C" __global__ void characteristic_chunk_yield(
     }
 }
 """
+)
 
-_KERNELS: dict[tuple[int, str], object] = {}
+_BAND_SOURCE = (
+    _ROW_HELPERS
+    + r"""
+extern "C" __global__ void characteristic_row_band(
+    const REAL_T* seg_E, const double* path_cm, const double* path_start,
+    const double* path_end, const double* weight, const REAL_T* table_E,
+    const REAL_T* table_sigma, const long long* offset, const double* response,
+    const double* mu, const double* mass, const int n_shell, const int n_layer,
+    const int n_line, const int has_weight, const long long start,
+    const long long rows, double* row_mass
+) {
+    const long long local = (long long)blockIdx.x * blockDim.x + threadIdx.x;
+    if (local >= rows) { return; }
+    const long long r = start + local;
+    double shell[MAX_SHELLS];
+    const REAL_T xv = seg_E[r] * (REAL_T)1.0e3;
+    const double path = path_cm[r];
+    for (int s = 0; s < n_shell; ++s) {
+        const long long o = offset[s];
+        double value = _shell_interp(xv, &table_E[o], &table_sigma[o], offset[s + 1] - o);
+        if (has_weight) { value = value * weight[r * n_shell + s]; }
+        shell[s] = value;
+    }
+    double total = 0.0;
+    for (int j = 0; j < n_line; ++j) {
+        const double m = mass[j];
+        if (m == 0.0) { continue; }
+        double sigma = 0.0;
+        for (int s = 0; s < n_shell; ++s) {
+            sigma = sigma + shell[s] * response[(long long)s * n_line + j];
+        }
+        double t0 = 0.0;
+        double t1 = 0.0;
+        for (int k = 0; k < n_layer; ++k) {
+            const double mk = mu[(long long)k * n_line + j];
+            t0 = t0 + path_start[r * n_layer + k] * mk;
+            t1 = t1 + path_end[r * n_layer + k] * mk;
+        }
+        total = total + _line_yield(t0, t1, path, sigma) * m;
+    }
+    row_mass[local] = total;
+}
+"""
+)
+
+_KERNELS: dict[tuple[int, str, str], object] = {}
 #: Segment-energy / shell-table dtypes with a kernel: FP32 and FP64 builds (#1620).
 _REAL_TYPES = {np.dtype(np.float32): "float", np.dtype(np.float64): "double"}
 
@@ -212,8 +263,15 @@ def fused_selected(chunk: int) -> bool:
     return int(chunk) >= FUSED_MIN_CHUNK_ROWS
 
 
-def _kernel(cp, real="float"):
-    cached = _KERNELS.get((id(cp), real))
+def band_selected(element: str, chunk: int, rows: int) -> bool:
+    """Use fused band scoring on the measured Au/W workloads (#1692)."""
+    return element in {"Au", "W"} and fused_selected(min(chunk, rows))
+
+
+def _kernel(cp, real="float", *, band=False):
+    name = "characteristic_row_band" if band else "characteristic_chunk_yield"
+    key = (id(cp), real, name)
+    cached = _KERNELS.get(key)
     if cached is None:
         from ..._backend import exact_rawkernel_options
 
@@ -221,8 +279,9 @@ def _kernel(cp, real="float"):
             f"#define BLOCK_ROWS {BLOCK_ROWS}\n#define MAX_SHELLS {MAX_SHELLS}\n"
             f"#define REAL_T {real}\n"
         )
-        cached = _KERNELS[(id(cp), real)] = cp.RawKernel(
-            defines + SOURCE, "characteristic_chunk_yield", options=exact_rawkernel_options(cp)
+        source = _BAND_SOURCE if band else SOURCE
+        cached = _KERNELS[key] = cp.RawKernel(
+            defines + source, name, options=exact_rawkernel_options(cp)
         )
     return cached
 
@@ -308,6 +367,130 @@ def chunk_line_yields(
         )
         line_yields += partial.sum(axis=0)
     return line_yields
+
+
+def accumulate_band_yields(element, seg_E, seg_L, path_start, path_end, *, history_band, **kwargs):
+    """Add a complete fused band result to the caller's primary totals."""
+    if not band_selected(element, kwargs["chunk"], int(seg_E.size)):
+        return False
+    ids, mass, totals = history_band
+    primary_yields = band_yields(
+        seg_E,
+        seg_L,
+        path_start,
+        path_end,
+        ids=ids,
+        mass=mass,
+        n_primaries=totals.size,
+        **kwargs,
+    )
+    if primary_yields is None:
+        return False
+    totals += primary_yields
+    return True
+
+
+def band_yields(
+    seg_E,
+    seg_L,
+    path_start,
+    path_end,
+    *,
+    chunk,
+    number_density_ang3,
+    packed_shells,
+    response,
+    mu_by_line,
+    shell_weight,
+    ids,
+    mass,
+    n_primaries,
+):
+    """Return FP64 primary-band yields, or None for the grouped fallback."""
+    if packed_shells is None or packed_shells[0] is None or not _is_cupy(seg_E, seg_L):
+        return None
+    if seg_E.dtype not in _REAL_TYPES or packed_shells[0].dtype != seg_E.dtype:
+        return None
+    n_shell = int(response.shape[0])
+    if n_shell > MAX_SHELLS or n_shell != int(packed_shells[2].size) - 1:
+        return None
+    rows = None
+    try:
+        rows = _band_row_masses(
+            seg_E,
+            seg_L,
+            path_start,
+            path_end,
+            chunk,
+            number_density_ang3,
+            packed_shells,
+            response,
+            mu_by_line,
+            shell_weight,
+            mass,
+        )
+        return ordered_bincount(ids, rows, minlength=n_primaries)
+    except Exception as error:
+        if not BACKEND.is_oom_error(error):
+            raise
+    # The reduction has not written to the caller's totals. Release the
+    # temporary row/sort buffers before falling back to grouped chunks.
+    del rows
+    BACKEND.release_memory()
+    return None
+
+
+def _band_row_masses(
+    seg_E,
+    seg_L,
+    path_start,
+    path_end,
+    chunk,
+    number_density_ang3,
+    packed_shells,
+    response,
+    mu_by_line,
+    shell_weight,
+    mass,
+):
+    """Fuse the line loop for each row, storing one FP64 value per segment."""
+    path_cm = _f64(path_lengths(seg_L, number_density_ang3))
+    start, end = _f64(path_start), _f64(path_end)
+    weight = None if shell_weight is None else _f64(shell_weight)
+    mu, response, mass = _f64(mu_by_line), _f64(response), _f64(mass)
+    table_E, table_sigma, offset = packed_shells
+    kernel = _kernel(xp, _REAL_TYPES[seg_E.dtype], band=True)
+    seg_E = xp.ascontiguousarray(seg_E)
+    n_rows = int(seg_E.size)
+    row_mass = xp.empty(n_rows, dtype=np.float64)
+    n_shell, n_line = response.shape
+    for first in range(0, n_rows, chunk):
+        rows = min(chunk, n_rows - first)
+        kernel(
+            (-(-rows // BLOCK_ROWS),),
+            (BLOCK_ROWS,),
+            (
+                seg_E,
+                path_cm,
+                start,
+                end,
+                path_cm if weight is None else weight,
+                table_E,
+                table_sigma,
+                offset,
+                response,
+                mu,
+                mass,
+                np.int32(n_shell),
+                np.int32(mu.shape[0]),
+                np.int32(n_line),
+                np.int32(weight is not None),
+                np.int64(first),
+                np.int64(rows),
+                row_mass[first:],
+            ),
+        )
+    return row_mass
 
 
 def host_chunk_line_yields(

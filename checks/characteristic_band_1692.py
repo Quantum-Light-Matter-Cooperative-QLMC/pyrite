@@ -1,9 +1,10 @@
-"""Attribute characteristic primary-band (adaptive monitor) scoring (#1692; fixtures shared with #1691).
+"""Attribute characteristic primary-band (adaptive monitor) scoring (#1692).
 
 Usage:
   characteristic_band_1692.py adaptive OUT --fixture NAME [--repeats R] [--arms production,direct]
   characteristic_band_1692.py frozen CAPTURE OUT [--repeats R]
   characteristic_band_1692.py qualify CAPTURE OUT
+  characteristic_band_1692.py cascade OUT [--histories N]
   characteristic_band_1692.py window CAPTURE ARM            (one profiled call; run under nsys/rocprofv3)
   characteristic_band_1692.py counts PROFILE_DIR            (launch/copy/sync counts of one window)
 
@@ -14,24 +15,24 @@ rows, multiplies them by the line band masses and reduces them per primary with
 ``ordered_bincount`` once per (chunk, line group); the spectrum route takes the
 fused one-launch kernel (#1455) instead.
 
-``FIXTURES`` are scalar scenes (material, thickness, beam energy, tilt) and
-adaptive policies importable by sibling studies (#1691):
-``runpy.run_path("checks/characteristic_band_1692.py")["FIXTURES"]`` and
-``scene(name)``.
+``FIXTURES`` and ``scene(name)`` define the adaptive scenes and stopping policies
+for this study. The fixed-history CPU attribution workloads for #1691 live
+in ``checks/characteristic_fixtures.py``. Cross-platform frozen comparisons
+for #1692 replay the same capture on each backend.
 
 ``adaptive`` runs one fixture end to end through :func:`pyrite.simulate`: a
-cold production run (compilation, tables), then ``--repeats`` warm runs per arm
+cold grouped run (compilation, tables), then ``--repeats`` warm runs per arm
 in alternating order. Every ``runner.mc_characteristic_spectrum`` call is timed
 (it already ends in a host readback, so the timer adds no synchronization) and
-classified as band or spectrum. Arm ``direct`` replaces only the band route
-with :func:`direct_band_yields`; spectra, histories and stop decisions must be
-bitwise equal to ``production`` (characteristic is diagnostic-only by default),
-and the characteristic statistics agree to FP64 rounding. The cold production
+classified as band or spectrum. Arm ``direct`` forces the fused band route.
+Arm ``production`` labels the historical grouped baseline and ``auto`` follows
+current dispatch. Spectra, histories and stop decisions must match the
+baseline. The characteristic statistics agree to FP64 rounding. The cold grouped
 run saves the largest band call (segments and keywords) to ``OUT.capture.pkl``.
 
 ``frozen`` replays a capture warm, alternating arms: ``spectrum`` (production
-fused grid scoring of the same rows), ``band`` (production band route),
-``direct`` (candidate, CuPy only) and ``staged`` (intrusive: the band route with
+fused grid scoring of the same rows), ``band`` (grouped band baseline),
+``direct`` (fused, CuPy only) and ``staged`` (intrusive: the band route with
 a device synchronization at each stage seam: ``entry``, ``tables``, ``clip``
 (cutoff clip), ``row_gather``, ``escape_paths``, ``preparation`` (cached line
 data), ``line_setup``,
@@ -45,16 +46,19 @@ differences, and the refusal/decline behavior of every route.
 and partitions its rows into two components with shared primary IDs. It
 checks score additivity and component covariance for the ordered reduction.
 
+``cascade`` scores primary and descendant components of seeded Si shell
+transport, retaining their incident primary IDs for the covariance check.
+
 ``window`` runs one warm call of an arm inside
 :func:`pyrite._gpu_phases.capture_window`; ``counts`` reads the Nsight Systems
 SQLite export or rocprofv3 CSV directory of that run.
 
-Candidate (feasibility only, never promoted here): one launch per chunk
+The fused band route uses one launch per chunk, which
 computes each row's band mass ``sum_j m_j y_rj`` in FP64 (lines in order) with
 the #1455 per-row arithmetic, and one ordered reduction per call sums rows per
 primary. Results differ from the grouped route at FP64 rounding (summation
-grouping), are run-to-run deterministic, and need a model decision before any
-promotion. Engineering evidence; no physics-validation claim. Remote GPU only.
+grouping) and are run-to-run deterministic. The default selects it for eligible
+Au/W calls. CPU runs provide a grouped baseline.
 """
 
 import argparse
@@ -155,205 +159,28 @@ def scene(name, **policy):
 
 # --------------------------------------------------------------------------- candidate
 
-_DIRECT_KERNEL = r"""
-extern "C" __global__ void characteristic_row_band(
-    const REAL_T* seg_E, const double* path_cm, const double* path_start,
-    const double* path_end, const double* weight, const REAL_T* table_E,
-    const REAL_T* table_sigma, const long long* offset, const double* response,
-    const double* mu, const double* mass, const int n_shell, const int n_layer,
-    const int n_line, const int has_weight, const long long start,
-    const long long rows, double* row_mass
-) {
-    const long long local = (long long)blockIdx.x * blockDim.x + threadIdx.x;
-    if (local >= rows) { return; }
-    const long long r = start + local;
-    double shell[MAX_SHELLS];
-    const REAL_T xv = seg_E[r] * (REAL_T)1.0e3;
-    const double path = path_cm[r];
-    for (int s = 0; s < n_shell; ++s) {
-        const long long o = offset[s];
-        double value = _shell_interp(xv, &table_E[o], &table_sigma[o], offset[s + 1] - o);
-        if (has_weight) { value = value * weight[r * n_shell + s]; }
-        shell[s] = value;
-    }
-    double total = 0.0;
-    for (int j = 0; j < n_line; ++j) {
-        const double m = mass[j];
-        if (m == 0.0) { continue; }
-        double sigma = 0.0;
-        for (int s = 0; s < n_shell; ++s) {
-            sigma = sigma + shell[s] * response[(long long)s * n_line + j];
-        }
-        double t0 = 0.0;
-        double t1 = 0.0;
-        for (int k = 0; k < n_layer; ++k) {
-            const double mk = mu[(long long)k * n_line + j];
-            t0 = t0 + path_start[r * n_layer + k] * mk;
-            t1 = t1 + path_end[r * n_layer + k] * mk;
-        }
-        total = total + _line_yield(t0, t1, path, sigma) * m;
-    }
-    row_mass[local] = total;
-}
-"""
-_DIRECT_CACHE = {}
 DIRECT_DECLINES = []
 
 
-def _direct_kernel(cp, real):
-    from pyrite._backend import exact_rawkernel_options
-    from pyrite.montecarlo.spectrum import _characteristic_chunk_kernel as fused
-
-    key = (id(cp), real)
-    if key not in _DIRECT_CACHE:
-        helpers = fused.SOURCE.split('extern "C"')[0]
-        defines = f"#define MAX_SHELLS {fused.MAX_SHELLS}\n#define REAL_T {real}\n"
-        _DIRECT_CACHE[key] = cp.RawKernel(
-            defines + helpers + _DIRECT_KERNEL,
-            "characteristic_row_band",
-            options=exact_rawkernel_options(cp),
-        )
-    return _DIRECT_CACHE[key]
-
-
-def direct_band_yields(
-    seg_E,
-    seg_L,
-    path_start,
-    path_end,
-    *,
-    chunk,
-    number_density_ang3,
-    packed_shells,
-    response,
-    mu_by_line,
-    shell_weight,
-    history_band,
-):
-    """Candidate: per-row FP64 band mass per chunk, one ordered primary reduction.
-
-    Returns ``True`` after adding into ``history_band``'s totals, ``None`` to decline.
-    """
-    from pyrite._backend import xp
-    from pyrite.montecarlo.spectrum import _characteristic_chunk_kernel as fused
-    from pyrite.montecarlo.spectrum._ordered_bincount import ordered_bincount
-
-    def decline(reason):
-        DIRECT_DECLINES.append(reason)
-
-    if getattr(xp, "__name__", "") != "cupy":
-        return decline("not CuPy")
-    if packed_shells is None or packed_shells[0] is None:
-        return decline("no packed shell tables")
-    if seg_E.dtype not in fused._REAL_TYPES or packed_shells[0].dtype != seg_E.dtype:
-        return decline("shell table dtype differs from segment energies")
-    n_shell, n_line = (int(n) for n in response.shape)
-    if n_shell > fused.MAX_SHELLS or n_shell != int(packed_shells[2].size) - 1:
-        return decline(f"{n_shell} shells exceed MAX_SHELLS")
-    ids, mass, totals = history_band
-    path_cm = fused._f64(fused.path_lengths(seg_L, number_density_ang3))
-    start, end = fused._f64(path_start), fused._f64(path_end)
-    weight = None if shell_weight is None else fused._f64(shell_weight)
-    mass = fused._f64(mass)
-    mu, response = fused._f64(mu_by_line), fused._f64(response)
-    table_E, table_sigma, offset = packed_shells
-    kernel = _direct_kernel(xp, fused._REAL_TYPES[seg_E.dtype])
-    seg_E = xp.ascontiguousarray(seg_E)
-    n_rows = int(seg_E.size)
-    row_mass = xp.empty(n_rows, dtype=np.float64)
-    block = 256
-    for first in range(0, n_rows, chunk):
-        rows = min(chunk, n_rows - first)
-        kernel(
-            (-(-rows // block),),
-            (block,),
-            (
-                seg_E,
-                path_cm,
-                start,
-                end,
-                path_cm if weight is None else weight,
-                table_E,
-                table_sigma,
-                offset,
-                response,
-                mu,
-                mass,
-                np.int32(n_shell),
-                np.int32(int(mu.shape[0])),
-                np.int32(n_line),
-                np.int32(weight is not None),
-                np.int64(first),
-                np.int64(rows),
-                row_mass[first:],
-            ),
-        )
-    totals += ordered_bincount(ids, row_mass, minlength=totals.size)
-    return True
-
-
 @contextlib.contextmanager
-def direct_route():
-    """Swap the band branch of ``_accumulate_line_yields`` for the candidate."""
-    from pyrite.montecarlo.spectrum import characteristic
+def band_route(direct):
+    """Force grouped or direct band scoring while leaving spectrum dispatch alone."""
+    from pyrite.montecarlo.spectrum import _characteristic_chunk_kernel as kernels
 
-    original = characteristic._accumulate_line_yields
+    original_gate, original_band = kernels.band_selected, kernels.band_yields
 
-    def accumulate(
-        table,
-        response,
-        mu_by_line,
-        seg_E,
-        seg_L,
-        path_start,
-        path_end,
-        *,
-        chunk,
-        number_density_ang3,
-        shell_tables=None,
-        packed_shells=None,
-        shell_weight=None,
-        history_band=None,
-    ):
-        if history_band is not None:
-            done = direct_band_yields(
-                seg_E,
-                seg_L,
-                path_start,
-                path_end,
-                chunk=chunk,
-                number_density_ang3=number_density_ang3,
-                packed_shells=packed_shells,
-                response=response,
-                mu_by_line=mu_by_line,
-                shell_weight=shell_weight,
-                history_band=history_band,
-            )
-            if done:
-                from pyrite._backend import xp
+    def band(*args, **kwargs):
+        value = original_band(*args, **kwargs)
+        if value is None:
+            DIRECT_DECLINES.append("direct band kernel declined or ran out of memory")
+        return value
 
-                return xp.zeros(int(response.shape[1]), dtype=xp.float64)
-        return original(
-            table,
-            response,
-            mu_by_line,
-            seg_E,
-            seg_L,
-            path_start,
-            path_end,
-            chunk=chunk,
-            number_density_ang3=number_density_ang3,
-            shell_tables=shell_tables,
-            packed_shells=packed_shells,
-            shell_weight=shell_weight,
-            history_band=history_band,
-        )
-
-    characteristic._accumulate_line_yields = accumulate
+    kernels.band_selected = lambda *_: direct
+    kernels.band_yields = band
     try:
         yield
     finally:
-        characteristic._accumulate_line_yields = original
+        kernels.band_selected, kernels.band_yields = original_gate, original_band
 
 
 # --------------------------------------------------------------------------- helpers
@@ -603,7 +430,7 @@ def adaptive(args):
     def run(arm, label, capture=False):
         timer.capturing = capture
         pool_reset()
-        context = direct_route() if arm == "direct" else contextlib.nullcontext()
+        context = contextlib.nullcontext() if arm == "auto" else band_route(arm == "direct")
         DIRECT_DECLINES.clear()
         start = time.perf_counter()
         with context:
@@ -645,7 +472,7 @@ def adaptive(args):
             rows=timer.capture["rows"],
             sha256=hashlib.sha256(path.read_bytes()).hexdigest(),
         )
-        if "direct" in arms:
+        if "direct" in arms or "auto" in arms:
             # Compile the candidate outside the timed runs (the cold run warmed production).
             capture = dict(
                 timer.capture, device_segments=_device_segments(timer.capture["segments"])
@@ -784,10 +611,10 @@ def _arm_call(capture, arm, cache):
         return lambda: characteristic.mc_characteristic_spectrum(
             segments, spec["E_grid_eV"], *capture["args"], **kwargs
         )
-    if arm == "direct":
+    if arm in {"band", "direct"}:
 
         def call():
-            with direct_route():
+            with band_route(arm == "direct"):
                 return characteristic.mc_characteristic_spectrum(
                     segments, capture["E_grid_eV"], *capture["args"], **kwargs
                 )
@@ -798,7 +625,7 @@ def _arm_call(capture, arm, cache):
         def call():
             clock = StageClock()
             capture["clock"] = clock
-            with staged_route(clock):
+            with band_route(False), staged_route(clock):
                 clock.tick("idle", "entry")
                 value = characteristic.mc_characteristic_spectrum(
                     segments, capture["E_grid_eV"], *capture["args"], **kwargs
@@ -878,47 +705,31 @@ def _refusals(capture):
             out[label] = "accepted"
         except ValueError as error:
             out[label] = f"ValueError: {error}"
-    # The fused spectrum kernel never takes the band route; the candidate
-    # declines off CuPy and above MAX_SHELLS.
-    out["band_route_skips_fused_kernel"] = "history_band gates the fused route (characteristic.py)"
-    if getattr(xp, "__name__", "") == "cupy":
-        DIRECT_DECLINES.clear()
-        response = xp.zeros((chunk_mod.MAX_SHELLS + 1, 2))
-        packed = (
-            xp.zeros(1, dtype=xp.float32),
-            xp.zeros(1, dtype=xp.float32),
-            xp.zeros(chunk_mod.MAX_SHELLS + 2, dtype=xp.int64),
-        )
-        direct_band_yields(
-            xp.zeros(1, xp.float32),
-            xp.zeros(1, xp.float32),
-            None,
-            None,
-            chunk=1,
-            number_density_ang3=1.0,
-            packed_shells=packed,
-            response=response,
-            mu_by_line=None,
-            shell_weight=None,
-            history_band=None,
-        )
-        out["direct_declines_over_max_shells"] = list(DIRECT_DECLINES)
-    else:
-        DIRECT_DECLINES.clear()
-        direct_band_yields(
-            None,
-            None,
-            None,
-            None,
-            chunk=1,
-            number_density_ang3=1.0,
-            packed_shells=None,
-            response=None,
-            mu_by_line=None,
-            shell_weight=None,
-            history_band=None,
-        )
-        out["direct_declines_off_cupy"] = list(DIRECT_DECLINES)
+    # Unsupported direct inputs decline before reading geometry or weights.
+    out["band_route_skips_fused_kernel"] = "history_band gates the spectrum kernel"
+    on_device = getattr(xp, "__name__", "") == "cupy"
+    response = xp.zeros((chunk_mod.MAX_SHELLS + 1, 2)) if on_device else None
+    energy = xp.zeros(1, dtype=xp.float32)
+    packed = (
+        (energy, energy, xp.zeros(chunk_mod.MAX_SHELLS + 2, dtype=xp.int64)) if on_device else None
+    )
+    outcome = chunk_mod.band_yields(
+        energy,
+        energy,
+        None,
+        None,
+        chunk=1,
+        number_density_ang3=1.0,
+        packed_shells=packed,
+        response=response,
+        mu_by_line=None,
+        shell_weight=None,
+        ids=None,
+        mass=None,
+        n_primaries=1,
+    )
+    key = "direct_declines_over_max_shells" if on_device else "direct_declines_off_cupy"
+    out[key] = outcome is None
     return out
 
 
@@ -1072,7 +883,7 @@ def cascade(args):
     arms = ("band", "direct") if xp.__name__ == "cupy" else ("band",)
     for arm in arms:
         DIRECT_DECLINES.clear()
-        context = direct_route() if arm == "direct" else contextlib.nullcontext()
+        context = contextlib.nullcontext() if arm == "auto" else band_route(arm == "direct")
         cache = {}
 
         def score(rows, cache=cache):

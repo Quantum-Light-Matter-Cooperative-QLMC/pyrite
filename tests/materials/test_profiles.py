@@ -566,7 +566,7 @@ def test_characteristic_model_marker_orphans_previous_line_models():
     assert "eadl" in CHARACTERISTIC_MODEL
     assert f"xraydb-{CHARACTERISTIC_XRAYDB_VERSION}" in CHARACTERISTIC_MODEL
     assert CHARACTERISTIC_MODEL.endswith(
-        "eadl-cascade-eadl-yields-lorentzian-segment-escape-v7/fp64-line-sum-v1"
+        "eadl-cascade-eadl-yields-lorentzian-segment-escape-v7/fp64-line-sum-v1/gpu-primary-band-sum-v1"
     )
 
 

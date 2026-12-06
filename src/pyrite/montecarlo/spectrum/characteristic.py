@@ -102,7 +102,7 @@ def characteristic_model_marker(
         f"eadl-2025-{CHARACTERISTIC_EADL_SHA256[:12]}/"
         f"endf-parserpy-{CHARACTERISTIC_ENDF_PARSERPY_VERSION}/"
         f"xraydb-{CHARACTERISTIC_XRAYDB_VERSION}-eadl-cascade-{fluorescence_yields}-yields-"
-        "lorentzian-segment-escape-v7/fp64-line-sum-v1"
+        "lorentzian-segment-escape-v7/fp64-line-sum-v1/gpu-primary-band-sum-v1"
         f"{ionization}"
     )
 
@@ -803,21 +803,23 @@ def _accumulate_line_yields(
 
     Validation: cr-zone-incoherent-flux-weight
     """
+    arrays = seg_E, seg_L, path_start, path_end
+    kernel_inputs = dict(
+        chunk=chunk,
+        number_density_ang3=number_density_ang3,
+        packed_shells=packed_shells,
+        response=response,
+        mu_by_line=mu_by_line,
+        shell_weight=shell_weight,
+    )
     if history_band is None:
-        fused = _characteristic_chunk_kernel.chunk_line_yields(
-            seg_E,
-            seg_L,
-            path_start,
-            path_end,
-            chunk=chunk,
-            number_density_ang3=number_density_ang3,
-            packed_shells=packed_shells,
-            response=response,
-            mu_by_line=mu_by_line,
-            shell_weight=shell_weight,
-        )
-        if fused is not None:  # one launch per chunk (#1455); gate in fused_selected
+        fused = _characteristic_chunk_kernel.chunk_line_yields(*arrays, **kernel_inputs)
+        if fused is not None:
             return fused
+    elif _characteristic_chunk_kernel.accumulate_band_yields(
+        table.element, *arrays, **kernel_inputs, history_band=history_band
+    ):
+        return xp.zeros(int(response.shape[1]), dtype=xp.float64)
     n_lines = int(response.shape[1])
     # FP64 across chunks, so the chunk split changes only FP64 order (#1313).
     line_yields = xp.zeros(n_lines, dtype=xp.float64)

@@ -568,7 +568,9 @@ def test_characteristic_model_marker_records_the_eadl_cascade():
     marker = characteristic.CHARACTERISTIC_MODEL
 
     assert f"eadl-2025-{characteristic.CHARACTERISTIC_EADL_SHA256[:12]}" in marker
-    assert marker.endswith("eadl-cascade-eadl-yields-lorentzian-segment-escape-v7/fp64-line-sum-v1")
+    assert marker.endswith(
+        "eadl-cascade-eadl-yields-lorentzian-segment-escape-v7/fp64-line-sum-v1/gpu-primary-band-sum-v1"
+    )
     assert characteristic.characteristic_model_marker("elam") != marker
 
 
