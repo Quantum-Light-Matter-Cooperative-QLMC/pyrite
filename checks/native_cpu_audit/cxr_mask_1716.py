@@ -7,7 +7,7 @@ import resource
 import runpy
 import time
 from contextlib import ExitStack, contextmanager
-from dataclasses import dataclass, replace
+from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
 
@@ -15,13 +15,13 @@ import numpy as np
 
 from pyrite._backend import REAL
 from pyrite._jit_cache import NumbaCompileRecorder
-from pyrite.montecarlo.spectrum import _escape_pruning
-from pyrite.montecarlo.spectrum.cxr import _batched, _row_compaction
+from pyrite.montecarlo.spectrum.cxr import _batched, _pair_mask
 
 ROOT = Path(__file__).resolve().parents[2]
 AUDIT = runpy.run_path(str(ROOT / "checks/native_cpu_audit.py"))
 PREP = runpy.run_path(str(Path(__file__).with_name("cxr_prep_1690.py")))
 MAX_OCCUPANCY = 0.60
+CUTOFF_OCCUPANCIES = (45, 50, 55, 60, 65, 70)
 HKLS = [(0, 0, 2), (0, 0, 4), (1, 0, 1), (1, 1, 2)]
 LAYERS = [
     (0.0, 900.0, [("Mo", 0.0213), ("S", 0.0426)]),
@@ -31,119 +31,38 @@ LAYERS = [
 TILTED_N_HAT = np.array([1.0, 0.0, -0.3]) / np.linalg.norm([1.0, 0.0, -0.3])
 
 
-@dataclass
-class PackedPairs:
-    block: object
-    tables: object
-
-
-def eligible(st, bt):
-    req = st.request
-    return (
-        _batched._numpy_backend()
-        and REAL == np.float64
-        and not req.coherent
-        and req.temporal is None
-        and bt.ES.ndim == 2
-        and st.bin_edges is None
-        and "attribute" not in (req.truncation_audit or {})
-        and _escape_pruning._policy_for("cxr-incoherent") is None
-        and not _row_compaction._ENABLED.get()
-    )
-
-
-def pack_pairs(bt, blk, bracket):
-    # C-order nonzero preserves the dense reducer's segment-major, reflection-minor order.
-    rows, cols = np.nonzero(blk.keep)
-
-    def column(values):
-        return np.broadcast_to(values, blk.keep.shape)[rows, cols, None]
-
-    packed = replace(
-        blk,
-        sb=blk.sb.start + rows,
-        vx=column(blk.vx),
-        vy=column(blk.vy),
-        vz=column(blk.vz),
-        slope=column(blk.slope),
-        gamma=column(blk.gamma),
-        t_L=column(blk.t_L),
-        omega_res=column(blk.omega_res),
-        detuning=column(blk.detuning),
-        k_dot_g=column(blk.k_dot_g),
-        k_dot_v=column(blk.k_dot_v),
-        vdg=column(blk.vdg),
-        k_mag=column(blk.k_mag),
-        delta=column(blk.delta),
-        E_res=column(blk.E_res),
-        keep=np.ones((rows.size, 1), dtype=bool),
-    )
-    tables = replace(
-        bt,
-        N_g=1,
-        g2=bt.g2[0, cols, None],
-        WM=bt.WM[0, cols, None],
-        ES=bt.ES[cols, None, :],
-        EP=bt.EP[cols, None, :],
-        G_DOT_ES=bt.G_DOT_ES[cols, None],
-        G_DOT_EP=bt.G_DOT_EP[cols, None],
-        ROW_TABLE=bt.ROW_TABLE[cols, None],
-    )
-    return packed, tables, tuple(column(a) for a in bracket)
-
-
 @contextmanager
-def scoring(arm, observations=None):
-    gather = _batched._gather_block_couplings
-    score = _batched._batched_incoherent_block
+def scoring(arm, observations=None, limit=MAX_OCCUPANCY):
+    prepare = _pair_mask.prepare
 
-    def gather_pairs(st, bt, blk, bracket, native):
-        supported = native is None and eligible(st, bt)
-        count = None
-        indexing_s = 0.0
-        packed = None
-        state = "unsupported" if not supported else "dense"
-        if supported and (arm == "masked" or observations is not None):
-            start = time.perf_counter() if observations is not None else 0.0
-            count = int(np.count_nonzero(blk.keep))
-            if arm == "masked" and count <= MAX_OCCUPANCY * blk.keep.size:
-                state = "packed" if count else "empty"
-                if count:
-                    packed = pack_pairs(bt, blk, bracket)
-            if observations is not None:
-                indexing_s = time.perf_counter() - start
-        if observations is not None:
-            observations.append(
-                {
-                    "pairs": blk.keep.size,
-                    "keep": count,
-                    "path": state,
-                    "indexing_s": indexing_s,
-                    "layered": bt.escape_mu is not None,
-                    "audit": st.request.truncation_audit is not None,
-                }
-            )
-        if state == "empty":
-            return PackedPairs(None, None)
-        if packed is None:
-            return gather(st, bt, blk, bracket, native)
-        pair_block, tables, pair_bracket = packed
-        return PackedPairs(gather(st, tables, pair_block, pair_bracket, native), tables)
-
-    def score_pairs(st, bt, blk, cxr_batch):
-        if not isinstance(blk, PackedPairs):
-            return score(st, bt, blk, cxr_batch)
-        if blk.block is None:
-            return None
-        if cxr_batch is not None:
-            raise RuntimeError("packed pairs require one CPU reduction unit per launch")
-        return score(st, blk.tables, blk.block, cxr_batch)
+    def observed(st, bt, blk, bracket, native, limit):
+        start = time.perf_counter()
+        packed = prepare(st, bt, blk, bracket, native, limit)
+        elapsed = time.perf_counter() - start
+        supported = _pair_mask.eligible(st, bt, native)
+        state = "unsupported"
+        if supported:
+            state = "dense" if packed and packed[0] is blk else "packed"
+            if packed is None:
+                state = "empty"
+        observations.append(
+            {
+                "pairs": blk.keep.size,
+                "keep": int(np.count_nonzero(blk.keep)) if supported else None,
+                "path": state,
+                "indexing_s": elapsed,
+                "layered": bt.escape_mu is not None,
+                "audit": st.request.truncation_audit is not None,
+            }
+        )
+        return packed
 
     with ExitStack() as stack:
-        if arm == "masked" or observations is not None:
-            stack.enter_context(patch.object(_batched, "_gather_block_couplings", gather_pairs))
-        if arm == "masked":
-            stack.enter_context(patch.object(_batched, "_batched_incoherent_block", score_pairs))
+        stack.enter_context(
+            patch.object(_pair_mask, "MAX_KEEP_FRACTION", limit if arm == "masked" else None)
+        )
+        if observations is not None:
+            stack.enter_context(patch.object(_pair_mask, "prepare", observed))
         yield
 
 
@@ -176,16 +95,21 @@ def _segments(count=48, thickness=4000.0, seed=3):
     }
 
 
-def scorer_fixture(*, control=False, audit=None):
+def scorer_fixture(*, control=False, audit=None, occupancy=100):
     from pyrite.montecarlo import mc_cxr_spectrum
 
     if control:
         count = 120_000
         segments = _segments(count=count)
+        kept = count * occupancy // 100
         segments["v_hat"][:] = [0.0, 0.0, 1.0]
+        # Negative g·v puts these rows outside the physical resonance window.
+        segments["v_hat"][kept:, 2] = -1.0
         segments["E_keV"][:] = 25.0
         grid = np.linspace(10.0, 20_000.0, 400)
-        kwargs = {"hkl_list": [(0, 0, 2)], "n_hat": TILTED_N_HAT}
+
+        orders = (2,) if occupancy == 100 else (2, 4, 6, 8, 10)
+        kwargs = {"hkl_list": [(0, 0, order) for order in orders], "n_hat": TILTED_N_HAT}
     else:
         segments = _segments()
         grid = np.arange(500.0, 4000.0, 2.0)
@@ -199,7 +123,8 @@ def scorer_fixture(*, control=False, audit=None):
         )
 
     return run, {
-        "scenario": "high-occupancy HOPG node-grid scorer" if control else "layered edge audit",
+        "scenario": "HOPG node-grid scorer" if control else "layered edge audit",
+        **({"occupancy_pct": occupancy} if control else {}),
         "segments": {
             k: AUDIT["digest"](v) for k, v in segments.items() if isinstance(v, np.ndarray)
         },
@@ -251,12 +176,12 @@ def checked_audit():
         yield edge, {"inputs": inputs, **outcomes}
 
 
-def workload(name):
+def workload(name, occupancy=100):
     if name == "photon-case":
         return AUDIT["photon_case_workload"](record_selection=True)
     if name == "layered":
         return AUDIT["case_workload"]("layered", record_selection=True)
-    score, params = scorer_fixture(control=True)
+    score, params = scorer_fixture(control=True, occupancy=occupancy)
 
     def run():
         spectrum = score()
@@ -281,16 +206,16 @@ def measure(args):
     if len(affinity) != 4:
         raise RuntimeError(f"expected four allocated logical CPUs, found {affinity}")
     start = time.perf_counter()
-    run, parameters = workload(args.case)
+    run, parameters = workload(args.case, args.occupancy)
     record = {
         "case": args.case,
         "arm": args.arm,
-        "max_packed_occupancy": MAX_OCCUPANCY,
+        "max_packed_occupancy": args.limit,
         "parameters": parameters,
         "setup_s": time.perf_counter() - start,
         "samples": [],
     }
-    with scoring(args.arm):
+    with scoring(args.arm, limit=args.limit):
         for i in range(args.repeats + 1):
             start, cpu_start = time.perf_counter(), time.process_time()
             if i == 0:
@@ -317,22 +242,25 @@ def measure(args):
         "layered exact mu"
     )
     observations = []
-    with scoring(args.arm, observations):
+    with scoring(args.arm, observations, limit=args.limit):
         result, record["stage_pass"] = PREP["stage_pass"](run)
     record["blocks"] = observations
     PREP["save"](args.out, record)
     if comparison_keys(result) != reference:
         raise RuntimeError("stage wrappers changed complete-case results")
-    if args.case == "control" and (
-        not observations
-        or not all(
-            row["keep"] is not None
-            and row["keep"] > MAX_OCCUPANCY * row["pairs"]
-            and row["path"] == "dense"
-            for row in observations
+    if args.case == "control":
+        expected = (
+            "packed" if args.arm == "masked" and args.occupancy / 100 <= args.limit else "dense"
         )
-    ):
-        raise RuntimeError("high-occupancy control did not stay on the dense path")
+        if not observations or any(
+            row["keep"] is None
+            or row["keep"] * 100 != args.occupancy * row["pairs"]
+            or row["path"] != expected
+            for row in observations
+        ):
+            raise RuntimeError(
+                f"control did not exercise {expected} at {args.occupancy}% occupancy"
+            )
     if (
         args.case != "control"
         and args.arm == "masked"
@@ -341,8 +269,8 @@ def measure(args):
         raise RuntimeError("complete case did not exercise packed pairs")
 
 
-def compare(directory):
-    for name in ("photon-case", "layered", "control"):
+def compare(directory, names):
+    for name in names:
         records = [json.loads(p.read_text()) for p in sorted(directory.glob(f"{name}-*.json"))]
         if len(records) != 8:
             raise RuntimeError(f"expected eight processes for {name}, got {len(records)}")
@@ -355,12 +283,20 @@ def compare(directory):
 
 if __name__ == "__main__":
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("case", choices=("photon-case", "layered", "control", "audit", "compare"))
+    parser.add_argument(
+        "case", choices=("photon-case", "layered", "control", "audit", "compare", "compare-cutoff")
+    )
     parser.add_argument("out", type=Path)
     parser.add_argument("--arm", choices=("dense", "masked"), default="dense")
     parser.add_argument("--repeats", type=int, default=3)
+    parser.add_argument("--occupancy", type=int, default=100)
+    parser.add_argument("--limit", type=float, default=MAX_OCCUPANCY)
     args = parser.parse_args()
+    if not 0 < args.occupancy <= 100 or not 0 < args.limit <= 1:
+        parser.error("occupancy must be in (0, 100] and limit in (0, 1]")
     if args.case == "compare":
-        compare(args.out)
+        compare(args.out, ("photon-case", "layered", "control"))
+    elif args.case == "compare-cutoff":
+        compare(args.out, (f"occupancy-{value}" for value in CUTOFF_OCCUPANCIES))
     else:
         measure(args)

@@ -16,7 +16,7 @@ from ...._backend import REAL, _to_cpu, xp
 from ...._native_cpu import load_cxr_cpu
 from ....materials.crystal import ALPHA_FS, HBARC_EV_ANG, reciprocal_g_vector
 from .._escape_pruning import cxr_batched_keep, queue_kept_lines
-from . import _fused, _policy
+from . import _fused, _pair_mask, _policy
 from ._attribution import record_cxr_attribution
 from ._batched_finalize import _batched_coherent_finalize as _batched_coherent_finalize
 from ._bin_quadrature import (
@@ -435,7 +435,7 @@ def _batched_tables(st):
     )
 
 
-def _batched_block(st, bt, sb):
+def _batched_block(st, bt, sb, *, pack_incoherent=False):
     """Solve each piece/reflection's Snell root and gather frozen couplings."""
     cxr_electron = st.cxr_electron
     v_all = st.v_all
@@ -511,7 +511,10 @@ def _batched_block(st, bt, sb):
         E_res=E_res,
         keep=keep,
     )
-    return _gather_block_couplings(st, bt, blk, (_ix, _fr, _log_fr, _blw, _abv), native)
+    bracket = (_ix, _fr, _log_fr, _blw, _abv)
+    if pack_incoherent:
+        return _prepare_incoherent_pairs(st, bt, blk, bracket, native)
+    return _gather_block_couplings(st, bt, blk, bracket, native)
 
 
 def _gather_block_couplings(st, bt, blk, bracket, native):
@@ -520,6 +523,23 @@ def _gather_block_couplings(st, bt, blk, bracket, native):
         native, *bracket, bt.CHI_RE, bt.CHI_IM, bt.U_RE, bt.U_IM, st.log_mu_tab_g, bt.ROW_TABLE
     )
     return blk
+
+
+def _prepare_incoherent_pairs(st, bt, blk, bracket, native):
+    pairs = _pair_mask.prepare(st, bt, blk, bracket, native, _pair_mask.MAX_KEEP_FRACTION)
+    if pairs is None:
+        return None
+    block, tables, bracket = pairs
+    _gather_block_couplings(st, tables, block, bracket, native)
+    return block if block is blk else _pair_mask.PackedPairs(block, tables)
+
+
+def _score_incoherent_pairs(st, bt, blk, cxr_batch):
+    if blk is None:
+        return
+    if isinstance(blk, _pair_mask.PackedPairs):
+        bt, blk = blk.tables, blk.block
+    _batched_incoherent_block(st, bt, blk, cxr_batch)
 
 
 def _batched_coherent_block(st, bt, blk, coh_blocks, coh_counts):
@@ -1184,11 +1204,11 @@ def _accumulate_batched(st):
                 _stream_segment_block(sb, sb.stop - sb.start)
             continue
 
-        blk = _batched_block(st, bt, sb)
+        blk = _batched_block(st, bt, sb, pack_incoherent=not coherent)
         if coherent:
             _batched_coherent_block(st, bt, blk, coh_blocks, coh_counts)
             continue
-        _batched_incoherent_block(st, bt, blk, cxr_batch)
+        _score_incoherent_pairs(st, bt, blk, cxr_batch)
 
     # Flush the residual line batch even when it never reached the target.
     if cxr_batch is not None:
