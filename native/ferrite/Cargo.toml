@@ -8,6 +8,10 @@ publish = false
 name = "_pyrite_ferrite"
 crate-type = ["cdylib"]
 
+[workspace]
+members = ["crates/ferrite-rng"]
+
 [dependencies]
+ferrite-rng = { path = "crates/ferrite-rng" }
 pyo3 = { version = "0.30.1", features = ["abi3-py313", "extension-module"] }
 numpy = "0.30.0"

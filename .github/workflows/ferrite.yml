@@ -1,0 +1,110 @@
+name: Ferrite
+
+on:
+  pull_request:
+    branches: [main, "issue-*"]
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ferrite-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+jobs:
+  native:
+    name: Native wheel and parity (${{ matrix.os }}, ${{ matrix.environment }})
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: ubuntu-latest
+            arch: x86_64
+            environment: default
+          - os: macos-15
+            arch: arm64
+            environment: py314
+    defaults:
+      run:
+        shell: bash
+    env:
+      FERRITE_TEST_ENV: ${{ matrix.environment }}
+      RUSTUP_TOOLCHAIN: '1.93.1'
+      PYRITE_MC_BACKEND: cpu
+      PYRITE_FP64: '1'
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          persist-credentials: false
+
+      - uses: ./.github/actions/setup-pyrite
+        with:
+          environment: ${{ matrix.environment }}
+
+      - name: Check Rust formatting, lints and unit tests
+        env:
+          EXPECTED_ARCH: ${{ matrix.arch }}
+        run: |
+          test "$(uname -m)" = "$EXPECTED_ARCH"
+          rustup toolchain install "$RUSTUP_TOOLCHAIN" --profile minimal --component rustfmt --component clippy
+          PYO3_PYTHON="$(pixi run --locked -e "$FERRITE_TEST_ENV" python -c 'import sys; print(sys.executable)')"
+          export PYO3_PYTHON
+          cargo fmt --manifest-path native/ferrite/Cargo.toml --all --check
+          cargo clippy --manifest-path native/ferrite/Cargo.toml --workspace --locked --all-targets -- -D warnings
+          cargo test --manifest-path native/ferrite/Cargo.toml --workspace --release --locked
+
+      - name: Build and install the optional wheel
+        run: |
+          wheel_dir="$RUNNER_TEMP/ferrite-wheels"
+          pixi run --locked -e "$FERRITE_TEST_ENV" python -m build --wheel --outdir "$wheel_dir" native/ferrite
+          pixi run --locked -e "$FERRITE_TEST_ENV" python -m venv "$RUNNER_TEMP/ferrite-installer"
+          "$RUNNER_TEMP/ferrite-installer/bin/python" -m pip --isolated install \
+            --no-deps --no-index --target "$RUNNER_TEMP/ferrite-site" "$wheel_dir"/*.whl
+
+      - name: Require the installed native extension
+        run: |
+          PYTHONPATH="$RUNNER_TEMP/ferrite-site" PYRITE_FERRITE_CXR=1 PYRITE_FERRITE_RNG=1 \
+            pixi run --locked -e "$FERRITE_TEST_ENV" python - <<'PY'
+          import os
+          from importlib import import_module
+          from importlib.machinery import ExtensionFileLoader
+          from pathlib import Path
+
+          from pyrite._native_cpu import load_cxr_cpu, load_rng_cpu
+
+          native = load_cxr_cpu()
+          assert native is not None
+          assert load_rng_cpu() is native
+          compiled = import_module(native.abi_version.__module__)
+          assert isinstance(compiled.__spec__.loader, ExtensionFileLoader)
+          assert Path(compiled.__file__).resolve().is_relative_to(Path(os.environ["PYTHONPATH"]).resolve())
+          print(f"Loaded {compiled.__file__}, ABI {native.abi_version()}", flush=True)
+          PY
+
+      - name: Fetch the pinned EPDL attenuation table
+        run: pixi run --locked -e "$FERRITE_TEST_ENV" pyrite tables fetch epdl
+
+      - name: Test CXR parity and RNG determinism
+        run: |
+          PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/montecarlo/spectrum/test_native_cxr_line_interp_parity.py \
+            tests/montecarlo/spectrum/test_layered_batched_route.py \
+            tests/montecarlo/transport/test_ferrite_rng.py
+
+      - uses: ./.github/actions/fetch-tables
+        if: runner.os == 'Linux'
+        with:
+          environment: ${{ matrix.environment }}
+
+      - name: Test deterministic replay through the Linux shell cascade
+        if: runner.os == 'Linux'
+        run: |
+          PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/montecarlo/cascades/test_cascade_lineage.py::test_forced_ferrite_shell_cascade_is_invariant_to_primary_blocks

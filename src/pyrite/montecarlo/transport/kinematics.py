@@ -6,6 +6,8 @@ from typing import Any
 import numpy as np
 from numba import float64, int64, njit, uint64
 
+from ..._native_cpu import load_rng_cpu
+
 # Speed of light in transport-clock units: the electron clock sum(L/beta) is in
 # Angstrom (c=1), so a longitudinal bunch length in fs converts via
 # c = 2997.924580 Ang/fs. Mirrors sweep.C_ANG_PER_FS / plots.trajectories
@@ -251,6 +253,9 @@ def stream_keys(seed, Ne, *, start=0):
         raise ValueError("stream_keys needs a non-negative start and count")
     if transport_reservation_active():
         return _reserved_stream_keys(seed, Ne, start)
+    native = load_rng_cpu()
+    if native is not None and isinstance(Ne, (int, np.integer)) and start <= (1 << 64) - 1:
+        return native.stream_keys(int(np.uint64(seed)), int(Ne), start)
     e = np.arange(start, start + Ne, dtype=np.uint64)
     return _splitmix64_array(np.uint64(seed) + _SM64_GOLDEN * (e + _SM64_ONE))
 

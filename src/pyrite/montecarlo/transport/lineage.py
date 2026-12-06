@@ -23,6 +23,7 @@ Validation: shell-secondary-transport, photon-pair-first-interaction
 import numpy as np
 
 from ..._cascade_rng_policy import CASCADE_RNG_MODEL
+from ..._native_cpu import load_rng_cpu
 from .kinematics import (
     _SM64_GOLDEN,
     _SM64_ONE,
@@ -65,10 +66,16 @@ def daughter_keys(parent_keys, process, ordinal):
     ``parent_keys`` and ``ordinal`` broadcast elementwise.
     Validation: shell-secondary-transport, photon-pair-first-interaction
     """
+    parent = np.asarray(parent_keys, dtype=np.uint64)
+    n = np.asarray(ordinal, dtype=np.uint64)
+    process = np.uint64(process)
+    native = load_rng_cpu()
+    if native is not None:
+        if parent.shape != n.shape:
+            parent, n = np.broadcast_arrays(parent, n)
+        return native.daughter_keys(parent, int(process), n)[()]
     with np.errstate(over="ignore"):
-        parent = np.asarray(parent_keys, dtype=np.uint64)
-        n = np.asarray(ordinal, dtype=np.uint64)
-        x = _mix(parent ^ _LINEAGE_SALT ^ np.uint64(process))
+        x = _mix(parent ^ _LINEAGE_SALT ^ process)
         return _mix(x + _SM64_GOLDEN * (n + _SM64_ONE))
 
 
@@ -78,8 +85,12 @@ def keyed_uniforms(keys, n_draws):
     The transport counter construction (53-bit mantissa), so each draw is a
     pure function of ``(key, c)`` and never of the array's order or length.
     """
+    keys = np.asarray(keys, dtype=np.uint64)
+    native = load_rng_cpu()
+    if native is not None and isinstance(n_draws, (int, np.integer)):
+        return native.keyed_uniforms(keys, max(0, int(n_draws)))
     with np.errstate(over="ignore"):
-        k = np.asarray(keys, dtype=np.uint64).reshape(-1, 1)
+        k = keys.reshape(-1, 1)
         c = np.arange(n_draws, dtype=np.uint64).reshape(1, -1)
         z = _mix(k + _SM64_GOLDEN * (c + _SM64_ONE))
         return (z >> _SM64_S11).astype(np.float64) * _U53_SCALE

@@ -105,6 +105,39 @@ def test_layered_and_grooved_batched_route_matches_the_per_hkl_loop(
     _assert_routes_agree(batched, per_hkl)
 
 
+@pytest.mark.parametrize(
+    "geometry",
+    [
+        pytest.param({"layers": LAYERS, "n_hat": TILTED_N_HAT}, id="layered"),
+        pytest.param({"groove": GROOVE, "n_hat": GROOVE_N_HAT}, id="grooved"),
+    ],
+)
+def test_forced_ferrite_gather_matches_numpy(monkeypatch, geometry):
+    native = pytest.importorskip("_pyrite_ferrite")
+    gather = native.line_gather
+    calls = 0
+
+    def record_gather(*args, **kwargs):
+        nonlocal calls
+        result = gather(*args, **kwargs)
+        calls += 1
+        return result
+
+    monkeypatch.setattr(native, "line_gather", record_gather)
+    monkeypatch.setattr(_policy, "_BATCH_LAYERED_ESCAPE", True)
+    monkeypatch.delenv("PYRITE_FERRITE_CXR", raising=False)
+    kwargs = dict(
+        crystal="hopg", hkl_list=HKLS, B_ang2=0.8, E_grid_eV=np.arange(500.0, 4000.0, 2.0)
+    )
+    reference = to_host(mc_cxr_spectrum(_segments(), **kwargs, **geometry))
+    assert calls == 0
+
+    monkeypatch.setenv("PYRITE_FERRITE_CXR", "1")
+    actual = to_host(mc_cxr_spectrum(_segments(), **kwargs, **geometry))
+    assert calls > 0
+    _assert_routes_agree(actual, reference)
+
+
 def test_layered_batched_route_matches_with_components_and_mosaic(monkeypatch):
     grid = np.arange(500.0, 4000.0, 2.0)
     kwargs = dict(

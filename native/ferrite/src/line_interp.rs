@@ -201,3 +201,27 @@ pub(crate) fn line_gather<'py>(
         shaped(py, mu, shape)?,
     ])
 }
+
+#[cfg(test)]
+mod tests {
+    use super::blend;
+
+    #[test]
+    fn blend_uses_table_endpoints_for_out_of_range_queries() {
+        let table = [-0.0_f64, 4.0, 8.0];
+
+        assert_eq!(
+            blend(&table, 1, f64::NEG_INFINITY, true, false).to_bits(),
+            table[0].to_bits()
+        );
+        assert_eq!(blend(&table, 2, f64::INFINITY, false, true), table[2]);
+    }
+
+    #[test]
+    fn blend_interpolates_the_selected_interval() {
+        let table = [1.0, 4.0, 8.0];
+
+        assert_eq!(blend(&table, 2, 0.25, false, false), 5.0);
+        assert!(blend(&table, 2, f64::NAN, false, false).is_nan());
+    }
+}

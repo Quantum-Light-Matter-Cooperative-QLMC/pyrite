@@ -3,6 +3,7 @@
 
 use pyo3::prelude::*;
 mod line_interp;
+mod rng;
 
 /// Return the version of the private interface understood by this extension.
 #[pyfunction]
@@ -15,5 +16,8 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(abi_version, module)?)?;
     module.add_function(wrap_pyfunction!(line_interp::line_bracket, module)?)?;
     module.add_function(wrap_pyfunction!(line_interp::line_gather, module)?)?;
+    module.add_function(wrap_pyfunction!(rng::stream_keys, module)?)?;
+    module.add_function(wrap_pyfunction!(rng::daughter_keys, module)?)?;
+    module.add_function(wrap_pyfunction!(rng::keyed_uniforms, module)?)?;
     Ok(())
 }

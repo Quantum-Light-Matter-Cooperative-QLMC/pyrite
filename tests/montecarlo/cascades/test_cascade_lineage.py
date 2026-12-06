@@ -8,6 +8,7 @@ import pytest
 
 from pyrite.montecarlo.transport import lineage
 from pyrite.montecarlo.transport.kinematics import stream_keys
+from tests.helpers.backend import host_backend_only
 from tests.helpers.positron_tables import require_positron_tables
 
 from .test_pair_production import _cascade
@@ -104,6 +105,29 @@ def test_shell_cascade_is_invariant_to_primary_blocks(split):
     for n in split:
         parts.append(_run(Ne=n, E0=30.0, _electron_start=start))
         start += n
+    _assert_blocks_match(whole, parts)
+
+
+@pytest.mark.slow
+@host_backend_only("Ferrite RNG is a CPU qualification path")
+def test_forced_ferrite_shell_cascade_is_invariant_to_primary_blocks(monkeypatch):
+    native = pytest.importorskip("_pyrite_ferrite")
+    monkeypatch.setenv("PYRITE_FERRITE_RNG", "1")
+    derive = native.daughter_keys
+    daughters = 0
+
+    def record_daughters(*args):
+        nonlocal daughters
+        keys = derive(*args)
+        daughters += keys.size
+        return keys
+
+    monkeypatch.setattr(native, "daughter_keys", record_daughters)
+    kwargs = dict(E0=30.0, radiative_model="uncoupled")
+    whole = _run(Ne=12, **kwargs)
+    assert daughters > 0
+    assert np.any(whole["generation"] >= 2)
+    parts = [_run(Ne=5, **kwargs), _run(Ne=7, _electron_start=5, **kwargs)]
     _assert_blocks_match(whole, parts)
 
 
