@@ -999,6 +999,12 @@ def _orientation_R(
 
 
 # ---- reflection ranking -----------------------------------------------------
+def _reflection_geometry(hkl, basis):
+    """Return reciprocal vectors and axis-wise magnitudes for Miller rows."""
+    vectors = hkl @ basis
+    return vectors, np.linalg.norm(vectors, axis=1)
+
+
 def _reflection_families(crystal, E_ref_eV, B_ang2, use_henke, g_max_invang, *, full_fiber=False):
     """Reflections with ``|g| <= g_max`` grouped as symmetry families.
 
@@ -1029,8 +1035,7 @@ def _reflection_families(crystal, E_ref_eV, B_ang2, use_henke, g_max_invang, *, 
         nmax = [int(np.floor(g_max_invang * np.linalg.norm(a) / (2.0 * np.pi))) for a in a_vecs]
         grids = np.meshgrid(*(np.arange(-n, n + 1) for n in nmax), indexing="ij")
         hkl = np.column_stack([G.ravel() for G in grids]).astype(float)
-    g_vec = hkl @ B
-    g_mag = np.linalg.norm(g_vec, axis=1)
+    _, g_mag = _reflection_geometry(hkl, B)
     keep = (g_mag > 1e-9) & (g_mag <= g_max_invang)
     hkl, g_mag = hkl[keep], g_mag[keep]
 

@@ -9,9 +9,10 @@ name = "_pyrite_ferrite"
 crate-type = ["cdylib"]
 
 [workspace]
-members = ["crates/ferrite-rng", "crates/ferrite-transport"]
+members = ["crates/ferrite-materials", "crates/ferrite-rng", "crates/ferrite-transport"]
 
 [dependencies]
+ferrite-materials = { path = "crates/ferrite-materials" }
 ferrite-rng = { path = "crates/ferrite-rng" }
 ferrite-transport = { path = "crates/ferrite-transport" }
 pyo3 = { version = "0.30.1", features = ["abi3-py313", "extension-module"] }

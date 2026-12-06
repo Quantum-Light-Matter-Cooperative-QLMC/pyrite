@@ -92,6 +92,15 @@ jobs:
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/materials/test_ferrite_debye.py tests/materials/test_channeling_thermal.py
 
+      - name: Require installed Ferrite reflection geometry parity
+        env:
+          PYRITE_TEST_FERRITE_REFLECTION_SITE: ${{ runner.temp }}/ferrite-site
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+        run: |
+          pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/materials/test_crystal_lattice.py tests/materials/test_crystallography.py \
+            tests/materials/test_ferrite_reflection_geometry.py
+
       - name: Require the installed native extension
         run: |
           PYTHONPATH="$RUNNER_TEMP/ferrite-site" PYRITE_FERRITE_CXR=1 PYRITE_FERRITE_RNG=1 \
