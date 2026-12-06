@@ -508,6 +508,9 @@ def test_adapters_share_a_warm_request_without_sharing_endpoint_labels():
     repeat = report["arms"]["pyrite"]["fixed_n"]["repeats"][0]
     assert repeat["status"] == "unqualified"
     assert repeat["reason"] == "held-out timing boundary changed"
+    result = report["comparisons"][0]["repeats"][0]["endpoint"]
+    assert result["status"] == "unqualified"
+    assert result["arms"]["right"]["reason"] == repeat["reason"]
     submission["timing_boundary"] = warm_request_boundary("pyrite")
     for identity in (None, "2" * 64):
         submission["runtime_sha256"] = identity

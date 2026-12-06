@@ -405,16 +405,29 @@ def analyze_spectral_confirmation(plan, submissions):
         submission = admitted.get(key)
         if submission is None or submission["evidence"]["status"] != "ok":
             continue
-        expected = plan["arms"][pop["arm"]]["timing"].get("runtime_sha256")
-        if expected is not None and submission.get("runtime_sha256") != expected:
-            evidence = population_outcome(
-                pop, "unqualified", "held-out adapter runtime configuration changed"
-            )
+        timing = plan["arms"][pop["arm"]]["timing"]
+        reason = _held_out_admission(pop, submission, timing)
+        if reason is not None:
+            evidence = population_outcome(pop, "unqualified", reason)
             admitted[key] = dict(submission, evidence=evidence)
     return dict(
         arms={arm: _held_out(row, admitted, plan) for arm, row in plan["arms"].items()},
         comparisons=_review_comparisons(plan["comparisons"], admitted),
     )
+
+
+def _held_out_admission(pop, submission, timing):
+    """Use the same timing admission for precision and spectral equivalence."""
+    expected = timing.get("runtime_sha256")
+    if expected is not None and submission.get("runtime_sha256") != expected:
+        return "held-out adapter runtime configuration changed"
+    evidence = submission["evidence"]
+    _open(evidence["population"])
+    if evidence["moments"]["n"] != sum(row["count"] for row in pop["shards"]):
+        raise ValueError("confirmation count differs from the frozen count")
+    if _timing_boundary(submission["timing_boundary"]) != timing["timing_boundary"]:
+        return "held-out timing boundary changed"
+    return None
 
 
 def _held_out(row, admitted, plan):
@@ -424,27 +437,17 @@ def _held_out(row, admitted, plan):
         repeats = []
         for pop in row["confirmation"].get(scenario, []):
             submission = admitted.get(pop["sha256"])
-            repeats.append(_assess_repeat(pop, submission, row["timing"], core, targets))
+            repeats.append(_assess_repeat(pop, submission, core, targets))
         result[scenario] = dict(forecast=forecast, repeats=repeats)
     return result
 
 
-def _assess_repeat(pop, submission, timing, core, targets):
+def _assess_repeat(pop, submission, core, targets):
     if submission is None:
         return dict(population=pop["sha256"], status="missing")
     evidence = submission["evidence"]
     if evidence["status"] != "ok":
         return dict(population=pop["sha256"], status=evidence["status"], reason=evidence["reason"])
-    _open(evidence["population"])
-    if evidence["moments"]["n"] != sum(row["count"] for row in pop["shards"]):
-        raise ValueError("confirmation count differs from the frozen count")
-    boundary = _timing_boundary(submission["timing_boundary"])
-    if boundary != timing["timing_boundary"]:
-        return dict(
-            population=pop["sha256"],
-            status="unqualified",
-            reason="held-out timing boundary changed",
-        )
     elapsed = _positive(submission["elapsed_s"], "held-out seconds")
     result = spectral_precision(evidence, core, targets, elapsed_s=elapsed)
     yield_rse = result["metrics"].get("integrated", {}).get("rse")
