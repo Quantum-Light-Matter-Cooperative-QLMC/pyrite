@@ -15,6 +15,7 @@ mod crystal;
 mod cutoff_bound;
 mod detector_gaussian;
 mod detector_graded;
+mod dielectric_radiative;
 mod elsepa;
 mod formation;
 mod fourier_node_sums;
@@ -93,6 +94,10 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     photon::register(module)?;
     compton_profiles::register(module)?;
     cutoff_bound::register(module)?;
+    module.add_function(wrap_pyfunction!(
+        dielectric_radiative::dielectric_cell_moments_batch,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(
         moment_lookup::radiative_table_moments_batch,
         module
