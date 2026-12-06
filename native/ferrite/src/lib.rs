@@ -16,6 +16,7 @@ mod line_interp;
 mod peak_kernel;
 mod peaks;
 mod rng;
+mod tabulated_efficiency;
 mod thermal;
 mod transport;
 
@@ -66,5 +67,13 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(thermal::materials_debye_integral, module)?)?;
     module.add_function(wrap_pyfunction!(thermal::materials_debye_b_factor, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        tabulated_efficiency::detectors_tabulated_call,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        tabulated_efficiency::detectors_tabulated_covers,
+        module
+    )?)?;
     Ok(())
 }
