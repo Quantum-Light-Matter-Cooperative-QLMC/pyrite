@@ -9,8 +9,8 @@ from ...._backend import REAL
 from .._escape_pruning import _policy_for
 from ._cpu_reduce import numpy_backend
 
-# Qualification uses the same entry point with a private occupancy limit.
-MAX_KEEP_FRACTION: float | None = None
+# Job 17692 found gains through 60% occupancy and a crossover near 65% (#1716).
+MAX_KEEP_FRACTION: float | None = 0.60
 
 
 @dataclass

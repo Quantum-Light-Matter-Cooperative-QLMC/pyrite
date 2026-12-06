@@ -25,6 +25,7 @@ pytestmark = pytest.mark.skipif(
     ("kept", "path"), [(0, "empty"), (11, "packed"), (12, "packed"), (13, "dense"), (20, "dense")]
 )
 def test_admission_uses_existing_pair_mask(monkeypatch, kept, path):
+    monkeypatch.delenv("PYRITE_FERRITE_CXR", raising=False)
     segments = _segments(count=20)
     segments["v_hat"][:] = [0.0, 0.0, 1.0]
     segments["v_hat"][kept:, 2] = -1.0
@@ -40,11 +41,12 @@ def test_admission_uses_existing_pair_mask(monkeypatch, kept, path):
             B_ang2=0.8,
         )
 
+    default_limit = _pair_mask.MAX_KEEP_FRACTION
     monkeypatch.setattr(_pair_mask, "MAX_KEEP_FRACTION", None)
     dense = score()
     packed = Mock(wraps=_pair_mask.pack_pairs)
     gathered = Mock(wraps=_batched._gather_block_couplings)
-    monkeypatch.setattr(_pair_mask, "MAX_KEEP_FRACTION", 0.60)
+    monkeypatch.setattr(_pair_mask, "MAX_KEEP_FRACTION", default_limit)
     monkeypatch.setattr(_pair_mask, "pack_pairs", packed)
     monkeypatch.setattr(_batched, "_gather_block_couplings", gathered)
     masked = score()
@@ -55,6 +57,7 @@ def test_admission_uses_existing_pair_mask(monkeypatch, kept, path):
 
 
 def test_layered_pairs_preserve_components_and_audits(monkeypatch):
+    monkeypatch.delenv("PYRITE_FERRITE_CXR", raising=False)
     hkl_list = HKLS + [tuple(-value for value in hkl) for hkl in HKLS]
     grid = np.arange(500.0, 4000.0, 8.0)
 
@@ -82,10 +85,11 @@ def test_layered_pairs_preserve_components_and_audits(monkeypatch):
         return tables
 
     monkeypatch.setattr(_batched, "_batched_tables", small_units)
+    default_limit = _pair_mask.MAX_KEEP_FRACTION
     monkeypatch.setattr(_pair_mask, "MAX_KEEP_FRACTION", None)
     dense, dense_audit = score()
     packed = Mock(wraps=_pair_mask.pack_pairs)
-    monkeypatch.setattr(_pair_mask, "MAX_KEEP_FRACTION", 0.60)
+    monkeypatch.setattr(_pair_mask, "MAX_KEEP_FRACTION", default_limit)
     monkeypatch.setattr(_pair_mask, "pack_pairs", packed)
     masked, masked_audit = score()
     assert packed.call_count > 1
@@ -99,9 +103,6 @@ def test_layered_pairs_preserve_components_and_audits(monkeypatch):
 
 def test_native_cxr_keeps_dense_columns():
     st = SimpleNamespace(request=None)
-    inputs = (object(), object(), object())
-    assert _pair_mask.prepare(st, *inputs, native=object(), limit=0.60) == (
-        inputs[1],
-        inputs[0],
-        inputs[2],
-    )
+    tables, block, bracket = object(), object(), object()
+    prepared = _pair_mask.prepare(st, tables, block, bracket, native=object(), limit=0.60)
+    assert prepared == (block, tables, bracket)
