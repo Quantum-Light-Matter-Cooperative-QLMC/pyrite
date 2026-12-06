@@ -742,6 +742,7 @@ def test_auto_admitted_sweep_lets_the_runner_report(tmp_path, monkeypatch, forbi
 
     def resolve(cases, max_workers, **kwargs):
         admitted.append((len(cases), kwargs["run_options"]["keep_results"]))
+        assert callable(kwargs["run_options"]["callback"])
         return {"executor": "thread"}, None
 
     monkeypatch.setattr(_thread_pipeline, "resolve_auto_thread", resolve)
@@ -892,6 +893,7 @@ def test_sweep_dispatch_observes_serial_fallback_and_no_work(tmp_path, monkeypat
         "progress": False,
         "max_workers": 0,
         "_on_sweep_dispatch": lambda info: events.append(info["sweep_dispatch"]),
+        "on_runtime": lambda _plan: None,
     }
     assert run_sweep(cases, {}, max_seconds=1000, **options)
     assert run_sweep(cases, {}, **options)

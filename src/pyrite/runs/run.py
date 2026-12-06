@@ -172,9 +172,18 @@ def _validate_executor(executor, run_options, artifact_store):
 
 
 def _report_sweep_runtime(
-    executor, todo, options, callback, selection, observation, *, total_cases, on_dispatch
+    executor,
+    todo,
+    options,
+    on_runtime,
+    selection,
+    observation,
+    *,
+    total_cases,
+    on_dispatch,
+    case_callback=None,
 ):
-    _report_runtime_plan(executor, todo, options, callback, selection, observation)
+    _report_runtime_plan(executor, todo, options, on_runtime, selection, observation, case_callback)
     record = options.get("_dispatch_record")
     if record is not None:
         record.pending_case_count = len(todo)
@@ -182,7 +191,7 @@ def _report_sweep_runtime(
             on_dispatch(record.record("cached" if total_cases else "empty"))
 
 
-def _report_runtime_plan(executor, todo, options, callback, selection, observation):
+def _report_runtime_plan(executor, todo, options, callback, selection, observation, case_callback):
     if callback is None:
         return
     if options.get("gpu_transport_executor") == "thread":
@@ -192,7 +201,7 @@ def _report_runtime_plan(executor, todo, options, callback, selection, observati
     if selection != "auto":
         callback(_sweep_profile_plan(executor, todo, options["max_workers"]))
         return
-    reason = _select_auto_sweep(executor, todo, options, observation)
+    reason = _select_auto_sweep(executor, todo, options, observation, case_callback)
     if reason is None:
         # run_cases reports the admitted thread route, or its own late fallback.
         options.update(gpu_transport_executor="auto", on_runtime=callback)
@@ -214,7 +223,7 @@ def _local_executor():
     return LocalExecutor
 
 
-def _select_auto_sweep(executor, todo, options, observation):
+def _select_auto_sweep(executor, todo, options, observation, case_callback):
     """Resolve ``gpu_transport_executor="auto"`` on pending cases; None admits thread."""
     from ..montecarlo.runner._thread_pipeline import resolve_auto_thread
 
@@ -231,6 +240,7 @@ def _select_auto_sweep(executor, todo, options, observation):
             "trajectory_capture": options.get("trajectory_capture"),
             "observation_directions": observation,
             "on_case_error": options.get("on_case_error"),
+            "callback": case_callback,
         },
     )
     return reason
@@ -809,6 +819,14 @@ def run_sweep(
 
             trajectory_capture = prepare_sweep_capture(trajectory_capture, observation, cases, todo)
             run_options["trajectory_capture"] = trajectory_capture
+        size_report = _capture_size_report(trajectory_capture, todo)
+        completion = SweepCompletion(
+            cases, todo, group_key, case_cost_fn, on_cost, on_progress, on_chunk
+        )
+        callback = _case_callback(
+            results, preparation, checkpoint, work, completion, artifact_store, size_report, on_case
+        )
+
         _report_sweep_runtime(
             executor,
             todo,
@@ -818,16 +836,10 @@ def run_sweep(
             observation,
             total_cases=len(cases),
             on_dispatch=_on_sweep_dispatch,
-        )
-        size_report = _capture_size_report(trajectory_capture, todo)
-        completion = SweepCompletion(
-            cases, todo, group_key, case_cost_fn, on_cost, on_progress, on_chunk
+            case_callback=callback,
         )
         completion.report()
         completion.prepare_groups(todo, work.observation_only)
-        callback = _case_callback(
-            results, preparation, checkpoint, work, completion, artifact_store, size_report, on_case
-        )
 
         # Replay cached groups before launching new work, including observation-only
         # work whose scalar group is already complete.
