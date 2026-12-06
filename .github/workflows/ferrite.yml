@@ -106,6 +106,12 @@ jobs:
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/materials/test_ferrite_attenuation.py
 
+      - name: Test forced Ferrite result peak parity
+        env:
+          PYRITE_TEST_FERRITE_PEAKS: '1'
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+        run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/results/test_ferrite_peaks.py
+
       - name: Fetch the pinned EPDL attenuation table
         run: pixi run --locked -e "$FERRITE_TEST_ENV" pyrite tables fetch epdl
 

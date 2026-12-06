@@ -9,6 +9,8 @@ mod arrays;
 mod attenuation;
 mod elsepa;
 mod line_interp;
+mod peak_kernel;
+mod peaks;
 mod rng;
 mod transport;
 
@@ -26,6 +28,7 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(line_interp::line_bracket, module)?)?;
     module.add_function(wrap_pyfunction!(line_interp::line_gather, module)?)?;
     module.add_function(wrap_pyfunction!(bin_mean::spectrum_near_far_bins, module)?)?;
+    peaks::register(module)?;
     module.add_function(wrap_pyfunction!(rng::stream_keys, module)?)?;
     module.add_function(wrap_pyfunction!(rng::daughter_keys, module)?)?;
     module.add_function(wrap_pyfunction!(rng::keyed_uniforms, module)?)?;
