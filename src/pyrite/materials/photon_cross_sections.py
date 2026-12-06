@@ -201,6 +201,44 @@ def total_photon_cross_section_ang2(element: str, E_eV: object) -> np.ndarray:
     return total
 
 
+def _ferrite_photon_knots(element: str) -> tuple[tuple[np.ndarray, np.ndarray], ...]:
+    tables = _table()[_atomic_number(element)]
+    return tuple(tables[mt] for mt in PHOTON_CHANNELS.values())
+
+
+def _require_ferrite_photon_kernel(name: str):
+    from .._native_cpu import load_native_cpu
+
+    native = load_native_cpu(force=True)
+    kernel = getattr(native, name, None)
+    if not callable(kernel):
+        raise RuntimeError(f"Photon qualification requires a wheel with {name}.")
+    return kernel
+
+
+def _ferrite_photon_cross_sections_ang2(element: str, E_eV: object) -> dict[str, np.ndarray]:
+    """Force the private CPU kernel using the same pinned, decoded EPDL knots."""
+    kernel = _require_ferrite_photon_kernel("materials_photon_cross_sections")
+    values = kernel(
+        np.require(E_eV, dtype=float, requirements=("C", "A")),
+        _ferrite_photon_knots(element),
+        (EPDL_E_MIN_EV, EPDL_E_MAX_EV),
+    )
+    return dict(zip(PHOTON_CHANNELS, values, strict=True))
+
+
+def _ferrite_total_photon_cross_section_ang2(element: str, E_eV: object) -> np.ndarray:
+    """Force the fused CPU total on a fresh grid without touching the production memo."""
+    kernel = _require_ferrite_photon_kernel("materials_total_photon_cross_section")
+    total = kernel(
+        np.require(E_eV, dtype=float, requirements=("C", "A")),
+        _ferrite_photon_knots(element),
+        (EPDL_E_MIN_EV, EPDL_E_MAX_EV),
+    )
+    total.flags.writeable = False
+    return total
+
+
 def photoelectric_edges(element: str) -> tuple[tuple[float, float], ...]:
     """EPDL2025 photoionization edges of ``element`` as ``(energy_eV, jump_ratio)``.
 

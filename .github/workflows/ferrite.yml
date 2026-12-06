@@ -88,11 +88,22 @@ jobs:
           "$RUNNER_TEMP/ferrite-installer/bin/python" -m pip --isolated install \
             --no-deps --no-index --target "$RUNNER_TEMP/ferrite-site" "$wheel_dir"/*.whl
 
-      - name: Test installed Ferrite segment transmission parity
+      - uses: ./.github/actions/fetch-tables
+        with:
+          environment: ${{ matrix.environment }}
+
+      - name: Test installed Ferrite segment transmission and CPU CXR scoring parity
         env:
           PYRITE_TEST_FERRITE_SEGMENT_TRANSMISSION_SITE: ${{ runner.temp }}/ferrite-site
           PYTHONPATH: ${{ runner.temp }}/ferrite-site
         run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/spectrum/test_ferrite_segment_transmission.py
+
+      - name: Test installed Ferrite fused BremsLib parity
+        env:
+          PYRITE_TEST_FERRITE_BREM_SITE: ${{ runner.temp }}/ferrite-site
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+          NUMBA_NUM_THREADS: '1'
+        run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/brem/test_ferrite_brem_cpu_fused.py
 
       - name: Test installed Ferrite Debye parity
         env:
@@ -177,6 +188,15 @@ jobs:
             tests/montecarlo/transport/test_photon_navigation.py \
             tests/montecarlo/transport/test_ferrite_photon_navigation.py
 
+      - name: Test installed Ferrite photon cross sections and mixture attenuation
+        env:
+          PYRITE_TEST_FERRITE_PHOTON_SITE: ${{ runner.temp }}/ferrite-site
+        run: |
+          PYTHONPATH="$PYRITE_TEST_FERRITE_PHOTON_SITE" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/materials/test_photon_cross_sections.py tests/materials/test_attenuation.py \
+            tests/materials/test_ferrite_photon_attenuation.py
+
       - name: Test prism exit parity against compiled Numba
         env:
           NUMBA_DISABLE_JIT: "0"
@@ -241,7 +261,7 @@ jobs:
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/spectrum/test_ferrite_row_window.py
 
-      - name: Require native lattice-share interpolation parity
+      - name: Require native lattice-share interpolation and staging parity
         env:
           PYRITE_REQUIRE_FERRITE_LATTICE_SHARE: '1'
         run: |
@@ -254,11 +274,6 @@ jobs:
           PYTHONPATH="$RUNNER_TEMP/ferrite-site" PYRITE_TEST_FERRITE_BIN_MEAN=1 NUMBA_NUM_THREADS=1 \
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/spectrum/test_native_cxr_bin_mean_parity.py
-
-      - uses: ./.github/actions/fetch-tables
-        if: runner.os == 'Linux' || inputs.qualify_cxr
-        with:
-          environment: ${{ matrix.environment }}
 
       - name: Test deterministic replay through the Linux shell cascade
         if: runner.os == 'Linux'
@@ -283,6 +298,16 @@ jobs:
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/energy-grid/test_ferrite_continuum_grid.py \
             tests/energy-grid/test_ferrite_continuum_refinement.py
+
+      - name: Test forced native energy-grid diagnostics
+        env:
+          PYRITE_FERRITE_GRID_DIAGNOSTICS: '1'
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+        run: |
+          pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/energy-grid/test_ferrite_grid_diagnostics.py \
+            tests/energy-grid/test_line_grid_bandwidth.py \
+            tests/energy-grid/test_convergence.py
 
       - name: Compare whole Cu 30 keV cases
         if: inputs.qualify_cxr

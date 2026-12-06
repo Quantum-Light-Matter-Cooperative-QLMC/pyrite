@@ -221,7 +221,7 @@ def _line_cutoff_keV(case: Mapping[str, Any]) -> float:
     return float(case.get("E_cut_lines_keV", 5.0))
 
 
-def _corrected_tables(radiator, hkls, composition, tables, floor_keV):
+def _corrected_tables(radiator, hkls, composition, tables, floor_keV, *, _ferrite=None):
     """``tables`` with the share of ``hkls`` removed, plus the per-element record."""
     from ..spectrum.brem_lattice_share import _lattice_share_tables, reflection_shell_weights
 
@@ -236,7 +236,9 @@ def _corrected_tables(radiator, hkls, composition, tables, floor_keV):
         _warn_untabled(untabled)
     # Elements share each node's kernel interpolation and resonance gathers.
     tabled = [(tables[el], el, n, weights[el]) for el, n in composition if el in tables]
-    results = iter(_lattice_share_tables(tabled, kernel, g, T_floor_keV=floor_keV))
+    results = iter(
+        _lattice_share_tables(tabled, kernel, g, T_floor_keV=floor_keV, _ferrite=_ferrite)
+    )
     for element, _ in composition:
         if element not in tables:
             elements.append(dict(element=element, corrected=False, reason="no BremsLib table"))
@@ -253,7 +255,7 @@ def _corrected_tables(radiator, hkls, composition, tables, floor_keV):
     return out, elements, int(g.size)
 
 
-def _isotropic_shares(radiator, hkls, composition, floor_keV):
+def _isotropic_shares(radiator, hkls, composition, floor_keV, *, _ferrite=None):
     """Per element, the theta-integrated share of ``hkls`` for an isotropic continuum."""
     from ..spectrum.brem_lattice_share import IsotropicLatticeShare, reflection_shell_weights
 
@@ -265,6 +267,9 @@ def _isotropic_shares(radiator, hkls, composition, floor_keV):
         element: IsotropicLatticeShare(kernel, g, weights[element], n, T_floor_keV=floor_keV)
         for element, n in composition
     }
+    if _ferrite is not None:
+        for share in shares.values():
+            share._ferrite = _ferrite
     return shares, int(g.size)
 
 

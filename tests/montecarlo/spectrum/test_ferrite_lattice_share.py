@@ -1,16 +1,21 @@
-"""Installed Ferrite wheel qualification of lattice-share profile interpolation."""
+"""Installed Ferrite wheel qualification of lattice-share interpolation and staging."""
 
 import importlib
 import os
+from dataclasses import replace
 from inspect import isbuiltin
 
 import numpy as np
 import pytest
 
+from pyrite._bremslib_table import BremsLibBremsstrahlungTable, solid_angle_integral
 from pyrite.materials.crystal import HBARC_EV_ANG
+from pyrite.montecarlo.runner import lattice_share as runner_share
+from pyrite.montecarlo.spectrum import brem_lattice_share
 from pyrite.montecarlo.spectrum.brem_lattice_share import (
     LatticeShareKernel,
     ProfileCache,
+    _FerriteShare,
     _kernel_at_T,
     _kinematics,
     _share_profiles,
@@ -27,8 +32,9 @@ def native_lattice_share():
         extension = importlib.import_module("_pyrite_ferrite")
     else:
         extension = pytest.importorskip("_pyrite_ferrite")
-    for name in ("spectrum_host_kernel_at_t", "spectrum_host_share_profiles"):
-        assert isbuiltin(getattr(extension, name, None)), f"Missing compiled binding {name}"
+    for name in ("kernel_at_t", "share_profiles", "share_integrals", "share_theta_delta"):
+        symbol = f"spectrum_host_{name}"
+        assert isbuiltin(getattr(extension, symbol, None)), f"Missing compiled binding {symbol}"
     return extension
 
 
@@ -156,8 +162,6 @@ def test_qualification_binding_checks_input_shapes(native_lattice_share, kernel)
 
 
 def test_native_misses_stitch_into_the_existing_cache(native_lattice_share, kernel, monkeypatch):
-    from pyrite.montecarlo.spectrum import brem_lattice_share
-
     g = kernel.g_invang
     k = np.linspace(50.0, 8000.0, 71)
     T = 30.25
@@ -177,3 +181,134 @@ def test_native_misses_stitch_into_the_existing_cache(native_lattice_share, kern
         np.testing.assert_array_equal(rows, expected[0])
         np.testing.assert_allclose(dens, expected[1], atol=0, rtol=_RTOL)
     assert seen == [2, g.size - 2]
+
+
+def test_native_angular_weights_and_correction_order(native_lattice_share, kernel):
+    ferrite = _FerriteShare()
+    theta = np.linspace(0.0, np.pi, 137)
+    ddcs = np.broadcast_to(np.linspace(1.0, 3.0, theta.size), (3, 4, theta.size))
+    touched = np.array([True, False, True])
+    got = ferrite.integral(theta, ddcs, touched)
+    np.testing.assert_array_equal(got[~touched], 0.0)
+    np.testing.assert_allclose(got[touched], 8 * np.pi, rtol=_RTOL, atol=0)
+    np.testing.assert_allclose(
+        got[touched], solid_angle_integral(theta, ddcs[touched]), rtol=_RTOL, atol=0
+    )
+
+    delta = np.arange(15, dtype=float).reshape(5, 3)
+    query = np.r_[-1.0, kernel.theta_deg, 50.0, 181.0, np.nan]
+    expected = np.array([np.interp(query, kernel.theta_deg, col) for col in delta.T])
+    np.testing.assert_allclose(
+        ferrite.theta_delta(query, kernel.theta_deg, delta), expected, rtol=_RTOL, atol=0
+    )
+
+
+@pytest.fixture
+def staging(native_lattice_share, kernel, monkeypatch):
+    staged_kernel = replace(kernel, mass=kernel.mass * 1e-14)
+    monkeypatch.setattr(runner_share, "_kernel", lambda: staged_kernel)
+    monkeypatch.setattr(brem_lattice_share, "_PROFILE_CACHE", ProfileCache())
+    calls = []
+
+    def spy(name):
+        binding = getattr(native_lattice_share, name)
+
+        def count(*args):
+            calls.append((name.removeprefix("spectrum_host_"), args[1].size))
+            return binding(*args)
+
+        monkeypatch.setattr(native_lattice_share, name, count)
+
+    for name in ("share_profiles", "share_integrals", "share_theta_delta"):
+        spy(f"spectrum_host_{name}")
+    return _FerriteShare(), calls
+
+
+def test_runner_staging_preserves_cache_order_and_table_normalization(staging):
+    ferrite, calls = staging
+    T = np.array([8.0, 10.0, 25.0, 30.0, 90.0, 100.0])
+    kappas = np.array([0.0, 0.02, 0.06, 0.25, 1.0])
+    theta = np.deg2rad(np.array([0.0, 10.0, 30.0, 60.0, 83.0, 92.0, 121.0, 180.0]))
+    ddcs = np.broadcast_to(np.linspace(1.0, 2.0, theta.size), (T.size, kappas.size, theta.size))
+    table = BremsLibBremsstrahlungTable(
+        14,
+        "Si-key",
+        "Si-digest",
+        T,
+        kappas,
+        np.full(T.size, 0.99),
+        solid_angle_integral(theta, ddcs),
+        theta,
+        ddcs,
+    )
+    tables = {"Si": table, "C": replace(table, atomic_number=6, key="C-key", digest="C-digest")}
+    radiator = {"crystal": "silicon", "B_ang2": 0.46}
+    hkls = [(1, 1, 1), (2, 2, 0), (3, 1, 1), (4, 0, 0)]
+    composition = [("C", 0.02), ("Si", 0.049)]
+
+    def stage(hkls, native=None):
+        return runner_share._corrected_tables(
+            radiator, hkls, composition, tables, 10.0, _ferrite=native
+        )
+
+    expected, expected_records, expected_shells = stage(hkls)
+    stage(hkls[:2], ferrite)
+    assert [size for name, size in calls if name == "share_profiles"] == [2] * 4
+    calls.clear()
+    for fresh_rows in ([2] * 4, []):
+        got, records, shells = stage(hkls, ferrite)
+        assert [size for name, size in calls if name == "share_profiles"] == fresh_rows
+        assert sum(name == "share_theta_delta" for name, _ in calls) == 8
+        assert sum(name == "share_integrals" for name, _ in calls) == 4
+        assert list(got) == list(tables)
+        assert shells == expected_shells == len(hkls)
+        for element, record, expected_record in zip(
+            ("C", "Si"), records, expected_records, strict=True
+        ):
+            assert record["element"] == expected_record["element"] == element
+            assert record["clamped_nodes"] == expected_record["clamped_nodes"]
+            assert record["removed_fraction"] == pytest.approx(
+                expected_record["removed_fraction"], abs=_RTOL
+            )
+            actual, want = got[element], expected[element]
+            assert actual.key == want.key and actual.digest == want.digest
+            np.testing.assert_array_equal(actual.scaled_ddcs_mb_sr[[0, -1]], ddcs[[0, -1]])
+            assert np.any(actual.scaled_ddcs_mb_sr[1:-1] < ddcs[1:-1])
+            np.testing.assert_allclose(
+                actual.scaled_ddcs_mb_sr, want.scaled_ddcs_mb_sr, rtol=_RTOL, atol=0
+            )
+            np.testing.assert_allclose(
+                actual.scaled_sdcs_mb, want.scaled_sdcs_mb, rtol=_RTOL, atol=0
+            )
+            np.testing.assert_allclose(
+                actual.scaled_sdcs_mb,
+                solid_angle_integral(theta, actual.scaled_ddcs_mb_sr),
+                rtol=_RTOL,
+                atol=0,
+            )
+        calls.clear()
+
+
+def test_runner_isotropic_staging_and_subtraction(staging):
+    ferrite, calls = staging
+    args = ({"crystal": "silicon", "B_ang2": 0.46}, [(1, 1, 1), (2, 2, 0)], [("Si", 0.049)], 30.0)
+    want, _ = runner_share._isotropic_shares(*args)
+    got, _ = runner_share._isotropic_shares(*args, _ferrite=ferrite)
+    k = np.array([200.0, 700.0, 1500.0, 100000.0])
+    expected = want["Si"].sigma_nodes(k)
+    actual = got["Si"].sigma_nodes(k)
+    assert any(name == "share_profiles" for name, _ in calls)
+    assert sum(name == "share_integrals" for name, _ in calls) == actual.shape[0]
+    assert not actual.flags.writeable
+    assert actual[:, :2].max() > 0
+    np.testing.assert_array_equal(actual[:, -1], 0.0)
+    np.testing.assert_allclose(actual, expected, rtol=_RTOL, atol=0)
+    calls.clear()
+    assert got["Si"].sigma_nodes(k) is actual
+    T = np.array([25.0, 40.0])
+    dsig = np.full((2, k.size), actual.max())
+    reduced = brem_lattice_share.without_isotropic_share(dsig, got["Si"], T, k, np)
+    ref = brem_lattice_share.without_isotropic_share(dsig, want["Si"], T, k, np)
+    assert not calls
+    np.testing.assert_array_equal(reduced[0], dsig[0])
+    np.testing.assert_allclose(reduced[1], ref[1], rtol=_RTOL, atol=0)

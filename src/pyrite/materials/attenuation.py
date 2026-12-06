@@ -244,6 +244,22 @@ def _mu_total_inv_ang(comp, E_eV):
     return mu
 
 
+def _ferrite_mu_total_inv_ang(comp, E_eV):
+    """Force the fused CPU kernel on resolved element/density pairs and host energies."""
+    from .photon_cross_sections import _ferrite_photon_knots, _require_ferrite_photon_kernel
+
+    kernel = _require_ferrite_photon_kernel("materials_mu_total_inv_ang")
+    elements = [(float(n), _ferrite_photon_knots(el)) for el, n in comp]
+    if not elements:
+        return 0.0
+    mu = kernel(
+        np.require(E_eV, dtype=float, requirements=("C", "A")),
+        elements,
+        (EPDL_E_MIN_EV, EPDL_E_MAX_EV),
+    )
+    return mu[()] if mu.ndim == 0 else mu
+
+
 def _finite_mu_or_raise(mu, energy_eV, context):
     """Escape-factor ``mu``: refuse it where undefined, except below 1 eV.
 

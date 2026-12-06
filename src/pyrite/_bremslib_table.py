@@ -108,6 +108,15 @@ def top_reduced_energy(t1_MeV) -> np.ndarray:
     )
 
 
+def _solid_angle_geometry(theta_rad: np.ndarray) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    theta = np.asarray(theta_rad, dtype=np.float64)
+    a, b = theta[:-1], theta[1:]
+    h = b - a
+    ca, cb = np.cos(a), np.cos(b)
+    sa, sb = np.sin(a), np.sin(b)
+    return h, ca - cb, sb - sa - h * cb
+
+
 def solid_angle_integral(theta_rad: np.ndarray, values: np.ndarray) -> np.ndarray:
     """Exact ``2 pi int f sin(theta) dtheta`` of the linear interpolant of ``values``.
 
@@ -117,14 +126,10 @@ def solid_angle_integral(theta_rad: np.ndarray, values: np.ndarray) -> np.ndarra
 
     Validation: bremslib-angular-model
     """
-    theta = np.asarray(theta_rad, dtype=np.float64)
     f = np.asarray(values, dtype=np.float64)
-    a, b = theta[:-1], theta[1:]
-    h = b - a
-    ca, cb = np.cos(a), np.cos(b)
-    sa, sb = np.sin(a), np.sin(b)
+    h, cosine, sine = _solid_angle_geometry(theta_rad)
     fa, fb = f[..., :-1], f[..., 1:]
-    per_interval = fa * (ca - cb) + (fb - fa) / h * (sb - sa - h * cb)
+    per_interval = fa * cosine + (fb - fa) / h * sine
     return 2.0 * np.pi * per_interval.sum(axis=-1)
 
 

@@ -3,38 +3,12 @@
 //! Validation: brem-lattice-coherent-fraction
 
 use numpy::{
-    IntoPyArray, PyArray1, PyArray3, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray4,
-    PyUntypedArrayMethods,
+    IntoPyArray, PyArray1, PyArray2, PyArray3, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2,
+    PyReadonlyArray3, PyReadonlyArray4, PyUntypedArrayMethods,
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
 
-use crate::arrays::contiguous;
-
-/// Match NumPy's sum over the contiguous photon axis.
-/// Adapted from numpy/_core/src/umath/loops_utils.h.src, NumPy Developers (BSD-3-Clause).
-/// See LICENSE-NUMPY.
-fn pairwise_sum(values: &[f64]) -> f64 {
-    const BLOCK: usize = 128;
-    if values.len() < 8 {
-        return values.iter().copied().fold(-0.0, |sum, x| sum + x);
-    }
-    if values.len() <= BLOCK {
-        let mut accum = [0.0; 8];
-        accum.copy_from_slice(&values[..8]);
-        let chunks = values[8..].chunks_exact(8);
-        let remainder = chunks.remainder();
-        for chunk in chunks {
-            for (sum, &x) in accum.iter_mut().zip(chunk) {
-                *sum += x;
-            }
-        }
-        let sum = ((accum[0] + accum[1]) + (accum[2] + accum[3]))
-            + ((accum[4] + accum[5]) + (accum[6] + accum[7]));
-        return remainder.iter().copied().fold(sum, |sum, x| sum + x);
-    }
-    let mid = (values.len() / 2) & !7;
-    pairwise_sum(&values[..mid]) + pairwise_sum(&values[mid..])
-}
+use crate::arrays::{contiguous, pairwise_sum};
 
 fn left_bracket(nodes: &[f64], value: f64) -> usize {
     let upper = if value.is_nan() {
@@ -327,4 +301,105 @@ mod tests {
         interpolate_mass(&[0.0, 0.0], &[1.0, 3.0], 0.25, &mut out);
         assert_eq!(out, [0.25, 0.75]);
     }
+}
+
+/// Integrate DDCS on the selected incident-energy rows. The angle coefficients
+/// come from the NumPy caller's piecewise-linear solid-angle rule.
+#[pyfunction]
+pub(crate) fn spectrum_host_share_integrals<'py>(
+    py: Python<'py>,
+    ddcs: PyReadonlyArray3<'_, f64>,
+    touched: PyReadonlyArray1<'_, bool>,
+    geometry: PyReadonlyArray2<'_, f64>,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let [nt, nk, ntheta] = [ddcs.shape()[0], ddcs.shape()[1], ddcs.shape()[2]];
+    if ntheta == 0 || geometry.shape() != [3, ntheta - 1] || touched.len() != nt {
+        return Err(PyValueError::new_err(
+            "touched and geometry must match ddcs axes",
+        ));
+    }
+    let ddcs = contiguous("ddcs", &ddcs)?;
+    let touched = contiguous("touched", &touched)?;
+    let geometry = contiguous("geometry", &geometry)?;
+    let mut terms = vec![0.0; ntheta - 1];
+    let mut out = Vec::new();
+    let count = nt
+        .checked_mul(nk)
+        .ok_or_else(|| PyValueError::new_err("too many DDCS rows"))?;
+    out.try_reserve_exact(count)
+        .map_err(|_| PyValueError::new_err("too many DDCS rows"))?;
+    for (&active, row) in touched.iter().zip(ddcs.chunks((nk * ntheta).max(1))) {
+        for values in row.chunks_exact(ntheta) {
+            let value = if active {
+                let n = terms.len();
+                for (i, term) in terms.iter_mut().enumerate() {
+                    let a = values[i];
+                    let b = values[i + 1];
+                    *term = a * geometry[n + i] + (b - a) / geometry[i] * geometry[2 * n + i];
+                }
+                (2.0 * std::f64::consts::PI) * (0.0 + pairwise_sum(&terms))
+            } else {
+                0.0
+            };
+            out.push(value);
+        }
+    }
+    out.into_pyarray(py).reshape([nt, nk])
+}
+
+/// Interpolate all photon columns, writing in the table's (k, theta) order.
+#[pyfunction]
+pub(crate) fn spectrum_host_share_theta_delta<'py>(
+    py: Python<'py>,
+    theta: PyReadonlyArray1<'_, f64>,
+    nodes: PyReadonlyArray1<'_, f64>,
+    delta: PyReadonlyArray2<'_, f64>,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let [nrows, nk] = [delta.shape()[0], delta.shape()[1]];
+    let theta = contiguous("theta", &theta)?;
+    let nodes = contiguous("nodes", &nodes)?;
+    let delta = contiguous("delta", &delta)?;
+    if nodes.is_empty()
+        || nodes.len() != nrows
+        || nodes.iter().any(|v| !v.is_finite())
+        || nodes.windows(2).any(|w| w[0] >= w[1])
+    {
+        return Err(PyValueError::new_err(
+            "delta rows must match finite, increasing theta nodes",
+        ));
+    }
+    let count = theta
+        .len()
+        .checked_mul(nk)
+        .ok_or_else(|| PyValueError::new_err("too many angular corrections"))?;
+    let mut out = Vec::new();
+    out.try_reserve_exact(count)
+        .map_err(|_| PyValueError::new_err("too many angular corrections"))?;
+    let brackets: Vec<_> = theta
+        .iter()
+        .map(|&x| nodes.partition_point(|&node| node <= x).saturating_sub(1))
+        .collect();
+    for k in 0..nk {
+        for (&x, &j) in theta.iter().zip(&brackets) {
+            let a = delta[j * nk + k];
+            let y = if nodes.len() == 1 || j == nodes.len() - 1 || x <= nodes[j] {
+                a
+            } else if x.is_nan() {
+                x
+            } else {
+                let b = delta[(j + 1) * nk + k];
+                let slope = (b - a) / (nodes[j + 1] - nodes[j]);
+                let mut y = slope * (x - nodes[j]) + a;
+                if y.is_nan() {
+                    y = slope * (x - nodes[j + 1]) + b;
+                    if y.is_nan() && a == b {
+                        y = a;
+                    }
+                }
+                y
+            };
+            out.push(y);
+        }
+    }
+    out.into_pyarray(py).reshape([nk, theta.len()])
 }

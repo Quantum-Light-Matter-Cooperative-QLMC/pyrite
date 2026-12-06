@@ -1,0 +1,135 @@
+"""Installed Ferrite scoring through the covered CPU BremsLib boundary.
+
+Validation: bremslib-angular-model, segment-escape-average, dielectric-suppression
+"""
+
+import os
+from importlib import import_module
+from importlib.machinery import ExtensionFileLoader
+from inspect import isbuiltin
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from pyrite._backend import REAL, xp
+from pyrite.montecarlo.spectrum import _brem_cpu_fused as fused
+from pyrite.montecarlo.spectrum import brem
+from pyrite.montecarlo.spectrum.brem_bremslib import stage_bremslib_table
+from tests.montecarlo.brem.test_brem_cpu_fused import _case, _table
+
+pytestmark = pytest.mark.skipif(
+    getattr(xp, "__name__", "") != "numpy" or np.dtype(REAL) != np.dtype(np.float64),
+    reason="the fused reducer uses float64 CPU arrays",
+)
+
+# Cross-platform libm can round exp/expm1/hypot differently. Each spectrum or
+# band is a fixed-order reduction of positive terms with identical support.
+_RTOL = 128 * np.finfo(np.float64).eps
+
+
+@pytest.fixture(scope="module")
+def native():
+    site = os.environ.get("PYRITE_TEST_FERRITE_BREM_SITE")
+    extension = import_module("_pyrite_ferrite") if site else pytest.importorskip("_pyrite_ferrite")
+    compiled = import_module(extension.abi_version.__module__)
+    assert isinstance(compiled.__spec__.loader, ExtensionFileLoader)
+    if site:
+        assert Path(compiled.__file__).resolve().is_relative_to(Path(site).resolve())
+    assert isbuiltin(extension.brem_accumulate)
+    return extension
+
+
+@pytest.fixture(scope="module")
+def tables():
+    return {"C": _table(6), "N": _table(7)}
+
+
+@pytest.mark.parametrize("band", [False, True], ids=["spectrum", "band"])
+@pytest.mark.parametrize("layered", [False, True], ids=["slab", "layered"])
+def test_ferrite_fused_scores_real_caller(native, tables, monkeypatch, band, layered):
+    segments, kwargs = _case(tables, layered=layered, plasma=30.0 if layered else 0.0, band=False)
+    first = tables["C"].minimum_incident_energy_keV
+    last = tables["C"].maximum_incident_energy_keV
+    segments["E_keV"][:2] = [first, last]
+    tip = last * 1e3
+    segments["E_repr_keV"][:2] = segments["E_keV"][:2]
+    # More than two photon tiles, including an incident-table knot, the held
+    # top node and all three float64 positions around the kinematic tip.
+    photons = np.r_[
+        np.geomspace(800.0, 150_000.0, 153),
+        tip - 50.0,
+        np.nextafter(tip, 0.0),
+        tip,
+        np.nextafter(tip, np.inf),
+        210_000.0,
+    ]
+    q = np.gradient(photons)
+    q[::7] = 0.0
+    if band:
+        kwargs["electron_band_weights"] = q
+    monkeypatch.setattr(brem, "_USE_JIT_BREM_REDUCTION", True)
+    monkeypatch.delenv("PYRITE_FERRITE_BREM", raising=False)
+    expected = brem.mc_brem_spectrum(segments, photons, **kwargs)
+    original = native.brem_accumulate
+    sizes = []
+
+    def record(rows, weight, energy, layer_mu, table, out, band_weights):
+        sizes.append((rows[0].size, layer_mu.shape[0], band_weights is not None))
+        return original(rows, weight, energy, layer_mu, table, out, band_weights)
+
+    monkeypatch.setattr(native, "brem_accumulate", record)
+    monkeypatch.setenv("PYRITE_FERRITE_BREM", "1")
+    monkeypatch.setattr(fused, "FUSED_ROW_BLOCK", 17)
+    actual = brem.mc_brem_spectrum(segments, photons, **kwargs)
+    # Crossing the layer boundary splits one input segment.
+    last_block = 7 if layered else 6
+    assert sizes == [(n, 2 if layered else 1, band) for n in (17, 17, 17, last_block)]
+    assert np.any(expected > 0.0)
+    np.testing.assert_array_equal(actual == 0.0, expected == 0.0)
+    np.testing.assert_allclose(actual, expected, rtol=_RTOL, atol=0.0)
+    integrated = np.sum if band else lambda spectrum: np.dot(spectrum, q)
+    np.testing.assert_allclose(integrated(actual), integrated(expected), rtol=_RTOL, atol=0.0)
+    if not band:
+        assert np.all(actual[-4:-2] > 0.0)
+        np.testing.assert_array_equal(actual[-2:], 0.0)
+
+
+@pytest.mark.parametrize("band", [False, True], ids=["spectrum", "band"])
+def test_ferrite_adds_to_existing_output_on_unordered_nodes(native, tables, monkeypatch, band):
+    staged = [stage_bremslib_table(table) for table in tables.values()]
+    energies = np.array([10.0, 20.0, 50.0])
+    angles = np.array([0.35, -0.25, 1.0])
+    paths = np.arange(6, dtype=float).reshape(3, 2)
+    weights = np.array([[1.0, 2.0, 9.0], [3.0, 7.0, 0.1]]) * 1e13
+    photons = np.array([10_000.0, -1.0, 55_000.0, 0.0, 1500.0])
+    mu = np.array([[0.0, 0.0, 0.0, 0.0, 0.005], [0.001, 0.0, 0.0, 0.0, 0.008]])
+    q = np.array([1.0, 0.0, 1.0, 0.0, 2.0]) if band else None
+    initial = np.arange(1, (energies.size if band else photons.size) + 1) * 1e-18
+
+    def accumulated(flag):
+        monkeypatch.setenv("PYRITE_FERRITE_BREM", flag)
+        backing = np.zeros((initial.size, 2))
+        out = backing[:, 0] if flag == "1" else np.zeros(initial.size)
+        out[:] = initial
+        for _ in range(2):
+            fused.accumulate_bremslib_fused(
+                staged, weights, energies, angles, paths, paths + 0.01, mu, photons,
+                out, plasma_eV=30.0, band_weights=q,
+            )  # fmt: skip
+        return out
+
+    expected = accumulated("0")
+    actual = accumulated("1")
+    np.testing.assert_allclose(actual, expected, rtol=_RTOL, atol=0.0)
+    if not band:
+        np.testing.assert_array_equal(actual[[1, 2, 3]], initial[[1, 2, 3]])
+
+
+def test_forced_ferrite_missing_reducer_fails_closed(native, tables, monkeypatch):
+    segments, kwargs = _case(tables, layered=False, plasma=0.0, band=False)
+    monkeypatch.setattr(brem, "_USE_JIT_BREM_REDUCTION", True)
+    monkeypatch.setenv("PYRITE_FERRITE_BREM", "1")
+    monkeypatch.delattr(native, "brem_accumulate")
+    with pytest.raises(RuntimeError, match="wheel with BremsLib kernels"):
+        brem.mc_brem_spectrum(segments, np.array([1000.0, 2000.0]), **kwargs)

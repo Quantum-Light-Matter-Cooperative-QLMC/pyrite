@@ -36,6 +36,7 @@ from typing import Any
 import numpy as np
 
 from .._cxr_grid_policy import RESONANCE_BANDWIDTH_POLICY
+from ._diagnostics import _native_for_diagnostics, _yield_and_centroid
 
 PAYLOAD_SCHEMA = 1
 #: Largest axis piece evaluated at once; an 11 GiB device refuses 1.4 M nodes.
@@ -134,11 +135,6 @@ def _piecewise(evaluate, grid: np.ndarray, piece: int = PIECE_POINTS) -> np.ndar
     )
 
 
-def _yield_and_centroid(E_grid: np.ndarray, density: np.ndarray) -> tuple[float, float]:
-    total = float(np.trapezoid(density, E_grid))
-    return total, float(np.trapezoid(density * E_grid, E_grid)) / total if total else float("nan")
-
-
 #: Intrinsic line-shape comparison bin (eV): coarser than every axis spacing,
 #: finer than any detector resolution.
 SHAPE_BIN_EV = 100.0
@@ -157,6 +153,13 @@ def _bin_masses(
     midpoint cells, so the cumulative steps at those cell edges. Mass is linear
     within a cell, so a cell straddling a bin edge splits linearly.
     """
+    if E_grid.shape == density.shape:
+        native = _native_for_diagnostics(E_grid, density, edges)
+        if native is not None:
+            masses: np.ndarray = native.grid_bin_masses(
+                E_grid, density, edges, quadrature == "bin-mean"
+            )
+            return masses
     if quadrature == "bin-mean":
         from ..montecarlo.spectrum.cxr._bin_quadrature import bin_axis
 
@@ -177,6 +180,11 @@ def _to_host(value):
 
 def _histogram_deviation(reference: np.ndarray, candidate: np.ndarray) -> dict[str, float]:
     """L1 and peak-normalized worst-bin difference of two histograms."""
+    if reference.shape == candidate.shape:
+        native = _native_for_diagnostics(reference, candidate)
+        if native is not None:
+            l1, worst = native.grid_histogram_deviation(reference, candidate)
+            return {"l1_rel": float(l1), "max_bin_rel": float(worst)}
     total = float(np.abs(reference).sum())
     peak = float(np.abs(reference).max()) if reference.size else 0.0
     difference = np.abs(candidate - reference)
@@ -195,6 +203,10 @@ def _cells(E_grid: np.ndarray, quadrature: str) -> np.ndarray:
     ``bin-mean``; the nodes themselves (trapezoid cells) under ``node``."""
     if quadrature != "bin-mean":
         return E_grid
+    native = _native_for_diagnostics(E_grid)
+    if native is not None:
+        edges: np.ndarray = native.grid_midpoint_cells(E_grid)
+        return edges
     from ..montecarlo.spectrum.cxr._bin_quadrature import bin_axis
 
     return np.asarray(_to_host(bin_axis(E_grid)[0]), dtype=float)
@@ -224,6 +236,19 @@ def _intrinsic_bins(
     inner = cand_cells[(cand_cells > lo) & (cand_cells < hi)]
     snapped = np.unique(inner[np.clip(np.searchsorted(inner, nominal), 0, inner.size - 1)])
     edges = np.r_[lo, snapped, hi]
+    if ref_E.size >= 2 and ref_E.shape == ref.shape and cand_E.shape == cand.shape:
+        native = _native_for_diagnostics(ref_E, ref, cand_cells, cand, edges)
+        if native is not None:
+            l1, worst, bound = native.grid_intrinsic_deviation(
+                ref_E, ref, cand_cells, cand, edges, quadrature == "bin-mean"
+            )
+            return {
+                "bin_eV": bin_eV,
+                "n_bins": int(edges.size - 1),
+                "l1_rel": float(l1),
+                "max_bin_rel": float(worst),
+                "reference_split_bound": float(bound),
+            }
     ref_masses = _bin_masses(ref_E, ref, edges, quadrature=quadrature)
     cand_masses = _bin_masses(cand_E, cand, edges, quadrature=quadrature)
     ref_cells = _cells(ref_E, quadrature)

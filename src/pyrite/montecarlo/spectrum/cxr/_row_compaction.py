@@ -22,7 +22,7 @@ from dataclasses import fields, replace
 
 from ...._backend import _to_cpu, xp
 from .._escape_pruning import _cxr_policy, _line_keep
-from ..segment_escape import piece_mean_transmission
+from ..segment_escape import _cxr_piece_mean_transmission
 from . import _fused
 from ._escape_mu import escape_mu
 
@@ -49,7 +49,7 @@ def block_transmission(st, blk, mu_tables=None):
     if mu.shape[-1] == 1:
         T_abs = _fused.piece_transmission(frac, path_start, path_end, mu[..., 0], piece_fraction)
     if T_abs is None:
-        T_abs = piece_mean_transmission(frac, path_start, path_end, mu, xp=xp)
+        T_abs = _cxr_piece_mean_transmission(frac, path_start, path_end, mu, xp=xp)
         T_abs *= piece_fraction
     return T_abs
 

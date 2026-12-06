@@ -9,12 +9,14 @@ mod si_sensor;
 use pyo3::prelude::*;
 mod arrays;
 mod attenuation;
+mod brem_cpu_fused;
 mod crystal;
 mod cutoff_bound;
 mod detector_gaussian;
 mod detector_graded;
 mod elsepa;
 mod formation;
+mod grid_diagnostics;
 mod groove;
 mod lattice_share;
 mod line_interp;
@@ -22,6 +24,7 @@ mod line_recoil;
 mod mixed_elastic;
 mod peak_kernel;
 mod peaks;
+mod photon;
 mod photon_navigation;
 mod rng;
 mod segment_transmission;
@@ -41,6 +44,7 @@ fn abi_version() -> u32 {
 #[pymodule(gil_used = true)]
 fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(abi_version, module)?)?;
+    module.add_function(wrap_pyfunction!(brem_cpu_fused::brem_accumulate, module)?)?;
     module.add_function(wrap_pyfunction!(
         detector_gaussian::detector_gaussian_filter,
         module
@@ -68,6 +72,7 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     peaks::register(module)?;
     photon_navigation::register(module)?;
+    photon::register(module)?;
     cutoff_bound::register(module)?;
     crystal::register(module)?;
     module.add_function(wrap_pyfunction!(
@@ -79,6 +84,7 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
         module
     )?)?;
     continuum_refinement::register(module)?;
+    grid_diagnostics::register(module)?;
     module.add_function(wrap_pyfunction!(rng::stream_keys, module)?)?;
     module.add_function(wrap_pyfunction!(rng::daughter_keys, module)?)?;
     module.add_function(wrap_pyfunction!(rng::keyed_uniforms, module)?)?;
@@ -117,6 +123,14 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(
         lattice_share::spectrum_host_share_profiles,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        lattice_share::spectrum_host_share_integrals,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        lattice_share::spectrum_host_share_theta_delta,
         module
     )?)?;
     module.add_function(wrap_pyfunction!(thermal::materials_debye_integral, module)?)?;
