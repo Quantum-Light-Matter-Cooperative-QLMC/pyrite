@@ -717,6 +717,7 @@ def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch,
         for option, value, message in (
             ("--seed", str(seed + 1), "--seed differs"),
             ("--histories", "6", "--histories differs"),
+            ("--warmup-histories", "6", "exceed the frozen shard"),
             ("--purpose", "confirmation", "purpose differs"),
             ("--population-shard", "missing", "unknown frozen shard"),
         ):

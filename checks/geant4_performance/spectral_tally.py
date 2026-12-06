@@ -31,7 +31,7 @@ from typing import Any
 
 import numpy as np
 
-from pyrite.perf._spectral_primary import TOP, _Moments, _open, native_shard, stream_key
+from pyrite.perf._spectral_primary import TOP, _Moments, _open, geant4_seed, native_shard
 
 MAGIC = b"G4STALLY"
 FINE = 256
@@ -60,7 +60,6 @@ N_COV = N_AGG + 4 * COARSE
 N_FINE = 4 * FINE
 WIDTH = N_COV + N_FINE
 MOMENTS = ("pm_mean", "pm_m2", "pm_m3", "pm_m4", "pm_scatter", "pm_zeros", "pm_top")
-G4_SEED_MAX = 2**31 - 1 - 1_000_000  # g4bench seeds its warm-up with seed + 1e6
 TOP_FIELDS = AGGREGATES[5:9]
 TERMINAL_FIELD = {4: 1, 5: 0, 6: 2, 7: 3}  # PyRITE terminal code -> aggregate index
 RAW_PHOTON = np.dtype(
@@ -397,11 +396,6 @@ def summarize(tally: dict[str, Any]) -> dict[str, Any]:
         fine_se=np.sqrt(fine_var / n).reshape(4, FINE),
         batch_mean=tally["batch_sum"] / np.maximum(tally["batch_n"], 1)[:, None],
     )
-
-
-def geant4_seed(namespace: str, stream: str) -> int:
-    """g4bench ``--seed`` of a frozen (namespace, stream) pair, in [1, G4_SEED_MAX]."""
-    return 1 + stream_key(namespace, stream) % G4_SEED_MAX
 
 
 def population_shard(population: dict[str, Any], shard_id: str) -> dict[str, int]:

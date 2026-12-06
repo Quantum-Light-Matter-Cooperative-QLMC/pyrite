@@ -65,6 +65,46 @@ def _scores(n, seed=722, scale=1.0):
     return exact, {"yield": fine, "energy": energy}
 
 
+@pytest.mark.parametrize(
+    ("arm", "second_key", "match"),
+    [
+        ("geant4", 2**31 - 1 - 1_000_000, "Geant4 adapter seed"),
+        ("geant4", 1_000_000, "Geant4 adapter seed"),
+        ("pyrite", 2**62, "PyRITE primary RNG"),
+        ("pyrite", 4354685564936845354, "PyRITE primary RNG"),
+        ("pyrite", 2_000_000, "PyRITE primary RNG"),
+    ],
+)
+def test_admission_rejects_colliding_adapter_streams(monkeypatch, arm, second_key, match):
+    from pyrite.perf import _spectral_primary
+
+    def population(namespace, role):
+        return freeze_population(
+            scene="scene",
+            arm=arm,
+            role=role,
+            namespace=namespace,
+            edges_keV=[1, 2],
+            exact=["total"],
+            fine=["count"],
+            shards=[dict(id="0", batch="0", stream="0", start=0, count=3)],
+        )
+
+    pilot = population("first", "pilot")
+    held_out = population("second", "confirmation")
+    monkeypatch.setattr(
+        _spectral_primary,
+        "stream_key",
+        lambda namespace, _: 0 if namespace == "first" else second_key,
+    )
+    if second_key == 4354685564936845354:
+        from pyrite.montecarlo.transport.kinematics import stream_keys
+
+        assert stream_keys(0, 3)[2] == stream_keys(second_key, 1)[0]
+    with pytest.raises(ValueError, match=match):
+        admit_populations(pilot, held_out)
+
+
 def _evidence(pop, *, seed=722, scale=1.0, chunk=29, executor=None):
     n = sum(row["count"] for row in pop["shards"])
     exact, fine = _scores(n, seed, scale)

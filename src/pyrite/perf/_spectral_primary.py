@@ -1,7 +1,7 @@
 """Mergeable spectral evidence, with one row per independent incident primary."""
 
 from collections.abc import Mapping
-from itertools import groupby
+from itertools import groupby, pairwise
 
 import numpy as np
 from numpy.typing import NDArray
@@ -118,15 +118,34 @@ def _shard_layout(shards):
     return ordered
 
 
-def admit_populations(*populations):
-    """Reject repeated populations and any reused (seed namespace, stream)."""
+def admit_populations(*populations, engine=None):
+    """Reject reused logical streams and known adapters' RNG collisions.
+
+    An adapter can supply its engine when calling this for a custom arm name.
+    """
     seen = set()
+    geant4_seeds = []
+    pyrite_shards = []
     for record in populations:
         pop = _open(record)
         streams = {(pop["namespace"], row["stream"]) for row in pop["shards"]}
         if len(streams) != len(pop["shards"]) or seen & streams:
             raise ValueError("reused primary substream")
         seen.update(streams)
+        arm_engine = engine or pop["arm"]
+        if arm_engine == "geant4":
+            for namespace, stream in streams:
+                seed = geant4_seed(namespace, stream)
+                geant4_seeds.extend((seed, seed + WARMUP_SEED_OFFSET))
+        if arm_engine == "pyrite":
+            pyrite_shards.extend(
+                (pyrite_seed(pop["namespace"], row["stream"]), row["count"])
+                for row in pop["shards"]
+            )
+    if len(set(geant4_seeds)) != len(geant4_seeds):
+        raise ValueError("reused Geant4 adapter seed in a measured run or reserved warm-up")
+    if pyrite_shards:
+        _audit_pyrite_streams(pyrite_shards)
 
 
 def _score_matrix(pop, exact, fine):
@@ -362,12 +381,49 @@ REPLAY_FIELDS = {
     "escape_count": ("escape_photons", 1.0),
     "escape_energy_keV": ("escape_energy_eV", 1e-3),
 }
-PYRITE_SEED_MODULUS = 2**62  # leaves room for the warm-up offsets below 2**63
+WARMUP_SEED_OFFSET = 1_000_000
+PYRITE_AUDIT_SEED_OFFSET = 2_000_000
+PYRITE_AUDIT_MAX = 5000
+PYRITE_SEED_MODULUS = 2**62  # leaves room for the auxiliary offsets below 2**63
+G4_SEED_MAX = 2**31 - 1 - WARMUP_SEED_OFFSET
+
+
+def geant4_seed(namespace, stream):
+    """Seed argument passed to g4bench, leaving room for its warm-up offset."""
+    return 1 + stream_key(namespace, stream) % G4_SEED_MAX
 
 
 def pyrite_seed(namespace, stream):
     """PyRITE transport seed of a frozen (namespace, stream) pair."""
     return stream_key(namespace, stream) % PYRITE_SEED_MODULUS
+
+
+def _audit_pyrite_streams(shards):
+    from pyrite.montecarlo.transport.kinematics import _SM64_GOLDEN
+
+    modulus = 2**64
+    inverse = pow(int(_SM64_GOLDEN), -1, modulus)
+    intervals = []
+    for seed, count in shards:
+        if count > modulus:
+            raise ValueError("PyRITE primary RNG range exceeds the key space")
+        for offset, n in (
+            (0, count),
+            (WARMUP_SEED_OFFSET, count),
+            (PYRITE_AUDIT_SEED_OFFSET, min(count, PYRITE_AUDIT_MAX)),
+        ):
+            # SplitMix64 is bijective. Dividing its input by the odd stride
+            # modulo 2**64 maps each sequence to consecutive indices.
+            start = ((seed + offset) * inverse + 1) % modulus
+            stop = start + n
+            intervals.append((start, min(stop, modulus)))
+            if stop > modulus:
+                intervals.append((0, stop - modulus))
+    intervals.sort()
+    if any(stop > start for (_, stop), (start, _) in pairwise(intervals)):
+        raise ValueError(
+            "reused PyRITE primary RNG key in a measured run or reserved auxiliary run"
+        )
 
 
 class ReplayShardReducer:

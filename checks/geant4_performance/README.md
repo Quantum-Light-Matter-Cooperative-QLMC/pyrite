@@ -1069,9 +1069,12 @@ accepted photons. Bind the scene/tally contract digest and exact edges in
 `pyrite.perf._spectral_primary.freeze_population`. Its shard rows declare
 `id`, `batch`, `stream`, `start`, and `count`. Give each role its own RNG
 namespace and map the frozen namespace/stream pair to the adapter's actual
-RNG before scoring. The digest and stream audit verify declared identity.
-Engine-specific replay and effective RNG admission still require adapter
-evidence.
+RNG before scoring. Use arm IDs `geant4` and `pyrite` for cross-population
+engine checks in the planner. The audit checks distinct Geant4 seed inputs
+and disjoint PyRITE primary key ranges, including reservations for warm-up
+and PyRITE audit histories. Frozen PyRITE warm-ups can use up to the measured
+shard count. The Geant4 check covers adapter inputs to the RNG. Engine-level
+event seed verification still requires Geant4 runtime evidence.
 
 Declare a fine field for each spectrum used by the study. Exact fields
 may be supplied directly or projected from a named fine field by a

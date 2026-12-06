@@ -369,7 +369,12 @@ def forward_scene_inputs(request, legacy_scenes):
 
 def frozen_forward_shard(args, request, forward):
     """Validate the population and bind the requested transport to its shard."""
-    from pyrite.perf._spectral_primary import ReplayShardReducer, _open, pyrite_seed
+    from pyrite.perf._spectral_primary import (
+        ReplayShardReducer,
+        _open,
+        admit_populations,
+        pyrite_seed,
+    )
 
     if (args.population is None) != (args.population_shard is None):
         raise ValueError("--population and --population-shard go together")
@@ -383,6 +388,7 @@ def frozen_forward_shard(args, request, forward):
         raise ValueError("--population needs --forward-request and --forward-rule")
     population = json.loads(args.population.read_text())
     pop = _open(population)
+    admit_populations(population, engine="pyrite")
     if pop["scene"] != request["request_sha256"]:
         raise ValueError("frozen population scene is not this request's digest")
     if args.purpose is not None and args.purpose != pop["role"]:
@@ -393,6 +399,8 @@ def frozen_forward_shard(args, request, forward):
     shard = next((row for row in pop["shards"] if row["id"] == args.population_shard), None)
     if shard is None:
         raise ValueError("unknown frozen shard")
+    if args.warmup_histories > shard["count"]:
+        raise ValueError("warm-up histories exceed the frozen shard's RNG reservation")
     seed = pyrite_seed(pop["namespace"], shard["stream"])
     for key, value in (("histories", shard["count"]), ("seed", seed)):
         given = getattr(args, key)
@@ -1339,10 +1347,18 @@ def main():
                 last_grids[f"nodes_{label}"] = grid_nodes[label]
         return scores, wall, transport_s, work
 
+    from pyrite.perf._spectral_primary import (
+        PYRITE_AUDIT_MAX,
+        PYRITE_AUDIT_SEED_OFFSET,
+        WARMUP_SEED_OFFSET,
+    )
+
     warmup = args.warmup_histories or args.histories
     if warmup < 0:
         warmup = min(args.histories, args.block)
-    cold_scores, cold_s, cold_transport_s, cold_work = request(args.seed + 1_000_000, warmup)
+    cold_scores, cold_s, cold_transport_s, cold_work = request(
+        args.seed + WARMUP_SEED_OFFSET, warmup
+    )
     del cold_scores
     # Untimed audit request: fail on any PXR/CBS or line-scorer computation.
     calls = set()
@@ -1356,7 +1372,7 @@ def main():
     if not args.no_audit:
         sys.setprofile(audit)
         try:
-            request(args.seed + 2_000_000, min(args.histories, 5000))
+            request(args.seed + PYRITE_AUDIT_SEED_OFFSET, min(args.histories, PYRITE_AUDIT_MAX))
         finally:
             sys.setprofile(None)
     if calls:

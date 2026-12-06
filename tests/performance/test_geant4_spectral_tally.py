@@ -415,6 +415,7 @@ def test_command_lowers_the_request(modules, tmp_path):
 def test_shards_seal_as_primary_spectral_evidence(modules, driver, tmp_path):
     """Native g4bench moments equal #1665 direct-array reduction of the same primaries."""
     from pyrite.perf._spectral_primary import (
+        G4_SEED_MAX,
         finish_shard,
         freeze_population,
         merge_population,
@@ -458,7 +459,7 @@ def test_shards_seal_as_primary_spectral_evidence(modules, driver, tmp_path):
     for i, count in enumerate(counts):
         planned = t.population_shard(population, f"b{i}")
         assert planned["first_primary"] == starts[i] and planned["histories"] == count
-        assert 1 <= planned["seed"] <= t.G4_SEED_MAX
+        assert 1 <= planned["seed"] <= G4_SEED_MAX
         events = random_events(req, "D", count, rng, workers=3)
         lines = header(req, "D", n=count, first=starts[i]) + ["moment_block 37", *events]
         done, stem = run_driver(driver, tmp_path, lines, f"pop{i}")
