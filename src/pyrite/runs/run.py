@@ -546,13 +546,15 @@ def run_sweep(
     gpu_transport_executor
         Experimental CUDA thread-fed transport selection: ``"auto"``
         (default), ``"process"`` or ``"thread"``. ``"auto"`` resolves on the
-        pending cases after resume and uses the thread route only where local
-        execution passes the explicit ``"thread"`` admission, else the
+        pending cases after resume and selects eligible local two- or
+        four-worker thread execution, else the
         process route; ``on_runtime`` then carries ``requested_executor``,
         ``executor`` and any ``fallback_reason``. External executors always
         resolve to the process route under ``"auto"``. ``"thread"`` forces
         the local GPU engine and validates cases before checkpoint or cache
-        work; external executors must declare supports_thread_gpu_transport.
+        work. A local explicit request can use ``max_workers=6`` on the
+        qualified RTX 5080 envelope. External executors must declare
+        supports_thread_gpu_transport.
     max_workers
         forwarded to run_cases. None sizes the GPU transport pool or
         the full-case CPU pool automatically; 0 forces serial execution. CPU

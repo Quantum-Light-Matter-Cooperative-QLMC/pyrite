@@ -13,7 +13,7 @@ from typing import Any
 import numpy as np
 import psutil
 
-from ..._backend import BACKEND, BackendResourceError, CuPyBackend
+from ..._backend import BACKEND, REAL, BackendResourceError, CuPyBackend
 from ..._device_access import (
     DeviceOwnershipError,
     cpu_transport_worker_active,
@@ -104,12 +104,28 @@ def _validate_host_policy() -> int:
     return limit
 
 
+def _resolve_thread_workers(max_workers, *, allow_six):
+    from .host_cpus import _usable_cpus
+
+    cpus = _usable_cpus()
+    workers = 4 if (cpus or 0) >= 5 else 2
+    if max_workers is not None:
+        workers = max_workers
+    if type(workers) is int and workers == 6 and allow_six:
+        if (cpus or 0) < 12:
+            raise ValueError("six thread producers require at least 12 usable CPUs; request 4")
+    elif type(workers) is not int or workers not in (2, 4) or (cpus or 0) <= workers:
+        raise ValueError("thread pipeline requires 2 or 4 workers and one extra usable CPU")
+    return workers
+
+
 def admit_cuda_thread_pipeline(
     cases,
     max_workers,
     *,
     engine,
     should_stop=None,
+    allow_six=True,
 ) -> dict[str, Any]:
     """Resolve the CUDA topology and validate cases without warming caches."""
     if engine != "gpu":
@@ -123,18 +139,18 @@ def admit_cuda_thread_pipeline(
         validate_thread_pipeline_case(case)
         _validate_cuda_fixture(case)
     validate_thread_table_signature(cases)
-    from .host_cpus import _usable_cpus
-
-    cpus = _usable_cpus()
-    workers = (4 if cpus is not None and cpus >= 5 else 2) if max_workers is None else max_workers
-    if type(workers) is not int or workers not in (2, 4) or cpus is None or cpus <= workers:
-        raise ValueError("thread pipeline requires 2 or 4 workers and one extra usable CPU")
+    workers = _resolve_thread_workers(max_workers, allow_six=allow_six)
     with exclusive_runner_scope():
-        _validate_device("cuda")
+        backend = _validate_device("cuda")
         limit = _validate_host_policy()
+        if workers == 6 and (
+            backend.device.name != "NVIDIA GeForce RTX 5080" or REAL != np.float32
+        ):
+            raise ValueError("six thread producers require an RTX 5080 with FP32 arrays; request 4")
         validate_thread_runtime(workers)
     depth = 1 if should_stop is not None else workers + 2
-    required = _CUDA_BUDGET.scorer_bytes + _CUDA_BUDGET.task_bytes
+    slots = max(1, min(depth, len(cases))) if workers == 6 else 1
+    required = _CUDA_BUDGET.scorer_bytes + slots * _CUDA_BUDGET.task_bytes
     if host_headroom_bytes() < required:
         raise ValueError(f"thread pipeline requires at least {required} bytes of host headroom")
     return {
@@ -151,8 +167,8 @@ def admit_cuda_thread_pipeline(
 def resolve_auto_thread(cases, max_workers, *, engine, should_stop=None, run_options=None):
     """Single ``"auto"`` selection point: ``(admitted thread plan, None)`` or ``(None, reason)``.
 
-    The thread route is chosen only where the explicit request would be
-    admitted. Any pre-transport refusal selects the process route silently.
+    Auto uses the two- and four-worker admission envelope. Any pre-transport
+    refusal selects the process route silently.
     ``run_options`` holds the ``run_cases`` options and callback the explicit
     route validates; ``None`` assumes a streaming run (planning only).
     """
@@ -170,7 +186,9 @@ def resolve_auto_thread(cases, max_workers, *, engine, should_stop=None, run_opt
             _validate_thread_run_options(**options)
             if not callable(callback):
                 raise ValueError("thread pipeline requires a non-retaining coordinator callback")
-        plan = admit_cuda_thread_pipeline(cases, max_workers, engine="gpu", should_stop=should_stop)
+        plan = admit_cuda_thread_pipeline(
+            cases, max_workers, engine="gpu", should_stop=should_stop, allow_six=False
+        )
         _refuse_infeasible_budgets(cases)
     except (ValueError, DeviceOwnershipError, BackendResourceError) as error:
         return None, str(error)
