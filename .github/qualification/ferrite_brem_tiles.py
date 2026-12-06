@@ -3,6 +3,7 @@
 Run under a dedicated CPU allocation with NUMBA_NUM_THREADS set to its size and
 BLAS thread counts set to one. Supply an empty NUMBA_CACHE_DIR to measure first
 calls with a cold Numba cache, or reuse it to measure cache-load startup.
+Each shape, mode, arm and caller has its own cache subdirectory.
 """
 
 import argparse
@@ -14,6 +15,7 @@ import platform
 import resource
 import sys
 from importlib import import_module
+from pathlib import Path
 from time import perf_counter, process_time
 from unittest.mock import patch
 
@@ -81,8 +83,17 @@ def _kernel(fused, native, caller, arm, threads):
     return run, reset, [rows[0].size for rows, *_ in blocks]
 
 
-def _worker(pipe, shape, band, arm, threads):
+def _worker(pipe, shape, band, arm, threads, cpus, index):
     started = perf_counter()
+    if cpus is not None:
+        os.sched_setaffinity(0, cpus)
+    if root := os.environ.get("NUMBA_CACHE_DIR"):
+        rows, bins = shape
+        mode = "band" if band else "spectrum"
+        cache = Path(root) / f"{rows}x{bins}-{mode}-{arm}-{threads}-{index}"
+        cache.mkdir(parents=True, exist_ok=True)
+        os.environ["NUMBA_CACHE_DIR"] = str(cache)
+
     import _pyrite_ferrite as native
     import numba
     import numpy as np
@@ -96,8 +107,6 @@ def _worker(pipe, shape, band, arm, threads):
     caller = _workload(shape, band)
     fixture = perf_counter() - ready
     output, cold = _timed(caller)
-    cold_ready = perf_counter()
-    kernel, reset, block_rows = _kernel(fused, native, caller, arm, threads)
     stage = fused._staged_rows
 
     def score():
@@ -118,8 +127,8 @@ def _worker(pipe, shape, band, arm, threads):
         {
             "imports_s": ready - started,
             "fixture_s": fixture,
-            "capture_s": perf_counter() - cold_ready,
-            "block_rows": block_rows,
+            "threads": threads,
+            "cpus": cpus,
             "first_score": cold,
             "numpy": np.__version__,
             "numba": numba.__version__,
@@ -131,12 +140,39 @@ def _worker(pipe, shape, band, arm, threads):
     for phase in iter(pipe.recv, None):
         if phase == "caller":
             pipe.send(score())
+        elif phase == "capture":
+            caller_peak = _peak_rss_bytes()
+            started = perf_counter()
+            kernel, reset, block_rows = _kernel(fused, native, caller, arm, threads)
+            pipe.send(
+                {
+                    "capture_s": perf_counter() - started,
+                    "block_rows": block_rows,
+                    "caller_peak_rss_bytes": caller_peak,
+                }
+            )
         else:
             reset()
             pipe.send(_timed(kernel)[1])
-    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
-    pipe.send(peak if sys.platform == "darwin" else peak * 1024)
+    pipe.send(_peak_rss_bytes())
     pipe.close()
+
+
+def _peak_rss_bytes():
+    peak = resource.getrusage(resource.RUSAGE_SELF).ru_maxrss
+    return peak if sys.platform == "darwin" else peak * 1024
+
+
+def _cpu_busy_ticks():
+    if sys.platform != "linux":
+        return {}
+    ticks = {}
+    for line in Path("/proc/stat").read_text().splitlines():
+        name, *fields = line.split()
+        if name.startswith("cpu") and name[3:].isdigit():
+            user, nice, system, _, _, irq, softirq, steal, *_ = map(int, fields)
+            ticks[name[3:]] = user + nice + system + irq + softirq + steal
+    return ticks
 
 
 def _receive(pipe, process):
@@ -145,25 +181,31 @@ def _receive(pipe, process):
     return pipe.recv()
 
 
-def _compare(shape, band, budget, callers, repeats):
+def _compare(shape, band, budget, callers, repeats, affinity):
     import numpy as np
 
     ctx = multiprocessing.get_context("spawn")
     groups = {}
+    allocation = budget // callers
+    slots = [None] * callers
+    if affinity is not None:
+        slots = [affinity[i : i + allocation] for i in range(0, budget, allocation)]
     try:
         for arm in _ARMS:
-            width = 1 if arm == "serial" else budget // callers
+            width = 1 if arm == "serial" else allocation
             workers = []
             groups[arm] = workers
-            for _ in range(callers):
+            for index, cpus in enumerate(slots):
                 pipe, child = ctx.Pipe()
-                process = ctx.Process(target=_worker, args=(child, shape, band, arm, width))
+                process = ctx.Process(
+                    target=_worker, args=(child, shape, band, arm, width, cpus, index)
+                )
                 launch = perf_counter()
                 process.start()
                 child.close()
                 workers.append((pipe, process))
                 cold = _receive(pipe, process)
-                cold["launch_through_ready_s"] = perf_counter() - launch
+                cold["launch_through_first_score_s"] = perf_counter() - launch
                 workers[-1] = (pipe, process, cold)
         reference = groups["numba"][0][2]["output"]
         serial = groups["serial"][0][2]["digest"]
@@ -175,21 +217,35 @@ def _compare(shape, band, budget, callers, repeats):
                 if arm != "numba" and cold["digest"] != serial:
                     raise AssertionError("native results differ byte for byte")
 
-        samples = {arm: [] for arm in _ARMS}
-        for i in range(-3, repeats):
-            for arm in _ARMS[i % 3 :] + _ARMS[: i % 3]:
-                workers = groups[arm]
-                trial = {}
-                for phase in ("caller", "kernel"):
+        samples = {arm: [{} for _ in range(repeats)] for arm in _ARMS}
+        host_busy = {}
+        for phase in ("caller", "kernel"):
+            if phase == "kernel":
+                for workers in groups.values():
+                    for pipe, process, cold in workers:
+                        pipe.send("capture")
+                        cold.update(_receive(pipe, process))
+            for i in range(-3, repeats):
+                if i == 0:
+                    phase_started = perf_counter()
+                    busy_before = _cpu_busy_ticks()
+                order = _ARMS if i % 2 == 0 else _ARMS[::-1]
+                for arm in order[i % 3 :] + order[: i % 3]:
+                    workers = groups[arm]
                     start = perf_counter()
                     for pipe, _, _ in workers:
                         pipe.send(phase)
                     rows = [_receive(pipe, process) for pipe, process, _ in workers]
-                    trial[phase] = {"batch_s": perf_counter() - start, "calls": rows}
-                if i >= 0:
-                    samples[arm].append(trial)
+                    if i >= 0:
+                        samples[arm][i][phase] = {"batch_s": perf_counter() - start, "calls": rows}
+            busy_after = _cpu_busy_ticks()
+            host_busy[phase] = {
+                "wall_s": perf_counter() - phase_started,
+                "ticks": {cpu: ticks - busy_before[cpu] for cpu, ticks in busy_after.items()},
+            }
 
         return {
+            "host_busy": host_busy,
             "samples": samples,
             "paired_speedup": {
                 phase: [
@@ -230,6 +286,8 @@ def main():
     args = parser.parse_args()
     if not (0 < args.callers <= args.budget <= int(os.environ.get("NUMBA_NUM_THREADS", "0"))):
         parser.error("require 0 < callers <= budget <= NUMBA_NUM_THREADS")
+    if args.budget % args.callers:
+        parser.error("callers must divide the CPU budget evenly")
     affinity = sorted(os.sched_getaffinity(0)) if hasattr(os, "sched_getaffinity") else None
     if affinity is not None and len(affinity) != args.budget:
         parser.error("pin the process to exactly --budget logical CPUs")
@@ -243,7 +301,9 @@ def main():
                 "seed": _SEED,
                 "budget": args.budget,
                 "callers": args.callers,
+                "repeats": args.repeats,
                 "affinity": affinity,
+                "linux_user_hz": os.sysconf("SC_CLK_TCK") if sys.platform == "linux" else None,
                 "cache_dir": os.environ.get("NUMBA_CACHE_DIR"),
                 "fields": "caller: [[wall s, CPU s], row staging wall s]; kernel: [wall s, CPU s]",
             }
@@ -257,7 +317,7 @@ def main():
                     {
                         "shape": shape,
                         "mode": "band" if band else "spectrum",
-                        **_compare(shape, band, args.budget, args.callers, args.repeats),
+                        **_compare(shape, band, args.budget, args.callers, args.repeats, affinity),
                     }
                 ),
                 flush=True,

@@ -41,6 +41,24 @@ pub(crate) fn line_bracket<'py>(
     energy: PyReadonlyArrayDyn<'py, f64>,
     grid: PyReadonlyArray1<'py, f64>,
 ) -> PyResult<Bracket<'py>> {
+    bracket::<false>(py, energy, grid)
+}
+
+#[pyfunction]
+/// Bracket resonance energies with one log denominator per energy interval.
+pub(crate) fn line_bracket_spans<'py>(
+    py: Python<'py>,
+    energy: PyReadonlyArrayDyn<'py, f64>,
+    grid: PyReadonlyArray1<'py, f64>,
+) -> PyResult<Bracket<'py>> {
+    bracket::<true>(py, energy, grid)
+}
+
+fn bracket<'py, const PRECOMPUTE: bool>(
+    py: Python<'py>,
+    energy: PyReadonlyArrayDyn<'py, f64>,
+    grid: PyReadonlyArray1<'py, f64>,
+) -> PyResult<Bracket<'py>> {
     let shape = energy.shape();
     if !(1..=2).contains(&shape.len()) {
         return Err(invalid("energy must be a 1-D or 2-D array"));
@@ -50,6 +68,13 @@ pub(crate) fn line_bracket<'py>(
     if grid.len() < 2 {
         return Err(invalid("grid must hold at least two nodes"));
     }
+    let log_span = if PRECOMPUTE && !x.is_empty() {
+        grid.windows(2)
+            .map(|ends| ((ends[1] - ends[0]) / ends[0]).ln_1p())
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
 
     let (mut idx, mut frac, mut log_frac, mut below, mut above) = (
         Vec::with_capacity(x.len()),
@@ -68,10 +93,16 @@ pub(crate) fn line_bracket<'py>(
         };
         let x0 = grid[hi - 1];
         let x1 = grid[hi];
+        let width = x1 - x0;
         idx.push(hi as i64);
-        frac.push((e - x0) / (x1 - x0));
+        frac.push((e - x0) / width);
         let bounded = if e.is_nan() { e } else { e.max(x0).min(x1) };
-        log_frac.push(((bounded - x0) / x0).ln_1p() / ((x1 - x0) / x0).ln_1p());
+        let log_width = if PRECOMPUTE {
+            log_span[hi - 1]
+        } else {
+            (width / x0).ln_1p()
+        };
+        log_frac.push(((bounded - x0) / x0).ln_1p() / log_width);
         below.push(e <= grid[0]);
         above.push(e >= grid[last]);
     }

@@ -258,7 +258,7 @@ def case_workload(name, *, record_selection=False):
     }
 
 
-def photon_case_workload(*, record_selection=False):
+def photon_case_workload(*, record_selection=False, capture_arrays=None):
     import pyrite as pr
     from pyrite import api
     from pyrite.config import FixedSampling
@@ -293,6 +293,8 @@ def photon_case_workload(*, record_selection=False):
 
     def run():
         out = run_case(case, record_timing=True, transport_core="per-electron")
+        if capture_arrays is not None:
+            capture_arrays({k: v for k, v in out.items() if isinstance(v, np.ndarray)})
         arrays = {k: digest(v) for k, v in out.items() if isinstance(v, np.ndarray)}
         return {
             "arrays": arrays,
