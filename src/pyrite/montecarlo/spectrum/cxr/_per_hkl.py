@@ -18,7 +18,7 @@ from ....materials.crystal import ALPHA_FS, HBARC_EV_ANG, reciprocal_g_vector
 from .._escape_pruning import cxr_per_hkl_keep
 from ..coherent_population import mixed_row_power, pair_scale
 from ..coherent_transverse import transverse_envelope, transverse_form_factor
-from ..segment_escape import piece_mean_transmission
+from ..segment_escape import _cxr_piece_mean_transmission
 from . import _policy
 from ._bin_quadrature import sincsq_bin_lineshape
 from ._bin_queue import flush_bin_line_queues, open_bin_line_queues
@@ -960,7 +960,7 @@ def _accumulate_reflection(
         # characteristic lines). Validation: segment-escape-average
         frac, path_start, path_end = (a[idx] for a in st.escape_pieces)
         mu = xp.stack([xp.asarray(m, dtype=REAL) for m in mu_layers], axis=-1)[:, None, :]
-        T_abs = piece_mean_transmission(frac, path_start, path_end, mu, xp=xp)[:, 0]
+        T_abs = _cxr_piece_mean_transmission(frac, path_start, path_end, mu, xp=xp)[:, 0]
         T_abs *= st.piece_fraction[idx]
 
     # -- 7b. flight-grouped incoherent accumulation ---------------------------

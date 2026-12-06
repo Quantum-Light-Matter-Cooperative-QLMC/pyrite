@@ -22,9 +22,14 @@ integral. The helper splits at those changes and integrates each linear piece.
 Validation: segment-escape-average
 """
 
+from collections.abc import Callable
+from contextlib import contextmanager
+from contextvars import ContextVar
+
 import numpy as np
 
-from ..._backend import REAL
+from ..._backend import BACKEND, REAL
+from ..._native_cpu import load_native_cpu
 from ...materials.attenuation import _layer_dz, _layer_path_length
 from ..geometry import first_prism_exit
 from ..groove import escape_distance_ang
@@ -348,6 +353,37 @@ def piece_mean_transmission(fraction, path_start, path_end, mu, xp=np):
         term = fraction[:, p, None] * mean_transmission(tau_start, tau_end, xp=xp)
         total = term if total is None else total + term
     return total
+
+
+_CXR_PIECE_MEAN: ContextVar[Callable[..., np.ndarray] | None] = ContextVar(
+    "cxr_ferrite_piece_mean", default=None
+)
+
+
+@contextmanager
+def _ferrite_cxr_transmission_override():
+    """Require Ferrite for CPU incoherent CXR escape during qualification."""
+    if BACKEND.name != "cpu":
+        raise RuntimeError("Ferrite CXR transmission qualification requires the CPU backend.")
+    native = load_native_cpu(force=True)
+    piece_mean = getattr(native, "spectrum_host_piece_mean_transmission", None)
+    if not callable(piece_mean):
+        raise RuntimeError("Ferrite CXR transmission requires a wheel with piece transmission.")
+    token = _CXR_PIECE_MEAN.set(piece_mean)
+    try:
+        yield
+    finally:
+        _CXR_PIECE_MEAN.reset(token)
+
+
+def _cxr_piece_mean_transmission(fraction, path_start, path_end, mu, *, xp):
+    """Use the selected CPU mean at the two incoherent CXR scoring boundaries."""
+    native_mean = _CXR_PIECE_MEAN.get()
+    if native_mean is not None:
+        # CPU scoring already supplies float64 arrays. The binding borrows the
+        # row slices, gathered paths, and mu views with their existing strides.
+        return native_mean(fraction, path_start, path_end, mu)
+    return piece_mean_transmission(fraction, path_start, path_end, mu, xp=xp)
 
 
 __all__ = [
