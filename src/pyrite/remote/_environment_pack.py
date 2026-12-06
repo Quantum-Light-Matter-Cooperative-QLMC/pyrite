@@ -26,6 +26,7 @@ from .reporting import report
 # activation scripts are hashed directly; hashing this whole module rebuilt
 # multi-GB AMD packs for unrelated edits.
 _ROCM_PACK_SCHEMA = b"rocm-pack-schema=1\n"
+_FERRITE_WHEEL_ENV = "PYRITE_FERRITE_WHEEL"
 
 
 @dataclass(frozen=True)
@@ -35,6 +36,7 @@ class PackIdentity:
     platform: str
     code_digest: str
     build_digest: str = ""
+    ferrite_wheel_digest: str = ""
 
     @property
     def key(self) -> str:
@@ -56,7 +58,10 @@ class PackIdentity:
 
     @property
     def wheel_key(self) -> str:
-        return f"{self.key}/code/{self.code_digest}"
+        key = f"{self.key}/code/{self.code_digest}"
+        if self.ferrite_wheel_digest:
+            return f"{key}/ferrite/{self.ferrite_wheel_digest}"
+        return key
 
     @property
     def dependency_prefix_key(self) -> str:
@@ -125,6 +130,16 @@ def _validate_rocm_lock(environment: str, packages: dict) -> None:
         raise SystemExit(f"{environment!r} needs the matching single-target ROCm SDK lock")
 
 
+def _ferrite_wheel() -> Path | None:
+    value = os.environ.get(_FERRITE_WHEEL_ENV)
+    if not value:
+        return None
+    path = Path(value).expanduser()
+    if not path.name.startswith("pyrite_ferrite-") or path.suffix != ".whl" or not path.is_file():
+        raise SystemExit(f"{_FERRITE_WHEEL_ENV} must point to a built pyrite-ferrite wheel")
+    return path
+
+
 def pack_identity() -> PackIdentity:
     environment = config.remote_environment()
     lock = config.LOCAL_ROOT / "pixi.lock"
@@ -147,7 +162,11 @@ def pack_identity() -> PackIdentity:
             + (scripts / "rocm_wheel_env.sh").read_bytes()
             + _ROCM_PACK_SCHEMA
         ).hexdigest()
-    return PackIdentity(lock_hash, environment, platform, code_digest, build_digest)
+    wheel = _ferrite_wheel()
+    digest = transport._local_sha256(wheel) if wheel is not None else ""
+    if digest is None:
+        raise SystemExit("Ferrite wheel disappeared while reading its digest; retry submission")
+    return PackIdentity(lock_hash, environment, platform, code_digest, build_digest, digest)
 
 
 def _remote_cache(*parts: str) -> str:
@@ -267,8 +286,18 @@ def _build_wheel(identity: PackIdentity, output: Path) -> None:
             raise SystemExit("expected one platform-independent PyRITE wheel")
         if transport._payload_digest(transport._sync_entries()) != identity.code_digest:
             raise SystemExit("checkout changed while building its wheel; retry submission")
+        if identity.ferrite_wheel_digest:
+            source = _ferrite_wheel()
+            if source is None:
+                raise SystemExit("Ferrite wheel selection changed; retry submission")
+            copy = Path(temp) / source.name
+            shutil.copyfile(source, copy)
+            if transport._local_sha256(copy) != identity.ferrite_wheel_digest:
+                raise SystemExit("Ferrite wheel changed while staging it; retry submission")
+            wheels.append(copy)
         with tarfile.open(output, "w") as archive:
-            archive.add(wheels[0], arcname=wheels[0].name)
+            for wheel in wheels:
+                archive.add(wheel, arcname=wheel.name)
 
 
 def _cache_file(local: Path, build) -> None:
@@ -391,6 +420,21 @@ fi; rm -rf -- "$JOBDIR"; exit "$rc"' EXIT
     return f"bash -c {config.shell_arg(bootstrap)} pyrite-host"
 
 
+def _project_probe(identity: PackIdentity) -> str:
+    probe = (
+        "import pyrite, pathlib, sys; prefix = pathlib.Path(sys.prefix).resolve(); "
+        "assert pathlib.Path(pyrite.__file__).resolve().is_relative_to(prefix)"
+    )
+    if identity.ferrite_wheel_digest:
+        probe += (
+            "; from pyrite._native_cpu import load_native_cpu; native = load_native_cpu(force=True); "
+            "assert pathlib.Path(native.__file__).resolve().is_relative_to(prefix); "
+            f"print('Ferrite CPU wheel sha256={identity.ferrite_wheel_digest}', "
+            "'ABI', native.abi_version())"
+        )
+    return config.shell_arg(probe)
+
+
 def unpack_block(*, verify_gpu: bool = False) -> str:
     """Render shared-prefix creation and activation, with no online fallback."""
     identity = pack_identity()
@@ -408,6 +452,13 @@ def unpack_block(*, verify_gpu: bool = False) -> str:
         else ""
     )
     dependencies = _unpack_layer(archive, "PYRITE_PACK_DEPENDENCY_PREFIX")
+    project_probe = _project_probe(identity)
+    ferrite_install = (
+        '    set -- "$1" "$work"/pyrite_ferrite-*.whl\n'
+        '    [ "$#" -eq 2 ] && [ -f "$2" ] || exit 1\n'
+        if identity.ferrite_wheel_digest
+        else ""
+    )
     return f'''export PYRITE_PACK_PREFIX={prefix}
 export PYRITE_PACK_DEPENDENCY_PREFIX={dependency}
 pyrite_pack_failed() {{
@@ -443,8 +494,8 @@ rocm_start_ns=$(date +%s%N)
     "$PYRITE_PACK_DEPENDENCY_PREFIX/env/bin/python" -I -m venv --system-site-packages "$PYRITE_PACK_PREFIX/env" || exit 1
     set -- "$work"/*-py3-none-any.whl
     [ "$#" -eq 1 ] && [ -f "$1" ] || exit 1
-    PIP_CONFIG_FILE=/dev/null "$PYRITE_PACK_PREFIX/env/bin/python" -I -m pip --isolated install --no-index --no-deps --no-cache-dir --disable-pip-version-check --ignore-installed --no-compile "$1" || exit 1
-    "$PYRITE_PACK_PREFIX/env/bin/python" -I -c 'import pyrite, pathlib, sys; assert pathlib.Path(pyrite.__file__).resolve().is_relative_to(pathlib.Path(sys.prefix).resolve())' || exit 1
+{ferrite_install}    PIP_CONFIG_FILE=/dev/null "$PYRITE_PACK_PREFIX/env/bin/python" -I -m pip --isolated install --no-index --no-deps --no-cache-dir --disable-pip-version-check --ignore-installed --no-compile "$@" || exit 1
+    "$PYRITE_PACK_PREFIX/env/bin/python" -I -c {project_probe} || exit 1
     : > "$PYRITE_PACK_PREFIX/.ready" || exit 1
   else
     echo "reusing project virtual environment"
@@ -453,7 +504,7 @@ rocm_start_ns=$(date +%s%N)
 printf 'timing: pack project %d ms\\n' "$((($(date +%s%N) - project_start_ns) / 1000000))" >> "$JOBDIR/log"
 export VIRTUAL_ENV="$PYRITE_PACK_PREFIX/env"
 export PATH="$VIRTUAL_ENV/bin:$PATH"
-"$PYRITE_PACK_PREFIX/env/bin/python" -I -c 'import pyrite, pathlib, sys; assert pathlib.Path(pyrite.__file__).resolve().is_relative_to(pathlib.Path(sys.prefix).resolve())' >> "$JOBDIR/log" 2>&1 || pyrite_pack_failed "project import failed"
+"$PYRITE_PACK_PREFIX/env/bin/python" -I -c {project_probe} >> "$JOBDIR/log" 2>&1 || pyrite_pack_failed "project import failed"
 printf 'environment: pack lock=%s env=%s platform=%s code=%s\\n' {identity.lock_hash} {identity.environment} {identity.platform} {identity.code_digest} >> "$JOBDIR/log"
 printf 'timing: pixi unpack %d ms\\n' "$((($(date +%s%N) - pack_start_ns) / 1000000))" >> "$JOBDIR/log"'''
 

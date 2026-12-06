@@ -56,6 +56,34 @@ def test_pack_selection_and_keys():
         assert identity.project_prefix_key != other.project_prefix_key
 
 
+def test_ferrite_wheel_identity_tracks_bytes_and_preserves_dependency_key(monkeypatch, tmp_path):
+    (tmp_path / "pixi.lock").write_bytes(LOCK)
+    monkeypatch.setattr(config, "LOCAL_ROOT", tmp_path)
+    monkeypatch.setattr(config, "remote_environment", lambda: "default")
+    monkeypatch.setattr(transport, "_sync_entries", lambda **kwargs: [])
+    monkeypatch.delenv("PYRITE_FERRITE_WHEEL", raising=False)
+    standard = pack.pack_identity()
+
+    wheel = tmp_path / "pyrite_ferrite-0.1.0-cp313-abi3-linux_x86_64.whl"
+    monkeypatch.setenv("PYRITE_FERRITE_WHEEL", str(wheel))
+    with pytest.raises(SystemExit, match="must point to a built pyrite-ferrite wheel"):
+        pack.pack_identity()
+    wheel.write_bytes(b"first build")
+    first = pack.pack_identity()
+    wheel.write_bytes(b"second build")
+    second = pack.pack_identity()
+
+    assert first.ferrite_wheel_digest == hashlib.sha256(b"first build").hexdigest()
+    assert (
+        standard.dependency_prefix_key
+        == first.dependency_prefix_key
+        == second.dependency_prefix_key
+    )
+    assert (
+        len({standard.project_prefix_key, first.project_prefix_key, second.project_prefix_key}) == 3
+    )
+
+
 def test_nonwheel_dependency_is_not_silently_dropped():
     with pytest.raises(SystemExit, match="non-wheel dependencies: example"):
         pack.lock_selection(LOCK.replace(b"-py3-none-any.whl", b".tar.gz"), "default")

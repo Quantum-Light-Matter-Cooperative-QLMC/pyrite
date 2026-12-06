@@ -99,6 +99,16 @@ fails closed. Use install mode for AMD host-ROCm source builds or py-spy's
 network-capable launcher. This setting applies to SSH queue payloads and host
 helpers.
 
+For the experimental Ferrite CPU qualification, set `PYRITE_FERRITE_WHEEL`
+on the submitter to the path of a built `pyrite-ferrite` wheel compatible
+with the compute node. From a checkout, build it with
+`pixi run --locked python -m build --wheel native/ferrite` on a matching
+build host. Pack mode stages it with the checkout wheel and verifies its
+private ABI after offline installation. The native wheel's SHA-256 appears
+in the job log and identifies a separate project environment that shares
+the existing dependency prefix. Unset the variable for standard submissions.
+The wheel currently exposes a qualification probe.
+
 For a Linux x86-64 gfx1151 target with a compatible amdgpu kernel driver, use
 
 ```bash
