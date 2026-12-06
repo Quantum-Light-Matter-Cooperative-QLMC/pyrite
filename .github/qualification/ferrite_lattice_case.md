@@ -9,6 +9,9 @@ coupled BremsLib emission. Seed 1793, the per-electron transport core, a
 1 × 1 mm detector at (0, 0, 10) mm, eight requested CXR families, and explicit
 100-node line and 96-node continuum grids fix the comparison. Only the
 lattice table correction is forced. Both arms use the existing CPU scorer.
+The probe uses the radius and density values from the released HOPG and
+silicon ELSEPA requests so that last-bit differences in the host's lattice
+calculation cannot change which fixture tables the production resolver loads.
 
 Both arms use the production corrected-table keys and the 256 MiB profile
 cache. The first three regimes each require fresh corrected tables.

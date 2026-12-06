@@ -9,7 +9,7 @@ import resource
 import sys
 from collections import Counter
 from contextlib import ExitStack
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from functools import partial
 from importlib.util import find_spec
 from inspect import isbuiltin
@@ -29,10 +29,17 @@ from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner import lattice_share as layer_share
 from pyrite.montecarlo.spectrum import brem_lattice_share as share
 from pyrite.validation.check_records import current_revision
+from pyrite.xsgen.elsepa import catalog as elsepa_catalog
 
 REGIMES = ("empty", "partial", "warm", "table-hit")
 BINDINGS = ("share_profiles", "share_theta_delta", "share_integrals")
 ARRAYS = ("E_grid", "E_grid_brem", "spec", "spec_characteristic", "brem", "brem_wide")
+# Radius (cm) and density (g/cm³) used to key the released fixture tables.
+# The lattice calculation can differ in its last bits across platforms.
+ELSEPA_FIXTURE_SOLIDS = {
+    "hopg": (7.1042950623783435e-09, 2.266455299255964),
+    "silicon": (1.175824341353227e-08, 2.3291534103942357),
+}
 # The #1763 relative budget covers libm rounding in profile interpolation
 # and the angular reduction. Small residuals from DDCS subtraction may
 # lose relative accuracy. Allow a short absolute rounding budget on DDCS
@@ -76,6 +83,17 @@ def build_case():
         ),
     )
     return api.build_case(scene)
+
+
+def pinned_elsepa_solid(original, key):
+    solid = original(key)
+    if solid is None or solid.key not in ELSEPA_FIXTURE_SOLIDS:
+        return solid
+    radius, density = ELSEPA_FIXTURE_SOLIDS[solid.key]
+    np.testing.assert_allclose(
+        (solid.radius_cm, solid.density_g_cm3), (radius, density), rtol=RTOL, atol=0.0
+    )
+    return replace(solid, radius_cm=radius, density_g_cm3=density)
 
 
 def digest(array):
@@ -358,10 +376,15 @@ def main():
     assert case.get("reflection_selection") is None
     if args.mode == "fallback":
         assert find_spec("_pyrite_ferrite") is None
-    if args.mode in ("parity", "fallback"):
-        result = parity(case, fallback=args.mode == "fallback")
-    else:
-        result = measure(case, native=args.mode == "ferrite", reverse=args.reverse)
+    with patch.object(
+        elsepa_catalog,
+        "elemental_solid",
+        partial(pinned_elsepa_solid, elsepa_catalog.elemental_solid),
+    ):
+        if args.mode in ("parity", "fallback"):
+            result = parity(case, fallback=args.mode == "fallback")
+        else:
+            result = measure(case, native=args.mode == "ferrite", reverse=args.reverse)
     kernel = require_verified("brem-lattice-share")
     with kernel.open("rb") as handle:
         kernel_digest = hashlib.file_digest(handle, "sha256").hexdigest()
