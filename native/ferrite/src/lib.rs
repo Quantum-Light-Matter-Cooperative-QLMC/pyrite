@@ -22,6 +22,7 @@ mod line_recoil;
 mod mixed_elastic;
 mod peak_kernel;
 mod peaks;
+mod photon;
 mod photon_navigation;
 mod rng;
 mod segment_transmission;
@@ -68,6 +69,7 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     peaks::register(module)?;
     photon_navigation::register(module)?;
+    photon::register(module)?;
     cutoff_bound::register(module)?;
     crystal::register(module)?;
     module.add_function(wrap_pyfunction!(
