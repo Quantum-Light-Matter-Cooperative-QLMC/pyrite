@@ -413,12 +413,21 @@ def main():
         action="store_true",
         help="record per-stage GPU pool peaks and >=256 MiB allocation sites (#1711)",
     )
+    parser.add_argument(
+        "--diffracted-bytes-per-row",
+        type=int,
+        help="override the DBR/Kossel per-row device estimate to force electron blocks (#1711)",
+    )
     parser.add_argument("--out", type=Path, required=True)
     args = parser.parse_args()
     if args.trace_memory and BACKEND.name == "cpu":
         parser.error("--trace-memory requires a CuPy backend")
     if args.transport_only and args.save_arrays:
         parser.error("--save-arrays requires spectrum scoring")
+    if args.diffracted_bytes_per_row is not None:
+        from pyrite.montecarlo.runner import diffracted_brem
+
+        diffracted_brem.DIFFRACTED_DEVICE_BYTES_PER_ROW = args.diffracted_bytes_per_row
     audit = runpy.run_path(str(_AUDIT))
     digest = audit["digest"]
     arms = [
@@ -453,6 +462,7 @@ def main():
         "schedules": args.schedules,
         "progress": args.progress,
         "transport_only": args.transport_only,
+        "diffracted_bytes_per_row": args.diffracted_bytes_per_row,
         "perf_scope": "warm CPU transport only" if args.perf_control else None,
         "records": records,
     }
