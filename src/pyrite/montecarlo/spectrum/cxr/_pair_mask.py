@@ -6,6 +6,7 @@ from typing import Any
 import numpy as np
 
 from ...._backend import REAL
+from ...._util.env import env_value
 from .._escape_pruning import _policy_for
 from ._cpu_reduce import numpy_backend
 
@@ -22,7 +23,7 @@ class PackedPairs:
 def eligible(st, bt, native):
     req = st.request
     return (
-        native is None
+        (native is None or env_value("PYRITE_FERRITE_CXR_MASK") == "1")
         and numpy_backend()
         and REAL == np.float64
         and not req.coherent

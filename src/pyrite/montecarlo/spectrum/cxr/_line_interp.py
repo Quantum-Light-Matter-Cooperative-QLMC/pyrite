@@ -57,7 +57,16 @@ def _line_bracket(
     return k_mag, E_res, keep, idx, frac, log_frac, below, above
 
 
-def _gather_line_tables(native, *arrays):
+def _gather_line_tables(native, bracket, table_rows, *tables):
     if native is None:
-        return _interp_gather_cxr_tables(*arrays)
-    return native.line_gather(*(np.ascontiguousarray(array) for array in arrays))
+        return _interp_gather_cxr_tables(*bracket, *tables, table_rows)
+    # Packed CPU scoring uses one row per survivor. Ferrite's flat bracket
+    # takes one table row per query, so pass views of the same packed columns.
+    packed = table_rows.ndim == 2
+    if packed:
+        bracket = tuple(a.reshape(-1) for a in bracket)
+        table_rows = table_rows.reshape(-1)
+    values = native.line_gather(
+        *(np.ascontiguousarray(array) for array in (*bracket, *tables, table_rows))
+    )
+    return tuple(a[:, None] for a in values) if packed else values
