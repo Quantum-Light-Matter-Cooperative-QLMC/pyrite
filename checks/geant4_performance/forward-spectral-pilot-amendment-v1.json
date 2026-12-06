@@ -3,7 +3,7 @@
   "contract_sha256": "41db4940172e5f155d5d99d6ef615bc6bca1ebe136b74446e9996a8be0926e5b",
   "status": "provisional",
   "submission_ready": false,
-  "scope": "One matched request is frozen for #1665 pilot and profiling work. Full matrix qualification and #1666 confirmation remain open.",
+  "scope": "One matched request is frozen for #1665 pilot and profiling work. The matrix retains all 32 candidates and the measured screen outcomes. Scorer qualification and #1666 confirmation remain open.",
   "inference_handoff": {
     "issue": 1665,
     "status": "frozen-for-pilot-and-profiling",
@@ -37,7 +37,6 @@
     "scope": "Nominal Si/W table envelope from 10 keV to 10 MeV. Effective table identities and zero fallbacks are established only for the captured PyRITE pilot requests here."
   },
   "open_evidence": {
-    "cone_width": "Geant4 completed raw-audited Si/W 15/30/45/90 degree and 10/40 mm screens. PyRITE completed the tungsten angular/width replay and the paired deep-Si terminal-width captures. The nested 32-bin Si angular/width replay is pending.",
     "runtime": "Relativistic PyRITE C/D reference refinement and full warm scoring qualification belong to #1664.",
     "suitability": "The frozen W 300 keV request has matched exploratory evidence. The recorded PyRITE arm screened over the absolute time budget under the four-batch bound. Saturated timing, scorer qualification, and suitability for the remaining requests are still open."
   },
@@ -1932,6 +1931,84 @@
           "warm_transport_s": 0.19081526700028917
         }
       ]
+    },
+    "qlmc-17727-17728-silicon-angle-width": {
+      "archives": [
+        "QLMC ~/runs/1660/17727/",
+        "QLMC ~/runs/1660/17728/"
+      ],
+      "files_sha256": {
+        "17727/SI10-SHA256SUMS": "024c7c2f529af138fb8585089258ae0e4480ea1b5aad33eff4f5b96cb025a01c",
+        "17728/SHA256SUMS": "7dabac4c0117d7005b61f9127281d4dfcb70ace65da139c42aa8d28dc52218d5"
+      },
+      "case": "spectral-v1-silicon-10000kev-tr0.3-0deg",
+      "scope": "Bounded FP64 C/D replay with the nested 32-bin edges and angular, survival and energy orders 2/2/4. Four common-seed primaries at each width support a 30 degree width screen. The nominal slab also has a 15 degree replay on the same tracks. Geant4 supplies the complete four-angle, two-width silicon comparison on the 256-bin master grid.",
+      "physics_fallbacks": [],
+      "requests": [
+        {
+          "width_mm": 10,
+          "half_angle_deg": 15,
+          "request_sha256": "76733616341fabc3b8aff3e710373778ec3f10c216b090a5bdcc9d5efba616c3",
+          "record_sha256": "499b698280d43acce715543e042aad12263ad798ca0be5fbf84d16dc9dd03067",
+          "primaries": 4,
+          "fine_grid_stride": 8,
+          "first_replay_s": 224.10950540400518,
+          "retained_rows": 149237,
+          "terminal_side_exit_fraction": 0.0,
+          "mean_per_primary": {
+            "source_photons": 0.21310759166708704,
+            "source_energy_eV": 163078.01511738877,
+            "escape_photons": 0.14356505949294768,
+            "escape_energy_eV": 152892.76638410607
+          }
+        },
+        {
+          "width_mm": 10,
+          "half_angle_deg": 30,
+          "request_sha256": "7078b72b27ef01c66ef021043cfd2b98020cdadc6e44b5f4637dca743d77936a",
+          "record_sha256": "cc35ef1adc2996eebbed242fc65155de910e533f750724bffecee5b5170a807e",
+          "primaries": 4,
+          "fine_grid_stride": 8,
+          "first_replay_s": 231.58013834000303,
+          "retained_rows": 149237,
+          "terminal_side_exit_fraction": 0.0,
+          "mean_per_primary": {
+            "source_photons": 0.5560269828084521,
+            "source_energy_eV": 404004.9163659605,
+            "escape_photons": 0.39080880078231484,
+            "escape_energy_eV": 382464.02404945693
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 30,
+          "request_sha256": "dda1662f84330dda729949a80658b6c242c632005bb3eef2f893d5b2ba6c67ab",
+          "record_sha256": "8c8a5dee980c65efe55593ada9b14403038ca9f86186fc7ed825e8dca6ca7fc4",
+          "primaries": 4,
+          "fine_grid_stride": 8,
+          "first_replay_s": 228.10211314299522,
+          "retained_rows": 149237,
+          "terminal_side_exit_fraction": 0.0,
+          "mean_per_primary": {
+            "source_photons": 0.5560269828084521,
+            "source_energy_eV": 404004.9163659605,
+            "escape_photons": 0.39080880078231484,
+            "escape_energy_eV": 382464.02404945693
+          },
+          "paired_40_minus_10": {
+            "source_photons": 0.0,
+            "source_energy_eV": 0.0,
+            "escape_photons": 0.0,
+            "escape_energy_eV": 0.0
+          },
+          "paired_40_minus_10_se": {
+            "source_photons": 0.0,
+            "source_energy_eV": 0.0,
+            "escape_photons": 0.0,
+            "escape_energy_eV": 0.0
+          }
+        }
+      ]
     }
   },
   "candidates": [
@@ -2030,10 +2107,11 @@
     {
       "id": "spectral-v1-silicon-10000kev-tr0.3-0deg",
       "disposition": "unresolved",
-      "reason": "The Geant4 10 mm slab has 6.65% terminal side exits. The 40 mm slab had none observed and stays a width control. Relativistic scoring qualification and matched suitability remain open.",
+      "reason": "Deep Si shows terminal side exits at 10 mm in both engines. The 40 mm slab stays a width control. The Geant4 angular screen and the PyRITE coarse 30 degree width replay are pilot evidence. Relativistic scoring qualification and matched suitability remain open.",
       "evidence_sha256": [
         "f928b899532ea61c13bfbab5812680a8ab16eadd136a3505fbb2d4d705cc51dc",
-        "8b2a2b101aab08b5bb7ee9659906d48e01e592dbe1da60d5cee04f17f6472685"
+        "8b2a2b101aab08b5bb7ee9659906d48e01e592dbe1da60d5cee04f17f6472685",
+        "9bfbf116f6bf8e0b652c9d44f762a5bf77e24244dcfa425e4e02f8a7555e92fe"
       ]
     },
     {
@@ -2410,6 +2488,7 @@
   },
   "resolved_evidence": {
     "floor": "Screened on the frozen 300 keV tungsten slab in both engines. Above 10 keV, all recorded shared Geant4 fine-bin sums and all PyRITE per-primary scores were identical. Both recorded exact zeros in the 64 masked bins.",
-    "runtime": "Geant4 SS and mixed/MSC runtime audits and initialized restricted-loss probes passed. PyRITE mixed transport completed a 128-primary FP64 capture with live table identities."
+    "runtime": "Geant4 SS and mixed/MSC runtime audits and initialized restricted-loss probes passed. PyRITE mixed transport completed a 128-primary FP64 capture with live table identities.",
+    "cone_width": "Geant4 completed the full Si/W angle and width screen. PyRITE completed the full W replay and paired deep-Si terminal-width captures. The bounded Si C/D replay compares widths at 30 degrees on the nested 32-bin grid."
   }
 }
