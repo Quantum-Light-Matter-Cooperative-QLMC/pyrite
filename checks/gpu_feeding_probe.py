@@ -628,6 +628,79 @@ def _production_screen(cases, args, cp, record, feed_options, feed, streamed):
                 record(dict(sample, arm=arm, verification=True, bounded=True))
 
 
+def _production_refusals(cases, args, cp, record):
+    """Exercise the measured six-worker candidate against admission and drain failures."""
+    from dataclasses import replace
+
+    from pyrite.montecarlo import runner
+    from pyrite.montecarlo.runner import _thread_pipeline
+
+    candidate = argparse.Namespace(
+        **(vars(args) | dict(production_screen=True, route="private", workers=6))
+    )
+    public = argparse.Namespace(**(vars(candidate) | dict(route="public", workers=4)))
+
+    def require_refusal(label, reason, **details):
+        sample = _run(cases, candidate, "open", None, cp)
+        record(dict(sample, arm=label, **details))
+        if reason not in (sample["error"] or "") or sample["delivered"]:
+            raise RuntimeError(f"{label} did not refuse before publishing")
+
+    with patch.object(_thread_pipeline, "_cgroup_limit_bytes", return_value=16 << 30):
+        fallback = runner.runtime_plan(cases, 4, engine="gpu", gpu_transport_executor="auto")
+        require_refusal("low-cgroup-limit", "memory.max", fallback=fallback)
+        if fallback.get("executor") != "process" or "memory.max" not in fallback["fallback_reason"]:
+            raise RuntimeError("auto planner did not report the memory-policy fallback")
+
+    with patch.object(_thread_pipeline, "host_headroom_bytes", return_value=1 << 30):
+        fallback = runner.runtime_plan(cases, 4, engine="gpu", gpu_transport_executor="auto")
+        require_refusal("low-headroom", "headroom", fallback=fallback)
+        if fallback.get("executor") != "process" or "headroom" not in fallback["fallback_reason"]:
+            raise RuntimeError("auto planner did not report the headroom fallback")
+
+    affinity = os.sched_getaffinity(0)
+    try:
+        os.sched_setaffinity(0, sorted(affinity)[:6])
+        require_refusal("six-usable-cpus", "workers + 1 usable CPUs")
+        sample = record(dict(_run(cases, public, "open", None, cp), arm="four-worker-control"))
+        if sample["error"]:
+            raise RuntimeError("four-worker control did not run on six usable CPUs")
+    finally:
+        os.sched_setaffinity(0, affinity)
+
+    ledgers = []
+    original = _thread_pipeline._pipeline_host_ledger
+
+    def observe(**kwargs):
+        ledger = original(**kwargs)
+        ledgers.append(ledger)
+        return ledger
+
+    small = replace(_thread_pipeline._CUDA_BUDGET, payload_bytes=(1, 1))
+    with (
+        patch.object(_thread_pipeline, "_CUDA_BUDGET", small),
+        patch.object(_thread_pipeline, "_pipeline_host_ledger", observe),
+    ):
+        require_refusal("payload-bound", "bytes is outside [1, 1]")
+    snapshots = [ledger.snapshot() for ledger in ledgers]
+    record(
+        {
+            "arm": "payload-bound-drain",
+            "cold": False,
+            "wall_ns": 0,
+            "delivered": [],
+            "error": None,
+            "reservations": snapshots,
+        }
+    )
+    if not snapshots or any(not snap.closed or snap.reserved_bytes for snap in snapshots):
+        raise RuntimeError("payload refusal left a reservation outstanding")
+
+    sample = record(dict(_run(cases, candidate, "verify", None, cp), arm="retry-after-refusal"))
+    if sample["error"]:
+        raise RuntimeError("same-process retry after a drained refusal failed")
+
+
 def main():
     from dataclasses import asdict, is_dataclass
 
@@ -646,6 +719,7 @@ def main():
     parser.add_argument("--contrast-block", type=int)
     parser.add_argument("--width-screen", action="store_true")
     parser.add_argument("--production-screen", action="store_true")
+    parser.add_argument("--production-refusals", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
     if args.cases < 3 or args.repeats < 1 or min(args.histories) < 1:
@@ -658,6 +732,10 @@ def main():
         args.width_screen or args.contrast_block is None or args.cases < 8 or args.repeats < 7
     ):
         parser.error("production screen requires a CUDA contrast, at least 8 cases and 7 repeats")
+    if args.production_refusals and (
+        args.route != "process" or args.backend != "cuda" or args.contrast_block is not None
+    ):
+        parser.error("production refusal checks require CUDA and no contrast block")
     if args.contrast_block is not None and (
         args.route != "process"
         or args.backend != "cuda"
@@ -712,6 +790,9 @@ def main():
             raise RuntimeError(f"width-screen arm failed: {sample['arm']}: {sample['error']}")
         return sample
 
+    if args.production_refusals:
+        _production_refusals(cases, args, device.cp, record)
+        return
     if args.contrast_block is not None:
         _contrast(cases, args, device.cp, record)
         return

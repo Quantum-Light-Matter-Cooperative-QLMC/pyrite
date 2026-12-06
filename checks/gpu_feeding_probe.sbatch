@@ -28,7 +28,7 @@ pixi install --locked -e "$env_name"
 pixi run --as-is -e "$env_name" pyrite tables verify > "$out/tables.txt" 2>&1
 find "$PYRITE_CATALOG" -type f -print0 | sort -z | xargs -0 -r sha256sum > "$out/catalog.sha256"
 probe_route="$route"
-if [[ "$route" == contrast || "$route" == width || "$route" == production ]]; then
+if [[ "$route" == contrast || "$route" == width || "$route" == production || "$route" == refusals ]]; then
     probe_route=process
 fi
 probe=(pixi run --as-is -e "$env_name" python -m checks.gpu_feeding_probe "$probe_route" --backend "$backend")
@@ -41,19 +41,21 @@ run() {
     cat "$out/$tag.log"
 }
 
-if [[ "$route" == width || "$route" == production ]]; then
+if [[ "$route" == width || "$route" == production || "$route" == refusals ]]; then
     lscpu > "$out/lscpu.txt"
     cat /proc/self/cgroup > "$out/cgroup-memory.txt"
     pixi run --as-is -e "$env_name" python -c 'from pyrite.montecarlo.transport.host_memory import _cgroup_headroom_bytes, _cgroup_limit_bytes; print("limit", _cgroup_limit_bytes(), "headroom", _cgroup_headroom_bytes())' >> "$out/cgroup-memory.txt"
     if [[ "$route" == width ]]; then
         run width-lines --histories 20000 --cases 24 --contrast-block 5000 --width-screen --repeats 7
-    else
+    elif [[ "$route" == production ]]; then
         nvidia-smi -q > "$out/nvidia-smi.txt"
         screen=(--contrast-block 5000 --production-screen --repeats 7)
         run production-20k-24 --histories 20000 --cases 24 "${screen[@]}"
         run production-40k-12 --histories 40000 --cases 12 "${screen[@]}"
         export STREAM_CXR=none
         run production-cxr-off-40k-12 --histories 40000 --cases 12 "${screen[@]}"
+    else
+        run production-refusals --histories 20000 --cases 8 --production-refusals
     fi
     exit 0
 fi
