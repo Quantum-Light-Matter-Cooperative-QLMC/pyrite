@@ -12,6 +12,7 @@ mod attenuation;
 mod detector_gaussian;
 mod elsepa;
 mod formation;
+mod lattice_share;
 mod line_interp;
 mod line_recoil;
 mod peak_kernel;
@@ -82,6 +83,14 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(
         segment_transmission::spectrum_host_piece_mean_transmission,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        lattice_share::spectrum_host_kernel_at_t,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        lattice_share::spectrum_host_share_profiles,
         module
     )?)?;
     module.add_function(wrap_pyfunction!(thermal::materials_debye_integral, module)?)?;

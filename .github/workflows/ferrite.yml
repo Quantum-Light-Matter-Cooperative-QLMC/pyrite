@@ -185,6 +185,14 @@ jobs:
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/spectrum/test_ferrite_row_window.py
 
+      - name: Require native lattice-share interpolation parity
+        env:
+          PYRITE_REQUIRE_FERRITE_LATTICE_SHARE: '1'
+        run: |
+          PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
+            pixi run --locked -e "$FERRITE_TEST_ENV" test \
+            tests/montecarlo/spectrum/test_ferrite_lattice_share.py
+
       - name: Test forced native CXR bin-mean parity
         run: |
           PYTHONPATH="$RUNNER_TEMP/ferrite-site" PYRITE_TEST_FERRITE_BIN_MEAN=1 NUMBA_NUM_THREADS=1 \
