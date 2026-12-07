@@ -790,25 +790,25 @@ def ferrite_coherence():
 
 
 def test_planar_coherence_default_never_loads_ferrite(solver, monkeypatch):
-    from pyrite.montecarlo.channeling import emission
+    from pyrite.montecarlo.channeling import _emission_coherence as coherence
 
     def unexpected(**_):
         pytest.fail("default planar emission attempted native qualification")
 
-    monkeypatch.setattr(emission, "load_native_cpu", unexpected)
+    monkeypatch.setattr(coherence, "load_native_cpu", unexpected)
     assert channeling_spectrum(solver, 2000.0, [5e3, 10e3], 0.0, dz_ang=500.0).lines.size
 
 
 def test_ferrite_coherence_jump_oracle(solver, ferrite_coherence):
-    from pyrite.montecarlo.channeling import emission
+    from pyrite.montecarlo.channeling import _emission_coherence as coherence
 
     states = solver.orders.size
     blocks = [3, 0, 2, 1]
     keys = [(1, 0, False), (2, 0, False), (states - 1, 0, True)]
     queries = dict.fromkeys(keys, blocks)
-    want = emission._coherence_jump_entries(solver, queries)
-    got = emission._ferrite_coherence_entries(solver, queries)
-    replay = emission._ferrite_coherence_entries(solver, queries)
+    want = coherence._coherence_jump_entries(solver, queries)
+    got = coherence._ferrite_coherence_entries(solver, queries)
+    replay = coherence._ferrite_coherence_entries(solver, queries)
     keep = solver._operators(restricted=False).keep[blocks]
     scale = max(np.max(np.abs(matrix)) for matrix in want.values())
     assert scale > 0.0
@@ -845,6 +845,7 @@ def test_ferrite_coherence_binding_validates_inputs(ferrite_coherence):
 def test_ferrite_coherence_tracked_clustered_spectrum(straddling, ferrite_coherence, monkeypatch):
     from functools import partial
 
+    from pyrite.montecarlo.channeling import _emission_coherence as coherence
     from pyrite.montecarlo.channeling import emission
 
     kernel_calls = []
@@ -880,7 +881,7 @@ def test_ferrite_coherence_tracked_clustered_spectrum(straddling, ferrite_cohere
     monkeypatch.setattr(
         emission,
         "emission_lines",
-        partial(emission._emission_lines, coherence_entries=emission._ferrite_coherence_entries),
+        partial(emission._emission_lines, coherence_entries=coherence._ferrite_coherence_entries),
     )
     actual = channeling_spectrum(straddling, 4000.0, energies, 0.0, **options)
     assert len(kernel_calls) == 1 and kernel_calls[0] >= actual.lines.size
