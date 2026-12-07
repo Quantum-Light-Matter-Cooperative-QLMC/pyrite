@@ -191,6 +191,10 @@ dependencies = [
 ]
 
 [[package]]
+name = "ferrite-detectors"
+version = "0.1.0"
+
+[[package]]
 name = "ferrite-materials"
 version = "0.1.0"
 
@@ -684,6 +688,7 @@ dependencies = [
 name = "pyrite-ferrite"
 version = "0.1.0"
 dependencies = [
+ "ferrite-detectors",
  "ferrite-materials",
  "ferrite-quantum",
  "ferrite-rng",

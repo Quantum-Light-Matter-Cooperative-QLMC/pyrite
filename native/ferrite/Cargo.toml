@@ -10,6 +10,7 @@ crate-type = ["cdylib"]
 
 [workspace]
 members = [
+    "crates/ferrite-detectors",
     "crates/ferrite-materials",
     "crates/ferrite-parallel",
     "crates/ferrite-quantum",
@@ -18,6 +19,7 @@ members = [
 ]
 
 [dependencies]
+ferrite-detectors = { path = "crates/ferrite-detectors" }
 ferrite-materials = { path = "crates/ferrite-materials" }
 ferrite-quantum = { path = "crates/ferrite-quantum" }
 ferrite-rng = { path = "crates/ferrite-rng" }
