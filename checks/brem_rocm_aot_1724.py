@@ -141,11 +141,7 @@ def sample(args):
     launches = first["audit"]["band_launches"]
     if not launches:
         raise RuntimeError(f"production FP64 fused band did not launch: {first['audit']}")
-    covered = [event["seconds"] for event in events[score_start:] if event["covered"]]
-    if bool(covered) != (args.arm in {"cold", "incompatible"}):
-        raise RuntimeError(f"{args.arm}: unexpected covered HIPRTC calls {covered}")
-    if ("fp64_band" in binary_kernels) != (args.arm == "aot"):
-        raise RuntimeError(f"{args.arm}: unexpected binary dispatch {binary_kernels}")
+    covered = [event["seconds"] for event in events if event["covered"]]
     if bool(initial_cache_files) != (args.arm == "warm"):
         raise RuntimeError(f"{args.arm}: unexpected initial CuPy cache size")
     if not np.isfinite(values).all() or not np.any(values > 0):
@@ -168,6 +164,10 @@ def sample(args):
     }
     args.output.with_suffix(".json").write_text(json.dumps(report, indent=2) + "\n")
     np.save(args.output.with_suffix(".npy"), values)
+    if bool(covered) != (args.arm in {"cold", "incompatible"}):
+        raise RuntimeError(f"{args.arm}: unexpected covered HIPRTC calls {covered}")
+    if ("fp64_band" in binary_kernels) != (args.arm == "aot"):
+        raise RuntimeError(f"{args.arm}: unexpected binary dispatch {binary_kernels}")
 
 
 def compare(directory):
