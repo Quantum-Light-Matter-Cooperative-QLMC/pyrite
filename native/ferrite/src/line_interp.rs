@@ -19,7 +19,7 @@ fn invalid(message: &str) -> PyErr {
     PyValueError::new_err(message.to_owned())
 }
 
-fn shaped<'py, T: Element>(
+pub(crate) fn shaped<'py, T: Element>(
     py: Python<'py>,
     values: Vec<T>,
     shape: &[usize],

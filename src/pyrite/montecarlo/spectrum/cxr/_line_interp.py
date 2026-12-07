@@ -31,14 +31,56 @@ def _ferrite_line_bracket(native, st, bt, pack_incoherent):
     return bracket
 
 
+def _ferrite_brackets(native, st, bt, pack_incoherent):
+    """Choose the separate or fused Ferrite bracket for this scoring route."""
+    if (
+        native is None
+        or not pack_incoherent
+        or env_value("PYRITE_FERRITE_CXR_FUSED_KINEMATICS") != "1"
+        or not _pair_mask.eligible(st, bt, None)
+    ):
+        return _ferrite_line_bracket(native, st, bt, pack_incoherent), None
+    if env_value("PYRITE_FERRITE_CXR_SPANS") == "1":
+        raise RuntimeError(
+            "PYRITE_FERRITE_CXR_FUSED_KINEMATICS=1 cannot be combined with "
+            "PYRITE_FERRITE_CXR_SPANS=1."
+        )
+    bracket = getattr(native, "line_bracket_fused", None)
+    if not callable(bracket):
+        raise RuntimeError(
+            "PYRITE_FERRITE_CXR_FUSED_KINEMATICS=1 requires a Ferrite wheel with fused kinematics."
+        )
+    return None, bracket
+
+
 def _line_bracket(
-    omega_res, delta, grad2, cxr_electron, E_tab_g, lo_keep, hi_keep, *, native_bracket=None
+    omega_res,
+    delta,
+    grad2,
+    cxr_electron,
+    E_tab_g,
+    lo_keep,
+    hi_keep,
+    *,
+    native_bracket=None,
+    native_fused=None,
 ):
     """Refracted ``|k|``, ``E_res``, the keep mask and the shared bracket.
 
     Returns ``(k_mag, E_res, keep, idx, frac, log_frac, below, above)``; on
     CuPy float32/float64 one launch replays the chain bit for bit (#906, #1588).
     """
+    if native_fused is not None:
+        return native_fused(
+            np.ascontiguousarray(omega_res),
+            np.ascontiguousarray(delta),
+            np.ascontiguousarray(grad2),
+            np.ascontiguousarray(cxr_electron),
+            np.ascontiguousarray(E_tab_g),
+            HBARC_EV_ANG,
+            lo_keep,
+            hi_keep,
+        )
     fused = _fused.line_bracket(
         omega_res,
         delta,
