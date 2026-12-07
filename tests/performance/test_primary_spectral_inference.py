@@ -438,6 +438,72 @@ def test_profiling_capacity_counts_per_shard():
         plan_spectral_resources([pilot], _core([pilot]), options, {"a": timing})
 
 
+def test_split_confirmation_batches_keep_primary_counts_and_independent_batches():
+    pilot, _ = _evidence(_population("a", "pilot", "pilot-split", 100))
+    core = _core([pilot])
+    timing = dict(_timing("a"), saturation_n=75)
+    options = dict(
+        targets=TARGETS,
+        fixed_n=604,
+        repeats=2,
+        batches=4,
+        alpha=0.1,
+        confirmation_namespace="held-split",
+        limits=dict(budget_s=3.0, max_n=604, max_host_bytes=200, max_device_bytes=0),
+    )
+    baseline = plan_spectral_resources([pilot], core, options, {"a": timing})["arms"]["a"]
+    assert baseline["scenarios"]["fixed_budget"]["n"] == 500
+    assert baseline["scenarios"]["fixed_n"]["status"] == "over-budget"
+    options["allow_multi_shard_batches"] = True
+    plan = plan_spectral_resources([pilot], core, options, {"a": timing})
+    arm = plan["arms"]["a"]
+    assert arm["scenarios"]["fixed_budget"]["n"] == 604
+    assert arm["scenarios"]["fixed_n"]["seconds_per_repeat"] == pytest.approx(1.208)
+    pop = arm["confirmation"]["fixed_n"][0]
+    assert [row["count"] for row in pop["shards"]] == [76, 75] * 4
+    assert [row["batch"] for row in pop["shards"]] == [f"batch-{i // 2}" for i in range(8)]
+    assert len({row["stream"] for row in pop["shards"]}) == 8
+    evidence, _ = _evidence(pop, seed=621)
+    assert [batch["n"] for batch in evidence["batches"]] == [151] * 4
+    report = analyze_spectral_confirmation(
+        plan, [dict(evidence=evidence, elapsed_s=1.2, timing_boundary=timing["timing_boundary"])]
+    )
+    held_out = report["arms"]["a"]["fixed_n"]["repeats"][0]
+    assert held_out["n"] == 604 and held_out["elapsed_s"] == 1.2
+
+    # A 151-primary batch cannot be split into saturated shards if the
+    # minimum is 80. Stay below the fixed budget or reject the fixed count.
+    timing["saturation_n"] = 80
+    gap = plan_spectral_resources([pilot], core, options, {"a": timing})["arms"]["a"]
+    assert gap["scenarios"]["fixed_budget"]["n"] == 500
+    assert gap["scenarios"]["fixed_n"]["status"] == "unqualified"
+    assert "fixed_n" not in gap["confirmation"]
+    assert gap["confirmation"]["fixed_budget"] == baseline["confirmation"]["fixed_budget"]
+
+    # Tune this synthetic fixture's targets to a raw forecast of 602.
+    metrics = arm["precision"]["metrics"].values()
+    ratio = max(row["variance_coefficient"] / row["target"] ** 2 for row in metrics)
+    scale = (ratio / 601.5) ** 0.5
+    options["targets"] = {name: target * scale for name, target in TARGETS.items()}
+    options["limits"]["max_n"] = 640
+    rounded = plan_spectral_resources([pilot], core, options, {"a": timing})["arms"]["a"]
+    forecast = rounded["scenarios"]["equal_precision"]
+    assert max(row["required_n"] for row in rounded["precision"]["metrics"].values()) == 602
+    assert forecast["status"] == "planned" and forecast["n"] == 640
+    assert all(
+        shard["count"] == 80 for shard in rounded["confirmation"]["equal_precision"][0]["shards"]
+    )
+    for cap in (
+        dict(max_n=639),
+        dict(budget_s=2.55),
+        dict(max_host_bytes=119),
+    ):
+        limited = dict(options, limits=dict(options["limits"], **cap))
+        row = plan_spectral_resources([pilot], core, limited, {"a": timing})["arms"]["a"]
+        assert row["scenarios"]["equal_precision"]["status"] == "over-budget"
+        assert "equal_precision" not in row["confirmation"]
+
+
 def test_planner_keeps_pilot_and_rates_without_a_qualified_timing_model():
     pilots = [_evidence(_population(arm, "pilot", f"pilot-{arm}", 100))[0] for arm in ("a", "b")]
     options = dict(
@@ -448,6 +514,7 @@ def test_planner_keeps_pilot_and_rates_without_a_qualified_timing_model():
         alpha=0.1,
         confirmation_namespace="held-unsaturated",
         limits=dict(budget_s=4.0, max_n=2000, max_host_bytes=200, max_device_bytes=0),
+        allow_multi_shard_batches=True,
     )
     timing = dict(_timing("a"), saturation_n=None)
     core = _core(pilots)

@@ -1161,6 +1161,14 @@ Archived profiling sets with no digest still use timing-boundary admission.
   Optional `other_populations` registers frozen tuning, numerical,
   accuracy-reference, profiling and stress-test populations for the
   substream audit.
+  Set `allow_multi_shard_batches` to `true` to split a confirmation batch
+  into balanced shards with distinct streams. Each shard must be between
+  the measured saturation count and admitted shard capacity. The batch
+  count remains fixed, and the planner budgets the sum of shard intervals.
+  Fixed-N planning requires an exact partition, fixed-budget planning
+  takes the largest partition within the limits, and equal-precision
+  planning may round up to a feasible partition within those limits.
+  The default uses one shard per batch.
 - `targets` in `options` can add `energy` and `energy_spectrum` or
   specify another design's thresholds. Baseline D uses 2% integrated-yield
   RSE, 2% spectrum uncertainty and 5% max core-bin RSE. Spectrum uncertainty

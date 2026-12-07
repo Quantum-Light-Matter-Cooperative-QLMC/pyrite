@@ -158,19 +158,41 @@ def _timing(config, pilot):
     return dict(timing, status="ok", seconds_per_primary=max(rates), capacity=min(capacities))
 
 
-def _scenario(n, timing, limits, repeats, batches):
-    per_batch = max(timing["saturation_n"], math.ceil(n / batches))
+def _scenario(n, timing, limits, repeats, batches, *, allow_split):
+    saturation = timing["saturation_n"]
+    capacity = timing["capacity"]
+    per_batch = max(saturation, (n + batches - 1) // batches)
+    shards_per_batch = (per_batch + capacity - 1) // capacity if allow_split else 1
+    per_batch = max(per_batch, shards_per_batch * saturation)
     histories = per_batch * batches
     seconds = histories * timing["seconds_per_primary"]
     if (
-        per_batch > timing["capacity"]
+        per_batch > shards_per_batch * capacity
         or histories > limits["max_n"]
         or repeats * seconds > limits["budget_s"]
         or timing["host_bytes"] > limits["max_host_bytes"]
         or timing["device_bytes"] > limits["max_device_bytes"]
     ):
         return dict(status="over-budget", n=histories, seconds_per_repeat=seconds)
-    return dict(status="planned", n=histories, seconds_per_repeat=seconds, batch_n=per_batch)
+    scenario = dict(status="planned", n=histories, seconds_per_repeat=seconds, batch_n=per_batch)
+    if shards_per_batch > 1:
+        scenario["shards_per_batch"] = shards_per_batch
+    return scenario
+
+
+def _budget_batch_limit(timing, limits, repeats, batches, *, allow_split):
+    limit = min(
+        limits["max_n"] // batches,
+        math.floor(limits["budget_s"] / (repeats * batches * timing["seconds_per_primary"])),
+    )
+    capacity = timing["capacity"]
+    if not allow_split:
+        return min(capacity, limit)
+    full, remainder = divmod(limit, capacity)
+    # Between two feasible shard-count intervals, use the previous maximum.
+    if remainder and limit < (full + 1) * timing["saturation_n"]:
+        return full * capacity
+    return limit
 
 
 def _arm_plan(pilot, core, options, config):
@@ -179,6 +201,7 @@ def _arm_plan(pilot, core, options, config):
     batches = options["batches"]
     targets = options["targets"]
     fixed_n = options["fixed_n"]
+    allow_split = options.get("allow_multi_shard_batches", False)
     precision = spectral_precision(pilot, core, targets, pilot_alpha=options["alpha"])
     timing = (
         _timing(config, pilot["population"])
@@ -192,13 +215,13 @@ def _arm_plan(pilot, core, options, config):
             for key in ("fixed_n", "fixed_budget", "equal_precision")
         }
         return dict(precision=precision, timing=timing, scenarios=scenarios)
-    per_batch = min(
-        timing["capacity"],
-        limits["max_n"] // batches,
-        math.floor(limits["budget_s"] / (repeats * batches * timing["seconds_per_primary"])),
+    per_batch = _budget_batch_limit(timing, limits, repeats, batches, allow_split=allow_split)
+    scenarios["fixed_budget"] = _scenario(
+        per_batch * batches, timing, limits, repeats, batches, allow_split=allow_split
     )
-    scenarios["fixed_budget"] = _scenario(per_batch * batches, timing, limits, repeats, batches)
-    scenarios["fixed_n"] = _scenario(fixed_n, timing, limits, repeats, batches)
+    scenarios["fixed_n"] = _scenario(
+        fixed_n, timing, limits, repeats, batches, allow_split=allow_split
+    )
     if scenarios["fixed_n"]["n"] != fixed_n:
         scenarios["fixed_n"].update(
             status="unqualified", reason="fixed N incompatible with batches or saturation"
@@ -206,12 +229,24 @@ def _arm_plan(pilot, core, options, config):
     if precision["status"] == "forecast":
         binding, row = max(precision["metrics"].items(), key=lambda pair: pair[1]["required_n"])
         scenarios["equal_precision"] = _scenario(
-            row["required_n"], timing, limits, repeats, batches
+            row["required_n"], timing, limits, repeats, batches, allow_split=allow_split
         )
         scenarios["equal_precision"]["binding"] = binding
     else:
         scenarios["equal_precision"] = dict(status=precision["status"])
     return dict(precision=precision, timing=timing, scenarios=scenarios)
+
+
+def _confirmation_shards(batch_n, batches, shards_per_batch):
+    size, extra = divmod(batch_n, shards_per_batch)
+    start = 0
+    for i in range(batches):
+        batch = f"batch-{i}"
+        for j in range(shards_per_batch):
+            shard = batch if shards_per_batch == 1 else f"{batch}-shard-{j}"
+            count = size + (j < extra)
+            yield dict(id=shard, batch=batch, stream=shard, start=start, count=count)
+            start += count
 
 
 def _repeat_populations(pilot, scenarios, options):
@@ -223,17 +258,11 @@ def _repeat_populations(pilot, scenarios, options):
             continue
         records = []
         for repeat in range(options["repeats"]):
-            count = scenario["batch_n"]
-            shards = [
-                dict(
-                    id=f"batch-{i}",
-                    batch=f"batch-{i}",
-                    stream=f"batch-{i}",
-                    start=i * count,
-                    count=count,
+            shards = list(
+                _confirmation_shards(
+                    scenario["batch_n"], options["batches"], scenario.get("shards_per_batch", 1)
                 )
-                for i in range(options["batches"])
-            ]
+            )
             records.append(
                 freeze_population(
                     scene=pop["scene"],
@@ -284,6 +313,8 @@ def _check_options(options):
         _integer(options[name], name)
     if options["batches"] < 3 or not options["confirmation_namespace"]:
         raise ValueError("require at least three independent batches and a frozen namespace")
+    if not isinstance(options.get("allow_multi_shard_batches", False), bool):
+        raise ValueError("allow_multi_shard_batches must be a boolean")
     limits = options["limits"]
     _positive(limits["budget_s"], "total repeat budget")
     for name in ("max_n", "max_host_bytes", "max_device_bytes"):
