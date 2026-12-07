@@ -506,3 +506,30 @@ and NVRTC. CuPy reads its cached CUBIN, PTX and LTO payloads through the
 native loader. The qualification job stores NVIDIA's driver cache under its
 node-local output directory and gives each cold or bundled sample a separate
 empty CuPy cache.
+
+SLURM job 17892 at `2b4eedca7a55` qualified the CUDA bundle on a 2 GiB
+NVIDIA T400 (`sm_75`), with CuPy 14.2.0 and NVRTC 13.5. The fixture
+used the existing continuum-only tungsten case with 16 primaries at 1 MeV
+through 1 mm (seed 11) and PyRITE's balanced device policy. The workload
+uses production transport and BremsLib scoring. It omits the CXR reflection
+tables that exceed this device's memory. Each mode used the same case across
+its three fresh-process arms. The driver and Numba caches were primed before
+timing. Warm scoring uses seven further evaluations per process.
+
+The bundle contains 90 code objects and occupies 2,599,477 bytes with
+its manifest, or 493,911 bytes with each file compressed at gzip level 9.
+
+| Scoring mode | Cold JIT (s) | Bundle, empty local cache (s) | Warm JIT (s) | Cold kernel cache writes |
+|---|---:|---:|---:|---:|
+| FP64 band | 15.32 | 6.38 | 6.38 | 78 |
+| Automatic spectrum | 15.87 | 5.80 | 5.80 | 79 |
+| Automatic band | 17.60 | 5.70 | 5.66 | 89 |
+
+The bundle wrote no local kernel cache entries in any mode. NVRTC time
+fell from 8.83–11.87 s to 0.02–0.03 s, which covers CuPy's cache-key
+probes. The observed whole-case speedup was 2.4–3.1× over empty-cache JIT,
+with comparable warm scoring throughput.
+
+The incompatible-architecture control rebuilt all 78 FP64 band entries
+through native JIT. All seven bundled, warm-cache, and fallback output
+comparisons matched the paired cold JIT arrays bit-for-bit.
