@@ -1,0 +1,196 @@
+"""Copy-compatible exact electron batches at the shared host transport boundary."""
+
+from contextlib import nullcontext
+
+import numpy as np
+
+from ..._native_cpu import load_native_cpu
+from ..._util.env import env_value
+from . import _jit_cutoff_bound as cutoff_bound
+from ._host_array_claims import active_transport_reservation
+
+
+def selected_core(t):
+    """Select the explicit Ferrite pilot within the scoped shell/BremsLib mode."""
+    if env_value("PYRITE_FERRITE_TRANSPORT") != "1":
+        return None
+    if (
+        t.inputs.elastic_model != "elsepa"
+        or t.inputs.energy_model != "midpoint"
+        or not t.controls.shell_mode
+        or not t.controls.radiative_mode
+        or t.shell_tables.projectile != "electron"
+        or not t.sbethe_group[0]
+    ):
+        return None
+    native = load_native_cpu(force=True)
+    launch = getattr(native, "transport_electron_batch", None)
+    if not callable(launch):
+        raise RuntimeError(
+            "PYRITE_FERRITE_TRANSPORT=1 requires a Ferrite electron transport wheel."
+        )
+    return _make_core(launch)
+
+
+def _elastic_layers(mott, nel):
+    _, start, count, energy, rate, cdf, pdf, mu, guide = mott[5:]
+
+    def element(offset, length):
+        rows = slice(offset, offset + length)
+        return energy[rows], rate[rows], cdf[rows], pdf[rows], guide[rows]
+
+    return mu, [
+        [element(start[layer, el], count[layer, el]) for el in range(n)]
+        for layer, n in enumerate(nel)
+    ]
+
+
+def _shell_layers(args):
+    _, cutoff, count, energy, hard_rate, omega2, n_channels, rates, *channels = args
+    return [
+        (
+            cutoff,
+            energy[i, :nodes],
+            hard_rate[i, :nodes],
+            omega2[i, :nodes],
+            (rates[i, : n_channels[i]], *(column[i, : n_channels[i]] for column in channels)),
+        )
+        for i, nodes in enumerate(count)
+    ]
+
+
+def _radiative_layers(args):
+    _, _, nel, n_incident, z, density, incident, nominal, top, sdcs, _ = args
+
+    def element(layer, element):
+        rows = slice(0, n_incident[layer, element])
+        return (
+            z[layer, element],
+            density[layer, element],
+            (
+                incident[layer, element, rows],
+                nominal[layer, element],
+                top[layer, element, rows],
+                sdcs[layer, element, rows],
+            ),
+        )
+
+    return [[element(layer, el) for el in range(count)] for layer, count in enumerate(nel)]
+
+
+def _layers(stack, materials, mott, shell, radiative):
+    _, _, _, _, _, _, nel, tops, bottoms = stack
+    _, n_stop, log_e, log_s = materials[-4:]
+    mu, elastic = _elastic_layers(mott, nel)
+    shell_layers = _shell_layers(shell)
+    radiative_layers = _radiative_layers(radiative)
+    layers = [
+        (
+            (tops[i], bottoms[i]),
+            (log_e[i, :nodes], log_s[i, :nodes]),
+            elastic[i],
+            shell_layers[i],
+            radiative_layers[i],
+        )
+        for i, nodes in enumerate(n_stop)
+    ]
+    return layers, mu
+
+
+def _bounds(materials, cutoffs, radiative, straggle):
+    if straggle:
+        return None
+    nel, plasma = radiative[2], radiative[-1]
+    if plasma.size == nel.size:  # No node-maximum proof for exact quadrature.
+        return None
+    enabled, counts, _, log_stopping = materials[-4:]
+    bound = np.zeros(nel.size)
+    eligible = cutoff_bound.sbethe_cutoff_bound(bound, enabled, counts, log_stopping)
+    eligible = cutoff_bound.add_soft_moment_bound(eligible, bound, nel, plasma, cutoffs)
+    return bound if cutoff_bound.widen_cutoff_bound(eligible, bound) else None
+
+
+def _native_array_bytes(args):
+    """Upper bound for copied numeric inputs, without charging shared array views."""
+    return sum(array.nbytes for array in args if isinstance(array, np.ndarray))
+
+
+def _copy_launch_bytes(run, materials, mott, shell, radiative):
+    _, count, capacity, _ = run
+    table_bytes = sum(
+        _native_array_bytes(args) for args in (materials[-3:], mott[6:], shell[2:], radiative[2:])
+    )
+    # Copied data, layer/member descriptors and one lane of interpolation scratch.
+    # Staging includes native rows plus the corresponding compatibility columns.
+    model_overhead = 2048 * (mott[5].size + radiative[4].size + radiative[2].size)
+    return 2 * table_bytes + model_overhead + count * (512 + 512 * capacity)
+
+
+def _apply(native_rows, native_state, destination, state, status, straggling, indices):
+    try:
+        slot = native_rows[0]
+        for target, source in zip(destination, native_rows[1:], strict=True):
+            if target.size:
+                target[slot] = source
+        counts, exits, positions, directions, energies, clocks, losses = native_state
+        status[0][:], status[1][:] = counts, exits
+        state[2][indices], state[3][indices] = positions, directions
+        state[4][indices], state[1][indices] = energies, clocks
+        if straggling[0]:
+            straggling[1][indices] = losses
+    finally:
+        # A failing copy can preserve its traceback past the reservation's scope.
+        native_rows = native_state = slot = source = None
+        counts = exits = positions = directions = energies = clocks = losses = None
+
+
+def _make_core(native):
+    def launch(
+        run,
+        control,
+        geometry,
+        materials,
+        mott,
+        state,
+        segments,
+        status,
+        straggling,
+        shell,
+        radiative,
+    ):
+        start, count, capacity, keys = run
+        secondaries = segments[14].shape[0] != 0
+        limits = (control[0], control[4], secondaries, straggling[0])
+        reservation = active_transport_reservation()
+        claim = (
+            nullcontext()
+            if reservation is None
+            else reservation.temporary(
+                _copy_launch_bytes(run, materials, mott, shell, radiative),
+                "Ferrite compatibility launch copies",
+            )
+        )
+        with claim:
+            layers, mu = _layers(geometry, materials, mott, shell, radiative)
+            bound = _bounds(materials, state[-1], radiative, straggling[0])
+            footprint = geometry[4:6] if geometry[3] else None
+            _apply(
+                *native(
+                    (start, count, capacity),
+                    limits,
+                    ((keys, shell[0], radiative[0]), *state),
+                    layers,
+                    geometry[1],
+                    footprint,
+                    mu,
+                    (radiative[1], radiative[-1]),
+                    bound,
+                ),
+                segments,
+                state,
+                status,
+                straggling,
+                slice(start, start + count),
+            )
+
+    return launch

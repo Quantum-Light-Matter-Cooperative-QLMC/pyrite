@@ -63,6 +63,13 @@ fn panel(cdf: &[f64], guide: &[i32], xi: f64) -> Option<usize> {
     Some(lo)
 }
 
+/// One element's elastic hazard and angular law.
+pub struct Element<'a> {
+    pub log_energy: &'a [f64],
+    pub log_rate: &'a [f64],
+    pub angles: Angles<'a>,
+}
+
 /// Packed angular rows for one element's active energy grid.
 pub struct Angles<'a> {
     nodes: &'a [f64],

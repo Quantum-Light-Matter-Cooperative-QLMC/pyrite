@@ -6,7 +6,7 @@ const MALFORMED: &str = "malformed packed radiative moment table";
 const SHORT: &str = "radiative moment table has fewer than two nodes";
 const COVERAGE: &str = "radiative moment query outside prepared energy coverage";
 
-struct MomentTable<'a> {
+pub struct MomentTable<'a> {
     energy: &'a [f64],
     log_energy: &'a [f64],
     values: &'a [[f64; 3]],
@@ -22,7 +22,7 @@ fn header_index(value: f64) -> Result<usize, &'static str> {
 }
 
 impl<'a> MomentTable<'a> {
-    fn lookup(&self, energy_ev: f64) -> Result<[f64; 2], &'static str> {
+    pub fn lookup(&self, energy_ev: f64) -> Result<[f64; 2], &'static str> {
         let last = self.energy.len() - 1;
         if !(energy_ev.is_finite() && self.energy[0] <= energy_ev && energy_ev <= self.energy[last])
         {
@@ -52,7 +52,7 @@ impl<'a> MomentTable<'a> {
     }
 }
 
-fn layer_tables(plasma: &[f64], n_layers: usize) -> Result<Vec<MomentTable<'_>>, &'static str> {
+pub fn layer_tables(plasma: &[f64], n_layers: usize) -> Result<Vec<MomentTable<'_>>, &'static str> {
     let header_len = n_layers.checked_mul(3).ok_or(MALFORMED)?;
     let (header, data) = plasma.split_at_checked(header_len).ok_or(MALFORMED)?;
     if n_layers == 0 || !data.len().is_multiple_of(5) {

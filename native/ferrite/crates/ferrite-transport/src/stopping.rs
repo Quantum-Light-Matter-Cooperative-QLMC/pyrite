@@ -16,6 +16,11 @@ const JOY_LUO_PREFACTOR: f64 = 7.85e-4;
 const JOY_LUO_SCALE: f64 = 1.166;
 
 /// `(tau, gamma, beta^2)` at kinetic energy `e_kev`.
+pub(crate) fn beta(energy: f64) -> f64 {
+    let gamma = 1.0 + energy / MC2_KEV;
+    (1.0 - 1.0 / (gamma * gamma)).sqrt()
+}
+
 #[inline]
 fn kinematics(e_kev: f64) -> (f64, f64, f64) {
     let tau = e_kev / MC2_KEV;

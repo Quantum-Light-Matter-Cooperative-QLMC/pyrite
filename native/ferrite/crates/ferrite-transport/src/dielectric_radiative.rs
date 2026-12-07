@@ -5,6 +5,14 @@
 //! Every expression keeps the Python operation order, and `v ** p` uses Numba's
 //! square-and-multiply integer-power loop (`powi`), not `powf`.
 
+/// Dielectric suppression scale gamma times plasma energy, in eV.
+///
+/// Validation: dielectric-suppression
+#[must_use]
+pub fn dielectric_scale_ev(kinetic_ev: f64, plasma_energy_ev: f64) -> f64 {
+    (1.0 + kinetic_ev / 510_998.95) * plasma_energy_ev
+}
+
 /// Numba's `float ** int` lowering (`int_power_impl`/`static_power_impl` in
 /// `numba/cpython/numbers.py`): square-and-multiply with `fmul`, result seeded
 /// with `1.0`. Only positive exponents occur in the ported kernels.

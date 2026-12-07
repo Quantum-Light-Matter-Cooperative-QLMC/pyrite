@@ -37,73 +37,113 @@ pub fn first_prism_exit(
         d.len(),
         "r and d must have the same number of rows"
     );
-    let (x_min_ang, x_max_ang, y_min_ang, y_max_ang) = if finite_xy {
-        (
-            -width_ang / 2.0,
-            width_ang / 2.0,
-            -height_ang / 2.0,
-            height_ang / 2.0,
-        )
+    r.iter()
+        .zip(d)
+        .map(|(&pos, &dir)| {
+            prism_exit::<false>(
+                pos,
+                dir,
+                [z_min_ang, z_max_ang],
+                finite_xy.then_some([width_ang, height_ang]),
+            )
+        })
+        .unzip()
+}
+
+pub(crate) fn prism_exit<const POSITIVE_ONLY: bool>(
+    [rx, ry, rz]: [f64; 3],
+    [dx, dy, dz]: [f64; 3],
+    [z_min_ang, z_max_ang]: [f64; 2],
+    footprint: Option<[f64; 2]>,
+) -> (f64, i8) {
+    let finite_xy = footprint.is_some();
+    let (x_min_ang, x_max_ang, y_min_ang, y_max_ang) =
+        if let Some([width_ang, height_ang]) = footprint {
+            (
+                -width_ang / 2.0,
+                width_ang / 2.0,
+                -height_ang / 2.0,
+                height_ang / 2.0,
+            )
+        } else {
+            (0.0, 0.0, 0.0, 0.0)
+        };
+    let mut best_t = f64::INFINITY;
+    let mut best_face = if POSITIVE_ONLY {
+        -1
+    } else if finite_xy {
+        X_MIN
     } else {
-        (0.0, 0.0, 0.0, 0.0)
+        Z_MIN
     };
-    let mut distances = Vec::with_capacity(r.len());
-    let mut faces = Vec::with_capacity(r.len());
-    for (ri, di) in r.iter().zip(d.iter()) {
-        let (rx, ry, rz) = (ri[0], ri[1], ri[2]);
-        let (dx, dy, dz) = (di[0], di[1], di[2]);
 
-        let mut best_t = f64::INFINITY;
-        let mut best_face = if finite_xy { X_MIN } else { Z_MIN };
-
-        if finite_xy {
-            if dx < 0.0 {
-                let t = (x_min_ang - rx) / dx;
-                if t < best_t {
-                    best_t = t;
-                    best_face = X_MIN;
-                }
-            } else if dx > 0.0 {
-                let t = (x_max_ang - rx) / dx;
-                if t < best_t {
-                    best_t = t;
-                    best_face = X_MAX;
-                }
+    if finite_xy {
+        if dx < 0.0 {
+            let t = (x_min_ang - rx) / dx;
+            if (!POSITIVE_ONLY || 0.0 < t) && t < best_t {
+                best_t = t;
+                best_face = X_MIN;
             }
-
-            if dy < 0.0 {
-                let t = (y_min_ang - ry) / dy;
-                if t < best_t {
-                    best_t = t;
-                    best_face = Y_MIN;
-                }
-            } else if dy > 0.0 {
-                let t = (y_max_ang - ry) / dy;
-                if t < best_t {
-                    best_t = t;
-                    best_face = Y_MAX;
-                }
+        } else if dx > 0.0 {
+            let t = (x_max_ang - rx) / dx;
+            if (!POSITIVE_ONLY || 0.0 < t) && t < best_t {
+                best_t = t;
+                best_face = X_MAX;
             }
         }
 
-        if dz < 0.0 {
-            let t = (z_min_ang - rz) / dz;
-            if t < best_t {
+        if dy < 0.0 {
+            let t = (y_min_ang - ry) / dy;
+            if (!POSITIVE_ONLY || 0.0 < t) && t < best_t {
                 best_t = t;
-                best_face = Z_MIN;
+                best_face = Y_MIN;
             }
-        } else if dz > 0.0 {
-            let t = (z_max_ang - rz) / dz;
-            if t < best_t {
+        } else if dy > 0.0 {
+            let t = (y_max_ang - ry) / dy;
+            if (!POSITIVE_ONLY || 0.0 < t) && t < best_t {
                 best_t = t;
-                best_face = Z_MAX;
+                best_face = Y_MAX;
             }
         }
-
-        distances.push(best_t);
-        faces.push(best_face);
     }
-    (distances, faces)
+
+    if dz < 0.0 {
+        let t = (z_min_ang - rz) / dz;
+        if (!POSITIVE_ONLY || 0.0 < t) && t < best_t {
+            best_t = t;
+            best_face = Z_MIN;
+        }
+    } else if dz > 0.0 {
+        let t = (z_max_ang - rz) / dz;
+        if (!POSITIVE_ONLY || 0.0 < t) && t < best_t {
+            best_t = t;
+            best_face = Z_MAX;
+        }
+    }
+
+    (best_t, best_face)
+}
+
+/// Rotate a unit direction in the local polar and azimuthal frame.
+pub(crate) fn rotate([dx, dy, dz]: [f64; 3], cos_t: f64, phi: f64) -> [f64; 3] {
+    let sin_t = (1.0 - cos_t * cos_t).max(0.0).sqrt();
+    let (refx, refy) = if dx.abs() < 0.9 {
+        (1.0, 0.0)
+    } else {
+        (0.0, 1.0)
+    };
+    let (ux, uy, uz) = (-dz * refy, dz * refx, dx * refy - dy * refx);
+    let u_mag = (ux * ux + uy * uy + uz * uz).sqrt();
+    let (ux, uy, uz) = (ux / u_mag, uy / u_mag, uz / u_mag);
+    let (wx, wy, wz) = (dy * uz - dz * uy, dz * ux - dx * uz, dx * uy - dy * ux);
+    let (a, b) = (sin_t * phi.cos(), sin_t * phi.sin());
+    let (x, y, z) = (
+        cos_t * dx + a * ux + b * wx,
+        cos_t * dy + a * uy + b * wy,
+        cos_t * dz + a * uz + b * wz,
+    );
+    let mag = (x * x + y * y + z * z).sqrt();
+    [x / mag, y / mag, z / mag]
 }
 
 #[cfg(test)]
@@ -155,6 +195,22 @@ mod tests {
         let (distances, faces) = first_prism_exit(&r, &d, z_min, z_max, false, width, height);
         assert_eq!(distances, vec![f64::INFINITY]);
         assert_eq!(faces, vec![Z_MIN]);
+    }
+
+    #[test]
+    fn transport_prism_ignores_a_zero_distance_contact() {
+        let position = [1.0, 0.0, 5.0];
+        let direction = [0.6, 0.0, 0.8];
+        let bounds = [0.0, 9.0];
+        let footprint = Some([2.0, 2.0]);
+        assert_eq!(
+            prism_exit::<false>(position, direction, bounds, footprint),
+            (0.0, X_MAX)
+        );
+        assert_eq!(
+            prism_exit::<true>(position, direction, bounds, footprint),
+            (5.0, Z_MAX)
+        );
     }
 
     #[test]

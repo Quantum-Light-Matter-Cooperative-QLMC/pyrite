@@ -6,12 +6,16 @@
 pub mod compton_profiles;
 pub mod cutoff_bound;
 pub mod dielectric_radiative;
+pub mod electron;
 pub mod elsepa;
+mod energy_bracket;
 pub mod flight_oracle;
 pub mod geometry;
 pub mod groove;
+pub mod hard_inelastic;
 pub mod mixed_elastic;
 pub mod moment_lookup;
 pub mod photon_navigation;
+pub mod radiative;
 pub mod stopping;
 pub mod straggling;

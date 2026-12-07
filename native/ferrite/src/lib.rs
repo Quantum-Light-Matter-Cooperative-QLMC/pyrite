@@ -25,6 +25,8 @@ mod cutoff_bound;
 mod detector_gaussian;
 mod detector_graded;
 mod dielectric_radiative;
+mod electron_batch;
+mod electron_copy;
 mod elsepa;
 mod flight_oracle;
 mod formation;
@@ -167,6 +169,22 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(
         flight_oracle::transport_material_history,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        flight_oracle::transport_hard_collision,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        flight_oracle::transport_hard_photon,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        flight_oracle::transport_electron_history,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
+        electron_batch::transport_electron_batch,
         module
     )?)?;
     module.add_function(wrap_pyfunction!(transport::stopping_sbethe_packed, module)?)?;

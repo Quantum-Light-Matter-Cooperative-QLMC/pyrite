@@ -761,6 +761,10 @@ def _per_electron_core(t, lut):
         from ._jit_launch import make_cuda_transport_core
 
         return make_cuda_transport_core(_launch_config(t), precision)
+    from ._ferrite_electron import selected_core
+
+    if (ferrite := selected_core(t)) is not None:
+        return ferrite, np
     core = exact_ungrooved_core(
         per_electron=True, inelastic=shell_mode, radiative=t.controls.radiative_mode
     )
