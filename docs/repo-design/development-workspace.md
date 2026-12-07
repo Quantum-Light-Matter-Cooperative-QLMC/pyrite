@@ -413,6 +413,18 @@ Design decisions (#1462):
   `/dev/kfd` and the render device. The initial qualification used gfx1151 on
   kernel 7.0.0-43-generic. For other hosts, see the
   [AMD ROCm 7.14.1 compatibility matrix](https://rocm.docs.amd.com/en/docs-7.14.1/compatibility/compatibility-matrix.html).
+
+  On a Radeon 8060S, a 24-case streamed joint-history CXR replay at
+  `fee458abee3c` measured 89.54 MiB of post-trim host RSS growth with the
+  host HIP 7.1 runtime and flat RSS (−20 KiB) with the packed ROCm 7.14.1 SDK.
+  Median warm case time over cases 6–24 was 1.161 s on the host runtime and
+  1.015 s on the packed runtime. Both runs produced identical energy grids
+  and stopping decisions. The maximum pointwise CXR difference was
+  1.95 × 10⁻¹⁶ of peak, and characteristic and bremsstrahlung spectra
+  matched exactly. The packed run emitted zero shutdown signal warnings.
+  These timings exclude the 662 s first-use pack setup on shared storage.
+  See [the replay results and runtime identities](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1550).
+
 - **CuPy-HIP wheels.** On a Linux x86-64 build host with `readelf`, run
   `pixi run --locked -e rocm-wheel-gfx1151 rocm-build-wheel /path/to/wheel-cache`
   to build or find a relocatable CuPy 14.2.0 wheel. The command prints the
