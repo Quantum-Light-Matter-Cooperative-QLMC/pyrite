@@ -79,7 +79,7 @@ pvpython --force-offscreen-rendering checks/trajectory_paraview_probe.py \
   tracks.vtp image.png report.json
 ```
 
-The optional `checks/trajectory_trame_probe.py` smoke starts a live `VtkRemoteView` server, changes energy and secondary controls through state callbacks, renders and exports an image. On the same capture, energy ≥10 keV reduced cells from 29,756 to 23,504, disabling secondaries reduced them to 22,370, and restoring controls recovered all cells. No browser connected. Its event-loop-yield timings are deliberately **not** browser latency evidence. Time filtering, picking, clipping, VRAM and complete process-tree memory remain unmeasured.
+The [historical trame smoke](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/blob/fdc7f9bddbfc2b02e0e35b73b89a776e8abfd9a5/checks/trajectory_trame_probe.py) started a live `VtkRemoteView` server, changed energy and secondary controls through state callbacks, rendered and exported an image. On the same capture, energy ≥10 keV reduced cells from 29,756 to 23,504, disabling secondaries reduced them to 22,370, and restoring controls recovered all cells. No browser connected. Its event-loop-yield timings are deliberately **not** browser latency evidence. Time filtering, picking, clipping, VRAM and complete process-tree memory remain unmeasured.
 
 **Initial choice (superseded):** an optional standalone PyVista/trame saved-capture app was prototyped in [#319](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/319).
 

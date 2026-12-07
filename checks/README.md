@@ -37,8 +37,42 @@ a local working artifact, so capture-then-check on one revision is circular and
 its `electron-transport` claim stays `missing` until a reviewed golden set is
 run through the collector.
 
+## Reusing helpers and adding a check
+
+Keep temporary experiments in ignored `scratch/`. For a durable reproduction
+under `checks/`, add its `CHECK_LEDGER_IDS` mapping and document its inputs,
+cost, output and verdict in the two tables below. Resolve the normal runtime or
+remote entry point before moving code shared by a staged wrapper.
+
+- Use `pyrite._util.hashing.file_sha256` for a file digest where PyRITE is installed.
+- Look in `pyrite.validation` for validation adapters and spectral error metrics,
+  and `pyrite.perf` for timing, memory and benchmark helpers.
+- Keep single-study helpers alongside the study. The Fourier probes share
+  device labeling and report formatting in `_fourier_probe.py` and resolve
+  fixed-history profiles with `adaptive_block_size_1252.profile_case`.
+
+Review similarity with
+`pixi run --locked python checks/code_duplication.py checks --min-nodes 25`.
+The report compares function bodies for review. The CI reuse rule only gates
+known SHA-256 and spectral-error copies in checks that already import PyRITE.
+For independent references, standalone setup paths and frozen evidence that
+must keep an exact implementation, put
+`# check-reuse: allow RULE - reason` directly above the matching definition.
+Use the rule name from the diagnostic and identify the execution or evidence
+constraint. Scripts with no PyRITE import are outside the rule.
+
+## Retired probes
+
+| Probe | Reproduction and evidence |
+|---|---|
+| Trajectory trame smoke | The saved viewer uses ParaView. The [original probe and inputs](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/tree/fdc7f9bddbfc2b02e0e35b73b89a776e8abfd9a5/checks) and the [viewer decision and measurements](../docs/repo-design/storage/trajectory-scenes.md) preserve the historical smoke. |
+| Full-fiber tail-search candidate benchmark | The accepted pilot/refinement route has maintained [coarse/fine tests](../tests/energy-grid/test_line_grid_coarse_fine_1527.py) and [pilot tests](../tests/energy-grid/test_line_grid_pilot_1527.py). The [original benchmark](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/blob/3aeef2d4ad433ae39f1d8241e2e6f53527e546fd/checks/fiber_tail_search_1527.py) reproduces the candidate comparison from [#1527 job 16307](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1527). |
+
+## Check catalog
+
 | Artifact | Purpose |
 |---|---|
+| `_fourier_probe.py` | CUDA device access and JSON formatting shared by the Fourier probes. Import only. |
 | `code_duplication.py` | Duplicated function bodies across tracked Python files (#1467): AST comparison after normalizing names, docstrings, parameters and locals, ranked by redundant AST nodes; `--min-nodes`, `--include-tests`, `--include-marimo`. Pair with pylint `symilar` for copied blocks inside functions. Code-health report only, no physics verdict. |
 | `native_cpu_audit.py`, `native_cpu_audit/` | Bounded CPU route inventory, repeated complete-case/scorer/queue/MCWF profiles and thread-topology protocol (#1432). See the directory README for budgets, evidence and coverage gaps. No physics verdict. |
 | `cxr_mask_1716.py`, `cxr_mask_1716.sbatch` | Dense and early-pair-masked CPU CXR comparison on pinned Cu, layered MoS₂/Si and high-occupancy control inputs (#1716). [Feasibility](native_cpu_audit/results/job-17683/report.md) and [production qualification](native_cpu_audit/results/job-17692/report.md). |
@@ -194,7 +228,6 @@ run through the collector.
 | `fiber_seed_qualification.py` | Compare independent benchmark seeds on common physical energy bands and report between-seed scatter (#1549). |
 | `fiber_joint_mosaic.py` | Frozen-transport comparison of joint roll and sampled mosaic tilt against mosaic quadrature (#1527). |
 | `fiber_randomized_rolls.py` | Fixed-history comparison of randomized roll estimators on one frozen transport and photon grid (#1527). |
-| `fiber_tail_search_1527.py` | Frozen production-line benchmark comparing all-stop, coarse/fine, and pilot tail search. |
 | `pyrite_adaptive_tail_capture.py` | Captures per-primary adaptive stopping scores and replays variance-of-variance policies on the finite prefix. |
 | `test_fiber_history_native.py` | Geometry and normalization prerequisites for native per-history roll scoring. |
 | `test_fiber_randomized_rolls.py` | NumPy tests for randomized roll estimators and assignments. |
@@ -281,7 +314,9 @@ host-memory request, within the node's 21,000 MiB Slurm allocation limit.
 Run commands are documented in each check. Heavy Monte Carlo or GPU work must
 use `pyrite remote`; do not launch it locally from this directory.
 
-Optional viewer evaluation probes: `trajectory_paraview_probe.py` (pvpython), `trajectory_trame_probe.py` (live server smoke without a client). Raw repeated results: `trajectory_viewer_results.json`; interpretation and limitations: [trajectory scenes](../docs/repo-design/storage/trajectory-scenes.md).
+Run `trajectory_paraview_probe.py` with `pvpython` to evaluate saved trajectories.
+See the [raw repeated results](trajectory_viewer_results.json) and
+[trajectory scenes](../docs/repo-design/storage/trajectory-scenes.md) for the viewer decision.
 
 To diagnose an earlier physical-population run with updated code, pass
 `--transport-record OLD.json --out NEW.json` to
@@ -456,6 +491,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 
 | Producer (`checks/`) | Runtime / route | Prerequisites | Verdict contract |
 | --- | --- | --- | --- |
+| `_fourier_probe.py` | Import only; CUDA accessed when called | Shared by the Fourier probes | No separate result |
 | `fourier_device_1541.py` | Remote CUDA or ROCm | One fresh process per arm in the corresponding Pixi GPU environment; optional `--capture flush-*.npz` (one path per flag). Run the `compare` arm on the shared output directory. | Direct complex modes and paired spectra; sampled memory is reported separately from retained factor bytes. |
 | `fourier_host_1540.py` | Remote CPU for large captures; synthetic smoke is local | Pixi CPU environment, optional `flush-*.npz` from #1481/#1320/#1296; one fresh process per arm | Diagnostic: factor and mode oracles, paired spectral differences and phase/RSS timings; no adoption claim |
 | `characteristic_chunk_kernel_1455.py` | Remote GPU (CuPy float32), about 10 min at 2M synthetic segments | Packaged EEDL/EADL tables; pixi `nvidia` or `amd` environment, selected by `checks/rocm/env.sh` | Exit 1 when B vs A or B vs the NumPy twin exceeds rtol 1e-12 or a B rerun differs; engineering gate, no ledger claim |
@@ -526,7 +562,6 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `fiber_seed_qualification.py` | Integrates saved spectra on common bands | Completed benchmark JSON and NumPy outputs | Offline analysis without transport |
 | `fiber_joint_mosaic.py` | Frozen transport plus multiple orientation scoring arms | Catalog and transport tables; large populations on qlmc | Research comparison |
 | `fiber_randomized_rolls.py` | Frozen transport plus repeated estimator arms | Common fixed axis and transport tables; large populations on qlmc | Research comparison |
-| `fiber_tail_search_1527.py` | One transport plus repeated production-line reductions | Catalog and transport tables; full-fiber populations on qlmc | Engineering timing and parity |
 | `pyrite_adaptive_tail_capture.py` | Stopping transport only; cost scales with the capture population | Catalog profile and transport tables; production populations on qlmc | Finite-prefix diagnostic |
 | `test_fiber_history_native.py` | Local CPU; small array checks | NumPy and pytest | Research regression |
 | `test_fiber_randomized_rolls.py` | Local CPU; small array checks | NumPy and pytest | Research regression |

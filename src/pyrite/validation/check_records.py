@@ -91,7 +91,6 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/fiber_seed_qualification.py": (),
     "checks/fiber_joint_mosaic.py": (),
     "checks/fiber_randomized_rolls.py": (),
-    "checks/fiber_tail_search_1527.py": (),
     "checks/pyrite_adaptive_tail_capture.py": (),
     "checks/test_fiber_history_native.py": (),
     "checks/test_fiber_randomized_rolls.py": (),
@@ -164,6 +163,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     # Streamed-block sizing sweep (#907): engineering evidence.
     "checks/streamed_block_sizing.py": (),
     # Adaptive block size: wall, memory and stopping cost (#1252): engineering evidence.
+    "checks/_fourier_probe.py": (),
     "checks/adaptive_block_size_1252.py": (),
     "checks/brem_band_profile_1567.py": (),
     "checks/brem_band_stages_1567.py": (),
@@ -288,7 +288,6 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     # Viewer workload evidence for the trajectory backend decision (#205):
     # resource costs, not transport physics, so they emit no records.
     "checks/trajectory_paraview_probe.py": (),
-    "checks/trajectory_trame_probe.py": (),
     "checks/trajectory_viewer_benchmark.py": (),
     "checks/cxr_reduction_benchmark.py": (),
     # Exact CUDA transport kernel build/variant timing (#796, #827): bitwise-

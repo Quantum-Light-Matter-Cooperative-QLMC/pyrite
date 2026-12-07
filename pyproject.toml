@@ -753,11 +753,6 @@ pyvista = "*"
 scikit-image = "*"
 pymupdf = "*"
 
-[tool.pixi.feature.viz.pypi-dependencies]
-trame = "*"
-trame-vtk = "*"
-trame-vuetify = "*"
-
 # CUDA 13 from conda-forge: CuPy and cuFINUFFT link one toolkit pinned by
 # `cuda-version`, replacing the CUDA 13 CuPy wheel plus CUDA 12 runtime wheels
 # of the PyPI `nvidia` extra. Never combine with that extra (CuPy twice).

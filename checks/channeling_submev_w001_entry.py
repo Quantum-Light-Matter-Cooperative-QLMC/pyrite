@@ -30,20 +30,12 @@ from pyrite.materials.channeling.axial import axial_profile
 from pyrite.materials.crystal import HBARC_EV_ANG, M_E_EV
 from pyrite.montecarlo.channeling import longitudinal_kinematics
 from pyrite.montecarlo.channeling.axial_bloch import axial_states
+from pyrite.validation._submev_axial import basis_orders as _orders
 
 TEMPERATURE_K = 293.15
 DEFAULT_ENERGIES_KEV = (30.0, 100.0, 300.0)
 DEFAULT_DIVERGENCE_FRACTIONS = (0.01, 0.02, 0.05, 0.1, 0.25, 0.5)
 COMPONENTS = ("ground_1s", "upper_2p", "other_bound", "unbound", "outside_basis")
-
-
-def _orders(profile, gamma: float, depth_eV: float, cutoff: float) -> tuple[int, int]:
-    """Same well-momentum cutoff convention as the broad axial screen."""
-    q = cutoff * np.sqrt(2.0 * gamma * M_E_EV * depth_eV) / HBARC_EV_ANG
-    return tuple(
-        min(int(np.ceil(q * length / (2.0 * np.pi))), cap)
-        for length, cap in zip(profile.period_ang, profile.max_order, strict=True)
-    )
 
 
 def _band_matrix(energies_eV, barrier: float) -> np.ndarray:

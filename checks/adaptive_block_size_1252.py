@@ -115,10 +115,25 @@ def _profile_run(material):
     return scan, settings, sweep
 
 
-def profile_case(material, e0_kev, tilt_deg, block):
-    """One profile case, resolved like ``pyrite run``, with block ``block``."""
+def profile_case(material, e0_kev, tilt_deg, block, *, histories=None):
+    """Resolve one profile case like ``pyrite run``, optionally fixing its population."""
     scan, settings, sweep = _profile_run(material)
-    precision = rescaled(settings.precision, block)
+    precision = settings.precision
+    if histories is not None:
+        # The separate bremsstrahlung prefix cannot exceed the total population.
+        brem = (
+            dict(brem_min_histories=histories, brem_max_histories=histories)
+            if getattr(precision, "brem_max_histories", None) is not None
+            else {}
+        )
+        precision = replace(
+            precision,
+            min_histories=histories,
+            max_histories=histories,
+            pilot_histories=None,
+            **brem,
+        )
+    precision = rescaled(precision, block)
     settings = replace(settings, precision=precision)
     cases = [
         c

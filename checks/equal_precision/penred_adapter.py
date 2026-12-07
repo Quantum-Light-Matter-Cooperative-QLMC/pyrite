@@ -9,7 +9,6 @@ transport headline). Scenes are pilot ``manifest.json`` ids or frozen
 """
 
 import argparse
-import hashlib
 import json
 import math
 import re
@@ -63,10 +62,6 @@ def parse_log_timings(text):
     return out, [int(s) for s in seeds.groups()] if seeds else None
 
 
-def sha256(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scene")
@@ -110,6 +105,7 @@ def main():
     import numpy as np
     from pyrite_adapter import load_scene
 
+    from pyrite._util.hashing import file_sha256
     from pyrite.perf.comparison import comparison_record
     from pyrite.perf.penred import config_text, geometry_text, parse_tally, primary_scores
 
@@ -181,8 +177,8 @@ def main():
     provenance = dict(
         scene=spec,
         scene_file=raw_path.name,
-        scene_file_sha256=sha256(raw_path),
-        executable_sha256=sha256(args.executable),
+        scene_file_sha256=file_sha256(raw_path),
+        executable_sha256=file_sha256(args.executable),
         engine_label="PenRed (PENELOPE-2018 physics)",
         requested_histories=args.histories + EXTRA_REQUESTED,
         seed_pair=args.seed,
@@ -211,7 +207,7 @@ def main():
         ),
         cache_state="fresh-process",
         timings_s={"fresh_process": elapsed, **timings},
-        inputs_sha256={name: sha256(work / name) for name in ("config.in", "slab.geo")},
+        inputs_sha256={name: file_sha256(work / name) for name in ("config.in", "slab.geo")},
         mismatches=MISMATCHES,
         numerical_gate="unmeasured",
         equivalence_gate="unmeasured",
@@ -225,14 +221,14 @@ def main():
             args, comparison_record(status=status, reason=reason, provenance=provenance, **base)
         )
         return
-    provenance["material_sha256"] = sha256(work / "slab.mat")
-    provenance["tally_sha256"] = sha256(tally)
+    provenance["material_sha256"] = file_sha256(work / "slab.mat")
+    provenance["tally_sha256"] = file_sha256(tally)
     parsed = parse_tally(tally.read_text(), args.histories)
     provenance["unscored_secondaries"] = parsed["unscored_secondaries"]
     scores = primary_scores(parsed, args.histories, kind=args.arm)
     raw_scores = args.output.with_suffix(".npz")
     np.savez_compressed(raw_scores, **scores)
-    provenance["raw_scores_sha256"] = sha256(raw_scores)
+    provenance["raw_scores_sha256"] = file_sha256(raw_scores)
     write_record(args, comparison_record(status="ok", scores=scores, provenance=provenance, **base))
 
 
