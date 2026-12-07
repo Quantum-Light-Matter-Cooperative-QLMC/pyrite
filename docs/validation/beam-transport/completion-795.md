@@ -12,8 +12,9 @@ atomic number.
 Completion stages BremsLib tables and evaluates the angular DDCS in NumPy
 binary64 on every process backend. Device-resident rows gather only the photon
 indices and their input fields before transferring those values to the host.
-For the same input values, tables and RNG keys, the direction and target
-recoil fields are bitwise equal across array backends and remain host arrays.
+With the same NumPy runtime, input values, tables and RNG keys, the direction
+and target recoil fields are bitwise equal across array backends and remain
+host arrays.
 Different transport cores can supply different input rows. Coupled radiative
 dataset and case identities record `hard_radiative_completion_model`
 (`host-fp64-v1`).
@@ -35,9 +36,30 @@ for the tiny three-component transverse norms: the pre-batch
 The original scalar sampler remains as the executable reference; it is not
 modified by the optimization.
 
-## Historical #795 lab verification on `qlmc`
+### CUDA and ROCm timing (#1647)
 
-Use a fresh issue worktree, synchronize it to an isolated `qlmc` checkout
+The qlmc runs at benchmark revision `a44d17970d12` transported 1,024
+3 MeV electrons into a 100 µm tungsten slab with shell secondaries and pair
+conversion enabled. The run excluded a warmup pair and alternated execution
+order over four matched seeds. Both arms used the same transport core and
+matched hard-photon and row counts within each pair.
+
+| Device | Slurm job | Device float32 completion, median | Host float64 completion, median | Added completion time as a share of baseline transport, paired range |
+| --- | --- | ---: | ---: | ---: |
+| RTX 5080 (CUDA) | 17852 | 78.6 ms | 123.4 ms | 0.47–1.49% |
+| Radeon 8060S (ROCm) | 17853 | 40.7 ms | 79.8 ms | 0.52–0.62% |
+
+Run-to-run variation in total transport time exceeded the measured completion
+increment. These timings apply to the recorded tungsten workload.
+
+The fixed-input regression passed for seeded and lineage-keyed draws on
+CUDA (T400, job 17867) and ROCm (Radeon 8060S, job 17864). Eight CPU
+fixtures produced identical baseline and candidate digests for both fields.
+
+## Lab verification on `qlmc`
+
+This protocol reproduces the original #795 equal-precision comparison.
+Use a fresh issue worktree and synchronize it to an isolated `qlmc` checkout
 with `pixi run --locked pyrite remote sync`, and install the locked CUDA
 environment there (`pixi install --locked -e nvidia`). **Do not run two
 variants in the same process**. From the checkout on the remote machine:
@@ -71,7 +93,7 @@ not treat isolated completion-only gains as whole-request gains. If a CPU
 baseline is needed, run the benchmark's `run` and `compare` commands under
 `PYRITE_MC_BACKEND=cpu` on the CPU core with a distinct evidence directory.
 
-## Historical #795 lab results
+## Lab results
 
 Job 2668 compared baseline `42931cbb2b5fe71a2a8afd3fd00a69033a92c9ad`
 with candidate `7df6092b13b9899a44727285b73df627b02a773f` on the lab GPU,

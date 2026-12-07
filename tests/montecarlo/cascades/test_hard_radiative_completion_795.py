@@ -47,18 +47,20 @@ def _case(elements, seed=795):
 
 
 def _scalar_reference(segments, tables, seed):
-    by_z = {t.atomic_number: t for t in tables.values()}
+    by_z = {t.atomic_number: rad.stage_bremslib_table(t, array_module=np) for t in tables.values()}
     directions = np.zeros((len(segments["hard_radiative_k_eV"]), 3))
     momenta = np.zeros_like(directions)
     rng = np.random.default_rng(seed ^ 0xD6023FEA38B57C29)
     for i in np.flatnonzero(segments["hard_radiative_k_eV"] > 0.0):
+        staged = by_z[int(segments["hard_radiative_Z"][i])]
         photon = rad.hard_radiative_photon_at_energy(
-            by_z[int(segments["hard_radiative_Z"][i])],
+            staged.table,
             float(segments["E_end_keV"][i]) * 1e3,
             float(segments["hard_radiative_k_eV"][i]),
             segments["v_hat"][i],
             float(rng.random()),
             float(rng.random()),
+            _staged_table=staged,
         )
         directions[i] = photon.direction
         momenta[i] = photon.target_momentum_eV_c
@@ -114,7 +116,8 @@ def test_lazily_mapped_photon_vectors_match_dense_zeros(layout, monkeypatch):
 
 
 @pytest.mark.parametrize(
-    "use_device", [False, pytest.param(True, marks=pytest.mark.hardware, id="cupy")]
+    "use_device",
+    [False, pytest.param(True, marks=(pytest.mark.hardware, pytest.mark.slow), id="cupy")],
 )
 @pytest.mark.parametrize("lineage", [False, True])
 def test_completion_is_bitwise_on_fixed_rows_across_backends(monkeypatch, use_device, lineage):

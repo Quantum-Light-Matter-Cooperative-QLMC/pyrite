@@ -106,7 +106,9 @@ def test_completion_stages_only_used_tables_once_and_preserves_draw_order(
         scaled_ddcs_mb_sr=table.scaled_ddcs_mb_sr * (1.0 + table.theta_rad[None, None, :]),
     )
     tables = {"C": table, "Si": silicon}
-    by_z = {6: table, 14: silicon}
+    by_z = {
+        t.atomic_number: radiative.stage_bremslib_table(t, array_module=np) for t in tables.values()
+    }
     count = len(elements) + 1
     segments = {
         "hard_radiative_k_eV": np.array([0.0] + [2000.0] * len(elements)),
@@ -119,12 +121,13 @@ def test_completion_stages_only_used_tables_once_and_preserves_draw_order(
     rng = np.random.default_rng(73 ^ 0xD6023FEA38B57C29)
     for row, z in enumerate(elements, start=1):
         photon = radiative.hard_radiative_photon_at_energy(
-            by_z[z],
+            by_z[z].table,
             60_000.0,
             2000.0,
             segments["v_hat"][row],
             float(rng.random()),
             float(rng.random()),
+            _staged_table=by_z[z],
         )
         expected_directions[row] = photon.direction
         expected_momenta[row] = photon.target_momentum_eV_c

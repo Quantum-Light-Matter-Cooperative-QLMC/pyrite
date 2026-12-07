@@ -475,8 +475,9 @@ def complete_hard_radiative_events(segments, tables, seed: int, *, track_keys=No
     photon instead come from its lineage key: the emitting track's key
     ``track_keys[electron_id]`` and the photon's ordinal among that track's
     positive-photon rows in (flight, substep) order, so a photon's direction
-    is independent of row, block and generation order; ``seed`` is unused. Each call owns its element stages; no global device cache.
-    Non-photon rows retain the two zero-vector result fields.
+    is independent of row, block and generation order. Lineage-keyed draws
+    ignore ``seed``. Each call stages its own element tables, and non-photon
+    rows retain the two zero-vector result fields.
 
     BremsLib DDCS interpolation, sampling and recoil use NumPy binary64,
     independent of the process backend. Device-resident inputs (#905) gather
