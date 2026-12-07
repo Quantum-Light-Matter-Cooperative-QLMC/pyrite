@@ -79,6 +79,7 @@ jobs:
           pixi run --locked -e "$FERRITE_TEST_ENV" python -c 'from importlib.util import find_spec; assert find_spec("_pyrite_ferrite") is None'
           pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/channeling/test_ferrite_bloch.py \
+            tests/montecarlo/quantum/test_channeling_emission.py \
             tests/montecarlo/cascades/test_dielectric_radiative.py \
             tests/montecarlo/cascades/test_ferrite_dielectric_cells.py \
             tests/montecarlo/spectrum/test_node_support_window.py \
@@ -108,6 +109,13 @@ jobs:
           PYRITE_TEST_FERRITE_BLOCH_SITE: ${{ runner.temp }}/ferrite-site
           PYTHONPATH: ${{ runner.temp }}/ferrite-site
         run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/channeling/test_ferrite_bloch.py
+
+      - name: Require installed Ferrite planar coherence parity
+        env:
+          PYRITE_TEST_FERRITE_COHERENCE_SITE: ${{ runner.temp }}/ferrite-site
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+          OPENBLAS_NUM_THREADS: '1'
+        run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/quantum/test_channeling_emission.py
 
       - name: Test installed Ferrite axial MCWF workspace parity
         env:
@@ -358,6 +366,14 @@ jobs:
         run: |
           pixi run --locked -e "$FERRITE_TEST_ENV" test --slow \
             tests/execution/test_dask_history_shards.py::test_installed_ferrite_producer_replays_across_dask_history_workers -n 0
+
+      - name: Test installed Ferrite Chantler dispatch or fallback
+        env:
+          PYRITE_TEST_FERRITE_CHANTLER_SITE: ${{ runner.temp }}/ferrite-site
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+          NUMBA_NUM_THREADS: '1'
+        run: |
+          pixi run --locked -e "$FERRITE_TEST_ENV" test tests/materials/test_ferrite_chantler.py
 
       - name: Test installed Ferrite mixed-elastic rates and hinge moments
         env:

@@ -2,8 +2,10 @@
 //! crates/pyrite-quantum/src/bloch.rs.
 
 mod axial_step;
+mod coherence;
 
 pub use axial_step::AxialStepWorkspace;
+pub use coherence::CoherenceGrid;
 
 use std::cmp::Ordering;
 

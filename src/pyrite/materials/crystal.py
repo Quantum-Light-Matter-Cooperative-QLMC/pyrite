@@ -41,6 +41,7 @@ from ._identity import reduce_indices
 from ._structure_factors import bonding_corrections
 from .atomic import (
     Z_TABLE,
+    _reflection_henke_dispersion,
     atomic_form_factor,
     cromer_mann_f0,
     henke_dispersion,
@@ -702,7 +703,7 @@ def reflection_coupling_tables(
     dispersive = {}
     for el, _R in basis:
         if el not in dispersive and (use_henke or el in _EDGE_PRONE):
-            fp, fpp = henke_dispersion(el, E_host)
+            fp, fpp = _reflection_henke_dispersion(el, E_host, xp)
             dispersive[el] = (xp.asarray(fp), xp.asarray(fpp))
     chi_scale = -R_E_ANG * (HC_EV_ANG / E) ** 2 / (np.pi * info["V_cell"])
     u_scale = 4.0 * np.pi * E2_EV_ANG / info["V_cell"] / M_E_EV

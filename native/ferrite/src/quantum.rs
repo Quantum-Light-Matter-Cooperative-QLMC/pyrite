@@ -1,7 +1,8 @@
-use ferrite_quantum::{hermitian_eigh, hermitian_eigvalsh};
+use ferrite_quantum::{CoherenceGrid, hermitian_eigh, hermitian_eigvalsh};
 use numpy::{
-    Complex64, IntoPyArray, PyArray1, PyArray2, PyReadonlyArray2, PyUntypedArrayMethods,
-    ndarray::Array2,
+    Complex64, Element, IntoPyArray, PyArray1, PyArray2, PyArrayDescrMethods, PyReadonlyArray,
+    PyReadonlyArray1, PyReadonlyArray2, PyReadonlyArray3, PyUntypedArrayMethods,
+    ndarray::{Array2, Dimension},
 };
 use pyo3::{exceptions::PyValueError, prelude::*};
 
@@ -43,6 +44,73 @@ pub(crate) fn quantum_hermitian_eigvalsh<'py>(
         .detach(move || hermitian_eigvalsh(&matrix, n))
         .map_err(PyValueError::new_err)?;
     Ok(values.into_pyarray(py))
+}
+
+fn snapshot<T: Element + Copy, D: Dimension>(
+    name: &str,
+    values: &PyReadonlyArray<'_, T, D>,
+) -> PyResult<Vec<T>> {
+    if !values.is_aligned() || values.dtype().is_native_byteorder() == Some(false) {
+        return Err(PyValueError::new_err(format!(
+            "{name} must be aligned and native-endian"
+        )));
+    }
+    Ok(contiguous(name, values)?.to_vec())
+}
+
+/// Qualification-only planar coherence transfer on owned CPU snapshots.
+#[pyfunction]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn quantum_coherence_transfer<'py>(
+    py: Python<'py>,
+    to_grid: PyReadonlyArray3<'_, Complex64>,
+    from_grid: PyReadonlyArray3<'_, Complex64>,
+    keep: PyReadonlyArray2<'_, u8>,
+    cell_offsets: PyReadonlyArray3<'_, Complex64>,
+    factor: f64,
+    columns: PyReadonlyArray2<'_, usize>,
+    offsets: PyReadonlyArray1<'_, usize>,
+    members: PyReadonlyArray1<'_, usize>,
+) -> PyResult<Bound<'py, PyArray1<Complex64>>> {
+    let [cells, points, states] = to_grid.shape() else {
+        unreachable!("typed array rank")
+    };
+    let shape = [*cells, *points, *states];
+    if from_grid.shape() != [*cells, *states, *points]
+        || keep.shape() != [*cells, *states]
+        || cell_offsets.shape() != [*cells, *points, *points]
+        || columns.shape()[1] != 3
+    {
+        return Err(PyValueError::new_err(
+            "inconsistent coherence grid or column shape",
+        ));
+    }
+
+    let to_grid = snapshot("to_grid", &to_grid)?;
+    let from_grid = snapshot("from_grid", &from_grid)?;
+    let keep = snapshot("keep", &keep)?;
+    if keep.iter().any(|&value| value > 1) {
+        return Err(PyValueError::new_err("keep must contain only zero or one"));
+    }
+    let keep: Vec<bool> = keep.into_iter().map(|value| value == 1).collect();
+    let cell_offsets = snapshot("cell_offsets", &cell_offsets)?;
+    let columns = snapshot("columns", &columns)?;
+    let offsets = snapshot("offsets", &offsets)?;
+    let members = snapshot("members", &members)?;
+    let out = py
+        .detach(move || {
+            let grid = CoherenceGrid {
+                shape,
+                to_grid: &to_grid,
+                from_grid: &from_grid,
+                keep: &keep,
+                cell_offsets: &cell_offsets,
+                factor,
+            };
+            grid.transfer(columns.as_chunks::<3>().0, &offsets, &members)
+        })
+        .map_err(PyValueError::new_err)?;
+    Ok(out.into_pyarray(py))
 }
 
 /// Qualification-only, simulation-local FFT plans, phase, and scratch.

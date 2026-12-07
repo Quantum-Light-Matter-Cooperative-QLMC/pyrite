@@ -55,6 +55,7 @@ from scipy.special import voigt_profile, wofz
 
 from ...materials.attenuation import _resolve_composition, _stack_tau
 from ...materials.crystal import HBAR2_2M_EV_ANG2, HBARC_EV_ANG, M_E_EV
+from . import _emission_coherence as coherence
 from .bloch import _hamiltonian
 from .density import DensityMatrixSolver
 from .dipole import _beta, _denominator, boosted_dipole_pattern, dipole_rate_per_ang, dipole_stokes
@@ -324,10 +325,6 @@ class EmissionLines:
         return out[KIND_LINE], out[KIND_CAPTURE], out[KIND_FREE_FREE]
 
 
-def _gauge(amplitude: Any) -> complex:
-    return complex(amplitude) if amplitude != 0 else 1.0 + 0j
-
-
 def _group_key(item) -> tuple[int, int, bool]:
     """Line-group key: band pair and whether the row is free -> free."""
     return (item["upper"], item["lower"], item["kind"] == KIND_FREE_FREE)
@@ -441,6 +438,26 @@ def emission_lines(
 
     Validation: cr-dipole-rate, cr-line-shape, cr-capture-yield, cr-planar-free-free-block
     """
+    return _emission_lines(
+        solver,
+        include_capture=include_capture,
+        cluster_tol_eV=cluster_tol_eV,
+        final_states=final_states,
+        gamma_step=gamma_step,
+        relative_cut=relative_cut,
+    )
+
+
+def _emission_lines(
+    solver: DensityMatrixSolver,
+    *,
+    include_capture: bool = True,
+    cluster_tol_eV: float | None = None,
+    final_states: str = "bound",
+    gamma_step: float = 1e-4,
+    relative_cut: float = 1e-12,
+    coherence_entries: coherence._CoherenceEntries = coherence._coherence_jump_entries,
+) -> EmissionLines:
     if final_states not in _FINAL_STATES:
         raise ValueError(f"final_states must be one of {_FINAL_STATES}, got {final_states!r}")
     tracked = final_states == "tracked"
@@ -493,27 +510,12 @@ def emission_lines(
     # the barrier across blocks, its capture and free -> free rows share
     # (upper, lower) but must not share coherence-transfer modes, so the
     # bound and capture groups stay those of the default catalog (#1055).
-    by_pair: dict[tuple[int, int, bool], list[int]] = {}
+    by_pair: dict[coherence._LinePair, list[int]] = {}
     for index, item in enumerate(pairs):
         by_pair.setdefault(_group_key(item), []).append(index)
-    generators: dict[tuple[int, int, bool], np.ndarray] = {}
-    for key, indices in by_pair.items():
-        upper, lower, _ = key
-        matrix = np.zeros((len(indices), len(indices)), dtype=complex)
-        blocks = [pairs[j]["block"] for j in indices]
-        for col, j in enumerate(indices):
-            rho = np.zeros((solver.n_cells, size, size), dtype=complex)
-            rho[blocks[col], lower, upper] = 1.0
-            inside, _, _ = solver.jump(rho)
-            matrix[:, col] = inside[blocks, lower, upper]
-            matrix[col, col] += 1j * pairs[j]["delta"] / hbar_v - 0.5 * (
-                loss(blocks[col], upper) + loss(blocks[col], lower)
-            )
-        generators[key] = matrix
-        amps = np.array([_gauge(pairs[j]["amp"]) for j in indices])
-        for col, j in enumerate(indices):
-            gain = np.conj(amps) @ matrix[:, col] * amps[col] / abs(amps[col]) ** 2
-            pairs[j]["hwhm"] = max(-hbar_v * float(gain.real), 0.0)
+    generators = coherence._line_coherence_generators(
+        solver, pairs, by_pair, hbar_v, loss, coherence_entries
+    )
 
     # 3. clusters within a block (shared final, unresolved initial energies)
     order = sorted(
@@ -578,7 +580,7 @@ def emission_lines(
         groups.append(
             LineGroup(
                 lines=np.array(lines),
-                amplitude=np.array([_gauge(rows[line]["amp"]) for line in lines]),
+                amplitude=np.array([coherence._gauge(rows[line]["amp"]) for line in lines]),
                 eigenvalues=mu,
                 right=right,
                 left=np.linalg.inv(right),
