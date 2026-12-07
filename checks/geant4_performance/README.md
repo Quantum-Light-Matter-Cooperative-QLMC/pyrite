@@ -961,6 +961,105 @@ numerical convergence. Admit the resulting explicit table pairs through
 Copy and checksum-verify the complete evidence directory into durable storage;
 a generated remote directory alone does not meet raw-publication acceptance.
 
+## Offline legacy startup pilots (#1661)
+
+The first shard is Si at 300 keV. The remaining shards are W at 300 keV and
+1 MeV. Each shard measures 256 PyRITE or 1,000 Geant4 primaries following a
+64-primary warmup on a separate seed. All outputs carry the accuracy-only
+marker. Smoke ceilings are ten minutes per shard, 4 GiB and one CPU thread on
+CPU, or 8 GiB, two CPU threads and one full CUDA device on GPU. A ceiling
+is an administrative bound. Measure startup and scheduler elapsed time before
+estimating tuning costs.
+
+### Stage outside the allocation
+
+From a clean checkout, select the bundled catalog and run
+`pyrite remote sync --pin`. Stage the matching locked `runtime-cpu` or
+`runtime-nvidia` profile on a compute-visible filesystem. Use the
+[offline remote target workflow](../../docs/reference/cluster-execution.md#offline-environments-for-ssh-remote-targets)
+for packed targets. Retain the SHA-256 of the lock used to stage that runtime,
+the pack or install receipt, and the wheel digest for packed targets. On the
+login host enter the pinned deployment, apply the sync exports, and set
+`PYRITE_PILOT_PYTHON` to the staged interpreter's absolute path,
+`PYRITE_PILOT_ENV` to the profile, and `PYRITE_PILOT_LOCK_SHA256` to the
+recorded lock digest. Preview checks the revision, runtime profile, interpreter
+and lock digest. It also checks the staged inventory digest for Geant4.
+Run preview and `sbatch` from this same shell. The compute job verifies the
+deployment and uses this interpreter directly with no package install or build.
+
+Stage Geant4 separately using the [11.4.2 source and package pins](../full_track_bremslib/GEANT4_BUILD.md).
+Configure the existing `g4bench` CMake target with
+`-DCMAKE_BUILD_TYPE=Release -DPYRITE_PINNED_PILOT=ON` and the staged
+`Geant4_DIR`. Install the resulting `bin/g4bench`, its runtime library closure
+under `lib/`, and the exact `data/EMLOW8.8` and `data/ENSDFSTATE3.0` trees.
+Record `ldd` and resolve dependencies against that closure on the target.
+Create `build.json` with the fields below, using SHA-256 of the actual inputs
+and executable. Generate the manifest inside the staged runtime directory.
+
+```json
+{
+  "version": "11.4.2",
+  "build_type": "Release",
+  "multithreaded": true,
+  "source_sha256": "<g4bench.cc SHA-256>",
+  "cmake_sha256": "<CMakeLists.txt SHA-256>",
+  "binary_sha256": "<bin/g4bench SHA-256>"
+}
+```
+
+```bash
+# From the staged Geant4 runtime root. Include symlink targets in the inventory.
+find -L ./bin ./lib ./data ./build.json -type f -print0 |
+  sort -z | xargs -0 sha256sum > SHA256SUMS
+sha256sum SHA256SUMS
+```
+
+### Review, submit and archive
+
+```bash
+# Run from the pinned deployment. SCRATCH is compute-visible and writable.
+pilot=checks/geant4_performance/benchmark_pilot.py
+"$PYRITE_PILOT_PYTHON" "$pilot" plan pyrite-cpu cpu "$CODE_SHA" "$SCRATCH" > "$SCRATCH/pilot-cpu.json"
+"$PYRITE_PILOT_PYTHON" "$pilot" preview "$SCRATCH/pilot-cpu.json"
+```
+
+For a GPU preview use `pyrite-cuda` with exactly one of `a100-40`,
+`a100-80` or `h200`. For Geant4 use `geant4 cpu`, supply
+`--geant4-sha256sums` when freezing the plan and `--geant4 /absolute/runtime`
+when previewing. Supply the confirmed site account, partition/QOS and node
+constraints before the batch-script path in the printed `sbatch` command.
+The pilot binds individual hardware threads and fails if the actual affinity size, visible GPU count,
+model or HBM differs from the plan. Site constraints must select CPU-only
+or the intended GPU class. Keep the original plan when retrying. Preview
+defaults to shard 0. After shard 0 completes, run `verify PLAN --first` and
+archive the evidence. Then `preview PLAN --all` lists the unfinished shard IDs.
+Preview and execution check the first shard's receipt before allowing later
+shards. Submit at most one active array per plan, with a concurrency cap of one.
+Use `verify PLAN` for the full legacy set.
+
+Retain queue and allocation records, stdout/stderr and the post-run
+`sacct -P -j JOBID --format=JobID,State,ExitCode,ElapsedRaw,AllocNodes,AllocCPUS,AllocTRES,MaxRSS`
+output. Use each top-level array element's elapsed seconds and allocation
+to derive allocated node-hours, allocated CPU-slot-hours and allocated
+GPU-hours separately. Keep application elapsed time, scheduler elapsed time
+and site-reported charged usage separate. CPU-slot-hours count scheduler
+CPUs, which can represent hardware threads. For Perlmutter, record the CPU
+or GPU charge against the corresponding Iris pool. Verify copied artifacts
+with `verify PLAN --evidence /archive/path/to/pilot-shard-directory` before
+scratch purge, adding `--first` for a single completed shard. Archive the
+plan, runtime/build identity and scheduler records alongside the shard data.
+
+Use the first smoke to choose calibration sizes. For CPU calibration,
+record topology, hold the scene and work fixed, and compare one hardware
+thread per core, SMT siblings, one socket versus cross-socket placement,
+and Geant4 MT versus independent shards. For GPU calibration, record device
+class, transfers and pool/device peaks as batch size increases. Cap
+calibration jobs at 5–30 minutes and stop on unexpected binding, memory
+pressure, missing data or an unverifiable receipt. Queue access, profiler
+permission and measured memory/runtime determine which calibration jobs
+are eligible. The new 100 keV/1 MeV/5 MeV requests depend on the accepted
+spectral paths in #1660, #1662 and #1663.
+
 ## Forward spectral inference (#1665)
 
 The sampling unit is an incident primary. Each adapter accumulates its
