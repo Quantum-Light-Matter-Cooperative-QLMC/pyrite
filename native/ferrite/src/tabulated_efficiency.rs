@@ -1,7 +1,4 @@
-//! CPU qualification port of Ferrite 061da137324ce077e2d108e1075ac501777c3e58
-//! (crates/pyrite-detectors/src/tabulated.rs and crates/pyrite-py/src/detectors.rs).
-//! The bindings borrow contiguous inputs and reuse PyRITE's validated curve data.
-
+use ferrite_detectors::tabulated::{tabulated_call, tabulated_covers};
 use numpy::{
     IntoPyArray, PyArrayDyn, PyReadonlyArray1, PyReadonlyArrayDyn, PyUntypedArrayMethods,
     ndarray::ArrayD,
@@ -9,32 +6,6 @@ use numpy::{
 use pyo3::{exceptions::PyValueError, prelude::*};
 
 use crate::arrays::contiguous;
-
-fn interpolate(query: f64, nodes: &[f64], values: &[f64]) -> f64 {
-    if query.is_nan() {
-        return query;
-    }
-    let upper = nodes.partition_point(|&node| node <= query);
-    if upper == 0 {
-        return 0.0;
-    }
-    let lower = upper - 1;
-    if nodes[lower] == query {
-        return values[lower];
-    }
-    if upper == nodes.len() {
-        return 0.0;
-    }
-    let slope = (values[upper] - values[lower]) / (nodes[upper] - nodes[lower]);
-    let mut value = slope * (query - nodes[lower]) + values[lower];
-    if value.is_nan() {
-        value = slope * (query - nodes[upper]) + values[upper];
-        if value.is_nan() && values[lower] == values[upper] {
-            value = values[lower];
-        }
-    }
-    value
-}
 
 fn shaped_array<'py, T: numpy::Element>(
     py: Python<'py>,
@@ -65,7 +36,7 @@ pub(crate) fn detectors_tabulated_call<'py>(
     }
     let result = queries
         .iter()
-        .map(|&query| interpolate(query, nodes, values))
+        .map(|&query| tabulated_call(query, nodes, values))
         .collect();
     shaped_array(py, shape, result)
 }
@@ -82,28 +53,7 @@ pub(crate) fn detectors_tabulated_covers<'py>(
     let queries = contiguous("energy_eV", &energy_e_v)?;
     let result = queries
         .iter()
-        .map(|&query| query >= low && query <= high)
+        .map(|&query| tabulated_covers(query, low, high))
         .collect();
     shaped_array(py, shape, result)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::interpolate;
-
-    #[test]
-    fn curve_bands_and_edges() {
-        let nodes = [1.0, 2.0, 4.0, 8.0];
-        let values: [f64; 4] = [0.1, -0.0, 0.25, 1.0];
-        for (&node, &value) in nodes.iter().zip(values.iter()) {
-            assert_eq!(
-                interpolate(node, &nodes, &values).to_bits(),
-                value.to_bits()
-            );
-        }
-        assert_eq!(interpolate(0.5, &nodes, &values), 0.0);
-        assert_eq!(interpolate(9.0, &nodes, &values), 0.0);
-        assert_eq!(interpolate(3.0, &nodes, &values), 0.125);
-        assert!(interpolate(f64::NAN, &nodes, &values).is_nan());
-    }
 }
