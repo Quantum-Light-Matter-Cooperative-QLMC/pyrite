@@ -208,6 +208,7 @@ fn curfit_interpolating(x: &[f64], y: &[f64]) -> Result<(Vec<f64>, Vec<f64>), Ch
 /// FITPACK `fpbspl`: the `degree + 1` non-zero B-splines at
 /// `t(l) <= x < t(l+1)`, stored in `h[0..=K]`.
 /// The C++ Dierckx collocation recurrence uses the same arithmetic.
+#[allow(clippy::assign_op_pattern, reason = "Keep the FITPACK operand order")]
 fn fpbspl(t: &[f64], x: f64, l: usize, degree: usize, h: &mut [f64]) {
     let mut hh = [0.0; K];
     h[0] = 1.0;
