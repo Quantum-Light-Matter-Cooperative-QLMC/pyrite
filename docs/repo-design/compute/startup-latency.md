@@ -455,3 +455,52 @@ for about 37 s of HIPRTC time in a cold precompiled process. The cold
 whole-case timings overlap and warmed scoring throughput is comparable.
 A populated JIT cache gave the shortest whole-case times. Generic-target
 support needs qualification on a second GPU.
+
+### Bundle the variants a workload uses
+
+The broader gfx1151 workflow collects the native HIPRTC code objects that
+production workloads generate, including transport, scoring, and CuPy helper
+variants. Use a private `CUPY_CACHE_DIR` during capture. Run the profile cases,
+precisions, and math modes you want the bundle to cover with CuPy's disk cache
+enabled. In the same activated ROCm environment, export that cache as a bundle.
+
+```bash
+python -I checks/brem_rocm_aot_1724.py build-bundle \
+  "$CUPY_CACHE_DIR" scratch/rocm-kernel-bundle
+export PYRITE_GPU_KERNEL_BUNDLE="$PWD/scratch/rocm-kernel-bundle"
+```
+
+Use an absolute bundle path when workers may change directories. Each process
+checks the bundle identity and file digests, then lets CuPy look up its
+compiled variants by native cache key. The bundle is read-only. Native local
+cache hits take priority and misses compile into the configured local cache.
+
+The ROCm qualification uses Linux gfx1151 with ROCm 7.14.1 and CuPy 14.2.0. Native
+cache keys include the compiler options, which can contain absolute include
+paths. Reuse the same installed toolchain prefix for the captured keys to
+match. A changed source, specialization, or compiler option can produce a
+new key. Run the capture workloads again to include those variants.
+
+SLURM job 17878 captured 164 objects on gfx1151, including CuPy transport
+and scoring helpers. The bundle occupied 1,031,305 bytes with its manifest
+and 375,719 bytes with each file compressed using gzip at level 9. Each
+comparison used the 64-primary tungsten case with the indicated scoring
+mode and a fresh process. Warm throughput stayed within 0.13% between
+arms of each mode.
+
+| Scoring mode | Cold JIT (s) | Bundle, empty local cache (s) | Warm JIT (s) | Cold kernel cache writes |
+|---|---:|---:|---:|---:|
+| FP64 band | 41.66 | 6.22 | 6.14 | 138 |
+| Automatic spectrum | 47.56 | 6.01 | 6.12 | 142 |
+| Automatic band | 45.08 | 6.15 | 6.03 | 149 |
+
+The bundle avoided every observed cacheable kernel compile on those
+paths. CuPy still spent 0.18–0.22 s compiling its cache-key probes.
+The incompatible bundle took the native JIT path and wrote 138 entries.
+All scored arrays were bitwise equal to the paired cold JIT results.
+
+CUDA uses the same bundle export and opt-in setting with CuPy 14.2.0 on
+Linux. Build the bundle on the intended CUDA stack. Its manifest includes
+the compute capability and the versions reported by the driver, runtime,
+and NVRTC. CuPy reads its cached CUBIN, PTX and LTO payloads through the
+native loader.

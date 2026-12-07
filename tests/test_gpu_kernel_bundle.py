@@ -1,4 +1,4 @@
-"""Admission and fallback for a read-only HIPRTC cache bundle."""
+"""Admission and fallback for a read-only CuPy GPU cache bundle."""
 
 import hashlib
 import json
@@ -7,14 +7,16 @@ from types import SimpleNamespace
 
 import pytest
 
-from pyrite import _rocm_kernel_bundle as bundle
+from pyrite import _gpu_kernel_bundle as bundle
 
 
-@pytest.mark.skipif(sys.platform != "linux", reason="Linux ROCm bundle")
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux GPU bundle")
 @pytest.mark.parametrize("case", ["hit", "cold-entry", "missing", "corrupt", "wrong-runtime"])
-def test_bundle_preserves_native_cache(tmp_path, monkeypatch, case):
-    name = "b" * 40 + ".hsaco"
-    payload = b"\x7fELF compiled code"
+@pytest.mark.parametrize("hip", [True, False])
+def test_bundle_preserves_native_cache(tmp_path, monkeypatch, case, hip):
+    suffix = ".hsaco" if hip else ".cubin"
+    name = "b" * 40 + suffix
+    payload = b"\x7fELF compiled code" if hip else b"wrapped CUDA cache entry"
     native_data = {name: b"local hit"} if case == "hit" else {}
     native = SimpleNamespace(
         load=native_data.get,
@@ -24,14 +26,20 @@ def test_bundle_preserves_native_cache(tmp_path, monkeypatch, case):
     compiler._set_kernel_cache_backend = lambda cache: setattr(
         compiler, "_kernel_cache_backend", cache
     )
-    runtime = SimpleNamespace(runtimeGetVersion=lambda: 71460850, CUDARuntimeError=RuntimeError)
-    xp = SimpleNamespace(
-        __version__="14.2.0", cuda=SimpleNamespace(runtime=runtime, compiler=compiler)
+    runtime = SimpleNamespace(
+        is_hip=hip,
+        runtimeGetVersion=lambda: 71460850 if hip else 13020,
+        driverGetVersion=lambda: 13020,
+        CUDARuntimeError=RuntimeError,
     )
-    props = {"gcnArchName": b"gfx1151"}
-    identity = bundle.bundle_identity(runtime, xp.__version__, props)
+    cuda = SimpleNamespace(
+        runtime=runtime, compiler=compiler, nvrtc=SimpleNamespace(getVersion=lambda: (13, 2))
+    )
+    xp = SimpleNamespace(__version__="14.2.0", cuda=cuda)
+    props = {"gcnArchName": b"gfx1151"} if hip else {"major": 12, "minor": 0}
+    identity = bundle.bundle_identity(xp, props)
     if case == "wrong-runtime":
-        identity["hip_runtime"] -= 1
+        identity["hip_runtime" if hip else "cuda_runtime"] -= 1
     encoded = hashlib.sha1(payload, usedforsecurity=False).hexdigest().encode() + payload
     manifest = {"identity": identity, "entries": {name: hashlib.sha256(encoded).hexdigest()}}
     (tmp_path / "manifest.json").write_text(json.dumps(manifest))
@@ -46,7 +54,7 @@ def test_bundle_preserves_native_cache(tmp_path, monkeypatch, case):
         assert cache.load(name) == payload
     else:
         assert cache.load(name) is None
-    miss = "a" * 40 + ".hsaco"
+    miss = "a" * 40 + suffix
     assert cache.load(miss) is None
     cache.save(miss, b"JIT bytes", "source")
     assert native_data[miss] == b"JIT bytes"

@@ -11,27 +11,35 @@ cd "$SLURM_SUBMIT_DIR"
 runtime=$1
 project=$2
 out=$3
+backend=${5:-rocm}
 mkdir -p "$out"
-. "$runtime/activate.sh"
-. src/pyrite/remote/rocm_wheel_env.sh
-_pyrite_rocm_activate_wheels "$runtime/env"
-export PYRITE_MC_BACKEND=rocm PYRITE_FP64=1 PYRITE_BREM_FP64_FUSED=fp64
+export PYRITE_MC_BACKEND="$backend" PYRITE_FP64=1 PYRITE_BREM_FP64_FUSED=fp64
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-unset PYRITE_BREM_ROCM_AOT PYRITE_ROCM_KERNEL_BUNDLE CUPY_CACHE_IN_MEMORY
+unset PYRITE_BREM_ROCM_AOT PYRITE_ROCM_KERNEL_BUNDLE PYRITE_GPU_KERNEL_BUNDLE CUPY_CACHE_IN_MEMORY
 export CUPY_CACHE_DIR="$out/cache-build" NUMBA_CACHE_DIR="$out/numba"
-runner=("$project/bin/python" -I checks/brem_rocm_aot_1724.py)
+if [[ $backend == cuda ]]; then
+    export PATH="$HOME/.pixi/bin:$PATH"
+    pixi install --locked -e "$runtime"
+    runner=(pixi run --as-is -e "$runtime" python -I checks/brem_rocm_aot_1724.py)
+else
+    . "$runtime/activate.sh"
+    . src/pyrite/remote/rocm_wheel_env.sh
+    _pyrite_rocm_activate_wheels "$runtime/env"
+    runner=("$project/bin/python" -I checks/brem_rocm_aot_1724.py)
+fi
 if [[ ${4:-} == bundle ]]; then
     bundle_sample() {
         local label=$1 arm=$2 cache=$3 bundle=${4:-} fp64_mode=${5:-fp64} mode=${6:-band}
-        CUPY_CACHE_DIR="$out/$cache" PYRITE_ROCM_KERNEL_BUNDLE="$bundle" \
-            PYRITE_BREM_FP64_FUSED="$fp64_mode"             "${runner[@]}" sample "$arm" "$out/$label-$arm" --bundle-matrix --mode "$mode"
+        CUPY_CACHE_DIR="$out/$cache" PYRITE_GPU_KERNEL_BUNDLE="$bundle" \
+            PYRITE_BREM_FP64_FUSED="$fp64_mode" "${runner[@]}" sample "$arm" "$out/$label-$arm" \
+            --bundle-matrix --mode "$mode" --primaries "${PYRITE_BUNDLE_BENCH_PRIMARIES:-64}"
     }
     bundle_sample seed-band capture cache-seed
     bundle_sample seed-spectrum capture cache-seed "" auto spectrum
     bundle_sample seed-auto-band capture cache-seed "" auto
     "${runner[@]}" build-bundle "$out/cache-seed" "$out/bundle"
     mkdir "$out/mismatch"
-    sed 's/"gfx1151"/"gfx1100"/' "$out/bundle/manifest.json" > "$out/mismatch/manifest.json"
+    sed -E 's/"arch": "[^"]+"/"arch": "incompatible"/' "$out/bundle/manifest.json" > "$out/mismatch/manifest.json"
     for rep in 1 2 3; do
         fp64_mode=fp64
         mode=band

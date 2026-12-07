@@ -89,18 +89,13 @@ def build(output):
 def build_bundle(cache, output):
     import cupy as cp
 
-    from pyrite._rocm_kernel_bundle import bundle_identity, read_entry
+    from pyrite._gpu_kernel_bundle import bundle_identity, read_entry
 
     runtime = cp.cuda.runtime
-    if not runtime.is_hip:
-        raise ValueError("building the bundle requires CuPy HIP")
-    identity = bundle_identity(runtime, cp.__version__, runtime.getDeviceProperties(0))
-    if (
-        identity["arch"] != "gfx1151"
-        or identity["hip_runtime"] != 71460850
-        or identity["cupy"] != "14.2.0"
-    ):
-        raise ValueError(f"building the bundle requires the pinned gfx1151 stack: {identity}")
+    identity = bundle_identity(cp, runtime.getDeviceProperties(0))
+    if identity is None:
+        raise ValueError("building the bundle requires a supported CuPy GPU stack")
+    suffixes = {".hsaco"} if runtime.is_hip else {".cubin", ".ltoir"}
     output = output.absolute()
     if output.exists():
         raise FileExistsError(output)
@@ -109,13 +104,13 @@ def build_bundle(cache, output):
         stage = Path(temporary) / "bundle"
         stage.mkdir()
         entries = {}
-        for path in sorted(cache.glob("*.hsaco")):
+        for path in sorted(p for p in cache.iterdir() if p.suffix in suffixes):
             if (contents := read_entry(cache, path.name)) is None:
                 raise ValueError(f"invalid CuPy cache entry: {path}")
             entries[path.name] = hashlib.sha256(contents).hexdigest()
             (stage / path.name).write_bytes(contents)
         if not entries:
-            raise ValueError("the CuPy cache contains no HIP code objects")
+            raise ValueError("the CuPy cache contains no compiled GPU entries")
         manifest = {"identity": identity, "entries": entries}
         (stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         stage.rename(output)
@@ -180,7 +175,7 @@ def sample(args):
     warm = [score_once(fixture, fp64_fused_observe())[1]["seconds"] for _ in range(args.reps)]
     launches = first["audit"][f"{args.mode}_launches"]
     if not launches:
-        raise RuntimeError(f"production FP64 fused band did not launch: {first['audit']}")
+        raise RuntimeError(f"production FP64 fused {args.mode} did not launch: {first['audit']}")
     covered = [event["seconds"] for event in events if event["covered"]]
     if args.arm != "capture" and bool(initial_cache_files) != (args.arm == "warm"):
         raise RuntimeError(f"{args.arm}: unexpected initial CuPy cache size")
@@ -203,7 +198,11 @@ def sample(args):
         "scorer_launches": launches,
         "binary_kernels": sorted(binary_kernels),
         "compile_events": events,
-        "new_cache_entries": sum(path.is_file() for path in cache.glob("*.hsaco")),
+        "new_cache_entries": sum(
+            path.suffix in {".hsaco", ".cubin", ".ltoir"} for path in cache.iterdir()
+        )
+        if cache.is_dir()
+        else 0,
         "brem_mode": os.environ.get("PYRITE_BREM_FP64_FUSED", "auto"),
     }
     args.output.with_suffix(".json").write_text(json.dumps(report, indent=2) + "\n")
@@ -212,7 +211,7 @@ def sample(args):
         if args.arm == "bundle" and report["new_cache_entries"]:
             raise RuntimeError(f"bundle missed {report['new_cache_entries']} cacheable kernels")
         if args.arm in {"cold", "bundle-mismatch"} and not report["new_cache_entries"]:
-            raise RuntimeError(f"{args.arm}: expected native HIPRTC cache writes")
+            raise RuntimeError(f"{args.arm}: expected native compiler cache writes")
     else:
         if bool(covered) != (args.arm in {"cold", "incompatible"}):
             raise RuntimeError(f"{args.arm}: unexpected covered HIPRTC calls {covered}")
@@ -280,10 +279,11 @@ def main():
     )
     run.add_argument("output", type=Path)
     run.add_argument("--bundle-matrix", action="store_true")
+    run.add_argument("--primaries", type=int, default=64)
     run.add_argument("--mode", choices=("band", "spectrum"), default="band")
     run.set_defaults(
         material="tungsten", energy=1000.0, thickness=1e7,
-        tilt=10.0, azimuth=100.0, primaries=64, seed=11, inelastic_model="shell-soft-hard",
+        tilt=10.0, azimuth=100.0, seed=11, inelastic_model="shell-soft-hard",
         band=None, reps=7,
     )  # fmt: skip
     args = parser.parse_args()
