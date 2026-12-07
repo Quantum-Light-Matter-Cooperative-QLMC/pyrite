@@ -64,16 +64,22 @@ class SeltzerBerger:
         self.log_incident = y
 
     def scaled_table_row(self, beam):
-        j = np.searchsorted(self.log_incident, np.log(beam)) - 1
+        log_beam = np.clip(np.log(beam), self.log_incident[0], self.log_incident[-1])
+        j = max(0, np.searchsorted(self.log_incident, log_beam) - 1)
         y0, y1 = self.log_incident[j : j + 2]
-        frac = (np.log(beam) - y0) / (y1 - y0)
+        frac = (log_beam - y0) / (y1 - y0)
         return self.values[j] + frac * (self.values[j + 1] - self.values[j])
 
     def sdcs(self, beam, photon):
         total = beam + MASS_MEV
         inverse_beta_squared = total**2 / (beam * (beam + 2 * MASS_MEV))
         value = np.interp(photon / beam, self.reduced, self.scaled_table_row(beam))
-        return Z**2 * 1e-27 * inverse_beta_squared * value / (photon * 1e6)
+        return np.divide(
+            Z**2 * 1e-27 * inverse_beta_squared * value,
+            photon * 1e6,
+            out=np.zeros_like(value),
+            where=(photon > 0) & (photon <= beam),
+        )
 
 
 def tm(photon, scale):
@@ -122,9 +128,11 @@ def tsai_density(theta, gamma):
 
 def cone_fraction(density, separation, base_edges, theta_to_x, x_to_theta, order):
     """Integrate a 1D angular density over the cone with exact azimuth widths."""
-    tangent = theta_to_x(np.array([abs(separation - HALF_ANGLE_RAD), separation + HALF_ANGLE_RAD]))
+    near = abs(separation - HALF_ANGLE_RAD)
+    far = min(separation + HALF_ANGLE_RAD, 2 * np.pi - separation - HALF_ANGLE_RAD)
+    tangent = theta_to_x(np.array([near, far]))
     lo = 0.0 if separation < HALF_ANGLE_RAD else tangent[0]
-    hi = tangent[1]
+    hi = theta_to_x(np.pi) if separation + HALF_ANGLE_RAD > np.pi else tangent[1]
     edges = np.unique(np.r_[lo, hi, tangent, base_edges[(base_edges > lo) & (base_edges < hi)]])
     x, weight = nodes(edges, order, smooth_ends=True)
     theta = x_to_theta(x)
@@ -248,7 +256,7 @@ def point_values(staged, sb, beam, bands, plasma_mev):
     py_sdcs = evaluate_bremslib(staged, bremslib_segment_state(staged, incident[:1]), k * 1e6)[0]
     py_state = bremslib_segment_state(staged, incident, np.cos(angle))
     py_ddcs = evaluate_bremslib(staged, py_state, k * 1e6)
-    g4_sdcs = np.where(k <= beam, sb.sdcs(beam, k), 0)
+    g4_sdcs = sb.sdcs(beam, k)
     gamma = 1 + beam / MASS_MEV
     theta, weight = nodes(staged.theta_rad, 12)
     full_state = bremslib_segment_state(

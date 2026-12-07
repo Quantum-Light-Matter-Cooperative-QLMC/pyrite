@@ -8,8 +8,8 @@ Changing only Geant4's angular sampler from Modified Tsai to 2BS brings that
 ratio to **0.66–1.12**. The angular law dominates the fixed-state discrepancy
 at this separation.
 
-The archived transported yields differed by 1.36–1.70 at 30 MeV in the 15°
-cone. The original tracks and reductions are unavailable. The fixed-state
+The [archived transported yields](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/821)
+differed by 1.36–1.70 at 30 MeV in the 15° cone. The original tracks and reductions are unavailable. The fixed-state
 result identifies a source of the discrepancy, but its contribution to that
 particular ratio remains unresolved. At 30 MeV the fixed-state ratio drops
 below unity when the electron points into the cone. The transported result
@@ -156,8 +156,69 @@ The evidence includes survival with each engine's pair coefficient set
 to zero. This compares uncollided survival of the same rays. The archived
 track and emission distributions would be needed to weight it by scene.
 
-## Ledger review
+## Paired estimator on the same PyRITE track law
 
+The estimator audit uses the same W box, FP64 CPU lockstep transport,
+unstraggled midpoint energy loss, exact radiative moments, the native
+W ELSEPA and catalog SBETHE tables, and 10 keV cutoffs for the electron
+and hard photons. At each beam energy it compares the same primary
+histories within each of three numerical caps. The caps are uncapped,
+the uncapped 95th percentile of fractional continuous energy loss per
+row, and half that percentile. The primary stream seed is 103921.
+The paired errors use the primary-level differences within each rung,
+including histories with zero emissions. Matching seed across caps
+does not imply matching histories after splitting changes event order.
+
+The measured hard-photon moments are $sum 1$, $sum k$, $sum k^2$,
+$sumcos	heta_b$ and $sumcos^2	heta_b$, where $	heta_b$ is photon
+angle to the incident beam. Energy moments use MeV and MeV² per
+primary. The cosine moments are weighted by photon count, also per
+primary. The native events supply their pre-debit electron endpoint
+and sampled $k$. The angular moments integrate the conditional
+BremsLib angle for each event, so the comparison adds no second layer
+of photon-direction sampling noise. The continuous side integrates
+the same moments with the hard part of the midpoint DCS. For an
+electron making angle $alpha$ to the beam and a photon making angle
+$	heta$ to that electron, the azimuth-averaged beam moment is
+$cosalphacos	heta$. Its square averages to
+$cos^2alphacos^2	heta+sin^2alphasin^2	heta/2$.
+
+The transport draws a distance using the row-start hard hazard and
+samples the mark at the pre-debit endpoint. To isolate this
+finite-step difference, the audit additionally integrates two scores
+along the same stored flight, using a linear interpolation between
+its electron energy endpoints. One holds the count hazard at the
+start while updating the mark distribution along the flight. The
+other updates both. Their difference estimates the effect of freezing
+the hazard, and the latter minus midpoint estimates the midpoint
+quadrature effect for the recorded flight. The separate event
+comparison includes statistical error from actual sampled photons.
+
+| Beam | Primaries per cap | Rows, uncapped → tight | Hard events across caps | Largest paired deviation | Frozen-hazard difference, uncapped → tight |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 3 MeV | 256 | 2,136,539 → 2,637,614 | 93–100 | 2.07 SE | 2.72 → 1.66 ppm |
+| 30 MeV | 384 | 1,863,497 → 2,388,846 | 116–123 | 1.36 SE | 0.235 → 0.132 ppm |
+| 100 MeV | 256 | 1,234,350 → 1,585,372 | 77–102 | 1.96 SE | 0.0289 → 0.0150 ppm |
+
+The deviations are the largest absolute paired event-minus-midpoint
+residual across the five moments and three caps at each energy. For
+example, at uncapped 30 MeV the event and midpoint photon counts per
+primary are 0.30990 and 0.28306. Their paired difference is
+$0.02683\pm0.02933$ SE. Energy-square paired errors are 32–50% of
+the corresponding continuous moment across the runs, so this sample
+does not establish precise second-moment parity or rare-cone parity.
+The frozen-hazard column gives the largest difference relative to the
+varying-hazard flight integral over the five moments. It decreases at
+both refinements. The varying-hazard estimate changes by less than
+0.00021 ppm relative to the midpoint in each comparison at the fine
+lookup resolution. Those flight differences are model estimates. The
+full moment sensitivity to joint refinement (8 → 16 photon quadrature
+points per panel, 2 → 4 path points, and roughly 2,049 → 4,097 incident
+energy nodes) is at most 3.19 ppm, which sets the numerical scale for
+the smaller differences. These samples give no evidence of a
+finite-step effect on the scale of the historical cone discrepancy.
+
+## Ledger review
 
 The existing source-to-code records cover the four claims reached by these
 measurements. The [angular model](bremslib-angular-model.md) derives the
@@ -188,13 +249,17 @@ pixi run --locked python checks/fixed_w_brem/reduce_native.py \
 
 For native sampling, stage the [pinned Geant4 11.4.2 conda build](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/blob/6656730a6/checks/full_track_bremslib/geant4-conda-explicit.txt),
 deploy the probe through `pyrite remote sync --pin`, and submit
-`checks/fixed_w_brem/native.sbatch` with the deployment exports, Geant4
-prefix and a new output directory. Job 17915 compiled but failed its
+`checks/fixed_w_brem/native.sbatch` with the deployment exports, `G4_PREFIX` and a new `OUTPUT` directory. Job 17915 compiled but failed its
 library-hash step before measurement. Job 17916 reran with the correct
-11.4.2 library name. Evidence under `checks/fixed_w_brem/reference/`
+11.4.2 library name. The estimator jobs 17924, 17925 and 17926 used the
+same pinned deployment workflow with `checks/fixed_w_brem/estimator.sbatch`,
+a new `OUTPUT`, and `BEAM_KEV` and `HISTORIES` from the table above. Jobs
+17925 and 17926 used the lab's shared CPU partition. Evidence under `checks/fixed_w_brem/reference/`
 includes the native counts, source and attenuation reductions, build and
-run records, checksums for data files opened by Geant4, and the evidence
-manifest.
+run records, checksums for data files opened by Geant4, and the evidence manifest.
+The estimator NPZs contain the contributions per primary and method for
+every cap, including zeros. The JSON reductions provide moment names,
+table identities, paired means and standard errors.
 
 For [#1040](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1040),
 apply each source law to the same electron states and compare that with

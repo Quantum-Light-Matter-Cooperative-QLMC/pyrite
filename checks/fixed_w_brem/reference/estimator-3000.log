@@ -1,0 +1,5 @@
+source_revision=ffe709aa456010c50332f33fe8515baccfe5f73b
+slurm_job=17924
+beam_keV=3000.0 cap=0.0 rows=2136539
+beam_keV=3000.0 cap=5.294541335878344e-05 rows=2375616
+beam_keV=3000.0 cap=2.647270667939172e-05 rows=2637614

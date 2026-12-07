@@ -6,7 +6,15 @@ import json
 from pathlib import Path
 
 import numpy as np
-from compare import ATOMS_ANG3, MASS_MEV, TUNGSTEN, tsai_cdf, two_bs_cdf
+from compare import (
+    ATOMS_ANG3,
+    BEAMS_MEV,
+    MASS_MEV,
+    POINT_ANGLES_DEG,
+    TUNGSTEN,
+    tsai_cdf,
+    two_bs_cdf,
+)
 
 from pyrite.materials.attenuation import linear_attenuation_inv_mm
 from pyrite.materials.photon_cross_sections import (
@@ -129,7 +137,22 @@ def reduce(native_path, source_path):
     with native_path.open() as stream:
         for kind, *row in csv.reader(stream):
             by_kind[kind].append(row)
-    if by_kind["PIN"][0][:4] != ["1142", "eBremSB", "ModifiedTsai", "0"]:
+    bands = {(str(beam), str(band)) for beam in BEAMS_MEV for band in range(6)}
+    sb_keys = [tuple(row[:2]) for row in by_kind["SB"]]
+    if len(sb_keys) != len(bands) or set(sb_keys) != bands:
+        raise ValueError("missing or duplicate native Seltzer-Berger bands")
+    cdf_keys = {tuple(row[:4]) for row in by_kind["CDF"]}
+    cdf_size = 2 * len(bands) * (len(POINT_ANGLES_DEG) - 1)
+    if len(by_kind["CDF"]) != cdf_size or len(cdf_keys) != cdf_size:
+        raise ValueError("missing or duplicate native angular CDF points")
+    if len(by_kind["MU"]) != 17:
+        raise ValueError("incomplete native attenuation grid")
+    if len(by_kind["PIN"]) != 1 or by_kind["PIN"][0][:4] != [
+        "1142",
+        "eBremSB",
+        "ModifiedTsai",
+        "0",
+    ]:
         raise ValueError("unexpected native Geant4 emission configuration")
     source = json.loads(source_path.read_text())
     sb = []
