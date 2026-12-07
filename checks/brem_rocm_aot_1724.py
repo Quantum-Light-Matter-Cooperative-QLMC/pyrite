@@ -108,7 +108,7 @@ def sample(args):
     initial_cache_files = sum(path.is_file() for path in cache.rglob("*"))
     start = perf_counter()
     with first_use_events() as (events, binary_kernels):
-        fixture = prepare(args)
+        fixture = prepare(args, revision=os.environ["CODE_SHA"])
         score_start = len(events)
         values, first = score_once(fixture, fp64_fused_observe())
         case_seconds = perf_counter() - start

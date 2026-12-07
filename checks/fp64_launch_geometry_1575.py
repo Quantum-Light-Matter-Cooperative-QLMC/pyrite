@@ -32,7 +32,7 @@ HERE = Path(__file__).parent
 REFERENCE = dict(row_tile=65536, threads=128, node_split=1, band_chunks=1, reciprocal=False)
 
 
-def prepare(args):
+def prepare(args, *, revision=None):
     from pyrite._backend import REAL, _to_cpu, xp
     from pyrite.campaign.profiles import case_content_key
     from pyrite.energy_grid.bandwidth_check import build_case
@@ -96,7 +96,7 @@ def prepare(args):
         "energy_eV": grid,
         "weights": weights,
         "metadata": {
-            "revision": current_revision(),
+            "revision": revision or current_revision(),
             "case_key": case_content_key(case),
             "settings": {k: v for k, v in vars(args).items() if k != "output"},
             "rows": int(segments["L_ang"].size),
