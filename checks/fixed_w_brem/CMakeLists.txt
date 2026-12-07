@@ -1,0 +1,6 @@
+cmake_minimum_required(VERSION 3.16)
+project(fixed_w_brem CXX)
+find_package(Geant4 11.4.2 EXACT REQUIRED multithreaded)
+add_executable(fixed_w_brem fixed_w_brem.cc)
+target_compile_features(fixed_w_brem PRIVATE cxx_std_17)
+target_link_libraries(fixed_w_brem PRIVATE ${Geant4_LIBRARIES})
