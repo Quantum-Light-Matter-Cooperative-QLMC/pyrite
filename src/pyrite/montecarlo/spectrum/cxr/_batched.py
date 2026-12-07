@@ -48,12 +48,7 @@ from ._kernels import (
     _sincsq_lineshape,
 )
 from ._line_amplitude import _cxr_amp_sq_total_core
-from ._line_interp import (
-    _ferrite_fused_bracket,
-    _ferrite_line_bracket,
-    _gather_line_tables,
-    _line_bracket,
-)
+from ._line_interp import _ferrite_brackets, _gather_line_tables, _line_bracket
 from ._node_window import accumulate_sincsq_windowed
 from ._per_hkl import (
     _flat_energy_keep,
@@ -497,10 +492,7 @@ def _batched_block(st, bt, sb, *, pack_incoherent=False):
     # so bracket ONCE (_interp_index) and gather per table -- kills the
     # fourfold-redundant searchsorted/clip.
     native = load_cxr_cpu() if _numpy_backend() else None
-    native_fused = _ferrite_fused_bracket(native, st, bt, pack_incoherent)
-    native_bracket = (
-        _ferrite_line_bracket(native, st, bt, pack_incoherent) if native_fused is None else None
-    )
+    native_bracket, native_fused = _ferrite_brackets(native, st, bt, pack_incoherent)
     k_mag, E_res, keep, _ix, _fr, _log_fr, _blw, _abv = _line_bracket(
         omega_res,
         delta,

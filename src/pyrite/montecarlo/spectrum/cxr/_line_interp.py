@@ -31,15 +31,15 @@ def _ferrite_line_bracket(native, st, bt, pack_incoherent):
     return bracket
 
 
-def _ferrite_fused_bracket(native, st, bt, pack_incoherent):
-    """Select the fused arm with the serial per-query log denominators."""
+def _ferrite_brackets(native, st, bt, pack_incoherent):
+    """Choose the separate or fused Ferrite bracket for this scoring route."""
     if (
         native is None
         or not pack_incoherent
         or env_value("PYRITE_FERRITE_CXR_FUSED_KINEMATICS") != "1"
         or not _pair_mask.eligible(st, bt, None)
     ):
-        return None
+        return _ferrite_line_bracket(native, st, bt, pack_incoherent), None
     if env_value("PYRITE_FERRITE_CXR_SPANS") == "1":
         raise RuntimeError(
             "PYRITE_FERRITE_CXR_FUSED_KINEMATICS=1 cannot be combined with "
@@ -50,7 +50,7 @@ def _ferrite_fused_bracket(native, st, bt, pack_incoherent):
         raise RuntimeError(
             "PYRITE_FERRITE_CXR_FUSED_KINEMATICS=1 requires a Ferrite wheel with fused kinematics."
         )
-    return bracket
+    return None, bracket
 
 
 def _line_bracket(
