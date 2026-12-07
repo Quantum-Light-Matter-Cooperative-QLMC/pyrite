@@ -63,14 +63,16 @@ class SeltzerBerger:
         self.reduced = x
         self.log_incident = y
 
-    def sdcs(self, beam, photon):
-        total = beam + MASS_MEV
-        inverse_beta_squared = total**2 / (beam * (beam + 2 * MASS_MEV))
+    def scaled_table_row(self, beam):
         j = np.searchsorted(self.log_incident, np.log(beam)) - 1
         y0, y1 = self.log_incident[j : j + 2]
         frac = (np.log(beam) - y0) / (y1 - y0)
-        chi = self.values[j] + frac * (self.values[j + 1] - self.values[j])
-        value = np.interp(photon / beam, self.reduced, chi)
+        return self.values[j] + frac * (self.values[j + 1] - self.values[j])
+
+    def sdcs(self, beam, photon):
+        total = beam + MASS_MEV
+        inverse_beta_squared = total**2 / (beam * (beam + 2 * MASS_MEV))
+        value = np.interp(photon / beam, self.reduced, self.scaled_table_row(beam))
         return Z**2 * 1e-27 * inverse_beta_squared * value / (photon * 1e6)
 
 
@@ -152,8 +154,8 @@ def tsai_cones(gamma, separations, order):
     )
 
 
-def two_bs_cones(beam, photon, separations, order):
-    """Integrate the G4 2BS rejection algorithm with the SB energy model fixed."""
+def _two_bs_law(beam, photon, order):
+    """Return the normalized Geant4 2BS law in log(1+y)."""
     total = beam + MASS_MEV
     gamma = total / MASS_MEV
     beta = np.sqrt(1 - gamma**-2)
@@ -185,12 +187,25 @@ def two_bs_cones(beam, photon, separations, order):
     def to_theta(x):
         return 2 * np.arcsin(np.sqrt(np.expm1(x) / ymax))
 
+    return density, norm, edges, to_x, to_theta
+
+
+def two_bs_cones(beam, photon, separations, order):
+    """Integrate the G4 2BS law with the SB energy model fixed."""
+    density, norm, edges, to_x, to_theta = _two_bs_law(beam, photon, order)
     return np.array(
         [
             cone_fraction(density, angle, edges, to_x, to_theta, order) / norm
             for angle in separations
         ]
     )
+
+
+def two_bs_cdf(beam, photon, theta, order=32):
+    density, norm, edges, to_x, _ = _two_bs_law(beam, np.array([photon]), order)
+    limit = to_x(theta)
+    x, w = nodes(np.r_[edges[edges < limit], limit], order)
+    return float(np.sum(density(x) * w) / norm.item())
 
 
 def integrate_band(staged, sb, beam, band, order, separations, fractions, plasma_mev):
@@ -285,7 +300,15 @@ def compare(path):
     for beam in BEAMS_MEV:
         gamma = 1 + beam / MASS_MEV
         bands = np.geomspace(0.01, beam, 7)
+        chi = sb.scaled_table_row(beam)
+        majorant_ratios = {}
+        for cutoff_keV in (1, 10):
+            reduced = cutoff_keV / (beam * 1000)
+            at_cutoff = np.interp(reduced, sb.reduced, chi)
+            maximum = max(at_cutoff, np.max(chi[sb.reduced >= reduced]))
+            majorant_ratios[cutoff_keV] = float(maximum / (1.02 * 1.2 * at_cutoff))
         output["beams"][beam] = {
+            "geant4_rejection_max_to_majorant": majorant_ratios,
             "pointwise": point_values(staged, sb, beam, bands, plasma_mev),
             "orders": {},
         }
