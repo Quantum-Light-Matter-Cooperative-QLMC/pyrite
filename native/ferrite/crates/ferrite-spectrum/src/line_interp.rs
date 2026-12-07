@@ -1,0 +1,187 @@
+//! CXR line-table interpolation adapted from Ferrite's
+//! `crates/pyrite-spectrum/src/line_interp.rs` at
+//! 56dc57a7607bb6fc78db136081ed79a12fab8113.
+//!
+//! Keep the qualified PyRITE arithmetic and serial traversal order. The
+//! precomputed log spans are used only by the opt-in spans binding.
+
+pub struct Bracket {
+    pub idx: Vec<i64>,
+    pub frac: Vec<f64>,
+    pub log_frac: Vec<f64>,
+    pub below: Vec<bool>,
+    pub above: Vec<bool>,
+}
+
+pub struct BracketView<'a> {
+    pub idx: &'a [i64],
+    pub frac: &'a [f64],
+    pub log_frac: &'a [f64],
+    pub below: &'a [bool],
+    pub above: &'a [bool],
+}
+
+/// Bracket energies on a finite, positive, nondecreasing grid.
+pub fn line_bracket<const PRECOMPUTE: bool>(
+    x: &[f64],
+    grid: &[f64],
+) -> Result<Bracket, &'static str> {
+    if grid.len() < 2 {
+        return Err("grid must hold at least two nodes");
+    }
+    let log_span = if PRECOMPUTE && !x.is_empty() {
+        grid.windows(2)
+            .map(|ends| ((ends[1] - ends[0]) / ends[0]).ln_1p())
+            .collect::<Vec<_>>()
+    } else {
+        Vec::new()
+    };
+
+    let (mut idx, mut frac, mut log_frac, mut below, mut above) = (
+        Vec::with_capacity(x.len()),
+        Vec::with_capacity(x.len()),
+        Vec::with_capacity(x.len()),
+        Vec::with_capacity(x.len()),
+        Vec::with_capacity(x.len()),
+    );
+    let last = grid.len() - 1;
+    for &e in x {
+        // NumPy's left lower bound sorts NaN queries after finite nodes.
+        let hi = if e.is_nan() {
+            last
+        } else {
+            grid.partition_point(|&v| v < e).clamp(1, last)
+        };
+        let x0 = grid[hi - 1];
+        let x1 = grid[hi];
+        let width = x1 - x0;
+        idx.push(hi as i64);
+        frac.push((e - x0) / width);
+        let bounded = if e.is_nan() { e } else { e.max(x0).min(x1) };
+        let log_width = if PRECOMPUTE {
+            log_span[hi - 1]
+        } else {
+            (width / x0).ln_1p()
+        };
+        log_frac.push(((bounded - x0) / x0).ln_1p() / log_width);
+        below.push(e <= grid[0]);
+        above.push(e >= grid[last]);
+    }
+    Ok(Bracket {
+        idx,
+        frac,
+        log_frac,
+        below,
+        above,
+    })
+}
+
+#[inline]
+fn blend(table: &[f64], hi: usize, fraction: f64, below: bool, above: bool) -> f64 {
+    if above {
+        table[table.len() - 1]
+    } else if below {
+        table[0]
+    } else {
+        let f0 = table[hi - 1];
+        f0 + fraction * (table[hi] - f0)
+    }
+}
+
+/// Gather four coupling arrays and the sum of the elemental attenuations.
+/// Flattened bracket arrays use row-major order. Each scoring row shares
+/// the same mapping from columns to coupling table rows.
+pub fn line_gather(
+    bracket: BracketView<'_>,
+    couplings: [&[f64]; 4],
+    log_mu: &[f64],
+    table_row: &[i32],
+    n_tab: usize,
+) -> Result<[Vec<f64>; 5], &'static str> {
+    if n_tab < 2
+        || !couplings[0].len().is_multiple_of(n_tab)
+        || couplings
+            .iter()
+            .any(|table| table.len() != couplings[0].len())
+        || !log_mu.len().is_multiple_of(n_tab)
+    {
+        return Err("incompatible coupling or log_mu table shape");
+    }
+    let n_rows = couplings[0].len() / n_tab;
+    if (!bracket.idx.is_empty()
+        && (table_row.is_empty() || !bracket.idx.len().is_multiple_of(table_row.len())))
+        || table_row
+            .iter()
+            .any(|&row| row < 0 || row as usize >= n_rows)
+    {
+        return Err("table_row must name one valid table row per column");
+    }
+    if [
+        bracket.frac.len(),
+        bracket.log_frac.len(),
+        bracket.below.len(),
+        bracket.above.len(),
+    ]
+    .into_iter()
+    .any(|len| len != bracket.idx.len())
+    {
+        return Err("all bracket arrays must have the same shape as idx");
+    }
+    if bracket.idx.iter().any(|&hi| hi < 1 || hi as usize >= n_tab) {
+        return Err("a bracket index falls outside [1, n_tab - 1]");
+    }
+
+    let mut values: [Vec<f64>; 4] = std::array::from_fn(|_| Vec::with_capacity(bracket.idx.len()));
+    let mut mu = Vec::with_capacity(bracket.idx.len());
+    for (i, &hi) in bracket.idx.iter().enumerate() {
+        let base = table_row[i % table_row.len()] as usize * n_tab;
+        let hi = hi as usize;
+        for (out, table) in values.iter_mut().zip(couplings) {
+            out.push(blend(
+                &table[base..base + n_tab],
+                hi,
+                bracket.frac[i],
+                bracket.below[i],
+                bracket.above[i],
+            ));
+        }
+        let mut attenuation = 0.0;
+        for table in log_mu.chunks_exact(n_tab) {
+            attenuation += blend(
+                table,
+                hi,
+                bracket.log_frac[i],
+                bracket.below[i],
+                bracket.above[i],
+            )
+            .exp();
+        }
+        mu.push(attenuation);
+    }
+    let [chi_re, chi_im, u_re, u_im] = values;
+    Ok([chi_re, chi_im, u_re, u_im, mu])
+}
+
+#[cfg(test)]
+mod tests {
+    use super::blend;
+
+    #[test]
+    fn blend_uses_table_endpoints_for_out_of_range_queries() {
+        let table = [-0.0_f64, 4.0, 8.0];
+
+        assert_eq!(
+            blend(&table, 1, f64::NEG_INFINITY, true, false).to_bits(),
+            table[0].to_bits()
+        );
+        assert_eq!(blend(&table, 2, f64::INFINITY, false, true), table[2]);
+    }
+
+    #[test]
+    fn blend_interpolates_the_selected_interval() {
+        let table = [1.0, 4.0, 8.0];
+
+        assert_eq!(blend(&table, 2, 0.25, false, false), 5.0);
+        assert!(blend(&table, 2, f64::NAN, false, false).is_nan());
+    }
+}

@@ -222,6 +222,10 @@ name = "ferrite-rng"
 version = "0.1.0"
 
 [[package]]
+name = "ferrite-spectrum"
+version = "0.1.0"
+
+[[package]]
 name = "ferrite-transport"
 version = "0.1.0"
 dependencies = [
@@ -697,6 +701,7 @@ dependencies = [
  "ferrite-materials",
  "ferrite-quantum",
  "ferrite-rng",
+ "ferrite-spectrum",
  "ferrite-transport",
  "numpy",
  "pyo3",
