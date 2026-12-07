@@ -402,3 +402,56 @@ PSS snapshots. Use warmed, repeated representative cases and concurrent
 process-tree memory sampling before changing admission policy. Interpreter JIT
 and Numba compilation are independent; benchmark the former only when the
 interpreter reports JIT availability and verify the state inside each worker.
+
+## Precompiled ROCm BremsLib pilot (#1724)
+
+The pilot covers the reciprocal FP64 fused BremsLib scorer on Linux
+`gfx1151`, with the ROCm 7.14.1 and CuPy 14.2.0 stack from
+`runtime-amd-gfx1151`. From that activated environment and a checkout
+matching the installed PyRITE source, build an artifact in a new directory.
+
+```bash
+python -I checks/brem_rocm_aot_1724.py build scratch/bremslib-gfx1151
+export PYRITE_BREM_ROCM_AOT="$PWD/scratch/bremslib-gfx1151"
+```
+
+The build works with GPU access disabled. It compiles the production source
+with the reciprocal define, C++17, and CuPy's ROCm flush-to-zero flag, and
+writes the complete HIPRTC code object. The manifest records the compiler
+and runtime versions, target, source and binary digests, flags, and exports.
+Two independent builds produced byte-identical artifacts. The installed
+ELF and manifest total 34,423 bytes, or 12,390 bytes with each file compressed
+using gzip at level 9.
+
+On a compatible device, the scorer loads the reciprocal FP64 spectrum, band,
+and share-pair entry points from the artifact. Helper kernels and other
+variants use the managed JIT cache. An absent, incompatible, or unloadable
+artifact also uses JIT. Start a new process to use a rebuilt artifact.
+
+SLURM job 17871 at `3803cac66f65` ran three fresh processes per arm on
+a Radeon 8060S. Each process transported the same 64 primaries through
+1 mm of tungsten at 1 MeV (seed 11, 1,066,291 segment rows), then evaluated
+the production band scorer. The harness primed Numba before timing and used
+a separate empty CuPy cache for each cold and precompiled sample. Each warm
+process reused its paired cold JIT cache. Warm throughput comes from seven
+additional band evaluations per process.
+
+| Arm | Covered HIPRTC calls per case | Covered HIPRTC median (s) | First band median (s) | Whole-case median and range (s) | Warm primaries/s, median |
+|---|---:|---:|---:|---:|---:|
+| Empty-cache JIT | 1 | 0.289 | 3.365 | 44.79 (44.48–46.13) | 45.62 |
+| Precompiled, empty cache | 0 | 0 | 3.378 | 43.41 (42.95–46.56) | 45.63 |
+| Warm-cache JIT | 0 | 0 | 1.440 | 6.16 (6.12–6.16) | 45.65 |
+
+All three precompiled samples took the binary path from an empty cache and
+made zero covered HIPRTC calls. A manifest naming an incompatible target
+exercised the existing JIT path and recorded one covered call (0.303 s).
+All output arrays matched their cold JIT peers bit-for-bit, including
+fallback, and passed the existing FP64 pointwise tolerance
+(`rtol=2e-12`, `atol=0`).
+
+Keep the qualified variant opt-in and stop at `gfx1151`. It saves about
+0.29 s of covered compilation in this case. Other kernels still account
+for about 37 s of HIPRTC time in a cold precompiled process. The cold
+whole-case timings overlap and warmed scoring throughput is comparable.
+A populated JIT cache gave the shortest whole-case times. Generic-target
+support needs qualification on a second GPU.
