@@ -1,31 +1,12 @@
 """CUDA transport kernel: one thread owns one electron, start to finish.
 
-A direct port of
-:func:`pyrite.montecarlo.transport._transport_core_ungrooved_perelectron`: one
-algorithm, with the same draw order, branch structure and output addressing, so
-the port is checkable against a CPU run.
-
-Lockstep stream order cannot be reproduced by independent threads, so draws
-are addressed by ``(stream key, draw index)`` through a SplitMix64 counter hash:
-integer-only, identical on host and device, and independent of launch
-geometry, batch size and capacity replays. Results downstream of a
-transcendental are not bit-for-bit with the host (CUDA ``log``/``exp``/...
-differ from libm by a few ulp, and transport amplifies them); the claims are
-identical RNG streams, control flow and addressing, few-ulp single-step
-agreement and statistical agreement. See
-``docs/repo-design/compute/gpu-transport-rawkernel.md``.
-
-Grooved transport and the lockstep core's exact stream stay on the CPU.
-
-The files split only for readability: ``_jit_device.py`` (constants and
-helpers), ``_jit_shell_device.py`` (shell mode), this file (the exact kernel
-template), ``_jit_kernel_variants.py`` (its per-configuration compiles, #827),
-``_jit_lut_kernel.py`` (LUT kernel) and ``_jit_launch.py`` (host launchers).
+Each thread uses counter-addressed SplitMix64 streams as on the CPU.
+See ``docs/repo-design/compute/transport-jit-kernel-walkthrough.md`` for the
+kernel modes, branch order, and launch contract.
 
 Validation: energy-controlled-propagation
 Validation: energy-loss-straggling
 Validation: transport-midpoint-stopping
-
 Validation: sbethe-corrected-stopping
 Validation: shell-secondary-transport
 Validation: shell-soft-hard-transport
@@ -35,6 +16,7 @@ import cupy as xp
 import numpy as np
 
 from .._cupy_jit import jit, kernel_parameter
+from ._jit_cone_split import _append_cone_copy, _cone_event_key, _cone_split_event, _inside_cone
 from ._jit_device import (
     F64_EPS,
     F64_HALF,
@@ -138,6 +120,8 @@ from .events import (
 )
 
 F64_EV_PER_KEV = np.float64(1e3)
+# The CUDA continuation ABI reserves 6 for a suspended history.
+I8_CONE_KILLED = np.int8(7)
 
 
 # Switch globals bound to the `*_arg` parameters; see `_jit_kernel_variants`.
@@ -151,6 +135,7 @@ sec_on = kernel_parameter("sec_on_arg", np.int32)
 rad_on = kernel_parameter("rad_on_arg", np.int32)
 cont_on = kernel_parameter("cont_on_arg", np.int32)
 mixed_on = kernel_parameter("mixed_on_arg", np.int32)
+cone_on = I32_ZERO  # Only specialized kernels can launch the split queue.
 # Precision globals (#838): identity casts here, rebound by `_jit_precision`.
 table_real = math_real = np.float64
 
@@ -178,35 +163,13 @@ def _transport_kernel(
     cont_on_arg, cont_slots, cont_i32, cont_u64, cont_f64,
     mixed_on_arg, mix_c2, mix_limit, mix_hf, mix_t1_lo, mix_t1_hi, mix_t2_lo, mix_t2_cross,
     mix_t2_hi, mix_state,
+    sp_cap, sp_policy, sp_count, sp_killed, sp_rows, sp_lineage,
 ):  # fmt: skip
     """One electron per thread, run to completion or to a continuation yield.
 
-    ``pos``, ``dirs``, ``seg_dir`` and ``seg_mid`` are flattened C-order; the
-    per-layer element tables are ``(n_layers, max_el)`` flattened the same way,
-    with live lengths in ``L_nel``. Control flow uses only ``while`` with an
-    explicit ``running`` flag so nothing depends on ``break``/``continue``
-    support in the transpiler.
-
-    ``inelastic_on`` selects the shell soft/hard mode of the CPU core: SBETHE
-    tables are the soft tables, a hard optical depth on ``il_keys`` schedules
-    hard events, and the two-moment soft sampler replaces Urban's. ``il_*``
-    (rows of ``il_width`` nodes, ``il_max_ch`` channels per layer) and the two
-    hard row columns are read only then.
-
-    ``rad_on`` selects the coupled radiative mode of the CPU core: soft
-    BremsLib loss joins the stopping (added as its mean to a straggled loss),
-    and a radiative optical depth on ``rad_keys`` schedules hard photons that
-    debit energy without deflection. ``rad_*`` (``_jit_radiative_device``) and
-    the two photon row columns are read only then.
-
-    ``mixed_on`` selects mixed elastic transport (#894, :mod:`.mixed_elastic`): a
-    step runs at thinned hard-rate bounds and holds one random hinge, and its
-    fields live in ``mix_state``, so a continuation yield stores nothing for it.
-    Mixed rows override the detailed ones below; with no soft part at the
-    energy, they are the detailed rows, because every hard fraction there is one.
-
-    ``cont_on`` selects bounded continuation (contract: ``run_transport_kernel``).
-    A template, never launched: switches are globals (``_jit_kernel_variants``).
+    Phase-space and layer-element arrays are flattened C-order. The launch
+    contract and mode-specific arguments live in ``run_transport_kernel``.
+    ``_jit_kernel_variants`` binds feature switches as module globals.
 
     Validation: gpu-mixed-precision-math
     Validation: mixed-elastic-split
@@ -225,6 +188,10 @@ def _transport_kernel(
     if cont_on == I32_ONE:
         electron_index = cont_slots[local_electron_index]
         resuming = cont_i32[electron_index * I32_THREE] > I32_ZERO
+    if cone_on == I32_ONE:
+        if not resuming:  # Fresh histories and capacity replays reset the queue.
+            sp_count[electron_index] = I32_ZERO
+            sp_killed[electron_index] = np.uint8(0)
     if straggle_on == I32_ONE and not resuming:
         stragg_dE[electron_index] = F64_ZERO
     if alive[electron_index] == np.uint8(0):
@@ -1056,6 +1023,8 @@ def _transport_kernel(
                     # direction and no elastic collision is drawn.
                     E_keV[electron_index] -= rad_k_eV * F64_KEV_PER_EV
                 else:
+                    if cone_on == I32_ONE:
+                        split_here = False
                     if segment_event == EVENT_HARD_INELASTIC:
                         # A hard collision: the sampled loss and recoil
                         # deflection replace the elastic draw.
@@ -1169,6 +1138,27 @@ def _transport_kernel(
                                 el_cdf, el_pdf, el_mu, el_n_mu, el_guide, el_guide_cells,
                                 el_row + elastic_lower_index, elastic_fraction, R_ang,
                             )  # fmt: skip
+                            if cone_on == I32_ONE:
+                                split_here = E_keV[electron_index] >= sp_policy[6]
+                                if split_here:
+                                    copy_flight = flight_id - I32_ONE
+                                    event_key = _cone_event_key(elastic_stream_key, copy_flight)
+                                    made, ox, oy, oz, weight = _cone_split_event(
+                                        direction_x, direction_y, direction_z,
+                                        sp_policy[0], sp_policy[1], sp_policy[2], sp_policy[3],
+                                        sp_policy[4], sp_policy[5], sp_policy[7], event_key,
+                                        E_keV[electron_index], el_cdf, el_pdf, el_mu, el_n_mu,
+                                        el_guide, el_guide_cells,
+                                        el_row + elastic_lower_index, elastic_fraction,
+                                    )  # fmt: skip
+                                    if made:
+                                        _append_cone_copy(
+                                            electron_index, copy_flight, event_key, sp_cap,
+                                            sp_policy[8] > F64_ZERO, sp_count, sp_rows, sp_lineage,
+                                            pos[electron_offset], pos[electron_offset + I32_ONE],
+                                            pos[electron_offset + I32_TWO], ox, oy, oz,
+                                            E_keV[electron_index], clock[electron_index], weight,
+                                        )  # fmt: skip
                         else:
                             cos_theta = F64_ONE - F64_TWO * alpha * R_ang / (
                                 F64_ONE + alpha - R_ang
@@ -1232,6 +1222,16 @@ def _transport_kernel(
                     dirs[electron_offset] = rotated_x / direction_norm
                     dirs[electron_offset + I32_ONE] = rotated_y / direction_norm
                     dirs[electron_offset + I32_TWO] = rotated_z / direction_norm
+
+                    if cone_on == I32_ONE:
+                        if split_here and _inside_cone(
+                            dirs[electron_offset], dirs[electron_offset + I32_ONE],
+                            dirs[electron_offset + I32_TWO], sp_policy[0], sp_policy[1],
+                            sp_policy[2], sp_policy[3],
+                        ):  # fmt: skip
+                            sp_killed[electron_index] = np.uint8(1)
+                            exit_code[local_electron_index] = I8_CONE_KILLED
+                            running = False
 
         # Continuation yield, between steps; the step limit still wins.
         if cont_on == I32_ONE and running and step < max_steps and local_segment_count >= cap:

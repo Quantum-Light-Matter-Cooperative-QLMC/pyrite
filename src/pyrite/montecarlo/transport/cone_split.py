@@ -433,17 +433,80 @@ class _ConeSplitPass:
             np.empty(n_rows, dtype=np.int64),
         )
 
-    def collect(self, split_args, stream_keys, n_electrons):
-        """Compact the per-electron copy slots in (electron, event) order."""
-        keys, cap, count, killed = split_args[6:10]
-        pos, direction, energy, clock, weight, flight = split_args[10:]
-        if count.size and int(count.max()) > cap:
+    def device_args(self, xp, n_electrons, max_steps):
+        """Fixed-capacity queue shared by the kernel launches for one block."""
+        cap = min(self.cone.max_copies_per_electron, max_steps)
+        n_rows = n_electrons * cap
+        theta = self.cone.half_angle_rad
+        return (
+            np.int32(cap),
+            xp.asarray(
+                (
+                    *self.cone.n_hat,
+                    math.cos(theta),
+                    math.sin(theta),
+                    *self.cone.policy(),
+                    self.cone.weight_ladder,
+                ),
+                dtype=xp.float64,
+            ),
+            xp.empty(n_electrons, dtype=xp.int32),
+            xp.empty(n_electrons, dtype=xp.uint8),
+            xp.empty((n_rows, 9), dtype=xp.float64),
+            xp.empty((n_rows, 2), dtype=xp.uint64),
+        )
+
+    def collect_device(self, xp, split_args, n_electrons):
+        """Download occupied and ladder-admitted slots in the CPU record order."""
+        cap, _, count, killed, slots, lineage = split_args
+        count = xp.asnumpy(count).astype(np.int64)
+        parent, rows = self._occupied_slots(count, int(cap), n_electrons)
+        if rows.size:
+            rows_dev = xp.asarray(rows)
+            values = slots[rows_dev]
+            kept = values[:, 8] > 0.0
+            parent = parent[xp.asnumpy(kept)]
+            values = xp.asnumpy(values[kept])
+            origins = xp.asnumpy(lineage[rows_dev[kept]])
+        else:
+            values = np.empty((0, 9), dtype=np.float64)
+            origins = np.empty((0, 2), dtype=np.uint64)
+        return {
+            "parent": parent,
+            "flight": origins[:, 0].astype(np.int64),
+            "r_ang": np.ascontiguousarray(values[:, :3]),
+            "v_hat": np.ascontiguousarray(values[:, 3:6]),
+            "E_keV": values[:, 6].copy(),
+            "t_ang": values[:, 7].copy(),
+            "weight": values[:, 8].copy(),
+            "stream_keys": origins[:, 1].copy(),
+            "killed": xp.asnumpy(killed).astype(bool),
+            **self._record_geometry(),
+        }
+
+    def _occupied_slots(self, count, cap, n_electrons):
+        largest = int(count.max(initial=0))
+        if largest > cap:
             raise RuntimeError(
-                f"detector-cone splitting made {int(count.max())} copies for one electron, "
+                f"detector-cone splitting made {largest} copies for one electron, "
                 f"above max_copies_per_electron={cap}; raise it or the target weight"
             )
         parent = np.repeat(np.arange(n_electrons, dtype=np.int64), count)
         rows = parent * cap + (np.arange(parent.size) - np.repeat(np.cumsum(count) - count, count))
+        return parent, rows
+
+    def _record_geometry(self):
+        return {
+            "n_hat": self.cone.n_hat,
+            "half_angle_rad": float(self.cone.half_angle_rad),
+            "target_weight": float(self.cone.target_weight),
+        }
+
+    def collect(self, split_args, stream_keys, n_electrons):
+        """Compact the per-electron copy slots in (electron, event) order."""
+        keys, cap, count, killed = split_args[6:10]
+        pos, direction, energy, clock, weight, flight = split_args[10:]
+        parent, rows = self._occupied_slots(count, cap, n_electrons)
         copy_weight = weight[rows]
         if self.cone.weight_ladder and rows.size:
             ladder_fn = (
@@ -464,9 +527,7 @@ class _ConeSplitPass:
             "weight": copy_weight.copy(),
             "stream_keys": copy_keys_fn(keys[parent], flight[rows]),
             "killed": killed.copy(),
-            "n_hat": self.cone.n_hat,
-            "half_angle_rad": float(self.cone.half_angle_rad),
-            "target_weight": float(self.cone.target_weight),
+            **self._record_geometry(),
         }
 
 
@@ -503,6 +564,8 @@ def transport_cone_split(simulate, kw):
 
     Validation: detector-cone-variance-reduction
     """
+    from .batching import split_transport_core
+    from .precision import validate_transport_precision
     from .secondaries import LaunchState, SecondaryPass, _radiative_keys
 
     cone = kw["_cone_split"]
@@ -511,7 +574,14 @@ def transport_cone_split(simulate, kw):
     if kw.get("gdf_source") is not None or kw.get("groove") is not None:
         raise ValueError("detector-cone splitting supports neither GDF beams nor grooves")
     base = {k: v for k, v in kw.items() if k not in ("_cone_split", "_secondary")}
-    primaries = simulate(**base, _cone_split=_ConeSplitPass(cone, _load_cone_split_cpu()))
+    core = split_transport_core(kw["transport_core"], kw["Ne"])
+    base["transport_core"] = core
+    native = _load_cone_split_cpu() if core == "per-electron" else None
+    if core == "cuda":
+        if validate_transport_precision(base["transport_precision"]) == "mixed":
+            raise ValueError("detector-cone splitting requires FP64 ELSEPA transport on cuda")
+        base["transport_precision"] = "fp64"
+    primaries = simulate(**base, _cone_split=_ConeSplitPass(cone, native))
     record = primaries["cone_split"]
     parent = record["parent"]
     record["copies"] = None
@@ -537,7 +607,6 @@ def transport_cone_split(simulate, kw):
         E0_keV=float(np.max(record["E_keV"])),
         Ne=int(parent.size),
         E_cut_by_electrons=np.asarray(primaries["initial_E_cut_keV"], dtype=float)[parent],
-        transport_core="per-electron",
         transport_progress=None,  # the bar counts primaries; copies are not more of them
         _electron_start=0,
         _energy_range_keV=table_range,

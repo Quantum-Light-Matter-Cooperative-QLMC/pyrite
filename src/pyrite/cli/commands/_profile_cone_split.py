@@ -166,8 +166,9 @@ def command():
     (analog transport). #203 measured a large figure-of-merit gain at 5 MeV and
     near-unit gain below 3 MeV.
 
-    Splitting needs a scalar detector, the ELSEPA elastic model and the
-    per-electron CPU core. It refuses coherent emission, temporal profiles,
+    Splitting needs a scalar detector and exact ELSEPA transport on the
+    per-electron CPU core or the FP64 CUDA/ROCm core. It refuses lockstep,
+    coherent emission, temporal profiles,
     channeling, particle cascades, transition radiation, mixed transport,
     grooved faces and GDF beams. A refused combination fails validation and
     writes nothing.

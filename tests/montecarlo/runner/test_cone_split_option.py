@@ -14,7 +14,6 @@ from pyrite._cone_splitting import (
     CONE_SPLIT_MODEL,
     ConeSplitLowGainWarning,
     ConeSplitting,
-    split_transport_core,
 )
 from pyrite._precision import Precision
 from pyrite.montecarlo import runner
@@ -143,14 +142,23 @@ def test_case_guardrails_need_elsepa():
         POLICY.validate_case({**case, "elastic_model": "mott"})
 
 
-def test_only_the_per_electron_core_has_a_split_port():
-    assert split_transport_core("auto") == split_transport_core("per-electron") == "per-electron"
-    for core in ("cuda", "lockstep"):
-        with pytest.raises(ValueError, match="per-electron CPU"):
-            split_transport_core(core)
-        with pytest.raises(ValueError, match="per-electron CPU"):
-            case_transport_core(_split(), core)
-    assert case_transport_core(_split()) == "per-electron"
+def test_split_core_follows_analog_device_threshold_and_refuses_lockstep(monkeypatch):
+    from pyrite.montecarlo.transport import batching
+    from pyrite.montecarlo.transport.batching import split_transport_core
+
+    monkeypatch.delenv("PYRITE_MC_TRANSPORT_CORE", raising=False)
+    monkeypatch.setattr(batching, "_cuda_transport_available", lambda: True)
+    limit = batching.CUDA_TRANSPORT_MIN_ELECTRONS
+    assert split_transport_core("auto", limit) == "per-electron"
+    assert split_transport_core("auto", limit + 1) == "cuda"
+    assert split_transport_core("per-electron", limit + 1) == "per-electron"
+    assert case_transport_core(_split(), "cuda") == "cuda"
+    assert case_transport_core({**_split(), "Ne_brem": limit + 1}) == "cuda"
+    with pytest.raises(ValueError, match=r"no split port.*lockstep"):
+        case_transport_core(_split(), "lockstep")
+    monkeypatch.setenv("PYRITE_MC_TRANSPORT_CORE", "lockstep")
+    with pytest.raises(ValueError, match=r"no split port.*lockstep"):
+        case_transport_core(_split())
 
 
 def test_option_off_adds_no_transport_keyword_and_low_energy_warns():

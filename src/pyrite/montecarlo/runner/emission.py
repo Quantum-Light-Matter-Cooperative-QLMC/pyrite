@@ -454,10 +454,9 @@ def _brem_for_case(case, E_brem):
 
     from .transport_options import split_transport_kwargs
 
-    # A split case replays its copies on the only core with a split port (#379).
     split_kw = split_transport_kwargs(case)
     if split_kw:
-        split_kw["transport_core"] = "per-electron"
+        split_kw["transport_core"] = runner._case_transport_core(case)
     Ne_brem = case["Ne_brem"]
     E_cut_brem = case.get("E_cut_brem_keV", 1.0)
     E_cut_by_electrons = np.full(Ne_brem, E_cut_brem, dtype=np.float64)
