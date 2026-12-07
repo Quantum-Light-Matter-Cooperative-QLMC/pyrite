@@ -2,8 +2,11 @@
 //! `crates/pyrite-spectrum/src/line_interp.rs` at
 //! 56dc57a7607bb6fc78db136081ed79a12fab8113.
 //!
-//! Keep the qualified PyRITE arithmetic and serial traversal order. The
+//! Keep the qualified PyRITE arithmetic and elemental attenuation order. The
 //! precomputed log spans are used only by the opt-in spans binding.
+
+use ferrite_parallel::pool_built;
+use rayon::prelude::*;
 
 use crate::table_search::TableSearch;
 
@@ -106,6 +109,22 @@ fn blend(table: &[f64], hi: usize, fraction: f64, below: bool, above: bool) -> f
     }
 }
 
+#[inline]
+fn gather_attenuation(
+    log_mu: &[f64],
+    n_tab: usize,
+    hi: usize,
+    fraction: f64,
+    below: bool,
+    above: bool,
+) -> f64 {
+    let mut attenuation = 0.0;
+    for table in log_mu.chunks_exact(n_tab) {
+        attenuation += blend(table, hi, fraction, below, above).exp();
+    }
+    attenuation
+}
+
 /// Gather four coupling arrays and the sum of the elemental attenuations.
 /// Flattened bracket arrays use row-major order. Each scoring row shares
 /// the same mapping from columns to coupling table rows.
@@ -116,6 +135,22 @@ pub fn line_gather(
     table_row: &[i32],
     n_tab: usize,
 ) -> Result<[Vec<f64>; 5], &'static str> {
+    line_gather_with_threads(bracket, couplings, log_mu, table_row, n_tab, 1)
+}
+
+/// Gather independent pairs in the cached explicit-width pool. One worker
+/// executes inline, and each pair sums its elemental attenuation in order.
+pub fn line_gather_with_threads(
+    bracket: BracketView<'_>,
+    couplings: [&[f64]; 4],
+    log_mu: &[f64],
+    table_row: &[i32],
+    n_tab: usize,
+    threads: usize,
+) -> Result<[Vec<f64>; 5], &'static str> {
+    if threads == 0 {
+        return Err("threads must be positive");
+    }
     if n_tab < 2
         || !couplings[0].len().is_multiple_of(n_tab)
         || couplings
@@ -149,35 +184,71 @@ pub fn line_gather(
         return Err("a bracket index falls outside [1, n_tab - 1]");
     }
 
-    let mut values: [Vec<f64>; 4] = std::array::from_fn(|_| Vec::with_capacity(bracket.idx.len()));
-    let mut mu = Vec::with_capacity(bracket.idx.len());
-    for (i, &hi) in bracket.idx.iter().enumerate() {
-        let base = table_row[i % table_row.len()] as usize * n_tab;
-        let hi = hi as usize;
-        for (out, table) in values.iter_mut().zip(couplings) {
-            out.push(blend(
-                &table[base..base + n_tab],
-                hi,
-                bracket.frac[i],
-                bracket.below[i],
-                bracket.above[i],
-            ));
-        }
-        let mut attenuation = 0.0;
-        for table in log_mu.chunks_exact(n_tab) {
-            attenuation += blend(
-                table,
+    let len = bracket.idx.len();
+    // Small blocks stay inline so their lengths cannot create additional
+    // cached pool widths. Retain the serial loop and its push-only storage.
+    if threads == 1 || len < threads {
+        let mut values: [Vec<f64>; 4] = std::array::from_fn(|_| Vec::with_capacity(len));
+        let mut mu = Vec::with_capacity(len);
+        for (i, &hi) in bracket.idx.iter().enumerate() {
+            let base = table_row[i % table_row.len()] as usize * n_tab;
+            let hi = hi as usize;
+            for (out, table) in values.iter_mut().zip(couplings) {
+                out.push(blend(
+                    &table[base..base + n_tab],
+                    hi,
+                    bracket.frac[i],
+                    bracket.below[i],
+                    bracket.above[i],
+                ));
+            }
+            mu.push(gather_attenuation(
+                log_mu,
+                n_tab,
                 hi,
                 bracket.log_frac[i],
                 bracket.below[i],
                 bracket.above[i],
-            )
-            .exp();
+            ));
         }
-        mu.push(attenuation);
+        let [chi_re, chi_im, u_re, u_im] = values;
+        return Ok([chi_re, chi_im, u_re, u_im, mu]);
     }
-    let [chi_re, chi_im, u_re, u_im] = values;
-    Ok([chi_re, chi_im, u_re, u_im, mu])
+
+    let pool = pool_built(threads)
+        .map_err(|_| "could not start the CXR gather worker pool")?
+        .ok_or("could not start the CXR gather worker pool")?;
+
+    let mut out: [Vec<f64>; 5] = std::array::from_fn(|_| vec![0.0; len]);
+    let [chi_re, chi_im, u_re, u_im, mu] = &mut out;
+    pool.install(|| {
+        (
+            chi_re.par_iter_mut(),
+            chi_im.par_iter_mut(),
+            u_re.par_iter_mut(),
+            u_im.par_iter_mut(),
+            mu.par_iter_mut(),
+        )
+            .into_par_iter()
+            .enumerate()
+            .for_each(|(i, (a, b, c, d, m))| {
+                let base = table_row[i % table_row.len()] as usize * n_tab;
+                let hi = bracket.idx[i] as usize;
+                let below = bracket.below[i];
+                let above = bracket.above[i];
+                [*a, *b, *c, *d] = couplings.map(|table| {
+                    blend(
+                        &table[base..base + n_tab],
+                        hi,
+                        bracket.frac[i],
+                        below,
+                        above,
+                    )
+                });
+                *m = gather_attenuation(log_mu, n_tab, hi, bracket.log_frac[i], below, above);
+            });
+    });
+    Ok(out)
 }
 
 #[cfg(test)]

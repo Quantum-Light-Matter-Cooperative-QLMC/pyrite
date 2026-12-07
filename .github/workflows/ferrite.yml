@@ -327,6 +327,7 @@ jobs:
           PYTHONPATH="$RUNNER_TEMP/ferrite-site" \
             pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/spectrum/test_native_cxr_line_interp_parity.py \
+            tests/montecarlo/spectrum/test_ferrite_cxr_rayon.py \
             tests/montecarlo/spectrum/test_layered_batched_route.py \
             tests/montecarlo/collisions/test_ferrite_elsepa.py \
             tests/montecarlo/collisions/test_ferrite_stopping_straggling.py \

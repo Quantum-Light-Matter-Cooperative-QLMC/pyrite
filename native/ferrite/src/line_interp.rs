@@ -3,7 +3,8 @@
 //! crates/pyrite-spectrum/src/line_interp.rs and crates/pyrite-py/src/spectrum.rs.
 //!
 //! Borrow C-order inputs under the GIL and give NumPy ownership of the output
-//! buffers. The pilot runs serially, within the caller's CPU budget.
+//! buffers. Both gather bindings keep the inputs borrowed under the GIL
+//! until the caller or its Rayon pool has finished reading them.
 
 use ferrite_spectrum::line_interp::{Bracket, BracketView};
 use numpy::{
@@ -121,6 +122,51 @@ pub(crate) fn line_gather<'py>(
     log_mu: PyReadonlyArray2<'py, f64>,
     table_row: PyReadonlyArray1<'py, i32>,
 ) -> PyResult<Gather<'py>> {
+    gather_impl(
+        py, idx, frac, log_frac, below, above, chi_re, chi_im, u_re, u_im, log_mu, table_row, 1,
+    )
+}
+
+#[pyfunction]
+#[pyo3(signature = (idx, frac, log_frac, below, above, chi_re, chi_im, u_re, u_im, log_mu, table_row, *, threads))]
+#[allow(clippy::too_many_arguments)]
+pub(crate) fn line_gather_parallel<'py>(
+    py: Python<'py>,
+    idx: PyReadonlyArrayDyn<'py, i64>,
+    frac: PyReadonlyArrayDyn<'py, f64>,
+    log_frac: PyReadonlyArrayDyn<'py, f64>,
+    below: PyReadonlyArrayDyn<'py, bool>,
+    above: PyReadonlyArrayDyn<'py, bool>,
+    chi_re: PyReadonlyArray2<'py, f64>,
+    chi_im: PyReadonlyArray2<'py, f64>,
+    u_re: PyReadonlyArray2<'py, f64>,
+    u_im: PyReadonlyArray2<'py, f64>,
+    log_mu: PyReadonlyArray2<'py, f64>,
+    table_row: PyReadonlyArray1<'py, i32>,
+    threads: usize,
+) -> PyResult<Gather<'py>> {
+    gather_impl(
+        py, idx, frac, log_frac, below, above, chi_re, chi_im, u_re, u_im, log_mu, table_row,
+        threads,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn gather_impl<'py>(
+    py: Python<'py>,
+    idx: PyReadonlyArrayDyn<'py, i64>,
+    frac: PyReadonlyArrayDyn<'py, f64>,
+    log_frac: PyReadonlyArrayDyn<'py, f64>,
+    below: PyReadonlyArrayDyn<'py, bool>,
+    above: PyReadonlyArrayDyn<'py, bool>,
+    chi_re: PyReadonlyArray2<'py, f64>,
+    chi_im: PyReadonlyArray2<'py, f64>,
+    u_re: PyReadonlyArray2<'py, f64>,
+    u_im: PyReadonlyArray2<'py, f64>,
+    log_mu: PyReadonlyArray2<'py, f64>,
+    table_row: PyReadonlyArray1<'py, i32>,
+    threads: usize,
+) -> PyResult<Gather<'py>> {
     let shape = idx.shape();
     let (&[cols] | &[_, cols]) = shape else {
         return Err(invalid("idx must be a 1-D or 2-D array"));
@@ -164,9 +210,10 @@ pub(crate) fn line_gather<'py>(
     ];
     let log_mu = contiguous("log_mu", &log_mu)?;
 
-    let [chi_re, chi_im, u_re, u_im, mu] =
-        ferrite_spectrum::line_interp::line_gather(bracket, couplings, log_mu, table_row, n_tab)
-            .map_err(invalid)?;
+    let [chi_re, chi_im, u_re, u_im, mu] = ferrite_spectrum::line_interp::line_gather_with_threads(
+        bracket, couplings, log_mu, table_row, n_tab, threads,
+    )
+    .map_err(invalid)?;
     Ok([
         shaped(py, chi_re, shape)?,
         shaped(py, chi_im, shape)?,

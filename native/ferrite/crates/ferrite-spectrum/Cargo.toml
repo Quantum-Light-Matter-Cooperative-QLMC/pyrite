@@ -3,3 +3,7 @@ name = "ferrite-spectrum"
 version = "0.1.0"
 edition = "2024"
 publish = false
+
+[dependencies]
+ferrite-parallel = { path = "../ferrite-parallel" }
+rayon = "1.12.0"
