@@ -8,6 +8,7 @@
 
 use std::borrow::Cow;
 
+use ferrite_reference::numpy_interp_step;
 use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1};
 use pyo3::{exceptions::PyValueError, prelude::*};
 
@@ -143,14 +144,7 @@ fn interp(query: f64, coords: &[f64], values: &[f64]) -> f64 {
         return values[lower];
     }
     let slope = (values[upper] - values[lower]) / (coords[upper] - coords[lower]);
-    let at = |i| {
-        // NumPy's scalar interpolation on the qualification platforms.
-        if cfg!(all(target_os = "macos", target_arch = "aarch64")) {
-            slope.mul_add(query - coords[i], values[i])
-        } else {
-            slope * (query - coords[i]) + values[i]
-        }
-    };
+    let at = |i| numpy_interp_step(slope, query - coords[i], values[i]);
     let value = at(lower);
     if value.is_nan() {
         let retry = at(upper);
