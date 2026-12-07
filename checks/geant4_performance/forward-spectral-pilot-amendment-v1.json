@@ -1,0 +1,2494 @@
+{
+  "schema": "pyrite.forward-spectral.pilot-amendment.v1",
+  "contract_sha256": "41db4940172e5f155d5d99d6ef615bc6bca1ebe136b74446e9996a8be0926e5b",
+  "status": "provisional",
+  "submission_ready": false,
+  "scope": "One matched request is frozen for #1665 pilot and profiling work. The matrix retains all 32 candidates and the measured screen outcomes. Scorer qualification and #1666 confirmation remain open.",
+  "inference_handoff": {
+    "issue": 1665,
+    "status": "frozen-for-pilot-and-profiling",
+    "request_file": "forward-spectral-w300-d-ss-v1.json",
+    "request_sha256": "1f5d5b063ca25b03648a9e7a72da98f0760eceb4abefd96da68ed4ca58758b4e",
+    "evidence": "qlmc-17711-17710",
+    "confirmation_ready": false
+  },
+  "suitability": {
+    "min_discrete_accepted_yield_per_primary": 0.001,
+    "preferred_discrete_accepted_yield_per_primary": 0.01,
+    "min_expected_discrete_nonzero_primaries_per_core_bin_at_forecast_n": 100,
+    "core_coverage_of_both_yield_and_energy": 0.95,
+    "max_vov_where_estimable": 0.05,
+    "min_independent_batches": 3,
+    "wall_budget_s_by_integrated_relative_se": {
+      "0.05": 900,
+      "0.02": 3600
+    },
+    "forecast": "Use pilot primary variance and independent batch stability to forecast fixed N for each arm, then apply its own absolute wall, memory and charged cost forecast. No relative speed ranking enters suitability.",
+    "amendments": "Retain every original candidate ID with a disposition and reason; include base contract digest, evidence digests, and any proposed replacements as additional IDs. Freeze before confirmation."
+  },
+  "source_B": {
+    "implementation_commit": "990294f4e",
+    "implementation_issue": 1662,
+    "scope": "The continuous FP64 SDCS creation scorer is available for 4\u03c0 replay. These archives include a Geant4 B raw tally audit. Matched B qualification for the campaign belongs to #1666."
+  },
+  "table_coverage": {
+    "artifact": "forward-spectral-pyrite-table-audit-v1.json",
+    "sha256": "a9089fd89dcca69ddf45f198416addf0ab85730e72a352677d91af492b1f8ab7",
+    "scope": "Nominal Si/W table envelope from 10 keV to 10 MeV. Effective table identities and zero fallbacks are established only for the captured PyRITE pilot requests here."
+  },
+  "open_evidence": {
+    "runtime": "Relativistic PyRITE C/D reference refinement and full warm scoring qualification belong to #1664.",
+    "suitability": "The frozen W 300 keV request has matched exploratory evidence. The recorded PyRITE arm screened over the absolute time budget under the four-batch bound. Saturated timing, scorer qualification, and suitability for the remaining requests are still open."
+  },
+  "evidence": {
+    "qlmc-17662": {
+      "archive": "QLMC ~/runs/1664/17662/",
+      "files_sha256": {
+        "SHA256SUMS": "3589d68c396f1a42be69b932364398606ae17b4f0af5ef56efa2f34be440c7aa",
+        "C-baseline.json": "e39ef2ad7b61adc0756311d371039022149be58497bc3650d105ffe965740da3",
+        "C-fresh.json": "05b4714555c937b94d43fc51b7c5d0dc6be626af621fa5552f149c063a57a062",
+        "request-C.json": "20991d94233c1c329fb7608b13b7fd343c6e7372d7d50e24ff790f349e5542ac",
+        "energy.json": "6f3b6084edad8185386ca849147c070462c1d6340a8eaf48b7a9111ad08a252f",
+        "D-baseline.json": "63eb28a3d65c8367defec7b88964f7231381029a15a8d6013345b8d687cd6f19",
+        "D-fresh.json": "40237c44d0609faa83c4a72c21b9defbb8517f50de60b9e5bd273dec8adcfb2d",
+        "request-D.json": "572eafe5bc9577b47b8b151950ba991f18ab7911d1c59a2a5af53fd58d8cba9b",
+        "survival.json": "e3fe0eea03bddfb4441e1c009fcd2ae31beac0645490a6a1b7b9d2970dcd8245"
+      },
+      "case": "spectral-v1-silicon-300kev-tr0.1-0deg",
+      "scope": "Same-track numerical pilot on RTX 5080 with seed 301 and one 16-primary capture. Refined orders bound only observed differences on this capture.",
+      "deployment": "97e4617ed23dd8fd10bcf6b79e35fa3c7498258d",
+      "primaries": 16,
+      "independent_batches": 1,
+      "score_floor_keV": 1,
+      "half_angle_deg": 30,
+      "width_mm": 10,
+      "physics_fallbacks": [],
+      "transport_bounds": {
+        "electron_cutoff_keV": 10,
+        "hard_photon_cutoff_eV": 1000.0,
+        "width_mm": 10,
+        "termination": "first slab exit or electron cutoff",
+        "delta_rays": false,
+        "energy_loss_fluctuations": false,
+        "fluorescence_auger_pixe": false,
+        "secondary_transport": false,
+        "pxr": false,
+        "cbs": false
+      },
+      "transport_table_identities": {
+        "sbethe": "86c73cd7a10433ce547de2ae9458e3fd7c09da3c394e8e07e5f7f9415bfaff32",
+        "sbethe_digest": "cd6144893da65f70656bd7880c6083642862cd6068b34aaeb0d36bf73e7fe20f",
+        "bremslib": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+        "elsepa": [
+          "240a6150bdcf027eac2d9c13171f33776cc96556c258ab8277342d9b83dad860",
+          "47fa2c31dd413cb42b6569105e85862d1a141b35be26d54d8e5a679b8765d1be"
+        ]
+      },
+      "table_refinement_gaps": {
+        "sbethe_energy_grid": "unsupported: current generator has no independent density control",
+        "elsepa_angular_grid": "unresolved: native angular/inverse-CDF grid held fixed",
+        "bremslib_source_mesh": "unresolved: staged refinement adds no independent source information",
+        "moment_tolerance_ladder": "unmeasured: --moment-level 0..3 available; no numerical gate"
+      },
+      "candidate_orders_angular_survival_energy": [
+        4,
+        8,
+        8
+      ],
+      "endpoint": "row-clipped",
+      "relative_error_reference_peak_fraction": 0.001,
+      "arms": {
+        "C": {
+          "request_sha256": "31867e920f4d4f8f4c5d4131a267a45d4aa5ab05e6726fdebb5aeab8f910a081",
+          "count_per_primary": 0.0012019502331380677,
+          "keV_per_primary": 0.034686907729532784,
+          "count_per_primary_sample_variance": 9.845433690454265e-09,
+          "keV_per_primary_sample_variance": 6.9237906865169145e-06,
+          "nonzero_fine_bins": 256,
+          "warm_replay_s": [
+            19.31887907700002,
+            19.26872115199876
+          ],
+          "fresh_warm_request_s": 19.630430252000224,
+          "fresh_peak_rss_kib": 911588,
+          "fresh_peak_device_used_bytes": 1545142272,
+          "same_track_max_relative_error": {
+            "total": 5.167507999247975e-06,
+            "bin": 6.217616667830173e-06,
+            "primary_bin": 8.598324065043905e-06,
+            "primary_total_variance": 1.8006781793299633e-05,
+            "primary_bin_variance": 1.909446562592248e-05
+          },
+          "reference_orders_angular_survival_energy": [
+            8,
+            8,
+            16
+          ]
+        },
+        "D": {
+          "request_sha256": "3eab652c6b545abc69f3ad5460d9b319169f1d82144c22745a25ba62b3a6b763",
+          "count_per_primary": 0.0007302270422485139,
+          "keV_per_primary": 0.033008199436431324,
+          "count_per_primary_sample_variance": 4.215894026382163e-09,
+          "keV_per_primary_sample_variance": 6.333903571645421e-06,
+          "nonzero_fine_bins": 256,
+          "warm_replay_s": [
+            39.25993832999666,
+            39.310679299000185
+          ],
+          "fresh_warm_request_s": 40.74734875200011,
+          "fresh_peak_rss_kib": 946968,
+          "fresh_peak_device_used_bytes": 1578696704,
+          "same_track_max_relative_error": {
+            "total": 5.374633783921724e-06,
+            "bin": 2.0724211397942788e-05,
+            "primary_bin": 2.4677618206306338e-05,
+            "primary_total_variance": 1.6111307571364762e-05,
+            "primary_bin_variance": 4.071729678833169e-05
+          },
+          "reference_orders_angular_survival_energy": [
+            8,
+            16,
+            16
+          ]
+        }
+      }
+    },
+    "qlmc-17663": {
+      "archive": "QLMC ~/runs/1664/17663/",
+      "files_sha256": {
+        "SHA256SUMS": "1c5655769cd97e444234d54155e7a5eb8b7185bf06f6114ff6d7c4f4356f737b",
+        "C-baseline.json": "11d3cf81dbe9ad6eea2a6f820fb7924804edab6105f8a4118fa37771765dd761",
+        "C-fresh.json": "911cae79815c46ab95f32274339f39ea193ec061cb65ce8e0a2f1609bf15b9ae",
+        "request-C.json": "9cf212d467ef94b6db834ca4ac2c893b13ac3d26aaf3ba8fd3253dc494f056cd",
+        "energy.json": "d8c08ed5fbf5ba655eb10b03b4942181a7d118264f7d6b4e6f7fecf59ead4421",
+        "D-baseline.json": "333a7fafa8add48be127df3d9f39daa5ad46102e4a066ca76c3f1657451a21b9",
+        "D-fresh.json": "a4132bfaf1b767fbfb14729d92d9332733d0042291de3e10a96676a7523e0e91",
+        "request-D.json": "c7da4879abb386729ebd4b44a0aacad4dd25f3261c13c4f6c93e843e94b09656",
+        "survival.json": "347d5f495dff4d4843cc44f7d8b453dc0c8138485e6511857dbf8fb3fc3749a7"
+      },
+      "case": "spectral-v1-tungsten-300kev-tr0.1-0deg",
+      "scope": "Same-track numerical pilot on RTX 5080 with seed 301 and one 16-primary capture. Refined orders bound only observed differences on this capture.",
+      "deployment": "97e4617ed23dd8fd10bcf6b79e35fa3c7498258d",
+      "primaries": 16,
+      "independent_batches": 1,
+      "score_floor_keV": 10,
+      "half_angle_deg": 30,
+      "width_mm": 10,
+      "physics_fallbacks": [],
+      "transport_bounds": {
+        "electron_cutoff_keV": 10,
+        "hard_photon_cutoff_eV": 1000.0,
+        "width_mm": 10,
+        "termination": "first slab exit or electron cutoff",
+        "delta_rays": false,
+        "energy_loss_fluctuations": false,
+        "fluorescence_auger_pixe": false,
+        "secondary_transport": false,
+        "pxr": false,
+        "cbs": false
+      },
+      "transport_table_identities": {
+        "sbethe": "a72fecd59690721f52992b5fc5e14d5c558bfb7744d7066a66ab7cd6b2ad7710",
+        "sbethe_digest": "55319eb5e872d2b468f3be604cbe4ebc48df4af576c9574f5c59cb059354458d",
+        "bremslib": "3d31cdff91ec6ac4e237a6780d9fc6216a42961a992372224097adfcebb383e8",
+        "elsepa": [
+          "016589c75e4b80a0737fedab58d71817c45159b6f5b18c9216ab335b9a38dd63",
+          "7a56b372e99d5fb2689e7b18fb256979fa2af15b2437c2c5c8a3adf8b7a2071c"
+        ]
+      },
+      "table_refinement_gaps": {
+        "sbethe_energy_grid": "unsupported: current generator has no independent density control",
+        "elsepa_angular_grid": "unresolved: native angular/inverse-CDF grid held fixed",
+        "bremslib_source_mesh": "unresolved: staged refinement adds no independent source information",
+        "moment_tolerance_ladder": "unmeasured: --moment-level 0..3 available; no numerical gate"
+      },
+      "candidate_orders_angular_survival_energy": [
+        4,
+        8,
+        8
+      ],
+      "endpoint": "row-clipped",
+      "relative_error_reference_peak_fraction": 0.001,
+      "arms": {
+        "C": {
+          "request_sha256": "b4685f3ece4554c5c1ce1fbf862254623d898dced7071e5fe709fbdf7489d523",
+          "count_per_primary": 0.0033503032769026725,
+          "keV_per_primary": 0.21321049615382154,
+          "count_per_primary_sample_variance": 1.265169803923155e-06,
+          "keV_per_primary_sample_variance": 0.004409862430218722,
+          "nonzero_fine_bins": 192,
+          "warm_replay_s": [
+            72.4326722400001,
+            72.55032194899832
+          ],
+          "fresh_warm_request_s": 73.80597867399774,
+          "fresh_peak_rss_kib": 878628,
+          "fresh_peak_device_used_bytes": 1545142272,
+          "same_track_max_relative_error": {
+            "total": 7.998060527137659e-06,
+            "bin": 8.104734041699268e-06,
+            "primary_bin": 9.752114735054418e-06,
+            "primary_total_variance": 1.7306037183596893e-05,
+            "primary_bin_variance": 1.7590361862030503e-05
+          },
+          "reference_orders_angular_survival_energy": [
+            8,
+            8,
+            16
+          ]
+        },
+        "D": {
+          "request_sha256": "1f5d5b063ca25b03648a9e7a72da98f0760eceb4abefd96da68ed4ca58758b4e",
+          "count_per_primary": 0.002450659384127251,
+          "keV_per_primary": 0.19361057690465905,
+          "count_per_primary_sample_variance": 7.76508863917048e-07,
+          "keV_per_primary_sample_variance": 0.0037918757566392323,
+          "nonzero_fine_bins": 192,
+          "warm_replay_s": [
+            174.81693998300034,
+            173.06761283200103
+          ],
+          "fresh_warm_request_s": 174.29640450999796,
+          "fresh_peak_rss_kib": 892508,
+          "fresh_peak_device_used_bytes": 1649999872,
+          "same_track_max_relative_error": {
+            "total": 7.993143315707676e-06,
+            "bin": 1.2352647040635648e-05,
+            "primary_bin": 1.8632658229883435e-05,
+            "primary_total_variance": 1.6679245343951424e-05,
+            "primary_bin_variance": 2.128876835683216e-05
+          },
+          "reference_orders_angular_survival_energy": [
+            8,
+            16,
+            16
+          ]
+        }
+      }
+    },
+    "qlmc-17311": {
+      "archive": "QLMC ~/dev/pyrite-benches/1663-bounded-geant4-recording/17311/",
+      "files_sha256": {
+        "SHA256SUMS": "481efc32e943003e50af6d937a278de1de304d359c416f634283ea0355df55a0",
+        "audit-A.json": "cee6fe51faf1ac58179ff9c580b0249be49dfac0b595da78baaa84ec8dce0dbc",
+        "audit-B.json": "a8cc29a22c5a5e30d29e781e85eedadcc28278ac927202e89c4e9da83f2adba0",
+        "audit-C.json": "0ba361f470391dbfdee4b7b01879eec3eb85184494dea05578a4c4def60a6f08",
+        "audit-D.json": "a11355a5a965245de321578f00727c5b1ca10da94f558e63fb6d5e5769c55fa2"
+      },
+      "case": "spectral-v1-tungsten-300kev-tr0.3-0deg",
+      "scope": "Release+MT Geant4 SS runtime and raw-tally audits for A\u2013D. The C and D settings differ.",
+      "arm_request_sha256": {
+        "A": "f464360f77c3f1b35283ced0913e9757233f5395d14c52e67d89f926d18ac639",
+        "B": "96d65174f24079e6f9409deb98ab85d9ba73818b88a28f19096b917f0ad35188",
+        "C": "d8c8d7e384eba4583bc90810756497bf55d0fa33aea692306ff938caee66ed5b",
+        "D": "2356348aaab398a858336ab78a8dc404ab1c79ba86c512da5fb21d467635e099"
+      },
+      "raw_audit_photon_rows": {
+        "A": 885,
+        "B": 885,
+        "C": 885,
+        "D": 970
+      },
+      "electron_processes": [
+        "CoulombScat",
+        "Transportation",
+        "eBrem",
+        "eIoni"
+      ],
+      "photon_processes": [
+        "Rayl",
+        "Transportation",
+        "compt",
+        "conv",
+        "phot"
+      ],
+      "em_flags": {
+        "fluo": 0,
+        "auger": 0,
+        "pixe": 0,
+        "loss_fluctuations": 0
+      },
+      "numerics": {
+        "electron_cutoff_keV": 10.0,
+        "bins_per_decade": 7.0,
+        "msc_range_factor": 0.04,
+        "msc_theta_limit_rad": 0.0,
+        "msc_skin": 1.0,
+        "step_dr": 0.2,
+        "step_final_um": 1000.0
+      },
+      "thresholds": {
+        "gamma": "1 keV",
+        "electron": "9.54993 GeV"
+      },
+      "material": {
+        "effective_a_g_mol": 183.84,
+        "requested_a_g_mol": 183.84,
+        "effective_density_g_cm3": 19.26106491224035,
+        "requested_density_g_cm3": 19.261064912240354,
+        "isotopes": 5
+      },
+      "models": [
+        {
+          "particle": "e-",
+          "process": "eIoni",
+          "model": "MollerBhabha",
+          "emin_keV": 0.1,
+          "emax_keV": 100000000000.0
+        },
+        {
+          "particle": "e-",
+          "process": "eBrem",
+          "model": "eBremSB",
+          "emin_keV": 1.0,
+          "emax_keV": 1000000.0
+        },
+        {
+          "particle": "e-",
+          "process": "eBrem",
+          "model": "eBremLPM",
+          "emin_keV": 1000000.0,
+          "emax_keV": 100000000000.0
+        },
+        {
+          "particle": "e-",
+          "process": "CoulombScat",
+          "model": "eDPWACoulombScattering",
+          "emin_keV": 0.1,
+          "emax_keV": 100000.0
+        },
+        {
+          "particle": "gamma",
+          "process": "phot",
+          "model": "LivermorePhElectric",
+          "emin_keV": 0.1,
+          "emax_keV": 100000000000.0
+        },
+        {
+          "particle": "gamma",
+          "process": "compt",
+          "model": "LivermoreCompton",
+          "emin_keV": 0.1,
+          "emax_keV": 100000000000.0
+        },
+        {
+          "particle": "gamma",
+          "process": "Rayl",
+          "model": "LivermoreRayleigh",
+          "emin_keV": 0.1,
+          "emax_keV": 100000000000.0
+        },
+        {
+          "particle": "gamma",
+          "process": "conv",
+          "model": "LivermoreConversion",
+          "emin_keV": 1021.9978199999999,
+          "emax_keV": 100000000000.0
+        }
+      ],
+      "geant4_version": "11.4.2",
+      "photon_data": "EMLOW 8.8"
+    },
+    "qlmc-17395": {
+      "archive": "QLMC ~/runs/1665/17395/",
+      "files_sha256": {
+        "SHA256SUMS": "dc9bd1de48cc7ecfaa90f2e1300e4d54d06173c0ab56e5890f414548464f1069",
+        "pilot-evidence.json": "9efbb8684b3217773875dcc7e8c841d9ed6f0c836edba4cb433558b9641dfe0c",
+        "plan.json": "b08ddf7bcc0e40db0188b73416c34811bb48b12a429e3c37e9465dca22226652"
+      },
+      "case": "spectral-v1-tungsten-300kev-tr0.3-0deg",
+      "request_sha256": "2356348aaab398a858336ab78a8dc404ab1c79ba86c512da5fb21d467635e099",
+      "scope": "Geant4-only independent SS D pilot at 30 degrees, 10 mm, and a 1 keV score floor. Integrated forecasts here target count RSE. Joint spectral cost uses the separate #1665 forecast.",
+      "primaries": 4000000,
+      "independent_batches": 16,
+      "count_per_primary": 0.004157250000000001,
+      "keV_per_primary": 0.3376064192375131,
+      "integrated_count_vov": 6.021640629601579e-05,
+      "integrated_energy_vov": 0.0001867951506098684,
+      "core_bins_at_resolution_32": [
+        7,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31
+      ],
+      "core_coverage": {
+        "escape_count": 0.9712550363822238,
+        "escape_energy_keV": 0.9958180373457439
+      },
+      "integrated_count_forecasts": {
+        "0.05": {
+          "integrated_count_forecast_n": 786948,
+          "warm_wall_s": 81.612642253134,
+          "minimum_conservative_core_occupancy_at_n": 7.476006,
+          "minimum_core_occupancy_upper_bound_at_n": 38.166978
+        },
+        "0.02": {
+          "integrated_count_forecast_n": 4918425,
+          "warm_wall_s": 510.0790140820875,
+          "minimum_conservative_core_occupancy_at_n": 46.7250375,
+          "minimum_core_occupancy_upper_bound_at_n": 238.5436125
+        }
+      },
+      "separate_joint_precision_forecast": {
+        "status": "over-budget",
+        "n": 834511848,
+        "seconds_per_repeat": 86545.38407471108,
+        "binding": "spectrum"
+      }
+    },
+    "qlmc-17711-17710": {
+      "case": "spectral-v1-tungsten-300kev-tr0.1-0deg",
+      "request_sha256": "1f5d5b063ca25b03648a9e7a72da98f0760eceb4abefd96da68ed4ca58758b4e",
+      "request_file_sha256": "c7da4879abb386729ebd4b44a0aacad4dd25f3261c13c4f6c93e843e94b09656",
+      "scope": "Independent SS workload D pilot and profiling populations on the exact 300 keV W request. The absolute time estimates apply each arm\u2019s fastest observed warm rate to the four-batch bound, without crediting saturation.",
+      "plan_sha256": "e13500eb927cd027088299df7891b751b323c39e6f10aef0296854c7df474309",
+      "plan_file_sha256": "0a5c4897631378ccdf9603e4d43d65e30f85cd22660a7ccf6cd2be9bade527ba",
+      "core_groups_of_32": [
+        8,
+        10,
+        11,
+        12,
+        13,
+        14,
+        15,
+        16,
+        17,
+        18,
+        19,
+        20,
+        21,
+        22,
+        23,
+        24,
+        25,
+        26,
+        27,
+        28,
+        29,
+        30,
+        31
+      ],
+      "arms": {
+        "geant4": {
+          "archive": "QLMC ~/runs/1665/17711/",
+          "configuration": "Geant4 11.4.2 Release+MT, 28 workers",
+          "pilot_sha256": "df5ca07bffb19109366070b00e9297f11aae561852fdf7dd28727ee0f2ab9a2a",
+          "assembled_files_sha256": {
+            "pilot-assembled.json": "49d6ab9496b8fd14c62e80e44e229df86384c4011162919006cfaeabc7d1b644",
+            "profile-0-assembled.json": "05d5ed11486f5e2214aef15e2dfd9cfbbcf80a2514a675b06fefb43f92350719",
+            "profile-1-assembled.json": "84803373814fc90d4c2aa5a46b65c90fa2d7eccb1aebfc98d15d7e739f6c09ac",
+            "profile-2-assembled.json": "d07adccd327b7cb394da6885dae81de7a7b1a6dee37cc63ea29b4184feb26a63",
+            "profile-3-assembled.json": "49822427fea3dab6da68801b89d636b45985745903423bcdeb5d7bd9aaeadb38"
+          },
+          "pilot_primaries": 100000,
+          "independent_batches": 4,
+          "escape_count_per_primary": 0.00258,
+          "escape_keV_per_primary": 0.1960285499071887,
+          "batch_escape_count_per_primary": [
+            0.0027199999999999998,
+            0.00248,
+            0.0027199999999999998,
+            0.0023999999999999994
+          ],
+          "batch_escape_keV_per_primary": [
+            0.2160078720973005,
+            0.18217977536499583,
+            0.20486109697037394,
+            0.18106545519608452
+          ],
+          "integrated_vov": {
+            "escape_yield": 0.003845994858984241,
+            "escape_energy": 0.013150140743731817
+          },
+          "core_coverage": {
+            "escape_count": 0.9922480620155041,
+            "escape_energy_keV": 0.9988082876092444
+          },
+          "integrated_four_batch_bound": {
+            "0.05": {
+              "primaries": 3169231,
+              "projected_warm_s_at_fastest_observed_rate": 92.75550790788752,
+              "sparsest_core_group_expected_nonzero_primaries_upper_bound": 31.69231
+            },
+            "0.02": {
+              "primaries": 19807694,
+              "projected_warm_s_at_fastest_observed_rate": 579.7219317411751,
+              "sparsest_core_group_expected_nonzero_primaries_upper_bound": 198.07694
+            }
+          },
+          "fine_spectrum_required_primaries_at_2pct": 295163410593,
+          "profiling_primaries": [
+            5000,
+            20000,
+            80000,
+            80000
+          ],
+          "profiling_warm_s": [
+            0.153873,
+            0.590754,
+            2.425922,
+            2.3414010000000003
+          ],
+          "peak_host_bytes": 176959488,
+          "peak_device_bytes": null,
+          "saturation_primaries": null
+        },
+        "pyrite": {
+          "archive": "QLMC ~/runs/1665/17710/",
+          "configuration": "RTX 5080, FP64 row-clipped (angular 4, survival 8, energy 8, photon tile 32)",
+          "pilot_sha256": "efdf2b546383510b38ecf14865af6b41eb77869240ae3cee1cd79fe2e0e8ea8d",
+          "assembled_files_sha256": {
+            "pilot-assembled.json": "4c40aa4861a7de484b15ef7b29c891df3ccd135d718557c03dbc86631babf733",
+            "profile-0-assembled.json": "40c445a8f9ad614b459dd347f15403e1cbbc0a9730a0dc207d5ef7063c8df708",
+            "profile-1-assembled.json": "3f4397603acd899287c1e0cdc90ac5dc2e13895011c824440371b802c271e0ac",
+            "profile-2-assembled.json": "4a3f69f2e6cd64f34f89e46bf13dc0e0a106ddbca4ea281145c640328c09c994",
+            "profile-3-assembled.json": "07067155a25535b68ba2b596025a46fccb4929a5157706c65785e44e37e54463"
+          },
+          "pilot_primaries": 32,
+          "independent_batches": 4,
+          "escape_count_per_primary": 0.0024705543104192097,
+          "escape_keV_per_primary": 0.19568533007611966,
+          "batch_escape_count_per_primary": [
+            0.002649201775539615,
+            0.0023077053032787404,
+            0.0021165146996515124,
+            0.0028087954632069704
+          ],
+          "batch_escape_keV_per_primary": [
+            0.20928698259529582,
+            0.1838076277646839,
+            0.1694820037187888,
+            0.22016470622571002
+          ],
+          "integrated_vov": {
+            "escape_yield": 0.1116953980690778,
+            "escape_energy": 0.09813689075291959
+          },
+          "core_coverage": {
+            "escape_count": 0.9851664191373368,
+            "escape_energy_keV": 0.9976777880117536
+          },
+          "integrated_four_batch_bound": {
+            "0.05": {
+              "primaries": 4042,
+              "projected_warm_s_at_fastest_observed_rate": 15486.37931967232
+            },
+            "0.02": {
+              "primaries": 25260,
+              "projected_warm_s_at_fastest_observed_rate": 96780.29233422138
+            }
+          },
+          "fine_spectrum_required_primaries_at_2pct": 994129,
+          "profiling_primaries": [
+            4,
+            8,
+            16,
+            16
+          ],
+          "profiling_warm_s": [
+            15.325461968997843,
+            86.23381439999503,
+            145.1117802009976,
+            130.57740386800288
+          ],
+          "peak_host_bytes": 918306816,
+          "peak_device_bytes": 1597571072,
+          "saturation_primaries": null
+        }
+      }
+    },
+    "qlmc-17721": {
+      "archive": "QLMC ~/runs/1660/17721/",
+      "files_sha256": {
+        "SHA256SUMS": "66e25df04c51833f777d692c9ee061ce25fcf463628537c4fe7fd8c203c18cc3",
+        "floor-1.json": "2dc6691c22378ec33a519dd29ff1d493cdf860fd00bd9e8ff1abac0e3016b895",
+        "floor-1.npz": "0cffe0bef0b773dd6e17842b491ac720053133c11b40412d53226a622eed88af",
+        "submit.sbatch": "1a2928b865b0938bb1e128b5ec9a6dbcc688796a1617793131a54bf94094db96"
+      },
+      "case": "spectral-v1-tungsten-300kev-tr0.1-0deg",
+      "capture_manifest_sha256": "3516299a45c3e82905155c7b400532b1cd37863560590ba79cff9706f31d4512",
+      "primaries": 16,
+      "physics_fallbacks": [],
+      "positive_floor_overlap": {
+        "source_photons": {
+          "floor_1_per_primary": 0.006403959622130022,
+          "floor_10_per_primary": 0.0033503032769026725,
+          "masked_fine_bins": 64,
+          "overlap_max_abs_difference": 0.0
+        },
+        "source_energy_eV": {
+          "floor_1_per_primary": 225.09392609605266,
+          "floor_10_per_primary": 213.21049615382157,
+          "masked_fine_bins": 64,
+          "overlap_max_abs_difference": 0.0
+        },
+        "escape_photons": {
+          "floor_1_per_primary": 0.0026598874527552748,
+          "floor_10_per_primary": 0.002450659384127251,
+          "masked_fine_bins": 64,
+          "overlap_max_abs_difference": 0.0
+        },
+        "escape_energy_eV": {
+          "floor_1_per_primary": 195.0990966023811,
+          "floor_10_per_primary": 193.61057690465904,
+          "masked_fine_bins": 64,
+          "overlap_max_abs_difference": 0.0
+        }
+      },
+      "scope": "Same-track FP64 C/D score-floor replay using the 17663 capture. Energy values follow the replay field units (eV)."
+    },
+    "qlmc-17722-floor-and-msc": {
+      "archive": "QLMC ~/runs/1660/17722/",
+      "files_sha256": {
+        "SHA256SUMS": "b4f970b900e082d0e5b303cd3efd0fd8f8eb1496c7a7a5844aee4032bb0a785f",
+        "floor-1.json": "453c2e822b1ee05b1be544a94f4f8264abf3c5ee3252b87ae0e2b7f55ba694fa",
+        "floor-10.json": "3fb0c2a0d60f0059caf32b6948056f22418c4dcc96cb7fb042084a655d9ae982",
+        "mixed-msc.json": "635312d1914738f87dab21ae88a183a046c00d64e6c7649fcefa4b56e1da3ca3",
+        "submit.sbatch": "3c0483669887af8c3ca7aabdaa122f4737c11f80e75c67aea70689d1e414ed92"
+      },
+      "case": "spectral-v1-tungsten-300kev-tr0.1-0deg",
+      "scope": "The floor pair has identical run seed and transport controls. Compare the shared fine-bin totals. The mixed/MSC run is a separate 4000-primary raw-audited Geant4 smoke.",
+      "floor": {
+        "requests": [
+          "f327115b18905a253aa757db46ad0cd225fe05ade794cee5dbe4ce26c36defcc",
+          "1f5d5b063ca25b03648a9e7a72da98f0760eceb4abefd96da68ed4ca58758b4e"
+        ],
+        "primaries": 16000,
+        "overlap": {
+          "source_count": {
+            "floor_1_per_primary": 0.0064375,
+            "floor_10_per_primary": 0.0035,
+            "floor_1_above_10_per_primary": 0.0035,
+            "shared_bin_max_abs_mean_difference": 0.0,
+            "shared_bin_count_with_differences": 0,
+            "masked_fine_bins": 64
+          },
+          "source_energy_keV": {
+            "floor_1_per_primary": 0.3112220980953143,
+            "floor_10_per_primary": 0.3015692544940605,
+            "floor_1_above_10_per_primary": 0.30156925449406047,
+            "shared_bin_max_abs_mean_difference": 0.0,
+            "shared_bin_count_with_differences": 0,
+            "masked_fine_bins": 64
+          },
+          "escape_count": {
+            "floor_1_per_primary": 0.0028125,
+            "floor_10_per_primary": 0.00275,
+            "floor_1_above_10_per_primary": 0.00275,
+            "shared_bin_max_abs_mean_difference": 0.0,
+            "shared_bin_count_with_differences": 0,
+            "masked_fine_bins": 64
+          },
+          "escape_energy_keV": {
+            "floor_1_per_primary": 0.2796920158026615,
+            "floor_10_per_primary": 0.27915719842642256,
+            "floor_1_above_10_per_primary": 0.27915719842642256,
+            "shared_bin_max_abs_mean_difference": 0.0,
+            "shared_bin_count_with_differences": 0,
+            "masked_fine_bins": 64
+          }
+        }
+      },
+      "mixed_msc": {
+        "request_sha256": "37848dfc9d1c4c24181a641a4f549c15a90e16c0761bcd7e1ac5a1bc87ad4839",
+        "primaries": 4000,
+        "numerics": {
+          "electron_cutoff_keV": 10.0,
+          "bins_per_decade": 7.0,
+          "msc_range_factor": 0.08,
+          "msc_theta_limit_rad": 0.0,
+          "msc_skin": 3.0,
+          "step_dr": 0.2,
+          "step_final_um": 1000.0
+        },
+        "active_electron_processes": [
+          "Transportation",
+          "eBrem",
+          "eIoni",
+          "msc"
+        ],
+        "active_electron_models": [
+          {
+            "particle": "e-",
+            "process": "eIoni",
+            "model": "MollerBhabha",
+            "emin_keV": 0.1,
+            "emax_keV": 100000000000.0
+          },
+          {
+            "particle": "e-",
+            "process": "eBrem",
+            "model": "eBremSB",
+            "emin_keV": 1.0,
+            "emax_keV": 1000000.0
+          },
+          {
+            "particle": "e-",
+            "process": "eBrem",
+            "model": "eBremLPM",
+            "emin_keV": 1000000.0,
+            "emax_keV": 100000000000.0
+          },
+          {
+            "particle": "e-",
+            "process": "msc",
+            "model": "GoudsmitSaunderson",
+            "emin_keV": 0.1,
+            "emax_keV": 100000000000.0
+          }
+        ]
+      }
+    },
+    "qlmc-17722-silicon-angle-width": {
+      "archive": "QLMC ~/runs/1660/17722/",
+      "files_sha256": {
+        "SHA256SUMS": "b4f970b900e082d0e5b303cd3efd0fd8f8eb1496c7a7a5844aee4032bb0a785f"
+      },
+      "case": "spectral-v1-silicon-10000kev-tr0.3-0deg",
+      "scope": "Bounded Geant4 SS D source and escape screen. Every request was raw-audited. Runs reuse the seed. Reported standard errors are marginal for each request.",
+      "primaries_per_request": 2000,
+      "independent_batch_screen": false,
+      "requests": [
+        {
+          "width_mm": 10,
+          "half_angle_deg": 15,
+          "request_sha256": "76733616341fabc3b8aff3e710373778ec3f10c216b090a5bdcc9d5efba616c3",
+          "record_sha256": "0aeab5c3d651aabc7e3b7baf25ea800dcacf6b0075085991186455cef260ad7f",
+          "mean_per_primary": {
+            "source_count": 0.3215,
+            "source_energy_keV": 232.2609594632531,
+            "escape_count": 0.219,
+            "escape_energy_keV": 220.08110200180855,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.219,
+            "escape_downstream_energy_keV": 220.08110200180855,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0665
+          },
+          "standard_error": {
+            "source_count": 0.012773036061372117,
+            "escape_count": 0.010539214274259698,
+            "escape_energy_keV": 19.291560635820197,
+            "side_exited": 0.005572647683202353
+          },
+          "escape_count_occupancy": {
+            "occupied_fine_bins": 185,
+            "occupied_coarse_bins": 31,
+            "maximum_nonzero_primaries_in_a_coarse_bin": 29
+          },
+          "measured_beam_on_and_reduce_s": 2.293498,
+          "measured_peak_rss_kib": 172436,
+          "integrated_count_point_forecast": {
+            "0.05": {
+              "primaries": 1853,
+              "seconds": 2.1249258970000002
+            },
+            "0.02": {
+              "primaries": 11580,
+              "seconds": 13.279353420000001
+            }
+          }
+        },
+        {
+          "width_mm": 10,
+          "half_angle_deg": 30,
+          "request_sha256": "7078b72b27ef01c66ef021043cfd2b98020cdadc6e44b5f4637dca743d77936a",
+          "record_sha256": "7c15760c1fd635c1a8fa7c56a805d9354162d6a85e85d1854af5665cf3eccfc2",
+          "mean_per_primary": {
+            "source_count": 0.541,
+            "source_energy_keV": 391.1980387348866,
+            "escape_count": 0.376,
+            "escape_energy_keV": 372.7062447325403,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.3755,
+            "escape_downstream_energy_keV": 372.6746801157899,
+            "escape_side_count": 0.0005,
+            "escape_side_energy_keV": 0.03156461675040227,
+            "side_exited": 0.0665
+          },
+          "standard_error": {
+            "source_count": 0.016727205376268026,
+            "escape_count": 0.013978902133301678,
+            "escape_energy_keV": 24.602061406302667,
+            "side_exited": 0.005572647683202353
+          },
+          "escape_count_occupancy": {
+            "occupied_fine_bins": 216,
+            "occupied_coarse_bins": 32,
+            "maximum_nonzero_primaries_in_a_coarse_bin": 46
+          },
+          "measured_beam_on_and_reduce_s": 2.318698,
+          "measured_peak_rss_kib": 172604,
+          "integrated_count_point_forecast": {
+            "0.05": {
+              "primaries": 1106,
+              "seconds": 1.282239994
+            },
+            "0.02": {
+              "primaries": 6911,
+              "seconds": 8.012260939
+            }
+          }
+        },
+        {
+          "width_mm": 10,
+          "half_angle_deg": 45,
+          "request_sha256": "69d725da57a560bb7634fbf0a06679cc71c3612d02007c059c9668bf2ac63061",
+          "record_sha256": "435dda1af6360ca82e522f2792b43d021b828da45372e9a1aa7d7ef74535205b",
+          "mean_per_primary": {
+            "source_count": 0.631,
+            "source_energy_keV": 444.82792109688495,
+            "escape_count": 0.4405,
+            "escape_energy_keV": 424.79212473774396,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.439,
+            "escape_downstream_energy_keV": 424.6375939135979,
+            "escape_side_count": 0.0015,
+            "escape_side_energy_keV": 0.15453082414600652,
+            "side_exited": 0.0665
+          },
+          "standard_error": {
+            "source_count": 0.01797445522179351,
+            "escape_count": 0.014877518115352316,
+            "escape_energy_keV": 25.838316471001953,
+            "side_exited": 0.005572647683202353
+          },
+          "escape_count_occupancy": {
+            "occupied_fine_bins": 219,
+            "occupied_coarse_bins": 32,
+            "maximum_nonzero_primaries_in_a_coarse_bin": 53
+          },
+          "measured_beam_on_and_reduce_s": 2.305489,
+          "measured_peak_rss_kib": 172232,
+          "integrated_count_point_forecast": {
+            "0.05": {
+              "primaries": 913,
+              "seconds": 1.0524557285
+            },
+            "0.02": {
+              "primaries": 5704,
+              "seconds": 6.575254628
+            }
+          }
+        },
+        {
+          "width_mm": 10,
+          "half_angle_deg": 90,
+          "request_sha256": "0adfe04c14dc3dc1828916cadf19ca746df162e2ebbb8b061603b20b812f87fe",
+          "record_sha256": "b3417b24ba68181902fea22e9b641c218999fb4477cecc1b216a114e6bf02cc6",
+          "mean_per_primary": {
+            "source_count": 0.6745,
+            "source_energy_keV": 475.7184640950782,
+            "escape_count": 0.4695,
+            "escape_energy_keV": 453.15748778953207,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.455,
+            "escape_downstream_energy_keV": 434.5271585876526,
+            "escape_side_count": 0.0145,
+            "escape_side_energy_keV": 18.63032920187956,
+            "side_exited": 0.0665
+          },
+          "standard_error": {
+            "source_count": 0.01849177784649064,
+            "escape_count": 0.015236500598078209,
+            "escape_energy_keV": 26.57940176602476,
+            "side_exited": 0.005572647683202353
+          },
+          "escape_count_occupancy": {
+            "occupied_fine_bins": 219,
+            "occupied_coarse_bins": 32,
+            "maximum_nonzero_primaries_in_a_coarse_bin": 57
+          },
+          "measured_beam_on_and_reduce_s": 2.340542,
+          "measured_peak_rss_kib": 172240,
+          "integrated_count_point_forecast": {
+            "0.05": {
+              "primaries": 843,
+              "seconds": 0.9865384530000001
+            },
+            "0.02": {
+              "primaries": 5266,
+              "seconds": 6.162647086000001
+            }
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 15,
+          "request_sha256": "6c67e10f90d50d2b438f55a75c29d31184d84ca16014716911889cc9de918f88",
+          "record_sha256": "81a5a9b701b58b2f54420626e9fd83c672e4c40e9eebd721d35e0cf4fe5d6d05",
+          "mean_per_primary": {
+            "source_count": 0.3215,
+            "source_energy_keV": 232.2609594632531,
+            "escape_count": 0.2175,
+            "escape_energy_keV": 215.21236916852087,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.2175,
+            "escape_downstream_energy_keV": 215.21236916852087,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.012773036061372117,
+            "escape_count": 0.010495329960296043,
+            "escape_energy_keV": 19.01454876727481,
+            "side_exited": 0.0
+          },
+          "escape_count_occupancy": {
+            "occupied_fine_bins": 185,
+            "occupied_coarse_bins": 31,
+            "maximum_nonzero_primaries_in_a_coarse_bin": 29
+          },
+          "measured_beam_on_and_reduce_s": 2.4210789999999998,
+          "measured_peak_rss_kib": 172676,
+          "integrated_count_point_forecast": {
+            "0.05": {
+              "primaries": 1863,
+              "seconds": 2.2552350884999997
+            },
+            "0.02": {
+              "primaries": 11643,
+              "seconds": 14.094311398499997
+            }
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 30,
+          "request_sha256": "dda1662f84330dda729949a80658b6c242c632005bb3eef2f893d5b2ba6c67ab",
+          "record_sha256": "3d7416e82b846a20b99903fec9fba41279f0c1b0836978064e204392958160ce",
+          "mean_per_primary": {
+            "source_count": 0.5415,
+            "source_energy_keV": 391.21096693020417,
+            "escape_count": 0.374,
+            "escape_energy_keV": 365.276309301641,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.374,
+            "escape_downstream_energy_keV": 365.276309301641,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.016726588545850917,
+            "escape_count": 0.013934097729661936,
+            "escape_energy_keV": 24.264076811143976,
+            "side_exited": 0.0
+          },
+          "escape_count_occupancy": {
+            "occupied_fine_bins": 216,
+            "occupied_coarse_bins": 32,
+            "maximum_nonzero_primaries_in_a_coarse_bin": 45
+          },
+          "measured_beam_on_and_reduce_s": 2.420299,
+          "measured_peak_rss_kib": 172804,
+          "integrated_count_point_forecast": {
+            "0.05": {
+              "primaries": 1111,
+              "seconds": 1.3444760944999998
+            },
+            "0.02": {
+              "primaries": 6941,
+              "seconds": 8.3996476795
+            }
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 45,
+          "request_sha256": "4380d3bd4ce7ffbaad1eac25bd6a241357ce254b488958ffaaf882d284137d06",
+          "record_sha256": "89ef90632312dee7c86732383d19931b50c9af884385ca4e68f62b69f074fdd9",
+          "mean_per_primary": {
+            "source_count": 0.6325,
+            "source_energy_keV": 445.0001239371011,
+            "escape_count": 0.44,
+            "escape_energy_keV": 417.02110523568496,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.44,
+            "escape_downstream_energy_keV": 417.02110523568496,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.01796895424498402,
+            "escape_count": 0.014893317476396129,
+            "escape_energy_keV": 25.525188390149424,
+            "side_exited": 0.0
+          },
+          "escape_count_occupancy": {
+            "occupied_fine_bins": 219,
+            "occupied_coarse_bins": 32,
+            "maximum_nonzero_primaries_in_a_coarse_bin": 53
+          },
+          "measured_beam_on_and_reduce_s": 2.428553,
+          "measured_peak_rss_kib": 172000,
+          "integrated_count_point_forecast": {
+            "0.05": {
+              "primaries": 917,
+              "seconds": 1.1134915505
+            },
+            "0.02": {
+              "primaries": 5729,
+              "seconds": 6.9565900685
+            }
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 90,
+          "request_sha256": "153b0badc26e6a9f1121f1944ffbf492069c0f107f468de4cf1433d386377ef2",
+          "record_sha256": "37e031509a39ba012471fade170a49233acf3202b578cb183933aef54cebe518",
+          "mean_per_primary": {
+            "source_count": 0.686,
+            "source_energy_keV": 477.50503071278075,
+            "escape_count": 0.474,
+            "escape_energy_keV": 446.5329386985613,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.473,
+            "escape_downstream_energy_keV": 443.01421063373544,
+            "escape_side_count": 0.001,
+            "escape_side_energy_keV": 3.5187280648257837,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.01877173910682085,
+            "escape_count": 0.015403916395519681,
+            "escape_energy_keV": 26.295425325396717,
+            "side_exited": 0.0
+          },
+          "escape_count_occupancy": {
+            "occupied_fine_bins": 220,
+            "occupied_coarse_bins": 32,
+            "maximum_nonzero_primaries_in_a_coarse_bin": 57
+          },
+          "measured_beam_on_and_reduce_s": 2.435136,
+          "measured_peak_rss_kib": 172696,
+          "integrated_count_point_forecast": {
+            "0.05": {
+              "primaries": 845,
+              "seconds": 1.02884496
+            },
+            "0.02": {
+              "primaries": 5281,
+              "seconds": 6.4299766080000005
+            }
+          }
+        }
+      ],
+      "paired_40_minus_10": [
+        {
+          "half_angle_deg": 15,
+          "bins_of_primary_ids": 16,
+          "delta_per_primary": {
+            "source_count": 0.0,
+            "source_energy_keV": 0.0,
+            "escape_count": -0.0015000000000000013,
+            "escape_energy_keV": -4.868732833287694
+          },
+          "batch_standard_error": {
+            "source_count": 0.0,
+            "source_energy_keV": 0.0,
+            "escape_count": 0.0010878112581387156,
+            "escape_energy_keV": 3.2153623971117598
+          }
+        },
+        {
+          "half_angle_deg": 30,
+          "bins_of_primary_ids": 16,
+          "delta_per_primary": {
+            "source_count": 0.0005000000000000004,
+            "source_energy_keV": 0.012928195317648772,
+            "escape_count": -0.0020000000000000018,
+            "escape_energy_keV": -7.429935430899329
+          },
+          "batch_standard_error": {
+            "source_count": 0.0005000000000000004,
+            "source_energy_keV": 0.012928195317648774,
+            "escape_count": 0.0015491933384829681,
+            "escape_energy_keV": 4.0487756854206856
+          }
+        },
+        {
+          "half_angle_deg": 45,
+          "bins_of_primary_ids": 16,
+          "delta_per_primary": {
+            "source_count": 0.0015000000000000013,
+            "source_energy_keV": 0.17220284021613352,
+            "escape_count": -0.0005000000000000039,
+            "escape_energy_keV": -7.771019502058994
+          },
+          "batch_standard_error": {
+            "source_count": 0.0010878112581387159,
+            "source_energy_keV": 0.15893709315088966,
+            "escape_count": 0.0022472205054244253,
+            "escape_energy_keV": 3.934653661244851
+          }
+        },
+        {
+          "half_angle_deg": 90,
+          "bins_of_primary_ids": 16,
+          "delta_per_primary": {
+            "source_count": 0.011499999999999972,
+            "source_energy_keV": 1.786566617702654,
+            "escape_count": 0.0045000000000000005,
+            "escape_energy_keV": -6.624549090970945
+          },
+          "batch_standard_error": {
+            "source_count": 0.00282547931037077,
+            "source_energy_keV": 0.8355015553610933,
+            "escape_count": 0.004318564576337834,
+            "escape_energy_keV": 4.123905379725032
+          }
+        }
+      ],
+      "paired_uncertainty": "Paired width standard errors use 16 equal modulo-primary-ID batches sharing the run seed. These are pilot uncertainty estimates.",
+      "resource_basis": "Point forecasts use primary escape count variance and the same run's measured BeamOn plus reduction time per primary. These raw-audited runs have no warm-up or saturation credit."
+    },
+    "qlmc-17722-tungsten-angle-width": {
+      "archive": "QLMC ~/runs/1660/17722/",
+      "files_sha256": {
+        "SHA256SUMS": "b4f970b900e082d0e5b303cd3efd0fd8f8eb1496c7a7a5844aee4032bb0a785f"
+      },
+      "case": "spectral-v1-tungsten-30kev-tr0.3-0deg",
+      "scope": "Bounded Geant4 SS D source and escape screen. Every request was raw-audited. Runs reuse the seed. Reported standard errors are marginal for each request.",
+      "primaries_per_request": 16000,
+      "independent_batch_screen": false,
+      "requests": [
+        {
+          "width_mm": 10,
+          "half_angle_deg": 15,
+          "request_sha256": "0df4774794724aa1540bf81760f2a1b4cd823e300b1fb139d1d4d9600ee7cd7f",
+          "record_sha256": "f2f25e4143e566be90ccdf3b2994b3abbc5180c9f278a2467cde8461611f3810",
+          "mean_per_primary": {
+            "source_count": 0.0001875,
+            "source_energy_keV": 0.0013263864144773697,
+            "escape_count": 6.25e-05,
+            "escape_energy_keV": 0.00036552021801093654,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 6.25e-05,
+            "escape_downstream_energy_keV": 0.00036552021801093654,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.00010824640901522573,
+            "escape_count": 6.25e-05,
+            "escape_energy_keV": 0.00036552021801093654,
+            "side_exited": 0.0
+          },
+          "escape_count_occupancy": {
+            "occupied_fine_bins": 1,
+            "occupied_coarse_bins": 1,
+            "maximum_nonzero_primaries_in_a_coarse_bin": 1
+          },
+          "measured_beam_on_and_reduce_s": 0.244585,
+          "measured_peak_rss_kib": 172648,
+          "integrated_count_point_forecast": {
+            "0.05": {
+              "primaries": 6400000,
+              "seconds": 97.834
+            },
+            "0.02": {
+              "primaries": 40000000,
+              "seconds": 611.4625000000001
+            }
+          }
+        },
+        {
+          "width_mm": 10,
+          "half_angle_deg": 30,
+          "request_sha256": "02b1bd0389c2870d94b860153ae7546001ab1c3f20a415e59961b9902b71d1fb",
+          "record_sha256": "4313c107e6f40a846215a7961bdf6f42b8188962a3066d60296723a7f7cb49ed",
+          "mean_per_primary": {
+            "source_count": 0.00075,
+            "source_energy_keV": 0.0039567298440689805,
+            "escape_count": 0.0003125,
+            "escape_energy_keV": 0.001417897718770147,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.0003125,
+            "escape_downstream_energy_keV": 0.001417897718770147,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.00021643190943854363,
+            "escape_count": 0.00013973677712866123,
+            "escape_energy_keV": 0.0006858437387944195,
+            "side_exited": 0.0
+          },
+          "escape_count_occupancy": {
+            "occupied_fine_bins": 5,
+            "occupied_coarse_bins": 5,
+            "maximum_nonzero_primaries_in_a_coarse_bin": 1
+          },
+          "measured_beam_on_and_reduce_s": 0.24962199999999998,
+          "measured_peak_rss_kib": 172440,
+          "integrated_count_point_forecast": {
+            "0.05": {
+              "primaries": 1279680,
+              "seconds": 19.96476756
+            },
+            "0.02": {
+              "primaries": 7998000,
+              "seconds": 124.77979724999999
+            }
+          }
+        },
+        {
+          "width_mm": 10,
+          "half_angle_deg": 45,
+          "request_sha256": "54dfe6ee8d00b5a48d66c97770091de8bc7e6a28f91c700652e9ffc681276363",
+          "record_sha256": "f22b25dee3f85c295ea40ef1f50e1e191287da43401ab5b8bc1cdecd3ea1ae56",
+          "mean_per_primary": {
+            "source_count": 0.0018125,
+            "source_energy_keV": 0.010388634048989187,
+            "escape_count": 0.000875,
+            "escape_energy_keV": 0.0065366997072218505,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.000875,
+            "escape_downstream_energy_keV": 0.0065366997072218505,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.0003362781518647753,
+            "escape_count": 0.0002337585584079796,
+            "escape_energy_keV": 0.002067786564858101,
+            "side_exited": 0.0
+          },
+          "escape_count_occupancy": {
+            "occupied_fine_bins": 14,
+            "occupied_coarse_bins": 11,
+            "maximum_nonzero_primaries_in_a_coarse_bin": 2
+          },
+          "measured_beam_on_and_reduce_s": 0.24404,
+          "measured_peak_rss_kib": 171968,
+          "integrated_count_point_forecast": {
+            "0.05": {
+              "primaries": 456772,
+              "seconds": 6.96691493
+            },
+            "0.02": {
+              "primaries": 2854822,
+              "seconds": 43.543172555
+            }
+          }
+        },
+        {
+          "width_mm": 10,
+          "half_angle_deg": 90,
+          "request_sha256": "c17b11fc1beecc654b617bd6d61cebf4c6f711730cdd174c25aead91cf6626e9",
+          "record_sha256": "7bf5f833957d46d6ca27d9061706d25cb75b41ac1b04ffe1d01797d3d104ace4",
+          "mean_per_primary": {
+            "source_count": 0.0053125,
+            "source_energy_keV": 0.03551872378820904,
+            "escape_count": 0.002,
+            "escape_energy_keV": 0.019759652650934646,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.002,
+            "escape_downstream_energy_keV": 0.019759652650934646,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.0005747068617851509,
+            "escape_count": 0.0003532106982557793,
+            "escape_energy_keV": 0.004274017676240214,
+            "side_exited": 0.0
+          },
+          "escape_count_occupancy": {
+            "occupied_fine_bins": 30,
+            "occupied_coarse_bins": 18,
+            "maximum_nonzero_primaries_in_a_coarse_bin": 3
+          },
+          "measured_beam_on_and_reduce_s": 0.243617,
+          "measured_peak_rss_kib": 172736,
+          "integrated_count_point_forecast": {
+            "0.05": {
+              "primaries": 199613,
+              "seconds": 3.0393200138125
+            },
+            "0.02": {
+              "primaries": 1247578,
+              "seconds": 18.995700601625
+            }
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 15,
+          "request_sha256": "33da86a6e976f069a98c9afba8d1e5efb64dbc743bbd060b3d1f5b5e5ba271ec",
+          "record_sha256": "497f9b37dfe3b6f596891d3afca182bfa2ef5a3931f86b10d537bfe4eb4eb12a",
+          "mean_per_primary": {
+            "source_count": 0.0001875,
+            "source_energy_keV": 0.0013263864144773699,
+            "escape_count": 6.25e-05,
+            "escape_energy_keV": 0.00036552021801093654,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 6.25e-05,
+            "escape_downstream_energy_keV": 0.00036552021801093654,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.00010824640901522573,
+            "escape_count": 6.25e-05,
+            "escape_energy_keV": 0.00036552021801093654,
+            "side_exited": 0.0
+          },
+          "escape_count_occupancy": {
+            "occupied_fine_bins": 1,
+            "occupied_coarse_bins": 1,
+            "maximum_nonzero_primaries_in_a_coarse_bin": 1
+          },
+          "measured_beam_on_and_reduce_s": 0.242321,
+          "measured_peak_rss_kib": 172164,
+          "integrated_count_point_forecast": {
+            "0.05": {
+              "primaries": 6400000,
+              "seconds": 96.92840000000001
+            },
+            "0.02": {
+              "primaries": 40000000,
+              "seconds": 605.8025
+            }
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 30,
+          "request_sha256": "a003136a7319bcd14586a1f2aab41c0c5ffc290cf9fdd5e619c678ca967a9d91",
+          "record_sha256": "389f5e30f2bf5a8846935039d77b441d8f52e9bd92aba0f9c611aade28137cc4",
+          "mean_per_primary": {
+            "source_count": 0.00075,
+            "source_energy_keV": 0.00395672984406898,
+            "escape_count": 0.0003125,
+            "escape_energy_keV": 0.001417897718770147,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.0003125,
+            "escape_downstream_energy_keV": 0.001417897718770147,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.00021643190943854363,
+            "escape_count": 0.00013973677712866123,
+            "escape_energy_keV": 0.0006858437387944195,
+            "side_exited": 0.0
+          },
+          "escape_count_occupancy": {
+            "occupied_fine_bins": 5,
+            "occupied_coarse_bins": 5,
+            "maximum_nonzero_primaries_in_a_coarse_bin": 1
+          },
+          "measured_beam_on_and_reduce_s": 0.242603,
+          "measured_peak_rss_kib": 172648,
+          "integrated_count_point_forecast": {
+            "0.05": {
+              "primaries": 1279680,
+              "seconds": 19.403387940000002
+            },
+            "0.02": {
+              "primaries": 7998000,
+              "seconds": 121.271174625
+            }
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 45,
+          "request_sha256": "dfb935971c1990c9fe48ec15a7117154be4a01f5a222cbf0b93c34dab17900ac",
+          "record_sha256": "14300936af779a2e14652397c8295608b5b7589514a7bd0f16606d278f49eaf4",
+          "mean_per_primary": {
+            "source_count": 0.0018125,
+            "source_energy_keV": 0.010388634048989187,
+            "escape_count": 0.000875,
+            "escape_energy_keV": 0.0065366997072218505,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.000875,
+            "escape_downstream_energy_keV": 0.0065366997072218505,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.0003362781518647753,
+            "escape_count": 0.0002337585584079796,
+            "escape_energy_keV": 0.002067786564858101,
+            "side_exited": 0.0
+          },
+          "escape_count_occupancy": {
+            "occupied_fine_bins": 14,
+            "occupied_coarse_bins": 11,
+            "maximum_nonzero_primaries_in_a_coarse_bin": 2
+          },
+          "measured_beam_on_and_reduce_s": 0.242821,
+          "measured_peak_rss_kib": 173312,
+          "integrated_count_point_forecast": {
+            "0.05": {
+              "primaries": 456772,
+              "seconds": 6.93211461325
+            },
+            "0.02": {
+              "primaries": 2854822,
+              "seconds": 43.325670803875
+            }
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 90,
+          "request_sha256": "b1acfe257028f7f5e617081e9f05876a0cbf67af1656c78321c71b2d52229410",
+          "record_sha256": "4b0a602c20326ca2b9d91947914f054aa7d7b07d3b3605f3d215b0691279954c",
+          "mean_per_primary": {
+            "source_count": 0.0053125,
+            "source_energy_keV": 0.03551872378820904,
+            "escape_count": 0.002,
+            "escape_energy_keV": 0.019759652650934642,
+            "escape_entrance_count": 0.0,
+            "escape_entrance_energy_keV": 0.0,
+            "escape_downstream_count": 0.002,
+            "escape_downstream_energy_keV": 0.019759652650934642,
+            "escape_side_count": 0.0,
+            "escape_side_energy_keV": 0.0,
+            "side_exited": 0.0
+          },
+          "standard_error": {
+            "source_count": 0.0005747068617851509,
+            "escape_count": 0.0003532106982557793,
+            "escape_energy_keV": 0.004274017676240214,
+            "side_exited": 0.0
+          },
+          "escape_count_occupancy": {
+            "occupied_fine_bins": 30,
+            "occupied_coarse_bins": 18,
+            "maximum_nonzero_primaries_in_a_coarse_bin": 3
+          },
+          "measured_beam_on_and_reduce_s": 0.245279,
+          "measured_peak_rss_kib": 172808,
+          "integrated_count_point_forecast": {
+            "0.05": {
+              "primaries": 199613,
+              "seconds": 3.0600548141875
+            },
+            "0.02": {
+              "primaries": 1247578,
+              "seconds": 19.125292766375
+            }
+          }
+        }
+      ],
+      "paired_40_minus_10": [
+        {
+          "half_angle_deg": 15,
+          "bins_of_primary_ids": 16,
+          "delta_per_primary": {
+            "source_count": 0.0,
+            "source_energy_keV": 0.0,
+            "escape_count": 0.0,
+            "escape_energy_keV": 0.0
+          },
+          "batch_standard_error": {
+            "source_count": 0.0,
+            "source_energy_keV": 0.0,
+            "escape_count": 0.0,
+            "escape_energy_keV": 0.0
+          }
+        },
+        {
+          "half_angle_deg": 30,
+          "bins_of_primary_ids": 16,
+          "delta_per_primary": {
+            "source_count": 0.0,
+            "source_energy_keV": 0.0,
+            "escape_count": 0.0,
+            "escape_energy_keV": 0.0
+          },
+          "batch_standard_error": {
+            "source_count": 0.0,
+            "source_energy_keV": 0.0,
+            "escape_count": 0.0,
+            "escape_energy_keV": 0.0
+          }
+        },
+        {
+          "half_angle_deg": 45,
+          "bins_of_primary_ids": 16,
+          "delta_per_primary": {
+            "source_count": 0.0,
+            "source_energy_keV": 0.0,
+            "escape_count": 0.0,
+            "escape_energy_keV": 0.0
+          },
+          "batch_standard_error": {
+            "source_count": 0.0,
+            "source_energy_keV": 0.0,
+            "escape_count": 0.0,
+            "escape_energy_keV": 0.0
+          }
+        },
+        {
+          "half_angle_deg": 90,
+          "bins_of_primary_ids": 16,
+          "delta_per_primary": {
+            "source_count": 0.0,
+            "source_energy_keV": 0.0,
+            "escape_count": 0.0,
+            "escape_energy_keV": 0.0
+          },
+          "batch_standard_error": {
+            "source_count": 0.0,
+            "source_energy_keV": 0.0,
+            "escape_count": 0.0,
+            "escape_energy_keV": 0.0
+          }
+        }
+      ],
+      "paired_uncertainty": "Paired width standard errors use 16 equal modulo-primary-ID batches sharing the run seed. These are pilot uncertainty estimates.",
+      "resource_basis": "Point forecasts use primary escape count variance and the same run's measured BeamOn plus reduction time per primary. These raw-audited runs have no warm-up or saturation credit."
+    },
+    "qlmc-17724-tungsten-angle-width": {
+      "archive": "QLMC ~/runs/1660/17724/",
+      "files_sha256": {
+        "W-SHA256SUMS": "f9d93ba050bf3b75a91b234bac70c88506a4020e72414da79795593631e9e9ff"
+      },
+      "case": "spectral-v1-tungsten-30kev-tr0.3-0deg",
+      "scope": "Bounded FP64 C/D replay at angular, survival and energy orders 2/2/4. All angles share exactly the same capture at each width. Paired width differences use the common-seed primary IDs. Replay energies are in eV. This screen carries no scoring qualification.",
+      "physics_fallbacks": [],
+      "requests": [
+        {
+          "width_mm": 10,
+          "half_angle_deg": 15,
+          "request_sha256": "0df4774794724aa1540bf81760f2a1b4cd823e300b1fb139d1d4d9600ee7cd7f",
+          "record_sha256": "c4da39a82aa5fc628b757024f241c1d11a47952077bd77c25565398f016ad260",
+          "primaries": 16,
+          "fine_grid_stride": 1,
+          "first_replay_s": 35.707841645999,
+          "retained_rows": 5587,
+          "terminal_side_exit_fraction": 0.0,
+          "mean_per_primary": {
+            "source_photons": 0.00014577533917287317,
+            "source_energy_eV": 0.9878057557585667,
+            "escape_photons": 8.505871334036422e-05,
+            "escape_energy_eV": 0.7839954976941383
+          }
+        },
+        {
+          "width_mm": 10,
+          "half_angle_deg": 30,
+          "request_sha256": "02b1bd0389c2870d94b860153ae7546001ab1c3f20a415e59961b9902b71d1fb",
+          "record_sha256": "f59e143f274f846c11fd9c2acef487623aa5809d8efb408543a5df7ad25e1763",
+          "primaries": 16,
+          "fine_grid_stride": 1,
+          "first_replay_s": 34.27080701599334,
+          "retained_rows": 5587,
+          "terminal_side_exit_fraction": 0.0,
+          "mean_per_primary": {
+            "source_photons": 0.0005745898445542611,
+            "source_energy_eV": 3.9203206884301003,
+            "escape_photons": 0.0003276388778655662,
+            "escape_energy_eV": 3.0771075657932676
+          }
+        },
+        {
+          "width_mm": 10,
+          "half_angle_deg": 45,
+          "request_sha256": "54dfe6ee8d00b5a48d66c97770091de8bc7e6a28f91c700652e9ffc681276363",
+          "record_sha256": "a28dd646ed338e74fe54251dac4ca457da90e028e476f821ba1b0612c9eced9a",
+          "primaries": 16,
+          "fine_grid_stride": 1,
+          "first_replay_s": 38.219414006998704,
+          "retained_rows": 5587,
+          "terminal_side_exit_fraction": 0.0,
+          "mean_per_primary": {
+            "source_photons": 0.0012569800719674407,
+            "source_energy_eV": 8.644406852698742,
+            "escape_photons": 0.0006874949006434901,
+            "escape_energy_eV": 6.643550222392567
+          }
+        },
+        {
+          "width_mm": 10,
+          "half_angle_deg": 90,
+          "request_sha256": "c17b11fc1beecc654b617bd6d61cebf4c6f711730cdd174c25aead91cf6626e9",
+          "record_sha256": "c1390299355fbf3ee725316923fba4d486052f042eed8b69f0e8fcf11fcad1e5",
+          "primaries": 16,
+          "fine_grid_stride": 1,
+          "first_replay_s": 40.46891535799659,
+          "retained_rows": 5587,
+          "terminal_side_exit_fraction": 0.0,
+          "mean_per_primary": {
+            "source_photons": 0.004207597153301866,
+            "source_energy_eV": 29.21435913456724,
+            "escape_photons": 0.0016134603138871046,
+            "escape_energy_eV": 17.642766984202677
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 15,
+          "request_sha256": "33da86a6e976f069a98c9afba8d1e5efb64dbc743bbd060b3d1f5b5e5ba271ec",
+          "record_sha256": "f38e390d047f47ce096eaab5d3b387a4e51f3c307d36d04341d56b62ba0eebde",
+          "primaries": 16,
+          "fine_grid_stride": 1,
+          "first_replay_s": 34.849317774001975,
+          "retained_rows": 5587,
+          "terminal_side_exit_fraction": 0.0,
+          "mean_per_primary": {
+            "source_photons": 0.00014577533917287317,
+            "source_energy_eV": 0.9878057557585667,
+            "escape_photons": 8.505871334036422e-05,
+            "escape_energy_eV": 0.7839954976941383
+          },
+          "paired_40_minus_10": {
+            "source_photons": 0.0,
+            "source_energy_eV": 0.0,
+            "escape_photons": 0.0,
+            "escape_energy_eV": 0.0
+          },
+          "paired_40_minus_10_se": {
+            "source_photons": 0.0,
+            "source_energy_eV": 0.0,
+            "escape_photons": 0.0,
+            "escape_energy_eV": 0.0
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 30,
+          "request_sha256": "a003136a7319bcd14586a1f2aab41c0c5ffc290cf9fdd5e619c678ca967a9d91",
+          "record_sha256": "77cf27819f713a415ba9af33c2422b3af362fcfabb7260a00fe2c066b41b82b8",
+          "primaries": 16,
+          "fine_grid_stride": 1,
+          "first_replay_s": 38.88266009600193,
+          "retained_rows": 5587,
+          "terminal_side_exit_fraction": 0.0,
+          "mean_per_primary": {
+            "source_photons": 0.0005745898445542611,
+            "source_energy_eV": 3.9203206884301003,
+            "escape_photons": 0.0003276388778655662,
+            "escape_energy_eV": 3.0771075657932676
+          },
+          "paired_40_minus_10": {
+            "source_photons": 0.0,
+            "source_energy_eV": 0.0,
+            "escape_photons": 0.0,
+            "escape_energy_eV": 0.0
+          },
+          "paired_40_minus_10_se": {
+            "source_photons": 0.0,
+            "source_energy_eV": 0.0,
+            "escape_photons": 0.0,
+            "escape_energy_eV": 0.0
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 45,
+          "request_sha256": "dfb935971c1990c9fe48ec15a7117154be4a01f5a222cbf0b93c34dab17900ac",
+          "record_sha256": "cfefbe488618b17b441d28fdaa15f77cffafc94ad8029fac6db980e35fe53b89",
+          "primaries": 16,
+          "fine_grid_stride": 1,
+          "first_replay_s": 39.11228061099973,
+          "retained_rows": 5587,
+          "terminal_side_exit_fraction": 0.0,
+          "mean_per_primary": {
+            "source_photons": 0.0012569800719674407,
+            "source_energy_eV": 8.644406852698742,
+            "escape_photons": 0.0006874949006434901,
+            "escape_energy_eV": 6.643550222392567
+          },
+          "paired_40_minus_10": {
+            "source_photons": 0.0,
+            "source_energy_eV": 0.0,
+            "escape_photons": 0.0,
+            "escape_energy_eV": 0.0
+          },
+          "paired_40_minus_10_se": {
+            "source_photons": 0.0,
+            "source_energy_eV": 0.0,
+            "escape_photons": 0.0,
+            "escape_energy_eV": 0.0
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 90,
+          "request_sha256": "b1acfe257028f7f5e617081e9f05876a0cbf67af1656c78321c71b2d52229410",
+          "record_sha256": "d9600fb7d5e94f71b3ccd10480f8bb9e49da67086f54cb6caa5aee1c9a548181",
+          "primaries": 16,
+          "fine_grid_stride": 1,
+          "first_replay_s": 36.952060932002496,
+          "retained_rows": 5587,
+          "terminal_side_exit_fraction": 0.0,
+          "mean_per_primary": {
+            "source_photons": 0.004207597153301866,
+            "source_energy_eV": 29.21435913456724,
+            "escape_photons": 0.0016134603138871046,
+            "escape_energy_eV": 17.642766984202677
+          },
+          "paired_40_minus_10": {
+            "source_photons": 0.0,
+            "source_energy_eV": 0.0,
+            "escape_photons": -1.6940658945086007e-21,
+            "escape_energy_eV": 0.0
+          },
+          "paired_40_minus_10_se": {
+            "source_photons": 0.0,
+            "source_energy_eV": 0.0,
+            "escape_photons": 1.6940658945086007e-21,
+            "escape_energy_eV": 0.0
+          }
+        }
+      ]
+    },
+    "qlmc-17726-deep-si-width": {
+      "archive": "QLMC ~/runs/1660/17726/",
+      "files_sha256": {
+        "SHA256SUMS": "78e7be3bf1c7e22b3786c95e1d770a0bab0e5c96de0b561aef0e2704e3b4f663"
+      },
+      "case": "spectral-v1-silicon-10000kev-tr0.3-0deg",
+      "scope": "Paired FP64 transport-only Si width screen.",
+      "captures": [
+        {
+          "name": "deep-si-10",
+          "case": "spectral-v1-silicon-10000kev-tr0.3-0deg",
+          "request_sha256": "7078b72b27ef01c66ef021043cfd2b98020cdadc6e44b5f4637dca743d77936a",
+          "capture_file_sha256": "da9d2dabd878d50eb12c996b3c89c0f0db93711c9379f1cfd2d3c5f3b5961151",
+          "score_file_sha256": "a50388c60ee068299d49f0b10bda48d7b93ef855899c522d979ab1c09d2b7084",
+          "arm": "ss",
+          "width_mm": 10,
+          "primaries": 128,
+          "terminal_side_exits": 5,
+          "transport_bounds": {
+            "electron_cutoff_keV": 10,
+            "hard_photon_cutoff_eV": 1000.0,
+            "width_mm": 10,
+            "termination": "first slab exit or electron cutoff",
+            "delta_rays": false,
+            "energy_loss_fluctuations": false,
+            "fluorescence_auger_pixe": false,
+            "secondary_transport": false,
+            "pxr": false,
+            "cbs": false
+          },
+          "table_audit_sha256": "04c50a4c493c4f74feec43d4f8097780a1b732b81a5dc7f9f9ddb0c09585c413",
+          "effective_tables": {
+            "sbethe": "86c73cd7a10433ce547de2ae9458e3fd7c09da3c394e8e07e5f7f9415bfaff32",
+            "sbethe_digest": "cd6144893da65f70656bd7880c6083642862cd6068b34aaeb0d36bf73e7fe20f",
+            "bremslib": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+            "elsepa": [
+              "240a6150bdcf027eac2d9c13171f33776cc96556c258ab8277342d9b83dad860",
+              "47fa2c31dd413cb42b6569105e85862d1a141b35be26d54d8e5a679b8765d1be"
+            ]
+          },
+          "controls": {
+            "transport_core": "cuda",
+            "transport_precision": "fp64",
+            "mixed_c1": null,
+            "mixed_c2": null,
+            "mixed_max_step_um": null
+          },
+          "retained_rows": 4819888,
+          "warm_transport_s": 2.029314915998839
+        },
+        {
+          "name": "deep-si-40",
+          "case": "spectral-v1-silicon-10000kev-tr0.3-0deg",
+          "request_sha256": "dda1662f84330dda729949a80658b6c242c632005bb3eef2f893d5b2ba6c67ab",
+          "capture_file_sha256": "e0916559efdcf3338609cb28324b8b8281df5e4366c7a0b22077178aa4d20f5f",
+          "score_file_sha256": "60768885d3fb6294d64b10e350fae8c1246aa10edde5733f965a57e0df064f55",
+          "arm": "ss",
+          "width_mm": 40,
+          "primaries": 128,
+          "terminal_side_exits": 0,
+          "transport_bounds": {
+            "electron_cutoff_keV": 10,
+            "hard_photon_cutoff_eV": 1000.0,
+            "width_mm": 40,
+            "termination": "first slab exit or electron cutoff",
+            "delta_rays": false,
+            "energy_loss_fluctuations": false,
+            "fluorescence_auger_pixe": false,
+            "secondary_transport": false,
+            "pxr": false,
+            "cbs": false
+          },
+          "paired_side_exit_delta": -0.0390625,
+          "paired_side_exit_delta_se": 0.017191973290465488,
+          "table_audit_sha256": "04c50a4c493c4f74feec43d4f8097780a1b732b81a5dc7f9f9ddb0c09585c413",
+          "effective_tables": {
+            "sbethe": "86c73cd7a10433ce547de2ae9458e3fd7c09da3c394e8e07e5f7f9415bfaff32",
+            "sbethe_digest": "cd6144893da65f70656bd7880c6083642862cd6068b34aaeb0d36bf73e7fe20f",
+            "bremslib": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+            "elsepa": [
+              "240a6150bdcf027eac2d9c13171f33776cc96556c258ab8277342d9b83dad860",
+              "47fa2c31dd413cb42b6569105e85862d1a141b35be26d54d8e5a679b8765d1be"
+            ]
+          },
+          "controls": {
+            "transport_core": "cuda",
+            "transport_precision": "fp64",
+            "mixed_c1": null,
+            "mixed_c2": null,
+            "mixed_max_step_um": null
+          },
+          "retained_rows": 4948440,
+          "warm_transport_s": 3.514653628997621
+        }
+      ]
+    },
+    "qlmc-17726-mixed-w": {
+      "archive": "QLMC ~/runs/1660/17726/",
+      "files_sha256": {
+        "SHA256SUMS": "78e7be3bf1c7e22b3786c95e1d770a0bab0e5c96de0b561aef0e2704e3b4f663"
+      },
+      "case": "spectral-v1-tungsten-300kev-tr0.1-0deg",
+      "scope": "FP64 mixed transport smoke. The capture audits transport and table identities.",
+      "captures": [
+        {
+          "name": "mixed-w",
+          "case": "spectral-v1-tungsten-300kev-tr0.1-0deg",
+          "request_sha256": "37848dfc9d1c4c24181a641a4f549c15a90e16c0761bcd7e1ac5a1bc87ad4839",
+          "capture_file_sha256": "7ec92689995de5e6d8ad9e005d644ab2b97ab30b3db12d79ffa205c040a67b05",
+          "score_file_sha256": "645ae88d262c2d4333e1804170ad970c55672c02b674aede397dd69cffc3976c",
+          "arm": "mixed-msc",
+          "width_mm": 10,
+          "primaries": 128,
+          "terminal_side_exits": 0,
+          "transport_bounds": {
+            "electron_cutoff_keV": 10,
+            "hard_photon_cutoff_eV": 1000.0,
+            "width_mm": 10,
+            "termination": "first slab exit or electron cutoff",
+            "delta_rays": false,
+            "energy_loss_fluctuations": false,
+            "fluorescence_auger_pixe": false,
+            "secondary_transport": false,
+            "pxr": false,
+            "cbs": false
+          },
+          "table_audit_sha256": "f59aeecc6b946e12e771ff12044822176ca5fcd3cda0e030743fd61c30129f9e",
+          "effective_tables": {
+            "sbethe": "a72fecd59690721f52992b5fc5e14d5c558bfb7744d7066a66ab7cd6b2ad7710",
+            "sbethe_digest": "55319eb5e872d2b468f3be604cbe4ebc48df4af576c9574f5c59cb059354458d",
+            "bremslib": "3d31cdff91ec6ac4e237a6780d9fc6216a42961a992372224097adfcebb383e8",
+            "elsepa": [
+              "016589c75e4b80a0737fedab58d71817c45159b6f5b18c9216ab335b9a38dd63",
+              "7a56b372e99d5fb2689e7b18fb256979fa2af15b2437c2c5c8a3adf8b7a2071c"
+            ]
+          },
+          "controls": {
+            "transport_core": "cuda",
+            "transport_precision": "fp64",
+            "mixed_c1": 0.05,
+            "mixed_c2": 0.05,
+            "mixed_max_step_um": 0.8364023522791899
+          },
+          "retained_rows": 69373,
+          "warm_transport_s": 0.19081526700028917
+        }
+      ]
+    },
+    "qlmc-17727-17728-silicon-angle-width": {
+      "archives": [
+        "QLMC ~/runs/1660/17727/",
+        "QLMC ~/runs/1660/17728/"
+      ],
+      "files_sha256": {
+        "17727/SI10-SHA256SUMS": "024c7c2f529af138fb8585089258ae0e4480ea1b5aad33eff4f5b96cb025a01c",
+        "17728/SHA256SUMS": "7dabac4c0117d7005b61f9127281d4dfcb70ace65da139c42aa8d28dc52218d5"
+      },
+      "case": "spectral-v1-silicon-10000kev-tr0.3-0deg",
+      "scope": "Bounded FP64 C/D replay with the nested 32-bin edges and angular, survival and energy orders 2/2/4. Four common-seed primaries at each width support a 30 degree width screen. The nominal slab also has a 15 degree replay on the same tracks. Geant4 supplies the complete four-angle, two-width silicon comparison on the 256-bin master grid.",
+      "physics_fallbacks": [],
+      "requests": [
+        {
+          "width_mm": 10,
+          "half_angle_deg": 15,
+          "request_sha256": "76733616341fabc3b8aff3e710373778ec3f10c216b090a5bdcc9d5efba616c3",
+          "record_sha256": "499b698280d43acce715543e042aad12263ad798ca0be5fbf84d16dc9dd03067",
+          "primaries": 4,
+          "fine_grid_stride": 8,
+          "first_replay_s": 224.10950540400518,
+          "retained_rows": 149237,
+          "terminal_side_exit_fraction": 0.0,
+          "mean_per_primary": {
+            "source_photons": 0.21310759166708704,
+            "source_energy_eV": 163078.01511738877,
+            "escape_photons": 0.14356505949294768,
+            "escape_energy_eV": 152892.76638410607
+          }
+        },
+        {
+          "width_mm": 10,
+          "half_angle_deg": 30,
+          "request_sha256": "7078b72b27ef01c66ef021043cfd2b98020cdadc6e44b5f4637dca743d77936a",
+          "record_sha256": "cc35ef1adc2996eebbed242fc65155de910e533f750724bffecee5b5170a807e",
+          "primaries": 4,
+          "fine_grid_stride": 8,
+          "first_replay_s": 231.58013834000303,
+          "retained_rows": 149237,
+          "terminal_side_exit_fraction": 0.0,
+          "mean_per_primary": {
+            "source_photons": 0.5560269828084521,
+            "source_energy_eV": 404004.9163659605,
+            "escape_photons": 0.39080880078231484,
+            "escape_energy_eV": 382464.02404945693
+          }
+        },
+        {
+          "width_mm": 40,
+          "half_angle_deg": 30,
+          "request_sha256": "dda1662f84330dda729949a80658b6c242c632005bb3eef2f893d5b2ba6c67ab",
+          "record_sha256": "8c8a5dee980c65efe55593ada9b14403038ca9f86186fc7ed825e8dca6ca7fc4",
+          "primaries": 4,
+          "fine_grid_stride": 8,
+          "first_replay_s": 228.10211314299522,
+          "retained_rows": 149237,
+          "terminal_side_exit_fraction": 0.0,
+          "mean_per_primary": {
+            "source_photons": 0.5560269828084521,
+            "source_energy_eV": 404004.9163659605,
+            "escape_photons": 0.39080880078231484,
+            "escape_energy_eV": 382464.02404945693
+          },
+          "paired_40_minus_10": {
+            "source_photons": 0.0,
+            "source_energy_eV": 0.0,
+            "escape_photons": 0.0,
+            "escape_energy_eV": 0.0
+          },
+          "paired_40_minus_10_se": {
+            "source_photons": 0.0,
+            "source_energy_eV": 0.0,
+            "escape_photons": 0.0,
+            "escape_energy_eV": 0.0
+          }
+        }
+      ]
+    }
+  },
+  "candidates": [
+    {
+      "id": "spectral-v1-silicon-30kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-30kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-50kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-50kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-100kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-100kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-300kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "FP64 C/D refinement evidence at 1 keV; the same-scene 10 keV overlap and independent suitability batches are missing.",
+      "evidence_sha256": [
+        "304dedabd6d5b3447b75bb6f7a53c80fc34f2af5de9cb273cf92b75fedc888fd"
+      ]
+    },
+    {
+      "id": "spectral-v1-silicon-300kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-1000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-1000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-3000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-3000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-5000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-5000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-10000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Gated 10 MeV candidate awaiting relativistic C/D qualification and a matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-silicon-10000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Deep Si shows terminal side exits at 10 mm in both engines. The 40 mm slab stays a width control. The Geant4 angular screen and the PyRITE coarse 30 degree width replay are pilot evidence. Relativistic scoring qualification and matched suitability remain open.",
+      "evidence_sha256": [
+        "f928b899532ea61c13bfbab5812680a8ab16eadd136a3505fbb2d4d705cc51dc",
+        "8b2a2b101aab08b5bb7ee9659906d48e01e592dbe1da60d5cee04f17f6472685",
+        "9bfbf116f6bf8e0b652c9d44f762a5bf77e24244dcfa425e4e02f8a7555e92fe"
+      ]
+    },
+    {
+      "id": "spectral-v1-tungsten-30kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-30kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Geant4 at 30 degrees measured 0.0003125 escaped photons per primary, below the yield screen, and found no terminal side exits at either width. The 90 degree screen measured 0.002. Matched suitability and independent batch evidence remain open.",
+      "evidence_sha256": [
+        "c8e320cf7e9c76e19a76daf29180e87b8a0d252dc44a0d7ad8764f16d97b8856",
+        "6390d2d06564fcf70133e0a29a2918bf5983dd37fe4e4955fbcadc384ee2cbc8"
+      ]
+    },
+    {
+      "id": "spectral-v1-tungsten-50kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-50kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-100kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-100kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-300kev-tr0.1-0deg",
+      "disposition": "over-budget",
+      "reason": "For D/SS at 30 degrees, 10 mm and a 10 keV floor, the four-batch integrated forecast exceeds the absolute warm budgets on the measured FP64 PyRITE configuration, even using its fastest observed profiling rate. The same request is frozen for pilot and profiling only. Alternative settings and campaign confirmation remain unresolved.",
+      "evidence_sha256": [
+        "2707016b225ca8b0d830136bb01fb815cccd9e2c8efeb82df02afdeb1fee1b25",
+        "fc5bd63dfc0e1c0e3983ef4df081bd2763416ef8966320c47c36c75f80bffabf",
+        "df54f9d400496cc3457c0642da4083c2ad895983d97bf0c6fce5022c8b041869",
+        "f6d124dcc257748e0b65630050854140fd8bada8e84bc370d59998ee1ea1a9c1",
+        "9af736a51fc98b76e8f2e0436a1acb9558fcac62840a8894bfffecd60167e4a2"
+      ]
+    },
+    {
+      "id": "spectral-v1-tungsten-300kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Geant4 1 keV SS runtime and variance pilots cover this request; matched PyRITE qualification and suitability evidence are missing.",
+      "evidence_sha256": [
+        "09d27ac4fc6505b3b2a2f9e11fd3248dc0a85ac0651bfdaa13c1453e3611e28d",
+        "c4f143060dfc23844875f97dcbb7cd3460d04431db429e26604521abff1aa848"
+      ]
+    },
+    {
+      "id": "spectral-v1-tungsten-1000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-1000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-3000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-3000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-5000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-5000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Awaiting a same-request matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-10000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "Gated 10 MeV candidate awaiting relativistic C/D qualification and a matched suitability pilot.",
+      "evidence_sha256": []
+    },
+    {
+      "id": "spectral-v1-tungsten-10000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "Gated 10 MeV candidate awaiting relativistic C/D qualification and a matched suitability pilot.",
+      "evidence_sha256": []
+    }
+  ],
+  "geant4_brems_split": {
+    "archive": "QLMC ~/runs/1660/17725/",
+    "files_sha256": {
+      "SHA256SUMS": "091325751b424dd2d7cae5c51a87ff57aee3635f2d6b62ea07ce4963b84f608f",
+      "g4bench.sha256": "dfe84ffe9bfe13a44282dfe497de36043c94167df3ea1d0a265f4885fc565ad9",
+      "submit.sbatch": "4a36222907194a846b45e1b493ecbdc5b76bb9030aa653db3ccf8ff3b806e6a3"
+    },
+    "scope": "Initialized Geant4 11.4.2 radiative model probes at the incident energy, outside timed intervals. The restricted and total quantities are model stopping powers and do not include interpolation or ionization.",
+    "records": [
+      {
+        "name": "silicon-100",
+        "case": "spectral-v1-silicon-100kev-tr0.1-0deg",
+        "request_sha256": "ef02a95e42e5e16c4c05ca1458cc8e9c12201d7134354e4d49b6e622326b098a",
+        "record_sha256": "0c145355b86c7a548c19035bc911e710b59485884fd85d314921082212ae707f",
+        "score_floor_keV": 1,
+        "arm": "ss",
+        "beam_keV": 100.0,
+        "gamma_cut_keV": 1.0,
+        "model_min_keV": 0.0,
+        "restricted_keV_per_mm": 0.03421743539312727,
+        "total_keV_per_mm": 1.9422389686601937,
+        "effective_cut_keV": 1.0
+      },
+      {
+        "name": "silicon-1000",
+        "case": "spectral-v1-silicon-1000kev-tr0.1-0deg",
+        "request_sha256": "7ad2c8ee75b1855625381846f4a1aac4b114617d8e08f4cffc5fea0abe6e2569",
+        "record_sha256": "3e9b9c5be51931bc0d273981fff2e0941df0f3bda1b65935df977de01f778323",
+        "score_floor_keV": 10,
+        "arm": "ss",
+        "beam_keV": 1000.0,
+        "gamma_cut_keV": 1.0,
+        "model_min_keV": 0.0,
+        "restricted_keV_per_mm": 0.013249606633866469,
+        "total_keV_per_mm": 5.482564660640073,
+        "effective_cut_keV": 1.0
+      },
+      {
+        "name": "silicon-10000",
+        "case": "spectral-v1-silicon-10000kev-tr0.1-0deg",
+        "request_sha256": "8eb0c13029d63b562894b5a50a2b2fa7ecdbbca2c8142537af6d54298953cd18",
+        "record_sha256": "cd06b8a10984cb9c8663469f44715b123b0a7768b0a49ca09bca1943d74ca53a",
+        "score_floor_keV": 10,
+        "arm": "ss",
+        "beam_keV": 10000.0,
+        "gamma_cut_keV": 1.0,
+        "model_min_keV": 0.0,
+        "restricted_keV_per_mm": 0.0057235651304754515,
+        "total_keV_per_mm": 73.17310064233524,
+        "effective_cut_keV": 1.0
+      },
+      {
+        "name": "silicon-30",
+        "case": "spectral-v1-silicon-30kev-tr0.1-0deg",
+        "request_sha256": "8f65f603048810d043a50c5d1f76aef5bb75c8a8d1f5f1e8e65add4694570dea",
+        "record_sha256": "49d843da54861db1a77c9c0a88a9e80cd9eb52d46fc8694b49bd88429418b52e",
+        "score_floor_keV": 1,
+        "arm": "ss",
+        "beam_keV": 30.0,
+        "gamma_cut_keV": 1.0,
+        "model_min_keV": 0.0,
+        "restricted_keV_per_mm": 0.08285724311896103,
+        "total_keV_per_mm": 1.8272410547108584,
+        "effective_cut_keV": 1.0
+      },
+      {
+        "name": "silicon-300",
+        "case": "spectral-v1-silicon-300kev-tr0.1-0deg",
+        "request_sha256": "3eab652c6b545abc69f3ad5460d9b319169f1d82144c22745a25ba62b3a6b763",
+        "record_sha256": "e6b218c52e5cd9b052e4183d16077feb5ce5d58c08cd8f7324448dbdfb279d65",
+        "score_floor_keV": 1,
+        "arm": "ss",
+        "beam_keV": 300.0,
+        "gamma_cut_keV": 1.0,
+        "model_min_keV": 0.0,
+        "restricted_keV_per_mm": 0.01829532136820301,
+        "total_keV_per_mm": 2.4650716198073592,
+        "effective_cut_keV": 1.0
+      },
+      {
+        "name": "silicon-3000",
+        "case": "spectral-v1-silicon-3000kev-tr0.1-0deg",
+        "request_sha256": "ac487f94640708758a0c5376b077b2d1d3732827a6ed4f9cbb20f0918f75341f",
+        "record_sha256": "0602419b3d818881e6df2fcd0cd7e6a32776bcdff9bcb9ba8060b63577827b99",
+        "score_floor_keV": 10,
+        "arm": "ss",
+        "beam_keV": 3000.0,
+        "gamma_cut_keV": 1.0,
+        "model_min_keV": 0.0,
+        "restricted_keV_per_mm": 0.010982424226481095,
+        "total_keV_per_mm": 17.821272404186562,
+        "effective_cut_keV": 1.0
+      },
+      {
+        "name": "silicon-50",
+        "case": "spectral-v1-silicon-50kev-tr0.1-0deg",
+        "request_sha256": "1c53cb0ce7c1713219a982079fd8f73c70f868dff1e13aa0faf8ac5166bc6748",
+        "record_sha256": "950deaae7b6e472ab894899ee4c29fad6e0eddcedf29311dc4e209eee8326609",
+        "score_floor_keV": 1,
+        "arm": "ss",
+        "beam_keV": 50.0,
+        "gamma_cut_keV": 1.0,
+        "model_min_keV": 0.0,
+        "restricted_keV_per_mm": 0.05550284337500767,
+        "total_keV_per_mm": 1.8601344272255076,
+        "effective_cut_keV": 1.0
+      },
+      {
+        "name": "silicon-5000",
+        "case": "spectral-v1-silicon-5000kev-tr0.1-0deg",
+        "request_sha256": "5d0ff4201840c22700d947fe7a554635960c82e3a1901cafd38662d8135bac42",
+        "record_sha256": "daad5f7fc829a376a6a69fa53d31cf729bc073181e0bbebbfd2f2d805cb959af",
+        "score_floor_keV": 10,
+        "arm": "ss",
+        "beam_keV": 5000.0,
+        "gamma_cut_keV": 1.0,
+        "model_min_keV": 0.0,
+        "restricted_keV_per_mm": 0.009113696336750276,
+        "total_keV_per_mm": 32.4649736300142,
+        "effective_cut_keV": 1.0
+      },
+      {
+        "name": "tungsten-100",
+        "case": "spectral-v1-tungsten-100kev-tr0.1-0deg",
+        "request_sha256": "b0b915f93ff2867e780335801e25f4b4a7f3ce3c182d72600f144ea9c1a2885f",
+        "record_sha256": "96562179e7a16ac291a1ddcb2b2920da0b2d24632bc00bcfcfd86b40d29502a8",
+        "score_floor_keV": 1,
+        "arm": "ss",
+        "beam_keV": 100.0,
+        "gamma_cut_keV": 1.0,
+        "model_min_keV": 0.0,
+        "restricted_keV_per_mm": 0.8797715634622041,
+        "total_keV_per_mm": 78.22364024939607,
+        "effective_cut_keV": 1.0
+      },
+      {
+        "name": "tungsten-1000",
+        "case": "spectral-v1-tungsten-1000kev-tr0.1-0deg",
+        "request_sha256": "72310482196ebdec956e1bbe8c62262877886d263e80a1bfab829330cbe00773",
+        "record_sha256": "bf681e4488c8a2b556211999d3436eb6ae3a69b3f527f3d1f6471b2d55bddd66",
+        "score_floor_keV": 10,
+        "arm": "ss",
+        "beam_keV": 1000.0,
+        "gamma_cut_keV": 1.0,
+        "model_min_keV": 0.0,
+        "restricted_keV_per_mm": 0.31845181055520755,
+        "total_keV_per_mm": 222.3372787211883,
+        "effective_cut_keV": 1.0
+      },
+      {
+        "name": "tungsten-10000",
+        "case": "spectral-v1-tungsten-10000kev-tr0.1-0deg",
+        "request_sha256": "399791b3b1ccbf4add0ee5ce9c1c1abb0e8e0840927f24b07df7473fd1aedf2c",
+        "record_sha256": "0008164e99d5835b71f8d8aa3e34e46f23fca6f8235f1cf98b263839b2a00a10",
+        "score_floor_keV": 10,
+        "arm": "ss",
+        "beam_keV": 10000.0,
+        "gamma_cut_keV": 1.0,
+        "model_min_keV": 0.0,
+        "restricted_keV_per_mm": 0.0404501533638171,
+        "total_keV_per_mm": 2171.4557729360963,
+        "effective_cut_keV": 1.0
+      },
+      {
+        "name": "tungsten-30",
+        "case": "spectral-v1-tungsten-30kev-tr0.1-0deg",
+        "request_sha256": "2f0881a676988ebb6d9667c6d9ddefde7356161a04aa16d9895b115ef4d7012a",
+        "record_sha256": "f69e37b18db3b6efed753e180e880504b095784859c30f6722b16989f390d578",
+        "score_floor_keV": 1,
+        "arm": "ss",
+        "beam_keV": 30.0,
+        "gamma_cut_keV": 1.0,
+        "model_min_keV": 0.0,
+        "restricted_keV_per_mm": 1.7110333763085772,
+        "total_keV_per_mm": 55.822057415073736,
+        "effective_cut_keV": 1.0
+      },
+      {
+        "name": "tungsten-300-floor10",
+        "case": "spectral-v1-tungsten-300kev-tr0.1-0deg",
+        "request_sha256": "1f5d5b063ca25b03648a9e7a72da98f0760eceb4abefd96da68ed4ca58758b4e",
+        "record_sha256": "8730a80cc1b11380156be71140fbf935f5bae26c2e4c93e6c31d75a8ebf4dbf7",
+        "score_floor_keV": 10,
+        "arm": "ss",
+        "beam_keV": 300.0,
+        "gamma_cut_keV": 1.0,
+        "model_min_keV": 0.0,
+        "restricted_keV_per_mm": 0.5128826003301803,
+        "total_keV_per_mm": 111.34954729694638,
+        "effective_cut_keV": 1.0
+      },
+      {
+        "name": "tungsten-300-mixed",
+        "case": "spectral-v1-tungsten-300kev-tr0.1-0deg",
+        "request_sha256": "37848dfc9d1c4c24181a641a4f549c15a90e16c0761bcd7e1ac5a1bc87ad4839",
+        "record_sha256": "e970bf6ba1e5a31efcf14f1c242460f727424d2eb84e9b02a40c712c443573f6",
+        "score_floor_keV": 10,
+        "arm": "mixed-msc",
+        "beam_keV": 300.0,
+        "gamma_cut_keV": 1.0,
+        "model_min_keV": 0.0,
+        "restricted_keV_per_mm": 0.5128826003301803,
+        "total_keV_per_mm": 111.34954729694638,
+        "effective_cut_keV": 1.0
+      },
+      {
+        "name": "tungsten-300",
+        "case": "spectral-v1-tungsten-300kev-tr0.1-0deg",
+        "request_sha256": "f327115b18905a253aa757db46ad0cd225fe05ade794cee5dbe4ce26c36defcc",
+        "record_sha256": "2b9ccd3ac35483dfee56966ab3ee67d991ebde5cf5b4de7b6abf55c0a845b4e2",
+        "score_floor_keV": 1,
+        "arm": "ss",
+        "beam_keV": 300.0,
+        "gamma_cut_keV": 1.0,
+        "model_min_keV": 0.0,
+        "restricted_keV_per_mm": 0.5128826003301803,
+        "total_keV_per_mm": 111.34954729694638,
+        "effective_cut_keV": 1.0
+      },
+      {
+        "name": "tungsten-3000",
+        "case": "spectral-v1-tungsten-3000kev-tr0.1-0deg",
+        "request_sha256": "9b469a04e9166a874d03ae1a97d8e4102ac2e79f54214aaacf99ef35ff29dee3",
+        "record_sha256": "8676658091a16d0970e2a27c99685a21c5f3f773a3104b51f0f2319996b40d98",
+        "score_floor_keV": 10,
+        "arm": "ss",
+        "beam_keV": 3000.0,
+        "gamma_cut_keV": 1.0,
+        "model_min_keV": 0.0,
+        "restricted_keV_per_mm": 0.17372099380172631,
+        "total_keV_per_mm": 605.2164060220462,
+        "effective_cut_keV": 1.0
+      },
+      {
+        "name": "tungsten-50",
+        "case": "spectral-v1-tungsten-50kev-tr0.1-0deg",
+        "request_sha256": "5c59d05760083fc83023ca11ac1687c3625a22528dfb840c0050745fe9eb9bf5",
+        "record_sha256": "ef1c21b5ab2f1a0f546e430b6d44c7c23ce4b54616090f9f37ae930a36e51412",
+        "score_floor_keV": 1,
+        "arm": "ss",
+        "beam_keV": 50.0,
+        "gamma_cut_keV": 1.0,
+        "model_min_keV": 0.0,
+        "restricted_keV_per_mm": 1.3123419402499166,
+        "total_keV_per_mm": 64.31843636471713,
+        "effective_cut_keV": 1.0
+      },
+      {
+        "name": "tungsten-5000",
+        "case": "spectral-v1-tungsten-5000kev-tr0.1-0deg",
+        "request_sha256": "6556f95c1d63b3936a73bdcfbf9d7e9f9232df5a78934a93c4f0c7c1240ab5b4",
+        "record_sha256": "a45e87a3e731fa46a02f90bb49cf003b0be1191f82e69229480b1c9623cea49f",
+        "score_floor_keV": 10,
+        "arm": "ss",
+        "beam_keV": 5000.0,
+        "gamma_cut_keV": 1.0,
+        "model_min_keV": 0.0,
+        "restricted_keV_per_mm": 0.10617974021045225,
+        "total_keV_per_mm": 1028.9086929553573,
+        "effective_cut_keV": 1.0
+      }
+    ]
+  },
+  "resolved_evidence": {
+    "floor": "Screened on the frozen 300 keV tungsten slab in both engines. Above 10 keV, all recorded shared Geant4 fine-bin sums and all PyRITE per-primary scores were identical. Both recorded exact zeros in the 64 masked bins.",
+    "runtime": "Geant4 SS and mixed/MSC runtime audits and initialized restricted-loss probes passed. PyRITE mixed transport completed a 128-primary FP64 capture with live table identities.",
+    "cone_width": "Geant4 completed the full Si/W angle and width screen. PyRITE completed the full W replay and paired deep-Si terminal-width captures. The bounded Si C/D replay compares widths at 30 degrees on the nested 32-bin grid."
+  }
+}

@@ -91,6 +91,7 @@
 #include <sched.h>
 #include <sys/resource.h>
 
+#include <algorithm>
 #include <chrono>
 #include <cmath>
 #include <cstdint>
@@ -325,7 +326,7 @@ class PhysicsList : public G4VModularPhysicsList
   void SetCuts() override
   {
     // Gamma cut: 1 nm range maps below the table's lower edge, so the cut is
-    // exactly the 1 keV edge = PyRITE's hard-photon cutoff. Electron cut 1 m:
+    // exactly the 1 keV edge. Electron cut 1 m:
     // far above E0/2, so eIoni never emits a delta ray.
     G4ProductionCutsTable::GetProductionCutsTable()->SetEnergyRange(1. * keV, 100. * GeV);
     SetCutValue(1. * nm, "gamma");
@@ -662,6 +663,36 @@ void PrintModels(const G4ParticleDefinition* particle)
   }
 }
 
+// Probe the initialized radiative model in the slab, outside timed intervals.
+void PrintBremsSplit(const G4LogicalVolume& slab)
+{
+  const auto* electron = G4Electron::Electron();
+  const auto* list = electron->GetProcessManager()->GetProcessList();
+  const auto* couple = slab.GetMaterialCutsCouple();
+  const auto* cuts = G4ProductionCutsTable::GetProductionCutsTable();
+  auto index = static_cast<std::size_t>(couple->GetIndex());
+  const double gamma_cut = cuts->GetEnergyCutsVector(0)->at(index);
+  const double beam = gConfig.energy_keV * keV;
+  for (std::size_t i = 0; i < list->size(); ++i) {
+    auto* brem = dynamic_cast<G4eBremsstrahlung*>((*list)[i]);
+    if (!brem) continue;
+    double model_min = 0.;
+    for (std::size_t j = 0; j < brem->NumberOfModels(); ++j) {
+      auto* model = brem->GetModelByIndex(j, true);
+      if (model) model_min = std::max(model_min, model->MinEnergyCut(electron, couple));
+    }
+    auto* model = brem->SelectModelForMaterial(beam, index);
+    const double split = std::max(gamma_cut, model_min);
+    const double restricted = model->ComputeDEDXPerVolume(slab.GetMaterial(), electron, beam, split);
+    const double total = model->ComputeDEDXPerVolume(slab.GetMaterial(), electron, beam, beam);
+    std::printf("G4BENCH_BREM_SPLIT beam_keV=%.17g gamma_cut_keV=%.17g model_min_keV=%.17g "
+                "restricted_keV_per_mm=%.17g total_keV_per_mm=%.17g\n",
+                beam / keV, gamma_cut / keV, model_min / keV, restricted / (keV / mm),
+                total / (keV / mm));
+    return;
+  }
+}
+
 void AuditSpectral(const G4RunManager& rm)
 {
   const auto* box = static_cast<const G4Box*>(Detector::fSlab->GetLogicalVolume()->GetSolid());
@@ -679,6 +710,7 @@ void AuditSpectral(const G4RunManager& rm)
               em->Auger() ? 1 : 0, em->Pixe() ? 1 : 0, em->LossFluctuation() ? 1 : 0);
   PrintModels(G4Electron::Electron());
   PrintModels(G4Gamma::Gamma());
+  PrintBremsSplit(*Detector::fSlab->GetLogicalVolume());
 #ifdef G4MULTITHREADED
   const int mt = 1;
 #else

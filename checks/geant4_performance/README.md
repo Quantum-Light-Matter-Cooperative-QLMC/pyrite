@@ -123,6 +123,13 @@ actual table and numerical identities.
 The legacy Geant4 harness fixes a 10 mm width and the historical W density.
 Its optional spectrum uses 24 bins above 10 keV. Its dump exposes effective
 cut-table energies, electron tracking cutoff, EM grid, step and MSC parameters.
+The spectral harness also probes the initialized bremsstrahlung model at the
+incident electron energy. It records the converted gamma production cut,
+model minimum and restricted and total radiative stopping powers in keV/mm.
+The probe runs after the measured intervals. It uses the model directly,
+independent of the scoring floor and energy-loss table interpolation.
+See [Geant4's model manager](https://github.com/Geant4/geant4/blob/v11.4.2/source/processes/electromagnetic/utils/src/G4EmModelManager.cc#L439-L536)
+and [Seltzer–Berger implementation](https://github.com/Geant4/geant4/blob/v11.4.2/source/processes/electromagnetic/standard/src/G4SeltzerBergerModel.cc#L243-L283).
 [#1663](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1663)
 owns the matched request path and the expanded effective-process audit.
 [#1662](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1662)
@@ -134,6 +141,20 @@ slabs for deep Si at 10 MeV and W at 30 keV. Suitability uses absolute accepted
 yield, occupancy, batch variance and projected cost. Use
 `validate_spectral_amendment` to carry forward all candidate IDs with a
 disposition, reason, and evidence digests where applicable.
+
+The [frozen #1665 request](forward-spectral-w300-d-ss-v1.json) selects 300 keV
+electrons on W at 0.10 ESTAR CSDA range for SS workload D, with a 10 mm slab
+width, a 30° cone and a 10 keV score floor. Pass the file as PyRITE's
+`--forward-request`. For Geant4, resolve
+`spectral-v1-tungsten-300kev-tr0.1-0deg --workload D --arm ss --width 10 --half-angle 30 --floor 10`.
+Both engines bind the population's `scene` to the JSON's `request_sha256`.
+
+The [pilot amendment](forward-spectral-pilot-amendment-v1.json) preserves the
+32 candidates and records the matched evidence from jobs 17711 and 17710.
+The frozen request is available for pilot and profiling populations. Its
+four-batch integrated forecast exceeds the PyRITE warm wall budget at the
+observed rates. Confirmation still requires scorer qualification, saturation
+evidence, and an affordable precision plan.
 
 ## Bounded spectral recording (#1663)
 
