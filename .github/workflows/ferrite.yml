@@ -315,6 +315,13 @@ jobs:
           NUMBA_DISABLE_JIT: "0"
         run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/cascades/test_ferrite_dielectric_cells.py
 
+      - name: Test installed Ferrite fused resonance kinematics
+        env:
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+        run: |
+          pixi run --locked -e "$FERRITE_TEST_ENV" python -c 'from _pyrite_ferrite import line_bracket_fused'
+          pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/spectrum/test_ferrite_fused_kinematics.py
+
       - name: Test CXR, RNG and transport kernel parity
         run: |
           PYTHONPATH="$RUNNER_TEMP/ferrite-site" \

@@ -28,7 +28,7 @@ pub fn line_bracket<const PRECOMPUTE: bool>(
     x: &[f64],
     grid: &[f64],
 ) -> Result<Bracket, &'static str> {
-    bracket::<PRECOMPUTE, false>(x, grid)
+    line_bracket_iter::<PRECOMPUTE, false>(x.iter().copied(), grid)
 }
 
 /// Bracket energies using an exact bucket index when the grid and workload admit it.
@@ -36,22 +36,23 @@ pub fn line_bracket_bucketed<const PRECOMPUTE: bool>(
     x: &[f64],
     grid: &[f64],
 ) -> Result<Bracket, &'static str> {
-    bracket::<PRECOMPUTE, true>(x, grid)
+    line_bracket_iter::<PRECOMPUTE, true>(x.iter().copied(), grid)
 }
 
-fn bracket<const PRECOMPUTE: bool, const BUCKETED: bool>(
-    x: &[f64],
+pub(crate) fn line_bracket_iter<const PRECOMPUTE: bool, const BUCKETED: bool>(
+    x: impl ExactSizeIterator<Item = f64>,
     grid: &[f64],
 ) -> Result<Bracket, &'static str> {
     if grid.len() < 2 {
         return Err("grid must hold at least two nodes");
     }
+    let count = x.len();
     let search = if BUCKETED {
-        TableSearch::new(grid, x.len())
+        TableSearch::new(grid, count)
     } else {
         TableSearch::plain(grid)
     };
-    let log_span = if PRECOMPUTE && !x.is_empty() {
+    let log_span = if PRECOMPUTE && count > 0 {
         grid.windows(2)
             .map(|ends| ((ends[1] - ends[0]) / ends[0]).ln_1p())
             .collect::<Vec<_>>()
@@ -60,14 +61,14 @@ fn bracket<const PRECOMPUTE: bool, const BUCKETED: bool>(
     };
 
     let (mut idx, mut frac, mut log_frac, mut below, mut above) = (
-        Vec::with_capacity(x.len()),
-        Vec::with_capacity(x.len()),
-        Vec::with_capacity(x.len()),
-        Vec::with_capacity(x.len()),
-        Vec::with_capacity(x.len()),
+        Vec::with_capacity(count),
+        Vec::with_capacity(count),
+        Vec::with_capacity(count),
+        Vec::with_capacity(count),
+        Vec::with_capacity(count),
     );
     let last = grid.len() - 1;
-    for &e in x {
+    for e in x {
         let hi = search.left_clipped(e);
         let x0 = grid[hi - 1];
         let x1 = grid[hi];
