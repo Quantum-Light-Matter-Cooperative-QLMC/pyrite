@@ -43,7 +43,6 @@ mod line_recoil;
 mod mixed_elastic;
 mod moment_lookup;
 mod node_window;
-mod peak_kernel;
 mod peaks;
 mod photon;
 mod photon_navigation;
