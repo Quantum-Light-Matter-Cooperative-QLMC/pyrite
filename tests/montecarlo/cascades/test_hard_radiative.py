@@ -132,9 +132,9 @@ def test_completion_stages_only_used_tables_once_and_preserves_draw_order(
     stage = radiative.stage_bremslib_table
     staged = []
 
-    def tracked(table):
+    def tracked(table, *, array_module):
         staged.append(table.atomic_number)
-        return stage(table)
+        return stage(table, array_module=array_module)
 
     monkeypatch.setattr(radiative, "stage_bremslib_table", tracked)
     # A second completion call must own fresh stages, not retain a global cache.

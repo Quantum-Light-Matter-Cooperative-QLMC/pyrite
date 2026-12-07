@@ -230,8 +230,11 @@ def radiative_numerics_payload(
     """
     if options.radiative_model == "uncoupled" or resolved_brem_model != "bremslib" or grooved:
         return {}
+    from ..montecarlo.transport.hard_radiative import HARD_RADIATIVE_COMPLETION_MODEL
+
     numerics: dict[str, Any] = {
         "radiative_model": "bremslib-soft-hard",
+        "hard_radiative_completion_model": HARD_RADIATIVE_COMPLETION_MODEL,
         "radiative_moment_model": RADIATIVE_MOMENT_MODEL,
         "radiative_cutoff_eV": (
             DEFAULT_RADIATIVE_CUTOFF_EV

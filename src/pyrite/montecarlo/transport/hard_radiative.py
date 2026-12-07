@@ -7,7 +7,6 @@ import mmap
 import warnings
 from collections.abc import Mapping, Sequence
 from dataclasses import dataclass, replace
-from functools import partial
 
 import numpy as np
 
@@ -31,10 +30,19 @@ from ._host_array_claims import (
 )
 from .dielectric_radiative import dielectric_cell_moments, dielectric_scale_eV
 
+HARD_RADIATIVE_COMPLETION_MODEL = "host-fp64-v1"
+
 _MB_CM2 = 1.0e-27
 _ELECTRON_REST_EV = 510998.95
 # Per-row photon vectors at least this large are mapped lazily (#825).
 _LAZY_ZERO_BYTES = 64 << 20
+
+
+def hard_radiative_completion_markers(radiative_model: str | None) -> dict[str, str]:
+    """Record the completion generation only for coupled radiative transport."""
+    if radiative_model != "bremslib-soft-hard":
+        return {}
+    return {"hard_radiative_completion_model": HARD_RADIATIVE_COMPLETION_MODEL}
 
 
 def _cell_moments(
@@ -332,8 +340,8 @@ _COMPLETION_MAX_ANGLE_ROWS = 32_768
 def _complete_hard_radiative_chunk(staged, incident, energy, incoming, uniforms):
     """Complete one element's photons using the scalar DDCS/CDF arithmetic.
 
-    The sole host transfer is the (photon, theta) DDCS. For each photon the
-    theta nodes, cell integration, side='right' search and 52 midpoint steps
+    All arithmetic uses host binary64. For each photon the theta nodes,
+    cell integration, side='right' search and 52 midpoint steps
     are those of :func:`hard_radiative_photon_at_energy`.
     """
     theta = np.asarray(staged.table.theta_rad, dtype=float)
@@ -353,7 +361,7 @@ def _complete_hard_radiative_chunk(staged, incident, energy, incoming, uniforms)
     if np.any((uniforms < 0.0) | (uniforms >= 1.0)):
         raise ValueError("angle uniforms must be in [0, 1)")
 
-    # A row of the existing backend evaluator represents one emission angle.
+    # A row of the BremsLib evaluator represents one emission angle.
     # Flatten photon-major, preserving each scalar call's theta order. Unlike
     # evaluate_bremslib(..., energy), the rows evaluator does not accidentally
     # form an (Nphotons * Ntheta)**2 broadcast matrix.
@@ -362,12 +370,8 @@ def _complete_hard_radiative_chunk(staged, incident, energy, incoming, uniforms)
         np.repeat(incident / 1e3, theta.size),
         np.tile(np.cos(theta), n),
     )
-    ddcs = np.asarray(
-        BACKEND.to_cpu(
-            evaluate_bremslib_rows(
-                staged, state, np.repeat(energy, theta.size), unit_cm2=_cell_unit_cm2(staged)
-            )
-        )
+    ddcs = evaluate_bremslib_rows(
+        staged, state, np.repeat(energy, theta.size), unit_cm2=_cell_unit_cm2(staged)
     ).reshape(n, theta.size)
     widths = np.diff(theta)
     a, b = theta[:-1], theta[1:]
@@ -463,9 +467,7 @@ def _device_module(array):
     return cupy
 
 
-def complete_hard_radiative_events(
-    segments, tables, seed: int, *, track_keys=None, _array_module=None
-) -> None:
+def complete_hard_radiative_events(segments, tables, seed: int, *, track_keys=None) -> None:
     """Attach photon directions and recoil momenta without changing RNG order.
 
     Draw (polar, azimuth) in canonical positive-photon row order, then group
@@ -476,11 +478,11 @@ def complete_hard_radiative_events(
     is independent of row, block and generation order; ``seed`` is unused. Each call owns its element stages; no global device cache.
     Non-photon rows retain the two zero-vector result fields.
 
-    Device-resident rows (#905) gather and download only the photon rows'
-    four input fields; the draws and the completion arithmetic run on the
-    host exactly as for host rows. The two completed fields stay host arrays
-    (mixed residency): no spectrum kernel reads them, and the sparse lazy
-    zeros cost no device memory. They are bitwise those of the host path.
+    BremsLib DDCS interpolation, sampling and recoil use NumPy binary64,
+    independent of the process backend. Device-resident inputs (#905) gather
+    and download only positive-photon indices and their input fields. For
+    identical inputs, tables and RNG keys, both completed fields match the
+    host-row result bit for bit and remain host arrays.
 
     Validation: bremslib-radiative-partition
     """
@@ -524,12 +526,9 @@ def complete_hard_radiative_events(
     incident = gathered("E_end_keV").astype(float, copy=False) * 1e3
     photon_energy = gathered("hard_radiative_k_eV").astype(float, copy=False)
     incoming = gathered("v_hat").astype(float, copy=False)
-    stage = stage_bremslib_table
-    if _array_module is not None:
-        stage = partial(stage, array_module=_array_module)
     for z in dict.fromkeys(element.tolist()):
         admit_hard_photon_table(by_z[int(z)])
-        staged = stage(by_z[int(z)])
+        staged = stage_bremslib_table(by_z[int(z)], array_module=np)
         selected = np.flatnonzero(element == z)
         max_photons = max(
             1,

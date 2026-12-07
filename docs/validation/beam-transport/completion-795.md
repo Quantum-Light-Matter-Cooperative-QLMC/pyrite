@@ -2,15 +2,28 @@
 
 `complete_hard_radiative_events` still samples *exactly two* uniforms in the
 canonical positive-photon row order using the request's original
-`seed ^ 0xD6023FEA38B57C29` generator. The positive-photon row indices and
+`seed ^ 0xD6023FEA38B57C29` generator. Cascades key those uniforms by
+track lineage and the photon's ordinal within that track. The positive-photon row indices and
 ordered uniforms are kept together when photons are subsequently grouped by
-atomic number. The implementation makes one backend BremsLib **row** DDCS
-interpolation per element/chunk over `(photon, theta)`, followed by one
-backend-to-host transfer. A bounded `128 photon / 32768 angle-row` workset
-prevents an all-photons cross-product allocation. It does **not** retain
-DDCS stages globally or change the soft/hard energy partition or angular law.
+atomic number.
 
-The device interpolator uses `evaluate_bremslib_rows` with photon-major
+## Completion precision (#1647)
+
+Completion stages BremsLib tables and evaluates the angular DDCS in NumPy
+binary64 on every process backend. Device-resident rows gather only the photon
+indices and their input fields before transferring those values to the host.
+For the same input values, tables and RNG keys, the direction and target
+recoil fields are bitwise equal across array backends and remain host arrays.
+Different transport cores can supply different input rows. Coupled radiative
+dataset and case identities record `hard_radiative_completion_model`
+(`host-fp64-v1`).
+
+Each element/chunk uses one row DDCS interpolation over `(photon, theta)`.
+A bounded 128-photon, 32,768-angle-row workset limits temporary allocations.
+The element stages are local to each completion call. The soft/hard energy
+partition and sampling law are unchanged.
+
+The interpolator uses `evaluate_bremslib_rows` with photon-major
 repeated incident/photon energies and tiled angles; using the regular
 `evaluate_bremslib` with a photon-energy vector would instead allocate a
 quadratic `(photons * angles, photons)` grid. The host CDF retains the
@@ -22,11 +35,11 @@ for the tiny three-component transverse norms: the pre-batch
 The original scalar sampler remains as the executable reference; it is not
 modified by the optimization.
 
-## Lab verification on `qlmc`
+## Historical #795 lab verification on `qlmc`
 
 Use a fresh issue worktree, synchronize it to an isolated `qlmc` checkout
-using the maintained `uv run pyrite remote sync`, and install the locked CUDA
-environment there (`uv sync --extra nvidia --locked`). **Do not run two
+with `pixi run --locked pyrite remote sync`, and install the locked CUDA
+environment there (`pixi install --locked -e nvidia`). **Do not run two
 variants in the same process**. From the checkout on the remote machine:
 
 ```bash
@@ -58,7 +71,7 @@ not treat isolated completion-only gains as whole-request gains. If a CPU
 baseline is needed, run the benchmark's `run` and `compare` commands under
 `PYRITE_MC_BACKEND=cpu` on the CPU core with a distinct evidence directory.
 
-## Lab results
+## Historical #795 lab results
 
 Job 2668 compared baseline `42931cbb2b5fe71a2a8afd3fd00a69033a92c9ad`
 with candidate `7df6092b13b9899a44727285b73df627b02a773f` on the lab GPU,

@@ -12,6 +12,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from pyrite.montecarlo.spectrum import brem_bremslib
 from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
 from pyrite.montecarlo.transport import hard_radiative as rad
 from tests.helpers.bremslib import synthetic_bremslib_arrays
@@ -72,9 +73,9 @@ def test_batch_completion_is_bitwise_scalar_reference(elements, monkeypatch):
     original_stage = rad.stage_bremslib_table
     staged = []
 
-    def track(table):
+    def track(table, *, array_module):
         staged.append(table.atomic_number)
-        return original_stage(table)
+        return original_stage(table, array_module=array_module)
 
     monkeypatch.setattr(rad, "stage_bremslib_table", track)
     for _ in range(2):
@@ -110,6 +111,47 @@ def test_lazily_mapped_photon_vectors_match_dense_zeros(layout, monkeypatch):
         assert not got.flags.owndata or not hasattr(mmap, "MAP_PRIVATE")
         np.testing.assert_array_equal(got, want)
         assert not np.signbit(got[segments["hard_radiative_k_eV"] == 0.0]).any()
+
+
+@pytest.mark.parametrize(
+    "use_device", [False, pytest.param(True, marks=pytest.mark.hardware, id="cupy")]
+)
+@pytest.mark.parametrize("lineage", [False, True])
+def test_completion_is_bitwise_on_fixed_rows_across_backends(monkeypatch, use_device, lineage):
+    xp = np
+    if use_device:
+        xp = pytest.importorskip("cupy")
+        if not xp.cuda.is_available():
+            pytest.skip("CuPy device unavailable")
+
+    host = _case([14, 74] * 137)
+    if lineage:
+        size = host["hard_radiative_k_eV"].size
+        host.update(
+            electron_id=np.arange(size) // 5,
+            flight_id=np.arange(size) % 5,
+            substep_id=np.zeros(size, dtype=int),
+        )
+        keys = np.arange(size // 5 + 1, dtype=np.uint64)
+    else:
+        keys = None
+    rows = {name: xp.asarray(values) for name, values in host.items()}
+    tables = _tables()
+
+    monkeypatch.setattr(brem_bremslib, "xp", np)
+    monkeypatch.setattr(brem_bremslib, "REAL", np.float64)
+    rad.complete_hard_radiative_events(host, tables, 795, track_keys=keys)
+
+    # Emulate the CuPy process's default BremsLib precision even on CPU CI.
+    monkeypatch.setattr(brem_bremslib, "xp", xp)
+    monkeypatch.setattr(brem_bremslib, "REAL", xp.float32)
+    rad.complete_hard_radiative_events(rows, tables, 795, track_keys=keys)
+
+    for name in ("hard_radiative_direction", "hard_radiative_target_momentum_eV_c"):
+        assert isinstance(rows[name], np.ndarray)
+        assert rows[name].dtype == host[name].dtype == np.float64
+        assert rows[name].shape == host[name].shape
+        assert rows[name].tobytes() == host[name].tobytes(), name
 
 
 def test_batch_completion_caps_interpolation_rows(monkeypatch):
