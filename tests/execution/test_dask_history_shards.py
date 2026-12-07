@@ -29,9 +29,9 @@ from tests.helpers.backend import ON_DEVICE
 KEY = "c" * 64
 
 
-def _case():
+def _case(*, material="hopg"):
     sweep = Sweep(
-        material="hopg",
+        material=material,
         thickness_ang=1e4,
         beam=BeamSpec(energy_keV=30.0, energy_spread_frac=1e-3, bunch_length_fs=5.0),
         tilt_deg=30.0,
@@ -125,7 +125,8 @@ def _ferrite_rng_shard(case, span, site):
 )
 def test_installed_ferrite_rng_replays_across_dask_history_workers(client, monkeypatch):
     site = Path(os.environ["PYRITE_TEST_FERRITE_DASK_SITE"]).resolve()
-    case = _case()
+    # Use released free-atom tables across worker platforms.
+    case = _case(material="mos2")
     ranges = shard_ranges(case, 6)
     workers = sorted(client.scheduler_info()["workers"])
 
