@@ -30,11 +30,15 @@ else
     runner=("$project/bin/python" -I checks/brem_rocm_aot_1724.py)
 fi
 if [[ ${4:-} == bundle ]]; then
+    case_flags=()
+    if [[ ${6:-} == no-cxr ]]; then
+        case_flags+=(--no-cxr)
+    fi
     bundle_sample() {
         local label=$1 arm=$2 cache=$3 bundle=${4:-} fp64_mode=${5:-fp64} mode=${6:-band}
         CUPY_CACHE_DIR="$out/$cache" PYRITE_GPU_KERNEL_BUNDLE="$bundle" \
             PYRITE_BREM_FP64_FUSED="$fp64_mode" "${runner[@]}" sample "$arm" "$out/$label-$arm" \
-            --bundle-matrix --mode "$mode" --primaries "${PYRITE_BUNDLE_BENCH_PRIMARIES:-64}"
+            --bundle-matrix --mode "$mode" --primaries "${PYRITE_BUNDLE_BENCH_PRIMARIES:-64}" "${case_flags[@]}"
     }
     bundle_sample seed-band capture cache-seed
     bundle_sample seed-spectrum capture cache-seed "" auto spectrum

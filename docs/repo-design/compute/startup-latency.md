@@ -503,4 +503,6 @@ CUDA uses the same bundle export and opt-in setting with CuPy 14.2.0 on
 Linux. Build the bundle on the intended CUDA stack. Its manifest includes
 the compute capability and the versions reported by the driver, runtime,
 and NVRTC. CuPy reads its cached CUBIN, PTX and LTO payloads through the
-native loader.
+native loader. The qualification job stores NVIDIA's driver cache under its
+node-local output directory and gives each cold or bundled sample a separate
+empty CuPy cache.

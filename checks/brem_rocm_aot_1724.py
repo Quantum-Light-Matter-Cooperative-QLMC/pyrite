@@ -168,7 +168,11 @@ def sample(args):
     initial_cache_files = sum(path.is_file() for path in cache.rglob("*"))
     start = perf_counter()
     with first_use_events() as (events, binary_kernels):
-        fixture = prepare(args, revision=os.environ["CODE_SHA"])
+        case = None
+        if args.no_cxr:
+            build = runpy.run_path(str(HERE / "no_cxr_scoring_1587.py"))["build"]
+            case, _ = build("thick-w", args.primaries, args.seed, args.thickness)
+        fixture = prepare(args, revision=os.environ["CODE_SHA"], case=case)
         score_start = len(events)
         values, first = score_once(fixture, fp64_fused_observe())
         case_seconds = perf_counter() - start
@@ -280,6 +284,7 @@ def main():
     run.add_argument("output", type=Path)
     run.add_argument("--bundle-matrix", action="store_true")
     run.add_argument("--primaries", type=int, default=64)
+    run.add_argument("--no-cxr", action="store_true", help="Use the continuum-only tungsten case")
     run.add_argument("--mode", choices=("band", "spectrum"), default="band")
     run.set_defaults(
         material="tungsten", energy=1000.0, thickness=1e7,
