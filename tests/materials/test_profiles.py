@@ -419,6 +419,7 @@ def test_transport_numerics_fork_dataset_identity_only_when_nondefault():
         "elastic_model": "elsepa",
         "atomic_electron_deflection": "kawrakow",
         "radiative_model": "bremslib-soft-hard",
+        "hard_radiative_completion_model": "host-fp64-v1",
         "radiative_moment_model": "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
         "radiative_cutoff_eV": 1000.0,
     }
@@ -433,6 +434,7 @@ def test_transport_numerics_fork_dataset_identity_only_when_nondefault():
         "elastic_model": "elsepa",
         "atomic_electron_deflection": "kawrakow",
         "radiative_model": "bremslib-soft-hard",
+        "hard_radiative_completion_model": "host-fp64-v1",
         "radiative_moment_model": "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
         "radiative_cutoff_eV": 1000.0,
     }
@@ -1038,6 +1040,7 @@ def test_shell_inelastic_mode_forks_identity_and_case_payload_only_when_on():
         "elastic_model": "elsepa",
         "atomic_electron_deflection": "kawrakow",
         "radiative_model": "bremslib-soft-hard",
+        "hard_radiative_completion_model": "host-fp64-v1",
         "radiative_moment_model": "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
         "radiative_cutoff_eV": 1000.0,
     }
@@ -1161,6 +1164,7 @@ def test_default_elsepa_model_forks_identity_and_case_payload_from_mott():
         "elastic_model": "elsepa",
         "atomic_electron_deflection": "kawrakow",
         "radiative_model": "bremslib-soft-hard",
+        "hard_radiative_completion_model": "host-fp64-v1",
         "radiative_moment_model": "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
         "radiative_cutoff_eV": 1000.0,
     }
