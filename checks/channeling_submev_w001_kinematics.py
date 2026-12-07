@@ -39,22 +39,14 @@ import numpy as np
 from scipy.signal import convolve2d
 
 from pyrite.materials.channeling.axial import axial_profile
-from pyrite.materials.crystal import HBARC_EV_ANG, M_E_EV
+from pyrite.materials.crystal import M_E_EV
 from pyrite.montecarlo.channeling import longitudinal_kinematics
 from pyrite.montecarlo.channeling.axial_bloch import axial_states
 from pyrite.montecarlo.channeling.entry import mean_inner_potential_eV
+from pyrite.validation._submev_axial import basis_orders as _orders
 
 TEMPERATURE_K = 293.15
 DEFAULT_ENERGIES_KEV = (30.0, 50.0, 100.0, 200.0, 300.0)
-
-
-def _orders(profile, gamma: float, depth_eV: float, cutoff: float) -> tuple[int, int]:
-    """Same well-momentum cutoff as the axial screen and entry audit."""
-    q = cutoff * np.sqrt(2.0 * gamma * M_E_EV * depth_eV) / HBARC_EV_ANG
-    return tuple(
-        min(int(np.ceil(q * length / (2.0 * np.pi))), cap)
-        for length, cap in zip(profile.period_ang, profile.max_order, strict=True)
-    )
 
 
 def kg_profile(profile, total_energy_eV: float, mean_eV: float = 0.0):

@@ -1,7 +1,6 @@
 """Capture a production CXR batch, then compare unchanged CUDA reducers (#200)."""
 
 import argparse
-import hashlib
 import json
 import platform
 import resource
@@ -11,9 +10,7 @@ from pathlib import Path
 
 import numpy as np
 
-
-def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+from pyrite._util.hashing import file_sha256
 
 
 def capture(path):
@@ -66,12 +63,12 @@ def capture(path):
         metadata = {
             "case": case.to_dict() if hasattr(case, "to_dict") else case,
             "source_revision": args.revision,
-            "fixture_sha256": digest(path),
+            "fixture_sha256": file_sha256(path),
             "route": "bin-mean" if batch.bin_edges is not None else "points",
             "lines": batch.n_cxr_rows,
             "nodes": int(batch.E_grid.size),
             "capture": "first production flush; reduction intentionally aborted",
-            "transport_artifact_sha256": digest(args.artifact) if args.artifact else None,
+            "transport_artifact_sha256": file_sha256(args.artifact) if args.artifact else None,
             "spectrum_kwargs": spectrum_kwargs
             if args.artifact and "spectrum_kwargs" in artifact.spectrum_inputs
             else None,
@@ -110,7 +107,7 @@ def replay(path):
     props = cp.cuda.runtime.getDeviceProperties(0)
     report = {
         "revision": args.revision,
-        "fixture_sha256": digest(path),
+        "fixture_sha256": file_sha256(path),
         "python": platform.python_version(),
         "cupy": cp.__version__,
         "cuda_runtime": cp.cuda.runtime.runtimeGetVersion(),
@@ -258,8 +255,8 @@ def derive(path):
     args.output.with_suffix(".json").write_text(
         json.dumps(
             {
-                "source_sha256": digest(path),
-                "fixture_sha256": digest(args.output),
+                "source_sha256": file_sha256(path),
+                "fixture_sha256": file_sha256(args.output),
                 "lines_repeated": args.line_repeats,
                 "weights_divided_by": args.line_repeats,
                 "nodes": args.grid_nodes,

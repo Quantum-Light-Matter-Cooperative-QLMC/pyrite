@@ -5,7 +5,6 @@ histories. Source hard-photon counts are diagnostics, not detector/line yields.
 """
 
 import argparse
-import hashlib
 import json
 import resource
 import time
@@ -13,9 +12,7 @@ from pathlib import Path
 
 import numpy as np
 
-
-def digest(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
+from pyrite._util.hashing import file_sha256
 
 
 def primary_scores(result, n, energy_keV):
@@ -184,7 +181,7 @@ def run(args, protocol):
     _, warmup_s, _ = sample(protocol["warmup_seed"])
     common = dict(
         schema="pyrite.straggling-defaults.sample.v1",
-        protocol_sha256=digest(args.protocol),
+        protocol_sha256=file_sha256(args.protocol),
         material=args.material,
         energy_keV=energy,
         electron_cutoff_keV=tracking,
@@ -215,7 +212,7 @@ def run(args, protocol):
             seed=seed,
             transport_s=elapsed,
             energy_residual_keV=residual,
-            raw_sha256=digest(raw),
+            raw_sha256=file_sha256(raw),
             peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
             observables={k: primary_moments(v) for k, v in scores.items()},
         )

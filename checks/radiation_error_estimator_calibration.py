@@ -30,6 +30,7 @@ from pyrite.montecarlo.spectrum import (
 )
 from pyrite.montecarlo.spectrum.diagnostics import _flight_E_end_keV
 from pyrite.montecarlo.transport import _simulate_trajectories as simulate_trajectories
+from pyrite.validation._spectral_error import relative_l1, relative_max_bin
 
 CARBON = [("C", 0.1136)]
 TUNGSTEN = [("W", 0.06305)]
@@ -67,14 +68,6 @@ _WIDTHS = (
 )
 
 
-def _rel_l1(a, b):
-    return float(np.sum(np.abs(a - b)) / np.sum(np.abs(b)))
-
-
-def _rel_max_bin(a, b):
-    return float(np.max(np.abs(a - b)) / np.max(np.abs(b)))
-
-
 def main():
     g002, g002_mag = reciprocal_g_vector((0, 0, 2), CRYSTALS["hopg"]["lattice"])
     print(f"hopg (0,0,2) |g| = {g002_mag:.4f} 1/Ang")
@@ -108,8 +101,8 @@ def main():
             "cxr max": "--",
             "quad p50": f"{quad['integrated_relative_error']['p50']:.2e}",
             "quad p99": f"{quad['integrated_relative_error']['p99']:.2e}",
-            "brem L1": f"{_rel_l1(spec_start, spec_mid):.2e}",
-            "brem max": f"{_rel_max_bin(spec_start, spec_mid):.2e}",
+            "brem L1": f"{relative_l1(spec_start, spec_mid):.2e}",
+            "brem max": f"{relative_max_bin(spec_start, spec_mid):.2e}",
         }
 
         if comp is CARBON:
@@ -125,8 +118,8 @@ def main():
             line_mid = mc_cxr_spectrum(mid, CXR_GRID, **CXR_KWARGS)
             cols["drift p50"] = f"{drift['resonance_drift_linewidths']['p50']:.2e}"
             cols["drift p99"] = f"{drift['resonance_drift_linewidths']['p99']:.2e}"
-            cols["cxr L1"] = f"{_rel_l1(line_start, line_mid):.2e}"
-            cols["cxr max"] = f"{_rel_max_bin(line_start, line_mid):.2e}"
+            cols["cxr L1"] = f"{relative_l1(line_start, line_mid):.2e}"
+            cols["cxr max"] = f"{relative_max_bin(line_start, line_mid):.2e}"
         print(" ".join(f"{cols[key]:>{w}}" for key, w in _WIDTHS))
 
 

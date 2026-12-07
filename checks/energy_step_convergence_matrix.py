@@ -83,6 +83,7 @@ from pyrite.montecarlo.spectrum.diagnostics import (
 )
 from pyrite.montecarlo.transport import _simulate_trajectories as simulate_trajectories
 from pyrite.montecarlo.transport import beta_from_keV
+from pyrite.validation._spectral_error import relative_l1, relative_max_bin
 
 CARBON = [("C", 0.1136)]
 TUNGSTEN = [("W", 0.06305)]
@@ -235,14 +236,6 @@ def _accumulate_per_electron(delta, elec_id, t_ang):
     out = np.empty_like(run)
     out[order] = run - base
     return out
-
-
-def _rel_l1(a, b):
-    return float(np.sum(np.abs(a - b)) / np.sum(np.abs(b)))
-
-
-def _rel_max_bin(a, b):
-    return float(np.max(np.abs(a - b)) / np.max(np.abs(b)))
 
 
 def _last_row_per_electron(elec_id, t_ang):
@@ -640,8 +633,8 @@ def part_b(Ne):
                 ("cxrI", "cxr_incoh", values),
             ):
                 if key in got:
-                    cols[f"{tag} L1"] = f"{_rel_l1(got[key], reference[key]):.2e}"
-                    cols[f"{tag} max"] = f"{_rel_max_bin(got[key], reference[key]):.2e}"
+                    cols[f"{tag} L1"] = f"{relative_l1(got[key], reference[key]):.2e}"
+                    cols[f"{tag} max"] = f"{relative_max_bin(got[key], reference[key]):.2e}"
                 else:
                     cols[f"{tag} L1"] = cols[f"{tag} max"] = "--"
             print(_row(cols, _B_WIDTHS))
@@ -656,8 +649,8 @@ def part_b(Ne):
             ("cxrI", "cxr_incoh"),
         ):
             if key in base:
-                floor[f"{tag} L1"] = f"{_rel_l1(split[key], base[key]):.2e}"
-                floor[f"{tag} max"] = f"{_rel_max_bin(split[key], base[key]):.2e}"
+                floor[f"{tag} L1"] = f"{relative_l1(split[key], base[key]):.2e}"
+                floor[f"{tag} max"] = f"{relative_max_bin(split[key], base[key]):.2e}"
             else:
                 floor[f"{tag} L1"] = floor[f"{tag} max"] = "--"
         print(_row(floor, _B_WIDTHS))
@@ -765,10 +758,10 @@ def part_c(Ne):
             "f": "flight" if max_loss is None else f"{max_loss:.3%}",
             "rows": str(rows["L_ang"].size),
             "flights": str(np.unique(parent).size),
-            "cxrF L1": f"{_rel_l1(value, reference):.2e}",
-            "cxrF max": f"{_rel_max_bin(value, reference):.2e}",
-            "cxrC L1": f"{_rel_l1(globally, global_reference):.2e}",
-            "cxrC max": f"{_rel_max_bin(globally, global_reference):.2e}",
+            "cxrF L1": f"{relative_l1(value, reference):.2e}",
+            "cxrF max": f"{relative_max_bin(value, reference):.2e}",
+            "cxrC L1": f"{relative_l1(globally, global_reference):.2e}",
+            "cxrC max": f"{relative_max_bin(globally, global_reference):.2e}",
         }
         print(_row(cols, _C_WIDTHS))
 
@@ -831,8 +824,8 @@ def part_d(Ne):
             "geometry": label,
             "n_z": f"{unit[2]:+.3f}",
             "E_res eV": f"{grid.mean():.0f}",
-            "f=1% L1": f"{_rel_l1(split[0], base):.2e}",
-            "f=0.125% L1": f"{_rel_l1(split[1], base):.2e}",
+            "f=1% L1": f"{relative_l1(split[0], base):.2e}",
+            "f=0.125% L1": f"{relative_l1(split[1], base):.2e}",
         }
         print(" ".join(f"{cols[key]:>{w}}" for key, w in header))
 

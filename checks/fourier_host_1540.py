@@ -5,7 +5,6 @@ Frozen inputs use the flush-*.npz contract of fourier_driver_1481.py.
 """
 
 import argparse
-import hashlib
 import json
 import os
 import platform
@@ -23,6 +22,7 @@ import numpy as np
 import scipy
 import scipy.fft as sf
 
+from pyrite._util.hashing import file_sha256
 from pyrite.montecarlo.spectrum.cxr import _fourier_host as host
 from pyrite.montecarlo.spectrum.cxr import _fourier_spread as spread
 
@@ -171,11 +171,6 @@ def peak_error(got, reference):
     return float(np.max(np.abs(got - reference)) / max(float(np.max(np.abs(reference))), 1e-300))
 
 
-def digest(path):
-    with path.open("rb") as file:
-        return hashlib.file_digest(file, "sha256").hexdigest()
-
-
 def metadata():
     revision = os.environ.get("CODE_SHA")
     if not revision:
@@ -295,7 +290,7 @@ def frozen_inputs(paths):
             if unknown:
                 raise ValueError(f"unsupported captured kwargs in {path}: {sorted(unknown)}")
             yield (
-                digest(path),
+                file_sha256(path),
                 data["E_res"],
                 data["a_width"],
                 data["weight"],
@@ -404,7 +399,7 @@ def run(args):
         **metadata(),
         "arm": args.arm,
         "rows": rows,
-        "captures": [{"path": str(p), "sha256": digest(p)} for p in paths],
+        "captures": [{"path": str(p), "sha256": file_sha256(p)} for p in paths],
         "peak_rss_kib_linux": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
         "phase_note": "Inclusive summed thread times overlap; do not sum as wall time.",
     }

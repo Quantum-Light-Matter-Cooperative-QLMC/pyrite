@@ -42,6 +42,7 @@ from pyrite.materials.crystal import HBAR2_2M_EV_ANG2, HBARC_EV_ANG, M_E_EV
 from pyrite.montecarlo.channeling import line_energy_eV, longitudinal_kinematics
 from pyrite.montecarlo.channeling.axial_bloch import axial_states
 from pyrite.montecarlo.channeling.axial_emission import axial_line_catalog
+from pyrite.validation._submev_axial import basis_orders as _orders
 
 ENERGIES_KEV = (30, 50, 100, 200, 300, 500, 750, 1000)
 CASES = (
@@ -88,14 +89,6 @@ def percolation_energy(profile) -> float:
         )
         lo, hi = (lo, mid) if wraps else (mid, hi)
     return hi
-
-
-def _orders(profile, gamma: float, depth: float, cutoff: float) -> tuple[int, int]:
-    q = cutoff * np.sqrt(2.0 * gamma * M_E_EV * depth) / HBARC_EV_ANG
-    return tuple(
-        min(int(np.ceil(q * length / (2.0 * np.pi))), cap)
-        for length, cap in zip(profile.period_ang, profile.max_order, strict=True)
-    )
 
 
 def _k_nodes(profile, n: int):

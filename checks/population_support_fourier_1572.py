@@ -37,7 +37,6 @@ Remote only for ``capture``/``bench`` (GPU). Engineering evidence; no
 physics-validation claim.
 """
 
-import dataclasses
 import json
 import os
 import runpy
@@ -47,6 +46,7 @@ from functools import partial
 from pathlib import Path
 
 import numpy as np
+from _fourier_probe import _cp, _gpu, _sync, _write
 
 PROFILE = os.environ.get("PROFILE", "cleo_sub")
 CAPTURE = int(os.environ.get("CAPTURE", "4"))
@@ -54,26 +54,6 @@ CAPTURE_EVERY = int(os.environ.get("CAPTURE_EVERY", "1"))
 TOLS = tuple(float(t) for t in os.environ.get("TOLS", "1e-3,1e-4,1e-6").split(","))
 os.environ["PROFILE"] = PROFILE
 _FEATURES = 8
-
-
-def _cp():
-    import cupy
-
-    return cupy
-
-
-def _sync():
-    _cp().cuda.Device().synchronize()
-
-
-def _gpu():
-    cp = _cp()
-    name = cp.cuda.runtime.getDeviceProperties(cp.cuda.Device().id)["name"]
-    return name.decode() if isinstance(name, bytes) else str(name)
-
-
-def _write(path, record):
-    Path(path).write_text(json.dumps(record, indent=1, default=str))
 
 
 def _axis_json(method, axis):
@@ -99,26 +79,12 @@ def _axis_load(method, text):
 def capture(material, e0_kev, tilt_deg, histories, out_dir):
     from pyrite.montecarlo.runner.scheduling import run_cases
     from pyrite.montecarlo.spectrum.cxr import _population_support as ps
-    from pyrite.runs import scan
 
     helper = runpy.run_path(str(Path(__file__).with_name("adaptive_block_size_1252.py")))
     n = int(histories)
-    resolved = scan._resolved_run
-
-    def fixed(args, mat):
-        settings, sweep, identity, stem = resolved(args, mat)
-        brem = (
-            {"brem_min_histories": n, "brem_max_histories": n}
-            if getattr(settings.precision, "brem_max_histories", None) is not None
-            else {}
-        )
-        precision = dataclasses.replace(
-            settings.precision, min_histories=n, max_histories=n, pilot_histories=None, **brem
-        )
-        return dataclasses.replace(settings, precision=precision), sweep, identity, stem
-
-    scan._resolved_run = fixed
-    case, _, _ = helper["profile_case"](material, float(e0_kev), float(tilt_deg), "auto")
+    case, _, _ = helper["profile_case"](
+        material, float(e0_kev), float(tilt_deg), "auto", histories=n
+    )
     out = Path(out_dir)
     out.mkdir(parents=True, exist_ok=True)
     calls, saved = [], []

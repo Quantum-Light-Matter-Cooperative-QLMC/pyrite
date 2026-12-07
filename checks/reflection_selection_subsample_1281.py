@@ -68,8 +68,8 @@ def _digest(hkls) -> str:
 
 def fixed_case(material, e0_kev, tilt_deg, histories, seed):
     """The profile case at a fixed population, its seed offset by ``seed``."""
-    case, precision, _ = HELPER["profile_case"](material, e0_kev, tilt_deg, "auto")
-    del precision
+    n = int(histories)
+    case, _, _ = HELPER["profile_case"](material, e0_kev, tilt_deg, "auto", histories=n)
     fields = {f.name for f in dataclasses.fields(case)}
     changes = {}
     for name in ("seed", "base_seed"):
@@ -79,7 +79,7 @@ def fixed_case(material, e0_kev, tilt_deg, histories, seed):
     else:
         if seed:
             raise SystemExit(f"case has no seed field among {sorted(fields)}")
-    return case, changes, int(histories)
+    return case, changes, n
 
 
 #: Unbounded history or row budget.
@@ -251,7 +251,6 @@ def run(material, e0_kev, tilt_deg, histories, seed, budgets, out_json):
     from pyrite.montecarlo.runner.scheduling import run_cases
 
     budget_list = [b.strip() for b in budgets.split(",")]
-    precision_override(int(histories))
     spec, changes, n = fixed_case(material, float(e0_kev), float(tilt_deg), histories, seed)
     arms: list[dict] = []
     timings: list = []
@@ -294,28 +293,6 @@ def run(material, e0_kev, tilt_deg, histories, seed, budgets, out_json):
     )
     flush()
     print(json.dumps(summary(record), default=_json_default))
-
-
-def precision_override(n):
-    """Fix every case's adaptive population at ``n`` (``min = max``, no pilot)."""
-    from pyrite.runs import scan
-
-    resolved = scan._resolved_run
-
-    def fixed(args, material):
-        settings, sweep, identity, stem = resolved(args, material)
-        # #1398: brem stops on its own prefix, which must not exceed max_histories.
-        brem = (
-            {"brem_min_histories": n, "brem_max_histories": n}
-            if getattr(settings.precision, "brem_max_histories", None) is not None
-            else {}
-        )
-        precision = dataclasses.replace(
-            settings.precision, min_histories=n, max_histories=n, pilot_histories=None, **brem
-        )
-        return dataclasses.replace(settings, precision=precision), sweep, identity, stem
-
-    scan._resolved_run = fixed
 
 
 def summary(record):

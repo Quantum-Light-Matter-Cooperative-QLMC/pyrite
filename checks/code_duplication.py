@@ -8,12 +8,14 @@ thing against different collaborators stay distinct.
 Usage (from the repository root):
     pixi run python checks/code_duplication.py [ROOTS...] [--min-nodes N]
         [--include-marimo] [--include-tests]
+    pixi run python checks/code_duplication.py --check-reuse
 
 Defaults: ROOTS=src, min-nodes=40, marimo cells and lazy ``__getattr__``
 shims skipped. Report-only engineering diagnostic (#1467): exits 0 with any
 findings, 2 (explicit skip) outside a git checkout; no physics claim. For copied blocks inside functions, pair it with
 ``pixi exec --spec pylint symilar -d 12 -i --ignore-imports --ignore-signatures``
 over ``git ls-files -z 'src/*.py'``.
+``--check-reuse`` gates a few known copies in checks that import PyRITE.
 """
 
 import argparse
@@ -129,23 +131,112 @@ def fingerprint(func):
     return ast.dump(func, annotate_fields=False)
 
 
+# Match only known, self-contained bodies; never gate the broad similarity report.
+_REUSE_PATTERNS = (
+    (
+        "file-sha256",
+        "from pyrite._util.hashing import file_sha256",
+        """def f(path):
+            return hashlib.sha256(path.read_bytes()).hexdigest()
+        """,
+    ),
+    (
+        "file-sha256",
+        "from pyrite._util.hashing import file_sha256",
+        """def f(path):
+            with path.open("rb") as stream:
+                return hashlib.file_digest(stream, "sha256").hexdigest()
+        """,
+    ),
+    (
+        "spectral-l1",
+        "from pyrite.validation._spectral_error import relative_l1",
+        """def f(candidate, reference):
+            return float(np.sum(np.abs(candidate - reference)) / np.sum(np.abs(reference)))
+        """,
+    ),
+    (
+        "spectral-max-bin",
+        "from pyrite.validation._spectral_error import relative_max_bin",
+        """def f(candidate, reference):
+            return float(np.max(np.abs(candidate - reference)) / np.max(np.abs(reference)))
+        """,
+    ),
+)
+_REUSE_FINGERPRINTS = {
+    fingerprint(ast.parse(source).body[0]): (rule, replacement)
+    for rule, replacement, source in _REUSE_PATTERNS
+}
+
+
+def imports_pyrite(tree):
+    """Include scripts that already depend on the installed runtime."""
+    for node in ast.walk(tree):
+        if isinstance(node, ast.ImportFrom) and not node.level and node.module:
+            if node.module.split(".")[0] == "pyrite":
+                return True
+        elif isinstance(node, ast.Import):
+            if any(alias.name.split(".")[0] == "pyrite" for alias in node.names):
+                return True
+    return False
+
+
+def reuse_findings(path, source, tree):
+    """Report known function copies with the corresponding import."""
+    if not imports_pyrite(tree):
+        return
+
+    lines = source.splitlines()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.FunctionDef) or node.decorator_list:
+            continue
+        match = _REUSE_FINGERPRINTS.get(fingerprint(node))
+        if match is None:
+            continue
+        rule, replacement = match
+        prefix = f"# check-reuse: allow {rule} - "
+        previous = lines[node.lineno - 2].strip() if node.lineno > 1 else ""
+        if previous.startswith(prefix) and previous[len(prefix) :].strip():
+            continue
+        yield f"{path}:{node.lineno}: {rule}: use `{replacement}`"
+
+
+def read_source(path):
+    source = path.read_text(encoding="utf-8")
+    with warnings.catch_warnings():
+        warnings.simplefilter("ignore", SyntaxWarning)
+        return source, ast.parse(source, filename=str(path))
+
+
+def check_reuse():
+    findings = []
+    for path in tracked_files(["checks"]):
+        if path.is_file():
+            source, tree = read_source(path)
+            findings.extend(reuse_findings(path, source, tree))
+    for finding in findings:
+        print(finding, file=sys.stderr)
+    return int(bool(findings))
+
+
 def main():
     ap = argparse.ArgumentParser()
     ap.add_argument("roots", nargs="*", default=["src"])
     ap.add_argument("--min-nodes", type=int, default=40)
     ap.add_argument("--include-marimo", action="store_true")
     ap.add_argument("--include-tests", action="store_true")
+    ap.add_argument("--check-reuse", action="store_true")
     args = ap.parse_args()
+    if args.check_reuse:
+        raise SystemExit(check_reuse())
 
     groups = defaultdict(list)
     for path in tracked_files(args.roots):
         if not args.include_tests and path.parts[0] == "tests":
             continue
         try:
-            with warnings.catch_warnings():
-                warnings.simplefilter("ignore", SyntaxWarning)
-                tree = ast.parse(path.read_text(encoding="utf-8"))
-        except (SyntaxError, UnicodeDecodeError):
+            _, tree = read_source(path)
+        except (FileNotFoundError, SyntaxError, UnicodeDecodeError):
             continue
         for node in ast.walk(tree):
             if not isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):

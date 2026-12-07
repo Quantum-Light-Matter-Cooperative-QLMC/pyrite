@@ -148,6 +148,8 @@ Do not add separate tutorial provenance manifests or HTML/session exports.
   relevant `*_MODEL` marker or `tables-*-N` tag in that PR.
 - Heavy sweeps/GPU work use `pyrite remote`; never run locally.
 - Add imports with first use. Verify with smallest useful command.
+- See the [checks helper lookup](checks/README.md#reusing-helpers-and-adding-a-check)
+  before adding a durable check. Use ignored `scratch/` for disposable probes.
 - A new or renamed `checks/*.py` must, in the same commit, get a
   `CHECK_LEDGER_IDS` entry in `src/pyrite/validation/check_records.py` (its
   ledger ids, or `()`) and rows in both `checks/README.md` tables (catalog

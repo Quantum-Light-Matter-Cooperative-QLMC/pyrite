@@ -22,7 +22,7 @@ OUT="evidence/penred-straggling/$ENGINE-$SLURM_JOB_ID"
 mkdir -p "$OUT/source"
 scontrol show job "$SLURM_JOB_ID" > "$OUT/job.txt"
 cp checks/equal_precision/{penred_adapter.py,pyrite_adapter.py,penred-straggling.sbatch,manifest.json,matrix.json} \
-  src/pyrite/perf/penred.py "$OUT/source/"
+  src/pyrite/perf/penred.py src/pyrite/_util/hashing.py "$OUT/source/"
 sha256sum "$OUT"/source/* > "$OUT/code.txt"
 SCENES=(
   silicon-300kev-100um-0deg-anchor
