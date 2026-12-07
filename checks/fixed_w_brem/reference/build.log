@@ -1,0 +1,3 @@
+[ 50%] Building CXX object CMakeFiles/fixed_w_brem.dir/fixed_w_brem.cc.o
+[100%] Linking CXX executable fixed_w_brem
+[100%] Built target fixed_w_brem

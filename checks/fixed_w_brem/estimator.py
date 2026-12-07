@@ -22,7 +22,7 @@ from pyrite.xsgen.elsepa.catalog import resolve_layer_tables
 from pyrite.xsgen.sbethe.catalog import resolve_catalog_table
 
 HARD_CUTOFF_EV = 10_000.0
-CAPS = (0.0, 0.001, 0.00025)
+CAP_SCALES = (0.0, 1.0, 0.5)
 SEED = 103921
 MOMENTS = ("count", "energy_MeV", "energy2_MeV2", "cos_beam", "cos2_beam")
 TILE = 256
@@ -171,7 +171,9 @@ def run(beam_keV, histories, output):
     fine, lookup_error = prepare_moments(staged, basis, beam_keV, plasma, 16, 4097)
     setup["lookup_error_relative_to_peak_by_moment"] = lookup_error
     primaries = {}
-    for rung, cap in enumerate(CAPS):
+    baseline_scale = 0.0
+    for rung, scale in enumerate(CAP_SCALES):
+        cap = scale * baseline_scale
         rows = _simulate_trajectories(
             E0_keV=beam_keV,
             Ne=histories,
@@ -194,6 +196,11 @@ def run(beam_keV, histories, output):
             radiative_cutoff_eV=HARD_CUTOFF_EV,
             bremslib_tables={"W": table},
         )
+        loss_fraction = (rows["E_keV"] - rows["E_end_keV"]) / rows["E_keV"]
+        loss_p95 = float(np.quantile(loss_fraction, 0.95))
+        if rung == 0:
+            baseline_scale = loss_p95
+            setup["cap_rule"] = "uncapped, uncapped p95 continuous fractional loss, half p95"
         order8 = score(staged, basis, rows, coarse, 2)
         scores = score(staged, basis, rows, fine, 4)
         rel = {
@@ -204,6 +211,7 @@ def run(beam_keV, histories, output):
         setup["results"].append(
             {
                 "max_dE_frac": cap,
+                "continuous_fractional_loss_p95": loss_p95,
                 "n_rows": len(rows["L_ang"]),
                 "hard_events": int(np.count_nonzero(rows["hard_radiative_k_eV"])),
                 "quadrature_and_lookup_refinement_max_relative_error": rel,

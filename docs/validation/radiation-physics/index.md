@@ -18,6 +18,7 @@ optical-wavefront-propagation
 optical-ctr-population
 frank-tamm-homogeneous-dielectric
 brem-source-comparison
+fixed-w-forward-bremsstrahlung
 brem-spectrum
 diffracted-bremsstrahlung
 diffracted-characteristic-radiation
