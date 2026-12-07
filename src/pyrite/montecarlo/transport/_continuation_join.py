@@ -17,7 +17,10 @@ copy, so results are bitwise unchanged.
 from __future__ import annotations
 
 import numpy as np
-from numba import njit, prange
+from numba import get_num_threads, njit, prange
+
+from ..._native_cpu import load_native_cpu
+from ..._util.env import env_value
 
 # Device bytes of one run-table row: int32 round, int64 dest/source/length.
 RUN_BYTES = 4 + 3 * 8
@@ -85,6 +88,41 @@ def _copy_bytes(dst, src):  # pragma: no cover - compiled
         dst[lo:hi] = src[lo:hi]
 
 
+def _host_run_copy(*, qualify_native=True):
+    if not qualify_native or env_value("PYRITE_FERRITE_CONTINUATION") != "1":
+        return _copy_runs
+    native = load_native_cpu(force=True)
+    copy_runs = getattr(native, "continuation_copy_runs", None)
+    if not callable(copy_runs):
+        raise RuntimeError(
+            "PYRITE_FERRITE_CONTINUATION=1 requires a wheel with continuation copies."
+        )
+    threads = get_num_threads()
+
+    def copy_rows(dst, src, base, starts, counts):
+        # Preserve Numba's typed assignment when a byte copy cannot represent it.
+        if (
+            dst.dtype != src.dtype
+            or dst.shape[1] != src.shape[1]
+            or not dst.shape[1]
+            or not dst.flags.c_contiguous
+            or not dst.flags.writeable
+            or np.may_share_memory(dst, src)
+        ):
+            return _copy_runs(dst, src, base, starts, counts)
+        return copy_runs(
+            dst.reshape(-1).view(np.uint8),
+            src.reshape(-1).view(np.uint8),
+            base,
+            starts,
+            counts,
+            row_bytes=dst.shape[1] * dst.itemsize,
+            threads=threads,
+        )
+
+    return copy_rows
+
+
 def _cat(parts):
     return np.concatenate(parts).astype(np.int64) if parts else np.zeros(0, np.int64)
 
@@ -119,11 +157,12 @@ def _flat2d(column, rows):
 def _join_host(table, retained, c, target):
     """NumPy rounds (device-free tests): run copy straight into ``target``."""
     rows = _flat2d(target, target.shape[0])
+    copy_rows = _host_run_copy()
     for (base, starts, counts), chunk in zip(table.per_round(), retained, strict=True):
         column, chunk[c] = chunk[c], None
         if column.shape[0] and counts.size:
             src = np.ascontiguousarray(column).reshape(column.shape[0], -1)
-            _copy_runs(rows, src, base, starts, counts)
+            copy_rows(rows, src, base, starts, counts)
 
 
 def _join_device(cp, table, device_table, retained, c, joined):

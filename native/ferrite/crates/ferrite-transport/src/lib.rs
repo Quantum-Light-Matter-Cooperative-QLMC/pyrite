@@ -5,6 +5,7 @@
 
 pub mod compton_profiles;
 pub mod cone_split;
+pub mod continuation;
 pub mod cutoff_bound;
 pub mod dielectric_radiative;
 pub mod electron;
