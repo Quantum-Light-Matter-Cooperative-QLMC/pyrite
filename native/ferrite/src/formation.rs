@@ -5,6 +5,7 @@
 //! The endpoint coefficients keep the closed form bounded for opaque pieces.
 //! Validation: coherent-formation-absorption
 
+use ferrite_reference::{libm_cos, libm_sin};
 use numpy::ndarray::{ArrayD, Zip};
 use numpy::{
     IntoPyArray, PyArrayDescrMethods, PyArrayDyn, PyReadonlyArrayDyn, PyUntypedArrayMethods,
@@ -13,18 +14,6 @@ use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 
 use crate::arrays::broadcast_shape;
-
-// Separate calls prevent LLVM from fusing them into a platform sincos with
-// different rounding from the separate NumPy ufuncs.
-#[inline(never)]
-fn sin(v: f64) -> f64 {
-    v.sin()
-}
-
-#[inline(never)]
-fn cos(v: f64) -> f64 {
-    v.cos()
-}
 
 #[inline]
 fn formation_parts(v: f64, apb: f64, bma: f64, q: f64, series_w2: f64) -> (f64, f64) {
@@ -37,8 +26,8 @@ fn formation_parts(v: f64, apb: f64, bma: f64, q: f64, series_w2: f64) -> (f64, 
         )
     } else {
         let safe = 2.0 * w2;
-        let sv = sin(v);
-        let cv = cos(v);
+        let sv = libm_sin(v);
+        let cv = libm_cos(v);
         (
             (v * apb * sv - q * bma * cv) / safe,
             -(v * bma * cv + q * apb * sv) / safe,
