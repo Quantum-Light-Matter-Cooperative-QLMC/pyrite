@@ -38,7 +38,7 @@ from typing import Any
 import numpy as np
 
 from ..._util.env import env_value
-from ._continuation_join import RUN_BYTES, _copy_runs, join_rounds
+from ._continuation_join import RUN_BYTES, _host_run_copy, join_rounds
 from .cores import (
     EXIT_BACKSCATTERED,
     EXIT_CUTOFF_STOPPED,
@@ -426,7 +426,7 @@ def _host_rows(target, nseg):
     return rows.reshape(nseg, -1)
 
 
-def _scatter_host(chunks, rows_total, retained, targets, nseg):
+def _scatter_host(chunks, rows_total, retained, targets, nseg, *, qualify_native=False):
     """Copy host-retained rounds into canonical rows, one parallel copy per run.
 
     Pure data movement: the same bytes land in the same rows as an indexed
@@ -437,6 +437,7 @@ def _scatter_host(chunks, rows_total, retained, targets, nseg):
     column once copied: resident memory stays near one payload plus a column.
     """
     dst = [_host_rows(t, nseg) if t.shape[0] else None for t in targets]
+    copy_rows = _host_run_copy(qualify_native=qualify_native)
     if len(retained) != len(chunks):
         raise ValueError("retained rounds and chunk records disagree")
     runs = list(_canonical_runs(chunks, rows_total))
@@ -449,7 +450,7 @@ def _scatter_host(chunks, rows_total, retained, targets, nseg):
             column, retained[i][c] = retained[i][c], None
             if rows is not None and column.shape[0]:
                 flat = np.ascontiguousarray(column).reshape(column.shape[0], -1)
-                _copy_runs(rows, flat, base, starts, counts)
+                copy_rows(rows, flat, base, starts, counts)
                 del flat
             del column
     retained.clear()
@@ -484,7 +485,7 @@ def _assemble(
         return join_rounds(xp, runs, retained, columns, nseg, None, stats)
     _reserve(out_bufs, nseg)
     if not staged:
-        _scatter_host(chunks, rows_total, retained, out_bufs, nseg)
+        _scatter_host(chunks, rows_total, retained, out_bufs, nseg, qualify_native=xp is np)
         return None
     if not nseg:  # no rows to place; an empty output has no (0, width) view
         retained.clear()

@@ -6,3 +6,4 @@ publish = false
 
 [dependencies]
 ferrite-rng = { path = "../ferrite-rng" }
+rayon = "1.12.0"
