@@ -6,23 +6,8 @@
 //! twins, so results are bitwise unchanged. Every out-of-range run is reported
 //! as `None` instead of panicking; the Python binding raises `ValueError`.
 
-use std::collections::HashMap;
-use std::sync::{Arc, Mutex, OnceLock};
-
-use rayon::{ThreadPool, ThreadPoolBuilder, prelude::*};
-
-// The archived parallel helper cached one pool per worker budget. These
-// copies are the only clients of Rayon here, so keep the cache local.
-fn pool(threads: usize) -> Option<Arc<ThreadPool>> {
-    static POOLS: OnceLock<Mutex<HashMap<usize, Arc<ThreadPool>>>> = OnceLock::new();
-    let mut pools = POOLS.get_or_init(Mutex::default).lock().ok()?;
-    if let Some(pool) = pools.get(&threads) {
-        return Some(Arc::clone(pool));
-    }
-    let pool = Arc::new(ThreadPoolBuilder::new().num_threads(threads).build().ok()?);
-    pools.insert(threads, Arc::clone(&pool));
-    Some(pool)
-}
+use ferrite_parallel::pool;
+use rayon::prelude::*;
 
 /// `dst[dst_start[r] : dst_start[r] + length[r]] = src[src_start[r] : src_start[r] + length[r]]`
 /// for every run `r` with offsets and lengths in units of `row_bytes`.
