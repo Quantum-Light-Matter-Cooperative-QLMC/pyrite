@@ -4,6 +4,7 @@
 #![forbid(unsafe_code)]
 
 pub mod compton_profiles;
+pub mod cone_split;
 pub mod cutoff_bound;
 pub mod dielectric_radiative;
 pub mod electron;

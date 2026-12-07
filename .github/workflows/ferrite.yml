@@ -222,6 +222,14 @@ jobs:
             tests/montecarlo/transport/test_photon_navigation.py \
             tests/montecarlo/transport/test_ferrite_photon_navigation.py
 
+      - name: Require native CPU cone splitting parity
+        env:
+          PYRITE_REQUIRE_FERRITE_CONE_SPLIT: "1"
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+        run: |
+          pixi run --locked -e "$FERRITE_TEST_ENV" test --slow \
+            tests/montecarlo/transport/test_ferrite_cone_split.py
+
       - name: Require native CPU Compton profile parity
         env:
           PYRITE_REQUIRE_FERRITE_COMPTON: "1"
