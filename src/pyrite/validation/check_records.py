@@ -180,6 +180,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/gpu_phases_1623.py": (),
     # Guarded mixed-precision fused BremsLib trials (#1616/#1625): engineering evidence.
     "checks/brem_mixed_precision.py": (),
+    "checks/brem_rocm_aot_1724.py": (),
     # Exhaustive device accuracy of the FP32 escape primitives (#1634).
     "checks/fp32_escape_intrinsics_1634.py": ("fp32-escape-depth-admission",),
     # One-arm-per-process phase timing and profiler capture of those variants (#1625).

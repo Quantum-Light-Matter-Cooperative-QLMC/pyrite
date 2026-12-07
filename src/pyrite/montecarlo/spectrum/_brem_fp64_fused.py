@@ -14,6 +14,7 @@ import numpy as np
 
 from ..._backend import BACKEND
 from ..._gpu_phases import phase
+from ._brem_rocm_aot import ARTIFACT_ENV, precompiled_kernel
 from ._selection_share_batch import ShareBatchRefused, active_share_batch
 from ._selection_zero_share import zero_share_spectrum
 
@@ -610,7 +611,6 @@ extern "C" __global__ void fp64_share_pair(
 """
 
 
-@lru_cache(maxsize=32)
 def _kernel(xp, name, reciprocal=False, mixed_cells=False, mixed_attenuation=False):
     # CuPy maps RawKernel's default compiler to HIPRTC on ROCm. No fast math.
     options = tuple(
@@ -622,6 +622,15 @@ def _kernel(xp, name, reciprocal=False, mixed_cells=False, mixed_attenuation=Fal
         )
         if enabled
     )
+    if directory := os.environ.get(ARTIFACT_ENV):
+        kernel = precompiled_kernel(xp, directory, _SOURCE, name, options)
+        if kernel is not None:
+            return kernel
+    return _jit_kernel(xp, name, options)
+
+
+@lru_cache(maxsize=32)
+def _jit_kernel(xp, name, options):
     return xp.RawKernel(_SOURCE, name, options=options)
 
 
