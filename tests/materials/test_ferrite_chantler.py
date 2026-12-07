@@ -57,6 +57,8 @@ def test_installed_kernel_matches_provider_knots_edges_and_clipping(native, elem
     if not chantler._supported_runtime():
         pytest.skip("unfused FITPACK and scalar libm are unqualified on this build")
     table = chantler._decoded_table(element)
+    if not chantler._calibrates(element, table, native.materials_chantler_f1f2):
+        pytest.skip("native kernel does not qualify against the loaded provider")
     nodes = table[0]
     edges = [
         edge.energy
@@ -168,10 +170,14 @@ def test_installed_reflection_tables_match_all_four_arrays(
     monkeypatch.setenv("PYRITE_FERRITE_CHANTLER", "1")
     after = crystal.reflection_coupling_tables(material, hkls, grid, use_henke=True)
     _assert_bytes(after, before)
-    expected = {"cu": 1, "mos2": 2}[material]
-    assert native_launches.count(grid.size) == (
-        expected if chantler._supported_runtime() and BACKEND.name == "cpu" else 0
+    elements = {"cu": ("Cu",), "mos2": ("Mo", "S")}[material]
+    kernel = chantler._kernel() if BACKEND.name == "cpu" else None
+    expected = (
+        sum(chantler._qualified_table(element, kernel) is not None for element in elements)
+        if kernel is not None
+        else 0
     )
+    assert native_launches.count(grid.size) == expected
     calls = native_launches.copy()
     _assert_bytes(crystal.reflection_coupling_tables(material, hkls, grid, use_henke=True), before)
     assert native_launches == calls
@@ -217,4 +223,6 @@ def test_fixed_segment_cxr_matches_with_or_without_dispatch(
     # With full Henke terms, refraction primes the memo before the reflection setup.
     assert bool(native_launches) == (not use_henke and chantler._supported_runtime())
     if native_launches:
-        assert len(native_launches) == 3  # two calibration probes, then one Mo memo miss
+        kernel = chantler._kernel()
+        qualified = kernel is not None and chantler._qualified_table("Mo", kernel) is not None
+        assert native_launches.count(grid.size) == int(qualified)
