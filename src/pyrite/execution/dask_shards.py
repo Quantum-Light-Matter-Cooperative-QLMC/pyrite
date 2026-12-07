@@ -24,6 +24,7 @@ from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
+from .._util.env import env_value
 from . import _dask_gpu
 from ._scoring_policy import PLAN_KEY, requested_scoring_policy, require_scoring_policy
 from .artifacts import ArtifactIntegrityError, CaseArtifactRef, CaseArtifactStore
@@ -54,14 +55,17 @@ class ShardedDaskExecutor(DaskExecutor):
         if not isinstance(sharding, ShardPolicy):
             raise TypeError("sharding must be a ShardPolicy")
         self.sharding = sharding
+        # Opt in at the coordinator; workers use the persisted realization.
+        self._ferrite_transport = env_value("PYRITE_FERRITE_DASK_TRANSPORT") == "1"
 
     @property
     def transport_realization(self):
-        from ..montecarlo.realization import TransportRealization
+        from ..montecarlo.realization import _FERRITE_COPY_CORE, TransportRealization
 
         policy = self.sharding
         summed = policy.reduction == "shard-sum"
         return TransportRealization(
+            core=_FERRITE_COPY_CORE if self._ferrite_transport else "per-electron",
             scoring=policy.scoring,
             reduction=policy.reduction,
             shard_electrons=policy.shard_electrons if summed else None,
