@@ -464,9 +464,11 @@ class _ConeSplitPass:
         if rows.size:
             rows_dev = xp.asarray(rows)
             values = slots[rows_dev]
-            kept = values[:, 8] > 0.0
+            kept = values[:, 8] != 0.0
             parent = parent[xp.asnumpy(kept)]
             values = xp.asnumpy(values[kept])
+            if not np.all(np.isfinite(values[:, 8]) & (values[:, 8] > 0.0)):
+                raise RuntimeError("detector-cone copy weight has no finite positive FP64 rung")
             origins = xp.asnumpy(lineage[rows_dev[kept]])
         else:
             values = np.empty((0, 9), dtype=np.float64)

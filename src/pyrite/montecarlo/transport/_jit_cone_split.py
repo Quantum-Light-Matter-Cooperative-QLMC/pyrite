@@ -40,11 +40,16 @@ def _cone_copy_key(event_key):
 @jit.rawkernel(device=True)
 def _cone_ladder(weight, event_key):
     """Counter 4 maps survivors onto the smallest power of two above weight."""
+    if not (weight > F64_ZERO and xp.isfinite(weight)):
+        return -F64_ONE
     rung = xp.exp2(xp.ceil(xp.log2(weight)))
     if rung * F64_HALF >= weight:
         rung *= F64_HALF
     if rung < weight:
         rung *= F64_TWO
+    # Signal an unrepresentable rung to the block collector, never drop it.
+    if not (xp.isfinite(rung) and rung >= weight and weight > rung * F64_HALF):
+        return -F64_ONE
     if _stream_uniform(event_key, np.uint64(4)) < weight / rung:
         return rung
     return F64_ZERO

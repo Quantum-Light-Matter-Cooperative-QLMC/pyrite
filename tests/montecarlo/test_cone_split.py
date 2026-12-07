@@ -124,7 +124,12 @@ def test_history_sums_and_weighted_statistics():
 
 @pytest.mark.parametrize(
     "extra",
-    [{"transport_core": "lockstep"}, {"elastic_model": "sr"}],
+    [
+        {"transport_core": "lockstep"},
+        {"elastic_model": "sr"},
+        {"transport_core": "cuda", "elastic_model": "mott"},
+        {"transport_core": "cuda", "transport_precision": "mixed"},
+    ],
 )
 def test_refuses_cores_and_models_without_splitting(extra):
     with pytest.raises(ValueError, match="detector-cone splitting"):
