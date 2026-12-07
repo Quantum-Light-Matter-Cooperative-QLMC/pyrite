@@ -5,5 +5,6 @@ edition = "2024"
 publish = false
 
 [dependencies]
+ferrite-parallel = { path = "../ferrite-parallel" }
 ferrite-rng = { path = "../ferrite-rng" }
 rayon = "1.12.0"

@@ -11,6 +11,7 @@ crate-type = ["cdylib"]
 [workspace]
 members = [
     "crates/ferrite-materials",
+    "crates/ferrite-parallel",
     "crates/ferrite-quantum",
     "crates/ferrite-rng",
     "crates/ferrite-transport",

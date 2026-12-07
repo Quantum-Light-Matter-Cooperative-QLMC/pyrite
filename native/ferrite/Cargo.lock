@@ -195,6 +195,13 @@ name = "ferrite-materials"
 version = "0.1.0"
 
 [[package]]
+name = "ferrite-parallel"
+version = "0.1.0"
+dependencies = [
+ "rayon",
+]
+
+[[package]]
 name = "ferrite-quantum"
 version = "0.1.0"
 dependencies = [
@@ -210,6 +217,7 @@ version = "0.1.0"
 name = "ferrite-transport"
 version = "0.1.0"
 dependencies = [
+ "ferrite-parallel",
  "ferrite-rng",
  "rayon",
 ]

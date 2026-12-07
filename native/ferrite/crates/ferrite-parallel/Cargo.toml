@@ -1,0 +1,9 @@
+[package]
+name = "ferrite-parallel"
+description = "Shared Rayon thread pools for Ferrite kernels"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+rayon = "1.12.0"
