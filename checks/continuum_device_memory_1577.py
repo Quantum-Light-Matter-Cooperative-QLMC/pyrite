@@ -292,20 +292,21 @@ def run(args):
         raise ValueError("requires a CuPy FP64 backend")
     if xp.get_default_memory_pool().used_bytes():
         raise RuntimeError("start scoring in a fresh process with an empty CuPy pool")
-    score, metadata = (retry_replay if args.retry_spectrum else replay)(args)
     record = {
         "revision": current_revision(),
         "artifact_sha256": file_sha256(args.artifact),
         "backend": "rocm" if xp.cuda.runtime.is_hip else "cuda",
         "cupy": xp.__version__,
-        "settings": {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
-        "workload": metadata,
+        "settings": {
+            k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items() if k != "action"
+        },
         "cxr_source": "none",
         "untraced_seconds": [],
         "status": "failed",
     }
     args.output.parent.mkdir(parents=True, exist_ok=True)
     try:
+        score, record["workload"] = (retry_replay if args.retry_spectrum else replay)(args)
         values = measure(args, score, record, xp)
         if args.retry_spectrum:
             values, record["recovery"] = values
