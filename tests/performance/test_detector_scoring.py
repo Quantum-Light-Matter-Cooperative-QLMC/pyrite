@@ -479,6 +479,7 @@ def test_relative_cone_cuda_matches_cpu_across_edge_and_endpoints(
 ):
     from pyrite import _backend
     from pyrite.montecarlo.spectrum import _ordered_bincount
+    from pyrite.perf import _escape_relative
 
     rows, kwargs = _relative_escape_rows()
     rows["Ne"] += 1  # Preserve a primary with no scoring rows.
@@ -498,7 +499,9 @@ def test_relative_cone_cuda_matches_cpu_across_edge_and_endpoints(
         )
 
     reduce = _ordered_bincount._sum_prepared_bins
+    reduce_packet = _escape_relative._reduce_relative_packet
     reductions = []
+    packets = []
 
     def device_reduce(xp, values, gather, bounds):
         assert _backend.is_device_array(values)
@@ -506,9 +509,20 @@ def test_relative_cone_cuda_matches_cpu_across_edge_and_endpoints(
         return reduce(xp, values, gather, bounds)
 
     monkeypatch.setattr(_ordered_bincount, "_sum_prepared_bins", device_reduce)
+
+    def device_packet(xp, tally, yield_, quadrature, spans, layout, endpoint, clipped):
+        assert _backend.is_device_array(yield_)
+        assert _backend.is_device_array(spans)
+        packets.append(spans.shape[0])
+        return reduce_packet(xp, tally, yield_, quadrature, spans, layout, endpoint, clipped)
+
+    monkeypatch.setattr(_escape_relative, "_reduce_relative_packet", device_packet)
     actual = detector_scoring.replay_cone_spectrum(rows, **kwargs)
     repeat = detector_scoring.replay_cone_spectrum(rows, **kwargs)
-    assert reductions
+    if workload == "D":
+        assert any(spans > 1 for spans in packets)
+    else:
+        assert reductions
     for name in reference:
         np.testing.assert_allclose(actual[name], reference[name], rtol=1e-12, atol=0)
         np.testing.assert_array_equal(repeat[name], actual[name])
