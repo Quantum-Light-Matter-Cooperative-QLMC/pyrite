@@ -6,29 +6,40 @@ import numpy as np
 
 from ..._native_cpu import load_native_cpu
 from ..._util.env import env_value
+from ..realization import _FERRITE_COPY_CORE, required_transport_implementation
 from . import _jit_cutoff_bound as cutoff_bound
 from ._host_array_claims import active_transport_reservation
 
 
 def selected_core(t):
     """Select the explicit Ferrite pilot within the scoped shell/BremsLib mode."""
-    if env_value("PYRITE_FERRITE_TRANSPORT") != "1":
+    implementation = required_transport_implementation()
+    forced = implementation == _FERRITE_COPY_CORE
+    if not forced and (implementation is not None or env_value("PYRITE_FERRITE_TRANSPORT") != "1"):
         return None
     if (
-        t.inputs.elastic_model != "elsepa"
+        t.inputs.groove is not None
+        or t.inputs._cone_split is not None
+        or t.inputs.mixed_elastic is not None
+        or t.transport_lut is not None
+        or t.controls.transport_core != "per-electron"
+        or t.inputs.elastic_model != "elsepa"
         or t.inputs.energy_model != "midpoint"
         or not t.controls.shell_mode
         or not t.controls.radiative_mode
         or t.shell_tables.projectile != "electron"
         or not t.sbethe_group[0]
     ):
+        if forced:
+            raise ValueError(
+                "Ferrite transport realization requires exact ungrooved ELSEPA midpoint "
+                "transport with electron SBETHE shell stopping and coupled BremsLib"
+            )
         return None
     native = load_native_cpu(force=True)
     launch = getattr(native, "transport_electron_batch", None)
     if not callable(launch):
-        raise RuntimeError(
-            "PYRITE_FERRITE_TRANSPORT=1 requires a Ferrite electron transport wheel."
-        )
+        raise RuntimeError("Ferrite transport requires a wheel with transport_electron_batch.")
     return _make_core(launch)
 
 

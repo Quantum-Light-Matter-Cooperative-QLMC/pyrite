@@ -8,6 +8,7 @@ from functools import wraps
 from typing import Any
 
 _SCHEMA = "pyrite.transport-realization.v1"
+_FERRITE_COPY_CORE = "per-electron-ferrite-copy-v1"
 #: Spectrum-phase backends a realization may require (#1387). ``"cpu"`` is the
 #: original v1 record and stays implicit, so its serialized form and every
 #: identity derived from it are unchanged; ``"gpu"`` scores on the process's
@@ -70,8 +71,8 @@ class TransportRealization(Mapping[str, str | int]):
     shard_electrons: int | None = None
 
     def __post_init__(self) -> None:
-        if self.schema != _SCHEMA or self.core != "per-electron":
-            raise ValueError("transport_realization requires v1 core='per-electron'")
+        if self.schema != _SCHEMA or self.core not in ("per-electron", _FERRITE_COPY_CORE):
+            raise ValueError("transport_realization requires a v1 per-electron core")
         if self.scoring not in _SCORING:
             raise ValueError(f"transport_realization scoring must be one of {_SCORING}")
         if self.reduction not in _REDUCTIONS:
@@ -236,6 +237,8 @@ def required_core(requested="auto", *, realization=None):
     core = _CORE.get() if realization is None else normalize_realization(realization).core
     if core is None:
         return None
+    if core == _FERRITE_COPY_CORE:
+        core = "per-electron"
     pinned = effective_core_pin()
     if requested not in ("auto", core) or pinned not in ("", "auto", core):
         raise ValueError(
@@ -245,10 +248,17 @@ def required_core(requested="auto", *, realization=None):
     return core
 
 
+def required_transport_implementation() -> str | None:
+    """Return the exact marked producer, or None for an unmarked call."""
+    return _CORE.get()
+
+
 @contextmanager
 def realization_context(case):
     realization = case_realization(case)
-    core = None if realization is None else required_core(realization=realization)
+    core = None if realization is None else realization.core
+    if realization is not None:
+        required_core(realization=realization)
     outer_core = _CORE.get()
     token = _CORE.set(core)
     try:

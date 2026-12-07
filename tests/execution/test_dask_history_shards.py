@@ -166,6 +166,129 @@ def test_installed_ferrite_rng_replays_across_dask_history_workers(client, monke
     _assert_identical(joined, reference)
 
 
+def _observe_native_shard(run_dir, shard_index, site):
+    import numba
+
+    from pyrite._native_cpu import load_native_cpu
+    from pyrite.execution.dask_shards import _worker_run_shard
+
+    compiled = import_module("_pyrite_ferrite._pyrite_ferrite")
+    spec = compiled.__spec__
+    assert isinstance(spec.loader, ExtensionFileLoader)
+    assert Path(spec.origin).resolve().is_relative_to(site)
+    native = load_native_cpu(force=True)
+    batch = native.transport_electron_batch
+    calls = []
+
+    def record(launch, *args):
+        calls.append(numba.get_num_threads())
+        return batch(launch, *args)
+
+    with pytest.MonkeyPatch.context() as patch:
+        patch.delenv("PYRITE_FERRITE_TRANSPORT", raising=False)
+        patch.setattr(native, "transport_electron_batch", record)
+        _worker_run_shard(run_dir, 0, shard_index)
+    return os.getpid(), calls
+
+
+def _ferrite_case():
+    case = dict(
+        _case(
+            n_families=2,
+            energy_bins=EnergyBins(
+                cxr=np.linspace(500.0, 8000.0, 96), brem=np.linspace(500.0, 30000.0, 64)
+            ),
+        )
+    )
+    case.pop("transport_realization")
+    return case
+
+
+def test_staged_ferrite_transport_has_distinct_artifact_identity(tmp_path, monkeypatch):
+    from pyrite.campaign.profiles import case_content_key
+    from pyrite.execution.dask_shards import _stage, _staged
+
+    case = _ferrite_case()
+    store = CaseArtifactStore(tmp_path)
+    policy = ShardPolicy(shard_electrons=6)
+    monkeypatch.delenv("PYRITE_FERRITE_DASK_TRANSPORT", raising=False)
+    ordinary = ShardedDaskExecutor(store, case_content_key, sharding=policy)
+    monkeypatch.setenv("PYRITE_FERRITE_DASK_TRANSPORT", "1")
+    ferrite = ShardedDaskExecutor(store, case_content_key, sharding=policy)
+    monkeypatch.delenv("PYRITE_FERRITE_DASK_TRANSPORT")
+    plans = []
+    for executor in (ordinary, ferrite):
+        marked = bind_realization(case, executor.transport_realization)
+        run_dir, _ = _stage(executor, [marked], [case_content_key(marked)])
+        plan, entry = _staged(str(run_dir), 0)
+        assert plan["transport_realization"] == dict(executor.transport_realization)
+        plans.append(entry)
+    baseline, native = plans
+    assert baseline["content_key"] != native["content_key"]
+    assert set(baseline["shard_keys"]).isdisjoint(native["shard_keys"])
+
+
+@pytest.mark.slow
+@pytest.mark.skipif(
+    ON_DEVICE or "PYRITE_TEST_FERRITE_DASK_SITE" not in os.environ,
+    reason="requires an explicitly staged Ferrite wheel and CPU backend",
+)
+def test_installed_ferrite_producer_replays_across_dask_history_workers(
+    tmp_path, client, monkeypatch
+):
+    from pyrite.campaign.profiles import case_content_key
+    from pyrite.execution.dask_shards import _stage
+
+    case = _ferrite_case()
+    site = Path(os.environ["PYRITE_TEST_FERRITE_DASK_SITE"]).resolve()
+    monkeypatch.setenv("PYRITE_FERRITE_DASK_TRANSPORT", "1")
+    with single_native_thread():
+        executor = ShardedDaskExecutor(
+            CaseArtifactStore(tmp_path),
+            case_content_key,
+            client=client,
+            sharding=ShardPolicy(shard_electrons=6, keep_shards=True),
+        )
+        marked = bind_realization(case, executor.transport_realization)
+        key = case_content_key(marked)
+        run_dir, (entry,) = _stage(executor, [marked], [key])
+        workers = sorted(client.scheduler_info()["workers"])
+        shards = HistoryShardStore(tmp_path)
+        first_key, second_key = entry["shard_keys"]
+
+        # Publish the later range first, then replay the earlier range on the
+        # other process after its original artifact is removed.
+        def submit(index, worker):
+            return client.submit(
+                _observe_native_shard, str(run_dir), index, site, workers=[worker], pure=False
+            ).result()
+
+        second_pid, second_calls = submit(1, workers[1])
+        first_pid, first_calls = submit(0, workers[0])
+        assert len({first_pid, second_pid, os.getpid()}) == 3
+        original = shards.reference("hopg", first_key)
+        assert original is not None
+        original_rows = shards.load(original, expected_content_key=first_key)
+        assert original_rows["Ne"] == 6
+        assert np.all((0 <= original_rows["electron_id"]) & (original_rows["electron_id"] < 6))
+        shards.remove(original)
+        replay_pid, replay_calls = submit(0, workers[1])
+        replay = shards.reference("hopg", first_key)
+        assert replay is not None
+        assert replay_pid == second_pid
+        assert all(set(calls) == {1} for calls in (first_calls, second_calls, replay_calls))
+        _assert_identical(shards.load(replay, expected_content_key=first_key), original_rows)
+
+        second_path = shards.path_for("hopg", second_key)
+        stamp = _stamp(second_path)
+        (output,) = executor.execute([case])
+        assert _stamp(second_path) == stamp
+        reference = runner.run_case(marked)
+        for name in _UNTIMED_OUTPUT_KEYS:
+            reference.pop(name, None)
+        _assert_identical(executor.store.load(output), reference)
+
+
 @pytest.mark.slow
 def test_sharded_dask_case_equals_the_single_run_and_resumes(tmp_path, client):
     case = _case()

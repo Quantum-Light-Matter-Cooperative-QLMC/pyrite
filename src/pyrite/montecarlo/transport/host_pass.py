@@ -733,6 +733,10 @@ def _launch_config(t):
 
 def _per_electron_core(t, lut):
     """Per-electron core and its array module; CUDA imports stay lazy."""
+    from ._ferrite_electron import selected_core
+
+    if (ferrite := selected_core(t)) is not None:
+        return ferrite, np
     shell_mode = t.controls.shell_mode
     cuda = t.controls.transport_core == "cuda"
     precision = resolve_transport_precision(
@@ -761,10 +765,6 @@ def _per_electron_core(t, lut):
         from ._jit_launch import make_cuda_transport_core
 
         return make_cuda_transport_core(_launch_config(t), precision)
-    from ._ferrite_electron import selected_core
-
-    if (ferrite := selected_core(t)) is not None:
-        return ferrite, np
     core = exact_ungrooved_core(
         per_electron=True, inelastic=shell_mode, radiative=t.controls.radiative_mode
     )
