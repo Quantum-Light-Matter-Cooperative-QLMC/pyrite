@@ -42,8 +42,6 @@ def device_arch(runtime, device):
 
 @lru_cache(maxsize=16)
 def _load_kernels(xp, directory, device, source):
-    from cupy_backends.cuda.api.driver import CUDADriverError
-
     runtime = xp.cuda.runtime
     binary = directory / BINARY_NAME
     try:
@@ -58,7 +56,14 @@ def _load_kernels(xp, directory, device, source):
             return {}
         module = xp.RawModule(path=str(binary))
         return {name: module.get_function(name) for name in ENTRY_POINTS}
-    except (OSError, ValueError, TypeError, KeyError, CUDADriverError, runtime.CUDARuntimeError):
+    except (
+        OSError,
+        ValueError,
+        TypeError,
+        KeyError,
+        xp.cuda.driver.CUDADriverError,
+        runtime.CUDARuntimeError,
+    ):
         return {}
 
 

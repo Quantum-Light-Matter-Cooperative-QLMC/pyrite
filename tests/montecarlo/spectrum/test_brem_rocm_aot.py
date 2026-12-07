@@ -3,7 +3,7 @@
 import hashlib
 import json
 import sys
-from types import ModuleType, SimpleNamespace
+from types import SimpleNamespace
 
 import pytest
 
@@ -20,9 +20,6 @@ def test_production_kernel_admission(tmp_path, monkeypatch, case):
     class DriverError(RuntimeError):
         pass
 
-    driver = ModuleType("cupy_backends.cuda.api.driver")
-    driver.CUDADriverError = DriverError
-    monkeypatch.setitem(sys.modules, driver.__name__, driver)
     monkeypatch.setenv(aot.ARTIFACT_ENV, str(tmp_path))
 
     aot_kernel, jit_kernel = object(), object()
@@ -47,7 +44,7 @@ def test_production_kernel_admission(tmp_path, monkeypatch, case):
 
     class FakeCupy:
         __version__ = "14.2.0"
-        cuda = SimpleNamespace(runtime=runtime)
+        cuda = SimpleNamespace(runtime=runtime, driver=SimpleNamespace(CUDADriverError=DriverError))
         RawModule = staticmethod(raw_module)
         RawKernel = staticmethod(lambda *_args, **_kwargs: jit_kernel)
 
