@@ -175,6 +175,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/absorption_pruning_budget_1570.py": ("absorption-pruning-escape-bound",),
     "checks/cxr_absorption_rejection_1569.py": (),
     "checks/fp64_launch_geometry_1575.py": (),
+    "checks/continuum_device_memory_1577.py": (),
     # GPU phase instrumentation overhead and capture window (#1623): engineering evidence.
     "checks/gpu_phases_1623.py": (),
     # Guarded mixed-precision fused BremsLib trials (#1616/#1625): engineering evidence.

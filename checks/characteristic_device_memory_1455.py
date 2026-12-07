@@ -53,6 +53,7 @@ import runpy
 import sys
 import threading
 import time
+from contextlib import contextmanager
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -112,6 +113,96 @@ class Nvml:
         if self.lib.nvmlDeviceGetMemoryInfo(self.handle, ctypes.byref(info)) != 0:
             return None
         return int(info.used)
+
+
+class AllocationPeak:
+    """Read the pool after every request, including reuse of reserved blocks.
+
+    Scoped to the current thread and device. Pool counters include rounded
+    live allocations. Driver context and non-CuPy allocations are outside
+    those counters, so device usage is reported independently.
+    """
+
+    def __init__(self, cp):
+        self.cp = cp
+        self.pool = cp.get_default_memory_pool()
+        self.spans = {}
+        self._active = []
+        self.failures = []
+        self.nvml = None if cp.cuda.runtime.is_hip else Nvml()
+
+    def snapshot(self):
+        free, total = self.cp.cuda.runtime.memGetInfo()
+        return {
+            "live_bytes": int(self.pool.used_bytes()),
+            "reserved_bytes": int(self.pool.total_bytes()),
+            "device_used_bytes": int(total - free),
+            "device_total_bytes": int(total),
+            "nvml_used_bytes": None if self.nvml is None else self.nvml.used(),
+        }
+
+    def _record(self, live, reserved):
+        for record in self._active:
+            record["peak_live_bytes"] = max(record["peak_live_bytes"], live)
+            record["peak_reserved_bytes"] = max(record["peak_reserved_bytes"], reserved)
+            record["allocation_requests"] += 1
+
+    def allocate(self, size):
+        try:
+            return self.pool.malloc(size)
+        except Exception as error:
+            self.failures.append(
+                {
+                    "requested_bytes": int(size),
+                    "live_before_bytes": int(self.pool.used_bytes()),
+                    "reserved_before_bytes": int(self.pool.total_bytes()),
+                    "error": str(error),
+                }
+            )
+            raise
+        finally:
+            self._record(self.pool.used_bytes(), self.pool.total_bytes())
+
+    @contextmanager
+    def track(self):
+        with self.cp.cuda.using_allocator(self.allocate):
+            yield
+
+    @contextmanager
+    def span(self, name, *, kernel=None):
+        del kernel
+        live, reserved = int(self.pool.used_bytes()), int(self.pool.total_bytes())
+        record = self.spans.setdefault(
+            name,
+            {
+                "calls": 0,
+                "allocation_requests": 0,
+                "peak_live_bytes": 0,
+                "peak_reserved_bytes": 0,
+                "max_live_growth_bytes": 0,
+                "max_entry_live_bytes": 0,
+            },
+        )
+        # Each invocation needs its own entry and peak: the invocation with
+        # the largest live set can have a smaller increment than other calls.
+        active = {
+            "peak_live_bytes": live,
+            "peak_reserved_bytes": reserved,
+            "allocation_requests": 0,
+        }
+        self._active.append(active)
+        try:
+            yield
+        finally:
+            self._active.pop()
+            record["calls"] += 1
+            record["allocation_requests"] += active["allocation_requests"]
+            for field in ("peak_live_bytes", "peak_reserved_bytes"):
+                record[field] = max(record[field], active[field])
+            record["max_entry_live_bytes"] = max(record["max_entry_live_bytes"], live)
+            record["max_live_growth_bytes"] = max(
+                record["max_live_growth_bytes"], active["peak_live_bytes"] - live
+            )
 
 
 class Memory:
