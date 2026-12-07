@@ -1,5 +1,7 @@
 """Interpolation and table dispatch for the batched line scorer."""
 
+from functools import partial
+
 import numpy as np
 
 from ...._backend import xp
@@ -12,18 +14,21 @@ from ._kernels import _interp_gather_cxr_tables, _interp_index, _log_interp_frac
 def _ferrite_line_bracket(native, st, bt, pack_incoherent):
     if native is None:
         return None
-    if (
-        pack_incoherent
-        and env_value("PYRITE_FERRITE_CXR_SPANS") == "1"
-        and _pair_mask.eligible(st, bt, None)
-    ):
-        bracket = getattr(native, "line_bracket_spans", None)
+    buckets = env_value("PYRITE_FERRITE_CXR_BUCKETS") == "1"
+    spans = env_value("PYRITE_FERRITE_CXR_SPANS") == "1"
+    if not ((buckets or spans) and pack_incoherent and _pair_mask.eligible(st, bt, None)):
+        return native.line_bracket
+    if buckets:
+        bracket = getattr(native, "line_bracket_bucketed", None)
         if not callable(bracket):
             raise RuntimeError(
-                "PYRITE_FERRITE_CXR_SPANS=1 requires a Ferrite wheel with CXR spans."
+                "PYRITE_FERRITE_CXR_BUCKETS=1 requires a Ferrite wheel with bucketed CXR search."
             )
-        return bracket
-    return native.line_bracket
+        return partial(bracket, spans=True) if spans else bracket
+    bracket = getattr(native, "line_bracket_spans", None)
+    if not callable(bracket):
+        raise RuntimeError("PYRITE_FERRITE_CXR_SPANS=1 requires a Ferrite wheel with CXR spans.")
+    return bracket
 
 
 def _line_bracket(

@@ -96,6 +96,10 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(attenuation::materials_stack_tau, module)?)?;
     module.add_function(wrap_pyfunction!(si_sensor::si_poisson_expected, module)?)?;
     module.add_function(wrap_pyfunction!(line_interp::line_bracket, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        line_interp::line_bracket_bucketed,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(line_interp::line_bracket_spans, module)?)?;
     module.add_function(wrap_pyfunction!(line_interp::line_gather, module)?)?;
     module.add_function(wrap_pyfunction!(

@@ -42,7 +42,7 @@ pub(crate) fn line_bracket<'py>(
     energy: PyReadonlyArrayDyn<'py, f64>,
     grid: PyReadonlyArray1<'py, f64>,
 ) -> PyResult<BracketArrays<'py>> {
-    bracket::<false>(py, energy, grid)
+    bracket::<false, false>(py, energy, grid)
 }
 
 #[pyfunction]
@@ -52,10 +52,26 @@ pub(crate) fn line_bracket_spans<'py>(
     energy: PyReadonlyArrayDyn<'py, f64>,
     grid: PyReadonlyArray1<'py, f64>,
 ) -> PyResult<BracketArrays<'py>> {
-    bracket::<true>(py, energy, grid)
+    bracket::<true, false>(py, energy, grid)
 }
 
-fn bracket<'py, const PRECOMPUTE: bool>(
+#[pyfunction]
+#[pyo3(signature = (energy, grid, *, spans = false))]
+/// Bracket resonance energies with exact bucketed search on eligible grids.
+pub(crate) fn line_bracket_bucketed<'py>(
+    py: Python<'py>,
+    energy: PyReadonlyArrayDyn<'py, f64>,
+    grid: PyReadonlyArray1<'py, f64>,
+    spans: bool,
+) -> PyResult<BracketArrays<'py>> {
+    if spans {
+        bracket::<true, true>(py, energy, grid)
+    } else {
+        bracket::<false, true>(py, energy, grid)
+    }
+}
+
+fn bracket<'py, const PRECOMPUTE: bool, const BUCKETED: bool>(
     py: Python<'py>,
     energy: PyReadonlyArrayDyn<'py, f64>,
     grid: PyReadonlyArray1<'py, f64>,
@@ -66,13 +82,18 @@ fn bracket<'py, const PRECOMPUTE: bool>(
     }
     let x = contiguous("energy", &energy)?;
     let grid = contiguous("grid", &grid)?;
+    let output = if BUCKETED {
+        ferrite_spectrum::line_interp::line_bracket_bucketed::<PRECOMPUTE>(x, grid)
+    } else {
+        ferrite_spectrum::line_interp::line_bracket::<PRECOMPUTE>(x, grid)
+    };
     let Bracket {
         idx,
         frac,
         log_frac,
         below,
         above,
-    } = ferrite_spectrum::line_interp::line_bracket::<PRECOMPUTE>(x, grid).map_err(invalid)?;
+    } = output.map_err(invalid)?;
     Ok((
         shaped(py, idx, shape)?,
         shaped(py, frac, shape)?,

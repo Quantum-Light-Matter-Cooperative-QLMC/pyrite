@@ -5,6 +5,8 @@
 //! Keep the qualified PyRITE arithmetic and serial traversal order. The
 //! precomputed log spans are used only by the opt-in spans binding.
 
+use crate::table_search::TableSearch;
+
 pub struct Bracket {
     pub idx: Vec<i64>,
     pub frac: Vec<f64>,
@@ -26,9 +28,29 @@ pub fn line_bracket<const PRECOMPUTE: bool>(
     x: &[f64],
     grid: &[f64],
 ) -> Result<Bracket, &'static str> {
+    bracket::<PRECOMPUTE, false>(x, grid)
+}
+
+/// Bracket energies using an exact bucket index when the grid and workload admit it.
+pub fn line_bracket_bucketed<const PRECOMPUTE: bool>(
+    x: &[f64],
+    grid: &[f64],
+) -> Result<Bracket, &'static str> {
+    bracket::<PRECOMPUTE, true>(x, grid)
+}
+
+fn bracket<const PRECOMPUTE: bool, const BUCKETED: bool>(
+    x: &[f64],
+    grid: &[f64],
+) -> Result<Bracket, &'static str> {
     if grid.len() < 2 {
         return Err("grid must hold at least two nodes");
     }
+    let search = if BUCKETED {
+        TableSearch::new(grid, x.len())
+    } else {
+        TableSearch::plain(grid)
+    };
     let log_span = if PRECOMPUTE && !x.is_empty() {
         grid.windows(2)
             .map(|ends| ((ends[1] - ends[0]) / ends[0]).ln_1p())
@@ -46,12 +68,7 @@ pub fn line_bracket<const PRECOMPUTE: bool>(
     );
     let last = grid.len() - 1;
     for &e in x {
-        // NumPy's left lower bound sorts NaN queries after finite nodes.
-        let hi = if e.is_nan() {
-            last
-        } else {
-            grid.partition_point(|&v| v < e).clamp(1, last)
-        };
+        let hi = search.left_clipped(e);
         let x0 = grid[hi - 1];
         let x1 = grid[hi];
         let width = x1 - x0;
