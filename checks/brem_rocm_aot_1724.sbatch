@@ -19,6 +19,8 @@ unset PYRITE_BREM_ROCM_AOT PYRITE_ROCM_KERNEL_BUNDLE PYRITE_GPU_KERNEL_BUNDLE CU
 export CUPY_CACHE_DIR="$out/cache-build" NUMBA_CACHE_DIR="$out/numba"
 if [[ $backend == cuda ]]; then
     export PATH="$HOME/.pixi/bin:$PATH"
+    export CUDA_CACHE_PATH="${CUDA_CACHE_PATH:-$out/driver-cache}"
+    mkdir -p "$CUDA_CACHE_PATH"
     pixi install --locked -e "$runtime"
     runner=(pixi run --as-is -e "$runtime" python -I checks/brem_rocm_aot_1724.py)
 else
