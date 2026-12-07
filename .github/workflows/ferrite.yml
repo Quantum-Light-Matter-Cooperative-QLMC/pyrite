@@ -79,6 +79,7 @@ jobs:
           pixi run --locked -e "$FERRITE_TEST_ENV" python -c 'from importlib.util import find_spec; assert find_spec("_pyrite_ferrite") is None'
           pixi run --locked -e "$FERRITE_TEST_ENV" test \
             tests/montecarlo/channeling/test_ferrite_bloch.py \
+            tests/montecarlo/quantum/test_channeling_emission.py \
             tests/montecarlo/cascades/test_dielectric_radiative.py \
             tests/montecarlo/cascades/test_ferrite_dielectric_cells.py \
             tests/montecarlo/spectrum/test_node_support_window.py \
@@ -108,6 +109,13 @@ jobs:
           PYRITE_TEST_FERRITE_BLOCH_SITE: ${{ runner.temp }}/ferrite-site
           PYTHONPATH: ${{ runner.temp }}/ferrite-site
         run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/channeling/test_ferrite_bloch.py
+
+      - name: Require installed Ferrite planar coherence parity
+        env:
+          PYRITE_TEST_FERRITE_COHERENCE_SITE: ${{ runner.temp }}/ferrite-site
+          PYTHONPATH: ${{ runner.temp }}/ferrite-site
+          OPENBLAS_NUM_THREADS: '1'
+        run: pixi run --locked -e "$FERRITE_TEST_ENV" test tests/montecarlo/quantum/test_channeling_emission.py
 
       - name: Test installed Ferrite axial MCWF workspace parity
         env:

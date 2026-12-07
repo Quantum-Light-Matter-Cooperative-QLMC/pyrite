@@ -72,6 +72,10 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     cone_split::register(module)?;
     continuation::register(module)?;
     module.add_function(wrap_pyfunction!(abi_version, module)?)?;
+    module.add_function(wrap_pyfunction!(
+        quantum::quantum_coherence_transfer,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(quantum::quantum_hermitian_eigh, module)?)?;
     module.add_function(wrap_pyfunction!(
         quantum::quantum_hermitian_eigvalsh,

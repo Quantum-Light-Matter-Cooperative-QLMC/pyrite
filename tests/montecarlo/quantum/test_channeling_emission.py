@@ -766,3 +766,145 @@ def test_straddling_upper_band_credits_each_kind_its_own_rows(straddling):
     for spectrum, kind in ((line, KIND_LINE), (capture, KIND_CAPTURE)):
         integral = np.trapezoid(spectrum, wide)  # unit-area lab profiles
         assert integral == pytest.approx(yields[lines.kind == kind].sum(), rel=1e-3)
+
+
+@pytest.fixture
+def ferrite_coherence():
+    from importlib import import_module
+    from importlib.machinery import ExtensionFileLoader
+
+    from pyrite._native_cpu import load_native_cpu
+    from pyrite._util.env import env_value
+
+    site = env_value("PYRITE_TEST_FERRITE_COHERENCE_SITE")
+    if site is None:
+        native = pytest.importorskip("_pyrite_ferrite")
+        if not hasattr(native, "quantum_coherence_transfer"):
+            pytest.skip("wheel predates Ferrite coherence transfer")
+    native = load_native_cpu(force=True)
+    compiled = import_module(native.quantum_coherence_transfer.__module__)
+    assert isinstance(compiled.__spec__.loader, ExtensionFileLoader)
+    if site is not None:
+        assert Path(compiled.__file__).resolve().is_relative_to(Path(site).resolve())
+    return native
+
+
+def test_planar_coherence_default_never_loads_ferrite(solver, monkeypatch):
+    from pyrite.montecarlo.channeling import emission
+
+    def unexpected(**_):
+        pytest.fail("default planar emission attempted native qualification")
+
+    monkeypatch.setattr(emission, "load_native_cpu", unexpected)
+    assert channeling_spectrum(solver, 2000.0, [5e3, 10e3], 0.0, dz_ang=500.0).lines.size
+
+
+def test_ferrite_coherence_jump_oracle(solver, ferrite_coherence):
+    from pyrite.montecarlo.channeling import emission
+
+    states = solver.orders.size
+    blocks = [3, 0, 2, 1]
+    keys = [(1, 0, False), (2, 0, False), (states - 1, 0, True)]
+    queries = dict.fromkeys(keys, blocks)
+    want = emission._coherence_jump_entries(solver, queries)
+    got = emission._ferrite_coherence_entries(solver, queries)
+    replay = emission._ferrite_coherence_entries(solver, queries)
+    keep = solver._operators(restricted=False).keep[blocks]
+    scale = max(np.max(np.abs(matrix)) for matrix in want.values())
+    assert scale > 0.0
+    assert list(got) == keys
+    for key in keys:
+        upper, lower, _ = key
+        assert got[key].dtype == np.complex128
+        np.testing.assert_allclose(got[key], want[key], rtol=0, atol=1e-12 * scale)
+        np.testing.assert_array_equal(got[key][~(keep[:, upper] & keep[:, lower])], 0)
+        assert got[key].tobytes() == replay[key].tobytes()
+
+
+def test_ferrite_coherence_binding_validates_inputs(ferrite_coherence):
+    kernel = ferrite_coherence.quantum_coherence_transfer
+    grids = np.ones((2, 2, 2), dtype=complex)
+    keep = np.ones((2, 2), dtype=np.uint8)
+    columns = np.array([[0, 0, 1]], dtype=np.uintp)
+    offsets = np.array([0, 1], dtype=np.uintp)
+    members = np.array([1], dtype=np.uintp)
+    with pytest.raises(ValueError, match="grid or column shape"):
+        kernel(grids, grids, keep[:, :1], grids, 1.0, columns, offsets, members)
+    with pytest.raises(TypeError):
+        kernel(grids, grids, keep.astype(bool), grids, 1.0, columns, offsets, members)
+    with pytest.raises(ValueError, match="keep must contain only zero or one"):
+        kernel(grids, grids, keep + 1, grids, 1.0, columns, offsets, members)
+    with pytest.raises(ValueError, match="C-contiguous"):
+        kernel(grids[:, ::-1], grids, keep, grids, 1.0, columns, offsets, members)
+    with pytest.raises(ValueError, match="offsets"):
+        kernel(grids, grids, keep, grids, 1.0, columns, offsets + 1, members)
+    with pytest.raises(ValueError, match="index out of range"):
+        kernel(grids, grids, keep, grids, 1.0, columns, offsets, members + 1)
+
+
+def test_ferrite_coherence_tracked_clustered_spectrum(straddling, ferrite_coherence, monkeypatch):
+    from functools import partial
+
+    from pyrite.montecarlo.channeling import emission
+
+    kernel_calls = []
+
+    def spy(*args):
+        kernel_calls.append(args[5].shape[0])
+        return kernel(*args)
+
+    kernel = ferrite_coherence.quantum_coherence_transfer
+    monkeypatch.setattr(ferrite_coherence, "quantum_coherence_transfer", spy)
+    generators = []
+    eig = emission.eig
+
+    def record(matrix):
+        generators.append(matrix.copy())
+        return eig(matrix)
+
+    monkeypatch.setattr(emission, "eig", record)
+    energies = np.linspace(3e3, 60e3, 301)
+    options = dict(
+        divergence_rad=1e-3,
+        dz_ang=500.0,
+        sample_ang=1000.0,
+        energy_spread_eV=2e5,
+        cluster_tol_eV=3.0,
+        final_states="tracked",
+        absorption=False,
+    )
+    expected = channeling_spectrum(straddling, 4000.0, energies, 0.0, **options)
+    expected_generators = generators.copy()
+    generators.clear()
+    assert not kernel_calls
+    monkeypatch.setattr(
+        emission,
+        "emission_lines",
+        partial(emission._emission_lines, coherence_entries=emission._ferrite_coherence_entries),
+    )
+    actual = channeling_spectrum(straddling, 4000.0, energies, 0.0, **options)
+    assert len(kernel_calls) == 1 and kernel_calls[0] >= actual.lines.size
+    assert actual.free_free_spectrum.max() > 0
+    assert any(len(lower) > 1 for lower, _, _ in actual.lines.members)
+    assert any(np.unique(actual.lines.kind[group.lines]).size > 1 for group in actual.lines.groups)
+    for field in ("block", "upper", "lower", "kind", "group", "delta_eV", "strength_per_ang"):
+        np.testing.assert_array_equal(getattr(actual.lines, field), getattr(expected.lines, field))
+    np.testing.assert_array_equal(actual.line_yield, expected.line_yield)
+
+    scale = max(np.max(np.abs(matrix)) for matrix in expected_generators)
+    for got, want in zip(generators, expected_generators, strict=True):
+        np.testing.assert_allclose(got, want, rtol=0, atol=1e-12 * scale)
+
+    # Near-degenerate modes can rotate or reorder. Compare their joint action.
+    for got, want in zip(actual.lines.groups, expected.lines.groups, strict=True):
+        np.testing.assert_array_equal(got.lines, want.lines)
+        got_action = got.right @ (np.exp(got.eigenvalues * 2000)[:, None] * got.left)
+        want_action = want.right @ (np.exp(want.eigenvalues * 2000)[:, None] * want.left)
+        np.testing.assert_allclose(got_action, want_action, rtol=0, atol=1e-11)
+
+    for field in ("spectrum", "capture_spectrum", "free_free_spectrum"):
+        got, want = getattr(actual, field), getattr(expected, field)
+        np.testing.assert_allclose(got, want, rtol=0, atol=1e-11 * np.max(np.abs(want)))
+        np.testing.assert_allclose(
+            np.trapezoid(got, energies), np.trapezoid(want, energies), rtol=1e-11, atol=0
+        )

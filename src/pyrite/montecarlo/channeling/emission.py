@@ -45,7 +45,7 @@ Lengths in angstroms, energies in eV, angles in radians. CPU only.
 
 from __future__ import annotations
 
-from collections.abc import Sequence
+from collections.abc import Callable, Sequence
 from dataclasses import dataclass
 from typing import Any
 
@@ -53,6 +53,7 @@ import numpy as np
 from scipy.linalg import eig
 from scipy.special import voigt_profile, wofz
 
+from ..._native_cpu import load_native_cpu
 from ...materials.attenuation import _resolve_composition, _stack_tau
 from ...materials.crystal import HBAR2_2M_EV_ANG2, HBARC_EV_ANG, M_E_EV
 from .bloch import _hamiltonian
@@ -441,6 +442,114 @@ def emission_lines(
 
     Validation: cr-dipole-rate, cr-line-shape, cr-capture-yield, cr-planar-free-free-block
     """
+    return _emission_lines(
+        solver,
+        include_capture=include_capture,
+        cluster_tol_eV=cluster_tol_eV,
+        final_states=final_states,
+        gamma_step=gamma_step,
+        relative_cut=relative_cut,
+    )
+
+
+_LinePair = tuple[int, int, bool]
+_CoherenceEntries = Callable[
+    [DensityMatrixSolver, dict[_LinePair, list[int]]], dict[_LinePair, np.ndarray]
+]
+
+
+def _coherence_jump_entries(
+    solver: DensityMatrixSolver, blocks_by_pair: dict[_LinePair, list[int]]
+) -> dict[_LinePair, np.ndarray]:
+    entries = {}
+    states = solver.orders.size
+    for key, blocks in blocks_by_pair.items():
+        upper, lower, _ = key
+        matrix = np.zeros((len(blocks), len(blocks)), dtype=complex)
+        for column, source in enumerate(blocks):
+            rho = np.zeros((solver.n_cells, states, states), dtype=complex)
+            rho[source, lower, upper] = 1.0
+            inside, _, _ = solver.jump(rho)
+            matrix[:, column] = inside[blocks, lower, upper]
+        entries[key] = matrix
+    return entries
+
+
+def _ferrite_coherence_entries(
+    solver: DensityMatrixSolver, blocks_by_pair: dict[_LinePair, list[int]]
+) -> dict[_LinePair, np.ndarray]:
+    """Private installed-wheel qualification for one in-memory catalog."""
+    if not blocks_by_pair:
+        return {}
+    native = load_native_cpu(force=True)
+    kernel = getattr(native, "quantum_coherence_transfer", None)
+    if not callable(kernel):
+        raise RuntimeError(
+            "Coherence qualification requires a pyrite-ferrite wheel with the kernel."
+        )
+
+    ops = solver._operators(restricted=False)
+    columns = []
+    members = []
+    offsets = [0]
+    for (upper, lower, _), blocks in blocks_by_pair.items():
+        for source in blocks:
+            columns.append((source, lower, upper))
+            members.extend(blocks)
+            offsets.append(len(members))
+    flat = kernel(
+        np.require(ops.to_grid, requirements=["C", "A"]),
+        np.require(ops.from_grid, requirements=["C", "A"]),
+        np.asarray(ops.keep, dtype=np.uint8, order="C"),
+        np.require(np.fft.ifft(ops.cell_kernel, axis=0), requirements=["C", "A"]),
+        solver._scale / float(solver.n_grid) ** 2,
+        np.asarray(columns, dtype=np.uintp),
+        np.asarray(offsets, dtype=np.uintp),
+        np.asarray(members, dtype=np.uintp),
+    )
+    entries = {}
+    start = 0
+    for key, blocks in blocks_by_pair.items():
+        count = len(blocks)
+        stop = start + count**2
+        entries[key] = flat[start:stop].reshape(count, count).T
+        start = stop
+    return entries
+
+
+def _line_coherence_generators(
+    solver: DensityMatrixSolver,
+    pairs: list[dict],
+    by_pair: dict[_LinePair, list[int]],
+    hbar_v: float,
+    loss: Callable[[int, int], float],
+    coherence_entries: _CoherenceEntries,
+) -> dict[_LinePair, np.ndarray]:
+    blocks_by_pair = {key: [pairs[j]["block"] for j in indices] for key, indices in by_pair.items()}
+    generators = coherence_entries(solver, blocks_by_pair)
+    for key, indices in by_pair.items():
+        upper, lower, _ = key
+        matrix = generators[key]
+        amps = np.array([_gauge(pairs[j]["amp"]) for j in indices])
+        for col, (j, block) in enumerate(zip(indices, blocks_by_pair[key], strict=True)):
+            matrix[col, col] += 1j * pairs[j]["delta"] / hbar_v - 0.5 * (
+                loss(block, upper) + loss(block, lower)
+            )
+            gain = np.conj(amps) @ matrix[:, col] * amps[col] / abs(amps[col]) ** 2
+            pairs[j]["hwhm"] = max(-hbar_v * float(gain.real), 0.0)
+    return generators
+
+
+def _emission_lines(
+    solver: DensityMatrixSolver,
+    *,
+    include_capture: bool = True,
+    cluster_tol_eV: float | None = None,
+    final_states: str = "bound",
+    gamma_step: float = 1e-4,
+    relative_cut: float = 1e-12,
+    coherence_entries: _CoherenceEntries = _coherence_jump_entries,
+) -> EmissionLines:
     if final_states not in _FINAL_STATES:
         raise ValueError(f"final_states must be one of {_FINAL_STATES}, got {final_states!r}")
     tracked = final_states == "tracked"
@@ -493,27 +602,10 @@ def emission_lines(
     # the barrier across blocks, its capture and free -> free rows share
     # (upper, lower) but must not share coherence-transfer modes, so the
     # bound and capture groups stay those of the default catalog (#1055).
-    by_pair: dict[tuple[int, int, bool], list[int]] = {}
+    by_pair: dict[_LinePair, list[int]] = {}
     for index, item in enumerate(pairs):
         by_pair.setdefault(_group_key(item), []).append(index)
-    generators: dict[tuple[int, int, bool], np.ndarray] = {}
-    for key, indices in by_pair.items():
-        upper, lower, _ = key
-        matrix = np.zeros((len(indices), len(indices)), dtype=complex)
-        blocks = [pairs[j]["block"] for j in indices]
-        for col, j in enumerate(indices):
-            rho = np.zeros((solver.n_cells, size, size), dtype=complex)
-            rho[blocks[col], lower, upper] = 1.0
-            inside, _, _ = solver.jump(rho)
-            matrix[:, col] = inside[blocks, lower, upper]
-            matrix[col, col] += 1j * pairs[j]["delta"] / hbar_v - 0.5 * (
-                loss(blocks[col], upper) + loss(blocks[col], lower)
-            )
-        generators[key] = matrix
-        amps = np.array([_gauge(pairs[j]["amp"]) for j in indices])
-        for col, j in enumerate(indices):
-            gain = np.conj(amps) @ matrix[:, col] * amps[col] / abs(amps[col]) ** 2
-            pairs[j]["hwhm"] = max(-hbar_v * float(gain.real), 0.0)
+    generators = _line_coherence_generators(solver, pairs, by_pair, hbar_v, loss, coherence_entries)
 
     # 3. clusters within a block (shared final, unresolved initial energies)
     order = sorted(

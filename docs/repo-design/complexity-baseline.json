@@ -250,14 +250,14 @@
     },
     {
       "path": "src/pyrite/montecarlo/channeling/emission.py",
-      "name": "channeling_spectrum",
-      "cc": 24,
-      "exception": "#680: accept 19 -> 24 for the preprojected-entry exclusivity guard (entry_initial presence plus conflicts with entry_state, incidence, divergence and impact). These are public argument-contract checks before the existing depth integration and angular/attenuation quadrature; density validation already lives in _validated_entry_initial. Keep the guard visible at the API boundary rather than splitting the numerical estimator to lower CC."
+      "name": "_emission_lines",
+      "cc": 37
     },
     {
       "path": "src/pyrite/montecarlo/channeling/emission.py",
-      "name": "emission_lines",
-      "cc": 42
+      "name": "channeling_spectrum",
+      "cc": 24,
+      "exception": "#680: accept 19 -> 24 for the preprojected-entry exclusivity guard (entry_initial presence plus conflicts with entry_state, incidence, divergence and impact). These are public argument-contract checks before the existing depth integration and angular/attenuation quadrature; density validation already lives in _validated_entry_initial. Keep the guard visible at the API boundary rather than splitting the numerical estimator to lower CC."
     },
     {
       "path": "src/pyrite/montecarlo/channeling/energy_ensemble.py",
