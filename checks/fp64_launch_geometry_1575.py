@@ -32,7 +32,7 @@ HERE = Path(__file__).parent
 REFERENCE = dict(row_tile=65536, threads=128, node_split=1, band_chunks=1, reciprocal=False)
 
 
-def prepare(args):
+def prepare(args, *, revision=None, case=None):
     from pyrite._backend import REAL, _to_cpu, xp
     from pyrite.campaign.profiles import case_content_key
     from pyrite.energy_grid.bandwidth_check import build_case
@@ -46,20 +46,21 @@ def prepare(args):
     if xp.__name__ != "cupy" or np.dtype(REAL) != np.float64:
         raise ValueError("this sweep requires a CuPy GPU backend with FP64")
     memory_snapshot = runpy.run_path(str(HERE / "brem_band_profile_1567.py"))["memory_snapshot"]
-    case = build_case(
-        args.material,
-        args.energy,
-        dict(
-            thickness_ang=args.thickness,
-            tilt_deg=args.tilt,
-            tilt_azim_deg=args.azimuth,
-            n_electrons=args.primaries,
-        ),
-        seed=args.seed,
-        resolution="local",
-        inelastic_model=args.inelastic_model,
-        straggling=False if args.inelastic_model == "continuous" else None,
-    )
+    if case is None:
+        case = build_case(
+            args.material,
+            args.energy,
+            dict(
+                thickness_ang=args.thickness,
+                tilt_deg=args.tilt,
+                tilt_azim_deg=args.azimuth,
+                n_electrons=args.primaries,
+            ),
+            seed=args.seed,
+            resolution="local",
+            inelastic_model=args.inelastic_model,
+            straggling=False if args.inelastic_model == "continuous" else None,
+        )
     if case.get("bremsstrahlung_model") != "bremslib":
         raise ValueError("the selected case must use BremsLib")
     device = xp.cuda.Device()
@@ -96,7 +97,7 @@ def prepare(args):
         "energy_eV": grid,
         "weights": weights,
         "metadata": {
-            "revision": current_revision(),
+            "revision": revision or current_revision(),
             "case_key": case_content_key(case),
             "settings": {k: v for k, v in vars(args).items() if k != "output"},
             "rows": int(segments["L_ang"].size),

@@ -116,3 +116,17 @@ def test_code_only_change_reuses_dependency_prefix(monkeypatch, tmp_path):
     assert (cache / identity.dependency_prefix_key / ".ready").is_file()
     assert (legacy / "sentinel").is_file()
     assert not (tmp_path / "unwanted-pip-target").exists()
+
+
+def test_packed_job_reports_bundle_selection_and_forwards_opt_out(monkeypatch, tmp_path):
+    identity = pack.PackIdentity("a" * 64, "runtime-nvidia", "linux-64-cuda", "b" * 64)
+    monkeypatch.setattr(pack, "pack_identity", lambda: identity)
+    target = config.RemoteTarget(host="box", remote_dir=str(tmp_path), env_transfer="pack")
+    with config.use_target(target):
+        monkeypatch.setenv("PYRITE_GPU_KERNEL_BUNDLE", "/local/custom/bundle")
+        block = pack.unpack_block(verify_gpu=True)
+        assert 'export PYRITE_GPU_KERNEL_BUNDLE_REPORT="$JOBDIR/gpu-kernel-bundle"' in block
+        assert "/local/custom/bundle" not in block
+        monkeypatch.setenv("PYRITE_GPU_KERNEL_BUNDLE", "off")
+        assert "export PYRITE_GPU_KERNEL_BUNDLE=off" in pack.unpack_block(verify_gpu=True)
+        assert "PYRITE_GPU_KERNEL_BUNDLE" not in pack.unpack_block()

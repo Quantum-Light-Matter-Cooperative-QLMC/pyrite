@@ -402,3 +402,177 @@ PSS snapshots. Use warmed, repeated representative cases and concurrent
 process-tree memory sampling before changing admission policy. Interpreter JIT
 and Numba compilation are independent; benchmark the former only when the
 interpreter reports JIT availability and verify the state inside each worker.
+
+## Precompiled ROCm BremsLib pilot (#1724)
+
+The pilot covers the reciprocal FP64 fused BremsLib scorer on Linux
+`gfx1151`, with the ROCm 7.14.1 and CuPy 14.2.0 stack from
+`runtime-amd-gfx1151`. From that activated environment and a checkout
+matching the installed PyRITE source, build an artifact in a new directory.
+
+```bash
+python -I checks/brem_rocm_aot_1724.py build scratch/bremslib-gfx1151
+export PYRITE_BREM_ROCM_AOT="$PWD/scratch/bremslib-gfx1151"
+```
+
+The build works with GPU access disabled. It compiles the production source
+with the reciprocal define, C++17, and CuPy's ROCm flush-to-zero flag, and
+writes the complete HIPRTC code object. The manifest records the compiler
+and runtime versions, target, source and binary digests, flags, and exports.
+Two independent builds produced byte-identical artifacts. The installed
+ELF and manifest total 34,423 bytes, or 12,390 bytes with each file compressed
+using gzip at level 9.
+
+On a compatible device, the scorer loads the reciprocal FP64 spectrum, band,
+and share-pair entry points from the artifact. Helper kernels and other
+variants use the managed JIT cache. An absent, incompatible, or unloadable
+artifact also uses JIT. Start a new process to use a rebuilt artifact.
+
+SLURM job 17871 at `3803cac66f65` ran three fresh processes per arm on
+a Radeon 8060S. Each process transported the same 64 primaries through
+1 mm of tungsten at 1 MeV (seed 11, 1,066,291 segment rows), then evaluated
+the production band scorer. The harness primed Numba before timing and used
+a separate empty CuPy cache for each cold and precompiled sample. Each warm
+process reused its paired cold JIT cache. Warm throughput comes from seven
+additional band evaluations per process.
+
+| Arm | Covered HIPRTC calls per case | Covered HIPRTC median (s) | First band median (s) | Whole-case median and range (s) | Warm primaries/s, median |
+|---|---:|---:|---:|---:|---:|
+| Empty-cache JIT | 1 | 0.289 | 3.365 | 44.79 (44.48–46.13) | 45.62 |
+| Precompiled, empty cache | 0 | 0 | 3.378 | 43.41 (42.95–46.56) | 45.63 |
+| Warm-cache JIT | 0 | 0 | 1.440 | 6.16 (6.12–6.16) | 45.65 |
+
+All three precompiled samples took the binary path from an empty cache and
+made zero covered HIPRTC calls. A manifest naming an incompatible target
+exercised the existing JIT path and recorded one covered call (0.303 s).
+All output arrays matched their cold JIT peers bit-for-bit, including
+fallback, and passed the existing FP64 pointwise tolerance
+(`rtol=2e-12`, `atol=0`).
+
+Keep the qualified variant opt-in and stop at `gfx1151`. It saves about
+0.29 s of covered compilation in this case. Other kernels still account
+for about 37 s of HIPRTC time in a cold precompiled process. The cold
+whole-case timings overlap and warmed scoring throughput is comparable.
+A populated JIT cache gave the shortest whole-case times. Generic-target
+support needs qualification on a second GPU.
+
+### Bundle the variants a workload uses
+
+The broader gfx1151 workflow collects the native HIPRTC code objects that
+production workloads generate, including transport, scoring, and CuPy helper
+variants. Use a private `CUPY_CACHE_DIR` during capture. Run the profile cases,
+precisions, and math modes you want the bundle to cover with CuPy's disk cache
+enabled. In the same activated ROCm environment, export that cache as a bundle.
+
+```bash
+python -I checks/brem_rocm_aot_1724.py build-bundle \
+  "$CUPY_CACHE_DIR" scratch/rocm-kernel-bundle
+export PYRITE_GPU_KERNEL_BUNDLE="$PWD/scratch/rocm-kernel-bundle"
+```
+
+Use an absolute bundle path when workers may change directories. Each process
+checks the bundle identity and file digests, then lets CuPy look up its
+compiled variants by native cache key. The bundle is read-only. Native local
+cache hits take priority and misses compile into the configured local cache.
+
+The ROCm qualification uses Linux gfx1151 with ROCm 7.14.1 and CuPy 14.2.0. Native
+cache keys include the compiler options, which can contain absolute include
+paths. Reuse the same installed toolchain prefix for the captured keys to
+match. A changed source, specialization, or compiler option can produce a
+new key. Run the capture workloads again to include those variants.
+
+SLURM job 17878 captured 164 objects on gfx1151, including CuPy transport
+and scoring helpers. The bundle occupied 1,031,305 bytes with its manifest
+and 375,719 bytes with each file compressed using gzip at level 9. Each
+comparison used the 64-primary tungsten case with the indicated scoring
+mode and a fresh process. Warm throughput stayed within 0.13% between
+arms of each mode.
+
+| Scoring mode | Cold JIT (s) | Bundle, empty local cache (s) | Warm JIT (s) | Cold kernel cache writes |
+|---|---:|---:|---:|---:|
+| FP64 band | 41.66 | 6.22 | 6.14 | 138 |
+| Automatic spectrum | 47.56 | 6.01 | 6.12 | 142 |
+| Automatic band | 45.08 | 6.15 | 6.03 | 149 |
+
+The bundle avoided every observed cacheable kernel compile on those
+paths. CuPy still spent 0.18–0.22 s compiling its cache-key probes.
+The incompatible bundle took the native JIT path and wrote 138 entries.
+All scored arrays were bitwise equal to the paired cold JIT results.
+
+CUDA uses the same bundle export and opt-in setting with CuPy 14.2.0 on
+Linux. Build the bundle on the intended CUDA stack. Its manifest includes
+the compute capability and the versions reported by the driver, runtime,
+and NVRTC. CuPy reads its cached CUBIN, PTX and LTO payloads through the
+native loader. The qualification job stores NVIDIA's driver cache under its
+node-local output directory and gives each cold or bundled sample a separate
+empty CuPy cache.
+
+SLURM job 17892 at `2b4eedca7a55` qualified the CUDA bundle on a 2 GiB
+NVIDIA T400 (`sm_75`), with CuPy 14.2.0 and NVRTC 13.5. The fixture
+used the existing continuum-only tungsten case with 16 primaries at 1 MeV
+through 1 mm (seed 11) and PyRITE's balanced device policy. The workload
+uses production transport and BremsLib scoring. It omits the CXR reflection
+tables that exceed this device's memory. Each mode used the same case across
+its three fresh-process arms. The driver and Numba caches were primed before
+timing. Warm scoring uses seven further evaluations per process.
+
+The bundle contains 90 code objects and occupies 2,599,477 bytes with
+its manifest, or 493,911 bytes with each file compressed at gzip level 9.
+
+| Scoring mode | Cold JIT (s) | Bundle, empty local cache (s) | Warm JIT (s) | Cold kernel cache writes |
+|---|---:|---:|---:|---:|
+| FP64 band | 15.32 | 6.38 | 6.38 | 78 |
+| Automatic spectrum | 15.87 | 5.80 | 5.80 | 79 |
+| Automatic band | 17.60 | 5.70 | 5.66 | 89 |
+
+The bundle wrote no local kernel cache entries in any mode. NVRTC time
+fell from 8.83–11.87 s to 0.02–0.03 s, which covers CuPy's cache-key
+probes. The observed whole-case speedup was 2.4–3.1× over empty-cache JIT,
+with comparable warm scoring throughput.
+
+The incompatible-architecture control rebuilt all 78 FP64 band entries
+through native JIT. All seven bundled, warm-cache, and fallback output
+comparisons matched the paired cold JIT arrays bit-for-bit.
+
+### Default in managed GPU packs
+
+Managed jobs using `env_transfer=pack` discover a provisioned bundle
+automatically. The bundle lives under the installed project's
+`gpu-kernel-bundles/` directory. Its directory key includes the exact GPU
+stack and the resolved dependency prefix, where CuPy and its compiler headers
+are installed. Moving the installed dependencies selects a new key.
+
+Provision once per installed project and GPU stack. On an allocated device,
+activate the final pack through the normal queue bootstrap and use its project
+interpreter. Run the representative workloads with
+`PYRITE_GPU_KERNEL_BUNDLE=off` and a fresh, private `CUPY_CACHE_DIR`.
+Then publish from that cache with the output directory omitted.
+
+```bash
+python -I checks/brem_rocm_aot_1724.py build-bundle "$CUPY_CACHE_DIR"
+```
+
+The builder publishes the bundle and manifest together. Start a fresh process
+with an empty writable CuPy cache to verify the automatic path.
+The job log records the first GPU worker's bundle selection or skip reason.
+The normal lookup order is writable CuPy cache, read-only bundle, then JIT.
+`PYRITE_GPU_KERNEL_BUNDLE=off` disables the bundle and is forwarded from the
+submitter to managed jobs. An explicit directory in the job environment
+overrides automatic discovery. General-purpose wheels continue to use the
+ordinary JIT cache by default.
+
+Jobs 17897 and 17898 qualified the default at `17373d06015d`. Both jobs
+used the normal pack bootstrap to unpack dependencies and install the
+PyRITE wheel. At the final prefix, each captured FP64 band, automatic
+spectrum, and automatic band variants. The numbers below are one FP64
+band comparison per stack. They exclude the one-time unpack and capture.
+
+| Installed pack | Bundle objects | Cold JIT (s) | Automatic bundle (s) | Warm JIT (s) |
+|---|---:|---:|---:|---:|
+| ROCm gfx1151 | 164 | 45.13 | 6.49 | 6.22 |
+| CUDA T400 sm_75 | 90 | 15.61 | 6.45 | 6.40 |
+
+Both default arms started with an empty writable CuPy cache and wrote zero
+kernel entries. The incompatible controls rebuilt 138 ROCm and 78 CUDA
+entries through JIT. All six paired outputs across the bundled, warm, and
+fallback arms were bitwise equal to their cold JIT controls.

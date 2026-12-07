@@ -453,6 +453,11 @@ def unpack_block(*, verify_gpu: bool = False) -> str:
     )
     dependencies = _unpack_layer(archive, "PYRITE_PACK_DEPENDENCY_PREFIX")
     project_probe = _project_probe(identity)
+    bundle_report = (
+        'export PYRITE_GPU_KERNEL_BUNDLE_REPORT="$JOBDIR/gpu-kernel-bundle"\n' if verify_gpu else ""
+    )
+    if verify_gpu and os.environ.get("PYRITE_GPU_KERNEL_BUNDLE") == "off":
+        bundle_report += "export PYRITE_GPU_KERNEL_BUNDLE=off\n"
     ferrite_install = (
         '    set -- "$1" "$work"/pyrite_ferrite-*.whl\n'
         '    [ "$#" -eq 2 ] && [ -f "$2" ] || exit 1\n'
@@ -504,7 +509,7 @@ rocm_start_ns=$(date +%s%N)
 printf 'timing: pack project %d ms\\n' "$((($(date +%s%N) - project_start_ns) / 1000000))" >> "$JOBDIR/log"
 export VIRTUAL_ENV="$PYRITE_PACK_PREFIX/env"
 export PATH="$VIRTUAL_ENV/bin:$PATH"
-"$PYRITE_PACK_PREFIX/env/bin/python" -I -c {project_probe} >> "$JOBDIR/log" 2>&1 || pyrite_pack_failed "project import failed"
+{bundle_report}"$PYRITE_PACK_PREFIX/env/bin/python" -I -c {project_probe} >> "$JOBDIR/log" 2>&1 || pyrite_pack_failed "project import failed"
 printf 'environment: pack lock=%s env=%s platform=%s code=%s\\n' {identity.lock_hash} {identity.environment} {identity.platform} {identity.code_digest} >> "$JOBDIR/log"
 printf 'timing: pixi unpack %d ms\\n' "$((($(date +%s%N) - pack_start_ns) / 1000000))" >> "$JOBDIR/log"'''
 
