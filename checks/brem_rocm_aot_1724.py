@@ -34,9 +34,7 @@ def build(output):
     runtime = cp.cuda.runtime
     if not runtime.is_hip or version("rocm-sdk-core") != aot.ROCM_VERSION:
         raise ValueError(f"build requires the pinned ROCm {aot.ROCM_VERSION} SDK")
-    arch = aot.device_arch(runtime, runtime.getDevice())
-    if arch.split(":", 1)[0] != aot.TARGET:
-        raise ValueError(f"build requires {aot.TARGET}, found {arch}")
+    arch = aot.TARGET
 
     # CuPy 14.2's HIP RawKernel uses C++17 and FTZ. The source has no
     # includes; HIPRTC provides its built-in headers. Pin the target and
