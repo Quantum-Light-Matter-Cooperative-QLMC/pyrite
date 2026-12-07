@@ -20,6 +20,7 @@ mod arrays;
 mod attenuation;
 mod brem_cpu_fused;
 mod compton_profiles;
+mod cone_split;
 mod crystal;
 mod cutoff_bound;
 mod detector_gaussian;
@@ -67,6 +68,7 @@ fn abi_version() -> u32 {
 #[pymodule(gil_used = true)]
 fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<quantum::QuantumAxialStep>()?;
+    cone_split::register(module)?;
     module.add_function(wrap_pyfunction!(abi_version, module)?)?;
     module.add_function(wrap_pyfunction!(quantum::quantum_hermitian_eigh, module)?)?;
     module.add_function(wrap_pyfunction!(

@@ -27,10 +27,13 @@ Validation: detector-cone-variance-reduction
 
 import math
 from dataclasses import dataclass
+from types import ModuleType
 
 import numpy as np
 from numba import njit
 
+from ..._native_cpu import load_native_cpu
+from ..._util.env import env_value
 from .kinematics import (
     _SM64_GOLDEN,
     _SM64_ONE,
@@ -376,17 +379,41 @@ def weighted_history_statistics(values):
     }
 
 
+def _load_cone_split_cpu() -> ModuleType | None:
+    if env_value("PYRITE_FERRITE_CONE_SPLIT") != "1":
+        return None
+    native = load_native_cpu(force=True)
+    required = (
+        "cone_split_split_stream_keys",
+        "cone_split_weight_ladder",
+        "cone_split_copy_stream_keys",
+    )
+    if native is None or not all(callable(getattr(native, name, None)) for name in required):
+        raise RuntimeError(
+            "PYRITE_FERRITE_CONE_SPLIT=1 requires a wheel with cone splitting kernels."
+        )
+    return native
+
+
 @dataclass(frozen=True)
 class _ConeSplitPass:
     """The primaries' pass: core arguments in, copy records out."""
 
     cone: ConeSplit
+    native: ModuleType | None = None
 
     def core_args(self, stream_keys, n_electrons):
         cap = int(self.cone.max_copies_per_electron)
         n_rows = int(n_electrons) * cap
         nx, ny, nz = self.cone.n_hat
         theta_c = float(self.cone.half_angle_rad)
+        keys = (
+            split_stream_keys(stream_keys)
+            if self.native is None
+            else self.native.cone_split_split_stream_keys(
+                np.ascontiguousarray(stream_keys, dtype=np.uint64)
+            )
+        )
         return (
             float(nx),
             float(ny),
@@ -394,7 +421,7 @@ class _ConeSplitPass:
             math.cos(theta_c),
             math.sin(theta_c),
             self.cone.policy(),
-            split_stream_keys(stream_keys),
+            keys,
             cap,
             np.zeros(n_electrons, dtype=np.int64),
             np.zeros(n_electrons, dtype=np.bool_),
@@ -419,8 +446,14 @@ class _ConeSplitPass:
         rows = parent * cap + (np.arange(parent.size) - np.repeat(np.cumsum(count) - count, count))
         copy_weight = weight[rows]
         if self.cone.weight_ladder and rows.size:
-            kept, ladder = weight_ladder(copy_weight, keys[parent], flight[rows])
+            ladder_fn = (
+                weight_ladder if self.native is None else self.native.cone_split_weight_ladder
+            )
+            kept, ladder = ladder_fn(copy_weight, keys[parent], flight[rows])
             parent, rows, copy_weight = parent[kept], rows[kept], ladder[kept]
+        copy_keys_fn = (
+            copy_stream_keys if self.native is None else self.native.cone_split_copy_stream_keys
+        )
         return {
             "parent": parent,
             "flight": flight[rows].copy(),
@@ -429,7 +462,7 @@ class _ConeSplitPass:
             "E_keV": energy[rows].copy(),
             "t_ang": clock[rows].copy(),
             "weight": copy_weight.copy(),
-            "stream_keys": copy_stream_keys(keys[parent], flight[rows]),
+            "stream_keys": copy_keys_fn(keys[parent], flight[rows]),
             "killed": killed.copy(),
             "n_hat": self.cone.n_hat,
             "half_angle_rad": float(self.cone.half_angle_rad),
@@ -476,7 +509,7 @@ def transport_cone_split(simulate, kw):
     if kw.get("gdf_source") is not None or kw.get("groove") is not None:
         raise ValueError("detector-cone splitting supports neither GDF beams nor grooves")
     base = {k: v for k, v in kw.items() if k not in ("_cone_split", "_secondary")}
-    primaries = simulate(**base, _cone_split=_ConeSplitPass(cone))
+    primaries = simulate(**base, _cone_split=_ConeSplitPass(cone, _load_cone_split_cpu()))
     record = primaries["cone_split"]
     parent = record["parent"]
     record["copies"] = None

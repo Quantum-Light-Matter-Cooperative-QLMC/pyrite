@@ -63,6 +63,31 @@ fn panel(cdf: &[f64], guide: &[i32], xi: f64) -> Option<usize> {
     Some(lo)
 }
 
+/// Invert one validated ELSEPA angular row at a supplied quantile.
+#[inline]
+pub(crate) fn invert_row(
+    cdf: &[f64],
+    pdf: &[f64],
+    mu: &[f64],
+    guide: &[i32],
+    xi: f64,
+) -> Option<f64> {
+    let lo = panel(cdf, guide, xi)?;
+    let mu0 = mu[lo];
+    let dmu = mu[lo + 1] - mu0;
+    let p0 = pdf[lo];
+    let p1 = pdf[lo + 1];
+    let r = xi - cdf[lo];
+    let b = dmu * p0;
+    let mut disc = b * b + 2.0 * dmu * (p1 - p0) * r;
+    if disc < 0.0 {
+        disc = 0.0;
+    }
+    let denom = b + disc.sqrt();
+    let t = if denom > 0.0 { 2.0 * r / denom } else { 0.0 };
+    Some(mu0 + t.clamp(0.0, 1.0) * dmu)
+}
+
 /// One element's elastic hazard and angular law.
 pub struct Element<'a> {
     pub log_energy: &'a [f64],
@@ -117,20 +142,7 @@ impl<'a> Angles<'a> {
         let guide_start = row * self.guide_width;
         let cdf = &self.cdf[first..first + width];
         let guide = &self.guide[guide_start..guide_start + self.guide_width];
-        let lo = panel(cdf, guide, xi)?;
-        let mu0 = self.mu[lo];
-        let dmu = self.mu[lo + 1] - mu0;
-        let p0 = self.pdf[first + lo];
-        let p1 = self.pdf[first + lo + 1];
-        let r = xi - cdf[lo];
-        let b = dmu * p0;
-        let mut disc = b * b + 2.0 * dmu * (p1 - p0) * r;
-        if disc < 0.0 {
-            disc = 0.0;
-        }
-        let denom = b + disc.sqrt();
-        let t = if denom > 0.0 { 2.0 * r / denom } else { 0.0 };
-        Some(mu0 + t.clamp(0.0, 1.0) * dmu)
+        invert_row(cdf, &self.pdf[first..first + width], self.mu, guide, xi)
     }
 
     /// Interpolate angular quantiles in log energy for an explicit uniform draw.
