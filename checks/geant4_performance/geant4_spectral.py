@@ -69,7 +69,12 @@ def source_cotally(workload: str, purpose: str) -> bool:
 
 
 def g4bench_command(
-    request: dict[str, Any], args: argparse.Namespace, work: Path, cotally: bool
+    request: dict[str, Any],
+    args: argparse.Namespace,
+    work: Path,
+    cotally: bool,
+    *,
+    transport_edges_keV: list[float] | None = None,
 ) -> list[str]:
     """Explicit g4bench arguments for one resolved #1660 request."""
     scene, geometry = request["scene"], request["geometry"]
@@ -131,9 +136,21 @@ def g4bench_command(
         cmd += ["--source-cotally", str(int(cotally))]
     else:
         # A scores no photons; a full-range grid keeps the tally layout uniform.
-        edges = np.geomspace(1.0, float(scene["energy_keV"]), 257)
-        edges[-1] = float(scene["energy_keV"])
-        edges.astype("<f8").tofile(work / "edges.f64")
+        energy = float(scene["energy_keV"])
+        if transport_edges_keV is None:
+            edges = np.geomspace(1.0, energy, spectral_tally.FINE + 1)
+            edges[-1] = energy
+        else:
+            # Keep the sealed layout even if geomspace rounds differently on this host.
+            edges = np.asarray(transport_edges_keV, dtype=np.float64)
+            if (
+                edges.shape != (spectral_tally.FINE + 1,)
+                or edges[0] != 1.0
+                or edges[-1] != energy
+                or not np.all(np.diff(edges) > 0)
+            ):
+                raise ValueError("invalid frozen transport tally edges")
+        np.asarray(edges, dtype="<f8").tofile(work / "edges.f64")
         cmd += ["--edges-file", str(work / "edges.f64")]
     if args.raw_audit:
         cmd += ["--raw-photon-capacity", str(args.raw_photon_capacity)]
@@ -284,7 +301,10 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     work = args.output.with_suffix("")
     work.mkdir(parents=True, exist_ok=False)
     (work / "request.json").write_text(json.dumps(request, indent=1) + "\n")
-    cmd = g4bench_command(request, args, work, cotally)
+    transport_edges = (
+        population["edges_keV"] if population is not None and args.workload == "A" else None
+    )
+    cmd = g4bench_command(request, args, work, cotally, transport_edges_keV=transport_edges)
     start = time.perf_counter()
     with (work / "raw.log").open("w") as log:
         done = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT, check=False)

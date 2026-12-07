@@ -385,8 +385,13 @@ def test_runtime_audit_refuses_drift(modules):
         audit(fake_log(req), wide, 2)
 
 
-def test_command_lowers_the_request(modules, tmp_path):
-    req = request("D", 10, 15)
+@pytest.mark.parametrize("workload", ["A", "D"])
+def test_command_lowers_the_request(modules, tmp_path, workload):
+    req = (
+        request("D", 10, 15)
+        if workload == "D"
+        else resolve_spectral_request(MANIFEST, CASE, "A", "ss")
+    )
     args = SimpleNamespace(
         executable=tmp_path / "g4bench",
         histories=10,
@@ -400,6 +405,16 @@ def test_command_lowers_the_request(modules, tmp_path):
         raw_audit=True,
         raw_photon_capacity=99,
     )
+    if workload == "A":
+        edges = np.geomspace(1.0, req["scene"]["energy_keV"], 257)
+        edges[128] = np.nextafter(edges[128], np.inf)
+        cmd = modules.adapter.g4bench_command(
+            req, args, tmp_path, cotally=False, transport_edges_keV=edges.tolist()
+        )
+        assert "--floor-kev" not in cmd
+        np.testing.assert_array_equal(np.fromfile(tmp_path / "edges.f64", dtype="<f8"), edges)
+        return
+
     cmd = modules.adapter.g4bench_command(req, args, tmp_path, cotally=True)
     opts = dict(zip(cmd[1::2], cmd[2::2], strict=True))
     assert opts["--workload"] == "D" and float(opts["--z"]) == 74
