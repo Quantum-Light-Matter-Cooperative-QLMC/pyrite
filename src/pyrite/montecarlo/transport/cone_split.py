@@ -492,6 +492,8 @@ def transport_cone_split(simulate, kw):
 
     Returns the primaries' result; ``result["cone_split"]`` holds the copy
     records and ``["copies"]``, the copies' own transport result (or ``None``).
+    The copy result carries ``_cone_split_copy=True`` to identify weighted
+    descendants whose weights and parent IDs live in the enclosing record.
     Copies are not split again. ``parent`` indexes the call's own primaries,
     so an electron block (``_electron_start``, kept as ``electron_start``)
     keeps block-local parents.
@@ -540,7 +542,9 @@ def transport_cone_split(simulate, kw):
         _electron_start=0,
         _energy_range_keV=table_range,
     )
-    record["copies"] = simulate(
+    copies = simulate(
         **step, _secondary=SecondaryPass(launch, table_range, photon_seed, lineage=True)
     )
+    copies["_cone_split_copy"] = True
+    record["copies"] = copies
     return primaries

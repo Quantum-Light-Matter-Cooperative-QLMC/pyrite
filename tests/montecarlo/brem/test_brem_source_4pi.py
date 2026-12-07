@@ -243,3 +243,37 @@ def test_source_refuses_rows_it_has_no_model_for(extra, match):
     rows = _segments({"C": table}, [20.0, 40.0, 30.0]) | extra
     with pytest.raises(ValueError, match=match):
         score_source_4pi(rows, [("C", 0.1)], {"C": table}, 1000.0, [1.0, 1e5])
+
+
+def test_source_refuses_raw_coupled_cone_split_copies():
+    from pyrite.montecarlo.transport import _simulate_trajectories
+    from pyrite.montecarlo.transport.cone_split import ConeSplit
+
+    tables = {"C": _table(6)}
+    composition = [("C", 0.1)]
+    cutoff = 1000.0
+    transport = dict(
+        E0_keV=60.0,
+        Ne=16,
+        thickness_ang=4000.0,
+        composition=composition,
+        E_cut_keV=11.0,
+        seed=42,
+        energy_model="midpoint",
+        elastic_model="elsepa",
+        transport_core="per-electron",
+        radiative_model="bremslib-soft-hard",
+        radiative_cutoff_eV=cutoff,
+        bremslib_tables=tables,
+    )
+    split = _simulate_trajectories(**transport, _cone_split=ConeSplit((0.0, 0.0, 1.0), 1.0, 0.125))
+    copies = split["cone_split"]["copies"]
+    assert copies is not None and copies["L_ang"].size > 0
+    assert copies["radiative"]["model"] == "bremslib-soft-hard"
+    scoring = (composition, tables, cutoff, [cutoff, 60e3])
+    ordinary = score_source_4pi(_simulate_trajectories(**transport), *scoring)
+    assert ordinary["source_photons"].shape == (16, 1)
+    assert ordinary["source_photons"].sum() > 0
+    for result in (split, copies):
+        with pytest.raises(ValueError, match="cone-split"):
+            score_source_4pi(result, *scoring)

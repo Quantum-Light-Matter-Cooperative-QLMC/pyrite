@@ -23,6 +23,7 @@ Validation: forward-cone-relative-escape
 """
 
 import math
+from collections.abc import Callable
 
 import numpy as np
 
@@ -33,6 +34,67 @@ from ._source_cone import _ring_azimuth, _ring_nodes, _ring_regions
 _MAX_TILE_CELLS = 1 << 20
 # Three possible face pairs cut one rectangular-slab row into at most four pieces.
 _MAX_PIECES = 4
+_PRIMARY_PACKET_KERNELS: dict[int, Callable[..., object]] = {}
+
+_PRIMARY_PACKET_BODY = """
+const long long entry = i / n_spans;
+const long long span = i % n_spans;
+const long long col = spans[3 * span];
+const long long lo = spans[3 * span + 1];
+const long long hi = spans[3 * span + 2];
+double count = 0.0;
+double energy = 0.0;
+for (long long k = bounds[entry]; k < bounds[entry + 1]; ++k) {
+    const long long row = gather[k];
+    if (clipped && endpoint[row] == col) {
+        continue;
+    }
+    double row_count = 0.0;
+    double row_energy = 0.0;
+    for (long long photon = lo; photon < hi; ++photon) {
+        const double value = yield[row * n_photons + photon];
+        row_count = fma(value, count_q[photon], row_count);
+        row_energy = fma(value, energy_q[photon], row_energy);
+    }
+    count += row_count;
+    energy += row_energy;
+}
+const long long cell = primary[entry] * n_cols + col;
+tally[cell] += count;
+tally[n_primaries * n_cols + cell] += energy;
+"""
+
+
+def _reduce_relative_packet(xp, tally, yield_, quadrature, spans, layout, endpoint, clipped):
+    """Update both moments on device with one thread per active primary and bin span."""
+    key = id(xp)
+    if key not in _PRIMARY_PACKET_KERNELS:
+        _PRIMARY_PACKET_KERNELS[key] = xp.ElementwiseKernel(
+            "raw float64 yield, raw float64 count_q, raw float64 energy_q, "
+            "raw int64 spans, raw int64 primary, raw int64 gather, raw int64 bounds, "
+            "raw int64 endpoint, bool clipped, int64 n_photons, int64 n_spans, "
+            "int64 n_primaries, int64 n_cols",
+            "raw float64 tally",
+            _PRIMARY_PACKET_BODY,
+            "pyrite_relative_escape_primary_packet",
+        )
+    primary, gather, bounds = layout
+    n_spans = spans.shape[0]
+    _PRIMARY_PACKET_KERNELS[key](
+        yield_,
+        *quadrature,
+        spans,
+        primary,
+        gather,
+        bounds,
+        endpoint,
+        clipped,
+        yield_.shape[1],
+        n_spans,
+        *tally.shape[1:],
+        tally,
+        size=primary.size * n_spans,
+    )
 
 
 def _box_escape_pieces(segments, r0, r1, directions):
@@ -260,13 +322,13 @@ def _relative_photon_packets(xp, comp, rules, photon_tile):
     """Pack adjacent bins into a shared photon tile and upload the rule once."""
     tiles = _photon_tiles(comp, rules, photon_tile)
     if not tiles:
-        return []
+        return np.empty(0), []
     columns = np.concatenate([np.full(tile[0].size, col) for col, tile in tiles])
+    energies, *weights = (
+        np.concatenate(parts) for parts in zip(*(tile for _, tile in tiles), strict=True)
+    )
     with phase("brems.cone_relative_d.photon_upload"):
-        fields = tuple(
-            xp.asarray(np.concatenate(parts))
-            for parts in zip(*(tile for _, tile in tiles), strict=True)
-        )
+        fields = tuple(xp.asarray(field) for field in (energies, *weights))
     packets = []
     for start in range(0, columns.size, photon_tile):
         stop = min(start + photon_tile, columns.size)
@@ -276,8 +338,10 @@ def _relative_photon_packets(xp, comp, rules, photon_tile):
             (bins[left], slice(left, right))
             for left, right in zip(boundaries[:-1], boundaries[1:], strict=True)
         )
+        if xp is not np:
+            spans = xp.asarray([(col, sl.start, sl.stop) for col, sl in spans], dtype=xp.int64)
         packets.append((spans, tuple(field[start:stop] for field in fields)))
-    return packets
+    return energies[::photon_tile], packets
 
 
 def _relative_yield(xp, comp, staged, states, survival, nodes, plasma):
@@ -333,17 +397,17 @@ def _relative_endpoint(xp, tally, comp, staged, states, geometry, ids, clip, con
 def _accumulate_relative_tile(
     xp, tally, comp, staged, states, geometry, ids, tiles, plasma, order, clip=None
 ):
-    from pyrite.montecarlo.spectrum._ordered_bincount import _sum_prepared_bins
-
     from ._endpoint_rule import shared_bin_mask
 
     n_primaries = tally.shape[1]
     if xp is not np:
         gather = np.argsort(ids, kind="stable")
-        bounds = xp.asarray(
-            np.searchsorted(ids[gather], np.arange(n_primaries + 1)), dtype=xp.int64
+        primary, starts = np.unique(ids[gather], return_index=True)
+        layout = tuple(
+            xp.asarray(values, dtype=xp.int64)
+            for values in (primary, gather, np.r_[starts, ids.size])
         )
-        gather = xp.asarray(gather, dtype=xp.int64)
+        endpoint = layout[0] if clip is None else xp.asarray(clip.columns, dtype=xp.int64)
 
     for spans, (nodes, mu, count_q, energy_q) in tiles:
         with phase("brems.cone_relative_d.survival"):
@@ -351,18 +415,25 @@ def _accumulate_relative_tile(
         with phase("brems.cone_relative_d.score"):
             yield_ = _relative_yield(xp, comp, staged, states, survival, nodes, plasma)
         with phase("brems.cone_relative_d.primary_reduce"):
+            if xp is not np:
+                _reduce_relative_packet(
+                    xp,
+                    tally,
+                    yield_,
+                    (count_q, energy_q),
+                    spans,
+                    layout,
+                    endpoint,
+                    clip is not None,
+                )
+                continue
             for col, sl in spans:
                 mask = shared_bin_mask(xp, clip, col)
                 for moment, quadrature in enumerate((count_q, energy_q)):
                     values = yield_[:, sl] @ quadrature[sl]
                     if mask is not None:
                         values = values * mask
-                    if xp is np:
-                        tally[moment, :, col] += np.bincount(
-                            ids, weights=values, minlength=n_primaries
-                        )
-                    else:
-                        tally[moment, :, col] += _sum_prepared_bins(xp, values, gather, bounds)
+                    tally[moment, :, col] += np.bincount(ids, weights=values, minlength=n_primaries)
 
 
 def _relative_tiles(
@@ -374,10 +445,20 @@ def _relative_tiles(
 
     axis, half_angle = geometry
     angular_order, survival_order, row_tile, photon_tiles, plasma, endpoint = controls
+    first_photons, packets = photon_tiles
     tangent = np.asarray(segments["v_hat"], dtype=np.float64)
     for start in range(0, rows.size, row_tile):
         tile = slice(start, start + row_tile)
         source = rows[tile]
+        endpoint_eV = 1e3 * energy[tile]
+        # A shared packet whose first node exceeds every row endpoint has
+        # zero BremsLib yield. Retain equality, and handle clipped bins below.
+        active_packets = np.searchsorted(first_photons, endpoint_eV.max(), side="right")
+        clip = None if endpoint is None else row_endpoint_rule(endpoint[0], endpoint_eV)
+        if clip is not None and not np.any(clip.columns >= 0):
+            clip = None
+        if not active_packets and clip is None:
+            continue
         with phase("brems.cone_relative_d.row_setup"):
             tilt_cos = tangent[source] @ axis
             weights = {
@@ -392,7 +473,6 @@ def _relative_tiles(
             active_columns = np.concatenate(
                 [region * survival_order + np.arange(survival_order) for region, *_ in arcs]
             )
-        clip = None if endpoint is None else row_endpoint_rule(endpoint[0], 1e3 * energy[tile])
         with phase("brems.cone_relative_d.row_upload"):
             arc_pieces = _stage_arc_geometry(xp, arcs)
             row_energy = xp.asarray(energy[tile])
@@ -414,7 +494,7 @@ def _relative_tiles(
             states,
             arc_pieces,
             ids[source],
-            photon_tiles,
+            packets[:active_packets],
             plasma,
             survival_order,
             clip,

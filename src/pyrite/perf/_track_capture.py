@@ -53,7 +53,8 @@ def _arrays(segments: dict, count: int) -> dict[str, np.ndarray]:
         raise ValueError("source capture needs the exact unweighted incident population")
     # Shards keep no layer, lineage or copy fields, so replay could not refuse these.
     if int(segments.get("n_layers", 1)) != 1 or any(
-        segments.get(key) is not None for key in ("secondary_tracks", "generation", "cone_split")
+        segments.get(key) is not None
+        for key in ("secondary_tracks", "generation", "cone_split", "_cone_split_copy")
     ):
         raise ValueError("source capture needs single-layer, primary-only analog tracks")
     if segments.get("_stream_escape_recovery") is not None:

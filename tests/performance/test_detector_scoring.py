@@ -412,6 +412,65 @@ def test_relative_escape_shrinks_the_photon_tile_to_fit_one_row(monkeypatch):
         np.testing.assert_allclose(scores[key], values, rtol=1e-12, atol=0)
 
 
+def test_relative_escape_skips_shared_packets_above_every_row_endpoint(monkeypatch):
+    from pyrite.perf import _escape_relative
+
+    rows, kwargs = _relative_escape_rows()
+    # These rows can contribute through the clipped first bin, below the first shared node.
+    rows["E_keV"][:] = 21.0
+    kwargs.update(
+        angular_order=4,
+        survival_order=3,
+        workload="D",
+        escape_angular_frame="electron-relative",
+    )
+    evaluate = _escape_relative._relative_yield
+
+    def clipped_only(xp, comp, staged, states, survival, nodes, plasma):
+        assert nodes.ndim == 2
+        return evaluate(xp, comp, staged, states, survival, nodes, plasma)
+
+    monkeypatch.setattr(_escape_relative, "_relative_yield", clipped_only)
+    shared = detector_scoring.replay_cone_spectrum(rows, **kwargs, photon_endpoint="shared")
+    clipped = detector_scoring.replay_cone_spectrum(rows, **kwargs, photon_endpoint="row-clipped")
+    for field, values in clipped.items():
+        np.testing.assert_array_equal(shared[field], 0.0)
+        assert np.all(values[:, 0] > 0.0)
+        np.testing.assert_array_equal(values[:, 1:], 0.0)
+
+
+@pytest.mark.parametrize("workload", ["C", "D"])
+def test_relative_cone_reports_allocation_failure_with_effective_tiles(monkeypatch, workload):
+    from pyrite.montecarlo.spectrum import brem_bremslib
+    from pyrite.perf import _escape_relative
+
+    rows, kwargs = _relative_escape_rows()
+    # Force D to shrink its tile from 5 to 2 photons, then fail at allocation.
+    monkeypatch.setattr(_escape_relative, "_MAX_TILE_CELLS", 4500)
+
+    def fail_allocation(*args, **kwargs):
+        raise MemoryError("injected allocation failure")
+
+    monkeypatch.setattr(brem_bremslib, "stage_bremslib_elements", fail_allocation)
+    monkeypatch.setattr(BACKEND, "oom_exceptions", (MemoryError,))
+    tile = 5 if workload == "C" else 2
+    message = (
+        rf"{workload} electron-relative FP64 {BACKEND.name} out of memory "
+        rf"with 3 primaries, 5 bins, .*photon tile {tile}, row tile [1-9][0-9]*"
+    )
+    with pytest.raises(RuntimeError, match=message) as exc:
+        detector_scoring.replay_cone_spectrum(
+            rows,
+            **{**kwargs, "photon_tile": 5},
+            angular_order=6,
+            workload=workload,
+            survival_order=8,
+            source_angular_frame="electron-relative",
+            escape_angular_frame="electron-relative",
+        )
+    assert isinstance(exc.value.__cause__, MemoryError)
+
+
 @pytest.mark.skipif(BACKEND.name != "cuda", reason="FP64 CUDA replay parity")
 @pytest.mark.parametrize("photon_endpoint", ["shared", "row-clipped"])
 @pytest.mark.parametrize("workload", ["C", "D"])
@@ -420,6 +479,7 @@ def test_relative_cone_cuda_matches_cpu_across_edge_and_endpoints(
 ):
     from pyrite import _backend
     from pyrite.montecarlo.spectrum import _ordered_bincount
+    from pyrite.perf import _escape_relative
 
     rows, kwargs = _relative_escape_rows()
     rows["Ne"] += 1  # Preserve a primary with no scoring rows.
@@ -439,7 +499,9 @@ def test_relative_cone_cuda_matches_cpu_across_edge_and_endpoints(
         )
 
     reduce = _ordered_bincount._sum_prepared_bins
+    reduce_packet = _escape_relative._reduce_relative_packet
     reductions = []
+    packets = []
 
     def device_reduce(xp, values, gather, bounds):
         assert _backend.is_device_array(values)
@@ -447,9 +509,20 @@ def test_relative_cone_cuda_matches_cpu_across_edge_and_endpoints(
         return reduce(xp, values, gather, bounds)
 
     monkeypatch.setattr(_ordered_bincount, "_sum_prepared_bins", device_reduce)
+
+    def device_packet(xp, tally, yield_, quadrature, spans, layout, endpoint, clipped):
+        assert _backend.is_device_array(yield_)
+        assert _backend.is_device_array(spans)
+        packets.append(spans.shape[0])
+        return reduce_packet(xp, tally, yield_, quadrature, spans, layout, endpoint, clipped)
+
+    monkeypatch.setattr(_escape_relative, "_reduce_relative_packet", device_packet)
     actual = detector_scoring.replay_cone_spectrum(rows, **kwargs)
     repeat = detector_scoring.replay_cone_spectrum(rows, **kwargs)
-    assert reductions
+    if workload == "D":
+        assert any(spans > 1 for spans in packets)
+    else:
+        assert reductions
     for name in reference:
         np.testing.assert_allclose(actual[name], reference[name], rtol=1e-12, atol=0)
         np.testing.assert_array_equal(repeat[name], actual[name])

@@ -668,6 +668,22 @@ read and scoring times. Set `--workload C` or `--workload D` to time just that
 arm and retain its count and energy arrays. Replay reuses the captured trajectories for every
 repeat.
 
+Compare a candidate and a refined replay for one arm using their JSON records
+and adjacent score archives.
+
+```bash
+pixi run --locked python checks/geant4_performance/compare_cone_replay.py \
+    scratch/forward-candidate.json scratch/forward-refined.json \
+    --arm D --significant-fraction 0.001
+```
+
+The comparison verifies capture identity, primary IDs, score-archive digests,
+bin edges, score floor and cone acceptance. It reports signed total and bin
+bias for counts and energy, plus errors for primary-bin scores and primary
+sample variance. Relative maxima use values above the chosen fraction of
+each reference measure's peak. Absolute errors and zero mismatches include
+every value.
+
 To time fresh transport and forward scoring together, pass a replay JSON
 with both batched routes to the CUDA harness. Use the same scene and choose
 the pool policy explicitly for each timing arm.

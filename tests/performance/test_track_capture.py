@@ -70,7 +70,13 @@ def test_capture_preserves_dtypes_rows_and_all_zero_score_primaries(tmp_path):
 
 @pytest.mark.parametrize(
     "extra",
-    [dict(n_layers=2), dict(secondary_tracks={}), dict(generation=[0, 1]), dict(cone_split={})],
+    [
+        dict(n_layers=2),
+        dict(secondary_tracks={}),
+        dict(generation=[0, 1]),
+        dict(cone_split={}),
+        dict(_cone_split_copy=True),
+    ],
 )
 def test_capture_refuses_rows_whose_markers_a_shard_would_drop(tmp_path, extra):
     writer = TrackCapture(tmp_path / "tracks", 3, {}, 1_000_000)
