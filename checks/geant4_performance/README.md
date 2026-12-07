@@ -1183,6 +1183,58 @@ Archived profiling sets with no digest still use timing-boundary admission.
   declared physical zero. An observed zero with positive physical
   support can leave stochastic precision unresolved.
 
+### Recheck the forward D pilot before scheduling confirmation
+
+Use the frozen [W 300 keV D/SS request](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1660)
+with thickness 0.10 CSDA ranges, a 10 mm slab width, a 30° acceptance
+half-angle and a 10 keV scoring floor. The QLMC archives for Geant4 job
+17711 and PyRITE job 17710 contain the identical request, adapter JSON,
+companion `.primary.json` shards, population manifests and checksums.
+Keep the archives intact. For replay, set `artifacts` to the directory
+containing the two job directories and `frozen_request` to the resolved
+request from #1660. Run from the checkout root in Bash.
+
+```bash
+set -euo pipefail
+out=$(mktemp -d)
+planner=checks/geant4_performance/precision_plan.py
+for job in 17711 17710; do
+    directory="$artifacts/$job"
+    (cd "$directory" && sha256sum -c SHA256SUMS)
+    cmp "$frozen_request" "$directory/request.json"
+    mkdir "$out/$job"
+    for name in pilot profile-{0,1,2,3}; do
+        pixi run --locked python "$planner" \
+            --assemble-spectral "$directory/$name-population.json" \
+            "$directory/$name"-b[0-9].json --output "$out/$job/$name.json"
+    done
+done
+```
+
+Use the four reassembled profiles for each arm's `timing_repeats` and
+set `saturation_n` to `null`. Use the existing 32 groups of eight fine
+bins, the 95% yield and energy coverage rule, and the Baseline D targets
+on the 256-bin grid. With that spec saved as `spec.json`, generate the
+exploratory plan and run the empty-submission interpretation.
+
+```bash
+pixi run --locked python "$planner" --spectral spec.json \
+    "$out/17711/pilot.json" "$out/17710/pilot.json" --output "$out/plan.json"
+pixi run --locked python checks/geant4_performance/analyze.py \
+    --spectral --plan "$out/plan.json" --output "$out/analysis.json"
+```
+
+The archived four-batch variance bounds for the 2% spectrum target
+forecast about 2.95e11 Geant4 primaries and 9.94e5 PyRITE primaries.
+The largest warmed profiling shards were 80,000 and 16, respectively.
+Keep the exploratory timing status unqualified and the confirmation
+lists empty. The four-hour warm budget applies to all three repeats
+for each arm. For the next planning pass, use a qualified #1664
+scoring rule, independently sized pilot batches and repeated saturated
+profiles that measure usable shard capacity and memory. Freeze physical
+equivalence margins, counts and independent seed namespaces before
+running the affordable confirmation repeats.
+
 ### Geant4 shards as primary evidence
 
 `g4bench` reduces its own primaries, so it emits the reducer's sums instead
