@@ -49,7 +49,7 @@ def test_device_event_roulette_direction_and_ladder_match_cpu():
         made, x, y, z, weight = _cone_split_event(
             directions[i, 0], directions[i, 1], directions[i, 2],
             np.float64(1.0), np.float64(0.0), np.float64(0.0), c, s,
-            np.float64(0.15), np.float64(0.2), event, np.float64(2e3),
+            np.float64(0.08), np.float64(0.8), event, np.float64(2e3),
             cdf, pdf, mu, n_mu, guide, cells, np.int32(0), np.float64(0.5),
         )  # fmt: skip
         out[i, 0] = np.float64(made)
@@ -84,7 +84,7 @@ def test_device_event_roulette_direction_and_ladder_match_cpu():
     )
     expected = np.array([
         cone_split_event(
-            *direction, *N_HAT, cos_c, sin_c, np.array([0.15, 0.0, 0.2]), key,
+            *direction, *N_HAT, cos_c, sin_c, np.array([0.08, 0.0, 0.8]), key,
             2e3, math.log(2e6) + np.array([-1.0, 1.0]), cdf, pdf, mu, guide, 0, 2,
         )
         for direction, key in zip(dirs, event_keys, strict=True)
@@ -104,7 +104,7 @@ def test_device_event_roulette_direction_and_ladder_match_cpu():
 
 def test_cuda_copy_queue_preserves_order_across_replays_and_continuation():
     cone = ConeSplit(N_HAT, THETA_C, 0.05, weight_ladder=True)
-    kw = _kw(3, 48, transport_core="cuda", transport_precision="fp64")
+    kw = _kw(3, 48, transport_core="cuda", transport_precision="fp64", radiative_model="uncoupled")
     full = simulate(**kw, _cone_split=cone, per_electron_config=REFERENCE)
     continued = simulate(**kw, _cone_split=cone, per_electron_config=_continued(7, 19))
     small = simulate(**kw, _cone_split=cone, per_electron_config=replace(REFERENCE, seg_capacity=1))
