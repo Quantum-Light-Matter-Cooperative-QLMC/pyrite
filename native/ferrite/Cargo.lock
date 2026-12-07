@@ -224,6 +224,10 @@ version = "0.1.0"
 [[package]]
 name = "ferrite-spectrum"
 version = "0.1.0"
+dependencies = [
+ "ferrite-parallel",
+ "rayon",
+]
 
 [[package]]
 name = "ferrite-transport"

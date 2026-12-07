@@ -103,6 +103,7 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(line_interp::line_bracket_spans, module)?)?;
     module.add_function(wrap_pyfunction!(line_interp::line_gather, module)?)?;
+    module.add_function(wrap_pyfunction!(line_interp::line_gather_parallel, module)?)?;
     module.add_function(wrap_pyfunction!(resonance::line_bracket_fused, module)?)?;
     module.add_function(wrap_pyfunction!(
         line_recoil::spectrum_host_line_recoil_terms,

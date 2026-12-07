@@ -4,7 +4,7 @@ from functools import partial
 
 import numpy as np
 
-from ...._backend import xp
+from ...._backend import REAL, xp
 from ...._util.env import env_value
 from ....materials.crystal import HBARC_EV_ANG
 from . import _fused, _pair_mask
@@ -113,7 +113,16 @@ def _gather_line_tables(native, bracket, table_rows, *tables):
     if packed:
         bracket = tuple(a.reshape(-1) for a in bracket)
         table_rows = table_rows.reshape(-1)
-    values = native.line_gather(
-        *(np.ascontiguousarray(array) for array in (*bracket, *tables, table_rows))
-    )
+    args = tuple(np.ascontiguousarray(array) for array in (*bracket, *tables, table_rows))
+    if REAL == np.float64 and env_value("PYRITE_FERRITE_CXR_RAYON") == "1":
+        from numba import get_num_threads
+
+        gather = getattr(native, "line_gather_parallel", None)
+        if not callable(gather):
+            raise RuntimeError(
+                "PYRITE_FERRITE_CXR_RAYON=1 requires a Ferrite wheel with parallel CXR gather."
+            )
+        values = gather(*args, threads=get_num_threads())
+    else:
+        values = native.line_gather(*args)
     return tuple(a[:, None] for a in values) if packed else values
