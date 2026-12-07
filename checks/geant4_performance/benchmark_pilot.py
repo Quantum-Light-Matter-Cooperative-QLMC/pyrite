@@ -150,8 +150,14 @@ def pending(plan, path, indices, *, root=None):
     return remaining
 
 
+def require_first_shard(plan, path, indices):
+    if any(index != 0 for index in indices) and pending(plan, path, [0]):
+        raise ValueError("verify shard 0 before releasing later shards")
+
+
 def dry_run(path, plan, *, indices, geant4=None):
     remaining = pending(plan, path, indices)
+    require_first_shard(plan, path, remaining)
     if not remaining:
         return []
     resources = plan["resources"]
@@ -207,9 +213,16 @@ def hardware_evidence(plan):
     )
 
 
-def prepare_geant4(plan, runtime, env):
-    if runtime is None or digest(runtime / "SHA256SUMS") != plan["geant4_sha256sums"]:
+def check_geant4_inventory(plan, runtime):
+    if runtime is None:
+        raise ValueError("the Geant4 pilot requires --geant4 /absolute/runtime")
+    inventory = runtime / "SHA256SUMS"
+    if not inventory.is_file() or digest(inventory) != plan["geant4_sha256sums"]:
         raise ValueError("staged Geant4 SHA256SUMS mismatch")
+
+
+def prepare_geant4(plan, runtime, env):
+    check_geant4_inventory(plan, runtime)
     subprocess.run(
         ["sha256sum", "--strict", "--check", "--quiet", "SHA256SUMS"], cwd=runtime, check=True
     )
@@ -236,6 +249,7 @@ def prepare_geant4(plan, runtime, env):
 
 
 def run_shard(path, plan, index, geant4):
+    require_first_shard(plan, path, [index])
     task = plan["tasks"][index]
     root = output_root(plan, path)
     root.mkdir(parents=True, exist_ok=True)
@@ -275,8 +289,18 @@ def pinned_lock_digest():
     return lock_digest
 
 
-def collect_sample(plan, task, stage, geant4):
+def check_pinned_plan(plan):
+    if (os.environ.get("CODE_SHA"), os.environ.get("PYRITE_PILOT_ENV")) != (
+        plan["revision"],
+        plan["environment"],
+    ):
+        raise ValueError("pinned revision or runtime profile disagrees with the plan")
+    interpreter = Path(os.environ.get("PYRITE_PILOT_PYTHON", ""))
+    if not interpreter.is_absolute() or interpreter.resolve() != Path(sys.executable).resolve():
+        raise ValueError("run with the absolute interpreter staged in PYRITE_PILOT_PYTHON")
 
+
+def collect_sample(plan, task, stage, geant4):
     lock_digest = pinned_lock_digest()
     deployment = json.loads(Path(".pyrite-deployment.json").read_text())
     catalog = Path(os.environ["PYRITE_CATALOG"])
@@ -377,20 +401,20 @@ def main():
     plan = load(args.plan)
     if args.command == "preview":
         try:
+            check_pinned_plan(plan)
             pinned_lock_digest()
+            if plan["arm"] == "geant4":
+                check_geant4_inventory(plan, args.geant4)
+            indices = range(len(SCENES)) if args.all else [0]
+            submit = dry_run(
+                args.plan,
+                plan,
+                indices=indices,
+                geant4=str(args.geant4) if args.geant4 else None,
+            )
         except ValueError as error:
             parser.error(str(error))
-        indices = range(len(SCENES)) if args.all else [0]
-        print(
-            shlex.join(
-                dry_run(
-                    args.plan,
-                    plan,
-                    indices=indices,
-                    geant4=str(args.geant4) if args.geant4 else None,
-                )
-            )
-        )
+        print(shlex.join(submit))
     elif args.command == "verify":
         indices = [0] if args.first else range(len(SCENES))
         missing = pending(plan, args.plan, indices, root=args.evidence)
@@ -398,12 +422,11 @@ def main():
             parser.error(f"missing shard indices: {missing}")
         print(f"verified {len(indices)} shards")
     else:
-        if (os.environ.get("CODE_SHA"), os.environ.get("PYRITE_PILOT_ENV")) != (
-            plan["revision"],
-            plan["environment"],
-        ):
-            parser.error("pinned revision or runtime profile disagrees with the plan")
-        run_shard(args.plan, plan, args.index, args.geant4)
+        try:
+            check_pinned_plan(plan)
+            run_shard(args.plan, plan, args.index, args.geant4)
+        except ValueError as error:
+            parser.error(str(error))
 
 
 if __name__ == "__main__":

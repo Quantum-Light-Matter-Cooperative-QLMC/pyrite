@@ -982,10 +982,10 @@ the pack or install receipt, and the wheel digest for packed targets. On the
 login host enter the pinned deployment, apply the sync exports, and set
 `PYRITE_PILOT_PYTHON` to the staged interpreter's absolute path,
 `PYRITE_PILOT_ENV` to the profile, and `PYRITE_PILOT_LOCK_SHA256` to the
-recorded lock digest. Preview and the batch script both refuse a missing
-digest or one that differs from the deployment's `pixi.lock`, so run preview
-and `sbatch` from this same shell. The compute job verifies the deployment
-and uses this interpreter directly with no package install or build.
+recorded lock digest. Preview checks the revision, runtime profile, interpreter
+and lock digest. It also checks the staged inventory digest for Geant4.
+Run preview and `sbatch` from this same shell. The compute job verifies the
+deployment and uses this interpreter directly with no package install or build.
 
 Stage Geant4 separately using the [11.4.2 source and package pins](../full_track_bremslib/GEANT4_BUILD.md).
 Configure the existing `g4bench` CMake target with
@@ -1027,14 +1027,15 @@ For a GPU preview use `pyrite-cuda` with exactly one of `a100-40`,
 `a100-80` or `h200`. For Geant4 use `geant4 cpu`, supply
 `--geant4-sha256sums` when freezing the plan and `--geant4 /absolute/runtime`
 when previewing. Supply the confirmed site account, partition/QOS and node
-constraints to the printed `sbatch` command. The pilot binds individual
-hardware threads and fails if the actual affinity size, visible GPU count,
+constraints before the batch-script path in the printed `sbatch` command.
+The pilot binds individual hardware threads and fails if the actual affinity size, visible GPU count,
 model or HBM differs from the plan. Site constraints must select CPU-only
 or the intended GPU class. Keep the original plan when retrying. Preview
-defaults to shard 0 and `--all` lists only unfinished shard IDs after the
-first shard is verified. Submit at most one active array per plan, with a
-concurrency cap of one. Use `verify PLAN --first` for the smoke and
-`verify PLAN` for the full legacy set.
+defaults to shard 0. After shard 0 completes, run `verify PLAN --first` and
+archive the evidence. Then `preview PLAN --all` lists the unfinished shard IDs.
+Preview and execution check the first shard's receipt before allowing later
+shards. Submit at most one active array per plan, with a concurrency cap of one.
+Use `verify PLAN` for the full legacy set.
 
 Retain queue and allocation records, stdout/stderr and the post-run
 `sacct -P -j JOBID --format=JobID,State,ExitCode,ElapsedRaw,AllocNodes,AllocCPUS,AllocTRES,MaxRSS`

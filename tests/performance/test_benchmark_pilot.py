@@ -2,6 +2,7 @@
 
 import json
 import runpy
+import sys
 from pathlib import Path
 
 import pytest
@@ -40,6 +41,10 @@ def test_completed_shard_is_preserved_and_corruption_refuses_resume(tmp_path):
     plan_path.write_text(PILOT["encode"](plan))
     assert PILOT["load"](plan_path) == plan
     assert "--array=0%1" in PILOT["dry_run"](plan_path, plan, indices=[0])
+    with pytest.raises(ValueError, match="verify shard 0"):
+        PILOT["dry_run"](plan_path, plan, indices=range(3))
+    with pytest.raises(ValueError, match="verify shard 0"):
+        PILOT["run_shard"](plan_path, plan, 1, None)
 
     task = plan["tasks"][0]
     digest = PILOT["digest"]
@@ -95,3 +100,39 @@ def test_missing_or_stale_lock_digest_refuses_before_submission(monkeypatch, tmp
     expected = PILOT["digest"](tmp_path / "pixi.lock")
     monkeypatch.setenv("PYRITE_PILOT_LOCK_SHA256", expected)
     assert PILOT["pinned_lock_digest"]() == expected
+
+
+def test_preview_checks_pinned_runtime_and_geant4_inventory(monkeypatch, tmp_path, capsys):
+    monkeypatch.chdir(tmp_path)
+    inventory = tmp_path / "SHA256SUMS"
+    inventory.write_text("pinned inventory")
+    freeze = PILOT["freeze"]
+    plan = freeze("geant4", "cpu", "a" * 40, str(tmp_path), PILOT["digest"](inventory))
+    plan_path = tmp_path / "plan.json"
+    plan_path.write_text(PILOT["encode"](plan))
+    (tmp_path / "pixi.lock").write_text("pinned lock")
+    monkeypatch.setenv("PYRITE_PILOT_LOCK_SHA256", PILOT["digest"](tmp_path / "pixi.lock"))
+    monkeypatch.setattr(sys, "argv", ["benchmark_pilot.py", "preview", str(plan_path)])
+    monkeypatch.setenv("CODE_SHA", "b" * 40)
+    monkeypatch.setenv("PYRITE_PILOT_ENV", "runtime-cpu")
+    monkeypatch.setenv("PYRITE_PILOT_PYTHON", sys.executable)
+
+    with pytest.raises(SystemExit, match="2"):
+        PILOT["main"]()
+    assert "pinned revision or runtime profile disagrees" in capsys.readouterr().err
+    monkeypatch.setenv("CODE_SHA", plan["revision"])
+    monkeypatch.delenv("PYRITE_PILOT_PYTHON")
+    with pytest.raises(SystemExit, match="2"):
+        PILOT["main"]()
+    assert "absolute interpreter staged" in capsys.readouterr().err
+    monkeypatch.setenv("PYRITE_PILOT_PYTHON", sys.executable)
+    with pytest.raises(SystemExit, match="2"):
+        PILOT["main"]()
+    assert "requires --geant4" in capsys.readouterr().err
+    sys.argv.extend(["--geant4", str(tmp_path)])
+    PILOT["main"]()
+    assert "--array=0%1" in capsys.readouterr().out
+    inventory.write_text("stale inventory")
+    with pytest.raises(SystemExit, match="2"):
+        PILOT["main"]()
+    assert "staged Geant4 SHA256SUMS mismatch" in capsys.readouterr().err
