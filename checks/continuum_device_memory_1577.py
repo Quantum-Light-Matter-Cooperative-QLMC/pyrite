@@ -50,7 +50,7 @@ def freeze(args):
     )
     tp = runner._transport_case(case, transport_core="per-electron")
     write_trajectory_artifact(
-        args.output, tp["segs"], case=case, spectrum_inputs=tp, storage_policy="throughput"
+        args.output, tp.pop("segs"), case=case, spectrum_inputs=tp, storage_policy="throughput"
     )
 
 
@@ -200,6 +200,7 @@ def measure(args, score, record, cp):
         "entry": trace.snapshot(),
         "spans": trace.spans,
         "allocation_failures": trace.failures,
+        "device_at_reservation_high_water": trace.device_high_water,
     }
     limit = args.pool_limit_mib
     pool_cap = runpy.run_path(str(HERE / "brem_band_profile_1567.py"))["pool_limit"]
@@ -229,6 +230,8 @@ def run(args):
 
     if xp.__name__ != "cupy" or np.dtype(REAL) != np.float64:
         raise ValueError("requires a CuPy FP64 backend")
+    if xp.get_default_memory_pool().used_bytes():
+        raise RuntimeError("start scoring in a fresh process with an empty CuPy pool")
     score, metadata = (retry_replay if args.retry_spectrum else replay)(args)
     record = {
         "revision": current_revision(),

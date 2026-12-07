@@ -129,6 +129,7 @@ class AllocationPeak:
         self.spans = {}
         self._active = []
         self.failures = []
+        self.device_high_water = {}
         self.nvml = None if cp.cuda.runtime.is_hip else Nvml()
 
     def snapshot(self):
@@ -142,6 +143,8 @@ class AllocationPeak:
         }
 
     def _record(self, live, reserved):
+        if reserved > self.device_high_water.get("reserved_bytes", 0):
+            self.device_high_water.update(self.snapshot())
         for record in self._active:
             record["peak_live_bytes"] = max(record["peak_live_bytes"], live)
             record["peak_reserved_bytes"] = max(record["peak_reserved_bytes"], reserved)
