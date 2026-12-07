@@ -20,7 +20,11 @@ from pyrite.perf._spectral_primary import (
     reduce_block,
     replay_shard,
 )
-from pyrite.perf._spectral_resources import analyze_spectral_confirmation, plan_spectral_resources
+from pyrite.perf._spectral_resources import (
+    analyze_spectral_confirmation,
+    plan_spectral_resources,
+    warm_request_boundary,
+)
 from pyrite.perf.comparison import spectral_comparison_record
 from pyrite.perf.precision import freeze_spectral_core, grouped_scores, spectral_precision
 
@@ -63,6 +67,46 @@ def _scores(n, seed=722, scale=1.0):
     energy = fine * [2.14, 5.03, 9.2]
     exact = dict(source=2 * fine.sum(axis=1) + rng.poisson(0.8, n), endpoint=np.zeros(n))
     return exact, {"yield": fine, "energy": energy}
+
+
+@pytest.mark.parametrize(
+    ("arm", "second_key", "match"),
+    [
+        ("geant4", 2**31 - 1 - 1_000_000, "Geant4 adapter seed"),
+        ("geant4", 1_000_000, "Geant4 adapter seed"),
+        ("pyrite", 2**62, "PyRITE primary RNG"),
+        ("pyrite", 4354685564936845354, "PyRITE primary RNG"),
+        ("pyrite", 2_000_000, "PyRITE primary RNG"),
+    ],
+)
+def test_admission_rejects_colliding_adapter_streams(monkeypatch, arm, second_key, match):
+    from pyrite.perf import _spectral_primary
+
+    def population(namespace, role):
+        return freeze_population(
+            scene="scene",
+            arm=arm,
+            role=role,
+            namespace=namespace,
+            edges_keV=[1, 2],
+            exact=["total"],
+            fine=["count"],
+            shards=[dict(id="0", batch="0", stream="0", start=0, count=3)],
+        )
+
+    pilot = population("first", "pilot")
+    held_out = population("second", "confirmation")
+    monkeypatch.setattr(
+        _spectral_primary,
+        "stream_key",
+        lambda namespace, _: 0 if namespace == "first" else second_key,
+    )
+    if second_key == 4354685564936845354:
+        from pyrite.montecarlo.transport.kinematics import stream_keys
+
+        assert stream_keys(0, 3)[2] == stream_keys(second_key, 1)[0]
+    with pytest.raises(ValueError, match=match):
+        admit_populations(pilot, held_out)
 
 
 def _evidence(pop, *, seed=722, scale=1.0, chunk=29, executor=None):
@@ -344,7 +388,7 @@ def test_planner_freezes_scenarios_and_keeps_missing_and_failed_repeats():
     )
     forecast = plan["arms"]["a"]
     assert forecast["scenarios"]["fixed_n"]["n"] == 400
-    assert forecast["scenarios"]["fixed_budget"]["n"] == 1000
+    assert forecast["scenarios"]["fixed_budget"]["n"] == 500
     assert len(forecast["timing"]["timing_repeats"]) == 2
     assert plan["relative_rates"]["seconds_per_primary_ratio_right_over_left"] == 2
     assert forecast["scenarios"]["equal_precision"]["binding"] in forecast["precision"]["metrics"]
@@ -370,6 +414,130 @@ def test_planner_freezes_scenarios_and_keeps_missing_and_failed_repeats():
     assert report["comparisons"][0]["repeats"][1]["yield"]["status"] == "missing"
     with pytest.raises(ValueError, match="duplicate"):
         analyze_spectral_confirmation(plan, [*submissions, submissions[0]])
+
+
+def test_profiling_capacity_counts_per_shard():
+    pilot, _ = _evidence(_population("a", "pilot", "pilot-capacity", 100))
+    options = dict(
+        targets=TARGETS,
+        fixed_n=600,
+        repeats=1,
+        batches=4,
+        alpha=0.1,
+        confirmation_namespace="held-capacity",
+        limits=dict(budget_s=4.0, max_n=2000, max_host_bytes=200, max_device_bytes=0),
+    )
+    timing = _timing("a")  # 500 primaries per repeat in four 125-primary shards
+    plan = plan_spectral_resources([pilot], _core([pilot]), options, {"a": timing})
+    arm = plan["arms"]["a"]
+    assert arm["timing"]["capacity"] == 125
+    assert arm["scenarios"]["fixed_budget"]["n"] == 500
+    assert arm["scenarios"]["fixed_n"]["status"] == "over-budget"
+    timing["saturation_n"] = 126
+    with pytest.raises(ValueError, match="shard below"):
+        plan_spectral_resources([pilot], _core([pilot]), options, {"a": timing})
+
+
+def test_planner_keeps_pilot_and_rates_without_a_qualified_timing_model():
+    pilots = [_evidence(_population(arm, "pilot", f"pilot-{arm}", 100))[0] for arm in ("a", "b")]
+    options = dict(
+        targets=TARGETS,
+        fixed_n=400,
+        repeats=1,
+        batches=4,
+        alpha=0.1,
+        confirmation_namespace="held-unsaturated",
+        limits=dict(budget_s=4.0, max_n=2000, max_host_bytes=200, max_device_bytes=0),
+    )
+    timing = dict(_timing("a"), saturation_n=None)
+    core = _core(pilots)
+    plan = plan_spectral_resources(pilots, core, options, {"a": timing})
+    a, b = (plan["arms"][arm] for arm in ("a", "b"))
+    assert a["timing"]["status"] == "unqualified"
+    assert a["timing"]["rates_s_per_primary"] == [0.001, 0.002]
+    assert a["timing"]["max_observed_shard_n"] == 125
+    assert a["timing"]["host_bytes"] == 120
+    assert "seconds_per_primary" not in a["timing"]
+    assert b["timing"]["status"] == "missing"
+    assert plan["relative_rates"]["status"] == "unqualified"
+    for arm, pilot in zip((a, b), pilots, strict=True):
+        assert arm["precision"] == spectral_precision(pilot, core, TARGETS, pilot_alpha=0.1)
+        assert arm["scenarios"]["equal_precision"]["status"] == arm["timing"]["status"]
+        assert arm["confirmation"] == {}
+
+
+def test_adapters_share_a_warm_request_without_sharing_endpoint_labels():
+    arms = ("geant4", "pyrite")
+    pilots = [_evidence(_population(arm, "pilot", f"pilot-warm-{arm}", 100))[0] for arm in arms]
+    options = dict(
+        targets=TARGETS,
+        fixed_n=400,
+        repeats=1,
+        batches=4,
+        alpha=0.1,
+        confirmation_namespace="held-warm",
+        limits=dict(budget_s=4.0, max_n=2000, max_host_bytes=200, max_device_bytes=0),
+    )
+    timings = {
+        arm: dict(_timing(arm, scale), timing_boundary=warm_request_boundary(arm))
+        for scale, arm in enumerate(arms, start=1)
+    }
+    for arm, timing in timings.items():
+        for run in timing["timing_repeats"]:
+            run["timing_boundary"] = warm_request_boundary(arm)
+            run["runtime_sha256"] = "1" * 64
+    core = _core(pilots)
+    comparison = dict(
+        scenario="fixed_n", left="geant4", right="pyrite", alpha=0.05, tests=_tests()[-1:]
+    )
+    plan = plan_spectral_resources(pilots, core, options, timings, [comparison])
+    assert plan["relative_rates"]["seconds_per_primary_ratio_right_over_left"] == 2
+    row = plan["arms"]["pyrite"]
+    population = row["confirmation"]["fixed_n"][0]
+    evidence, _ = _evidence(population)
+    submission = dict(
+        evidence=evidence,
+        elapsed_s=1,
+        timing_boundary=warm_request_boundary("geant4"),
+        runtime_sha256="1" * 64,
+    )
+    left_pop = plan["arms"]["geant4"]["confirmation"]["fixed_n"][0]
+    left_evidence, _ = _evidence(left_pop)
+    submissions = [dict(submission, evidence=left_evidence), submission]
+    report = analyze_spectral_confirmation(plan, submissions)
+    repeat = report["arms"]["pyrite"]["fixed_n"]["repeats"][0]
+    assert repeat["status"] == "unqualified"
+    assert repeat["reason"] == "held-out timing boundary changed"
+    result = report["comparisons"][0]["repeats"][0]["endpoint"]
+    assert result["status"] == "unqualified"
+    assert result["arms"]["right"]["reason"] == repeat["reason"]
+    submission["timing_boundary"] = warm_request_boundary("pyrite")
+    for identity in (None, "2" * 64):
+        submission["runtime_sha256"] = identity
+        report = analyze_spectral_confirmation(plan, submissions)
+        repeat = report["arms"]["pyrite"]["fixed_n"]["repeats"][0]
+        assert repeat["status"] == "unqualified"
+        assert repeat["reason"] == "held-out adapter runtime configuration changed"
+        result = report["comparisons"][0]["repeats"][0]["endpoint"]
+        assert result["status"] == "unqualified"
+        assert result["arms"]["right"]["reason"] == repeat["reason"]
+    submission["runtime_sha256"] = "1" * 64
+    report = analyze_spectral_confirmation(plan, submissions)
+    assert report["arms"]["pyrite"]["fixed_n"]["repeats"][0]["elapsed_s"] == 1
+    assert report["comparisons"][0]["repeats"][0]["endpoint"]["status"] == "exact-zero"
+
+    run = timings["pyrite"]["timing_repeats"][0]
+    for identity in (None, "2" * 64):
+        run["runtime_sha256"] = identity
+        with pytest.raises(ValueError, match="profiling repeats changed adapter runtime"):
+            plan_spectral_resources(pilots, core, options, timings)
+    run["runtime_sha256"] = "1" * 64
+    run["timing_boundary"] = warm_request_boundary("geant4")
+    with pytest.raises(ValueError, match="profiling repeat changed"):
+        plan_spectral_resources(pilots, core, options, timings)
+    timings["pyrite"]["timing_boundary"]["stop"] = "after serialization"
+    with pytest.raises(ValueError, match="measured interval"):
+        plan_spectral_resources(pilots, core, options, timings)
 
 
 def test_spectral_scripts_plan_and_analyze_without_legacy_inputs(tmp_path):
@@ -445,6 +613,93 @@ def test_spectral_scripts_plan_and_analyze_without_legacy_inputs(tmp_path):
     run.update(population=reused, n=400)
     with pytest.raises(ValueError, match="reused"):
         plan_spectral_resources([pilot], _core([pilot]), options, spec["timings"])
+
+
+@pytest.mark.parametrize(("arm", "role"), [("geant4", "profiling"), ("pyrite", "confirmation")])
+def test_assemble_spectral_adapter_records(tmp_path, arm, role):
+    import subprocess
+    import sys
+    from pathlib import Path
+
+    from pyrite._util.hashing import file_sha256
+    from pyrite.perf._spectral_primary import geant4_seed
+
+    pop = _population(arm, role, f"assemble-{arm}", 8)
+    expected, shards = _evidence(pop)
+    population_path = tmp_path / "population.json"
+    population_path.write_text(json.dumps(pop))
+    paths = []
+    for i, (declared, evidence) in enumerate(zip(pop["shards"], shards, strict=True)):
+        artifact = tmp_path / f"{i}.primary.json"
+        artifact.write_text(json.dumps(evidence))
+        path = tmp_path / f"{i}.json"
+        record = dict(
+            engine="geant4" if arm == "geant4" else "pyrite-cuda",
+            purpose=role,
+            primary_evidence=dict(
+                path=artifact.name,
+                population_sha256=pop["sha256"],
+                shard=declared["id"],
+                namespace=pop["namespace"],
+                sha256=file_sha256(artifact),
+            ),
+            timing_boundary=warm_request_boundary(arm),
+            warmup_histories=2,
+            timings_s=dict(warm_request=i + 1),
+        )
+        key = pop["namespace"], declared["stream"]
+        if arm == "geant4":
+            record.update(
+                schema="pyrite.geant4-performance.spectral-shard.v1",
+                request_sha256=pop["scene"],
+                shard=dict(
+                    first_primary=declared["start"],
+                    histories=declared["count"],
+                    seed=geant4_seed(*key),
+                ),
+                executable_sha256="exe",
+                threads=8,
+                source_cotally=False,
+                memory=dict(peak_rss_kib=101 + i),
+            )
+        else:
+            record.update(
+                schema="pyrite.geant4-performance.forward-sample.v1",
+                forward_request=dict(request_sha256=pop["scene"]),
+                histories=declared["count"],
+                seed=pyrite_seed(*key),
+                device="CUDA",
+                controls={},
+                table_audit={},
+                forward_pool="clear",
+                cone_scoring={},
+                peak_rss_kib=101 + i,
+                vram_telemetry=dict(peak_device_used_bytes=2048),
+            )
+        path.write_text(json.dumps(record))
+        paths.append(path)
+    script = Path(__file__).resolve().parents[2] / "checks/geant4_performance/precision_plan.py"
+    command = [sys.executable, script, "--assemble-spectral", population_path, *reversed(paths)]
+    result = json.loads(subprocess.check_output(command))
+    assert result["elapsed_s"] == 10
+    assert result["peak_memory_bytes"] == 104 * 1024
+    assert result["timing_boundary"] == warm_request_boundary(arm)
+    assert len(result["runtime_sha256"]) == 64
+    if role == "profiling":
+        assert result["status"] == "ok" and result["n"] == 32 and result["population"] == pop
+        assert result["peak_device_bytes"] == 0
+    else:
+        assert result["evidence"] == expected
+        assert result["peak_device_bytes"] == 2048
+    record["threads" if arm == "geant4" else "forward_pool"] = 16 if arm == "geant4" else "keep"
+    paths[-1].write_text(json.dumps(record))
+    inconsistent = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert inconsistent.returncode == 2
+    assert "warm shards changed adapter runtime configuration" in inconsistent.stderr
+    artifact.write_text(artifact.read_text() + "\n")
+    corrupted = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert corrupted.returncode == 2
+    assert "primary evidence file digest differs" in corrupted.stderr
 
 
 def test_pyrite_replay_shards_match_direct_reduction_and_refuse_drift():

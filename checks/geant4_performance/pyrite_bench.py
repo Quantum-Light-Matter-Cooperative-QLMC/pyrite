@@ -19,6 +19,10 @@ unless ``--warmup-histories`` shortens it, as time-to-precision runs do, to at
 least one block) and the measured request. Each request runs fixed history blocks and reduces each block
 to per-primary scores inside the timer, as the Geant4 app scores in its event
 loop. CUDA is synchronized at both ends of every timed request.
+
+With a matched forward request, ``--population`` and ``--population-shard``
+derive the history count and seed from a frozen #1665 shard. The measured
+request reduces ordered score blocks and writes ``<output stem>.primary.json``.
 """
 
 import argparse
@@ -363,6 +367,54 @@ def forward_scene_inputs(request, legacy_scenes):
     return scene, [(element, float(material["number_density_ang3"]))]
 
 
+def frozen_forward_shard(args, request, forward):
+    """Validate the population and bind the requested transport to its shard."""
+    from pyrite.perf._spectral_primary import (
+        ReplayShardReducer,
+        _open,
+        admit_populations,
+        pyrite_seed,
+    )
+
+    if (args.population is None) != (args.population_shard is None):
+        raise ValueError("--population and --population-shard go together")
+    if args.population is None:
+        if args.histories is None or args.seed is None:
+            raise ValueError("--histories and --seed are required without --population")
+        if args.purpose is not None:
+            raise ValueError("--purpose requires --population")
+        return None
+    if request is None or forward is None:
+        raise ValueError("--population needs --forward-request and --forward-rule")
+    population = json.loads(args.population.read_text())
+    pop = _open(population)
+    admit_populations(population, engine="pyrite")
+    if pop["scene"] != request["request_sha256"]:
+        raise ValueError("frozen population scene is not this request's digest")
+    if args.purpose is not None and args.purpose != pop["role"]:
+        raise ValueError("purpose differs from the frozen population role")
+    stage = {"C": "source_", "D": "escape_"}[request["workload"]]
+    if not all(name.startswith(stage) for name in pop["fine"]):
+        raise ValueError("frozen fine fields do not match this request's workload")
+    shard = next((row for row in pop["shards"] if row["id"] == args.population_shard), None)
+    if shard is None:
+        raise ValueError("unknown frozen shard")
+    if args.warmup_histories > shard["count"]:
+        raise ValueError("warm-up histories exceed the frozen shard's RNG reservation")
+    seed = pyrite_seed(pop["namespace"], shard["stream"])
+    for key, value in (("histories", shard["count"]), ("seed", seed)):
+        given = getattr(args, key)
+        if given is not None and given != value:
+            raise ValueError(f"--{key} differs from the frozen shard")
+        setattr(args, key, value)
+    return ReplayShardReducer(
+        population,
+        shard["id"],
+        bin_edges_eV=[1e3 * edge for edge in request["fine_edges_keV"]],
+        seed=seed,
+    )
+
+
 def forward_block_scores(r, n, ctx, settings, max_rows):
     """Retain paired per-primary bins, independent of the bounded row grouping."""
     import numpy as np
@@ -697,7 +749,10 @@ def numerical_study(args, bounds, nominal):
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("scene")
-    parser.add_argument("--histories", type=int, required=True)
+    parser.add_argument("--histories", type=int)
+    parser.add_argument("--population", type=Path, help="frozen spectral primary population")
+    parser.add_argument("--population-shard", help="shard ID in --population")
+    parser.add_argument("--purpose", help="role of the frozen population")
     parser.add_argument(
         "--block",
         type=int,
@@ -710,7 +765,7 @@ def main():
     )
     parser.add_argument("--rows-per-round", type=int, default=256)
     parser.add_argument("--device-staging", action="store_true")
-    parser.add_argument("--seed", type=int, required=True)
+    parser.add_argument("--seed", type=int)
     parser.add_argument(
         "--warmup-histories",
         type=int,
@@ -910,6 +965,10 @@ def main():
                 "--forward-rule needs audited CUDA FP64 transport and excludes capture and grids"
             )
         forward, forward_rule_sha256 = forward_replay_rule(args.forward_rule)
+    try:
+        reducer = frozen_forward_shard(args, forward_request, forward)
+    except ValueError as error:
+        parser.error(str(error))
     if args.capture_only and (
         args.capture_tracks is None
         or args.spectrum_step_ev
@@ -1007,7 +1066,17 @@ def main():
         max_block = min(args.block, max_histories)
         if edges[-1] != 1e3 * scene["energy_keV"]:
             parser.error("forward replay bins must end at this scene's incident energy")
-        if 32 * (max_histories + 3 * max_block) * (len(edges) - 1) > args.forward_score_max_bytes:
+        bins = len(edges) - 1
+        score_bytes = 32 * (max_histories + 3 * max_block) * bins
+        if reducer is not None:
+            from pyrite.perf._spectral_primary import TOP
+
+            exact = len(reducer.population["exact"])
+            width = exact + len(reducer.population["fine"]) * bins
+            score_bytes = 32 * max_block * bins + 8 * (
+                (8 * max_block + 8 * TOP + 16) * width + 6 * exact**2
+            )
+        if score_bytes > args.forward_score_max_bytes:
             parser.error("forward request score storage exceeds byte ceiling")
         if os.environ.get("PYRITE_MC_BACKEND") != "cuda" or os.environ.get("PYRITE_FP64") != "1":
             parser.error("forward timing needs PYRITE_MC_BACKEND=cuda and PYRITE_FP64=1")
@@ -1186,7 +1255,7 @@ def main():
     last_grids = {}
     grid_nodes = spectrum_grids(args, mat, comp, float(scene["energy_keV"]))
 
-    def request(seed, histories, capture=None):
+    def request(seed, histories, capture=None, *, primary=None):
         # Optional study instrumentation supplied by a runpy caller (#895).
         # The ordinary benchmark creates no events or timing proxies.
         kernel_events = globals().get("STUDY_KERNEL_EVENTS")
@@ -1214,7 +1283,7 @@ def main():
             retained += int(np.asarray(r["event_kind"]).size)
             t2 = time.perf_counter()
             free()
-            block = block_scores(r, n, kwargs["E0_keV"])
+            block = {} if reducer is not None else block_scores(r, n, kwargs["E0_keV"])
             if capture is not None:
                 for first, count, sub in electron_groups(r, n, args.score_rows):
                     capture.append(sub, offset + first, count)
@@ -1245,10 +1314,13 @@ def main():
                     weighted if g["density_sum"] is None else g["density_sum"] + weighted
                 )
                 g["chunks"].add(int(chunk))
-            for key, v in block.items():
-                if key not in scores:
-                    scores[key] = np.empty((histories, *v.shape[1:]), dtype=np.float64)
-                scores[key][offset : offset + n] = v
+            if primary is not None:
+                primary.append(offset, n, block)
+            if reducer is None:
+                for key, v in block.items():
+                    if key not in scores:
+                        scores[key] = np.empty((histories, *v.shape[1:]), dtype=np.float64)
+                    scores[key][offset : offset + n] = v
             del r
         sync()
         grid_s = sum(g["seconds"] for g in grids.values())
@@ -1275,10 +1347,18 @@ def main():
                 last_grids[f"nodes_{label}"] = grid_nodes[label]
         return scores, wall, transport_s, work
 
+    from pyrite.perf._spectral_primary import (
+        PYRITE_AUDIT_MAX,
+        PYRITE_AUDIT_SEED_OFFSET,
+        WARMUP_SEED_OFFSET,
+    )
+
     warmup = args.warmup_histories or args.histories
     if warmup < 0:
         warmup = min(args.histories, args.block)
-    cold_scores, cold_s, cold_transport_s, cold_work = request(args.seed + 1_000_000, warmup)
+    cold_scores, cold_s, cold_transport_s, cold_work = request(
+        args.seed + WARMUP_SEED_OFFSET, warmup
+    )
     del cold_scores
     # Untimed audit request: fail on any PXR/CBS or line-scorer computation.
     calls = set()
@@ -1292,7 +1372,7 @@ def main():
     if not args.no_audit:
         sys.setprofile(audit)
         try:
-            request(args.seed + 2_000_000, min(args.histories, 5000))
+            request(args.seed + PYRITE_AUDIT_SEED_OFFSET, min(args.histories, PYRITE_AUDIT_MAX))
         finally:
             sys.setprofile(None)
     if calls:
@@ -1363,7 +1443,9 @@ def main():
 
         profiler = cProfile.Profile()
         profiler.enable()
-    scores, warm_s, warm_transport_s, work = request(args.seed, args.histories, capture=capture)
+    scores, warm_s, warm_transport_s, work = request(
+        args.seed, args.histories, capture=capture, primary=reducer
+    )
     if profiler is not None:
         profiler.disable()
         args.cprofile.parent.mkdir(parents=True, exist_ok=True)
@@ -1378,7 +1460,8 @@ def main():
     capture_record = None if capture is None else capture.finish()
     args.output.parent.mkdir(parents=True, exist_ok=True)
     npz = args.output.with_suffix(".npz")
-    np.savez_compressed(npz, **scores)
+    if reducer is None:
+        np.savez_compressed(npz, **scores)
     if last_grids:
         np.savez_compressed(args.output.with_suffix(".grid.npz"), **last_grids)
     if cp is not None:
@@ -1475,7 +1558,6 @@ def main():
             }
             for k, v in scores.items()
         },
-        raw_scores_sha256=file_sha256(npz),
     )
     if numerical_study(args, bounds, spec["bounds"]):
         record["purpose"] = "accuracy-only"
@@ -1501,6 +1583,28 @@ def main():
         )
     if forward_request is not None:
         record["forward_request"] = forward_request
+    if reducer is None:
+        record["raw_scores_sha256"] = file_sha256(npz)
+    else:
+        from pyrite._util.io import atomic_write_text
+
+        primary_path = args.output.with_suffix(".primary.json")
+        evidence = reducer.finish()
+        atomic_write_text(primary_path, json.dumps(evidence, allow_nan=False) + "\n")
+        record.update(
+            purpose=reducer.population["role"],
+            primary_evidence=dict(
+                path=primary_path.name,
+                population_sha256=reducer.population["sha256"],
+                shard=reducer.shard["id"],
+                namespace=reducer.population["namespace"],
+                sha256=file_sha256(primary_path),
+            ),
+        )
+        if record["purpose"] in ("tuning", "profiling", "confirmation") and profiler is None:
+            from pyrite.perf._spectral_resources import warm_request_boundary
+
+            record["timing_boundary"] = warm_request_boundary("pyrite")
     args.output.write_text(json.dumps(record, indent=1, allow_nan=False) + "\n")
     print(
         json.dumps(

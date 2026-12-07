@@ -1,7 +1,7 @@
 """Mergeable spectral evidence, with one row per independent incident primary."""
 
 from collections.abc import Mapping
-from itertools import groupby
+from itertools import groupby, pairwise
 
 import numpy as np
 from numpy.typing import NDArray
@@ -118,15 +118,34 @@ def _shard_layout(shards):
     return ordered
 
 
-def admit_populations(*populations):
-    """Reject repeated populations and any reused (seed namespace, stream)."""
+def admit_populations(*populations, engine=None):
+    """Reject reused logical streams and known adapters' RNG collisions.
+
+    An adapter can supply its engine when calling this for a custom arm name.
+    """
     seen = set()
+    geant4_seeds = []
+    pyrite_shards = []
     for record in populations:
         pop = _open(record)
         streams = {(pop["namespace"], row["stream"]) for row in pop["shards"]}
         if len(streams) != len(pop["shards"]) or seen & streams:
             raise ValueError("reused primary substream")
         seen.update(streams)
+        arm_engine = engine or pop["arm"]
+        if arm_engine == "geant4":
+            for namespace, stream in streams:
+                seed = geant4_seed(namespace, stream)
+                geant4_seeds.extend((seed, seed + WARMUP_SEED_OFFSET))
+        if arm_engine == "pyrite":
+            pyrite_shards.extend(
+                (pyrite_seed(pop["namespace"], row["stream"]), row["count"])
+                for row in pop["shards"]
+            )
+    if len(set(geant4_seeds)) != len(geant4_seeds):
+        raise ValueError("reused Geant4 adapter seed in a measured run or reserved warm-up")
+    if pyrite_shards:
+        _audit_pyrite_streams(pyrite_shards)
 
 
 def _score_matrix(pop, exact, fine):
@@ -362,12 +381,91 @@ REPLAY_FIELDS = {
     "escape_count": ("escape_photons", 1.0),
     "escape_energy_keV": ("escape_energy_eV", 1e-3),
 }
-PYRITE_SEED_MODULUS = 2**62  # leaves room for the warm-up offsets below 2**63
+WARMUP_SEED_OFFSET = 1_000_000
+PYRITE_AUDIT_SEED_OFFSET = 2_000_000
+PYRITE_AUDIT_MAX = 5000
+PYRITE_SEED_MODULUS = 2**62  # leaves room for the auxiliary offsets below 2**63
+G4_SEED_MAX = 2**31 - 1 - WARMUP_SEED_OFFSET
+
+
+def geant4_seed(namespace, stream):
+    """Seed argument passed to g4bench, leaving room for its warm-up offset."""
+    return 1 + stream_key(namespace, stream) % G4_SEED_MAX
 
 
 def pyrite_seed(namespace, stream):
     """PyRITE transport seed of a frozen (namespace, stream) pair."""
     return stream_key(namespace, stream) % PYRITE_SEED_MODULUS
+
+
+def _audit_pyrite_streams(shards):
+    from pyrite.montecarlo.transport.kinematics import _SM64_GOLDEN
+
+    modulus = 2**64
+    inverse = pow(int(_SM64_GOLDEN), -1, modulus)
+    intervals = []
+    for seed, count in shards:
+        if count > modulus:
+            raise ValueError("PyRITE primary RNG range exceeds the key space")
+        for offset, n in (
+            (0, count),
+            (WARMUP_SEED_OFFSET, count),
+            (PYRITE_AUDIT_SEED_OFFSET, min(count, PYRITE_AUDIT_MAX)),
+        ):
+            # SplitMix64 is bijective. Dividing its input by the odd stride
+            # modulo 2**64 maps each sequence to consecutive indices.
+            start = ((seed + offset) * inverse + 1) % modulus
+            stop = start + n
+            intervals.append((start, min(stop, modulus)))
+            if stop > modulus:
+                intervals.append((0, stop - modulus))
+    intervals.sort()
+    if any(stop > start for (_, stop), (start, _) in pairwise(intervals)):
+        raise ValueError(
+            "reused PyRITE primary RNG key in a measured run or reserved auxiliary run"
+        )
+
+
+class ReplayShardReducer:
+    """Accumulate ordered PyRITE score blocks without retaining raw shard rows."""
+
+    def __init__(self, population, shard_id, *, bin_edges_eV, seed):
+        pop = _open(population)
+        shard = next((row for row in pop["shards"] if row["id"] == shard_id), None)
+        if shard is None:
+            raise ValueError("unknown frozen shard")
+        if seed != pyrite_seed(pop["namespace"], shard["stream"]):
+            raise ValueError("replay seed is not the frozen stream's seed")
+        if list(bin_edges_eV) != [1e3 * edge for edge in pop["edges_keV"]]:
+            raise ValueError("replay edges differ from the frozen population")
+        if set(pop["exact"]) - set(pop["projections"]):
+            raise ValueError("PyRITE replay exact fields must be fine-field projections")
+        if set(pop["fine"]) - REPLAY_FIELDS.keys():
+            raise ValueError("unknown PyRITE replay fine field")
+        self.population = population
+        self.shard = shard
+        self.moments: _Moments | None = None
+
+    def append(self, offset, count, scores):
+        """Reduce `count` consecutive primaries from a shard-local offset."""
+        pos = 0 if self.moments is None else self.moments.n
+        if offset != pos or not 0 < count <= self.shard["count"] - pos:
+            raise ValueError("missing, duplicate or out-of-range replay block")
+        fine = {}
+        for name in self.population["fine"]:
+            key, scale = REPLAY_FIELDS[name]
+            if key not in scores:
+                raise ValueError(f"{name}: not in this PyRITE replay")
+            fine[name] = np.asarray(scores[key], dtype=float) * scale
+        matrix = _score_matrix(self.population, {}, fine)
+        if len(matrix) != count:
+            raise ValueError("replay score rows differ from the primary block count")
+        self.moments = _merge(self.moments, _Moments.block(matrix, len(self.population["exact"])))
+
+    def finish(self):
+        if self.moments is None or self.moments.n != self.shard["count"]:
+            raise ValueError("incomplete PyRITE replay shard")
+        return native_shard(self.population, self.shard["id"], self.moments.payload())
 
 
 def replay_shard(population, shard_id, scores, *, bin_edges_eV, seed, block=65536):
@@ -379,36 +477,25 @@ def replay_shard(population, shard_id, scores, *, bin_edges_eV, seed, block=6553
     edges times 1000. Fine fields take the shared tally names; exact fields
     must be predeclared projections, since the replay has no aggregates.
     """
-    pop = _open(population)
-    shard = next((row for row in pop["shards"] if row["id"] == shard_id), None)
-    if shard is None:
-        raise ValueError("unknown frozen shard")
-    if seed != pyrite_seed(pop["namespace"], shard["stream"]):
-        raise ValueError("replay seed is not the frozen stream's seed")
-    if list(bin_edges_eV) != [1e3 * edge for edge in pop["edges_keV"]]:
-        raise ValueError("replay edges differ from the frozen population")
-    count = shard["count"]
+    reducer = ReplayShardReducer(population, shard_id, bin_edges_eV=bin_edges_eV, seed=seed)
+    count = reducer.shard["count"]
     if not np.array_equal(scores.get("primary_ids"), np.arange(count)):
         raise ValueError("replay does not cover the frozen shard's primaries in order")
-    if set(pop["exact"]) - set(pop["projections"]):
-        raise ValueError("PyRITE replay exact fields must be fine-field projections")
-    fine = {}
-    for name in pop["fine"]:
-        if name not in REPLAY_FIELDS or REPLAY_FIELDS[name][0] not in scores:
+    if not _integer(block, 1):
+        raise ValueError("replay reduction block size must be positive")
+    arrays = {}
+    for name in population["fine"]:
+        key, _ = REPLAY_FIELDS[name]
+        if key not in scores:
             raise ValueError(f"{name}: not in this PyRITE replay")
-        key, scale = REPLAY_FIELDS[name]
-        fine[name] = np.asarray(scores[key], dtype=float) * scale
-    blocks = [
-        reduce_block(
-            population,
-            shard_id,
-            shard["start"] + first,
-            exact={},
-            fine={name: value[first : first + block] for name, value in fine.items()},
-        )
-        for first in range(0, count, block)
-    ]
-    return finish_shard(population, shard_id, blocks)
+        values = np.asarray(scores[key])
+        if values.ndim != 2 or len(values) != count:
+            raise ValueError(f"{name}: expected one replay score row per primary")
+        arrays[key] = values
+    for first in range(0, count, block):
+        n = min(block, count - first)
+        reducer.append(first, n, {key: values[first : first + n] for key, values in arrays.items()})
+    return reducer.finish()
 
 
 def _merge(left: _Moments | None, right: _Moments) -> _Moments:

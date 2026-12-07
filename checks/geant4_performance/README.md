@@ -1069,9 +1069,12 @@ accepted photons. Bind the scene/tally contract digest and exact edges in
 `pyrite.perf._spectral_primary.freeze_population`. Its shard rows declare
 `id`, `batch`, `stream`, `start`, and `count`. Give each role its own RNG
 namespace and map the frozen namespace/stream pair to the adapter's actual
-RNG before scoring. The digest and stream audit verify declared identity.
-Engine-specific replay and effective RNG admission still require adapter
-evidence.
+RNG before scoring. Use arm IDs `geant4` and `pyrite` for cross-population
+engine checks in the planner. The audit checks distinct Geant4 seed inputs
+and disjoint PyRITE primary key ranges, including reservations for warm-up
+and PyRITE audit histories. Frozen PyRITE warm-ups can use up to the measured
+shard count. The Geant4 check covers adapter inputs to the RNG. Engine-level
+event seed verification still requires Geant4 runtime evidence.
 
 Declare a fine field for each spectrum used by the study. Exact fields
 may be supplied directly or projected from a named fine field by a
@@ -1104,10 +1107,23 @@ spectral mode of the existing scripts.
 
 ```bash
 pixi run --locked python checks/geant4_performance/precision_plan.py \
+  --assemble-spectral POPULATION.json RUN_0.json RUN_1.json --output EVIDENCE.json
+pixi run --locked python checks/geant4_performance/precision_plan.py \
   --spectral SPEC.json PILOT_A.json PILOT_B.json --output PLAN.json
 pixi run --locked python checks/geant4_performance/analyze.py \
   --spectral --plan PLAN.json HELD_OUT_A.json HELD_OUT_B.json --output REPORT.json
 ```
+
+Pass the adapter run records with their sealed primary files alongside them.
+Assembly requires a complete frozen population. For pilots it emits merged
+evidence. For profiling it emits one `timing_repeats` entry. For confirmation
+it emits an `analyze.py --spectral` submission. Warm assembly verifies the
+adapter boundary and consistent runtime settings within the population,
+sums shard times, and keeps the largest host and device memory observations.
+It emits a `runtime_sha256` digest of the recorded adapter settings.
+Profiling repeats with a digest must all share it, and the held-out
+submission must match it for timed precision and equivalence admission.
+Archived profiling sets with no digest still use timing-boundary admission.
 
 - `core` declares `yield_field`, `energy_field` and `groups`. Groups
   partition the frozen edges by half-open bin-index ranges. This freezes
@@ -1135,13 +1151,23 @@ pixi run --locked python checks/geant4_performance/analyze.py \
   Supply each repeat's ID, status, frozen `profiling` population, count `n`, `elapsed_s`,
   `peak_memory_bytes` and `peak_device_bytes`. The timing boundary records
   synchronized start/stop and which phases are included or excluded.
-  It must account for setup, transport, scoring, reduction, output and
-  warmup. Timing ratios require the same boundary. The planner charges the
+  The adapters emit a common warm-request kind with engine-specific
+  endpoints. Include that boundary in each profiling repeat. Geant4 measures
+  from warm-up completion through worker tally
+  merge. PyRITE starts after its warm-up and audit and stops after the last
+  in-memory reduction and CUDA synchronization. Both include transport,
+  scoring and reduction and exclude setup, warm-up and serialization.
+  Sum individual warm-shard times within a repeat. The planner uses the
   slowest measured saturated seconds per primary and the largest observed
-  memory footprint with its margin. Per-batch counts stay within the
-  measured saturation range. A successful submission carries `evidence`,
-  `elapsed_s` and the same `timing_boundary`. All planned repeats are
-  retained in the report, including absent submissions and failed rows.
+  memory footprint with its margin. Every profiling shard must reach the
+  declared saturation count. Confirmation shards may be at most the smallest
+  of the profiling repeats' largest shard counts. A successful submission
+  carries `evidence`, `elapsed_s` and its adapter's `timing_boundary`.
+  The report retains all planned repeats, including absent and failed runs.
+  Set `saturation_n` to `null` for an exploratory timing ladder without an
+  established saturation count. The plan keeps measured rates, memory and
+  pilot precision forecasts. Timed scenarios and confirmation counts require
+  qualified timing.
 - Optional `comparisons` entries bind `left`, `right`, `scenario`, `alpha`
   and a list of tests to the frozen confirmation repeats. Every test has
   an ID and kind. Use `linear` with exact-field weights for yield, cumulative
@@ -1156,6 +1182,58 @@ pixi run --locked python checks/geant4_performance/analyze.py \
   denominator bounds. Use `exact-zero` with an exact field only for a
   declared physical zero. An observed zero with positive physical
   support can leave stochastic precision unresolved.
+
+### Recheck the forward D pilot before scheduling confirmation
+
+Use the frozen [W 300 keV D/SS request](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1660)
+with thickness 0.10 CSDA ranges, a 10 mm slab width, a 30° acceptance
+half-angle and a 10 keV scoring floor. The QLMC archives for Geant4 job
+17711 and PyRITE job 17710 contain the identical request, adapter JSON,
+companion `.primary.json` shards, population manifests and checksums.
+Keep the archives intact. For replay, set `artifacts` to the directory
+containing the two job directories and `frozen_request` to the resolved
+request from #1660. Run from the checkout root in Bash.
+
+```bash
+set -euo pipefail
+out=$(mktemp -d)
+planner=checks/geant4_performance/precision_plan.py
+for job in 17711 17710; do
+    directory="$artifacts/$job"
+    (cd "$directory" && sha256sum -c SHA256SUMS)
+    cmp "$frozen_request" "$directory/request.json"
+    mkdir "$out/$job"
+    for name in pilot profile-{0,1,2,3}; do
+        pixi run --locked python "$planner" \
+            --assemble-spectral "$directory/$name-population.json" \
+            "$directory/$name"-b[0-9].json --output "$out/$job/$name.json"
+    done
+done
+```
+
+Use the four reassembled profiles for each arm's `timing_repeats` and
+set `saturation_n` to `null`. Use the existing 32 groups of eight fine
+bins, the 95% yield and energy coverage rule, and the Baseline D targets
+on the 256-bin grid. With that spec saved as `spec.json`, generate the
+exploratory plan and run the empty-submission interpretation.
+
+```bash
+pixi run --locked python "$planner" --spectral spec.json \
+    "$out/17711/pilot.json" "$out/17710/pilot.json" --output "$out/plan.json"
+pixi run --locked python checks/geant4_performance/analyze.py \
+    --spectral --plan "$out/plan.json" --output "$out/analysis.json"
+```
+
+The archived four-batch variance bounds for the 2% spectrum target
+forecast about 2.95e11 Geant4 primaries and 9.94e5 PyRITE primaries.
+The largest warmed profiling shards were 80,000 and 16, respectively.
+Keep the exploratory timing status unqualified and the confirmation
+lists empty. The four-hour warm budget applies to all three repeats
+for each arm. For the next planning pass, use a qualified #1664
+scoring rule, independently sized pilot batches and repeated saturated
+profiles that measure usable shard capacity and memory. Freeze physical
+equivalence margins, counts and independent seed namespaces before
+running the affordable confirmation repeats.
 
 ### Geant4 shards as primary evidence
 

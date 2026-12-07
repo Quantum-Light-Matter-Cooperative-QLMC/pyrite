@@ -241,11 +241,14 @@ def audit_spectral(text: str, request: dict[str, Any], threads: int) -> dict[str
 
 def frozen_shard(args: argparse.Namespace) -> dict[str, Any] | None:
     """Fix range and seed from a frozen #1665 population shard; refuse conflicts."""
+    from pyrite.perf._spectral_primary import admit_populations
+
     if (args.population is None) != (args.population_shard is None):
         raise ValueError("--population and --population-shard go together")
     if args.population is None:
         return None
     population = json.loads(args.population.read_text())
+    admit_populations(population, engine="geant4")
     if population.get("role") != args.purpose:
         raise ValueError("purpose differs from the frozen population role")
     planned = spectral_tally.population_shard(population, args.population_shard)
@@ -398,6 +401,10 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
             namespace=population["namespace"],
             sha256=hashlib.sha256(primary_path.read_bytes()).hexdigest(),
         )
+        if args.purpose in TIMING_PURPOSES and args.warmup > 0 and not args.raw_audit:
+            from pyrite.perf._spectral_resources import warm_request_boundary
+
+            record["timing_boundary"] = warm_request_boundary("geant4")
     args.output.write_text(json.dumps(record, indent=1, allow_nan=False) + "\n")
     return record
 

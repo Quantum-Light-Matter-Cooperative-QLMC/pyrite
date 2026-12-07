@@ -504,8 +504,10 @@ def test_forward_request_admits_declared_geometry_and_rejects_tampering(tmp_path
         harness["load_forward_request"](path, source["id"])
 
 
-@pytest.mark.parametrize("mode", ["capture", "capture-only", "clear", "persistent"])
-def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch, mode):
+@pytest.mark.parametrize(
+    "mode", ["capture", "capture-only", "clear", "persistent", "population", "profiling"]
+)
+def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch, capsys, mode):
     """Fake transport exercises the actual benchmark loop; no GPU or histories run."""
     from pyrite.montecarlo import transport
     from pyrite.perf import _benchmark_tables, detector_scoring
@@ -514,13 +516,18 @@ def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch,
     from pyrite.xsgen.sbethe import catalog as sbethe
 
     seeds = []
+    frozen = mode in ("population", "profiling")
+    role = "profiling" if mode == "profiling" else "pilot"
 
     def simulate(**kwargs):
         n = kwargs["Ne"]
         seed = kwargs["seed"]
         seeds.append(seed)
         row = tracks(n, tuple(range(n)))
-        row["L_ang"][:] = seed
+        if frozen:
+            row["L_ang"][:] = np.arange(n) + kwargs["_electron_start"]
+        else:
+            row["L_ang"][:] = seed
         row["thickness_ang"] = kwargs["thickness_ang"]
         row["crystal_width_ang"] = kwargs["crystal_width_mm"] * 1e7
         row["crystal_height_ang"] = kwargs["crystal_height_mm"] * 1e7
@@ -577,7 +584,9 @@ def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch,
     monkeypatch.setitem(main.__globals__, "spectrum_grids", lambda *a: {})
     output = tmp_path / "sample.json"
     root = tmp_path / "tracks"
-    forward = mode in ("clear", "persistent")
+    forward = frozen or mode in ("clear", "persistent")
+    population = None
+    seed = 301
     if forward:
         path = tmp_path / "rule.json"
         path.write_text(
@@ -610,10 +619,64 @@ def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch,
             "--forward-rule",
             str(path),
             "--forward-pool",
-            mode,
+            "persistent" if frozen else mode,
             "--transport-precision",
             "fp64",
         ]
+        if frozen:
+            from pyrite.perf._spectral_primary import freeze_population, pyrite_seed
+
+            request = dict(
+                request_sha256="request",
+                scene=dict(id="si-300keV-100um", thickness_um=100, energy_keV=300),
+                physics=dict(electron_tracking_cutoff_keV=10),
+                engines=dict(
+                    pyrite=dict(
+                        hard_soft_separator_keV=1,
+                        max_fractional_energy_loss_per_step=0.05,
+                    )
+                ),
+                arm="ss",
+                geometry=dict(width_x_mm=40),
+                acceptance=dict(half_angle_deg=30),
+                fine_edges_keV=[1, 10, 300],
+                score_floor_keV=1,
+                workload="C",
+            )
+            monkeypatch.setitem(main.__globals__, "load_forward_request", lambda *_: request)
+            monkeypatch.setitem(
+                main.__globals__,
+                "forward_scene_inputs",
+                lambda *_: (
+                    dict(request["scene"], material="Si", max_steps=400_000),
+                    [("Si", 0.05)],
+                ),
+            )
+            population = freeze_population(
+                scene="request",
+                arm="pyrite",
+                role=role,
+                namespace=f"test-{role}",
+                edges_keV=request["fine_edges_keV"],
+                exact=["yield"],
+                fine=["source_count"],
+                projections={"yield": dict(fine="source_count", bins=[0, 2])},
+                shards=[
+                    dict(id="a", batch="a", stream="a", start=0, count=2),
+                    dict(id="b", batch="b", stream="b", start=2, count=5),
+                ],
+            )
+            population_path = tmp_path / "population.json"
+            population_path.write_text(json.dumps(population))
+            mode_args += [
+                "--forward-request",
+                str(tmp_path / "request.json"),
+                "--population",
+                str(population_path),
+                "--population-shard",
+                "b",
+            ]
+            seed = pyrite_seed(population["namespace"], "b")
     else:
         mode_args = ["--capture-tracks", str(root)]
         mode_args += ["--capture-only"] if mode == "capture-only" else ["--estimator", "continuous"]
@@ -623,10 +686,7 @@ def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch,
         [
             str(harness),
             "si-300keV-100um",
-            "--histories",
-            "5",
-            "--seed",
-            "301",
+            *([] if population else ["--histories", "5", "--seed", "301"]),
             "--block",
             "2",
             "--score-rows",
@@ -637,8 +697,44 @@ def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch,
         ],
     )
     main()
-    assert {301, 1000301, 2000301} == set(seeds)
+    assert {seed, seed + 1_000_000, seed + 2_000_000} == set(seeds)
     result = json.loads(output.read_text())
+    if population:
+        from pyrite.perf._spectral_primary import finish_shard, reduce_block
+        from pyrite.perf._spectral_resources import warm_request_boundary
+
+        shard = json.loads(output.with_suffix(".primary.json").read_text())
+        direct = reduce_block(
+            population, "b", 2, exact={}, fine={"source_count": np.outer(np.arange(5), [1, 2])}
+        )
+        expected = finish_shard(population, "b", [direct])
+        assert shard["start"] == 2
+        assert shard["moments"]["n"] == 5
+        assert shard["moments"]["zeros"] == [1, 1, 1]
+        for key in ("mean", "m2", "m3", "m4", "scatter", "top"):
+            np.testing.assert_allclose(shard["moments"][key], expected["moments"][key], atol=1e-12)
+        assert result["purpose"] == role
+        if role == "profiling":
+            assert result["timing_boundary"] == warm_request_boundary("pyrite")
+        else:
+            assert "timing_boundary" not in result
+        assert result["primary_evidence"]["sha256"] == file_sha256(
+            output.with_suffix(".primary.json")
+        )
+        assert not output.with_suffix(".npz").exists()
+        argv = sys.argv.copy()
+        for option, value, message in (
+            ("--seed", str(seed + 1), "--seed differs"),
+            ("--histories", "6", "--histories differs"),
+            ("--warmup-histories", "6", "exceed the frozen shard"),
+            ("--purpose", "confirmation", "purpose differs"),
+            ("--population-shard", "missing", "unknown frozen shard"),
+        ):
+            monkeypatch.setattr(sys, "argv", [*argv, option, value])
+            with pytest.raises(SystemExit, match="2"):
+                main()
+            assert message in capsys.readouterr().err
+        return
     if forward:
         assert not root.exists()
         assert not cone_calls

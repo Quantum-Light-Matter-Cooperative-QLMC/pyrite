@@ -121,6 +121,7 @@ def repeat(name):
         population=json.loads((out / f"population-{name}.json").read_text()),
         n=rec["shard"]["histories"],
         elapsed_s=rec["timings_s"]["warm_request"],
+        timing_boundary=rec["timing_boundary"],
         peak_memory_bytes=rec["memory"]["peak_rss_kib"] * 1024,
         peak_device_bytes=0,
     )
@@ -139,13 +140,7 @@ spec = dict(
                            for n in ladder],
     ),
     timings=dict(geant4=dict(
-        timing_boundary=dict(
-            start="g4bench BeamOn after warm-up (worker barrier)",
-            stop="merged worker reduction complete",
-            synchronized=True,
-            included_phases=["transport", "scoring", "reduction"],
-            excluded_phases=["setup", "output", "warmup"],
-        ),
+        timing_boundary=runs[repeats[0]]["timing_boundary"],
         timing_repeats=[repeat(name) for name in repeats],
         saturation_n=onset,
         memory_margin=1.25,

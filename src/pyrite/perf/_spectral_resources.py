@@ -1,15 +1,45 @@
 """Resource and population forecasts for fixed spectral evidence."""
 
 import math
+import re
 
 from ._convergence_resources import _integer, _positive
 from ._spectral_equivalence import freeze_spectral_comparison, spectral_equivalence
-from ._spectral_primary import _open, _sealed, admit_populations, freeze_population
+from ._spectral_primary import (
+    _open,
+    _sealed,
+    admit_populations,
+    freeze_population,
+    population_outcome,
+)
 from .precision import spectral_precision
 
 PLAN_SCHEMA = "pyrite.spectral-precision-plan.v1"
 BASELINE_D = dict(integrated=0.02, spectrum=0.02, core=0.05)
 TIMING_PHASES = {"setup", "transport", "scoring", "reduction", "output", "warmup"}
+WARM_REQUEST_PHASES = {"transport", "scoring", "reduction"}
+WARM_REQUEST_KIND = "spectral-warm-request-v1"
+WARM_REQUEST_ENDPOINTS = {
+    "geant4": ("after warm-up BeamOn, before measured reseed", "worker tally merge complete"),
+    "pyrite": (
+        "after warm-up and audit, before first transport block",
+        "final CUDA synchronization",
+    ),
+}
+
+
+def warm_request_boundary(engine):
+    """Describe the adapter interval charged once per warm spectral shard."""
+    start, stop = WARM_REQUEST_ENDPOINTS[engine]
+    return dict(
+        kind=WARM_REQUEST_KIND,
+        engine=engine,
+        start=start,
+        stop=stop,
+        synchronized=True,
+        included_phases=sorted(WARM_REQUEST_PHASES),
+        excluded_phases=sorted(TIMING_PHASES - WARM_REQUEST_PHASES),
+    )
 
 
 def _timing_boundary(boundary):
@@ -21,12 +51,17 @@ def _timing_boundary(boundary):
         or boundary["synchronized"] is not True
         or included | excluded != TIMING_PHASES
         or included & excluded
-        or not {"transport", "scoring", "reduction"} <= included
+        or not WARM_REQUEST_PHASES <= included
     ):
         raise ValueError(
             "timing boundary must define synchronized elapsed work and excluded phases"
         )
-    return dict(boundary, included_phases=sorted(included), excluded_phases=sorted(excluded))
+    normalized = dict(boundary, included_phases=sorted(included), excluded_phases=sorted(excluded))
+    if boundary.get("kind") == WARM_REQUEST_KIND:
+        engine = boundary.get("engine")
+        if engine not in WARM_REQUEST_ENDPOINTS or normalized != warm_request_boundary(engine):
+            raise ValueError("warm request boundary does not match the adapter's measured interval")
+    return normalized
 
 
 def _validate_profiling_repeats(repeats, pilot):
@@ -42,14 +77,39 @@ def _validate_profiling_repeats(repeats, pilot):
             raise ValueError("timing repeat must bind a separate, matching profiling population")
 
 
+def _profiling_runtime_digest(repeats):
+    digests = [run.get("runtime_sha256") for run in repeats]
+    if all(digest is None for digest in digests):
+        return None
+    if (
+        any(
+            not isinstance(digest, str) or not re.fullmatch(r"[0-9a-f]{64}", digest)
+            for digest in digests
+        )
+        or len(set(digests)) != 1
+    ):
+        raise ValueError(
+            "profiling repeats changed adapter runtime configuration or lack its digest"
+        )
+    return digests[0]
+
+
 def _timing(config, pilot):
-    """Conservative rate across all declared saturated timing repeats."""
+    """Keep measured rates and admit a forecast only at established saturation."""
     boundary = _timing_boundary(config["timing_boundary"])
+    if (
+        boundary.get("kind") == WARM_REQUEST_KIND
+        and pilot["arm"] in WARM_REQUEST_ENDPOINTS
+        and boundary["engine"] != pilot["arm"]
+    ):
+        raise ValueError("warm request boundary belongs to a different adapter")
     repeats = config["timing_repeats"]
     _validate_profiling_repeats(repeats, pilot)
     if not all(isinstance(config[key], str) and config[key] for key in ("hardware", "runtime")):
         raise ValueError("timing needs hardware and runtime identities")
-    saturation = _integer(config["saturation_n"], "measured saturation onset")
+    saturation = config["saturation_n"]
+    if saturation is not None:
+        _integer(saturation, "measured saturation onset")
     if any(run["status"] != "ok" for run in repeats):
         return dict(
             status="unqualified",
@@ -57,31 +117,45 @@ def _timing(config, pilot):
             timing_repeats=repeats,
             timing_boundary=boundary,
         )
-    rates, peaks, device_peaks = [], [], []
+    rates, peaks, device_peaks, capacities = [], [], [], []
     for run in repeats:
+        if boundary.get("kind") == WARM_REQUEST_KIND and (
+            not run.get("timing_boundary") or _timing_boundary(run["timing_boundary"]) != boundary
+        ):
+            raise ValueError("profiling repeat changed the adapter timing boundary")
         n = _integer(run["n"], "timing count")
         seconds = _positive(run["elapsed_s"], "measured elapsed")
-        if n < saturation:
-            raise ValueError("throughput repeat below the measured saturation count")
+        counts = [shard["count"] for shard in run["population"]["shards"]]
+        if saturation is not None and min(counts) < saturation:
+            raise ValueError("profiling shard below the measured saturation count")
+        capacities.append(max(counts))
         rates.append(seconds / n)
         peaks.append(_integer(run["peak_memory_bytes"], "peak memory"))
         device_peaks.append(_integer(run["peak_device_bytes"], "device memory", zero=True))
     margin = _positive(config["memory_margin"], "memory margin")
     if margin < 1:
         raise ValueError("memory margin must be at least one")
-    return dict(
-        status="ok",
+    timing = dict(
         timing_boundary=boundary,
         timing_repeats=repeats,
-        seconds_per_primary=max(rates),
         rates_s_per_primary=rates,
         saturation_n=saturation,
-        capacity=min(run["n"] for run in repeats),
         host_bytes=math.ceil(max(peaks) * margin),
         device_bytes=math.ceil(max(device_peaks) * margin),
         hardware=config["hardware"],
         runtime=config["runtime"],
     )
+    digest = _profiling_runtime_digest(repeats)
+    if digest is not None:
+        timing["runtime_sha256"] = digest
+    if saturation is None:
+        return dict(
+            timing,
+            status="unqualified",
+            reason="profiling did not establish a saturation count",
+            max_observed_shard_n=max(capacities),
+        )
+    return dict(timing, status="ok", seconds_per_primary=max(rates), capacity=min(capacities))
 
 
 def _scenario(n, timing, limits, repeats, batches):
@@ -106,10 +180,17 @@ def _arm_plan(pilot, core, options, config):
     targets = options["targets"]
     fixed_n = options["fixed_n"]
     precision = spectral_precision(pilot, core, targets, pilot_alpha=options["alpha"])
-    timing = _timing(config, pilot["population"])
+    timing = (
+        _timing(config, pilot["population"])
+        if config is not None
+        else dict(status="missing", reason="timing evidence unavailable")
+    )
     scenarios = {}
     if timing["status"] != "ok":
-        scenarios = {key: timing.copy() for key in ("fixed_n", "fixed_budget", "equal_precision")}
+        scenarios = {
+            key: dict(status=timing["status"], reason=timing["reason"])
+            for key in ("fixed_n", "fixed_budget", "equal_precision")
+        }
         return dict(precision=precision, timing=timing, scenarios=scenarios)
     per_batch = min(
         timing["capacity"],
@@ -175,11 +256,11 @@ def _relative_rates(arms):
         return {}
     a, b = arms.values()
     ta, tb = a["timing"], b["timing"]
-    if (
-        ta["status"] != "ok"
-        or tb["status"] != "ok"
-        or ta["timing_boundary"] != tb["timing_boundary"]
-    ):
+    if ta["status"] != "ok" or tb["status"] != "ok":
+        return dict(status="unqualified", reason="both arms need qualified timing evidence")
+    left, right = ta["timing_boundary"], tb["timing_boundary"]
+    shared_warm_request = left.get("kind") == right.get("kind") == WARM_REQUEST_KIND
+    if left != right and not shared_warm_request:
         return dict(status="unqualified", reason="incomparable timing boundaries")
     rate_ratio = tb["seconds_per_primary"] / ta["seconds_per_primary"]
     pa, pb = a["precision"]["metrics"], b["precision"]["metrics"]
@@ -220,18 +301,7 @@ def plan_spectral_resources(pilots, core, options, timings, comparisons=()):
         arm = pilot["population"]["arm"]
         if arm in arms:
             raise ValueError("combine each arm's designated variance pilot before planning")
-        if arm not in timings:
-            arms[arm] = dict(
-                precision={"metrics": {}},
-                timing={"status": "missing"},
-                scenarios={
-                    key: dict(status="missing", reason="timing evidence unavailable")
-                    for key in ("fixed_n", "fixed_budget", "equal_precision")
-                },
-                confirmation={},
-            )
-            continue
-        row = _arm_plan(pilot, core, options, timings[arm])
+        row = _arm_plan(pilot, core, options, timings.get(arm))
         row["confirmation"] = _repeat_populations(pilot, row["scenarios"], options)
         arms[arm] = row
     confirmations = [
@@ -330,10 +400,34 @@ def analyze_spectral_confirmation(plan, submissions):
     )
     if set(admitted) - {pop["sha256"] for pop in populations}:
         raise ValueError("unplanned confirmation population")
+    for pop in populations:
+        key = pop["sha256"]
+        submission = admitted.get(key)
+        if submission is None or submission["evidence"]["status"] != "ok":
+            continue
+        timing = plan["arms"][pop["arm"]]["timing"]
+        reason = _held_out_admission(pop, submission, timing)
+        if reason is not None:
+            evidence = population_outcome(pop, "unqualified", reason)
+            admitted[key] = dict(submission, evidence=evidence)
     return dict(
         arms={arm: _held_out(row, admitted, plan) for arm, row in plan["arms"].items()},
         comparisons=_review_comparisons(plan["comparisons"], admitted),
     )
+
+
+def _held_out_admission(pop, submission, timing):
+    """Use the same timing admission for precision and spectral equivalence."""
+    expected = timing.get("runtime_sha256")
+    if expected is not None and submission.get("runtime_sha256") != expected:
+        return "held-out adapter runtime configuration changed"
+    evidence = submission["evidence"]
+    _open(evidence["population"])
+    if evidence["moments"]["n"] != sum(row["count"] for row in pop["shards"]):
+        raise ValueError("confirmation count differs from the frozen count")
+    if _timing_boundary(submission["timing_boundary"]) != timing["timing_boundary"]:
+        return "held-out timing boundary changed"
+    return None
 
 
 def _held_out(row, admitted, plan):
@@ -343,27 +437,17 @@ def _held_out(row, admitted, plan):
         repeats = []
         for pop in row["confirmation"].get(scenario, []):
             submission = admitted.get(pop["sha256"])
-            repeats.append(_assess_repeat(pop, submission, row["timing"], core, targets))
+            repeats.append(_assess_repeat(pop, submission, core, targets))
         result[scenario] = dict(forecast=forecast, repeats=repeats)
     return result
 
 
-def _assess_repeat(pop, submission, timing, core, targets):
+def _assess_repeat(pop, submission, core, targets):
     if submission is None:
         return dict(population=pop["sha256"], status="missing")
     evidence = submission["evidence"]
     if evidence["status"] != "ok":
         return dict(population=pop["sha256"], status=evidence["status"], reason=evidence["reason"])
-    _open(evidence["population"])
-    if evidence["moments"]["n"] != sum(row["count"] for row in pop["shards"]):
-        raise ValueError("confirmation count differs from the frozen count")
-    boundary = _timing_boundary(submission["timing_boundary"])
-    if boundary != timing["timing_boundary"]:
-        return dict(
-            population=pop["sha256"],
-            status="unqualified",
-            reason="held-out timing boundary changed",
-        )
     elapsed = _positive(submission["elapsed_s"], "held-out seconds")
     result = spectral_precision(evidence, core, targets, elapsed_s=elapsed)
     yield_rse = result["metrics"].get("integrated", {}).get("rse")

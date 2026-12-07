@@ -29,6 +29,7 @@ for a tail slope.
 """
 
 import argparse
+import hashlib
 import json
 import math
 import statistics
@@ -217,6 +218,123 @@ def spectral_plan(specification, evidence):
     )
 
 
+def _adapter_shard(path, population, planned):
+    from pyrite.perf._spectral_primary import geant4_seed, pyrite_seed
+
+    run = json.loads(path.read_text())
+    binding = run["primary_evidence"]
+    shard_id = binding["shard"]
+    shard = planned.get(shard_id)
+    if (
+        shard is None
+        or binding["population_sha256"] != population["sha256"]
+        or binding["namespace"] != population["namespace"]
+        or run["purpose"] != population["role"]
+    ):
+        raise ValueError(f"{path}: adapter record does not match the frozen population")
+    artifact = Path(binding["path"])
+    if artifact.name != str(artifact):
+        raise ValueError(f"{path}: primary evidence must be a sibling file")
+    payload = path.with_name(artifact.name).read_bytes()
+    if hashlib.sha256(payload).hexdigest() != binding["sha256"]:
+        raise ValueError(f"{path}: primary evidence file digest differs")
+    evidence = json.loads(payload)
+    if evidence["shard"] != shard_id:
+        raise ValueError(f"{path}: primary evidence has a different shard ID")
+    key = population["namespace"], shard["stream"]
+    if run["schema"] == "pyrite.geant4-performance.spectral-shard.v1":
+        recorded = run["shard"]
+        actual = (
+            run["request_sha256"],
+            recorded["first_primary"],
+            recorded["histories"],
+            recorded["seed"],
+        )
+        expected = (population["scene"], shard["start"], shard["count"], geant4_seed(*key))
+        engine = "geant4"
+    elif (
+        run["schema"] == "pyrite.geant4-performance.forward-sample.v1"
+        and run["engine"] == "pyrite-cuda"
+    ):
+        actual = (run["forward_request"]["request_sha256"], run["histories"], run["seed"])
+        expected = (population["scene"], shard["count"], pyrite_seed(*key))
+        engine = "pyrite"
+    else:
+        raise ValueError(f"{path}: unsupported spectral adapter record")
+    arm = population["arm"]
+    if actual != expected or (arm in ("geant4", "pyrite") and arm != engine):
+        raise ValueError(f"{path}: adapter scene, arm, range, count or seed differs")
+    return engine, run, evidence
+
+
+def _warm_shard(run, engine):
+    from pyrite._util.hashing import canonical_json_digest
+    from pyrite.perf._convergence_resources import _integer, _positive
+    from pyrite.perf._spectral_resources import warm_request_boundary
+
+    boundary = warm_request_boundary(engine)
+    if run.get("timing_boundary") != boundary or not run["warmup_histories"]:
+        raise ValueError("adapter record has no eligible warm shard interval")
+    elapsed = _positive(run["timings_s"]["warm_request"], "warm shard seconds")
+    if engine == "geant4":
+        identity = [run[key] for key in ("executable_sha256", "threads", "source_cotally")]
+        host_kib = run["memory"]["peak_rss_kib"]
+        device = 0
+    else:
+        identity = [
+            run[key]
+            for key in ("device", "controls", "table_audit", "forward_pool", "cone_scoring")
+        ]
+        identity.extend(run.get(key) for key in ("block", "block_rows", "tables", "environment"))
+        host_kib = run["peak_rss_kib"]
+        device = _integer(run["vram_telemetry"]["peak_device_used_bytes"], "CUDA peak bytes")
+    return (
+        elapsed,
+        _integer(host_kib, "peak RSS KiB") * 1024,
+        device,
+        canonical_json_digest([engine, identity]),
+    )
+
+
+def assemble_spectral_population(population_path, paths):
+    """Admit the adapter records and assemble evidence for the population's role."""
+    from pyrite.perf._spectral_primary import _open, admit_populations, merge_population
+    from pyrite.perf._spectral_resources import warm_request_boundary
+
+    population = json.loads(population_path.read_text())
+    _open(population)
+    planned = {shard["id"]: shard for shard in population["shards"]}
+    records = [_adapter_shard(path, population, planned) for path in paths]
+    engines, runs, shards = zip(*records, strict=True)
+    engine = engines[0]
+    if len(set(engines)) != 1:
+        raise ValueError("spectral population has mixed adapters")
+    admit_populations(population, engine=engine)
+    evidence = merge_population(population, shards)
+    role = population["role"]
+    if role not in ("profiling", "confirmation"):
+        return evidence
+    elapsed, rss, device, digests = zip(*(_warm_shard(run, engine) for run in runs), strict=True)
+    if len(set(digests)) != 1:
+        raise ValueError("warm shards changed adapter runtime configuration")
+    timing = dict(
+        elapsed_s=math.fsum(elapsed),
+        timing_boundary=warm_request_boundary(engine),
+        runtime_sha256=digests[0],
+        peak_memory_bytes=max(rss),
+        peak_device_bytes=max(device),
+    )
+    if role == "confirmation":
+        return dict(evidence=evidence, **timing)
+    return dict(
+        id=population["sha256"],
+        status="ok",
+        population=population,
+        n=evidence["moments"]["n"],
+        **timing,
+    )
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("evidence", nargs="+", type=Path)
@@ -235,14 +353,27 @@ def main():
         "--tail-histories", type=int, default=0, help="continuous-arm tail run size (0: none)"
     )
     parser.add_argument("--protocol-version", type=int, default=2)
-    parser.add_argument("--spectral", type=Path, help="forward spectral planning specification")
+    spectral = parser.add_mutually_exclusive_group()
+    spectral.add_argument("--spectral", type=Path, help="forward spectral planning specification")
+    spectral.add_argument(
+        "--assemble-spectral",
+        type=Path,
+        metavar="POPULATION",
+        help="admit adapter JSON shard records for one frozen spectral population",
+    )
     parser.add_argument("--output", type=Path)
     args = parser.parse_args()
-    if args.spectral:
-        result = spectral_plan(
-            json.loads(args.spectral.read_text()),
-            [json.loads(path.read_text()) for path in args.evidence],
-        )
+    if args.spectral or args.assemble_spectral:
+        try:
+            if args.assemble_spectral:
+                result = assemble_spectral_population(args.assemble_spectral, args.evidence)
+            else:
+                result = spectral_plan(
+                    json.loads(args.spectral.read_text()),
+                    [json.loads(path.read_text()) for path in args.evidence],
+                )
+        except (KeyError, OSError, TypeError, ValueError) as error:
+            parser.error(str(error))
         output = json.dumps(result, indent=1, allow_nan=False) + "\n"
         if args.output:
             args.output.write_text(output)
