@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from pyrite.campaign.sweep import BeamSpec, Sweep, build_cases
+from pyrite.detectors import EnergyBins
 from pyrite.execution import CaseArtifactStore, DaskConfig, RetryPolicy
 from pyrite.execution.dask import single_native_thread
 from pyrite.execution.dask_shards import ShardedDaskExecutor
@@ -29,9 +30,11 @@ from tests.helpers.backend import ON_DEVICE
 KEY = "c" * 64
 
 
-def _case():
+def _case(*, material="hopg", n_families=None, energy_bins=None):
     sweep = Sweep(
-        material="hopg",
+        material=material,
+        n_families=n_families,
+        energy_bins=EnergyBins() if energy_bins is None else energy_bins,
         thickness_ang=1e4,
         beam=BeamSpec(energy_keV=30.0, energy_spread_frac=1e-3, bunch_length_fs=5.0),
         tilt_deg=30.0,
@@ -125,7 +128,15 @@ def _ferrite_rng_shard(case, span, site):
 )
 def test_installed_ferrite_rng_replays_across_dask_history_workers(client, monkeypatch):
     site = Path(os.environ["PYRITE_TEST_FERRITE_DASK_SITE"]).resolve()
-    case = _case()
+    # Use released free-atom tables and bound scoring independently of the
+    # material's automatic reflection and grid selection.
+    case = _case(
+        material="mos2",
+        n_families=2,
+        energy_bins=EnergyBins(
+            cxr=np.linspace(500.0, 8000.0, 96), brem=np.linspace(500.0, 30000.0, 64)
+        ),
+    )
     ranges = shard_ranges(case, 6)
     workers = sorted(client.scheduler_info()["workers"])
 

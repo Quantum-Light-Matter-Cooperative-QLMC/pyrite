@@ -1,13 +1,13 @@
 //! NumPy bindings for the peak-finding paths used by result metrics.
 //! Ported from Ferrite commit 061da137324ce077e2d108e1075ac501777c3e58.
 
+use ferrite_core::peaks::{self, Warnings};
 use numpy::{IntoPyArray, PyArray1, PyReadonlyArray1};
 use pyo3::exceptions::PyValueError;
 use pyo3::prelude::*;
 use pyo3::types::PyDict;
 
 use crate::arrays::contiguous;
-use crate::peak_kernel::{self as peaks, Warnings};
 
 fn copy_spectrum(spec: PyReadonlyArray1<'_, f64>) -> PyResult<Vec<f64>> {
     // Snapshot under the GIL so detached work cannot race a Python writer.

@@ -3,6 +3,7 @@
 import math
 import os
 import warnings
+from dataclasses import replace
 from types import SimpleNamespace
 
 import numpy as np
@@ -10,11 +11,12 @@ import pytest
 
 from pyrite._cone_splitting import ConeSplitLowGainWarning, ConeSplitting
 from pyrite._native_cpu import load_native_cpu
+from pyrite.campaign.sweep import BeamSpec, Sweep, build_cases
+from pyrite.detectors import EnergyBins
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.transport import cone_split, scattering
 from pyrite.montecarlo.transport.kinematics import _stream_uniform_scalar
 from pyrite.montecarlo.transport.stopping import _MC2_KEV
-from tests.montecarlo.runner.test_cone_split_option import _split
 
 
 @pytest.fixture(scope="module")
@@ -313,7 +315,23 @@ def test_native_loader_is_opt_in(monkeypatch):
 @pytest.mark.slow
 def test_runner_replays_copy_records_through_native_host_path(native, monkeypatch):
     policy = ConeSplitting(cone_factor=1.0, min_energy_fraction=0.0, target_weight=0.05)
-    case = {**_split(policy), "Ne": 24, "Ne_brem": 24}
+    # A compound uses released free-atom ELSEPA tables. Elementary-crystal
+    # muffin-tin keys include lattice-derived floats that vary across platforms.
+    case = build_cases(
+        Sweep(
+            material="mos2",
+            thickness_ang=1e4,
+            beam=BeamSpec(energy_keV=30.0),
+            tilt_deg=30.0,
+            n_electrons=24,
+            n_electrons_brem=24,
+            n_families=2,
+            energy_bins=EnergyBins(
+                cxr=np.arange(500.0, 8000.0, 100.0), brem=np.arange(500.0, 30000.0, 500.0)
+            ),
+        )
+    )[0]
+    case = replace(case, cone_split=policy.to_dict())
     monkeypatch.delenv("PYRITE_FERRITE_CONE_SPLIT", raising=False)
     with warnings.catch_warnings():
         warnings.simplefilter("ignore", ConeSplitLowGainWarning)
