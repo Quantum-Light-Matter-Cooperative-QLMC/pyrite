@@ -183,6 +183,14 @@ def henke_dispersion(element, E_eV, on_out_of_range="nan"):
     for API compatibility with the old Henke/CXRO implementation).
 
     """
+    return _henke_dispersion(element, E_eV, on_out_of_range)
+
+
+def _reflection_henke_dispersion(element, E_eV, xp):
+    return _henke_dispersion(element, E_eV, "nan", reflection=xp is np)
+
+
+def _henke_dispersion(element, E_eV, on_out_of_range, *, reflection=False):
     import xraydb
 
     if element not in Z_TABLE:
@@ -220,8 +228,14 @@ def henke_dispersion(element, E_eV, on_out_of_range="nan"):
     fpp = np.full(Eflat.shape, np.nan)
     if in_range.any():
         Ein = Eflat[in_range]
-        fp[in_range] = np.asarray(xraydb.f1_chantler(element, Ein), dtype=float)
-        fpp[in_range] = np.asarray(xraydb.f2_chantler(element, Ein), dtype=float)
+        pair = None
+        if reflection:
+            from ._ferrite_chantler import reflection_dispersion
+
+            pair = reflection_dispersion(element, Ein)
+        if pair is None:
+            pair = xraydb.f1_chantler(element, Ein), xraydb.f2_chantler(element, Ein)
+        fp[in_range], fpp[in_range] = pair
     out_fp, out_fpp = fp.reshape(shape), fpp.reshape(shape)
 
     if on_out_of_range != "raise":
