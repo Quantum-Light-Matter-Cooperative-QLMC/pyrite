@@ -293,7 +293,9 @@ def run(args):
     if xp.get_default_memory_pool().used_bytes():
         raise RuntimeError("start scoring in a fresh process with an empty CuPy pool")
     record = {
-        "revision": current_revision(),
+        # The pinned launcher verifies and exports its manifest revision.
+        # Git discovery from a deployment can see the enclosing checkout.
+        "revision": os.environ.get("CODE_SHA") or current_revision(),
         "artifact_sha256": file_sha256(args.artifact),
         "backend": "rocm" if xp.cuda.runtime.is_hip else "cuda",
         "cupy": xp.__version__,
