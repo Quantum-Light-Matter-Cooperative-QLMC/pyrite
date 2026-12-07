@@ -8,7 +8,6 @@ set -euo pipefail
 : "${G4_PREFIX:?set the pinned Geant4 installation}" "${OUTPUT:?set a new output directory}"
 export G4LEDATA="$G4_PREFIX/share/Geant4/data/EMLOW8.8"
 export G4ENSDFSTATEDATA="$G4_PREFIX/share/Geant4/data/ENSDFSTATE3.0"
-export LD_LIBRARY_PATH="$G4_PREFIX/lib"
 mkdir "$OUTPUT"
 cmake -S checks/fixed_w_brem -B "$OUTPUT/build" -DCMAKE_BUILD_TYPE=Release \
   -DCMAKE_PREFIX_PATH="$G4_PREFIX" -DGeant4_DIR="$G4_PREFIX/lib/cmake/Geant4" \
@@ -22,8 +21,9 @@ printf 'source_revision=%s\nslurm_job=%s\n' "$CODE_SHA" "$SLURM_JOB_ID" > "$OUTP
 ) >> "$OUTPUT/run.log"
 (
   cd "$G4_PREFIX"
-  sha256sum lib/libG4processes.so lib/libG4materials.so
+  sha256sum lib/libG4processes_core.so lib/libG4materials.so lib/libG4global.so
 ) >> "$OUTPUT/run.log"
+export LD_LIBRARY_PATH="$G4_PREFIX/lib"
 # Trace one call per state to discover the actual data files opened by the probe.
 strace -qq -e trace=openat -o "$OUTPUT/opens.log" "$probe" 1 > "$OUTPUT/smoke.csv"
 sed -n 's/^.*openat(.*"\([^"]*\)".*) *= *[0-9][0-9]*$/\1/p' "$OUTPUT/opens.log" \
