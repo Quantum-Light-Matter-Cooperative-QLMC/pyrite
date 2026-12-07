@@ -19,7 +19,7 @@ import importlib
 import json
 import os
 import runpy
-from contextlib import ExitStack, nullcontext
+from contextlib import ExitStack, contextmanager, nullcontext
 from dataclasses import fields, replace
 from pathlib import Path
 from time import perf_counter
@@ -175,15 +175,56 @@ def instrument(cp, trace, stack):
     return payload
 
 
+@contextmanager
+def oom_after_first_block(cp, pool_limit):
+    """Cause one allocator OOM after one committed block and one fused tile."""
+    from pyrite.montecarlo.runner import electron_blocks
+    from pyrite.montecarlo.spectrum import _brem_fp64_fused
+
+    pool = cp.get_default_memory_pool()
+    original_blocks = electron_blocks.iter_electron_blocks
+    original_launch = _brem_fp64_fused._launch_tile
+    audit = {"block_counts": [], "block_index": 0, "request_bytes": None}
+
+    def blocks(segments, count):
+        audit["block_counts"].append(count)
+        for index, block in enumerate(original_blocks(segments, count), start=1):
+            audit["block_index"] = index
+            yield block
+
+    def launch(*args, **kwargs):
+        original_launch(*args, **kwargs)
+        if audit["block_index"] == 2 and audit["request_bytes"] is None:
+            # Free cached blocks so the request needs a reservation, while
+            # leaving every live allocation from the completed tile intact.
+            pool.free_all_blocks()
+            request = pool.total_bytes() - pool.used_bytes() + (1 << 20)
+            audit["request_bytes"] = int(request)
+            with pool_limit(cp, pool.used_bytes() + 512):
+                cp.empty(request, dtype=cp.uint8)
+            raise RuntimeError("expected the deliberately capped request to fail")
+
+    with (
+        patch.object(electron_blocks, "electron_block_count", return_value=2),
+        patch.object(electron_blocks, "iter_electron_blocks", blocks),
+        patch.object(_brem_fp64_fused, "_launch_tile", launch),
+    ):
+        yield audit
+
+
 def audit_scalars(audit):
-    return {k: v for k, v in audit.items() if isinstance(v, (int, str, float, bool, type(None)))}
+    return {
+        k: dict(v) if isinstance(v, dict) else v
+        for k, v in audit.items()
+        if isinstance(v, (dict, int, str, float, bool, type(None)))
+    }
 
 
 def measure(args, score, record, cp):
     device = cp.cuda.Device()
     pool = cp.get_default_memory_pool()
     helper = runpy.run_path(str(HERE / "characteristic_device_memory_1455.py"))
-    for _ in range(0 if args.pool_limit_mib else args.reps):
+    for _ in range(0 if args.pool_limit_mib or args.oom_after_first_block else args.reps):
         with ExitStack() as stack:
             audit = scope(args, stack)
             start = perf_counter()
@@ -210,12 +251,27 @@ def measure(args, score, record, cp):
             if limit:
                 stack.enter_context(pool_cap(cp, limit << 20))
             memory["table_payload"] = instrument(cp, trace, stack)
+            if args.band:
+                from pyrite.montecarlo.spectrum._brem_band_batch import (
+                    DEFAULT_BAND_ROWS,
+                    band_batch_override,
+                )
+
+                record["band_launch_samples"] = stack.enter_context(
+                    band_batch_override(DEFAULT_BAND_ROWS, pool_bytes=pool.used_bytes)
+                )
+            if args.oom_after_first_block:
+                record["injected_oom"] = stack.enter_context(oom_after_first_block(cp, pool_cap))
             with trace.span("scoring"):
                 start = perf_counter()
                 values = score(trace.span)
                 device.synchronize()
                 record["traced_seconds"] = perf_counter() - start
         record["dispatch"] = audit_scalars(audit)
+        if args.oom_after_first_block:
+            probe = record["injected_oom"]
+            if probe["block_counts"] != [2, 4] or len(trace.failures) != 1:
+                raise RuntimeError("the allocator OOM did not restart the reduction at four blocks")
         if args.route == "fused" and not audit["launches"]:
             raise RuntimeError("forced fused route never launched")
     finally:
@@ -252,6 +308,8 @@ def run(args):
         record["status"] = "complete"
     except Exception as error:
         record["error"] = repr(error)
+        if hasattr(error, "_pyrite_recovery"):
+            record["recovery"] = error._pyrite_recovery
         raise
     finally:
         args.output.write_text(json.dumps(record, indent=2, allow_nan=False) + "\n")
@@ -281,6 +339,7 @@ def main():
     scorer.add_argument("--pool-limit-mib", type=int)
     scorer.add_argument("--reps", type=int, default=3)
     scorer.add_argument("--retry-spectrum", action="store_true")
+    scorer.add_argument("--oom-after-first-block", action="store_true")
     scorer.set_defaults(action=run)
     args = parser.parse_args()
     for name in (
@@ -297,6 +356,10 @@ def main():
             parser.error(f"invalid {name}: {value}")
     if getattr(args, "retry_spectrum", False) and (args.stream_rows or args.nodes or args.band):
         parser.error("--retry-spectrum requires a retained full-grid spectrum")
+    if getattr(args, "oom_after_first_block", False) and (
+        args.route != "fused" or args.retry_spectrum or args.stream_rows or args.pool_limit_mib
+    ):
+        parser.error("--oom-after-first-block requires retained fused continuum scoring")
     args.action(args)
 
 
