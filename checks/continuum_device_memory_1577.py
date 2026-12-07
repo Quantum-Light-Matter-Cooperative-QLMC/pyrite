@@ -64,8 +64,11 @@ def replay(args):
 
     artifact = read_trajectory_artifact(args.artifact, load_transport=not args.stream_rows)
     case, inputs = _checked_case_and_inputs(artifact, None)
-    if case["bremsstrahlung_model"] != "bremslib" or case.get("reflection_selection") is not None:
-        raise ValueError("requires a frozen BremsLib case with static reflections")
+    if case["bremsstrahlung_model"] != "bremslib":
+        raise ValueError("requires a frozen BremsLib case")
+    # Replay the same rows with the production no-CXR emission option, which
+    # also disables subtraction of the reflection-dependent lattice share.
+    case = dict(case, cxr_source="none", reflection_selection=None)
     grid = np.asarray(inputs["E_brem"])[: args.nodes]
     weights = band_weights(grid, grid[0], grid[-1]) if args.band else None
     ne = int(inputs["Ne_brem"])
@@ -110,6 +113,7 @@ def retry_replay(args):
 
     artifact = read_trajectory_artifact(args.artifact)
     case, inputs = _checked_case_and_inputs(artifact, None)
+    case = dict(case, cxr_source="none", reflection_selection=None)
 
     def score(span):
         with span("spectrum_retry"):
@@ -296,6 +300,7 @@ def run(args):
         "cupy": xp.__version__,
         "settings": {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
         "workload": metadata,
+        "cxr_source": "none",
         "untraced_seconds": [],
         "status": "failed",
     }
