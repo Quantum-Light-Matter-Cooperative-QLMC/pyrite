@@ -3,6 +3,7 @@
 import hashlib
 import json
 import sys
+from pathlib import Path
 from types import SimpleNamespace
 
 import pytest
@@ -70,6 +71,7 @@ def test_bundle_preserves_native_cache(tmp_path, monkeypatch, case, hip):
         ("off", None),
         ("ordinary", None),
         ("wrong-prefix", None),
+        ("relocated", None),
         ("missing", None),
     ],
 )
@@ -93,7 +95,8 @@ def test_managed_bundle_default(tmp_path, monkeypatch, mode, expected):
     if mode != "ordinary":
         managed = tmp_path / "other" if mode == "wrong-prefix" else prefix
         monkeypatch.setenv(bundle.PACK_PREFIX_ENV, str(managed))
-    check_dir = prefix / "gpu-kernel-bundles" / bundle.canonical_json_digest(identity)
+    key = {"stack": identity, "dependency_prefix": str(Path(sys.base_prefix).resolve())}
+    check_dir = prefix / "gpu-kernel-bundles" / bundle.canonical_json_digest(key)
 
     def populate(directory, payload):
         directory.mkdir(parents=True)
@@ -104,6 +107,8 @@ def test_managed_bundle_default(tmp_path, monkeypatch, mode, expected):
 
     if mode != "missing":
         populate(check_dir, b"managed")
+    if mode == "relocated":
+        monkeypatch.setattr(sys, "base_prefix", str(tmp_path / "relocated"))
     if mode == "explicit":
         explicit = tmp_path / "explicit"
         populate(explicit, b"explicit")

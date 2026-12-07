@@ -43,13 +43,16 @@ if [[ ${4:-} == managed ]]; then
     fi
     cuda_primaries=${PYRITE_BUNDLE_BENCH_PRIMARIES:-64}
     managed_sample() {
-        local arm=$1 local_cache=$2 bundle=${3:-}
+        local arm=$1 local_cache=$2 bundle=${3:-} label=${4:-1}
+        local fp64_mode=${5:-fp64} mode=${6:-band}
         CUPY_CACHE_DIR="$out/$local_cache" PYRITE_GPU_KERNEL_BUNDLE="$bundle" \
-            "${runner[@]}" sample "$arm" "$out/1-$arm" \
-            --bundle-matrix --primaries "$cuda_primaries" "${case_flags[@]}"
+            PYRITE_BREM_FP64_FUSED="$fp64_mode" "${runner[@]}" sample "$arm" "$out/$label-$arm" \
+            --bundle-matrix --primaries "$cuda_primaries" --mode "$mode" "${case_flags[@]}"
     }
     # Build from kernels exercised at this deployment's final dependency prefix.
-    PYRITE_GPU_KERNEL_BUNDLE_REPORT="$out/provision-status" managed_sample capture cache-seed off
+    PYRITE_GPU_KERNEL_BUNDLE_REPORT="$out/provision-status" managed_sample capture cache-seed off seed-fp64
+    PYRITE_GPU_KERNEL_BUNDLE_REPORT="$out/provision-status" managed_sample capture cache-seed off seed-spectrum auto spectrum
+    PYRITE_GPU_KERNEL_BUNDLE_REPORT="$out/provision-status" managed_sample capture cache-seed off seed-band auto
     path=$("${runner[@]}" build-bundle "$out/cache-seed")
     ln -s "$path" "$out/bundle"
     managed_sample bundle cache-bundle

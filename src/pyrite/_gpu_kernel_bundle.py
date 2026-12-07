@@ -94,7 +94,12 @@ def managed_bundle_path(identity):
     if prefix:
         root = Path(prefix).resolve()
         if (root / "env").resolve() == Path(sys.prefix).resolve():
-            return root / "gpu-kernel-bundles" / canonical_json_digest(identity)
+            key = {
+                "stack": identity,
+                # CuPy's native keys may carry absolute compiler include paths.
+                "dependency_prefix": str(Path(sys.base_prefix).resolve()),
+            }
+            return root / "gpu-kernel-bundles" / canonical_json_digest(key)
     return None
 
 
