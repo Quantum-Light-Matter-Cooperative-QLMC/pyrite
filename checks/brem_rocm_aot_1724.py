@@ -6,6 +6,7 @@ Reuse the cold JIT cache for the warm sample. See the job wrapper for the matrix
 """
 
 import argparse
+import ctypes
 import gzip
 import json
 import os
@@ -22,9 +23,35 @@ import numpy as np
 HERE = Path(__file__).resolve().parent
 
 
+def compile_code_object(source, flags):
+    from cupy_backends.cuda.libs import nvrtc
+
+    # CuPy 14.2 wraps HIPRTC's binary result as PTX and strips its final
+    # byte. Read the native bytes for a complete on-disk ELF code object.
+    hiprtc = ctypes.CDLL(str(Path(os.environ["ROCM_HOME"]) / "lib/libhiprtc.so"))
+    get_size = hiprtc.hiprtcGetCodeSize
+    get_size.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_size_t))
+    get_code = hiprtc.hiprtcGetCode
+    get_code.argtypes = (ctypes.c_void_p, ctypes.POINTER(ctypes.c_char))
+    program = nvrtc.createProgram(source, "bremslib-fp64.hip", (), ())
+    try:
+        try:
+            nvrtc.compileProgram(program, flags)
+        except nvrtc.NVRTCError as error:
+            raise RuntimeError(nvrtc.getProgramLog(program)) from error
+        size = ctypes.c_size_t()
+        if status := get_size(program, ctypes.byref(size)):
+            raise RuntimeError(f"hiprtcGetCodeSize failed with status {status}")
+        output = ctypes.create_string_buffer(size.value)
+        if status := get_code(program, output):
+            raise RuntimeError(f"hiprtcGetCode failed with status {status}")
+        return output.raw
+    finally:
+        nvrtc.destroyProgram(program)
+
+
 def build(output):
     import cupy as cp
-    from cupy.cuda import compiler
     from cupy_backends.cuda.libs import nvrtc
 
     from pyrite._util.hashing import file_sha256
@@ -40,7 +67,7 @@ def build(output):
     # includes; HIPRTC provides its built-in headers. Pin the target and
     # program name explicitly for an independent, reproducible build.
     flags = (*aot.VARIANT_FLAGS, *aot.MATH_FLAGS, "--std=c++17", f"--gpu-architecture={arch}")
-    binary, _ = compiler.compile_using_nvrtc(_SOURCE, options=flags, cache_in_memory=True)
+    binary = compile_code_object(_SOURCE, flags)
     manifest = aot.artifact_identity(_SOURCE, arch, runtime.runtimeGetVersion(), cp.__version__)
     manifest.update(compiler="HIPRTC", compiler_version=list(nvrtc.getVersion()), build_flags=flags)
     output = output.absolute()
