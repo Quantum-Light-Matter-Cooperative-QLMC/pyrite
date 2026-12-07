@@ -20,7 +20,10 @@ _UV_ONLY = re.compile(r"--(extra|group|reinstall-package|no-cache)\b")
 _PIXI_SYNC = re.compile(r"\bpixi\s+(install|reinstall)\b|\bpyrite_gpu_sync\b")
 _HARD_CODED_GPU_ENV = re.compile(r"(-e|--environment)[ =](amd|nvidia)\b")
 _AMD_ENV = re.compile(r"(-e|--environment)[ =]amd\b")
-_AMD_PINNED = re.compile(r"^#SBATCH\s+(-p\s*|--partition=)gpu-amd\b", re.MULTILINE)
+_AMD_PINNED = re.compile(
+    r"^#SBATCH[ \t]+(?:-p[ \t]*|--partition=)gpu-rocm(?:-dev)?(?=[ \t]|$)",
+    re.MULTILINE,
+)
 
 
 def _wrappers() -> list[Path]:
@@ -98,4 +101,4 @@ def test_amd_environment_only_in_amd_pinned_wrappers(path: Path) -> None:
     bad = [
         f"{number}: {line.strip()}" for number, line in _code_lines(path) if _AMD_ENV.search(line)
     ]
-    assert not bad, "-e amd in a wrapper not pinned to gpu-amd:\n" + "\n".join(bad)
+    assert not bad, "-e amd in a wrapper not pinned to a ROCm partition:\n" + "\n".join(bad)

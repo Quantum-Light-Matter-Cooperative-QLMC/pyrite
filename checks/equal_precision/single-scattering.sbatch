@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=precision510SS
 #SBATCH --partition=cpu
-#SBATCH --nodelist=DESKTOP-QNIHO3D
+#SBATCH --nodelist=qlmc-king
 #SBATCH --cpus-per-task=1
 #SBATCH --mem=12G
 #SBATCH --time=00:10:00

@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=penred510build
 #SBATCH --partition=cpu
-#SBATCH --nodelist=DESKTOP-QNIHO3D
+#SBATCH --nodelist=qlmc-king
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=8G
 #SBATCH --time=00:20:00

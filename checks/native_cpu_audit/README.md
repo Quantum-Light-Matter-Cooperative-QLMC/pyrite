@@ -40,7 +40,7 @@ reproducible protocol, the route inventory, the retained measurements
 | `fastmath_arms.py` | One complete case under one #1469 arm (`--fastmath`, `--reducer`, `--asm`, `--arrays`) |
 | `fast_variants.py` | #1469 prototypes: reduced-accuracy sines and node-window reducer variants rebuilt from the frozen #1459 source by named edits (`prod` is that kernel); not used by production |
 | `sin_micro.py`, `reducer_replay.py`, `capture_window_inputs.py` | #1469 sine speed/ulp micro, replay of captured reducer calls per `EDIT:FLAGSET` arm, and the input capture (from #1459) |
-| `math_gpu.sbatch` | #1469 math-mode validation on one GPU (gpu-amd by default): each case under `PYRITE_MATH=reproducible` and `fast` |
+| `math_gpu.sbatch` | #1469 math-mode validation on one GPU (gpu-rocm by default): each case under `PYRITE_MATH=reproducible` and `fast` |
 | `compare_modes.py` | Compares one case's `--arrays` output under the two math modes (bitwise equality, change over peak, sum change) |
 | `cxr_prep_1690.py`, `cxr_prep_1690.sbatch` | Matched one/four-thread CXR preparation attribution with incremental timing and a separate stage, cProfile and reuse pass. [Job 17619 results](results/job-17619/report.md). |
 | `inventory.json` | Code-referenced routes and explicit unknowns |

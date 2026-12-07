@@ -1,5 +1,5 @@
 #!/bin/bash
-#SBATCH --partition=gpu-amd
+#SBATCH --partition=gpu-rocm
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=20G
@@ -8,7 +8,7 @@
 # #1469 math-mode validation on one GPU: each case in CASES (default `layered`)
 # under `PYRITE_MATH=reproducible` and `fast`, one fastmath_arms.py process per
 # (case, mode), output arrays kept for the comparison. The backend comes from
-# the node (ROCm on gpu-amd through rocm_build_env.sh, CUDA otherwise); the
+# the node (ROCm on gpu-rocm through rocm_build_env.sh, CUDA otherwise); the
 # backend refuses a device without FP64.
 #   sbatch [-p gpu] checks/native_cpu_audit/math_gpu.sbatch
 set -euo pipefail

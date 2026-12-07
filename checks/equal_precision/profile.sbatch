@@ -1,7 +1,7 @@
 #!/bin/bash
 #SBATCH --job-name=precision510-profile
-#SBATCH --partition=gpu
-#SBATCH --nodelist=DESKTOP-QNIHO3D
+#SBATCH --partition=gpu-cuda
+#SBATCH --nodelist=qlmc-king
 #SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=1
 #SBATCH --mem=12G

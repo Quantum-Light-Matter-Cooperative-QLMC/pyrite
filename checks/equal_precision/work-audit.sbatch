@@ -1,8 +1,8 @@
 #!/bin/bash
 #SBATCH --job-name=precision510audit
-#SBATCH --partition=gpu
+#SBATCH --partition=gpu-cuda
 #SBATCH --gres=gpu:1
-#SBATCH --nodelist=DESKTOP-QNIHO3D
+#SBATCH --nodelist=qlmc-king
 #SBATCH --cpus-per-task=1
 #SBATCH --mem=12G
 #SBATCH --time=00:03:00

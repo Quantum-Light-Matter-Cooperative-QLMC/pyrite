@@ -1,5 +1,8 @@
 # RTX 5080 BremsLib scoring for CLEO Figure 2
 
+`score.sbatch` is the historical submission script for job 16645. Its scheduler
+directives record the original allocation.
+
 QLMC Slurm job 16645 ran on one GeForce RTX 5080 at PyRITE revision
 `6975189d6d136d2a4f9cb426eb989eb620504f08`. The workload used 128 primaries
 at 1 MeV on a 1 mm tungsten slab with 10° tilt and 100° azimuth, FP64
