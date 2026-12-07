@@ -172,8 +172,7 @@ def _complete_photons(case, segments) -> None:
         )
         if identity != segments["radiative"]["bremslib_tables"]:
             raise ReservationInvariantError("thread transport BremsLib table identity changed")
-        # Match the CPU-only process worker's binary64 DDCS staging.
-        complete_hard_radiative_events(segments, tables, case["seed"], _array_module=np)
+        complete_hard_radiative_events(segments, tables, case["seed"])
 
 
 def _run_transport_task(case, reservation, owner, record_timing):

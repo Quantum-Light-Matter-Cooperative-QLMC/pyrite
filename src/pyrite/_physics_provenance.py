@@ -59,6 +59,7 @@ def resolved_physics_view(
     from .montecarlo.spectrum.diffracted_brem import DIFFRACTED_BREM_MODEL
     from .montecarlo.trajectories import _jsonable
     from .montecarlo.transport import STOPPING_MODEL
+    from .montecarlo.transport.hard_radiative import hard_radiative_completion_markers
 
     resolved = dict(case)
     for key in ("elastic_model", "inelastic_model", "bremsstrahlung_model", "radiative_model"):
@@ -148,6 +149,7 @@ def resolved_physics_view(
     )
     markers.update(mixed_provenance_markers(resolved))
     markers.update(hard_loss_markers(selections["transport.inelastic"]))  # #916
+    markers.update(hard_radiative_completion_markers(selections["transport.radiative"]))
     markers.update(_structure_factor_markers(resolved))
     if resolved.get("photon_transport") is not None:
         markers["photon_transport_model"] = resolved["photon_transport"]["model"]

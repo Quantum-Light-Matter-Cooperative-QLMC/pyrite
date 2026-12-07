@@ -624,6 +624,7 @@ def case_content_key(
     Validation: bote-salvat-ionization-backend
     """
     from .._numerics import CXR_REFLECTION_SELECTION_MODEL
+    from ..montecarlo.transport.hard_radiative import hard_radiative_completion_markers
 
     payload = {
         "schema": CASE_CONTENT_KEY_SCHEMA,
@@ -657,6 +658,7 @@ def case_content_key(
         _adaptive_sampling_markers(case.get("adaptive_precision"), case.get("line_roulette"))
     )
     payload.update(hard_loss_markers(case.get("inelastic_model")))  # #916
+    payload.update(hard_radiative_completion_markers(case.get("radiative_model")))
     payload.update(_bin_reduction_markers(case))
     payload.update(cone_split_mosaic_markers(case))
     payload.update(_structure_factor_identity(_case_crystals(case)))
