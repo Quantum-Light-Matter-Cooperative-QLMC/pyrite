@@ -59,3 +59,68 @@ def test_bundle_preserves_native_cache(tmp_path, monkeypatch, case, hip):
     cache.save(miss, b"JIT bytes", "source")
     assert native_data[miss] == b"JIT bytes"
     assert not (tmp_path / miss).exists()
+
+
+@pytest.mark.skipif(sys.platform != "linux", reason="Linux GPU bundle")
+@pytest.mark.parametrize(
+    ("mode", "expected"),
+    [
+        ("managed", b"managed"),
+        ("explicit", b"explicit"),
+        ("off", None),
+        ("ordinary", None),
+        ("wrong-prefix", None),
+        ("missing", None),
+    ],
+)
+def test_managed_bundle_default(tmp_path, monkeypatch, mode, expected):
+    monkeypatch.delenv(bundle.BUNDLE_ENV, raising=False)
+    monkeypatch.delenv(bundle.ROCM_BUNDLE_ENV, raising=False)
+    monkeypatch.delenv(bundle.PACK_PREFIX_ENV, raising=False)
+    prefix = tmp_path / "project"
+    (prefix / "env").mkdir(parents=True)
+    monkeypatch.setattr(sys, "prefix", str(prefix / "env"))
+    name = "c" * 40 + ".cubin"
+    identity = {
+        "schema": 1,
+        "cupy": "14.2.0",
+        "arch": "sm_75",
+        "cuda_runtime": 13040,
+        "cuda_driver": 13050,
+        "nvrtc": [13, 5],
+    }
+    monkeypatch.setattr(bundle, "bundle_identity", lambda *_: identity)
+    if mode != "ordinary":
+        managed = tmp_path / "other" if mode == "wrong-prefix" else prefix
+        monkeypatch.setenv(bundle.PACK_PREFIX_ENV, str(managed))
+    check_dir = prefix / "gpu-kernel-bundles" / bundle.canonical_json_digest(identity)
+
+    def populate(directory, payload):
+        directory.mkdir(parents=True)
+        content = hashlib.sha1(payload, usedforsecurity=False).hexdigest().encode() + payload
+        (directory / name).write_bytes(content)
+        manifest = {"identity": identity, "entries": {name: hashlib.sha256(content).hexdigest()}}
+        (directory / "manifest.json").write_text(json.dumps(manifest))
+
+    if mode != "missing":
+        populate(check_dir, b"managed")
+    if mode == "explicit":
+        explicit = tmp_path / "explicit"
+        populate(explicit, b"explicit")
+        monkeypatch.setenv(bundle.BUNDLE_ENV, str(explicit))
+    elif mode == "off":
+        monkeypatch.setenv(bundle.BUNDLE_ENV, "off")
+    native = SimpleNamespace(load=lambda _: None)
+    compiler = SimpleNamespace(_kernel_cache_backend=native)
+    compiler._set_kernel_cache_backend = lambda cache: setattr(
+        compiler, "_kernel_cache_backend", cache
+    )
+    runtime = SimpleNamespace(is_hip=False, CUDARuntimeError=RuntimeError)
+    xp = SimpleNamespace(cuda=SimpleNamespace(runtime=runtime, compiler=compiler))
+    report = tmp_path / "gpu-kernel-bundle"
+    monkeypatch.setenv(bundle._REPORT_ENV, str(report))
+    bundle.install_bundle(xp, {})
+    bundle.install_bundle(xp, {})
+    assert compiler._kernel_cache_backend.load(name) == expected
+    if mode != "ordinary":
+        assert len((tmp_path / "log").read_text().splitlines()) == 1

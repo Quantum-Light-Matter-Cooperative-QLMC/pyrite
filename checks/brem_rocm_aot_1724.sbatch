@@ -17,7 +17,14 @@ export PYRITE_MC_BACKEND="$backend" PYRITE_FP64=1 PYRITE_BREM_FP64_FUSED=fp64
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
 unset PYRITE_BREM_ROCM_AOT PYRITE_ROCM_KERNEL_BUNDLE PYRITE_GPU_KERNEL_BUNDLE CUPY_CACHE_IN_MEMORY
 export CUPY_CACHE_DIR="$out/cache-build" NUMBA_CACHE_DIR="$out/numba"
-if [[ $backend == cuda ]]; then
+if [[ ${4:-} == managed ]]; then
+    JOBDIR="$out/job"
+    mkdir -p "$JOBDIR"
+    export CUDA_CACHE_PATH="$out/driver-cache"
+    mkdir -p "$CUDA_CACHE_PATH"
+    . "$runtime"
+    runner=(python -I checks/brem_rocm_aot_1724.py)
+elif [[ $backend == cuda ]]; then
     export PATH="$HOME/.pixi/bin:$PATH"
     export CUDA_CACHE_PATH="${CUDA_CACHE_PATH:-$out/driver-cache}"
     mkdir -p "$CUDA_CACHE_PATH"
@@ -28,6 +35,33 @@ else
     . src/pyrite/remote/rocm_wheel_env.sh
     _pyrite_rocm_activate_wheels "$runtime/env"
     runner=("$project/bin/python" -I checks/brem_rocm_aot_1724.py)
+fi
+if [[ ${4:-} == managed ]]; then
+    case_flags=()
+    if [[ ${6:-} == no-cxr ]]; then
+        case_flags+=(--no-cxr)
+    fi
+    cuda_primaries=${PYRITE_BUNDLE_BENCH_PRIMARIES:-64}
+    managed_sample() {
+        local arm=$1 local_cache=$2 bundle=${3:-}
+        CUPY_CACHE_DIR="$out/$local_cache" PYRITE_GPU_KERNEL_BUNDLE="$bundle" \
+            "${runner[@]}" sample "$arm" "$out/1-$arm" \
+            --bundle-matrix --primaries "$cuda_primaries" "${case_flags[@]}"
+    }
+    # Build from kernels exercised at this deployment's final dependency prefix.
+    PYRITE_GPU_KERNEL_BUNDLE_REPORT="$out/provision-status" managed_sample capture cache-seed off
+    path=$("${runner[@]}" build-bundle "$out/cache-seed")
+    ln -s "$path" "$out/bundle"
+    managed_sample bundle cache-bundle
+    grep -Fx "using $path" "$JOBDIR/gpu-kernel-bundle"
+    managed_sample cold cache-cold off
+    managed_sample warm cache-cold off
+    mkdir "$out/mismatch"
+    sed -E 's/"arch": "[^"]+"/"arch": "incompatible"/' "$path/manifest.json" \
+        > "$out/mismatch/manifest.json"
+    managed_sample bundle-mismatch cache-mismatch "$out/mismatch"
+    "${runner[@]}" compare "$out" --bundle | tee "$out/comparison.json"
+    exit
 fi
 if [[ ${4:-} == bundle ]]; then
     case_flags=()

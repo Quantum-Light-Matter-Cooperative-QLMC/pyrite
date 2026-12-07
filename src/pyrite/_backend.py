@@ -174,8 +174,10 @@ class CuPyBackend(ArrayBackend):
         self._runtime_memory_status = getattr(module.cuda.runtime, "errorMemoryAllocation", 2)
         self._peak_bytes = 0
         _configure_cuda_pch(module)
-        if os.environ.get("PYRITE_GPU_KERNEL_BUNDLE") or (
-            is_hip and os.environ.get("PYRITE_ROCM_KERNEL_BUNDLE")
+        if (
+            os.environ.get("PYRITE_PACK_PREFIX")
+            or os.environ.get("PYRITE_GPU_KERNEL_BUNDLE")
+            or (is_hip and os.environ.get("PYRITE_ROCM_KERNEL_BUNDLE"))
         ):
             from ._gpu_kernel_bundle import install_bundle
 

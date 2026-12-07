@@ -89,13 +89,17 @@ def build(output):
 def build_bundle(cache, output):
     import cupy as cp
 
-    from pyrite._gpu_kernel_bundle import bundle_identity, read_entry
+    from pyrite._gpu_kernel_bundle import bundle_identity, managed_bundle_path, read_entry
 
     runtime = cp.cuda.runtime
     identity = bundle_identity(cp, runtime.getDeviceProperties(0))
     if identity is None:
         raise ValueError("building the bundle requires a supported CuPy GPU stack")
     suffixes = {".hsaco"} if runtime.is_hip else {".cubin", ".ltoir"}
+    if output is None:
+        output = managed_bundle_path(identity)
+        if output is None:
+            raise ValueError("managed provisioning requires the activated pack project interpreter")
     output = output.absolute()
     if output.exists():
         raise FileExistsError(output)
@@ -114,6 +118,7 @@ def build_bundle(cache, output):
         manifest = {"identity": identity, "entries": entries}
         (stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
         stage.rename(output)
+    print(output)
 
 
 @contextmanager
@@ -272,7 +277,7 @@ def main():
     commands.add_parser("build").add_argument("output", type=Path)
     package = commands.add_parser("build-bundle")
     package.add_argument("cache", type=Path)
-    package.add_argument("output", type=Path)
+    package.add_argument("output", nargs="?", type=Path, help="Default: the active managed pack")
     comparison = commands.add_parser("compare")
     comparison.add_argument("directory", type=Path)
     comparison.add_argument("--bundle", action="store_true")
