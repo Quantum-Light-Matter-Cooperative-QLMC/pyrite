@@ -1,5 +1,9 @@
 # CLEO Figure 2 timing
 
+`precision_score.sbatch` and `fixed-5000/fixed_5000.sbatch` are historical
+submission scripts for the archived timing runs below. Their scheduler
+directives record the original allocations.
+
 ## Matched absorbing tally (#1601)
 
 The replacement comparison targets 5% RSE on ≥10 keV bremsstrahlung

@@ -1,9 +1,9 @@
 #!/bin/bash
-#SBATCH -p gpu-amd
+#SBATCH -p gpu-rocm
 #SBATCH --nodelist=qlmc-ace
 #SBATCH --gres=gpu:radeon8060s:1
 #SBATCH --cpus-per-task=8
-#SBATCH --mem=24G
+#SBATCH --mem=20G
 #SBATCH -t 08:00:00
 #SBATCH -o cone203-unbiased-%j.log
 # #203 unbiasedness gate: analog vs split, line/brem/characteristic; measurement only.

@@ -1,5 +1,8 @@
 # Fixed-count warm-request screening for CLEO Figure 2
 
+`transport_score.sbatch` is the historical submission script for job 16647. Its
+scheduler directives record the original allocation.
+
 Each request transports 2,000 primaries at 1 MeV into a 100 µm tungsten
 slab. The table shows the median and observed range over seeds 105–107.
 These fixed-count runs select the PyRITE scoring path for the

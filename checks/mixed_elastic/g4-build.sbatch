@@ -3,7 +3,7 @@
 # Runs on the lab node that has cmake; the home directory is shared with queen.
 #SBATCH --job-name=894-g4build
 #SBATCH --partition=cpu
-#SBATCH --nodelist=DESKTOP-QNIHO3D
+#SBATCH --nodelist=qlmc-king
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=12G
 #SBATCH --time=00:30:00

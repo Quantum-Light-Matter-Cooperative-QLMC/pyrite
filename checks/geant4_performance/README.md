@@ -9,6 +9,15 @@ SHIFT/tail and precision gates alone do not qualify a speed headline.
 `analyze.py --plan` retains their verdicts but emits `headline=false` with
 an explicit `numerical_convergence` record for every ratio.
 
+## Historical #821/#1041 job scripts
+
+`calib.sbatch`, `hold.sbatch`, `precision.sbatch` and `run.sbatch` record
+the original qlmc allocations. The commands using those scripts below are
+historical reproduction records. The hold-and-run protocol relied on former
+partition CPU caps for timing isolation. For current work, see the
+[#1601 matched absorbing tally](#narrow-beam-escaping-cone-tally-1601)
+and the [#1660 forward spectral benchmark](#forward-spectral-design-1660).
+
 ## Narrow-beam escaping cone tally (#1601)
 
 The v3 cone observable counts photons at creation (unit transmission). The
@@ -929,7 +938,7 @@ point convention, piecewise-linear in energy, which check each grid against
 the arm's quadrature and the 25 eV grid. The densities go to
 `<output>.grid.npz`. `gridsens.sbatch` runs W 1 MeV.
 
-## Running
+## Historical #821 submission commands
 
 From a synced lab checkout (`PYRITE_REMOTE_DIR=~/pyrite-821/repo pixi run pyrite remote sync`):
 
