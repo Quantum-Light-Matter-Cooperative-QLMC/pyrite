@@ -533,3 +533,46 @@ with comparable warm scoring throughput.
 The incompatible-architecture control rebuilt all 78 FP64 band entries
 through native JIT. All seven bundled, warm-cache, and fallback output
 comparisons matched the paired cold JIT arrays bit-for-bit.
+
+### Default in managed GPU packs
+
+Managed jobs using `env_transfer=pack` discover a provisioned bundle
+automatically. The bundle lives under the installed project's
+`gpu-kernel-bundles/` directory. Its directory key includes the exact GPU
+stack and the resolved dependency prefix, where CuPy and its compiler headers
+are installed. Moving the installed dependencies selects a new key.
+
+Provision once per installed project and GPU stack. On an allocated device,
+activate the final pack through the normal queue bootstrap and use its project
+interpreter. Run the representative workloads with
+`PYRITE_GPU_KERNEL_BUNDLE=off` and a fresh, private `CUPY_CACHE_DIR`.
+Then publish from that cache with the output directory omitted.
+
+```bash
+python -I checks/brem_rocm_aot_1724.py build-bundle "$CUPY_CACHE_DIR"
+```
+
+The builder publishes the bundle and manifest together. Start a fresh process
+with an empty writable CuPy cache to verify the automatic path.
+The job log records the first GPU worker's bundle selection or skip reason.
+The normal lookup order is writable CuPy cache, read-only bundle, then JIT.
+`PYRITE_GPU_KERNEL_BUNDLE=off` disables the bundle and is forwarded from the
+submitter to managed jobs. An explicit directory in the job environment
+overrides automatic discovery. General-purpose wheels continue to use the
+ordinary JIT cache by default.
+
+Jobs 17897 and 17898 qualified the default at `17373d06015d`. Both jobs
+used the normal pack bootstrap to unpack dependencies and install the
+PyRITE wheel. At the final prefix, each captured FP64 band, automatic
+spectrum, and automatic band variants. The numbers below are one FP64
+band comparison per stack. They exclude the one-time unpack and capture.
+
+| Installed pack | Bundle objects | Cold JIT (s) | Automatic bundle (s) | Warm JIT (s) |
+|---|---:|---:|---:|---:|
+| ROCm gfx1151 | 164 | 45.13 | 6.49 | 6.22 |
+| CUDA T400 sm_75 | 90 | 15.61 | 6.45 | 6.40 |
+
+Both default arms started with an empty writable CuPy cache and wrote zero
+kernel entries. The incompatible controls rebuilt 138 ROCm and 78 CUDA
+entries through JIT. All six paired outputs across the bundled, warm, and
+fallback arms were bitwise equal to their cold JIT controls.
