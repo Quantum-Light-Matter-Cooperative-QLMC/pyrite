@@ -28,7 +28,11 @@ from tests.montecarlo.transport.test_transport_continuation_cuda import (
     _continued,
 )
 
-pytestmark = [pytest.mark.hardware, pytest.mark.skipif(not _HAS_CUDA, reason="no CuPy GPU")]
+pytestmark = [
+    pytest.mark.hardware,
+    pytest.mark.slow,
+    pytest.mark.skipif(not _HAS_CUDA, reason="no CuPy GPU"),
+]
 
 
 def test_device_event_roulette_direction_and_ladder_match_cpu():

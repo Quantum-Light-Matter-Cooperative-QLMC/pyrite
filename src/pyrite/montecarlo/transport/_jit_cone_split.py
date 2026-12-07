@@ -42,7 +42,9 @@ def _cone_ladder(weight, event_key):
     """Counter 4 maps survivors onto the smallest power of two above weight."""
     if not (weight > F64_ZERO and xp.isfinite(weight)):
         return -F64_ONE
-    rung = xp.exp2(xp.ceil(xp.log2(weight)))
+    # CUDA exp2 can put integer powers one ULP below the exact rung.
+    exponent = np.int32(xp.ceil(xp.log2(weight)))
+    rung = xp.ldexp(F64_ONE, exponent)
     if rung * F64_HALF >= weight:
         rung *= F64_HALF
     if rung < weight:
