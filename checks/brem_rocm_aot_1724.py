@@ -8,8 +8,10 @@ Reuse the cold JIT cache for the warm sample. See the job wrapper for the matrix
 import argparse
 import ctypes
 import gzip
+import hashlib
 import json
 import os
+import re
 import resource
 import runpy
 from contextlib import contextmanager
@@ -84,6 +86,41 @@ def build(output):
         stage.rename(output)
 
 
+def build_bundle(cache, output):
+    import cupy as cp
+
+    from pyrite._rocm_kernel_bundle import bundle_identity, read_entry
+
+    runtime = cp.cuda.runtime
+    if not runtime.is_hip:
+        raise ValueError("building the bundle requires CuPy HIP")
+    identity = bundle_identity(runtime, cp.__version__, runtime.getDeviceProperties(0))
+    if (
+        identity["arch"] != "gfx1151"
+        or identity["hip_runtime"] != 71460850
+        or identity["cupy"] != "14.2.0"
+    ):
+        raise ValueError(f"building the bundle requires the pinned gfx1151 stack: {identity}")
+    output = output.absolute()
+    if output.exists():
+        raise FileExistsError(output)
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with TemporaryDirectory(dir=output.parent) as temporary:
+        stage = Path(temporary) / "bundle"
+        stage.mkdir()
+        entries = {}
+        for path in sorted(cache.glob("*.hsaco")):
+            if (contents := read_entry(cache, path.name)) is None:
+                raise ValueError(f"invalid CuPy cache entry: {path}")
+            entries[path.name] = hashlib.sha256(contents).hexdigest()
+            (stage / path.name).write_bytes(contents)
+        if not entries:
+            raise ValueError("the CuPy cache contains no HIP code objects")
+        manifest = {"identity": identity, "entries": entries}
+        (stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n")
+        stage.rename(output)
+
+
 @contextmanager
 def first_use_events():
     from cupy.cuda import compiler
@@ -93,6 +130,7 @@ def first_use_events():
 
     events = []
     binary_kernels = set()
+    extract_names = re.compile(r"__global__\s+[^({]*?\b([A-Za-z_]\w*)\s*\(")
     lookup = fused.precompiled_kernel
     original = compiler._NVRTCProgram.compile
 
@@ -106,6 +144,8 @@ def first_use_events():
                     "covered": program.src == fused._SOURCE
                     and all(f in options for f in VARIANT_FLAGS),
                     "seconds": perf_counter() - start,
+                    "kernels": extract_names.findall(program.src),
+                    "source_sha256": hashlib.sha256(program.src.encode()).hexdigest(),
                 }
             )
 
@@ -138,11 +178,11 @@ def sample(args):
         values, first = score_once(fixture, fp64_fused_observe())
         case_seconds = perf_counter() - start
     warm = [score_once(fixture, fp64_fused_observe())[1]["seconds"] for _ in range(args.reps)]
-    launches = first["audit"]["band_launches"]
+    launches = first["audit"][f"{args.mode}_launches"]
     if not launches:
         raise RuntimeError(f"production FP64 fused band did not launch: {first['audit']}")
     covered = [event["seconds"] for event in events if event["covered"]]
-    if bool(initial_cache_files) != (args.arm == "warm"):
+    if args.arm != "capture" and bool(initial_cache_files) != (args.arm == "warm"):
         raise RuntimeError(f"{args.arm}: unexpected initial CuPy cache size")
     if not np.isfinite(values).all() or not np.any(values > 0):
         raise RuntimeError("representative case returned invalid or empty fluence")
@@ -159,26 +199,41 @@ def sample(args):
         "warm_scoring_seconds": warm,
         "warm_primaries_per_second": fixture["metadata"]["primaries"] / float(np.median(warm)),
         "peak_rss_kib": resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
-        "band_launches": launches,
+        "band_launches": first["audit"]["band_launches"],
+        "scorer_launches": launches,
         "binary_kernels": sorted(binary_kernels),
+        "compile_events": events,
+        "new_cache_entries": sum(path.is_file() for path in cache.glob("*.hsaco")),
+        "brem_mode": os.environ.get("PYRITE_BREM_FP64_FUSED", "auto"),
     }
     args.output.with_suffix(".json").write_text(json.dumps(report, indent=2) + "\n")
     np.save(args.output.with_suffix(".npy"), values)
-    if bool(covered) != (args.arm in {"cold", "incompatible"}):
-        raise RuntimeError(f"{args.arm}: unexpected covered HIPRTC calls {covered}")
-    if ("fp64_band" in binary_kernels) != (args.arm == "aot"):
-        raise RuntimeError(f"{args.arm}: unexpected binary dispatch {binary_kernels}")
+    if args.bundle_matrix:
+        if args.arm == "bundle" and report["new_cache_entries"]:
+            raise RuntimeError(f"bundle missed {report['new_cache_entries']} cacheable kernels")
+        if args.arm in {"cold", "bundle-mismatch"} and not report["new_cache_entries"]:
+            raise RuntimeError(f"{args.arm}: expected native HIPRTC cache writes")
+    else:
+        if bool(covered) != (args.arm in {"cold", "incompatible"}):
+            raise RuntimeError(f"{args.arm}: unexpected covered HIPRTC calls {covered}")
+        if ("fp64_band" in binary_kernels) != (args.arm == "aot"):
+            raise RuntimeError(f"{args.arm}: unexpected binary dispatch {binary_kernels}")
 
 
-def compare(directory):
+def compare(directory, *, bundle_mode=False):
     from pyrite.montecarlo.spectrum import _brem_rocm_aot as aot
 
     def files(artifact):
         return [(artifact / name).read_bytes() for name in (aot.BINARY_NAME, aot.MANIFEST_NAME)]
 
-    payloads = files(directory / "artifact")
-    if payloads != files(directory / "rebuilt"):
-        raise RuntimeError("independent code object builds differ")
+    if bundle_mode:
+        payloads = [path.read_bytes() for path in (directory / "bundle").iterdir()]
+        arms = ("bundle", "warm", "bundle-mismatch")
+    else:
+        payloads = files(directory / "artifact")
+        if payloads != files(directory / "rebuilt"):
+            raise RuntimeError("independent code object builds differ")
+        arms = ("aot", "warm", "incompatible")
     samples = sorted(directory.glob("[0-9]*-cold.npy"))
     if not samples:
         raise RuntimeError("no cold JIT comparison samples")
@@ -186,9 +241,13 @@ def compare(directory):
     for baseline in samples:
         expected = np.load(baseline)
         active = expected != 0
-        for arm in ("aot", "warm", "incompatible"):
+        for arm in arms:
             path = baseline.with_name(baseline.name.replace("-cold", f"-{arm}"))
-            if arm == "incompatible" and not path.exists() and baseline != samples[0]:
+            if (
+                arm in {"incompatible", "bundle-mismatch"}
+                and not path.exists()
+                and baseline != samples[0]
+            ):
                 continue
             actual = np.load(path)
             np.testing.assert_allclose(actual, expected, rtol=2e-12, atol=0)
@@ -208,20 +267,32 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     commands.add_parser("build").add_argument("output", type=Path)
-    commands.add_parser("compare").add_argument("directory", type=Path)
+    package = commands.add_parser("build-bundle")
+    package.add_argument("cache", type=Path)
+    package.add_argument("output", type=Path)
+    comparison = commands.add_parser("compare")
+    comparison.add_argument("directory", type=Path)
+    comparison.add_argument("--bundle", action="store_true")
     run = commands.add_parser("sample")
-    run.add_argument("arm", choices=("cold", "warm", "aot", "incompatible"))
+    run.add_argument(
+        "arm",
+        choices=("cold", "warm", "aot", "incompatible", "capture", "bundle", "bundle-mismatch"),
+    )
     run.add_argument("output", type=Path)
+    run.add_argument("--bundle-matrix", action="store_true")
+    run.add_argument("--mode", choices=("band", "spectrum"), default="band")
     run.set_defaults(
-        mode="band", material="tungsten", energy=1000.0, thickness=1e7,
+        material="tungsten", energy=1000.0, thickness=1e7,
         tilt=10.0, azimuth=100.0, primaries=64, seed=11, inelastic_model="shell-soft-hard",
         band=None, reps=7,
     )  # fmt: skip
     args = parser.parse_args()
     if args.command == "build":
         build(args.output)
+    elif args.command == "build-bundle":
+        build_bundle(args.cache, args.output)
     elif args.command == "compare":
-        compare(args.directory)
+        compare(args.directory, bundle_mode=args.bundle)
     else:
         sample(args)
 

@@ -174,6 +174,10 @@ class CuPyBackend(ArrayBackend):
         self._runtime_memory_status = getattr(module.cuda.runtime, "errorMemoryAllocation", 2)
         self._peak_bytes = 0
         _configure_cuda_pch(module)
+        if is_hip and os.environ.get("PYRITE_ROCM_KERNEL_BUNDLE"):
+            from ._rocm_kernel_bundle import install_bundle
+
+            install_bundle(module, props)
 
     def to_cpu(self, value: Any) -> np.ndarray:
         if self.is_array(value):

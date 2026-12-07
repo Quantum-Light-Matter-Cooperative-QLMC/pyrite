@@ -17,9 +17,41 @@ mkdir -p "$out"
 _pyrite_rocm_activate_wheels "$runtime/env"
 export PYRITE_MC_BACKEND=rocm PYRITE_FP64=1 PYRITE_BREM_FP64_FUSED=fp64
 export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1
-unset PYRITE_BREM_ROCM_AOT CUPY_CACHE_IN_MEMORY
+unset PYRITE_BREM_ROCM_AOT PYRITE_ROCM_KERNEL_BUNDLE CUPY_CACHE_IN_MEMORY
 export CUPY_CACHE_DIR="$out/cache-build" NUMBA_CACHE_DIR="$out/numba"
 runner=("$project/bin/python" -I checks/brem_rocm_aot_1724.py)
+if [[ ${4:-} == bundle ]]; then
+    bundle_sample() {
+        local label=$1 arm=$2 cache=$3 bundle=${4:-} fp64_mode=${5:-fp64} mode=${6:-band}
+        CUPY_CACHE_DIR="$out/$cache" PYRITE_ROCM_KERNEL_BUNDLE="$bundle" \
+            PYRITE_BREM_FP64_FUSED="$fp64_mode"             "${runner[@]}" sample "$arm" "$out/$label-$arm" --bundle-matrix --mode "$mode"
+    }
+    bundle_sample seed-band capture cache-seed
+    bundle_sample seed-spectrum capture cache-seed "" auto spectrum
+    bundle_sample seed-auto-band capture cache-seed "" auto
+    "${runner[@]}" build-bundle "$out/cache-seed" "$out/bundle"
+    mkdir "$out/mismatch"
+    sed 's/"gfx1151"/"gfx1100"/' "$out/bundle/manifest.json" > "$out/mismatch/manifest.json"
+    for rep in 1 2 3; do
+        fp64_mode=fp64
+        mode=band
+        if [[ $rep == 2 ]]; then
+            fp64_mode=auto
+            mode=spectrum
+            bundle_sample "$rep" bundle "cache-$rep-bundle" "$out/bundle" "$fp64_mode" "$mode"
+        elif [[ $rep == 3 ]]; then
+            fp64_mode=auto
+        fi
+        bundle_sample "$rep" cold "cache-$rep-cold" "" "$fp64_mode" "$mode"
+        bundle_sample "$rep" warm "cache-$rep-cold" "" "$fp64_mode" "$mode"
+        if [[ $rep != 2 ]]; then
+            bundle_sample "$rep" bundle "cache-$rep-bundle" "$out/bundle" "$fp64_mode" "$mode"
+        fi
+    done
+    bundle_sample 1 bundle-mismatch cache-mismatch "$out/mismatch"
+    "${runner[@]}" compare "$out" --bundle | tee "$out/comparison.json"
+    exit
+fi
 "${runner[@]}" build "$out/artifact"
 "${runner[@]}" build "$out/rebuilt"
 cmp "$out/artifact/bremslib-fp64.hsaco" "$out/rebuilt/bremslib-fp64.hsaco"
