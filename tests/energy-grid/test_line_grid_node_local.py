@@ -380,3 +380,32 @@ def test_cache_key_separates_graded_and_ungraded_cases():
         payload, {**_CASE, "channeling": {}}, (None,), observation=False
     )
     assert plain != channeling
+
+
+def test_prototype_grades_empty_tails_and_protects_broad_bin_mean_cores():
+    from pyrite.montecarlo.runner.node_local_grid import node_local_axis
+
+    payload = resolve_cxr_grid_policy(
+        start_eV=50.0,
+        stop_eV=100_000.0,
+        per_call={
+            "bandwidth": KINEMATIC_BANDWIDTH_POLICY,
+            "quadrature": "bin-mean",
+            "max_points": 100_000,
+        },
+    ).payload()
+    payload["resolution"]["_local_shape_rtol"] = 0.01
+    populations = [_line(5000.0, 0.5) + _line(10_000.0, 40.0)]
+    grid, record = node_local_axis(payload, 50.0, 100_000.0, 0.5, populations, 2_000_000)
+    steps = np.diff(grid)
+    assert record["local_axis"]["shape_rtol"] == 0.01
+    assert np.array_equal(cxr_grid._cached_grid(record), grid)
+    assert grid[0] == 50.0 and grid[-1] == 100_000.0
+    assert steps[grid[:-1] > 50_000.0].max() > _BACKBONE
+    for centre, width in ((5000.0, 0.5), (10_000.0, 40.0)):
+        i = np.searchsorted(grid, centre)
+        assert steps[i - 1] <= width * (3.0 / np.pi) * 0.1
+
+    payload["resolution"]["_local_shape_rtol"] = 1e-8
+    with pytest.raises(CxrGridToleranceError, match="above the 100000-point budget"):
+        node_local_axis(payload, 50.0, 100_000.0, 0.5, populations, 2_000_000)

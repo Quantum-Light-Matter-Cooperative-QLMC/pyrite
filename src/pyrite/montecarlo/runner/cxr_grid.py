@@ -494,6 +494,7 @@ def _local_spacing_grid(payload, direction_populations, start, stop, target_step
             floor_spacing_eV=min(float(target_step), backbone),
             max_spacing_eV=backbone,
             halo_limit=float(resolution["halo_limit"]),
+            shape_rtol=resolution.get("_local_shape_rtol"),
         )
         seeds.extend(direction_seeds)
         summaries.append(direction_summary)

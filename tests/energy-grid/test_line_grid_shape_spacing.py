@@ -153,3 +153,31 @@ def test_measured_bin_mean_grid_refuses_above_budget_instead_of_rerouting(monkey
     # Decision 1 (#1265): the refusal names both opt-outs on the measured band.
     assert "sinc-nyquist" in str(refused.value)
     assert "resonance-local" in str(refused.value)
+
+
+@pytest.mark.parametrize("line_centres", [(-0.12,), (-0.12, 0.21)])
+def test_local_shape_error_detects_unresolved_shape_at_equal_bin_mean_yield(line_centres):
+    from pyrite.energy_grid.bandwidth_check import _local_bin_mean_shape_error
+    from pyrite.montecarlo.spectrum.cxr._bin_quadrature import sincsq_bin_masses
+
+    window = (-2.0, 2.0)
+    ref_edges = np.linspace(*window, 4001)
+    coarse_edges = np.linspace(*window, 11)
+    fine_edges = np.linspace(*window, 101)
+
+    def bin_mean(edges):
+        # First-zero width 1 eV. Both isolated and blended spectra have
+        # invariant analytic yield on this identical physical interval.
+        return sincsq_bin_masses(np.full(len(line_centres), np.pi), line_centres, edges).sum(
+            axis=0
+        ) / np.diff(edges)
+
+    ref, coarse, fine = map(bin_mean, (ref_edges, coarse_edges, fine_edges))
+    assert np.dot(coarse, np.diff(coarse_edges)) == pytest.approx(
+        np.dot(ref, np.diff(ref_edges)), rel=1e-10
+    )
+    coarse_error = _local_bin_mean_shape_error(ref_edges, ref, coarse_edges, coarse, window)
+    fine_error = _local_bin_mean_shape_error(ref_edges, ref, fine_edges, fine, window)
+    for metric in ("l1_rel", "linf_rel"):
+        assert coarse_error[metric] > 0.05
+        assert 0.0 < fine_error[metric] < coarse_error[metric] / 5
