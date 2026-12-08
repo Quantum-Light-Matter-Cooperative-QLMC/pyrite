@@ -112,16 +112,11 @@ impl Inputs<'_> {
         positive: usize,
         threads: usize,
     ) {
-        for_output_chunks(
-            &mut out[positive..],
-            GRAIN,
-            threads,
-            |offset, bins| {
-                for (tile, bins) in bins.chunks_mut(GRAIN).enumerate() {
-                    self.add_spectrum_tile(bins, positive + offset + tile * GRAIN, ordered);
-                }
-            },
-        );
+        for_output_chunks(&mut out[positive..], GRAIN, threads, |offset, bins| {
+            for (tile, bins) in bins.chunks_mut(GRAIN).enumerate() {
+                self.add_spectrum_tile(bins, positive + offset + tile * GRAIN, ordered);
+            }
+        });
     }
 
     fn add_spectrum_tile(&self, bins: &mut [f64], first: usize, ordered: bool) {
