@@ -291,3 +291,96 @@ def test_material_stage_cannot_silently_drop_a_launch_or_escaped_state():
         bad = replace(stage, regions=(replace(stage.regions[0], stage=broken),))
         with pytest.raises(RuntimeError, match=match):
             bad(_rows([1e4], z=1.0), 5)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("species", [ELECTRON, POSITRON], ids=["electron", "positron"])
+def test_faddegon_stack_couples_charged_and_photon_histories(species):
+    from pyrite.materials import CATALOG
+    from pyrite.materials._composition import resolve_composition
+    from pyrite.montecarlo import shell_configuration
+    from pyrite.montecarlo.transport.photon_coupling import (
+        coupled_ledger_residual_eV,
+        track_coupled_histories,
+    )
+    from pyrite.xsgen._errors import TableNotFoundError
+    from pyrite.xsgen.bremslib.tables import load_bremsstrahlung_tables
+    from pyrite.xsgen.elsepa.catalog import resolve_layer_tables
+    from pyrite.xsgen.sbethe.catalog import resolve_composition_table
+
+    if not shell_configuration._default_path().is_file():
+        pytest.skip("pinned SBETHE reference data have not been fetched")
+    # Faddegon et al. (2008), Fig. 2 and Table I. Use catalog compositions
+    # and a square footprint for a material-handoff check.
+    stack_cm = (
+        ("alpha_ti", -3.313, -3.300),
+        ("air", -3.300, -2.910),
+        ("silicon", -2.910, -2.900),
+        ("air", -2.900, -1.6051),
+        ("ss304", -1.6051, -1.600),
+        ("lead", 0.0, 9.13 / 11.34),
+    )
+    ang_per_cm = 1e8
+    keys = [key for key, _, _ in stack_cm]
+    compositions = [tuple(resolve_composition(key, catalog=CATALOG)) for key in keys]
+    layers = [
+        (lo * ang_per_cm, hi * ang_per_cm, composition)
+        for (_, lo, hi), composition in zip(stack_cm, compositions, strict=True)
+    ]
+    elements = sorted({element for composition in compositions for element, _ in composition})
+    try:
+        stopping = [
+            resolve_composition_table(key, composition).arrays()
+            for key, composition in zip(keys, compositions, strict=True)
+        ]
+        elastic = [
+            [dict(element.arrays) for element in resolve_layer_tables(composition)]
+            for composition in compositions
+        ]
+        brems = load_bremsstrahlung_tables(elements)
+    except TableNotFoundError as exc:
+        pytest.skip(str(exc))
+
+    photon_cutoff_eV = 145_000.0
+    width_ang = 2 * 1.583 * ang_per_cm
+    stage = scene_feedback_stage(
+        layers,
+        width_ang=width_ang,
+        height_ang=width_ang,
+        elastic_tables=elastic,
+        stopping_tables=stopping,
+        bremslib_tables=brems,
+        transport_core="per-electron",
+        energy_model="midpoint",
+        atomic_electron_deflection="kawrakow",
+        inelastic_model="shell-soft-hard",
+        inelastic_materials=keys,
+        inelastic_cutoff_eV=30_000.0,
+        E_cut_keV=100.0,
+        secondary_threshold_eV=100_000.0,
+        radiative_model="bremslib-soft-hard",
+        radiative_cutoff_eV=100_000.0,
+        photon_cutoff_eV=photon_cutoff_eV,
+    )
+    primary = _rows(np.full(4, 15.18e6), species, -3.314 * ang_per_cm)
+    primary["key"] = np.arange(10, 14, dtype=np.uint64)
+    result = _closed(stage, primary, seed=1042)
+    photons = result.photons
+    keep = photons["energy_eV"] > photon_cutoff_eV
+    assert np.any(keep)
+    coupled = track_coupled_histories(
+        photons["position_ang"][keep],
+        photons["direction"][keep],
+        photons["energy_eV"][keep],
+        np.ones(np.count_nonzero(keep)),
+        photons["parent"][keep],
+        photons["ordinal"][keep],
+        layers,
+        seed=1043,
+        photon_cutoff_eV=photon_cutoff_eV,
+        charged_stage=stage,
+        width_ang=width_ang,
+        height_ang=width_ang,
+    )
+    np.testing.assert_allclose(coupled_ledger_residual_eV(coupled.ledger), 0.0, atol=1e-6)
+    assert np.any(coupled.charged["fate"] == "launched")
