@@ -172,8 +172,8 @@ def _transport_kernel(
     ``_jit_kernel_variants`` binds feature switches as module globals.
 
     Validation: gpu-mixed-precision-math
-    Validation: mixed-elastic-split
-    Validation: mixed-elastic-hinge
+    Validation: mixed-elastic-split, mixed-elastic-hinge
+    Validation: detector-cone-variance-reduction
     """
     # Launch indices are uint32 and the transpiler refuses mixed int32/uint32
     # casts, so the index is made signed once, at its source.
