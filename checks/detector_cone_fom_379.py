@@ -83,6 +83,15 @@ def arm(args, ne, seed, split):
         min_histories=ne,
         max_histories=ne,
         observables=tuple(args.observables),
+        **(
+            dict(
+                brem_target_rse=args.target_rse,
+                brem_min_histories=ne,
+                brem_max_histories=ne,
+            )
+            if {"cxr", "brem"} <= set(args.observables)
+            else {}
+        ),
     )
     copies = {"copies": 0, "killed": 0}
 

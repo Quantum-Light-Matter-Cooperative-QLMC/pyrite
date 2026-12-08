@@ -55,6 +55,9 @@ def _settings(n):
         min_histories=n,
         max_histories=n,
         observables=("cxr", "brem"),
+        brem_target_rse=0.01,
+        brem_min_histories=n,
+        brem_max_histories=n,
     )
 
 
@@ -914,6 +917,7 @@ def test_independent_stopping_with_split_matches_fixed_pair_and_batch_means():
         observables=("cxr", "brem"),
         brem_target_rse=1.0,
         brem_min_histories=24,
+        brem_max_histories=64,
         batch_means_band_eV=(1000.0, 10000.0),
         max_history_share=1.0,
         min_effective_histories=0.0,

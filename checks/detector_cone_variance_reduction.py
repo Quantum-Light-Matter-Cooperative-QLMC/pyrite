@@ -83,6 +83,7 @@ def _settings(ne):
     return Precision(
         target_rse=0.1, min_histories=ne, max_histories=ne,
         observables=("cxr", "brem"),
+        brem_target_rse=0.1, brem_min_histories=ne, brem_max_histories=ne,
     )  # fmt: skip
 
 

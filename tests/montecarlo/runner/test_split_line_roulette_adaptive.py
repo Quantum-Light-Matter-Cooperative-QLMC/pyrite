@@ -253,6 +253,7 @@ def test_physical_independent_brem_prefix_matches_fixed_realized_pair():
         observables=("cxr", "brem"),
         brem_target_rse=1.0,
         brem_min_histories=24,
+        brem_max_histories=64,
     )
     case = {
         **_split(),

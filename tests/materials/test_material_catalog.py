@@ -2530,7 +2530,8 @@ def test_profile_precision_parses_and_rejects_incompatible_profiles(tmp_path):
 
     policy = (
         "adaptive_sampling = { target_rse = 0.1, min_histories = 200, max_histories = 2000, "
-        'observables = ["line", "brem"], band_eV = [100.0, 900.0] }\n'
+        'observables = ["line", "brem"], band_eV = [100.0, 900.0], '
+        "brem_target_rse = 0.1, brem_min_histories = 200, brem_max_histories = 2000 }\n"
     )
 
     def catalog(extra: str) -> str:
@@ -2547,6 +2548,9 @@ def test_profile_precision_parses_and_rejects_incompatible_profiles(tmp_path):
         max_histories=2000,
         observables=("cxr", "brem"),
         band_eV=(100.0, 900.0),
+        brem_target_rse=0.1,
+        brem_min_histories=200,
+        brem_max_histories=2000,
     )
     for extra, match in (
         ("adaptive_sampling = { target_rse = 0.1 }\n", "requires max_histories"),
@@ -2555,7 +2559,7 @@ def test_profile_precision_parses_and_rejects_incompatible_profiles(tmp_path):
             "delete it",
         ),
         ("precision = { target_rse = 0.1 }\n", "rename it to 'adaptive_sampling'"),
-        (policy.replace("target_rse = 0.1,", "target_rse = 0.1, spare = 1,"), "unknown"),
+        (policy.replace("observables", "spare = 1, observables"), "unknown"),
         (policy + "cxr_histories = { values = [450] }\n", "cxr_histories"),
         (policy + 'emission = "both"\n', "coherent emission"),
         (

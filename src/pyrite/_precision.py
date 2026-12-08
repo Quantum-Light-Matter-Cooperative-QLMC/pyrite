@@ -8,7 +8,6 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from dataclasses import asdict, dataclass, replace
 from functools import wraps
-from pathlib import Path
 from typing import Any, Self
 
 OBSERVABLES = ("cxr", "brem", "characteristic")
@@ -45,18 +44,18 @@ REMOVED_ARGUMENTS = {
 _DROPPED_STORED_KEY = "block_electrons"
 
 #: Where the policy being built came from (a catalog profile, a stored case, ...),
-#: named by deprecation warnings that fire inside the constructor (#1398).
-_SOURCE: ContextVar[str | None] = ContextVar("pyrite_precision_source", default=None)
+#: used to locate missing brem settings in the input (#1398).
+_SOURCE_PREFIX: ContextVar[str] = ContextVar("pyrite_precision_source_prefix", default="")
 
 
 @contextmanager
-def policy_source(source: str | None) -> Generator[None]:
-    """Name *source* in any deprecation warning raised while a policy is built."""
-    token = _SOURCE.set(source)
+def policy_source(source: str) -> Generator[None]:
+    """Name *source* in the error for an incomplete brem stopping request."""
+    token = _SOURCE_PREFIX.set(f"{source}: ")
     try:
         yield
     finally:
-        _SOURCE.reset(token)
+        _SOURCE_PREFIX.reset(token)
 
 
 #: Brem stopping keys (#1398): the first two are required, mirroring ``target_rse`` and
@@ -175,11 +174,7 @@ class Precision:
         continues until brem finishes. ``brem_max_histories <= max_histories``. Without a request, brem is
         scored on all ``Ne`` electrons and not monitored. Guards, decision
         growth and the pilot are shared; the brem pilot is clipped to its own
-        bounds. Deprecated: a request without ``brem_target_rse`` or
-        ``brem_max_histories`` warns and inherits ``target_rse`` or
-        ``max_histories`` (and ``min_histories`` for an omitted brem minimum,
-        so an old config behaves as written) until the scheduled removal, then
-        is refused.
+        bounds.
     decision_growth
         Relative spacing ``delta`` of the decision points: the stop overshoots
         the last refused point by at most ``delta`` relative, with
@@ -320,14 +315,19 @@ class Precision:
         )
         missing = [key for key in BREM_REQUIRED if getattr(self, key) is None]
         if missing:
-            self._inherit_cxr_stopping(missing)
+            raise ValueError(
+                f"{_SOURCE_PREFIX.get()}brem stopping requires {' and '.join(missing)}. "
+                "Set the missing "
+                "fields, or remove the brem-specific fields and drop 'brem' from "
+                "observables to score brem on every history without monitoring it"
+            )
         _require_positive_finite("brem_target_rse", self.brem_target_rse)
         for name in ("brem_min_histories", "brem_max_histories"):
             value = getattr(self, name)
             if value is not None and (type(value) is not int or value < 1):
                 raise ValueError(f"{name} must be a positive integer")
         maximum = self.brem_max_histories
-        assert maximum is not None  # filled above or inherited
+        assert maximum is not None  # required above
         minimum = self.brem_min_histories
         if minimum is None:
             minimum = _default_minimum(maximum)
@@ -337,49 +337,6 @@ class Precision:
         if maximum > self.max_histories:
             raise ValueError("brem_max_histories must not exceed max_histories (brem is a prefix)")
         self.brem_policy()  # the mirrored rule is itself a valid policy
-
-    def _inherit_cxr_stopping(self, missing: list[str]) -> None:
-        """Deprecated (#1398): a brem request without its required keys inherits CXR's.
-
-        Target and maximum inherit as given; an omitted brem minimum inherits
-        ``min_histories`` too (capped at the brem maximum).
-        """
-        from . import __version__
-        from ._util.deprecations import BREM_INHERITANCE, api_removal_reached, warn_api
-
-        inherited = {"brem_target_rse": "target_rse", "brem_max_histories": "max_histories"}
-        if api_removal_reached(BREM_INHERITANCE, __version__):
-            raise ValueError(
-                f"brem stopping requires {' and '.join(missing)}: it mirrors target_rse and "
-                "max_histories and never inherits them; set them, or drop 'brem' from "
-                "observables to score brem on all histories without monitoring it"
-            )
-        values = {key: getattr(self, name) for key, name in inherited.items() if key in missing}
-        for key, value in values.items():
-            object.__setattr__(self, key, value)
-        sources = {key: inherited[key] for key in values}
-        if self.brem_min_histories is None:
-            # An old config behaves as written: its minimum applies to brem too (capped at
-            # an explicit brem maximum). Explicit required keys keep the mirrored default.
-            maximum = self.brem_max_histories
-            assert maximum is not None  # filled above or explicit
-            minimum = min(self.min_histories, maximum)
-            object.__setattr__(self, "brem_min_histories", minimum)
-            values["brem_min_histories"] = minimum
-            sources["brem_min_histories"] = "min_histories"
-        detail = ", ".join(f"{key}={value} (from {sources[key]})" for key, value in values.items())
-        origin = _SOURCE.get()
-        where = f"{origin}: " if origin else ""
-        # The warning's own location is not the caller's when the policy is read from a
-        # catalog, so it names the source and the keys to add.
-        detail = f"{where}missing {' and '.join(missing)}; inheriting {detail}"
-        # Attribute the warning to the caller, past the constructor layers
-        # (``AdaptiveSampling``, the dataclass ``__init__``, ``from_dict``).
-        warn_api(
-            BREM_INHERITANCE,
-            detail=detail,
-            skip_file_prefixes=(str(Path(__file__).parent), "<string>"),
-        )
 
     def brem_policy(self) -> Precision:
         """Scalar brem rule for independent stopping; shares decision growth and guards."""
@@ -439,7 +396,7 @@ class Precision:
         """Validate a serialized (stored-vocabulary) policy and restore its fields.
 
         ``source`` names where the payload came from (for example
-        ``"profile 'cleo_sub'"``) in deprecation warnings.
+        ``"profile 'cleo_sub'"``) in errors for incomplete brem stopping requests.
         """
         if source is not None:
             with policy_source(source):
@@ -537,8 +494,8 @@ def sampling_model(policy: Mapping[str, Any] | Precision) -> str:
 def identity_policy(payload: Mapping[str, Any] | None) -> Mapping[str, Any] | None:
     """A stored policy as identity sees it: normalized, without the old chunk hint.
 
-    A brem stopping request resolves to its explicit keys first (#1398), so a
-    legacy ``["cxr", "brem"]`` payload and its explicit form share one identity.
+    A brem stopping request resolves defaults and canonical field values first
+    (#1398).
     A stored ``block_electrons`` hint (written before 0.38.0) never changed
     decisions or output (#1253), so it stays out of dataset identities and case
     content keys.

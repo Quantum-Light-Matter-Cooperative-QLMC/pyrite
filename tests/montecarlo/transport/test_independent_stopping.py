@@ -300,53 +300,9 @@ def test_independent_brem_stop_with_explicit_keys_round_trips():
         ({"brem_min_histories": 60}, "brem_target_rse and brem_max_histories"),
     ],
 )
-def test_incomplete_brem_request_warns_and_inherits_the_cxr_values(kw, missing):
-    """#1398 deprecation: requested brem stopping inherits CXR's required keys."""
-    with pytest.warns(DeprecationWarning, match="brem stopping without") as caught:
-        legacy = Precision(**_explicit(), **_RULE_ONLY, **kw)
-    assert "will be an error in 0.39.0" in str(caught[0].message)
-    for name in missing.split(" and "):
-        assert name in str(caught[0].message)
-    assert legacy.observables == ("cxr", "brem")
-    explicit = Precision(
-        **_explicit(),
-        **_RULE_ONLY,
-        observables=("cxr", "brem"),
-        brem_target_rse=kw.get("brem_target_rse", 0.1),
-        # Inheritance carries the minimum too: an old config behaves as written.
-        brem_min_histories=kw.get("brem_min_histories", 40),
-        brem_max_histories=kw.get("brem_max_histories", 200),
-    )
-    assert legacy.brem_min_histories == kw.get("brem_min_histories", legacy.min_histories)
-    if "brem_min_histories" not in kw:
-        assert "brem_min_histories=40 (from min_histories)" in str(caught[0].message)
-    # The same policy, hence the same identity, as the explicit spelling.
-    assert legacy == explicit
-    assert legacy.to_dict() == explicit.to_dict()
-
-
-def test_inheritance_carries_the_cxr_minimum_capped_at_the_brem_maximum():
-    """cleo_sub-like legacy config: min_histories=3000, observables cxr+brem."""
-    kw = dict(target_rse=0.001, min_histories=3000, max_histories=60_000, **_RULE_ONLY)
-    with pytest.warns(DeprecationWarning, match="brem_min_histories=3000 .from min_histories"):
-        legacy = Precision(**kw, observables=("cxr", "brem"))
-    assert (legacy.brem_target_rse, legacy.brem_min_histories, legacy.brem_max_histories) == (
-        0.001,
-        3000,
-        60_000,
-    )
-    explicit = Precision(
-        **kw,
-        observables=("cxr", "brem"),
-        brem_target_rse=0.001,
-        brem_min_histories=3000,
-        brem_max_histories=60_000,
-    )
-    assert legacy.to_dict() == explicit.to_dict()
-    # A smaller explicit brem maximum caps the inherited minimum.
-    with pytest.warns(DeprecationWarning, match="brem stopping without brem_target_rse"):
-        capped = Precision(**kw, brem_max_histories=2000)
-    assert capped.brem_min_histories == 2000
+def test_incomplete_brem_request_requires_explicit_fields(kw, missing):
+    with pytest.raises(ValueError, match=f"brem stopping requires {missing}"):
+        Precision(**_explicit(), **_RULE_ONLY, **kw)
 
 
 def test_explicit_required_keys_keep_the_mirrored_minimum_default(recwarn):
@@ -355,41 +311,6 @@ def test_explicit_required_keys_keep_the_mirrored_minimum_default(recwarn):
     policy = Precision(**kw, brem_target_rse=0.01, brem_max_histories=60_000)
     assert policy.brem_min_histories == 100
     assert not [w for w in recwarn if issubclass(w.category, DeprecationWarning)]
-
-
-def test_inheritance_warning_names_the_source_and_the_missing_keys():
-    """From a catalog the warning's own frame is not the user's: it must say where to look."""
-    payload = {"target_rse": 0.1, "min_electrons": 40, "max_electrons": 200}
-    payload["observables"] = ["line", "brem"]
-    with pytest.warns(DeprecationWarning, match="brem stopping without brem_target_rse") as caught:
-        Precision.from_dict(payload, source="profile 'cleo_sub'")
-    message = str(caught[0].message)
-    assert "profile 'cleo_sub'" in message
-    assert "missing brem_target_rse and brem_max_histories" in message
-    with pytest.warns(DeprecationWarning, match="brem stopping without brem_target_rse") as caught:
-        Precision.from_dict(payload)
-    assert "profile" not in str(caught[0].message)
-
-
-def test_complete_brem_request_does_not_warn(recwarn):
-    _policy()
-    assert not [w for w in recwarn if issubclass(w.category, DeprecationWarning)]
-
-
-def test_incomplete_brem_request_is_refused_at_the_scheduled_removal(monkeypatch):
-    import pyrite
-    from pyrite._util.deprecations import API_DEPRECATIONS, BREM_INHERITANCE
-
-    entry = API_DEPRECATIONS[BREM_INHERITANCE]
-    assert entry.remove_in == "0.39.0"
-    monkeypatch.setattr(pyrite, "__version__", entry.remove_in)
-    with pytest.raises(ValueError, match="requires brem_target_rse and brem_max_histories"):
-        Precision(**_explicit(), observables=("cxr", "brem"))
-    with pytest.raises(ValueError, match="requires brem_max_histories"):
-        Precision(**_explicit(), brem_target_rse=0.2)
-    # Complete requests and CXR-only policies are unaffected by the removal.
-    _policy()
-    Precision(**_explicit())
 
 
 def test_brem_only_observable_keeps_the_shared_rule_on_brem():

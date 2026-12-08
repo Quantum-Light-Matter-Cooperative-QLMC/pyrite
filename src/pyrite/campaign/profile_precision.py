@@ -187,8 +187,8 @@ def merge_policy(current, updates):
 
     Brem stopping mirrors the CXR setup (#1398): a request whose brem keys are
     not supplied writes them as the merged CXR values (the minimum capped at the
-    brem maximum), so a stored policy never relies on the deprecated
-    inheritance; with the target and maximum given, an omitted minimum keeps the
+    brem maximum), so the written policy has the required fields. With the target and maximum
+    given, an omitted minimum keeps the
     mirrored default. Setting ``observables`` without brem and no brem key withdraws
     the request and drops its keys.
     """
@@ -204,7 +204,7 @@ def merge_policy(current, updates):
             for key in _MIRRORED:
                 merged.pop(key, None)
     if requests_brem_stopping(merged) and "cxr" in observables:
-        # Same rule as the Python policy: omitted required keys take the line values,
+        # For CLI writes, fill omitted required keys from the CXR values,
         # and then the minimum does too; with both required keys given, an omitted
         # minimum is left to the mirrored default (100, at most the brem maximum).
         inherits = any(merged.get(key) is None for key in BREM_REQUIRED_STORED)

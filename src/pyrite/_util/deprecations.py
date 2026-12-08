@@ -139,28 +139,7 @@ def _api_entry(spelling: str, replacement: str, *, since: str) -> ApiDeprecation
 # announcement version (and recalculate the window if bundled in a later minor).
 ROOT_API_REPLACEMENTS = {}
 
-#: Spelling of the deprecated implicit brem stopping keys (#1398).
-BREM_INHERITANCE = "AdaptiveSampling brem stopping without brem_target_rse/brem_max_histories"
-
-API_DEPRECATIONS: dict[str, ApiDeprecation] = {
-    # #1398: brem stopping mirrors the CXR setup. A request without its required
-    # keys inherits the CXR values until the removal, then is refused.
-    BREM_INHERITANCE: _api_entry(
-        BREM_INHERITANCE,
-        "explicit brem_target_rse and brem_max_histories",
-        since="0.37.0",
-    ),
-}
-
-
-def api_removal_reached(spelling: str, version: str) -> bool:
-    """Whether *version* (the shipping ``__version__``) reaches *spelling*'s removal target."""
-
-    def minor(text: str) -> tuple[int, int]:
-        major, number, *_ = text.split(".")
-        return int(major), int(number)
-
-    return minor(version) >= minor(API_DEPRECATIONS[spelling].remove_in)
+API_DEPRECATIONS: dict[str, ApiDeprecation] = {}
 
 
 def warn_api(
