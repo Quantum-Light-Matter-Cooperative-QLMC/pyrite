@@ -606,3 +606,81 @@ Ranked recommendation:
 
 No lookup in this issue needs new interpolation or coverage gates, because no
 new lookup is recommended. The CPU changes in #841 are exact.
+
+## EGSnrc arm
+
+The optional [EGSnrc](https://nrc-cnrc.github.io/EGSnrc/) adapter uses the
+100 keV Si and W forward anchors at 0.1 CSDA range, normal incidence and
+10 × 10 mm transverse size. Workload A scores each primary's first terminal
+state and transmitted kinetic energy. Workload B scores bremsstrahlung at
+creation over 4π, on the exact 256-bin request grid. Workloads C and D and
+other scene configurations are outside this adapter's supported input set.
+See [#1897](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1897)
+for pilot admission and [#1666](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1666)
+for the paired baseline.
+
+Build the standalone AGPL-3.0-or-later scorer on Linux with the pinned v2026
+source. From the PyRITE checkout, configure EGSnrc with the default compiler
+settings and `linux.conf`. Decline per-user finalization to keep the build in
+the specified directories.
+
+```bash
+egsnrc_root=/absolute/path/to/EGSnrc
+git clone --branch v2026 https://github.com/nrc-cnrc/EGSnrc.git "$egsnrc_root"
+git -C "$egsnrc_root" checkout bd49a47aae3938f49f4100b8e018091861408b19
+(cd "$egsnrc_root" && HEN_HOUSE/scripts/configure)
+
+export HEN_HOUSE="$egsnrc_root/HEN_HOUSE/"
+export EGS_CONFIG="${HEN_HOUSE}specs/linux.conf"
+export EGS_HOME=/absolute/path/to/egsnrc-build/
+mkdir -p "${EGS_HOME}pyrite_slab" "${EGS_HOME}bin/linux"
+cp checks/equal_precision/egsnrc/{Makefile,pyrite_slab.cpp} "${EGS_HOME}pyrite_slab/"
+cp "${HEN_HOUSE}user_codes/egs_app/array_sizes.h" "${EGS_HOME}pyrite_slab/"
+make -C "${EGS_HOME}pyrite_slab"
+```
+
+Reproduce the native scoring smokes with one 200-primary batch per setting.
+Use a fresh output directory for each invocation. Reuse these namespaces only
+to reproduce the same random streams.
+
+```bash
+for material in silicon tungsten; do
+  for workload in A B; do
+    pixi run --locked python checks/equal_precision/egsnrc_adapter.py \
+      "$material" "$workload" --source "$egsnrc_root" --config "$EGS_CONFIG" \
+      --binary "${EGS_HOME}bin/linux/pyrite_slab" --histories 200 --batches 1 \
+      --namespace "1897/native-smoke/$material/$workload" \
+      --output "scratch/issue-1897/native-smoke/$material-$workload" || exit
+  done
+done
+```
+
+The scorer uses a pencil electron beam, an elemental PEGSless medium with the
+request density, and the EGSnrc atomic weights of 28.088 g/mol for Si and
+183.85 g/mol for W. The request uses 28.085 and 183.84 g/mol, respectively.
+EGSnrc uses its own ESTAR-based collisional stopping data and screened elastic
+scattering with spin effects. A large exact-boundary skin selects single
+scattering throughout these slabs. Readback requires zero condensed-history
+steps. The two supported `--estepe` values set the maximum continuous energy
+loss fraction to 0.05 and 0.025 for a later sensitivity check.
+
+The electron cutoff is 10 keV kinetic. Both ECUT and AE are specified as
+electron total energy in MeV using the effective EGSnrc rest energy.
+Unrestricted collisional stopping with restricted radiative stopping
+(`IUNRST=3`) suppresses Møller events while retaining discrete bremsstrahlung.
+Electron impact ionization and atomic relaxation are off. EGSnrc uses
+Bethe–Heitler bremsstrahlung with the Koch–Motz controls, with AP at 1 keV.
+This differs from the Geant4 Seltzer–Berger/2BS and PyRITE BremsLib models.
+A photon cutoff above the beam endpoint suppresses photon transport. A B
+score reads the new photon from the stack after the bremsstrahlung event,
+before the cutoff discards it. One terminal row per incident primary fixes
+the denominator even when no photon is produced.
+
+Each output contains the base comparison request, native inputs, runtime
+hashes, RANMAR seeds, audits, raw logs, cold subprocess wall times, and
+checksums. `evidence.json` uses the common spectral-primary schema and can be
+read by `pyrite.perf._spectral_primary.population_statistics`. The population
+identity binds the parent request and EGSnrc's runtime and ESTEPE settings.
+The native timings include process initialization and raw output. Use the
+cross-engine workload, numerical-convergence, precision and timing gates
+before reporting a speed ratio.
