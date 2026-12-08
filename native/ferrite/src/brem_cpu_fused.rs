@@ -66,6 +66,21 @@ struct Inputs<'a> {
 }
 
 impl Inputs<'_> {
+    fn estimated_supported_cells(&self, ordered: bool, positive: usize) -> usize {
+        if !ordered {
+            return self.cutoff.len().saturating_mul(self.energy.len());
+        }
+        let photons = &self.energy[positive..];
+        let step = self.cutoff.len().div_ceil(16).max(1);
+        let sampled: usize = self
+            .cutoff
+            .iter()
+            .step_by(step)
+            .map(|&cutoff| photons.partition_point(|&k| k <= cutoff))
+            .sum();
+        sampled.saturating_mul(step)
+    }
+
     fn nominal(&self, element: usize) -> &[f64] {
         &self.nominal[element * self.nodes..(element + 1) * self.nodes]
     }
@@ -110,9 +125,9 @@ impl Inputs<'_> {
         out: &mut [f64],
         ordered: bool,
         positive: usize,
-        threads: usize,
+        schedule: Schedule,
     ) {
-        for_output_chunks(&mut out[positive..], GRAIN, threads, |offset, bins| {
+        for_output_chunks(&mut out[positive..], GRAIN, schedule, |offset, bins| {
             for (tile, bins) in bins.chunks_mut(GRAIN).enumerate() {
                 self.add_spectrum_tile(bins, positive + offset + tile * GRAIN, ordered);
             }
@@ -147,8 +162,15 @@ impl Inputs<'_> {
         }
     }
 
-    fn add_band(&self, out: &mut [f64], q: &[f64], ordered: bool, positive: usize, threads: usize) {
-        for_output_chunks(out, 1, threads, |first, rows| {
+    fn add_band(
+        &self,
+        out: &mut [f64],
+        q: &[f64],
+        ordered: bool,
+        positive: usize,
+        schedule: Schedule,
+    ) {
+        for_output_chunks(out, 1, schedule, |first, rows| {
             self.add_band_rows(rows, first, q, ordered, positive);
         });
     }
@@ -196,25 +218,40 @@ impl Inputs<'_> {
     }
 }
 
-// Each job owns complete serial tiles (or complete band rows). The calling
-// thread handles one job so the requested width includes the caller.
+#[derive(Clone, Copy)]
+struct Schedule {
+    threads: usize,
+    pooled: bool,
+}
+
+// Each job owns complete serial tiles (or complete band rows). Both
+// schedulers use the same output chunks. The caller waits for the pool
+// or takes one of the scoped jobs, so the width caps active scoring lanes.
 fn for_output_chunks(
     out: &mut [f64],
     grain: usize,
-    threads: usize,
-    add: impl Fn(usize, &mut [f64]) + Sync,
+    schedule: Schedule,
+    add: impl Fn(usize, &mut [f64]) + Sync + Send,
 ) {
     let units = out.len().div_ceil(grain);
-    if threads <= 1 || units <= 1 {
+    if schedule.threads <= 1 || units <= 1 {
         add(0, out);
         return;
     }
-    let width = threads.min(thread::available_parallelism().map_or(1, usize::from));
+    let width = schedule
+        .threads
+        .min(thread::available_parallelism().map_or(1, usize::from));
     if width == 1 {
         add(0, out);
         return;
     }
     let chunk_size = units.div_ceil(width) * grain;
+    if schedule.pooled {
+        ferrite_parallel::for_each_chunks_mut(width, out, chunk_size, |i, chunk| {
+            add(i * chunk_size, chunk);
+        });
+        return;
+    }
     let mut chunks = out.chunks_mut(chunk_size);
     let first = chunks.next().expect("nonempty output");
     thread::scope(|scope| {
@@ -330,7 +367,7 @@ fn transmission(start: f64, end: f64) -> f64 {
 }
 
 #[pyfunction]
-#[pyo3(signature = (rows, weight, energy, layer_mu, table, out, band_weights=None, *, threads=1, _narrow_grain=None))]
+#[pyo3(signature = (rows, weight, energy, layer_mu, table, out, band_weights=None, *, threads=1, _narrow_grain=None, _pooled=false, _inline_cells_per_lane=0))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn brem_accumulate(
     rows: StagedRows<'_>,
@@ -342,6 +379,8 @@ pub(crate) fn brem_accumulate(
     band_weights: Option<PyReadonlyArray1<'_, f64>>,
     threads: usize,
     _narrow_grain: Option<usize>,
+    _pooled: bool,
+    _inline_cells_per_lane: usize,
 ) -> PyResult<()> {
     if threads == 0 {
         return Err(PyValueError::new_err("threads must be positive"));
@@ -354,6 +393,11 @@ pub(crate) fn brem_accumulate(
     if !matches!(_narrow_grain, None | Some(1 | NARROW_PHOTON_TILE)) {
         return Err(PyValueError::new_err("_narrow_grain must be 1 or 6"));
     }
+    let grain = if n_bins <= PHOTON_TILE {
+        _narrow_grain.unwrap_or(PHOTON_TILE)
+    } else {
+        PHOTON_TILE
+    };
     let layers = layer_mu.shape()[0];
     let nodes = nominal.shape()[1];
     let expected_out = if band_weights.is_some() {
@@ -417,18 +461,45 @@ pub(crate) fn brem_accumulate(
     } else {
         0
     };
+    let mut schedule = Schedule {
+        threads,
+        pooled: _pooled,
+    };
+    if _pooled && _inline_cells_per_lane > 0 && threads > 1 {
+        let units = if band_weights.is_some() {
+            n_rows
+        } else {
+            (n_bins - positive).div_ceil(grain)
+        };
+        let lanes = threads.min(units);
+        if lanes > 1
+            && inputs.estimated_supported_cells(ordered, positive)
+                < _inline_cells_per_lane.saturating_mul(lanes)
+        {
+            schedule.threads = 1;
+        }
+    }
     if let Some(q) = band_weights {
-        inputs.add_band(out, borrow("band_weights", &q)?, ordered, positive, threads);
+        inputs.add_band(out, borrow("band_weights", &q)?, ordered, positive, schedule);
     } else {
-        match (_narrow_grain, n_bins) {
-            (Some(1), 0..=PHOTON_TILE) => inputs.add_spectrum::<1>(out, ordered, positive, threads),
-            (Some(NARROW_PHOTON_TILE), 0..=PHOTON_TILE) => {
-                inputs.add_spectrum::<NARROW_PHOTON_TILE>(out, ordered, positive, threads);
+        match grain {
+            1 => inputs.add_spectrum::<1>(out, ordered, positive, schedule),
+            NARROW_PHOTON_TILE => {
+                inputs.add_spectrum::<NARROW_PHOTON_TILE>(out, ordered, positive, schedule);
             }
-            _ => inputs.add_spectrum::<PHOTON_TILE>(out, ordered, positive, threads),
+            _ => inputs.add_spectrum::<PHOTON_TILE>(out, ordered, positive, schedule),
         }
     }
     Ok(())
+}
+
+/// Measure the same output partition and dispatch without running the scorer.
+#[pyfunction]
+pub(crate) fn _brem_dispatch_probe(units: usize, threads: usize, pooled: bool) {
+    let mut output = vec![0.0; units];
+    for_output_chunks(&mut output, 1, Schedule { threads, pooled }, |offset, chunk| {
+        std::hint::black_box((offset, chunk));
+    });
 }
 
 #[cfg(test)]

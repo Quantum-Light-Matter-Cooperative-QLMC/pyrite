@@ -25,6 +25,7 @@ members = [
 ferrite-core = { path = "crates/ferrite-core" }
 ferrite-detectors = { path = "crates/ferrite-detectors" }
 ferrite-materials = { path = "crates/ferrite-materials" }
+ferrite-parallel = { path = "crates/ferrite-parallel" }
 ferrite-quantum = { path = "crates/ferrite-quantum" }
 ferrite-reference = { path = "crates/ferrite-reference" }
 ferrite-rng = { path = "crates/ferrite-rng" }
