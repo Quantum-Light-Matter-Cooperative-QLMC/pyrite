@@ -55,7 +55,8 @@ __all__ = [
 VACUUM = -1
 #: Identity marker of the run-case TR component (#103). v1: per-history or
 #: bunch crossing superposition, Chantler layer permittivity, Ne_brem population.
-TRANSITION_MODEL = "planar-stack-crossings-v2"
+#: v3: host sums from the fused Numba kernel (#1881), equal to rounding.
+TRANSITION_MODEL = "planar-stack-crossings-v3"
 _LAUNCH_POSITRON = 3  # transport.secondaries.LAUNCH_POSITRON, without its import cost
 _ENTRY_ATOL_ANG = 1e-5  # the interface nudge allowed by check_segment_event_contract
 
@@ -375,8 +376,10 @@ def _straight_runs(track, v_hat, length):
 
 
 _FLIP = np.array([1.0, -1.0, -1.0])  # rotation by pi about x: the entrance face on top
-#: Fused CUDA kernel for CUDA CuPy arrays (``transition_radiation_jit_kernel``);
-#: a test patches it off to run the CuPy array route on the device. ROCm/HIP
+#: Fused per-history kernels: Numba for NumPy arrays
+#: (``transition_radiation_cpu_kernel``), the CUDA RawKernel for CUDA CuPy
+#: arrays (``transition_radiation_jit_kernel``). Patch it off to run the chunked
+#: array route, the independent reference for qualification and tests. ROCm/HIP
 #: CuPy always takes the array route.
 _USE_JIT_TRANSITION = True
 
@@ -484,8 +487,9 @@ def crossing_transition_radiation(
     default thin-film model. ``n_electrons`` is the incident count (``Ne``),
     and ``max_elements`` bounds one chunk's ``len(s) * crossings`` (a single
     history above it is evaluated alone). CUDA CuPy arrays take the fused
-    kernel of ``transition_radiation_jit_kernel``, which keeps no per-crossing
-    arrays and needs no chunks.
+    kernel of ``transition_radiation_jit_kernel`` and NumPy arrays its Numba
+    twin ``transition_radiation_cpu_kernel``; both keep no per-crossing arrays
+    and need no chunks, so ``max_elements`` bounds only the array route.
 
     ``coherence="bunch"`` adds coherent transition radiation (CTR) between
     histories. With ``S_e`` the summed field of history ``e``, ``G = sum |S_e|^2``
@@ -539,6 +543,7 @@ def history_field_sums(
     yields ``sum c_e^2 |S_e|^2`` and ``sum c_e S_e``: the weighted moments of
     :mod:`~pyrite.montecarlo.spectrum.optical_transition` use this. Arrays
     have shapes ``s`` and ``(*s, 3)`` for the broadcast energy/direction shape.
+    The CPU returns a zero field for ``"history"`` and ``"crossing"``.
 
     Validation: tr-crossing-superposition, tr-coherent-bunch, optical-ctr-population
     """
@@ -549,36 +554,49 @@ def history_field_sums(
     history = crossings.electron_id[order]
     starts = np.flatnonzero(np.r_[True, history[1:] != history[:-1]])[: history.size]
     if history.size and _fused_kernel(xp):
-        return _device_sums(_take(crossings, order), starts, energy, n, layer_eps, coherence, shape)
+        return _fused_sums(
+            _take(crossings, order), starts, energy, n, layer_eps, coherence, shape, xp
+        )
     return _chunked_sums(
         crossings, order, starts, energy, n, layer_eps, coherence, shape, max_elements, xp
     )
 
 
 def _fused_kernel(xp) -> bool:
-    """CUDA CuPy (not ROCm/HIP) with the fused kernel enabled."""
-    if not _USE_JIT_TRANSITION or getattr(xp, "__name__", "") != "cupy":
+    """NumPy, or CUDA CuPy (not ROCm/HIP), with the fused kernels enabled."""
+    if not _USE_JIT_TRANSITION:
+        return False
+    if xp is np:
+        from numba import config
+
+        return not config.DISABLE_JIT
+    if getattr(xp, "__name__", "") != "cupy":
         return False
     return not getattr(xp.cuda.runtime, "is_hip", False)
 
 
-def _device_sums(crossings, starts, energy, n, layer_eps, coherence, shape):
-    """Per-history power and bunch field of sorted crossings, fused on the CUDA device."""
-    import cupy
-
+def _fused_sums(crossings, starts, energy, n, layer_eps, coherence, shape, xp):
+    """Per-history power and bunch field of sorted crossings, fused on the host or CUDA device."""
     from .transition_radiation import _checked_kinematics, interface_response
-    from .transition_radiation_jit_kernel import history_sums
+
+    if xp is np:
+        from .transition_radiation_cpu_kernel import history_sums
+    else:
+        from .transition_radiation_jit_kernel import history_sums
 
     frame = _emission_frame(crossings, n, layer_eps)
     _checked_kinematics(energy, frame.direction, frame.velocity)
-    stack = interface_response(energy, frame.direction, frame.layers, 1.0, xp=cupy)
+    if np.any((frame.face < 0) | (frame.face > len(frame.layers))):
+        raise ValueError("interface must index 0..len(layers)")
+    stack = interface_response(energy, frame.direction, frame.layers, 1.0, xp=xp)
     count = crossings.interface.size
     bounds = np.arange(count + 1) if coherence == "crossing" else np.r_[starts, count]
+    options = {"sum_field": coherence == "bunch"} if xp is np else {}
     power, field = history_sums(
         stack, frame.velocity, crossings.time_ang, frame.position, frame.face,
-        crossings.charge.astype(float), bounds,
+        crossings.charge.astype(float), bounds, **options,
     )  # fmt: skip
-    field = field * cupy.asarray(frame.flip)
+    field = field * xp.asarray(frame.flip)
     return power.reshape(shape), field.reshape((*shape, 3))
 
 

@@ -234,7 +234,10 @@ def _ln_eps(photon):
     return [1 - (w / photon) ** 2 * (1 - 0.02j) for w in (31.0, 80.0)]
 
 
-def test_transported_yield_is_substep_and_chunk_invariant(bilayer):
+def test_transported_yield_is_substep_and_chunk_invariant(bilayer, monkeypatch):
+    import pyrite.montecarlo.spectrum.transition_radiation_crossings as module
+
+    monkeypatch.setattr(module, "_USE_JIT_TRANSITION", False)  # the chunked array route
     photon = np.geomspace(150.0, 1500.0, 5)[:, None]
     n = _directions(+1)
     eps = _ln_eps(photon)
@@ -339,6 +342,7 @@ def test_regular_radiator_reproduces_the_garibian_stack_formula():
 def test_chunks_hold_whole_histories_within_the_element_budget(bilayer, monkeypatch):
     import pyrite.montecarlo.spectrum.transition_radiation_crossings as module
 
+    monkeypatch.setattr(module, "_USE_JIT_TRANSITION", False)  # the chunked array route
     sizes, original = [], module.crossing_amplitudes
 
     def spy(crossings, *args, **kwargs):
