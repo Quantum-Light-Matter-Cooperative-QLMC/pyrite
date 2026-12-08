@@ -20,6 +20,7 @@ Validation: sbethe-corrected-stopping
 
 import cupy as xp
 import numpy as np
+from cupyx.jit import _cuda_types, _internal_types
 
 from .._cupy_jit import jit
 from ..geometry import X_MAX, X_MIN, Y_MAX, Y_MIN, Z_MAX, Z_MIN
@@ -32,6 +33,8 @@ F64_TEN = np.float64(10.0)
 F64_EPS = np.float64(1e-6)
 F64_INF = np.float64(np.inf)
 F64_PI = np.float64(np.pi)
+F64_GROOVE_REL_EPS = np.float64(1.0e-12)
+F64_GROOVE_BAND_TOL = np.float64(32.0 * np.finfo(np.float64).eps)
 
 U64_ZERO = np.uint64(0)
 U64_ONE = np.uint64(1)
@@ -48,6 +51,7 @@ I32_ZERO = np.int32(0)
 I32_ONE = np.int32(1)
 I32_TWO = np.int32(2)
 I32_THREE = np.int32(3)
+I32_NEG_ONE = np.int32(-1)
 
 # The side-exit test below is a range check, so it relies on the four lateral
 # faces being contiguous and below the two z faces.
@@ -91,6 +95,25 @@ URBAN_RATE = np.float64(0.55)
 URBAN_POISSON_CHUNK_MAX = np.float64(64.0)
 
 
+class _MulRN(_internal_types.BuiltinFunc):
+    def __call__(self, left, right):
+        """Emit an FP64 product that cannot contract into a CUDA FMA."""
+        return super().__call__()
+
+    def call(self, env, left, right):
+        left = _internal_types.Data.init(left, env)
+        right = _internal_types.Data.init(right, env)
+        return _internal_types.Data(
+            f"__dmul_rn({left.code}, {right.code})", _cuda_types.Scalar(np.dtype("float64"))
+        )
+
+
+# Contracting the dot products can turn a parallel ray's zero rate into a
+# residual. Contracting the intersection math can change a facet predicate
+# at the peak or valley. Match the CPU navigator's separate rounding here.
+_groove_mul = _MulRN()
+
+
 @jit.rawkernel(device=True)
 def _splitmix64(x):
     x = (x ^ (x >> SM64_S30)) * SM64_MIX1
@@ -107,6 +130,88 @@ def _stream_uniform(key, counter):
     """
     z = _splitmix64(key + SM64_GOLDEN * (counter + U64_ONE))
     return (z >> SM64_S11) * U53_SCALE
+
+
+@jit.rawkernel(device=True)
+def _groove_surface_depth(x, spacing, depth, st, ct):
+    u = xp.fmod(x, spacing)
+    if u < F64_ZERO:
+        u += spacing
+    tan_tp = st / ct
+    if u <= depth * tan_tp:
+        return u / tan_tp
+    return (spacing - u) * tan_tp
+
+
+@jit.rawkernel(device=True)
+def _groove_transition(qx, qz, dx, dz, spacing, depth, st, ct, eps, signed_rate):
+    delta_x, delta_z = _groove_mul(eps, dx), _groove_mul(eps, dz)
+    before_x, before_z = qx - delta_x, qz - delta_z
+    after_x, after_z = qx + delta_x, qz + delta_z
+    before = before_z >= _groove_surface_depth(before_x, spacing, depth, st, ct)
+    after = after_z >= _groove_surface_depth(after_x, spacing, depth, st, ct)
+    if before == after and F64_ZERO < qz and qz < depth:
+        return signed_rate > F64_ZERO, signed_rate < F64_ZERO
+    return before and not after, not before and after
+
+
+@jit.rawkernel(device=True)
+def _first_surface_event(px, pz, dx, dz, spacing, depth, st, ct, transition_code):
+    """Mirror groove._first_surface_event_scalar_numba using FP64 geometry.
+
+    Validation: blazed-groove-geometry
+    """
+    eps = max(F64_GROOVE_BAND_TOL * spacing, F64_GROOVE_REL_EPS * spacing)
+    band_tol = F64_GROOVE_BAND_TOL * max(spacing, depth)
+    if dz == F64_ZERO:
+        if pz < F64_ZERO or pz > depth:
+            return F64_INF
+        band_start, band_end = eps, F64_INF
+    else:
+        s_at_zero = -pz / dz
+        s_at_depth = (depth - pz) / dz
+        band_start = max(eps, min(s_at_zero, s_at_depth))
+        band_end = max(s_at_zero, s_at_depth)
+        if band_end <= eps:
+            return F64_INF
+
+    best = F64_INF
+    for family in range(I32_TWO):
+        if family == I32_ZERO:
+            nx, nz = ct, -st
+            plane_spacing, exit_rate_sign = spacing * ct, F64_ONE
+        else:
+            nx, nz = st, ct
+            plane_spacing, exit_rate_sign = spacing * st, -F64_ONE
+        rate = _groove_mul(nx, dx) + _groove_mul(nz, dz)
+        if rate == F64_ZERO:
+            continue
+        origin = _groove_mul(nx, px) + _groove_mul(nz, pz)
+        transformed = (origin + _groove_mul(band_start, rate)) / plane_spacing
+        # Keep the index as a double: floor and ceil are integral values,
+        # and their product with plane_spacing is computed in FP64.
+        floor_index, ceil_index = xp.floor(transformed), xp.ceil(transformed)
+        for base_choice in range(I32_TWO):
+            base = floor_index if base_choice == I32_ZERO else ceil_index
+            for offset in range(I32_NEG_ONE, I32_TWO):
+                s = (_groove_mul(base + offset, plane_spacing) - origin) / rate
+                if s <= eps or s > band_end or s >= best:
+                    continue
+                qx, qz = px + _groove_mul(s, dx), pz + _groove_mul(s, dz)
+                if qz < -band_tol or qz > depth + band_tol:
+                    continue
+                is_exit, is_entry = _groove_transition(
+                    qx, qz, dx, dz, spacing, depth, st, ct, eps, exit_rate_sign * rate
+                )
+                if transition_code == I32_ZERO:
+                    accept = is_exit or is_entry
+                elif transition_code == I32_ONE:
+                    accept = is_exit
+                else:
+                    accept = is_entry
+                if accept:
+                    best = s
+    return best
 
 
 @jit.rawkernel(device=True)
