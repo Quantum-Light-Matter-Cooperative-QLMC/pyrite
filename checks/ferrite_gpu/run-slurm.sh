@@ -26,7 +26,7 @@ trap 'kill "$monitor" 2>/dev/null || true' EXIT
 if [[ "$mode" == score-case ]]; then
   export NUMBA_NUM_THREADS="${SLURM_CPUS_PER_TASK:-1}"
   pixi run --as-is -e runtime-nvidia /usr/bin/time -v \
-    python checks/ferrite_gpu/score_case.py > "$out/score-case.jsonl"
+    python checks/ferrite_gpu/score_case.py "${@:2}" > "$out/score-case.jsonl"
   exit
 fi
 

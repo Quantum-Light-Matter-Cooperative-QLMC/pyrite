@@ -342,3 +342,35 @@ resident tracks and tracks staged from the host. The diagnostic requires
 the expected number of reflection rows to reach each scored arm. A
 separate complex-field check exercises strided and empty inputs, a ragged
 energy tile, and cancellation across segment batches.
+
+On a 2 GiB device, use `run-slurm.sh score-case --compact` to replay
+the same 512 histories and two reflections at 128 and 256 energy nodes.
+
+### Runtime qualification on RTX 5080
+
+Job **21900** at `e7932e6b5120` completed both replays against the eager
+and formation-only controls. The 128-history replay used 11,023 segments.
+The 512-history replay used 40,583 segments and scored 32,135 pieces
+across its two reflections. Times are milliseconds, median [min, max]
+over 18 samples per arm and boundary.
+
+| Reflections | Nodes | Boundary | Expressions | Formation only | Runtime fusion |
+| ---: | ---: | --- | ---: | ---: | ---: |
+| 1 | 512 | resident | 12.091 [11.760, 16.201] | 11.549 [11.274, 14.158] | 11.617 [11.093, 13.744] |
+| 1 | 512 | host | 12.355 [12.121, 13.985] | 11.901 [11.654, 14.507] | 11.837 [11.397, 13.349] |
+| 1 | 4096 | resident | 13.265 [12.979, 16.906] | 12.752 [12.532, 14.965] | 12.723 [12.484, 16.072] |
+| 1 | 4096 | host | 13.601 [13.362, 16.050] | 13.118 [12.727, 15.541] | 12.975 [12.707, 15.150] |
+| 2 | 512 | resident | 58.588 [57.508, 61.446] | 49.295 [47.844, 51.398] | 47.706 [46.460, 51.153] |
+| 2 | 512 | host | 58.426 [57.811, 61.941] | 49.083 [48.745, 52.317] | 47.769 [47.149, 50.450] |
+| 2 | 2048 | resident | 196.451 [195.557, 198.586] | 158.434 [157.944, 160.930] | 148.878 [148.184, 152.081] |
+| 2 | 2048 | host | 197.610 [196.563, 200.784] | 160.459 [158.858, 163.253] | 150.468 [149.036, 152.680] |
+
+At 2,048 resident nodes with two reflections, fusion saved 24.2% against
+expressions and 6.0% against formation-only. The flat-field interval went
+from 119.66 to 22.36 ms. Whole-scorer pool growth was about 9.84 GiB in
+both the eager and fused arms. The maximum peak-normalized spectrum
+difference across the RTX 5080 replays was `4.44e-16`.
+
+T400 job **21901** at the same revision completed the one-reflection
+replay. On the larger fixture the eager reference exhausted the device
+memory at 512 nodes before the paired comparison could finish.

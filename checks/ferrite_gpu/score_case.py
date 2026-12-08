@@ -1,5 +1,6 @@
 """Replay a transported HOPG case through the complete FP64 coherent scorer."""
 
+import argparse
 import json
 import resource
 from functools import cache
@@ -268,9 +269,16 @@ def main():
 
     if xp is not cp or cp.cuda.runtime.is_hip or np.dtype(REAL) != np.float64:
         raise RuntimeError("set PYRITE_MC_BACKEND=cuda and PYRITE_FP64=1")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--compact", action="store_true", help="Run the two-reflection case at 128 and 256 nodes."
+    )
+    args = parser.parse_args()
     check_fields()
-    replay(HISTORIES, ((0, 0, 2),), GRID_SIZES, 2800.0)
-    replay(512, ((0, 0, 2), (0, 0, 4)), (512, 2048), 5400.0)
+    if not args.compact:
+        replay(HISTORIES, ((0, 0, 2),), GRID_SIZES, 2800.0)
+    grids = (128, 256) if args.compact else (512, 2048)
+    replay(512, ((0, 0, 2), (0, 0, 4)), grids, 5400.0)
 
 
 if __name__ == "__main__":
