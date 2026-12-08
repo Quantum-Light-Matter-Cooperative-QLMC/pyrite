@@ -3,6 +3,7 @@
 import json
 import resource
 from functools import cache
+from itertools import cycle, permutations
 from pathlib import Path
 from time import perf_counter
 from unittest.mock import patch
@@ -24,15 +25,16 @@ SEED = 1750
 HISTORIES = 128
 BUNCH_CHARGE_PC = 1e-5
 GRID_SIZES = (512, 4096)
-WARMUPS = 3
-PAIRS = 9
+WARMUPS = 6
+PAIRS = 18
 WORKGROUP = 128
 
 
 @cache
-def kernel():
+def kernel(name):
     source = Path(__file__).with_name("formation_control.cu").read_text()
-    return cp.RawKernel(source, "formation_columns", options=("-DWINDOWED=0",))
+    options = ("-DWINDOWED=0", "--fmad=false") if name == "coherent_fields" else ("-DWINDOWED=0",)
+    return cp.RawKernel(source, name, options=options)
 
 
 def fused_profile(*columns, sinc_cutoff, xp):
@@ -51,8 +53,64 @@ def fused_profile(*columns, sinc_cutoff, xp):
             raise ValueError("formation grid exceeds the pilot's index range")
         args = tuple(cp.ascontiguousarray(col) for col in columns)
         blocks = ((out.size + WORKGROUP - 1) // WORKGROUP,)
-        kernel()(blocks, (WORKGROUP,), (*args, out, np.uint32(bins), np.uint32(rows)))
+        kernel("formation_columns")(
+            blocks, (WORKGROUP,), (*args, out, np.uint32(bins), np.uint32(rows))
+        )
     return out
+
+
+def fused_fields(row, energy, delta_omega, _chunk, cdtype):
+    """Return the full unwindowed fields for one batched FP64 reflection."""
+    columns = (*row[:9], *row[10:14])
+    if np.dtype(cdtype) != np.complex128:
+        raise ValueError("expected complex128 fields")
+    bins, rows = energy.size, columns[0].size
+    inputs = (energy, delta_omega, *columns)
+    if any(col.ndim != 1 or col.dtype != np.float64 for col in inputs):
+        raise ValueError("expected FP64 columns")
+    if delta_omega.size != bins or any(col.size != rows for col in columns):
+        raise ValueError("inconsistent field columns")
+    if not bins or not rows:
+        return cp.zeros(bins, dtype=cdtype), cp.zeros(bins, dtype=cdtype)
+    sigma, pi = (cp.empty(bins, dtype=cdtype) for _ in range(2))
+    warps = WORKGROUP // 32
+    kernel("coherent_fields")(
+        ((bins + warps - 1) // warps,),
+        (WORKGROUP,),
+        (*map(cp.ascontiguousarray, inputs), sigma, pi, np.uint32(bins), np.uint32(rows)),
+    )
+    return sigma, pi
+
+
+def check_fields():
+    # More than one segment batch, ragged energy tile, nonzero medium
+    # phase, complex weights, transparent limit and both formation branches.
+    rng = np.random.default_rng(SEED)
+    rows = 67
+    energy = cp.linspace(0.0, 2.0, 11)
+    delta_omega = 0.1 * energy
+    columns = cp.asarray(rng.normal(size=(14, rows)))
+    columns[0, :2] = 0.0
+    columns[10, :2] = 0.0
+    columns[11, :2] = 2.0
+    columns[12:14, :2] = 0.0
+    columns[11] = cp.abs(columns[11])
+    for row in (columns, columns[:, ::2], columns[:, :0]):
+        args = (row, energy, delta_omega, 19, np.complex128)
+        reference = _batched_finalize._eager_coherent_fields(*args)
+        for actual, expected in zip(fused_fields(*args), reference, strict=True):
+            np.testing.assert_allclose(
+                cp.asnumpy(actual), cp.asnumpy(expected), atol=5e-13, rtol=5e-13
+            )
+
+    # Segments 0 and 32 live in different segment batches and opposite
+    # propagation phases cancel both polarizations across the boundary.
+    cancel = cp.zeros((14, rows), dtype=cp.float64)
+    cancel[3, 32] = np.pi
+    cancel[4:8, [0, 32]] = cp.asarray([[1.0], [2.0], [-3.0], [4.0]])
+    cancel[11] = 2.0
+    for actual in fused_fields(cancel, energy, delta_omega, 19, np.complex128):
+        np.testing.assert_allclose(cp.asnumpy(actual), 0.0, atol=1e-15, rtol=0.0)
 
 
 def case_for_transport():
@@ -85,60 +143,69 @@ def timed(call):
     return value, (perf_counter() - start) * 1000
 
 
-def diagnostics(call, profile):
+def diagnostics(call, reducer, profile):
     events, shapes = [], []
 
-    def measured(*columns, **kwargs):
+    def measured(row, energy, *args):
         start, stop = cp.cuda.Event(), cp.cuda.Event()
         start.record()
-        output = profile(*columns, **kwargs)
+        output = reducer(row, energy, *args)
         stop.record()
         events.append((start, stop))
-        shapes.append(output.shape)
+        shapes.append((row[0].size, energy.size))
         return output
 
     pool = cp.get_default_memory_pool()
     pool.free_all_blocks()
     before = pool.total_bytes()
-    with patch.object(_batched_finalize, "formation_profile", measured):
+    with (
+        patch.object(_batched_finalize, "_eager_coherent_fields", measured),
+        patch.object(_batched_finalize, "formation_profile", profile),
+    ):
         output, wall = timed(call)
     if not shapes:
-        raise RuntimeError("the scorer bypassed the formation profile")
+        raise RuntimeError("the scorer bypassed the batched FP64 flat-field path")
     return {
-        "profile_calls": len(shapes),
-        "profile_cells": sum(rows * bins for rows, bins in shapes),
-        "largest_profile_rows": max(rows for rows, _ in shapes),
-        "profile_stream_ms": sum(cp.cuda.get_elapsed_time(a, b) for a, b in events),
+        "field_calls": len(shapes),
+        "field_cells": sum(rows * bins for rows, bins in shapes),
+        "largest_field_rows": max(rows for rows, _ in shapes),
+        "field_stream_ms": sum(cp.cuda.get_elapsed_time(a, b) for a, b in events),
         "instrumented_score_ms": wall,
         "pool_growth_bytes": pool.total_bytes() - before,
     }, output
 
 
 def compare(call):
-    controls = {"expressions": formation_profile, "fused_cuda": fused_profile}
+    eager = _batched_finalize._eager_coherent_fields
+    controls = {
+        "expressions": (eager, formation_profile),
+        "formation_only": (eager, fused_profile),
+        "fused_fields": (fused_fields, formation_profile),
+    }
     times = {name: [] for name in controls}
     outputs = {}
-    for index in range(WARMUPS + PAIRS):
-        order = controls if index % 2 == 0 else reversed(controls)
+    for index, order in zip(range(WARMUPS + PAIRS), cycle(permutations(controls)), strict=False):
         for name in order:
-            with patch.object(_batched_finalize, "formation_profile", controls[name]):
+            reducer, profile = controls[name]
+            with (
+                patch.object(_batched_finalize, "_eager_coherent_fields", reducer),
+                patch.object(_batched_finalize, "formation_profile", profile),
+            ):
                 outputs[name], elapsed = timed(call)
             if index >= WARMUPS:
                 times[name].append(elapsed)
     for output in outputs.values():
         if not np.all(np.isfinite(output)) or np.any(output < 0.0) or not np.any(output > 0.0):
             raise AssertionError("expected a resolved, nonzero coherent spectrum")
-    peak = float(np.max(outputs["expressions"]))
-    np.testing.assert_allclose(
-        outputs["fused_cuda"], outputs["expressions"], rtol=0.0, atol=1e-9 * peak
-    )
-    error = np.max(np.abs(outputs["fused_cuda"] - outputs["expressions"])) / peak
-
-    profiles = {}
-    for name, profile in controls.items():
-        profiles[name], diagnostic_output = diagnostics(call, profile)
+    reference = outputs["expressions"]
+    peak = float(np.max(reference))
+    errors, profiles = {}, {}
+    for name, (reducer, profile) in controls.items():
+        np.testing.assert_allclose(outputs[name], reference, rtol=0.0, atol=1e-9 * peak)
+        errors[name] = float(np.max(np.abs(outputs[name] - reference)) / peak)
+        profiles[name], diagnostic_output = diagnostics(call, reducer, profile)
         np.testing.assert_array_equal(diagnostic_output, outputs[name])
-    return {"score_ms": times, "profiles": profiles, "peak_relative_error": float(error)}
+    return {"score_ms": times, "fields": profiles, "peak_relative_error": errors}
 
 
 def main():
@@ -146,6 +213,7 @@ def main():
 
     if xp is not cp or np.dtype(REAL) != np.float64:
         raise RuntimeError("set PYRITE_MC_BACKEND=cuda and PYRITE_FP64=1")
+    check_fields()
     case = case_for_transport()
     markers = case_table_markers(case)
     transport, transport_ms = timed(
