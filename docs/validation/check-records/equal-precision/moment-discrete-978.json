@@ -1,0 +1,4125 @@
+{
+  "schema": "radiative-moment-discrete-978-v1",
+  "protocol_sha256": "271c72bb729d63c7070d27dd9dab868c2aa138e2ebe6fa521c483d8c5d3daad2",
+  "source_revision": "b4a9a8ea3431424f49c54d8ffb0e1889f9bfd059",
+  "comparisons": 96,
+  "joint_confidence": 0.99,
+  "results": [
+    {
+      "core": "per-electron",
+      "case": "si-300-100um-0deg",
+      "variant": "table",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21931",
+          "candidate_job": "21931",
+          "reference_sha256": "ee89fa09085902d4ad3c6d9b2c3c20dba8b140203dc8469315d5410462c69d4c",
+          "candidate_sha256": "b0dfa060916d14d1200fe436681aa4c52e1880241e2f2fcdc32269c7ff2dd81f",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "d1b8a68b7c9b890c2635a09ba5651b076b1b95e9ea5262557dbc9b036705e298"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21932",
+          "candidate_job": "21932",
+          "reference_sha256": "a404b6d208b3242f133ec4ed18db877710b1d322e94e3785eaf72e275d99ab43",
+          "candidate_sha256": "9b5771b5b989f022ea4ade189b6955d454bb8d966b45cbe085b044c752f20161",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "d1b8a68b7c9b890c2635a09ba5651b076b1b95e9ea5262557dbc9b036705e298"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21936",
+          "candidate_job": "21936",
+          "reference_sha256": "439734081d427d16f10bf15e2d36a635ec8f2a07c687f9bc1f14be0d67be4f05",
+          "candidate_sha256": "fcc2ef0308f35083d0184c0523c783b964fb634d39dc257726b8a5429ebc6583",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "d1b8a68b7c9b890c2635a09ba5651b076b1b95e9ea5262557dbc9b036705e298"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 12288,
+          "reference_mean": 0.01708984375,
+          "candidate_mean": 0.01708984375,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.2575996126530888,
+            0.2575996126530888
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 0.0008586653755102959,
+          "known_score_bound": 300,
+          "reference_mean_ci": [
+            0.012615786052998982,
+            6.639777080574741
+          ],
+          "reference_nonzero_pairs": 208,
+          "status": "unresolved",
+          "margin_interval": [
+            0.00012615786052998983,
+            0.06639777080574741
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 25101434
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 12288,
+          "reference_mean": 0.4915902489334761,
+          "candidate_mean": 0.4915902484592409,
+          "difference": -4.742353102193895e-10,
+          "difference_ci": [
+            -1.3607023691202722,
+            1.3607023681718016
+          ],
+          "nonzero_pairs": 208,
+          "mismatch_probability_upper": 0.02213259026858247,
+          "known_score_bound": 300.000001,
+          "reference_mean_ci": [
+            0.01261578592684112,
+            6.639777102707331
+          ],
+          "reference_nonzero_pairs": 208,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0001261578592684112,
+            0.06639777102707331
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 25101434
+        }
+      }
+    },
+    {
+      "core": "per-electron",
+      "case": "si-300-100um-0deg",
+      "variant": "refined",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21931",
+          "candidate_job": "21931",
+          "reference_sha256": "ee89fa09085902d4ad3c6d9b2c3c20dba8b140203dc8469315d5410462c69d4c",
+          "candidate_sha256": "7dc5baf7fee556ca68312827a498f393a3190f534f32e4ab000b8092642b199f",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "12eec8b68f7dc2bf5e88884bedf4a454e1f8b26eb31d89883ebcb5f4caaf4734"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21932",
+          "candidate_job": "21932",
+          "reference_sha256": "a404b6d208b3242f133ec4ed18db877710b1d322e94e3785eaf72e275d99ab43",
+          "candidate_sha256": "17e7c8e4c31b14a3cf0abfbfe48226799bc9faa89bbae2ffbd58b6d001242aa8",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "12eec8b68f7dc2bf5e88884bedf4a454e1f8b26eb31d89883ebcb5f4caaf4734"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21936",
+          "candidate_job": "21936",
+          "reference_sha256": "439734081d427d16f10bf15e2d36a635ec8f2a07c687f9bc1f14be0d67be4f05",
+          "candidate_sha256": "280a3e6f9880217c0b70b4684d8b4b5cbcd0d4f00de1778bd47a872b17bbaea7",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "12eec8b68f7dc2bf5e88884bedf4a454e1f8b26eb31d89883ebcb5f4caaf4734"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 12288,
+          "reference_mean": 0.01708984375,
+          "candidate_mean": 0.01708984375,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.2575996126530888,
+            0.2575996126530888
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 0.0008586653755102959,
+          "known_score_bound": 300,
+          "reference_mean_ci": [
+            0.012615786052998982,
+            6.639777080574741
+          ],
+          "reference_nonzero_pairs": 208,
+          "status": "unresolved",
+          "margin_interval": [
+            0.00012615786052998983,
+            0.06639777080574741
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 25101434
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 12288,
+          "reference_mean": 0.4915902489334761,
+          "candidate_mean": 0.4915902484860677,
+          "difference": -4.4740839781924266e-10,
+          "difference_ci": [
+            -1.3607023690852138,
+            1.3607023681903971
+          ],
+          "nonzero_pairs": 208,
+          "mismatch_probability_upper": 0.02213259026858247,
+          "known_score_bound": 300.000001,
+          "reference_mean_ci": [
+            0.01261578592684112,
+            6.639777102707331
+          ],
+          "reference_nonzero_pairs": 208,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0001261578592684112,
+            0.06639777102707331
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 25101434
+        }
+      }
+    },
+    {
+      "core": "per-electron",
+      "case": "w-300-10um-0deg",
+      "variant": "table",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21937",
+          "candidate_job": "21937",
+          "reference_sha256": "0a7acb8895bc1a7135f754607cfb03de52993fd58e294e8cf520377be7c059dc",
+          "candidate_sha256": "50598407560e5deeb1bd0d0c16a50f02e36a3fe9fba0e8447f3a17b85382a142",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "fda437eaef019eeb474f7d1ae52611b1d4e30b8896b63ac4c95a48cad482374d"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21939",
+          "candidate_job": "21939",
+          "reference_sha256": "11f684378767fa983148b85366f136809c462183199cf27a8c8cc474c87a771b",
+          "candidate_sha256": "16ba6cbe630af9750ced5993725ab57229cfb256857c085e11550d97cab8acc0",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "fda437eaef019eeb474f7d1ae52611b1d4e30b8896b63ac4c95a48cad482374d"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21941",
+          "candidate_job": "21941",
+          "reference_sha256": "d5c16f0cb60efba609d98672dc3bd74b7bc044a524260dfe7926838dfa1e8bf8",
+          "candidate_sha256": "4993295a60ca7ee5d380a67f42dfa7e5e7c021233e9c2ab3cb00a0f1d09c8fe0",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "fda437eaef019eeb474f7d1ae52611b1d4e30b8896b63ac4c95a48cad482374d"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 12288,
+          "reference_mean": 0.076171875,
+          "candidate_mean": 0.076171875,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.2575996126530888,
+            0.2575996126530888
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 0.0008586653755102959,
+          "known_score_bound": 300,
+          "reference_mean_ci": [
+            0.06354894137011532,
+            24.774832197991802
+          ],
+          "reference_nonzero_pairs": 893,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0006354894137011532,
+            0.24774832197991803
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4983153
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 12288,
+          "reference_mean": 2.6937475583280013,
+          "candidate_mean": 2.6937475578418457,
+          "difference": -4.861564808311044e-10,
+          "difference_ci": [
+            -1.3607023687253827,
+            1.3607023677530699
+          ],
+          "nonzero_pairs": 893,
+          "mismatch_probability_upper": 0.082582773993306,
+          "known_score_bound": 300.000001,
+          "reference_mean_ci": [
+            0.06354894073462591,
+            24.774832280574575
+          ],
+          "reference_nonzero_pairs": 893,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0006354894073462592,
+            0.24774832280574577
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4983153
+        }
+      }
+    },
+    {
+      "core": "per-electron",
+      "case": "w-300-10um-0deg",
+      "variant": "refined",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21937",
+          "candidate_job": "21937",
+          "reference_sha256": "0a7acb8895bc1a7135f754607cfb03de52993fd58e294e8cf520377be7c059dc",
+          "candidate_sha256": "8e3dbfedbf545654a4a2a8d215d9f295ed32f37f955fb92af2304eb1ca4948fc",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "6a2ca1579e389683371a6b6e2ef4f65797fe217da1db3bd13cd7f53520b764e3"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21939",
+          "candidate_job": "21939",
+          "reference_sha256": "11f684378767fa983148b85366f136809c462183199cf27a8c8cc474c87a771b",
+          "candidate_sha256": "c6a6f2fc81a3d6ca17cc59249b33b1b893f4a327529df2fa36f44d0f63d9d408",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "6a2ca1579e389683371a6b6e2ef4f65797fe217da1db3bd13cd7f53520b764e3"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21941",
+          "candidate_job": "21941",
+          "reference_sha256": "d5c16f0cb60efba609d98672dc3bd74b7bc044a524260dfe7926838dfa1e8bf8",
+          "candidate_sha256": "0f273729f356acaf277ebbc90a09917ffa0fd6f2529bebd5c17e0caf3134732c",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "6a2ca1579e389683371a6b6e2ef4f65797fe217da1db3bd13cd7f53520b764e3"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 12288,
+          "reference_mean": 0.076171875,
+          "candidate_mean": 0.076171875,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.2575996126530888,
+            0.2575996126530888
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 0.0008586653755102959,
+          "known_score_bound": 300,
+          "reference_mean_ci": [
+            0.06354894137011532,
+            24.774832197991802
+          ],
+          "reference_nonzero_pairs": 893,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0006354894137011532,
+            0.24774832197991803
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4983153
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 12288,
+          "reference_mean": 2.6937475583280013,
+          "candidate_mean": 2.6937475578418457,
+          "difference": -4.861564808311044e-10,
+          "difference_ci": [
+            -1.3607023687253827,
+            1.3607023677530699
+          ],
+          "nonzero_pairs": 893,
+          "mismatch_probability_upper": 0.082582773993306,
+          "known_score_bound": 300.000001,
+          "reference_mean_ci": [
+            0.06354894073462591,
+            24.774832280574575
+          ],
+          "reference_nonzero_pairs": 893,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0006354894073462592,
+            0.24774832280574577
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4983153
+        }
+      }
+    },
+    {
+      "core": "per-electron",
+      "case": "si-800-100um-0deg",
+      "variant": "table",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21942",
+          "candidate_job": "21942",
+          "reference_sha256": "84ca1d24e4f167aa01e297c98753d47dda8ee98c463c653dfa7623a5a6671201",
+          "candidate_sha256": "5f947144ca6f5784a4badd8331b78b86d36f022ed4df8311028927c0c265abe2",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "0297a5702b5272d0a4052874198c27383d7b170a54c85b611d8399387aaa1010"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21945",
+          "candidate_job": "21945",
+          "reference_sha256": "9f8ee2f3b19c9563897d1d8c5976bee0052b8c971bf6e842c334fb2ca4aade6d",
+          "candidate_sha256": "3b946c49c563e75068693d82ce7be23bb0ef7d3f9e712263b72880486172463c",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "0297a5702b5272d0a4052874198c27383d7b170a54c85b611d8399387aaa1010"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21946",
+          "candidate_job": "21946",
+          "reference_sha256": "3c118d17922c514ec42c387b7b2aad3fee30485bfca9ad325dbff0e3a181f3ba",
+          "candidate_sha256": "eb0dd0292053921bb7a1af5cd1d2e703770c9b930f6e1c30b2f7289fc6d3c59e",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "0297a5702b5272d0a4052874198c27383d7b170a54c85b611d8399387aaa1010"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 12288,
+          "reference_mean": 0.010416666666666666,
+          "candidate_mean": 0.010416666666666666,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.6869323004082367,
+            0.6869323004082367
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 0.0008586653755102959,
+          "known_score_bound": 800,
+          "reference_mean_ci": [
+            0.007044565498277051,
+            11.627961345992741
+          ],
+          "reference_nonzero_pairs": 127,
+          "status": "unresolved",
+          "margin_interval": [
+            7.044565498277052e-05,
+            0.11627961345992742
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 119874673
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 12288,
+          "reference_mean": 0.6377349345467627,
+          "candidate_mean": 0.6377349344669084,
+          "difference": -7.985418791417338e-11,
+          "difference_ci": [
+            -3.6285396405633112,
+            3.6285396404036026
+          ],
+          "nonzero_pairs": 127,
+          "mismatch_probability_upper": 0.014534951682490927,
+          "known_score_bound": 800.000001,
+          "reference_mean_ci": [
+            0.007044565427831395,
+            11.627961360527694
+          ],
+          "reference_nonzero_pairs": 127,
+          "status": "unresolved",
+          "margin_interval": [
+            7.044565427831395e-05,
+            0.11627961360527694
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 119874674
+        }
+      }
+    },
+    {
+      "core": "per-electron",
+      "case": "si-800-100um-0deg",
+      "variant": "refined",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21942",
+          "candidate_job": "21942",
+          "reference_sha256": "84ca1d24e4f167aa01e297c98753d47dda8ee98c463c653dfa7623a5a6671201",
+          "candidate_sha256": "5f947144ca6f5784a4badd8331b78b86d36f022ed4df8311028927c0c265abe2",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "8941c244a35798d90ab10cac1f28c122a03c7d8f7f7c194e20742856541b2c29"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21945",
+          "candidate_job": "21945",
+          "reference_sha256": "9f8ee2f3b19c9563897d1d8c5976bee0052b8c971bf6e842c334fb2ca4aade6d",
+          "candidate_sha256": "f7e5e69363ce16c21f2d61a92ab2d5d2cec3da99520a47efd47e33d31e9af095",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "8941c244a35798d90ab10cac1f28c122a03c7d8f7f7c194e20742856541b2c29"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21946",
+          "candidate_job": "21946",
+          "reference_sha256": "3c118d17922c514ec42c387b7b2aad3fee30485bfca9ad325dbff0e3a181f3ba",
+          "candidate_sha256": "eb0dd0292053921bb7a1af5cd1d2e703770c9b930f6e1c30b2f7289fc6d3c59e",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "8941c244a35798d90ab10cac1f28c122a03c7d8f7f7c194e20742856541b2c29"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 12288,
+          "reference_mean": 0.010416666666666666,
+          "candidate_mean": 0.010416666666666666,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.6869323004082367,
+            0.6869323004082367
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 0.0008586653755102959,
+          "known_score_bound": 800,
+          "reference_mean_ci": [
+            0.007044565498277051,
+            11.627961345992741
+          ],
+          "reference_nonzero_pairs": 127,
+          "status": "unresolved",
+          "margin_interval": [
+            7.044565498277052e-05,
+            0.11627961345992742
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 119874673
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 12288,
+          "reference_mean": 0.6377349345467627,
+          "candidate_mean": 0.6377349344669084,
+          "difference": -7.985418791417338e-11,
+          "difference_ci": [
+            -3.6285396405633112,
+            3.6285396404036026
+          ],
+          "nonzero_pairs": 127,
+          "mismatch_probability_upper": 0.014534951682490927,
+          "known_score_bound": 800.000001,
+          "reference_mean_ci": [
+            0.007044565427831395,
+            11.627961360527694
+          ],
+          "reference_nonzero_pairs": 127,
+          "status": "unresolved",
+          "margin_interval": [
+            7.044565427831395e-05,
+            0.11627961360527694
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 119874674
+        }
+      }
+    },
+    {
+      "core": "per-electron",
+      "case": "w-800-10um-0deg",
+      "variant": "table",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21947",
+          "candidate_job": "21947",
+          "reference_sha256": "23984e68bbb82a6535ab262bda7347467d21296aedd90d55f362b27a9b918c8c",
+          "candidate_sha256": "a53364835d6c93d83c6608c7bedaaa1ab1bdad30b41c8c69d4f65c7a0368835d",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "410e4711e0f3789d8460308df5449044d24b68880049767e11f1e5ea0e391b59"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21948",
+          "candidate_job": "21948",
+          "reference_sha256": "b461fdce22ccbda90f46b84d52688ed77a57302da0b34675603d0f6f516c2e46",
+          "candidate_sha256": "e3c630757ea5e4733a8c996b94d607d1149d0b337c66469a1ebb446875b13c1e",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "410e4711e0f3789d8460308df5449044d24b68880049767e11f1e5ea0e391b59"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21949",
+          "candidate_job": "21949",
+          "reference_sha256": "17b4ad4e0d981be7ffd53560d8e7266106e72c87e1323d8bb3e88f91f4bd7993",
+          "candidate_sha256": "02ab3936ed880fcd046151343f4d73b5916cfdc73debcf9629cfc2da41e71494",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "410e4711e0f3789d8460308df5449044d24b68880049767e11f1e5ea0e391b59"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 12288,
+          "reference_mean": 0.042399088541666664,
+          "candidate_mean": 0.042399088541666664,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.6869323004082367,
+            0.6869323004082367
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 0.0008586653755102959,
+          "known_score_bound": 800,
+          "reference_mean_ci": [
+            0.03445319268962784,
+            39.25991205029419
+          ],
+          "reference_nonzero_pairs": 508,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0003445319268962784,
+            0.39259912050294193
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 24510496
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 12288,
+          "reference_mean": 3.180651637612907,
+          "candidate_mean": 3.1806516374005285,
+          "difference": -2.1237828027242597e-10,
+          "difference_ci": [
+            -3.6285396407631714,
+            3.628539640338415
+          ],
+          "nonzero_pairs": 508,
+          "mismatch_probability_upper": 0.049074890062867735,
+          "known_score_bound": 800.000001,
+          "reference_mean_ci": [
+            0.03445319234509591,
+            39.259912099369075
+          ],
+          "reference_nonzero_pairs": 508,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0003445319234509591,
+            0.39259912099369076
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 24510497
+        }
+      }
+    },
+    {
+      "core": "per-electron",
+      "case": "w-800-10um-0deg",
+      "variant": "refined",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21947",
+          "candidate_job": "21947",
+          "reference_sha256": "23984e68bbb82a6535ab262bda7347467d21296aedd90d55f362b27a9b918c8c",
+          "candidate_sha256": "4d48647e756a014eaf849546a53685ebac32036c13c851103332526ff8c2cd69",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "df42570cfb601a91eed0c3baa3a0c1d4f34a34629b8f4385bf99bd2e76c9200a"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21948",
+          "candidate_job": "21948",
+          "reference_sha256": "b461fdce22ccbda90f46b84d52688ed77a57302da0b34675603d0f6f516c2e46",
+          "candidate_sha256": "6a350885112a2be45570483f483dddc30598a32f1cc5399930981d4c0cfc70e0",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "df42570cfb601a91eed0c3baa3a0c1d4f34a34629b8f4385bf99bd2e76c9200a"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21949",
+          "candidate_job": "21949",
+          "reference_sha256": "17b4ad4e0d981be7ffd53560d8e7266106e72c87e1323d8bb3e88f91f4bd7993",
+          "candidate_sha256": "43ecadaae58ff9c37e028e3ce4af04f4b89a52d0e09e3e9a9c6cc34f08317dc0",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "df42570cfb601a91eed0c3baa3a0c1d4f34a34629b8f4385bf99bd2e76c9200a"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 12288,
+          "reference_mean": 0.042399088541666664,
+          "candidate_mean": 0.042399088541666664,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.6869323004082367,
+            0.6869323004082367
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 0.0008586653755102959,
+          "known_score_bound": 800,
+          "reference_mean_ci": [
+            0.03445319268962784,
+            39.25991205029419
+          ],
+          "reference_nonzero_pairs": 508,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0003445319268962784,
+            0.39259912050294193
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 24510496
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 12288,
+          "reference_mean": 3.180651637612907,
+          "candidate_mean": 3.1806516374005285,
+          "difference": -2.1237828027242597e-10,
+          "difference_ci": [
+            -3.6285396407631714,
+            3.628539640338415
+          ],
+          "nonzero_pairs": 508,
+          "mismatch_probability_upper": 0.049074890062867735,
+          "known_score_bound": 800.000001,
+          "reference_mean_ci": [
+            0.03445319234509591,
+            39.259912099369075
+          ],
+          "reference_nonzero_pairs": 508,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0003445319234509591,
+            0.39259912099369076
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 24510497
+        }
+      }
+    },
+    {
+      "core": "per-electron",
+      "case": "si-100-1um-0deg",
+      "variant": "table",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21950",
+          "candidate_job": "21950",
+          "reference_sha256": "3acb579fed81092919dacbae0b3376462b73236546f786eba7b035376aa7d9ac",
+          "candidate_sha256": "b45e9ade8aaaded99eea3b262089414c310a8bfca5fcc6e240800504085fe9b4",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "99e022bb52626afbcbe3a967063ba36669c9fa11de2f92d4eae15b4a393a01bd"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21952",
+          "candidate_job": "21952",
+          "reference_sha256": "1077a6131c1b01fad811559336c06827e1b8dd0f9978f4ec56c03c47da75bcfb",
+          "candidate_sha256": "28d94f7e2045d59a98655a0cb9ba211026f3df0ee83953e8aa31812472b64158",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "99e022bb52626afbcbe3a967063ba36669c9fa11de2f92d4eae15b4a393a01bd"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21953",
+          "candidate_job": "21953",
+          "reference_sha256": "e35f297175a086712eb0441dc9bde7f74814c9e4533e928dc417b0068d484c82",
+          "candidate_sha256": "80aa95e44d9b89a890917ed95e230ed8ecb2165d264b114fea5060c5cf7304f5",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "99e022bb52626afbcbe3a967063ba36669c9fa11de2f92d4eae15b4a393a01bd"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 196608,
+          "reference_mean": 0.0001220703125,
+          "candidate_mean": 0.0001220703125,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.005368819872413239,
+            0.005368819872413239
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 5.36881987241324e-05,
+          "known_score_bound": 100,
+          "reference_mean_ci": [
+            4.5956118606627204e-05,
+            0.025696547354818803
+          ],
+          "reference_nonzero_pairs": 24,
+          "status": "unresolved",
+          "margin_interval": [
+            4.5956118606627205e-07,
+            0.000256965473548188
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 2296933039
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 196608,
+          "reference_mean": 0.001549466097185979,
+          "candidate_mean": 0.0015494660928265268,
+          "difference": -4.359452241020605e-12,
+          "difference_ci": [
+            -0.023538270945368398,
+            0.023538270945368398
+          ],
+          "nonzero_pairs": 21,
+          "mismatch_probability_upper": 0.0002353827070998569,
+          "known_score_bound": 100.000001,
+          "reference_mean_ci": [
+            4.5956118147066015e-05,
+            0.025696547611784276
+          ],
+          "reference_nonzero_pairs": 24,
+          "status": "unresolved",
+          "margin_interval": [
+            4.5956118147066017e-07,
+            0.00025696547611784275
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 2296933085
+        }
+      }
+    },
+    {
+      "core": "per-electron",
+      "case": "si-100-1um-0deg",
+      "variant": "refined",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21950",
+          "candidate_job": "21950",
+          "reference_sha256": "3acb579fed81092919dacbae0b3376462b73236546f786eba7b035376aa7d9ac",
+          "candidate_sha256": "ebecb706d20c38f11157185a9644de93347630138da7dfe621bccfa520961eda",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "d7a4ab42392f9058913f4e79af44806d047bf5e2d17ddcf9a9d9859f4e64b506"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21952",
+          "candidate_job": "21952",
+          "reference_sha256": "1077a6131c1b01fad811559336c06827e1b8dd0f9978f4ec56c03c47da75bcfb",
+          "candidate_sha256": "5c7c8bf5606ac9787a83dad657a57922c891f86020180b758366deee26d78a53",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "d7a4ab42392f9058913f4e79af44806d047bf5e2d17ddcf9a9d9859f4e64b506"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21953",
+          "candidate_job": "21953",
+          "reference_sha256": "e35f297175a086712eb0441dc9bde7f74814c9e4533e928dc417b0068d484c82",
+          "candidate_sha256": "c92e5cf06bfb71be07e086353c5429b26030ca435cfa17e804b0917d4f795545",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "d7a4ab42392f9058913f4e79af44806d047bf5e2d17ddcf9a9d9859f4e64b506"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 196608,
+          "reference_mean": 0.0001220703125,
+          "candidate_mean": 0.0001220703125,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.005368819872413239,
+            0.005368819872413239
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 5.36881987241324e-05,
+          "known_score_bound": 100,
+          "reference_mean_ci": [
+            4.5956118606627204e-05,
+            0.025696547354818803
+          ],
+          "reference_nonzero_pairs": 24,
+          "status": "unresolved",
+          "margin_interval": [
+            4.5956118606627205e-07,
+            0.000256965473548188
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 2296933039
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 196608,
+          "reference_mean": 0.001549466097185979,
+          "candidate_mean": 0.0015494660928265268,
+          "difference": -4.359452241020605e-12,
+          "difference_ci": [
+            -0.023538270945368398,
+            0.023538270945368398
+          ],
+          "nonzero_pairs": 21,
+          "mismatch_probability_upper": 0.0002353827070998569,
+          "known_score_bound": 100.000001,
+          "reference_mean_ci": [
+            4.5956118147066015e-05,
+            0.025696547611784276
+          ],
+          "reference_nonzero_pairs": 24,
+          "status": "unresolved",
+          "margin_interval": [
+            4.5956118147066017e-07,
+            0.00025696547611784275
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 2296933085
+        }
+      }
+    },
+    {
+      "core": "per-electron",
+      "case": "w-100-100um-75deg",
+      "variant": "table",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21954",
+          "candidate_job": "21954",
+          "reference_sha256": "0a08863a54971e3790d6767c219beb75ced1cc64b862039d6032fe938061e3a0",
+          "candidate_sha256": "1ea746b473eb8b4cabe488cbbb6c21fc29137cc92ed82622c10cae0fc7b7993b",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "0ee3a4026c38ae8f832f1c4a1ce55bebf0396de73e02d9e5f7337d0d2cfd2ca3"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21955",
+          "candidate_job": "21955",
+          "reference_sha256": "86280d668fe76bd317b092e5fec86ca1ac4c82496f1db61acd57341331cc9b1e",
+          "candidate_sha256": "ee80b50fc049ceb53cf371beae511420ef896006a01b017ee79c372d610da634",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "0ee3a4026c38ae8f832f1c4a1ce55bebf0396de73e02d9e5f7337d0d2cfd2ca3"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21956",
+          "candidate_job": "21956",
+          "reference_sha256": "c923da7dc2469c04d04ab4e9de1b9bd35a54c19e5ad2de2b8bc9a5a0a0c23c45",
+          "candidate_sha256": "d07ea62ea434ea36aa3d1ca893b71073ce000fdd455be4ce500dd2f0038c058d",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "0ee3a4026c38ae8f832f1c4a1ce55bebf0396de73e02d9e5f7337d0d2cfd2ca3"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 12288,
+          "reference_mean": 0.028401692708333332,
+          "candidate_mean": 0.028401692708333332,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.08586653755102959,
+            0.08586653755102959
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 0.0008586653755102959,
+          "known_score_bound": 100,
+          "reference_mean_ci": [
+            0.022144562921345527,
+            3.422891443513968
+          ],
+          "reference_nonzero_pairs": 341,
+          "status": "unresolved",
+          "margin_interval": [
+            0.00022144562921345528,
+            0.03422891443513968
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4766769
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 12288,
+          "reference_mean": 0.38499282578223476,
+          "candidate_mean": 0.3849928252673623,
+          "difference": -5.148724903095264e-10,
+          "difference_ci": [
+            -0.45356745990111286,
+            0.4535674588713679
+          ],
+          "nonzero_pairs": 341,
+          "mismatch_probability_upper": 0.03422891443513968,
+          "known_score_bound": 100.000001,
+          "reference_mean_ci": [
+            0.022144562699899898,
+            3.4228914777428825
+          ],
+          "reference_nonzero_pairs": 341,
+          "status": "unresolved",
+          "margin_interval": [
+            0.000221445626998999,
+            0.03422891477742883
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4766769
+        }
+      }
+    },
+    {
+      "core": "per-electron",
+      "case": "w-100-100um-75deg",
+      "variant": "refined",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21954",
+          "candidate_job": "21954",
+          "reference_sha256": "0a08863a54971e3790d6767c219beb75ced1cc64b862039d6032fe938061e3a0",
+          "candidate_sha256": "0bb3170408e86f5e2ee996c03af4446454f18f9683612db69e6241b2215e5279",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "b9d51f56b9e8f86bdd9f756f3eccbbad5c971657f2876fe300cbe9cb27f2f316"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21955",
+          "candidate_job": "21955",
+          "reference_sha256": "86280d668fe76bd317b092e5fec86ca1ac4c82496f1db61acd57341331cc9b1e",
+          "candidate_sha256": "762954464662affb60382bc5d3afa1b3b063864bb24b51cbcb84a5481b3a0c4f",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "b9d51f56b9e8f86bdd9f756f3eccbbad5c971657f2876fe300cbe9cb27f2f316"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21956",
+          "candidate_job": "21956",
+          "reference_sha256": "c923da7dc2469c04d04ab4e9de1b9bd35a54c19e5ad2de2b8bc9a5a0a0c23c45",
+          "candidate_sha256": "5489636969f7f61d21a2c6b6d9f439856851982532df5edf01e5fbad1218b2c0",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "b9d51f56b9e8f86bdd9f756f3eccbbad5c971657f2876fe300cbe9cb27f2f316"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 12288,
+          "reference_mean": 0.028401692708333332,
+          "candidate_mean": 0.028401692708333332,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.08586653755102959,
+            0.08586653755102959
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 0.0008586653755102959,
+          "known_score_bound": 100,
+          "reference_mean_ci": [
+            0.022144562921345527,
+            3.422891443513968
+          ],
+          "reference_nonzero_pairs": 341,
+          "status": "unresolved",
+          "margin_interval": [
+            0.00022144562921345528,
+            0.03422891443513968
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4766769
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 12288,
+          "reference_mean": 0.38499282578223476,
+          "candidate_mean": 0.38499282526927975,
+          "difference": -5.129550668231918e-10,
+          "difference_ci": [
+            -0.4535674598990549,
+            0.45356745887314476
+          ],
+          "nonzero_pairs": 341,
+          "mismatch_probability_upper": 0.03422891443513968,
+          "known_score_bound": 100.000001,
+          "reference_mean_ci": [
+            0.022144562699899898,
+            3.4228914777428825
+          ],
+          "reference_nonzero_pairs": 341,
+          "status": "unresolved",
+          "margin_interval": [
+            0.000221445626998999,
+            0.03422891477742883
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4766769
+        }
+      }
+    },
+    {
+      "core": "per-electron",
+      "case": "si-300-100um-0deg:10000",
+      "variant": "table",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21957",
+          "candidate_job": "21957",
+          "reference_sha256": "c284084d794825016a2c8f7db761ffbc4bdb96fc79c60a01fce545a9327f2916",
+          "candidate_sha256": "f2906f39c59ba65e7650d75dcab445250a616d4d67efd9c7283ce1cc8dd39d66",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "cdecc8ad82bd907d8a3e62fd394edc3ab625049d698c5b67ae338bea3193c7d4"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21960",
+          "candidate_job": "21960",
+          "reference_sha256": "2d5ff0c5296ac8d00e45763b6c82a8d21074fc867429d08894984f55eed7d404",
+          "candidate_sha256": "0b1f0980ba5ea32120147065afa6106d080debb6e4987fd6ed51a1a7c57fd20a",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "cdecc8ad82bd907d8a3e62fd394edc3ab625049d698c5b67ae338bea3193c7d4"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21961",
+          "candidate_job": "21961",
+          "reference_sha256": "93a27af79f25b72f8022d5e2ce7a775818afffce2dabe9c44acf88e70b51b0fc",
+          "candidate_sha256": "d322d9164075afeb89a10aac4ac86e0d3b892729ff867d47dc8d732df0c0d0ed",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "cdecc8ad82bd907d8a3e62fd394edc3ab625049d698c5b67ae338bea3193c7d4"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 12288,
+          "reference_mean": 0.007893880208333334,
+          "candidate_mean": 0.007893880208333334,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.025759961265308877,
+            0.025759961265308877
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 0.0008586653755102959,
+          "known_score_bound": 30,
+          "reference_mean_ci": [
+            0.005065193124993271,
+            0.3491293860163699
+          ],
+          "reference_nonzero_pairs": 97,
+          "status": "unresolved",
+          "margin_interval": [
+            5.065193124993271e-05,
+            0.003491293860163699
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 6251966
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 12288,
+          "reference_mean": 0.4735596089097536,
+          "candidate_mean": 0.4735596079777195,
+          "difference": -9.320341273939825e-10,
+          "difference_ci": [
+            -1.3607023707209298,
+            1.3607023688568614
+          ],
+          "nonzero_pairs": 97,
+          "mismatch_probability_upper": 0.011637646200545663,
+          "known_score_bound": 300.000001,
+          "reference_mean_ci": [
+            0.05065193119928078,
+            3.491293871801345
+          ],
+          "reference_nonzero_pairs": 97,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0005065193119928078,
+            0.03491293871801345
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 6251966
+        }
+      }
+    },
+    {
+      "core": "per-electron",
+      "case": "si-300-100um-0deg:10000",
+      "variant": "refined",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21957",
+          "candidate_job": "21957",
+          "reference_sha256": "c284084d794825016a2c8f7db761ffbc4bdb96fc79c60a01fce545a9327f2916",
+          "candidate_sha256": "0d16e672d12e9b37a53bcafe0d54f25f842f3cba700de50a0b2a3e811eac948f",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "022a75131e8f0150fab116c6bb951109e20da2d23886fbbd2c88027f2fcc4020"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21960",
+          "candidate_job": "21960",
+          "reference_sha256": "2d5ff0c5296ac8d00e45763b6c82a8d21074fc867429d08894984f55eed7d404",
+          "candidate_sha256": "328ab482640faaa210f9f66c0f77fffa655ddd9e671dc592db29de7b81bcc508",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "022a75131e8f0150fab116c6bb951109e20da2d23886fbbd2c88027f2fcc4020"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21961",
+          "candidate_job": "21961",
+          "reference_sha256": "93a27af79f25b72f8022d5e2ce7a775818afffce2dabe9c44acf88e70b51b0fc",
+          "candidate_sha256": "6373f3cb430e40002de2ded1cad76228693f86d162786acb54ed29ff9da7cd23",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "022a75131e8f0150fab116c6bb951109e20da2d23886fbbd2c88027f2fcc4020"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 12288,
+          "reference_mean": 0.007893880208333334,
+          "candidate_mean": 0.007893880208333334,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.025759961265308877,
+            0.025759961265308877
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 0.0008586653755102959,
+          "known_score_bound": 30,
+          "reference_mean_ci": [
+            0.005065193124993271,
+            0.3491293860163699
+          ],
+          "reference_nonzero_pairs": 97,
+          "status": "unresolved",
+          "margin_interval": [
+            5.065193124993271e-05,
+            0.003491293860163699
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 6251966
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 12288,
+          "reference_mean": 0.4735596089097536,
+          "candidate_mean": 0.4735596086652305,
+          "difference": -2.4452307539890583e-10,
+          "difference_ci": [
+            -1.3607023685055357,
+            1.3607023680164896
+          ],
+          "nonzero_pairs": 97,
+          "mismatch_probability_upper": 0.011637646200545663,
+          "known_score_bound": 300.000001,
+          "reference_mean_ci": [
+            0.05065193119928078,
+            3.491293871801345
+          ],
+          "reference_nonzero_pairs": 97,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0005065193119928078,
+            0.03491293871801345
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 6251966
+        }
+      }
+    },
+    {
+      "core": "per-electron",
+      "case": "sio2-800kev-tr0.3-0deg-compound",
+      "variant": "table",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21964",
+          "candidate_job": "21964",
+          "reference_sha256": "6f9d93ac7cf54f33638d49577bd25db15512787e87c5c25c6719da406a1c2973",
+          "candidate_sha256": "3bc42205813298e59f595b28d5b82fcf01cc4f64570a2274b8a65940f1aecbfb",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "ee526883a090b141a8514573e49a8a865f9f76da21cf086dd33890ad414fff6c"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21965",
+          "candidate_job": "21965",
+          "reference_sha256": "e14e178d09295f1bd7d2ae0891d2f5d25dc8548350bf9ee2f43adadd4e19bebb",
+          "candidate_sha256": "71551b4c72328b59d8d9629a554c12b370e20657fadc0fecce0d3d2f0520a96b",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "ee526883a090b141a8514573e49a8a865f9f76da21cf086dd33890ad414fff6c"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21929",
+          "candidate_job": "21929",
+          "reference_sha256": "6a92c7b48467fa620347b40f379d3db95c88cdbb3fe2848c6863f67cdf4e6e6f",
+          "candidate_sha256": "dbf2cd9f2c32bf5371764c3f92f4ff77a3906a1acbb7d94d4b99c1c90161f77d",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "ee526883a090b141a8514573e49a8a865f9f76da21cf086dd33890ad414fff6c"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 6144,
+          "reference_mean": 0.055013020833333336,
+          "candidate_mean": 0.055013020833333336,
+          "difference": 0.0,
+          "difference_ci": [
+            -1.3732747558347933,
+            1.3732747558347933
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 0.0017165934447934915,
+          "known_score_bound": 800,
+          "reference_mean_ci": [
+            0.04222641584665998,
+            52.435301317066504
+          ],
+          "reference_nonzero_pairs": 326,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0004222641584665998,
+            0.5243530131706651
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 19998496
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 6144,
+          "reference_mean": 2.3709927013900036,
+          "candidate_mean": 2.370992700916543,
+          "difference": -4.734610526263098e-10,
+          "difference_ci": [
+            -7.257669960723999,
+            7.257669959777076
+          ],
+          "nonzero_pairs": 326,
+          "mismatch_probability_upper": 0.06554412664633313,
+          "known_score_bound": 800.000001,
+          "reference_mean_ci": [
+            0.04222641542439582,
+            52.43530138261063
+          ],
+          "reference_nonzero_pairs": 326,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0004222641542439582,
+            0.5243530138261063
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 19998496
+        }
+      }
+    },
+    {
+      "core": "per-electron",
+      "case": "sio2-800kev-tr0.3-0deg-compound",
+      "variant": "refined",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21964",
+          "candidate_job": "21964",
+          "reference_sha256": "6f9d93ac7cf54f33638d49577bd25db15512787e87c5c25c6719da406a1c2973",
+          "candidate_sha256": "7ad92c09b4929f53e896b7ea32a068e272434ce8fe35ff87153fb402f8938581",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "823a493968bb88a2075b74cd4470e06a5e0d7971cc92892abc29e91538dbf299"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21965",
+          "candidate_job": "21965",
+          "reference_sha256": "e14e178d09295f1bd7d2ae0891d2f5d25dc8548350bf9ee2f43adadd4e19bebb",
+          "candidate_sha256": "5ffcd18ab804b6065cc1436b39580f24a527597a7dfadc821d13d53a1b8e38bf",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "823a493968bb88a2075b74cd4470e06a5e0d7971cc92892abc29e91538dbf299"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21929",
+          "candidate_job": "21929",
+          "reference_sha256": "6a92c7b48467fa620347b40f379d3db95c88cdbb3fe2848c6863f67cdf4e6e6f",
+          "candidate_sha256": "8ee575c118a8f5ed15caa89f3fd16e3eb9221bd76c1077f14cccd688adf0e64c",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "823a493968bb88a2075b74cd4470e06a5e0d7971cc92892abc29e91538dbf299"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 6144,
+          "reference_mean": 0.055013020833333336,
+          "candidate_mean": 0.055013020833333336,
+          "difference": 0.0,
+          "difference_ci": [
+            -1.3732747558347933,
+            1.3732747558347933
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 0.0017165934447934915,
+          "known_score_bound": 800,
+          "reference_mean_ci": [
+            0.04222641584665998,
+            52.435301317066504
+          ],
+          "reference_nonzero_pairs": 326,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0004222641584665998,
+            0.5243530131706651
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 19998496
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 6144,
+          "reference_mean": 2.3709927013900036,
+          "candidate_mean": 2.370992700947308,
+          "difference": -4.4269596094406033e-10,
+          "difference_ci": [
+            -7.2576699606804755,
+            7.257669959795084
+          ],
+          "nonzero_pairs": 326,
+          "mismatch_probability_upper": 0.06554412664633313,
+          "known_score_bound": 800.000001,
+          "reference_mean_ci": [
+            0.04222641542439582,
+            52.43530138261063
+          ],
+          "reference_nonzero_pairs": 326,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0004222641542439582,
+            0.5243530138261063
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 19998496
+        }
+      }
+    },
+    {
+      "core": "cuda",
+      "case": "si-300-100um-0deg",
+      "variant": "table",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21933",
+          "candidate_job": "21933",
+          "reference_sha256": "1dd5049b23665eef3e65f95346307c0a2222c2f9128fa421fd094317847185a6",
+          "candidate_sha256": "cbd4eaf8812b6df57a34604d33cf3cc34e8357154bc30984a2eed219759ec710",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "d1b8a68b7c9b890c2635a09ba5651b076b1b95e9ea5262557dbc9b036705e298"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21935",
+          "candidate_job": "21935",
+          "reference_sha256": "260c76935fffaa00e9066ab690ef8d08cd9bf6ec8ac5bd8aa9d2071b181ffa99",
+          "candidate_sha256": "3aaa763ffa6f309b9886647f9264d72e21ea22e288e880f9df92f1b5f86aa414",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "d1b8a68b7c9b890c2635a09ba5651b076b1b95e9ea5262557dbc9b036705e298"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21938",
+          "candidate_job": "21938",
+          "reference_sha256": "0d3e46fbf711c603f38051c33bcacd84b6f4fec93cfee20aaac2aa3f115aa3fd",
+          "candidate_sha256": "ef5c926ee21b9b3f891f54a27e6902eca24a3d850a24a07bc6144aecd7c0b7f5",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "d1b8a68b7c9b890c2635a09ba5651b076b1b95e9ea5262557dbc9b036705e298"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 150000,
+          "reference_mean": 0.015346666666666666,
+          "candidate_mean": 0.015346666666666666,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.02111088266002579,
+            0.02111088266002579
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 7.036960886675263e-05,
+          "known_score_bound": 300,
+          "reference_mean_ci": [
+            0.013916417898553217,
+            4.94296718892618
+          ],
+          "reference_nonzero_pairs": 2274,
+          "status": "unresolved",
+          "margin_interval": [
+            0.00013916417898553218,
+            0.0494296718892618
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 22755447
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 150000,
+          "reference_mean": 0.396075507824707,
+          "candidate_mean": 0.39607550679443365,
+          "difference": -1.0302734376269977e-09,
+          "difference_ci": [
+            -0.07199839752682903,
+            0.07199839752682903
+          ],
+          "nonzero_pairs": 14,
+          "mismatch_probability_upper": 0.00023999465762278123,
+          "known_score_bound": 300.000001,
+          "reference_mean_ci": [
+            0.013916417759389036,
+            4.942967205402737
+          ],
+          "reference_nonzero_pairs": 2274,
+          "status": "unresolved",
+          "margin_interval": [
+            0.00013916417759389036,
+            0.049429672054027374
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 22755448
+        },
+        "transmitted": {
+          "n": 150000,
+          "reference_mean": 0.84432,
+          "candidate_mean": 0.84432,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        },
+        "backscattered": {
+          "n": 150000,
+          "reference_mean": 0.1108,
+          "candidate_mean": 0.1108,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        }
+      }
+    },
+    {
+      "core": "cuda",
+      "case": "si-300-100um-0deg",
+      "variant": "refined",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21933",
+          "candidate_job": "21933",
+          "reference_sha256": "1dd5049b23665eef3e65f95346307c0a2222c2f9128fa421fd094317847185a6",
+          "candidate_sha256": "8ec24f6ca506ea45368d00eccc36b155e031a83bfbf5aaae53ebfaa08d91c68b",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "12eec8b68f7dc2bf5e88884bedf4a454e1f8b26eb31d89883ebcb5f4caaf4734"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21935",
+          "candidate_job": "21935",
+          "reference_sha256": "260c76935fffaa00e9066ab690ef8d08cd9bf6ec8ac5bd8aa9d2071b181ffa99",
+          "candidate_sha256": "2bcbfb152d0852e80edd1e86f09c303fe9938b3fcb735b8fba64b93ff968eac0",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "12eec8b68f7dc2bf5e88884bedf4a454e1f8b26eb31d89883ebcb5f4caaf4734"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21938",
+          "candidate_job": "21938",
+          "reference_sha256": "0d3e46fbf711c603f38051c33bcacd84b6f4fec93cfee20aaac2aa3f115aa3fd",
+          "candidate_sha256": "66ab271e5c8a523e7424c01faedacae42ba3655f8ac05aa790cd0f89fb21db9c",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "12eec8b68f7dc2bf5e88884bedf4a454e1f8b26eb31d89883ebcb5f4caaf4734"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 150000,
+          "reference_mean": 0.015346666666666666,
+          "candidate_mean": 0.015346666666666666,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.02111088266002579,
+            0.02111088266002579
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 7.036960886675263e-05,
+          "known_score_bound": 300,
+          "reference_mean_ci": [
+            0.013916417898553217,
+            4.94296718892618
+          ],
+          "reference_nonzero_pairs": 2274,
+          "status": "unresolved",
+          "margin_interval": [
+            0.00013916417898553218,
+            0.0494296718892618
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 22755447
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 150000,
+          "reference_mean": 0.396075507824707,
+          "candidate_mean": 0.39607550679443365,
+          "difference": -1.0302734376269977e-09,
+          "difference_ci": [
+            -0.07199839752682903,
+            0.07199839752682903
+          ],
+          "nonzero_pairs": 14,
+          "mismatch_probability_upper": 0.00023999465762278123,
+          "known_score_bound": 300.000001,
+          "reference_mean_ci": [
+            0.013916417759389036,
+            4.942967205402737
+          ],
+          "reference_nonzero_pairs": 2274,
+          "status": "unresolved",
+          "margin_interval": [
+            0.00013916417759389036,
+            0.049429672054027374
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 22755448
+        },
+        "transmitted": {
+          "n": 150000,
+          "reference_mean": 0.84432,
+          "candidate_mean": 0.84432,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        },
+        "backscattered": {
+          "n": 150000,
+          "reference_mean": 0.1108,
+          "candidate_mean": 0.1108,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        }
+      }
+    },
+    {
+      "core": "cuda",
+      "case": "w-300-10um-0deg",
+      "variant": "table",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21940",
+          "candidate_job": "21940",
+          "reference_sha256": "08f0cb186636fd3835b45e928cc7282d43eb62383e42c3d1659050c0260fb6fd",
+          "candidate_sha256": "76ba41473d35c7d11beaf4078ca187e5d95c36c4eecd0ce83b8f237a5166ccbe",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "fda437eaef019eeb474f7d1ae52611b1d4e30b8896b63ac4c95a48cad482374d"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21943",
+          "candidate_job": "21943",
+          "reference_sha256": "3a50db93d81aef79e47c97738336d246abe6fb7473cf0329ab02955949f2f6eb",
+          "candidate_sha256": "8dd66c99d37a64b15a47a05c4881be1215b50c46dc9c9a5198acc3aec6840987",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "fda437eaef019eeb474f7d1ae52611b1d4e30b8896b63ac4c95a48cad482374d"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21951",
+          "candidate_job": "21951",
+          "reference_sha256": "cbf461d2d3eb846802ffcf2d607040e444cc3660649d3ecc0cdfe5c86d686fa3",
+          "candidate_sha256": "a8fa0246533d99670223cf74ca195d0bc9ce2722032f35eec20e11d833904cfd",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "fda437eaef019eeb474f7d1ae52611b1d4e30b8896b63ac4c95a48cad482374d"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 150000,
+          "reference_mean": 0.07454,
+          "candidate_mean": 0.07454,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.02111088266002579,
+            0.02111088266002579
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 7.036960886675263e-05,
+          "known_score_bound": 300,
+          "reference_mean_ci": [
+            0.0677039856388973,
+            21.916167928341338
+          ],
+          "reference_nonzero_pairs": 10552,
+          "status": "unresolved",
+          "margin_interval": [
+            0.000677039856388973,
+            0.21916167928341337
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4677333
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 150000,
+          "reference_mean": 2.4404559356030275,
+          "candidate_mean": 2.4404559349666344,
+          "difference": -6.363932290239423e-10,
+          "difference_ci": [
+            -0.11146041513646675,
+            0.11146041386368029
+          ],
+          "nonzero_pairs": 33,
+          "mismatch_probability_upper": 0.00041907152529681627,
+          "known_score_bound": 300.000001,
+          "reference_mean_ci": [
+            0.06770398496185745,
+            21.916168001395228
+          ],
+          "reference_nonzero_pairs": 10552,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0006770398496185745,
+            0.21916168001395228
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4677333
+        },
+        "transmitted": {
+          "n": 150000,
+          "reference_mean": 0.5441266666666666,
+          "candidate_mean": 0.5441266666666666,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        },
+        "backscattered": {
+          "n": 150000,
+          "reference_mean": 0.4255,
+          "candidate_mean": 0.4255,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        }
+      }
+    },
+    {
+      "core": "cuda",
+      "case": "w-300-10um-0deg",
+      "variant": "refined",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21940",
+          "candidate_job": "21940",
+          "reference_sha256": "08f0cb186636fd3835b45e928cc7282d43eb62383e42c3d1659050c0260fb6fd",
+          "candidate_sha256": "8b58a2740d41a0bedbef4eebb35f77e3bc824449508b95376d25020db20f72a6",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "6a2ca1579e389683371a6b6e2ef4f65797fe217da1db3bd13cd7f53520b764e3"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21943",
+          "candidate_job": "21943",
+          "reference_sha256": "3a50db93d81aef79e47c97738336d246abe6fb7473cf0329ab02955949f2f6eb",
+          "candidate_sha256": "b354c1be1cfb5dbc7208fdf2468018dcdefe119c0bf2f402b69101818af1a719",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "6a2ca1579e389683371a6b6e2ef4f65797fe217da1db3bd13cd7f53520b764e3"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21951",
+          "candidate_job": "21951",
+          "reference_sha256": "cbf461d2d3eb846802ffcf2d607040e444cc3660649d3ecc0cdfe5c86d686fa3",
+          "candidate_sha256": "4dfbbee7694fb50860a87eb2242d467d0cb3b96f3b7bdf950d6213e9b84d9b41",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "6a2ca1579e389683371a6b6e2ef4f65797fe217da1db3bd13cd7f53520b764e3"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 150000,
+          "reference_mean": 0.07454,
+          "candidate_mean": 0.07454,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.02111088266002579,
+            0.02111088266002579
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 7.036960886675263e-05,
+          "known_score_bound": 300,
+          "reference_mean_ci": [
+            0.0677039856388973,
+            21.916167928341338
+          ],
+          "reference_nonzero_pairs": 10552,
+          "status": "unresolved",
+          "margin_interval": [
+            0.000677039856388973,
+            0.21916167928341337
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4677333
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 150000,
+          "reference_mean": 2.4404559356030275,
+          "candidate_mean": 2.4404559349666344,
+          "difference": -6.363932290239423e-10,
+          "difference_ci": [
+            -0.11146041513646675,
+            0.11146041386368029
+          ],
+          "nonzero_pairs": 33,
+          "mismatch_probability_upper": 0.00041907152529681627,
+          "known_score_bound": 300.000001,
+          "reference_mean_ci": [
+            0.06770398496185745,
+            21.916168001395228
+          ],
+          "reference_nonzero_pairs": 10552,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0006770398496185745,
+            0.21916168001395228
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4677333
+        },
+        "transmitted": {
+          "n": 150000,
+          "reference_mean": 0.5441266666666666,
+          "candidate_mean": 0.5441266666666666,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        },
+        "backscattered": {
+          "n": 150000,
+          "reference_mean": 0.4255,
+          "candidate_mean": 0.4255,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        }
+      }
+    },
+    {
+      "core": "cuda",
+      "case": "si-800-100um-0deg",
+      "variant": "table",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21958",
+          "candidate_job": "21958",
+          "reference_sha256": "c3a3177eec3d99740cf152c8298e9f0e4babd4bc2339fc27eb3167f7f7fbf048",
+          "candidate_sha256": "523c396213864ca16d65278b40e804bddb39c978977dada43b650992ae33413a",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "0297a5702b5272d0a4052874198c27383d7b170a54c85b611d8399387aaa1010"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21959",
+          "candidate_job": "21959",
+          "reference_sha256": "076e9c830e186fb47d255e0b5c006f39b398b765089f6a5d58bf25059746dbaf",
+          "candidate_sha256": "864e51af353dc117d3ac6a1ac83b888b403c2aa97770f7b07c05808606a4b75a",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "0297a5702b5272d0a4052874198c27383d7b170a54c85b611d8399387aaa1010"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21962",
+          "candidate_job": "21962",
+          "reference_sha256": "e55947941cf6fb6ebe7938024dfaa6ab40eb8c680f0e51ae49ba4c87a356bca4",
+          "candidate_sha256": "f59e262f5ae8f67f9248b140cce8b2a043f42a0292dd3c7b69f89bca60e6ecc9",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "0297a5702b5272d0a4052874198c27383d7b170a54c85b611d8399387aaa1010"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 150000,
+          "reference_mean": 0.00892,
+          "candidate_mean": 0.00892,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.05629568709340211,
+            0.05629568709340211
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 7.036960886675263e-05,
+          "known_score_bound": 800,
+          "reference_mean_ci": [
+            0.007920654923066341,
+            7.909344917714164
+          ],
+          "reference_nonzero_pairs": 1330,
+          "status": "unresolved",
+          "margin_interval": [
+            7.920654923066342e-05,
+            0.07909344917714164
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 106615550
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 150000,
+          "reference_mean": 0.5270743827490235,
+          "candidate_mean": 0.5270743785823568,
+          "difference": -4.166666666757616e-09,
+          "difference_ci": [
+            -0.07044908169506792,
+            0.07044908169506792
+          ],
+          "nonzero_pairs": 1,
+          "mismatch_probability_upper": 8.806135200875821e-05,
+          "known_score_bound": 800.000001,
+          "reference_mean_ci": [
+            0.007920654843859792,
+            7.909344927600846
+          ],
+          "reference_nonzero_pairs": 1330,
+          "status": "unresolved",
+          "margin_interval": [
+            7.920654843859792e-05,
+            0.07909344927600846
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 106615551
+        },
+        "transmitted": {
+          "n": 150000,
+          "reference_mean": 0.9938,
+          "candidate_mean": 0.9938,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        },
+        "backscattered": {
+          "n": 150000,
+          "reference_mean": 0.00614,
+          "candidate_mean": 0.00614,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        }
+      }
+    },
+    {
+      "core": "cuda",
+      "case": "si-800-100um-0deg",
+      "variant": "refined",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21958",
+          "candidate_job": "21958",
+          "reference_sha256": "c3a3177eec3d99740cf152c8298e9f0e4babd4bc2339fc27eb3167f7f7fbf048",
+          "candidate_sha256": "a14885669a37375f2a11dcaf0e82194a7b3ed43881012c647a6202ccfce071bc",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "8941c244a35798d90ab10cac1f28c122a03c7d8f7f7c194e20742856541b2c29"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21959",
+          "candidate_job": "21959",
+          "reference_sha256": "076e9c830e186fb47d255e0b5c006f39b398b765089f6a5d58bf25059746dbaf",
+          "candidate_sha256": "8276d61d3564a21951b25635c1aac2a65f6cc70fdce19c98a9bc553b18f1bafc",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "8941c244a35798d90ab10cac1f28c122a03c7d8f7f7c194e20742856541b2c29"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21962",
+          "candidate_job": "21962",
+          "reference_sha256": "e55947941cf6fb6ebe7938024dfaa6ab40eb8c680f0e51ae49ba4c87a356bca4",
+          "candidate_sha256": "7a0c2e1552d040dc1cb9da9fb1cb94433e66850bcf054a70d6b6e6806e872b65",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "8941c244a35798d90ab10cac1f28c122a03c7d8f7f7c194e20742856541b2c29"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 150000,
+          "reference_mean": 0.00892,
+          "candidate_mean": 0.00892,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.05629568709340211,
+            0.05629568709340211
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 7.036960886675263e-05,
+          "known_score_bound": 800,
+          "reference_mean_ci": [
+            0.007920654923066341,
+            7.909344917714164
+          ],
+          "reference_nonzero_pairs": 1330,
+          "status": "unresolved",
+          "margin_interval": [
+            7.920654923066342e-05,
+            0.07909344917714164
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 106615550
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 150000,
+          "reference_mean": 0.5270743827490235,
+          "candidate_mean": 0.5270743785823568,
+          "difference": -4.166666666757616e-09,
+          "difference_ci": [
+            -0.07044908169506792,
+            0.07044908169506792
+          ],
+          "nonzero_pairs": 1,
+          "mismatch_probability_upper": 8.806135200875821e-05,
+          "known_score_bound": 800.000001,
+          "reference_mean_ci": [
+            0.007920654843859792,
+            7.909344927600846
+          ],
+          "reference_nonzero_pairs": 1330,
+          "status": "unresolved",
+          "margin_interval": [
+            7.920654843859792e-05,
+            0.07909344927600846
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 106615551
+        },
+        "transmitted": {
+          "n": 150000,
+          "reference_mean": 0.9938,
+          "candidate_mean": 0.9938,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        },
+        "backscattered": {
+          "n": 150000,
+          "reference_mean": 0.00614,
+          "candidate_mean": 0.00614,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        }
+      }
+    },
+    {
+      "core": "cuda",
+      "case": "w-800-10um-0deg",
+      "variant": "table",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21963",
+          "candidate_job": "21963",
+          "reference_sha256": "83f5c553d2bd6d74950f820e8fda8c2bcaae6f714823639b993532f8df118bc1",
+          "candidate_sha256": "e64efbd0e5c331fcb3b6b82c26fd22659605506277445d4b3d75d59190f596b1",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "410e4711e0f3789d8460308df5449044d24b68880049767e11f1e5ea0e391b59"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21966",
+          "candidate_job": "21966",
+          "reference_sha256": "fee723093eceb2a66a1f848a980f89d34c995d515ff576280bf525124f651fd0",
+          "candidate_sha256": "601a399a53215a87f9d770bad9d56e20a1ae3832981ce5d322d840d32f166fdc",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "410e4711e0f3789d8460308df5449044d24b68880049767e11f1e5ea0e391b59"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21967",
+          "candidate_job": "21967",
+          "reference_sha256": "4db436f3c1b5c4b4899993b972de158ecdf4eb850775fd16b4020a6d1761195a",
+          "candidate_sha256": "424f0755f8fe312c1c9c806f6cf005fbb1dd85294f3e2b5d69ca00937c729c28",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "410e4711e0f3789d8460308df5449044d24b68880049767e11f1e5ea0e391b59"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 150000,
+          "reference_mean": 0.039066666666666666,
+          "candidate_mean": 0.039066666666666666,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.05629568709340211,
+            0.05629568709340211
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 7.036960886675263e-05,
+          "known_score_bound": 800,
+          "reference_mean_ci": [
+            0.035955903200774894,
+            31.962844060999508
+          ],
+          "reference_nonzero_pairs": 5688,
+          "status": "unresolved",
+          "margin_interval": [
+            0.00035955903200774895,
+            0.31962844060999507
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 23486125
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 150000,
+          "reference_mean": 2.809602563330078,
+          "candidate_mean": 2.8096025632731125,
+          "difference": -5.6966145843458566e-11,
+          "difference_ci": [
+            -0.093496668131941,
+            0.093496668131941
+          ],
+          "nonzero_pairs": 3,
+          "mismatch_probability_upper": 0.00011687083501883771,
+          "known_score_bound": 800.000001,
+          "reference_mean_ci": [
+            0.03595590284121586,
+            31.962844100953063
+          ],
+          "reference_nonzero_pairs": 5688,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0003595590284121586,
+            0.31962844100953064
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 23486126
+        },
+        "transmitted": {
+          "n": 150000,
+          "reference_mean": 0.9178866666666666,
+          "candidate_mean": 0.9178866666666666,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        },
+        "backscattered": {
+          "n": 150000,
+          "reference_mean": 0.08170666666666666,
+          "candidate_mean": 0.08170666666666666,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        }
+      }
+    },
+    {
+      "core": "cuda",
+      "case": "w-800-10um-0deg",
+      "variant": "refined",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21963",
+          "candidate_job": "21963",
+          "reference_sha256": "83f5c553d2bd6d74950f820e8fda8c2bcaae6f714823639b993532f8df118bc1",
+          "candidate_sha256": "0fca8f722a09853d2d131766a4275b33de8b0800cac085c89a5418eb907e2804",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "df42570cfb601a91eed0c3baa3a0c1d4f34a34629b8f4385bf99bd2e76c9200a"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21966",
+          "candidate_job": "21966",
+          "reference_sha256": "fee723093eceb2a66a1f848a980f89d34c995d515ff576280bf525124f651fd0",
+          "candidate_sha256": "955f3ff21574da033c1e1a1cc1ae31140255aee9f0b0142f6290ac9a35da4497",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "df42570cfb601a91eed0c3baa3a0c1d4f34a34629b8f4385bf99bd2e76c9200a"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21967",
+          "candidate_job": "21967",
+          "reference_sha256": "4db436f3c1b5c4b4899993b972de158ecdf4eb850775fd16b4020a6d1761195a",
+          "candidate_sha256": "48e57fdf4335f69073dfa40fad05f612882098c05dd8d96659841cd9002bcaa6",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "df42570cfb601a91eed0c3baa3a0c1d4f34a34629b8f4385bf99bd2e76c9200a"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 150000,
+          "reference_mean": 0.039066666666666666,
+          "candidate_mean": 0.039066666666666666,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.05629568709340211,
+            0.05629568709340211
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 7.036960886675263e-05,
+          "known_score_bound": 800,
+          "reference_mean_ci": [
+            0.035955903200774894,
+            31.962844060999508
+          ],
+          "reference_nonzero_pairs": 5688,
+          "status": "unresolved",
+          "margin_interval": [
+            0.00035955903200774895,
+            0.31962844060999507
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 23486125
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 150000,
+          "reference_mean": 2.809602563330078,
+          "candidate_mean": 2.8096025632731125,
+          "difference": -5.6966145843458566e-11,
+          "difference_ci": [
+            -0.093496668131941,
+            0.093496668131941
+          ],
+          "nonzero_pairs": 3,
+          "mismatch_probability_upper": 0.00011687083501883771,
+          "known_score_bound": 800.000001,
+          "reference_mean_ci": [
+            0.03595590284121586,
+            31.962844100953063
+          ],
+          "reference_nonzero_pairs": 5688,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0003595590284121586,
+            0.31962844100953064
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 23486126
+        },
+        "transmitted": {
+          "n": 150000,
+          "reference_mean": 0.9178866666666666,
+          "candidate_mean": 0.9178866666666666,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        },
+        "backscattered": {
+          "n": 150000,
+          "reference_mean": 0.08170666666666666,
+          "candidate_mean": 0.08170666666666666,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        }
+      }
+    },
+    {
+      "core": "cuda",
+      "case": "si-100-1um-0deg",
+      "variant": "table",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21968",
+          "candidate_job": "21968",
+          "reference_sha256": "5142fe078981fd74ec0f1885efc0b36190fe47a37337186906c5e4f4fa6a8cd4",
+          "candidate_sha256": "76729bb814a45eaf9fe31fb798abfaaf21bb9589d15fb8194ead7471fa83c140",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "99e022bb52626afbcbe3a967063ba36669c9fa11de2f92d4eae15b4a393a01bd"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21969",
+          "candidate_job": "21969",
+          "reference_sha256": "8bf0598e99133f9a5f801becd45bbdeee08188202f21ec82a999395ed7777e49",
+          "candidate_sha256": "38f383f9866a35266fa7bd530f29f47b616088c337ddf7fbcefad49722422b60",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "99e022bb52626afbcbe3a967063ba36669c9fa11de2f92d4eae15b4a393a01bd"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21970",
+          "candidate_job": "21970",
+          "reference_sha256": "f3efef59eb6047354854d1f10e77166d4d7a2c3805d1e15248d120754b6bba22",
+          "candidate_sha256": "1122f2f80f1b30a3637c0d2f49b72b7746c457c3c25185ee3f089b27f4e4fb8d",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "99e022bb52626afbcbe3a967063ba36669c9fa11de2f92d4eae15b4a393a01bd"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 450000,
+          "reference_mean": 0.00012222222222222221,
+          "candidate_mean": 0.00012222222222222221,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.0023457086519523226,
+            0.0023457086519523226
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 2.3457086519523228e-05,
+          "known_score_bound": 100,
+          "reference_mean_ci": [
+            6.6564458414194e-05,
+            0.02033783155901161
+          ],
+          "reference_nonzero_pairs": 55,
+          "status": "unresolved",
+          "margin_interval": [
+            6.656445841419399e-07,
+            0.0002033783155901161
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 1585803139
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 450000,
+          "reference_mean": 0.001300226277126736,
+          "candidate_mean": 0.0013002262250434028,
+          "difference": -5.208333333999664e-11,
+          "difference_ci": [
+            -0.003437581342514313,
+            0.003437581342514313
+          ],
+          "nonzero_pairs": 2,
+          "mismatch_probability_upper": 3.4375813081385e-05,
+          "known_score_bound": 100.000001,
+          "reference_mean_ci": [
+            6.656445774854941e-05,
+            0.020337831762389923
+          ],
+          "reference_nonzero_pairs": 55,
+          "status": "unresolved",
+          "margin_interval": [
+            6.656445774854941e-07,
+            0.00020337831762389923
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 1585803170
+        },
+        "transmitted": {
+          "n": 450000,
+          "reference_mean": 0.9980244444444445,
+          "candidate_mean": 0.9980244444444445,
+          "difference": 0.0,
+          "difference_ci": [
+            -2.1916794396921015e-05,
+            2.1916794396921015e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 2.1916794396921015e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        },
+        "backscattered": {
+          "n": 450000,
+          "reference_mean": 0.0019755555555555555,
+          "candidate_mean": 0.0019755555555555555,
+          "difference": 0.0,
+          "difference_ci": [
+            -2.1916794396921015e-05,
+            2.1916794396921015e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 2.1916794396921015e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        }
+      }
+    },
+    {
+      "core": "cuda",
+      "case": "si-100-1um-0deg",
+      "variant": "refined",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21968",
+          "candidate_job": "21968",
+          "reference_sha256": "5142fe078981fd74ec0f1885efc0b36190fe47a37337186906c5e4f4fa6a8cd4",
+          "candidate_sha256": "50643f02f6d330d39f8bc187ac738dc95add0731e6b0ae73cd57f39005bf5b7b",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "d7a4ab42392f9058913f4e79af44806d047bf5e2d17ddcf9a9d9859f4e64b506"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21969",
+          "candidate_job": "21969",
+          "reference_sha256": "8bf0598e99133f9a5f801becd45bbdeee08188202f21ec82a999395ed7777e49",
+          "candidate_sha256": "e0fe27da39e9d5fcbb0ae9e0a02ecc65d9c227f90a818df72edf19cc2f588be2",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "d7a4ab42392f9058913f4e79af44806d047bf5e2d17ddcf9a9d9859f4e64b506"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21970",
+          "candidate_job": "21970",
+          "reference_sha256": "f3efef59eb6047354854d1f10e77166d4d7a2c3805d1e15248d120754b6bba22",
+          "candidate_sha256": "259dcdbfcf2a1b245654bac162a22219a3c048df55957e42fbb138f48cfa988c",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "d7a4ab42392f9058913f4e79af44806d047bf5e2d17ddcf9a9d9859f4e64b506"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 450000,
+          "reference_mean": 0.00012222222222222221,
+          "candidate_mean": 0.00012222222222222221,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.0023457086519523226,
+            0.0023457086519523226
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 2.3457086519523228e-05,
+          "known_score_bound": 100,
+          "reference_mean_ci": [
+            6.6564458414194e-05,
+            0.02033783155901161
+          ],
+          "reference_nonzero_pairs": 55,
+          "status": "unresolved",
+          "margin_interval": [
+            6.656445841419399e-07,
+            0.0002033783155901161
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 1585803139
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 450000,
+          "reference_mean": 0.001300226277126736,
+          "candidate_mean": 0.0013002262250434028,
+          "difference": -5.208333333999664e-11,
+          "difference_ci": [
+            -0.003437581342514313,
+            0.003437581342514313
+          ],
+          "nonzero_pairs": 2,
+          "mismatch_probability_upper": 3.4375813081385e-05,
+          "known_score_bound": 100.000001,
+          "reference_mean_ci": [
+            6.656445774854941e-05,
+            0.020337831762389923
+          ],
+          "reference_nonzero_pairs": 55,
+          "status": "unresolved",
+          "margin_interval": [
+            6.656445774854941e-07,
+            0.00020337831762389923
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 1585803170
+        },
+        "transmitted": {
+          "n": 450000,
+          "reference_mean": 0.9980244444444445,
+          "candidate_mean": 0.9980244444444445,
+          "difference": 0.0,
+          "difference_ci": [
+            -2.1916794396921015e-05,
+            2.1916794396921015e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 2.1916794396921015e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        },
+        "backscattered": {
+          "n": 450000,
+          "reference_mean": 0.0019755555555555555,
+          "candidate_mean": 0.0019755555555555555,
+          "difference": 0.0,
+          "difference_ci": [
+            -2.1916794396921015e-05,
+            2.1916794396921015e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 2.1916794396921015e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        }
+      }
+    },
+    {
+      "core": "cuda",
+      "case": "w-100-100um-75deg",
+      "variant": "table",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21971",
+          "candidate_job": "21971",
+          "reference_sha256": "4870f7cc787a8cbdee22684a517456035958da003b4588908226cf24b344ad7f",
+          "candidate_sha256": "7f6cc4207f5dd270f80b02db83d05ae4c7536c356d07ab3f03ce973b6f52587b",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "0ee3a4026c38ae8f832f1c4a1ce55bebf0396de73e02d9e5f7337d0d2cfd2ca3"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21972",
+          "candidate_job": "21972",
+          "reference_sha256": "3eb789fb4b988528e13f458380bb73c5dd98ff032b6b68c9e71749d5066eda9d",
+          "candidate_sha256": "cbd775963ff94a8b9fe4d2d0400533fc1135112ef78b7c5a3dd12282774ace08",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "0ee3a4026c38ae8f832f1c4a1ce55bebf0396de73e02d9e5f7337d0d2cfd2ca3"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21973",
+          "candidate_job": "21973",
+          "reference_sha256": "40e986a174617aeb68e40d893407c6ad86ae2727e0fed27d83c168be3f049fee",
+          "candidate_sha256": "791643180e24d4e0c04eb810acea2ea9314032615e962cf8254e34e35127d0e7",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "0ee3a4026c38ae8f832f1c4a1ce55bebf0396de73e02d9e5f7337d0d2cfd2ca3"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 150000,
+          "reference_mean": 0.027606666666666668,
+          "candidate_mean": 0.027606666666666668,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.007036960886675264,
+            0.007036960886675264
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 7.036960886675263e-05,
+          "known_score_bound": 100,
+          "reference_mean_ci": [
+            0.025261259177742655,
+            2.864988263294109
+          ],
+          "reference_nonzero_pairs": 4038,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0002526125917774266,
+            0.02864988263294109
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4178652
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 150000,
+          "reference_mean": 0.3789624735392253,
+          "candidate_mean": 0.3789624734025065,
+          "difference": -1.367187500041685e-10,
+          "difference_ci": [
+            -0.0371534729233437,
+            0.037153472649906205
+          ],
+          "nonzero_pairs": 43,
+          "mismatch_probability_upper": 0.0005072624993449651,
+          "known_score_bound": 100.000001,
+          "reference_mean_ci": [
+            0.02526125892513006,
+            2.8649882919439915
+          ],
+          "reference_nonzero_pairs": 4038,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0002526125892513006,
+            0.028649882919439915
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4178652
+        },
+        "transmitted": {
+          "n": 150000,
+          "reference_mean": 0.0,
+          "candidate_mean": 0.0,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        },
+        "backscattered": {
+          "n": 150000,
+          "reference_mean": 0.7465,
+          "candidate_mean": 0.7465,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        }
+      }
+    },
+    {
+      "core": "cuda",
+      "case": "w-100-100um-75deg",
+      "variant": "refined",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21971",
+          "candidate_job": "21971",
+          "reference_sha256": "4870f7cc787a8cbdee22684a517456035958da003b4588908226cf24b344ad7f",
+          "candidate_sha256": "b25ddb776a968d13ed8ae12288dac97d108eb6dc266b0c375b14bd57d0f1f12a",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "b9d51f56b9e8f86bdd9f756f3eccbbad5c971657f2876fe300cbe9cb27f2f316"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21972",
+          "candidate_job": "21972",
+          "reference_sha256": "3eb789fb4b988528e13f458380bb73c5dd98ff032b6b68c9e71749d5066eda9d",
+          "candidate_sha256": "d91103ce5173367a00e432c88ca62b082e0ab1e7223ffd89a284cd7e5d86df4c",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "b9d51f56b9e8f86bdd9f756f3eccbbad5c971657f2876fe300cbe9cb27f2f316"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21973",
+          "candidate_job": "21973",
+          "reference_sha256": "40e986a174617aeb68e40d893407c6ad86ae2727e0fed27d83c168be3f049fee",
+          "candidate_sha256": "edd2784d111d03b71e5b384624aa95603989c3b110763c39f51b8766ddf8c4a8",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "b9d51f56b9e8f86bdd9f756f3eccbbad5c971657f2876fe300cbe9cb27f2f316"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 150000,
+          "reference_mean": 0.027606666666666668,
+          "candidate_mean": 0.027606666666666668,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.007036960886675264,
+            0.007036960886675264
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 7.036960886675263e-05,
+          "known_score_bound": 100,
+          "reference_mean_ci": [
+            0.025261259177742655,
+            2.864988263294109
+          ],
+          "reference_nonzero_pairs": 4038,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0002526125917774266,
+            0.02864988263294109
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4178652
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 150000,
+          "reference_mean": 0.3789624735392253,
+          "candidate_mean": 0.3789624734025065,
+          "difference": -1.367187500041685e-10,
+          "difference_ci": [
+            -0.0371534729233437,
+            0.037153472649906205
+          ],
+          "nonzero_pairs": 43,
+          "mismatch_probability_upper": 0.0005072624993449651,
+          "known_score_bound": 100.000001,
+          "reference_mean_ci": [
+            0.02526125892513006,
+            2.8649882919439915
+          ],
+          "reference_nonzero_pairs": 4038,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0002526125892513006,
+            0.028649882919439915
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4178652
+        },
+        "transmitted": {
+          "n": 150000,
+          "reference_mean": 0.0,
+          "candidate_mean": 0.0,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        },
+        "backscattered": {
+          "n": 150000,
+          "reference_mean": 0.7465,
+          "candidate_mean": 0.7465,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        }
+      }
+    },
+    {
+      "core": "cuda",
+      "case": "si-300-100um-0deg:10000",
+      "variant": "table",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21974",
+          "candidate_job": "21974",
+          "reference_sha256": "a6ff69a806167b93cfc2d78ce7ef9b332f9c829c3834a0556e0a01184e795190",
+          "candidate_sha256": "d9a96ce6ffae0db24e65b7492f7caf39c8a29895cba2deaa329e5469c598a087",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "cdecc8ad82bd907d8a3e62fd394edc3ab625049d698c5b67ae338bea3193c7d4"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21975",
+          "candidate_job": "21975",
+          "reference_sha256": "ae9a2d5c896f005de01452010d8e275ccebbd84c2e7adee7d553e6b290ccfdda",
+          "candidate_sha256": "e529dbeaf30a2be2a49d6783362c88032ad4765a8d41c9f43b6311bc185743b1",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "cdecc8ad82bd907d8a3e62fd394edc3ab625049d698c5b67ae338bea3193c7d4"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21976",
+          "candidate_job": "21976",
+          "reference_sha256": "482b96e6d0dedf48e75e52415f7c7d5aa73c50c9e310c49e774c150c70a0610f",
+          "candidate_sha256": "dd895c7fe141a901c0e994381dfa820eee4c539cdc54f701282cf1dbabba6010",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "cdecc8ad82bd907d8a3e62fd394edc3ab625049d698c5b67ae338bea3193c7d4"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 150000,
+          "reference_mean": 0.006953333333333333,
+          "candidate_mean": 0.006953333333333333,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.002111088266002579,
+            0.002111088266002579
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 7.036960886675263e-05,
+          "known_score_bound": 30,
+          "reference_mean_ci": [
+            0.0060999186657368235,
+            0.23523259339209854
+          ],
+          "reference_nonzero_pairs": 1040,
+          "status": "unresolved",
+          "margin_interval": [
+            6.0999186657368235e-05,
+            0.0023523259339209854
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 5191448
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 150000,
+          "reference_mean": 0.3569177951171875,
+          "candidate_mean": 0.3569177946484375,
+          "difference": -4.687500000599698e-10,
+          "difference_ci": [
+            -0.06585718775080154,
+            0.06585718775080154
+          ],
+          "nonzero_pairs": 12,
+          "mismatch_probability_upper": 0.00021952395843759194,
+          "known_score_bound": 300.000001,
+          "reference_mean_ci": [
+            0.06099918659636904,
+            2.352325941762072
+          ],
+          "reference_nonzero_pairs": 1040,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0006099918659636905,
+            0.02352325941762072
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 5191448
+        },
+        "transmitted": {
+          "n": 150000,
+          "reference_mean": 0.8442333333333333,
+          "candidate_mean": 0.8442333333333333,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        },
+        "backscattered": {
+          "n": 150000,
+          "reference_mean": 0.11094666666666667,
+          "candidate_mean": 0.11094666666666667,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        }
+      }
+    },
+    {
+      "core": "cuda",
+      "case": "si-300-100um-0deg:10000",
+      "variant": "refined",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21974",
+          "candidate_job": "21974",
+          "reference_sha256": "a6ff69a806167b93cfc2d78ce7ef9b332f9c829c3834a0556e0a01184e795190",
+          "candidate_sha256": "459acdcd0cdc936a037ab099d39e4914bd5d565ee7e05215cf95d944b50896f2",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "022a75131e8f0150fab116c6bb951109e20da2d23886fbbd2c88027f2fcc4020"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21975",
+          "candidate_job": "21975",
+          "reference_sha256": "ae9a2d5c896f005de01452010d8e275ccebbd84c2e7adee7d553e6b290ccfdda",
+          "candidate_sha256": "376f485e3245055d684d23dc2a53d328db99c6e9c1ea983dec6a30abfe2106de",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "022a75131e8f0150fab116c6bb951109e20da2d23886fbbd2c88027f2fcc4020"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21976",
+          "candidate_job": "21976",
+          "reference_sha256": "482b96e6d0dedf48e75e52415f7c7d5aa73c50c9e310c49e774c150c70a0610f",
+          "candidate_sha256": "21cf6d72f2559e8e9b46dc70b50b8ea4f50e65ce58f5da1c1dc48a808b5a6a64",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "022a75131e8f0150fab116c6bb951109e20da2d23886fbbd2c88027f2fcc4020"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 150000,
+          "reference_mean": 0.006953333333333333,
+          "candidate_mean": 0.006953333333333333,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.002111088266002579,
+            0.002111088266002579
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 7.036960886675263e-05,
+          "known_score_bound": 30,
+          "reference_mean_ci": [
+            0.0060999186657368235,
+            0.23523259339209854
+          ],
+          "reference_nonzero_pairs": 1040,
+          "status": "unresolved",
+          "margin_interval": [
+            6.0999186657368235e-05,
+            0.0023523259339209854
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 5191448
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 150000,
+          "reference_mean": 0.3569177951171875,
+          "candidate_mean": 0.3569177949088542,
+          "difference": -2.083333333876188e-10,
+          "difference_ci": [
+            -0.05954642878962012,
+            0.05954642878962012
+          ],
+          "nonzero_pairs": 10,
+          "mismatch_probability_upper": 0.00019848809530377342,
+          "known_score_bound": 300.000001,
+          "reference_mean_ci": [
+            0.06099918659636904,
+            2.352325941762072
+          ],
+          "reference_nonzero_pairs": 1040,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0006099918659636905,
+            0.02352325941762072
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 5191448
+        },
+        "transmitted": {
+          "n": 150000,
+          "reference_mean": 0.8442333333333333,
+          "candidate_mean": 0.8442333333333333,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        },
+        "backscattered": {
+          "n": 150000,
+          "reference_mean": 0.11094666666666667,
+          "candidate_mean": 0.11094666666666667,
+          "difference": 0.0,
+          "difference_ci": [
+            -6.574894216366079e-05,
+            6.574894216366079e-05
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 6.574894216366079e-05,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        }
+      }
+    },
+    {
+      "core": "cuda",
+      "case": "sio2-800kev-tr0.3-0deg-compound",
+      "variant": "table",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21978",
+          "candidate_job": "21978",
+          "reference_sha256": "7b9fb8e829c6bad6f5527bd3cd39fcc52b57842f583c9ecbcd64636a8d10196d",
+          "candidate_sha256": "600446efbc82d1b67e8d3aba3e79319cf8fa71ea4d491f8ca6edd90ea1d242f2",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "ee526883a090b141a8514573e49a8a865f9f76da21cf086dd33890ad414fff6c"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21979",
+          "candidate_job": "21979",
+          "reference_sha256": "23ed8ce63822990220f2308a2e6414cd760da7bd44618a4bad8786872b5310c3",
+          "candidate_sha256": "30ecd1307cddf93ccf978a2cbb99775fb8a48438adfbd2c27a40262a1b1bf077",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "ee526883a090b141a8514573e49a8a865f9f76da21cf086dd33890ad414fff6c"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21930",
+          "candidate_job": "21930",
+          "reference_sha256": "60616d7cd6fc46b80a1d7c6004b274f79763d3a214e224e751e7f92e1611a129",
+          "candidate_sha256": "c6d367343fcb77b08e8d44f9e313c670a798bb10d3422bca3f0d78bdc8b9c1f6",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "ee526883a090b141a8514573e49a8a865f9f76da21cf086dd33890ad414fff6c"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 60000,
+          "reference_mean": 0.05361666666666667,
+          "candidate_mean": 0.05361666666666667,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.14073178999784347,
+            0.14073178999784347
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 0.00017591473749730433,
+          "known_score_bound": 800,
+          "reference_mean_ci": [
+            0.04839211148474689,
+            44.594440089790304
+          ],
+          "reference_nonzero_pairs": 3119,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0004839211148474689,
+            0.44594440089790305
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 17450464
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 60000,
+          "reference_mean": 2.2900386159830726,
+          "candidate_mean": 2.2900386153320316,
+          "difference": -6.510416663256062e-10,
+          "difference_ci": [
+            -0.30793018848917403,
+            0.30793018848917403
+          ],
+          "nonzero_pairs": 6,
+          "mismatch_probability_upper": 0.0003849127351303266,
+          "known_score_bound": 800.000001,
+          "reference_mean_ci": [
+            0.04839211100082577,
+            44.594440145533355
+          ],
+          "reference_nonzero_pairs": 3119,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0004839211100082577,
+            0.44594440145533354
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 17450464
+        },
+        "transmitted": {
+          "n": 60000,
+          "reference_mean": 0.8301166666666666,
+          "candidate_mean": 0.8301166666666666,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.00016436425001660701,
+            0.00016436425001660701
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 0.00016436425001660701,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        },
+        "backscattered": {
+          "n": 60000,
+          "reference_mean": 0.07156666666666667,
+          "candidate_mean": 0.07156666666666667,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.00016436425001660701,
+            0.00016436425001660701
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 0.00016436425001660701,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        }
+      }
+    },
+    {
+      "core": "cuda",
+      "case": "sio2-800kev-tr0.3-0deg-compound",
+      "variant": "refined",
+      "pairs": [
+        {
+          "seed": 97821,
+          "reference_job": "21978",
+          "candidate_job": "21978",
+          "reference_sha256": "7b9fb8e829c6bad6f5527bd3cd39fcc52b57842f583c9ecbcd64636a8d10196d",
+          "candidate_sha256": "6b1f9c8a2ef0df7dcd3f5cb1f597ca26fd272a5646f84fc40dff60265bb5a7a1",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "823a493968bb88a2075b74cd4470e06a5e0d7971cc92892abc29e91538dbf299"
+            ]
+          ]
+        },
+        {
+          "seed": 97822,
+          "reference_job": "21979",
+          "candidate_job": "21979",
+          "reference_sha256": "23ed8ce63822990220f2308a2e6414cd760da7bd44618a4bad8786872b5310c3",
+          "candidate_sha256": "4924219676f4735d44067de05983f9f6ade7e2e8484a8978d0ce09acebed6688",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "823a493968bb88a2075b74cd4470e06a5e0d7971cc92892abc29e91538dbf299"
+            ]
+          ]
+        },
+        {
+          "seed": 97823,
+          "reference_job": "21930",
+          "candidate_job": "21930",
+          "reference_sha256": "60616d7cd6fc46b80a1d7c6004b274f79763d3a214e224e751e7f92e1611a129",
+          "candidate_sha256": "046a413b8701c32b8f83fb092167026ad46a85da505a6bbda1d2c8f31561d15c",
+          "candidate_moment_results": [
+            [
+              "radiative-moments-v1/positive-linear-log-energy-v1/rtol2e-4",
+              "823a493968bb88a2075b74cd4470e06a5e0d7971cc92892abc29e91538dbf299"
+            ]
+          ]
+        }
+      ],
+      "checks": {
+        "hard_count": {
+          "n": 60000,
+          "reference_mean": 0.05361666666666667,
+          "candidate_mean": 0.05361666666666667,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.14073178999784347,
+            0.14073178999784347
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 0.00017591473749730433,
+          "known_score_bound": 800,
+          "reference_mean_ci": [
+            0.04839211148474689,
+            44.594440089790304
+          ],
+          "reference_nonzero_pairs": 3119,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0004839211148474689,
+            0.44594440089790305
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 17450464
+        },
+        "photon_energy_keV_per_primary": {
+          "n": 60000,
+          "reference_mean": 2.2900386159830726,
+          "candidate_mean": 2.290038615266927,
+          "difference": -7.161458332423839e-10,
+          "difference_ci": [
+            -0.28418616734049834,
+            0.28418616734049834
+          ],
+          "nonzero_pairs": 5,
+          "mismatch_probability_upper": 0.000355232708731582,
+          "known_score_bound": 800.000001,
+          "reference_mean_ci": [
+            0.04839211100082577,
+            44.594440145533355
+          ],
+          "reference_nonzero_pairs": 3119,
+          "status": "unresolved",
+          "margin_interval": [
+            0.0004839211100082577,
+            0.44594440145533354
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 17450464
+        },
+        "transmitted": {
+          "n": 60000,
+          "reference_mean": 0.8301166666666666,
+          "candidate_mean": 0.8301166666666666,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.00016436425001660701,
+            0.00016436425001660701
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 0.00016436425001660701,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        },
+        "backscattered": {
+          "n": 60000,
+          "reference_mean": 0.07156666666666667,
+          "candidate_mean": 0.07156666666666667,
+          "difference": 0.0,
+          "difference_ci": [
+            -0.00016436425001660701,
+            0.00016436425001660701
+          ],
+          "nonzero_pairs": 0,
+          "mismatch_probability_upper": 0.00016436425001660701,
+          "known_score_bound": 1,
+          "status": "passed",
+          "margin_interval": [
+            0.002,
+            0.002
+          ],
+          "zero_discordance_histories_at_observed_inner_margin": 4927
+        }
+      }
+    }
+  ],
+  "run": {
+    "arrays": {
+      "per-electron": {
+        "array": 21929,
+        "tasks": 24,
+        "records": 72,
+        "job_memory_gib": 8,
+        "inputs_by_case": {
+          "si-100-1um-0deg": {
+            "elsepa": [
+              [
+                {
+                  "key": "240a6150bdcf027eac2d9c13171f33776cc96556c258ab8277342d9b83dad860",
+                  "manifest_sha256": "9efa28ecaf839767de6b369eb87ff89694049c16dbb1988fbfd2a2293bc343ae",
+                  "arrays_sha256": "3879a0e97df26c1342dd1eed7cd9eb1954634ce1cc56b335a553b3e1cab29f0d"
+                },
+                {
+                  "key": "47fa2c31dd413cb42b6569105e85862d1a141b35be26d54d8e5a679b8765d1be",
+                  "manifest_sha256": "42a70d18f3f1a622cf7fdb98747199b9a8c1ee4eb29bfae32027a1d835cc166f",
+                  "arrays_sha256": "02be6be167718b9adbc84814fdd383ecf47b2c9ad952caca5d61b7ad94cd07d6"
+                }
+              ]
+            ],
+            "sbethe": {
+              "key": "86c73cd7a10433ce547de2ae9458e3fd7c09da3c394e8e07e5f7f9415bfaff32",
+              "manifest_sha256": "cd6144893da65f70656bd7880c6083642862cd6068b34aaeb0d36bf73e7fe20f",
+              "arrays_sha256": "512a76527a5341c2276e4a187e4fcfb9a1b4381a24ae381aa597f36756fe38e5"
+            },
+            "bremslib": {
+              "key": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+              "manifest_sha256": "07e5423a92f371aba21dac396d5978e7e38fd2cbe17b5be707b5cc1535eda46e"
+            }
+          },
+          "si-300-100um-0deg": {
+            "elsepa": [
+              [
+                {
+                  "key": "240a6150bdcf027eac2d9c13171f33776cc96556c258ab8277342d9b83dad860",
+                  "manifest_sha256": "9efa28ecaf839767de6b369eb87ff89694049c16dbb1988fbfd2a2293bc343ae",
+                  "arrays_sha256": "3879a0e97df26c1342dd1eed7cd9eb1954634ce1cc56b335a553b3e1cab29f0d"
+                },
+                {
+                  "key": "47fa2c31dd413cb42b6569105e85862d1a141b35be26d54d8e5a679b8765d1be",
+                  "manifest_sha256": "42a70d18f3f1a622cf7fdb98747199b9a8c1ee4eb29bfae32027a1d835cc166f",
+                  "arrays_sha256": "02be6be167718b9adbc84814fdd383ecf47b2c9ad952caca5d61b7ad94cd07d6"
+                }
+              ]
+            ],
+            "sbethe": {
+              "key": "86c73cd7a10433ce547de2ae9458e3fd7c09da3c394e8e07e5f7f9415bfaff32",
+              "manifest_sha256": "cd6144893da65f70656bd7880c6083642862cd6068b34aaeb0d36bf73e7fe20f",
+              "arrays_sha256": "512a76527a5341c2276e4a187e4fcfb9a1b4381a24ae381aa597f36756fe38e5"
+            },
+            "bremslib": {
+              "key": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+              "manifest_sha256": "07e5423a92f371aba21dac396d5978e7e38fd2cbe17b5be707b5cc1535eda46e"
+            }
+          },
+          "si-300-100um-0deg:10000": {
+            "elsepa": [
+              [
+                {
+                  "key": "240a6150bdcf027eac2d9c13171f33776cc96556c258ab8277342d9b83dad860",
+                  "manifest_sha256": "9efa28ecaf839767de6b369eb87ff89694049c16dbb1988fbfd2a2293bc343ae",
+                  "arrays_sha256": "3879a0e97df26c1342dd1eed7cd9eb1954634ce1cc56b335a553b3e1cab29f0d"
+                },
+                {
+                  "key": "47fa2c31dd413cb42b6569105e85862d1a141b35be26d54d8e5a679b8765d1be",
+                  "manifest_sha256": "42a70d18f3f1a622cf7fdb98747199b9a8c1ee4eb29bfae32027a1d835cc166f",
+                  "arrays_sha256": "02be6be167718b9adbc84814fdd383ecf47b2c9ad952caca5d61b7ad94cd07d6"
+                }
+              ]
+            ],
+            "sbethe": {
+              "key": "86c73cd7a10433ce547de2ae9458e3fd7c09da3c394e8e07e5f7f9415bfaff32",
+              "manifest_sha256": "cd6144893da65f70656bd7880c6083642862cd6068b34aaeb0d36bf73e7fe20f",
+              "arrays_sha256": "512a76527a5341c2276e4a187e4fcfb9a1b4381a24ae381aa597f36756fe38e5"
+            },
+            "bremslib": {
+              "key": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+              "manifest_sha256": "07e5423a92f371aba21dac396d5978e7e38fd2cbe17b5be707b5cc1535eda46e"
+            }
+          },
+          "si-800-100um-0deg": {
+            "elsepa": [
+              [
+                {
+                  "key": "240a6150bdcf027eac2d9c13171f33776cc96556c258ab8277342d9b83dad860",
+                  "manifest_sha256": "9efa28ecaf839767de6b369eb87ff89694049c16dbb1988fbfd2a2293bc343ae",
+                  "arrays_sha256": "3879a0e97df26c1342dd1eed7cd9eb1954634ce1cc56b335a553b3e1cab29f0d"
+                },
+                {
+                  "key": "47fa2c31dd413cb42b6569105e85862d1a141b35be26d54d8e5a679b8765d1be",
+                  "manifest_sha256": "42a70d18f3f1a622cf7fdb98747199b9a8c1ee4eb29bfae32027a1d835cc166f",
+                  "arrays_sha256": "02be6be167718b9adbc84814fdd383ecf47b2c9ad952caca5d61b7ad94cd07d6"
+                }
+              ]
+            ],
+            "sbethe": {
+              "key": "86c73cd7a10433ce547de2ae9458e3fd7c09da3c394e8e07e5f7f9415bfaff32",
+              "manifest_sha256": "cd6144893da65f70656bd7880c6083642862cd6068b34aaeb0d36bf73e7fe20f",
+              "arrays_sha256": "512a76527a5341c2276e4a187e4fcfb9a1b4381a24ae381aa597f36756fe38e5"
+            },
+            "bremslib": {
+              "key": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+              "manifest_sha256": "07e5423a92f371aba21dac396d5978e7e38fd2cbe17b5be707b5cc1535eda46e"
+            }
+          },
+          "sio2-800kev-tr0.3-0deg-compound": {
+            "elsepa": [
+              [
+                {
+                  "key": "240a6150bdcf027eac2d9c13171f33776cc96556c258ab8277342d9b83dad860",
+                  "manifest_sha256": "9efa28ecaf839767de6b369eb87ff89694049c16dbb1988fbfd2a2293bc343ae",
+                  "arrays_sha256": "3879a0e97df26c1342dd1eed7cd9eb1954634ce1cc56b335a553b3e1cab29f0d"
+                }
+              ],
+              [
+                {
+                  "key": "eedc1d3152023c9334cee631afa07d17140ab9de34d5fd9bb91bcb9f302c6a34",
+                  "manifest_sha256": "02071070694bb65afdb73f98dfa0b2c56454ea2b338fb44e671614bdb7fd424b",
+                  "arrays_sha256": "2a3508274e559d43c2b8cf9bb47ea27518738b22ca215e7f48cc97c4739963c4"
+                }
+              ]
+            ],
+            "sbethe": {
+              "key": "bf3571988cfa52b63992e6e761580cd250e93a0954fbf4e0d4925c6a218df134",
+              "manifest_sha256": "f9c49a861fdaf488538d54c48281b34135b0f70dd7e401bb2b3737cd90c1a5ec",
+              "arrays_sha256": "fe984579c5f15c0ac5a1951993a4ba8ace2fd3c146ab27ffcacae0a8ebb571ad"
+            },
+            "bremslib": [
+              {
+                "key": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+                "manifest_sha256": "07e5423a92f371aba21dac396d5978e7e38fd2cbe17b5be707b5cc1535eda46e"
+              },
+              {
+                "key": "a3fd7fe6f9710a50da39e2835c19c18f93075ca7735782a563af36116df43bee",
+                "manifest_sha256": "d05389bb664ec0556156b4f601833759894d7cd87688306aed4c9aa256cf4293"
+              }
+            ]
+          },
+          "w-100-100um-75deg": {
+            "elsepa": [
+              [
+                {
+                  "key": "016589c75e4b80a0737fedab58d71817c45159b6f5b18c9216ab335b9a38dd63",
+                  "manifest_sha256": "eb6d7b04ae7ae3d427b59212204e7732f176a405b1b779ae4cc0707938354168",
+                  "arrays_sha256": "4bd33f5f3baaff74667327313d0a958f1ae350ca918cc19f71f575c0c54e1b55"
+                }
+              ]
+            ],
+            "sbethe": {
+              "key": "6a7b4dbfeffcbb8243196a6c1633d5a3373c763e1ab8187d14f8fdc78b040abe",
+              "manifest_sha256": "a7489a52cd0841e08c543f7137e894acf76715304f4532872bf0eeec65268116",
+              "arrays_sha256": "9cdd5f93621b2e924985254cb8c8a117256b0ac7ead51b05aa11a0515d62a74f"
+            },
+            "bremslib": {
+              "key": "3d31cdff91ec6ac4e237a6780d9fc6216a42961a992372224097adfcebb383e8",
+              "manifest_sha256": "c4f30ce1a1cf33c9617ebe0eeaf966930bfe2a7d679af5abd0d7837d46471df2"
+            }
+          },
+          "w-300-10um-0deg": {
+            "elsepa": [
+              [
+                {
+                  "key": "016589c75e4b80a0737fedab58d71817c45159b6f5b18c9216ab335b9a38dd63",
+                  "manifest_sha256": "eb6d7b04ae7ae3d427b59212204e7732f176a405b1b779ae4cc0707938354168",
+                  "arrays_sha256": "4bd33f5f3baaff74667327313d0a958f1ae350ca918cc19f71f575c0c54e1b55"
+                }
+              ]
+            ],
+            "sbethe": {
+              "key": "6a7b4dbfeffcbb8243196a6c1633d5a3373c763e1ab8187d14f8fdc78b040abe",
+              "manifest_sha256": "a7489a52cd0841e08c543f7137e894acf76715304f4532872bf0eeec65268116",
+              "arrays_sha256": "9cdd5f93621b2e924985254cb8c8a117256b0ac7ead51b05aa11a0515d62a74f"
+            },
+            "bremslib": {
+              "key": "3d31cdff91ec6ac4e237a6780d9fc6216a42961a992372224097adfcebb383e8",
+              "manifest_sha256": "c4f30ce1a1cf33c9617ebe0eeaf966930bfe2a7d679af5abd0d7837d46471df2"
+            }
+          },
+          "w-800-10um-0deg": {
+            "elsepa": [
+              [
+                {
+                  "key": "016589c75e4b80a0737fedab58d71817c45159b6f5b18c9216ab335b9a38dd63",
+                  "manifest_sha256": "eb6d7b04ae7ae3d427b59212204e7732f176a405b1b779ae4cc0707938354168",
+                  "arrays_sha256": "4bd33f5f3baaff74667327313d0a958f1ae350ca918cc19f71f575c0c54e1b55"
+                }
+              ]
+            ],
+            "sbethe": {
+              "key": "6a7b4dbfeffcbb8243196a6c1633d5a3373c763e1ab8187d14f8fdc78b040abe",
+              "manifest_sha256": "a7489a52cd0841e08c543f7137e894acf76715304f4532872bf0eeec65268116",
+              "arrays_sha256": "9cdd5f93621b2e924985254cb8c8a117256b0ac7ead51b05aa11a0515d62a74f"
+            },
+            "bremslib": {
+              "key": "3d31cdff91ec6ac4e237a6780d9fc6216a42961a992372224097adfcebb383e8",
+              "manifest_sha256": "c4f30ce1a1cf33c9617ebe0eeaf966930bfe2a7d679af5abd0d7837d46471df2"
+            }
+          }
+        },
+        "peak_process_rss_kib_by_case": {
+          "si-100-1um-0deg": 390644,
+          "si-300-100um-0deg": 2006632,
+          "si-300-100um-0deg:10000": 1850600,
+          "si-800-100um-0deg": 2091976,
+          "sio2-800kev-tr0.3-0deg-compound": 2529084,
+          "w-100-100um-75deg": 1562460,
+          "w-300-10um-0deg": 3914056,
+          "w-800-10um-0deg": 3285336
+        }
+      },
+      "cuda": {
+        "array": 21930,
+        "tasks": 24,
+        "records": 72,
+        "job_memory_gib": 24,
+        "inputs_by_case": {
+          "si-100-1um-0deg": {
+            "elsepa": [
+              [
+                {
+                  "key": "240a6150bdcf027eac2d9c13171f33776cc96556c258ab8277342d9b83dad860",
+                  "manifest_sha256": "9efa28ecaf839767de6b369eb87ff89694049c16dbb1988fbfd2a2293bc343ae",
+                  "arrays_sha256": "3879a0e97df26c1342dd1eed7cd9eb1954634ce1cc56b335a553b3e1cab29f0d"
+                },
+                {
+                  "key": "47fa2c31dd413cb42b6569105e85862d1a141b35be26d54d8e5a679b8765d1be",
+                  "manifest_sha256": "42a70d18f3f1a622cf7fdb98747199b9a8c1ee4eb29bfae32027a1d835cc166f",
+                  "arrays_sha256": "02be6be167718b9adbc84814fdd383ecf47b2c9ad952caca5d61b7ad94cd07d6"
+                }
+              ]
+            ],
+            "sbethe": {
+              "key": "86c73cd7a10433ce547de2ae9458e3fd7c09da3c394e8e07e5f7f9415bfaff32",
+              "manifest_sha256": "cd6144893da65f70656bd7880c6083642862cd6068b34aaeb0d36bf73e7fe20f",
+              "arrays_sha256": "512a76527a5341c2276e4a187e4fcfb9a1b4381a24ae381aa597f36756fe38e5"
+            },
+            "bremslib": {
+              "key": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+              "manifest_sha256": "07e5423a92f371aba21dac396d5978e7e38fd2cbe17b5be707b5cc1535eda46e"
+            }
+          },
+          "si-300-100um-0deg": {
+            "elsepa": [
+              [
+                {
+                  "key": "240a6150bdcf027eac2d9c13171f33776cc96556c258ab8277342d9b83dad860",
+                  "manifest_sha256": "9efa28ecaf839767de6b369eb87ff89694049c16dbb1988fbfd2a2293bc343ae",
+                  "arrays_sha256": "3879a0e97df26c1342dd1eed7cd9eb1954634ce1cc56b335a553b3e1cab29f0d"
+                },
+                {
+                  "key": "47fa2c31dd413cb42b6569105e85862d1a141b35be26d54d8e5a679b8765d1be",
+                  "manifest_sha256": "42a70d18f3f1a622cf7fdb98747199b9a8c1ee4eb29bfae32027a1d835cc166f",
+                  "arrays_sha256": "02be6be167718b9adbc84814fdd383ecf47b2c9ad952caca5d61b7ad94cd07d6"
+                }
+              ]
+            ],
+            "sbethe": {
+              "key": "86c73cd7a10433ce547de2ae9458e3fd7c09da3c394e8e07e5f7f9415bfaff32",
+              "manifest_sha256": "cd6144893da65f70656bd7880c6083642862cd6068b34aaeb0d36bf73e7fe20f",
+              "arrays_sha256": "512a76527a5341c2276e4a187e4fcfb9a1b4381a24ae381aa597f36756fe38e5"
+            },
+            "bremslib": {
+              "key": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+              "manifest_sha256": "07e5423a92f371aba21dac396d5978e7e38fd2cbe17b5be707b5cc1535eda46e"
+            }
+          },
+          "si-300-100um-0deg:10000": {
+            "elsepa": [
+              [
+                {
+                  "key": "240a6150bdcf027eac2d9c13171f33776cc96556c258ab8277342d9b83dad860",
+                  "manifest_sha256": "9efa28ecaf839767de6b369eb87ff89694049c16dbb1988fbfd2a2293bc343ae",
+                  "arrays_sha256": "3879a0e97df26c1342dd1eed7cd9eb1954634ce1cc56b335a553b3e1cab29f0d"
+                },
+                {
+                  "key": "47fa2c31dd413cb42b6569105e85862d1a141b35be26d54d8e5a679b8765d1be",
+                  "manifest_sha256": "42a70d18f3f1a622cf7fdb98747199b9a8c1ee4eb29bfae32027a1d835cc166f",
+                  "arrays_sha256": "02be6be167718b9adbc84814fdd383ecf47b2c9ad952caca5d61b7ad94cd07d6"
+                }
+              ]
+            ],
+            "sbethe": {
+              "key": "86c73cd7a10433ce547de2ae9458e3fd7c09da3c394e8e07e5f7f9415bfaff32",
+              "manifest_sha256": "cd6144893da65f70656bd7880c6083642862cd6068b34aaeb0d36bf73e7fe20f",
+              "arrays_sha256": "512a76527a5341c2276e4a187e4fcfb9a1b4381a24ae381aa597f36756fe38e5"
+            },
+            "bremslib": {
+              "key": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+              "manifest_sha256": "07e5423a92f371aba21dac396d5978e7e38fd2cbe17b5be707b5cc1535eda46e"
+            }
+          },
+          "si-800-100um-0deg": {
+            "elsepa": [
+              [
+                {
+                  "key": "240a6150bdcf027eac2d9c13171f33776cc96556c258ab8277342d9b83dad860",
+                  "manifest_sha256": "9efa28ecaf839767de6b369eb87ff89694049c16dbb1988fbfd2a2293bc343ae",
+                  "arrays_sha256": "3879a0e97df26c1342dd1eed7cd9eb1954634ce1cc56b335a553b3e1cab29f0d"
+                },
+                {
+                  "key": "47fa2c31dd413cb42b6569105e85862d1a141b35be26d54d8e5a679b8765d1be",
+                  "manifest_sha256": "42a70d18f3f1a622cf7fdb98747199b9a8c1ee4eb29bfae32027a1d835cc166f",
+                  "arrays_sha256": "02be6be167718b9adbc84814fdd383ecf47b2c9ad952caca5d61b7ad94cd07d6"
+                }
+              ]
+            ],
+            "sbethe": {
+              "key": "86c73cd7a10433ce547de2ae9458e3fd7c09da3c394e8e07e5f7f9415bfaff32",
+              "manifest_sha256": "cd6144893da65f70656bd7880c6083642862cd6068b34aaeb0d36bf73e7fe20f",
+              "arrays_sha256": "512a76527a5341c2276e4a187e4fcfb9a1b4381a24ae381aa597f36756fe38e5"
+            },
+            "bremslib": {
+              "key": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+              "manifest_sha256": "07e5423a92f371aba21dac396d5978e7e38fd2cbe17b5be707b5cc1535eda46e"
+            }
+          },
+          "sio2-800kev-tr0.3-0deg-compound": {
+            "elsepa": [
+              [
+                {
+                  "key": "240a6150bdcf027eac2d9c13171f33776cc96556c258ab8277342d9b83dad860",
+                  "manifest_sha256": "9efa28ecaf839767de6b369eb87ff89694049c16dbb1988fbfd2a2293bc343ae",
+                  "arrays_sha256": "3879a0e97df26c1342dd1eed7cd9eb1954634ce1cc56b335a553b3e1cab29f0d"
+                }
+              ],
+              [
+                {
+                  "key": "eedc1d3152023c9334cee631afa07d17140ab9de34d5fd9bb91bcb9f302c6a34",
+                  "manifest_sha256": "02071070694bb65afdb73f98dfa0b2c56454ea2b338fb44e671614bdb7fd424b",
+                  "arrays_sha256": "2a3508274e559d43c2b8cf9bb47ea27518738b22ca215e7f48cc97c4739963c4"
+                }
+              ]
+            ],
+            "sbethe": {
+              "key": "bf3571988cfa52b63992e6e761580cd250e93a0954fbf4e0d4925c6a218df134",
+              "manifest_sha256": "f9c49a861fdaf488538d54c48281b34135b0f70dd7e401bb2b3737cd90c1a5ec",
+              "arrays_sha256": "fe984579c5f15c0ac5a1951993a4ba8ace2fd3c146ab27ffcacae0a8ebb571ad"
+            },
+            "bremslib": [
+              {
+                "key": "f5770e4bb3193dec4d234b82fb0e36edaa6891daf471540fffbb61bf9c672eae",
+                "manifest_sha256": "07e5423a92f371aba21dac396d5978e7e38fd2cbe17b5be707b5cc1535eda46e"
+              },
+              {
+                "key": "a3fd7fe6f9710a50da39e2835c19c18f93075ca7735782a563af36116df43bee",
+                "manifest_sha256": "d05389bb664ec0556156b4f601833759894d7cd87688306aed4c9aa256cf4293"
+              }
+            ]
+          },
+          "w-100-100um-75deg": {
+            "elsepa": [
+              [
+                {
+                  "key": "016589c75e4b80a0737fedab58d71817c45159b6f5b18c9216ab335b9a38dd63",
+                  "manifest_sha256": "eb6d7b04ae7ae3d427b59212204e7732f176a405b1b779ae4cc0707938354168",
+                  "arrays_sha256": "4bd33f5f3baaff74667327313d0a958f1ae350ca918cc19f71f575c0c54e1b55"
+                }
+              ]
+            ],
+            "sbethe": {
+              "key": "6a7b4dbfeffcbb8243196a6c1633d5a3373c763e1ab8187d14f8fdc78b040abe",
+              "manifest_sha256": "a7489a52cd0841e08c543f7137e894acf76715304f4532872bf0eeec65268116",
+              "arrays_sha256": "9cdd5f93621b2e924985254cb8c8a117256b0ac7ead51b05aa11a0515d62a74f"
+            },
+            "bremslib": {
+              "key": "3d31cdff91ec6ac4e237a6780d9fc6216a42961a992372224097adfcebb383e8",
+              "manifest_sha256": "c4f30ce1a1cf33c9617ebe0eeaf966930bfe2a7d679af5abd0d7837d46471df2"
+            }
+          },
+          "w-300-10um-0deg": {
+            "elsepa": [
+              [
+                {
+                  "key": "016589c75e4b80a0737fedab58d71817c45159b6f5b18c9216ab335b9a38dd63",
+                  "manifest_sha256": "eb6d7b04ae7ae3d427b59212204e7732f176a405b1b779ae4cc0707938354168",
+                  "arrays_sha256": "4bd33f5f3baaff74667327313d0a958f1ae350ca918cc19f71f575c0c54e1b55"
+                }
+              ]
+            ],
+            "sbethe": {
+              "key": "6a7b4dbfeffcbb8243196a6c1633d5a3373c763e1ab8187d14f8fdc78b040abe",
+              "manifest_sha256": "a7489a52cd0841e08c543f7137e894acf76715304f4532872bf0eeec65268116",
+              "arrays_sha256": "9cdd5f93621b2e924985254cb8c8a117256b0ac7ead51b05aa11a0515d62a74f"
+            },
+            "bremslib": {
+              "key": "3d31cdff91ec6ac4e237a6780d9fc6216a42961a992372224097adfcebb383e8",
+              "manifest_sha256": "c4f30ce1a1cf33c9617ebe0eeaf966930bfe2a7d679af5abd0d7837d46471df2"
+            }
+          },
+          "w-800-10um-0deg": {
+            "elsepa": [
+              [
+                {
+                  "key": "016589c75e4b80a0737fedab58d71817c45159b6f5b18c9216ab335b9a38dd63",
+                  "manifest_sha256": "eb6d7b04ae7ae3d427b59212204e7732f176a405b1b779ae4cc0707938354168",
+                  "arrays_sha256": "4bd33f5f3baaff74667327313d0a958f1ae350ca918cc19f71f575c0c54e1b55"
+                }
+              ]
+            ],
+            "sbethe": {
+              "key": "6a7b4dbfeffcbb8243196a6c1633d5a3373c763e1ab8187d14f8fdc78b040abe",
+              "manifest_sha256": "a7489a52cd0841e08c543f7137e894acf76715304f4532872bf0eeec65268116",
+              "arrays_sha256": "9cdd5f93621b2e924985254cb8c8a117256b0ac7ead51b05aa11a0515d62a74f"
+            },
+            "bremslib": {
+              "key": "3d31cdff91ec6ac4e237a6780d9fc6216a42961a992372224097adfcebb383e8",
+              "manifest_sha256": "c4f30ce1a1cf33c9617ebe0eeaf966930bfe2a7d679af5abd0d7837d46471df2"
+            }
+          }
+        },
+        "peak_process_rss_kib_by_case": {
+          "si-100-1um-0deg": 742280,
+          "si-300-100um-0deg": 2484956,
+          "si-300-100um-0deg:10000": 2397348,
+          "si-800-100um-0deg": 1755588,
+          "sio2-800kev-tr0.3-0deg-compound": 3880272,
+          "w-100-100um-75deg": 2353932,
+          "w-300-10um-0deg": 3830608,
+          "w-800-10um-0deg": 2510836
+        }
+      }
+    },
+    "discarded_arrays": {
+      "21922": "CPU harness preparation policy collision",
+      "21923": "CUDA stopped with the CPU array after the shared harness failure"
+    },
+    "cuda_device": "NVIDIA GeForce RTX 5080",
+    "cuda_driver": "610.47"
+  },
+  "verdict_counts": {
+    "passed": 32,
+    "unresolved": 64
+  }
+}
