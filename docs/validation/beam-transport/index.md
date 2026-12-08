@@ -12,6 +12,7 @@ adaptive-sample-size-stopping
 detector-cone-variance-reduction
 line-scoring-roulette
 mev-full-track-transport
+w-transport-tails
 beam-energy-spread-injection
 beam-phase-space-injection
 beam-phase-space-metrics

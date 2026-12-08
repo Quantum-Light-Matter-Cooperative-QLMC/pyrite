@@ -1,0 +1,44 @@
+ss.log:G4BENCH_PROCESS e- Transportation
+ss.log:G4BENCH_PROCESS e- eIoni
+ss.log:G4BENCH_PROCESS e- eBrem
+ss.log:G4BENCH_PROCESS e- CoulombScat
+ss.log:G4BENCH_PROCESS gamma Transportation
+ss.log:G4BENCH_NUMERICS electron_cutoff_keV=10 bins_per_decade=7 msc_range_factor=0.040000000000000001 msc_theta_limit_rad=0 msc_skin=1
+ss.log:G4BENCH_BREM_ANGULAR energy_model=eBremSB generator=AngularGen2BS
+ss.log:G4BENCH_TRANSPORT geant4=$Name: geant4-11-04-patch-02 [MT]$ recoil=1 radiative=1
+ss.log:G4BENCH_MODEL e- eIoni MollerBhabha emin_keV=0.10000000000000001 emax_keV=100000000000
+ss.log:G4BENCH_MODEL e- eBrem eBremSB emin_keV=1 emax_keV=1000000
+ss.log:G4BENCH_MODEL e- eBrem eBremLPM emin_keV=1000000 emax_keV=100000000000
+ss.log:G4BENCH_MODEL e- CoulombScat eDPWACoulombScattering emin_keV=0.10000000000000001 emax_keV=100000
+ss-modified-tsai.log:G4BENCH_PROCESS e- Transportation
+ss-modified-tsai.log:G4BENCH_PROCESS e- eIoni
+ss-modified-tsai.log:G4BENCH_PROCESS e- eBrem
+ss-modified-tsai.log:G4BENCH_PROCESS e- CoulombScat
+ss-modified-tsai.log:G4BENCH_PROCESS gamma Transportation
+ss-modified-tsai.log:G4BENCH_NUMERICS electron_cutoff_keV=10 bins_per_decade=7 msc_range_factor=0.040000000000000001 msc_theta_limit_rad=0 msc_skin=1
+ss-modified-tsai.log:G4BENCH_BREM_ANGULAR energy_model=eBremSB generator=ModifiedTsai
+ss-modified-tsai.log:G4BENCH_TRANSPORT geant4=$Name: geant4-11-04-patch-02 [MT]$ recoil=1 radiative=1
+ss-modified-tsai.log:G4BENCH_MODEL e- eIoni MollerBhabha emin_keV=0.10000000000000001 emax_keV=100000000000
+ss-modified-tsai.log:G4BENCH_MODEL e- eBrem eBremSB emin_keV=1 emax_keV=1000000
+ss-modified-tsai.log:G4BENCH_MODEL e- eBrem eBremLPM emin_keV=1000000 emax_keV=100000000000
+ss-modified-tsai.log:G4BENCH_MODEL e- CoulombScat eDPWACoulombScattering emin_keV=0.10000000000000001 emax_keV=100000
+ss-no-recoil.log:G4BENCH_PROCESS e- Transportation
+ss-no-recoil.log:G4BENCH_PROCESS e- eIoni
+ss-no-recoil.log:G4BENCH_PROCESS e- eBrem
+ss-no-recoil.log:G4BENCH_PROCESS e- CoulombScat
+ss-no-recoil.log:G4BENCH_PROCESS gamma Transportation
+ss-no-recoil.log:G4BENCH_NUMERICS electron_cutoff_keV=10 bins_per_decade=7 msc_range_factor=0.040000000000000001 msc_theta_limit_rad=0 msc_skin=1
+ss-no-recoil.log:G4BENCH_BREM_ANGULAR energy_model=eBremSB generator=AngularGen2BS
+ss-no-recoil.log:G4BENCH_TRANSPORT geant4=$Name: geant4-11-04-patch-02 [MT]$ recoil=0 radiative=1
+ss-no-recoil.log:G4BENCH_MODEL e- eIoni MollerBhabha emin_keV=0.10000000000000001 emax_keV=100000000000
+ss-no-recoil.log:G4BENCH_MODEL e- eBrem eBremSB emin_keV=1 emax_keV=1000000
+ss-no-recoil.log:G4BENCH_MODEL e- eBrem eBremLPM emin_keV=1000000 emax_keV=100000000000
+ss-no-recoil.log:G4BENCH_MODEL e- CoulombScat eDPWACoulombScattering emin_keV=0.10000000000000001 emax_keV=100000
+ss-radiation-off.log:G4BENCH_PROCESS e- Transportation
+ss-radiation-off.log:G4BENCH_PROCESS e- eIoni
+ss-radiation-off.log:G4BENCH_PROCESS e- CoulombScat
+ss-radiation-off.log:G4BENCH_PROCESS gamma Transportation
+ss-radiation-off.log:G4BENCH_NUMERICS electron_cutoff_keV=10 bins_per_decade=7 msc_range_factor=0.040000000000000001 msc_theta_limit_rad=0 msc_skin=1
+ss-radiation-off.log:G4BENCH_TRANSPORT geant4=$Name: geant4-11-04-patch-02 [MT]$ recoil=1 radiative=0
+ss-radiation-off.log:G4BENCH_MODEL e- eIoni MollerBhabha emin_keV=0.10000000000000001 emax_keV=100000000000
+ss-radiation-off.log:G4BENCH_MODEL e- CoulombScat eDPWACoulombScattering emin_keV=0.10000000000000001 emax_keV=100000

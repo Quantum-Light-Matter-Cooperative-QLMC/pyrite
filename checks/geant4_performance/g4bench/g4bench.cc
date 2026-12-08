@@ -53,6 +53,8 @@
 #include "G4Threading.hh"
 #include "G4ThreeVector.hh"
 #include "G4Track.hh"
+#include "G4StepLimiter.hh"
+#include "G4UserLimits.hh"
 #include "G4UserEventAction.hh"
 #include "G4UserRunAction.hh"
 #include "G4UserStackingAction.hh"
@@ -118,6 +120,10 @@ struct Config
 {
   std::string brem_angular = "2bs";
   bool spectral = false;
+  bool transport_capture = false;  // #1040: raw primary steps, no photon scores
+  bool transport_event_seeds = false;  // paired numerical refinements
+  bool no_brem_recoil = false;
+  bool radiation_off = false;
   bool absorbing = false;  // #1601 narrow-beam escaping cone tally
   std::string material = "Si";
   double energy_keV = 300.;
@@ -134,6 +140,7 @@ struct Config
   double electron_cutoff_keV = 10.;
   int bins_per_decade = 7;
   double msc_range_factor = 0.;
+  double transport_max_step_um = 0.;  // optional condensed-history geometric cap
   std::string elastic = "ss";  // ss | wvi | gs
   // Detector cone (polar centre from +z in the x-z plane, half-angle).
   double cone_center_deg = 90.;
@@ -186,6 +193,7 @@ class Recorder
   std::vector<SpectrumRecord> spectra;
   std::unique_ptr<g4spectral::SpectralTally> tally;  // #1663 spectral mode
   std::set<const G4Track*> tracked;  // D: photons admitted at creation
+  std::ofstream transport_rows;
   bool done = false;
   void Reset(int event)
   {
@@ -222,6 +230,10 @@ class Detector : public G4VUserDetectorConstruction
     auto* world = new G4PVPlacement(nullptr, {}, world_lv, "World", nullptr, false, 0);
     auto* slab_box = new G4Box("Slab", half_xy, half_xy, half_z);
     fSlabLV = new G4LogicalVolume(slab_box, slab, "Slab");
+    if (gConfig.transport_max_step_um > 0.) {
+      slab_limits.SetMaxAllowedStep(gConfig.transport_max_step_um * um);
+      fSlabLV->SetUserLimits(&slab_limits);
+    }
     fSlab = new G4PVPlacement(nullptr, {}, fSlabLV, "Slab", world_lv, false, 0);
     return world;
   }
@@ -229,6 +241,8 @@ class Detector : public G4VUserDetectorConstruction
   G4LogicalVolume* fSlabLV = nullptr;
 
  private:
+  G4UserLimits slab_limits;
+
   // #1663: G4Element with integer Z adopts NIST natural isotopes and so its own
   // effective A. Scale the mass density so the atom number density equals the
   // contract's (density * N_A / A_requested); the audit reports both.
@@ -252,6 +266,9 @@ class ElectronOnlyPhysics : public G4VPhysicsConstructor
   {
     auto* ph = G4PhysicsListHelper::GetPhysicsListHelper();
     auto* e = G4Electron::Electron();
+    if (gConfig.transport_max_step_um > 0.) {
+      e->GetProcessManager()->AddDiscreteProcess(new G4StepLimiter());
+    }
     if (gConfig.absorbing || gConfig.workload == 'D') {
       // Narrow-beam removal channels of PyRITE's EPDL2025 total attenuation.
       auto* g = G4Gamma::Gamma();
@@ -269,16 +286,18 @@ class ElectronOnlyPhysics : public G4VPhysicsConstructor
       ph->RegisterProcess(conv, g);
     }
     ph->RegisterProcess(new G4eIonisation(), e);
-    auto* brem = new G4eBremsstrahlung();
-    if (gConfig.brem_angular == "2bs") {
-      auto* sb = new G4SeltzerBergerModel();
-      sb->SetAngularDistribution(new G4Generator2BS());
-      brem->SetEmModel(sb, 0);
-      auto* rel = new G4eBremsstrahlungRelModel();
-      rel->SetAngularDistribution(new G4Generator2BS());
-      brem->SetEmModel(rel, 1);
+    if (!gConfig.radiation_off) {
+      auto* brem = new G4eBremsstrahlung();
+      if (gConfig.brem_angular == "2bs") {
+        auto* sb = new G4SeltzerBergerModel();
+        sb->SetAngularDistribution(new G4Generator2BS());
+        brem->SetEmModel(sb, 0);
+        auto* rel = new G4eBremsstrahlungRelModel();
+        rel->SetAngularDistribution(new G4Generator2BS());
+        brem->SetEmModel(rel, 1);
+      }
+      ph->RegisterProcess(brem, e);
     }
-    ph->RegisterProcess(brem, e);
     // As G4EmStandardPhysicsSS with Mott correction: DPWA over all angles,
     // scattering-power correction on (constructor defaults).
     if (gConfig.elastic == "ss") {
@@ -378,6 +397,10 @@ class Stepping : public G4UserSteppingAction
   {}
   void UserSteppingAction(const G4Step* step) override
   {
+    if (gConfig.transport_capture) {
+      CaptureStep(step);
+      return;
+    }
     if (gConfig.workload) {
       SpectralStep(step);
       return;
@@ -456,6 +479,54 @@ class Stepping : public G4UserSteppingAction
                                           : g4spectral::kSideFace;
   }
 
+  void CaptureStep(const G4Step* step)
+  {
+    auto* track = step->GetTrack();
+    const auto* pre = step->GetPreStepPoint();
+    if (track->GetParentID() != 0 || pre->GetPhysicalVolume() != Detector::fSlab) return;
+    auto* post = step->GetPostStepPoint();
+    const auto mid = (pre->GetPosition() + post->GetPosition()) / 2.;
+    const auto incoming = pre->GetMomentumDirection();
+    auto outgoing = post->GetMomentumDirection();
+    const auto* process = post->GetProcessDefinedStep();
+    const double post_keV = post->GetKineticEnergy() / keV;
+    double pre_debit_keV = post_keV;
+    if (process && process->GetProcessName() == "eBrem") {
+      // Read the energy debit only. Stacking kills these secondaries.
+      for (const auto* secondary : *step->GetSecondaryInCurrentStep()) {
+        if (secondary->GetParticleDefinition() == G4Gamma::Gamma())
+          pre_debit_keV += secondary->GetKineticEnergy() / keV;
+      }
+      // DPWA SS has no along-step deflection to preserve on this step.
+      if (gConfig.no_brem_recoil) {
+        outgoing = incoming;
+        track->SetMomentumDirection(outgoing);
+        // The next step copies this post-step point into its pre-step state.
+        post->SetMomentumDirection(outgoing);
+      }
+    }
+    int terminal = 0;
+    if (post->GetStepStatus() == fGeomBoundary) {
+      const int face = Face(post->GetPosition());
+      terminal = face == g4spectral::kEntrance ? 4 : face == g4spectral::kDownstream ? 5 : 6;
+    } else if (track->GetTrackStatus() == fStopAndKill || post_keV <= gConfig.electron_cutoff_keV) {
+      terminal = 7;
+    }
+    if (terminal != 0) {
+      fRec->done = true;
+      track->SetTrackStatus(fStopAndKill);
+    }
+    if (!fRec->transport_rows.is_open()) return;
+    const double row[] = {
+      static_cast<double>(fRec->current.event), step->GetStepLength() / um,
+      mid.x() / um, mid.y() / um, mid.z() / um + gConfig.thickness_um / 2.,
+      incoming.x(), incoming.y(), incoming.z(), pre->GetKineticEnergy() / keV,
+      pre_debit_keV, post_keV, outgoing.x(), outgoing.y(), outgoing.z(),
+      static_cast<double>(terminal),
+    };
+    fRec->transport_rows.write(reinterpret_cast<const char*>(row), sizeof row);
+  }
+
   void SpectralStep(const G4Step* step)
   {
     auto* track = step->GetTrack();
@@ -519,6 +590,7 @@ class Stacking : public G4UserStackingAction
   G4ClassificationOfNewTrack ClassifyNewTrack(const G4Track* t) override
   {
     if (t->GetParentID() == 0) return fUrgent;
+    if (gConfig.transport_capture) return fKill;
     // #1663: D keeps exactly the photons the tally admitted at creation.
     if (gConfig.workload) return fRec->tracked.erase(t) ? fUrgent : fKill;
     // #1601: track only >=10 keV primary photons created in the cone.
@@ -536,12 +608,32 @@ class Stacking : public G4UserStackingAction
   double fCosHalf;
 };
 
+// Key each capture history separately. Changing one event's number of draws
+// then leaves the next event's initial state identical across refinements.
+void SetTransportEventSeed(int event)
+{
+  std::uint64_t key = (static_cast<std::uint64_t>(gConfig.seed) << 32)
+                      | static_cast<std::uint32_t>(event);
+  key += 0x9e3779b97f4a7c15ULL;
+  key = (key ^ (key >> 30)) * 0xbf58476d1ce4e5b9ULL;
+  key = (key ^ (key >> 27)) * 0x94d049bb133111ebULL;
+  key ^= key >> 31;
+  constexpr std::uint64_t seed_mod = 2147483646;
+  long seeds[3] = {
+    1 + static_cast<long>((key >> 32) % seed_mod),
+    1 + static_cast<long>((key & 0xffffffffULL) % seed_mod),
+    0,
+  };
+  G4Random::setTheSeeds(seeds);
+}
+
 class Events : public G4UserEventAction
 {
  public:
   explicit Events(Recorder* r) : fRec(r) {}
   void BeginOfEventAction(const G4Event* e) override
   {
+    if (gConfig.transport_event_seeds) SetTransportEventSeed(e->GetEventID());
     fRec->Reset(e->GetEventID());
     if (gConfig.workload) fRec->tally->BeginPrimary(e->GetEventID());
   }
@@ -549,6 +641,10 @@ class Events : public G4UserEventAction
     if (gConfig.workload) {
       if (!fRec->tracked.empty()) throw std::logic_error("admitted photon was never stacked");
       fRec->tally->EndPrimary();
+      return;
+    }
+    if (gConfig.transport_capture) {
+      if (!fRec->done) throw std::runtime_error("missing primary terminal step");
       return;
     }
     fRec->records.push_back(fRec->current);
@@ -606,12 +702,25 @@ class Runs : public G4UserRunAction
       }
       return;
     }
+    if (gConfig.transport_capture) {
+      if (gMeasuredRun) {
+        const int tid = std::max(0, G4Threading::G4GetThreadId());
+        auto& stream = fRec->transport_rows;
+        stream.exceptions(std::ios::failbit | std::ios::badbit);
+        stream.open(gConfig.output + ".t" + std::to_string(tid) + ".rows", std::ios::binary);
+      }
+      return;
+    }
     fRec->records.clear();
     fRec->spectra.clear();
     fRec->records.reserve(static_cast<std::size_t>(gConfig.histories));
   }
   void EndOfRunAction(const G4Run* run) override
   {
+    if (gConfig.transport_capture) {
+      if (fRec && fRec->transport_rows.is_open()) fRec->transport_rows.close();
+      return;
+    }
     // Run 0 is the warmup; only the measured run (1) is written.
     if (!fRec || gConfig.workload || run->GetRunID() != 1) return;
     const int tid = std::max(0, G4Threading::G4GetThreadId());
@@ -765,7 +874,11 @@ int main(int argc, char** argv)
 {
   for (int i = 1; i + 1 < argc; i += 2) {
     const std::string k = argv[i], v = argv[i + 1];
-    if (k == "--spectral") gConfig.spectral = std::stoi(v) != 0;
+    if (k == "--transport-capture") gConfig.transport_capture = std::stoi(v) != 0;
+    else if (k == "--transport-event-seeds") gConfig.transport_event_seeds = std::stoi(v) != 0;
+    else if (k == "--no-brem-recoil") gConfig.no_brem_recoil = std::stoi(v) != 0;
+    else if (k == "--radiation-off") gConfig.radiation_off = std::stoi(v) != 0;
+    else if (k == "--spectral") gConfig.spectral = std::stoi(v) != 0;
     else if (k == "--brem-angular") gConfig.brem_angular = v;
     else if (k == "--absorbing") gConfig.absorbing = std::stoi(v) != 0;
     else if (k == "--material") gConfig.material = v;
@@ -784,6 +897,7 @@ int main(int argc, char** argv)
     else if (k == "--electron-cutoff-kev") gConfig.electron_cutoff_keV = std::stod(v);
     else if (k == "--bins-per-decade") gConfig.bins_per_decade = std::stoi(v);
     else if (k == "--msc-range-factor") gConfig.msc_range_factor = std::stod(v);
+    else if (k == "--transport-max-step-um") gConfig.transport_max_step_um = std::stod(v);
     else if (k == "--elastic") gConfig.elastic = v;
     else if (k == "--workload") gConfig.workload = v.size() == 1 ? v[0] : '?';
     else if (k == "--z") gConfig.z = std::stod(v);
@@ -810,6 +924,17 @@ int main(int argc, char** argv)
     std::fprintf(stderr, "--brem-angular must be 2bs or modified-tsai\n");
     return 2;
   }
+  if ((gConfig.no_brem_recoil || gConfig.radiation_off) && !gConfig.transport_capture) return 2;
+  if (gConfig.transport_event_seeds
+      && (!gConfig.transport_capture || gConfig.threads != 1 || gConfig.warmup != 0
+          || gConfig.seed <= 0 || gConfig.seed > std::numeric_limits<std::uint32_t>::max())) return 2;
+  if (gConfig.transport_capture
+      && (gConfig.workload || gConfig.spectral || gConfig.absorbing || gConfig.material != "W"
+          || gConfig.angle_deg != 0. || gConfig.width_mm != 10. || gConfig.thickness_um != 100.
+          || gConfig.electron_cutoff_keV != 10.
+          || (gConfig.no_brem_recoil && (gConfig.elastic != "ss" || gConfig.radiation_off))
+          || (gConfig.energy_keV != 3000. && gConfig.energy_keV != 30000.
+              && gConfig.energy_keV != 100000.))) return 2;
   // Geant4 event IDs and BeamOn counts are signed 32-bit.
   constexpr long kMaxEvents = std::numeric_limits<G4int>::max();
   if (gConfig.histories < 1 || gConfig.histories > kMaxEvents || gConfig.warmup < 0
@@ -848,6 +973,8 @@ int main(int argc, char** argv)
       || !std::isfinite(gConfig.msc_range_factor)
       || gConfig.msc_range_factor < 0. || gConfig.msc_range_factor >= 1.
       || (gConfig.elastic == "ss" && gConfig.msc_range_factor != 0.)
+      || !std::isfinite(gConfig.transport_max_step_um) || gConfig.transport_max_step_um < 0.
+      || (gConfig.transport_max_step_um > 0. && (!gConfig.transport_capture || gConfig.elastic == "ss"))
       || !std::isfinite(gConfig.step_dr) || !std::isfinite(gConfig.step_final_um)
       || gConfig.step_dr <= 0. || gConfig.step_dr > 1. || gConfig.step_final_um <= 0.) return 2;
   const auto t0 = std::chrono::steady_clock::now();
@@ -860,7 +987,7 @@ int main(int argc, char** argv)
   rm->Initialize();
   const auto t1 = std::chrono::steady_clock::now();
   SetSeeds(gConfig.seed + 1000000);
-  if (!gConfig.workload || gConfig.warmup > 0) rm->BeamOn(static_cast<G4int>(gConfig.warmup));
+  if ((!gConfig.workload && !gConfig.transport_capture) || gConfig.warmup > 0) rm->BeamOn(static_cast<G4int>(gConfig.warmup));
   const auto t2 = std::chrono::steady_clock::now();
   SetSeeds(gConfig.seed);
   gMeasuredRun = true;
@@ -917,6 +1044,15 @@ int main(int argc, char** argv)
   std::printf("G4BENCH_RECORD_BYTES %zu\n", sizeof(Record));
   AuditBremsstrahlung(*Detector::fSlab->GetLogicalVolume());
   if (gConfig.workload) AuditSpectral(*rm);
+  if (gConfig.transport_capture) {
+    std::printf("G4BENCH_TRANSPORT geant4=%s recoil=%d radiative=%d event_seeds=%d\n",
+                G4Version.c_str(), !gConfig.no_brem_recoil, !gConfig.radiation_off,
+                gConfig.transport_event_seeds);
+    if (auto* limits = Detector::fSlab->GetLogicalVolume()->GetUserLimits()) {
+      std::printf("G4BENCH_SLAB_STEP_LIMIT_UM %.17g\n", limits->GetMaxAllowedStep(G4Track()) / um);
+    }
+    PrintModels(G4Electron::Electron());
+  }
   delete rm;
   return 0;
 }

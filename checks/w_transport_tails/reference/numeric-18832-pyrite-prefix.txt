@@ -1,0 +1,2 @@
+histories=16 batch=2 source_batch=16 max_steps=2100000 raw_prefix_bytes=9240000
+histories=16 batch=4 source_batch=16 max_steps=1100000 raw_prefix_bytes=9240000
