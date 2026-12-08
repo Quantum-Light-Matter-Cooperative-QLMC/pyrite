@@ -67,13 +67,14 @@ def _case(name):
     )
 
 
-def _settings(tuning, ferrite):
+def _settings(tuning, arm):
     capacity, width = _TUNING[tuning]
     settings = PerElectronTransportConfig(
         seg_capacity=capacity, max_batch=width, probe_electrons=0, schedule="full-history"
     )
     native_flags = {key: "0" for key in os.environ if key.startswith("PYRITE_FERRITE_")}
-    native_flags["PYRITE_FERRITE_TRANSPORT"] = str(int(ferrite))
+    native_flags["PYRITE_FERRITE_TRANSPORT"] = str(int(arm != "numba"))
+    native_flags["PYRITE_FERRITE_TRANSPORT_OWNED"] = str(int(arm == "owned"))
     return (
         patch.object(
             case_driver, "tuned_transport_kwargs", lambda: {"per_electron_config": settings}
@@ -82,8 +83,8 @@ def _settings(tuning, ferrite):
     )
 
 
-def _sample(case, tuning, ferrite):
-    schedule, flags = _settings(tuning, ferrite)
+def _sample(case, tuning, arm):
+    schedule, flags = _settings(tuning, arm)
     with schedule, flags:
         wall, cpu = perf_counter_ns(), process_time_ns()
         out = run_case(case, transport_core="per-electron", record_timing=True)
@@ -206,7 +207,7 @@ def _attribute(case, tuning):
                 return measured
 
             scope.enter_context(patch.object(_ferrite_electron, "_make_core", bind_reserved))
-            out, metrics = _sample(case, tuning, True)
+            out, metrics = _sample(case, tuning, "ferrite")
             assert records, "Ferrite compatibility transport did not dispatch"
             assert token.claimed_bytes == 0
             return out, metrics, records
@@ -244,21 +245,23 @@ def _parity(expected, actual):
     return errors
 
 
-def measure(case, tuning, repeats):
+def measure(case, tuning, repeats, arms):
     starts = {}
     reference = {}
-    for name, ferrite in (("numba", False), ("ferrite", True)):
-        reference[name], starts[name] = _sample(case, tuning, ferrite)
-    errors = _parity(reference["numba"], reference["ferrite"])
+    for name in arms:
+        reference[name], starts[name] = _sample(case, tuning, name)
+    errors = _parity(reference["numba"], reference["ferrite"]) if "numba" in arms else {}
     hashes = {name: _fingerprints(out) for name, out in reference.items()}
+    if "owned" in arms and "ferrite" in arms:
+        assert reference["owned"]["n_segments"] == reference["ferrite"]["n_segments"]
+        assert hashes["owned"] == hashes["ferrite"]
     rng = random.Random(1858)
     warm = {name: [] for name in starts}
     for _ in range(repeats):
-        order = [False, True]
+        order = list(arms)
         rng.shuffle(order)
-        for ferrite in order:
-            name = "ferrite" if ferrite else "numba"
-            result, metrics = _sample(case, tuning, ferrite)
+        for name in order:
+            result, metrics = _sample(case, tuning, name)
             assert _fingerprints(result) == hashes[name], name
             warm[name].append(metrics)
     return {"first": starts, "warm": warm, "relative_spectrum_l1": errors, "fingerprints": hashes}
@@ -269,8 +272,15 @@ def main():
     parser.add_argument("case", choices=("silicon", "layered"))
     parser.add_argument("output", type=Path)
     parser.add_argument("--repeats", type=int, default=5)
-    parser.add_argument("--mode", choices=("whole", "attribution"), default="whole")
+    parser.add_argument("--mode", choices=("whole", "attribution", "owned"), default="whole")
+    parser.add_argument("--tuning", action="append", choices=_TUNING)
+    parser.add_argument("--isolated-arm", choices=("ferrite", "owned"))
     args = parser.parse_args()
+    if args.isolated_arm is not None and args.mode != "owned":
+        parser.error("--isolated-arm requires --mode owned")
+    arms = ("numba", "ferrite")
+    if args.mode == "owned":
+        arms = (args.isolated_arm,) if args.isolated_arm else (*arms, "owned")
     assert BACKEND.name == "cpu" and REAL == np.float64, (BACKEND.name, REAL)
     case = _case(args.case)
     report = {
@@ -281,13 +291,14 @@ def main():
         "affinity": sorted(os.sched_getaffinity(0)),
         "runs": {},
     }
-    for tuning in _TUNING:
-        if args.mode == "whole":
-            run = measure(case, tuning, args.repeats)
-            if tuning != "small":
-                assert run["fingerprints"] == report["runs"]["small"]["fingerprints"], tuning
+    tunings = args.tuning or tuple(_TUNING)
+    for tuning in tunings:
+        if args.mode != "attribution":
+            run = measure(case, tuning, args.repeats, arms)
+            if report["runs"]:
+                assert run["fingerprints"] == report["runs"][tunings[0]]["fingerprints"], tuning
         else:
-            _sample(case, tuning, True)
+            _sample(case, tuning, "ferrite")
             out, sample, records = _attribute(case, tuning)
             if tuning == "replay":
                 assert any(row["overflow_histories"] for row in records), tuning

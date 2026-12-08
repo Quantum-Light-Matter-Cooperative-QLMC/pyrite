@@ -9,6 +9,7 @@ from ..._util.env import env_value
 from ..realization import _FERRITE_COPY_CORE, required_transport_implementation
 from . import _jit_cutoff_bound as cutoff_bound
 from ._host_array_claims import active_transport_reservation
+from ._host_reservations import ReservationInvariantError
 
 
 def selected_core(t):
@@ -40,6 +41,12 @@ def selected_core(t):
     launch = getattr(native, "transport_electron_batch", None)
     if not callable(launch):
         raise RuntimeError("Ferrite transport requires a wheel with transport_electron_batch.")
+    if env_value("PYRITE_FERRITE_TRANSPORT_OWNED") == "1":
+        if active_transport_reservation() is not None:
+            raise ReservationInvariantError(
+                "Ferrite owned-column qualification requires an unreserved CPU caller"
+            )
+        return _make_core(launch, owned_secondaries=t.sec_on)
     return _make_core(launch)
 
 
@@ -143,6 +150,14 @@ def _apply(native_rows, native_state, destination, state, status, straggling, in
         for target, source in zip(destination, native_rows[1:], strict=True):
             if target.size:
                 target[slot] = source
+        _apply_state(native_state, state, status, straggling, indices)
+    finally:
+        # A failing copy can preserve its traceback past the reservation's scope.
+        native_rows = native_state = slot = source = None
+
+
+def _apply_state(native_state, state, status, straggling, indices):
+    try:
         counts, exits, positions, directions, energies, clocks, losses = native_state
         status[0][:], status[1][:] = counts, exits
         state[2][indices], state[3][indices] = positions, directions
@@ -151,11 +166,30 @@ def _apply(native_rows, native_state, destination, state, status, straggling, in
             straggling[1][indices] = losses
     finally:
         # A failing copy can preserve its traceback past the reservation's scope.
-        native_rows = native_state = slot = source = None
+        native_state = None
         counts = exits = positions = directions = energies = clocks = losses = None
 
 
-def _make_core(native):
+def _return_columns(native_rows, native_state, _destination, state, status, straggling, indices):
+    _apply_state(native_state, state, status, straggling, indices)
+    return native_rows[1:]
+
+
+class _OwnedColumnsLaunch:
+    """Signal that this launch returns compact host columns instead of using scratch."""
+
+    _ferrite_owned_columns = True
+
+    def __init__(self, launch):
+        self._launch = launch
+
+    def __call__(self, *args):
+        return self._launch(*args)
+
+
+def _make_core(native, *, owned_secondaries=None):
+    deliver = _apply if owned_secondaries is None else _return_columns
+
     def launch(
         run,
         control,
@@ -170,7 +204,7 @@ def _make_core(native):
         radiative,
     ):
         start, count, capacity, keys = run
-        secondaries = segments[14].shape[0] != 0
+        secondaries = segments[14].shape[0] != 0 if owned_secondaries is None else owned_secondaries
         limits = (control[0], control[4], secondaries, straggling[0])
         reservation = active_transport_reservation()
         claim = (
@@ -185,7 +219,7 @@ def _make_core(native):
             layers, mu = _layers(geometry, materials, mott, shell, radiative)
             bound = _bounds(materials, state[-1], radiative, straggling[0])
             footprint = geometry[4:6] if geometry[3] else None
-            _apply(
+            return deliver(
                 *native(
                     (start, count, capacity),
                     limits,
@@ -204,4 +238,4 @@ def _make_core(native):
                 slice(start, start + count),
             )
 
-    return launch
+    return launch if owned_secondaries is None else _OwnedColumnsLaunch(launch)
