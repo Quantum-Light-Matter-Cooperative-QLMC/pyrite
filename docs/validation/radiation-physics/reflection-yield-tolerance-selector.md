@@ -2022,3 +2022,67 @@ in the report. The record-presence mismatch under provisional scoring is
 either fixed in code (drop `selection_histories` at `result(population=...)`
 when it equals the realized counts) or documented as a known record
 difference. Human sign-off is not granted.
+
+## Native-resolution stopping shells (#1260)
+
+Jobs 17910, 17914 and 17932 used CPU FP64 at source revision `6656730a617a`.
+The two #1143 scenes were Si at 300 keV through 10 µm and 2000 Å of MoS₂ on
+20 µm of Si at 30 keV. Each scene used 64 histories at seeds 642501–642503.
+The CPU per-electron transport regenerated the gate trajectories, so each
+cutoff in a scene and seed uses the same new tracks. Transport and spectrum
+manifests verified. The run manifest, launchers and raw reports are recorded
+under lab run 1260. [Issue #1260](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1260)
+
+On each transport, the g16, g20, g22 and g30 spectra share the 0.5–10 keV
+bin-mean axis at the production `sinc-oversampled` spacing (0.064–0.134 eV
+across the six replays). The line terms use the spectral gate's component
+scorer. Each radiator's consistent total adds the lines through its cutoff to
+the BremsLib continuum after subtracting the share-only table for that same
+reflection set. Band mass-L1 uses normalized 100 eV masses. The separate
+full-support line-only yield uses the analytic band-mass reducer and the
+2% #1143 reflection-axis margin. The reported width-proxy aliased fraction
+was zero on all six grids.
+
+| Scene or radiator | Cutoff | Band yield | Band centroid | Peak | FWHM | Mass L1 | Full-support line yield |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Si slab | g20 | 4.88e-4 | 1.51e-4 | 2.73e-4 | 4.30e-4 | 3.35e-4 | **2.16e-2** |
+| Si slab | g22 | 2.35e-4 | 7.02e-5 | 1.22e-4 | 1.47e-4 | 1.65e-4 | 1.12e-2 |
+| MoS₂ film | g22 | 2.34e-4 | 2.17e-4 | 6.56e-5 | unresolved | 3.25e-4 | 8.99e-3 |
+| Si substrate | g22 | 3.07e-4 | 1.79e-4 | 2.16e-4 | 5.15e-5 | 3.45e-4 | 1.55e-2 |
+| Layered scene, combined | g22 | 2.85e-4 | 1.92e-4 | 1.18e-4 | 3.69e-5 | 3.33e-4 | 1.26e-2 |
+
+Entries are the largest absolute relative differences against g30 across the
+three seeds, except for the normalized mass-L1 distance. The P3 consistent
+band margins are 1e-3 for yield and centroid and 1e-2 for peak, FWHM and
+mass-L1. Si g20 failed the full-support line-only yield margin on two seeds
+(2.16% and 2.03%). Si g22 passed every measured margin.
+
+The MoS₂ film's consistent total had no lower half-maximum crossing around the
+677–678 eV feature, even when the grid was extended to about 50 eV at the
+same spacing and phase. The line-only feature had both crossings on all
+three seeds. For g22 against g30, the largest line-only height difference was
+0.350% and the largest fixed-window centroid difference was 0.0206%. The
+line-only FWHM differences were 0.0471%, 3.11% and 0.0377% for seeds
+642501–642503. On seed 642502 the upper half-maximum crossing moved from
+1462.34 eV at g30 to 1428.91 eV at g22. The 3.11% discrepancy has no
+aliased-tail waiver.
+
+Job 17957 tested film g24, g26 and g28 on the same extended axes. The
+half-maximum contour for seed 642502 dips below the threshold near 1429 eV
+and crosses back above it at g22 and g24. At g26 and g30 it stays above the
+threshold until about 1462 eV. This is a change in the first crossing of the
+broad line feature.
+
+| MoS₂ cutoff | Worst line peak difference | Worst line FWHM difference | Worst fixed-window centroid difference |
+|---|---:|---:|---:|
+| g24 | 0.1665% | 3.065% | 0.0100% |
+| g26 | 0.0729% | 0.0207% | 0.00436% |
+| g28 | 0.0240% | 0.00629% | 0.00137% |
+
+Film g26 is the smallest tested shell that passes the line-only shape checks
+on all three seeds. Film g26 with substrate g22 also passes all five
+consistent-spectrum band margins for the combined scene. The full-support
+line-only yield deficit can only decrease as nonnegative incoherent
+reflection contributions are added to the film g22 set on the fixed axis.
+The replay of the production selector is pending to map a tightened
+tolerance to the qualified shells.
