@@ -144,13 +144,16 @@ class ShellInelasticTables:
 def _conduction_resonance_eV(key: str) -> float:
     material = catalog_shell_oscillators(key)
     bands = [o.resonance_energy_eV for o in material.oscillators if o.atomic_number == 0]
-    if len(bands) != 1:
-        raise ValueError(f"{key!r}: shell model has no single conduction-band oscillator")
-    return float(bands[0])
+    if len(bands) > 1:
+        raise ValueError(f"{key!r}: shell model has multiple conduction-band oscillators")
+    return float(bands[0]) if bands else 0.0
 
 
 def validate_shell_cutoff(materials: Sequence[str], cutoff_eV: float) -> None:
-    """Reject a cutoff that is not strictly above every layer's ``W_cb``.
+    """Reject a cutoff at or below any layer's conduction resonance.
+
+    An all-bound material has no conduction resonance and only requires
+    the positive finite cutoff common to all materials.
 
     The closed model's total IMFP is 26-35% below independent full Penn
     values, and 76-85% of its total rate is the conduction-band distant loss
