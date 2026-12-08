@@ -40,6 +40,7 @@ import numpy as np
 from numba import njit
 
 _THETA_TOL = 1e-9
+GROOVED_TRANSPORT_MODEL = "grooved-cuda-v1"
 
 
 @dataclass(frozen=True)

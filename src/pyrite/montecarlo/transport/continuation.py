@@ -520,6 +520,7 @@ def _drive_continuation_rounds(
     keep_on_device,
     on_batch=None,
     history_order=None,
+    vacuum=None,
 ):
     """Host-orchestrated rounds of bounded continuation; see the module doc.
 
@@ -533,7 +534,7 @@ def _drive_continuation_rounds(
     quantum = initial_quantum(cont)
     # An automatic quantum is chosen once, after the first round (#1396).
     automatic = sizing = cont.rows_per_round is None
-    row_bytes = continuation_row_bytes(alloc_scratch(1))
+    row_bytes = continuation_row_bytes(alloc_scratch(1)) + getattr(vacuum, "scratch_row_bytes", 0)
     n_active, per_lane = active_population(Ne, row_bytes, config, cont, quantum)
     scratch, seg_count, exit_code = _round_buffers(xp, alloc_scratch, n_active, quantum)
     retained = _Retained(xp, cont, keep_on_device, to_host)
@@ -575,6 +576,8 @@ def _drive_continuation_rounds(
         del gathered
         counts = to_host(seg_count[:m]).astype(np.int64)
         codes = to_host(exit_code[:m])
+        if vacuum is not None:
+            vacuum.retain(active, codes)
         _nsys_pop()
         if nseg > max_segments:
             raise RuntimeError("segment buffer exhausted")
@@ -587,7 +590,8 @@ def _drive_continuation_rounds(
             "round": len(chunks) - 1,
             "launched": m,
             "rows_per_round": cap,
-            "scratch_bytes": int(sum(a.nbytes for a in scratch)),
+            "scratch_bytes": int(sum(a.nbytes for a in scratch))
+            + getattr(vacuum, "scratch_bytes", 0),
             "budgeted_lane_bytes": per_lane,
         }
         if sizing:

@@ -34,6 +34,7 @@ from pyrite.montecarlo.transport import (
 )
 from pyrite.montecarlo.transport import continuation as continuation_module
 from pyrite.montecarlo.transport.batching import PerElectronTransportConfig
+from pyrite.montecarlo.transport.beam_entry import upper_beam_energy_keV
 from pyrite.montecarlo.transport.continuation import (
     TransportContinuationConfig,
     _drive_continuation_rounds,
@@ -466,13 +467,14 @@ def test_electron_block_with_beam_spot_matches_full_history():
 
     Blocks take no in-block bunch sampling (the block driver offsets times).
     """
+    spread = 1e-3
     kw = dict(
         _electron_start=70,
-        _energy_range_keV=(5.0, 30.1),
+        _energy_range_keV=(5.0, upper_beam_energy_keV(_ELSEPA["E0_keV"], spread)),
         crystal_width_mm=2e-3,
         crystal_height_mm=2e-3,
         beam_fwhm_mm=1e-3,
-        energy_spread_frac=1e-3,
+        energy_spread_frac=spread,
     )
     reference = _elsepa(REFERENCE, Ne=90, **kw)
     assert reference["n_missed"] > 0

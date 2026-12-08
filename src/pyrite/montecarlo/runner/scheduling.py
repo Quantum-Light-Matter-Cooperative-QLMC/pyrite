@@ -467,7 +467,7 @@ def run_cases(
         If ``engine="gpu"`` is requested without an accelerator.
 
     GPU present, CPU transport (Ne at or below
-    transport.CUDA_TRANSPORT_MIN_ELECTRONS, or a grooved run): the transport is
+    transport.CUDA_TRANSPORT_MIN_ELECTRONS, or a pinned CPU core): the transport is
     PIPELINED across a worker pool while THIS process drives the spectrum/brem
     serially on the single CUDA context -- the ~40% transport idle overlaps the
     GPU work, with no device contention (multiple CUDA contexts are what crawled

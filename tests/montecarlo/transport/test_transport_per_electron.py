@@ -372,17 +372,6 @@ def test_compound_target_selects_between_elements():
         assert base[key].tobytes() == replayed[key].tobytes(), key
 
 
-def test_grooved_transport_rejects_the_cuda_core():
-    """Grooves run on both CPU cores (#972); CUDA has no grooved kernel (#973)."""
-    from pyrite.montecarlo.groove import GrooveSpec
-
-    with pytest.raises(ValueError, match="no grooved specialization"):
-        _run(
-            transport_core="cuda",
-            groove=GrooveSpec(spacing_ang=1.0e4, depth_ang=1.0e3, tilt_polar_rad=0.2),
-        )
-
-
 def test_unknown_transport_core_is_rejected():
     with pytest.raises(ValueError, match="transport_core must be"):
         _run(transport_core="opencl")

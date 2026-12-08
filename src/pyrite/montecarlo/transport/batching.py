@@ -248,21 +248,9 @@ class PerElectronTransportConfig:
     (:func:`_scratch_row_bytes`); a history whose capacity alone exceeds it runs
     in a single-history batch with a logged warning.
 
-    ``seg_capacity`` is only the *initial* guess, and the driver stops trusting it
-    as soon as it has a measurement. The cores report the true segment count even
-    for electrons that overflowed, so every batch -- including one that overflowed
-    and has to be replayed -- says exactly what the material needs, and ``cap`` is
-    reset to that running maximum times ``capacity_headroom``. Capacity trades
-    against batch size out of a fixed byte budget, so an over-provisioned ``cap``
-    costs launches just as an under-provisioned one costs replays.
-
-    ``probe_electrons`` shortens the first batch, which is otherwise most of the
-    run and is the one batch sized by the guess. Its segments are kept -- output
-    slots are addressed by electron index, so a short first batch is just a short
-    batch -- and it bounds what a wrong ``seg_capacity`` can cost to a probe rather
-    than a full batch. Set it to 0 to let the first batch run full width, which is
-    what a GPU run wants: there a batch costs about one electron lifetime whatever
-    its width, so a discarded batch and a probe cost the same launch.
+    The first launch uses ``seg_capacity`` and at most ``probe_electrons`` histories
+    (zero disables the probe). Later launches provision capacity from the
+    largest observed segment count times ``capacity_headroom``.
 
     ``max_batch`` caps the electrons per launch. ``None`` (the default
     unless ``PYRITE_MC_ELECTRON_BATCH_MAX`` is set) caps full-history batches
@@ -369,14 +357,14 @@ def _cuda_transport_available():
     return True
 
 
-def resolve_transport_core(requested, Ne, groove=None):
+def resolve_transport_core(requested, Ne, groove=None, *, coupled_radiative=False):
     """Resolve ``transport_core`` for a run of ``Ne`` electrons.
 
     ``"auto"`` is the default and the only value that resolves: it takes the CUDA
-    core when this process has a CUDA device, the run is ungrooved, and
+    core when this process has a CUDA device and
     ``Ne > CUDA_TRANSPORT_MIN_ELECTRONS``; otherwise the lockstep CPU core. Every
-    explicit value is returned unchanged so a caller that names a core still gets
-    that core or an error, never a silent substitution.
+    explicit value selects that core or raises. Coupled BremsLib with grooves
+    uses the CPU cores.
 
     ``PYRITE_MC_TRANSPORT_CORE`` overrides the *requested* value for the whole
     process, which is how a run pins the historical CPU core (``=lockstep``)
@@ -388,21 +376,21 @@ def resolve_transport_core(requested, Ne, groove=None):
 
     from ..realization import effective_core_pin, required_core
 
-    required = required_core(requested)
-    if required is not None:
-        return required
-    pinned = effective_core_pin()
-    if pinned:
-        if pinned not in TRANSPORT_CORES:
-            raise ValueError(
-                f"PYRITE_MC_TRANSPORT_CORE must be one of {', '.join(TRANSPORT_CORES)}; got {pinned!r}"
-            )
-        requested = pinned
+    pinned = required_core(requested) or effective_core_pin()
+    if pinned and pinned not in TRANSPORT_CORES:
+        raise ValueError(
+            f"PYRITE_MC_TRANSPORT_CORE must be one of {', '.join(TRANSPORT_CORES)}; got {pinned!r}"
+        )
+    requested = pinned or requested
     if requested not in TRANSPORT_CORES:
         raise ValueError(f"transport_core must be one of {', '.join(TRANSPORT_CORES)}")
+    if groove is not None and coupled_radiative:
+        if requested == "cuda":
+            raise ValueError("grooved coupled BremsLib transport requires a CPU core")
+        return "lockstep" if requested == "auto" else requested
     if requested != "auto":
         return requested
-    if groove is not None or int(Ne) <= CUDA_TRANSPORT_MIN_ELECTRONS:
+    if int(Ne) <= CUDA_TRANSPORT_MIN_ELECTRONS:
         return "lockstep"
     return "cuda" if _cuda_transport_available() else "lockstep"
 
@@ -437,7 +425,12 @@ _HARD_PAIR_BYTES = 8 + 2
 _SECONDARY_DIR_BYTES = 3 * 8
 
 
-def _scratch_row_bytes(midpoint=False, inelastic=False, radiative=False, secondaries=None):
+_VACUUM_SCRATCH_ROW_BYTES = 8 * 8  # start and end vectors, energy, clock (FP64)
+
+
+def _scratch_row_bytes(
+    midpoint=False, inelastic=False, radiative=False, secondaries=None, *, grooved=False
+):
     """Bytes of one scratch slot across the enabled schema's columns (#611).
 
     Mirrors :func:`_alloc_batch_scratch` column for column (tests compare it
@@ -449,6 +442,8 @@ def _scratch_row_bytes(midpoint=False, inelastic=False, radiative=False, seconda
         row += _HARD_PAIR_BYTES + (_SECONDARY_DIR_BYTES if secondaries else 0)
     if radiative:
         row += _HARD_PAIR_BYTES
+    if grooved:
+        row += _VACUUM_SCRATCH_ROW_BYTES
     return row
 
 
@@ -524,6 +519,7 @@ def _drive_per_electron_batches(
     secondaries=False,
     on_batch=None,
     split_args=None,
+    vacuum=None,
 ):
     """Run capacity-replayed batches for either exact or LUT transport.
 
@@ -550,7 +546,9 @@ def _drive_per_electron_batches(
     extra_args = _optional_core_args(inelastic_args, radiative_args, split_args)
     owned_columns = getattr(core, "_ferrite_owned_columns", False) is True
     batches = []
-    row_bytes = _scratch_row_bytes(midpoint, inelastic, radiative, secondaries)
+    row_bytes = _scratch_row_bytes(
+        midpoint, inelastic, radiative, secondaries, grooved=vacuum is not None
+    )
     warned = False
     cap = max(1, int(config.seg_capacity))
     seen_max = 0
@@ -620,6 +618,8 @@ def _drive_per_electron_batches(
                 to_host,
             )
         nseg += total
+        if vacuum is not None:
+            vacuum.retain(np.arange(e, e + m), exit_code)
         _nsys_pop()
 
         _nsys_push("pyrite.transport.exitcodes")
@@ -891,6 +891,7 @@ def _run_per_electron_transport(
     keys=None,
     on_batch=None,
     split_args=None,
+    vacuum=None,
 ):
     """Drive ``core`` over electron batches and compact the result.
 
@@ -997,6 +998,8 @@ def _run_per_electron_transport(
         secondaries = None if inelastic is None else bool(inelastic[4])
 
         def alloc_rows(rows):
+            if vacuum is not None:
+                vacuum.reserve(rows)
             return _alloc_batch_scratch(
                 xp,
                 rows,
@@ -1024,6 +1027,7 @@ def _run_per_electron_transport(
             config,
             keep_on_device,
             on_batch=on_batch,
+            vacuum=vacuum,
         )
     return _drive_per_electron_batches(
         core,
@@ -1048,6 +1052,7 @@ def _run_per_electron_transport(
         secondaries=None if inelastic is None else bool(inelastic[4]),
         on_batch=on_batch,
         split_args=split_args,
+        vacuum=vacuum,
     )
 
 

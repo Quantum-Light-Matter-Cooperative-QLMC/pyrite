@@ -57,7 +57,7 @@ from .core_specializations import (
 )
 from .events import TransportStepLimitError
 from .fixed_buffers import replay_fixed_buffers, row_schema
-from .grooved_batches import GroovedVacuumCore
+from .grooved_batches import CudaGroovedVacuumCore, GroovedVacuumCore
 from .hard_inelastic import hard_keys_from_stream_keys, validate_inelastic_args
 from .hard_radiative import validate_radiative_args
 from .host_memory import GrowingHostRows, admit_host_allocation, reserve_or_raise
@@ -347,7 +347,7 @@ def _validated_controls(p, launch, electron_start):
     if radiative_mode and radiative_cutoff_eV is None:
         radiative_cutoff_eV = DEFAULT_RADIATIVE_CUTOFF_EV
 
-    transport_core = _checked_core(p, launch, electron_start)
+    transport_core = _checked_core(p, launch, electron_start, radiative_mode)
     max_dE_frac = float(p.max_dE_frac)
     if max_dE_frac < 0.0:
         raise ValueError("max_dE_frac must be non-negative")
@@ -388,24 +388,21 @@ def _refuse_ineligible_mixed(p, transport_core):
         raise ValueError(MIXED_URBAN_REFUSAL)
 
 
-def _resolved_core(p):
+def _resolved_core(p, radiative_mode):
     """``transport_core`` for this pass; mixed elastic has no lockstep specialization."""
-    resolved = resolve_transport_core(p.transport_core, p.Ne, p.groove)
+    resolved = resolve_transport_core(
+        p.transport_core, p.Ne, p.groove, coupled_radiative=radiative_mode
+    )
     if p.mixed_elastic is not None and p.transport_core == "auto" and resolved != "cuda":
         return "per-electron"
     return resolved
 
 
-def _checked_core(p, launch, electron_start):
+def _checked_core(p, launch, electron_start, radiative_mode):
     """Resolved transport core, checked against groove, blocks and device rows."""
     transport_core = p.transport_core
     if launch is None:  # a launched generation names its per-electron core
-        transport_core = _resolved_core(p)
-    if transport_core == "cuda" and p.groove is not None:
-        raise ValueError(
-            "grooved transport runs on the lockstep or per-electron CPU core; "
-            "the CUDA core has no grooved specialization"
-        )
+        transport_core = _resolved_core(p, radiative_mode)
     if p._cone_split is not None and (
         transport_core not in ("per-electron", "cuda")
         or p.groove is not None
@@ -484,7 +481,7 @@ def _sample_entry(p, c, stack, launch, electron_start):
         start=electron_start,
         # Lockstep keeps its sequential phase; the per-electron core takes the
         # counter-addressed one, so its blocks equal slices of one population.
-        counter_groove_phase=c.transport_core == "per-electron",
+        counter_groove_phase=c.transport_core != "lockstep",
         E0_keV=p.E0_keV,
         energy_spread_frac=p.energy_spread_frac,
         bunch_front_tilt=bunch_front_tilt,
@@ -746,7 +743,7 @@ def _per_electron_core(t, lut):
         t.inputs.transport_precision, exact_cuda=cuda and not lut
     )
     if t.inputs.groove is not None:
-        return _grooved_core(t), np
+        return _grooved_core(t, cuda, precision)
     if t.inputs._cone_split is not None and not cuda:
         return cone_split_core(inelastic=shell_mode, radiative=t.controls.radiative_mode), np
     if t.inputs.mixed_elastic is not None and not cuda:
@@ -776,8 +773,8 @@ def _per_electron_core(t, lut):
     return core, np
 
 
-def _grooved_core(t):
-    """Exact grooved per-electron CPU core behind the generic batch driver."""
+def _grooved_core(t, cuda, precision):
+    """Exact grooved per-electron core behind the generic batch driver."""
     groove = t.inputs.groove
     tp = float(groove.tilt_polar_rad)
     geometry = (
@@ -786,6 +783,11 @@ def _grooved_core(t):
         float(np.sin(tp)),
         float(np.cos(tp)),
     )
+    if cuda:
+        from ._jit_launch import make_cuda_transport_core
+
+        core, xp = make_cuda_transport_core(_launch_config(t), precision)
+        return CudaGroovedVacuumCore(core, geometry, xp, t.inputs.Ne), xp
     # Only the capacity headroom is read; the CPU core never continues.
     config = t.inputs.per_electron_config
     core = (
@@ -793,7 +795,7 @@ def _grooved_core(t):
         if t.controls.radiative_mode
         else _transport_core_grooved_perelectron
     )
-    return GroovedVacuumCore(core, geometry, config)
+    return GroovedVacuumCore(core, geometry, config), np
 
 
 def _run_per_electron(t, *, lut):
@@ -880,6 +882,7 @@ def _run_per_electron(t, *, lut):
             *common, *tables, *rows, t.straggle_on, t.stragg_dE, **options,
             radiative=radiative if c.radiative_mode else None,
             split_args=split_args if p.mixed_elastic is None else mixed_args,
+            vacuum=core if isinstance(core, CudaGroovedVacuumCore) else None,
         )  # fmt: skip
     seg_xp = core_xp if p.keep_segments_on_device else np
     split_record = None
@@ -889,7 +892,7 @@ def _run_per_electron(t, *, lut):
             if c.transport_core == "cuda"
             else p._cone_split.collect(split_args, t.transport_keys, p.Ne)
         )
-    vacuum = core.vacuum() if isinstance(core, GroovedVacuumCore) else _NO_VACUUM
+    vacuum = getattr(core, "vacuum", lambda: _NO_VACUUM)()
     return _CoreOutcome(*counts, seg_xp, vacuum, split_record)
 
 

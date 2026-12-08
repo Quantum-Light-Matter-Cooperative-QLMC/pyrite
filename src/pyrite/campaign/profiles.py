@@ -46,6 +46,7 @@ from ..materials.crystal import CRYSTALS, structure_factor_marker
 from ..materials.photon_cross_sections import ATTENUATION_MODEL
 from ..montecarlo.case import Case
 from ..montecarlo.channeling.handoff import CHANNELING_MODEL
+from ..montecarlo.groove import GROOVED_TRANSPORT_MODEL
 from ..montecarlo.spectrum import BREMSSTRAHLUNG_MODEL, CHARACTERISTIC_MODEL, CXR_ESCAPE_MODEL
 from ..montecarlo.spectrum.brem_bremslib import BREMSSTRAHLUNG_BREMSLIB_MODEL
 from ..montecarlo.spectrum.brem_lattice_share import lattice_share_model
@@ -455,6 +456,8 @@ def _identity_v1(
     options = pop_identity_options(settings_payload)
     resolved.update(option_identity_markers(options))
     grooved = sweep_payload.get("groove_spacing_ang") is not None
+    if grooved:
+        resolved["grooved_transport_model"] = GROOVED_TRANSPORT_MODEL
     transport_numerics = transport_numerics_payload(
         options, sweep, crystallography["crystal"], grooved=grooved
     )
@@ -663,6 +666,8 @@ def case_content_key(
     payload.update(cone_split_mosaic_markers(case))
     payload.update(_structure_factor_identity(_case_crystals(case)))
     payload.update(beam_table_markers(case))  # #1461
+    if case.get("groove_spacing_ang") is not None:
+        payload["grooved_transport_model"] = GROOVED_TRANSPORT_MODEL
     payload.update(
         _brem_band_reduction_markers(
             case.get("adaptive_precision"),

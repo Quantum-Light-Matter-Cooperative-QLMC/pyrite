@@ -16,6 +16,7 @@ import cupy as xp
 import numpy as np
 
 from .._cupy_jit import jit, kernel_parameter
+from . import events
 from ._jit_cone_split import _append_cone_copy, _cone_event_key, _cone_split_event, _inside_cone
 from ._jit_device import (
     F64_EPS,
@@ -35,6 +36,7 @@ from ._jit_device import (
     FACE_Z_MIN,
     I8_BACKSCATTERED,
     I8_CUTOFF_STOPPED,
+    I8_GROOVE_OK,
     I8_NOT_ENTERED,
     I8_SIDE,
     I8_STEP_LIMITED,
@@ -46,11 +48,14 @@ from ._jit_device import (
     I32_ZERO,
     U64_ONE,
     U64_ZERO,
+    _advance_groove_surface,
     _alpha_sr_joy,
     _beta_from_keV,
     _dEds_packed,
     _dEds_sbethe,
     _elsepa_quantile_mu,
+    _first_surface_event,
+    _groove_mul,
     _interp_mott_log_alpha,
     _rate_mott,
     _rate_sr,
@@ -105,19 +110,7 @@ from ._jit_shell_device import (
     _sample_hard_transfer_eV,
     _soft_loss_sample_keV,
     _store_rotated,
-)
-from .events import (
-    EVENT_CUTOFF,
-    EVENT_DELTA,
-    EVENT_ELASTIC,
-    EVENT_EXIT_BOTTOM,
-    EVENT_EXIT_SIDE,
-    EVENT_EXIT_TOP,
-    EVENT_HARD_INELASTIC,
-    EVENT_HARD_RADIATIVE,
-    EVENT_LAYER_BOUNDARY,
-    EVENT_SOFT_HINGE,
-    EVENT_SUBSTEP,
+    _store_rotated_in_frame,
 )
 
 F64_EV_PER_KEV = np.float64(1e3)
@@ -137,6 +130,7 @@ rad_on = kernel_parameter("rad_on_arg", np.int32)
 cont_on = kernel_parameter("cont_on_arg", np.int32)
 mixed_on = kernel_parameter("mixed_on_arg", np.int32)
 cone_on = I32_ZERO  # Only specialized kernels can launch the split queue.
+grooved_on = I32_ZERO  # Launcher selects a separate monolithic groove reference.
 # Precision globals (#838): identity casts here, rebound by `_jit_precision`.
 table_real = math_real = np.float64
 
@@ -165,6 +159,7 @@ def _transport_kernel(
     mixed_on_arg, mix_c2, mix_limit, mix_hf, mix_t1_lo, mix_t1_hi, mix_t2_lo, mix_t2_cross,
     mix_t2_hi, mix_state,
     sp_cap, sp_policy, sp_count, sp_killed, sp_rows, sp_lineage,
+    groove_spacing, groove_depth, groove_st, groove_ct, vacuum_rows, vacuum_count, cont_groove,
 ):  # fmt: skip
     """One electron per thread, run to completion or to a continuation yield.
 
@@ -174,21 +169,29 @@ def _transport_kernel(
 
     Validation: gpu-mixed-precision-math
     Validation: mixed-elastic-split, mixed-elastic-hinge
-    Validation: detector-cone-variance-reduction
+    Validation: detector-cone-variance-reduction, gpu-transport-core, blazed-groove-geometry
     """
-    # Launch indices are uint32 and the transpiler refuses mixed int32/uint32
-    # casts, so the index is made signed once, at its source.
+    # Convert the unsigned launch index once for the signed layer indices.
     local_electron_index = np.int32(jit.blockIdx.x * jit.blockDim.x + jit.threadIdx.x)
     if local_electron_index >= e_count:
         return
 
     seg_count[local_electron_index] = I32_ZERO
     exit_code[local_electron_index] = I8_NOT_ENTERED
+    if grooved_on == I32_ONE:
+        vacuum_count[local_electron_index] = I32_ZERO
+        local_vacuum_count = I32_ZERO
+        surface_events = I32_ZERO
+        zero_surface_events = I32_ZERO
     electron_index = e_start + local_electron_index
     resuming = False
     if cont_on == I32_ONE:
         electron_index = cont_slots[local_electron_index]
         resuming = cont_i32[electron_index * I32_THREE] > I32_ZERO
+        if grooved_on == I32_ONE:
+            surface_events = cont_groove[electron_index, 0]
+            zero_surface_events = cont_groove[electron_index, 1]
+            resuming = resuming or surface_events > I32_ZERO
     if cone_on == I32_ONE:
         if not resuming:  # Fresh histories and capacity replays reset the queue.
             sp_count[electron_index] = I32_ZERO
@@ -503,6 +506,18 @@ def _transport_kernel(
 
         exits_top = crosses_top and layer_top_ang <= F64_ZERO
         exits_bottom = crosses_bottom and layer_bottom_ang >= z_total
+        surface_first = False
+        if grooved_on == I32_ONE:
+            facet_distance = _first_surface_event(
+                position_x, position_z, direction_x, direction_z,
+                groove_spacing, groove_depth, groove_st, groove_ct, I32_ONE,
+            )  # fmt: skip
+            surface_first = facet_distance < step_length_ang
+            if surface_first:
+                step_length_ang = facet_distance
+                crosses_top, crosses_bottom, exits_top, exits_bottom, exits_side = (
+                    False, False, False, False, False,
+                )  # fmt: skip
 
         # 3. Record the row. An electron that overflows `cap` keeps transporting
         #    so `seg_count` reports the capacity the replay needs.
@@ -527,14 +542,10 @@ def _transport_kernel(
         # The energy-loss cap alone does not close a physical flight: it emits a row
         # and resumes with the same optical depth, direction and `flight_id`.
         energy_limited = False
-        geometry_event = crosses_top or crosses_bottom or exits_side
+        geometry_event = crosses_top or crosses_bottom or exits_side or surface_first
 
-        # Straggling keys are a salted rehash of this thread's elastic key, with a
-        # fresh counter per flight, so they draw nothing from the elastic stream
-        # and cannot perturb its free-path and angle draws. The rules match the
-        # CPU core line for line: the cap before the draw, the cutoff test after
-        # it, the exact indicator `dE >= E_start - E_cut`, and the crossing at
-        # `s_cut = s (E_start - E_cut) / dE`.
+        # Straggling uses its own stream addressed by flight and substep.
+        # An overshoot sets s_cut = s * (E_start - E_cut) / dE.
         if inelastic_on == I32_ONE and straggle_on == I32_ONE:
             # Shell mode: soft losses only. dEds is the soft stopping and the
             # hard tail is explicit, so PENELOPE's two-moment sampler replaces
@@ -709,30 +720,32 @@ def _transport_kernel(
 
         # The row's end event; see `transport.events`. A winning cap or
         # cutoff has already cleared the geometry flags below it.
-        segment_event = EVENT_ELASTIC
+        segment_event = events.EVENT_ELASTIC
         if energy_limited:
-            segment_event = EVENT_SUBSTEP
+            segment_event = events.EVENT_SUBSTEP
         elif at_energy_cutoff:
-            segment_event = EVENT_CUTOFF
+            segment_event = events.EVENT_CUTOFF
         elif exits_top:
-            segment_event = EVENT_EXIT_TOP
+            segment_event = events.EVENT_EXIT_TOP
         elif exits_bottom:
-            segment_event = EVENT_EXIT_BOTTOM
+            segment_event = events.EVENT_EXIT_BOTTOM
         elif exits_side:
-            segment_event = EVENT_EXIT_SIDE
+            segment_event = events.EVENT_EXIT_SIDE
+        elif grooved_on == I32_ONE and surface_first:
+            segment_event = events.EVENT_GROOVE_SURFACE
         elif crosses_top or crosses_bottom:
-            segment_event = EVENT_LAYER_BOUNDARY
+            segment_event = events.EVENT_LAYER_BOUNDARY
         elif is_hard_collision:
-            segment_event = EVENT_HARD_INELASTIC
+            segment_event = events.EVENT_HARD_INELASTIC
         elif is_radiative_collision:
-            segment_event = EVENT_HARD_RADIATIVE
+            segment_event = events.EVENT_HARD_RADIATIVE
         if mixed_on == I32_ONE:
             # Hinge and limit rows have no hard flag, so they arrive here as elastic.
-            if mix_step_open and segment_event == EVENT_ELASTIC:
+            if mix_step_open and segment_event == events.EVENT_ELASTIC:
                 if mix_is_hinge:
-                    segment_event = EVENT_SOFT_HINGE
+                    segment_event = events.EVENT_SOFT_HINGE
                 elif mix_is_delta:
-                    segment_event = EVENT_DELTA
+                    segment_event = events.EVENT_DELTA
                 else:
                     # One uniform accepts the proposal and picks the element,
                     # both at the energy the event happens.
@@ -746,8 +759,8 @@ def _transport_kernel(
                     )  # fmt: skip
                     elastic_draw_counter = elastic_draw_counter + U64_ONE
                     if mix_element < I32_ZERO:
-                        segment_event = EVENT_DELTA
-            elif mix_step_open and segment_event == EVENT_HARD_INELASTIC:
+                        segment_event = events.EVENT_DELTA
+            elif mix_step_open and segment_event == events.EVENT_HARD_INELASTIC:
                 # A thinned proposal reads the channels at the row's end. On a
                 # rejection its four draws stay consumed and nothing is sampled.
                 mix_log_end = xp.log(table_real(end_energy_keV))
@@ -763,9 +776,9 @@ def _transport_kernel(
                     il_rate[il_row + inelastic_lower_index + I32_ONE]
                     - il_rate[il_row + inelastic_lower_index]
                 ):
-                    segment_event = EVENT_DELTA
+                    segment_event = events.EVENT_DELTA
                     hard_draw_counter = hard_draw_counter + np.uint64(4)
-            elif mix_step_open and segment_event == EVENT_HARD_RADIATIVE:
+            elif mix_step_open and segment_event == events.EVENT_HARD_RADIATIVE:
                 mix_mu_end = _rad_layer_moment(
                     RAD_HARD_RATE, layer_index, rad_nel, rad_nt, rad_z, rad_ncm3, rad_incident,
                     rad_nominal, rad_top, rad_chi, rad_max_el, rad_max_t, rad_n_red,
@@ -773,7 +786,7 @@ def _transport_kernel(
                     rad_plasma,
                 )  # fmt: skip
                 if _stream_uniform(rad_key, radiative_draw_counter) * mu_rad >= mix_mu_end:
-                    segment_event = EVENT_DELTA
+                    segment_event = events.EVENT_DELTA
                     radiative_draw_counter = radiative_draw_counter + np.uint64(2)
         hard_W_keV = F64_ZERO
         hard_code = I16_NO_CHANNEL
@@ -781,7 +794,7 @@ def _transport_kernel(
         hard_phi = F64_ZERO
         sec_cos = F64_ONE
         sec_phi = F64_ZERO
-        if segment_event == EVENT_HARD_INELASTIC:
+        if segment_event == events.EVENT_HARD_INELASTIC:
             # Channel, transfer, recoil, azimuth: four hard-stream draws, all
             # at the row's start energy, where its hazard was.
             u_ch = _stream_uniform(hard_key, hard_draw_counter)
@@ -826,7 +839,7 @@ def _transport_kernel(
             if end_energy_keV - hard_W_keV <= cutoff_energy_keV:
                 # The collision leaves the primary below its cutoff: absorbed
                 # at the collision point, a terminal row.
-                segment_event = EVENT_CUTOFF
+                segment_event = events.EVENT_CUTOFF
                 at_energy_cutoff = True
             else:
                 hard_cos = _hard_primary_cosine(
@@ -835,7 +848,7 @@ def _transport_kernel(
                 hard_phi = F64_TWO * F64_PI * u_phi
         rad_k_eV = F64_ZERO
         rad_event_Z = np.int16(0)
-        if segment_event == EVENT_HARD_RADIATIVE:
+        if segment_event == events.EVENT_HARD_RADIATIVE:
             # The hazard used the row-start energy; the element and photon are
             # conditional on the pre-event energy at the row end. Element rates
             # are recomputed rather than buffered, like the elastic selection.
@@ -876,7 +889,7 @@ def _transport_kernel(
             )  # fmt: skip
             rad_event_Z = np.int16(rad_z[rad_slot])
             if end_energy_keV - rad_k_eV * F64_KEV_PER_EV <= cutoff_energy_keV:
-                segment_event = EVENT_CUTOFF
+                segment_event = events.EVENT_CUTOFF
                 at_energy_cutoff = True
 
         if local_segment_count < cap:
@@ -922,9 +935,14 @@ def _transport_kernel(
         local_segment_count += I32_ONE
 
         # 4. Advance position, energy, transport clock, and optical depth.
-        pos[electron_offset] = position_x + step_length_ang * direction_x
-        pos[electron_offset + I32_ONE] = position_y + step_length_ang * direction_y
-        pos[electron_offset + I32_TWO] = position_z + step_length_ang * direction_z
+        if grooved_on == I32_ONE:
+            pos[electron_offset] = position_x + _groove_mul(step_length_ang, direction_x)
+            pos[electron_offset + I32_ONE] = position_y + _groove_mul(step_length_ang, direction_y)
+            pos[electron_offset + I32_TWO] = position_z + _groove_mul(step_length_ang, direction_z)
+        else:
+            pos[electron_offset] = position_x + step_length_ang * direction_x
+            pos[electron_offset + I32_ONE] = position_y + step_length_ang * direction_y
+            pos[electron_offset + I32_TWO] = position_z + step_length_ang * direction_z
         E_keV[electron_index] = end_energy_keV
         clock[electron_index] = end_time_ang
         elastic_optical_depth -= step_length_ang / mean_free_path_ang
@@ -947,6 +965,21 @@ def _transport_kernel(
                     mix_state[mix_at + I32_MIX_HINGE] = xp.maximum(
                         mix_state[mix_at + I32_MIX_HINGE] - step_length_ang, F64_ZERO
                     )
+
+        if grooved_on == I32_ONE:
+            if segment_event == events.EVENT_GROOVE_SURFACE:
+                step, local_vacuum_count, surface_events, zero_surface_events, exits_top, exits_side, error = _advance_groove_surface(
+                    pos, clock, electron_index, direction_x, direction_y, direction_z,
+                    groove_spacing, groove_depth, groove_st, groove_ct,
+                    finite_footprint, width_ang, height_ang, z_total, end_energy_keV, vacuum_rows,
+                    local_electron_index * cap, cap, local_vacuum_count, surface_events,
+                    zero_surface_events, step, max_steps, step_length_ang <= F64_EPS,
+                )  # fmt: skip
+                if error != I8_GROOVE_OK:
+                    exit_code[local_electron_index] = error
+                    break
+            else:
+                zero_surface_events = I32_ZERO
 
         # 5. Exit, internal-boundary, or collision handling. A numerical
         #    substep skips all of it and resumes the same physical flight.
@@ -973,7 +1006,7 @@ def _transport_kernel(
                 if mixed_on == I32_ONE:
                     # Hinge/delta rows are fictitious for the hard processes (their
                     # depths survive). Off, this folds to the detailed kernel's code.
-                    if segment_event == EVENT_SOFT_HINGE:
+                    if segment_event == events.EVENT_SOFT_HINGE:
                         mix_state[mix_at + I32_MIX_HINGE] = -F64_ONE
                         hard_cos = F64_ONE - F64_TWO * _mixed_hinge_mu(
                             mix_state[mix_at + I32_MIX_LENGTH],
@@ -988,8 +1021,8 @@ def _transport_kernel(
                             * _stream_uniform(elastic_stream_key, elastic_draw_counter + U64_ONE)
                         )
                         elastic_draw_counter = elastic_draw_counter + np.uint64(2)
-                        segment_event = EVENT_HARD_INELASTIC
-                    elif segment_event == EVENT_DELTA:
+                        segment_event = events.EVENT_HARD_INELASTIC
+                    elif segment_event == events.EVENT_DELTA:
                         # A rejected proposal used its clock only; its flight goes on.
                         mix_end = np.int32(mix_state[mix_at + I32_MIX_END])
                         if mix_end == I32_END_ELASTIC:
@@ -1001,7 +1034,7 @@ def _transport_kernel(
                         mix_state[mix_at + I32_MIX_LEFT] = -F64_ONE
                         flight_id -= I32_ONE
                         substep_id = prior_substep_id + I32_ONE
-                        segment_event = EVENT_HARD_RADIATIVE
+                        segment_event = events.EVENT_HARD_RADIATIVE
                     else:
                         elastic_optical_depth = -F64_ONE
                         hard_optical_depth = -F64_ONE
@@ -1018,14 +1051,17 @@ def _transport_kernel(
                         pos[electron_offset + I32_TWO] += F64_EPS
                     else:
                         pos[electron_offset + I32_TWO] -= F64_EPS
-                elif segment_event == EVENT_HARD_RADIATIVE:
+                elif grooved_on == I32_ONE and segment_event == events.EVENT_GROOVE_SURFACE:
+                    # Re-entry opens a new flight without an elastic draw.
+                    pass
+                elif segment_event == events.EVENT_HARD_RADIATIVE:
                     # A hard photon: debit its energy; the electron keeps its
                     # direction and no elastic collision is drawn.
                     E_keV[electron_index] -= rad_k_eV * F64_KEV_PER_EV
                 else:
                     if cone_on == I32_ONE:
                         split_here = False
-                    if segment_event == EVENT_HARD_INELASTIC:
+                    if segment_event == events.EVENT_HARD_INELASTIC:
                         # A hard collision: the sampled loss and recoil
                         # deflection replace the elastic draw.
                         E_keV[electron_index] -= hard_W_keV
@@ -1168,58 +1204,17 @@ def _transport_kernel(
                         )
                         elastic_draw_counter = elastic_draw_counter + U64_ONE
 
-                    # Inlined `_rotate_direction_scalar`: build an orthonormal frame
-                    # about the current direction and rotate by (cos_theta, phi).
-                    old_direction_x = dirs[electron_offset]
-                    old_direction_y = dirs[electron_offset + I32_ONE]
-                    old_direction_z = dirs[electron_offset + I32_TWO]
                     sin_theta_squared = F64_ONE - cos_theta * cos_theta
                     if sin_theta_squared < F64_ZERO:
                         sin_theta_squared = F64_ZERO
                     sin_theta = np.float64(xp.sqrt(math_real(sin_theta_squared)))
                     cos_phi = np.float64(xp.cos(math_real(phi)))
                     sin_phi = np.float64(xp.sin(math_real(phi)))
-                    if xp.abs(old_direction_x) < np.float64(0.9):
-                        reference_x = F64_ONE
-                        reference_y = F64_ZERO
-                    else:
-                        reference_x = F64_ZERO
-                        reference_y = F64_ONE
-                    basis_u_x = -old_direction_z * reference_y
-                    basis_u_y = old_direction_z * reference_x
-                    basis_u_z = old_direction_x * reference_y - old_direction_y * reference_x
-                    basis_u_norm = xp.sqrt(
-                        basis_u_x * basis_u_x + basis_u_y * basis_u_y + basis_u_z * basis_u_z
-                    )
-                    basis_u_x /= basis_u_norm
-                    basis_u_y /= basis_u_norm
-                    basis_u_z /= basis_u_norm
-                    basis_w_x = old_direction_y * basis_u_z - old_direction_z * basis_u_y
-                    basis_w_y = old_direction_z * basis_u_x - old_direction_x * basis_u_z
-                    basis_w_z = old_direction_x * basis_u_y - old_direction_y * basis_u_x
-                    rotation_u = sin_theta * cos_phi
-                    rotation_w = sin_theta * sin_phi
-                    rotated_x = (
-                        cos_theta * old_direction_x
-                        + rotation_u * basis_u_x
-                        + rotation_w * basis_w_x
-                    )
-                    rotated_y = (
-                        cos_theta * old_direction_y
-                        + rotation_u * basis_u_y
-                        + rotation_w * basis_w_y
-                    )
-                    rotated_z = (
-                        cos_theta * old_direction_z
-                        + rotation_u * basis_u_z
-                        + rotation_w * basis_w_z
-                    )
-                    direction_norm = xp.sqrt(
-                        rotated_x * rotated_x + rotated_y * rotated_y + rotated_z * rotated_z
-                    )
-                    dirs[electron_offset] = rotated_x / direction_norm
-                    dirs[electron_offset + I32_ONE] = rotated_y / direction_norm
-                    dirs[electron_offset + I32_TWO] = rotated_z / direction_norm
+                    _store_rotated_in_frame(
+                        dirs, electron_offset, dirs[electron_offset],
+                        dirs[electron_offset + I32_ONE], dirs[electron_offset + I32_TWO],
+                        cos_theta, sin_theta, cos_phi, sin_phi,
+                    )  # fmt: skip
 
                     if cone_on == I32_ONE:
                         if split_here and _inside_cone(
@@ -1244,5 +1239,10 @@ def _transport_kernel(
             cont_f64[electron_offset] = elastic_optical_depth
             cont_f64[electron_offset + I32_ONE] = hard_optical_depth
             cont_f64[electron_offset + I32_TWO] = radiative_optical_depth
+            if grooved_on == I32_ONE:
+                cont_groove[electron_index, 0] = surface_events
+                cont_groove[electron_index, 1] = zero_surface_events
 
     seg_count[local_electron_index] = local_segment_count
+    if grooved_on == I32_ONE:
+        vacuum_count[local_electron_index] = local_vacuum_count

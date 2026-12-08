@@ -263,8 +263,8 @@ def _simulate_trajectories(
       Validation: shell-secondary-transport, photon-pair-first-interaction, bhabha-close
 
     transport_core: which core runs the electrons. "auto" (default) --
-    the CUDA core when this process has a CUDA device, the run is ungrooved,
-    and Ne > CUDA_TRANSPORT_MIN_ELECTRONS; the lockstep core otherwise (see
+    the CUDA core when this process has a CUDA device and
+    Ne > CUDA_TRANSPORT_MIN_ELECTRONS; the lockstep core otherwise (see
     `resolve_transport_core`; pin with `PYRITE_MC_TRANSPORT_CORE`). "lockstep"
     -- the historical core, one shared Generator in step-major order,
     BIT-FOR-BIT unchanged. "per-electron" -- each electron on its own
@@ -273,9 +273,8 @@ def _simulate_trajectories(
     differently-ordered (and, for CUDA, differently-rounded) random streams,
     so each realizes a different sample of the SAME distribution --
     identical models, draw semantics, and aggregate agreement across seeds.
-    Grooved transport runs on "lockstep" ("auto" keeps it there) or
-    "per-electron", which also runs grooved electron blocks; "cuda" refuses
-    grooves. See
+    Grooved transport runs on all three cores. Coupled BremsLib with grooves
+    uses the CPU cores. Grooved electron blocks use the per-electron or CUDA core. See
     docs/physics/beam-transport/electron-transport.md.
     Validation: gpu-transport-core
 

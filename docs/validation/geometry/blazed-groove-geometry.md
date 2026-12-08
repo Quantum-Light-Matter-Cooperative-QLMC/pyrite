@@ -390,9 +390,9 @@ replay contract, including batches that shrink after capacity growth.
 `host_pass.py` selects that mode for the per-electron route (488). Finite spot
 and Twiss entrances retain their separately addressed distributions. The
 signature adapter forwards groove geometry and the extra vacuum counter without
-altering numerical values. Exact grooved CPU routing is selected explicitly;
-`auto` retains lockstep and CUDA grooves remain refused. The small-period flat
-limit has the same exit counts and convergent per-electron material lengths;
+altering numerical values. The CPU qualification pins the exact per-electron
+core explicitly. The small-period flat limit has the same exit counts and
+convergent per-electron material lengths;
 it is a numerical limit, not an assertion of bitwise equality at finite period.
 
 ### 6.3 Filters and verification limits
@@ -433,3 +433,28 @@ checks; those checks must complete before publication of this write-up.
 - **Verdict**: **`rederived`** for the corrected exact per-electron path.
 - **Write-up**: `docs/validation/geometry/blazed-groove-geometry.md`.
 - **Suggested ledger change**: task owner may record this corrected #972 verification and set the claim to `rederived`, or `anchored` after its listed regressions pass the required project checks. Add the host uncharged-fragment regression to the anchor list. Never apply `signed-off` from this agent review.
+
+## Exact CUDA facet navigation
+
+The independent #973 review derived the working and relief widths as
+$\Lambda\sin^2(tp)$ and $\Lambda\cos^2(tp)$. With a 1000 Å period and
+$tp=45^\circ$, the surface ordinates are $x$ on the rising facet and
+$1000-x$ on the relief facet in the first period. A horizontal ray from
+$(x,z)=(250,375)$ Å exits after 125 Å and enters after 375 Å.
+
+The device search visits the CPU candidate families in order and classifies
+vertices with the two-sided material predicate. The tolerance along the ray
+is $10^{-12}\Lambda$. The closed depth band allows $32\epsilon_{64}$
+times the larger of the period and depth. The post-entry position advances
+another $2\times10^{-12}\Lambda$ along the ray to separate the next search
+from the solved facet. Geometry stays FP64 in both transport precisions.
+For a finite prism, a side face that comes before re-entry terminates the
+track. A tie between prism faces follows x, y, then z order.
+
+The fresh-context verdict was **rederived** for the CUDA scope. On the RTX
+5080, pinned Slurm job 21927 at `2d3ecb91826e` matched the CPU navigator
+across 9,756 queries, including negative periods and grazing rays. Job
+21977 at `76e9aea6cfd6` passed the analytic ray, material and vacuum row
+parity, both surface-limit error paths, and continuation parity. Job 21982
+passed the resident-block check on the same kernel with the corrected
+fixture from `ef995d7275e7`. CI confirmation remains pending.

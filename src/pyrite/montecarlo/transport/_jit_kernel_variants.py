@@ -48,6 +48,7 @@ class TransportKernelSwitches(NamedTuple):
     cont_on: int
     mixed_on: int = 0
     cone_on: int = 0
+    grooved_on: int = 0
 
     @classmethod
     def normalized(cls, **switches):
@@ -60,6 +61,22 @@ class TransportKernelSwitches(NamedTuple):
 # variants are compared against bitwise, and as the fallback
 # `_jit_launch._SPECIALIZE_TRANSPORT_KERNEL = False` selects.
 monolithic_transport_kernel = jit.rawkernel()(_transport_kernel)
+
+
+def _bind_transport_kernel(constants, precision="fp64"):
+    body = types.FunctionType(
+        _transport_kernel.__code__,
+        {**_transport_kernel.__globals__, **constants, **precision_globals(precision)},
+        _transport_kernel.__name__,
+        _transport_kernel.__defaults__,
+        _transport_kernel.__closure__,
+    )
+    return jit.rawkernel()(body)
+
+
+# Isolate geometry in the reference too, so adding grooves cannot alter the
+# flat reference's register allocation or arithmetic.
+monolithic_grooved_transport_kernel = _bind_transport_kernel({"grooved_on": np.int32(1)})
 
 
 @cache
@@ -81,11 +98,4 @@ def transport_kernel_variant(switches: TransportKernelSwitches, precision: str =
     Validation: gpu-mixed-precision-tables
     """
     constants = {name: np.int32(value) for name, value in switches._asdict().items()}
-    variant = types.FunctionType(
-        _transport_kernel.__code__,
-        {**_transport_kernel.__globals__, **constants, **precision_globals(precision)},
-        _transport_kernel.__name__,
-        _transport_kernel.__defaults__,
-        _transport_kernel.__closure__,
-    )
-    return jit.rawkernel()(variant)
+    return _bind_transport_kernel(constants, precision)

@@ -107,3 +107,25 @@ def test_numeric_construction_remains_pint_lazy() -> None:
         ],
         check=True,
     )
+
+
+def test_groove_transport_marker_versions_only_grooved_identities(monkeypatch):
+    from pyrite.campaign import profiles
+    from pyrite.campaign.config import default_settings, material_sweep
+
+    def identities(groove_spacing):
+        sweep = material_sweep(
+            "hopg", groove_spacing_ang=groove_spacing, tilt_deg=30, tilt_azim_deg=180
+        )
+        identity = profiles.dataset_identity(
+            "hopg", default_settings(), sweep, bremsstrahlung_model="eedl"
+        )
+        case = {"crystal": "hopg", "groove_spacing_ang": groove_spacing}
+        content_key = profiles.case_content_key(case, bremsstrahlung_model="eedl")
+        return identity["parameter_sha256"], content_key
+
+    flat = identities(None)
+    grooved = identities(20_000)
+    monkeypatch.setattr(profiles, "GROOVED_TRANSPORT_MODEL", "test-grooved-transport-v2")
+    assert identities(None) == flat
+    assert all(a != b for a, b in zip(identities(20_000), grooved, strict=True))
