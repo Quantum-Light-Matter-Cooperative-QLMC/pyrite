@@ -105,6 +105,7 @@ def test_run_click_dispatches_profile_material_and_zero_workers(monkeypatch, tmp
         "checkpoint_dir": str(tmp_path / "pyrite-output" / "checkpoints"),
         "max_minutes": None,
         "max_case_failures": 5,
+        "dispatch_census": True,
         "performance_profile": None,
         "performance_interval": 5.0,
         "performance_dir": None,
