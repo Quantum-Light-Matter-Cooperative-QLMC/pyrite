@@ -56,7 +56,7 @@ def census(run, prep):
 
     def count_block(args, result):
         _, tables, block, *_ = args
-        keep = np.count_nonzero(block.keep)
+        keep = int(np.count_nonzero(block.keep))
         packed = result is not None and result[0] is not block
         payload = 0
         if packed:
@@ -248,9 +248,10 @@ def compare(directory):
                 )
             if matching:
                 counts = matching[0]["counts"]
-                print(
-                    f"    {counts['bracketed_pairs']:,} bracketed, {counts['gathered_pairs']:,} gathered"
+                bracketed, gathered = (
+                    int(counts[name]) for name in ("bracketed_pairs", "gathered_pairs")
                 )
+                print(f"    {bracketed:,} bracketed, {gathered:,} gathered")
 
 
 def main():
