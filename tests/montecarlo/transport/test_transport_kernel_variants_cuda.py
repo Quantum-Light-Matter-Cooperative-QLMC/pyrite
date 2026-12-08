@@ -44,7 +44,8 @@ SWITCHES = (
     "mixed_on",
 )
 # Secondary directions stay runtime-switched: see `TransportKernelSwitches`.
-SPECIALIZED = tuple(name for name in SWITCHES if name != "sec_on") + ("cone_on",)
+GEOMETRY_SWITCHES = ("cone_on", "grooved_on")
+SPECIALIZED = tuple(name for name in SWITCHES if name != "sec_on") + GEOMETRY_SWITCHES
 
 
 def _module_tree(name):
@@ -70,7 +71,8 @@ def test_switches_are_module_globals_not_kernel_parameters():
         assert name not in parameters
         assert f"{name}_arg" in parameters
         assert name in bound
-    assert "cone_on" in bound and "cone_on_arg" not in parameters
+    for name in GEOMETRY_SWITCHES:
+        assert name in bound and f"{name}_arg" not in parameters
     assert not kernel.decorator_list
     switches = next(
         node

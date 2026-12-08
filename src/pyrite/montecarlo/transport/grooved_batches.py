@@ -18,7 +18,8 @@ from __future__ import annotations
 
 import numpy as np
 
-from .batching import _capacity_for
+from .batching import _VACUUM_SCRATCH_ROW_BYTES, _capacity_for
+from .continuation import _gather_index, _scatter_host
 
 #: First vacuum slot budget per history; grows by replay when exceeded.
 INITIAL_VACUUM_CAPACITY = 8
@@ -109,3 +110,73 @@ class GroovedVacuumCore:
             return _EMPTY_VACUUM
         parts = [self._batches[e] for e in sorted(self._batches)]
         return tuple(np.concatenate([p[i] for p in parts]) for i in range(len(_EMPTY_VACUUM)))
+
+
+class CudaGroovedVacuumCore:
+    """Vacuum scratch and canonical host output for either CUDA schedule.
+
+    Each re-entry has exactly one associated material fragment, so the
+    material row capacity also bounds the vacuum rows. Full-history replay
+    rejects both buffers together. Continuation compacts both before reusing
+    the lane and carries only the per-history surface counters across rounds.
+    """
+
+    scratch_row_bytes = _VACUUM_SCRATCH_ROW_BYTES
+
+    def __init__(self, core, geometry, xp, histories):
+        self._core = core
+        self._geometry = geometry
+        self._xp = xp
+        self._state = None
+        self._scratch = xp.empty((0, 8), dtype=xp.float64)
+        self._totals = np.zeros(histories, dtype=np.int64)
+        self._runs = []
+        self._retained = []
+
+    def __call__(self, run, *args, continuation=None):
+        xp = self._xp
+        _, lanes, cap, _ = run
+        size = lanes * cap
+        if self._scratch.shape[0] < size:
+            self._scratch = xp.empty((size, 8), dtype=xp.float64)
+        if continuation is not None and self._state is None:
+            self._state = xp.zeros((self._totals.size, 2), dtype=xp.int32)
+        self._count = xp.empty(lanes, dtype=xp.int32)
+        state = self._state if continuation is not None else self._count.reshape(-1, 1)
+        self._cap = cap
+        self._core(
+            run,
+            *args,
+            continuation=continuation,
+            groove_args=(self._geometry, self._scratch, self._count, state),
+        )
+
+    def retain(self, histories, codes):
+        from ._jit_device import I8_GROOVE_EVENT_LIMIT, I8_GROOVE_ZERO_LENGTH
+
+        codes = self._xp.asnumpy(codes)
+        if np.any(codes == I8_GROOVE_EVENT_LIMIT):
+            raise RuntimeError("grooved surface event limit exhausted")
+        if np.any(codes == I8_GROOVE_ZERO_LENGTH):
+            raise RuntimeError("repeated zero-length grooved surface events")
+        counts = self._xp.asnumpy(self._count).astype(np.int64)
+        self._totals[histories] += counts
+        if counts.any():
+            index = _gather_index(self._xp, self._count, self._cap)
+            self._runs.append((histories.copy(), counts))
+            self._retained.append((self._xp.asnumpy(self._scratch[index]),))
+
+    @property
+    def scratch_bytes(self):
+        return self._scratch.nbytes + self._count.nbytes
+
+    def vacuum(self):
+        """Return host vacuum rows in electron and traversal order."""
+        n = int(self._totals.sum())
+        if not n:
+            return _EMPTY_VACUUM
+        rows = np.empty((n, 8), dtype=np.float64)
+        _scatter_host(self._runs, self._totals, self._retained, (rows,), n)
+        ids = np.repeat(np.arange(self._totals.size, dtype=np.int64), self._totals)
+        fields = rows[:, :3], rows[:, 3:6], rows[:, 6], rows[:, 7]
+        return (*map(np.ascontiguousarray, fields), ids)

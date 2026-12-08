@@ -1227,12 +1227,10 @@ def test_per_electron_groove_flat_face_limit():
     )
 
 
-def test_grooved_auto_stays_lockstep_and_cuda_is_refused():
+def test_grooved_auto_stays_lockstep():
     from pyrite.montecarlo.transport import resolve_transport_core
 
     assert resolve_transport_core("auto", 10**6, groove=SPEC) == "lockstep"
-    with pytest.raises(ValueError, match="no grooved specialization"):
-        simulate_trajectories(**_SIM_KW, **_tilt_kw(), groove=SPEC, transport_core="cuda")
 
 
 def _hopg_yields(core, spacing, seed):

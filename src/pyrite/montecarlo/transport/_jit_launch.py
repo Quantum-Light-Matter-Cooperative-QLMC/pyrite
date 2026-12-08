@@ -23,6 +23,7 @@ from ._jit_device import _stage_urban_levels
 from ._jit_kernel import _transport_kernel
 from ._jit_kernel_variants import (
     TransportKernelSwitches,
+    monolithic_grooved_transport_kernel,
     monolithic_transport_kernel,
     transport_kernel_variant,
 )
@@ -268,6 +269,7 @@ def run_transport_kernel(
     continuation=None,
     precision="fp64",
     cone_args=None,
+    groove_args=None,
 ):
     """Launch one thread per electron over ``[e_start, e_start + e_count)``.
 
@@ -397,7 +399,8 @@ def run_transport_kernel(
         sr_rate_over_joy = L_sr_rate_numer / xp.where(L_sr_joy_numer > 0, L_sr_joy_numer, 1.0)
     sbethe_width = int(L_sbethe_logE.shape[1])
     n_blocks = (e_count + n_threads - 1) // n_threads
-    kernel = monolithic_transport_kernel
+    grooved = groove_args is not None
+    kernel = monolithic_grooved_transport_kernel if grooved else monolithic_transport_kernel
     if precision != "fp64" and not _SPECIALIZE_TRANSPORT_KERNEL:
         raise ValueError(f"transport precision {precision!r} needs the specialized kernel")
     if cone_args is not None and (
@@ -420,6 +423,7 @@ def run_transport_kernel(
                 cont_on=continuation is not None,
                 mixed_on=mixed_args is not None,
                 cone_on=cone_args is not None,
+                grooved_on=grooved,
             ),
             precision,
         )
@@ -504,6 +508,7 @@ def run_transport_kernel(
                 *_continuation_kernel_args(continuation),
                 *_mixed_kernel_args(mixed_args),
                 *_cone_kernel_args(cone_args, E_keV),
+                *_groove_kernel_args(groove_args, E_keV, seg_count),
             ),
             precision,
         ),
@@ -515,6 +520,18 @@ def _cone_kernel_args(cone_args, placeholder):
     if cone_args is None:
         return (np.int32(0), placeholder, placeholder, placeholder, placeholder, placeholder)
     return cone_args
+
+
+def _groove_kernel_args(groove_args, rows_placeholder, counts_placeholder):
+    if groove_args is None:
+        return (
+            *(np.float64(0.0),) * 4,
+            rows_placeholder.reshape(-1, 1),
+            counts_placeholder,
+            counts_placeholder.reshape(-1, 1),
+        )
+    geometry, vacuum_rows, vacuum_count, state = groove_args
+    return (*map(np.float64, geometry), vacuum_rows, vacuum_count, state)
 
 
 def _mixed_kernel_args(mixed_args):

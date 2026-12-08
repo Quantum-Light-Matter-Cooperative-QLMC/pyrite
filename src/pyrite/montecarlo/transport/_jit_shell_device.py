@@ -318,6 +318,12 @@ def _store_rotated(out, at, dx, dy, dz, cos_t, phi):
     sin_theta = xp.sqrt(sin_theta_squared)
     cos_phi = xp.cos(phi)
     sin_phi = xp.sin(phi)
+    return _store_rotated_in_frame(out, at, dx, dy, dz, cos_t, sin_theta, cos_phi, sin_phi)
+
+
+@jit.rawkernel(device=True)
+def _store_rotated_in_frame(out, at, dx, dy, dz, cos_t, sin_theta, cos_phi, sin_phi):
+    """Build the local orthonormal frame and store its rotated unit direction."""
     if xp.abs(dx) < np.float64(0.9):
         reference_x = F64_ONE
         reference_y = F64_ZERO
