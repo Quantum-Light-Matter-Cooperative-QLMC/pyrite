@@ -243,3 +243,52 @@ diamond. On the merged revision `beb2d752e643`, ROCm job 17420 passed
 bremsstrahlung spectra had identical grids and zero support, replayed
 bitwise within each route, and differed between routes by at most
 `7.90e-8` relative.
+
+**Production MoS₂ comparison (SLURM 21910, RTX 5080, `beb2d752e643`).**
+Three uncached `pyrite-dev perf` pairs alternated `fp64` and `auto` after
+one warm-up per route. They used the bundled catalog, 300 keV incident
+electrons, a 100 µm target, 10° tilt, 100° azimuth, the reference detector,
+and a fixed case seed of 1. The case used 4 CXR and 128 bremsstrahlung
+histories, three reflection families, and a 580-bin CXR grid with 50 eV
+spacing. The bremsstrahlung grid had 3,595 bins.
+
+| Pair | FP64 wall time (s) | Auto wall time (s) | FP64 / auto |
+| --- | ---: | ---: | ---: |
+| 1 | 6.53 | 6.54 | 0.998× |
+| 2 | 6.56 | 6.45 | 1.017× |
+| 3 | 6.51 | 6.45 | 1.009× |
+
+The median wall ratio was 1.009×. The spectrum phase took 2.34–2.36 s in
+`fp64` and 2.20–2.28 s in `auto`. Peak process RSS was approximately
+1.50 GiB in both routes. Checkpoint grids and zero support agreed,
+both routes replayed bitwise, and the maximum relative error across the
+narrow and wide bremsstrahlung spectra was `8.03e-8`. The end-to-end
+timing applies to this reduced profile. The original 99,985-bin CXR
+profile did not finish its timed pairs.
+
+**Production phase attribution (SLURM 21911, same revision and GPU).**
+Separate Nsight Systems captures used 4 CXR and 64 bremsstrahlung
+histories with the same reflection and grid settings. The W and MoS₂
+targets were 100 µm thick at 10° tilt. The 1 µm MoS₂/SiO₂/Si stack
+used 85° tilt, continuous inelastic loss, and disabled straggling.
+
+Each pair launched the same number of fused scorer kernels. The `fp64`
+route launched `fp64_spectrum`, and `auto` launched the mixed-precision
+`spectrum` kernel. GPU-active times use the union of device kernel
+intervals associated with launches inside each NVTX range. The
+projected time spans also include idle gaps and cold compilation.
+
+| Target | Fused launches per route | Fused kernel FP64 / auto (ms) | Bremsstrahlung phase FP64 / auto (ms) |
+| --- | ---: | ---: | ---: |
+| W | 5 | 220.07 / 186.15 | 222.12 / 198.71 |
+| MoS₂ | 12 | 582.95 / 486.30 | 586.50 / 493.98 |
+| Grazing MoS₂/SiO₂/Si | 5 | 34.98 / 26.01 | 38.38 / 28.23 |
+
+All three instrumented endpoint pairs passed the same grid, zero-support,
+and tolerance checks as the wall-time pairs. The maximum relative error
+was below `8e-8`. These captures contain one pair per target.
+
+Retain `auto` as the CUDA and ROCm default and `fp64` as the all-FP64
+control. The measured gain is concentrated in fused scoring. The tested
+full-case tungsten and reduced MoS₂ profiles had median wall ratios
+of 1.001× and 1.009×, respectively.
