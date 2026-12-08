@@ -511,7 +511,7 @@ def test_forward_request_admits_declared_geometry_and_rejects_tampering(tmp_path
 
 
 @pytest.mark.parametrize(
-    "mode", ["capture", "capture-only", "clear", "persistent", "population", "profiling"]
+    "mode", ["capture", "capture-only", "clear", "persistent", "population", "profiling", "cpu"]
 )
 def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch, capsys, mode):
     """Fake transport exercises the actual benchmark loop; no GPU or histories run."""
@@ -522,10 +522,11 @@ def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch,
     from pyrite.xsgen.sbethe import catalog as sbethe
 
     seeds = []
-    frozen = mode in ("population", "profiling")
-    role = "profiling" if mode == "profiling" else "pilot"
+    frozen = mode in ("population", "profiling", "cpu")
+    role = "profiling" if mode in ("profiling", "cpu") else "pilot"
 
     def simulate(**kwargs):
+        assert kwargs["transport_core"] == ("per-electron" if mode == "cpu" else "cuda")
         n = kwargs["Ne"]
         seed = kwargs["seed"]
         seeds.append(seed)
@@ -619,16 +620,18 @@ def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch,
             return {"source_photons": np.outer(rows["L_ang"], [1.0, 2.0])}
 
         monkeypatch.setattr(detector_scoring, "replay_cone_spectrum", score_forward)
-        monkeypatch.setenv("PYRITE_MC_BACKEND", "cuda")
+        monkeypatch.setenv("PYRITE_MC_BACKEND", "cpu" if mode == "cpu" else "cuda")
         monkeypatch.setenv("PYRITE_FP64", "1")
         mode_args = [
             "--forward-rule",
             str(path),
             "--forward-pool",
-            "persistent" if frozen else mode,
+            "clear" if mode == "cpu" else "persistent" if frozen else mode,
             "--transport-precision",
             "fp64",
         ]
+        if mode == "cpu":
+            mode_args += ["--transport-core", "per-electron"]
         if frozen:
             from pyrite.perf._spectral_primary import freeze_population, pyrite_seed
 
@@ -720,6 +723,7 @@ def test_harness_keeps_global_primary_order_across_blocks(tmp_path, monkeypatch,
         for key in ("mean", "m2", "m3", "m4", "scatter", "top"):
             np.testing.assert_allclose(shard["moments"][key], expected["moments"][key], atol=1e-12)
         assert result["purpose"] == role
+        assert result["engine"] == ("pyrite-cpu" if mode == "cpu" else "pyrite-cuda")
         if role == "profiling":
             assert result["timing_boundary"] == warm_request_boundary("pyrite")
         else:
@@ -835,6 +839,13 @@ def test_forward_rule_admits_relative_escape_without_ray_tiles(tmp_path):
     )
     path = tmp_path / "rule.json"
     schema = "pyrite.geant4-performance.spectral-replay.v1"
+    pilot = HERE / "forward-spectral-w300-d-pilot-rule.json"
+    request = json.loads((HERE / "forward-spectral-w300-d-ss-2bs.json").read_text())
+    settings, _ = forward_replay_rule(pilot, request_sha256=request["request_sha256"])
+    assert settings["bin_edges_eV"] == [1000 * edge for edge in request["fine_edges_keV"]]
+    assert settings["photon_endpoint"] == "row-clipped"
+    with pytest.raises(ValueError, match="bound to a different spectral request"):
+        forward_replay_rule(pilot, request_sha256="wrong")
     for survival_order, valid in ((None, True), (6, True), (0, False)):
         path.write_text(
             json.dumps(dict(schema=schema, spectral_rule=rule | {"survival_order": survival_order}))

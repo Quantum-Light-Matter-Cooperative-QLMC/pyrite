@@ -86,6 +86,9 @@ def test_unexpected_affinity_refuses_execution(monkeypatch, tmp_path):
     monkeypatch.setattr("os.sched_getaffinity", lambda _: {3, 4})
     with pytest.raises(ValueError, match="CPU affinity"):
         PILOT["hardware_evidence"](plan)
+    monkeypatch.setenv("PYRITE_SPECTRAL_RUNTIME_SHA256", "c" * 64)
+    with pytest.raises(ValueError, match="CPU affinity"):
+        PILOT["spectral_runtime_provenance"]()
 
 
 def test_missing_or_stale_lock_digest_refuses_before_submission(monkeypatch, tmp_path):

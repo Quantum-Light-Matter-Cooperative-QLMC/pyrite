@@ -687,8 +687,15 @@ def test_spectral_scripts_plan_and_analyze_without_legacy_inputs(tmp_path):
         plan_spectral_resources([pilot], _core([pilot]), options, spec["timings"])
 
 
-@pytest.mark.parametrize(("arm", "role"), [("geant4", "profiling"), ("pyrite", "confirmation")])
-def test_assemble_spectral_adapter_records(tmp_path, arm, role):
+@pytest.mark.parametrize(
+    ("arm", "role", "engine"),
+    [
+        ("geant4", "profiling", "geant4"),
+        ("pyrite", "confirmation", "pyrite-cuda"),
+        ("pyrite", "confirmation", "pyrite-cpu"),
+    ],
+)
+def test_assemble_spectral_adapter_records(tmp_path, arm, role, engine):
     import subprocess
     import sys
     from pathlib import Path
@@ -706,7 +713,7 @@ def test_assemble_spectral_adapter_records(tmp_path, arm, role):
         artifact.write_text(json.dumps(evidence))
         path = tmp_path / f"{i}.json"
         record = dict(
-            engine="geant4" if arm == "geant4" else "pyrite-cuda",
+            engine=engine,
             purpose=role,
             primary_evidence=dict(
                 path=artifact.name,
@@ -746,7 +753,9 @@ def test_assemble_spectral_adapter_records(tmp_path, arm, role):
                 forward_pool="clear",
                 cone_scoring={},
                 peak_rss_kib=101 + i,
-                vram_telemetry=dict(peak_device_used_bytes=2048),
+                vram_telemetry=dict(peak_device_used_bytes=2048)
+                if engine == "pyrite-cuda"
+                else None,
             )
         path.write_text(json.dumps(record))
         paths.append(path)
@@ -762,7 +771,13 @@ def test_assemble_spectral_adapter_records(tmp_path, arm, role):
         assert result["peak_device_bytes"] == 0
     else:
         assert result["evidence"] == expected
-        assert result["peak_device_bytes"] == 2048
+        assert result["peak_device_bytes"] == (2048 if engine == "pyrite-cuda" else 0)
+    record["runtime_provenance"] = {"deployment": "new"}
+    paths[-1].write_text(json.dumps(record))
+    inconsistent = subprocess.run(command, capture_output=True, text=True, check=False)
+    assert inconsistent.returncode == 2
+    assert "warm shards changed adapter runtime configuration" in inconsistent.stderr
+    del record["runtime_provenance"]
     record["threads" if arm == "geant4" else "forward_pool"] = 16 if arm == "geant4" else "keep"
     paths[-1].write_text(json.dumps(record))
     inconsistent = subprocess.run(command, capture_output=True, text=True, check=False)

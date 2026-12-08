@@ -289,6 +289,25 @@ def pinned_lock_digest():
     return lock_digest
 
 
+def spectral_runtime_provenance():
+    """Identify a staged spectral run when invoked through the campaign wrapper."""
+    runtime_digest = os.environ.get("PYRITE_SPECTRAL_RUNTIME_SHA256")
+    if runtime_digest is None:
+        return None
+    affinity_threads = len(os.sched_getaffinity(0))
+    if str(affinity_threads) != os.environ.get("SLURM_CPUS_PER_TASK"):
+        raise ValueError("spectral shard CPU affinity disagrees with SLURM_CPUS_PER_TASK")
+    return dict(
+        deployment=os.environ["CODE_SHA"],
+        lock_sha256=pinned_lock_digest(),
+        runtime_sha256=runtime_digest,
+        profile=os.environ["PYRITE_PILOT_ENV"],
+        cluster=os.environ["SLURM_CLUSTER_NAME"],
+        affinity_threads=affinity_threads,
+        cpu_binding=os.environ.get("SLURM_CPU_BIND_TYPE"),
+    )
+
+
 def check_pinned_plan(plan):
     if (os.environ.get("CODE_SHA"), os.environ.get("PYRITE_PILOT_ENV")) != (
         plan["revision"],

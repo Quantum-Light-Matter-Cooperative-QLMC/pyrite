@@ -1,4 +1,4 @@
-"""PyRITE CUDA arm of the matched-bounds Geant4 benchmark (#821).
+"""PyRITE arms of the matched-bounds Geant4 benchmark (#821).
 
 Physics matches ``scenes.json`` bounds and the Geant4 app's electron-only
 constructor: ELSEPA single scattering, Kawrakow atomic-electron deflection
@@ -255,7 +255,7 @@ def check_forward_stages(rule):
     )
 
 
-def forward_replay_rule(path):
+def forward_replay_rule(path, *, request_sha256=None):
     """Reuse a spectral replay rule for a timed request on newly transported tracks."""
     from pyrite.perf.detector_scoring import spectral_bin_edges
 
@@ -263,6 +263,8 @@ def forward_replay_rule(path):
     record = json.loads(raw)
     if record.get("schema") != "pyrite.geant4-performance.spectral-replay.v1":
         raise ValueError("--forward-rule requires a spectral replay JSON result")
+    if "request_sha256" in record and record["request_sha256"] != request_sha256:
+        raise ValueError("forward replay rule is bound to a different spectral request")
     settings = record["spectral_rule"]
     if (
         settings.get("source_angular_frame") != "electron-relative"
@@ -876,7 +878,7 @@ def main():
         choices=["cuda", "per-electron"],
         default="cuda",
         help="exact transport core; per-electron is the CPU core sharing the CUDA core's "
-        "per-electron streams (discrete scoring or track capture in FP64)",
+        "per-electron streams (discrete scoring, forward scoring or track capture in FP64)",
     )
     parser.add_argument(
         "--transport-precision",
@@ -970,13 +972,15 @@ def main():
             or args.spectrum_step_ev
             or args.spectrum_geometric_nodes
             or args.transport_precision != "fp64"
-            or args.transport_core != "cuda"
             or args.score_rows <= 0
         ):
             parser.error(
-                "--forward-rule needs audited CUDA FP64 transport and excludes capture and grids"
+                "--forward-rule needs audited FP64 transport and excludes capture and grids"
             )
-        forward, forward_rule_sha256 = forward_replay_rule(args.forward_rule)
+        request_sha256 = None if forward_request is None else forward_request["request_sha256"]
+        forward, forward_rule_sha256 = forward_replay_rule(
+            args.forward_rule, request_sha256=request_sha256
+        )
     try:
         reducer = frozen_forward_shard(args, forward_request, forward)
     except ValueError as error:
@@ -1003,14 +1007,14 @@ def main():
         )
     if args.transport_core != "cuda" and (
         args.transport_precision != "fp64"
-        or (args.estimator != "discrete" and not args.capture_only)
+        or (args.estimator != "discrete" and not args.capture_only and forward is None)
         or args.kernel != "default"
         or (args.capture_tracks is not None and not args.capture_only)
         or args.spectrum_geometric_nodes
         or args.spectrum_step_ev
     ):
         parser.error(
-            "--transport-core per-electron supports discrete FP64 scoring or capture-only, "
+            "--transport-core per-electron supports discrete or forward FP64 scoring or capture, "
             "without CUDA kernels or spectrum grids"
         )
     if args.tally == "absorbing" and (
@@ -1090,8 +1094,11 @@ def main():
             )
         if score_bytes > args.forward_score_max_bytes:
             parser.error("forward request score storage exceeds byte ceiling")
-        if os.environ.get("PYRITE_MC_BACKEND") != "cuda" or os.environ.get("PYRITE_FP64") != "1":
-            parser.error("forward timing needs PYRITE_MC_BACKEND=cuda and PYRITE_FP64=1")
+        backend = "cuda" if args.transport_core == "cuda" else "cpu"
+        if os.environ.get("PYRITE_MC_BACKEND") != backend or os.environ.get("PYRITE_FP64") != "1":
+            parser.error(f"forward timing needs PYRITE_MC_BACKEND={backend} and PYRITE_FP64=1")
+        if backend == "cpu" and args.forward_pool != "clear":
+            parser.error("forward pool retention applies only to CUDA")
 
     from pyrite.xsgen.bremslib.tables import load_bremsstrahlung_tables
     from pyrite.xsgen.elsepa.catalog import resolve_layer_tables
@@ -1135,6 +1142,20 @@ def main():
     cp = None
     if args.transport_core == "cuda":
         import cupy as cp
+
+    provenance = None
+    if forward is not None and "PYRITE_SPECTRAL_RUNTIME_SHA256" in os.environ:
+        from benchmark_pilot import hardware_evidence, spectral_runtime_provenance
+
+        provenance = spectral_runtime_provenance()
+        if cp is not None:
+            hardware = hardware_evidence(
+                dict(
+                    hardware=os.environ["PYRITE_SPECTRAL_GPU_CLASS"],
+                    resources=dict(cpus=provenance["affinity_threads"]),
+                )
+            )
+            provenance["gpu"] = {k: v for k, v in hardware["gpu"].items() if k != "visible"}
 
     def sync():
         if cp is not None:
@@ -1583,6 +1604,8 @@ def main():
             timing_comparison_eligible=False,
         )
     if forward is not None:
+        if provenance is not None:
+            record["runtime_provenance"] = provenance
         record.update(
             schema="pyrite.geant4-performance.forward-sample.v1",
             estimator="forward-continuous",
