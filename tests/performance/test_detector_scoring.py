@@ -471,6 +471,23 @@ def test_relative_cone_reports_allocation_failure_with_effective_tiles(monkeypat
     assert isinstance(exc.value.__cause__, MemoryError)
 
 
+@pytest.mark.skipif(BACKEND.name != "cuda", reason="FP64 CUDA transmission parity")
+def test_cuda_escape_piece_transmission_matches_array_path():
+    from pyrite._backend import xp
+    from pyrite.montecarlo.spectrum.segment_escape import mean_transmission
+    from pyrite.perf._escape_relative import _cuda_piece_transmission
+
+    fraction = xp.asarray([[0.25, 0.5, 0.5, 0.0, 1.0]])[..., None]
+    start = xp.asarray([[0.0, 1.0, 0.0001001, 0.0, 2000.0]])[..., None]
+    end = xp.asarray([[0.0001, 1.0, 0.0, 0.0, 2020.0]])[..., None]
+    shared = xp.asarray([0.0, 0.5, 1.0, 2.0])
+    per_direction = shared * xp.arange(1.0, 6.0)[:, None]
+    for mu in (shared, per_direction):
+        reference = fraction * mean_transmission(start * mu, end * mu, xp=xp)
+        actual = _cuda_piece_transmission()(fraction, start, end, mu)
+        xp.testing.assert_array_equal(actual, reference)
+
+
 @pytest.mark.skipif(BACKEND.name != "cuda", reason="FP64 CUDA replay parity")
 @pytest.mark.parametrize("photon_endpoint", ["shared", "row-clipped"])
 @pytest.mark.parametrize("workload", ["C", "D"])
