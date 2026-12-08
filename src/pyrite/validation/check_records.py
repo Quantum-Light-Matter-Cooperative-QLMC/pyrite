@@ -68,6 +68,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/line_roulette_spectral_gate_879.py": (),
     "checks/line_roulette_independent_879.py": (),
     "checks/roulette879_analysis.py": (),
+    "checks/cxr_spectral_residual_1900.py": (),
     "checks/line_roulette_fom_879.py": (),
     "checks/line_roulette_blocks_879.py": (),
     "checks/line_roulette_mass_jitter_879.py": (),

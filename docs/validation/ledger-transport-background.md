@@ -1251,3 +1251,16 @@ Part of the [physics validation ledger](physics-validation-ledger.md). See the [
 - **Checks:** analytic target/filter/target backscatter for electrons/positrons with zero/finite/large gaps and a proper rotated box; scrambled terminal-row ownership; real Si kinetic/rest escape partition and gap/filter cascades with repeatability; material/vacuum ownership, geometry mismatch, per-body table lengths and cap refusal
 - **Anchor:** `tests/montecarlo/transport/test_photon_reentry.py`, `tests/montecarlo/transport/test_photon_reentry_production.py`, `tests/montecarlo/transport/test_photon_reentry_cuda.py`, `tests/montecarlo/transport/test_photon_reentry_pair_cuda.py`; [independent verification](beam-transport/photon-charged-reentry.md)
 - **Notes:** Reference API plus production named-filter admission for #341. Default stack stage and identities remain unchanged. CUDA implementation/production jobs 2528 and 2529 each pass 22 tests with zero skips under FP64=1 and FP64=0; job 2530 adds the nonempty filter-born pair/annihilation full-queue probe under both settings; no thick-target/alloy/511 keV anchoring, primary charged re-entry, or pixel/acquisition support is implied. Fresh-context verification independently derived interface continuation and energy substitution, found and reproduced a rotated side-face launch loss, then rechecked the exact-face clipping repair. The pinned real witness closes 300 keV and traverses the expected 20 Å chord. Per-visit energy/escape partition checks fail closed. Exact hardware/source hashes: `checks/photon_cuda/reentry-rtx5080.json`. See the independent report for sources, probes and inherited-model limitations.
+
+## `cxr-line-roulette-spectral-residual`
+
+- **Claim:** Fixed-budget additive CXR can reuse the existing family draw and correct a pilot-frozen spectral prediction with inverse-probability weighted signed residuals. The conditional mean is the all-family fine score.
+- **Code:** `checks/cxr_spectral_residual_1900.py::ResidualScreen`
+- **Source:** [Line-scoring roulette](beam-transport/line-scoring-roulette.md), inverse-probability weighting of the residual. [Pilot derivation](beam-transport/cxr-line-roulette-spectral-residual.md).
+- **Equation:** $Z_i+B_i(Y_i-Z_i)/p_i$, conditional variance $(1/p_i-1)(Y_i-Z_i)^2$ before normalization by the incident count.
+- **Assumptions:** One independent draw per original primary family. The prediction is frozen before that draw. A zero-mass skip requires identical surviving-line support. Descendants keep their transport weights.
+- **Limiting cases:** At $p_i=1$ the estimate is the fine score. At $Z_i=Y_i$ the conditional variance is zero.
+- **Status:** rederived
+- **Checks:** Exhaustive enumeration covers mean, conditional variance, signed values, the exact mass functional and weighted descendants.
+- **Anchor:** `tests/montecarlo/runner/test_cxr_spectral_residual.py`
+- **Notes:** The pilot is scoped to fixed-budget additive CXR. Fresh-context verification matched the normalization, signed support, weighted fold and conditional moments at `6b51195c9242`. Local analytic anchors passed. Branch CI and held-out hardware measurements are pending.
