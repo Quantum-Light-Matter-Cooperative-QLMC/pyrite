@@ -1,0 +1,29 @@
+{
+  "schema": "radiative-moment-discrete-978-v1",
+  "harness": "benchmark_moment_production.py",
+  "alpha": 0.01,
+  "variants": ["table", "refined"],
+  "seeds": [97821, 97822, 97823],
+  "relative_margin": 0.01,
+  "fraction_margin": 0.002,
+  "controls": {"scratch_mib": 4096, "probe_electrons": 0, "max_steps": 20000, "max_de_frac": 0.05},
+  "cores": {
+    "per-electron": {"precision": "fp64", "metrics": ["hard_count", "photon_energy_keV_per_primary"]},
+    "cuda": {"precision": "mixed", "metrics": ["hard_count", "photon_energy_keV_per_primary", "transmitted", "backscattered"]}
+  },
+  "cases": {
+    "si-300-100um-0deg": {"energy_keV": 300, "cutoff_eV": 1000, "per-electron": [4096, 2048], "cuda": [50000, 8192]},
+    "w-300-10um-0deg": {"energy_keV": 300, "cutoff_eV": 1000, "per-electron": [4096, 2048], "cuda": [50000, 8192]},
+    "si-800-100um-0deg": {"energy_keV": 800, "cutoff_eV": 1000, "per-electron": [4096, 2048], "cuda": [50000, 8192]},
+    "w-800-10um-0deg": {"energy_keV": 800, "cutoff_eV": 1000, "per-electron": [4096, 2048], "cuda": [50000, 8192]},
+    "si-100-1um-0deg": {"energy_keV": 100, "cutoff_eV": 1000, "per-electron": [65536, 2048], "cuda": [150000, 8192]},
+    "w-100-100um-75deg": {"energy_keV": 100, "cutoff_eV": 1000, "per-electron": [4096, 2048], "cuda": [50000, 8192]},
+    "si-300-100um-0deg:10000": {"energy_keV": 300, "cutoff_eV": 10000, "per-electron": [4096, 2048], "cuda": [50000, 8192]},
+    "sio2-800kev-tr0.3-0deg-compound": {"energy_keV": 800, "cutoff_eV": 1000, "per-electron": [2048, 1024], "cuda": [20000, 4096]}
+  },
+  "design": {
+    "sample_size": "Each case/core pair stores [histories per seed, maximum histories per retained batch]. Populations are fixed before measurement. 96 predeclared comparisons. With zero discordance, ceil(log(0.01/192)/log1p(-0.002)) = 4927 total histories suffice for the CUDA binary rule, even before the intersection with Bernstein. Relative endpoints need a much larger sample: using the #788 CUDA thin-Si count mean solely for planning, its cap of 100 and nominal margin of about 1.13e-6 require about 930 million pairs for the zero-discordance certificate alone. The actual rule uses a fresh lower confidence bound on the exact mean. The admitted compute budget limits these endpoints; report unresolved with the achieved bound and zero-discordance requirement. SiO2 CUDA uses 4096 histories per retained batch (prior 50000-history single batch exceeded 24 GiB).",
+    "support": "Unit-weight photons are debited from a fixed monoenergetic primary. This source arm has no energy gain or secondary cascade. Cumulative hard energy is bounded by incident energy, with a 1e-6 keV numerical allowance above the harness ledger and debit tolerances. Every hard photon is above the photon cutoff apart from the harness cutoff tolerance of 1e-8 keV. For these integer incident-energy/cutoff ratios, floor((incident energy + 1e-6)/(cutoff in keV - 1e-8)) equals the integer ratio. Both arm scores lie in [0,cap], so their difference lies in [-cap,cap]. Support violations invalidate the comparison.",
+    "inference": "Independent counter-primary pairs within each scope; dependence between comparisons is allowed. Bonferroni over 96 comparisons. The absolute endpoints use the joint empirical-Bernstein/exact-binomial intersection in paired_equivalence.paired_interval. Relative endpoints split their budget equally between the paired difference and an exact-binomial interval for exact-arm positive-score probability. Multiply the latter lower endpoint by the minimum nonzero score to lower-bound the reference mean, and the upper endpoint by the support cap to upper-bound it. Pass if the entire difference interval is inside the margin based on the lower mean bound (positive required for a relative claim). Fail if it is strictly outside even the margin based on the upper mean bound. Otherwise unresolved. Report exact nonzero differences including numerical-scale changes. Missing fixed-seed groups stay unresolved."
+  }
+}
