@@ -808,7 +808,9 @@ def sincsq_bin_lineshape(
 #: up to a 2/3/5/7-smooth rocFFT length.
 #: v16 (#1511): single-target batched FP64 device scoring uses the same
 #: Fourier and segmented queues as per-reflection scoring.
-CXR_BIN_REDUCTION_MODEL = "fourier-auto-v16"
+#: v17 (#1845): RTX 5080 segmented CUDA batches can use the queued near/far
+#: reducer when the routing cost and resonance staging guards admit it.
+CXR_BIN_REDUCTION_MODEL = "fourier-auto-v17"
 #: Lines per Fourier-route flush: amortises the per-call FFT and planning.
 FOURIER_FLUSH_LINES = 10_000_000
 
