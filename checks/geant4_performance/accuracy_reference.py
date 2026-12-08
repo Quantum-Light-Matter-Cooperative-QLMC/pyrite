@@ -56,6 +56,7 @@ def make_plan(source, shard_histories=1_000_000, threads=8):
         schema="pyrite.geant4-performance.accuracy-reference-plan.v1",
         purpose="accuracy-only",
         source_plan_sha256=digest(source),
+        **({"geant4_brem_angular": "2bs"} if frozen.get("geant4_brem_angular") == "2bs" else {}),
         target_rse=0.02,
         threads=threads,
         tasks=tasks,
@@ -92,6 +93,8 @@ def run_task(plan_path, index, executable, output):
             str(executable),
             "--output",
             str(path),
+            "--brem-angular",
+            plan.get("geant4_brem_angular", "modified-tsai"),
             "--accuracy-only",
         ],
         check=True,
@@ -120,6 +123,8 @@ def summarize(plan_path, output):
             or record["seed"] != task["seed"]
             or record["histories"] != task["histories"]
             or record["threads"] != plan["threads"]
+            or record.get("brem_angular", "modified-tsai")
+            != plan.get("geant4_brem_angular", "modified-tsai")
             or digest(path.with_suffix(".npz")) != record["raw_scores_sha256"]
         ):
             raise ValueError(f"shard identity or raw-score digest mismatch: {path}")
@@ -145,6 +150,7 @@ def summarize(plan_path, output):
         purpose="accuracy-only",
         reference_plan_sha256=expected,
         executable_sha256=next(iter(binaries)),
+        geant4_brem_angular=plan.get("geant4_brem_angular", "modified-tsai"),
         numerical_convergence="unverified",
         timing_comparison_eligible=False,
         scenes=rows,

@@ -9,6 +9,24 @@ SHIFT/tail and precision gates alone do not qualify a speed headline.
 `analyze.py --plan` retains their verdicts but emits `headline=false` with
 an explicit `numerical_convergence` record for every ratio.
 
+## Bremsstrahlung angular model
+
+New Geant4 comparisons use `G4Generator2BS`. The benchmark records the
+initialized energy model and angular generator in `G4BENCH_BREM_ANGULAR` and
+the adapters reject a mismatch. Standalone `geant4_bench.py` and `g4bench`
+can reproduce the previous angular choice with `--brem-angular modified-tsai`.
+Legacy precision plans without an angular field replay with Modified Tsai.
+Plans derived from 2BS pilots carry that setting, and reductions refuse
+to pool Geant4 samples across the two choices.
+
+The [2BS amendment](forward-spectral-2bs.json) is the default for new
+#1659–#1666 forward requests. It pins the original matrix by SHA-256 and
+adds the Geant4 angular choice to the resolved request identity. This applies
+to A and B as well as C and D because coupled radiative losses and electron
+recoil stay enabled. Recollect Geant4 references and timing pilots for
+the new request digest before using them for campaign qualification.
+The pinned C++ source and Geant4 data version remain part of the run record.
+
 ## Historical #821/#1041 job scripts
 
 `calib.sbatch`, `hold.sbatch`, `precision.sbatch` and `run.sbatch` record
@@ -151,16 +169,20 @@ yield, occupancy, batch variance and projected cost. Use
 `validate_spectral_amendment` to carry forward all candidate IDs with a
 disposition, reason, and evidence digests where applicable.
 
-The [frozen #1665 request](forward-spectral-w300-d-ss-v1.json) selects 300 keV
+The [2BS #1665 request](forward-spectral-w300-d-ss-2bs.json) selects 300 keV
 electrons on W at 0.10 ESTAR CSDA range for SS workload D, with a 10 mm slab
 width, a 30° cone and a 10 keV score floor. Pass the file as PyRITE's
 `--forward-request`. For Geant4, resolve
 `spectral-v1-tungsten-300kev-tr0.1-0deg --workload D --arm ss --width 10 --half-angle 30 --floor 10`.
 Both engines bind the population's `scene` to the JSON's `request_sha256`.
+Use a fresh population and stream namespace for the renewed qualification.
+The earlier [Modified Tsai request](forward-spectral-w300-d-ss-v1.json)
+can be reproduced with `geant4_spectral.py run --manifest` pointing to
+`forward-spectral-v1.json`.
 
 The [pilot amendment](forward-spectral-pilot-amendment-v1.json) preserves the
 32 candidates and records the matched evidence from jobs 17711 and 17710.
-The frozen request is available for pilot and profiling populations. Its
+Those pilot and profiling populations used the original request. Its
 four-batch integrated forecast exceeds the PyRITE warm wall budget at the
 observed rates. Confirmation still requires scorer qualification, saturation
 evidence, and an affordable precision plan.

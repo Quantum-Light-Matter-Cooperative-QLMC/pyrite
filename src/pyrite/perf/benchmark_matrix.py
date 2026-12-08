@@ -10,8 +10,10 @@ explicit pending entry; nothing is estimated from an engine's stopping model.
 import csv
 import hashlib
 import io
+import json
 import math
 from collections.abc import Iterable, Mapping
+from pathlib import Path
 from typing import Any
 
 import numpy as np
@@ -204,6 +206,28 @@ SPECTRAL_MATRIX_SCHEMA = "pyrite.forward-spectral.matrix.v1"
 SPECTRAL_ENERGIES_KEV = (30, 50, 100, 300, 1000, 3000, 5000, 10000)
 _SPECTRAL_ELEMENTS = {"silicon": ("Si", 14, 28.085), "tungsten": ("W", 74, 183.84)}
 SPECTRAL_WIDTHS_MM = (10, 40)
+
+
+def load_spectral_manifest(path: Path) -> dict[str, Any]:
+    """Load a full contract or the hash-pinned Geant4 angular amendment."""
+    from .._util.hashing import canonical_json_digest
+
+    manifest = json.loads(path.read_text())
+    if manifest.get("schema") != "pyrite.forward-spectral.angular-amendment.v1":
+        return manifest
+    base_name = manifest["base_manifest"]
+    if Path(base_name).name != base_name:
+        raise ValueError("angular amendment base must be an adjacent manifest")
+    base = json.loads(path.with_name(base_name).read_text())
+    if base.get("schema") != SPECTRAL_MATRIX_SCHEMA or (
+        canonical_json_digest(base) != manifest["base_contract_sha256"]
+    ):
+        raise ValueError("angular amendment base contract digest mismatch")
+    angular = manifest["geant4_brem_angular"]
+    if angular not in ("2bs", "modified-tsai"):
+        raise ValueError(f"unsupported Geant4 bremsstrahlung angular generator {angular!r}")
+    base["engines"]["geant4"]["brem_angular"] = angular
+    return base
 
 
 def expand_spectral_scenes(

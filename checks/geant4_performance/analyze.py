@@ -93,7 +93,19 @@ def load(dirs):
                 rec["scores"] = {k: z[k] for k in z.files}
             rec["path"] = str(path)
             samples.append(rec)
+    geant4_angular_in_samples(samples)
     return samples
+
+
+def geant4_angular_in_samples(samples):
+    models = {
+        rec.get("brem_angular", "modified-tsai") for rec in samples if rec["engine"] == "geant4"
+    }
+    if len(models) > 1:
+        raise ValueError(
+            "analyze Geant4 samples with different bremsstrahlung angular models separately"
+        )
+    return next(iter(models), None)
 
 
 def mean_se(values):
@@ -591,6 +603,11 @@ def main():
     summary = summarize(samples)
     if args.plan:
         plan = json.loads(args.plan.read_text())
+        angular = geant4_angular_in_samples(samples)
+        if angular is not None and angular != plan.get("geant4_brem_angular", "modified-tsai"):
+            raise ValueError(
+                "Geant4 samples use a different bremsstrahlung angular generator than the plan"
+            )
         precision = json.loads((HERE / "scenes.json").read_text())["precision"]
         spec = precision.get("equivalence")
         amendment = (

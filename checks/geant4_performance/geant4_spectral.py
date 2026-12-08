@@ -39,7 +39,7 @@ import numpy as np
 import spectral_tally
 
 HERE = Path(__file__).parent
-MANIFEST = HERE / "forward-spectral-v1.json"
+MANIFEST = HERE / "forward-spectral-2bs.json"
 G4INT_MAX = 2**31 - 1
 MAX_GLOBAL_PRIMARY = 2**52  # top-score IDs travel as float64
 PURPOSES = (
@@ -68,6 +68,14 @@ def source_cotally(workload: str, purpose: str) -> bool:
     return workload == "D" and purpose not in TIMING_PURPOSES
 
 
+def _brem_angular(request):
+    # V1 predates explicit angular identity and always used Modified Tsai.
+    angular = request["engines"]["geant4"].get("brem_angular", geant4_bench.HISTORICAL_BREM_ANGULAR)
+    if angular not in geant4_bench.BREM_ANGULAR_NAMES:
+        raise ValueError(f"unsupported Geant4 bremsstrahlung angular generator {angular!r}")
+    return angular
+
+
 def g4bench_command(
     request: dict[str, Any],
     args: argparse.Namespace,
@@ -86,6 +94,8 @@ def g4bench_command(
         str(args.executable.resolve()),
         "--workload",
         workload,
+        "--brem-angular",
+        _brem_angular(request),
         "--z",
         repr(float(element["atomic_number"])),
         "--a-g-mol",
@@ -251,6 +261,7 @@ def audit_spectral(text: str, request: dict[str, Any], threads: int) -> dict[str
             for p, q, m, lo, hi in models
         ],
     )
+    audit["brems_angular"] = geant4_bench.audit_brem_angular(text, _brem_angular(request))
     if re.search(r"^G4BENCH_BREM_SPLIT ", text, re.MULTILINE):
         audit["brems_split"] = _audit_brems_split(text, request)
     return audit
@@ -278,6 +289,7 @@ def frozen_shard(args: argparse.Namespace) -> dict[str, Any] | None:
 
 
 def run(args: argparse.Namespace) -> dict[str, Any]:
+    from pyrite.perf.benchmark_matrix import load_spectral_manifest
     from pyrite.perf.comparison import resolve_spectral_request
 
     population = frozen_shard(args)
@@ -285,7 +297,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         raise ValueError("--histories and --seed are required without --population")
     args.first_primary = args.first_primary or 0
     validate_population(args.histories, args.warmup, args.first_primary)
-    manifest = json.loads(args.manifest.read_text())
+    manifest = load_spectral_manifest(args.manifest)
     request = resolve_spectral_request(
         manifest,
         args.case,

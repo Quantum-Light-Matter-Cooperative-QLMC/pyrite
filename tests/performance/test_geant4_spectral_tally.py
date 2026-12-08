@@ -15,6 +15,7 @@ from types import SimpleNamespace
 import numpy as np
 import pytest
 
+from pyrite.perf.benchmark_matrix import load_spectral_manifest
 from pyrite.perf.comparison import resolve_spectral_request
 
 HARNESS = Path(__file__).resolve().parents[2] / "checks/geant4_performance"
@@ -350,7 +351,14 @@ def test_population_limits_and_cotally_policy(modules):
     assert not modules.adapter.source_cotally("C", "pilot")
 
 
-def fake_log(req, *, threads=2, build="multithreaded=1 ndebug=1 optimized=1", gammas=None):
+def fake_log(
+    req,
+    *,
+    threads=2,
+    build="multithreaded=1 ndebug=1 optimized=1",
+    gammas=None,
+    generator="ModifiedTsai",
+):
     element = req["scene"]["composition"][0]
     gammas = gammas or (
         ["Transportation", "phot", "compt", "Rayl", "conv"]
@@ -362,6 +370,7 @@ def fake_log(req, *, threads=2, build="multithreaded=1 ndebug=1 optimized=1", ga
 G4BENCH_GEOMETRY z={element["atomic_number"]} a_g_mol=183.84161 density_g_cm3=19.26107 atoms_per_ang3={element["number_density_ang3"]!r} elements=1 isotopes=5 half_x_mm=5 half_y_mm=5 half_z_um={req["scene"]["thickness_um"] / 2!r}
 G4BENCH_EMFLAGS fluo=0 auger=0 pixe=0 loss_fluctuations=0
 G4BENCH_MODEL e- eBrem eBremSB emin_keV=1 emax_keV=1e9
+G4BENCH_BREM_ANGULAR energy_model=eBremSB generator={generator}
 G4BENCH_BUILD g4version=1142 {build} run_manager_type=1 workers={threads} g4ledata=/x
 G4BENCH_SPECTRAL workload={req["workload"]} floor_keV={req["score_floor_keV"]!r} min_cosine={req["acceptance"]["min_cosine"]!r} source_cotally=1 first_primary=0 histories=10
 """ + "\n".join(f"G4BENCH_PROCESS gamma {g}" for g in gammas)
@@ -418,6 +427,7 @@ def test_command_lowers_the_request(modules, tmp_path, workload):
     cmd = modules.adapter.g4bench_command(req, args, tmp_path, cotally=True)
     opts = dict(zip(cmd[1::2], cmd[2::2], strict=True))
     assert opts["--workload"] == "D" and float(opts["--z"]) == 74
+    assert opts["--brem-angular"] == "modified-tsai"
     assert float(opts["--density-g-cm3"]) == req["scene"]["density_g_cm3"]
     assert float(opts["--min-cosine"]) == req["acceptance"]["min_cosine"]
     assert opts["--floor-kev"] == "10.0" and opts["--first-primary"] == "40"
@@ -425,6 +435,35 @@ def test_command_lowers_the_request(modules, tmp_path, workload):
     assert opts["--moment-block"] == "64"
     edges = np.fromfile(tmp_path / "edges.f64", dtype="<f8")
     np.testing.assert_array_equal(edges, req["fine_edges_keV"])
+
+
+def test_campaign_2bs_is_request_owned_and_audited(modules, tmp_path):
+    adapter = modules.adapter
+    manifest = load_spectral_manifest(adapter.MANIFEST)
+    new = resolve_spectral_request(manifest, CASE, "D", "ss", half_angle_deg=30, score_floor_keV=1)
+    old = request("D", 1, 30)
+    assert new["contract_sha256"] != old["contract_sha256"]
+    assert new["request_sha256"] != old["request_sha256"]
+    assert new["engines"]["pyrite"] == old["engines"]["pyrite"]
+    assert new["fine_edges_keV"] == old["fine_edges_keV"]
+    args = SimpleNamespace(
+        executable=tmp_path / "g4bench",
+        histories=10,
+        warmup=0,
+        seed=5,
+        threads=2,
+        first_primary=0,
+        batches=4,
+        top_k=3,
+        moment_block=64,
+        raw_audit=False,
+    )
+    cmd = adapter.g4bench_command(new, args, tmp_path, cotally=True)
+    assert cmd[cmd.index("--brem-angular") + 1] == "2bs"
+    with pytest.raises(RuntimeError, match=r"angular generator.*2bs"):
+        adapter.audit_spectral(fake_log(new), new, 2)
+    audit = adapter.audit_spectral(fake_log(new, generator="AngularGen2BS"), new, 2)
+    assert audit["brems_angular"] == {"energy_model": "eBremSB", "generator": "AngularGen2BS"}
 
 
 def test_shards_seal_as_primary_spectral_evidence(modules, driver, tmp_path):

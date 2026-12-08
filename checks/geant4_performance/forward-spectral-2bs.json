@@ -1,0 +1,7 @@
+{
+  "schema": "pyrite.forward-spectral.angular-amendment.v1",
+  "base_manifest": "forward-spectral-v1.json",
+  "base_contract_sha256": "41db4940172e5f155d5d99d6ef615bc6bca1ebe136b74446e9996a8be0926e5b",
+  "geant4_brem_angular": "2bs",
+  "decision": "Use G4Generator2BS for new comparison requests. Keep the original Modified Tsai contract for historical evidence. See #1039 and #1666."
+}

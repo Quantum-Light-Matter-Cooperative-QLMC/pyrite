@@ -51,6 +51,24 @@ ESCAPE_BANDS = tuple(f"cone_escape_photons_{b}" for b in ("10_50kev", "50_100kev
 BANDS = ("photons_1_10keV", "photons_10_50keV", "photons_50_100keV", "photons_ge100keV")
 
 
+BREM_ANGULAR_NAMES = {"2bs": "AngularGen2BS", "modified-tsai": "ModifiedTsai"}
+DEFAULT_BREM_ANGULAR = "2bs"
+HISTORICAL_BREM_ANGULAR = "modified-tsai"
+
+
+def audit_brem_angular(text, expected):
+    """Read back the initialized angular generator from the active energy model."""
+    rows = re.findall(
+        r"^G4BENCH_BREM_ANGULAR energy_model=(\S+) generator=(\S+)$", text, re.MULTILINE
+    )
+    if len(rows) != 1 or rows[0][1] != BREM_ANGULAR_NAMES[expected]:
+        raise RuntimeError(
+            f"effective bremsstrahlung angular generator differs from {expected}: {rows}"
+        )
+    model, generator = rows[0]
+    return dict(energy_model=model, generator=generator)
+
+
 def audit_tally(text, absorbing, cone):
     """Check the photon physics and cone the app actually used (#1601)."""
     record_bytes = re.findall(r"^G4BENCH_RECORD_BYTES (\d+)$", text, re.MULTILINE)
@@ -192,6 +210,12 @@ def main():
         help="source: cone photons at creation, unit transmission (#821, frozen cone); "
         "absorbing: cone photons escaping the slab uninteracted (#1601 narrow-beam cone)",
     )
+    parser.add_argument(
+        "--brem-angular",
+        choices=BREM_ANGULAR_NAMES,
+        default=DEFAULT_BREM_ANGULAR,
+        help="photon angular generator; use modified-tsai to replay older comparisons",
+    )
     parser.add_argument("--output", type=Path, required=True)
     parser.add_argument(
         "--accuracy-only", action="store_true", help="exclude this sample from T(eps)"
@@ -229,7 +253,7 @@ def main():
         "--absorbing",
         str(int(absorbing)),
     ]
-    cmd += ["--elastic", args.elastic]
+    cmd += ["--elastic", args.elastic, "--brem-angular", args.brem_angular]
     for option, value in controls.items():
         cmd += ["--" + option.replace("_", "-").replace("keV", "kev"), str(value)]
     start = time.perf_counter()
@@ -241,6 +265,7 @@ def main():
         raise RuntimeError(f"g4bench exit {done.returncode}; see {work / 'raw.log'}")
     bounds, timing = audit_log(text, scene["material"], args.elastic, expected=controls)
     bounds["photon_processes"] = audit_tally(text, absorbing, cone)
+    bounds["brems_angular"] = audit_brem_angular(text, args.brem_angular)
     rec = np.concatenate([np.fromfile(p, dtype=RECORD) for p in sorted(work.glob("rec.t*.bin"))])
     rec = rec[np.argsort(rec["event"], kind="stable")]
     if not np.array_equal(rec["event"], np.arange(args.histories)) or np.any(rec["terminal"] < 4):
@@ -286,6 +311,7 @@ def main():
         seed=args.seed,
         threads=args.threads,
         elastic=args.elastic,
+        brem_angular=args.brem_angular,
         tally=args.tally,
         cone=cone,
         bounds=bounds,
