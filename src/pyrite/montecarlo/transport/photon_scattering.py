@@ -87,9 +87,9 @@ def sample_rayleigh(
     raise RuntimeError("Rayleigh rejection budget exhausted")
 
 
-#: Envelope prefixes keyed by the identity of the (read-only, cached) table arrays.
-#: Each entry keeps its table alive, so a key cannot be reused by another table.
 class _RayleighPrefix(NamedTuple):
+    """Energy-independent envelope arrays of one element's coherent form-factor table."""
+
     knots: np.ndarray
     factors: np.ndarray
     width: np.ndarray
@@ -98,6 +98,8 @@ class _RayleighPrefix(NamedTuple):
     first_bad: int
 
 
+#: Envelope prefixes keyed by the identity of the (read-only, cached) table arrays.
+#: Each entry keeps its table alive, so a key cannot be reused by another table.
 _RAYLEIGH_PREFIXES: dict[tuple[int, int], _RayleighPrefix] = {}
 
 

@@ -73,8 +73,8 @@ from .scattering import (
     _sample_cos_theta_elsepa,
     _sample_cos_theta_from_alpha,
     _scatter_rates_mott_scalar,
-    _sr_energy_factor_scalar,
     _sr_stage_rate_over_joy,
+    _sr_step_energy_factor,
 )
 from .stopping import (
     _dEds_sbethe_packed_scalar,
@@ -429,7 +429,7 @@ def make_cpu_transport_core(
                 sr_over_joy, mott_numer = L_sr_over_joy[L], L_mott_numer[L]
                 mott_denom1, mott_denom2 = L_mott_denom1[L], L_mott_denom2[L]
                 sr_joy_numer = L_sr_joy_numer[L]
-                sr_factor = _sr_energy_factor_scalar(E_j)
+                sr_factor = _sr_step_energy_factor(E_j, mixed, elastic_model_code)
                 # Element selection uses this step's layer and starting energy.
                 reuse_element_rates = not per_electron or (
                     not mixed and elastic_model_code == 2 and n_el > 1

@@ -224,6 +224,18 @@ def _sr_energy_factor_scalar(E_i):
 
 
 @njit(cache=True)
+def _sr_step_energy_factor(E_i, mixed, elastic_model_code):
+    """:func:`_sr_energy_factor_scalar`, or ``0.0`` where no SR rate reads it.
+
+    Only the analytic SR rates (not mixed, ``elastic_model_code == 0``) use the
+    factor, so the Mott, ELSEPA and mixed paths skip the division.
+    """
+    if mixed or elastic_model_code != 0:
+        return 0.0
+    return _sr_energy_factor_scalar(E_i)
+
+
+@njit(cache=True)
 def _rate_sr_staged_scalar(E_i, energy_factor, sr_rate_over_joy, sr_joy_numer):
     """Factored :func:`_scatter_rates_sr_scalar` [1/cm] for production CPU cores.
 
