@@ -366,5 +366,5 @@ def test_cpu_core_bench_is_limited_to_discrete_fp64_transport(monkeypatch, tmp_p
     monkeypatch.setattr(sys, "argv", argv)
     with pytest.raises(SystemExit):
         runpy.run_path(str(HARNESS))["main"]()
-    assert "per-electron supports discrete fp64" in capsys.readouterr().err
+    assert "per-electron supports discrete FP64" in capsys.readouterr().err
     assert not (tmp_path / "x.json").exists()

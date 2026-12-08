@@ -530,7 +530,8 @@ def _sincsq_window_reduce(  # pragma: no cover - numba
 # so its bits depend on the host's FMA support. Only its ``for_mode("fast")``
 # dispatcher is ever compiled.
 _sincsq_window_reduce_fast = mode_njit(fast={"contract"}, parallel=True, cache=True)(
-    cast("FunctionType", _sincsq_window_reduce.py_func)  # ty reads it as a method
+    # With NUMBA_DISABLE_JIT, njit returns the original Python function.
+    cast("FunctionType", getattr(_sincsq_window_reduce, "py_func", _sincsq_window_reduce))
 )
 
 

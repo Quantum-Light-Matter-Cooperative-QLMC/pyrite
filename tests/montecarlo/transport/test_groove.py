@@ -833,6 +833,18 @@ def test_surface_event_exhaustion_raises_instead_of_classifying_survivor_stopped
         _run_grooved(p0, d, SPEC, thickness_ang=1.0e7, max_steps=1)
 
 
+@pytest.mark.parametrize("per_electron", [False, True], ids=["lockstep", "per-electron"])
+def test_repeated_zero_length_surface_events_raise(per_electron):
+    # Scale the real sawtooth so a half-depth horizontal ray crosses two
+    # material intervals shorter than the core's 1e-6 Å guard threshold.
+    # A vacuum interval of half a period separates the crossings.
+    spec = blazed_groove_spec(0.5e-6, np.pi / 2, TP, np.pi)
+    start = np.array([0.0, 0.0, spec.depth_ang / 2])
+    direction = np.array([1.0, 0.0, 0.0])
+    with pytest.raises(RuntimeError, match="repeated zero-length grooved surface events"):
+        _run_grooved(start, direction, spec, thickness_ang=1000.0, per_electron=per_electron)
+
+
 def test_reentry_resumes_material_stopping_and_elastic_scattering():
     d = np.array([1.0, 0.0, 0.1])
     d /= np.linalg.norm(d)

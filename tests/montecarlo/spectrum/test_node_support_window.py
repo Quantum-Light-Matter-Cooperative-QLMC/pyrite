@@ -8,6 +8,8 @@ mass-L1 1e-2). Validation: node-support-window-tail
 """
 
 import os
+import subprocess
+import sys
 
 import numpy as np
 import pytest
@@ -466,6 +468,15 @@ def _target_fuses_multiply_add():
     muladd = numba.njit(fastmath={"contract"})(lambda a, b, c: a * b + c)
     # The unfused product rounds to 1, so only an FMA keeps the -2**-60.
     return muladd(1.0 + 2.0**-30, 1.0 - 2.0**-30, -1.0) != 0.0
+
+
+def test_window_reducer_module_imports_with_jit_disabled():
+    subprocess.run(
+        [sys.executable, "-c", "from pyrite.montecarlo.spectrum.cxr import mc_cxr_spectrum"],
+        env={**os.environ, "NUMBA_DISABLE_JIT": "1"},
+        check=True,
+        timeout=15,
+    )
 
 
 @pytest.mark.skipif(

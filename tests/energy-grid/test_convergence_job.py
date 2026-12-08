@@ -7,6 +7,7 @@ command.
 """
 
 import shlex
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -31,6 +32,50 @@ def test_ladder_slice_syncs_dependencies_before_running():
 
     assert payload.index("SYNC-MARKER") < payload.index("LADDER-COMMAND")
     assert payload.index("cd /box/pyrite") < payload.index("SYNC-MARKER")
+
+
+@pytest.mark.parametrize(
+    ("ladder_command", "scheduler_reply", "returncode", "state_prefix", "resubmitted"),
+    [
+        ("(exit 75)", "420;cluster", 0, "queued slice 2 ", True),
+        ("(exit 75)", "unexpected reply", 1, "FAILED (slice resubmission) ", True),
+        ('touch "$JOBDIR/STOP" && (exit 75)', "420", 0, "cancelled (stop requested) ", False),
+        ("(exit 9)", "420", 9, "FAILED (ladder exit 9) ", False),
+    ],
+    ids=["resume", "invalid-scheduler-id", "stop-between-slices", "ladder-failure"],
+)
+def test_ladder_slice_persists_resume_or_terminal_state(
+    tmp_path, ladder_command, scheduler_reply, returncode, state_prefix, resubmitted
+):
+    jobdir = tmp_path / "jobs" / "j1"
+    jobdir.mkdir(parents=True)
+    meta = jobdir / "meta"
+    meta.write_text("slurm_job_id: 219\n")
+    remote = SimpleNamespace(
+        shell_word=shlex.quote, shell_remote_dir=lambda: shlex.quote(str(tmp_path))
+    )
+    # Execute the generated script against a scheduler stub, with real state and metadata files.
+    shell = f"""sbatch() {{
+        printf '%s\\n' "${{@: -1}}" > "$JOBDIR/submission"
+        printf '%s\\n' {shlex.quote(scheduler_reply)}
+    }}
+    """
+    shell += job._slice_payload(str(jobdir), ladder_command, remote, ":")
+
+    result = subprocess.run(["bash", "-c", shell], capture_output=True, timeout=5, check=False)
+
+    assert result.returncode == returncode, result.stderr
+    assert (jobdir / "state").read_text().startswith(state_prefix)
+    submission = jobdir / "submission"
+    assert submission.exists() is resubmitted
+    if resubmitted:
+        assert submission.read_text().strip() == str(jobdir / "run.sh")
+    expected = (
+        ["slurm_job_id: 219", "slurm_job_id: 420"]
+        if state_prefix.startswith("queued")
+        else ["slurm_job_id: 219"]
+    )
+    assert meta.read_text().splitlines() == expected
 
 
 def test_precision_job_syncs_dependencies_before_every_step():

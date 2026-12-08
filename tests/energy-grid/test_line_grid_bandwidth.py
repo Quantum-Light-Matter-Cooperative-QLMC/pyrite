@@ -5,13 +5,17 @@ refusals, case construction where the ceiling alone overflows the budget, and
 the production-weight truncation audit.
 """
 
+import json
 import os
+import pickle
 import warnings
 from dataclasses import replace
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
+from pyrite import _backend
 from pyrite._backend import _to_cpu, xp
 from pyrite._cxr_grid_policy import (
     CXR_GRID_POLICY_SCHEMA,
@@ -29,7 +33,14 @@ from pyrite._cxr_grid_policy import (
 )
 from pyrite.campaign.config import material_sweep
 from pyrite.campaign.sweep import build_cases
-from pyrite.energy_grid.bandwidth_check import reference_axis, shape_and_counts
+from pyrite.energy_grid import convergence_case
+from pyrite.energy_grid.bandwidth_check import (
+    PAYLOAD_SCHEMA,
+    main,
+    reference_axis,
+    shape_and_counts,
+)
+from pyrite.energy_grid.convergence import segment_fingerprint
 from pyrite.montecarlo.runner.bandwidth_fallback import extension_stop_ladder
 from pyrite.montecarlo.runner.cxr_grid import (
     CXR_YIELD_RELATIVE_SE_LIMIT,
@@ -62,6 +73,64 @@ def _clean_environment(monkeypatch):
         "PYRITE_ENERGY_GRID_MAX_POINTS",
     ):
         monkeypatch.delenv(name, raising=False)
+
+
+@pytest.fixture
+def bandwidth_handoff(tmp_path, monkeypatch):
+    grid = np.array([1000.0, 1001.0, 1002.0])
+    reference = np.array([0.0, 4.0, 0.0])
+    segments = {"L_ang": np.array([10.0])}
+    report = tmp_path / "bandwidth.json"
+    report.write_text(json.dumps({"rows": [{"label": "fixture", "truncated_fraction": 0.02}]}))
+    payload = tmp_path / "bandwidth.pkl"
+
+    def run_candidate(*, segment_length):
+        transport = {"L_ang": np.array([segment_length])}
+        item = {
+            "case": {"crystal": "hbn"},
+            "transport": transport,
+            "fingerprint": segment_fingerprint(segments),
+            "measured": grid,
+            "lines_fp64": reference,
+        }
+        payload.write_bytes(pickle.dumps({"schema": PAYLOAD_SCHEMA, "items": [item]}))
+
+        def reopen(case, *, transport):
+            assert case["crystal"] == "hbn"
+
+            def lines(measured):
+                np.testing.assert_array_equal(measured, grid)
+                return np.array([0.0, 5.0, 0.0], dtype=np.float32)
+
+            return SimpleNamespace(segments=transport, lines=lines)
+
+        monkeypatch.setattr(_backend, "REAL", np.float32)
+        monkeypatch.setattr(convergence_case, "CaseLadder", reopen)
+        return main(["candidate", "--payload", str(payload), "--json-out", str(report)])
+
+    return report, run_candidate
+
+
+def test_bandwidth_candidate_annotates_the_reference_report(bandwidth_handoff):
+    report, run_candidate = bandwidth_handoff
+
+    assert run_candidate(segment_length=10.0) == 0
+
+    (row,) = json.loads(report.read_text())["rows"]
+    assert row["label"] == "fixture"
+    assert row["truncated_fraction"] == 0.02
+    assert row["float32"]["yield_rel"] == pytest.approx(0.25)
+    assert row["float32"]["centroid_shift_eV"] == pytest.approx(0.0)
+
+
+def test_bandwidth_candidate_refuses_changed_segments_and_preserves_report(bandwidth_handoff):
+    report, run_candidate = bandwidth_handoff
+    original = report.read_bytes()
+
+    with pytest.raises(SystemExit, match="segments do not match their stored fingerprint"):
+        run_candidate(segment_length=11.0)
+
+    assert report.read_bytes() == original
 
 
 def test_sincsq_tail_bound_dominates_exact_tail():
