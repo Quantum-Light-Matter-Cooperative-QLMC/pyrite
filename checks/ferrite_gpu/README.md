@@ -325,3 +325,20 @@ errors of `7.28e-12` in FP64 and `8.77e-8` in FP32 recurrence.
 Retain direct evaluation for production FP32. The dense FP64 result
 supports considering a recurrence only for a separately qualified
 dense FP64 workload.
+
+## Opt-in coherent scoring
+
+Set `PYRITE_CXR_FUSED_COHERENT_FP64=1` in the scoring process to select
+field fusion for the batched FP64 coherent route on NVIDIA CUDA. Use
+`PYRITE_MC_BACKEND=cuda` and `PYRITE_FP64=1` to select that backend
+and precision explicitly. The default is the eager FP64 flat reducer.
+The setting only affects the flat field term. Each reflection/orientation
+is reduced independently before the existing decoherence blend.
+
+The current `score-case` replay exercises the actual runtime switch.
+It runs the original 128-history one-reflection replay and a 512-history
+replay with (0, 0, 2) and (0, 0, 4) at 512 and 2,048 nodes. Both use
+resident tracks and tracks staged from the host. The diagnostic requires
+the expected number of reflection rows to reach each scored arm. A
+separate complex-field check exercises strided and empty inputs, a ragged
+energy tile, and cancellation across segment batches.

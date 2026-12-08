@@ -4,6 +4,7 @@ import json
 import resource
 from functools import cache
 from itertools import cycle, permutations
+from os import environ
 from pathlib import Path
 from time import perf_counter
 from unittest.mock import patch
@@ -18,8 +19,9 @@ from pyrite.energy_grid.convergence import segment_fingerprint
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner.case_tables import case_table_markers
 from pyrite.montecarlo.runner.emission_adapters import EmissionBatch, select_emission
-from pyrite.montecarlo.spectrum.cxr import _batched_finalize
+from pyrite.montecarlo.spectrum.cxr import _batched_finalize, _coherent_fields_cuda
 from pyrite.montecarlo.spectrum.cxr._formation import formation_profile
+from pyrite.montecarlo.spectrum.cxr._policy import FUSED_COHERENT_FP64_ENV
 
 SEED = 1750
 HISTORIES = 128
@@ -31,10 +33,9 @@ WORKGROUP = 128
 
 
 @cache
-def kernel(name):
+def formation_kernel():
     source = Path(__file__).with_name("formation_control.cu").read_text()
-    options = ("-DWINDOWED=0", "--fmad=false") if name == "coherent_fields" else ("-DWINDOWED=0",)
-    return cp.RawKernel(source, name, options=options)
+    return cp.RawKernel(source, "formation_columns", options=("-DWINDOWED=0",))
 
 
 def fused_profile(*columns, sinc_cutoff, xp):
@@ -53,33 +54,8 @@ def fused_profile(*columns, sinc_cutoff, xp):
             raise ValueError("formation grid exceeds the pilot's index range")
         args = tuple(cp.ascontiguousarray(col) for col in columns)
         blocks = ((out.size + WORKGROUP - 1) // WORKGROUP,)
-        kernel("formation_columns")(
-            blocks, (WORKGROUP,), (*args, out, np.uint32(bins), np.uint32(rows))
-        )
+        formation_kernel()(blocks, (WORKGROUP,), (*args, out, np.uint32(bins), np.uint32(rows)))
     return out
-
-
-def fused_fields(row, energy, delta_omega, _chunk, cdtype):
-    """Return the full unwindowed fields for one batched FP64 reflection."""
-    columns = (*row[:9], *row[10:14])
-    if np.dtype(cdtype) != np.complex128:
-        raise ValueError("expected complex128 fields")
-    bins, rows = energy.size, columns[0].size
-    inputs = (energy, delta_omega, *columns)
-    if any(col.ndim != 1 or col.dtype != np.float64 for col in inputs):
-        raise ValueError("expected FP64 columns")
-    if delta_omega.size != bins or any(col.size != rows for col in columns):
-        raise ValueError("inconsistent field columns")
-    if not bins or not rows:
-        return cp.zeros(bins, dtype=cdtype), cp.zeros(bins, dtype=cdtype)
-    sigma, pi = (cp.empty(bins, dtype=cdtype) for _ in range(2))
-    warps = WORKGROUP // 32
-    kernel("coherent_fields")(
-        ((bins + warps - 1) // warps,),
-        (WORKGROUP,),
-        (*map(cp.ascontiguousarray, inputs), sigma, pi, np.uint32(bins), np.uint32(rows)),
-    )
-    return sigma, pi
 
 
 def check_fields():
@@ -98,7 +74,9 @@ def check_fields():
     for row in (columns, columns[:, ::2], columns[:, :0]):
         args = (row, energy, delta_omega, 19, np.complex128)
         reference = _batched_finalize._eager_coherent_fields(*args)
-        for actual, expected in zip(fused_fields(*args), reference, strict=True):
+        for actual, expected in zip(
+            _coherent_fields_cuda.reduce_fields(*args), reference, strict=True
+        ):
             np.testing.assert_allclose(
                 cp.asnumpy(actual), cp.asnumpy(expected), atol=5e-13, rtol=5e-13
             )
@@ -109,18 +87,20 @@ def check_fields():
     cancel[3, 32] = np.pi
     cancel[4:8, [0, 32]] = cp.asarray([[1.0], [2.0], [-3.0], [4.0]])
     cancel[11] = 2.0
-    for actual in fused_fields(cancel, energy, delta_omega, 19, np.complex128):
+    for actual in _coherent_fields_cuda.reduce_fields(
+        cancel, energy, delta_omega, 19, np.complex128
+    ):
         np.testing.assert_allclose(cp.asnumpy(actual), 0.0, atol=1e-15, rtol=0.0)
 
 
-def case_for_transport():
+def case_for_transport(histories, reflections):
     scene = pr.Scene(
         pr.Beam(100.0, transverse=pr.beams.PointSpot(), longitudinal=pr.beams.PointBunch()),
         pr.geometry.Slab("hopg", thickness_ang=1e5, tilt_deg=30.0, width=None, height=None),
         pr.Detector(observation_angle_deg=119.0),
     )
     numerics = pr.Numerics(
-        sampling=FixedSampling(HISTORIES, HISTORIES),
+        sampling=FixedSampling(histories, histories),
         seed=SEED,
         energy_bins=pr.detectors.EnergyBins(
             cxr=np.linspace(1000.0, 2800.0, GRID_SIZES[0]),
@@ -132,7 +112,7 @@ def case_for_transport():
     case.pop("reflection_selection", None)
     # Keep the physical bunch below the sampled population so the coherent
     # distinct-pair estimator does not amplify noise into negative power.
-    case.update(hkl_list=((0, 0, 2),), sinc_cutoff=None, bunch_charge_pc=BUNCH_CHARGE_PC)
+    case.update(hkl_list=reflections, sinc_cutoff=None, bunch_charge_pc=BUNCH_CHARGE_PC)
     return case
 
 
@@ -143,7 +123,13 @@ def timed(call):
     return value, (perf_counter() - start) * 1000
 
 
-def diagnostics(call, reducer, profile):
+def diagnostics(call, enabled, profile):
+    module, attribute = (
+        (_coherent_fields_cuda, "reduce_fields")
+        if enabled
+        else (_batched_finalize, "_eager_coherent_fields")
+    )
+    reducer = getattr(module, attribute)
     events, shapes = [], []
 
     def measured(row, energy, *args):
@@ -159,7 +145,8 @@ def diagnostics(call, reducer, profile):
     pool.free_all_blocks()
     before = pool.total_bytes()
     with (
-        patch.object(_batched_finalize, "_eager_coherent_fields", measured),
+        patch.dict(environ, {FUSED_COHERENT_FP64_ENV: str(int(enabled))}),
+        patch.object(module, attribute, measured),
         patch.object(_batched_finalize, "formation_profile", profile),
     ):
         output, wall = timed(call)
@@ -175,20 +162,19 @@ def diagnostics(call, reducer, profile):
     }, output
 
 
-def compare(call):
-    eager = _batched_finalize._eager_coherent_fields
+def compare(call, expected_reflections):
     controls = {
-        "expressions": (eager, formation_profile),
-        "formation_only": (eager, fused_profile),
-        "fused_fields": (fused_fields, formation_profile),
+        "expressions": (False, formation_profile),
+        "formation_only": (False, fused_profile),
+        "fused_fields": (True, formation_profile),
     }
     times = {name: [] for name in controls}
     outputs = {}
     for index, order in zip(range(WARMUPS + PAIRS), cycle(permutations(controls)), strict=False):
         for name in order:
-            reducer, profile = controls[name]
+            enabled, profile = controls[name]
             with (
-                patch.object(_batched_finalize, "_eager_coherent_fields", reducer),
+                patch.dict(environ, {FUSED_COHERENT_FP64_ENV: str(int(enabled))}),
                 patch.object(_batched_finalize, "formation_profile", profile),
             ):
                 outputs[name], elapsed = timed(call)
@@ -200,21 +186,18 @@ def compare(call):
     reference = outputs["expressions"]
     peak = float(np.max(reference))
     errors, profiles = {}, {}
-    for name, (reducer, profile) in controls.items():
+    for name, (enabled, profile) in controls.items():
         np.testing.assert_allclose(outputs[name], reference, rtol=0.0, atol=1e-9 * peak)
         errors[name] = float(np.max(np.abs(outputs[name] - reference)) / peak)
-        profiles[name], diagnostic_output = diagnostics(call, reducer, profile)
+        profiles[name], diagnostic_output = diagnostics(call, enabled, profile)
+        if profiles[name]["field_calls"] != expected_reflections:
+            raise AssertionError(f"{name}: expected {expected_reflections} reflection rows")
         np.testing.assert_array_equal(diagnostic_output, outputs[name])
     return {"score_ms": times, "fields": profiles, "peak_relative_error": errors}
 
 
-def main():
-    from pyrite._backend import REAL, xp
-
-    if xp is not cp or np.dtype(REAL) != np.float64:
-        raise RuntimeError("set PYRITE_MC_BACKEND=cuda and PYRITE_FP64=1")
-    check_fields()
-    case = case_for_transport()
+def replay(histories, reflections, grid_sizes, max_energy):
+    case = case_for_transport(histories, reflections)
     markers = case_table_markers(case)
     transport, transport_ms = timed(
         lambda: runner._transport_case(case, transport_core="per-electron")
@@ -227,7 +210,8 @@ def main():
         json.dumps(
             {
                 "seed": SEED,
-                "histories": HISTORIES,
+                "histories": histories,
+                "reflections": reflections,
                 "bunch_charge_pc": BUNCH_CHARGE_PC,
                 "cupy": cp.__version__,
                 "cuda_runtime": cp.cuda.runtime.runtimeGetVersion(),
@@ -241,8 +225,8 @@ def main():
         ),
         flush=True,
     )
-    for bins in GRID_SIZES:
-        energy = np.linspace(1000.0, 2800.0, bins)
+    for bins in grid_sizes:
+        energy = np.linspace(1000.0, max_energy, bins)
 
         def score(segments, energy=energy):
             batch = EmissionBatch(
@@ -260,9 +244,11 @@ def main():
 
         for boundary in ("resident", "host"):
             if boundary == "resident":
-                result = compare(lambda: score(resident))
+                result = compare(lambda: score(resident), len(reflections))
             else:
-                result = compare(lambda: score(runner._segments_on_device(tracks)))
+                result = compare(
+                    lambda: score(runner._segments_on_device(tracks)), len(reflections)
+                )
             print(
                 json.dumps(
                     {
@@ -275,6 +261,16 @@ def main():
                 flush=True,
             )
     assert segment_fingerprint(tracks) == fingerprint
+
+
+def main():
+    from pyrite._backend import REAL, xp
+
+    if xp is not cp or cp.cuda.runtime.is_hip or np.dtype(REAL) != np.float64:
+        raise RuntimeError("set PYRITE_MC_BACKEND=cuda and PYRITE_FP64=1")
+    check_fields()
+    replay(HISTORIES, ((0, 0, 2),), GRID_SIZES, 2800.0)
+    replay(512, ((0, 0, 2), (0, 0, 4)), (512, 2048), 5400.0)
 
 
 if __name__ == "__main__":

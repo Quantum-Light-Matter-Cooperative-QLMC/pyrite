@@ -1,8 +1,4 @@
-"""Coherent finalisation for the batched CXR line route.
-
-Moved verbatim out of :mod:`._batched` (re-exported there) to keep module
-sizes within the line budget.
-"""
+"""Coherent finalisation for the batched CXR line route."""
 
 import numpy as np
 
@@ -160,6 +156,9 @@ def _batched_coherent_finalize(
             )
         _nsys_pop()
     elif coherent:
+        reduce_fields = _eager_coherent_fields
+        if _policy._fused_coherent_fp64_enabled(xp, cdtype):
+            from ._coherent_fields_cuda import reduce_fields
         # -- 7c. per-(reflection, orientation) coherent reduction ----------
         # Sum the phased complex field over ALL of ONE row's segments, square
         # it, and add |F_s|^2 + |F_p|^2 weighted by that row's mosaic weight.
@@ -236,7 +235,7 @@ def _batched_coherent_finalize(
                     )
                     spec[:] += _decoherence_blend(st, F_row, grouped_total, out_flat, keep) * wm_i
                 continue
-            f_s, f_p = _eager_coherent_fields(row, E_flat, dom_flat, chunk, cdtype)
+            f_s, f_p = reduce_fields(row, E_flat, dom_flat, chunk, cdtype)
             flat_total = xp.abs(f_s) ** 2 + xp.abs(f_p) ** 2
             if decoherence_active:
                 grouped_total = _coherent_electron_grouped_row(
