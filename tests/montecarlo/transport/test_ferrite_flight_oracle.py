@@ -683,8 +683,8 @@ def test_native_copy_producer_preserves_cascade_lineage(native_flight, monkeypat
     assert isbuiltin(run_batch) and run_batch.__module__ == native_flight.__module__
     ranges = []
 
-    def record(ranges_and_capacity, *args):
-        outputs = run_batch(ranges_and_capacity, *args)
+    def record(ranges_and_capacity, *args, **kwargs):
+        outputs = run_batch(ranges_and_capacity, *args, **kwargs)
         ranges.append((ranges_and_capacity, outputs[1][0].copy()))
         return outputs
 

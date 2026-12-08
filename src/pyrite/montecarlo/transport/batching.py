@@ -686,9 +686,10 @@ def _join_owned_host_columns(batches):
     if len(batches) == 1:
         return batches[0]
     size = sum(column.nbytes for batch in batches for column in batch)
-    admit_host_allocation(size, "join Ferrite owned transport columns")
-    with reserve_or_raise("join Ferrite owned transport columns"):
-        return tuple(np.concatenate(columns) for columns in zip(*batches, strict=True))
+    phase = "join Ferrite owned transport columns"
+    admit_host_allocation(size, phase)
+    with reserve_or_raise(phase), host_array_claims(size, phase) as track:
+        return tuple(track(np.concatenate(columns)) for columns in zip(*batches, strict=True))
 
 
 def _check_continuation_support(xp):
@@ -1066,6 +1067,9 @@ def _accounted_thread_core(
         or not radiative_args
     ):
         raise ReservationInvariantError("thread transport requires the accounted native core")
+    if getattr(core, "_ferrite_owned_columns", False) is True:
+        # The owned binding charges its native scratch and its retained columns.
+        return core
     _, geometry, _, mott, _ = core_args
     mott_has_table, rad_Z = mott[0], radiative_args[4]
     fixed = 8 * (geometry[0] + mott_has_table.shape[1] + 2 * rad_Z.shape[1])

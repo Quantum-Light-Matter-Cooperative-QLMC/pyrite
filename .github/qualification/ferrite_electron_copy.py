@@ -74,7 +74,9 @@ def _settings(tuning, arm):
     )
     native_flags = {key: "0" for key in os.environ if key.startswith("PYRITE_FERRITE_")}
     native_flags["PYRITE_FERRITE_TRANSPORT"] = str(int(arm != "numba"))
-    native_flags["PYRITE_FERRITE_TRANSPORT_OWNED"] = str(int(arm == "owned"))
+    native_flags["PYRITE_FERRITE_TRANSPORT_OWNED"] = {"owned": "1", "accounted": "accounted"}.get(
+        arm, "0"
+    )
     return (
         patch.object(
             case_driver, "tuned_transport_kwargs", lambda: {"per_electron_config": settings}
@@ -252,9 +254,10 @@ def measure(case, tuning, repeats, arms):
         reference[name], starts[name] = _sample(case, tuning, name)
     errors = _parity(reference["numba"], reference["ferrite"]) if "numba" in arms else {}
     hashes = {name: _fingerprints(out) for name, out in reference.items()}
-    if "owned" in arms and "ferrite" in arms:
-        assert reference["owned"]["n_segments"] == reference["ferrite"]["n_segments"]
-        assert hashes["owned"] == hashes["ferrite"]
+    for candidate in ("owned", "accounted"):
+        if candidate in arms and "ferrite" in arms:
+            assert reference[candidate]["n_segments"] == reference["ferrite"]["n_segments"]
+            assert hashes[candidate] == hashes["ferrite"]
     rng = random.Random(1858)
     warm = {name: [] for name in starts}
     for _ in range(repeats):
@@ -272,7 +275,9 @@ def main():
     parser.add_argument("case", choices=("silicon", "layered"))
     parser.add_argument("output", type=Path)
     parser.add_argument("--repeats", type=int, default=5)
-    parser.add_argument("--mode", choices=("whole", "attribution", "owned"), default="whole")
+    parser.add_argument(
+        "--mode", choices=("whole", "attribution", "owned", "accounted"), default="whole"
+    )
     parser.add_argument("--tuning", action="append", choices=_TUNING)
     parser.add_argument("--isolated-arm", choices=("ferrite", "owned"))
     args = parser.parse_args()
@@ -281,6 +286,8 @@ def main():
     arms = ("numba", "ferrite")
     if args.mode == "owned":
         arms = (args.isolated_arm,) if args.isolated_arm else (*arms, "owned")
+    if args.mode == "accounted":
+        arms = (*arms, "accounted")
     assert BACKEND.name == "cpu" and REAL == np.float64, (BACKEND.name, REAL)
     case = _case(args.case)
     report = {

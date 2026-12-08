@@ -8,7 +8,7 @@ from ..._native_cpu import load_native_cpu
 from ..._util.env import env_value
 from ..realization import _FERRITE_COPY_CORE, required_transport_implementation
 from . import _jit_cutoff_bound as cutoff_bound
-from ._host_array_claims import active_transport_reservation
+from ._host_array_claims import active_transport_reservation, host_array_claims
 from ._host_reservations import ReservationInvariantError
 
 
@@ -37,16 +37,25 @@ def selected_core(t):
                 "transport with electron SBETHE shell stopping and coupled BremsLib"
             )
         return None
-    native = load_native_cpu(force=True)
+    return _bind_core(load_native_cpu(force=True), t.sec_on)
+
+
+def _bind_core(native, secondaries):
     launch = getattr(native, "transport_electron_batch", None)
     if not callable(launch):
         raise RuntimeError("Ferrite transport requires a wheel with transport_electron_batch.")
-    if env_value("PYRITE_FERRITE_TRANSPORT_OWNED") == "1":
+    owned = env_value("PYRITE_FERRITE_TRANSPORT_OWNED")
+    if owned == "accounted":
+        layout = getattr(native, "electron_scratch_row_bytes", None)
+        if not callable(layout):
+            raise RuntimeError("Accounted Ferrite columns require a wheel with native row layout.")
+        return _make_core(launch, owned_secondaries=secondaries, owned_row_bytes=layout())
+    if owned == "1":
         if active_transport_reservation() is not None:
             raise ReservationInvariantError(
                 "Ferrite owned-column qualification requires an unreserved CPU caller"
             )
-        return _make_core(launch, owned_secondaries=t.sec_on)
+        return _make_core(launch, owned_secondaries=secondaries)
     return _make_core(launch)
 
 
@@ -133,7 +142,7 @@ def _native_array_bytes(args):
     return sum(array.nbytes for array in args if isinstance(array, np.ndarray))
 
 
-def _copy_launch_bytes(run, materials, mott, shell, radiative):
+def _copy_launch_bytes(run, materials, mott, shell, radiative, *, bytes_per_slot=512):
     _, count, capacity, _ = run
     table_bytes = sum(
         _native_array_bytes(args) for args in (materials[-3:], mott[6:], shell[2:], radiative[2:])
@@ -141,7 +150,7 @@ def _copy_launch_bytes(run, materials, mott, shell, radiative):
     # Copied data, layer/member descriptors and one lane of interpolation scratch.
     # Staging includes native rows plus the corresponding compatibility columns.
     model_overhead = 2048 * (mott[5].size + radiative[4].size + radiative[2].size)
-    return 2 * table_bytes + model_overhead + count * (512 + 512 * capacity)
+    return 2 * table_bytes + model_overhead + count * (512 + bytes_per_slot * capacity)
 
 
 def _apply(native_rows, native_state, destination, state, status, straggling, indices):
@@ -171,8 +180,23 @@ def _apply_state(native_state, state, status, straggling, indices):
 
 
 def _return_columns(native_rows, native_state, _destination, state, status, straggling, indices):
-    _apply_state(native_state, state, status, straggling, indices)
-    return native_rows[1:]
+    try:
+        _apply_state(native_state, state, status, straggling, indices)
+        return native_rows[1:]
+    finally:
+        native_rows = native_state = None
+
+
+def _allocate_columns(rows, secondaries):
+    from .batching import _scratch_columns, _scratch_row_bytes
+
+    size = rows * _scratch_row_bytes(True, True, True, secondaries)
+    with host_array_claims(size, "Ferrite retained transport columns") as track:
+        # The native binding borrows fully initialized, owning NumPy arrays.
+        def allocate(shape, dtype):
+            return track(np.zeros(shape, dtype=dtype))
+
+        return _scratch_columns(np, rows, 1, True, True, True, secondaries, allocate)
 
 
 class _OwnedColumnsLaunch:
@@ -187,8 +211,9 @@ class _OwnedColumnsLaunch:
         return self._launch(*args)
 
 
-def _make_core(native, *, owned_secondaries=None):
+def _make_core(native, *, owned_secondaries=None, owned_row_bytes=None):
     deliver = _apply if owned_secondaries is None else _return_columns
+    allocation = {} if owned_row_bytes is None else {"allocate_output": _allocate_columns}
 
     def launch(
         run,
@@ -207,14 +232,21 @@ def _make_core(native, *, owned_secondaries=None):
         secondaries = segments[14].shape[0] != 0 if owned_secondaries is None else owned_secondaries
         limits = (control[0], control[4], secondaries, straggling[0])
         reservation = active_transport_reservation()
-        claim = (
-            nullcontext()
-            if reservation is None
-            else reservation.temporary(
+        if reservation is None:
+            claim = nullcontext()
+        elif owned_row_bytes is not None:
+            scratch_run = (start, count, min(capacity, int(control[0])), keys)
+            claim = reservation.temporary(
+                _copy_launch_bytes(
+                    scratch_run, materials, mott, shell, radiative, bytes_per_slot=owned_row_bytes
+                ),
+                "Ferrite owned launch scratch",
+            )
+        else:
+            claim = reservation.temporary(
                 _copy_launch_bytes(run, materials, mott, shell, radiative),
                 "Ferrite compatibility launch copies",
             )
-        )
         with claim:
             layers, mu = _layers(geometry, materials, mott, shell, radiative)
             bound = _bounds(materials, state[-1], radiative, straggling[0])
@@ -230,6 +262,7 @@ def _make_core(native, *, owned_secondaries=None):
                     mu,
                     (radiative[1], radiative[-1]),
                     bound,
+                    **allocation,
                 ),
                 segments,
                 state,
