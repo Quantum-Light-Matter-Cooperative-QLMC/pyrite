@@ -109,6 +109,7 @@ def test_layered_cxr_rayon_preserves_spectra_selection_and_audit(native, monkeyp
 
     monkeypatch.setattr(_batched, "_batched_tables", capture_tables)
     monkeypatch.setattr(native, "line_gather_parallel", observe_gather)
+    monkeypatch.setattr(_pair_mask, "BRACKET_SURVIVORS", False)
     monkeypatch.setenv("PYRITE_FERRITE_CXR_MASK", str(int(packed)))
     monkeypatch.delenv("PYRITE_FERRITE_CXR_SPANS", raising=False)
     monkeypatch.delenv("PYRITE_FERRITE_CXR", raising=False)
@@ -174,11 +175,16 @@ def test_survivor_bracketing_preserves_order_and_dense_fallback(native, monkeypa
         monkeypatch.setenv(f"PYRITE_FERRITE_CXR{suffix}", "1")
     for suffix in ("_SPANS", "_BUCKETS", "_FUSED_KINEMATICS"):
         monkeypatch.delenv(f"PYRITE_FERRITE_CXR{suffix}", raising=False)
-    baseline = score()
-    assert bracket_queries == [20]
-    monkeypatch.setattr(_pair_mask, "BRACKET_SURVIVORS", True)
+    with monkeypatch.context() as old_route:
+        old_route.setattr(_pair_mask, "BRACKET_SURVIVORS", False)
+        baseline = score()
+        assert bracket_queries == [20]
     assert score() == baseline
     assert bracket_queries == queries
+
+    monkeypatch.delenv("PYRITE_FERRITE_CXR_RAYON")
+    assert score()[0] == baseline[0]
+    assert bracket_queries == [20]
 
 
 @pytest.mark.parametrize("binding", ["line_bracket", "line_bracket_spans", "line_bracket_bucketed"])

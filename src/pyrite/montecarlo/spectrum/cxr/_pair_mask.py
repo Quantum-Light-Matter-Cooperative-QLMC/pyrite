@@ -12,8 +12,8 @@ from ._cpu_reduce import numpy_backend
 
 # Job 17692 found gains through 60% occupancy and a crossover near 65% (#1716).
 MAX_KEEP_FRACTION: float | None = 0.60
-# Qualification switch for #1856. The shipped scorer brackets before admission.
-BRACKET_SURVIVORS = False
+# The qualification probe can replay bracketing before admission (#1856).
+BRACKET_SURVIVORS = True
 
 
 @dataclass

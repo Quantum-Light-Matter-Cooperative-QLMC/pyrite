@@ -50,6 +50,7 @@ from ._kernels import (
 from ._line_amplitude import _cxr_amp_sq_total_core
 from ._line_interp import (
     _ferrite_brackets,
+    _ferrite_cxr_rayon,
     _gather_line_tables,
     _line_bracket,
     _line_kinematics,
@@ -505,6 +506,7 @@ def _batched_block(st, bt, sb, *, pack_incoherent=False):
         and native_bracket is not None
         and pack_incoherent
         and _pair_mask.MAX_KEEP_FRACTION is not None
+        and _ferrite_cxr_rayon()
         and _pair_mask.eligible(st, bt, native)
     )
     if early_mask:

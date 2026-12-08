@@ -112,6 +112,10 @@ def _line_table_bracket(E_res, E_tab_g, native_bracket):
     return idx, frac, log_frac, below, above
 
 
+def _ferrite_cxr_rayon():
+    return REAL == np.float64 and env_value("PYRITE_FERRITE_CXR_RAYON") == "1"
+
+
 def _gather_line_tables(native, bracket, table_rows, *tables):
     if native is None:
         return _interp_gather_cxr_tables(*bracket, *tables, table_rows)
@@ -122,7 +126,7 @@ def _gather_line_tables(native, bracket, table_rows, *tables):
         bracket = tuple(a.reshape(-1) for a in bracket)
         table_rows = table_rows.reshape(-1)
     args = tuple(np.ascontiguousarray(array) for array in (*bracket, *tables, table_rows))
-    if REAL == np.float64 and env_value("PYRITE_FERRITE_CXR_RAYON") == "1":
+    if _ferrite_cxr_rayon():
         from numba import get_num_threads
 
         gather = getattr(native, "line_gather_parallel", None)
