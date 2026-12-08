@@ -1,0 +1,8 @@
+[package]
+name = "ferrite-gpu-pilot"
+version = "0.1.0"
+edition = "2024"
+publish = false
+
+[dependencies]
+cubecl = { version = "=0.10.0", default-features = false, features = ["std", "cuda"] }
