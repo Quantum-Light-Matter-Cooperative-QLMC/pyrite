@@ -26,6 +26,7 @@ cxr-fiber-line-grid
 node-support-window-tail
 bremslib-angular-model
 bremslib-coupled-expected-spectrum
+bremslib-path-control-variate
 bremslib-radiative-event-spectrum
 bremslib-radiative-partition
 radiative-moment-interpolation
