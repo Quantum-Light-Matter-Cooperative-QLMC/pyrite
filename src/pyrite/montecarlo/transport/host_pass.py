@@ -235,6 +235,8 @@ def run_transport_pass(p: TransportInputs):
     launch = None if p._secondary is None else p._secondary.launch
     c = _validated_controls(p, launch, electron_start)
     if c.transport_core == "lockstep":
+        if p._entry_design is not None:
+            raise ValueError("beam-entry designs require per-electron or CUDA transport")
         return replay_fixed_buffers(p, launch, electron_start, c, _run_validated_pass)
     return _run_validated_pass(p, launch, electron_start, c)
 
@@ -490,10 +492,18 @@ def _sample_entry(p, c, stack, launch, electron_start):
         E0_keV=p.E0_keV,
         energy_spread_frac=p.energy_spread_frac,
         bunch_front_tilt=bunch_front_tilt,
+        entry_design=p._entry_design,
     )
     beam_dir = normalized_beam_dir(p.beam_dir)
     dirs = primary_directions(beam_dir, transverse_slopes, p.Ne)
-    E_keV = initial_energies_keV(p.E0_keV, p.Ne, p.seed, p.energy_spread_frac, start=electron_start)
+    E_keV = initial_energies_keV(
+        p.E0_keV,
+        p.Ne,
+        p.seed,
+        p.energy_spread_frac,
+        start=electron_start,
+        entry_design=p._entry_design,
+    )
     gdf_t0 = None
     if p.gdf_source is not None:
         pos, dirs, E_keV, gdf_t0 = _gdf_entry(p)

@@ -74,6 +74,7 @@ constraint. Scripts with no PyRITE import are outside the rule.
 |---|---|
 | `_fourier_probe.py` | CUDA device access and JSON formatting shared by the Fourier probes. Import only. |
 | `code_duplication.py` | Duplicated function bodies across tracked Python files (#1467): AST comparison after normalizing names, docstrings, parameters and locals, ranked by redundant AST nodes; `--min-nodes`, `--include-tests`, `--include-marimo`. Pair with pylint `symilar` for copied blocks inside functions. Code-health report only, no physics verdict. |
+| `beam_entry_rqmc_1898.py` | Fixed-budget additive Si pilot with a shared four-family reflection set (#1898). Use `--production-reflections` to measure the automatic selector separately. Saves independent spectra, source provenance, populations and timings, with an optional paired-continuation diagnostic. Use `--summarize` to aggregate saved replicates. |
 | `native_cpu_audit.py`, `native_cpu_audit/` | Bounded CPU route inventory, repeated complete-case/scorer/queue/MCWF profiles and thread-topology protocol (#1432). See the directory README for budgets, evidence and coverage gaps. No physics verdict. |
 | `cxr_mask_1716.py`, `cxr_mask_1716.sbatch` | Dense and early-pair-masked CPU CXR comparison on pinned Cu, layered MoS₂/Si and high-occupancy control inputs (#1716). [Feasibility](native_cpu_audit/results/job-17683/report.md) and [production qualification](native_cpu_audit/results/job-17692/report.md). |
 | `cxr_prep_1690.py`, `cxr_prep_1690.sbatch` | Batched CPU CXR preparation timing and reuse census for the fixed Cu and layered MoS₂/Si cases (#1690). [Results](native_cpu_audit/results/job-17619/report.md). |
@@ -590,6 +591,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `absorption_pruning_production_1568.py` | Remote GPU for thick targets; one joined transport, warm paired spectra, two streamed transports | Pinned catalog/tables | Measurement record (no gate) |
 | `absorption_pruning_budget_1570.py` | Remote GPU for thick targets; one transport, analog plus three scores per threshold | Pinned catalog/tables | Measurement record (no gate) |
 | `cxr_absorption_rejection_1569.py` | Remote GPU for thick targets; one transport, warm paired and stage-timed scores, one census pass | Pinned catalog/tables | Measurement record (no gate) |
+| `beam_entry_rqmc_1898.py` | CPU smoke; larger ensembles and GPU comparisons remote | Catalog with Si transport and scoring tables; independent IID reference spectra | Measurement record (no gate) |
 | `fp64_launch_geometry_1575.py` | Remote GPU; one transport plus about 100 warm arms of paired scores | Pinned catalog/tables | Measurement record (no gate) |
 | `continuum_device_memory_1577.py` | Remote GPU; one frozen transport plus workload-dependent scoring | Pinned catalog and frozen BremsLib trajectory | Engineering measurement and numerical comparison |
 | `gpu_phases_1623.py` | Remote CUDA GPU; one transport plus tens of warm scores per process | Pinned catalog/tables | Measurement record (no gate) |
