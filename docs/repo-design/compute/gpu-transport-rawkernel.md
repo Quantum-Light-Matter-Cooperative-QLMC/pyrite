@@ -23,7 +23,33 @@ The device navigator searches the same two plane families and visits candidates 
 
 Vacuum scratch adds 64 bytes per material slot for the two endpoints, energy and clock. Each re-entry follows one recorded material fragment, so its capacity fits within the material row capacity. Full-history capacity replay discards both sets of rows from the rejected launch. Continuation retains each round's vacuum rows on the host and carries the two surface-event counters between launches. It joins the rows in electron and traversal order. Material rows can stay device-resident through streamed scoring.
 
-Offline NVRTC compilation for `sm_120` gave the same register counts as the flat baseline `2d3ecb91826e` across 24 midpoint variants. The matrix crossed SR, Mott and ELSEPA, FP64 and mixed precision, full-history and continuation, and infinite and finite footprints. Flat variants used 103–122 registers per thread and their grooved counterparts used 124–186. These counts describe the compiled kernels. Runtime occupancy and time per material row require a device profile.
+Offline NVRTC compilation for `sm_120` matched the flat baseline register
+counts on both `2d3ecb91826e` and the rebased `1149962c74fc` across
+24 midpoint variants. The matrix crossed SR, Mott and ELSEPA, FP64 and mixed
+precision, full-history and continuation, and infinite and finite footprints.
+
+**RTX 5080 measurement.** Slurm job 21980 used candidate `76e9aea6cfd6` and
+flat baseline `1149962c74fc`, driver 610.47 and CuPy 14.2.0. The test used
+4,096 histories per run, 30 keV silicon, a 5 µm slab tilted at 45°, a
+0.2 µm groove period, ELSEPA scattering, midpoint stopping and uncoupled
+radiation. The exact CUDA kernel ran continuation at 32 threads per block.
+Each arm warmed up once, then ran seeds 973–975 with alternating arm order.
+Wall timings include transport and host output assembly. The CUDA event
+timings sum transport launches and divide by emitted material rows.
+
+| CUDA precision | Flat kernel ns/row | Grooved kernel ns/row | Grooved CUDA wall ms | Grooved CPU lockstep wall ms | Grooved CPU per-electron wall ms |
+|---|---:|---:|---:|---:|---:|
+| FP64 | 8.31 [7.92–8.62] | 13.85 [11.76–14.01] | 161 [114–162] | 684 [676–688] | 1507 [1234–1594] |
+| Mixed | 7.30 [6.62–7.51] | 10.61 [10.31–13.03] | 110 [71–157] | 675 [669–683] | 1495 [1208–1542] |
+
+Values are medians with min–max across the three seeds. Against the grooved
+lockstep core, median paired speedups were 4.27× in FP64 and 6.21× in mixed
+precision. Against the grooved per-electron core they were 9.81× and 10.99×.
+For both precisions the flat output digests matched the baseline on all three
+seeds. The CUDA occupancy API reported 33.3% theoretical occupancy for the
+flat kernel at 32 threads per block and 25.0% for the grooved kernel. Register
+counts were 122 flat and 142 grooved in FP64, and 120 flat and 139 grooved in
+mixed precision.
 
 ## The ordering problem, and the RNG
 
