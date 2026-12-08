@@ -301,6 +301,7 @@ def test_generated_script_stops_in_preflight_before_any_transport(monkeypatch, t
     fake_pixi.write_text(
         "#!/bin/sh\n"
         'if [ "$1" = install ]; then exit 0; fi\n'
+        'case "$*" in *"pyrite._device_launch"*) exit 0 ;; esac\n'
         'case "$*" in *"tables verify"*) echo "missing: elsepa Z=6"; exit 1 ;; esac\n'
         f'echo transport >> "{ran.as_posix()}"\n'
     )

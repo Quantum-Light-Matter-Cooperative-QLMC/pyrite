@@ -73,7 +73,7 @@ def test_chunked_script_hands_off_state_before_resubmitting(monkeypatch, tmp_pat
     fake_pixi.write_text(
         "#!/bin/sh\n"
         'if [ "$1" = install ]; then exit 0; fi\n'
-        'case "$*" in *"tables verify"*) exit 0 ;; esac\n'
+        'case "$*" in *"tables verify"*|*"pyrite._device_launch"*) exit 0 ;; esac\n'
         'case "$*" in\n'
         "  *hopg*) exit 75 ;;\n"  # stays unresolved: budget hit, not a failure
         "  *hbn*) exit 0 ;;\n"
@@ -128,7 +128,7 @@ def test_chunked_script_skips_failed_materials_and_terminates_without_resubmitti
     fake_pixi.write_text(
         "#!/bin/sh\n"
         'if [ "$1" = install ]; then exit 0; fi\n'
-        'case "$*" in *"tables verify"*) exit 0 ;; esac\n'
+        'case "$*" in *"tables verify"*|*"pyrite._device_launch"*) exit 0 ;; esac\n'
         'case "$*" in\n'
         "  *hbn*) exit 0 ;;\n"
         "esac\n"
@@ -176,7 +176,7 @@ def test_chunked_script_fails_closed_when_resubmission_fails(monkeypatch, tmp_pa
     fake_pixi.write_text(
         "#!/bin/sh\n"
         'if [ "$1" = install ]; then exit 0; fi\n'
-        'case "$*" in *"tables verify"*) exit 0 ;; esac\n'
+        'case "$*" in *"tables verify"*|*"pyrite._device_launch"*) exit 0 ;; esac\n'
         "exit 75\n"  # budget hit every slice: hopg stays unresolved
     )
     fake_pixi.chmod(0o755)
@@ -210,7 +210,7 @@ def test_chunked_script_honors_stop_sentinel_without_resubmitting(monkeypatch, t
     (jobdir / "STOP").write_text("")
     fake_pixi = tmp_path / "pixi"
     fake_pixi.write_text(
-        '#!/bin/sh\nif [ "$1" = install ]; then exit 0; fi\ncase "$*" in *"tables verify"*) exit 0 ;; esac\nexit 75\n'
+        '#!/bin/sh\nif [ "$1" = install ]; then exit 0; fi\ncase "$*" in *"tables verify"*|*"pyrite._device_launch"*) exit 0 ;; esac\nexit 75\n'
     )
     fake_pixi.chmod(0o755)
     bin_dir = tmp_path / "bin"
@@ -242,7 +242,7 @@ def test_chunked_script_marks_hard_failure_and_never_retries(monkeypatch, tmp_pa
     jobdir.mkdir(parents=True)
     fake_pixi = tmp_path / "pixi"
     fake_pixi.write_text(
-        '#!/bin/sh\nif [ "$1" = install ]; then exit 0; fi\ncase "$*" in *"tables verify"*) exit 0 ;; esac\nexit 7\n'
+        '#!/bin/sh\nif [ "$1" = install ]; then exit 0; fi\ncase "$*" in *"tables verify"*|*"pyrite._device_launch"*) exit 0 ;; esac\nexit 7\n'
     )
     fake_pixi.chmod(0o755)
     monkeypatch.setattr(config, "REMOTE_DIR", tmp_path.as_posix())
@@ -292,7 +292,7 @@ def test_chunked_prelimit_signal_resumes_only_143_with_checkpoint_progress(
     fake_pixi.write_text(
         "#!/bin/sh\n"
         'if [ "$1" = install ]; then exit 0; fi\n'
-        'case "$*" in *"tables verify"*) exit 0 ;; esac\n'
+        'case "$*" in *"tables verify"*|*"pyrite._device_launch"*) exit 0 ;; esac\n'
         + (
             f"printf '%s\\n' '{{\"cached_cases\":0,\"completed_new_cases\":1}}' > '{jobdir}/progress/hopg.json'\n"
             if progress
@@ -341,7 +341,7 @@ def test_chunked_no_progress_slices_stop_after_three(monkeypatch, tmp_path):
     (jobdir / "meta").write_text("slurm_job_id: 100\n")
     fake_pixi = tmp_path / "pixi"
     fake_pixi.write_text(
-        '#!/bin/sh\nif [ "$1" = install ]; then exit 0; fi\ncase "$*" in *"tables verify"*) exit 0 ;; esac\nexit 75\n'
+        '#!/bin/sh\nif [ "$1" = install ]; then exit 0; fi\ncase "$*" in *"tables verify"*|*"pyrite._device_launch"*) exit 0 ;; esac\nexit 75\n'
     )
     fake_pixi.chmod(0o755)
     bin_dir = tmp_path / "bin"
@@ -379,7 +379,7 @@ def test_slice_overrun_retires_only_material_and_continues_next_slice(monkeypatc
     fake_pixi = tmp_path / "pixi"
     fake_pixi.write_text(
         '#!/bin/sh\nif [ "$1" = install ]; then exit 0; fi\n'
-        'case "$*" in *"tables verify"*) exit 0 ;; esac\n'
+        'case "$*" in *"tables verify"*|*"pyrite._device_launch"*) exit 0 ;; esac\n'
         f'echo "$*" >> "{calls}"\n'
         'case "$*" in *hopg*) kill -USR1 "$(ps -o ppid= -p "$PPID")"; exit 143 ;; esac\n'
         "exit 0\n"

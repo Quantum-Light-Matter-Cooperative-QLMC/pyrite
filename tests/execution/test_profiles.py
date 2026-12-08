@@ -69,6 +69,16 @@ cases_per_task = 2
     assert executor.case_key({"key": "sha"}) == "sha"
 
 
+def test_slurm_profile_accepts_vendor_neutral_gpu():
+    profile = execution_profile_from_dict(
+        "gpu", {"backend": "slurm", "resources": {"gpu_count": 1}, "slurm": {"gres": "gpu:1"}}
+    )
+
+    assert profile.resources.gpu_count == 1
+    assert profile.resources.accelerator == "any"
+    assert profile.slurm.gres == "gpu:1"
+
+
 @pytest.mark.parametrize(
     "definition, error",
     [
@@ -77,7 +87,7 @@ cases_per_task = 2
         ({"backend": "slurm", "resources": {"mem_bytes": 40}}, "unknown"),
         ({"backend": "slurm", "resources": {"cpu_cores": True}}, "cpu_cores"),
         ({"backend": "slurm", "resources": {"memory_bytes": "3GB"}}, "memory_bytes"),
-        ({"backend": "slurm", "resources": {"gpu_count": 1}}, "GPU profiles"),
+        ({"backend": "slurm", "resources": {"gpu_count": 2}}, "at most one GPU"),
         ({"backend": "slurm", "resources": {"accelerator": "cuda"}}, "device-specific"),
         ({"backend": "local", "slurm": {"partition": "gpu"}}, "local profiles"),
         ({"backend": "local", "max_attempts": 2}, "local profiles"),
