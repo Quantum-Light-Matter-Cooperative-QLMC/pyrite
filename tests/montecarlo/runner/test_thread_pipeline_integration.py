@@ -275,8 +275,11 @@ def test_invalid_envelopes(task, scorer):
 
 
 def test_worker_dispatch_refuses_cold_and_disk_cached_overloads(tmp_path, monkeypatch):
-    from numba import njit
+    from numba import config, njit
     from numba.core.dispatcher import Dispatcher
+
+    if config.DISABLE_JIT:
+        pytest.skip("Numba dispatchers require JIT compilation")
 
     attributes = dict(vars(Dispatcher))
     monkeypatch.syspath_prepend(str(tmp_path))
