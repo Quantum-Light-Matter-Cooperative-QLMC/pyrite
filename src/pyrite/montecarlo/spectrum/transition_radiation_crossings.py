@@ -569,7 +569,7 @@ def _fused_kernel(xp) -> bool:
     if xp is np:
         from numba import config
 
-        return not getattr(config, "DISABLE_JIT", False)
+        return not vars(config)["DISABLE_JIT"]
     if getattr(xp, "__name__", "") != "cupy":
         return False
     return not getattr(xp.cuda.runtime, "is_hip", False)
