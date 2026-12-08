@@ -48,6 +48,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     # #610 capture-policy benchmark: engineering evidence, not a physics claim.
     "checks/pyrite_issue610_overlap_benchmark.py": (),
     "checks/density_propagate_benchmark.py": (),
+    "checks/transition_radiation_cpu_benchmark.py": (),  # #1881 CPU benchmark
     # #278 / #286 measurement diagnostics: they record grid error, accuracy vs electron
     # count and per-flush cost as study evidence, not as an independent physics claim.
     # Continuum benchmark diagnostics: engineering evidence, no physics verdict.
