@@ -227,3 +227,183 @@ byte-identical across the three arms on this host. The raw timings and
 digests cover all callers and cases in both passes; the benchmark checks
 cross-backend agreement at the existing tolerance and exact native width
 agreement on each run.
+
+## Narrow photon-bin follow-up (#1862)
+
+This follow-up reuses the [#1857 Si continuum fixture and timing method](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/blob/d7f9b5cf4/.github/qualification/ferrite_brem_tiles.md#reusable-worker-follow-up-1857).
+The 24-bin native spectrum previously had one 64-bin output tile in every
+row block. This prototype scores batches of individual bins or contiguous
+six-bin tiles with the existing scoped scheduler. Six bins yield exactly
+four tasks on the primary 24-bin grid. The smaller tiles partition output
+only, so each bin still visits rows and elements in their original order.
+Both experiments use the same table and row staging as the 64-bin route.
+Outputs wider than 64 bins use the existing 64-bin implementation. The
+weighted-band route and public defaults use their existing code paths.
+
+### Narrow-grid reproduction
+
+PyRITE base `5b597b255dbe792e88392aeb874bee68b0275773`, prototype
+`e595dd7a9`, Linux x86-64 7.0.0-44-generic, Intel Core i7-13620H,
+CPython 3.13.18, NumPy 2.5.5, Numba 0.68.1, Rust 1.93.1 and
+Maturin 1.16.0. The Pixi lock SHA-256 was
+`6e523a32226a2c2065ef8f9ecea188fa8fb9b4292c7d23278bd12ed6c34757da`.
+The installed release wheel SHA-256 was
+`d77e26eac8d761c8be606c6c61d860ca423f3285949635ba2d669be3e3096494`.
+
+Use the [same wheel setup](#reproduction), set `PYRITE_FP64=1`,
+`PYRITE_MATH=reproducible` and `PYRITE_FFT_THREADS=1`, and select the
+bundled catalog. Pin CPUs 0, 2, 8 and 10 for four physical cores and CPU 0
+for one core on this host. Use the same shape arguments with
+`--budget 1` on one core.
+
+```sh
+probe=.github/qualification/ferrite_brem_tiles.py
+flock /tmp/pyrite-local-pinned-timing.lock taskset -c 0,2,8,10 \
+  pixi run --locked python -u "$probe" --budget 4 --silicon-bins 24 --repeats 10
+flock /tmp/pyrite-local-pinned-timing.lock taskset -c 0,2,8,10 \
+  pixi run --locked python -u "$probe" --budget 4 --narrow-photon --repeats 20 \
+  --shape 1024 16 --shape 1024 24 --shape 1024 32 --shape 1024 48 --shape 1024 256
+```
+
+The matched continuum-only run sends 64 primaries at 300 keV through
+200 µm of Si at 5° with seed 1469, midpoint ELSEPA and coupled BremsLib.
+All arms use native electron transport. The baseline varies only the
+spectrum scorer. The 16- and 32-bin Si checks retain the same lower
+and upper grid bounds. The synthetic spectra reuse the previous layered
+C/N fixture and seed 1794, with 1,024 input segments and 800 eV–150 keV
+grids. The 256-bin shape checks the wide-grid bypass.
+
+Repeat the 24-bin four-core run with the same command. Substitute
+`--silicon-bins 16` and `--silicon-bins 32` for the nearby Si runs.
+For the synthetic repeats, retain 32 bins at one core and 32, 48 and
+256 bins at four cores.
+
+Caller and prepared-kernel timing run in separate phases after a first
+call and three warm-up rounds. Complete caller scores run without
+instrumentation. A separate diagnostic invocation records time in row
+staging while capturing the exact prepared inputs used by the kernel
+phase. Caller wall includes result collection through the probe pipe.
+Process CPU includes native workers and caller peak RSS is the
+process high-water mark before prepared inputs are retained. Results
+compare same-round arms, with affinity and per-phase host activity in
+the raw samples. The host shares the physical package with other work.
+
+### Warm measurements
+
+Times are milliseconds and reported as median [minimum, maximum].
+Native columns labeled 1 and 6 denote the requested tile grain. On the
+256-bin control both requests select the 64-bin path.
+
+#### Si continuum
+
+| Grid and budget | Fastest existing caller | Ferrite 64 | Ferrite 1 | Ferrite 6 | Wins 1 / 6 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 24 bins, 1 core | Numba 385.10 [374.18, 461.69] | 392.50 [388.96, 436.96] | 410.13 [399.75, 447.65] | 396.81 [384.46, 408.61] | 1/10 / 2/10 |
+| 24 bins, 4 cores | Numba 326.92 [308.22, 340.81] | 392.29 [383.40, 445.38] | 337.42 [326.02, 345.44] | 328.31 [312.84, 336.25] | 2/10 / 3/10 |
+| 24 bins, 4 cores, repeat | Numba 322.44 [313.31, 337.09] | 390.79 [379.80, 408.71] | 345.65 [332.82, 358.12] | 333.35 [324.47, 376.52] | 0/10 / 0/10 |
+| 16 bins, 4 cores | Numba 314.39 [304.50, 326.02] | 365.12 [354.60, 388.10] | 327.11 [322.24, 370.93] | 314.51 [309.92, 331.85] | 0/10 / 2/10 |
+| 32 bins, 4 cores | Numba 335.82 [321.06, 373.61] | 431.16 [407.11, 487.44] | 340.32 [323.81, 575.86] | 354.47 [332.60, 513.64] | 3/10 / 2/10 |
+
+| Grid and budget | Fastest existing prepared kernel | Ferrite 64 | Ferrite 1 | Ferrite 6 |
+| --- | ---: | ---: | ---: | ---: |
+| 24 bins, 1 core | Numba 90.09 [89.32, 91.78] | 105.52 [104.37, 129.82] | 117.76 [116.47, 123.07] | 100.68 [99.77, 103.23] |
+| 24 bins, 4 cores | Numba 32.74 [30.90, 33.21] | 108.04 [102.48, 112.02] | 44.57 [42.91, 45.32] | 34.32 [32.95, 40.43] |
+| 24 bins, 4 cores, repeat | Numba 33.87 [32.75, 49.86] | 112.22 [111.37, 195.52] | 45.86 [45.23, 80.84] | 32.50 [32.02, 55.81] |
+| 16 bins, 4 cores | Numba 23.10 [21.61, 25.13] | 78.47 [77.05, 79.54] | 40.31 [39.46, 43.11] | 36.81 [35.10, 37.92] |
+| 32 bins, 4 cores | Numba 40.68 [39.04, 43.25] | 133.06 [129.69, 144.31] | 47.63 [45.88, 58.00] | 52.38 [50.42, 53.57] |
+
+#### Synthetic layered spectrum
+
+| Grid and budget | Fastest existing caller | Ferrite 64 | Ferrite 1 | Ferrite 6 | Wins 1 / 6 |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| 16 bins, 1 core | Numba 1.97 [1.89, 2.21] | 2.18 [2.02, 2.39] | 2.13 [1.88, 2.28] | 1.98 [1.93, 2.20] | 5/20 / 6/20 |
+| 24 bins, 1 core | Numba 2.26 [2.09, 2.55] | 2.42 [2.23, 2.61] | 2.52 [2.32, 2.70] | 2.31 [2.13, 2.55] | 2/20 / 7/20 |
+| 32 bins, 1 core | Numba 2.64 [2.47, 2.81] | 2.70 [2.51, 2.83] | 2.95 [2.81, 3.08] | 2.60 [2.54, 2.74] | 1/20 / 11/20 |
+| 48 bins, 1 core | Ferrite 64 2.96 [2.86, 3.24] | 2.96 [2.86, 3.24] | 3.64 [3.53, 3.93] | 3.00 [2.88, 3.35] | 0/20 / 6/20 |
+| 256 bins, 1 core | Numba 5.92 [5.75, 6.41] | 6.19 [6.03, 7.02] | 6.19 [6.01, 6.43] | 6.19 [6.04, 6.97] | 1/20 / 0/20 |
+| 16 bins, 4 cores | Numba 1.64 [1.49, 1.91] | 2.00 [1.91, 2.27] | 1.90 [1.70, 2.91] | 1.76 [1.60, 2.04] | 1/20 / 4/20 |
+| 24 bins, 4 cores | Numba 1.66 [1.46, 1.92] | 2.22 [2.07, 2.72] | 1.87 [1.67, 2.40] | 1.83 [1.64, 2.20] | 1/20 / 2/20 |
+| 32 bins, 4 cores | Numba 1.85 [1.58, 2.07] | 2.41 [2.31, 2.60] | 1.91 [1.65, 2.47] | 1.77 [1.67, 2.10] | 7/20 / 11/20 |
+| 48 bins, 4 cores | Numba 1.89 [1.77, 2.28] | 2.72 [2.56, 2.90] | 1.95 [1.83, 2.11] | 1.81 [1.65, 2.18] | 8/20 / 16/20 |
+| 256 bins, 4 cores | Numba 2.86 [2.57, 3.61] | 2.91 [2.61, 4.61] | 2.84 [2.59, 3.78] | 2.79 [2.61, 3.69] | 11/20 / 14/20 |
+| 32 bins, 1 core, repeat | Numba 2.46 [2.40, 2.78] | 2.54 [2.46, 2.91] | 2.83 [2.71, 3.08] | 2.54 [2.42, 2.84] | 0/20 / 4/20 |
+| 32 bins, 4 cores, repeat | Numba 1.85 [1.60, 2.74] | 2.40 [2.32, 2.74] | 1.94 [1.60, 2.78] | 1.80 [1.60, 2.68] | 7/20 / 12/20 |
+| 48 bins, 4 cores, repeat | Numba 1.90 [1.73, 2.11] | 2.63 [2.58, 2.88] | 1.92 [1.77, 2.09] | 1.89 [1.76, 2.67] | 10/20 / 9/20 |
+| 256 bins, 4 cores, repeat | Ferrite 64 2.64 [2.40, 3.20] | 2.64 [2.40, 3.20] | 2.71 [2.39, 3.73] | 2.73 [2.54, 3.01] | 9/20 / 8/20 |
+
+| Grid and budget | Fastest existing prepared kernel | Ferrite 64 | Ferrite 1 | Ferrite 6 |
+| --- | ---: | ---: | ---: | ---: |
+| 16 bins, 1 core | Numba 0.69 [0.66, 0.76] | 0.90 [0.84, 0.92] | 0.85 [0.80, 0.91] | 0.78 [0.76, 0.82] |
+| 24 bins, 1 core | Numba 1.00 [0.96, 1.07] | 1.15 [1.11, 1.20] | 1.22 [1.16, 1.29] | 1.06 [1.03, 1.10] |
+| 32 bins, 1 core | Numba 1.34 [1.28, 1.40] | 1.38 [1.33, 1.45] | 1.65 [1.55, 1.70] | 1.32 [1.25, 1.36] |
+| 48 bins, 1 core | Ferrite 64 1.67 [1.66, 1.69] | 1.67 [1.66, 1.69] | 2.38 [2.37, 2.41] | 1.71 [1.70, 1.73] |
+| 256 bins, 1 core | Numba 4.69 [4.60, 4.90] | 4.94 [4.90, 5.07] | 4.95 [4.91, 5.09] | 4.93 [4.91, 5.07] |
+| 16 bins, 4 cores | Numba 0.31 [0.22, 0.40] | 0.83 [0.78, 1.43] | 0.49 [0.42, 1.15] | 0.45 [0.43, 1.08] |
+| 24 bins, 4 cores | Numba 0.34 [0.31, 0.49] | 1.05 [1.01, 1.12] | 0.53 [0.50, 1.29] | 0.42 [0.41, 0.60] |
+| 32 bins, 4 cores | Numba 0.46 [0.40, 0.57] | 1.24 [1.19, 1.37] | 0.55 [0.48, 0.77] | 0.55 [0.53, 0.65] |
+| 48 bins, 4 cores | Numba 0.56 [0.55, 0.66] | 1.52 [1.49, 1.57] | 0.68 [0.66, 0.83] | 0.50 [0.49, 0.56] |
+| 256 bins, 4 cores | Ferrite 64 1.49 [1.38, 4.12] | 1.49 [1.38, 4.12] | 1.59 [1.44, 2.85] | 1.50 [1.41, 2.89] |
+| 32 bins, 1 core, repeat | Numba 1.34 [1.28, 1.46] | 1.38 [1.30, 1.52] | 1.66 [1.55, 1.82] | 1.32 [1.26, 1.47] |
+| 32 bins, 4 cores, repeat | Numba 0.52 [0.43, 1.50] | 1.22 [1.18, 1.25] | 0.55 [0.47, 1.47] | 0.54 [0.52, 0.56] |
+| 48 bins, 4 cores, repeat | Numba 0.58 [0.55, 0.66] | 1.54 [1.48, 1.68] | 0.69 [0.67, 0.74] | 0.49 [0.47, 0.53] |
+| 256 bins, 4 cores, repeat | Ferrite 64 1.54 [1.39, 1.78] | 1.54 [1.39, 1.78] | 1.52 [1.36, 1.65] | 1.52 [1.38, 1.61] |
+
+### Interpretation and disposition
+
+On the matched 24-bin Si fixture, six-bin work reduced the median
+prepared Ferrite kernel from 108.04 to 34.32 ms and from 112.22 to
+32.50 ms in the repeat. It cut whole-case wall against the existing
+Ferrite scorer by 15–16% across the two four-core passes. Numba's
+complete caller was 326.92 ms and 322.44 ms in those passes, compared
+with 328.31 ms and 333.35 ms for six bins. The candidate won three of
+twenty same-round comparisons with Numba. In the second pass, Numba
+was faster on every round even though the six-bin median prepared
+kernel was slightly faster.
+Both candidates also trailed Numba on the 16- and 32-bin Si caller
+medians. Six-bin partitioning used three tasks at those widths and
+four tasks at 24 bins.
+
+In the first four-core Si pass, median caller process CPU for Numba,
+Ferrite 64, individual bins and six-bin tiles was 415.37, 391.97,
+432.76 and 412.07 ms. Process RSS high-water marks were 585.1, 573.7,
+575.6 and 574.4 MiB. The repeated pass recorded 526.7, 525.4, 525.1
+and 525.2 MiB. Those timings and memory peaks include the same
+native transport path. The single diagnostic capture per arm measures
+row staging separately from the timed repetitions.
+
+On one core, individual bins took 410.13 ms for the Si whole case
+compared with 392.50 ms for 64 bins and 385.10 ms for Numba. The
+48-bin synthetic case also regressed on one core from 2.96 to
+3.64 ms against the existing 64-bin route. The four-core 48-bin
+synthetic case favored six bins in 16 of 20 paired rounds initially,
+then 9 of 20 in the repeat. At four cores and 32 synthetic bins,
+the six-bin arm's paired median advantage over Numba was 3.3% and
+0.8% in the independent passes, with overlapping ranges.
+
+The 256-bin control kept the existing native grain and bitwise
+output. On one core, all three native whole-caller medians were
+6.19 ms. At four cores, the 64-bin medians were 2.91 and 2.64 ms
+across two passes, compared with 2.79 and 2.73 ms for the six-bin
+request. Caller CPU and peak RSS for all three native settings
+were 6.01–6.14 ms and 215.2–215.5 MiB in the first pass. The warm
+ranges overlapped and the ordering reversed across passes.
+
+**Decision for #1862**. Keep the present caller selection and grain.
+Finer tiles recovered most of the narrow Ferrite kernel gap, with
+comparable peak memory. Neither experiment showed a repeatable
+whole-case win against Numba on the matched Si fixture. The small
+synthetic gains are workload-specific and the 48-bin result did
+not repeat. The exploratory binding and evidence record the
+comparison for reproduction.
+
+The installed-wheel parity suite passed 21 tests. Coverage includes
+additive prefills, support edges, split row blocks, ordered and
+unordered grids, wide spectrum and weighted-band controls and
+native widths 1, 2 and 4. All native arms matched bitwise, with
+the existing FP64 tolerance against Numba. Each production Si run
+reproduced 166,050 rows and the prior table hashes. On 24 bins,
+all six result arrays also matched the #1857 archived digests.
+[Raw JSONL samples](ferrite_brem_narrow.jsonl.gz) include repeat-level
+wall and process CPU, prepared-kernel timings, first calls, staged
+block shapes, result digests, and caller and kernel RSS. Local cache
+and wheel import paths are placeholders.
