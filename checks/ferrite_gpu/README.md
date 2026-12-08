@@ -186,6 +186,29 @@ timed workload also checks the final spectrum against the eager result.
 A separate diagnostic records the flat-field interval and pool growth
 after releasing cached blocks. Pool growth includes other scorer allocations.
 
+### T400 smoke results
+
+Job **21892** used `683c67a81666`, CUDA 13.4 and CuPy 14.2.0, with
+two allocated CPUs and the balanced resource policy. The scorer used the
+same 11,023 transported segments across all arms and evaluated 478 pieces.
+Times are synchronized milliseconds, median [min, max] across 18 samples.
+
+| Nodes | Boundary | Expressions | Formation only | Fused fields |
+| ---: | --- | ---: | ---: | ---: |
+| 512 | resident | 13.642 [13.615, 18.027] | 11.934 [11.887, 16.314] | 11.551 [11.523, 16.080] |
+| 512 | host | 13.889 [13.864, 13.926] | 12.171 [12.126, 12.228] | 11.793 [11.761, 11.851] |
+| 4096 | resident | 77.151 [77.074, 77.224] | 63.869 [63.808, 63.921] | 60.882 [60.829, 60.921] |
+| 4096 | host | 77.543 [77.508, 77.637] | 64.300 [64.226, 64.334] | 61.329 [61.293, 61.358] |
+
+At 4,096 resident nodes, field fusion reduced the median by 21.1%
+against expressions and 4.7% against formation-only fusion. It won all
+18 pairs against both arms in each of the four workloads. The maximum
+peak-normalized error of field fusion was `4.44e-16`. The separate
+resident flat-field stream diagnostic at 4,096 nodes took 28.94, 15.69,
+and 12.64 ms. In the same diagnostic, pool growth was 307, 277, and
+307 MiB. Peak process RSS was 1.34 GiB, and one-second GPU samples reached
+400 MiB and 97% utilization across setup and all arms.
+
 ## Direct Fourier phase recurrence
 
 The Fourier probe reuses the production rectangle tiling. Each candidate
@@ -209,3 +232,30 @@ weight on its far wing and checks local shape and yield after subtracting
 the strong-only replay. Optional captures from
 `checks/population_support_fourier_1572.py` add production spectra with
 the saved uniform axes. Each capture is identified by its SHA-256.
+
+### T400 smoke results
+
+Job **21894** used `78ab31f76499`, CUDA 13.4 and CuPy 14.2.0. It
+used 10,000 synthetic sources to check both kernels before RTX 5080
+qualification. Times are milliseconds, median [min, max] across 12 samples.
+
+| Workload | Direct FP64 | Recurrence FP64 | Direct FP32 | Recurrence FP32 |
+| --- | ---: | ---: | ---: | ---: |
+| 13 modes, kernel | 3.464 [2.052, 8.522] | 8.845 [5.225, 21.842] | 2.283 [1.353, 5.458] | 6.146 [5.785, 15.089] |
+| 125 modes, kernel | 4.383 [4.382, 4.383] | 5.211 [5.210, 5.212] | 1.809 [1.808, 1.811] | 3.630 [3.629, 3.631] |
+| MoS2 65° capture, wall | 619.360 [618.096, 623.431] | 637.799 [635.562, 642.031] | 380.102 [379.066, 382.676] | 467.440 [465.413, 470.389] |
+
+The MoS2 capture had 407,917 lines, 106,592 nodes and 232,764
+direct tiles. Its SHA-256 was
+`5b75fd01386ca902293813bbf5473350ab93c85bf4d587f2149a8458f9d1e019`.
+The recurrence used 62 registers per thread in both precisions. The direct
+kernels used 52 in FP64 and 48 in FP32. The largest local shape error on
+the synthetic weak line was `2.20e-13` of its peak for FP64 recurrence
+and `1.08e-8` for FP32 recurrence. For the almost cancelling coefficient,
+the reference peak was `1.27e-7` and absolute errors were `7.28e-12` in
+FP64 and `8.77e-8` in FP32 recurrence.
+
+The T400 exhausted its 2 GiB device memory during production NUFFT
+gather setup for the 82° capture. The completed smoke workloads showed
+no recurrence speedup at their paired medians. The RTX 5080 run uses
+ten million synthetic sources and both production captures.
