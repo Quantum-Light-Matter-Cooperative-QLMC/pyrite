@@ -407,3 +407,168 @@ all six result arrays also matched the #1857 archived digests.
 wall and process CPU, prepared-kernel timings, first calls, staged
 block shapes, result digests, and caller and kernel RSS. Local cache
 and wheel import paths are placeholders.
+
+## Reusable worker follow-up (#1857)
+
+The experiment uses the process-wide Ferrite Rayon pool with the same output
+chunks as the scoped implementation. An additional arm scores inline when
+there are fewer than 4,096 estimated supported cells per usable lane. It
+estimates support from up to 16 deterministic row samples for ordered
+photons and uses the full row-by-bin count for unordered photons. One tile
+or one lane already runs inline. The bindings expose the two candidates to
+the qualification probe. Normal caller selection still uses the existing
+scoped setting.
+
+### Measurement
+
+PyRITE base `6a9a25ce95552e3910e7071612c2f9cb796d81c9`, Linux x86-64
+7.0.0-44-generic, Intel Core i7-13620H, CPython 3.13.18, NumPy 2.5.5,
+Numba 0.68.1, Rust 1.93.1 and Maturin 1.16.0. The Pixi lock SHA-256 was
+`6e523a32226a2c2065ef8f9ecea188fa8fb9b4292c7d23278bd12ed6c34757da`.
+The pool-only wheel SHA-256 was
+`7e1f077bfb65f61500021551f2b405a7e767bdcde59b64a95b6e270c0ba6fe05`.
+The cutoff wheel SHA-256 was
+`b84843081e7ac48b6d794d02e0f9820999afe47ad8b32749cd2f36ffabf32867`.
+
+Use the [same fixture and wheel setup](#reproduction), with
+`PYRITE_FP64=1`, `PYRITE_MATH=reproducible` and `PYRITE_FFT_THREADS=1`.
+Pin one caller to CPU 0 or to CPUs 0, 2, 8 and 10, which are distinct
+performance cores. Two concurrent callers split the latter allocation
+into disjoint pairs. All arms are measured through the same scoring caller
+and inputs. The sparse control shifts the nodes to 185–240 keV, where 787
+of 528,384 cells have kinematic support. The dense controls use the
+same previous 800 eV to 150 keV grid and seed 1794.
+
+Pass `--pool` to the [worker reuse probe](ferrite_brem_workers.py) with the parameter sets below. Add
+`--inline-cells-per-lane 4096` with the cutoff wheel for its repeated
+four-core runs. Use an isolated install directory as in the earlier
+workflow.
+
+| Allocation | Probe arguments | Warm rounds |
+| --- | --- | ---: |
+| 1 or 4 cores, one caller | `--budget 1` or `--budget 4`, with `--shape 64 32 --shape 256 128 --shape 1024 512` | 16 |
+| 4 cores, one caller, sparse | `--budget 4 --shape 1024 512 --sparse` | 16 |
+| 4 cores, two callers | `--budget 4 --callers 2 --shape 64 32 --shape 1024 512` | 16 |
+| 1 or 4 cores, whole case | `--budget 1` or `--budget 4`, with `--silicon` | 8 |
+| 4 cores, cutoff passes | `--budget 4`, covering dense shapes above plus `--shape 1024 32`, sparse control, and two callers at 1,024 × 512 | 20 |
+
+There are three unrecorded warm-up rounds per phase. Complete caller
+timing, row staging with timers, and prepared kernel timing run in
+separate phases. The kernel phase captures the exact inputs staged by
+the normal caller and clears output before the measured interval.
+Samples record batch wall and caller wall and process CPU time. The
+sums of worker RSS high-water marks bound the simultaneous sum from above.
+First scores can reuse on-disk caches, such as width-one controls
+repeated across allocations. Affinity is fixed, with host activity on
+the measured cores and their SMT siblings reported by phase.
+
+In a fresh process, `--dispatch-units 8` exercises the same scheduler
+and partition with no scoring. At four cores test the scoped setting and
+`--dispatch-pool` separately. At one core the probe runs inline. The
+first/warm-median times in microseconds were inline 9.9/0.30, scoped
+290.3/54.39 and pooled 238.1/38.19. Warm ranges over 64 calls were
+0.29–0.75, 51.36–155.27 and 34.22–117.08 µs, respectively. These calls
+include the binding and a tiny output allocation.
+
+### Whole-caller timings
+
+Milliseconds, median [minimum, maximum]. The existing arm is the one
+with the lowest median for that workload and allocation. Wins compare
+the candidate and that arm within the same timing round.
+
+| Allocation | Workload | Fastest existing | Pool | Pool wins |
+| --- | --- | ---: | ---: | ---: |
+| 1 core | 64 × 32 spectrum | Serial 0.72 [0.68, 0.92] | 0.73 [0.70, 0.78] | 9/16 |
+| 1 core | 64 × 32 band | Scoped 0.67 [0.64, 0.72] | 0.67 [0.64, 0.71] | 5/16 |
+| 1 core | 256 × 128 spectrum | Numba 1.86 [1.73, 2.01] | 1.90 [1.77, 6.24] | 6/16 |
+| 1 core | 256 × 128 band | Serial 1.82 [1.73, 2.08] | 1.85 [1.73, 2.02] | 7/16 |
+| 1 core | 1,024 × 512 spectrum | Numba 11.77 [11.21, 12.13] | 12.05 [11.69, 12.54] | 4/16 |
+| 1 core | 1,024 × 512 band | Serial 15.03 [14.65, 20.49] | 15.17 [14.63, 21.63] | 5/16 |
+| 4 cores | 64 × 32 spectrum | Numba 0.84 [0.71, 0.93] | 0.85 [0.79, 1.00] | 6/16 |
+| 4 cores | 64 × 32 band | Numba 0.95 [0.73, 1.72] | 1.03 [0.88, 1.85] | 5/16 |
+| 4 cores | 256 × 128 spectrum | Numba 1.50 [1.42, 2.39] | 1.72 [1.56, 2.75] | 3/16 |
+| 4 cores | 256 × 128 band | Numba 1.46 [1.29, 2.18] | 1.42 [1.25, 1.76] | 8/16 |
+| 4 cores | 1,024 × 512 spectrum | Numba 7.30 [6.40, 8.43] | 8.01 [6.84, 9.27] | 2/16 |
+| 4 cores | 1,024 × 512 band | Scoped 5.13 [4.36, 10.76] | 5.46 [4.51, 8.52] | 7/16 |
+| 4 cores, sparse | 1,024 × 512 spectrum | Numba 1.62 [1.42, 2.49] | 1.81 [1.61, 2.63] | 3/16 |
+| 4 cores, sparse | 1,024 × 512 band | Numba 1.40 [1.19, 2.19] | 1.50 [1.24, 1.82] | 6/16 |
+| 4 cores, 2 callers | 64 × 32 spectrum | Numba 0.81 [0.63, 1.76] | 0.77 [0.65, 1.56] | 12/16 |
+| 4 cores, 2 callers | 64 × 32 band | Serial 0.79 [0.70, 1.77] | 0.92 [0.77, 1.75] | 4/16 |
+| 4 cores, 2 callers | 1,024 × 512 spectrum | Scoped 7.37 [6.63, 12.68] | 7.60 [6.85, 8.69] | 9/16 |
+| 4 cores, 2 callers | 1,024 × 512 band | Scoped 8.27 [7.52, 15.12] | 8.05 [7.50, 13.92] | 12/16 |
+| 1 core | Si continuum | Numba 421.38 [414.71, 668.01] | 445.16 [432.32, 454.15] | 1/8 |
+| 4 cores | Si continuum | Numba 345.40 [334.33, 401.05] | 441.31 [422.22, 489.81] | 0/8 |
+
+| Allocation | Workload | Fastest existing | Pool | Pool + cutoff | Cutoff wins |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 4 cores, cutoff | 64 × 32 spectrum | Scoped 0.84 [0.76, 1.20] | 0.86 [0.70, 1.72] | 0.85 [0.74, 1.88] | 11/20 |
+| 4 cores, cutoff | 64 × 32 band | Numba 0.78 [0.69, 1.00] | 0.90 [0.78, 1.95] | 0.81 [0.74, 1.16] | 7/20 |
+| 4 cores, cutoff | 1,024 × 32 spectrum | Numba 2.22 [2.06, 3.02] | 2.99 [2.71, 3.95] | 3.07 [2.76, 4.03] | 1/20 |
+| 4 cores, cutoff | 1,024 × 32 band | Scoped 1.68 [1.54, 2.72] | 1.78 [1.48, 2.35] | 1.82 [1.56, 2.97] | 7/20 |
+| 4 cores, cutoff | 256 × 128 spectrum | Numba 1.22 [1.13, 2.33] | 1.37 [1.14, 1.84] | 1.33 [1.14, 1.65] | 10/20 |
+| 4 cores, cutoff | 256 × 128 band | Numba 1.17 [0.94, 1.85] | 1.27 [1.00, 2.14] | 1.18 [0.96, 2.16] | 7/20 |
+| 4 cores, cutoff | 1,024 × 512 spectrum | Numba 4.90 [3.99, 7.78] | 4.78 [3.84, 7.34] | 4.79 [3.94, 7.21] | 13/20 |
+| 4 cores, cutoff | 1,024 × 512 band | Numba 7.39 [5.07, 10.46] | 5.66 [4.32, 8.57] | 5.57 [4.54, 11.93] | 16/20 |
+| 4 cores, cutoff, sparse | 1,024 × 512 spectrum | Numba 1.28 [1.12, 1.51] | 1.47 [1.24, 2.15] | 1.41 [1.26, 1.64] | 4/20 |
+| 4 cores, cutoff, sparse | 1,024 × 512 band | Serial 1.41 [1.21, 1.63] | 1.61 [1.31, 2.23] | 1.46 [1.26, 1.82] | 10/20 |
+| 4 cores, 2 callers, cutoff | 1,024 × 512 spectrum | Numba 8.13 [6.80, 12.56] | 8.18 [7.30, 12.15] | 7.95 [6.89, 12.32] | 9/20 |
+| 4 cores, 2 callers, cutoff | 1,024 × 512 band | Scoped 12.82 [7.33, 22.12] | 12.64 [7.42, 17.23] | 25.31 [15.57, 27.03] | 0/20 |
+| 4 cores, cutoff repeat | 1,024 × 512 spectrum | Scoped 4.39 [3.83, 5.78] | 4.46 [3.71, 5.81] | 4.32 [3.93, 6.01] | 12/20 |
+| 4 cores, cutoff repeat | 1,024 × 512 band | Scoped 4.77 [4.32, 10.99] | 4.71 [4.37, 7.60] | 8.73 [7.13, 8.97] | 2/20 |
+| 4 cores, 2 callers, cutoff repeat | 1,024 × 512 spectrum | Numba 7.45 [6.43, 12.76] | 7.53 [6.62, 11.88] | 7.17 [6.65, 8.62] | 8/20 |
+| 4 cores, 2 callers, cutoff repeat | 1,024 × 512 band | Scoped 7.49 [7.17, 12.48] | 7.46 [7.10, 14.06] | 7.57 [7.19, 9.25] | 8/20 |
+
+### Attribution and decision
+
+The small dense band's prepared kernel took 0.062 ms in Numba, 0.094 ms
+inline in Ferrite, 0.126 ms with scoped threads, and 0.103 ms with the
+pool on four cores. Median row staging was 0.165–0.188 ms across arms.
+Pooling reduced scheduling overhead and retained a gap to the Numba
+kernel. The support-aware cutoff reduced the pool caller median from
+0.90 to 0.81 ms on this shape and from 1.61 to 1.46 ms on the sparse
+wide band. Both shapes selected inline scoring. The 32-bin spectrum
+control had one tile, so it already bypassed either parallel scheduler.
+
+The matched whole case is the prior 300 keV, 64-history Si continuum
+fixture with a 200 µm slab at 5°, midpoint ELSEPA and coupled BremsLib,
+seed 1469 and 24 continuum nodes. The same native transport ran in every
+arm. The SBETHE input SHA-256 was
+`cd239554bb6e823692ea4611d443df8684b4cace06006fc271a4168cb78c62d2`.
+Every arm produced exactly 166,050 rows and identical result array bytes.
+The three scoring blocks had 65,536, 65,536 and 34,978 rows and one
+native output tile apiece. At four cores, the prepared kernel took
+36.4 ms for Numba and 109.9 ms for the pool arm running inline. Median
+staging was 45.0 and 42.6 ms. Whole-case process CPU was 446 and 438 ms
+and caller peak RSS was 582 and 572 MiB. At one core, prepared kernel
+medians were 94.7 and 112.3 ms. The four-core runtime gap is consistent
+with the scoring kernel and the Numba row-parallel path. Scheduling
+reuse cannot change the one-tile native path.
+
+The four-core dense 1,024 × 512 band provides the clearest case for
+native parallelism. Against serial Ferrite, both parallel paths improved
+caller wall. Against the fastest existing arm, the pool won one of three
+one-caller passes by more than 2%. For two callers, pool and scoped
+medians differed by 0.03–0.23 ms, with overlapping ranges in all three
+passes. In the first two-caller pass, they used 27.3 and 27.2 ms of median
+process CPU and had summed caller high-water marks of 431.1 and
+431.5 MiB, respectively. The cutoff arm's large dense-band results varied even
+though its support estimate selected the pool. Repeat runs recorded both
+gains and losses against the fastest existing arm.
+
+**Decision for #1857**. Keep the existing schedulers. The pool reduced
+dispatch overhead, and the tested cutoff recovered overhead on small
+and sparsely supported calls. Neither delivered a repeatable
+whole-caller win against the fastest existing arm with comparable
+memory. The opt-in research binding and probe retain the experiment
+for reproduction.
+
+The installed-wheel BremsLib parity suite passed 13 tests. It covers
+native widths 1, 2 and 4, split and combined row blocks, exact native
+output bytes, prefills, ordered, unordered and empty grids, and FP64
+agreement with Numba at its existing tolerance. The qualification
+probe also checked exact native output bytes and FP64 parity on every
+case. The
+[compressed JSONL samples](ferrite_brem_workers.jsonl.gz)
+retain the paired wall and CPU timings, startup, row staging, cell
+counts, peak memory, dispatch and output digests. Local cache and
+wheel paths in the archive are placeholders.
