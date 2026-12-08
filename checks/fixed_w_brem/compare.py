@@ -2,6 +2,7 @@
 
 import argparse
 import json
+from functools import cache
 from pathlib import Path
 
 import numpy as np
@@ -10,7 +11,7 @@ from scipy.special import gammainc
 from pyrite._bremslib_table import BREMSSTRAHLUNG_BREMSLIB_MODEL
 from pyrite._util.hashing import file_sha256
 from pyrite.materials import MediumSpec
-from pyrite.materials.attenuation import plasma_energy_eV
+from pyrite.materials.attenuation import linear_attenuation_inv_mm, plasma_energy_eV
 from pyrite.montecarlo.spectrum.brem_bremslib import (
     _integrated_bremslib_segment_state,
     bremslib_segment_state,
@@ -86,8 +87,13 @@ def tm(photon, scale):
     return photon**2 / (photon**2 + scale**2)
 
 
+@cache
+def gauss_rule(order):
+    return np.polynomial.legendre.leggauss(order)
+
+
 def nodes(edges, order, *, smooth_ends=False):
-    x, w = np.polynomial.legendre.leggauss(order)
+    x, w = gauss_rule(order)
     left = edges[:-1, None]
     width = np.diff(edges)[:, None]
     if smooth_ends:
@@ -216,7 +222,9 @@ def two_bs_cdf(beam, photon, theta, order=32):
     return float(np.sum(density(x) * w) / norm.item())
 
 
-def integrate_band(staged, sb, beam, band, order, separations, fractions, plasma_mev):
+def integrate_band(
+    staged, sb, beam, band, order, separations, fractions, plasma_mev, *, escape_paths_mm=None
+):
     table = staged.table
     # Break at both tables' cells, including the incident-dependent tip.
     lo, hi = band
@@ -235,6 +243,19 @@ def integrate_band(staged, sb, beam, band, order, separations, fractions, plasma
     gamma = 1 + beam / MASS_MEV
     py_measure = measure * tm(k, plasma_mev * gamma)
     g4_measure = measure * tm(k, PLASMA_MEV * gamma)
+    bs_fraction = two_bs_cones(beam, k, separations, order)
+    if escape_paths_mm is not None:
+        # Replay control: identical EPDL removal and geometric path on both DDCSs.
+        survival = np.exp(-linear_attenuation_inv_mm(TUNGSTEN, k_eV)[:, None] * escape_paths_mm)
+        sb_survival = (g4_sdcs * g4_measure)[:, None] * survival
+        return np.stack(
+            (
+                py_cone @ (py_measure[:, None] * survival),
+                bs_fraction @ sb_survival,
+                fractions[:, None] * np.sum(sb_survival, axis=0),
+            ),
+            axis=-1,
+        )
     return {
         "bin_MeV": list(band),
         "pyrite_sdcs_cm2": float(py_sdcs @ py_measure),
@@ -243,9 +264,7 @@ def integrate_band(staged, sb, beam, band, order, separations, fractions, plasma
         "geant4_vacuum_sdcs_cm2": float(g4_sdcs @ measure),
         "pyrite_cone_cm2": (py_cone @ py_measure).tolist(),
         "geant4_tsai_cone_cm2": (fractions * (g4_sdcs @ g4_measure)).tolist(),
-        "geant4_2bs_cone_cm2": (
-            two_bs_cones(beam, k, separations, order) @ (g4_sdcs * g4_measure)
-        ).tolist(),
+        "geant4_2bs_cone_cm2": (bs_fraction @ (g4_sdcs * g4_measure)).tolist(),
     }
 
 

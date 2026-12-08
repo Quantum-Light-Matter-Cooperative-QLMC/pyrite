@@ -1,0 +1,11 @@
+G4BENCH_PROCESS e- Transportation
+G4BENCH_PROCESS e- eIoni
+G4BENCH_PROCESS e- eBrem
+G4BENCH_PROCESS e- CoulombScat
+G4BENCH_PROCESS gamma Transportation
+G4BENCH_NUMERICS electron_cutoff_keV=10 bins_per_decade=7 msc_range_factor=0.040000000000000001 msc_theta_limit_rad=0 msc_skin=1
+G4BENCH_TRANSPORT geant4=$Name: geant4-11-04-patch-02 [MT]$ recoil=1 radiative=1
+G4BENCH_MODEL e- eIoni MollerBhabha emin_keV=0.10000000000000001 emax_keV=100000000000
+G4BENCH_MODEL e- eBrem eBremSB emin_keV=1 emax_keV=1000000
+G4BENCH_MODEL e- eBrem eBremLPM emin_keV=1000000 emax_keV=100000000000
+G4BENCH_MODEL e- CoulombScat eDPWACoulombScattering emin_keV=0.10000000000000001 emax_keV=100000
