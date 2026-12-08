@@ -182,12 +182,13 @@ def _collecting_lines(monkeypatch, energy, width, weight):
     monkeypatch.setattr(runner, "_cxr_for_segments", collect)
 
 
-def _measured_local_grid(monkeypatch, collected, **per_call):
+def _measured_local_grid(monkeypatch, collected, *, shape_rtol=None, **per_call):
     _collecting_lines(monkeypatch, *collected)
     case = {"name": "hbn test", "E0_keV": 5000.0, "composition": [("B", 0.5), ("N", 0.5)]}
-    return _measured_cxr_grid(
-        _local_policy(**per_call), case, {}, (np.array([0.0, 0.0, 1.0]),), 2, 0.25, None, None
-    )
+    payload = _local_policy(**per_call)
+    if shape_rtol is not None:
+        payload["resolution"]["_local_shape_rtol"] = shape_rtol
+    return _measured_cxr_grid(payload, case, {}, (np.array([0.0, 0.0, 1.0]),), 2, 0.25, None, None)
 
 
 def test_measured_local_grid_refines_only_around_narrow_lines(monkeypatch):
@@ -358,3 +359,54 @@ def test_bin_mean_yield_is_exact_across_joins_in_wide_line_cores():
     population = _join_population(8.0, -3.0)
     assert abs(_yield_error(*population, bin_mean=False)) > 1e-3
     assert abs(_yield_error(*population, bin_mean=True)) < 1e-4
+
+
+def test_prototype_shape_tolerance_refines_cores_without_refining_empty_regions():
+    lines = _population([5000.0, 10000.0], [1.0, 8.0], [1.0, 1e-8])
+
+    def plan(tolerance):
+        from pyrite._cxr_windows import build_window_plan
+
+        seeds, _ = local_spacing_seeds(
+            [lines],
+            start_eV=50.0,
+            stop_eV=20_000.0,
+            floor_spacing_eV=0.5,
+            max_spacing_eV=3.0,
+            halo_limit=_HALO,
+            shape_rtol=tolerance,
+        )
+        return build_window_plan(50.0, 20_000.0, 3.0, seeds).coordinates()
+
+    def local_step(grid, energy):
+        idx = np.searchsorted(grid, energy)
+        return grid[idx] - grid[idx - 1]
+
+    loose, tight = plan(0.01), plan(0.0025)
+    assert tight[0] == loose[0] == 50.0
+    assert tight[-1] == loose[-1] == 20_000.0
+    for centre, width in zip(lines.energy_eV, lines.width_eV, strict=True):
+        assert local_step(tight, centre) < local_step(loose, centre)
+        assert local_step(tight, centre) <= width * 3 / np.pi * np.sqrt(0.0025)
+    assert local_step(loose, 15_000.0) == pytest.approx(3.0, rel=0.01)
+    assert local_step(tight, 15_000.0) == pytest.approx(local_step(loose, 15_000.0))
+
+
+def test_prototype_preserves_measured_bandwidth_and_bin_mean_mass(monkeypatch):
+    from pyrite.montecarlo.spectrum.cxr._bin_quadrature import bin_axis, sincsq_bin_masses
+
+    lines = ([5000.0, 5001.0], [1.0, 0.2], [1.0, 4.0])
+    baseline, _, baseline_band = _measured_local_grid(monkeypatch, lines)
+    prototype, record, band = _measured_local_grid(monkeypatch, lines, shape_rtol=0.01)
+    assert record["local_spacing"]["shape_rtol"] == 0.01
+    assert band["stop_eV"] == baseline_band["stop_eV"]
+    assert np.array_equal(prototype[[0, -1]], baseline[[0, -1]])
+
+    centres, weights, widths = map(np.asarray, lines)
+
+    def area(grid):
+        edges = np.asarray(bin_axis(grid)[0])
+        edges[[0, -1]] = grid[[0, -1]]  # Same physical boundary cells on both axes.
+        return float(weights @ sincsq_bin_masses(np.pi / widths, centres, edges).sum(axis=1))
+
+    assert area(prototype) == pytest.approx(area(baseline), rel=1e-10)

@@ -37,6 +37,7 @@ import numpy as np
 
 from ..._backend import REAL
 from ..._cxr_grid_policy import (
+    DEFAULT_LOCAL_HALO_LIMIT,
     OVERSAMPLED_RESOLUTION_POLICY,
     RESONANCE_BANDWIDTH_POLICY,
     CxrGridToleranceError,
@@ -416,7 +417,7 @@ def graded_coordinates(plan, grading) -> np.ndarray:
     return np.concatenate(parts)
 
 
-def _local_candidate(direction_populations, band, protected_eV):
+def _local_candidate(direction_populations, band, protected_eV, *, shape_rtol, max_points):
     """``(plan, summary, grading, grid)`` of one node-local axis.
 
     ``protected_eV`` ``None`` builds the ungraded #1257 axis; a sequence of
@@ -424,17 +425,33 @@ def _local_candidate(direction_populations, band, protected_eV):
     """
     start, stop, fine, backbone, oversampling = band
     graded = protected_eV is not None
-    seeds, summary = node_local_seeds(
-        direction_populations,
-        start_eV=start,
-        stop_eV=stop,
-        fine_eV=fine,
-        backbone_eV=backbone,
-        oversampling=oversampling,
-        growth=NODE_LOCAL_GROWTH if graded else 0.0,
-        cap_eV=NODE_LOCAL_GRADED_CAP_EV if graded else None,
-    )
-    protected = summary.pop("protected_eV")
+    if shape_rtol is None:
+        seeds, summary = node_local_seeds(
+            direction_populations,
+            start_eV=start,
+            stop_eV=stop,
+            fine_eV=fine,
+            backbone_eV=backbone,
+            oversampling=oversampling,
+            growth=NODE_LOCAL_GROWTH if graded else 0.0,
+            cap_eV=NODE_LOCAL_GRADED_CAP_EV if graded else None,
+        )
+        protected = summary.pop("protected_eV")
+    else:
+        from ..spectrum.cxr_seeds import local_spacing_seeds
+
+        seeds, summary = local_spacing_seeds(
+            [population for direction in direction_populations for population in direction],
+            start_eV=start,
+            stop_eV=stop,
+            floor_spacing_eV=fine,
+            max_spacing_eV=backbone,
+            halo_limit=DEFAULT_LOCAL_HALO_LIMIT,
+            shape_rtol=shape_rtol,
+            grading_cap_eV=NODE_LOCAL_GRADED_CAP_EV if graded else None,
+        )
+        summary["window_span_eV"] = sum(seed.above_eV for seed in seeds)
+        protected = summary.pop("protected_eV", [])
     grading = None
     if graded:
         grading = {
@@ -444,7 +461,24 @@ def _local_candidate(direction_populations, band, protected_eV):
             "protected_eV": _merged_runs([*protected, *protected_eV]),
         }
     plan = build_window_plan(start, stop, backbone, seeds)
+    if shape_rtol is not None:
+        _check_shape_candidate_size(plan, max_points)
     return plan, summary, grading, graded_coordinates(plan, grading)
+
+
+def _check_shape_candidate_size(plan, max_points):
+    """Refuse an impossible prototype before allocating either candidate grid."""
+    backbone = plan.backbone_spacing_eV
+    cap = max(backbone, NODE_LOCAL_GRADED_CAP_EV)
+    minimum_points = 1 + sum(
+        resolution_num(lo, hi, spacing if spacing < backbone else cap) - 1
+        for lo, hi, spacing in plan.pieces
+    )
+    if minimum_points > max_points:
+        raise CxrGridToleranceError(
+            f"shape-aware node-local refinement needs at least {minimum_points} coordinates, "
+            f"above the {max_points}-point budget"
+        )
 
 
 def node_local_axis(
@@ -471,6 +505,8 @@ def node_local_axis(
     ``local_axis["grading"]``. Raises
     :class:`CxrGridToleranceError` when the local axis also exceeds the budget.
     Returns ``(grid, record)`` with the route under ``"local_axis"``.
+    The private bin-mean prototype uses ``_local_shape_rtol`` from the
+    resolution payload to refine each core inside its Nyquist halo.
 
     Validation: line-grid-node-local-refinement
     """
@@ -481,11 +517,18 @@ def node_local_axis(
     fine = nyquist / oversampling
     max_points = int(resolution["max_points"])
     band = (start, stop, fine, backbone, oversampling)
-    plan, summary, grading, grid = _local_candidate(direction_populations, band, None)
+    shape_rtol = (
+        resolution.get("_local_shape_rtol") if payload.get("quadrature") == "bin-mean" else None
+    )
+    plan, summary, grading, grid = _local_candidate(
+        direction_populations, band, None, shape_rtol=shape_rtol, max_points=max_points
+    )
     if graded:
         # The graded backbone widens fine halos; keep it only where it saves nodes.
         ungraded = int(grid.size)
-        candidate = _local_candidate(direction_populations, band, protected_eV)
+        candidate = _local_candidate(
+            direction_populations, band, protected_eV, shape_rtol=shape_rtol, max_points=max_points
+        )
         if candidate[3].size < ungraded:
             plan, summary, grading, grid = candidate
         summary["ungraded_points"] = ungraded

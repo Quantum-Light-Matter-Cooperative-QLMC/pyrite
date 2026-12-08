@@ -198,6 +198,36 @@ def _relative(candidate: float, reference: float) -> float:
     return (candidate - reference) / reference if reference else float("nan")
 
 
+def _local_bin_mean_shape_error(reference_edges, reference, candidate_edges, candidate, window):
+    """Relative density L1 and L-infinity on a shared diagnostic energy interval.
+
+    Compare the two piecewise-constant reconstructions on the union of their
+    edges in the window. Integrating signed bin masses before comparing would
+    cancel the positive and negative departures inside a coarse bin.
+    """
+    start, stop = map(float, window)
+    if not (reference_edges[0] <= start < stop <= reference_edges[-1]) or not (
+        candidate_edges[0] <= start < stop <= candidate_edges[-1]
+    ):
+        raise ValueError("shape diagnostic window must lie inside both spectra")
+    knots = [np.array([start, stop])]
+    for edges in (reference_edges, candidate_edges):
+        first = np.searchsorted(edges, start, side="right")
+        last = np.searchsorted(edges, stop)
+        knots.append(edges[first:last])
+    edges = np.unique(np.concatenate(knots))
+    ref = reference[np.searchsorted(reference_edges, edges[:-1], side="right") - 1]
+    cand = candidate[np.searchsorted(candidate_edges, edges[:-1], side="right") - 1]
+    widths = np.diff(edges)
+    error = np.abs(cand - ref)
+    reference_mass = float(np.dot(np.abs(ref), widths))
+    reference_peak = float(np.abs(ref).max())
+    return {
+        "l1_rel": float(np.dot(error, widths)) / reference_mass if reference_mass else float("nan"),
+        "linf_rel": float(error.max()) / reference_peak if reference_peak else float("nan"),
+    }
+
+
 def _cells(E_grid: np.ndarray, quadrature: str) -> np.ndarray:
     """Cell edges the density's mass lives on: ``bin_axis`` midpoint cells under
     ``bin-mean``; the nodes themselves (trapezoid cells) under ``node``."""
