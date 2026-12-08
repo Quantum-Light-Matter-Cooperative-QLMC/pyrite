@@ -122,3 +122,45 @@ starts with a fresh case-local table cache. One separate instrumented pass
 reports formation calls, cells, CUDA stream elapsed time around formation,
 and device allocator pool growth. Pool growth measures reserved bytes after
 that call relative to a released pool.
+
+Jobs **21880** (RTX 5080) and **21881** (T400) ran at `c9d91d9ce208`
+with CuPy 14.2.0, CUDA runtime 13.4, two allocated CPUs, and the balanced
+resource policy. Both devices transported 11,023 segments from seed 1750
+with matching table markers. Their segment digests differ between hosts
+and are fixed within each paired replay. Both scored 478 pieces in the
+dense formation call on each grid.
+
+| GPU | Grid nodes | Boundary | CuPy expressions, ms | Fused CUDA, ms | Lower median latency | Pairs won |
+| --- | ---: | --- | ---: | ---: | ---: | ---: |
+| RTX 5080 | 512 | Resident | 12.655 [11.630, 15.985] | 12.363 [11.549, 13.610] | 2.3% | 6/9 |
+| RTX 5080 | 512 | Host | 12.260 [12.124, 13.480] | 11.996 [11.616, 14.026] | 2.2% | 6/9 |
+| RTX 5080 | 4096 | Resident | 13.263 [12.979, 15.936] | 12.801 [12.494, 14.429] | 3.5% | 7/9 |
+| RTX 5080 | 4096 | Host | 13.567 [13.314, 14.612] | 13.126 [12.834, 14.927] | 3.3% | 7/9 |
+| T400 | 512 | Resident | 17.368 [13.668, 31.625] | 15.611 [14.208, 29.382] | 10.1% | 7/9 |
+| T400 | 512 | Host | 13.870 [13.851, 13.883] | 12.158 [12.139, 12.180] | 12.3% | 9/9 |
+| T400 | 4096 | Resident | 77.135 [77.074, 77.198] | 63.870 [63.817, 64.235] | 17.2% | 9/9 |
+| T400 | 4096 | Host | 77.354 [77.291, 77.485] | 64.102 [64.032, 64.135] | 17.1% | 9/9 |
+
+Each time is median [min, max] across nine synchronized pairs. All final
+spectra were finite and nonnegative. The worst absolute difference divided
+by the reference peak was `5.33e-16`, below the `1e-9` gate. In the
+separate allocator-reset diagnostic at 4,096 nodes with resident tracks,
+the formation stream interval went from 2.87 to 0.33 ms on the RTX 5080
+and from 19.87 to 6.68 ms on the T400. Both devices reserved about 30 MiB
+more CuPy pool memory with the fused arm in that diagnostic. Job-level
+peak RSS was 1.89 and 2.15 GiB, respectively. One-second GPU samples
+reached 772 and 498 MiB and utilization reached 24% and 97%, respectively.
+Each job-level sample combines both arms and setup.
+
+The original T400 attempt (**21878**) stopped at the automatic resource
+budget. Jobs **21877** and **21879** compared the default 1 pC case and
+agreed on its signed output. At 128 histories that charge left
+undersampled negative bins, so the table uses the lower-charge rerun.
+
+Formation fusion yielded a repeatable scorer saving on the T400. On the
+RTX 5080 it saved less than half a millisecond in each of these paired
+medians. The full replay supports a targeted CUDA optimization for
+dense FP64 scoring on slower GPUs. A broader backend decision needs a
+representative full-case gain on its intended hardware. The replay uses
+the fastest resident CUDA control from the primitive benchmark and
+measures the coherent scoring phase on previously transported tracks.
