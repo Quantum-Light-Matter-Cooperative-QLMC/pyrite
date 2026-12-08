@@ -1213,6 +1213,79 @@ def test_scan_progress_record_tracks_failure(monkeypatch, tmp_path):
     assert json.loads(path.read_text())["state"] == "failed"
 
 
+@pytest.mark.parametrize("outcome", ["bounded", "cached", "failed", "expired"])
+def test_scan_retains_dispatch_census_without_profiling(monkeypatch, tmp_path, outcome):
+    import argparse
+    from datetime import UTC, datetime
+
+    from pyrite.perf import performance_analysis, performance_profile
+    from pyrite.runs import scan
+
+    remote_output = tmp_path / "performance"
+    monkeypatch.setenv("PYRITE_SWEEP_CENSUS_DIR", str(remote_output))
+    monkeypatch.setenv("PYRITE_SWEEP_LAUNCH_PATH", "remote-chunked")
+    monkeypatch.setattr(
+        performance_profile,
+        "DISPATCH_CENSUS_END",
+        datetime(2000 if outcome == "expired" else 2100, 1, 1, tzinfo=UTC),
+    )
+
+    def run_sweep(_cases, _results, **kwargs):
+        assert kwargs["cache_read"] and kwargs["cache_write"] and kwargs["resume"]
+        assert kwargs["on_runtime"] is None
+        if outcome == "expired":
+            assert kwargs.get("_on_sweep_dispatch") is None
+            return True
+        if outcome == "failed":
+            raise RuntimeError("before dispatch")
+        started = outcome == "bounded"
+        kwargs["_on_sweep_dispatch"](
+            {
+                "sweep_dispatch": {
+                    "status": "ran" if started else "cached",
+                    "execution_mode": "gpu-pipeline" if started else None,
+                    "feeder": "process" if started else None,
+                    "effective_workers": 2 if started else 0,
+                    "stop_predicate": True,
+                    "prefetch_depth": 1 if started else None,
+                    "dispatched_case_count": int(started),
+                    "transport_started": started,
+                },
+            }
+        )
+        return not started
+
+    monkeypatch.setattr(scan, "run_sweep", run_sweep)
+    args = argparse.Namespace(
+        workers=2,
+        quick=False,
+        n_families=None,
+        beam_uvw=None,
+        checkpoint_dir=str(tmp_path / "checkpoints"),
+        dispatch_census=True,
+        no_progress=True,
+    )
+    if outcome == "failed":
+        with pytest.raises(RuntimeError, match="before dispatch"):
+            scan._run_census_material(args, "hopg")
+    else:
+        assert scan._run_census_material(args, "hopg") is (outcome != "bounded")
+
+    profile = performance_profile.DISPATCH_CENSUS_PROFILE
+    if outcome == "expired":
+        assert not remote_output.exists()
+        return
+    [log] = (remote_output / profile).glob("*.ndjson")
+    record = json.loads(log.read_text())
+    assert record["collection"] == "dispatch-only"
+    assert record["sweep_dispatch"]["launch_path"] == "remote-chunked"
+    assert "beam_parameters" not in record and "gpu_percent" not in record
+    analysis = performance_analysis.analyze_performance_profile(profile, remote_output)
+    census = (analysis["analysis_root"] / "sweep-census.csv").read_text()
+    expected = {"bounded": "1,0,0,1,1,1,1", "cached": "1,0,1,0,0,0,0", "failed": "1,1,0,0,0,0,0"}
+    assert f"remote-chunked,all,,{expected[outcome]}" in census
+
+
 def test_scan_performance_profile_records_resolved_beam(monkeypatch, tmp_path):
     import argparse
 

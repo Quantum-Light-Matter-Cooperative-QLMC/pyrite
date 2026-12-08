@@ -489,7 +489,7 @@ def run(args):
                 args.detector_id = detector_id
                 remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
                 try:
-                    complete = _run_material(args, material, max_seconds=remaining)
+                    complete = _run_census_material(args, material, max_seconds=remaining)
                 except CaseFailuresError as error:
                     # Finished cases are saved; carry on with the next material.
                     case_failures.append(f"{material} [{detector_id}]: {error}")
@@ -562,7 +562,7 @@ def _run_json(args):
                 remaining = None if deadline is None else max(0.0, deadline - time.monotonic())
                 try:
                     with redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO()):
-                        complete = _run_material(args, material, max_seconds=remaining)
+                        complete = _run_census_material(args, material, max_seconds=remaining)
                     checkpoints.append(
                         os.path.join(args.checkpoint_dir, _checkpoint_stem(args, material))
                     )
@@ -872,7 +872,24 @@ def _checkpoint_stem(args, material):
     return _resolved_run(args, material)[3]
 
 
-def _run_material(args, material, max_seconds=None):
+def _run_census_material(args, material, max_seconds=None):
+    from ..perf.performance_profile import DispatchCensusSession
+
+    census = DispatchCensusSession.start(args, material)
+    if census is None:
+        return _run_material(args, material, max_seconds=max_seconds)
+    state = "failed"
+    try:
+        complete = _run_material(
+            args, material, max_seconds=max_seconds, on_dispatch=census.record_dispatch
+        )
+        state = "done" if complete else "paused"
+        return complete
+    finally:
+        census.finish(state)
+
+
+def _run_material(args, material, max_seconds=None, *, on_dispatch=None):
     deadline = None if max_seconds is None else time.monotonic() + max_seconds
     _load_runtime()
     assert format_penetration_watchdog_summary is not None
@@ -981,6 +998,7 @@ def _run_material(args, material, max_seconds=None):
                 **progress.sweep_callbacks(
                     logged=performance_logger is not None,
                     case_cost_fn=case_cost,
+                    on_dispatch=on_dispatch,
                 ),
                 deadline=deadline,
                 max_seconds=(None if deadline is None else max(0.0, deadline - time.monotonic())),

@@ -222,7 +222,7 @@ def test_run_json_suppresses_human_output_and_preserves_resumable_exit(
         print(f"progress {material} {max_seconds}")
         return complete
 
-    monkeypatch.setattr(scan, "_run_material", run_material)
+    monkeypatch.setattr(scan, "_run_census_material", run_material)
 
     document = _document(
         invoke(scan_cli.command, ["standard", "-m", "hopg", "-o", "json"]), exit_code=exit_code
