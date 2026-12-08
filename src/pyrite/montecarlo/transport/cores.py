@@ -69,10 +69,12 @@ from .scattering import (
     _alpha_sr_joy_scalar,
     _elsepa_rate_scalar,
     _interp_mott_log_alpha_scalar,
+    _rate_sr_staged_scalar,
     _sample_cos_theta_elsepa,
     _sample_cos_theta_from_alpha,
     _scatter_rates_mott_scalar,
-    _scatter_rates_sr_scalar,
+    _sr_energy_factor_scalar,
+    _sr_stage_rate_over_joy,
 )
 from .stopping import (
     _dEds_sbethe_packed_scalar,
@@ -205,6 +207,8 @@ def make_cpu_transport_core(
                 L_sr_joy_numer,
             ) = materials[5:11]
             sbethe_on, L_sbethe_n, L_sbethe_logE, L_sbethe_logS = materials[11:]
+            # Per-launch numer/J; one division per element even when SR is unused.
+            L_sr_over_joy = _sr_stage_rate_over_joy(L_sr_rate_numer, L_sr_joy_numer)
             (mott_has_table, mott_start, mott_len, mott_logE_flat, mott_logA_flat) = mott[:5]
             (_el_has, el_start, el_len, el_logE, el_log_rate) = mott[5:10]
             (el_cdf, el_pdf, el_mu, el_guide) = mott[10:]
@@ -423,9 +427,10 @@ def make_cpu_transport_core(
                 )
                 total_rate = _lut_lerp_2d(lut_total_rate, L, lut_i, lut_f)
             else:
-                sr_rate_numer, mott_numer = L_sr_rate_numer[L], L_mott_numer[L]
+                sr_over_joy, mott_numer = L_sr_over_joy[L], L_mott_numer[L]
                 mott_denom1, mott_denom2 = L_mott_denom1[L], L_mott_denom2[L]
                 sr_joy_numer = L_sr_joy_numer[L]
+                sr_factor = _sr_energy_factor_scalar(E_j)
                 # Element selection uses this step's layer and starting energy.
                 reuse_element_rates = not per_electron or (
                     not mixed and elastic_model_code == 2 and n_el > 1
@@ -445,8 +450,8 @@ def make_cpu_transport_core(
                             E_j, mott_numer[i_el], mott_denom1[i_el], mott_denom2[i_el]
                         )
                     else:
-                        rate = _scatter_rates_sr_scalar(
-                            E_j, sr_rate_numer[i_el], sr_joy_numer[i_el]
+                        rate = _rate_sr_staged_scalar(
+                            E_j, sr_factor, sr_over_joy[i_el], sr_joy_numer[i_el]
                         )
                     if reuse_element_rates:
                         rate_arr[i_el] = rate
@@ -1137,8 +1142,8 @@ def make_cpu_transport_core(
                                 E_j, mott_numer[k_el], mott_denom1[k_el], mott_denom2[k_el]
                             )
                         else:
-                            rate = _scatter_rates_sr_scalar(
-                                E_j, sr_rate_numer[k_el], sr_joy_numer[k_el]
+                            rate = _rate_sr_staged_scalar(
+                                E_j, sr_factor, sr_over_joy[k_el], sr_joy_numer[k_el]
                             )
                         cumulative += rate
                         if cumulative > u:
