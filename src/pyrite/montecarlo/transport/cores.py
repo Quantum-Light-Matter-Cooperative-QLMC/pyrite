@@ -81,7 +81,8 @@ from .stopping import (
 )
 from .straggling import (
     _urban_flight_key_scalar,
-    _urban_sample_compound_keV,
+    _urban_sample_compound_staged_keV,
+    _urban_stage_layer_levels,
     _urban_stream_key_scalar,
 )
 
@@ -304,6 +305,7 @@ def make_cpu_transport_core(
 
         EPS = 1e-6
         energy_controlled = max_dE_frac > 0.0
+        urban_levels = _urban_stage_layer_levels(L_Zs, L_Js, straggle_on)
         tau_left = np.full(Ne, -1.0)
         flight_id = np.zeros(Ne, dtype=np.int64)
         substep_id = np.zeros(Ne, dtype=np.int64)
@@ -412,7 +414,7 @@ def make_cpu_transport_core(
             # LUT runs without straggling intentionally carry one-row dummy
             # sampler tables. Keep their dormant reads in bounds in no-JIT mode.
             table_L = L if not lut or straggle_on else 0
-            J_arr, Z_arr, k_arr = L_Js[table_L], L_Zs[table_L], L_ks[table_L]
+            J_arr, k_arr = L_Js[table_L], L_ks[table_L]
             coeff_arr, E_cross_arr = L_coeffs[table_L], L_E_cross[table_L]
             z_top_L, z_bot_L, E_j = L_top[L], L_bot[L], E_keV[e]
             if lut:
@@ -668,8 +670,8 @@ def make_cpu_transport_core(
                 )
                 flight_key = _urban_flight_key_scalar(urban_key, flight_id[k], substep_id[k])
                 if per_electron:
-                    stragg_loss, _ = _urban_sample_compound_keV(
-                        Z_arr[:n_el],
+                    stragg_loss, _ = _urban_sample_compound_staged_keV(
+                        urban_levels[table_L, :n_el],
                         J_arr[:n_el],
                         k_arr[:n_el],
                         coeff_arr[:n_el],
@@ -682,8 +684,8 @@ def make_cpu_transport_core(
                         stopping_scale,
                     )
                 else:
-                    stragg_loss, _ = _urban_sample_compound_keV(
-                        Z_arr,
+                    stragg_loss, _ = _urban_sample_compound_staged_keV(
+                        urban_levels[table_L],
                         J_arr,
                         k_arr,
                         coeff_arr,

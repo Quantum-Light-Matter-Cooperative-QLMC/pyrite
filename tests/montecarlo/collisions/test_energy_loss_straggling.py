@@ -46,6 +46,10 @@ from pyrite.montecarlo.transport import (
     urban_element_table,
     urban_loss_moments_keV,
 )
+from pyrite.montecarlo.transport.straggling import (
+    _urban_sample_compound_staged_keV,
+    _urban_stage_levels,
+)
 
 ELEMENTS = ("C", "Si", "S", "W")
 ENERGIES_KEV = (1.0, 2.0, 5.0, 10.0, 25.0, 50.0, 100.0, 200.0, 300.0)
@@ -281,6 +285,82 @@ def test_levels_satisfy_the_log_sum_rule():
             assert f_1 + f_2 == pytest.approx(1.0, rel=1e-15)
             rule = f_1 * np.log(E_1) + (f_2 * np.log(E_2) if f_2 > 0.0 else 0.0)
             assert rule == pytest.approx(np.log(J), rel=1e-12)
+
+
+def unstaged_channels(Z, J, C, E_keV):
+    """The pre-staging channel rates, rebuilt from the retained level reference."""
+    tau = E_keV / _MC2_KEV
+    b2 = beta_sq(E_keV)
+    two = 2.0 * _MC2_KEV * tau * (tau + 2.0)
+    T_up = 0.5 * E_keV
+    if T_up <= _URBAN_E0_KEV or C <= 0.0:
+        return 0.0, 0.0, J, 0.0, 0.0, 0.0
+    L_I = np.log(two / J) - b2
+    if L_I <= 0.0:
+        return 0.0, 0.0, J, 0.0, 0.0, 0.0
+    f_1, E_1, f_2, E_2 = _urban_levels_scalar(Z, J, T_up, two, b2)
+    soft = C * (1.0 - _URBAN_RATE) / L_I
+    sigma_1 = soft * (f_1 / E_1) * (np.log(two / E_1) - b2)
+    sigma_2 = soft * (f_2 / E_2) * (np.log(two / E_2) - b2) if f_2 > 0.0 else 0.0
+    sigma_3 = (
+        C
+        * _URBAN_RATE
+        * (T_up - _URBAN_E0_KEV)
+        / (_URBAN_E0_KEV * T_up * np.log(T_up / _URBAN_E0_KEV))
+    )
+    return 1.0, sigma_1, E_1, sigma_2, E_2, sigma_3
+
+
+def first_level_boundary_keV(J):
+    """Energy where ``ln(2 mc^2 beta^2 gamma^2 / I) - beta^2`` changes sign."""
+    lo, hi = 1e-6, 10.0
+    for _ in range(200):
+        mid = 0.5 * (lo + hi)
+        tau = mid / _MC2_KEV
+        if np.log(2.0 * _MC2_KEV * tau * (tau + 2.0) / J) - beta_sq(mid) > 0.0:
+            hi = mid
+        else:
+            lo = mid
+    return hi
+
+
+def boundary_energies(edge):
+    """The edge, its float neighbours, and relative offsets on both sides."""
+    out = [edge, np.nextafter(edge, 0.0), np.nextafter(edge, np.inf)]
+    out += [edge * (1.0 + d) for d in (-1e-3, -1e-9, 1e-9, 1e-3)]
+    return out
+
+
+@pytest.mark.parametrize("element", ("H", "O", *ELEMENTS))
+def test_staged_channels_match_unstaged_at_both_admissibility_boundaries(element):
+    """Staged levels reuse the admissibility logs without moving a single bit.
+
+    Pinned at and around the ``E_2`` cutoff ``E = 20 Z^2`` eV and the first-level
+    positivity boundary ``L_I = 0``, plus a broad energy sweep (#1877).
+    """
+    Z, J = element_params(element)
+    energies = boundary_energies(20.0e-3 * Z * Z) + boundary_energies(first_level_boundary_keV(J))
+    energies += list(np.geomspace(1e-3, 1e5, 257))
+    for E_keV in energies:
+        staged = _urban_channels_scalar(Z, J, 0.37, float(E_keV))
+        assert staged == unstaged_channels(Z, J, 0.37, float(E_keV)), E_keV
+
+
+def test_staged_compound_sampler_ignores_padding_rows_and_keeps_draws():
+    """Padded staged rows reproduce the unstaged compound draws bit for bit."""
+    Z_arr, J_arr, k_arr, coeff_arr, E_cross_arr = urban_element_table(COMPOUNDS["ws2"])
+    padded = np.zeros((Z_arr.size + 2, 3))
+    padded[: Z_arr.size] = _urban_stage_levels(Z_arr, J_arr)
+    keys = stream_keys(11, 128)
+    for E_keV in (5.12 * 0.999, 5.12 * 1.001, 109.5, 110.0, 300.0):
+        for key in keys:
+            ref = _urban_sample_compound_keV(
+                Z_arr, J_arr, k_arr, coeff_arr, E_cross_arr, 0.0, E_keV, 40.0, key, np.uint64(0)
+            )
+            got = _urban_sample_compound_staged_keV(
+                padded, J_arr, k_arr, coeff_arr, E_cross_arr, 0.0, E_keV, 40.0, key, np.uint64(0)
+            )
+            assert got == ref
 
 
 # ---- variance against the analytic Moller second moment -----------------------

@@ -158,6 +158,94 @@ def _urban_levels_scalar(Z, J_keV, T_up, two_mc2_bg2, beta_sq):
 
 
 @njit(cache=True)
+def _urban_element_levels_scalar(Z, J_keV):
+    """Material-only ``(E_1 candidate, E_2, f_2)`` of one element [keV].
+
+    The energy-independent half of :func:`_urban_levels_scalar`: the two-level
+    ``E_1`` candidate is staged once per element so the per-flight admissibility
+    tests only evaluate logarithms. ``f_2 = 0`` marks ``Z <= 2``, where the
+    candidate is never admissible and ``E_1 = I``.
+
+    Validation: energy-loss-straggling
+    """
+    E_2 = _URBAN_E2_KEV_PER_Z2 * Z * Z
+    if Z > 2.0:
+        f_2 = 2.0 / Z
+        return np.exp((np.log(J_keV) - f_2 * np.log(E_2)) / (1.0 - f_2)), E_2, f_2
+    return J_keV, E_2, 0.0
+
+
+@njit(cache=True)
+def _urban_stage_levels(Z_arr, J_arr):
+    """Stage :func:`_urban_element_levels_scalar` rows for one layer, shape ``(n, 3)``."""
+    levels = np.empty((Z_arr.size, 3))
+    for i in range(Z_arr.size):
+        levels[i, 0], levels[i, 1], levels[i, 2] = _urban_element_levels_scalar(Z_arr[i], J_arr[i])
+    return levels
+
+
+@njit(cache=True)
+def _urban_stage_layer_levels(L_Zs, L_Js, enabled):
+    """Stage every layer table's Urban levels once per CPU launch, ``(n_layers, max_el, 3)``.
+
+    Accepts the padded 2-D tables and the per-layer list alike; padding rows stay
+    zero and are never read. ``enabled=False`` returns one dormant zero row.
+    """
+    n_tables = len(L_Zs) if enabled else 1
+    max_el = 1
+    if enabled:
+        for L in range(n_tables):
+            max_el = max(max_el, L_Zs[L].size)
+    levels = np.zeros((n_tables, max_el, 3))
+    if enabled:
+        for L in range(n_tables):
+            levels[L, : L_Zs[L].size] = _urban_stage_levels(L_Zs[L], L_Js[L])
+    return levels
+
+
+@njit(cache=True)
+def _urban_channels_staged_scalar(E_1_cand, E_2, f_2, J_keV, C_keV_per_ang, E_i):
+    """:func:`_urban_channels_scalar` from staged levels, reusing admissibility logs.
+
+    Same tests and operations as :func:`_urban_levels_scalar`; the logarithms that
+    decide admissibility are the ones the channel rates use, and the fallback
+    level ``E_1 = I`` reuses ``L_I``. Bitwise identical to the unstaged form.
+
+    Validation: energy-loss-straggling
+    """
+    tau = E_i / _MC2_KEV
+    gamma = 1.0 + tau
+    beta_sq = 1.0 - 1.0 / (gamma * gamma)
+    two_mc2_bg2 = 2.0 * _MC2_KEV * tau * (tau + 2.0)
+    T_up = 0.5 * E_i
+
+    if T_up <= _URBAN_E0_KEV or C_keV_per_ang <= 0.0:
+        return 0.0, 0.0, J_keV, 0.0, 0.0, 0.0
+
+    L_I = np.log(two_mc2_bg2 / J_keV) - beta_sq
+    if L_I <= 0.0:
+        return 0.0, 0.0, J_keV, 0.0, 0.0, 0.0
+
+    soft = C_keV_per_ang * (1.0 - _URBAN_RATE) / L_I
+    f_1, E_1, L_1, sigma_2 = 1.0, J_keV, L_I, 0.0
+    if f_2 > 0.0 and E_2 < T_up:
+        L_2 = np.log(two_mc2_bg2 / E_2) - beta_sq
+        if L_2 > 0.0:
+            L_1_cand = np.log(two_mc2_bg2 / E_1_cand) - beta_sq
+            if L_1_cand > 0.0:
+                f_1, E_1, L_1 = 1.0 - f_2, E_1_cand, L_1_cand
+                sigma_2 = soft * (f_2 / E_2) * L_2
+    sigma_1 = soft * (f_1 / E_1) * L_1
+    sigma_3 = (
+        C_keV_per_ang
+        * _URBAN_RATE
+        * (T_up - _URBAN_E0_KEV)
+        / (_URBAN_E0_KEV * T_up * np.log(T_up / _URBAN_E0_KEV))
+    )
+    return 1.0, sigma_1, E_1, sigma_2, E_2, sigma_3
+
+
+@njit(cache=True)
 def _urban_channels_scalar(Z, J_keV, C_keV_per_ang, E_i):
     """Urban's per-unit-length channel rates for one element.
 
@@ -175,32 +263,8 @@ def _urban_channels_scalar(Z, J_keV, C_keV_per_ang, E_i):
 
     Validation: energy-loss-straggling
     """
-    tau = E_i / _MC2_KEV
-    gamma = 1.0 + tau
-    beta_sq = 1.0 - 1.0 / (gamma * gamma)
-    two_mc2_bg2 = 2.0 * _MC2_KEV * tau * (tau + 2.0)
-    T_up = 0.5 * E_i
-
-    if T_up <= _URBAN_E0_KEV or C_keV_per_ang <= 0.0:
-        return 0.0, 0.0, J_keV, 0.0, 0.0, 0.0
-
-    L_I = np.log(two_mc2_bg2 / J_keV) - beta_sq
-    if L_I <= 0.0:
-        return 0.0, 0.0, J_keV, 0.0, 0.0, 0.0
-
-    f_1, E_1, f_2, E_2 = _urban_levels_scalar(Z, J_keV, T_up, two_mc2_bg2, beta_sq)
-    soft = C_keV_per_ang * (1.0 - _URBAN_RATE) / L_I
-    sigma_1 = soft * (f_1 / E_1) * (np.log(two_mc2_bg2 / E_1) - beta_sq)
-    sigma_2 = 0.0
-    if f_2 > 0.0:
-        sigma_2 = soft * (f_2 / E_2) * (np.log(two_mc2_bg2 / E_2) - beta_sq)
-    sigma_3 = (
-        C_keV_per_ang
-        * _URBAN_RATE
-        * (T_up - _URBAN_E0_KEV)
-        / (_URBAN_E0_KEV * T_up * np.log(T_up / _URBAN_E0_KEV))
-    )
-    return 1.0, sigma_1, E_1, sigma_2, E_2, sigma_3
+    E_1_cand, E_2, f_2 = _urban_element_levels_scalar(Z, J_keV)
+    return _urban_channels_staged_scalar(E_1_cand, E_2, f_2, J_keV, C_keV_per_ang, E_i)
 
 
 @njit(cache=True)
@@ -284,8 +348,22 @@ def _urban_sample_element_keV(Z, J_keV, C_keV_per_ang, E_i, s_ang, key, counter)
 
     Validation: energy-loss-straggling
     """
-    valid, sigma_1, E_1, sigma_2, E_2, sigma_3 = _urban_channels_scalar(
-        Z, J_keV, C_keV_per_ang, E_i
+    E_1_cand, E_2, f_2 = _urban_element_levels_scalar(Z, J_keV)
+    return _urban_sample_element_staged_keV(
+        E_1_cand, E_2, f_2, J_keV, C_keV_per_ang, E_i, s_ang, key, counter
+    )
+
+
+@njit(cache=True)
+def _urban_sample_element_staged_keV(
+    E_1_cand, E_2, f_2, J_keV, C_keV_per_ang, E_i, s_ang, key, counter
+):
+    """:func:`_urban_sample_element_keV` from staged levels; same draws and order.
+
+    Validation: energy-loss-straggling
+    """
+    valid, sigma_1, E_1, sigma_2, E_2, sigma_3 = _urban_channels_staged_scalar(
+        E_1_cand, E_2, f_2, J_keV, C_keV_per_ang, E_i
     )
     if valid == 0.0 or s_ang <= 0.0:
         return C_keV_per_ang * s_ang, counter
@@ -351,13 +429,51 @@ def _urban_sample_compound_keV(
 
     Validation: energy-loss-straggling
     """
+    return _urban_sample_compound_staged_keV(
+        _urban_stage_levels(Z_arr, J_arr),
+        J_arr,
+        k_arr,
+        coeff_arr,
+        E_cross_arr,
+        delta,
+        E_i,
+        s_ang,
+        key,
+        counter,
+        stopping_scale,
+    )
+
+
+@njit(cache=True)
+def _urban_sample_compound_staged_keV(
+    levels,
+    J_arr,
+    k_arr,
+    coeff_arr,
+    E_cross_arr,
+    delta,
+    E_i,
+    s_ang,
+    key,
+    counter,
+    stopping_scale=1.0,
+):
+    """:func:`_urban_sample_compound_keV` with :func:`_urban_stage_levels` rows.
+
+    ``levels`` may carry padding rows; ``J_arr.size`` sets the element count.
+    Draw order and arithmetic match the unstaged form exactly.
+
+    Validation: energy-loss-straggling
+    """
     dE = 0.0
-    for i in range(Z_arr.size):
+    for i in range(J_arr.size):
         C_i = -_dEds_spliced_element_scalar(
             J_arr[i], k_arr[i], coeff_arr[i], E_cross_arr[i], delta, E_i
         )
         C_i *= stopping_scale
-        loss, counter = _urban_sample_element_keV(Z_arr[i], J_arr[i], C_i, E_i, s_ang, key, counter)
+        loss, counter = _urban_sample_element_staged_keV(
+            levels[i, 0], levels[i, 1], levels[i, 2], J_arr[i], C_i, E_i, s_ang, key, counter
+        )
         dE += loss
     return dE, counter
 
