@@ -14,6 +14,7 @@ Verdict = Literal["pass", "fail", "skip"]
 
 CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/faddegon_pb/pilot.py": (),  # #1042 measured-spectrum pilot
+    "checks/faddegon_pb/production.py": (),  # #1042 production-spectrum comparison
     "checks/cleo/figure_2.py": (),  # #1041 plots archived measurements only
     "checks/cleo/precision-timing/pruned_scene.py": (),  # #1041 timing only
     "checks/geant4_performance/absorbing_accuracy.py": (),  # #1601 accuracy reference, no claim

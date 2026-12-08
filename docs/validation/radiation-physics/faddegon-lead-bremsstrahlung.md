@@ -175,6 +175,80 @@ even when their shell data are installed. Preserving their material keys and
 the vacuum gap in the production case remains necessary for a matched
 comparison to the coupled pilot.
 
+### Batched production run
+
+`checks/faddegon_pb/production.py` uses `simulate_trajectories` and
+`score_spectra` to run the same production transport and continuum scorer
+with three point observations on each batch of tracks. The nominal
+comparison is at 4°. The 3.5° and 4.5° evaluations probe the change in
+directional fluence near 4° with the same statistical sample. The
+collimator-response average remains unresolved.
+
+Array **22050** completed all 16 shards and 128 batches of four primaries
+(512 electrons). It scored
+129 log-spaced nodes on $[0.145, 15.18]$ MeV. Comparing integrals with every
+second and fourth node retained probes energy quadrature on the same spectra.
+Batch-to-batch estimates use the sample standard deviation divided by the
+square root of the number of batches. Paired differences are formed within
+each batch before computing their standard errors.
+
+The pinned code revision was `db0ba0023efafe6f28f1dc08dcae817a526f9631`.
+The deployment manifest SHA-256 was
+`956fd80a2c15e26edf303eefdcb69dfcbdc3486555a12757d5283ef3d60e569a`.
+In the pinned `runtime-cpu` environment, each shard ran the command below
+with `shard` taking values 0 through 15.
+
+```bash
+pixi run --as-is -e runtime-cpu python checks/faddegon_pb/production.py \
+  "production-22050-${shard}.npz" --batch-size 4 --batches 8 \
+  --first-batch "$((8 * shard))"
+```
+
+`checks/faddegon_pb/production-22050.npz` retains the node densities,
+integrated yields, and seeds in batch order, with shard settings and hashes.
+Its SHA-256 is
+`8f936bc8e0e418adba53a8f277487252d9fc4076bad769ca4e2850a55bedb99a`.
+
+### Production results
+
+All yields are in photons per steradian per incident electron. PyRITE errors
+are Monte Carlo standard errors. The experimental uncertainty is listed
+separately.
+
+| Observation | Integrated yield above 145 keV |
+|---|---:|
+| PyRITE 3.5° | 2.060 ± 0.078 |
+| PyRITE 4° | 1.925 ± 0.078 |
+| PyRITE 4.5° | 1.795 ± 0.078 |
+| Faddegon 4° | 1.99 ± 0.10 |
+
+The 4° calculation is 3.3% below the measurement. The difference is within
+one combined standard uncertainty (0.127 photons per sr per incident
+electron, adding the quoted experimental and Monte Carlo variances). It
+leaves the accuracy of the approximate apparatus and the direct-escape
+model unresolved. [LA-13440, Table I and Appendix B]
+
+Compared with 4° on the same tracks, the 3.5° yield rises by 0.135 ± 0.012
+and the 4.5° yield falls by 0.129 ± 0.011. At 4°, retaining 65 or 33 nodes
+increases the integrated yield by 0.00065 or 0.00280, respectively, relative
+to the 129-node integral. These are checks of angular dependence and the
+sampled energy quadrature. They leave finite acceptance and apparatus
+effects open.
+
+| Photon energy (MeV) | PyRITE 4° | Provisional CERN integral |
+|---|---:|---:|
+| 0.145–0.760 | 0.274 ± 0.011 | 0.346 |
+| 0.760–1.780 | 0.561 ± 0.022 | 0.590 |
+| 1.780–4.200 | 0.580 ± 0.024 | 0.573 |
+| 4.200–8.540 | 0.359 ± 0.015 | 0.347 |
+| 8.540–12.580 | 0.125 ± 0.005 | 0.119 |
+
+The first band is 21% below the provisional reference integral. The CERN
+integrals use ordinate values times the LA-13440 candidate bin widths.
+The exact energy binning and covariance remain unresolved. The broad band
+comparison stops at 12.58 MeV to avoid the uncertain reference endpoint
+convention. [CERN numerical record] · [LA-13440, Table I and Appendix B]
+
 [Transport prerequisite]: https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1887
 [issue #1042]: https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1042
 [1991 measurement]: https://doi.org/10.1118/1.596667
