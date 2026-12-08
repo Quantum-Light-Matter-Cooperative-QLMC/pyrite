@@ -18,6 +18,8 @@ from pathlib import Path
 from threading import Event, Lock
 from typing import Any, Literal
 
+from .._compute import allocation_backend, scheduled_request
+from .._device_launch import device_provenance
 from . import _dask_slurm
 from ._collection import ArtifactCollection
 from ._memory import local_worker_memory
@@ -133,22 +135,15 @@ class DaskConfig:
             )
 
 
-def _validate_worker_gpu(resources: Mapping[str, Any]) -> None:
-    """Validate device isolation before inspecting or publishing worker artifacts."""
-    if resources["gpu_count"]:
-        # Dask resource annotations schedule work; they don't isolate devices.
-        # Require explicit worker-side isolation rather than opening multiple
-        # CUDA contexts on an unpinned GPU by accident.
-        vendor = resources["accelerator"]
-        visibility = (
-            os.environ.get("CUDA_VISIBLE_DEVICES")
-            if vendor == "cuda"
-            else os.environ.get("ROCR_VISIBLE_DEVICES") or os.environ.get("HIP_VISIBLE_DEVICES")
-        )
-        if not visibility or visibility in ("-1", "NoDevFiles"):
-            raise RuntimeError(f"{vendor} worker lacks explicit GPU device visibility")
-        if os.environ.get("PYRITE_MC_BACKEND", vendor) not in (vendor, "auto"):
-            raise RuntimeError("worker GPU backend does not match allocation")
+def _validate_worker_gpu(resources: Mapping[str, Any]) -> dict | None:
+    """Check external workers too, before they can publish artifacts."""
+    request = scheduled_request(resources.get("accelerator", "any"), resources["gpu_count"])
+    if request == "cpu":
+        return None
+    expected = allocation_backend(
+        request, os.environ, require_slurm=bool(os.environ.get("SLURM_JOB_ID"))
+    )
+    return device_provenance(expected)
 
 
 def _partition_worker_records(
@@ -173,7 +168,6 @@ def _worker_run_unit(run_dir: str, unit_index: int) -> list[dict[str, Any]]:
     worker crashes after publishing one case, its immutable output survives.
     """
     from ..checkpoints import _checkpoint_io
-    from ..montecarlo import run_cases
 
     root = Path(run_dir)
     plan = __import__("json").loads((root / "plan.json").read_text(encoding="utf-8"))
@@ -188,7 +182,11 @@ def _worker_run_unit(run_dir: str, unit_index: int) -> list[dict[str, Any]]:
         raise ValueError("invalid Dask unit ordering")
     store = CaseArtifactStore(plan["artifact_root"])
     resources = plan["resources"]
-    _validate_worker_gpu(resources)
+    device = _validate_worker_gpu(resources)
+    if device is not None:
+        _atomic_json(root / "devices" / f"{unit_index}-{uuid.uuid4().hex}.json", device)
+    from ..montecarlo import run_cases
+
     pending, refs = _partition_worker_records(store, records)
 
     def publish(i, case, out):
@@ -289,6 +287,7 @@ class DaskExecutor:
                     threads_per_worker=1,
                     processes=True,
                     memory_limit=limit,
+                    env={"PYRITE_MC_BACKEND": "cpu"},
                 )
             return Client(cluster), cluster
         from dask_jobqueue import SLURMCluster
@@ -388,8 +387,8 @@ class DaskExecutor:
             raise ValueError("artifact_root must be an absolute shared filesystem path")
         if self.resources.gpu_count > 1:
             raise ValueError("Dask supports at most one GPU per worker")
-        if self.resources.gpu_count and self.resources.accelerator not in ("cuda", "rocm"):
-            raise ValueError("Dask GPU requires explicit cuda or rocm accelerator")
+        if self.resources.gpu_count and self.resources.accelerator not in ("any", "cuda", "rocm"):
+            raise ValueError("Dask GPU requires any, cuda, or rocm accelerator")
         if self.resources.gpu_count and self.config.cluster == "local":
             raise ValueError("local Dask cluster has no GPU isolation; use existing scheduler")
         if self.config.cluster == "local" and self._client is None:

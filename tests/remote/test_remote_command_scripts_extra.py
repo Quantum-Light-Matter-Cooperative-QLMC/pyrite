@@ -319,3 +319,35 @@ def test_parallel_queue_script_enforces_process_limit(monkeypatch, tmp_path, par
         peak = max(peak, active)
     assert active == 0
     assert peak == parallel_materials
+
+
+def test_auto_remote_gpu_allocation_selects_environment_before_payload(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    from pyrite.remote._queue_scripts import _pixi_install_block
+
+    bash = _bash_or_skip(tmp_path)
+    jobdir = tmp_path / "jobs" / "j"
+    jobdir.mkdir(parents=True)
+    (tmp_path / "src").symlink_to(Path(__file__).resolve().parents[2] / "src")
+    monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
+    monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
+    monkeypatch.setenv("SLURM_JOB_GPUS", "7")
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    target = config.RemoteTarget("box", remote_dir=str(tmp_path), pixi="pixi", gpu_vendor="auto")
+    with config.use_target(target):
+        payload = 'printf "%s %s\\n" "$PYRITE_MC_BACKEND" "$PYRITE_JOB_ENVIRONMENT"'
+        script = scripts._slurm_batch_script("j", payload, job_name="pyrite-j")
+        install = _pixi_install_block(once=True)
+        assert 'run --as-is -e "$PYRITE_JOB_ENVIRONMENT"' in config.shell_job_run()
+    assert "#SBATCH --gres=gpu:1" in script
+    assert 'case "$PYRITE_MC_BACKEND"' in install
+    assert '.synced-"$PYRITE_JOB_ENVIRONMENT"' in install
+    assert 'pyrite._device_launch "$PYRITE_MC_BACKEND"' in install
+    output = subprocess.run([bash, "-c", script], capture_output=True, text=True, check=True)
+    assert output.stdout == "cuda runtime-nvidia\n"
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0")
+    failed = subprocess.run([bash, "-c", script], capture_output=True, text=True)
+    assert failed.returncode == 1
+    assert "explicit GPU device visibility" in failed.stderr
+    assert "runtime-nvidia" not in failed.stdout

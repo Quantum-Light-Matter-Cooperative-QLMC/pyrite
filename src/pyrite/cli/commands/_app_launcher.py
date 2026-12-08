@@ -50,7 +50,7 @@ class MarimoApp:
 
 
 #: ``PYRITE_MC_BACKEND`` values (mirrors ``pyrite._backend``, which probes devices on import).
-BACKEND_CHOICES = ("auto", "cpu", "cuda", "rocm", "sycl")
+BACKEND_CHOICES = ("auto", "gpu", "cpu", "cuda", "rocm", "sycl")
 
 MATERIAL_ARGUMENT = click.argument(
     "material",

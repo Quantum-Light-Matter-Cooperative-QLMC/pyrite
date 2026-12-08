@@ -738,3 +738,15 @@ def test_cupy_backend_without_native_pch_flag_keeps_policy(monkeypatch):
     module.cuda.nvrtc = types.SimpleNamespace(getVersion=lambda: (13, 4))
     _backend.CuPyBackend(module)
     assert "CUPY_NVRTC_USE_PCH" not in _backend.os.environ
+
+
+def test_gpu_request_requires_usable_accelerator(monkeypatch):
+    def unavailable():
+        raise _backend.BackendUnavailableError("no visible device")
+
+    monkeypatch.setattr(_backend, "_load_cupy", unavailable)
+    monkeypatch.setattr(_backend, "_load_sycl", unavailable)
+    with pytest.raises(_backend.BackendUnavailableError, match="requires a usable GPU"):
+        _backend.select_backend("gpu")
+    assert _backend.select_backend("auto").name == "cpu"
+    assert _backend.select_backend("cpu").fallback_reason is None

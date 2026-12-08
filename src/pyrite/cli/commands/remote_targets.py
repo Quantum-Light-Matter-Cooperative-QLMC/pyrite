@@ -54,7 +54,7 @@ _HELP = {
     "host": "SSH alias of the SLURM login node.",
     "remote_dir": "Checkout directory on the host (absolute or ~/path).",
     "pixi": "pixi executable on the host (default ~/.pixi/bin/pixi).",
-    "gpu_vendor": "nvidia, amd, intel, or none (CPU-only: no GPU gres, runtime-cpu environment).",
+    "gpu_vendor": "auto, nvidia, amd, intel, or none (CPU-only: no GPU gres, runtime-cpu environment).",
     "partition": "SLURM partition.",
     "nodelist": "SLURM node list, or 'any'.",
     "gres": "SLURM gres request, e.g. gpu:1 (default); omitted for gpu_vendor none, which refuses a GPU request.",

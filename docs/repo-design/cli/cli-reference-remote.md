@@ -467,8 +467,8 @@ Options:
   --host TEXT           SSH alias of the SLURM login node.
   --remote-dir TEXT     Checkout directory on the host (absolute or ~/path).
   --pixi TEXT           pixi executable on the host (default ~/.pixi/bin/pixi).
-  --gpu-vendor TEXT     nvidia, amd, intel, or none (CPU-only: no GPU gres, runtime-cpu
-                        environment).
+  --gpu-vendor TEXT     auto, nvidia, amd, intel, or none (CPU-only: no GPU gres,
+                        runtime-cpu environment).
   --partition TEXT      SLURM partition.
   --nodelist TEXT       SLURM node list, or 'any'.
   --gres TEXT           SLURM gres request, e.g. gpu:1 (default); omitted for gpu_vendor
@@ -514,8 +514,8 @@ Options:
   --host TEXT           SSH alias of the SLURM login node.
   --remote-dir TEXT     Checkout directory on the host (absolute or ~/path).
   --pixi TEXT           pixi executable on the host (default ~/.pixi/bin/pixi).
-  --gpu-vendor TEXT     nvidia, amd, intel, or none (CPU-only: no GPU gres, runtime-cpu
-                        environment).
+  --gpu-vendor TEXT     auto, nvidia, amd, intel, or none (CPU-only: no GPU gres,
+                        runtime-cpu environment).
   --partition TEXT      SLURM partition.
   --nodelist TEXT       SLURM node list, or 'any'.
   --gres TEXT           SLURM gres request, e.g. gpu:1 (default); omitted for gpu_vendor

@@ -36,8 +36,11 @@ pixi run pyrite tables verify
 
 For an installed tool rather than a checkout, the Dask extra is
 `uv tool install 'pyrite-mc[dask]'`. Add the appropriate accelerator extra
-only where needed. Set `PYRITE_MC_BACKEND=cpu` for CPU-only experiments, or
-select an explicitly supported GPU backend on an allocated GPU node.
+only where needed. The local default, `PYRITE_MC_BACKEND=auto`, tries the
+installed CUDA or ROCm CuPy runtime first, then SYCL, then CPU. CuPy uses
+visible device 0. SYCL prefers Level Zero GPUs and ranks devices by compute
+units, memory and device name. Use `PYRITE_MC_BACKEND=gpu` to require a usable
+GPU, `cpu` to force CPU, or `cuda`, `rocm` or `sycl` to require that backend.
 
 Distributed runs require:
 
@@ -187,9 +190,22 @@ pyrite run standard -m hopg --execution cpu-array \
 ```
 
 For a native **GPU** array, use a separate profile with `gpu_count = 1`,
-`accelerator = "cuda"` (or `"rocm"`), a GPU partition, and an appropriate
-`gres`, such as `gpu:1`. One GPU is supported per work unit. SLURM and the
-site's device settings must enforce real hardware isolation.
+a GPU partition, and an appropriate `gres`, such as `gpu:1`. Use
+`accelerator = "any"` to let the assigned device select CUDA or ROCm. Use
+`"cuda"` or `"rocm"` for an explicit vendor. CPU profiles use `gpu_count = 0`.
+
+Automatic allocation requires one GPU ID in `SLURM_STEP_GPUS` or
+`SLURM_JOB_GPUS` and one device exposed through the matching vendor's
+visibility variable. The job fails if there is no usable device or the
+site exposes ambiguous vendor masks. The scheduler and site prologue own
+the visibility masks and device isolation. PyRITE preserves the masks.
+
+For mixed-vendor nodes, export `PYRITE_CUDA_PYTHON` and `PYRITE_ROCM_PYTHON`
+with the paths to the prepared worker interpreters. Leave a path unset to use
+the configured `python_executable`. For Dask, set the paths in the site job
+prologue and use its `python` setting for the default interpreter. Each
+interpreter must have PyRITE and its vendor's runtime installed, plus Dask
+Distributed for Dask workers.
 
 ## Dask on an HPC cluster
 
@@ -414,7 +430,7 @@ Each GPU job runs one Dask worker labelled `GPU=1`, and SLURM sets its
 cpu_cores = 8
 memory_bytes = "32GiB"
 gpu_count = 1
-accelerator = "cuda"        # or "rocm"
+accelerator = "cuda"        # "rocm" or "any" on a heterogeneous partition
 
 [execution.gpu-dask.dask]
 cluster = "slurm"
@@ -430,8 +446,9 @@ job_script_prologue = ["cd /shared/pyrite", "export PYRITE_MC_BACKEND=cuda"]
 A GPU profile whose effective directives request no GPU (`--gres`, `--gpus*`)
 fails before staging. Every GPU worker also refuses to start work without
 explicit device visibility (`CUDA_VISIBLE_DEVICES`, `ROCR_VISIBLE_DEVICES`,
-or `HIP_VISIBLE_DEVICES`); a Dask resource label alone does not isolate a
-GPU. For several GPUs per node, start
+or `HIP_VISIBLE_DEVICES`). PyRITE-provisioned workers validate the assigned
+runtime before starting the nanny that advertises `GPU=1`. For several GPUs
+per node, start
 [dask-cuda](https://docs.rapids.ai/api/dask-cuda/stable/) workers yourself
 (`dask cuda worker --scheduler-file FILE --resources GPU=1`) and use the
 existing-scheduler mode. PyRITE runs the existing single-GPU numerical path

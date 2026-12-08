@@ -322,3 +322,31 @@ def test_local_cluster_spawns_without_dask_malloc_trim(tmp_path, monkeypatch):
     _executor(tmp_path, {"cluster": "local", "workers": 2}, {"cpu_cores": 2})._open_client()
     assert seen["trim"] is None
     assert str(dask.config.get(_TRIM)) == "65536"  # only while the cluster is built
+
+
+def test_auto_worker_validates_before_advertising_gpu(tmp_path, monkeypatch):
+    import subprocess
+
+    python = tmp_path / "python"
+    python.write_text(
+        "#!/bin/bash\n"
+        'if [[ "$2" == pyrite._compute ]]; then echo rocm; exit 0; fi\n'
+        'if [[ "$2" == pyrite._device_launch ]]; then exit 17; fi\n'
+        "echo registered\n"
+    )
+    python.chmod(0o755)
+    monkeypatch.setenv("PYRITE_ROCM_PYTHON", str(python))
+    executor = _executor(
+        tmp_path,
+        {
+            "cluster": "slurm",
+            "jobqueue": {"job_extra_directives": ["--gres=gpu:1"], "python": str(python)},
+        },
+        resources={"gpu_count": 1, "accelerator": "any"},
+    )
+    script = _job_script(executor)
+    assert "--resources GPU=1" in script
+    assert '"$pyrite_python" -m distributed.cli.dask_worker' in script
+    completed = subprocess.run(["bash", "-c", script], capture_output=True, text=True)
+    assert completed.returncode == 1
+    assert "registered" not in completed.stdout

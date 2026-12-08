@@ -1,8 +1,9 @@
 """Portable array-backend selection for every device-dispatching kernel.
 
-Selection is controlled by ``PYRITE_MC_BACKEND=auto|cpu|cuda|rocm|sycl``.
+Selection is controlled by ``PYRITE_MC_BACKEND=auto|gpu|cpu|cuda|rocm|sycl``.
 Automatic selection probes CUDA/ROCm CuPy, then Intel SYCL through dpnp, and
-finally NumPy. Explicit accelerator requests fail instead of changing device.
+finally NumPy. The gpu request requires an accelerator. Explicit accelerator
+requests fail instead of changing device.
 
 This sits at the package root rather than under ``montecarlo`` because the
 physics core dispatches on it too: ``materials.attenuation`` returns absorption
@@ -23,12 +24,11 @@ from typing import Any
 
 import numpy as np
 
+from ._compute import AUTO_GPU, BACKEND_REQUESTS
 from ._device_access import require_device_access
 from ._util.env import env_value
 
 logger = logging.getLogger(__name__)
-
-_VALID_BACKENDS = ("auto", "cpu", "cuda", "rocm", "sycl")
 
 
 class BackendError(RuntimeError):
@@ -377,17 +377,19 @@ def _load_sycl() -> SyclBackend:
         raise BackendUnavailableError(f"Intel SYCL probe failed: {error}") from error
 
 
+def backend_request() -> str:
+    """Return the configured intent using the standard environment precedence."""
+    from .console.config import resolve
+
+    return resolve("backend.default").value.strip().lower()
+
+
 def select_backend(requested: str | None = None) -> ArrayBackend:
     """Resolve requested backend; ``auto`` alone may fall back to NumPy."""
-
-    if requested is None:
-        from .console.config import resolve
-
-        requested = resolve("backend.default").value
-    requested = requested.strip().lower()
-    if requested not in _VALID_BACKENDS:
+    requested = backend_request() if requested is None else requested.strip().lower()
+    if requested not in BACKEND_REQUESTS:
         raise BackendUnavailableError(
-            f"PYRITE_MC_BACKEND must be one of {', '.join(_VALID_BACKENDS)}; got {requested!r}"
+            f"PYRITE_MC_BACKEND must be one of {', '.join(BACKEND_REQUESTS)}; got {requested!r}"
         )
     if requested == "cpu":
         return NumPyBackend()
@@ -406,7 +408,12 @@ def select_backend(requested: str | None = None) -> ArrayBackend:
                 failures.append(str(error))
                 logger.debug("accelerator probe skipped: %s", error)
         if backend is None:
-            return NumPyBackend(fallback_reason="accelerator_unavailable: " + "; ".join(failures))
+            reason = "; ".join(failures)
+            if requested == AUTO_GPU:
+                raise BackendUnavailableError(
+                    f"PYRITE_MC_BACKEND=gpu requires a usable GPU: {reason}"
+                )
+            return NumPyBackend(fallback_reason="accelerator_unavailable: " + reason)
     # Device kernels still accumulate some sums in float64 even when REAL is
     # float32, so a device without native fp64 fails mid-run. Refuse it before
     # any kernel launch until those sites move off device (issue #224).

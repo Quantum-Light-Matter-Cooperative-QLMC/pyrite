@@ -7,7 +7,7 @@ from functools import partial
 from time import perf_counter
 from typing import Any
 
-from ..._backend import BACKEND, BackendResourceError, BackendUnavailableError
+from ..._backend import BACKEND, BackendResourceError, BackendUnavailableError, backend_request
 from ..._device_access import guard_runner_entry
 from ..._energy_grid_encoding import decode_energy_grid
 from ..._util.env import env_value
@@ -682,7 +682,7 @@ def _device_budget_fallback(cases, engine):
         for demanding in _most_demanding_cases(cases):
             case_runtime_plan(demanding)
     except BackendResourceError as error:
-        if engine != "auto" or env_value("PYRITE_MC_BACKEND", "auto").lower() != "auto":
+        if engine != "auto" or backend_request() != "auto":
             raise
         _admit_cpu_fallback()
         reason = f"device_budget_infeasible: {error}"

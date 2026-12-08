@@ -386,8 +386,8 @@ _SLURM_SETTINGS = {
     # key: (environment name, value pattern, what a valid value looks like)
     "remote.gpu_vendor": (
         "PYRITE_REMOTE_GPU_VENDOR",
-        re.compile(r"nvidia|amd|intel|none"),
-        "nvidia, amd, intel, or none (CPU-only: no GPU is requested)",
+        re.compile(r"auto|nvidia|amd|intel|none"),
+        "auto, nvidia, amd, intel, or none (CPU-only: no GPU is requested)",
     ),
     "remote.partition": (
         "PYRITE_REMOTE_PARTITION",
@@ -457,6 +457,7 @@ _SLURM_SETTINGS = {
     ),
 }
 # ``remote.gpu_vendor`` value for a CPU-only target: no GPU gres, CPU backend, ``runtime-cpu``.
+AUTO_GPU_VENDOR = "auto"
 NO_GPU = "none"
 CPU_ENVIRONMENT = "runtime-cpu"
 # ``remote.nodelist`` value meaning "let SLURM pick any node in the partition".
@@ -760,11 +761,14 @@ def shell_remote_install() -> str:
     the queue, so its environments may live beside the node's pixi cache,
     where installs hardlink instead of copying across filesystems.
     """
-    environment = remote_environment()
+    return _shell_install_environment(remote_environment(), remote_gpu_vendor())
+
+
+def _shell_install_environment(environment: str, vendor: str) -> str:
     if environment.startswith("runtime-amd-gfx"):
         raise SystemExit(f"{environment!r} requires env_transfer=pack to provision CuPy-HIP")
     pixi = shell_remote_pixi()
-    if remote_gpu_vendor() != "amd":
+    if vendor != "amd":
         return f"{pixi} install --locked -e {environment}"
     detached = "PYRITE_PIXI_DETACHED_ENVS=1 " if PINNED_REVISION.get() else ""
     script = shell_remote_path("src/pyrite/remote/rocm_provision.sh")
@@ -779,6 +783,8 @@ def remote_env_transfer() -> str:
 
 def shell_job_run() -> str:
     """Run a command after the queue has activated its environment."""
+    if remote_gpu_vendor() == AUTO_GPU_VENDOR:
+        return f'{shell_remote_pixi()} run --as-is -e "$PYRITE_JOB_ENVIRONMENT"'
     return "env" if remote_env_transfer() == "pack" else shell_remote_run()
 
 
@@ -786,6 +792,8 @@ def shell_job_python() -> str:
     """Interpreter for a queue profiler, which cannot run through pixi."""
     if remote_env_transfer() == "pack":
         return '"$PYRITE_PACK_PREFIX/env/bin/python"'
+    if remote_gpu_vendor() == AUTO_GPU_VENDOR:
+        return f'{shell_remote_path(".pixi", "envs")}/"$PYRITE_JOB_ENVIRONMENT/bin/python"'
     return shell_remote_env_python()
 
 
@@ -872,7 +880,7 @@ def remote_environment() -> str:
     A CPU-only target (``gpu_vendor = "none"``) defaults to ``runtime-cpu``.
     """
     vendor = remote_gpu_vendor()
-    default = CPU_ENVIRONMENT if vendor == NO_GPU else vendor
+    default = CPU_ENVIRONMENT if vendor in (NO_GPU, AUTO_GPU_VENDOR) else vendor
     return parse_environment(_target_field("environment", "")) or default
 
 
@@ -1026,6 +1034,7 @@ class RemoteTarget:
             object.__setattr__(
                 self, field, validate_slurm_setting(f"remote.{field}", getattr(self, field))
             )
+        self._validate_automatic_gpu()
         # An unset gres follows the vendor: one GPU, or none for a CPU-only target.
         gres = self.gres
         if self.gpu_vendor == NO_GPU:
@@ -1033,3 +1042,13 @@ class RemoteTarget:
         else:
             gres = validate_slurm_setting("remote.gres", gres or "gpu:1")
         object.__setattr__(self, "gres", gres)
+
+    def _validate_automatic_gpu(self) -> None:
+        if self.gpu_vendor != AUTO_GPU_VENDOR:
+            return
+        if self.env_transfer != "install" or self.environment:
+            raise ValueError(
+                "gpu_vendor=auto uses runtime-nvidia/runtime-amd with env_transfer=install"
+            )
+        if self.gres not in ("", "gpu:1"):
+            raise ValueError("gpu_vendor=auto requires a vendor-neutral gres of gpu:1")

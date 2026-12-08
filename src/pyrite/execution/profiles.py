@@ -91,8 +91,12 @@ class ExecutionProfile:
         else:
             if self.resources.gpu_count > 1:
                 raise ValueError("distributed profile supports at most one GPU per task")
-            if self.resources.gpu_count and self.resources.accelerator not in ("cuda", "rocm"):
-                raise ValueError("distributed GPU profiles must select 'cuda' or 'rocm'")
+            if self.resources.gpu_count and self.resources.accelerator not in (
+                "any",
+                "cuda",
+                "rocm",
+            ):
+                raise ValueError("distributed GPU profiles must select 'any', 'cuda', or 'rocm'")
             if not self.resources.gpu_count and self.resources.accelerator not in ("any", "cpu"):
                 raise ValueError("distributed CPU profiles cannot require an accelerator")
             if (
