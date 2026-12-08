@@ -2084,5 +2084,22 @@ on all three seeds. Film g26 with substrate g22 also passes all five
 consistent-spectrum band margins for the combined scene. The full-support
 line-only yield deficit can only decrease as nonnegative incoherent
 reflection contributions are added to the film g22 set on the fixed axis.
-The replay of the production selector is pending to map a tightened
-tolerance to the qualified shells.
+
+### Production selector replay
+
+Job 17960 traced the production net-yield selector on the same six transport
+prefixes and automatic reference bands. At tolerance 1e-3 it stops the Si slab
+at g20, the MoS₂ film at g16 and the Si substrate at g20, each on all three
+seeds. At 5e-4 it stops the Si slab and substrate at g22 and the film at g18.
+These cutoffs use the current automatic bands of 50 eV–300 keV for the Si slab
+and 10 eV–30 keV for the layered scene.
+
+At g22 the film's line yield and subtracted continuum share nearly cancel.
+The shell net magnitude is 0.23–0.29% of the shell line yield, and the estimated
+tail is 6.85e-7–9.43e-7 of the consistent total. That eligible stop precedes the
+g26 width-qualified shell. A single tolerance would have to be below 6.85e-7
+to pass g22 on every film replay. This would also carry all Si slab replays
+past the g30 reference, where the estimated Si tails are 8.82e-6–1.02e-5.
+The band-integrated net tail and the line height and width measure different
+properties of the spectrum. Job 18048 traces through the later shells to
+evaluate the cutoff and cost of further tightening.
