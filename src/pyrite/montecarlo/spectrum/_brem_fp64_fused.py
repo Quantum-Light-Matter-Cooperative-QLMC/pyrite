@@ -63,6 +63,7 @@ def _new_stats(
     p0_depth_limit=16.0,
     p0_restrict=False,
     compound=None,
+    p0_coefficients="",
 ):
     return dict(
         row_tile=int(row_tile), min_cells=int(min_cells), threads=int(threads),
@@ -77,6 +78,7 @@ def _new_stats(
         p0_depth_limit=float(p0_depth_limit), p0_restrict=bool(p0_restrict),
         p0_kernel_variants={}, compound=compound, compound_launches=0, compound_elements=0,
         compound_kernel_variants={}, compound_refusals={},
+        p0_coefficients=str(p0_coefficients),
         spectrum_launches=0, band_launches=0, reduce_launches=0, scored_rows=0, refusals={},
     )  # fmt: skip
 
@@ -188,6 +190,7 @@ def fp64_fused_trial(
     p0_depth_limit=16.0,
     p0_restrict=False,
     compound=None,
+    p0_coefficients="",
 ):
     """Scope a benchmark-only reducer; report actual launch and refusal counts.
 
@@ -216,6 +219,10 @@ def fp64_fused_trial(
     ``compound`` (#1891, one of ``_brem_compound_shared.COMPOUND_MODES``) scores
     2-4 element compositions with one shared escape/dielectric factor per cell;
     it follows ``p0_attenuation`` for the escape precision.
+    ``p0_coefficients`` (#1890) prepares incident-blended reduced-energy
+    coefficients once per row: ``"node"`` scores ordinary intervals with one
+    lerp, ``"slope"`` with one intercept-slope product; the final interval
+    keeps the original evaluator. Rounding-level difference only.
     Defaults match production geometry and score like ``fp64`` mode: the
     ``auto`` default also enables ``p0_attenuation`` at depth 32.
     Shell-pair scoring stays on baseline.
@@ -224,6 +231,9 @@ def fp64_fused_trial(
         raise ValueError("P0 depth limit must be in (0, 32]")
     if p0_restrict and not (p0_control or p0_attenuation or p0_inv_t):
         raise ValueError("P0 restrict requires an enabled P0 trial")
+    from ._brem_cuda_p0 import check_coefficients
+
+    check_coefficients(p0_coefficients, p0_control or p0_attenuation or p0_inv_t)
     if (p0_attenuation or p0_inv_t or p0_control) and (mixed_cells or mixed_attenuation):
         raise ValueError("P0 and first-round mixed trials cannot be combined")
     if compound is not None:
@@ -247,6 +257,7 @@ def fp64_fused_trial(
         p0_attenuation=p0_attenuation, p0_inv_t=p0_inv_t,
         p0_control=p0_control, p0_depth_limit=p0_depth_limit, p0_restrict=p0_restrict,
         compound=compound,
+        p0_coefficients=p0_coefficients,
     )  # fmt: skip
     token = _TRIAL.set(stats)
     try:

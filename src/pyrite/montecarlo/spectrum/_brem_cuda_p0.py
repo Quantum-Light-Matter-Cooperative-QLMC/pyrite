@@ -102,6 +102,37 @@ __device__ __forceinline__ double cell(CELL_ARGS, long long r, int e, double k,
     const int lo = bracket_from(nominal,x,nr,hint);
     hint = lo;
     const double x0 = nominal[lo];
+#if defined(P0_PREPARED) || defined(P0_SLOPE)
+    // #1890: ``lower`` holds incident-blended coefficients C_j (node-major),
+    // then the final interval's L/U node values; ``upper`` holds slopes.
+    double scaled;
+    if (lo == nr-2) {
+        const double fa = fmin(1.,fmax(0.,(x-x0)/(top_lo[r]-x0)));
+        const double fb = fmin(1.,fmax(0.,(x-x0)/(top_hi[r]-x0)));
+#ifdef P0_SLOPE
+        const long long i = (long long)(nr-2)*n+r;
+#else
+        const long long i = (long long)(nr-1)*n+r;
+#endif
+        const double a = lower[i] + fa*(lower[i+n]-lower[i]);
+        const double b = lower[i+2*n] + fb*(lower[i+3*n]-lower[i+2*n]);
+        scaled = a + fraction[r]*(b-a);
+    } else {
+        const long long i = (long long)lo*n+r;
+#ifdef P0_SLOPE
+        // C_j + (x-x_j) s_j; fmax(0) only absorbs the slope's rounding when
+        // C_(j+1) = 0 (|undershoot| <= ~2 ulp of C_j; #1890).
+        scaled = fmax(0., lower[i] + fmax(0.,x-x0)*upper[i]);
+#else
+#ifdef P0_FIXED_RECIP
+        const double f = fmin(1.,fmax(0.,(x-x0)*inv_dx[lo]));
+#else
+        const double f = fmin(1.,fmax(0.,(x-x0)/(nominal[lo+1]-x0)));
+#endif
+        scaled = lower[i] + f*(lower[i+n]-lower[i]);
+#endif
+    }
+#else
     double fa, fb;
     if (lo == nr-2) {
         fa = fmin(1.,fmax(0.,(x-x0)/(top_lo[r]-x0)));
@@ -118,6 +149,7 @@ __device__ __forceinline__ double cell(CELL_ARGS, long long r, int e, double k,
     const double a = lower[i] + fa*(lower[i+n]-lower[i]);
     const double b = upper[i] + fb*(upper[i+n]-upper[i]);
     const double scaled = a + fraction[r]*(b-a);
+#endif
 #ifdef P0_FIXED_RECIP
     const double ds = scaled*node_scale[e];  // node_scale carries 4 pi
 #else
@@ -186,11 +218,49 @@ extern "C" __global__ void band(CELL_ARGS, const double* length,
     if (chunks == 1) out[r] += (density*1.e24*(length[r]*1.e-8))*acc;
     else partial[(long long)c*n+r] = (density*1.e24*(length[r]*1.e-8))*acc;
 }
+// #1890 trial: blend the two incident rows once per row and node,
+// C_j = L_j + g (U_j - L_j), from row-major (n, nr) node values into
+// node-major ``coeff``: ``ordinary`` coefficients then L/U at nr-2 and nr-1
+// for the unchanged final-interval evaluator. ``slopes`` also writes
+// s_j = (C_(j+1) - C_j) / dx_j for j < nr-2.
+extern "C" __global__ void prepare_coefficients(const double* R lower,
+    const double* R upper, const double* R g, const double* R inv_dx,
+    double* R coeff, double* R slope, long long n, int nr, int slopes) {
+    const long long i = (long long)blockIdx.x*blockDim.x+threadIdx.x;
+    const int ordinary = slopes ? nr-2 : nr-1;
+    if (i >= (long long)(ordinary+4)*n) return;
+    const long long r = i % n;
+    const int j = (int)(i / n);
+    const double* R lr = lower + r*nr;
+    const double* R ur = upper + r*nr;
+    if (j >= ordinary) {
+        const int t = j-ordinary;
+        coeff[i] = (t < 2 ? lr : ur)[nr-2+(t & 1)];
+        return;
+    }
+    const double f = g[r];
+    const double c0 = lr[j] + f*(ur[j]-lr[j]);
+    coeff[i] = c0;
+    if (slopes) slope[i] = (lr[j+1] + f*(ur[j+1]-lr[j+1]) - c0)*inv_dx[j];
+}
 """
 
 
+#: #1890 trial coefficient layouts: ``node`` blends the incident rows once
+#: per row (one lerp per ordinary cell); ``slope`` also prepares interval slopes.
+COEFFICIENT_MODES = ("", "node", "slope")
+
+
+def check_coefficients(mode, p0_enabled):
+    """Reject unknown coefficient layouts and use outside a P0 trial."""
+    if mode not in COEFFICIENT_MODES:
+        raise ValueError("P0 coefficients must be '', 'node' or 'slope'")
+    if mode and not p0_enabled:
+        raise ValueError("P0 coefficients require an enabled P0 trial")
+
+
 @lru_cache(maxsize=32)
-def _kernel(xp, name, attenuation, inv_t, reciprocal, restrict=False):
+def _kernel(xp, name, attenuation, inv_t, reciprocal, restrict=False, coefficients=""):
     options = tuple(
         flag
         for enabled, flag in (
@@ -198,6 +268,8 @@ def _kernel(xp, name, attenuation, inv_t, reciprocal, restrict=False):
             (inv_t, "-DP0_INV_T"),
             (reciprocal, "-DP0_FIXED_RECIP"),
             (restrict, "-DP0_RESTRICT"),
+            (coefficients == "node", "-DP0_PREPARED"),
+            (coefficients == "slope", "-DP0_SLOPE"),
         )
         if enabled
     )
@@ -312,9 +384,13 @@ def launch_tile(xp, table, rows, photons, out, density, plasma, band, first, sta
     def contiguous(a):
         return xp.ascontiguousarray(a, dtype=xp.float64)
 
+    if stats["p0_coefficients"]:
+        with phase("brems.p0.prepare_coefficients"):
+            lower, upper = _prepare_coefficients(xp, state, inv_dx, stats)
+    else:
+        lower, upper = contiguous(state.lower_values.T), contiguous(state.upper_values.T)
     args = (
-        contiguous(energy), contiguous(start), contiguous(end), mu,
-        contiguous(state.lower_values.T), contiguous(state.upper_values.T),
+        contiguous(energy), contiguous(start), contiguous(end), mu, lower, upper,
         contiguous(state.energy_fraction), contiguous(table.top_reduced_energy[row]),
         contiguous(table.top_reduced_energy[row + 1]), nominal, inv_dx, node_scale,
         *extra, np.int64(energy.size), np.int32(grid.size),
@@ -333,6 +409,28 @@ def launch_tile(xp, table, rows, photons, out, density, plasma, band, first, sta
     return True
 
 
+def _prepare_coefficients(xp, state, inv_dx, stats):
+    """Node-major incident-blended coefficients (and slopes) for one row tile (#1890).
+
+    Replaces the two transposed 18-node copies: ``node`` stages 21 values per
+    row, ``slope`` 36 (the current layout also stages 36).
+    """
+    lower = xp.ascontiguousarray(state.lower_values, dtype=xp.float64)
+    upper = xp.ascontiguousarray(state.upper_values, dtype=xp.float64)
+    n, nr = lower.shape
+    slopes = stats["p0_coefficients"] == "slope"
+    ordinary = nr - 2 if slopes else nr - 1
+    coeff = xp.empty((ordinary + 4) * n, dtype=xp.float64)
+    slope = xp.empty(ordinary * n if slopes else 1, dtype=xp.float64)
+    size = coeff.size
+    _kernel(xp, "prepare_coefficients", False, False, False)(
+        ((size + 255) // 256,), (256,),
+        (lower, upper, xp.ascontiguousarray(state.energy_fraction, dtype=xp.float64), inv_dx,
+         coeff, slope, np.int64(n), np.int32(nr), np.int32(slopes)),
+    )  # fmt: skip
+    return coeff, slope if slopes else coeff
+
+
 def _launch_reduction(
     xp, args, rows, energy, grid, band, out, attenuation, inv_t, stats, reference_kernel
 ):
@@ -340,6 +438,9 @@ def _launch_reduction(
     flags = (attenuation, inv_t, stats["reciprocal"], stats["p0_restrict"])
     name = "spectrum" if band is None else "band"
     key = ":".join((name, *(str(int(flag)) for flag in flags)))
+    if stats["p0_coefficients"]:
+        key += ":" + stats["p0_coefficients"]
+    flags = (*flags, stats["p0_coefficients"])
     variants = stats["p0_kernel_variants"]
     variants[key] = variants.get(key, 0) + 1
     if band is None:

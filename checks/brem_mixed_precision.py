@@ -70,6 +70,17 @@ COMPOUND_ARMS = {
     "auto_factor_probe": {**_AUTO, "compound": "split_nofactor",
                           "_control": {**_AUTO, "compound": "split"}, "_probe": True},
 }  # fmt: skip
+# #1890: prepared incident-blended coefficients. ``coefficients`` times them
+# against the production ``auto`` route; ``coefficients-fp64`` isolates their
+# rounding against the all-FP64 P0 kernel.
+_AUTO_P0 = {"p0_attenuation": True, "p0_depth_limit": 32}
+COEFFICIENT_ARMS = {
+    f"auto_{mode}": {**_AUTO_P0, "p0_coefficients": mode} for mode in ("node", "slope")
+}
+COEFFICIENT_FP64_ARMS = {
+    f"fp64_{mode}": {"p0_control": True, "p0_coefficients": mode} for mode in ("node", "slope")
+}
+REFERENCES = {"coefficients": _AUTO_P0, "coefficients-fp64": P0_ARMS["p0_control"]}
 PHASES = {
     "first": ARMS,
     "profile": PROFILE_ARMS,
@@ -77,13 +88,31 @@ PHASES = {
     "followup": FOLLOWUP_ARMS,
     "band-control": BAND_CONTROL_ARMS,
     "compound": COMPOUND_ARMS,
+    "coefficients": COEFFICIENT_ARMS,
+    "coefficients-fp64": COEFFICIENT_FP64_ARMS,
     "all": {**ARMS, **P0_ARMS, **FOLLOWUP_ARMS},
 }
 
 
-def _reference_flags(flags, matched):
+def _reference_flags(flags, matched, phase=None):
     keys = ("row_tile", "threads", "node_split", "band_chunks")
-    return {key: flags[key] for key in keys if key in flags} if matched else {}
+    base = dict(REFERENCES.get(phase, {}))
+    return {**base, **{key: flags[key] for key in keys if key in flags}} if matched else base
+
+
+def _executed_route(flags, audit):
+    """Reject timings whose tiles fell back off the requested P0 kernel (#1890)."""
+    variants = audit.get("p0_kernel_variants", {})
+    if audit.get("compound_launches"):  # #1891 compound kernel scored this call
+        return {**variants, **audit.get("compound_kernel_variants", {})}
+    if not any(flags.get(key) for key in ("p0_attenuation", "p0_control", "p0_inv_t")):
+        return variants
+    mode = flags.get("p0_coefficients", "")
+    if not variants or audit.get("p0_baseline_tiles"):
+        raise RuntimeError(f"P0 route fell back: {audit}")
+    if any((key.count(":") == 5) != bool(mode) or not key.endswith(mode) for key in variants):
+        raise RuntimeError(f"unexpected P0 variants {variants} for {flags}")
+    return variants
 
 
 def _kernel_resources(mode, audit):
@@ -97,15 +126,9 @@ def _kernel_resources(mode, audit):
         return {}
     kernels = {"reference": reference_kernel(xp, f"fp64_{mode}", True)}
     for key in audit["p0_kernel_variants"]:
-        name, depth, inverse, reciprocal, restrict = key.split(":")
-        kernels[key] = p0_kernel(
-            xp,
-            name,
-            bool(int(depth)),
-            bool(int(inverse)),
-            bool(int(reciprocal)),
-            bool(int(restrict)),
-        )
+        name, *flags = key.split(":")
+        switches = (bool(int(flag)) for flag in flags[:4])
+        kernels[key] = p0_kernel(xp, name, *switches, *flags[4:])
     for key in audit.get("compound_kernel_variants", {}):
         name, compound, elements, depth = key.split(":")
         kernels[key] = compound_kernel(
@@ -149,6 +172,12 @@ def run(args):
         )
         # Strict pointwise screen, including faint nonzero bins / primaries.
         result["allclose_1e_5"] = bool(np.allclose(ref, got, rtol=1e-5, atol=0))
+        nonzero = ref != 0
+        result["max_relative_nonzero"] = (
+            float(np.max(np.abs(got - ref)[nonzero] / np.abs(ref[nonzero])))
+            if nonzero.any()
+            else None
+        )
         result["zero_support_equal"] = bool(np.array_equal(ref == 0, got == 0))
         return result
 
@@ -162,7 +191,7 @@ def run(args):
         flags = {key: value for key, value in arm.items() if not key.startswith("_")}
         ref_flags = arm.get("_control")
         if ref_flags is None:
-            ref_flags = _reference_flags(flags, args.matched_geometry)
+            ref_flags = _reference_flags(flags, args.matched_geometry, args.phase)
         if ref_flags:
             score(ref_flags)  # warm changed reference geometry
         first, cold = score(flags)
@@ -183,6 +212,9 @@ def run(args):
                 got, got_stats = score(flags)
             entry["pairs"].append(
                 {
+                    "order": "candidate_first" if rep % 2 else "reference_first",
+                    "reference_route": _executed_route(ref_flags, ref_stats["audit"]),
+                    "candidate_route": _executed_route(flags, got_stats["audit"]),
                     "reference_seconds": ref_stats["seconds"],
                     "candidate_seconds": got_stats["seconds"],
                     "errors": compare(ref, got),
