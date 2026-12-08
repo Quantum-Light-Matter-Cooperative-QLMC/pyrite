@@ -32,7 +32,7 @@ KEY = "1" * 64
 
 @pytest.fixture
 def fake_runner(monkeypatch):
-    package = types.ModuleType("pyrite.montecarlo")
+    import pyrite.montecarlo as package
 
     def run_cases(cases, *, callback, observation_directions=None, **unused):
         for index, case in enumerate(cases):
@@ -44,8 +44,7 @@ def fake_runner(monkeypatch):
             callback(index, case, out)
         return [None] * len(cases)
 
-    package.run_cases = run_cases
-    monkeypatch.setitem(sys.modules, "pyrite.montecarlo", package)
+    monkeypatch.setattr(package, "run_cases", run_cases)
     return run_cases
 
 
@@ -135,7 +134,10 @@ def test_direction_keys_unique_and_independent_of_scalar_key(tmp_path):
         )
 
 
-def test_slurm_worker_publishes_separate_directions_and_reuses(monkeypatch, tmp_path, fake_runner):
+@pytest.mark.parametrize("gpu_count", [0, 1])
+def test_slurm_worker_publishes_separate_directions_and_reuses(
+    monkeypatch, tmp_path, fake_runner, gpu_count
+):
     from pyrite.execution.slurm import _atomic_json, _save_input
 
     sample = np.array([[1.0, 0.0, 0.0]])
@@ -159,12 +161,33 @@ def test_slurm_worker_publishes_separate_directions_and_reuses(monkeypatch, tmp_
             "tasks": 1,
             "cases_per_task": 1,
             "artifact_root": str(tmp_path),
-            "resources": {"gpu_count": 0},
+            "resources": {"gpu_count": gpu_count, "accelerator": "any"},
             "local_workers": 0,
         },
     )
+    if gpu_count:
+        from pyrite.execution import slurm_worker
+
+        monkeypatch.setattr(slurm_worker, "device_provenance", lambda backend: {"backend": backend})
+        monkeypatch.setenv("SLURM_JOB_GPUS", "5")
+        monkeypatch.delenv("SLURM_STEP_GPUS", raising=False)
+        monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
+        monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
+        monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
     execute_unit(tmp_path, 0)
-    execute_unit(tmp_path, 0)  # retry, neither scalar nor directional recomputed
+    if gpu_count:
+        monkeypatch.delenv("CUDA_VISIBLE_DEVICES")
+        monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0")
+        monkeypatch.setenv("PYRITE_SLURM_ATTEMPT", "2")
+
+    def fail_if_recomputed(*args, **kwargs):
+        pytest.fail("retry recomputed a published artifact")
+
+    monkeypatch.setattr(sys.modules["pyrite.montecarlo"], "run_cases", fail_if_recomputed)
+    execute_unit(tmp_path, 0)
+    if gpu_count:
+        status = json.loads((tmp_path / "status" / "0.json").read_text())
+        assert (status["attempt"], status["device"]) == (2, {"backend": "rocm"})
     store = CaseArtifactStore(tmp_path)
     assert store.reference("hopg", KEY) is not None
     from pyrite.execution.artifacts import directional_store
