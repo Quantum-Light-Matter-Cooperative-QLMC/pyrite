@@ -100,7 +100,7 @@
         "max_observed_shard_n": 1000000
       },
       "forecast": {
-        "sha256": "1c82572816a604786c6004346b7477dd9e66014eaefba73c63060f223ba35141",
+        "sha256": "458714845804beb3187f1adb0ee273994ea1d7ba14e16cebb9ae2f058b3a0ee1",
         "targets": {
           "integrated": 0.02,
           "spectrum": 0.02,
@@ -113,9 +113,10 @@
         "binding_metric": "spectrum",
         "required_n": 1562503711,
         "batch_rounded_n": 1562503712,
-        "n_ceiling_per_repeat": 1500000000,
+        "n_ceiling_per_repeat": null,
         "projected_warm_hours": 38.7404,
-        "warm_hours_ceiling": 40
+        "warm_hours_ceiling": 40,
+        "supersedes": "1c82572816a604786c6004346b7477dd9e66014eaefba73c63060f223ba35141"
       }
     }
   },
@@ -232,10 +233,10 @@
     },
     {
       "id": "spectral-v1-tungsten-300kev-tr0.1-0deg",
-      "disposition": "over-budget",
-      "reason": "For D/SS at 30 degrees, 10 mm and a 10 keV floor, the Geant4 256-bin variance forecast exceeds the 1.5 billion primary cap per repeat. This decision applies to the named request.",
+      "disposition": "unresolved",
+      "reason": "The Geant4-only 256-bin variance forecast is 1.563 billion primaries per repeat for D/SS at 30 degrees, 10 mm and a 10 keV floor. Timing qualification, the paired forecast and held-out precision are pending.",
       "evidence_sha256": [
-        "a909ac44a7bc2fb26ef4706317d2d51eca75654e32b536b353e2c629477f67c0"
+        "8c8e8a89a6708eeb21478c1973fdb7d0cc570d2c45f3e96a049b1da7d013ae5b"
       ]
     },
     {

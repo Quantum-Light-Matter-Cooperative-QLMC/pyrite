@@ -153,7 +153,9 @@ def test_recorded_pilot_amendment_pins_evidence_to_frozen_candidates(version):
     ]
     for row in amendment["candidates"]:
         expected = (
-            "over-budget" if row["id"] == "spectral-v1-tungsten-300kev-tr0.1-0deg" else "unresolved"
+            "over-budget"
+            if version == "v1" and row["id"] == "spectral-v1-tungsten-300kev-tr0.1-0deg"
+            else "unresolved"
         )
         assert row["disposition"] == expected
         for digest in row.get("evidence_sha256", []):
