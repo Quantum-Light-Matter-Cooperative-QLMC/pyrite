@@ -6,6 +6,7 @@ import platform
 import resource
 import subprocess
 import tempfile
+from functools import cache
 from pathlib import Path
 from time import perf_counter
 
@@ -21,6 +22,7 @@ SEED = 1750
 WARMUPS = 5
 REPEATS = 25
 TOL = 1.8e-15
+WORKGROUP = 128
 
 
 def fixture(rows, bins):
@@ -64,19 +66,39 @@ def samples(call):
     return elapsed, result
 
 
-def cupy_run(grid, pieces, cutoff):
-    def resident(device_grid, device_pieces):
+@cache
+def control_kernel(windowed):
+    source = Path(__file__).with_name("formation_control.cu").read_text()
+    return cp.RawKernel(source, "formation_control", options=(f"-DWINDOWED={int(windowed)}",))
+
+
+def cupy_run(grid, pieces, cutoff, *, raw=False):
+    def expression(device_grid, device_pieces, _output):
         return formation_profile(*device_grid, *device_pieces, sinc_cutoff=cutoff, xp=cp)
 
+    def fused(device_grid, device_pieces, output):
+        kernel(blocks, (WORKGROUP,), (device_grid, device_pieces, output, *kernel_scalars))
+        return output
+
+    def output_buffer():
+        return cp.empty(shape, dtype=cp.complex128) if raw else None
+
     def resident_sync():
-        output = resident(device_grid, device_pieces)
+        output = launch(device_grid, device_pieces, resident_output)
         cp.cuda.get_current_stream().synchronize()
         return output
 
     def host():
-        return resident(cp.asarray(grid), cp.asarray(pieces)).get()
+        return launch(cp.asarray(grid), cp.asarray(pieces), output_buffer()).get()
 
+    shape = (pieces.shape[1], grid.shape[1])
+    launch = fused if raw else expression
+    if raw:
+        kernel = control_kernel(cutoff is not None)
+        blocks = ((shape[0] * shape[1] + WORKGROUP - 1) // WORKGROUP,)
+        kernel_scalars = (np.uint32(shape[1]), np.uint32(shape[0]), np.float64(cutoff or 0))
     device_grid, device_pieces = cp.asarray(grid), cp.asarray(pieces)
+    resident_output = output_buffer()
     cp.cuda.get_current_stream().synchronize()
     resident_ms, output = samples(resident_sync)
     host_ms, host_output = samples(host)
@@ -114,21 +136,25 @@ def cubecl_run(binary, grid, pieces, cutoff, folder):
 def compare(binary, args, cutoff, folder, cubecl_first):
     grid, pieces = args
     expected = formation_profile(*grid, *pieces, sinc_cutoff=cutoff, xp=np)
-    if cubecl_first:
-        cube_ms, cube_output = cubecl_run(binary, grid, pieces, cutoff, folder)
-        cupy_ms, cupy_output = cupy_run(grid, pieces, cutoff)
-    else:
-        cupy_ms, cupy_output = cupy_run(grid, pieces, cutoff)
-        cube_ms, cube_output = cubecl_run(binary, grid, pieces, cutoff, folder)
+    arms = {
+        "cupy": lambda: cupy_run(grid, pieces, cutoff),
+        "cuda_control": lambda: cupy_run(grid, pieces, cutoff, raw=True),
+        "cubecl": lambda: cubecl_run(binary, grid, pieces, cutoff, folder),
+    }
+    order = reversed(arms) if cubecl_first else arms
+    results = {name: arms[name]() for name in order}
 
     errors = {}
-    for name, output in (("cubecl", cube_output), ("cupy", cupy_output)):
+    for name, (_, output) in results.items():
         for component in ("real", "imag"):
             got, want = getattr(output, component), getattr(expected, component)
             np.testing.assert_allclose(got, want, rtol=TOL, atol=TOL, err_msg=f"{name} {component}")
             errors[f"{name}_{component}"] = float(np.max(np.abs(got - want)))
-    np.testing.assert_allclose(cube_output.real, cupy_output.real, rtol=TOL, atol=TOL)
-    np.testing.assert_allclose(cube_output.imag, cupy_output.imag, rtol=TOL, atol=TOL)
+    _, cube_output = results["cubecl"]
+    for name in ("cupy", "cuda_control"):
+        _, baseline = results[name]
+        np.testing.assert_allclose(cube_output.real, baseline.real, rtol=TOL, atol=TOL)
+        np.testing.assert_allclose(cube_output.imag, baseline.imag, rtol=TOL, atol=TOL)
     if grid.shape[1] == 5:
         assert cube_output[0, 0] == 1
         if cutoff is not None:
@@ -137,8 +163,7 @@ def compare(binary, args, cutoff, folder, cubecl_first):
     return {
         "shape": list(expected.shape),
         "cutoff": cutoff,
-        "cubecl_ms": cube_ms,
-        "cupy_ms": cupy_ms,
+        **{f"{name}_ms": timings for name, (timings, _) in results.items()},
         "max_error": errors,
         "input_bytes": grid.nbytes + pieces.nbytes,
         "output_bytes": expected.nbytes,
