@@ -46,6 +46,14 @@ electrons, at 96 log nodes per decade across the line band. The scored line
 spectrum and the selection record are unchanged in kind. The record adds
 `metric` (`"net"` or `"lines"`), `background_yield` and each shell's `share`.
 
+For automatic selection with this correction, the selector additionally
+requires the geometric tail of the unsubtracted line yields $L_k$ to be at
+most 1% of the kept line yield. Near cancellation of $L_k$ and $S_k$ can make
+the net tail small while the line shape is still changing. The same scored
+shells supply both checks. Each guarded radiator records
+`line_tail_tolerance` and `line_tail_fraction`. An explicit
+`line_yield_tolerance` uses the original single-tail rule for that radiator.
+
 Radiators whose continuum is not corrected (EEDL continuum, channeling,
 correction disabled) keep the line-yield metric, a tail fraction of the kept
 line yield.
@@ -63,8 +71,10 @@ Streamed runs hold the leading blocks on the host until the prefix is
 complete. They sum selection scores one block at a time. The
 `selection_histories` record for a shortened population gives the two
 prefix counts, the actual rows in their union, and the row budget.
-`CXR_REFLECTION_SELECTION_MODEL` is `measured-shell-cutoff-v10` for the
-family-aware budget (#1774).
+`CXR_REFLECTION_SELECTION_MODEL` is `measured-shell-cutoff-v11` (#1260).
+The marker changes artifact identity for runs using the new release.
+Recompute spectra under the new identity to use the guarded selection.
+The family-aware prefix budget introduced in v10 (#1774) still applies.
 
 ## Fiber texture
 

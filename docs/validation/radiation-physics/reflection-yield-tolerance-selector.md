@@ -2022,3 +2022,114 @@ in the report. The record-presence mismatch under provisional scoring is
 either fixed in code (drop `selection_histories` at `result(population=...)`
 when it equals the realized counts) or documented as a known record
 difference. Human sign-off is not granted.
+
+## Native-resolution stopping shells (#1260)
+
+Jobs 17910, 17914 and 17932 used CPU FP64 at source revision `6656730a617a`.
+The two #1143 scenes were Si at 300 keV through 10 µm and 2000 Å of MoS₂ on
+20 µm of Si at 30 keV. Each scene used 64 histories at seeds 642501–642503.
+The CPU per-electron transport regenerated the gate trajectories, so each
+cutoff in a scene and seed uses the same new tracks. Transport and spectrum
+manifests verified. The run manifest, launchers and raw reports are recorded
+under lab run 1260. [Issue #1260](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1260)
+
+On each transport, the g16, g20, g22 and g30 spectra share the 0.5–10 keV
+bin-mean axis at the production `sinc-oversampled` spacing (0.064–0.134 eV
+across the six replays). The line terms use the spectral gate's component
+scorer. Each radiator's consistent total adds the lines through its cutoff to
+the BremsLib continuum after subtracting the share-only table for that same
+reflection set. Band mass-L1 uses normalized 100 eV masses. The separate
+full-support line-only yield uses the analytic band-mass reducer and the
+2% #1143 reflection-axis margin. The reported width-proxy aliased fraction
+was zero on all six grids.
+
+| Scene or radiator | Cutoff | Band yield | Band centroid | Peak | FWHM | Mass L1 | Full-support line yield |
+|---|---:|---:|---:|---:|---:|---:|---:|
+| Si slab | g20 | 4.88e-4 | 1.51e-4 | 2.73e-4 | 4.30e-4 | 3.35e-4 | **2.16e-2** |
+| Si slab | g22 | 2.35e-4 | 7.02e-5 | 1.22e-4 | 1.47e-4 | 1.65e-4 | 1.12e-2 |
+| MoS₂ film | g22 | 2.34e-4 | 2.17e-4 | 6.56e-5 | unresolved | 3.25e-4 | 8.99e-3 |
+| Si substrate | g22 | 3.07e-4 | 1.79e-4 | 2.16e-4 | 5.15e-5 | 3.45e-4 | 1.55e-2 |
+| Layered scene, combined | g22 | 2.85e-4 | 1.92e-4 | 1.18e-4 | 3.69e-5 | 3.33e-4 | 1.26e-2 |
+
+Entries are the largest absolute relative differences against g30 across the
+three seeds, except for the normalized mass-L1 distance. The P3 consistent
+band margins are 1e-3 for yield and centroid and 1e-2 for peak, FWHM and
+mass-L1. Si g20 failed the full-support line-only yield margin on two seeds
+(2.16% and 2.03%). Si g22 passed every measured margin.
+
+The MoS₂ film's consistent total had no lower half-maximum crossing around the
+677–678 eV feature, even when the grid was extended to about 50 eV at the
+same spacing and phase. The line-only feature had both crossings on all
+three seeds. For g22 against g30, the largest line-only height difference was
+0.350% and the largest fixed-window centroid difference was 0.0206%. The
+line-only FWHM differences were 0.0471%, 3.11% and 0.0377% for seeds
+642501–642503. On seed 642502 the upper half-maximum crossing moved from
+1462.34 eV at g30 to 1428.91 eV at g22. The 3.11% discrepancy has no
+aliased-tail waiver.
+
+Job 17957 tested film g24, g26 and g28 on the same extended axes. The
+half-maximum contour for seed 642502 dips below the threshold near 1429 eV
+and crosses back above it at g22 and g24. At g26 and g30 it stays above the
+threshold until about 1462 eV. This is a change in the first crossing of the
+broad line feature.
+
+| MoS₂ cutoff | Worst line peak difference | Worst line FWHM difference | Worst fixed-window centroid difference |
+|---|---:|---:|---:|
+| g24 | 0.1665% | 3.065% | 0.0100% |
+| g26 | 0.0729% | 0.0207% | 0.00436% |
+| g28 | 0.0240% | 0.00629% | 0.00137% |
+
+Film g26 is the smallest tested shell that passes the line-only shape checks
+on all three seeds. Film g26 with substrate g22 also passes all five
+consistent-spectrum band margins for the combined scene. The full-support
+line-only yield deficit can only decrease as nonnegative incoherent
+reflection contributions are added to the film g22 set on the fixed axis.
+
+### Production selector replay
+
+Job 17960 traced the production net-yield selector on the same six transport
+prefixes and automatic reference bands. At tolerance 1e-3 it stops the Si slab
+at g20, the MoS₂ film at g16 and the Si substrate at g20, each on all three
+seeds. At 5e-4 it stops the Si slab and substrate at g22 and the film at g18.
+These cutoffs use the current automatic bands of 50 eV–300 keV for the Si slab
+and 10 eV–30 keV for the layered scene.
+
+At g22 the film's line yield and subtracted continuum share nearly cancel.
+The shell net magnitude is 0.23–0.29% of the shell line yield, and the estimated
+tail is 6.85e-7–9.43e-7 of the consistent total. That eligible stop precedes the
+g26 width-qualified shell. A single tolerance would have to be below 6.85e-7
+to pass g22 on every film replay. This would also carry all Si slab replays
+past the g30 reference, where the estimated Si tails are 8.82e-6–1.02e-5.
+The band-integrated net tail and the line height and width measure different
+properties of the spectrum. Job 18048 traced through g36. On all three film replays, the net
+magnitude rises again at g24. The decay guard rules out g24 and g26, and
+the next eligible shell is g28, with a net-tail estimate of 1.12e-4–1.88e-4.
+Even at g36 the film estimates are 1.43e-6–1.46e-6, above the tolerance needed
+to bypass g22 on all three seeds. That tolerance also fails to stop either
+Si radiator by g36. The g36 sets already have 69,610 film reflections and
+23,558 Si reflections, compared with 26,276 at film g26 and 5,408 at Si g22.
+
+As a policy candidate, replaying the shell traces with the existing 1e-3
+net tolerance and a second 1e-2 tail check on the line yield before
+continuum subtraction selects standalone Si g24 and MoS₂/Si g28/g24 on all
+three seeds. This check uses the same geometric tail extrapolation on
+the positive line yields. It avoids the cancellation in these traces.
+Job 18275 verified those exact spectra on all six paired transports.
+Standalone Si g24, substrate g24 and combined g28/g24 passed every
+consistent-spectrum band margin. The largest combined differences were
+1.07e-4 in yield, 7.77e-5 in centroid, 7.50e-5 in peak, 1.41e-5 in FWHM
+and 1.34e-4 in mass-L1. The MoS₂ g28 line-only shape passed in job 17957.
+All three selected cutoffs are supersets of sets that already passed the
+full-support line-only yield margin. The positive line contributions on
+the fixed reference axis can only reduce that yield deficit.
+
+The v11 automatic rule applies the existing geometric extrapolation to
+the unsubtracted line yields and requires both tails to pass. For a
+geometric line sequence $L_k=L_0r^k$, the added check compares
+$r^n/(1-r^n)$ with 1e-2 after retaining $n$ shells. The ratio is
+dimensionless, and it does not depend on the normalization or the amount
+of continuum cancellation. An unevaluable line tail cannot authorize a
+guarded stop before the cap. The implemented case selector replayed the
+six measured shell traces and reproduced the qualified cutoffs and counts
+(6,994 for Si g24 and 32,832 for MoS₂ g28). The guard changes selection
+rather than the line-scoring or continuum-subtraction equations.

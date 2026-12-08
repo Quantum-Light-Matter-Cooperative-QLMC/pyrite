@@ -268,6 +268,47 @@ def test_net_metric_stops_once_the_net_tail_is_small():
         select_reflection_cutoff(line, shells, 1e-3, share_yield=lambda m: -1.0)
 
 
+@pytest.mark.parametrize(
+    ("automatic", "corrected", "expected_shells"),
+    [(True, True, 13), (False, True, 6), (True, False, 20)],
+)
+def test_automatic_net_selection_checks_unsubtracted_lines(
+    monkeypatch, automatic, corrected, expected_shells
+):
+    from types import SimpleNamespace
+
+    from pyrite.montecarlo.runner import reflection_cutoff
+
+    lines = [0.7**k for k in range(25)]
+    shares = [line - 0.4**k for k, line in enumerate(lines)]
+    shells = [(2.0 * (k + 1), [(k, 0, 0)]) for k in range(len(lines))]
+    monkeypatch.setattr(reflection_cutoff, "iter_reflection_shells", lambda *_: iter(shells))
+    continuum = SimpleNamespace(
+        applies=lambda _: corrected,
+        background=lambda _: 10.0,
+        share=lambda _, hkls: shares[hkls[0][0]],
+    )
+    selection = {"automatic": True} if automatic else {"tolerance": 1e-3}
+    case = dict(crystal="silicon", B_ang2=0.46, hkl_list=[], reflection_selection=selection)
+    _, (outcome,), spectrum = select_case_reflections(
+        case,
+        lambda pilot, _: np.array([lines[pilot["hkl_list"][0][0]]]),
+        1e-3,
+        np.array([500.0]),
+        np.array([1.0]),
+        continuum=continuum,
+    )
+    assert outcome.converged
+    assert outcome.cutoff_invang == 2 * expected_shells
+    if automatic and corrected:
+        assert outcome.line_tail_fraction == pytest.approx(
+            0.7**expected_shells / (1.0 - 0.7**expected_shells)
+        )
+    else:
+        assert outcome.line_tail_fraction is None
+    assert spectrum[0] == pytest.approx((1.0 - 0.7**expected_shells) / 0.3)
+
+
 def test_shell_mass_is_the_decision_yield_and_density_is_the_spectrum():
     """``shell_mass`` replaces ``density @ weights``; the density still sums (#1326)."""
     case = dict(crystal="silicon", B_ang2=0.46, hkl_list=[])
