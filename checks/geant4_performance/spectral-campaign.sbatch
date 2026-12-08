@@ -36,15 +36,17 @@ case "$engine" in
         g4=$PYRITE_SPECTRAL_GEANT4
         g4_inventory=$(sha256sum "$g4/SHA256SUMS" | cut -d' ' -f1)
         [[ "$g4_inventory" == "$PYRITE_SPECTRAL_GEANT4_SHA256" ]]
-        "$PYRITE_PILOT_PYTHON" - "$check_dir" "$g4" "$g4_inventory" <<'PY'
+        (
+            cd "$check_dir"
+            "$PYRITE_PILOT_PYTHON" - "$g4" "$g4_inventory" <<'PY'
 import sys
 from pathlib import Path
 
-sys.path.insert(0, sys.argv[1])
 from benchmark_pilot import verify_geant4_build
 
-verify_geant4_build({"geant4_sha256sums": sys.argv[3]}, Path(sys.argv[2]))
+verify_geant4_build({"geant4_sha256sums": sys.argv[2]}, Path(sys.argv[1]))
 PY
+        )
         export G4LEDATA="$g4/data/EMLOW8.8" G4ENSDFSTATEDATA="$g4/data/ENSDFSTATE3.0"
         export LD_LIBRARY_PATH="$g4/lib"
         adapter=( "$check_dir/geant4_spectral.py" run --threads "$SLURM_CPUS_PER_TASK"
