@@ -153,3 +153,30 @@ The hard side is unchanged. With `split` $=0$ it zeroes no bin and keeps the eve
 
 - **Re-derivation:** matches for every cutoff placement. The only approximation is the width-share bias bounded above, at most $(h/8)\lvert d\ln n/dk\rvert$, which is 0.31 % for a $1/k$ spectrum at 1 keV with $h=25$ eV.
 - **Verdict:** `rederived`. The first-bin discrepancy recorded above is resolved; human sign-off remains pending.
+
+
+## Grooved point-emitter escape (issue #199)
+
+For one periodic grooved slab at tilt $\alpha$, the observation direction
+is the working-facet normal $\hat{\mathbf n}=(\cos\alpha,0,-\sin\alpha)$.
+It is parallel to the relief facets. The first forward working-facet
+crossing from the event endpoint lies at depth $z_{\mathrm{exit}}$ within
+the groove band $[0,h]$. If the event depth is $z$, the material path is
+$L=(z-z_{\mathrm{exit}})/\sin\alpha$. The optical depth in the event
+weight is $\mu(k)L$, with $\mu$ in inverse angstroms and $L$ in angstroms.
+The angular and bin factors remain $p(\Omega\mid T,k)/(N_e\Delta k)$.
+See [Blazed groove geometry](../geometry/blazed-groove-geometry.md).
+
+At 45° the fixture's event endpoint is $(0,0,55)$ Å and the first
+working-facet crossing has depth 27.5 Å. This gives 38.891 Å of material
+path and a factor of 6.99044 in transmission relative to the planar path
+for $\mu=0.05$ Å$^{-1}$. The regression reproduces that ratio and recovers
+the planar path as $h$ tends to zero at fixed tilt. The periodic photon
+model takes the working-facet path even on a target with a finite electron
+transport footprint. Its planar limit applies when the entrance face is
+reached before a side wall.
+
+Units, limits and sign conventions pass. The scorer evaluates the periodic
+path from the hard-event endpoint and applies the same conditional photon
+weight and bin normalization as for a planar slab. The groove extension is
+rederived.

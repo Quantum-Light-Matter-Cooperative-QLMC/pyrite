@@ -134,10 +134,10 @@ Add `--no-positron-transport` when positron transport is on.
 The built-in defaults are `bremsstrahlung_model="bremslib"` and
 `radiative_model="bremslib-soft-hard"` with `radiative_cutoff_eV=1000`. Run
 preflight admits the coupled default before checkpoint access: it requires the
-BremsLib continuum source and an ungrooved target. Unsupported configurations
-fail with guidance; `pyrite run --allow-physics-fallback` permits uncoupled
-transport and records that substitution in `physics_fallbacks` alongside any
-continuum-source fallback. The same policy applies to remote submission and to
+BremsLib continuum source. Blazed-groove targets use the exact CPU cores with
+continuous inelastic stopping. If the BremsLib source is unavailable,
+`pyrite run --allow-physics-fallback` permits uncoupled EEDL transport and
+records both substitutions in `physics_fallbacks`. The same policy applies to remote submission and to
 legacy `radiative_model="auto"`. Without the flag every coupled request is
 strict.
 

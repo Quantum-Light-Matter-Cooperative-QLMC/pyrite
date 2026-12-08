@@ -118,9 +118,8 @@ def make_cpu_transport_core(
     ``max_dE_frac`` cap is applied before sampling. With straggling disabled that
     entire path is unreachable and transport remains bit-for-bit identical.
 
-    Lockstep specializations retain their shared step-major RNG stream. The
-    per-electron specializations retain counter-addressed electron-major draws
-    and output slots, keeping the CPU body readable against the CUDA port.
+    Lockstep uses a shared step-major RNG stream. The per-electron cores use
+    counter-addressed electron-major draws and output slots, as on CUDA.
 
     ``inelastic=True`` compiles the opt-in shell soft/hard mode
     (``docs/physics/beam-transport/shell-soft-hard-transport.md``): the
@@ -131,19 +130,17 @@ def make_cpu_transport_core(
     historical ones; it requires the midpoint row schema and is not
     available for grooved transport.
 
-    ``lazy_cutoff`` (#841) skips provably idle midpoint cutoff solves; it is
-    output-identical, and ``False`` compiles the original for equality tests.
+    ``lazy_cutoff`` (#841) skips idle midpoint cutoff solves with identical output.
     ``cone_split=True`` compiles the opt-in detector-cone splitting prototype
     (#203, :mod:`.cone_split`) into the exact per-electron core: each ELSEPA
     elastic event may record one weighted in-cone copy, from draws on a
     separate split-key domain, and a primary whose analog outgoing direction
     enters the cone ends after that event. Without it the cores are the
-    unchanged historical ones. ``mixed=True`` compiles the opt-in mixed elastic
-    scheme (#894, :mod:`.mixed_elastic`) into the exact per-electron ELSEPA core:
-    steps run at thinned hard-rate bounds and hold one random hinge. With
-    ``C1 = 0`` it consumes no extra draws and is bit-for-bit the detailed core.
+    unchanged historical ones. ``mixed=True`` enables the exact per-electron
+    ELSEPA scheme (#894), with thinned hard-rate bounds and one random hinge.
+    With ``C1 = 0`` it consumes no extra draws and matches the detailed core bit for bit.
 
-    Validation: gpu-transport-core, blazed-groove-geometry
+    Validation: gpu-transport-core, blazed-groove-geometry, bremslib-radiative-partition
     Validation: mixed-elastic-split
     Validation: mixed-elastic-hinge
     Validation: shell-secondary-transport
@@ -958,6 +955,9 @@ def make_cpu_transport_core(
                 else:
                     flight_id[k] += 1
                     substep_id[k], tau_left[k] = 0, -1.0
+                    # Carry the remaining radiative depth through any vacuum leg.
+                    if radiative and not surface_first:
+                        tau_rad[k] = -1.0
                 active_surface = surface_first and not cutoff_j
                 reentered = False
                 if not active_surface:
@@ -1082,9 +1082,9 @@ def make_cpu_transport_core(
                     dirs[e, 0], dirs[e, 1], dirs[e, 2] = _rotate_direction_scalar(
                         dirs[e, 0], dirs[e, 1], dirs[e, 2], hard_cos, hard_phi
                     )
-                if radiative and event_j == EVENT_HARD_RADIATIVE:
-                    full_j = False
-                    E_keV[e] -= rad_k_eV * 1e-3
+            if radiative and event_j == EVENT_HARD_RADIATIVE:
+                full_j = False
+                E_keV[e] -= rad_k_eV * 1e-3
 
             if full_j:
                 if mixed and mix_element >= 0:

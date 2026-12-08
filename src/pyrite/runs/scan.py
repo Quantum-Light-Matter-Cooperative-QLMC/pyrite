@@ -789,9 +789,7 @@ def _resolved_run(args, material):
     requested_brem_model = settings.bremsstrahlung_model
     from ..campaign.bremsstrahlung_cases import resolve_run_models
 
-    settings, radiative_fallbacks = resolve_run_models(
-        settings, elements, grooved=getattr(target, "entrance_face", None) is not None
-    )
+    settings, radiative_fallbacks = resolve_run_models(settings, elements)
     resolved_brem_model = settings.bremsstrahlung_model
     xsgen_tables = identity_markers(tables)
     if settings.bremsstrahlung_model == "bremslib":

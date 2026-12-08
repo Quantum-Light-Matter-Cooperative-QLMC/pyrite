@@ -73,7 +73,6 @@ from ._continuum_case_grid import (
 )
 from .beam_cases import beam_case_keys, beam_distribution_keys
 from .bremsstrahlung_cases import (
-    grooved_radiative_keys,
     radiative_case_keys,
     require_coupled_radiative,
     resolve_auto_bremsstrahlung,
@@ -1147,7 +1146,6 @@ def build_cases(
         orientation=orientation,
     )
     grooved = any(g.case_keys().get("groove_spacing_ang") is not None for g in geometries)
-    radiative = grooved_radiative_keys(radiative, radiative_model, grooved=grooved)
     if gdf is not None and grooved:
         raise ValueError("gpt_gdf currently requires a flat entrance face")
     model_keys = _model_case_keys(

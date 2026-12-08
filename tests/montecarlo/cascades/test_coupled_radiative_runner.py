@@ -18,7 +18,7 @@ from pyrite.campaign import profiles
 from pyrite.campaign.config import default_settings, material_sweep
 from pyrite.campaign.geometry import Footprint
 from pyrite.campaign.profiles import dataset_identity
-from pyrite.campaign.sweep import BeamSpec, Sweep, build_cases
+from pyrite.campaign.sweep import build_cases
 from pyrite.config import FixedSampling
 from pyrite.detectors import EnergyBins
 from pyrite.montecarlo import runner
@@ -146,46 +146,6 @@ def test_legacy_auto_radiative_mode_resolves_with_the_continuum_source(monkeypat
         assert numerics["radiative_cutoff_eV"] == 1000.0
 
 
-@pytest.mark.parametrize("bremsstrahlung_model", ["bremslib", "auto"])
-def test_grooves_fall_back_to_uncoupled_without_a_coupling_identity(
-    monkeypatch, bremsstrahlung_model
-):
-    monkeypatch.setattr(profiles, "resolve_bremsstrahlung_model", lambda *_args: "bremslib")
-    monkeypatch.setattr(bremslib_tables, "resolve_bremsstrahlung_model", lambda *_args: "bremslib")
-    sweep = Sweep(
-        material="hopg",
-        tilt_deg=45.0,
-        tilt_azim_deg=180.0,
-        groove_spacing_ang=2.0e4,
-        thickness_ang=2.0e5,
-        beam=BeamSpec(energy_keV=100.0),
-    )
-    # The explicit coupled default refuses grooves; legacy "auto" warns and degrades.
-    with pytest.raises(ValueError, match="radiative_model='uncoupled'"):
-        build_cases(sweep, 4, 4, bremsstrahlung_model=bremsstrahlung_model, **COUPLED)
-    with pytest.warns(UserWarning, match="unavailable for grooves"):
-        cases = build_cases(
-            sweep,
-            4,
-            4,
-            energy_model="midpoint",
-            inelastic_model="continuous",
-            straggling=False,
-            bremsstrahlung_model=bremsstrahlung_model,
-            radiative_model="auto",
-        )
-    assert cases and all("radiative_model" not in case for case in cases)
-    assert all(case["bremsstrahlung_model"] == "bremslib" for case in cases)
-
-    settings = replace(
-        default_settings(), energy_model="midpoint", bremsstrahlung_model=bremsstrahlung_model
-    )
-    base = dataset_identity("hopg", settings, sweep)
-    coupled = dataset_identity("hopg", replace(settings, **COUPLED), sweep)
-    assert coupled["parameter_sha256"] == base["parameter_sha256"]
-    assert "radiative_model" not in coupled["resolved_parameters"]["transport_numerics"]
-
-
 def _synthetic_table(element, atomic_number):
     arrays = synthetic_bremslib_arrays(t1_MeV=np.array([5.0e-3, 1.0e-2, 5.0e-2, 1.0e-1, 2.0e-1]))
     table = prepare_bremslib_table(
@@ -288,6 +248,45 @@ def test_runner_transport_and_scoring_use_the_coupled_mode(synthetic_si_tables, 
 
     # The brem repair replays the coupled transport on the same streams.
     np.testing.assert_allclose(runner._brem_for_case(case, E_brem), brem, rtol=1e-10, atol=0.0)
+
+
+@pytest.mark.slow
+def test_grooved_runner_scores_coupled_tracks_with_groove_escape(synthetic_si_tables):
+    case = _coupled_case(
+        pr.geometry.Slab(
+            "silicon",
+            thickness_ang=2.0e4,
+            tilt_deg=45.0,
+            tilt_azim_deg=180.0,
+            entrance_face=pr.geometry.BlazedGrooves(2.0e4),
+            footprint=Footprint(5.0, 5.0),
+        ),
+        inelastic_model="continuous",
+        straggling=False,
+    )
+    transport = runner._transport_case(case)
+    segments, grid = transport["segs"], transport["E_brem"]
+    n_hat, groove = transport["n_hat"], transport["groove"]
+    assert segments["radiative"]["model"] == "bremslib-soft-hard"
+    assert np.any(segments["hard_radiative_k_eV"] > 0.0)
+
+    actual = runner._brem_wide_from_segments(
+        segments, grid, case, n_hat, None, groove=groove, Ne=case["Ne_brem"]
+    )
+    emission_tables, _ = layer_emission_tables(case, None, case["composition"], synthetic_si_tables)
+    options = dict(
+        cutoff_eV=case["radiative_cutoff_eV"],
+        bremslib_tables=emission_tables,
+        composition=case["composition"],
+        n_hat=n_hat,
+        electron_limit=case["Ne_brem"],
+    )
+    expected = mc_coupled_brem_spectrum(segments, grid, groove=groove, **options)
+    flat_escape = mc_coupled_brem_spectrum(segments, grid, **options)
+    assert np.any(actual > 0.0)
+    assert np.max(np.abs(expected - flat_escape)) > 1e-6 * np.max(expected)
+    np.testing.assert_allclose(actual, expected, rtol=1e-12)
+    np.testing.assert_allclose(runner._brem_for_case(case, grid), actual, rtol=1e-10)
 
 
 def test_uncoupled_case_transport_explicitly_selects_uncoupled_radiation(monkeypatch):
@@ -493,7 +492,7 @@ def test_resident_coupled_cascade_passes_are_refused():
     from pyrite.montecarlo.transport.hard_radiative import validate_radiative_args
 
     args = ("bremslib-soft-hard", 1000.0, {"Si": object()})
-    shared = dict(energy_model="midpoint", groove=None, keep_segments_on_device=True)
+    shared = dict(energy_model="midpoint", keep_segments_on_device=True)
     assert validate_radiative_args(*args, **shared)
     with pytest.raises(ValueError, match="cascades join photon rows on the host"):
         validate_radiative_args(*args, **shared, cascade=True)
@@ -509,6 +508,5 @@ def test_auto_without_tables_warns_about_uncoupled_radiation():
             None,
             None,
             energy_model="midpoint",
-            groove=None,
             keep_segments_on_device=False,
         )

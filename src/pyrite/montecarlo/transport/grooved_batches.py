@@ -60,7 +60,17 @@ class GroovedVacuumCore:
         self._batches: dict[int, tuple] = {}
 
     def __call__(
-        self, run, control, geometry, materials, mott, state, segments, pe_out, straggling
+        self,
+        run,
+        control,
+        geometry,
+        materials,
+        mott,
+        state,
+        segments,
+        pe_out,
+        straggling,
+        *physics_args,
     ):
         e, m = int(run[0]), int(run[1])
         _alive, clock, pos, dirs, E_keV, _E_cut = state
@@ -82,6 +92,7 @@ class GroovedVacuumCore:
                 segments,
                 (seg_count, exit_code, vac_count),
                 straggling,
+                *physics_args,
             )
             needed = int(vac_count.max()) if m else 0
             if needed <= cap:

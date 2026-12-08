@@ -45,6 +45,8 @@ from .continuation import effective_schedule, resolve_schedule
 from .core_specializations import (
     _transport_core_grooved,
     _transport_core_grooved_perelectron,
+    _transport_core_grooved_perelectron_radiative,
+    _transport_core_grooved_radiative,
     _transport_core_ungrooved_lut,
     _transport_core_ungrooved_lut_inelastic,
     _transport_core_ungrooved_perelectron_lut,
@@ -335,7 +337,6 @@ def _validated_controls(p, launch, electron_start):
         p.radiative_cutoff_eV,
         p.bremslib_tables,
         energy_model=p.energy_model,
-        groove=p.groove,
         keep_segments_on_device=p.keep_segments_on_device,
         cascade=p._secondary is not None,
     )
@@ -787,7 +788,12 @@ def _grooved_core(t):
     )
     # Only the capacity headroom is read; the CPU core never continues.
     config = t.inputs.per_electron_config
-    return GroovedVacuumCore(_transport_core_grooved_perelectron, geometry, config)
+    core = (
+        _transport_core_grooved_perelectron_radiative
+        if t.controls.radiative_mode
+        else _transport_core_grooved_perelectron
+    )
+    return GroovedVacuumCore(core, geometry, config)
 
 
 def _run_per_electron(t, *, lut):
@@ -1005,7 +1011,11 @@ def _run_grooved(t):
 
     tp = float(groove.tilt_polar_rad)
     control, state, segments, straggling = _lockstep_args(t)
-    nseg, nvac, *counts = _transport_core_grooved(
+    core = (
+        _transport_core_grooved_radiative if t.controls.radiative_mode else _transport_core_grooved
+    )
+    extra_args = (t.radiative_args,) if t.controls.radiative_mode else ()
+    nseg, nvac, *counts = core(
         p.Ne,
         t.rng,
         control,
@@ -1027,6 +1037,7 @@ def _run_grooved(t):
         state,
         segments,
         straggling,
+        *extra_args,
     )
     vacuum = tuple(
         buf[:nvac] for buf in (vac_start_buf, vac_end_buf, vac_E_buf, vac_t0_buf, vac_id_buf)

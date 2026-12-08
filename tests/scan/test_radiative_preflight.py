@@ -8,13 +8,13 @@ from pyrite._physics_fallback import PhysicsFallbackWarning
 from pyrite.campaign.bremsstrahlung_cases import resolve_run_radiative_model
 
 
-@pytest.mark.parametrize("source,grooved", [("eedl", False), ("bremslib", True)])
-def test_auto_requires_opt_in_for_uncoupled_transport(source, grooved):
+def test_auto_requires_opt_in_for_uncoupled_transport():
+    source = "eedl"
     with pytest.raises(ValueError, match="--allow-physics-fallback"):
-        resolve_run_radiative_model("auto", source, grooved=grooved)
+        resolve_run_radiative_model("auto", source)
     with pytest.warns(PhysicsFallbackWarning, match="uncoupled"):
         model, cutoff, events = resolve_run_radiative_model(
-            "auto", source, grooved=grooved, allow_fallback=True, cutoff_eV=1000.0
+            "auto", source, allow_fallback=True, cutoff_eV=1000.0
         )
     assert model == "uncoupled"
     assert cutoff is None
@@ -22,26 +22,13 @@ def test_auto_requires_opt_in_for_uncoupled_transport(source, grooved):
     assert events[0]["fraction_segments_affected"] is None
 
 
-def test_explicit_coupled_default_degrades_only_under_the_flag():
-    """The coupled default (#642) is strict unless the run opts into fallback."""
-    with pytest.raises(ValueError, match=r"grooved targets.*--allow-physics-fallback"):
-        resolve_run_radiative_model("bremslib-soft-hard", "bremslib", grooved=True)
-    with pytest.warns(PhysicsFallbackWarning, match="uncoupled"):
-        model, cutoff, events = resolve_run_radiative_model(
-            "bremslib-soft-hard", "bremslib", grooved=True, allow_fallback=True, cutoff_eV=1000.0
-        )
-    assert (model, cutoff) == ("uncoupled", None)
-    assert events[0]["model_requested"] == "bremslib-soft-hard"
-    assert events[0]["model_used"] == "uncoupled"
-
-
 def test_supported_coupling_and_explicit_uncoupled_do_not_report_fallbacks():
-    assert resolve_run_radiative_model("auto", "bremslib", grooved=False) == (
+    assert resolve_run_radiative_model("auto", "bremslib") == (
         "bremslib-soft-hard",
         None,
         [],
     )
-    assert resolve_run_radiative_model("uncoupled", "eedl", grooved=True) == ("uncoupled", None, [])
+    assert resolve_run_radiative_model("uncoupled", "eedl") == ("uncoupled", None, [])
 
 
 def test_scan_records_both_source_and_radiative_fallbacks(monkeypatch):
