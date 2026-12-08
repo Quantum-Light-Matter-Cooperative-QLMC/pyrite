@@ -48,14 +48,7 @@ from ._kernels import (
     _sincsq_lineshape,
 )
 from ._line_amplitude import _cxr_amp_sq_total_core
-from ._line_interp import (
-    _ferrite_brackets,
-    _ferrite_cxr_rayon,
-    _gather_line_tables,
-    _line_bracket,
-    _line_kinematics,
-    _line_table_bracket,
-)
+from ._line_interp import _block_line_bracket, _gather_line_tables, _line_table_bracket
 from ._node_window import accumulate_sincsq_windowed
 from ._per_hkl import (
     _flat_energy_keep,
@@ -454,8 +447,6 @@ def _batched_block(st, bt, sb, *, pack_incoherent=False):
     v_all = st.v_all
     E_tab_g = st.E_tab_g
     delta_tab_g = st.delta_tab_g
-    lo_keep = bt.lo_keep
-    hi_keep = bt.hi_keep
     gx = bt.gx
     gy = bt.gy
     gz = bt.gz
@@ -499,31 +490,10 @@ def _batched_block(st, bt, sb, *, pack_incoherent=False):
     # so bracket ONCE (_interp_index) and gather per table -- kills the
     # fourfold-redundant searchsorted/clip.
     native = load_cxr_cpu() if _numpy_backend() else None
-    native_bracket, native_fused = _ferrite_brackets(native, st, bt, pack_incoherent)
     electron = cxr_electron[sb][:, None]
-    early_mask = (
-        _pair_mask.BRACKET_SURVIVORS
-        and native_bracket is not None
-        and pack_incoherent
-        and _pair_mask.MAX_KEEP_FRACTION is not None
-        and _ferrite_cxr_rayon()
-        and _pair_mask.eligible(st, bt, native)
+    (k_mag, E_res, keep), bracket, native_bracket = _block_line_bracket(
+        native, st, bt, pack_incoherent, omega_res, delta, grad2, electron
     )
-    if early_mask:
-        k_mag, E_res, keep = _line_kinematics(omega_res, delta, grad2, electron, lo_keep, hi_keep)
-        bracket = None
-    else:
-        k_mag, E_res, keep, *bracket = _line_bracket(
-            omega_res,
-            delta,
-            grad2,
-            electron,
-            E_tab_g,
-            lo_keep,
-            hi_keep,
-            native_bracket=native_bracket,
-            native_fused=native_fused,
-        )
     slope, keep = block_slope_keep(denom, omega_res, inv_E, gamma, keep)
     blk = _BatchedBlock(
         sb=sb,

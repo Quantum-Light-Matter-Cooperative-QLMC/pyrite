@@ -53,6 +53,33 @@ def _ferrite_brackets(native, st, bt, pack_incoherent):
     return None, bracket
 
 
+def _block_line_bracket(native, st, bt, pack_incoherent, omega_res, delta, grad2, electron):
+    """Defer interpolation indices until after admission on the survivor route."""
+    native_bracket, native_fused = _ferrite_brackets(native, st, bt, pack_incoherent)
+    if (
+        _pair_mask.BRACKET_SURVIVORS
+        and native_bracket is not None
+        and pack_incoherent
+        and _pair_mask.MAX_KEEP_FRACTION is not None
+        and _ferrite_cxr_rayon()
+        and _pair_mask.eligible(st, bt, native)
+    ):
+        kinematics = _line_kinematics(omega_res, delta, grad2, electron, bt.lo_keep, bt.hi_keep)
+        return kinematics, None, native_bracket
+    k_mag, E_res, keep, *bracket = _line_bracket(
+        omega_res,
+        delta,
+        grad2,
+        electron,
+        st.E_tab_g,
+        bt.lo_keep,
+        bt.hi_keep,
+        native_bracket=native_bracket,
+        native_fused=native_fused,
+    )
+    return (k_mag, E_res, keep), bracket, native_bracket
+
+
 def _line_bracket(
     omega_res,
     delta,
