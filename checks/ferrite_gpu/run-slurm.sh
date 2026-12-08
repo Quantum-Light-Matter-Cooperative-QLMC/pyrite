@@ -4,7 +4,7 @@
 set -euo pipefail
 ./preflight || exit 1
 
-mode=${1:?pass score-case or the absolute path to the cargo release binary}
+mode=${1:?pass score-case, fourier-recurrence, or the absolute path to the Rust binary}
 export PATH="$HOME/.pixi/bin:$PATH"
 pixi install --locked -e runtime-nvidia
 export PYTHONPATH="$PWD/src"
@@ -27,6 +27,13 @@ if [[ "$mode" == score-case ]]; then
   export NUMBA_NUM_THREADS="${SLURM_CPUS_PER_TASK:-1}"
   pixi run --as-is -e runtime-nvidia /usr/bin/time -v \
     python checks/ferrite_gpu/score_case.py > "$out/score-case.jsonl"
+  exit
+fi
+
+if [[ "$mode" == fourier-recurrence ]]; then
+  export PYTHONPATH="$PYTHONPATH:$PWD/checks"
+  pixi run --as-is -e runtime-nvidia /usr/bin/time -v \
+    python checks/ferrite_gpu/fourier_recurrence.py "${@:2}" > "$out/fourier-recurrence.jsonl"
   exit
 fi
 
