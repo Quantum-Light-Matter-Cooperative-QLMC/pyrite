@@ -486,14 +486,14 @@ def _transport_lut_kernel(
                         elastic_draw_counter = elastic_draw_counter + U64_ONE
                         sel = n_elements - I32_ONE
                         k_el = I32_ZERO
-                        picked = False
-                        while k_el < n_elements:
+                        # The last element is the fallback when no earlier prefix exceeds u.
+                        while k_el < n_elements - I32_ONE:
                             cdf_base = (element_row_offset + k_el) * lut_n_energy + lut_lower_index
                             c0 = lut_cdf[cdf_base]
                             cumulative = c0 + lut_fraction * (lut_cdf[cdf_base + I32_ONE] - c0)
-                            if cumulative > u and not picked:
+                            if cumulative > u:
                                 sel = k_el
-                                picked = True
+                                break
                             k_el += I32_ONE
 
                     alpha_coordinate = (

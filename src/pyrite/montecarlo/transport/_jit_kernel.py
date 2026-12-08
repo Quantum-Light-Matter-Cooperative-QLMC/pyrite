@@ -1050,8 +1050,8 @@ def _transport_kernel(
                             cumulative = F64_ZERO
                             sel = n_elements - I32_ONE
                             k_el = I32_ZERO
-                            picked = False
-                            while k_el < n_elements:
+                            # The last element is the fallback when no earlier prefix exceeds u.
+                            while k_el < n_elements - I32_ONE:
                                 if elastic_model_code == I32_TWO:
                                     el_row = el_start[element_row_offset + k_el]
                                     elastic_energy_count = el_len[element_row_offset + k_el]
@@ -1086,9 +1086,9 @@ def _transport_kernel(
                                         L_sr_rate_numer[element_row_offset + k_el],
                                         L_sr_joy_numer[element_row_offset + k_el],
                                     )
-                                if cumulative > u and not picked:
+                                if cumulative > u:
                                     sel = k_el
-                                    picked = True
+                                    break
                                 k_el += I32_ONE
 
                         if mixed_on == I32_ONE:
