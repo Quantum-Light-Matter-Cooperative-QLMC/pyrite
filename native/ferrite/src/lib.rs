@@ -89,6 +89,10 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     )?)?;
     module.add_function(wrap_pyfunction!(brem_cpu_fused::brem_accumulate, module)?)?;
     module.add_function(wrap_pyfunction!(
+        brem_cpu_fused::_brem_dispatch_probe,
+        module
+    )?)?;
+    module.add_function(wrap_pyfunction!(
         detector_gaussian::detector_gaussian_filter,
         module
     )?)?;

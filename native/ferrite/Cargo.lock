@@ -707,6 +707,7 @@ dependencies = [
  "ferrite-core",
  "ferrite-detectors",
  "ferrite-materials",
+ "ferrite-parallel",
  "ferrite-quantum",
  "ferrite-reference",
  "ferrite-rng",

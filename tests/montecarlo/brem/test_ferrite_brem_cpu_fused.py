@@ -114,8 +114,8 @@ def test_ferrite_fused_scores_real_caller(native, tables, monkeypatch, band, lay
     assert sizes == [(51 + last_block, 2 if layered else 1, band, 4)]
     assert combined.tobytes() == actual.tobytes()
 
-    for grain in (1, 6):
-        monkeypatch.setattr(native, "brem_accumulate", partial(record, _narrow_grain=grain))
+    for options in ({"_narrow_grain": 1}, {"_narrow_grain": 6}, {"_pooled": True}):
+        monkeypatch.setattr(native, "brem_accumulate", partial(record, **options))
         for block in (17, 1 << 16):
             monkeypatch.setattr(fused, "FUSED_ROW_BLOCK", block)
             for threads in ("1", "2", "4"):
@@ -209,9 +209,16 @@ def test_native_tiles_preserve_prefill_and_row_order(native, tables, band, nodes
     if not photons.size:
         assert serial.tobytes() == initial.tobytes()
     for threads in (1, 2, 4):
-        for grain in (None, 1, 6):
+        for options in (
+            {},
+            {"_narrow_grain": 1},
+            {"_narrow_grain": 6},
+            {"_pooled": True},
+            {"_pooled": True, "_inline_cells_per_lane": 4096},
+            {"_narrow_grain": 6, "_pooled": True, "_inline_cells_per_lane": 4096},
+        ):
             actual = initial.copy()
             native.brem_accumulate(
-                rows, weights, photons, mu, table, actual, q, threads=threads, _narrow_grain=grain
+                rows, weights, photons, mu, table, actual, q, threads=threads, **options
             )
             assert actual.tobytes() == serial.tobytes()
