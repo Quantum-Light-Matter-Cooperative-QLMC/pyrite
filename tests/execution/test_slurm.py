@@ -169,3 +169,45 @@ def test_rejects_unsafe_incompatible_modes_before_submitting(tmp_path, monkeypat
     ex = SlurmArrayExecutor(store, key, resources=ResourceRequest(cpu_cores=2))
     with pytest.raises(ValueError, match="exceeds"):
         ex.execute([case(1)], max_workers=3)
+
+
+@pytest.mark.parametrize(
+    ("visibility", "expected"),
+    [
+        ({"CUDA_VISIBLE_DEVICES": "0"}, "cuda"),
+        ({"ROCR_VISIBLE_DEVICES": "0"}, "rocm"),
+        ({"CUDA_VISIBLE_DEVICES": "0,1"}, None),
+        ({"CUDA_VISIBLE_DEVICES": "0", "ROCR_VISIBLE_DEVICES": "0"}, None),
+        ({}, None),
+    ],
+)
+def test_scheduler_allocation_selects_one_assigned_runtime(visibility, expected):
+    from pyrite._compute import allocation_backend
+
+    env = {"SLURM_JOB_GPUS": "5", **visibility}
+    assert allocation_backend("cpu", env, require_slurm=True) == "cpu"
+    if expected is None:
+        with pytest.raises(RuntimeError, match="explicit GPU device visibility"):
+            allocation_backend("gpu", env, require_slurm=True)
+    else:
+        assert allocation_backend("gpu", env, require_slurm=True) == expected
+    with pytest.raises(RuntimeError, match="expected one GPU in SLURM"):
+        allocation_backend("gpu", visibility, require_slurm=True)
+
+
+def test_native_auto_launch_uses_selected_interpreter(monkeypatch, tmp_path):
+    import subprocess
+
+    worker = tmp_path / "rocm worker"
+    worker.write_text('#!/bin/bash\nprintf "%s %s\\n" "$PYRITE_MC_BACKEND" "$*"\n')
+    worker.chmod(0o755)
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
+    monkeypatch.setenv("SLURM_JOB_GPUS", "5")
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0")
+    monkeypatch.setenv("SLURM_ARRAY_TASK_ID", "0")
+    monkeypatch.setenv("PYRITE_ROCM_PYTHON", str(worker))
+    script = _script(tmp_path, 1, ResourceRequest(gpu_count=1), SlurmArrayConfig())
+    assert "#SBATCH --gres=gpu:1" in script
+    completed = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True)
+    assert completed.stdout.startswith("rocm -m pyrite.execution.slurm_worker")

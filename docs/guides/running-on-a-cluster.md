@@ -256,6 +256,26 @@ on its compute node, and `pyrite remote sync` ships your local tables.
    allocation (`srun --time=01:00:00 --cpus-per-task=4 --mem=8G --pty $SHELL -l`)
    by running `pixi install --locked -e nvidia` in the remote directory.
 
+### Choose the vendor on a shared GPU partition
+
+```bash
+pyrite remote target add lab-auto --host MY_SSH_ALIAS --remote-dir '~/pyrite-gpu' \
+  --gpu-vendor auto --partition gpu --gres gpu:1
+pyrite run quickstart -m hopg --remote --target lab-auto --dry-run
+```
+
+This target requests one GPU. On each allocation, PyRITE uses the site's
+CUDA or ROCm visibility mask to choose `runtime-nvidia` or `runtime-amd`,
+installs it from the Pixi lock, and validates the device before running.
+The job log records the backend, device name, and scheduler GPU ID. A missing
+or unusable GPU fails the job. Use `--gpu-vendor none` with a CPU partition
+for CPU-only targets. Automatic remote targets use the standard vendor
+environments in install mode. A site that requires a typed GRES can use
+its one-GPU directive with the same automatic runtime selection. If the
+site requires custom visibility setup, set `--gpu-setup /shared/site-gpu.sh`.
+PyRITE sources that site-managed script inside the allocation before selecting
+the runtime.
+
 (amd-rocm-nodes)=
 ### AMD (ROCm) nodes
 

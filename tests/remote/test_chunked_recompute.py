@@ -19,7 +19,7 @@ def test_recompute_resumes_each_material_after_its_first_slice(monkeypatch, tmp_
     fake_pixi.write_text(
         "#!/bin/bash\n"
         'if [ "$1" = install ]; then exit 0; fi\n'
-        'case "$*" in *"tables verify"*) exit 0 ;; esac\n'
+        'case "$*" in *"tables verify"*|*"pyrite._device_launch"*) exit 0 ;; esac\n'
         f'echo "$*" >> "{tmp_path}/calls"\n'
         'case "$*" in *"-m hopg"*) m=hopg ;; *) m=hbn ;; esac\n'
         f'count_file="{tmp_path}/$m.count"\n'

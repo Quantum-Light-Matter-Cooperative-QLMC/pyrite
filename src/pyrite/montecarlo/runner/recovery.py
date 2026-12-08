@@ -7,9 +7,8 @@ from time import perf_counter
 
 import numpy as np
 
-from ..._backend import BackendResourceError
+from ..._backend import BackendResourceError, backend_request
 from ..._device_access import require_device_access
-from ..._util.env import env_value
 
 _ENGINE = ContextVar("runner_recovery_engine", default="auto")
 RECOVERY_KEYS = (
@@ -375,9 +374,7 @@ def _spectrum_with_recovery(
         admission = isinstance(error, BackendResourceError)
         if not (admission or runner._is_gpu_oom(error)):
             raise
-        if (engine or _ENGINE.get()) != "auto" or env_value(
-            "PYRITE_MC_BACKEND", "auto"
-        ).lower() != "auto":
+        if (engine or _ENGINE.get()) != "auto" or backend_request() != "auto":
             _drop_traceback_locals(error)
             runner.BACKEND.release_memory()
             raise

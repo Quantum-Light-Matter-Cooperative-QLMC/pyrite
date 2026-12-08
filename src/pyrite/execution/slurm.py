@@ -23,7 +23,9 @@ from pathlib import Path
 from threading import Event, Lock
 from typing import Any
 
+from .._compute import AUTO_GPU, scheduled_request
 from ._collection import ArtifactCollection
+from ._launch import gpu_launch
 from ._scoring_policy import PLAN_KEY, requested_scoring_policy
 from .artifacts import (
     CaseArtifactStore,
@@ -123,8 +125,8 @@ def _validate_allocation(resources: ResourceRequest, cfg: SlurmArrayConfig) -> N
     """Reject resource/directive combinations SLURM would misallocate."""
     if resources.gpu_count not in (0, 1):
         raise ValueError("SLURM slice supports at most one GPU per array task")
-    if resources.gpu_count and resources.accelerator not in ("cuda", "rocm"):
-        raise ValueError("GPU work requires accelerator='cuda' or 'rocm'")
+    if resources.gpu_count and resources.accelerator not in ("any", "cuda", "rocm"):
+        raise ValueError("GPU work requires accelerator='any', 'cuda', or 'rocm'")
     if not resources.gpu_count and resources.accelerator not in ("any", "cpu"):
         raise ValueError("CPU work must use accelerator='cpu' or 'any'")
     if resources.gpu_count:
@@ -162,10 +164,16 @@ def _script(run_dir: Path, n_tasks: int, resources: ResourceRequest, cfg: SlurmA
     if resources.gpu_count:
         directive.append(f"#SBATCH --gres={cfg.gres or 'gpu:1'}")
     # One task per allocated GPU: the worker never starts an outer GPU pool.
-    backend = resources.accelerator if resources.gpu_count else "cpu"
+    backend = scheduled_request(resources.accelerator, resources.gpu_count)
+    launch = (
+        gpu_launch(backend, cfg.python_executable)
+        if resources.gpu_count
+        else ["export PYRITE_MC_BACKEND=cpu"]
+    )
+    python = '"$pyrite_python"' if backend == AUTO_GPU else shlex.quote(cfg.python_executable)
     command = " ".join(
         (
-            shlex.quote(cfg.python_executable),
+            python,
             "-m",
             "pyrite.execution.slurm_worker",
             "--run-dir",
@@ -179,7 +187,7 @@ def _script(run_dir: Path, n_tasks: int, resources: ResourceRequest, cfg: SlurmA
             *directive,
             "",
             "set -euo pipefail",
-            f"export PYRITE_MC_BACKEND={backend}",
+            *launch,
             # No Python thread oversubscription across array tasks.
             "export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1",
             command,
@@ -359,7 +367,7 @@ class SlurmArrayExecutor:
                 raise ValueError("max_workers exceeds allocated SLURM cpus_per_task")
         if self.resources.gpu_count and requested_workers not in (None, 0):
             raise ValueError("GPU array tasks must not launch a nested worker pool")
-        if self.resources.gpu_count and self.resources.accelerator not in ("cuda", "rocm"):
+        if self.resources.gpu_count and self.resources.accelerator not in ("any", "cuda", "rocm"):
             raise ValueError("GPU array requires explicit CUDA or ROCm vendor")
 
     def runtime_plan(self, cases: Sequence[Any], max_workers: int | None = None) -> dict[str, Any]:

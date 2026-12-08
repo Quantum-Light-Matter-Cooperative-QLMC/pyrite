@@ -153,6 +153,35 @@ def _cpu_prelude() -> str:
     return "export PYRITE_MC_BACKEND=cpu"
 
 
+def _auto_gpu_prelude() -> str:
+    """Resolve the vendor in the allocation before starting either runtime."""
+    selector = config.shell_remote_path("src", "pyrite", "_compute.py")
+    return f"""PYRITE_MC_BACKEND=$(python3 {selector} gpu 2>> "$JOBDIR/log") || exit 1
+export PYRITE_MC_BACKEND
+case "$PYRITE_MC_BACKEND" in
+  cuda)
+    {_nvidia_prelude()}
+    PYRITE_JOB_ENVIRONMENT=runtime-nvidia ;;
+  rocm)
+    {_amd_prelude()}
+    PYRITE_JOB_ENVIRONMENT=runtime-amd ;;
+esac
+"""
+
+
+def _allocation_prelude(vendor: str, gres: str) -> str:
+    """Apply site visibility setup before choosing an automatic runtime."""
+    if vendor == config.NO_GPU:
+        return ""
+    setup = config.remote_gpu_setup()
+    prologue = f'. {config.shell_word(setup)} >> "$JOBDIR/log" 2>&1 || exit 1\n' if setup else ""
+    if vendor == config.AUTO_GPU_VENDOR:
+        if not config.single_gpu_gres(gres):
+            raise ValueError("gpu_vendor=auto requires one GPU, for example gres=gpu:1")
+        prologue += _auto_gpu_prelude()
+    return prologue
+
+
 _VENDOR_PRELUDES = {"nvidia": _nvidia_prelude, "amd": _amd_prelude, config.NO_GPU: _cpu_prelude}
 # Extra job-log header lines; NVIDIA's header predates these and stays unchanged.
 _VENDOR_LOG_PROBES = {
@@ -272,7 +301,7 @@ def _slurm_batch_script(
     job bookkeeping, and checkpoints all live there.
     """
     vendor = config.remote_gpu_vendor()
-    if vendor not in _VENDOR_PRELUDES:
+    if vendor not in (*_VENDOR_PRELUDES, config.AUTO_GPU_VENDOR):
         raise ValueError(
             f"pyrite remote SLURM scripts do not yet support {vendor}; "
             "use a site-specific SLURM template from docs/guides/running-on-a-cluster.md"
@@ -308,6 +337,8 @@ def _slurm_batch_script(
     if vendor == "amd" and config.remote_env_transfer() == "pack":
         log_probe = '  echo "gpu_vendor: amd"\n  echo "backend: $PYRITE_MC_BACKEND"\n'
     gres = config.slurm_gres()
+    early_check += _allocation_prelude(vendor, gres)
+    prelude = _VENDOR_PRELUDES[vendor]() if vendor != config.AUTO_GPU_VENDOR else ""
     gres_line = f"#SBATCH --gres={gres}\n" if gres else ""
     return f"""#!/usr/bin/env bash
 #SBATCH --job-name={job_name}
@@ -321,7 +352,7 @@ def _slurm_batch_script(
 #SBATCH --error={sbatch_jobdir}/slurm-%j.err
 
 set -u
-{_VENDOR_PRELUDES[vendor]()}
+{prelude}
 
 export PYRITE_DATA_DIR={config.shell_word(config.remote_dir())}
 export PYRITE_CACHE_DIR={config.shell_word(config.remote_path("cache"))}

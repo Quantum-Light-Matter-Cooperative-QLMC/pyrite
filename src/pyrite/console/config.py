@@ -62,10 +62,10 @@ _SETTINGS = {
 
 # One-line help per key, shown by ``pyrite config --help`` / ``config set --help``.
 _DESCRIPTIONS = {
-    "backend.default": "Default computation backend: auto, cpu, cuda, rocm, or sycl.",
+    "backend.default": "Default computation backend: auto, gpu, cpu, cuda, rocm, or sycl.",
     "profile.current": "Default catalog scan profile.",
     "remote.target": "SSH alias of the SLURM head node (required).",
-    "remote.gpu_vendor": "Remote GPU vendor: nvidia, amd, intel, or none (CPU-only).",
+    "remote.gpu_vendor": "Remote GPU vendor: auto, nvidia, amd, intel, or none (CPU-only).",
     "remote.partition": "SLURM partition for new remote jobs.",
     "remote.nodelist": "SLURM node list for new remote jobs, or 'any'.",
     "remote.gres": "SLURM gres request, e.g. gpu:radeon8060s:1.",
@@ -108,13 +108,13 @@ _DEFAULT_LABELS = {
 def domain(key: str) -> str:
     """User-facing input domain; detailed validation stays at the owning setter."""
     if key == "backend.default":
-        return "auto | cpu | cuda | rocm | sycl"
+        return "auto | gpu | cpu | rocm | sycl"
     if key == "profile.current":
         return "existing catalog profile name"
     if key == "remote.target":
         return "SSH host alias (no whitespace or shell operators)"
     if key == "remote.gpu_vendor":
-        return "nvidia | amd | intel | none (case-insensitive)"
+        return "auto | nvidia | amd | intel | none (case-insensitive)"
     if key.startswith("remote."):
         return "validated SLURM setting; nodelist 'any' clears the node restriction"
     if key.startswith("xsgen."):

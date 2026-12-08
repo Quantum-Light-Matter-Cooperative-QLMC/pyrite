@@ -467,8 +467,8 @@ Options:
   --host TEXT           SSH alias of the SLURM login node.
   --remote-dir TEXT     Checkout directory on the host (absolute or ~/path).
   --pixi TEXT           pixi executable on the host (default ~/.pixi/bin/pixi).
-  --gpu-vendor TEXT     nvidia, amd, intel, or none (CPU-only: no GPU gres, runtime-cpu
-                        environment).
+  --gpu-vendor TEXT     auto, nvidia, amd, intel, or none (CPU-only: no GPU gres,
+                        runtime-cpu environment).
   --partition TEXT      SLURM partition.
   --nodelist TEXT       SLURM node list, or 'any'.
   --gres TEXT           SLURM gres request, e.g. gpu:1 (default); omitted for gpu_vendor
@@ -499,6 +499,8 @@ Options:
                         intel), or runtime-cpu for gpu_vendor none.
   --env-transfer TEXT   Environment provisioning: install (default) or pack (offline
                         compute nodes).
+  --gpu-setup TEXT      Site shell script sourced within a GPU allocation before
+                        selecting the runtime (absolute or ~/path).
   --description TEXT    Free-text note shown by list.
   -h, --help            Show this message and exit.
 ```
@@ -514,8 +516,8 @@ Options:
   --host TEXT           SSH alias of the SLURM login node.
   --remote-dir TEXT     Checkout directory on the host (absolute or ~/path).
   --pixi TEXT           pixi executable on the host (default ~/.pixi/bin/pixi).
-  --gpu-vendor TEXT     nvidia, amd, intel, or none (CPU-only: no GPU gres, runtime-cpu
-                        environment).
+  --gpu-vendor TEXT     auto, nvidia, amd, intel, or none (CPU-only: no GPU gres,
+                        runtime-cpu environment).
   --partition TEXT      SLURM partition.
   --nodelist TEXT       SLURM node list, or 'any'.
   --gres TEXT           SLURM gres request, e.g. gpu:1 (default); omitted for gpu_vendor
@@ -546,6 +548,8 @@ Options:
                         intel), or runtime-cpu for gpu_vendor none.
   --env-transfer TEXT   Environment provisioning: install (default) or pack (offline
                         compute nodes).
+  --gpu-setup TEXT      Site shell script sourced within a GPU allocation before
+                        selecting the runtime (absolute or ~/path).
   --description TEXT    Free-text note shown by list.
   -h, --help            Show this message and exit.
 ```

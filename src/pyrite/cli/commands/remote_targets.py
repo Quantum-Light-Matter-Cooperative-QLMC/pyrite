@@ -54,7 +54,7 @@ _HELP = {
     "host": "SSH alias of the SLURM login node.",
     "remote_dir": "Checkout directory on the host (absolute or ~/path).",
     "pixi": "pixi executable on the host (default ~/.pixi/bin/pixi).",
-    "gpu_vendor": "nvidia, amd, intel, or none (CPU-only: no GPU gres, runtime-cpu environment).",
+    "gpu_vendor": "auto, nvidia, amd, intel, or none (CPU-only: no GPU gres, runtime-cpu environment).",
     "partition": "SLURM partition.",
     "nodelist": "SLURM node list, or 'any'.",
     "gres": "SLURM gres request, e.g. gpu:1 (default); omitted for gpu_vendor none, which refuses a GPU request.",
@@ -70,6 +70,7 @@ _HELP = {
     "transfer_host": "SSH alias of a data-transfer node that shares remote_dir (e.g. a site DTN); sync uploads and pull/trajectory/performance downloads go there. Empty uses --host.",
     "environment": "pixi environment every job installs (pixi install --locked) and runs in, e.g. svml; empty uses the GPU vendor's (nvidia, amd or intel), or runtime-cpu for gpu_vendor none.",
     "env_transfer": "Environment provisioning: install (default) or pack (offline compute nodes).",
+    "gpu_setup": "Site shell script sourced within a GPU allocation before selecting the runtime (absolute or ~/path).",
     "description": "Free-text note shown by list.",
 }
 

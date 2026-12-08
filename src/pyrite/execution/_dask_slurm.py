@@ -14,8 +14,12 @@ from __future__ import annotations
 import inspect
 import re
 import shlex
+import sys
 from collections.abc import Mapping
 from typing import Any
+
+from .._compute import AUTO_GPU, scheduled_request
+from ._launch import gpu_launch
 
 # The cluster/job constructors take these from PyRITE fields or internals; a
 # ``jobqueue`` table that sets them would silently disagree with the plan.
@@ -214,6 +218,7 @@ def cluster_kwargs(config: Any, resources: Any) -> dict[str, Any]:
         worker_args += lifetime_args(kwargs.get("walltime") or effective("walltime"))
     kwargs["worker_extra_args"] = worker_args
     _add_malloc_prologue(kwargs, effective)
+    _add_compute_prologue(kwargs, effective, resources)
     return kwargs
 
 
@@ -226,3 +231,23 @@ def _add_malloc_prologue(kwargs: dict[str, Any], effective) -> None:
     extra = worker_malloc_prologue()
     if extra:
         kwargs[key] = [*site, *extra]
+
+
+def _add_compute_prologue(kwargs: dict[str, Any], effective, resources: Any) -> None:
+    """Validate the job before the nanny can advertise GPU resources."""
+    key = "env_extra" if effective("env_extra") is not None else "job_script_prologue"
+    site = kwargs.get(key, effective(key) or [])
+    request = scheduled_request(resources.accelerator, resources.gpu_count)
+    if request == "cpu":
+        kwargs[key] = [*site, "export PYRITE_MC_BACKEND=cpu"]
+        return
+    python = effective("python") or sys.executable
+    launch = gpu_launch(request, python)
+    worker_python = '"$pyrite_python"' if request == AUTO_GPU else shlex.quote(python)
+    if request == AUTO_GPU:
+        kwargs["python"] = worker_python
+    kwargs[key] = [
+        *site,
+        *launch,
+        f'{worker_python} -m pyrite._device_launch "$pyrite_backend" || exit 1',
+    ]

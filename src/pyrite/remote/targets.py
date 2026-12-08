@@ -34,6 +34,7 @@ _FIELDS = (
     "transfer_host",
     "environment",
     "env_transfer",
+    "gpu_setup",
     "description",
 )
 

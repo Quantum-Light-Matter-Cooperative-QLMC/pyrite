@@ -32,8 +32,10 @@ def _validated(key: str, value: str) -> str:
     """
     if key == "backend.default":
         backend = value.strip().lower()
-        if backend not in ("auto", "cpu", "cuda", "rocm", "sycl"):
-            raise click.BadParameter("expected auto, cpu, cuda, rocm or sycl", param_hint="VALUE")
+        if backend not in ("auto", "gpu", "cpu", "cuda", "rocm", "sycl"):
+            raise click.BadParameter(
+                "expected auto, gpu, cpu, cuda, rocm or sycl", param_hint="VALUE"
+            )
         return backend
     if key == "numerics.math":
         from ..._math_mode import MATH_MODES

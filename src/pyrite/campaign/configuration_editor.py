@@ -281,7 +281,7 @@ def run_command(
     """Executable existing CLI options; execution-only choices never enter a profile."""
     if trajectory_storage not in {"compact", "throughput"}:
         raise ValueError("trajectory_storage: choose compact or throughput")
-    if backend not in {"inherit", "auto", "cpu", "cuda", "rocm", "sycl"}:
+    if backend not in {"inherit", "auto", "gpu", "cpu", "cuda", "rocm", "sycl"}:
         raise ValueError("backend: unsupported array backend")
     if workers is not None and (type(workers) is not int or workers < 0):
         raise ValueError("workers: must be a non-negative integer")

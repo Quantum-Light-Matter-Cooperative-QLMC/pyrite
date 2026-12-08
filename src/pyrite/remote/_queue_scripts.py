@@ -22,6 +22,7 @@ from ._chunked_runtime import (
     _chunked_timeout_result,
     _chunked_timeout_setup,
 )
+from ._job_runtime import _pixi_install_block
 from ._table_preflight import _tables_preflight_block
 
 # Private compatibility classification for legacy queue records that stored a
@@ -225,44 +226,6 @@ def _physics_preflight_block(expected) -> str:
 fi"""
 
 
-def _pixi_install_block(once: bool = False) -> str:
-    """Bash that records environment-install wall time without changing exit semantics.
-
-    ``pixi install --locked`` installs the target's pixi environment exactly as
-    ``pixi.lock`` records it and refuses a stale lock. once=True guards the
-    install behind a ``$JOBDIR/.synced`` sentinel so a self-resubmitting chunked
-    chain installs on its FIRST slice only -- every later slice runs in the same
-    checked-out tree with the same lockfile, so reinstalling is pure per-slice
-    startup overhead. The sentinel is written only after a successful install,
-    so a failed install still exits 1 and the next slice retries. Delete
-    ``$JOBDIR/.synced`` to force a reinstall (e.g. after a mid-chain dependency
-    bump).
-
-    ``config.shell_remote_install`` owns the per-vendor install command."""
-    if config.remote_env_transfer() == "pack":
-        from ._environment_pack import unpack_block
-
-        return unpack_block(verify_gpu=True)
-    sync = f"""pixi_install_start_ns=$(date +%s%N)
-pixi_install_rc=0
-{config.shell_remote_install()} >> "$JOBDIR/log" 2>&1 || pixi_install_rc=$?
-pixi_install_elapsed_ms=$((($(date +%s%N) - pixi_install_start_ns) / 1000000))
-printf 'timing: pixi install %d.%03d s\\n' \
-  "$((pixi_install_elapsed_ms / 1000))" "$((pixi_install_elapsed_ms % 1000))" >> "$JOBDIR/log"
-if [ "$pixi_install_rc" -ne 0 ]; then
-  echo "FAILED (pixi install) $(date -Is)" > "$JOBDIR/state"
-  exit 1
-fi"""
-    if not once:
-        return sync
-    return f"""if [ -f "$JOBDIR/.synced" ]; then
-  printf 'timing: pixi install skipped (already installed this chain)\\n' >> "$JOBDIR/log"
-else
-{sync}
-  : > "$JOBDIR/.synced"
-fi"""
-
-
 def _cpu_profile_block(catalog_profile, performance_profile, cpu_flags):
     """First-class bounded serial CPU cProfile phase for one material."""
     pstats_dump = (
@@ -421,7 +384,7 @@ PERFCKPT={config.shell_word(config.remote_output_path("checkpoints", "performanc
 cd {config.shell_remote_dir()} || exit 1
 mkdir -p "$JOBDIR/progress"
 echo "started: $(date -Is)" >> "$JOBDIR/meta"
-{_pixi_install_block(once=True)}
+{_pixi_install_block(once=True, validate_explicit_gpu=not cpu_only)}
 {_tables_preflight_block(allow_physics_fallback)}
 {_physics_preflight_block(expected_physics)}
 mats=({mats})
@@ -737,7 +700,7 @@ PERFCKPT={config.shell_word(config.remote_output_path("checkpoints", "performanc
 cd {config.shell_remote_dir()} || exit 1
 mkdir -p "$JOBDIR/progress"
 echo "started: $(date -Is)" >> "$JOBDIR/meta"
-{_pixi_install_block(once=True)}
+{_pixi_install_block(once=True, validate_explicit_gpu=True)}
 {_tables_preflight_block(allow_physics_fallback)}
 {_physics_preflight_block(expected_physics)}
 mats=({mats})

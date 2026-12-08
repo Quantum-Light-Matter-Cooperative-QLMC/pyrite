@@ -293,7 +293,7 @@ def test_parallel_queue_script_enforces_process_limit(monkeypatch, tmp_path, par
     fake_pixi.write_text(
         "#!/bin/sh\n"
         'if [ "$1" = install ]; then exit 0; fi\n'
-        'case "$*" in *"tables verify"*) exit 0 ;; esac\n'
+        'case "$*" in *"tables verify"*|*"pyrite._device_launch"*) exit 0 ;; esac\n'
         f'echo "start $$" >> "{trace.as_posix()}"\n'
         f'while [ "$(wc -l < "{trace.as_posix()}")" -lt {parallel_materials} ]; do sleep 0.05; done\n'
         f'echo "end $$" >> "{trace.as_posix()}"\n'
@@ -319,3 +319,75 @@ def test_parallel_queue_script_enforces_process_limit(monkeypatch, tmp_path, par
         peak = max(peak, active)
     assert active == 0
     assert peak == parallel_materials
+
+
+def test_auto_remote_gpu_allocation_selects_environment_before_payload(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    from pyrite.remote._queue_scripts import _pixi_install_block
+
+    bash = _bash_or_skip(tmp_path)
+    jobdir = tmp_path / "jobs" / "j"
+    jobdir.mkdir(parents=True)
+    (tmp_path / "src").symlink_to(Path(__file__).resolve().parents[2] / "src")
+    monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
+    monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
+    monkeypatch.setenv("SLURM_JOB_GPUS", "7")
+    monkeypatch.setenv("CUDA_VISIBLE_DEVICES", "0")
+    target = config.RemoteTarget("box", remote_dir=str(tmp_path), pixi="pixi", gpu_vendor="auto")
+    with config.use_target(target):
+        payload = 'printf "%s %s\\n" "$PYRITE_MC_BACKEND" "$PYRITE_JOB_ENVIRONMENT"'
+        script = scripts._slurm_batch_script("j", payload, job_name="pyrite-j")
+        install = _pixi_install_block(once=True)
+        assert 'run --as-is -e "$PYRITE_JOB_ENVIRONMENT"' in config.shell_job_run()
+    assert "#SBATCH --gres=gpu:1" in script
+    assert 'case "$PYRITE_MC_BACKEND"' in install
+    assert '.synced-"$PYRITE_JOB_ENVIRONMENT"' in install
+    assert 'pyrite._device_launch "$PYRITE_MC_BACKEND"' in install
+    output = subprocess.run([bash, "-c", script], capture_output=True, text=True, check=True)
+    assert output.stdout == "cuda runtime-nvidia\n"
+    monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0")
+    failed = subprocess.run([bash, "-c", script], capture_output=True, text=True)
+    assert failed.returncode == 1
+    assert "explicit GPU device visibility" in (jobdir / "log").read_text()
+    assert "runtime-nvidia" not in failed.stdout
+
+
+@pytest.mark.parametrize("vendor,backend", [("nvidia", "cuda"), ("amd", "rocm")])
+def test_explicit_remote_scan_gpu_cannot_fall_back_to_cpu(vendor, backend, tmp_path):
+    from pyrite.remote._job_runtime import _pixi_install_block
+
+    target = config.RemoteTarget("box", remote_dir=str(tmp_path), pixi="pixi", gpu_vendor=vendor)
+    with config.use_target(target):
+        script = _pixi_install_block(once=True, validate_explicit_gpu=True)
+    assert f"export PYRITE_MC_BACKEND={backend}" in script
+    assert f"pyrite._device_launch {backend}" in script
+    assert "FAILED (GPU runtime validation)" in script
+
+
+def test_automatic_remote_targets_accept_generic_and_site_typed_gres():
+    assert config.RemoteTarget("box", gpu_vendor="auto").gres == "gpu:1"
+    assert config.RemoteTarget("box", gpu_vendor="auto", gres="gpu:t400:1").gres == "gpu:t400:1"
+    with pytest.raises(ValueError, match="requires one GPU"):
+        config.RemoteTarget("box", gpu_vendor="auto", gres="gpu:2")
+
+
+def test_site_gpu_setup_applies_before_remote_runtime_selection(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    jobdir = tmp_path / "jobs" / "j"
+    jobdir.mkdir(parents=True)
+    (tmp_path / "src").symlink_to(Path(__file__).resolve().parents[2] / "src")
+    setup = tmp_path / "site visibility.sh"
+    setup.write_text("export CUDA_VISIBLE_DEVICES=0\n")
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
+    monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
+    monkeypatch.setenv("SLURM_JOB_GPUS", "11")
+    target = config.RemoteTarget(
+        "box", remote_dir=str(tmp_path), pixi="pixi", gpu_vendor="auto", gpu_setup=str(setup)
+    )
+    with config.use_target(target):
+        script = scripts._slurm_batch_script("j", 'echo "$PYRITE_MC_BACKEND"', job_name="pyrite-j")
+    completed = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True)
+    assert completed.stdout == "cuda\n"

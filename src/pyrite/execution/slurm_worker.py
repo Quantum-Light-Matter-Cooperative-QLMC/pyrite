@@ -9,6 +9,8 @@ import traceback
 from pathlib import Path
 from time import perf_counter
 
+from .._compute import allocation_backend, scheduled_request
+from .._device_launch import device_provenance
 from ._scoring_policy import require_scoring_policy
 from ._worker_artifacts import publish_worker_case, recover_worker_case
 from .artifacts import CaseArtifactStore
@@ -23,7 +25,6 @@ def execute_unit(run_dir: Path, unit_index: int) -> None:
         raise ValueError("invalid SLURM array plan or unit index")
     require_scoring_policy(plan)
     from ..checkpoints import _checkpoint_io
-    from ..montecarlo import run_cases
 
     payload = _checkpoint_io.load(str(run_dir / "inputs" / f"{unit_index}.h5"))
     records = payload["cases"]
@@ -45,7 +46,13 @@ def execute_unit(run_dir: Path, unit_index: int) -> None:
     state = "succeeded"
     error = None
     started = perf_counter()
+    device = None
     try:
+        request = scheduled_request(resources.get("accelerator", "any"), resources["gpu_count"])
+        expected = allocation_backend(request, os.environ, require_slurm=True)
+        device = device_provenance(expected)
+        from ..montecarlo import run_cases
+
         pending = []
         for row in records:
             # Idempotent retry: never re-run an already committed, verified
@@ -97,6 +104,7 @@ def execute_unit(run_dir: Path, unit_index: int) -> None:
             "attempt": attempt,
             "case_refs": references,
             "error": error,
+            "device": device,
             "worker_seconds": perf_counter() - started,
         },
     )

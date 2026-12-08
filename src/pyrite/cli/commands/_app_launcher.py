@@ -19,6 +19,7 @@ from pathlib import Path
 import click
 
 from ..._acp import running_acp
+from ..._compute import BACKEND_REQUESTS
 from ...console import output as _cli_core
 from ...console.outputs import output_dir
 from ...paths import app_dir
@@ -49,8 +50,8 @@ class MarimoApp:
         return str(app_dir() / self.notebook_name)
 
 
-#: ``PYRITE_MC_BACKEND`` values (mirrors ``pyrite._backend``, which probes devices on import).
-BACKEND_CHOICES = ("auto", "cpu", "cuda", "rocm", "sycl")
+#: Backend intents accepted by the app process.
+BACKEND_CHOICES = BACKEND_REQUESTS
 
 MATERIAL_ARGUMENT = click.argument(
     "material",

@@ -452,7 +452,7 @@ def _(mo, output_dir, parameter_list):
                 ["compact", "throughput"], value="compact", label="HDF5 capture storage"
             ),
             "backend": mo.ui.dropdown(
-                ["inherit", "auto", "cpu", "cuda", "rocm", "sycl"],
+                ["inherit", "auto", "gpu", "cpu", "cuda", "rocm", "sycl"],
                 value="inherit",
                 label="Run backend (new process)",
             ),

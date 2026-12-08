@@ -59,7 +59,7 @@ Options:
   --acp                           Start local Claude and Codex ACP bridges.
   --tunnel                        Bind fixed port for SSH tunneling.
   --no-token                      Disable marimo auth token.
-  --backend [auto|cpu|cuda|rocm|sycl]
+  --backend [auto|gpu|cpu|cuda|rocm|sycl]
                                   Array backend for the app process (sets
                                   PYRITE_MC_BACKEND). Default: inherit the environment.
                                   An explicit accelerator fails if unavailable.
@@ -170,7 +170,7 @@ Options:
   --acp                           Start local Claude and Codex ACP bridges.
   --tunnel                        Bind fixed port for SSH tunneling.
   --no-token                      Disable marimo auth token.
-  --backend [auto|cpu|cuda|rocm|sycl]
+  --backend [auto|gpu|cpu|cuda|rocm|sycl]
                                   Array backend for the app process (sets
                                   PYRITE_MC_BACKEND). Default: inherit the environment.
                                   An explicit accelerator fails if unavailable.
@@ -230,7 +230,7 @@ Options:
   --acp                           Start local Claude and Codex ACP bridges.
   --tunnel                        Bind fixed port for SSH tunneling.
   --no-token                      Disable marimo auth token.
-  --backend [auto|cpu|cuda|rocm|sycl]
+  --backend [auto|gpu|cpu|cuda|rocm|sycl]
                                   Array backend for the app process (sets
                                   PYRITE_MC_BACKEND). Default: inherit the environment.
                                   An explicit accelerator fails if unavailable.
@@ -284,7 +284,7 @@ Options:
   --acp                           Start local Claude and Codex ACP bridges.
   --tunnel                        Bind fixed port for SSH tunneling.
   --no-token                      Disable marimo auth token.
-  --backend [auto|cpu|cuda|rocm|sycl]
+  --backend [auto|gpu|cpu|cuda|rocm|sycl]
                                   Array backend for the app process (sets
                                   PYRITE_MC_BACKEND). Default: inherit the environment.
                                   An explicit accelerator fails if unavailable.
@@ -338,7 +338,7 @@ Options:
   --acp                           Start local Claude and Codex ACP bridges.
   --tunnel                        Bind fixed port for SSH tunneling.
   --no-token                      Disable marimo auth token.
-  --backend [auto|cpu|cuda|rocm|sycl]
+  --backend [auto|gpu|cpu|cuda|rocm|sycl]
                                   Array backend for the app process (sets
                                   PYRITE_MC_BACKEND). Default: inherit the environment.
                                   An explicit accelerator fails if unavailable.
@@ -393,7 +393,7 @@ Options:
   --acp                           Start local Claude and Codex ACP bridges.
   --tunnel                        Bind fixed port for SSH tunneling.
   --no-token                      Disable marimo auth token.
-  --backend [auto|cpu|cuda|rocm|sycl]
+  --backend [auto|gpu|cpu|cuda|rocm|sycl]
                                   Array backend for the app process (sets
                                   PYRITE_MC_BACKEND). Default: inherit the environment.
                                   An explicit accelerator fails if unavailable.
@@ -448,7 +448,7 @@ Options:
   --acp                           Start local Claude and Codex ACP bridges.
   --tunnel                        Bind fixed port for SSH tunneling.
   --no-token                      Disable marimo auth token.
-  --backend [auto|cpu|cuda|rocm|sycl]
+  --backend [auto|gpu|cpu|cuda|rocm|sycl]
                                   Array backend for the app process (sets
                                   PYRITE_MC_BACKEND). Default: inherit the environment.
                                   An explicit accelerator fails if unavailable.
