@@ -1224,8 +1224,34 @@ PY
 The [W D pilot rule](forward-spectral-w300-d-pilot-rule.json) pins the
 quadrature and tiles used in the #1665 saturation ladder. It is bound to
 this request digest and records the source replay checksum.
-[Requalify the rule](#forward-source-and-escape-replay-1664) on the selected
-runtime before using it for confirmation. Reuse the capture for scorer parity.
+
+Stage `17663-tracks/`, `17663-D.json` and `17663-D.npz` from QLMC job
+`17768`. Set `held_capture` to the track directory and `archived_replay` to
+`17663-D.json`. The rule's `source_replay_sha256` identifies job
+`17793`'s `candidate.json`. Its rule matches `17663-D.json`, and the two
+score NPZs have identical SHA-256 digests. Use the `17768` replay JSON with
+the `17768` tracks so the capture digests match. Verify both archive
+inventories before staging. On one allocated A100 with the staged CUDA
+interpreter and pinned catalog, run:
+
+```bash
+rule="$PWD/$bench/forward-spectral-w300-d-pilot-rule.json"
+jq '.spectral_rule.bin_edges_eV' "$rule" > "$run_root/w300-edges.json"
+export PYRITE_MC_BACKEND=cuda PYRITE_FP64=1
+"$PYRITE_PILOT_PYTHON" "$bench/replay_cone.py" "$held_capture" \
+    --held-track-reference "$archived_replay" --output "$run_root/w300-parity.json" \
+    --bin-edges "$run_root/w300-edges.json" --workload D --half-angle-deg 30 \
+    --source-angular-frame electron-relative --escape-angular-frame electron-relative \
+    --angular-order 4 --survival-order 8 --energy-order 8 --photon-tile 32 \
+    --photon-endpoint row-clipped --score-floor-ev 10000 --warm-repeats 2
+```
+
+This checks identical primary IDs and per-primary count and energy arrays
+against the archived result at every replay. Exact scores preserve zero
+support and variance on these tracks. A mismatch leaves parity open.
+Archive the parity JSON, score NPZ, runtime and device receipts. Apply the
+same check on the staged CPU profile if using archived scorer evidence for
+the CPU arm.
 
 After setting the account variables and staging paths, preview the commands
 with `sbatch --test-only` in place of `sbatch`. The wrapper runs the deployment
@@ -1291,17 +1317,18 @@ ceiling per arm and the uncapped total-primary policy. Confirm execution
 capacity per shard separately. Perlmutter needs its own measured warm rates,
 memory limits and charge forecast.
 
-Re-run current-main FP64 D on the archived tracks and check per-primary
-counts, photon energy, zero support and variance before reusing pilot
-variance. [PR #1874](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/pull/1874)
-changed both DDCS interpolation and survival in electron-relative CUDA D.
-The W RTX 5080 replay passed exact parity and improved replay wall time
-in #1664 job 21903. Re-measure the **complete** warm request, saturation and
-memory on A100, including fresh PyRITE transport. Keep the selected A100,
-driver, lock and scorer rule fixed for confirmation. The CXR defaults are
-outside this benchmark's enabled scorers. Exact-GPU cone splitting is an
-opt-in estimator and needs its own weighted-primary parity and precision
-qualification before comparison. Keep the initial SS/SS pair unsplit.
+[PR #1874](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/pull/1874)
+changed DDCS interpolation and survival in electron-relative CUDA D.
+The W RTX 5080 replay passed exact parity in #1664 job 21903. Main
+`e519cd3bb2d9` also contains CPU elastic selection and CUDA transport
+arithmetic changes. Treat held-track parity as scorer evidence. Before
+reusing PyRITE pilot variance, audit the fresh transport identity and
+compare a predeclared pilot on the selected runtime, including variance
+and zero support. Use fresh independent variance populations if transport
+identity or parity fails. Re-measure the complete warm request, saturation,
+capacity and memory on A100, including fresh transport. Keep the selected
+A100, driver, lock and scorer rule fixed for confirmation. The initial
+SS/SS pair uses unsplit scoring with CXR and transition radiation disabled.
 
 Release confirmation after the owner reviews projected charged CPU and GPU
 usage, concurrency and archive size, and freezes physical margins and

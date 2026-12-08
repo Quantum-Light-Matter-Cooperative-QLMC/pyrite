@@ -221,7 +221,7 @@ def check_geant4_inventory(plan, runtime):
         raise ValueError("staged Geant4 SHA256SUMS mismatch")
 
 
-def prepare_geant4(plan, runtime, env):
+def verify_geant4_build(plan, runtime):
     check_geant4_inventory(plan, runtime)
     subprocess.run(
         ["sha256sum", "--strict", "--check", "--quiet", "SHA256SUMS"], cwd=runtime, check=True
@@ -240,6 +240,10 @@ def prepare_geant4(plan, runtime, env):
         "binary_sha256": digest(runtime / "bin/g4bench"),
     }:
         raise ValueError("staged Geant4 build disagrees with the pinned harness")
+
+
+def prepare_geant4(plan, runtime, env):
+    verify_geant4_build(plan, runtime)
     env.update(
         G4LEDATA=str(runtime / "data/EMLOW8.8"),
         G4ENSDFSTATEDATA=str(runtime / "data/ENSDFSTATE3.0"),

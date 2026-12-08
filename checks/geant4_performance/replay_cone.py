@@ -154,14 +154,44 @@ def spectral_replay(root, index, tables, settings, max_score_bytes, timing=None,
     return dict(primary_ids=np.arange(n, dtype=np.int64), **values)
 
 
-def _measure_spectral_replay(root, index, tables, settings, max_score_bytes, warm_repeats, report):
+def _check_reference_scores(reference_scores, arrays):
+    with np.load(reference_scores, allow_pickle=False) as reference:
+        if set(reference.files) != set(arrays):
+            raise ValueError("archived spectral score fields differ from the replay")
+        for name, array in arrays.items():
+            archived = reference[name]
+            if archived.dtype != array.dtype or not np.array_equal(archived, array):
+                raise ValueError(f"archived spectral scores differ for {name}")
+
+
+def _reference_scores(path, result, settings):
+    reference = json.loads(path.read_text())
+    if (
+        reference.get("schema") != "pyrite.geant4-performance.spectral-replay.v1"
+        or reference.get("spectral_rule") != settings
+        or reference.get("capture_sha256") != result["capture_sha256"]
+        or reference.get("capture_manifest_sha256") != result["capture_manifest_sha256"]
+    ):
+        raise ValueError("archived spectral reference differs in capture or replay rule")
+    scores = path.with_suffix(".npz")
+    if file_sha256(scores) != reference.get("raw_scores_sha256"):
+        raise ValueError("archived spectral score checksum mismatch")
+    return scores
+
+
+def _measure_spectral_replay(
+    root, index, tables, settings, max_score_bytes, warm_repeats, report, reference_scores=None
+):
     args = root, index, tables, settings, max_score_bytes
 
     def measure():
         phase = dict(shard_read_s=0.0, score_s=0.0, reduction_s=0.0)
         start = time.perf_counter()
         arrays = spectral_replay(*args, timing=phase, report=report)
-        return arrays, dict(request_s=time.perf_counter() - start, **phase)
+        elapsed = dict(request_s=time.perf_counter() - start, **phase)
+        if reference_scores is not None:
+            _check_reference_scores(reference_scores, arrays)
+        return arrays, elapsed
 
     arrays, first = measure()
     warm = []
@@ -300,6 +330,11 @@ def main():
     )
     parser.add_argument("--audit-only", action="store_true")
     parser.add_argument(
+        "--held-track-reference",
+        type=Path,
+        help="allow a new scorer revision only with exact parity to this archived spectral JSON/NPZ",
+    )
+    parser.add_argument(
         "--no-progress", action="store_true", help="suppress replay progress on stderr"
     )
     parser.add_argument("--max-capture-bytes", type=int, default=512 * 1024**2)
@@ -351,6 +386,8 @@ def main():
     )
     args = parser.parse_args()
     spectral = spectral_settings(parser, args)
+    if args.held_track_reference is not None and (args.audit_only or spectral is None):
+        parser.error("--held-track-reference requires an actual spectral replay")
     progress = spectral is not None and not args.no_progress
     if args.warm_repeats < 0 or (args.warm_repeats and spectral is None):
         parser.error("--warm-repeats is a nonnegative count for spectral replay")
@@ -375,9 +412,15 @@ def main():
     )
     if not args.audit_only:
         metadata = index["metadata"]
-        if metadata["pyrite_python_source_sha256"] != source_fingerprint() or metadata[
-            "harness_sha256"
-        ] != file_sha256(HERE / "pyrite_bench.py"):
+        scorer_source = source_fingerprint()
+        scorer_harness = file_sha256(HERE / "pyrite_bench.py")
+        reference_scores = None
+        if args.held_track_reference is not None:
+            reference_scores = _reference_scores(args.held_track_reference, result, spectral)
+        elif (
+            metadata["pyrite_python_source_sha256"] != scorer_source
+            or metadata["harness_sha256"] != scorer_harness
+        ):
             raise ValueError(
                 "source differs from captured scorer/transport; use the matching checkout"
             )
@@ -408,6 +451,7 @@ def main():
                 args.max_score_bytes,
                 args.warm_repeats,
                 _log_progress if progress else None,
+                reference_scores,
             )
             result.update(
                 schema="pyrite.geant4-performance.spectral-replay.v1",
@@ -415,6 +459,14 @@ def main():
                 physics_fallbacks=[],
                 first_replay=first,
             )
+            if reference_scores is not None:
+                result["held_track_parity"] = dict(
+                    exact=True,
+                    reference_sha256=file_sha256(args.held_track_reference),
+                    reference_scores_sha256=file_sha256(reference_scores),
+                    scorer_source_sha256=scorer_source,
+                    scorer_harness_sha256=scorer_harness,
+                )
             if timings:
                 result.update(
                     warm_replays=timings,
