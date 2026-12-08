@@ -267,9 +267,9 @@ def test_channeling_launch_and_export_have_no_material_argument(monkeypatch, tmp
 
 @pytest.mark.parametrize("name", ["transition-radiation", "angular-heatmap", "pixels"])
 def test_launch_backend_sets_app_process_environment(monkeypatch, name):
-    from pyrite._backend import _VALID_BACKENDS
+    from pyrite._compute import BACKEND_REQUESTS
 
-    assert views.BACKEND_CHOICES == _VALID_BACKENDS
+    assert views.BACKEND_CHOICES == BACKEND_REQUESTS
     calls = []
     monkeypatch.setattr(launcher.subprocess, "run", lambda *a, **k: calls.append(k["env"]))
     monkeypatch.setenv("PYRITE_MC_BACKEND", "cpu")
@@ -280,7 +280,10 @@ def test_launch_backend_sets_app_process_environment(monkeypatch, name):
     assert calls[-1]["PYRITE_MC_BACKEND"] == "cuda"
     assert runner.invoke(cli.command, ["app", name, "launch"]).exit_code == 0
     assert calls[-1]["PYRITE_MC_BACKEND"] == "cpu"  # inherited, never overridden
-    assert runner.invoke(cli.command, ["app", name, "launch", "--backend", "gpu"]).exit_code == 2
+    result = runner.invoke(cli.command, ["app", name, "launch", "--backend", "gpu"])
+    assert result.exit_code == 0, result.output
+    assert calls[-1]["PYRITE_MC_BACKEND"] == "gpu"
+    assert runner.invoke(cli.command, ["app", name, "launch", "--backend", "bogus"]).exit_code == 2
 
 
 @pytest.mark.parametrize(
