@@ -1107,8 +1107,9 @@ def make_cpu_transport_core(
                     )
                     if per_electron:
                         draws[k] += _SM64_ONE
+                    # The last element is the fallback when no earlier prefix exceeds u.
                     i_el = n_el - 1
-                    for k_el in range(n_el):
+                    for k_el in range(n_el - 1):
                         if _lut_lerp_3d(lut_cdf, L, k_el, lut_i, lut_f) > u:
                             i_el = k_el
                             break
@@ -1120,8 +1121,9 @@ def make_cpu_transport_core(
                     ) * total_rate
                     if per_electron:
                         draws[k] += _SM64_ONE
+                    # The last element is the fallback when no earlier prefix exceeds u.
                     cumulative, i_el = 0.0, n_el - 1
-                    for k_el in range(n_el):
+                    for k_el in range(n_el - 1):
                         if reuse_element_rates:
                             rate = rate_arr[k_el]
                         elif mixed:
