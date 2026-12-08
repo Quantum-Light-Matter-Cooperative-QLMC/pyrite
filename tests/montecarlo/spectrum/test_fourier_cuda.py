@@ -613,3 +613,17 @@ def test_device_cutoff_plan_equals_host_plan(cp, top):
     np.testing.assert_array_equal(got, cutoff_rectangle_array(counts))
     with pytest.raises(ValueError, match="sorted"):
         cutoff_rectangle_array(cp.asarray([2, 1]), xp=cp)
+
+
+def test_device_envelope_at_series_boundary(cp):
+    from pyrite.montecarlo.spectrum.cxr._bin_fourier import _envelope_node_sums
+    from pyrite.montecarlo.spectrum.cxr._fourier_cuda import _device_envelope_node_sums
+
+    # P = pi makes the device's scaled coordinates exactly the node offsets.
+    boundary = np.array([np.nextafter(0.2, 0.0), 0.2, np.nextafter(0.2, 1.0)])
+    nodes = np.resize(np.r_[-boundary, boundary], 24)
+    energies, weights = np.array([0.0]), np.array([1.0])
+    actual = _device_envelope_node_sums(cp.asarray(energies), cp.asarray(weights), nodes, np.pi)
+    expected = _envelope_node_sums(energies, weights, nodes, np.pi)
+    # The direct form subtracts terms of order 25 at the series boundary.
+    np.testing.assert_allclose(actual, expected, rtol=0.0, atol=2e-14)

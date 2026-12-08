@@ -810,7 +810,7 @@ def sincsq_bin_lineshape(
 #: Fourier and segmented queues as per-reflection scoring.
 #: v17 (#1845): RTX 5080 segmented CUDA batches can use the queued near/far
 #: reducer when the routing cost and resonance staging guards admit it.
-CXR_BIN_REDUCTION_MODEL = "fourier-auto-v17"
+CXR_BIN_REDUCTION_MODEL = "fourier-auto-v18"
 #: Lines per Fourier-route flush: amortises the per-call FFT and planning.
 FOURIER_FLUSH_LINES = 10_000_000
 

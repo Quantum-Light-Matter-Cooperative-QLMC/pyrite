@@ -19,6 +19,7 @@ from dataclasses import dataclass
 import cupy as xp
 import numpy as np
 
+from ._jit_device import _stage_urban_levels
 from ._jit_kernel import _transport_kernel
 from ._jit_kernel_variants import (
     TransportKernelSwitches,
@@ -86,6 +87,24 @@ def _precision_args(args, precision):
     for index in _MIXED_TABLE_INDICES:
         args[index] = _float32_table(args[index], index in _MIXED_COMPLEMENT_INDICES)
     return tuple(args)
+
+
+def _urban_level_table(Z, J, enabled):
+    if not enabled:
+        return Z.reshape(-1)
+    size = int(Z.size)
+    levels = xp.empty(size * 3, dtype=xp.float64)
+    _stage_urban_levels(
+        ((size + 127) // 128,),
+        (128,),
+        (
+            Z.reshape(-1),
+            J.reshape(-1),
+            levels,
+            np.int32(size),
+        ),
+    )
+    return levels
 
 
 def run_transport_lut_kernel(
@@ -212,7 +231,7 @@ def run_transport_lut_kernel(
             np.int32(1 if straggle_on else 0),
             stragg_dE,
             L_Js.reshape(-1),
-            L_Zs.reshape(-1),
+            _urban_level_table(L_Zs, L_Js, straggle_on),
             L_ks.reshape(-1),
             L_coeffs.reshape(-1),
             L_E_cross.reshape(-1),
@@ -372,6 +391,10 @@ def run_transport_kernel(
         return
 
     max_el = int(L_Zs.shape[1])
+    sr_rate_over_joy = L_sr_rate_numer
+    if elastic_model_code == 0:
+        # Padding has zero Joy screening and is never read by the kernel.
+        sr_rate_over_joy = L_sr_rate_numer / xp.where(L_sr_joy_numer > 0, L_sr_joy_numer, 1.0)
     sbethe_width = int(L_sbethe_logE.shape[1])
     n_blocks = (e_count + n_threads - 1) // n_threads
     kernel = monolithic_transport_kernel
@@ -425,12 +448,12 @@ def run_transport_kernel(
                 dirs.reshape(-1),
                 E_cut_by_electrons,
                 L_Js.reshape(-1),
-                L_Zs.reshape(-1),
+                _urban_level_table(L_Zs, L_Js, straggle_on),
                 L_ks.reshape(-1),
                 L_coeffs.reshape(-1),
                 L_E_cross.reshape(-1),
                 L_ncm3.reshape(-1),
-                L_sr_rate_numer.reshape(-1),
+                sr_rate_over_joy.reshape(-1),
                 L_mott_numer.reshape(-1),
                 L_mott_denom1.reshape(-1),
                 L_mott_denom2.reshape(-1),

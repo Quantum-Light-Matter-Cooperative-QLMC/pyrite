@@ -104,3 +104,21 @@ def test_invalid_scatter_inputs_fail_before_device_probe(monkeypatch):
         device.sample_photon_scattering_cuda("Si", [1e5], [[0, 0, 1]], [[1.0]], channel="coherent")
     with pytest.raises(ValueError, match="channel"):
         device.sample_photon_scattering_cuda("Si", [1e5], [[0, 0, 1]], [[0.1]], channel="auto")
+
+
+def test_coherent_prefix_equality_skips_empty_intervals_and_clips(cp, monkeypatch):
+    from pyrite.materials.crystal import HC_EV_ANG
+
+    # At x=4 the total mass is 8. A threshold of 1 lies on three
+    # equal prefixes and must select the interval starting at x=3.
+    x = np.arange(6, dtype=np.float64)
+    factor = np.array([1.0, 0.0, 0.0, 0.0, 1.0, 1.0])
+    monkeypatch.setattr(device, "coherent_form_factor_table", lambda _: (x, factor))
+    limits = np.array([4.0, 3.5])
+    draws = np.array([[0.125, 0.5, 0.0, 0.0], [0.9, 0.5, 0.0, 0.0]])
+    result = device.sample_photon_scattering_cuda(
+        "synthetic-prefix", limits * HC_EV_ANG, [[0, 0, 1]] * 2, draws, channel="coherent"
+    )
+    expected_delta = 2 * (9.0 + limits**2) / (2 * limits**2)
+    np.testing.assert_allclose(cp.asnumpy(result["one_minus_cosine"]), expected_delta, rtol=1e-14)
+    np.testing.assert_array_equal(cp.asnumpy(result["draws_used"]), [4, 4])

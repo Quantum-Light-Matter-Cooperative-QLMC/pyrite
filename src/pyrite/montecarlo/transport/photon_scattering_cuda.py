@@ -31,7 +31,12 @@ def _device_table(cp, element, channel, device):
     x, factor = getter(element)
     if not np.isfinite(factor).all() or np.any(factor < 0):
         raise ValueError("scattering factors must be finite and non-negative")
-    return cp.asarray(x), cp.asarray(factor)
+    prefix = np.zeros_like(x)
+    if channel == "coherent":
+        ceiling = np.maximum(factor[:-1], factor[1:])
+        width = (x[1:] - x[:-1]) * (x[1:] + x[:-1])
+        np.cumsum(width * (ceiling * ceiling), out=prefix[1:])
+    return cp.asarray(x), cp.asarray(factor), cp.asarray(prefix)
 
 
 @cache
@@ -100,7 +105,7 @@ def sample_photon_scattering_cuda(
         cp.empty(n, dtype=cp.int32),
     )
     if n:
-        x, factor = _device_table(cp, element, channel, cp.cuda.Device().id)
+        x, factor, prefix = _device_table(cp, element, channel, cp.cuda.Device().id)
         shells, n_shells = _device_shells(cp, element, channel, cp.cuda.Device().id)
         scatter_kernel(cp)(
             ((n + 127) // 128,),
@@ -111,6 +116,7 @@ def sample_photon_scattering_cuda(
                 cp.asarray(draws),
                 x,
                 factor,
+                prefix,
                 *shells,
                 np.int64(n),
                 np.int32(draws.shape[1]),

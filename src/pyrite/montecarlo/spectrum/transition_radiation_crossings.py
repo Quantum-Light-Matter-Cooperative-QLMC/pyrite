@@ -55,7 +55,7 @@ __all__ = [
 VACUUM = -1
 #: Identity marker of the run-case TR component (#103). v1: per-history or
 #: bunch crossing superposition, Chantler layer permittivity, Ne_brem population.
-TRANSITION_MODEL = "planar-stack-crossings-v1"
+TRANSITION_MODEL = "planar-stack-crossings-v2"
 _LAUNCH_POSITRON = 3  # transport.secondaries.LAUNCH_POSITRON, without its import cost
 _ENTRY_ATOL_ANG = 1e-5  # the interface nudge allowed by check_segment_event_contract
 

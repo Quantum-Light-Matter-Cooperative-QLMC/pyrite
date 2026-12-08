@@ -168,7 +168,7 @@ SOURCE = (
     + r"""
 extern "C" __global__ void photon_scatter(
     const double *energy, const double *rays, const double *uniforms,
-    const double *x, const double *factor, const double *shell_f,
+    const double *x, const double *factor, const double *prefix, const double *shell_f,
     const double *shell_u, const double *shell_j0, const double *shell_designator,
     long long n, int width, int size, int n_shells,
     int coherent, int max_rejections, double rest, double hc, double pi, double fine,
@@ -181,15 +181,14 @@ extern "C" __global__ void photon_scatter(
     const double *ray = rays + 3*row, *u = uniforms + row*width;
     const int stop = photon_upper_bound(x, size, limit);
     const bool partial = x[stop-1] < limit;
-    const int intervals = stop-1 + (partial ? 1 : 0);
     const double endpoint = photon_interp(x, factor, size, limit);
     double total = 0.0;
     if (coherent) {
-        for (int j = 0; j < intervals; ++j) {
-            const double lo = x[j], hi = j+1 < stop ? x[j+1] : limit;
-            const double high_factor = j+1 < stop ? factor[j+1] : endpoint;
-            const double ceiling = fmax(factor[j], high_factor);
-            total += (hi-lo)*(hi+lo)*(ceiling*ceiling);
+        total = prefix[stop-1];
+        if (partial) {
+            const double lo = x[stop-1];
+            const double maximum = fmax(factor[stop-1], endpoint);
+            total += (limit-lo)*(limit+lo)*(maximum*maximum);
         }
     } else {
         for (int j = 0; j < stop; ++j) total = fmax(total, factor[j]);
@@ -205,15 +204,13 @@ extern "C" __global__ void photon_scatter(
         double delta, epsilon, acceptance;
         if (coherent) {
             const double threshold = fmin(photon_draw(u,width,at,status)*total, nextafter(total,0.0));
-            double cumulative = 0.0, lo = 0.0, hi = 0.0, ceiling = 0.0;
-            for (int j = 0; j < intervals; ++j) {
-                lo = x[j]; hi = j+1 < stop ? x[j+1] : limit;
-                const double high_factor = j+1 < stop ? factor[j+1] : endpoint;
-                const double maximum = fmax(factor[j],high_factor);
-                ceiling = maximum*maximum;
-                cumulative += (hi-lo)*(hi+lo)*ceiling;
-                if (cumulative > threshold) break;
-            }
+            // prefix[j] is the mass through node j. If no full interval
+            // contains the draw, the clipped interval starts at stop-1.
+            const int slot = photon_upper_bound(prefix, stop, threshold) - 1;
+            const double lo = x[slot], hi = slot+1 < stop ? x[slot+1] : limit;
+            const double high_factor = slot+1 < stop ? factor[slot+1] : endpoint;
+            const double maximum = fmax(factor[slot], high_factor);
+            const double ceiling = maximum*maximum;
             const double square_width = (hi-lo)*(hi+lo);
             const double value = sqrt(lo*lo + photon_draw(u,width,at,status)*square_width);
             delta = fmin(2.0, fmax(0.0, 2.0*(value/limit)*(value/limit)));
