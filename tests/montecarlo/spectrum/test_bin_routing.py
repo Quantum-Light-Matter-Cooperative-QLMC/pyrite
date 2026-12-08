@@ -39,6 +39,15 @@ def test_adaptive_near_far_declines_lossy_resonance_staging():
         assert counts == {"near_far": 0, "segmented": 1}
 
 
+def test_rocm_matrix_cost_allows_workload_the_pairs_selector_declines():
+    edges, runs = _two_runs()
+    energy = np.full(128, 58.0)
+    rate = np.full_like(energy, 10.0)
+    with adaptive_bin_reduction():
+        assert not adaptive_near_far(energy, rate, edges, runs, 64.0)
+        assert adaptive_near_far(energy, rate, edges, runs, 64.0, matrix=True)
+
+
 @pytest.mark.parametrize(
     ("rocm", "opt_in", "explicit", "expected"),
     [
@@ -46,7 +55,7 @@ def test_adaptive_near_far_declines_lossy_resonance_staging():
         (False, True, False, "pairs"),
         (True, True, True, "segmented"),
         (False, True, True, "segmented"),
-        (True, True, False, "pairs"),
+        (True, True, False, "matrix"),
     ],
 )
 def test_segmented_dispatch_keeps_the_axis_and_honors_explicit_override(
@@ -60,6 +69,7 @@ def test_segmented_dispatch_keeps_the_axis_and_honors_explicit_override(
     calls = []
     cupy = SimpleNamespace(cuda=SimpleNamespace(runtime=SimpleNamespace(is_hip=rocm)))
     monkeypatch.setitem(sys.modules, "cupy", cupy)
+    monkeypatch.setattr(bq, "REAL", np.float64)
 
     def current_fourier(e, a, w, axes):
         calls.append("segmented")
@@ -74,8 +84,18 @@ def test_segmented_dispatch_keeps_the_axis_and_honors_explicit_override(
         out[:] = 1.0
         return out
 
+    def rocm_matrix(e, a, w, actual_edges, actual_width, *, out, exact_widths, rows):
+        calls.append("matrix")
+        assert actual_edges is edges
+        assert actual_width is inv_width
+        assert out is density
+        assert rows > 0
+        out[:] = 1.0
+        return True
+
     monkeypatch.setattr(_fourier_cuda, "cuda_fourier_runs_reduce", current_fourier)
     monkeypatch.setattr(bq, "run_bin_mean_reduction_kernel", near_far)
+    monkeypatch.setattr(bq, "_try_adaptive_matrix", rocm_matrix)
     with ExitStack() as stack:
         if opt_in:
             stack.enter_context(adaptive_bin_reduction())
@@ -94,3 +114,42 @@ def test_segmented_dispatch_keeps_the_axis_and_honors_explicit_override(
     assert calls == [expected]
     assert result is density
     np.testing.assert_array_equal(density, 1.0)
+
+
+@pytest.mark.parametrize("fail", (False, True))
+def test_adaptive_matrix_bounds_chunks_and_does_not_publish_partial_work(monkeypatch, fail):
+    class OutOfMemory(Exception):
+        pass
+
+    cupy = SimpleNamespace(
+        zeros_like=np.zeros_like,
+        cuda=SimpleNamespace(memory=SimpleNamespace(OutOfMemoryError=OutOfMemory)),
+    )
+    monkeypatch.setitem(sys.modules, "cupy", cupy)
+    energy = np.arange(5.0)
+    rate = np.ones(5)
+    weights = np.arange(1.0, 6.0)
+    edges = np.arange(4.0)
+    density = np.ones(3)
+    calls = []
+
+    def matrix(aw, e, edges, inv_width, *, exact_widths):
+        calls.append(len(aw))
+        if fail and len(calls) == 2:
+            raise OutOfMemory
+        return (e[:, None] + edges[:-1]) * aw[:, None]
+
+    monkeypatch.setattr(bq, "sincsq_bin_lineshape", matrix)
+    with adaptive_bin_reduction() as counts:
+        succeeded = bq._try_adaptive_matrix(
+            energy, rate, weights, edges, np.ones(3), out=density, exact_widths=64.0, rows=2
+        )
+    assert succeeded is not fail
+    if fail:
+        assert calls == [2, 2]
+        assert counts.get("matrix", 0) == 0
+        np.testing.assert_array_equal(density, 1.0)
+    else:
+        assert calls == [2, 2, 1]
+        assert counts["matrix"] == 1
+        np.testing.assert_array_equal(density, [41.0, 56.0, 71.0])

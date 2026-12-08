@@ -19,6 +19,9 @@ _BROAD_WIDTH_FLOOR_EV = 1_000.0
 # A deliberately one-sided margin. The units are work proxies, not seconds.
 # #1845 measured near/far on the Radeon 8060S; no cross-device calibration.
 _FOURIER_WORK_SHARE = 0.125
+# The bounded FP64 matrix was faster than the pairs kernel on the Radeon
+# replay (#1845, job 21829). Keep the original margin on the other paths.
+_MATRIX_FOURIER_WORK_SHARE = 0.5
 _ADAPTIVE: ContextVar[dict[str, int] | None] = ContextVar(
     "cxr_adaptive_bin_reduction", default=None
 )
@@ -40,7 +43,11 @@ def adaptive_bin_reduction():
         _ADAPTIVE.reset(token)
 
 
-def _prefer_near_far(energy, rate, edges, axes, exact_widths):
+def adaptive_bin_reduction_active():
+    return _ADAPTIVE.get() is not None
+
+
+def _prefer_near_far(energy, rate, edges, axes, exact_widths, *, matrix):
     """Conservatively compare paired work with the Fourier mode workload.
 
     Near/far still visits all pairs in this pilot. Near bins get extra weight
@@ -92,15 +99,23 @@ def _prefer_near_far(energy, rate, edges, axes, exact_widths):
     paired_work = pairs + _NEAR_PAIR_WEIGHT * int(np.sum(stop - first, dtype=np.int64))
     width_groups = len({h for _, h, _ in axes})
     fourier_work = (1 + width_groups) * n_modes * log2(n_modes)
-    return paired_work < _FOURIER_WORK_SHARE * fourier_work
+    margin = _MATRIX_FOURIER_WORK_SHARE if matrix else _FOURIER_WORK_SHARE
+    return paired_work < margin * fourier_work
 
 
-def adaptive_near_far(energy, rate, edges, runs, exact_widths):
+def adaptive_near_far(energy, rate, edges, runs, exact_widths, *, matrix=False):
     """Record the decision when the device pilot is enabled."""
     decisions = _ADAPTIVE.get()
     if decisions is None:
         return False
     axes = [axis for _, _, axis in runs]
-    use_near_far = _prefer_near_far(energy, rate, edges, axes, exact_widths)
+    use_near_far = _prefer_near_far(energy, rate, edges, axes, exact_widths, matrix=matrix)
     decisions["near_far" if use_near_far else "segmented"] += 1
     return use_near_far
+
+
+def record_adaptive_matrix():
+    """Count only matrix batches that complete successfully."""
+    decisions = _ADAPTIVE.get()
+    if decisions is not None:
+        decisions["matrix"] = decisions.get("matrix", 0) + 1
