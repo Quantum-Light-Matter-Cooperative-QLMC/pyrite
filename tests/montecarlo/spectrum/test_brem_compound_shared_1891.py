@@ -143,7 +143,9 @@ def test_gpu_compound_support_at_extreme_escape_depth(cupy_dispatch):
     """
     cp = cupy_dispatch
     rng = np.random.default_rng(18911)
-    staged = {name: _staged(cp, rng, z, top) for name, z, top in zip("BN", (5, 7), _TOPS)}
+    staged = {
+        name: _staged(cp, rng, z, top) for name, z, top in zip("BN", (5, 7), _TOPS[:2], strict=True)
+    }
     comp = [("B", 0.04), ("N", 0.05)]
     t = cp.asarray(rng.uniform(50, 100, 64))
     depth = cp.asarray(np.linspace(600.0, 760.0, t.size))[:, None]
@@ -162,7 +164,7 @@ def test_gpu_compound_support_at_extreme_escape_depth(cupy_dispatch):
                     photons=photons,
                     options=("bremslib", 0.0, None, None, 1, None),
                     xp=cp,
-                )  # fmt: skip
+                )
             )
 
     reference, each, shared = run(), run(compound="shared_each"), run(compound="shared")

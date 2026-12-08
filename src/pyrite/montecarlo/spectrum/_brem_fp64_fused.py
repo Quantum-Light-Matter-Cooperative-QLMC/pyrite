@@ -21,6 +21,8 @@ from ._selection_zero_share import zero_share_spectrum
 _TRIAL: ContextVar[dict | None] = ContextVar("brem_fp64_fused_trial", default=None)
 _OBSERVE: ContextVar[dict | None] = ContextVar("brem_fp64_fused_observe", default=None)
 _ROW_TILE = 65536
+#: Production compound mode (#1891); per-element scoring stays the trial default.
+_PRODUCTION_COMPOUND = "shared_each"
 _THREADS = 128
 # #1575 crossover (v3 kernel, CUDA 16752 / ROCm 16753): fused spectrum calls
 # match or beat portable at every measured size, so the floor only skips
@@ -119,6 +121,11 @@ def continuum_scoring_provenance():
 def _production_stats():
     """Production dispatch state; ``auto`` admits FP32 shallow escape (#1634).
 
+    Both ``auto`` and ``fp64`` score 2-4 element compositions with one shared
+    escape/dielectric factor per cell, multiplied into each element before the
+    element sum (``shared_each``, #1891). ``fp64_fused_trial()`` keeps the
+    per-element route as the reference.
+
     Validation: fp32-escape-depth-admission
     """
     mode = _fused_mode()
@@ -130,7 +137,11 @@ def _production_stats():
     stats = _new_stats(_ROW_TILE, _MIN_CELLS) if stats is None else stats
     # Set on every call: one observer dict may outlive a mode change.
     auto = mode == "auto"
-    stats.update(p0_attenuation=auto, p0_depth_limit=_AUTO_DEPTH_LIMIT if auto else 16.0)
+    stats.update(
+        p0_attenuation=auto,
+        p0_depth_limit=_AUTO_DEPTH_LIMIT if auto else 16.0,
+        compound=_PRODUCTION_COMPOUND,
+    )
     return stats
 
 

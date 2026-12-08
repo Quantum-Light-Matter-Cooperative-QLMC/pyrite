@@ -1,4 +1,4 @@
-"""Trial-only compound BremsLib scoring with one shared escape factor per cell (#1891).
+"""Compound BremsLib scoring with one shared escape factor per cell (#1891).
 
 Every element of one emitting composition sees the same row (incident energy,
 direction, path endpoints), the same photon node and the same layer
@@ -8,10 +8,11 @@ kernels compute that factor once and loop elements only for the
 element-specific DDCS, ``4 pi 1e-27 z^2 / k`` scale and number density.
 
 Algebraically equal to the per-element fused route; only the floating-point
-association of the element sum changes. Benchmark only: the scorer is reached
-only through ``fp64_fused_trial(compound=...)`` and never changes production
-output. ``shared``/``shared_each`` compare sum-then-multiply with
-multiply-per-element-then-sum; ``generic`` is a bounded runtime element loop;
+association of the element sum changes. Production ``auto`` and ``fp64``
+dispatch use ``shared_each``, which keeps per-element zero support at extreme
+escape depth; ``fp64_fused_trial(compound=...)`` selects any mode, and
+``compound=None`` keeps the per-element reference. ``shared``/``shared_each``
+compare sum-then-multiply with multiply-per-element-then-sum; ``generic`` is a bounded runtime element loop;
 ``split`` launches the compound kernel once per element (the per-element
 control in this code generation) and the ``*_nofactor`` probes replace the
 shared factor by one to attribute its cost (their values are not physical).
