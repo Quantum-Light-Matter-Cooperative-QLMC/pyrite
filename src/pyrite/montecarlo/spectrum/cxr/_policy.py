@@ -10,6 +10,10 @@ Readers therefore access them as ``_policy._USE_JIT_...`` rather than binding
 the values at import.
 """
 
+from ...._util.env import env_value
+
+FUSED_COHERENT_FP64_ENV = "PYRITE_CXR_FUSED_COHERENT_FP64"
+
 _USE_JIT_CXR_REDUCTION = True
 _USE_JIT_COHERENT_REDUCTION = True
 _USE_JIT_COHERENT_STREAM = True
@@ -24,3 +28,12 @@ _BATCH_LAYERED_ESCAPE = True
 _JIT_CXR_LAUNCH_PAIR_TARGET = 8_000_000
 _JIT_CXR_LAUNCH_HEADROOM_SHARE = 0.25
 _JIT_CXR_LAUNCH_BYTES_PER_PAIR = 256
+
+
+def _fused_coherent_fp64_enabled(xp, cdtype):
+    return (
+        env_value(FUSED_COHERENT_FP64_ENV) == "1"
+        and cdtype == xp.complex128
+        and xp.__name__ == "cupy"
+        and not xp.cuda.runtime.is_hip
+    )

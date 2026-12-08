@@ -1,8 +1,4 @@
-"""Coherent finalisation for the batched CXR line route.
-
-Moved verbatim out of :mod:`._batched` (re-exported there) to keep module
-sizes within the line budget.
-"""
+"""Coherent finalisation for the batched CXR line route."""
 
 import numpy as np
 
@@ -18,6 +14,36 @@ from ._per_hkl import (
     _flat_view,
     _row_decoherence_factor,
 )
+
+
+def _eager_coherent_fields(row, E_flat, dom_flat, chunk, cdtype):
+    """Sum both complex fields over one reflection/orientation row."""
+    E_r_i, aw_i, ps_i, gp_i, csr, csi, cpr, cpi = row[:8]
+    L_i = row[8]
+    half_dL_i, apb_i, bma_i, q_i = row[10:14]
+    f_s = xp.zeros(E_flat.size, dtype=cdtype)
+    f_p = xp.zeros(E_flat.size, dtype=cdtype)
+    for j0 in range(0, E_r_i.size if E_flat.size else 0, chunk):
+        sl = slice(j0, min(j0 + chunk, E_r_i.size))
+        arg = ps_i[sl][:, None] * E_flat[None, :] - gp_i[sl][:, None]
+        arg = arg - L_i[sl][:, None] * dom_flat[None, :]
+        ph = xp.exp(1j * arg)
+        F = formation_profile(
+            E_flat,
+            dom_flat,
+            E_r_i[sl],
+            aw_i[sl],
+            half_dL_i[sl],
+            apb_i[sl],
+            bma_i[sl],
+            q_i[sl],
+            sinc_cutoff=None,
+            xp=xp,
+        )
+        SP = F.astype(cdtype) * ph
+        f_s += (csr[sl] + 1j * csi[sl]) @ SP
+        f_p += (cpr[sl] + 1j * cpi[sl]) @ SP
+    return f_s, f_p
 
 
 def _batched_coherent_finalize(
@@ -130,6 +156,9 @@ def _batched_coherent_finalize(
             )
         _nsys_pop()
     elif coherent:
+        reduce_fields = _eager_coherent_fields
+        if _policy._fused_coherent_fp64_enabled(xp, cdtype):
+            from ._coherent_fields_cuda import reduce_fields
         # -- 7c. per-(reflection, orientation) coherent reduction ----------
         # Sum the phased complex field over ALL of ONE row's segments, square
         # it, and add |F_s|^2 + |F_p|^2 weighted by that row's mosaic weight.
@@ -206,28 +235,7 @@ def _batched_coherent_finalize(
                     )
                     spec[:] += _decoherence_blend(st, F_row, grouped_total, out_flat, keep) * wm_i
                 continue
-            f_s = xp.zeros(E_flat.size, dtype=cdtype)
-            f_p = xp.zeros(E_flat.size, dtype=cdtype)
-            for j0 in range(0, E_r_i.size if E_flat.size else 0, chunk):
-                sl = slice(j0, min(j0 + chunk, E_r_i.size))
-                arg = ps_i[sl][:, None] * E_flat[None, :] - gp_i[sl][:, None]
-                arg = arg - L_i[sl][:, None] * dom_flat[None, :]
-                ph = xp.exp(1j * arg)
-                F = formation_profile(
-                    E_flat,
-                    dom_flat,
-                    E_r_i[sl],
-                    aw_i[sl],
-                    half_dL_i[sl],
-                    apb_i[sl],
-                    bma_i[sl],
-                    q_i[sl],
-                    sinc_cutoff=None,
-                    xp=xp,
-                )
-                SP = F.astype(cdtype) * ph
-                f_s += (csr[sl] + 1j * csi[sl]) @ SP
-                f_p += (cpr[sl] + 1j * cpi[sl]) @ SP
+            f_s, f_p = reduce_fields(row, E_flat, dom_flat, chunk, cdtype)
             flat_total = xp.abs(f_s) ** 2 + xp.abs(f_p) ** 2
             if decoherence_active:
                 grouped_total = _coherent_electron_grouped_row(

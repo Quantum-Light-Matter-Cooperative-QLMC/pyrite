@@ -33,6 +33,8 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/native_cpu_audit/cxr_prep_1690.py": (),  # #1690 CPU attribution
     "checks/native_cpu_audit/transport_attribution.py": (),  # #1693 performance attribution
     "checks/gpu_fast_math_1463.py": (),  # #1463 device fast-math arms, no physics claim
+    "checks/ferrite_gpu/score_case.py": (),  # #1864 coherent scoring performance
+    "checks/ferrite_gpu/fourier_recurrence.py": (),  # #1870 Fourier reduction performance
     "checks/axial_source_performance.py": (),  # #1154 research measurements only
     "checks/defaults_spectral_gate_642.py": (),
     "checks/inelastic_cutoff_flights_1208.py": (),  # #1208 diagnostic, no physics claim

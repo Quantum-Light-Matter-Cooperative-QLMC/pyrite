@@ -24,6 +24,7 @@ Validation: forward-cone-relative-escape
 
 import math
 from collections.abc import Callable
+from functools import cache
 
 import numpy as np
 
@@ -272,6 +273,28 @@ def _stage_arc_geometry(xp, geometry):
     return staged
 
 
+@cache
+def _cuda_piece_transmission():
+    """Fuse optical depths and the FP64 segment-mean transmission per piece."""
+    import cupy
+
+    # Match mean_transmission's cutoff and operation order, including its series.
+    return cupy.ElementwiseKernel(
+        "float64 fraction, float64 start, float64 end, float64 mu",
+        "float64 survival",
+        """
+        const double tau_start = start * mu;
+        const double tau_end = end * mu;
+        const double lo = isnan(tau_start) || tau_start < tau_end ? tau_start : tau_end;
+        const double d = fabs(tau_end - tau_start);
+        const double ratio = d > 1.0e-4 ? -expm1(-d) / d : 1.0 - 0.5 * d + d * d / 6.0;
+        survival = fraction * (exp(-lo) * ratio);
+        """,
+        "pyrite_relative_escape_piece_transmission",
+        options=("--fmad=false",),
+    )
+
+
 def _arc_survival(xp, geometry, n_rows, order, mu):
     """Arc-mean survival ``(rows, active_regions*order, energies)`` at the coarse nodes.
 
@@ -279,10 +302,12 @@ def _arc_survival(xp, geometry, n_rows, order, mu):
 
     Validation: forward-cone-relative-escape
     """
+    from pyrite._backend import BACKEND
     from pyrite.montecarlo.spectrum.segment_escape import mean_transmission
 
     n_energy = mu.shape[-1]
     out = xp.zeros((n_rows, len(geometry) * order, n_energy), dtype=xp.float64)
+    fused = _cuda_piece_transmission() if xp is not np and BACKEND.name == "cuda" else None
     for region, (live, (fraction, start, end), weight) in enumerate(geometry):
         coefficient = mu
         if mu.ndim == 2:
@@ -290,9 +315,12 @@ def _arc_survival(xp, geometry, n_rows, order, mu):
             per_row = mu[live].reshape((weight.shape[0],) + (1,) * (weight.ndim - 1) + (n_energy,))
             coefficient = xp.broadcast_to(per_row, weight.shape + (n_energy,))
             coefficient = coefficient.reshape(weight.size, n_energy)
-        survival = fraction[..., None] * mean_transmission(
-            start[..., None] * coefficient, end[..., None] * coefficient, xp=xp
-        )
+        if fused is None:
+            survival = fraction[..., None] * mean_transmission(
+                start[..., None] * coefficient, end[..., None] * coefficient, xp=xp
+            )
+        else:
+            survival = fused(fraction[..., None], start[..., None], end[..., None], coefficient)
         # Preserve reproducible per-direction summation without atomic scatter.
         per_direction = survival.sum(axis=0).reshape(weight.shape + (n_energy,))
         averaged = xp.einsum("rmpe,rmp->rme", per_direction, weight)
@@ -346,14 +374,21 @@ def _relative_photon_packets(xp, comp, rules, photon_tile):
 
 def _relative_yield(xp, comp, staged, states, survival, nodes, plasma):
     """Column-density-weighted D yield ``(rows, energies)`` at shared or per-row nodes."""
+    from pyrite._backend import BACKEND
     from pyrite.montecarlo.spectrum.brem_bremslib import _evaluate, dielectric_scoring_factor
+
+    evaluate = _evaluate
+    if xp is not np and BACKEND.name == "cuda":
+        from ._relative_ddcs import evaluate_relative_ddcs
+
+        evaluate = evaluate_relative_ddcs
 
     n_rows, n_basis, n_energy = survival.shape
     grid = nodes[None, :] if nodes.ndim == 1 else xp.repeat(nodes, n_basis, axis=0)
     yield_ = xp.zeros((n_rows, n_energy), dtype=xp.float64)
     for element, _ in comp:
         column_density, state = states[element]
-        cells = _evaluate(staged[element], state, grid)
+        cells = evaluate(staged[element], state, grid)
         if plasma:
             cells *= dielectric_scoring_factor(
                 state.incident_energy_keV,
