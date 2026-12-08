@@ -29,7 +29,7 @@ from .cores import (
     EXIT_STEP_LIMITED,
     EXIT_TRANSMITTED,
 )
-from .host_memory import admit_batch_download
+from .host_memory import admit_batch_download, admit_host_allocation, reserve_or_raise
 from .kinematics import _beta_array, stream_keys
 from .scattering import _elsepa_rate_scalar, _sigma_browning_cm2
 from .stopping import _dEds_spliced_compound
@@ -548,6 +548,7 @@ def _drive_per_electron_batches(
     inelastic = inelastic_args is not None
     radiative = radiative_args is not None
     extra_args = _optional_core_args(inelastic_args, radiative_args, split_args)
+    owned_columns = getattr(core, "_ferrite_owned_columns", False) is True
     batches = []
     row_bytes = _scratch_row_bytes(midpoint, inelastic, radiative, secondaries)
     warned = False
@@ -566,11 +567,15 @@ def _drive_per_electron_batches(
 
         while True:
             _nsys_push("pyrite.transport.scratch")
-            scratch = _alloc_batch_scratch(xp, m, cap, midpoint, inelastic, radiative, secondaries)
+            scratch = (
+                None
+                if owned_columns
+                else _alloc_batch_scratch(xp, m, cap, midpoint, inelastic, radiative, secondaries)
+            )
             seg_count, exit_code = _batch_status_vectors(xp, m)
             _nsys_pop()
             _nsys_push("pyrite.transport.launch")
-            core(
+            compact_columns = core(
                 (e, m, cap, d_keys),
                 *core_args,
                 scratch,
@@ -587,6 +592,7 @@ def _drive_per_electron_batches(
             seen_max = max(seen_max, needed)
             if needed <= cap:
                 break
+            compact_columns = None
             cap = _capacity_for(seen_max, config)
             d_pos[sl], d_dirs[sl], d_E[sl], d_clock[sl] = snap
             m = _batch_electrons(e, cap, Ne, config, row_bytes)
@@ -598,28 +604,21 @@ def _drive_per_electron_batches(
         if nseg + total > max_segments:
             raise RuntimeError("segment buffer exhausted")
         _nsys_push("pyrite.transport.compact")
-        keep = _batch_compaction_mask(xp, cap, seg_count)
-        s_dir, s_mid, s_len, s_E, s_t0, s_id, s_lay = scratch[:7]
-        slots = (
-            s_dir.reshape(m, cap, 3),
-            s_mid.reshape(m, cap, 3),
-            s_len.reshape(m, cap),
-            s_E.reshape(m, cap),
-            s_t0.reshape(m, cap),
-            s_id.reshape(m, cap),
-            s_lay.reshape(m, cap),
-        )
-        if midpoint:
-            # An empty column (secondary directions when off) stays empty.
-            slots += tuple(
-                a.reshape((m, cap) + a.shape[1:]) if a.shape[0] else None for a in scratch[7:]
-            )
-        if keep_on_device:
-            batches.append(
-                tuple(a[keep] if a is not None else b for a, b in zip(slots, scratch, strict=False))
-            )
+        if owned_columns:
+            batches.append(compact_columns)
         else:
-            _download_compacted_batch(xp, out_bufs, slots, keep, nseg, total, to_host)
+            _finish_batch_rows(
+                xp,
+                cap,
+                seg_count,
+                scratch,
+                midpoint,
+                batches if keep_on_device else None,
+                out_bufs,
+                nseg,
+                total,
+                to_host,
+            )
         nseg += total
         _nsys_pop()
 
@@ -638,16 +637,59 @@ def _drive_per_electron_batches(
             on_batch(e, Ne)
 
     joined = None
-    if keep_on_device:
+    if owned_columns or keep_on_device:
         _nsys_push("pyrite.transport.join")
-        empty = _alloc_batch_scratch(xp, 0, 1, midpoint, inelastic, radiative, secondaries)
-        joined = tuple(
-            xp.concatenate([b[i] for b in batches]) if batches else empty[i]
-            for i in range(len(out_bufs))
-        )
+        if owned_columns and batches:
+            joined = _join_owned_host_columns(batches)
+        else:
+            empty = _alloc_batch_scratch(xp, 0, 1, midpoint, inelastic, radiative, secondaries)
+            joined = tuple(
+                xp.concatenate([b[i] for b in batches]) if batches else empty[i]
+                for i in range(len(out_bufs))
+            )
         _nsys_pop()
 
     return nseg, n_back, n_trans, n_side, n_cutoff, n_step_limited, joined, to_host(d_stragg)
+
+
+def _finish_batch_rows(
+    xp, cap, seg_count, scratch, midpoint, batches, out_bufs, nseg, total, to_host
+):
+    """Compact dense scratch into retained device batches or host output."""
+    keep = _batch_compaction_mask(xp, cap, seg_count)
+    m = seg_count.size
+    s_dir, s_mid, s_len, s_E, s_t0, s_id, s_lay = scratch[:7]
+    slots = (
+        s_dir.reshape(m, cap, 3),
+        s_mid.reshape(m, cap, 3),
+        s_len.reshape(m, cap),
+        s_E.reshape(m, cap),
+        s_t0.reshape(m, cap),
+        s_id.reshape(m, cap),
+        s_lay.reshape(m, cap),
+    )
+    if midpoint:
+        # An empty column (secondary directions when off) stays empty.
+        slots += tuple(
+            a.reshape((m, cap) + a.shape[1:]) if a.shape[0] else None for a in scratch[7:]
+        )
+    if batches is not None:
+        batches.append(
+            tuple(a[keep] if a is not None else b for a, b in zip(slots, scratch, strict=False))
+        )
+    else:
+        _download_compacted_batch(xp, out_bufs, slots, keep, nseg, total, to_host)
+
+
+def _join_owned_host_columns(batches):
+    """Adopt one complete batch or assemble multiple batches in history order."""
+    if len(batches) == 1:
+        return batches[0]
+    size = sum(column.nbytes for batch in batches for column in batch)
+    phase = "join Ferrite owned transport columns"
+    admit_host_allocation(size, phase)
+    with reserve_or_raise(phase), host_array_claims(size, phase) as track:
+        return tuple(track(np.concatenate(columns)) for columns in zip(*batches, strict=True))
 
 
 def _check_continuation_support(xp):
@@ -1025,6 +1067,9 @@ def _accounted_thread_core(
         or not radiative_args
     ):
         raise ReservationInvariantError("thread transport requires the accounted native core")
+    if getattr(core, "_ferrite_owned_columns", False) is True:
+        # The owned binding charges its native scratch and its retained columns.
+        return core
     _, geometry, _, mott, _ = core_args
     mott_has_table, rad_Z = mott[0], radiative_args[4]
     fixed = 8 * (geometry[0] + mott_has_table.shape[1] + 2 * rad_Z.shape[1])

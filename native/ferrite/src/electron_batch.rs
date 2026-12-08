@@ -1,13 +1,17 @@
 //! Detached width-one launch with copied inputs and compatibility columns.
 
+use std::time::Instant;
+
 use ferrite_transport::electron::{self, Control, Entrance, Outcome, Row, Scratch, State};
 use numpy::{
-    IntoPyArray, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods, ndarray::Array2,
+    IntoPyArray, PyArray, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2,
+    PyUntypedArrayMethods,
+    ndarray::{Array2, Dimension, Ix1, Ix2},
 };
 use pyo3::{
     exceptions::{PyMemoryError, PyValueError},
     prelude::*,
-    types::PyTuple,
+    types::{PyList, PyListMethods, PyTuple, PyTupleMethods},
 };
 
 use crate::{
@@ -133,44 +137,129 @@ fn triples<'py>(
     Ok(array.into_pyarray(py).into_any())
 }
 
+fn fill_output<T: numpy::Element, D: Dimension>(
+    output: &Bound<'_, PyArray<T, D>>,
+    length: usize,
+    values: impl Iterator<Item = T>,
+) -> PyResult<()> {
+    if output.len() != length || !output.is_c_contiguous() {
+        return Err(PyValueError::new_err("invalid Ferrite owned column layout"));
+    }
+    let mut output = output
+        .try_readwrite()
+        .map_err(|error| PyValueError::new_err(error.to_string()))?;
+    for (place, value) in output.as_slice_mut()?.iter_mut().zip(values) {
+        *place = value;
+    }
+    Ok(())
+}
+
+struct ColumnWriter<'py> {
+    py: Python<'py>,
+    output: Option<Bound<'py, PyTuple>>,
+    next: usize,
+}
+
+impl<'py> ColumnWriter<'py> {
+    fn vector<T: numpy::Element>(
+        &mut self,
+        values: impl ExactSizeIterator<Item = T>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let Some(output) = &self.output else {
+            return vector(self.py, values);
+        };
+        let column = output.get_item(self.next)?;
+        self.next += 1;
+        fill_output(column.cast::<PyArray<T, Ix1>>()?, values.len(), values)?;
+        Ok(column)
+    }
+
+    fn triples(
+        &mut self,
+        values: impl ExactSizeIterator<Item = [f64; 3]>,
+    ) -> PyResult<Bound<'py, PyAny>> {
+        let Some(output) = &self.output else {
+            return triples(self.py, values);
+        };
+        let column = output.get_item(self.next)?;
+        self.next += 1;
+        let array = column.cast::<PyArray<f64, Ix2>>()?;
+        if array.shape() != [values.len(), 3] {
+            return Err(PyValueError::new_err(
+                "invalid Ferrite owned triple column shape",
+            ));
+        }
+        fill_output(array, array.len(), values.flatten())?;
+        Ok(column)
+    }
+}
+
 fn columns<'py>(
     py: Python<'py>,
     rows: &[(usize, i64, Row)],
     secondaries: bool,
+    allocate_output: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<Bound<'py, PyTuple>> {
     let data = || rows.iter().map(|(_, _, row)| row);
-    let null_directions = std::iter::empty::<[f64; 3]>;
-    let secondary = if secondaries {
-        triples(py, data().map(|r| r.secondary))?
+    let output = if let Some(allocate) = allocate_output {
+        let provided = allocate
+            .call1((rows.len(), secondaries))?
+            .cast_into::<PyTuple>()?;
+        if provided.len() != 17 {
+            return Err(PyValueError::new_err(
+                "Ferrite owned output requires 17 columns",
+            ));
+        }
+        Some(provided)
     } else {
-        triples(py, null_directions())?
+        None
+    };
+    let slots = if output.is_some() {
+        py.None().into_bound(py)
+    } else {
+        vector(py, rows.iter().map(|(slot, _, _)| *slot))?
+    };
+    let mut writer = ColumnWriter {
+        py,
+        output,
+        next: 0,
     };
     PyTuple::new(
         py,
         [
-            vector(py, rows.iter().map(|(slot, _, _)| *slot))?,
-            triples(py, data().map(|r| r.direction))?,
-            triples(py, data().map(|r| r.midpoint))?,
-            vector(py, data().map(|r| r.length))?,
-            vector(py, data().map(|r| r.energy))?,
-            vector(py, data().map(|r| r.clock))?,
-            vector(py, rows.iter().map(|(_, id, _)| *id))?,
-            vector(py, data().map(|r| r.layer as i16))?,
-            vector(py, data().map(|r| r.end_energy))?,
-            vector(py, data().map(|r| r.end_clock))?,
-            vector(py, data().map(|r| r.flight as i64))?,
-            vector(py, data().map(|r| r.substep as i64))?,
-            vector(py, data().map(|r| r.event as i8))?,
-            vector(py, data().map(|r| r.hard_loss))?,
-            vector(py, data().map(|r| r.channel as i16))?,
-            secondary,
-            vector(py, data().map(|r| r.photon_energy))?,
-            vector(py, data().map(|r| r.photon_z))?,
+            slots,
+            writer.triples(data().map(|r| r.direction))?,
+            writer.triples(data().map(|r| r.midpoint))?,
+            writer.vector(data().map(|r| r.length))?,
+            writer.vector(data().map(|r| r.energy))?,
+            writer.vector(data().map(|r| r.clock))?,
+            writer.vector(rows.iter().map(|(_, id, _)| *id))?,
+            writer.vector(data().map(|r| r.layer as i16))?,
+            writer.vector(data().map(|r| r.end_energy))?,
+            writer.vector(data().map(|r| r.end_clock))?,
+            writer.vector(data().map(|r| r.flight as i64))?,
+            writer.vector(data().map(|r| r.substep as i64))?,
+            writer.vector(data().map(|r| r.event as i8))?,
+            writer.vector(data().map(|r| r.hard_loss))?,
+            writer.vector(data().map(|r| r.channel as i16))?,
+            if secondaries {
+                writer.triples(data().map(|r| r.secondary))?
+            } else {
+                writer.triples(std::iter::empty())?
+            },
+            writer.vector(data().map(|r| r.photon_energy))?,
+            writer.vector(data().map(|r| r.photon_z))?,
         ],
     )
 }
 
 #[pyfunction]
+pub(crate) fn electron_scratch_row_bytes() -> usize {
+    size_of::<(usize, i64, Row)>()
+}
+
+#[pyfunction]
+#[pyo3(signature = (range, limits, inputs, layers, interfaces, footprint, mu, radiation, bound, *, profile=None, allocate_output=None))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn transport_electron_batch<'py>(
     py: Python<'py>,
@@ -183,11 +272,20 @@ pub(crate) fn transport_electron_batch<'py>(
     mu: FloatRow<'_>,
     radiation: (f64, FloatRow<'_>),
     bound: Option<Vec<f64>>,
+    profile: Option<&Bound<'py, PyList>>,
+    allocate_output: Option<&Bound<'py, PyAny>>,
 ) -> PyResult<LaunchOutcome<'py>> {
+    let stamp = || profile.map(|_| Instant::now());
+    let elapsed = |start: Option<Instant>| start.map_or(0, |time| time.elapsed().as_nanos());
     let (start, count, capacity) = range;
     let (max_steps, max_de_frac, secondaries, straggling) = limits;
+    let entrance_start = stamp();
     let entries = entrances(&inputs, start, count)?;
+    let entrance_ns = elapsed(entrance_start);
+    let table_start = stamp();
     let stack = CopiedStack::from_python(&layers, interfaces, footprint, &mu, radiation, bound)?;
+    let table_ns = elapsed(table_start);
+    let reserve_start = stamp();
     let config = Control {
         max_steps,
         max_de_frac,
@@ -203,6 +301,8 @@ pub(crate) fn transport_electron_batch<'py>(
         .ok_or_else(|| PyMemoryError::new_err("Ferrite electron batch row count overflows"))?;
     let mut rows = capacity_vector(prefix.min(slots))?;
     let mut outcomes = capacity_vector(count)?;
+    let reserve_ns = elapsed(reserve_start);
+    let flight_start = stamp();
     py.detach(|| {
         batch(
             &stack,
@@ -215,7 +315,11 @@ pub(crate) fn transport_electron_batch<'py>(
         )
     })
     .map_err(|e| PyValueError::new_err(format!("invalid Ferrite electron flight: {e:?}")))?;
-    let rows = columns(py, &rows, secondaries)?;
+    let flight_ns = elapsed(flight_start);
+    let row_capacity = rows.capacity();
+    let outcome_capacity = outcomes.capacity();
+    let column_start = stamp();
+    let rows = columns(py, &rows, secondaries, allocate_output)?;
     let state = PyTuple::new(
         py,
         [
@@ -228,5 +332,17 @@ pub(crate) fn transport_electron_batch<'py>(
             vector(py, outcomes.iter().map(|r| r.straggling_loss))?,
         ],
     )?;
+    if let Some(profile) = profile {
+        profile.append((
+            entrance_ns,
+            table_ns,
+            reserve_ns,
+            flight_ns,
+            elapsed(column_start),
+            count * size_of::<Entrance>(),
+            row_capacity * size_of::<(usize, i64, Row)>(),
+            outcome_capacity * size_of::<Outcome>(),
+        ))?;
+    }
     Ok((rows, state))
 }

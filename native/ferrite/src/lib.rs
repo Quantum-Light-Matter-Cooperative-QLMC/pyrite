@@ -207,6 +207,10 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
         electron_batch::transport_electron_batch,
         module
     )?)?;
+    module.add_function(wrap_pyfunction!(
+        electron_batch::electron_scratch_row_bytes,
+        module
+    )?)?;
     module.add_function(wrap_pyfunction!(transport::stopping_sbethe_packed, module)?)?;
     module.add_function(wrap_pyfunction!(
         transport::stopping_spliced_packed,
