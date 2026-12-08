@@ -93,15 +93,23 @@ def _line_bracket(
     )
     if fused is not None:
         return fused
+    k_mag, E_res, keep = _line_kinematics(omega_res, delta, grad2, cxr_electron, lo_keep, hi_keep)
+    return k_mag, E_res, keep, *_line_table_bracket(E_res, E_tab_g, native_bracket)
+
+
+def _line_kinematics(omega_res, delta, grad2, cxr_electron, lo_keep, hi_keep):
     k_mag = omega_res * xp.sqrt(xp.where(grad2 == 0.0, 1.0, 1.0 - 2.0 * delta + delta**2 * grad2))
     E_res = HBARC_EV_ANG * omega_res
     keep = cxr_electron & (E_res > lo_keep) & (E_res > 10.0) & (E_res < hi_keep)
+    return k_mag, E_res, keep
+
+
+def _line_table_bracket(E_res, E_tab_g, native_bracket):
     if native_bracket is not None:
-        bracket = native_bracket(np.ascontiguousarray(E_res), np.ascontiguousarray(E_tab_g))
-        return k_mag, E_res, keep, *bracket
+        return native_bracket(np.ascontiguousarray(E_res), np.ascontiguousarray(E_tab_g))
     idx, frac, below, above = _interp_index(E_res, E_tab_g)
     log_frac = _log_interp_fraction(E_res, E_tab_g, idx)
-    return k_mag, E_res, keep, idx, frac, log_frac, below, above
+    return idx, frac, log_frac, below, above
 
 
 def _gather_line_tables(native, bracket, table_rows, *tables):

@@ -48,7 +48,13 @@ from ._kernels import (
     _sincsq_lineshape,
 )
 from ._line_amplitude import _cxr_amp_sq_total_core
-from ._line_interp import _ferrite_brackets, _gather_line_tables, _line_bracket
+from ._line_interp import (
+    _ferrite_brackets,
+    _gather_line_tables,
+    _line_bracket,
+    _line_kinematics,
+    _line_table_bracket,
+)
 from ._node_window import accumulate_sincsq_windowed
 from ._per_hkl import (
     _flat_energy_keep,
@@ -493,17 +499,29 @@ def _batched_block(st, bt, sb, *, pack_incoherent=False):
     # fourfold-redundant searchsorted/clip.
     native = load_cxr_cpu() if _numpy_backend() else None
     native_bracket, native_fused = _ferrite_brackets(native, st, bt, pack_incoherent)
-    k_mag, E_res, keep, _ix, _fr, _log_fr, _blw, _abv = _line_bracket(
-        omega_res,
-        delta,
-        grad2,
-        cxr_electron[sb][:, None],
-        E_tab_g,
-        lo_keep,
-        hi_keep,
-        native_bracket=native_bracket,
-        native_fused=native_fused,
+    electron = cxr_electron[sb][:, None]
+    early_mask = (
+        _pair_mask.BRACKET_SURVIVORS
+        and native_bracket is not None
+        and pack_incoherent
+        and _pair_mask.MAX_KEEP_FRACTION is not None
+        and _pair_mask.eligible(st, bt, native)
     )
+    if early_mask:
+        k_mag, E_res, keep = _line_kinematics(omega_res, delta, grad2, electron, lo_keep, hi_keep)
+        bracket = None
+    else:
+        k_mag, E_res, keep, *bracket = _line_bracket(
+            omega_res,
+            delta,
+            grad2,
+            electron,
+            E_tab_g,
+            lo_keep,
+            hi_keep,
+            native_bracket=native_bracket,
+            native_fused=native_fused,
+        )
     slope, keep = block_slope_keep(denom, omega_res, inv_E, gamma, keep)
     blk = _BatchedBlock(
         sb=sb,
@@ -526,9 +544,8 @@ def _batched_block(st, bt, sb, *, pack_incoherent=False):
         E_res=E_res,
         keep=keep,
     )
-    bracket = (_ix, _fr, _log_fr, _blw, _abv)
     if pack_incoherent:
-        return _prepare_incoherent_pairs(st, bt, blk, bracket, native)
+        return _prepare_incoherent_pairs(st, bt, blk, bracket, native, native_bracket)
     return _gather_block_couplings(st, bt, blk, bracket, native)
 
 
@@ -540,11 +557,13 @@ def _gather_block_couplings(st, bt, blk, bracket, native):
     return blk
 
 
-def _prepare_incoherent_pairs(st, bt, blk, bracket, native):
+def _prepare_incoherent_pairs(st, bt, blk, bracket, native, native_bracket):
     pairs = _pair_mask.prepare(st, bt, blk, bracket, native, _pair_mask.MAX_KEEP_FRACTION)
     if pairs is None:
         return None
     block, tables, bracket = pairs
+    if bracket is None:
+        bracket = _line_table_bracket(block.E_res, st.E_tab_g, native_bracket)
     _gather_block_couplings(st, tables, block, bracket, native)
     return block if block is blk else _pair_mask.PackedPairs(block, tables)
 
