@@ -16,6 +16,8 @@ before the window.
 * ``phases``: ``--reps`` warmed scores, each in :func:`phase_timing` with NVTX
   and device events; per-phase GPU and CPU-submit milliseconds, launch
   counts, the trial audit and compiled kernel resources.
+* ``compound_*`` arms (#1891) attribute the compound kernel and its shared
+  escape factor; ``*_nofactor`` probes skip the accuracy gate by design.
 * ``capture``: :func:`capture_window` around ``--reps`` warmed scores,
   asserting the arm's own scoring kernel launched inside the window.
 
@@ -43,6 +45,13 @@ ARMS = {
     "control": {"p0_control": True},
     "inv_t": {"p0_inv_t": True},
     "depth32_inv": _DEPTH32,
+    # #1891 compound shared escape (all-FP64 escape); ``split`` is the per-element
+    # control in the same code generation and ``split_nofactor`` drops the
+    # shared factor to attribute its cost (values not physical).
+    "compound_shared": {"compound": "shared"},
+    "compound_split": {"compound": "split"},
+    "compound_split_nofactor": {"compound": "split_nofactor"},
+    "compound_shared_nofactor": {"compound": "shared_nofactor"},
 }
 
 
@@ -50,6 +59,8 @@ def scoring_kernel(mode, arm):
     """Name of the arm's fused scoring kernel (CuPy RawKernel function name)."""
     if arm == "original":
         return f"fp64_{mode}"
+    if arm.startswith("compound"):
+        return f"compound_{mode}"
     return mode
 
 
@@ -101,13 +112,16 @@ def _audit_summary(audit):
     for key, value in audit.items():
         if isinstance(value, (bool, int, float, str)):
             keep[key] = value
-        elif key == "p0_kernel_variants":
+        elif key in ("p0_kernel_variants", "compound_kernel_variants", "compound_refusals"):
             keep[key] = dict(value)
     return keep
 
 
 def _verify_arm(arm, audit):
-    if arm != "original" and not audit.get("p0_launches"):
+    if arm.startswith("compound"):
+        if not audit.get("compound_launches"):
+            raise RuntimeError(f"{arm}: compound kernel never launched: {_audit_summary(audit)}")
+    elif arm != "original" and not audit.get("p0_launches"):
         raise RuntimeError(f"{arm}: P0 kernel never launched: {_audit_summary(audit)}")
 
 
@@ -216,7 +230,8 @@ def main():
     args.output.write_text(json.dumps(record, indent=2, allow_nan=False) + "\n")
     print(json.dumps({"arm": args.arm, "mode": args.mode, "numerics": numerics}))
     ok = numerics["replay_bitwise"] and numerics["window_bitwise"]
-    ok = ok and numerics["allclose_1e_5"] and numerics["zero_support_equal"]
+    if not args.arm.endswith("_nofactor"):
+        ok = ok and numerics["allclose_1e_5"] and numerics["zero_support_equal"]
     if not ok:
         raise SystemExit(1)
 
