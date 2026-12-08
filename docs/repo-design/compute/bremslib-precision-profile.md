@@ -187,10 +187,10 @@ Recommendation 3 is therefore closed: the `p0_cells` trials were removed in
 ## Follow-up: FP32 shallow escape by default (#1634)
 
 The default `PYRITE_BREM_FP64_FUSED=auto` route now contracts escape depths in
-FP32 at admitted shallow photon nodes on CUDA. HIP evaluates them in FP64, and
-`fp64` keeps the all-FP64 fused route on every backend. The BremsLib identity
-marker gains `/cuda-fp32-shallow-escape-v1`. The ledger claim is
-`fp32-escape-depth-admission`.
+FP32 at admitted shallow photon nodes on CUDA and ROCm. The `fp64` setting
+selects the all-FP64 fused route on both backends. Both GPU routes shipped
+under the BremsLib identity suffix `/cuda-fp32-shallow-escape-v1`.
+The ledger claim is `fp32-escape-depth-admission`.
 
 **Error bound.** The FP32 escape factor is
 `f(a, b) = (exp(-a) - exp(-b)) / (b - a)`, the mean of `exp(-x)` over
@@ -203,7 +203,7 @@ division and the product add at most `8u`. Hence
     |δ ln f| ≤ (n + 2.5) u D + 8u.
 
 Admission (`_brem_cuda_p0.py::depth_cap`) caps the trial limit so this stays
-within 1e-5 relative. The cap is 45.6 for one layer, 29.0 for three and 15.2
+within 1e-5 relative. The cap is 32 for up to two layers, 29.05 for three and 15.22
 for eight. Nonnegative cell sums inherit the bound. The earlier comment, which
 claimed margin for eight terms at depth 16, was slightly optimistic.
 Admission folds tile representability into the device mask. It no longer
@@ -222,6 +222,73 @@ support and bitwise replay.
 | Si 300 keV, 100 µm | 1.038 | 1.041 | 8.7e-9 / 6.7e-8 | 38% |
 | W 100 keV, 10 µm | 1.014 | 1.004 | 9.9e-9 / 5.5e-8 | 23% |
 
-The gain follows the share of admitted nodes and the depth of escape paths.
-Thick targets gain 1.10–1.22×; thin W gains nothing. Raw evidence is in
-`~/dev/pyrite-benches/issue-1634-depth32-qualification/`.
+The gain follows the share of admitted nodes and the depth of escape paths
+on these frozen fixtures. Thick targets gain 1.10–1.22×, and thin W is
+effectively flat.
+
+**ROCm qualification (SLURM 17398, Radeon 8060S, `67d6b3e72418`).** The
+six-case matrix added a MoS₂/SiO₂/Si stack and passed band and spectrum
+comparisons at `rtol=1e-5`, with equal zero support and bitwise replay in
+all 12 depth-32 entries. Median scorer speedups against FP64 were
+1.012–1.013× for thin W, 1.032–1.036× for the stack, 1.088–1.090× for Si,
+1.137–1.139× for MoS₂, 1.138–1.141× for thick W, and 1.302–1.308× for
+diamond. On the merged revision `beb2d752e643`, ROCm job 17420 passed
+`spectrum-brem` (228 passed, 15 skipped) and `spectrum` (1,647 passed,
+145 skipped) in both `auto` and `fp64`.
+
+**Production tungsten control (SLURM 17360, `61ace1b2c`).** The established
+`b1634` profile ran three uncached pairs with 300 keV, 100 µm W and 200 CXR /
+2,000 bremsstrahlung histories. The median FP64-to-FP32 wall speedup was
+1.001× (paired ratios 1.026×, 1.001× and 1.001×). The saved narrow and wide
+bremsstrahlung spectra had identical grids and zero support, replayed
+bitwise within each route, and differed between routes by at most
+`7.90e-8` relative.
+
+**Production MoS₂ comparison (SLURM 21910, RTX 5080, `beb2d752e643`).**
+Three uncached `pyrite-dev perf` pairs alternated `fp64` and `auto` after
+one warm-up per route. They used the bundled catalog, 300 keV incident
+electrons, a 100 µm target, 10° tilt, 100° azimuth, the reference detector,
+and a fixed case seed of 1. The case used 4 CXR and 128 bremsstrahlung
+histories, three reflection families, and a 580-bin CXR grid with 50 eV
+spacing. The bremsstrahlung grid had 3,595 bins.
+
+| Pair | FP64 wall time (s) | Auto wall time (s) | FP64 / auto |
+| --- | ---: | ---: | ---: |
+| 1 | 6.53 | 6.54 | 0.998× |
+| 2 | 6.56 | 6.45 | 1.017× |
+| 3 | 6.51 | 6.45 | 1.009× |
+
+The median wall ratio was 1.009×. The spectrum phase took 2.34–2.36 s in
+`fp64` and 2.20–2.28 s in `auto`. Peak process RSS was approximately
+1.50 GiB in both routes. Checkpoint grids and zero support agreed,
+both routes replayed bitwise, and the maximum relative error across the
+narrow and wide bremsstrahlung spectra was `8.03e-8`. The end-to-end
+timing applies to this reduced profile. The original 99,985-bin CXR
+profile did not finish its timed pairs.
+
+**Production phase attribution (SLURM 21911, same revision and GPU).**
+Separate Nsight Systems captures used 4 CXR and 64 bremsstrahlung
+histories with the same reflection and grid settings. The W and MoS₂
+targets were 100 µm thick at 10° tilt. The 1 µm MoS₂/SiO₂/Si stack
+used 85° tilt, continuous inelastic loss, and disabled straggling.
+
+Each pair launched the same number of fused scorer kernels. The `fp64`
+route launched `fp64_spectrum`, and `auto` launched the mixed-precision
+`spectrum` kernel. GPU-active times use the union of device kernel
+intervals associated with launches inside each NVTX range. The
+projected time spans also include idle gaps and cold compilation.
+
+| Target | Fused launches per route | Fused kernel FP64 / auto (ms) | Bremsstrahlung phase FP64 / auto (ms) |
+| --- | ---: | ---: | ---: |
+| W | 5 | 220.07 / 186.15 | 222.12 / 198.71 |
+| MoS₂ | 12 | 582.95 / 486.30 | 586.50 / 493.98 |
+| Grazing MoS₂/SiO₂/Si | 5 | 34.98 / 26.01 | 38.38 / 28.23 |
+
+All three instrumented endpoint pairs passed the same grid, zero-support,
+and tolerance checks as the wall-time pairs. The maximum relative error
+was below `8e-8`. These captures contain one pair per target.
+
+Retain `auto` as the CUDA and ROCm default and `fp64` as the all-FP64
+control. The measured gain is concentrated in fused scoring. The tested
+full-case tungsten and reduced MoS₂ profiles had median wall ratios
+of 1.001× and 1.009×, respectively.

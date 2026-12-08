@@ -3,8 +3,8 @@
 ## Claim
 
 - **ID:** `fp32-escape-depth-admission`
-- **Symbols:** `montecarlo/spectrum/_brem_cuda_p0.py::{depth_cap,_attenuation_inputs,transmission}` (CUDA source string); enabled by `montecarlo/spectrum/_brem_fp64_fused.py::_production_stats` for `PYRITE_BREM_FP64_FUSED=auto` (the default)
-- **Consumers:** the fused FP64 CUDA BremsLib continuum scorer (`mc_brem_spectrum` spectrum and per-primary band calls dispatched to `_brem_fp64_fused`); HIP, CPU, the portable scorer and `PYRITE_BREM_FP64_FUSED=fp64` keep the all-FP64 evaluation
+- **Symbols:** `montecarlo/spectrum/_brem_cuda_p0.py::{depth_cap,_attenuation_inputs,transmission}` (shared GPU kernel source); enabled by `montecarlo/spectrum/_brem_fp64_fused.py::_production_stats` for `PYRITE_BREM_FP64_FUSED=auto` (the default)
+- **Consumers:** the fused FP64 BremsLib continuum scorer on CUDA and ROCm (`mc_brem_spectrum` spectrum and per-primary band calls dispatched to `_brem_fp64_fused`). CPU and portable calls use their regular escape evaluation. `PYRITE_BREM_FP64_FUSED=fp64` selects FP64 escape on both GPU backends
 - **Source:** the affine-piece escape mean of `segment-escape-average`, $\bar T=e^{-\min(a,b)}(1-e^{-d})/d$ with $d=|b-a|$; IEEE-754 binary32 rounding (unit roundoff $u=2^{-24}$); no new physical law
 - **Intended quantity:** a relative bound on the difference between the FP32 and the exact escape factor of one cell, for every photon node the admission test accepts
 
@@ -71,14 +71,24 @@ which is 32 for $n\le2$ ($45.6$ and $35.5$ uncapped), $29.05$ for three layers a
 - First-order rounding analysis ($n u\ll1$); FP32 operands normal (the representability masks on paths and $\mu$). Products $\mu_i\ell_i$ may still underflow and are flushed to zero (CuPy compiles with `-ftz=true`); each costs at most $2^{-126}$ absolute in the depth, far below the bound.
 - Nonnegative $\mu$ and paths, as in `segment-escape-average`.
 - CUDA intrinsic accuracy as documented (`expf` ≤ 2 ulp, `expm1f` ≤ 1 ulp, IEEE division under NVRTC defaults).
-- **Out of scope:** the transmission model itself (`segment-escape-average`), the FP64 DDCS cell, HIP and CPU routes.
+- On the tested ROCm device, the intrinsic allowance is supported by the exhaustive binary32 sweep described below.
+- **Out of scope:** the transmission model itself (`segment-escape-average`), the FP64 DDCS cell and CPU routes.
 
 ## Evidence
 
 - `tests/montecarlo/spectrum/test_brem_fp64_fused_1566.py::test_p0_depth_cap_bounds_fp32_transmission_error` checks that the cap inverts {eq}`eq-fp32-escape-bound` at the budget (algebra only; the independent check below tests the rounding bound); `test_p0_depth_admission_caps_layers_and_representability_cpu` pins admission; CUDA-gated `test_gpu_cuda_p0_fusion` and `test_gpu_cuda_p0_deep_nodes_keep_fp64` compare against FP64 at `rtol=1e-5`.
 - Qualification SLURM 17204 (RTX 5080, `f9dcd34df4eb`, a pre-rebase commit whose two scorer files are identical to on-branch `0d9e68ef9`; that run used the $6u$ cap, at most 1.2 % deeper than the current one for $n\ge3$): W, diamond, Si and MoS₂ cases, band and spectrum. Maximum relative error $1.6\times10^{-7}$, zero support equal, bitwise replay (`docs/repo-design/compute/bremslib-precision-profile.md`; raw evidence `~/dev/pyrite-benches/issue-1634-depth32-qualification/`).
 
-## Independent verification (2026-12-03)
+- `checks/fp32_escape_intrinsics_1634.py` covers every binary32 input in
+  $[0,32]$ for the device exponential and escape ratio, and adds one unit
+  roundoff for the final product. The total stayed within the $8u$
+  allowance on the CUDA RTX 5080 ($5.767u$, SLURM 17392) and ROCm
+  Radeon 8060S ($4.440u$, SLURM 17398). On the latter, all six depth-32
+  cases passed the band and spectrum comparisons against FP64, including
+  the three-layer stack, at `rtol=1e-5` with equal zero support and bitwise
+  replay.
+
+## Independent verification (2026-12-03, CUDA implementation)
 
 Fresh-context verifier, worktree commit `9caf86567`. The derivation below was written from the ledger row, the source quantity and binary32 arithmetic before the kernel body was read.
 

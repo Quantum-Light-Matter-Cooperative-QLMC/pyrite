@@ -274,12 +274,12 @@ the `--nsys` routes above already set `PYRITE_MC_NSYS=1`, which does the same.
 | Range | Brackets |
 | --- | --- |
 | `brems.table_prep` | Staging each element's BremsLib table for one scoring call. |
-| `brems.fused_score` | One fused FP64 scoring call (all elements and row tiles); CUDA `auto` evaluates shallow escape depths in FP32. |
+| `brems.fused_score` | One fused FP64 scoring call (all elements and row tiles); `auto` on CUDA and ROCm evaluates shallow escape depths in FP32. |
 | `brems.element_prep` | Per-element photon-node scale. |
 | `brems.row_tile` | One row tile: segment state, kernel and partial reduction. |
 | `brems.row_tile.angular_gather` | Incident/angle brackets and DDCS row gather of the tile (kernel `gather_share_pair` on the shell-pair route). |
-| `brems.fused_kernel` | Launch of `fp64_spectrum`, `fp64_band` or `fp64_share_pair`; on CUDA `auto`, `spectrum` or `band` replace the first two. |
-| `brems.p0.depth_admission` | CUDA FP32 escape admission of one row tile. |
+| `brems.fused_kernel` | Launch of `fp64_spectrum`, `fp64_band` or `fp64_share_pair`; in `auto`, `spectrum` or `band` replace the first two. |
+| `brems.p0.depth_admission` | GPU FP32 escape admission of one row tile. |
 | `brems.partial_reduce` | Ordered reduction of split partial sums (`ordered_partials`). |
 | `brems.ordered_accumulate` | Fixed-order per-primary accumulation of band rows. |
 | `brems.angular_gather_kernel` | Experimental fused angular gather (`pyrite_bremslib_angular_gather`). |
