@@ -20,7 +20,7 @@ import psutil
 
 from .._util.env import env_value
 from .._util.io import atomic_write_text
-from ..console.outputs import output_dir
+from ..console.outputs import OUTPUT_DIRNAME, output_workspace
 from ._sweep_census import DISPATCH_FIELDS
 
 PROFILE_SCHEMA = "cxr.performance.v1"
@@ -87,7 +87,12 @@ class DispatchCensusSession:
         )
         try:
             remote_root = env_value("PYRITE_SWEEP_CENSUS_DIR")
-            root = Path(remote_root) if remote_root else output_dir("performance")
+            # Telemetry must not migrate a checkpoint directory chosen by the caller.
+            root = (
+                Path(remote_root)
+                if remote_root
+                else output_workspace() / OUTPUT_DIRNAME / "performance"
+            )
             path = root / DISPATCH_CENSUS_PROFILE / f"{self._record['session_id']}.ndjson"
             atomic_write_text(path, json.dumps(self._record, allow_nan=False) + "\n")
         except OSError as error:

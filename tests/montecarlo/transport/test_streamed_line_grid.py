@@ -227,6 +227,28 @@ def test_streamed_oversampled_grid_matches_the_joined_path(
     _assert_matches(streamed, reference)
 
 
+@pytest.mark.parametrize("axis", ["measured", "fallback"])
+def test_streamed_shape_aware_local_grid_matches_joined(axis):
+    case = _case()
+    if axis == "measured":
+        case["line_grid_policy"] = _measured_policy(case)
+        record_key = "local_spacing"
+    else:
+        case = _oversampled(
+            case, 25_000.0, bandwidth="kinematic-ceiling", quadrature="bin-mean", max_points=150_000
+        )
+        record_key = "local_axis"
+    case["line_grid_policy"]["resolution"]["_local_shape_rtol"] = 0.01
+
+    _clear_grid_cache()
+    reference = _joined(case)
+    assert reference["line_grid_resolved"][record_key]["shape_rtol"] == 0.01
+    _clear_grid_cache()
+    streamed = run_case_streamed(case, 5, transport_core="per-electron")
+    assert streamed["_streamed_line_grid_pass"]["transported"]
+    _assert_matches(streamed, reference)
+
+
 @pytest.mark.parametrize(("mode", "keeps"), [(None, True), ("mixed", False)])
 def test_oversampled_evidence_keeps_lines_unless_transport_is_mixed(mode, keeps):
     from pyrite.montecarlo.runner.streamed_line_grid import BlockGridEvidence
