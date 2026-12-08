@@ -11,7 +11,11 @@ import numpy as np
 import pytest
 
 from pyrite._util.hashing import canonical_json_digest
-from pyrite.perf.benchmark_matrix import SPECTRAL_MATRIX_SCHEMA, validate_spectral_amendment
+from pyrite.perf.benchmark_matrix import (
+    SPECTRAL_MATRIX_SCHEMA,
+    load_spectral_manifest,
+    validate_spectral_amendment,
+)
 from pyrite.perf.comparison import (
     resolve_spectral_request,
     spectral_bin_indices,
@@ -218,3 +222,25 @@ def test_frozen_inference_request_matches_the_common_contract(contract):
     assert evidence["request_sha256"] == request["request_sha256"]
     assert sha256(raw).hexdigest() == evidence["request_file_sha256"]
     assert evidence["case"] == request["scene"]["id"]
+
+
+def test_2bs_anchor_matches_pinned_base_amendment(tmp_path):
+    amendment = MANIFEST.with_name("forward-spectral-2bs.json")
+    manifest = load_spectral_manifest(amendment)
+    anchor = json.loads(MANIFEST.with_name("forward-spectral-w300-d-ss-2bs.json").read_text())
+    assert anchor == resolve_spectral_request(
+        manifest,
+        "spectral-v1-tungsten-300kev-tr0.1-0deg",
+        "D",
+        "ss",
+        half_angle_deg=30,
+        width_mm=10,
+        score_floor_keV=10,
+    )
+    assert anchor["engines"]["geant4"]["brem_angular"] == "2bs"
+    (tmp_path / amendment.name).write_bytes(amendment.read_bytes())
+    base = json.loads(MANIFEST.read_text())
+    base["engines"]["geant4"]["em_table_bins_per_decade"] += 1
+    (tmp_path / MANIFEST.name).write_text(json.dumps(base))
+    with pytest.raises(ValueError, match="base contract digest"):
+        load_spectral_manifest(tmp_path / amendment.name)

@@ -37,7 +37,7 @@ from collections import defaultdict
 from pathlib import Path
 
 import numpy as np
-from analyze import GE10, config_name, load
+from analyze import GE10, config_name, geant4_angular_in_samples, load
 
 HERE = Path(__file__).resolve().parent
 BANDS_LOWER_KEV = {"photons_10_50keV": 10, "photons_50_100keV": 50, "photons_ge100keV": 100}
@@ -82,6 +82,7 @@ def plan(
     only_at=None,
     tail_histories=0,
 ):
+    angular = geant4_angular_in_samples(samples)
     precision = spec["precision"]
     only_at = only_at or {}
     scenes = {s["id"]: s for s in spec["scenes"]}
@@ -176,6 +177,7 @@ def plan(
         runs = sorted(runs + tail)
     return dict(
         schema="pyrite.geant4-performance.precision-plan.v1",
+        **({"geant4_brem_angular": angular} if angular == "2bs" else {}),
         pilot=sorted({r["path"] for r in samples}),
         targets_rse=targets,
         max_run_s=max_run_s,

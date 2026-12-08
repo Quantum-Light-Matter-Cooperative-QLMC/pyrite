@@ -69,6 +69,10 @@
 #include "G4VMultipleScattering.hh"
 #include "G4Version.hh"
 #include "G4CoulombScattering.hh"
+#include "G4Generator2BS.hh"
+#include "G4SeltzerBergerModel.hh"
+#include "G4VEmAngularDistribution.hh"
+#include "G4eBremsstrahlungRelModel.hh"
 #include "G4eBremsstrahlung.hh"
 #include "G4eDPWACoulombScatteringModel.hh"
 #include "G4eCoulombScatteringModel.hh"
@@ -112,6 +116,7 @@ namespace
 {
 struct Config
 {
+  std::string brem_angular = "2bs";
   bool spectral = false;
   bool absorbing = false;  // #1601 narrow-beam escaping cone tally
   std::string material = "Si";
@@ -264,7 +269,16 @@ class ElectronOnlyPhysics : public G4VPhysicsConstructor
       ph->RegisterProcess(conv, g);
     }
     ph->RegisterProcess(new G4eIonisation(), e);
-    ph->RegisterProcess(new G4eBremsstrahlung(), e);
+    auto* brem = new G4eBremsstrahlung();
+    if (gConfig.brem_angular == "2bs") {
+      auto* sb = new G4SeltzerBergerModel();
+      sb->SetAngularDistribution(new G4Generator2BS());
+      brem->SetEmModel(sb, 0);
+      auto* rel = new G4eBremsstrahlungRelModel();
+      rel->SetAngularDistribution(new G4Generator2BS());
+      brem->SetEmModel(rel, 1);
+    }
+    ph->RegisterProcess(brem, e);
     // As G4EmStandardPhysicsSS with Mott correction: DPWA over all angles,
     // scattering-power correction on (constructor defaults).
     if (gConfig.elastic == "ss") {
@@ -664,7 +678,7 @@ void PrintModels(const G4ParticleDefinition* particle)
 }
 
 // Probe the initialized radiative model in the slab, outside timed intervals.
-void PrintBremsSplit(const G4LogicalVolume& slab)
+void AuditBremsstrahlung(const G4LogicalVolume& slab)
 {
   const auto* electron = G4Electron::Electron();
   const auto* list = electron->GetProcessManager()->GetProcessList();
@@ -676,12 +690,16 @@ void PrintBremsSplit(const G4LogicalVolume& slab)
   for (std::size_t i = 0; i < list->size(); ++i) {
     auto* brem = dynamic_cast<G4eBremsstrahlung*>((*list)[i]);
     if (!brem) continue;
+    auto* model = brem->SelectModelForMaterial(beam, index);
+    const auto* angular = model->GetAngularDistribution();
+    std::printf("G4BENCH_BREM_ANGULAR energy_model=%s generator=%s\n",
+                model->GetName().c_str(), angular->GetName().c_str());
+    if (!gConfig.workload) return;
     double model_min = 0.;
     for (std::size_t j = 0; j < brem->NumberOfModels(); ++j) {
       auto* model = brem->GetModelByIndex(j, true);
       if (model) model_min = std::max(model_min, model->MinEnergyCut(electron, couple));
     }
-    auto* model = brem->SelectModelForMaterial(beam, index);
     const double split = std::max(gamma_cut, model_min);
     const double restricted = model->ComputeDEDXPerVolume(slab.GetMaterial(), electron, beam, split);
     const double total = model->ComputeDEDXPerVolume(slab.GetMaterial(), electron, beam, beam);
@@ -710,7 +728,6 @@ void AuditSpectral(const G4RunManager& rm)
               em->Auger() ? 1 : 0, em->Pixe() ? 1 : 0, em->LossFluctuation() ? 1 : 0);
   PrintModels(G4Electron::Electron());
   PrintModels(G4Gamma::Gamma());
-  PrintBremsSplit(*Detector::fSlab->GetLogicalVolume());
 #ifdef G4MULTITHREADED
   const int mt = 1;
 #else
@@ -749,6 +766,7 @@ int main(int argc, char** argv)
   for (int i = 1; i + 1 < argc; i += 2) {
     const std::string k = argv[i], v = argv[i + 1];
     if (k == "--spectral") gConfig.spectral = std::stoi(v) != 0;
+    else if (k == "--brem-angular") gConfig.brem_angular = v;
     else if (k == "--absorbing") gConfig.absorbing = std::stoi(v) != 0;
     else if (k == "--material") gConfig.material = v;
     else if (k == "--energy-kev") gConfig.energy_keV = std::stod(v);
@@ -788,6 +806,10 @@ int main(int argc, char** argv)
     }
   }
   if (gConfig.material != "Si" && gConfig.material != "W" && gConfig.material != "C") return 2;
+  if (gConfig.brem_angular != "2bs" && gConfig.brem_angular != "modified-tsai") {
+    std::fprintf(stderr, "--brem-angular must be 2bs or modified-tsai\n");
+    return 2;
+  }
   // Geant4 event IDs and BeamOn counts are signed 32-bit.
   constexpr long kMaxEvents = std::numeric_limits<G4int>::max();
   if (gConfig.histories < 1 || gConfig.histories > kMaxEvents || gConfig.warmup < 0
@@ -893,6 +915,7 @@ int main(int argc, char** argv)
   std::printf("G4BENCH_TIMING init_s=%.6f warmup_s=%.6f measured_s=%.6f threads=%d\n",
               Seconds(t0, t1), Seconds(t1, t2), Seconds(t2, t3), gConfig.threads);
   std::printf("G4BENCH_RECORD_BYTES %zu\n", sizeof(Record));
+  AuditBremsstrahlung(*Detector::fSlab->GetLogicalVolume());
   if (gConfig.workload) AuditSpectral(*rm);
   delete rm;
   return 0;

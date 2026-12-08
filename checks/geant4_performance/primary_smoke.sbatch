@@ -33,10 +33,11 @@ py - "$out" "$case" <<'EOF'
 import json, sys
 from pathlib import Path
 from pyrite.perf._spectral_primary import freeze_population
+from pyrite.perf.benchmark_matrix import load_spectral_manifest
 from pyrite.perf.comparison import resolve_spectral_request
 
 out, case = Path(sys.argv[1]), sys.argv[2]
-manifest = json.loads(Path("checks/geant4_performance/forward-spectral-v1.json").read_text())
+manifest = load_spectral_manifest(Path("checks/geant4_performance/forward-spectral-2bs.json"))
 req = resolve_spectral_request(manifest, case, "D", "ss", half_angle_deg=30, score_floor_keV=1)
 layout = dict(
     scene=req["request_sha256"],
@@ -53,9 +54,9 @@ def shards(n, count):
     return [dict(id=f"b{i}", batch=f"b{i}", stream=f"b{i}", start=i * count, count=count)
             for i in range(n)]
 pops = dict(
-    audit=freeze_population(role="stress-test", namespace="smoke-1665/audit",
+    audit=freeze_population(role="stress-test", namespace="smoke-1665/2bs/audit",
                             shards=shards(1, 5000), **layout),
-    pilot=freeze_population(role="pilot", namespace="smoke-1665/pilot",
+    pilot=freeze_population(role="pilot", namespace="smoke-1665/2bs/pilot",
                             shards=shards(3, 20000), **layout),
 )
 for name, pop in pops.items():

@@ -35,11 +35,12 @@ py - "$out" "$case" "${ladder[*]}" "${repeats[*]}" <<'EOF'
 import json, sys
 from pathlib import Path
 from pyrite.perf._spectral_primary import freeze_population
+from pyrite.perf.benchmark_matrix import load_spectral_manifest
 from pyrite.perf.comparison import resolve_spectral_request
 
 out, case = Path(sys.argv[1]), sys.argv[2]
 ladder, repeats = map(int, sys.argv[3].split()), map(int, sys.argv[4].split())
-manifest = json.loads(Path("checks/geant4_performance/forward-spectral-v1.json").read_text())
+manifest = load_spectral_manifest(Path("checks/geant4_performance/forward-spectral-2bs.json"))
 req = resolve_spectral_request(manifest, case, "D", "ss", half_angle_deg=30, score_floor_keV=1)
 layout = dict(
     scene=req["request_sha256"],
@@ -55,14 +56,14 @@ layout = dict(
 def shards(n, count):
     return [dict(id=f"b{i}", batch=f"b{i}", stream=f"b{i}", start=i * count, count=count)
             for i in range(n)]
-pops = {"pilot": freeze_population(role="pilot", namespace="plan-1665/pilot",
+pops = {"pilot": freeze_population(role="pilot", namespace="plan-1665/2bs/pilot",
                                    shards=shards(16, 250_000), **layout)}
 for n in ladder:
     pops[f"ladder-{n}"] = freeze_population(
-        role="profiling", namespace=f"plan-1665/ladder/{n}", shards=shards(1, n), **layout)
+        role="profiling", namespace=f"plan-1665/2bs/ladder/{n}", shards=shards(1, n), **layout)
 for i, n in enumerate(repeats):
     pops[f"repeat-{i}"] = freeze_population(
-        role="profiling", namespace=f"plan-1665/repeat/{i}", shards=shards(1, n), **layout)
+        role="profiling", namespace=f"plan-1665/2bs/repeat/{i}", shards=shards(1, n), **layout)
 for name, pop in pops.items():
     (out / f"population-{name}.json").write_text(json.dumps(pop))
 EOF
@@ -133,7 +134,7 @@ spec = dict(
               groups=[[8 * g, 8 * g + 8] for g in range(32)], coverage=0.95),
     options=dict(
         fixed_n=8_000_000, batches=8, repeats=3, alpha=0.05,
-        confirmation_namespace="plan-1665/confirmation",
+        confirmation_namespace="plan-1665/2bs/confirmation",
         limits=dict(budget_s=4 * 3600.0, max_n=200_000_000,
                     max_host_bytes=16 * 2**30, max_device_bytes=0),
         other_populations=[json.loads((out / f"population-ladder-{n}.json").read_text())

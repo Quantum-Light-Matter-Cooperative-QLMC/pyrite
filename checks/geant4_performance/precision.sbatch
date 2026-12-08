@@ -37,6 +37,7 @@ sha256sum "$G4BENCH" checks/geant4_performance/*.py checks/geant4_performance/g4
 pixi run --as-is -e "$pixi_env" python checks/equal_precision/prepare_stopping.py > "$out/tables.json"
 seeds=("$@")
 (( ${#seeds[@]} )) || mapfile -t seeds < <(python3 -c "import json;print(*json.load(open('checks/geant4_performance/scenes.json'))['precision']['held_out_seeds'],sep='\n')")
+angular=$(python3 -c 'import json, sys; print(json.load(open(sys.argv[1])).get("geant4_brem_angular", "modified-tsai"))' "$out/plan.json")
 mapfile -t runs < <(python3 -c "import json;[print(r['scene'],r['config'],r['histories']) for r in json.load(open('$out/plan.json'))['runs']]")
 for seed in "${seeds[@]}"; do
     # Rotate the run order per seed so drift cannot favour one arm.
@@ -50,7 +51,7 @@ for seed in "${seeds[@]}"; do
                 threads=${config#geant4-}; threads=${threads%t}
                 pixi run --as-is -e "$pixi_env" python checks/geant4_performance/geant4_bench.py "$s" \
                     --histories "$n" --warmup $(( n / 100 > 100 ? n / 100 : 100 )) --seed "$seed" \
-                    --threads "$threads" --executable "$G4BENCH" --output "$stem.json" \
+                    --threads "$threads" --brem-angular "$angular" --executable "$G4BENCH" --output "$stem.json" \
                     > "$stem.log" 2>&1 || echo "FAIL $config $s $n $seed" ;;
             pyrite-cuda*)
                 extra=()
