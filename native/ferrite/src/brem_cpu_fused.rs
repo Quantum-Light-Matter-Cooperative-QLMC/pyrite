@@ -18,6 +18,7 @@ use crate::arrays::contiguous;
 const MB_CM2: f64 = 1e-27;
 const FOUR_PI: f64 = 4.0 * std::f64::consts::PI;
 const PHOTON_TILE: usize = 64;
+const NARROW_PHOTON_TILE: usize = 6;
 
 type StagedRows<'py> = (
     PyReadonlyArray1<'py, f64>,
@@ -104,17 +105,18 @@ impl Inputs<'_> {
         (suppression, transmission(tau0, tau1))
     }
 
-    fn add_spectrum(&self, out: &mut [f64], ordered: bool, positive: usize, threads: usize) {
-        for_output_chunks(
-            &mut out[positive..],
-            PHOTON_TILE,
-            threads,
-            |offset, bins| {
-                for (tile, bins) in bins.chunks_mut(PHOTON_TILE).enumerate() {
-                    self.add_spectrum_tile(bins, positive + offset + tile * PHOTON_TILE, ordered);
-                }
-            },
-        );
+    fn add_spectrum<const GRAIN: usize>(
+        &self,
+        out: &mut [f64],
+        ordered: bool,
+        positive: usize,
+        threads: usize,
+    ) {
+        for_output_chunks(&mut out[positive..], GRAIN, threads, |offset, bins| {
+            for (tile, bins) in bins.chunks_mut(GRAIN).enumerate() {
+                self.add_spectrum_tile(bins, positive + offset + tile * GRAIN, ordered);
+            }
+        });
     }
 
     fn add_spectrum_tile(&self, bins: &mut [f64], first: usize, ordered: bool) {
@@ -328,7 +330,7 @@ fn transmission(start: f64, end: f64) -> f64 {
 }
 
 #[pyfunction]
-#[pyo3(signature = (rows, weight, energy, layer_mu, table, out, band_weights=None, *, threads=1))]
+#[pyo3(signature = (rows, weight, energy, layer_mu, table, out, band_weights=None, *, threads=1, _narrow_grain=None))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn brem_accumulate(
     rows: StagedRows<'_>,
@@ -339,6 +341,7 @@ pub(crate) fn brem_accumulate(
     mut out: PyReadwriteArray1<'_, f64>,
     band_weights: Option<PyReadonlyArray1<'_, f64>>,
     threads: usize,
+    _narrow_grain: Option<usize>,
 ) -> PyResult<()> {
     if threads == 0 {
         return Err(PyValueError::new_err("threads must be positive"));
@@ -348,6 +351,9 @@ pub(crate) fn brem_accumulate(
     let n_rows = cutoff.len();
     let n_el = z.len();
     let n_bins = energy.len();
+    if !matches!(_narrow_grain, None | Some(1 | NARROW_PHOTON_TILE)) {
+        return Err(PyValueError::new_err("_narrow_grain must be 1 or 6"));
+    }
     let layers = layer_mu.shape()[0];
     let nodes = nominal.shape()[1];
     let expected_out = if band_weights.is_some() {
@@ -414,7 +420,13 @@ pub(crate) fn brem_accumulate(
     if let Some(q) = band_weights {
         inputs.add_band(out, borrow("band_weights", &q)?, ordered, positive, threads);
     } else {
-        inputs.add_spectrum(out, ordered, positive, threads);
+        match (_narrow_grain, n_bins) {
+            (Some(1), 0..=PHOTON_TILE) => inputs.add_spectrum::<1>(out, ordered, positive, threads),
+            (Some(NARROW_PHOTON_TILE), 0..=PHOTON_TILE) => {
+                inputs.add_spectrum::<NARROW_PHOTON_TILE>(out, ordered, positive, threads);
+            }
+            _ => inputs.add_spectrum::<PHOTON_TILE>(out, ordered, positive, threads),
+        }
     }
     Ok(())
 }
