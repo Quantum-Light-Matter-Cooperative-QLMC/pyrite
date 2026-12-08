@@ -88,6 +88,9 @@ SELECTION_ROWS = 1 << 24
 #: Shells after the first decaying pair before the tail estimate may stop.
 _MIN_DECAYING_SHELLS = 2
 
+#: Automatic net-yield selection also limits the tail of unsubtracted lines (#1260).
+_AUTOMATIC_LINE_TAIL_TOLERANCE = 1e-2
+
 
 def band_bin_grid(start_eV: float, stop_eV: float, bin_eV: float = 500.0) -> np.ndarray:
     """Node coordinates whose ``bin-mean`` bins tile ``[start_eV, stop_eV]`` exactly.
@@ -245,6 +248,7 @@ class ReflectionCutoff:
     #: and the radiator layer's in-band continuum; empty/``None`` for lines.
     shares: tuple = ()
     background: float | None = None
+    line_tail_fraction: float | None = None
 
 
 def select_reflection_cutoff(
@@ -254,6 +258,7 @@ def select_reflection_cutoff(
     *,
     share_yield: Callable[[list], float] | None = None,
     background: float = 0.0,
+    require_line_tail: bool = False,
 ) -> ReflectionCutoff:
     """Smallest shell cutoff whose estimated in-band tail is at most ``tolerance``.
 
@@ -270,7 +275,9 @@ def select_reflection_cutoff(
     continuum share the corrected continuum removes for those reflections.
     Decay is judged on its magnitude, and the tail is a fraction of the
     consistent total, the kept net yield plus ``background`` (the radiator
-    layer's uncorrected in-band continuum).
+    layer's uncorrected in-band continuum). ``require_line_tail`` also applies
+    the same extrapolation to the unsubtracted line yields against their kept
+    sum. This guards the automatic stop against cancellation in a net shell.
 
     Validation: reflection-yield-tolerance-selector
     """
@@ -289,6 +296,8 @@ def select_reflection_cutoff(
     kept: list = []
     decaying = 0
     tail = float("inf")
+    line_tail = None
+    converged = False
     for upper, members in shells:
         value = float(in_band_yield(list(members)))
         if not np.isfinite(value) or value < 0.0:
@@ -306,13 +315,17 @@ def select_reflection_cutoff(
         kept.extend(members)
         tail = geometric_tail_fraction(yields, base)
         table.append((float(upper), len(members), value, tail))
-        if decaying >= _MIN_DECAYING_SHELLS and tail <= tol:
-            return ReflectionCutoff(
-                float(upper), kept, tol, tail, True, tuple(table), tuple(shares), base
-            )
+        if require_line_tail:
+            line_tail = geometric_tail_fraction([row[2] for row in table])
+        line_tail_passed = line_tail is None or line_tail <= _AUTOMATIC_LINE_TAIL_TOLERANCE
+        converged = decaying >= _MIN_DECAYING_SHELLS and tail <= tol and line_tail_passed
+        if converged:
+            break
     if not table:
         raise ValueError("no reflection shells to select from")
-    return ReflectionCutoff(table[-1][0], kept, tol, tail, False, tuple(table), tuple(shares), base)
+    return ReflectionCutoff(
+        table[-1][0], kept, tol, tail, converged, tuple(table), tuple(shares), base, line_tail
+    )
 
 
 def _pilot_case(case: dict, layer: int | None, hkls: list, quadrature: str | None) -> dict:
@@ -452,6 +465,7 @@ def select_case_reflections(
                 tolerance,
                 share_yield=share_yield,
                 background=continuum.background(layer),
+                require_line_tail=bool((case.get("reflection_selection") or {}).get("automatic")),
             )
         else:
             result = select_reflection_cutoff(shell_yield, shells, tolerance)
@@ -998,6 +1012,9 @@ def _metric_record(outcome: ReflectionCutoff) -> dict:
     out: dict[str, object] = dict(metric="net" if net else "lines", shells=shells)
     if net:
         out["background_yield"] = outcome.background
+    if (line_tail := outcome.line_tail_fraction) is not None:
+        out["line_tail_tolerance"] = _AUTOMATIC_LINE_TAIL_TOLERANCE
+        out["line_tail_fraction"] = line_tail if np.isfinite(line_tail) else None
     return out
 
 

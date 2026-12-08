@@ -2101,5 +2101,35 @@ g26 width-qualified shell. A single tolerance would have to be below 6.85e-7
 to pass g22 on every film replay. This would also carry all Si slab replays
 past the g30 reference, where the estimated Si tails are 8.82e-6–1.02e-5.
 The band-integrated net tail and the line height and width measure different
-properties of the spectrum. Job 18048 traces through the later shells to
-evaluate the cutoff and cost of further tightening.
+properties of the spectrum. Job 18048 traced through g36. On all three film replays, the net
+magnitude rises again at g24. The decay guard rules out g24 and g26, and
+the next eligible shell is g28, with a net-tail estimate of 1.12e-4–1.88e-4.
+Even at g36 the film estimates are 1.43e-6–1.46e-6, above the tolerance needed
+to bypass g22 on all three seeds. That tolerance also fails to stop either
+Si radiator by g36. The g36 sets already have 69,610 film reflections and
+23,558 Si reflections, compared with 26,276 at film g26 and 5,408 at Si g22.
+
+As a policy candidate, replaying the shell traces with the existing 1e-3
+net tolerance and a second 1e-2 tail check on the line yield before
+continuum subtraction selects standalone Si g24 and MoS₂/Si g28/g24 on all
+three seeds. This check uses the same geometric tail extrapolation on
+the positive line yields. It avoids the cancellation in these traces.
+Job 18275 verified those exact spectra on all six paired transports.
+Standalone Si g24, substrate g24 and combined g28/g24 passed every
+consistent-spectrum band margin. The largest combined differences were
+1.07e-4 in yield, 7.77e-5 in centroid, 7.50e-5 in peak, 1.41e-5 in FWHM
+and 1.34e-4 in mass-L1. The MoS₂ g28 line-only shape passed in job 17957.
+All three selected cutoffs are supersets of sets that already passed the
+full-support line-only yield margin. The positive line contributions on
+the fixed reference axis can only reduce that yield deficit.
+
+The v11 automatic rule applies the existing geometric extrapolation to
+the unsubtracted line yields and requires both tails to pass. For a
+geometric line sequence $L_k=L_0r^k$, the added check compares
+$r^n/(1-r^n)$ with 1e-2 after retaining $n$ shells. The ratio is
+dimensionless, and it does not depend on the normalization or the amount
+of continuum cancellation. An unevaluable line tail cannot authorize a
+guarded stop before the cap. The implemented case selector replayed the
+six measured shell traces and reproduced the qualified cutoffs and counts
+(6,994 for Si g24 and 32,832 for MoS₂ g28). The guard changes selection
+rather than the line-scoring or continuum-subtraction equations.
