@@ -39,8 +39,8 @@ def _rows(energy, species=ELECTRON, z=1e7):
     )
 
 
-def _closed(stage, rows):
-    result = stage(rows, 5)
+def _closed(stage, rows, *, seed=5):
+    result = stage(rows, seed)
     expected = rows["kinetic_eV"] + np.where(rows["species"] == POSITRON, REST, 0.0)
     np.testing.assert_allclose(
         result.escaped_eV + result.deposited_eV + result.binding_eV + result.radiated_eV,

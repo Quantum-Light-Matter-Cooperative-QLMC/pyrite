@@ -144,3 +144,19 @@ resonance_eV = 16.09
 basis = "bulk valence plasmon energy Ep from a chi^2 fit of a theoretical plasmon lineshape to Fourier-log deconvolved low-loss EELS (Table 1, Ep 16.09 +- 0.04 eV, FWHM 4.0 eV); Ga 4s4p + As 4s4p valence electrons; the Ga 3d transitions on the high-loss side are not represented"
 source = "M. K. Kundmann and R. Gronsky, Plasmon lineshape analysis in EELS of semiconductors, LBL-25204 (CONF-880841-13, 1988), Proc. 46th EMSA Meeting; https://escholarship.org/uc/item/9qp200kj"
 osti = "6890669"
+
+[alpha_ti]
+formula = { Ti = 1 }
+electrons_per_formula = 4
+resonance_eV = 17.6
+basis = "low-loss transmission EELS maximum of the alpha-Ti matrix at 300 kV, Fig. S4B; separate gamma-TiH loss excluded; four chemical-valence electrons use the occupied 3d and 4s shells"
+source = "S. de Graaf et al., Science Advances 6, eaay4312 (2020)"
+doi = "10.1126/sciadv.aay4312"
+
+[lead]
+formula = { Pb = 1 }
+electrons_per_formula = 4
+resonance_eV = 12.7
+basis = "bulk plasmon in the Werner et al. REELS-derived loss function, identified at 12.7 eV by Zubizarreta et al., Phys. Rev. B 90, 165121 (2014), Fig. 3; the separate 5d semicore loss is excluded"
+source = "W. S. M. Werner et al., J. Phys. Chem. Ref. Data 38, 1013 (2009)"
+doi = "10.1063/1.3243762"

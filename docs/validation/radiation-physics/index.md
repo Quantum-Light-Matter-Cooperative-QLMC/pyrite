@@ -56,6 +56,7 @@ photon-continuous-source
 photon-continuous-source-scoring
 photon-continuum-scene-handoff
 photon-full-track-thick-brem
+faddegon-lead-bremsstrahlung
 photon-alloy-secondary-fluorescence
 photon-annihilation-escape
 coherent-formation-absorption

@@ -166,6 +166,25 @@ MX₂ entries use the metal's outer $d$+$s$ shells (Mo N4+O1, W and Ta
 O4+P1, Nb N4+O1, Zr N4+O1) plus the chalcogen's outer $s$+$p$ shells. Unlike the 15 eV default, this includes O 2s (28.5 eV), S 3s (20.2 eV), Se 4s (20.15 eV) and Te 5s (17.8 eV) valence electrons. Materials without a measured entry use the
 manual default, labelled in `conduction_source`.
 
+## Faddegon stack materials
+
+The inputs below support the coupled-scene transport prerequisite for
+[issue #1042](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1042).
+The regression uses a square footprint and bundled catalog compositions to
+exercise material handoffs and the energy ledger. The experimental spectrum
+comparison is a separate check.
+
+| Catalog key | Oscillator input | Source or assumption |
+|---|---|---|
+| `alpha_ti` | $f_{cb}=4$, $W_{cb}=17.6$ eV | Low-loss EELS peak from the α-Ti matrix, Fig. S4B. Pinned shells M4 and N1 represent four occupied $3d+4s$ states. [De Graaf et al.](https://doi.org/10.1126/sciadv.aay4312) |
+| `lead` | $f_{cb}=4$, $W_{cb}=12.7$ eV | Experimental REELS loss-function peak in Fig. 3 of Zubizarreta et al. The pinned P1 and P2 shells give four valence electrons. A separate measurement cited there gives $13.25\pm0.2$ eV. [Werner et al.](https://doi.org/10.1063/1.3243762) · [Zubizarreta et al.](https://doi.org/10.1103/PhysRevB.90.165121) |
+| `ss304` | $U<15$ eV and Eq. 3.62, giving $W_{cb}\approx30.5$ eV at the bundled composition | The PENELOPE solid fallback uses the bundled AISI 304 as a window proxy. Measured loss peaks from other stainless grades give a sensitivity range to test, with 22 eV for ferritic stainless and 25 eV for 316L. [Ferritic stainless](https://durham-repository.worktribe.com/OutputFile/1240330#page=8) · [316L matrix](https://pmc.ncbi.nlm.nih.gov/articles/PMC10253493/) |
+| `air` | $f_{cb}=0$, keeping all bound shells | The dilute gas uses the bound-shell limit in PENELOPE-2024 §3.2.1. Atomic shell data and the Bragg-additive catalog $I$ approximate the molecular mixture. A positive collision cutoff admits the all-bound model. [PENELOPE-2024](https://www.oecd-nea.org/upload/docs/application/pdf/2025-07/nea_mbdav_r_2024_1_penelope-2024_2025-07-10_15-48-34_125.pdf#page=137) |
+
+Each construction closes the oscillator strength and logarithmic $I$ sums.
+The new material assignments and the scene approximation remain subject to
+independent verification.
+
 ## Checks and limits
 
 - Dipole sum: $f_{cb}+\sum_k f_k=Z$.

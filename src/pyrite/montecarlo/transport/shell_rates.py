@@ -20,6 +20,7 @@ from ..shell_ionization import material_shell_ionization_rates
 from ._shell_preparation import _scope_cached
 from .shell_gos import ShellGOSMoments, check_projectile, shell_gos_moments
 from .shell_oscillators import (
+    DEFAULT_CONDUCTION_THRESHOLD_EV,
     ConductionBand,
     MaterialShellOscillators,
     ShellOscillator,
@@ -32,6 +33,10 @@ from .shell_oscillators import (
 DEFAULT_INNER_SHELL_THRESHOLD_EV = 50.0
 _INNER_SHELL_SERIES = frozenset("KLMN")
 _OUTER_SHELL_SERIES = frozenset("OPQ")
+
+# Explicit approximations for charged scene feedback (#1887). The dry-air
+# gas has only bound oscillators. SS304 uses the manual's solid fallback.
+_SCENE_SHELL_THRESHOLDS = {"air": 0.0, "ss304": DEFAULT_CONDUCTION_THRESHOLD_EV}
 
 
 @dataclass(frozen=True, slots=True)
@@ -294,33 +299,41 @@ def adopted_stopping_cs(key: str, energy_eV: float, *, projectile: str = "electr
 def catalog_shell_oscillators(
     key: str, *, conduction_resonance_eV: float | None = None
 ) -> MaterialShellOscillators:
-    """Measured-conduction-band shell oscillators of a catalog material.
+    """Shell oscillators for a catalog material with explicit inputs.
 
     Catalog composition and ``I``, all-electron ``Omega_p`` and the packaged
     conduction band, as :func:`~.shell_oscillators.build_shell_oscillators`.
     ``conduction_resonance_eV`` overrides the band's ``W_cb`` in the Sternheimer
     closure, for a direction-resolved valence set whose logarithmic mean
-    replaces it (:mod:`.directional_loss`).
+    replaces it (:mod:`.directional_loss`). Dry air uses the all-bound limit
+    of PENELOPE-2024 §3.2.1. SS304 uses its 15 eV shell selection and
+    free-electron resonance (Eq. 3.62) as a proxy for the benchmark window.
 
     Validation: penelope-shell-oscillators
     """
     bands = _conduction_inputs()
-    if key not in bands:
+    if key not in bands and key not in _SCENE_SHELL_THRESHOLDS:
         raise ValueError(
             f"{key!r} has no conduction-band shell data; the shell model covers "
-            f"{', '.join(sorted(bands))}"
+            f"{', '.join(sorted(bands.keys() | _SCENE_SHELL_THRESHOLDS.keys()))}"
         )
     inputs = _catalog_inputs(key)
-    band = bands[key]
+    band = bands.get(key)
     if conduction_resonance_eV is not None:
+        if band is None:
+            raise ValueError(f"{key!r} needs a measured band to override its resonance")
         band = replace(band, resonance_eV=float(conduction_resonance_eV))
-    return build_shell_oscillators(
+    material = build_shell_oscillators(
         inputs.composition,
         inputs.mean_excitation_eV,
         plasma_energy_eV(key),
         _atomic_shell_inputs(),
         band,
+        default_threshold_eV=_SCENE_SHELL_THRESHOLDS.get(key, DEFAULT_CONDUCTION_THRESHOLD_EV),
     )
+    if key == "air":
+        return replace(material, conduction_source="PENELOPE-2024 §3.2.1: all-bound shells")
+    return material
 
 
 def catalog_shell_rate_closure(
