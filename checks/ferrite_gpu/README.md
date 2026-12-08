@@ -100,3 +100,25 @@ For an integration decision, compare the fastest fused implementation
 against the existing coherent scorer on a full case with the reduction and
 device-buffer lifetime included. The benchmark scope is one GPU and one
 FP64 scoring primitive.
+
+## Complete FP64 coherent scorer replay
+
+`score_case.py` transports 128 histories at 100 keV through a 10 μm HOPG
+slab at 30° tilt and evaluates the (0, 0, 2) reflection at 119°
+observation angle. The 0.00001 pC bunch contains about 62.4 physical
+electrons, below the 128 sampled histories. It reuses the same transport rows for both scoring arms
+on explicit 1,000–2,800 eV grids of 512 and 4,096 nodes. The CUDA control
+receives the scorer's existing columns without packing a second input
+matrix. The real scorer still builds the propagation phase, reduces both
+polarizations, normalizes the spectrum, and returns it to the host.
+
+The scorer run uses the same deployment and scheduler procedure above. On
+a 2 GiB T400, set `PYRITE_MC_RESOURCE_POLICY=balanced` before submitting
+to leave a nonzero scoring budget. Pass `score-case` in place of the Rust binary. Each grid and boundary
+gets three warm pairs and nine timed pairs, alternating which arm starts.
+The resident boundary uses staged tracks and the host boundary includes a
+fresh track upload each time. Both include host spectrum readback. Each call
+starts with a fresh case-local table cache. One separate instrumented pass
+reports formation calls, cells, CUDA stream elapsed time around formation,
+and device allocator pool growth. Pool growth measures reserved bytes after
+that call relative to a released pool.
