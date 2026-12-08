@@ -89,10 +89,19 @@ def sample_rayleigh(
 
 #: Envelope prefixes keyed by the identity of the (read-only, cached) table arrays.
 #: Each entry keeps its table alive, so a key cannot be reused by another table.
-_RAYLEIGH_PREFIXES: dict[tuple[int, int], tuple[np.ndarray, ...]] = {}
+class _RayleighPrefix(NamedTuple):
+    knots: np.ndarray
+    factors: np.ndarray
+    width: np.ndarray
+    ceiling: np.ndarray
+    cumulative: np.ndarray
+    first_bad: int
 
 
-def _rayleigh_prefix(element: str) -> tuple[np.ndarray, ...]:
+_RAYLEIGH_PREFIXES: dict[tuple[int, int], _RayleighPrefix] = {}
+
+
+def _rayleigh_prefix(element: str) -> _RayleighPrefix:
     """Energy-independent envelope of every full EPDL knot interval for ``element``.
 
     ``cumsum`` is sequential, so a prefix of these sums equals the sums of the
@@ -109,7 +118,9 @@ def _rayleigh_prefix(element: str) -> tuple[np.ndarray, ...]:
     ceiling = np.maximum(values[:-1], values[1:]) ** 2
     bad = np.flatnonzero(~np.isfinite(values) | (values < 0))
     first_bad = int(bad[0]) if bad.size else x.size
-    entry = (x, values, square_width, ceiling, np.cumsum(square_width * ceiling), first_bad)
+    entry = _RayleighPrefix(
+        x, values, square_width, ceiling, np.cumsum(square_width * ceiling), first_bad
+    )
     if len(_RAYLEIGH_PREFIXES) >= 256:
         _RAYLEIGH_PREFIXES.clear()
     _RAYLEIGH_PREFIXES[key] = entry

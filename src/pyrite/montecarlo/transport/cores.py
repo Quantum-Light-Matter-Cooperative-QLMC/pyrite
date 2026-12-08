@@ -207,7 +207,6 @@ def make_cpu_transport_core(
                 L_sr_joy_numer,
             ) = materials[5:11]
             sbethe_on, L_sbethe_n, L_sbethe_logE, L_sbethe_logS = materials[11:]
-            # Per-launch numer/J; one division per element even when SR is unused.
             L_sr_over_joy = _sr_stage_rate_over_joy(L_sr_rate_numer, L_sr_joy_numer)
             (mott_has_table, mott_start, mott_len, mott_logE_flat, mott_logA_flat) = mott[:5]
             (_el_has, el_start, el_len, el_logE, el_log_rate) = mott[5:10]
@@ -674,34 +673,20 @@ def make_cpu_transport_core(
                     stream_key[e] if per_electron else stream_keys_arr[e]
                 )
                 flight_key = _urban_flight_key_scalar(urban_key, flight_id[k], substep_id[k])
-                if per_electron:
-                    stragg_loss, _ = _urban_sample_compound_staged_keV(
-                        urban_levels[table_L, :n_el],
-                        J_arr[:n_el],
-                        k_arr[:n_el],
-                        coeff_arr[:n_el],
-                        E_cross_arr[:n_el],
-                        0.0,
-                        E_j,
-                        step_j,
-                        flight_key,
-                        _SM64_ZERO,
-                        stopping_scale,
-                    )
-                else:
-                    stragg_loss, _ = _urban_sample_compound_staged_keV(
-                        urban_levels[table_L],
-                        J_arr,
-                        k_arr,
-                        coeff_arr,
-                        E_cross_arr,
-                        0.0,
-                        E_j,
-                        step_j,
-                        flight_key,
-                        _SM64_ZERO,
-                        stopping_scale,
-                    )
+                # Lockstep layer tables are unpadded, so ``[:n_el]`` is their full row.
+                stragg_loss, _ = _urban_sample_compound_staged_keV(
+                    urban_levels[table_L, :n_el],
+                    J_arr[:n_el],
+                    k_arr[:n_el],
+                    coeff_arr[:n_el],
+                    E_cross_arr[:n_el],
+                    0.0,
+                    E_j,
+                    step_j,
+                    flight_key,
+                    _SM64_ZERO,
+                    stopping_scale,
+                )
                 stragg_loss += rad_dEds * step_j
                 stragg_dE[e] += stragg_loss
                 delta_cut = E_j - E_cut_e
