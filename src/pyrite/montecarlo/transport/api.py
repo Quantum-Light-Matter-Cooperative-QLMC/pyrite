@@ -80,6 +80,7 @@ def _simulate_trajectories(
     mixed_elastic=None,
     _electron_radiative_layers=None,
     _crystal_shape="prism",
+    _entry_design=None,
 ):
     """
     Transport Ne electrons of energy E0_keV [keV] into a slab 0<=z<=thickness.
@@ -475,6 +476,22 @@ def _simulate_trajectories(
     if _crystal_shape == "cylinder" and pair_production_model is not None:
         # The cascade strips pair_production_model before the core checks it.
         raise ValueError("a cylindrical footprint supports neither grooves nor in-stack pairs")
+    if _entry_design is not None and (
+        any(
+            value is not None
+            for value in (
+                gdf_source,
+                _secondary,
+                _cone_split,
+                secondary_threshold_eV,
+                pair_production_model,
+            )
+        )
+        or positron_transport
+    ):
+        raise ValueError(
+            "beam-entry designs require an analytic primary beam without cascades or splitting"
+        )
     # Every parameter, named once: the cascade re-enters this function with
     # exactly these inputs, never host-side locals.
     inputs = TransportInputs(
@@ -540,6 +557,7 @@ def _simulate_trajectories(
         mixed_elastic=mixed_elastic,
         _electron_radiative_layers=_electron_radiative_layers,
         _crystal_shape=_crystal_shape,
+        _entry_design=_entry_design,
     )
     from .cone_split import ConeSplit
 

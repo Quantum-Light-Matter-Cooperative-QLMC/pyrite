@@ -20,7 +20,7 @@ from ..geometry import (
     project_beam_entry,
 )
 from ..groove import entry_points
-from ..transverse import resolved_from_mapping, sample_transverse
+from ..transverse import resolved_from_mapping, sample_transverse, transverse_from_normals
 from ._host_array_claims import (
     active_transport_reservation,
     claimed_host_array,
@@ -66,6 +66,7 @@ def initial_beam_positions(
     E0_keV=None,
     energy_spread_frac=None,
     bunch_front_tilt=None,
+    entry_design=None,
 ):
     """Return ``(pos, transverse_slopes, beam_entry)`` for electrons ``[start, start + Ne)``.
 
@@ -75,6 +76,7 @@ def initial_beam_positions(
     global electron of an aligned block.
     ``counter_groove_phase=True`` is the per-electron grooved core's
     counter-addressed phase (#972), block-invariant like the spot draws.
+    An optional pilot design supplies the same coordinates by global row.
 
     ``transverse_slopes`` is ``(x', y')`` from a Twiss ``transverse_distribution``,
     else ``None``. ``beam_entry`` is :func:`beam_entry_record` for nominal
@@ -85,6 +87,7 @@ def initial_beam_positions(
     require_supported_host_allocation(groove is not None, "grooved beam entry")
     pos = claimed_zeros((Ne, 3), "beam entrance positions")
     transverse_slopes = None
+    points = None if entry_design is None else entry_design.rows(start, Ne)
     if transverse_distribution is not None:
         if beam_fwhm_mm or beam_fwhm_y_mm:
             raise ValueError("transverse_distribution is incompatible with the spot FWHM fields")
@@ -102,62 +105,32 @@ def initial_beam_positions(
             host_array_claims(2 * Ne * np.dtype(float).itemsize, "Twiss slopes") as track,
         ):
             try:
-                x_mm, x_prime, y_mm, y_prime = sample_transverse(resolved, Ne, seed, start=start)
+                x_mm, x_prime, y_mm, y_prime = _twiss_draws(resolved, Ne, seed, start, points)
                 transverse_slopes = (track(x_prime), track(y_prime))
                 offsets = np.stack((x_mm * MM_TO_ANG, y_mm * MM_TO_ANG), axis=1)
                 pos[:, :2] = project_beam_entry(offsets, tilt_polar_rad, tilt_azim_rad)
             finally:
                 x_mm = y_mm = offsets = None
     elif beam_fwhm_mm or beam_fwhm_y_mm:
-        # independent child stream: does not consume from `rng`, so the main
-        # transport draws (free path, scattering angle) are untouched -- see
-        # the beam_fwhm_mm docstring paragraph above for the invariance this
-        # buys.
-        MM_TO_ANG = 1.0e7
-        fwhm_to_sigma = 1.0 / (2.0 * np.sqrt(2.0 * np.log(2.0)))
-        # Per-plane elliptical spot (decision 8). y defaults to x; both widths
-        # scale the same per-electron standard normals (draw 0 -> x, 1 -> y),
-        # so an isotropic beam is bit-for-bit the scalar-width spot.
-        fwhm_y = beam_fwhm_mm if beam_fwhm_y_mm is None else beam_fwhm_y_mm
-        sigma_x = float(beam_fwhm_mm or 0.0) * MM_TO_ANG * fwhm_to_sigma
-        sigma_y = float(fwhm_y or 0.0) * MM_TO_ANG * fwhm_to_sigma
         # Two draws alongside their uniforms or the two projected coordinates.
         with _beam_scratch(Ne, 4, "Gaussian spot draws"):
             try:
-                offsets = counter_normals(child_stream_root(seed, 2, 1), Ne, 2, start=start)
-                offsets[:, 0] *= sigma_x
-                offsets[:, 1] *= sigma_y
-                # Project onto the tilted entrance face. At zero tilt the
-                # untilted beam draw is unchanged, bit for bit.
+                offsets = _spot_offsets_ang(seed, Ne, start, beam_fwhm_mm, beam_fwhm_y_mm, points)
+                # Project the lab-frame spot onto the face, including grazing
+                # elongation. At zero tilt the draw is unchanged, bit for bit.
                 pos[:, :2] = project_beam_entry(offsets, tilt_polar_rad, tilt_azim_rad)
             finally:
                 offsets = None
-    elif groove is not None:
-        # A point source at the flat face must sample the groove period instead
-        # of concentrating every electron at the same facet. Both modes use the
-        # historical spawn(3)[2] child, isolated from the transport stream.
-        if counter_groove_phase:
-            # Draw 0 of global electron e, independent of Ne and the block.
-            # The same mechanism already addresses the spot/Twiss streams.
-            phase = counter_uniforms(child_stream_root(seed, 3, 2), Ne, 1, start=start)
-            pos[:, 0] = phase[:, 0] * groove.spacing_ang
-        else:
-            # One float64 uniform consumes one PCG64 output. Seek without
-            # allocating or drawing the prefix, preserving the old phases.
-            if start % LOCKSTEP_BLOCK_SIZE:
-                raise ValueError(
-                    "grooved beam entry does not support electron blocks off alignment"
-                )
-            child = np.random.SeedSequence(seed).spawn(3)[2]
-            phase_rng = np.random.Generator(np.random.PCG64(child).advance(int(start)))
-            pos[:, 0] = phase_rng.uniform(0.0, groove.spacing_ang, size=Ne)
     if groove is not None:
-        # Slide each ray along the beam to its relief-facet entry point.
-        # Later flights use exact groove exit/re-entry events below.
-        # Validation: blazed-groove-geometry
-        x_e, z_e = entry_points(pos[:, 0], groove)
-        pos[:, 0] = x_e
-        pos[:, 2] = z_e
+        _project_groove_entry(
+            pos,
+            groove,
+            seed,
+            start,
+            counter_groove_phase,
+            points,
+            point_source=transverse_distribution is None and not (beam_fwhm_mm or beam_fwhm_y_mm),
+        )
     record = None
     if E0_keV is not None:
         record = beam_entry_record(
@@ -171,7 +144,59 @@ def initial_beam_positions(
             groove=groove,
             bunch_front_tilt=bunch_front_tilt,
         )
+    if entry_design is not None and record is not None:
+        record["entry_design"] = entry_design.provenance()
+        record["entry_design"]["transport_seed"] = int(seed)
     return pos, transverse_slopes, record
+
+
+def _twiss_draws(resolved, count, seed, start, points):
+    """``(x_mm, x', y_mm, y')`` from the legacy child stream or a pilot design."""
+    if points is None:
+        return sample_transverse(resolved, count, seed, start=start)
+    from .entry_design import entry_normals
+
+    x, y, x_residual, y_residual = entry_normals(points[:, :4]).T
+    return transverse_from_normals(resolved, x, x_residual, y, y_residual)
+
+
+def _spot_offsets_ang(seed, count, start, fwhm_x_mm, fwhm_y_mm, points):
+    """Elliptical Gaussian offsets, with the legacy child stream and y default."""
+    fwhm_to_sigma = 1.0 / (2.0 * np.sqrt(2.0 * np.log(2.0)))
+    fwhm_y_mm = fwhm_x_mm if fwhm_y_mm is None else fwhm_y_mm
+    if points is None:
+        offsets = counter_normals(child_stream_root(seed, 2, 1), count, 2, start=start)
+    else:
+        from .entry_design import entry_normals
+
+        offsets = entry_normals(points[:, :2])
+    offsets[:, 0] *= float(fwhm_x_mm or 0.0) * 1.0e7 * fwhm_to_sigma
+    offsets[:, 1] *= float(fwhm_y_mm or 0.0) * 1.0e7 * fwhm_to_sigma
+    return offsets
+
+
+def _project_groove_entry(pos, groove, seed, start, counter_phase, points, *, point_source):
+    """Slide to the relief facet, sampling the period for a point source."""
+    if point_source:
+        if points is not None:
+            pos[:, 0] = points[:, 5] * groove.spacing_ang
+        elif counter_phase:
+            # Draw 0 of global electron e, independent of the block.
+            phase = counter_uniforms(child_stream_root(seed, 3, 2), len(pos), 1, start=start)
+            pos[:, 0] = phase[:, 0] * groove.spacing_ang
+        else:
+            # One float64 uniform consumes one PCG64 output. Seek without
+            # allocating or drawing the prefix, preserving the old phases.
+            if start % LOCKSTEP_BLOCK_SIZE:
+                raise ValueError(
+                    "grooved beam entry does not support electron blocks off alignment"
+                )
+            child = np.random.SeedSequence(seed).spawn(3)[2]
+            phase_rng = np.random.Generator(np.random.PCG64(child).advance(int(start)))
+            pos[:, 0] = phase_rng.uniform(0.0, groove.spacing_ang, size=len(pos))
+    # Later flights use exact groove exit/re-entry events.
+    # Validation: blazed-groove-geometry
+    pos[:, 0], pos[:, 2] = entry_points(pos[:, 0], groove)
 
 
 def beam_entry_record(
@@ -350,7 +375,16 @@ def upper_beam_energy_keV(E0_keV, energy_spread_frac=None):
     return float(E0_keV) * (1.0 + ENERGY_SPREAD_CLAMP_SIGMA * frac)
 
 
-def initial_energies_keV(E0_keV, Ne, seed, energy_spread_frac, *, start=0):
+def _energy_spread_draws(seed, count, start, entry_design):
+    """Standard normals of the energy spread, one per electron."""
+    if entry_design is None:
+        return counter_normals(child_stream_root(seed, 6, 5), count, 1, start=start)[:, 0]
+    from .entry_design import entry_normals
+
+    return entry_normals(entry_design.rows(start, count)[:, 4])
+
+
+def initial_energies_keV(E0_keV, Ne, seed, energy_spread_frac, *, start=0, entry_design=None):
     """Incident kinetic energies [keV] of electrons ``[start, start + Ne)``.
 
     ``E_e = E0 (1 + f z_e)`` with ``z_e`` draw 0 of electron ``e``'s counter
@@ -359,7 +393,8 @@ def initial_energies_keV(E0_keV, Ne, seed, energy_spread_frac, *, start=0):
     function of ``(seed, e)``. ``z_e`` is clamped to
     ``|z| <= ENERGY_SPREAD_CLAMP_SIGMA`` (a symmetric clamp onto the 6-sigma
     endpoints, not a renormalized truncation; mean unchanged), so :func:`upper_beam_energy_keV` is a strict bound. ``f`` unset
-    or 0 gives the monoenergetic beam bit for bit. Raises rather than returning
+    or 0 gives the monoenergetic beam bit for bit. A pilot design replaces
+    the underlying uniform, preserving the same clamp. Raises rather than returning
     a non-positive energy.
 
     Validation: beam-energy-spread-injection
@@ -372,8 +407,8 @@ def initial_energies_keV(E0_keV, Ne, seed, energy_spread_frac, *, start=0):
         # final energy on the original owning allocation.
         with _beam_scratch(Ne, 4, "beam energy spread"):
             try:
-                spread = counter_normals(child_stream_root(seed, 6, 5), Ne, 1, start=start)
-                z = np.clip(spread[:, 0], -ENERGY_SPREAD_CLAMP_SIGMA, ENERGY_SPREAD_CLAMP_SIGMA)
+                spread = _energy_spread_draws(seed, Ne, start, entry_design)
+                z = np.clip(spread, -ENERGY_SPREAD_CLAMP_SIGMA, ENERGY_SPREAD_CLAMP_SIGMA)
                 E_keV *= 1.0 + float(energy_spread_frac) * z
             finally:
                 spread = z = None
