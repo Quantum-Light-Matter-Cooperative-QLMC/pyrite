@@ -185,7 +185,7 @@ def _direct_kernel(precision="fp64"):
     return cp.RawKernel(_DIRECT_SOURCE, "rectangles", options=(f"-DDIRECT_FP32={flag}",))
 
 
-#: Threads per envelope-image block; a power of two for the tree reduction.
+#: Threads per envelope-image block, divisible by the CUDA warp width.
 _ENVELOPE_THREADS = 256
 
 
@@ -195,18 +195,25 @@ def _envelope_kernel():
 
     Same series/direct split as ``_bin_fourier.
     _inv_sin_sq_minus_inv_sq``; one pass over the lines instead of (24, block)
-    temporaries. Partials go to a ``(blocks, 24)`` array, so the final sum
-    does not depend on atomic ordering.
+    temporaries. CUDA shuffles within warps and shares their partial sums
+    across one block barrier. HIP uses a shared-memory tree. Both write
+    ordered block partials.
     """
     cp = import_module("cupy")
     return cp.RawKernel(
         r"""
 #define NODES 24
 #define THREADS 256
+#define WARP_SIZE 32
+#define WARPS (THREADS / WARP_SIZE)
 extern "C" __global__ void envelope_nodes(
     const double* E, const double* q, const long long n, const double* nodes,
     const double pi_over_P, double* partial) {
+#if ENVELOPE_WARP_REDUCE
+    __shared__ double red[NODES][WARPS];
+#else
     __shared__ double red[THREADS];
+#endif
     double acc[NODES];
     double c[NODES];
     for (int i = 0; i < NODES; ++i) { acc[i] = 0.0; c[i] = nodes[i]; }
@@ -227,6 +234,25 @@ extern "C" __global__ void envelope_nodes(
             acc[i] += g * ql;
         }
     }
+#if ENVELOPE_WARP_REDUCE
+    const int lane = threadIdx.x % WARP_SIZE;
+    const int warp = threadIdx.x / WARP_SIZE;
+    for (int i = 0; i < NODES; ++i) {
+        double sum = acc[i];
+        for (int d = WARP_SIZE / 2; d > 0; d >>= 1)
+            sum += __shfl_down_sync(0xffffffff, sum, d);
+        if (lane == 0) red[i][warp] = sum;
+    }
+    __syncthreads();
+    if (warp == 0) {
+        for (int i = 0; i < NODES; ++i) {
+            double sum = lane < WARPS ? red[i][lane] : 0.0;
+            for (int d = WARPS / 2; d > 0; d >>= 1)
+                sum += __shfl_down_sync(0xffffffff, sum, d);
+            if (lane == 0) partial[(long long)blockIdx.x * NODES + i] = sum;
+        }
+    }
+#else
     for (int i = 0; i < NODES; ++i) {
         red[threadIdx.x] = acc[i];
         __syncthreads();
@@ -237,9 +263,11 @@ extern "C" __global__ void envelope_nodes(
         if (threadIdx.x == 0) partial[(long long)blockIdx.x * NODES + i] = red[0];
         __syncthreads();
     }
+#endif
 }
 """,
         "envelope_nodes",
+        options=(f"-DENVELOPE_WARP_REDUCE={int(not cp.cuda.runtime.is_hip)}",),
     )
 
 
