@@ -14,6 +14,7 @@ import pytest
 
 from pyrite.materials import CATALOG
 from pyrite.montecarlo import shell_configuration
+from pyrite.montecarlo.groove import blazed_groove_spec
 from pyrite.montecarlo.spectrum.brem import mc_brem_spectrum
 from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
 from pyrite.montecarlo.spectrum.brem_events import (
@@ -28,7 +29,11 @@ from pyrite.montecarlo.transport import (
 from pyrite.montecarlo.transport import (
     _simulate_trajectories as simulate_trajectories,
 )
-from pyrite.montecarlo.transport.events import EVENT_CUTOFF, EVENT_HARD_RADIATIVE
+from pyrite.montecarlo.transport.events import (
+    EVENT_CUTOFF,
+    EVENT_GROOVE_SURFACE,
+    EVENT_HARD_RADIATIVE,
+)
 from pyrite.montecarlo.transport.hard_radiative import build_radiative_partition
 from pyrite.montecarlo.transport.stopping import spliced_stopping_keV_per_ang
 from tests.helpers.bremslib import synthetic_bremslib_arrays
@@ -63,6 +68,96 @@ def _run(table, core="lockstep", **kwargs):
         bremslib_tables={"C": table},
         **kwargs,
     )
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("core", CPU_CORES)
+def test_grooved_radiative_tracks_recover_flat_face_limit(core):
+    table = _table(1e5)
+    tilt = np.pi / 4
+    beam = np.array([-np.sin(tilt), 0.0, np.cos(tilt)])
+    options = dict(beam_dir=beam, tilt_polar_rad=tilt, tilt_azim_rad=np.pi)
+    flat = _run(table, core, **options)
+    groove = blazed_groove_spec(1e-5, np.pi / 2, tilt, np.pi)
+    grooved = _run(table, core, groove=groove, **options)
+    check_segment_event_contract(grooved)
+
+    photon = flat["hard_radiative_k_eV"]
+    assert np.any(photon > 0)
+    np.testing.assert_array_equal(grooved["event_kind"], flat["event_kind"])
+    np.testing.assert_allclose(grooved["hard_radiative_k_eV"], photon, rtol=1e-6)
+    np.testing.assert_allclose(grooved["E_end_keV"], flat["E_end_keV"], rtol=1e-6)
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("core", CPU_CORES)
+def test_groove_surface_preempts_hard_photon_until_material_reentry(monkeypatch, core):
+    from pyrite.montecarlo.transport import host_pass
+    from pyrite.montecarlo.transport._jit_radiative import radiative_stream_keys
+    from pyrite.montecarlo.transport.kinematics import _stream_uniform_scalar
+
+    sample = host_pass.initial_beam_positions
+
+    def placed_entry(*args, **kwargs):
+        pos, slopes, record = sample(*args, **kwargs)
+        pos[:] = (3000.0, 0.0, 8000.0)
+        return pos, slopes, record
+
+    monkeypatch.setattr(host_pass, "initial_beam_positions", placed_entry)
+    tilt = np.pi / 4
+    groove = blazed_groove_spec(20_000.0, np.pi / 2, tilt, np.pi)
+    direction = np.array([1.0, 0.0, 0.1])
+    direction /= np.linalg.norm(direction)
+    density, cutoff, seed = 1e-12, 1000.0, 9
+    table = _table(1e15)
+    result = simulate_trajectories(
+        E0_keV=60.0,
+        E_cut_keV=10.0,
+        Ne=1,
+        thickness_ang=50_000.0,
+        # Long elastic mean free path. The scaled synthetic BremsLib table
+        # puts the first hard-photon optical-depth threshold after re-entry.
+        composition=[("C", density)],
+        seed=seed,
+        elastic_model="sr",
+        beam_dir=direction,
+        tilt_polar_rad=tilt,
+        tilt_azim_rad=np.pi,
+        groove=groove,
+        transport_core=core,
+        max_steps=100,
+        energy_model="midpoint",
+        radiative_model="bremslib-soft-hard",
+        radiative_cutoff_eV=cutoff,
+        bremslib_tables={"C": table},
+        radiative_moments="exact",
+    )
+    check_segment_event_contract(result)
+    np.testing.assert_array_equal(
+        result["event_kind"][:2], [EVENT_GROOVE_SURFACE, EVENT_HARD_RADIATIVE]
+    )
+    photon = result["hard_radiative_k_eV"]
+    assert photon[0] == 0.0 and photon[1] > 0.0
+    np.testing.assert_array_equal(result["vacuum_elec_id"], [0])
+    assert result["E_end_keV"][0] == result["vacuum_E_keV"][0] == result["E_start_keV"][1]
+    assert result["t_start_ang"][1] > result["t_end_ang"][0]
+    assert result["E_start_keV"][2] == pytest.approx(result["E_end_keV"][1] - photon[1] * 1e-3)
+    np.testing.assert_allclose(result["v_hat"][2], result["v_hat"][1])
+
+    # Integrate the row-start hazard over the two material fragments only.
+    # The column density in cm^-2 is n[Ang^-3] * s[Ang] * 1e16.
+    plasma = result["radiative"]["plasma_energy_eV_by_layer"][0]
+    spent = sum(
+        density
+        * 1e16
+        * length
+        * build_radiative_partition(
+            table, energy * 1e3, cutoff, plasma_energy_eV=plasma
+        ).hard_rate_cs_cm2
+        for length, energy in zip(result["L_ang"][:2], result["E_start_keV"][:2], strict=True)
+    )
+    u = _stream_uniform_scalar(radiative_stream_keys(seed, 1)[0], np.uint64(0))
+    assert spent == pytest.approx(-np.log(u), rel=2e-12)
 
 
 @pytest.mark.slow

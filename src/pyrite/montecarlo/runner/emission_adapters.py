@@ -446,6 +446,7 @@ def _coupled(batch: EmissionBatch) -> EmissionOutput:
         batch.case,
         batch.n_hat,
         batch.abs_layers,
+        groove=batch.groove,
         Ne=batch.electron_limit,
         brem_chunk=batch.chunk,
         electron_band_weights=batch.electron_band_weights,

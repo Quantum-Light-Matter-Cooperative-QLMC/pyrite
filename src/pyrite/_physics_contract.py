@@ -163,7 +163,7 @@ BUILTIN_DESCRIPTORS = DescriptorCatalog(
                 "midpoint",
                 "BremsLib",
                 "radiative cutoff",
-                "no grooves",
+                "grooved transport requires an exact CPU core",
                 "no CUDA LUT",
                 "photon rows completed on host",
             ),

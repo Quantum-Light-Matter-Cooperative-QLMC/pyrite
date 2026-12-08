@@ -183,3 +183,34 @@ transport scalars on the same staged table.
 
 Verdict: `rederived` for the consistency statement, with no divergent term.
 The row stays `anchored`. Add the test to its **Checks** field.
+
+
+## Grooved transport (issue #199)
+
+The independent review starts from the BremsLib v2.0.8 SDCS scaling and the
+[periodic blazed-groove geometry](../geometry/blazed-groove-geometry.md). At
+row-start electron energy $T$, the hard rate in inverse angstroms is
+$\mu_h(T)=10^{16}\sum_Z n_Z\sigma_{h,Z}(T)$, where $n_Z$ is in
+Å$^{-3}$ and $\sigma_{h,Z}$ in cm$^2$. The same conversion gives the
+soft stopping in eV/Å from the first moment. A material row of length $s$
+spends $\mu_h(T)s$ against the exponential threshold $-\ln U$. A facet that
+first ends the row spends only the depth of the truncated flight. The
+remaining depth carries across vacuum, where the density is zero and the
+clock advances by $s_{\mathrm{vac}}/\beta$ at fixed energy and direction.
+Material re-entry uses the rate at its new row-start energy.
+
+The exact CPU lockstep and per-electron paths match this construction.
+Deterministic stopping evaluates the soft moment at the predictor
+midpoint. With Urban straggling, the row adds its starting soft stopping
+times the material length to the sampled collision loss.
+For the 45° seeded re-entry fixture, the first material leg is 5583.264 Å
+and the vacuum leg is 2639.361 Å. The test sums the host-partition
+optical-depth debits from the material legs and checks the first hard
+event against $-\ln U$. It also checks the photon energy debit and
+unchanged direction after re-entry. As the groove spacing and depth tend
+to zero at fixed tilt, the flat-face test recovers the corresponding
+ungrooved core's hard-event sequence and row-end energies. Both checks
+use synthetic BremsLib tables.
+
+Units, limits and sign conventions pass. The groove extension matches
+the existing partition derivation and its exact CPU implementation.

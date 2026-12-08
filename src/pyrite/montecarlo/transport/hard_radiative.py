@@ -737,7 +737,6 @@ def validate_radiative_args(
     bremslib_tables,
     *,
     energy_model,
-    groove,
     keep_segments_on_device,
     cascade=False,
 ) -> bool:
@@ -750,14 +749,6 @@ def validate_radiative_args(
                 "radiative_cutoff_eV and bremslib_tables require "
                 "radiative_model='bremslib-soft-hard'"
             )
-        return False
-    if radiative_model == "auto" and groove is not None and bremslib_tables is not None:
-        warnings.warn(
-            "coupled BremsLib radiative transport is unavailable for grooves; "
-            "using uncoupled scoring",
-            PhysicsFallbackWarning,
-            stacklevel=2,
-        )
         return False
     if radiative_model == "auto" and bremslib_tables is None:
         warnings.warn(
@@ -774,8 +765,8 @@ def validate_radiative_args(
         not np.isfinite(radiative_cutoff_eV) or radiative_cutoff_eV <= 0.0
     ):
         raise ValueError("radiative_cutoff_eV must be positive and finite")
-    if energy_model != "midpoint" or groove is not None:
-        raise ValueError("bremslib-soft-hard requires midpoint, ungrooved transport")
+    if energy_model != "midpoint":
+        raise ValueError("bremslib-soft-hard requires midpoint transport")
     if keep_segments_on_device and cascade:
         # Cascade joins, pair conversion and positron launches read photon
         # rows as host arrays; only the single-pass result stays resident.

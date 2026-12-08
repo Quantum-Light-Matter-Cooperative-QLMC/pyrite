@@ -312,6 +312,6 @@ The only fault the helper now admits changes neither the selection nor the spect
 ### Not verified
 
 - CUDA execution, including `_fused.line_bracket` and `_queue_unit_lines`, because no device was used.
-- Grooved transport end to end. The grooved escape was scored directly on slab rows, because the coupled radiative default refuses grooved targets.
+- Grooved transport end to end. The grooved escape was scored directly on slab rows, because this study preceded coupled radiative transport support on grooved targets (#199).
 - MeV behavior and analog agreement, which remain pending for `anchored`.
 - Replay of artifacts that hold a subset of histories.

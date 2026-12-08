@@ -23,7 +23,7 @@ from .brem_bremslib import (
     evaluate_bremslib_rows,
     stage_bremslib_table,
 )
-from .cxr import _observation_direction
+from .cxr import _observation_direction, _validate_groove_escape_direction
 from .segment_escape import _escape_paths_at
 
 
@@ -161,6 +161,22 @@ def mc_soft_brem_spectrum(segments, E_grid_eV, *, cutoff_eV, bremslib_tables, **
     return soft
 
 
+def _hard_event_escape_direction(segments, theta_obs_rad, n_hat, layers, groove):
+    """Resolve the direction and validate the point emitter geometry."""
+    if layers is None and segments.get("n_layers", 1) != 1:
+        raise ValueError("layered hard-radiative rows require the absorbing layers")
+    if (segments.get("crystal_width_ang") is None) != (segments.get("crystal_height_ang") is None):
+        raise ValueError("a finite footprint needs both crystal_width_ang and crystal_height_ang")
+    direction = np.asarray(_observation_direction(theta_obs_rad, n_hat), dtype=float)
+    if groove is not None:
+        if layers is not None:
+            raise ValueError("groove escape is v1 single-slab only (no layers)")
+        _validate_groove_escape_direction(direction, groove)
+    elif segments.get("crystal_width_ang") is None and abs(direction[2]) < 1e-12:
+        raise ValueError("observation direction must cross a slab face")
+    return direction
+
+
 def mc_hard_brem_event_spectrum(
     segments,
     E_grid_eV,
@@ -174,6 +190,7 @@ def mc_hard_brem_event_spectrum(
     n_hat=None,
     electron_limit=None,
     layers=None,
+    groove=None,
 ):
     """Bin sampled hard photons, weighting each by its BremsLib angular law.
 
@@ -191,7 +208,8 @@ def mc_hard_brem_event_spectrum(
     (``crystal_width_ang``/``crystal_height_ang``), and, with ``layers``, the
     summed optical depth of every ``(z_top, z_bot, composition)`` layer the
     photon crosses. The emitting element is the event's own ``Z``, so a
-    layered stack is scored in one call. Grooved faces are not supported.
+    layered stack is scored in one call. Groove escape supports a single
+    slab observed along the working-facet normal.
 
     Returns photons per incident electron per eV per sr at the energy-grid
     nodes.
@@ -213,18 +231,12 @@ def mc_hard_brem_event_spectrum(
     ):
         if field not in segments:
             raise ValueError(f"hard-radiative event scoring requires {field}")
-    if layers is None and segments.get("n_layers", 1) != 1:
-        raise ValueError("layered hard-radiative rows require the absorbing layers")
-    if (segments.get("crystal_width_ang") is None) != (segments.get("crystal_height_ang") is None):
-        raise ValueError("a finite footprint needs both crystal_width_ang and crystal_height_ang")
+    direction = _hard_event_escape_direction(segments, theta_obs_rad, n_hat, layers, groove)
     layer_comps = (
         [_normalize_composition(element, n_atoms_per_ang3, composition)]
         if layers is None
         else [layer_comp for _, _, layer_comp in layers]
     )
-    direction = np.asarray(_observation_direction(theta_obs_rad, n_hat), dtype=float)
-    if segments.get("crystal_width_ang") is None and abs(direction[2]) < 1e-12:
-        raise ValueError("observation direction must cross a slab face")
     kind = np.asarray(BACKEND.to_cpu(segments["event_kind"]))
     n_rows = kind.size
     k_all = np.asarray(BACKEND.to_cpu(segments["hard_radiative_k_eV"]), dtype=float)
@@ -261,7 +273,7 @@ def mc_hard_brem_event_spectrum(
     # Point emitter: per-layer escape path from the event endpoint, as the
     # track scorers use at their segment ends. Validation: segment-escape-average
     path = np.asarray(
-        BACKEND.to_cpu(_escape_paths_at(endpoint, direction, segments, layers, None, np)),
+        BACKEND.to_cpu(_escape_paths_at(endpoint, direction, segments, layers, groove, np)),
         dtype=float,
     )
     tau = np.zeros(k.size, dtype=float)

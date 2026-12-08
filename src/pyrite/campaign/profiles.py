@@ -478,7 +478,7 @@ def _identity_v1(
     # isotropic EEDL #1261); channeling runs score zone rows and stay uncorrected.
     if "channeling" not in resolved:
         resolved["brem_lattice_share_model"] = lattice_share_model(resolved_brem_model)
-    radiative = radiative_numerics_payload(options, resolved_brem_model, grooved=grooved)
+    radiative = radiative_numerics_payload(options, resolved_brem_model)
     if radiative:
         transport_numerics.update(radiative)
         resolved["transport_numerics"] = transport_numerics

@@ -978,8 +978,6 @@ class Case(Mapping[str, Any]):
             raise ValueError("radiative_model requires bremsstrahlung_model='bremslib'")
         if self.energy_model != "midpoint":
             raise ValueError("radiative_model requires energy_model='midpoint'")
-        if self.groove_spacing_ang is not _ABSENT:
-            raise ValueError("radiative_model excludes a grooved entrance face")
         # Runner defaults when the legacy cutoff keys are absent.
         E_cut_brem = (
             1.0 if self.E_cut_brem_keV is _ABSENT else float(cast(float, self.E_cut_brem_keV))

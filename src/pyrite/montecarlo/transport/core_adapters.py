@@ -13,8 +13,8 @@ def validate_core_axes(grooved, per_electron, lut, inelastic, radiative, cone_sp
         raise ValueError("grooved transport has no LUT specialization")
     if grooved and inelastic:
         raise ValueError("shell soft/hard inelastic transport has no grooved specialization")
-    if radiative and (grooved or lut):
-        raise ValueError("coupled radiative transport has only exact ungrooved specializations")
+    if radiative and lut:
+        raise ValueError("coupled radiative transport requires an exact core")
     if cone_split and (grooved or lut or not per_electron):
         raise ValueError("detector-cone splitting has only exact per-electron specializations")
     if mixed and (grooved or lut or cone_split or not per_electron):
@@ -136,6 +136,8 @@ def adapt_cpu_transport_core(body, *, per_electron, lut, grooved, cone_split, mi
             segments,
             pe_out,
             straggling,
+            inelastic_args=(),
+            radiative_args=None,
         ):
             """Exact grooved history with per-electron rows and vacuum slots.
 
@@ -155,7 +157,8 @@ def adapt_cpu_transport_core(body, *, per_electron, lut, grooved, cone_split, mi
                 segments,
                 pe_out,
                 straggling,
-                (),
+                inelastic_args,
+                radiative_args,
             )
     elif per_electron:
 
@@ -192,7 +195,19 @@ def adapt_cpu_transport_core(body, *, per_electron, lut, grooved, cone_split, mi
     elif grooved:
 
         @njit(cache=True, nogil=True)
-        def core(Ne, rng, control, geometry, groove, materials, mott, state, segments, straggling):
+        def core(
+            Ne,
+            rng,
+            control,
+            geometry,
+            groove,
+            materials,
+            mott,
+            state,
+            segments,
+            straggling,
+            radiative_args=None,
+        ):
             return body(
                 Ne,
                 rng,
@@ -207,6 +222,7 @@ def adapt_cpu_transport_core(body, *, per_electron, lut, grooved, cone_split, mi
                 (),
                 straggling,
                 (),
+                radiative_args,
             )
     elif lut:
 

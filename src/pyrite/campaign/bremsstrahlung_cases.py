@@ -20,7 +20,7 @@ from .._radiative_moment_policy import RADIATIVE_MOMENT_MODEL
 from ..montecarlo.case import Case
 
 
-def resolve_run_models(settings, elements, *, grooved):
+def resolve_run_models(settings, elements):
     """Apply explicit admission before identity, honoring opt-in over ambient filters."""
     from .._physics_fallback import collect_physics_fallbacks
     from ..xsgen.bremslib.tables import resolve_bremsstrahlung_model
@@ -32,7 +32,6 @@ def resolve_run_models(settings, elements, *, grooved):
         model, cutoff, events = resolve_run_radiative_model(
             settings.radiative_model,
             source,
-            grooved=grooved,
             allow_fallback=settings.allow_fallback,
             cutoff_eV=settings.radiative_cutoff_eV,
         )
@@ -42,7 +41,7 @@ def resolve_run_models(settings, elements, *, grooved):
 
 
 def resolve_run_radiative_model(
-    model, bremsstrahlung_model, *, grooved, allow_fallback=False, cutoff_eV=None
+    model, bremsstrahlung_model, *, allow_fallback=False, cutoff_eV=None
 ):
     """Resolve driver-side coupling before identity or checkpoint access.
 
@@ -52,13 +51,9 @@ def resolve_run_radiative_model(
     """
     if model == "uncoupled":
         return model, cutoff_eV, []
-    if not grooved and bremsstrahlung_model == "bremslib":
+    if bremsstrahlung_model == "bremslib":
         return "bremslib-soft-hard", cutoff_eV, []
-    reason = (
-        "coupled BremsLib transport does not support grooved targets"
-        if grooved
-        else "coupled radiative transport requires the BremsLib continuum source"
-    )
+    reason = "coupled radiative transport requires the BremsLib continuum source"
     guidance = coupling_guidance(reason)
     # The explicit default and legacy "auto" degrade only under the opt-in.
     if not allow_fallback:
@@ -90,31 +85,10 @@ def coupling_guidance(reason: str) -> str:
     """Actionable message for a scene the coupled radiative default cannot run."""
     return (
         f"{reason}; install tables with `pyrite tables fetch bremslib` and select "
-        "an ungrooved BremsLib configuration, or explicitly select "
+        "a BremsLib configuration, or explicitly select "
         "radiative_model='uncoupled' (CLI: --radiative-model uncoupled), which omits "
         "radiative energy-loss feedback from transport."
     )
-
-
-def grooved_radiative_keys(
-    radiative: dict[str, Any], radiative_model: object, *, grooved: bool
-) -> dict[str, Any]:
-    """Refuse the explicit coupled model on grooves; legacy ``auto`` warns and uncouples."""
-    if not (radiative and grooved):
-        return radiative
-    if radiative_model == "bremslib-soft-hard":
-        raise ValueError(
-            coupling_guidance("coupled BremsLib transport does not support grooved targets")
-        )
-    import warnings
-
-    warnings.warn(
-        "coupled BremsLib radiative transport is unavailable for grooves; "
-        "using uncoupled bremsstrahlung scoring",
-        UserWarning,
-        stacklevel=3,
-    )
-    return {}
 
 
 def radiative_case_keys(

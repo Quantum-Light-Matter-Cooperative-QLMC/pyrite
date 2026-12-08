@@ -222,13 +222,13 @@ def transport_numerics_payload(
 
 
 def radiative_numerics_payload(
-    options: IdentityOptions, resolved_brem_model: str, *, grooved: bool
+    options: IdentityOptions, resolved_brem_model: str
 ) -> dict[str, Any]:
     """Coupled radiative keys (#172), recorded only when BremsLib resolved.
 
-    An EEDL fallback (or a grooved target) runs uncoupled, so it adds nothing.
+    An EEDL fallback runs uncoupled, so it adds nothing.
     """
-    if options.radiative_model == "uncoupled" or resolved_brem_model != "bremslib" or grooved:
+    if options.radiative_model == "uncoupled" or resolved_brem_model != "bremslib":
         return {}
     from ..montecarlo.transport.hard_radiative import HARD_RADIATIVE_COMPLETION_MODEL
 

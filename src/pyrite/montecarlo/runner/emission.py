@@ -160,7 +160,16 @@ def _uncoupled_brem_from_segments(
 
 
 def _coupled_brem_from_segments(
-    segs_b, E_brem, case, n_hat, abs_layers, *, Ne, brem_chunk, electron_band_weights=None
+    segs_b,
+    E_brem,
+    case,
+    n_hat,
+    abs_layers,
+    *,
+    groove=None,
+    Ne,
+    brem_chunk,
+    electron_band_weights=None,
 ):
     """Coupled-mode continuum: BremsLib track length on the coupled tracks.
 
@@ -218,6 +227,7 @@ def _coupled_brem_from_segments(
                 E_brem.size, composition, "bremslib", n_layers=n_lay
             ),
             layers=abs_layers,
+            groove=groove,
             electron_limit=Ne,
             cutoff_eV=cutoff_eV,
             bremslib_tables=layer_tables,
@@ -286,6 +296,7 @@ def _layer_brem_from_segments(
                 chunk=chunk,
                 photon_block=block,
                 layers=abs_layers,
+                groove=groove,
                 electron_limit=Ne,
                 bremslib_tables=tables,
             )

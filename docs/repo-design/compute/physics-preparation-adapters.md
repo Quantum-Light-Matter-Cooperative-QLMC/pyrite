@@ -53,7 +53,7 @@ limitations; it does not add a kernel or replace runtime validation.
 | Coupled BremsLib | Bypasses LUT construction and uses exact cores; hard-photon rows are completed on the host. |
 | Shell soft/hard with Mott on direct CUDA API and enabled LUT | Fails with the existing CUDA-LUT refusal before constructing the device kernel. |
 | Shell case through runner on CUDA | Runner disables the unsupported CUDA LUT and selects exact CUDA. This is the existing production fallback, not a new adapter fallback. |
-| Grooves | Lockstep route; explicit unsupported shell/coupled requests retain their existing refusal or campaign warning/fallback contract. |
+| Grooves | Exact CPU lockstep or per-electron transport supports coupled BremsLib with continuous inelastic stopping. |
 | Pair/positron cascade | Requires shell transport, secondary threshold and coupled hard photons. Positron mode has no Mott implementation and retains species-specific tables and host annihilation completion. |
 
 `tests/montecarlo/collisions/test_elsepa_elastic.py` exercises CUDA factory selection with

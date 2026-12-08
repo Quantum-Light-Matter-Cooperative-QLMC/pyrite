@@ -112,7 +112,7 @@ ATOMIC_ELECTRON_DEFLECTION_MODELS = ("kawrakow", "none")
 SHELL_IONIZATION_MODELS = ("eedl", "bote-salvat")
 #: ``"bremslib-soft-hard"`` (the default) couples radiative loss into transport;
 #: unsupported scenes must select ``"uncoupled"``. Legacy ``"auto"`` couples
-#: only where BremsLib resolves and the target is ungrooved.
+#: only where BremsLib resolves.
 RADIATIVE_MODELS = ("auto", "uncoupled", "bremslib-soft-hard")
 DEFAULT_RADIATIVE_CUTOFF_EV = 1000.0
 #: Selector values an omitted field had before the explicit defaults (#642):
@@ -275,9 +275,10 @@ class Physics:
         ``"bremslib-soft-hard"`` (default) removes radiative loss during
         transport: soft BremsLib loss below the photon cutoff ``k_c`` in eV
         and sampled hard photons above it; an omitted ``k_c`` is 1000 eV.
-        Coupling requires BremsLib, ``energy_model="midpoint"`` and an
-        ungrooved target; ``k_c`` must not exceed the electron cutoffs.
-        Unsupported scenes (EEDL continuum, grooves, frozen integration) must
+        Coupling requires BremsLib and ``energy_model="midpoint"``. Grooved
+        targets use exact CPU transport with continuous inelastic stopping.
+        ``k_c`` must not exceed the electron cutoffs.
+        Unsupported scenes (EEDL continuum, frozen integration) must
         select ``"uncoupled"`` explicitly, which scores the continuum from
         collision-only electron tracks without radiative energy-loss feedback.
         Legacy ``"auto"`` keeps its conditional coupling.
@@ -974,8 +975,7 @@ def validate_radiative_numerics(
 ) -> None:
     """Validate the coupled radiative mode's run-level settings.
 
-    Geometry (no grooves) and the cutoff's bound by the electron cutoffs are
-    checked per case, where both are known.
+    The photon cutoff is checked against the electron cutoffs per case.
     """
     if model not in RADIATIVE_MODELS:
         raise ValueError(f"radiative_model must be one of {', '.join(RADIATIVE_MODELS)}")

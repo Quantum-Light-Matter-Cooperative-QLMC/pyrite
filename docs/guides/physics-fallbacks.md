@@ -2,8 +2,7 @@
 
 PyRITE's default `bremsstrahlung_model="bremslib"` (and legacy `"auto"`)
 requires BremsLib tables for every emitting element **before** a campaign
-starts. The default `radiative_model="bremslib-soft-hard"` additionally requires
-an ungrooved target. If a table is missing, the run
+starts. If a table is missing, the run
 raises `TableNotFoundError`, with the command `pyrite tables fetch bremslib`.
 A missing BremsLib checkout for an element not in the distributed release is
 also an error; provide its table explicitly rather than silently degrading.
@@ -12,8 +11,7 @@ To intentionally run the isotropic EEDL continuum without coupled radiative
 transport, set `bremsstrahlung_model="eedl"` and `radiative_model="uncoupled"`
 in the physics configuration (`--bremsstrahlung-model eedl --radiative-model
 uncoupled`). These are explicit model selections; `"eedl"` alone is rejected
-because the coupled default needs BremsLib. For a grooved target keep BremsLib
-and select `radiative_model="uncoupled"`. For the previous *auto-if-installed,
+because the coupled default needs BremsLib. For the *auto-if-installed,
 otherwise EEDL* behavior in a CLI sweep, add `--allow-physics-fallback` to
 `pyrite run PROFILE`. This emits `PhysicsFallbackWarning`, resolves the whole
 continuum to EEDL, degrades the coupled default to uncoupled transport, and

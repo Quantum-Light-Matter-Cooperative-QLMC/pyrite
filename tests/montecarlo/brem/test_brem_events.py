@@ -8,6 +8,7 @@ import pytest
 
 from pyrite._backend import BACKEND
 from pyrite._grid_semantics import node_bin_edges_and_widths
+from pyrite.montecarlo.groove import blazed_groove_spec
 from pyrite.montecarlo.spectrum import brem_events
 from pyrite.montecarlo.spectrum.brem_bremslib import (
     bremslib_segment_state,
@@ -81,6 +82,44 @@ def test_hard_event_spectrum_uses_conditional_angle_without_reweighting_rate(mon
         0, 0
     ]
     np.testing.assert_allclose(got, [0.0, ddcs / sdcs / 10_000.0, 0.0])
+
+
+def test_hard_event_escape_uses_groove_and_recovers_flat_limit(monkeypatch, table):
+    mu = 0.05  # Ang^-1, chosen to make the transport-independent path difference visible.
+    monkeypatch.setattr(
+        brem_events, "_mu_total_inv_ang", lambda _comp, energy: np.full_like(energy, mu)
+    )
+    tilt = np.pi / 4
+    segments = _segments()
+    grid = [10_000.0, 20_000.0, 30_000.0]
+    kwargs = dict(
+        cutoff_eV=15_000.0,
+        bremslib_tables={"C": table},
+        composition=[("C", 0.1)],
+        n_hat=[np.cos(tilt), 0.0, -np.sin(tilt)],
+    )
+    flat = brem_events.mc_hard_brem_event_spectrum(segments, grid, **kwargs)
+    assert flat[1] > 0
+    groove = blazed_groove_spec(100.0, np.pi / 2, tilt, np.pi)
+    got = brem_events.mc_hard_brem_event_spectrum(segments, grid, groove=groove, **kwargs)
+    # From (0, 0, 55), the first working facet hit is x=z at z=27.5 Ang.
+    expected = flat * np.exp(mu * 27.5 / np.sin(tilt))
+    np.testing.assert_allclose(got, expected, rtol=1e-6)
+
+    tiny = blazed_groove_spec(1e-7, np.pi / 2, tilt, np.pi)
+    np.testing.assert_allclose(
+        brem_events.mc_hard_brem_event_spectrum(segments, grid, groove=tiny, **kwargs),
+        flat,
+        rtol=1e-6,
+    )
+    with pytest.raises(ValueError, match="working-facet normal"):
+        brem_events.mc_hard_brem_event_spectrum(
+            segments, grid, groove=groove, **(kwargs | {"n_hat": [0, 0, -1]})
+        )
+    with pytest.raises(ValueError, match="single-slab"):
+        brem_events.mc_hard_brem_event_spectrum(
+            segments, grid, groove=groove, layers=[(0, 100, kwargs["composition"])], **kwargs
+        )
 
 
 @pytest.mark.skipif(BACKEND.name != "cpu", reason="CPU FP32 emulation of accelerator staging")
