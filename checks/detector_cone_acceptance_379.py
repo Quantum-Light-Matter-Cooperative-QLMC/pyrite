@@ -142,6 +142,15 @@ def adaptive(args, report, save):
             min_histories=low,
             max_histories=high,
             observables=tuple(args.observables),
+            **(
+                dict(
+                    brem_target_rse=args.target_rse,
+                    brem_min_histories=low,
+                    brem_max_histories=high,
+                )
+                if {"cxr", "brem"} <= set(args.observables)
+                else {}
+            ),
         )
 
     # Warm the JIT on a tiny fixed analog and split run (excluded from timing).

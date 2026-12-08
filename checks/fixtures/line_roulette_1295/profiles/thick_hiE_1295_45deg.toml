@@ -13,6 +13,9 @@ target_rse = 0.001
 min_histories = 3000
 max_histories = 20000000
 observables = ["cxr", "brem"]
+brem_target_rse = 0.001
+brem_min_histories = 3000
+brem_max_histories = 20000000
 pilot_histories = 3000
 
 [cxr_grid_policy]

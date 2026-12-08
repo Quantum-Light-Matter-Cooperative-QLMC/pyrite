@@ -113,7 +113,15 @@ def test_canonical_energy_bins_and_precision_keep_legacy_serialization():
     with pytest.raises(TypeError, match="unexpected keyword"):
         EnergyBins(line=np.array([1, 2]))
     assert not hasattr(EnergyBins(cxr=np.array([1, 2])), "line")
-    canonical = AdaptiveSampling(0.1, 20, 40, observables=("cxr", "brem"))
+    canonical = AdaptiveSampling(
+        0.1,
+        20,
+        40,
+        observables=("cxr", "brem"),
+        brem_target_rse=0.1,
+        brem_min_histories=20,
+        brem_max_histories=40,
+    )
     with pytest.raises(ValueError, match="observables"):
         AdaptiveSampling(0.1, 20, 40, observables=("line", "brem"))
     assert canonical.to_dict()["observables"] == ("line", "brem")

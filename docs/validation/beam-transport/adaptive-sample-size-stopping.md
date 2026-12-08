@@ -312,9 +312,20 @@ The estimator, the merge, the ESS identity, the guards, the pilot, batch means a
 
 **Limiting cases.** Equal explicit mirrored keys recover the common-count rule when both scalars pass at the same point. `brem_max_histories = max_histories` with an unreachable brem target runs brem to the cap while CXR stops by its own rule at or after $N_b$ (not before brem finishes). A CXR-only policy is bit-identical to the pre-#1398 shared rule (same payload, same `decision-points-v4`). A brem-only (`cxr_source="none"`) policy keeps the shared rule on brem.
 
-**Migration.** A request with `brem_target_rse` or `brem_max_histories` absent (formerly: `observables=("cxr","brem")`, the joint stop on a common count) warns and inherits $\varepsilon$, $n_{\max}$ and, if omitted, $n_{\min}$ (capped at $n_{b,\max}$, so an old config behaves as written) until 0.39.0, then is refused. When both required keys are given, an omitted $n_{b,\min}$ takes the mirrored default. The resolved policy is the explicit independent one, so its identity (normalized before hashing, marker `decision-points-v5`) differs from the former joint form: a cache miss, never stale reuse. Realized counts of those configurations change because brem no longer holds the CXR count to a common stop; the inherited brem minimum equals $n_{\min}$, so brem's decision schedule starts where the shared one did. The default profile policy (`DEFAULT_PRECISION`) now spells out its brem keys, so default-profile identities move once.
+**Migration.** As of 0.39.0, independent brem stopping requires `brem_target_rse`
+and `brem_max_histories`. To reproduce a formerly inherited policy, set them to
+$\varepsilon$ and $n_{\max}$ and set the brem minimum to $n_{\min}$ capped at
+$n_{b,\max}$. An omitted brem minimum uses the mirrored default. Explicit
+independent policies retain the `decision-points-v5` identity marker.
 
-**Anchors.** `tests/montecarlo/transport/test_independent_stopping.py::{test_cxr_only_policy_keeps_its_serialization_and_ignores_brem, test_independent_brem_stop_with_explicit_keys_round_trips, test_incomplete_brem_request_warns_and_inherits_the_cxr_values, test_incomplete_brem_request_is_refused_at_the_scheduled_removal, test_inheritance_carries_the_cxr_minimum_capped_at_the_brem_maximum, test_explicit_required_keys_keep_the_mirrored_minimum_default, test_brem_only_observable_keeps_the_shared_rule_on_brem, test_brem_cannot_exceed_the_cxr_maximum, test_independent_record_does_not_depend_on_the_transport_chunk}`; `tests/campaign/test_sampling_policy.py::{test_legacy_both_observables_resolve_to_explicit_independent_brem_stopping, test_legacy_policy_changes_case_identity_while_cxr_only_keeps_it}`; `tests/cli/test_profile_precision.py`; `tests/montecarlo/transport/test_streamed_adaptive.py` (CXR-only and independent brem, retained equals streamed). These are consistency anchors of the implemented keys, defaults, identity and refusal schedule; the statistics themselves are unchanged. Fresh-context verification: see [Independent #1398 extension verification (2026-11-23)](#independent-1398-extension-verification-2026-11-23).
+**Anchors.** `tests/montecarlo/transport/test_independent_stopping.py` covers
+the policy defaults, required fields and chunk invariance.
+`tests/campaign/test_sampling_policy.py` covers the identity distinction and
+refusal before hashing. CLI serialization and streamed/retained parity are
+covered by `tests/cli/test_profile_precision.py` and
+`tests/montecarlo/transport/test_streamed_adaptive.py`. See
+[Independent #1398 extension verification (2026-11-23)](#independent-1398-extension-verification-2026-11-23)
+for the pre-removal verification.
 
 Human sign-off pending (#277).
 
