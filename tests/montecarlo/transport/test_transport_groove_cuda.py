@@ -137,7 +137,12 @@ def test_grooved_cuda_schedules_match_across_refills_and_replay(monkeypatch):
         _assert_identical(reference, continued)
 
 
-def test_grooved_cuda_blocks_join_material_and_vacuum_rows():
+def test_grooved_cuda_blocks_join_material_and_vacuum_rows(monkeypatch):
+    from pyrite._backend import select_cupy_backend
+    from pyrite.montecarlo.runner import block_transport
+
+    backend = select_cupy_backend()
+    monkeypatch.setattr(block_transport, "BACKEND", backend)
     kw = _grooved_kw() | {"transport_core": "cuda"}
     count = 40
     config = _continued(64, 13)
@@ -155,6 +160,8 @@ def test_grooved_cuda_blocks_join_material_and_vacuum_rows():
         )
 
     joined = transport_electron_blocks(simulate_block, count, 7, seed=kw["seed"], bunch={})
+    assert isinstance(joined["electron_id"], backend.xp.ndarray)
+    assert isinstance(joined["vacuum_elec_id"], np.ndarray)
     _assert_identical(reference, joined)
 
 
