@@ -1,6 +1,7 @@
 import json
 
 import marimo as mo
+import numpy as np
 
 from pyrite.apps.analysis_ui.pixels import (
     discover_observations,
@@ -93,6 +94,40 @@ def test_selected_observation_renders_images_spectra_and_histogram(tmp_path) -> 
 
     assert "unit-efficiency, energy-preserving reference response" in view.text
     assert spectrum_components(observation) == ("cxr", "characteristic", "brem")
+
+
+def test_pixel_app_renders_stored_counts_and_reports_missing_factors(tmp_path, monkeypatch):
+    monkeypatch.setenv("PYRITE_HOME", str(tmp_path))
+    from pyrite.apps.pixel_app import app
+
+    root = tmp_path / "pyrite-output"
+    inventory, digest = _inventory(root)
+    # The picker needs a discoverable stem. The pixel app only opens the observation.
+    (root / "checkpoints" / "hopg.pkl").touch()
+    observation = inventory.load(digest)
+
+    outputs, definitions = app.run()
+
+    assert definitions["observation_stem"] == "hopg"
+    assert definitions["observation_ui"].value == digest
+    _, image, _ = definitions["pixel_resolved"]
+    assert image.values.sum() > 0
+    np.testing.assert_allclose(image.values, observation.acquisition_image())
+    assert any(
+        "Outside the registered histogram (expected counts)" in getattr(output, "text", "")
+        for output in outputs
+    )
+
+    inventory.store.true_path(observation.identity.true_spatial_digest).unlink()
+    outputs, definitions = app.run()
+
+    assert definitions["observation_ui"].value == digest
+    assert definitions["pixel_resolved"] is None
+    assert any(
+        "Observation could not be opened: missing true-spatial object"
+        in getattr(output, "text", "")
+        for output in outputs
+    )
 
 
 def test_inverted_window_falls_back_to_the_full_range_with_a_warning(tmp_path) -> None:
