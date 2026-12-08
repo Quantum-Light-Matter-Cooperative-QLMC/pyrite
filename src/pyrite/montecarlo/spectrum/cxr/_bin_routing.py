@@ -1,7 +1,8 @@
-"""Private CuPy pilot for choosing a reducer on an unchanged bin axis."""
+"""Choose a CuPy reducer on an unchanged bin axis."""
 
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import cache
 from math import isfinite, log2
 
 import numpy as np
@@ -17,7 +18,7 @@ _NEAR_PAIR_WEIGHT = 4
 _MAX_RES_STAGING_SHIFT = 1e-3  # fraction of a line's first-zero width
 _BROAD_WIDTH_FLOOR_EV = 1_000.0
 # A deliberately one-sided margin. The units are work proxies, not seconds.
-# #1845 measured near/far on the Radeon 8060S; no cross-device calibration.
+# RTX 5080 qualification: #1845, jobs 21854 and 21855.
 _FOURIER_WORK_SHARE = 0.125
 # The bounded FP64 matrix was faster than the pairs kernel on the Radeon
 # replay (#1845, job 21829). Keep the original margin on the other paths.
@@ -29,12 +30,7 @@ _ADAPTIVE: ContextVar[dict[str, int] | None] = ContextVar(
 
 @contextmanager
 def adaptive_bin_reduction():
-    """Try the private CUDA/ROCm selector and yield its segmented-flush counts.
-
-    Scope this to benchmark scoring. The existing near/far envelope and
-    segmented Fourier paths retain their own numerical tolerances. This
-    experiment has no serialized policy or default identity.
-    """
+    """Enable adaptive routing for a CuPy benchmark and count its flushes."""
     decisions = {"near_far": 0, "segmented": 0}
     token = _ADAPTIVE.set(decisions)
     try:
@@ -43,14 +39,28 @@ def adaptive_bin_reduction():
         _ADAPTIVE.reset(token)
 
 
+@cache
+def _qualified_cuda_device(device: int) -> bool:
+    import cupy
+
+    name = cupy.cuda.runtime.getDeviceProperties(device).get("name")
+    return name in ("NVIDIA GeForce RTX 5080", b"NVIDIA GeForce RTX 5080")
+
+
 def adaptive_bin_reduction_active():
-    return _ADAPTIVE.get() is not None
+    """Check the benchmark context or the current CUDA device's default."""
+    import cupy
+
+    if _ADAPTIVE.get() is not None:
+        return True
+    runtime = cupy.cuda.runtime
+    return not runtime.is_hip and _qualified_cuda_device(runtime.getDevice())
 
 
 def _prefer_near_far(energy, rate, edges, axes, exact_widths, *, matrix):
     """Conservatively compare paired work with the Fourier mode workload.
 
-    Near/far still visits all pairs in this pilot. Near bins get extra weight
+    Near/far visits all pairs. Near bins get extra weight
     for the sine-integral evaluation. The Fourier proxy counts one mode build
     and one FFT-scale evaluation per distinct bin width, and ignores over-cap
     retries. These estimates only rank work on candidate batches.
@@ -104,13 +114,12 @@ def _prefer_near_far(energy, rate, edges, axes, exact_widths, *, matrix):
 
 
 def adaptive_near_far(energy, rate, edges, runs, exact_widths, *, matrix=False):
-    """Record the decision when the device pilot is enabled."""
-    decisions = _ADAPTIVE.get()
-    if decisions is None:
-        return False
+    """Choose the reducer and record the decision in an active benchmark."""
     axes = [axis for _, _, axis in runs]
     use_near_far = _prefer_near_far(energy, rate, edges, axes, exact_widths, matrix=matrix)
-    decisions["near_far" if use_near_far else "segmented"] += 1
+    decisions = _ADAPTIVE.get()
+    if decisions is not None:
+        decisions["near_far" if use_near_far else "segmented"] += 1
     return use_near_far
 
 
