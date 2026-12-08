@@ -864,7 +864,7 @@ def main():
         choices=["cuda", "per-electron"],
         default="cuda",
         help="exact transport core; per-electron is the CPU core sharing the CUDA core's "
-        "per-electron streams (#1041 parity arm: discrete fp64 transport scoring only)",
+        "per-electron streams (discrete scoring or track capture in FP64)",
     )
     parser.add_argument(
         "--transport-precision",
@@ -991,15 +991,15 @@ def main():
         )
     if args.transport_core != "cuda" and (
         args.transport_precision != "fp64"
-        or args.estimator != "discrete"
+        or (args.estimator != "discrete" and not args.capture_only)
         or args.kernel != "default"
-        or args.capture_tracks is not None
+        or (args.capture_tracks is not None and not args.capture_only)
         or args.spectrum_geometric_nodes
         or args.spectrum_step_ev
     ):
         parser.error(
-            "--transport-core per-electron supports discrete fp64 transport scoring only, "
-            "without CUDA kernels, capture or spectrum grids"
+            "--transport-core per-electron supports discrete FP64 scoring or capture-only, "
+            "without CUDA kernels or spectrum grids"
         )
     if args.tally == "absorbing" and (
         args.estimator != "continuous"

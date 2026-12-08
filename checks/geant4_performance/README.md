@@ -187,6 +187,35 @@ four-batch integrated forecast exceeds the PyRITE warm wall budget at the
 observed rates. Confirmation still requires scorer qualification, saturation
 evidence, and an affordable precision plan.
 
+### Plot the two-engine escape pilots
+
+Use `compare_forward_spectra.py` for a first visual comparison of W at
+300 keV and Si at 1 MeV. Both requests use single scattering, a slab at
+0.10 ESTAR CSDA range, a 30° forward half-angle and a 10 keV score floor.
+PyRITE captures the electron tracks with the CPU FP64 per-electron core
+and replays the continuous escape score. Geant4 scores discrete photons
+that leave the slab before their first interaction.
+
+With the Geant4 11.4.2 Release+MT benchmark binary and its data environment:
+
+```bash
+pixi run --locked python checks/geant4_performance/compare_forward_spectra.py \
+    --geant4-executable /path/to/g4bench --output scratch/forward-spectra
+```
+
+Use `--geant4-record W_RECORD.json SI_RECORD.json` in place of the binary to
+reuse the archived 2BS tallies. Keep each record next to its tally directory.
+Multiple records for one scene must cover a contiguous population from
+primary zero. Add `--plot-only` to regenerate an existing figure from the
+saved PyRITE replay and the same Geant4 inputs.
+
+The PNG and CSV show absolute photons per incident electron per keV on the
+contract's 32 display bins, using primary-level standard errors. Both engines
+score the 256 master bins before rebinning. `comparison.json` records the
+inputs and integrated yields. The defaults are 48 PyRITE and 500,000 Geant4
+histories per scene for fresh measurements. PyRITE uses a pilot quadrature
+rule. Treat the figure as a visual pilot.
+
 ## Bounded spectral recording (#1663)
 
 `geant4_spectral.py run CASE --workload A|B|C|D` lowers one resolved #1660

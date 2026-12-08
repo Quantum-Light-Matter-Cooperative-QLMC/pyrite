@@ -18,6 +18,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/geant4_performance/absorbing_accuracy.py": (),  # #1601 accuracy reference, no claim
     "checks/geant4_performance/absorbing_plan.py": (),  # #1601 planning only
     "checks/geant4_performance/geant4_spectral.py": (),  # #1663 tally adapter, no claim
+    "checks/geant4_performance/compare_forward_spectra.py": (),  # #1666 pilot figure only
     "checks/geant4_performance/spectral_tally.py": (),  # #1663 tally reader and merge
     "checks/code_duplication.py": (),  # #1467 code-health report, no physics claim
     "checks/geant4_performance/benchmark_pilot.py": (),  # #1661 engineering smoke only
