@@ -315,7 +315,7 @@ def assemble_spectral_population(population_path, paths):
     records = [_adapter_shard(path, population, planned) for path in paths]
     engines, runs, shards = zip(*records, strict=True)
     engine = engines[0]
-    if len(set(engines)) != 1:
+    if len({run["engine"] for run in runs}) != 1:
         raise ValueError("spectral population has mixed adapters")
     admit_populations(population, engine=engine)
     evidence = merge_population(population, shards)

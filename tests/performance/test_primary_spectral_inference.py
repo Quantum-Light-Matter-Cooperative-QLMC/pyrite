@@ -772,6 +772,12 @@ def test_assemble_spectral_adapter_records(tmp_path, arm, role, engine):
     else:
         assert result["evidence"] == expected
         assert result["peak_device_bytes"] == (2048 if engine == "pyrite-cuda" else 0)
+        record["engine"] = "pyrite-cpu" if engine == "pyrite-cuda" else "pyrite-cuda"
+        paths[-1].write_text(json.dumps(record))
+        mixed = subprocess.run(command, capture_output=True, text=True, check=False)
+        assert mixed.returncode == 2
+        assert "spectral population has mixed adapters" in mixed.stderr
+        record["engine"] = engine
     record["runtime_provenance"] = {"deployment": "new"}
     paths[-1].write_text(json.dumps(record))
     inconsistent = subprocess.run(command, capture_output=True, text=True, check=False)

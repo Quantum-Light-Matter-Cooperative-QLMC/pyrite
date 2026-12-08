@@ -298,6 +298,31 @@ def test_spectral_replay_command_preserves_paired_bins_and_legacy_capture(
         assert set(arrays.files) == {"primary_ids", "escape_photons", "escape_energy_eV"}
         np.testing.assert_array_equal(arrays["escape_photons"][:, 0], [0.5, 0.0, 0.5, 0.0, 0.5])
 
+    new_replay = tmp_path / "new-scorer.json"
+    argv[argv.index("--output") + 1] = str(new_replay)
+    monkeypatch.setitem(REPLAY["main"].__globals__, "source_fingerprint", lambda: "new-scorer")
+    monkeypatch.setattr(sys, "argv", argv)
+    with pytest.raises(ValueError, match="source differs"):
+        REPLAY["main"]()
+    monkeypatch.setattr(sys, "argv", argv + ["--held-track-reference", str(output)])
+    REPLAY["main"]()
+    parity = json.loads(new_replay.read_text())["held_track_parity"]
+    assert parity["exact"] and parity["scorer_source_sha256"] == "new-scorer"
+
+    failed = tmp_path / "mismatch.json"
+    argv[argv.index("--output") + 1] = str(failed)
+    monkeypatch.setattr(sys, "argv", argv + ["--held-track-reference", str(output)])
+
+    def changed_scorer(rows, **settings):
+        scores = scorer(rows, **settings)
+        scores["escape_energy_eV"] = scores["escape_energy_eV"] * 1.01
+        return scores
+
+    monkeypatch.setattr(detector_scoring, "replay_cone_spectrum", changed_scorer)
+    with pytest.raises(ValueError, match="archived spectral scores differ for escape_energy_eV"):
+        REPLAY["main"]()
+    assert not failed.exists()
+
 
 def test_source_4pi_replay_binds_workload_b_and_refuses_cone_options(tmp_path, monkeypatch, capsys):
     from pyrite import _backend
