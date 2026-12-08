@@ -62,6 +62,7 @@ from functools import cache
 import numpy as np
 
 from ...._backend import REAL, _to_cpu, xp
+from ._bin_routing import SPARSE_PAIR_THRESHOLD, adaptive_near_far
 from ._sine_integral import SI_RATIONAL_PREAMBLE
 
 #: Line quadratures ``mc_cxr_spectrum`` accepts. ``"node"`` is the default.
@@ -938,6 +939,14 @@ def _run_segmented_reduction(E_r, aw, w, edges, inv_width, *, out, exact_widths,
     if runs is None:
         runs = uniform_runs(host_edges)
     fourier = [(start, stop, axis) for start, stop, axis in runs if axis is not None]
+    if (
+        fourier
+        and _REDUCTION_OVERRIDE.get() is None
+        and adaptive_near_far(E_r, aw, host_edges, fourier, exact_widths)
+    ):
+        return run_bin_mean_reduction_kernel(
+            E_r, aw, w, edges, inv_width, out=out, exact_widths=exact_widths, method="pairs"
+        )
     if fourier:
         # One line transform serves every run (#1392).
         parts = cuda_fourier_runs_reduce(E_r, aw, w, [r[2] for r in fourier])
@@ -1085,7 +1094,11 @@ def run_bin_mean_reduction_kernel(
     # Keep cheap small flushes on all pairs. From 1e9 pairs the fused line-major
     # route beat the tree and all pairs on every measured flush (#1003, job 4059).
     # An infinite exact window has no far nodes, so it stays on all pairs.
-    if method == "auto" and exact_widths is not None and n_bins * n_cxr_rows >= 1_000_000_000:
+    if (
+        method == "auto"
+        and exact_widths is not None
+        and n_bins * n_cxr_rows >= SPARSE_PAIR_THRESHOLD
+    ):
         method = "sparse"
     if method in ("sparse", "tree") and exact_widths is not None:
         if method == "sparse":
