@@ -83,15 +83,69 @@ is superseded and none of its partial records are reused.
   140 registers and 32 local bytes per thread at 32 threads per block (25%
   theoretical occupancy), under the full-history schedule.
 
-The hard count changed in no pair in any CPU or CUDA policy comparison, so it
-stays `unresolved`; so do the CUDA binary outcomes and sparse photon-energy
-screens. [#978](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/978)
-owns their resolution. None of these is counted as passing. The CUDA
+The #788 screens left hard count, the CUDA binary outcomes, and sparse
+photon energy unresolved. Hard count changed in no pair. The CUDA
 intervals are per-comparison screening, not family-wise qualification. The
 timings are measured ratios on one GPU at matched histories, not
 equal-achieved-precision or Geant4 comparisons. Table upload is not timed
 separately; the KB-scale buffer is inside the per-call wall. No profiler was
 run.
+
+## Fresh discrete-outcome qualification
+
+[#978](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/978)
+froze the same eight held-out cases, three fresh seeds, and separate CPU FP64
+and CUDA mixed-precision ensembles. On each core, the default and refined
+tables were paired with exact quadrature using the same ordered
+`pyrite.counter-primary.v1` streams. The 96 comparisons cover hard-photon
+count and emitted hard-photon energy per primary on both cores, plus
+transmission and backscatter on CUDA.
+
+The exact binomial upper bound on the probability of discordance gives an
+upper bound on absolute mean bias when multiplied by the maximum possible
+change per primary. This maximum is one for the binary flags. For hard
+photons the count cap is the incident kinetic energy divided by the photon
+cutoff, rounded down with the numerical allowances specified in the
+protocol. The energy cap is the incident kinetic energy plus the energy
+ledger allowance. The qualifier intersects the discordance bound with a
+bounded empirical Bernstein interval. For the 1% relative endpoints it
+also bounds the exact-arm mean from the fresh positive-score fraction. A
+comparison passes only when its entire bias interval is within the margin
+computed from the lower mean bound. The tests share a 99% family confidence
+budget. The absolute limit for each CUDA fraction is 0.002.
+
+The run sizes were sufficient to certify the CUDA binary endpoints if there
+were no discordant histories. The count and energy caps allow rare large
+differences. At the prior thin-Si planning yield, the hard-count
+zero-discordance certificate alone would require about 930 million pairs.
+The record gives the attained bound and the corresponding zero-discordance
+sample requirement at each observed inner margin.
+
+CPU array 21929 and RTX 5080 array 21930 completed all fixed seed sets at
+source revision `b4a9a8ea3431`. SiO₂ used CUDA batches of at most 4096
+histories. The measured peak process RSS for its CUDA jobs was
+3.70 GiB. The first arrays, 21922 and 21923, were discarded after the
+harness passed the preparation policy twice. The compatibility fix left the
+frozen statistical protocol intact.
+
+| Outcome | Discordant pairs per comparison | Passed | Failed | Unresolved |
+| --- | ---: | ---: | ---: | ---: |
+| CPU hard-photon count | 0 | 0 | 0 | 16 |
+| CUDA hard-photon count | 0 | 0 | 0 | 16 |
+| CPU hard-photon energy | 21–893 | 0 | 0 | 16 |
+| CUDA hard-photon energy | 1–43 | 0 | 0 | 16 |
+| CUDA transmission | 0 | 16 | 0 | 0 |
+| CUDA backscatter | 0 | 16 | 0 | 0 |
+
+The widest CUDA binary interval had half-width 0.000164 in absolute
+fraction. For thin-Si CUDA hard count under the default table, the
+450,000 observed pairs gave a mean-bias bound of
+±0.00235 photons per primary against a pass margin of
+6.66e-07. At that margin the zero-discordance rule
+alone would require 1.59 billion pairs. The
+[check record](../check-records/equal-precision/moment-discrete-978.json)
+gives the bounds, margins, counts, and raw-score digests for every
+comparison. The interpolation claim remains `anchored`.
 
 ## Independent derivation
 
