@@ -268,6 +268,37 @@ def test_real_batch_loop_replay_and_retained_output_accounting(ledger, monkeypat
     ledger.close()
 
 
+def test_ferrite_owned_column_claims_follow_last_reader(ledger):
+    from pyrite.montecarlo.transport._ferrite_electron import _allocate_columns
+
+    token = ledger.reserve(4096, "owned columns")
+    with transport_reservation_scope(token):
+        first = _allocate_columns(2, False)
+        second = _allocate_columns(1, False)
+        assert all(column.flags.owndata for column in first + second)
+        first[5][:] = [0, 0]
+        second[5][:] = [1]
+        first_bytes = sum(column.nbytes for column in first)
+        second_bytes = sum(column.nbytes for column in second)
+        retained_input = first[0][:1]
+        joined = batching._join_owned_host_columns([first, second])
+        joined_bytes = first_bytes + second_bytes
+        np.testing.assert_array_equal(joined[5], [0, 0, 1])
+        assert ledger.snapshot().claimed_bytes == first_bytes + second_bytes + joined_bytes
+        retained_output = joined[5][1:]
+        del first, second, joined
+    assert ledger.snapshot().claimed_bytes == first_bytes + joined_bytes
+    with pytest.raises(ReservationInvariantError, match="live allocation"):
+        token.release()
+    del retained_input
+    assert ledger.snapshot().claimed_bytes == joined_bytes
+    np.testing.assert_array_equal(retained_output, [0, 1])
+    del retained_output
+    assert ledger.snapshot().claimed_bytes == 0
+    token.release()
+    ledger.close()
+
+
 @pytest.mark.parametrize("short_budget", [False, True])
 def test_native_launch_claim_is_launch_sized_and_retires_after_failure(ledger, short_budget):
     from pyrite._device_access import cpu_transport_worker_scope
