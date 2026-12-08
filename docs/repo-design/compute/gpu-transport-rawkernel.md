@@ -51,6 +51,14 @@ flat kernel at 32 threads per block and 25.0% for the grooved kernel. Register
 counts were 122 flat and 142 grooved in FP64, and 120 flat and 139 grooved in
 mixed precision.
 
+Nsight captures in Slurm job 21981 used the same candidate and mixed
+precision. Nsight Systems traced 12 transport launches per arm, totaling
+41.15 ms flat and 71.39 ms grooved with the warm-up included. Nsight Compute
+confirmed 120 and 139 registers. Its first three grids had 128, 106 and 73
+blocks. The measured active-warps percentages were 3.22%, 2.66% and 2.08%
+flat, and 3.16%, 2.64% and 2.08% grooved. These small grids explain why the
+achieved values are well below the theoretical occupancy.
+
 ## The ordering problem, and the RNG
 
 `_transport_core_ungrooved` is written lockstep over electrons — an outer step loop, an inner electron loop — for one reason: a single NumPy `Generator` serves every electron, so the draws must be consumed in a fixed interleaved order. That order is exactly what a GPU cannot reproduce. One thread per electron runs each electron to completion, so it consumes its stream contiguously.

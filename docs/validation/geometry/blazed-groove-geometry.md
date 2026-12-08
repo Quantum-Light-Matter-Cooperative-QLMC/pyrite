@@ -453,7 +453,8 @@ track. A tie between prism faces follows x, y, then z order.
 
 The fresh-context verdict was **rederived** for the CUDA scope. On the RTX
 5080, pinned Slurm job 21927 at `2d3ecb91826e` matched the CPU navigator
-across 9,756 queries, including negative periods and grazing rays. The CUDA
-regression also includes the analytic ray above. The integrated hardware
-anchors cover material and vacuum rows, termination, and continuation.
-Their final-revision results are pending.
+across 9,756 queries, including negative periods and grazing rays. Job
+21977 at `76e9aea6cfd6` passed the analytic ray, material and vacuum row
+parity, both surface-limit error paths, and continuation parity. Job 21982
+passed the resident-block check on the same kernel with the corrected
+fixture from `ef995d7275e7`. CI confirmation remains pending.

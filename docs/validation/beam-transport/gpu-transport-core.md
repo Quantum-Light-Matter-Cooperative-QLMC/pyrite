@@ -54,4 +54,7 @@ The paired eight-seed test screens for ensemble discrepancies in exit
 fractions, vacuum legs, path length, and path-weighted depth and energy.
 Schedule parity tests use permuted refills, vacuum capacity replay, and
 step-budget retry. The block test joins resident material rows and host
-vacuum rows. The final-revision hardware anchors are pending.
+vacuum rows. Job 21977 at `76e9aea6cfd6` passed the first-row, schedule
+and retry checks. Job 21982 used the same pinned kernel and corrected
+fixtures from `ef995d7275e7`. Both block checks and all six paired
+ensemble cases passed. CI confirmation remains pending.
