@@ -15,7 +15,7 @@
   "dataset/hopg/hopg_hbn_gaussian_200fs/parameter_sha256": "73b420b4432a541d450612b5329780cc7a1faf5e797ac3c9f19356448c01c303",
   "dataset/hopg/hopg_hbn_microtrain_200fs/parameter_sha256": "a3d3076aa4b18c1e5b9cc0389ec7b0a085e134bf06455672472de841c33c9c90",
   "dataset/hopg/legacy-sweep-detector/parameter_sha256": "ad8159210c438db5c9ebe6f9761b73b2824127577271a2b1272f72f595fe10d6",
-  "dataset/hopg/promising_low_ne/parameter_sha256": "f17f2300a413c940237cad486e50c9a342158229b376eb7dff9a224d75ab7eb0",
+  "dataset/hopg/promising_low_ne/parameter_sha256": "70d2e061dd6415a23b751a5274704d8dc84cca966859a648f4b1a61a0e039843",
   "dataset/hopg/standard/parameter_sha256": "0804c935617420aa5b199a5de7beb708cd1e2ae706c36f0a96dbb7170d076f36",
   "dataset/silicon/channeling_demo/parameter_sha256": "8a30292af1b5b319da65ad85f4f2bc955e84fc6b84f3a386b71b07d2c64d1c8e",
   "stem/hopg/standard": "hopg@full-0804c9356174",

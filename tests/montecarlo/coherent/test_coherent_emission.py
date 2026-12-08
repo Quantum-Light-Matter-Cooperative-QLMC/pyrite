@@ -1,5 +1,7 @@
 """Numerical limiting-case gates for opt-in coherent segment summation."""
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
@@ -11,6 +13,7 @@ from pyrite.materials.crystal import (
     reciprocal_g_vector,
 )
 from pyrite.montecarlo import mc_cxr_spectrum
+from pyrite.montecarlo.spectrum.cxr import _policy
 from pyrite.montecarlo.transport import C_ANG_PER_FS
 from tests.helpers import scaled_rtol
 
@@ -30,6 +33,32 @@ RTOL = max(1e-12, 100.0 * float(np.finfo(REAL).eps))
 # retaining a peak-scaled absolute floor for bins near an exact zero.
 BATCH_RTOL = max(1e-10, 500.0 * float(np.finfo(REAL).eps))
 ATOL = 1e-8
+
+
+@pytest.mark.parametrize(
+    ("backend", "cdtype", "override", "expected"),
+    [
+        ("cuda", np.complex128, None, True),
+        ("cuda", np.complex128, "0", False),
+        ("cuda", np.complex128, "1", True),
+        ("cuda", np.complex64, None, False),
+        ("rocm", np.complex128, None, False),
+        ("numpy", np.complex128, "1", False),
+    ],
+)
+def test_coherent_fp64_field_dispatch(monkeypatch, backend, cdtype, override, expected):
+    if override is None:
+        monkeypatch.delenv(_policy.FUSED_COHERENT_FP64_ENV, raising=False)
+    else:
+        monkeypatch.setenv(_policy.FUSED_COHERENT_FP64_ENV, override)
+    xp = np
+    if backend != "numpy":
+        xp = SimpleNamespace(
+            __name__="cupy",
+            complex128=np.complex128,
+            cuda=SimpleNamespace(runtime=SimpleNamespace(is_hip=backend == "rocm")),
+        )
+    assert _policy._fused_coherent_fp64_enabled(xp, cdtype) is expected
 
 
 def _blend_rtol(sensitivity):

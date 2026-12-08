@@ -76,9 +76,9 @@ from ._temporal import segment_arrival_times
 _LINE_ESCAPE_GENERATION = "segment-mean-v9-edge-geometric-tables"
 _LINE_SUM_VERSION = 3
 CXR_ESCAPE_MODEL = f"{_LINE_ESCAPE_GENERATION}/fp64-spectrum-sum-v{_LINE_SUM_VERSION}"
-# Coherent identities are one sum version ahead: cache-sized CPU coherent chunks
-# regroup FP64 sums (#1425). Derived, so a bump above moves coherent keys too.
-COHERENT_CXR_ESCAPE_MODEL = f"{_LINE_ESCAPE_GENERATION}/fp64-spectrum-sum-v{_LINE_SUM_VERSION + 1}"
+# Coherent-only regroupings: cache-sized CPU chunks (#1425) and the default
+# NVIDIA FP64 flat-field fusion (#1864). A shared version bump moves both keys.
+COHERENT_CXR_ESCAPE_MODEL = f"{_LINE_ESCAPE_GENERATION}/fp64-spectrum-sum-v{_LINE_SUM_VERSION + 2}"
 
 
 #: Size of the most recent line setups' tabulation, for performance telemetry.
