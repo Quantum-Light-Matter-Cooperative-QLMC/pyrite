@@ -209,6 +209,35 @@ and 12.64 ms. In the same diagnostic, pool growth was 307, 277, and
 307 MiB. Peak process RSS was 1.34 GiB, and one-second GPU samples reached
 400 MiB and 97% utilization across setup and all arms.
 
+### RTX 5080 results
+
+Job **21889** used `683c67a81666`, CuPy 14.2.0, CUDA runtime 13.4,
+driver 610.47, two CPUs, and the balanced resource policy. It replayed
+11,023 fixed transport segments and the flat reducer scored 478 pieces
+per grid. Times are synchronized milliseconds, median [min, max] over
+18 samples. Wins count paired comparisons against expressions and then
+formation-only fusion.
+
+| Nodes | Boundary | Expressions | Formation only | Fused fields | Fused wins |
+| ---: | --- | ---: | ---: | ---: | --- |
+| 512 | resident | 12.092 [11.672, 21.455] | 11.593 [11.176, 14.684] | 11.331 [11.018, 15.624] | 15 / 14 |
+| 512 | host | 12.232 [12.004, 15.016] | 11.967 [11.627, 13.845] | 11.660 [11.439, 14.226] | 15 / 13 |
+| 4096 | resident | 13.324 [12.989, 16.327] | 12.750 [12.528, 15.541] | 12.682 [12.351, 14.035] | 17 / 14 |
+| 4096 | host | 13.538 [13.344, 16.369] | 13.108 [12.875, 15.708] | 12.864 [12.648, 14.461] | 17 / 15 |
+
+At 4,096 resident nodes, field fusion saved 0.642 ms (4.8%) against
+expressions and 0.068 ms (0.5%) against formation-only fusion. In the
+separate allocator-reset run the flat-field intervals were 5.87, 2.95,
+and 0.66 ms. Pool growth on that run was 307, 247, and 307 MiB. The fused
+full spectrum passed the `1e-9` peak-normalized gate with a maximum
+error of `4.44e-16`. Peak process RSS was 1.68 GiB and one-second GPU
+samples reached 672 MiB and 29% utilization across the job.
+
+Keep field fusion in the pilot. The additional resident saving over
+formation-only fusion on the RTX 5080 was 0.068 ms on this replay,
+and complete-scorer allocator reservation matched expressions. The T400
+gain documents the benefit for this workload on a slower GPU.
+
 ## Direct Fourier phase recurrence
 
 The Fourier probe reuses the production rectangle tiling. Each candidate
@@ -259,3 +288,40 @@ The T400 exhausted its 2 GiB device memory during production NUFFT
 gather setup for the 82° capture. The completed smoke workloads showed
 no recurrence speedup at their paired medians. The RTX 5080 run uses
 ten million synthetic sources and both production captures.
+
+### RTX 5080 results
+
+Job **21893** used `78ab31f76499`, CuPy 14.2.0, CUDA runtime 13.4,
+and driver 610.47. The synthetic direct launches used ten million sources
+and 2,442 tiles each. Times are milliseconds, median [min, max] over
+12 samples.
+
+| Workload | Direct FP64 | Recurrence FP64 | Direct FP32 | Recurrence FP32 |
+| --- | ---: | ---: | ---: | ---: |
+| 13 modes, kernel | 22.137 [22.131, 22.199] | 61.180 [61.169, 61.191] | 9.490 [9.478, 9.684] | 32.814 [32.803, 32.826] |
+| 125 modes, kernel | 87.912 [87.905, 87.926] | 61.518 [61.500, 61.544] | 34.399 [34.391, 34.409] | 32.995 [32.983, 33.011] |
+| Synthetic weak line, wall | 2.643 [2.430, 2.921] | 2.729 [2.497, 5.870] | 2.751 [2.487, 3.249] | 2.809 [2.498, 3.205] |
+| MoS₂ 65°, wall | 55.325 [54.894, 56.955] | 54.694 [53.717, 56.775] | 43.724 [43.386, 47.343] | 46.323 [45.663, 61.167] |
+| MoS₂ 82°, wall | 80.325 [79.892, 85.281] | 79.949 [78.854, 107.386] | 65.127 [64.288, 66.891] | 68.620 [67.673, 80.036] |
+
+The 65° capture used the same saved rows as the T400 run. The 82° capture
+used 567,743 lines, 265,188 nodes, and 295,746 direct tiles. Its SHA-256
+was `c8d8fad33ac815d091589b049da9344eddaf1106019a96bdb19c0cf1acde8f6d`.
+The recurrence used 78 FP64 and 71 FP32 registers per thread, up from
+46 and 45 in the direct kernels. Peak process RSS was 1.15 GiB. One-second
+GPU samples reached 2,886 MiB and 100% utilization.
+
+FP64 recurrence saved 30.0% on the 125-mode synthetic workload and
+took 2.76× as long on 13 modes. Production FP32 recurrence saved 4.1%
+on 125 modes but increased complete reduction wall time by 5.9% and 5.4%
+on the 65° and 82° captures. The FP32 recurrence had a maximum direct
+coefficient error of `2.24e-8` relative to the sum of source magnitudes.
+On the synthetic weak line its local peak-normalized shape error was
+`1.55e-8` and its local relative yield error was `1.49e-8`. The
+largest relative integrated-yield error over the two production captures
+was `2.98e-14`. The cancellation fixture repeated the T400 absolute
+errors of `7.28e-12` in FP64 and `8.77e-8` in FP32 recurrence.
+
+Retain direct evaluation for production FP32. The dense FP64 result
+supports considering a recurrence only for a separately qualified
+dense FP64 workload.
