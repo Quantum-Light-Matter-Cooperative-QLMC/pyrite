@@ -254,9 +254,9 @@ def _adapter_shard(path, population, planned):
         )
         expected = (population["scene"], shard["start"], shard["count"], geant4_seed(*key))
         engine = "geant4"
-    elif (
-        run["schema"] == "pyrite.geant4-performance.forward-sample.v1"
-        and run["engine"] == "pyrite-cuda"
+    elif run["schema"] == "pyrite.geant4-performance.forward-sample.v1" and run["engine"] in (
+        "pyrite-cpu",
+        "pyrite-cuda",
     ):
         actual = (run["forward_request"]["request_sha256"], run["histories"], run["seed"])
         expected = (population["scene"], shard["count"], pyrite_seed(*key))
@@ -289,7 +289,13 @@ def _warm_shard(run, engine):
         ]
         identity.extend(run.get(key) for key in ("block", "block_rows", "tables", "environment"))
         host_kib = run["peak_rss_kib"]
-        device = _integer(run["vram_telemetry"]["peak_device_used_bytes"], "CUDA peak bytes")
+        device = 0
+        if run["engine"] == "pyrite-cuda":
+            device = _integer(run["vram_telemetry"]["peak_device_used_bytes"], "CUDA peak bytes")
+    # Preserve the digest for archived runs. New pinned runs can additionally
+    # identify the staged deployment and the measured resource layout.
+    if "runtime_provenance" in run:
+        identity.append(run["runtime_provenance"])
     return (
         elapsed,
         _integer(host_kib, "peak RSS KiB") * 1024,

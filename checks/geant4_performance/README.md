@@ -1153,6 +1153,164 @@ permission and measured memory/runtime determine which calibration jobs
 are eligible. The new 100 keV/1 MeV/5 MeV requests depend on the accepted
 spectral paths in #1660, #1662 and #1663.
 
+## Perlmutter forward benchmark handoff (#1661, #1665, #1666)
+
+Start with the [W 300 keV D/SS 2BS request](forward-spectral-w300-d-ss-2bs.json).
+It fixes a 30° cone, 10 keV score floor, 256 master bins, and W thickness of
+0.10 CSDA ranges. Run the first pair on this contract before expanding to
+other anchors. Use the same request digest for both engines.
+
+1. In [Iris](https://iris.nersc.gov/), verify the project's CPU and GPU
+   balances, charging accounts, and expiration. Check scratch quota and
+   identify the durable project archive. Perlmutter's GPU nodes have A100s
+   with 40 or 80 GB HBM. Choose one class for the first comparison. The
+   site bills in CPU and GPU node-hours. Record the site's charges separately
+   from `sacct` elapsed, allocated CPUs/GPUs, and the measured request.
+   See [NERSC's scheduler and charge policy](https://docs.nersc.gov/jobs/policy/)
+   and [GPU constraints and binding](https://docs.nersc.gov/systems/perlmutter/running-jobs/).
+2. Stage a clean `pyrite remote sync --pin` deployment and apply the printed
+   exports. Follow [offline staging](#stage-outside-the-allocation) for
+   `runtime-cpu`, `runtime-nvidia` and Geant4 11.4.2 Release+MT. Check
+   the installed driver against the locked CUDA runtime. Run and verify the
+   [first legacy shard](#review-submit-and-archive) for Geant4, PyRITE CPU
+   and the selected GPU class. The Geant4 smoke must report
+   `AngularGen2BS`. Use these receipts to choose application and Slurm
+   limits. The workflow supports one-thread PyRITE CPU C/D requests through
+   portable FP64 scoring as well as the one-device CUDA route.
+3. Freeze populations on the login host using the staged CPU interpreter.
+   The example below creates one bounded **warm workflow check** per engine.
+   Use it to verify binding, runtime, checksums and archive layout. Use fresh
+   disjoint populations for the independent variance and timing ladders.
+
+```bash
+# Run from the pinned deployment in Bash. Choose a fresh namespace and directory.
+bench=checks/geant4_performance
+request="$PWD/$bench/forward-spectral-w300-d-ss-2bs.json"
+run_root=$(mktemp -d "${SCRATCH:?}/forward-w300.XXXXXX")
+"$PYRITE_PILOT_PYTHON" - "$request" "$run_root" <<'PY'
+import json
+import sys
+from pathlib import Path
+from pyrite.perf._spectral_primary import admit_populations, freeze_population
+
+request_path, root = map(Path, sys.argv[1:])
+request = json.loads(request_path.read_text())
+populations = []
+for variant, engine, n in (
+    ("geant4", "geant4", 1000),
+    ("pyrite-cpu", "pyrite", 2),
+    ("pyrite-cuda", "pyrite", 8),
+):
+    pop = freeze_population(
+        scene=request["request_sha256"],
+        arm=engine,
+        role="profiling",
+        namespace=f"perlmutter/w300/workflow/{root.name}/{variant}",
+        edges_keV=request["fine_edges_keV"],
+        exact=["escape_yield", "escape_energy"],
+        fine=["escape_count", "escape_energy_keV"],
+        projections={
+            "escape_yield": dict(fine="escape_count", bins=[0, 256]),
+            "escape_energy": dict(fine="escape_energy_keV", bins=[0, 256]),
+        },
+        shards=[dict(id="check", batch="check", stream="check", start=0, count=n)],
+    )
+    populations.append(pop)
+    (root / f"{variant}.json").write_text(json.dumps(pop, indent=2) + "\n")
+admit_populations(*populations)
+PY
+```
+
+The [W D pilot rule](forward-spectral-w300-d-pilot-rule.json) pins the
+quadrature and tiles used in the #1665 saturation ladder. It is bound to
+this request digest and records the source replay checksum.
+[Requalify the rule](#forward-source-and-escape-replay-1664) on the selected
+runtime before using it for confirmation. Reuse the capture for scorer parity.
+
+After setting the account variables and staging paths, preview the commands
+with `sbatch --test-only` in place of `sbatch`. The wrapper runs the deployment
+preflight, uses the staged interpreter directly, and preserves each attempt
+under its own output directory. The examples allocate one CPU task, use a
+short debug QOS allocation, and request a single 40 GB A100 for the CUDA task.
+Verify routing with the collaborator's account before executing.
+
+```bash
+scene=spectral-v1-tungsten-300kev-tr0.1-0deg
+script="$bench/spectral-campaign.sbatch"
+rule="$PWD/$bench/forward-spectral-w300-d-pilot-rule.json"
+cpu=(--account="${cpu_account:?}" --constraint=cpu --qos=debug
+     --nodes=1 --ntasks=1 --cpus-per-task=1 --mem=4G --time=00:10:00)
+gpu=(--account="${gpu_account:?}" '--constraint=gpu&hbm40g' --qos=debug
+     --nodes=1 --ntasks=1 --cpus-per-task=2 --gpus-per-task=1 --mem=8G --time=00:10:00)
+
+# In the shell with the staged runtime-cpu exports. The Geant4 digest
+# is the reviewed SHA-256 of the staged Geant4 runtime's SHA256SUMS file.
+export PYRITE_SPECTRAL_RUNTIME_RECEIPT="${cpu_receipt:?}"
+export PYRITE_SPECTRAL_GEANT4="${g4_runtime:?}" PYRITE_SPECTRAL_GEANT4_SHA256="${g4_sha256:?}"
+sbatch "${cpu[@]}" --output="$run_root/geant4-%j.log" "$script" \
+    "$run_root/geant4-check" geant4 "$scene" --workload D --arm ss \
+    --half-angle 30 --width 10 --floor 10 --warmup 64 --purpose profiling \
+    --population "$run_root/geant4.json" --population-shard check
+sbatch "${cpu[@]}" --output="$run_root/pyrite-cpu-%j.log" "$script" \
+    "$run_root/pyrite-cpu-check" pyrite-cpu "$scene" \
+    --forward-request "$request" --forward-rule "${rule:?}" --warmup-histories 1 \
+    --purpose profiling --population "$run_root/pyrite-cpu.json" --population-shard check
+
+# Switch PYRITE_PILOT_ENV and PYRITE_PILOT_PYTHON to the staged runtime-nvidia profile.
+export PYRITE_SPECTRAL_RUNTIME_RECEIPT="${cuda_receipt:?}" PYRITE_SPECTRAL_GPU_CLASS=a100-40
+sbatch "${gpu[@]}" --output="$run_root/pyrite-cuda-%j.log" "$script" \
+    "$run_root/pyrite-cuda-check" pyrite-cuda "$scene" \
+    --forward-request "$request" --forward-rule "${rule:?}" --warmup-histories 1 \
+    --purpose profiling --population "$run_root/pyrite-cuda.json" --population-shard check
+```
+
+Inspect the actual CPU affinity and visible GPU/HBM against the allocation.
+Verify each attempt with `sha256sum -c SHA256SUMS` from inside its directory
+and [assemble the frozen population](#forward-spectral-inference-1665).
+On a recoverable failure, use a new attempt directory with the original
+population and shard ID. Use one verified attempt per shard in assembly.
+Keep the exact request, rule, population JSON, completed job IDs, receipts,
+application and Slurm logs, and `sacct` output in the archive. Record the
+actual core/SMT layout and GPU class with the timing specification. Archive
+failed attempts as well. For simultaneous shards, retain elapsed group time
+and allocation use in addition to the sum of the warm request intervals.
+
+Before planning confirmation, calibrate Geant4 MT versus independent shards
+on the site's CPU cores, and PyRITE block, row tile and pool sizes on the
+selected A100. Use separate plans for Geant4 versus PyRITE CPU and Geant4
+versus PyRITE CUDA. Keep equal-core and tuned-throughput results explicit.
+The warm interval includes transport, scoring and in-memory reduction.
+Keep startup, serialization, queue time and charged use alongside it.
+Size fixed-N, fixed-budget and equal-precision scenarios from independent
+variance and saturated timing populations. The #1665 QLMC forecast
+(job 21840) projects about 1.572 billion Geant4 and 5,213 PyRITE primaries
+per repeat for W 300 keV D/SS. Three repeats project to 38.97 and 25.38 warm
+hours respectively, before overhead, on the archived hardware and software.
+The 256-bin spectrum target binds both arms. Keep the 40-hour warm planning
+ceiling per arm and the uncapped total-primary policy. Confirm execution
+capacity per shard separately. Perlmutter needs its own measured warm rates,
+memory limits and charge forecast.
+
+Re-run current-main FP64 D on the archived tracks and check per-primary
+counts, photon energy, zero support and variance before reusing pilot
+variance. [PR #1874](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/pull/1874)
+changed both DDCS interpolation and survival in electron-relative CUDA D.
+The W RTX 5080 replay passed exact parity and improved replay wall time
+in #1664 job 21903. Re-measure the **complete** warm request, saturation and
+memory on A100, including fresh PyRITE transport. Keep the selected A100,
+driver, lock and scorer rule fixed for confirmation. The CXR defaults are
+outside this benchmark's enabled scorers. Exact-GPU cone splitting is an
+opt-in estimator and needs its own weighted-primary parity and precision
+qualification before comparison. Keep the initial SS/SS pair unsplit.
+
+Release confirmation after the owner reviews projected charged CPU and GPU
+usage, concurrency and archive size, and freezes physical margins and
+independent confirmation streams. For D, a speed ratio requires both
+held-out precision and spectral equivalence. Report unsuccessful cells
+with their disposition. Expand the scene set only after the first anchor
+has a defensible outcome, including an unresolved or over-budget outcome
+where applicable.
+
 ## Forward spectral inference (#1665)
 
 The sampling unit is an incident primary. Each adapter accumulates its

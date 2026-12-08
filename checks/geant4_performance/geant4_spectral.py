@@ -37,6 +37,7 @@ from typing import Any
 import geant4_bench
 import numpy as np
 import spectral_tally
+from benchmark_pilot import spectral_runtime_provenance
 
 HERE = Path(__file__).parent
 MANIFEST = HERE / "forward-spectral-2bs.json"
@@ -292,6 +293,7 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
     from pyrite.perf.benchmark_matrix import load_spectral_manifest
     from pyrite.perf.comparison import resolve_spectral_request
 
+    provenance = spectral_runtime_provenance()
     population = frozen_shard(args)
     if args.histories is None or args.seed is None:
         raise ValueError("--histories and --seed are required without --population")
@@ -420,6 +422,8 @@ def run(args: argparse.Namespace) -> dict[str, Any]:
         raw_log_sha256=hashlib.sha256((work / "raw.log").read_bytes()).hexdigest(),
         observables=_observables(tally),
     )
+    if provenance is not None:
+        record["runtime_provenance"] = provenance
     if population is not None:
         evidence = spectral_tally.primary_shard(
             tally, population, args.population_shard, seed=args.seed
