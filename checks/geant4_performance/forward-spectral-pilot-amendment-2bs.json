@@ -1,0 +1,287 @@
+{
+  "schema": "pyrite.forward-spectral.pilot-amendment.v1",
+  "contract_sha256": "9f48d85f4e6be742eec885925c068cfd066aff3f6535090b214797d423fdbdd2",
+  "status": "provisional",
+  "submission_ready": false,
+  "scope": "Geant4-only 2BS pilot evidence for the W 300 keV D/SS request. Qualification of other settings and the paired forecast remain open.",
+  "inference_handoff": {
+    "issue": 1665,
+    "status": "frozen-for-pilot-and-profiling",
+    "request_file": "forward-spectral-w300-d-ss-2bs.json",
+    "request_sha256": "186be2c766cd976368ab162ddd004d893ea3e4d289f048eca4fb29d6ba5142cb",
+    "evidence": "qlmc-21722-21723",
+    "confirmation_ready": false
+  },
+  "suitability": {
+    "min_discrete_accepted_yield_per_primary": 0.001,
+    "preferred_discrete_accepted_yield_per_primary": 0.01,
+    "min_expected_discrete_nonzero_primaries_per_core_bin_at_forecast_n": 100,
+    "core_coverage_of_both_yield_and_energy": 0.95,
+    "max_vov_where_estimable": 0.05,
+    "min_independent_batches": 3,
+    "wall_budget_s_by_integrated_relative_se": {
+      "0.05": 900,
+      "0.02": 3600
+    },
+    "forecast": "Use pilot primary variance and independent batch stability to forecast fixed N for each arm, then apply its own absolute wall, memory and charged cost forecast. No relative speed ranking enters suitability.",
+    "amendments": "Retain every original candidate ID with a disposition and reason; include base contract digest, evidence digests, and any proposed replacements as additional IDs. Freeze before confirmation."
+  },
+  "evidence": {
+    "qlmc-21722-21723": {
+      "case": "spectral-v1-tungsten-300kev-tr0.1-0deg",
+      "workload": "D",
+      "arm": "ss",
+      "scope": "Single-arm 2BS precision forecast on the declared 256-bin endpoint",
+      "request_sha256": "186be2c766cd976368ab162ddd004d893ea3e4d289f048eca4fb29d6ba5142cb",
+      "request_file_sha256": "63b78cc160eacb85030774dc7fae3fb446b2aa6616566418ce6d5bacc3b55ba1",
+      "deployment": "eb16671a40f933c3eb2d624fe44847353824b67d",
+      "runtime": {
+        "version": "11.4.2",
+        "build_type": "Release",
+        "multithreaded": true,
+        "source_sha256": "916214d9d3adc1e9078ed34aafcc94555502cf541b183eb65dcc4cf448aca6e8",
+        "cmake_sha256": "6f948d4c9fdbe90b43c9b422feb7bb574e50601fcb4568720968524162cba54a",
+        "binary_sha256": "9a0fde1ab98c852169cad3ce533fca8a275c2fa2e2e0e525ab10815e36575f92",
+        "geant4_brem_angular": "2bs",
+        "audited_generator": "AngularGen2BS",
+        "inventory_sha256": "c5934f3b41b4026f0142b65200243822c65e557f713a963b3b40b30821bffedb",
+        "lock_sha256": "6e523a32226a2c2065ef8f9ecea188fa8fb9b4292c7d23278bd12ed6c34757da"
+      },
+      "pilot": {
+        "archive": "QLMC ~/runs/1665/21722/",
+        "inventory_sha256": "02df81a57fb62b4c6de8b2965a26aa1f8a4668ac38d72e84eb7e3e0fb0a1cef0",
+        "assembled_sha256": "5e8c6f0520e82bed879f97aebb0d7f2c6201fd2e04d187b45076b416a1e565f7",
+        "primaries": 1280000,
+        "shards": 16,
+        "detected_photons": 3085
+      },
+      "profiling": {
+        "archive": "QLMC ~/runs/1665/21723/",
+        "inventory_sha256": "7b26c98f4e35b23b330513f0f95043689b03411c5f81aea6205acbca58c1700b",
+        "scheduler_cpu_slots": 28,
+        "warm_requests": [
+          {
+            "n": 20000,
+            "elapsed_s": 0.585696,
+            "peak_rss_bytes": 169164800
+          },
+          {
+            "n": 80000,
+            "elapsed_s": 2.350969,
+            "peak_rss_bytes": 168812544
+          },
+          {
+            "n": 80000,
+            "elapsed_s": 2.360251,
+            "peak_rss_bytes": 169086976
+          },
+          {
+            "n": 320000,
+            "elapsed_s": 9.428668,
+            "peak_rss_bytes": 168980480
+          },
+          {
+            "n": 320000,
+            "elapsed_s": 9.408098,
+            "peak_rss_bytes": 168902656
+          },
+          {
+            "n": 1000000,
+            "elapsed_s": 29.561898,
+            "peak_rss_bytes": 168935424
+          },
+          {
+            "n": 1000000,
+            "elapsed_s": 29.752593,
+            "peak_rss_bytes": 169189376
+          }
+        ],
+        "timing_status": "unqualified",
+        "max_observed_shard_n": 1000000
+      },
+      "forecast": {
+        "sha256": "1c82572816a604786c6004346b7477dd9e66014eaefba73c63060f223ba35141",
+        "targets": {
+          "integrated": 0.02,
+          "spectrum": 0.02,
+          "core": 0.05
+        },
+        "fine_bins": 256,
+        "core_groups": 22,
+        "repeats": 3,
+        "batches_per_repeat": 8,
+        "binding_metric": "spectrum",
+        "required_n": 1562503711,
+        "batch_rounded_n": 1562503712,
+        "n_ceiling_per_repeat": 1500000000,
+        "projected_warm_hours": 38.7404,
+        "warm_hours_ceiling": 40
+      }
+    }
+  },
+  "candidates": [
+    {
+      "id": "spectral-v1-silicon-30kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-silicon-30kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-silicon-50kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-silicon-50kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-silicon-100kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-silicon-100kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-silicon-300kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-silicon-300kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-silicon-1000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-silicon-1000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-silicon-3000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-silicon-3000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-silicon-5000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-silicon-5000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-silicon-10000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-silicon-10000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-tungsten-30kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-tungsten-30kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-tungsten-50kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-tungsten-50kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-tungsten-100kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-tungsten-100kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-tungsten-300kev-tr0.1-0deg",
+      "disposition": "over-budget",
+      "reason": "For D/SS at 30 degrees, 10 mm and a 10 keV floor, the Geant4 256-bin variance forecast exceeds the 1.5 billion primary cap per repeat. This decision applies to the named request.",
+      "evidence_sha256": [
+        "a909ac44a7bc2fb26ef4706317d2d51eca75654e32b536b353e2c629477f67c0"
+      ]
+    },
+    {
+      "id": "spectral-v1-tungsten-300kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-tungsten-1000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-tungsten-1000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-tungsten-3000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-tungsten-3000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-tungsten-5000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-tungsten-5000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-tungsten-10000kev-tr0.1-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    },
+    {
+      "id": "spectral-v1-tungsten-10000kev-tr0.3-0deg",
+      "disposition": "unresolved",
+      "reason": "No disposition from the 2BS W 300 keV D/SS variance and throughput pilot applies to this candidate."
+    }
+  ]
+}

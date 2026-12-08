@@ -135,10 +135,12 @@ def test_pilot_amendment_preserves_candidate_ids(contract):
         validate_spectral_amendment(contract, amendment)
 
 
-def test_recorded_pilot_amendment_pins_evidence_to_frozen_candidates(contract):
-    amendment = json.loads(
-        (MANIFEST.parent / "forward-spectral-pilot-amendment-v1.json").read_text()
-    )
+@pytest.mark.parametrize("version", ["v1", "2bs"])
+def test_recorded_pilot_amendment_pins_evidence_to_frozen_candidates(version):
+    design = MANIFEST if version == "v1" else MANIFEST.with_name("forward-spectral-2bs.json")
+    contract = load_spectral_manifest(design)
+    amendment_path = MANIFEST.with_name(f"forward-spectral-pilot-amendment-{version}.json")
+    amendment = json.loads(amendment_path.read_text())
     validate_spectral_amendment(contract, amendment)
     assert amendment["suitability"] == contract["pilot"]["suitability"]
     assert amendment["status"] == "provisional"
