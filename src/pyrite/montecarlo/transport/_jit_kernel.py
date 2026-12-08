@@ -245,7 +245,6 @@ def _transport_kernel(
     running = True
     while running and step < max_steps:
         step += I32_ONE
-
         if n_layers == I32_ONE:
             layer_index = I32_ZERO
         else:
@@ -261,7 +260,9 @@ def _transport_kernel(
         total_rate = F64_ZERO
         element_index = I32_ZERO
         log_E_eV = xp.log(table_real(energy_keV * np.float64(1e3)))
-        sr_factor = _sr_energy_factor(energy_keV) if elastic_model_code == I32_ZERO else F64_ZERO
+        sr_factor = F64_ZERO
+        if elastic_model_code == I32_ZERO:
+            sr_factor = _sr_energy_factor(energy_keV)
         while element_index < n_elements:
             if elastic_model_code == I32_TWO:
                 el_row = el_start[element_row_offset + element_index]
@@ -292,7 +293,6 @@ def _transport_kernel(
                     L_sr_joy_numer[element_row_offset + element_index],
                 )  # fmt: skip
             element_index += I32_ONE
-
         mean_free_path_ang = np.float64(1e8) / total_rate
         if elastic_optical_depth < F64_ZERO:
             elastic_optical_depth = -xp.log(
