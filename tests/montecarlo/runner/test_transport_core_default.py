@@ -164,6 +164,19 @@ def test_a_grooved_case_uses_the_device_core(cuda):
     assert runner._case_transport_core(_case(groove_spacing_ang=1.0e4)) == "cuda"
 
 
+def test_coupled_grooved_case_keeps_the_cpu_route(cuda, monkeypatch):
+    cuda(True)
+    case = _case(groove_spacing_ang=1.0e4, radiative_model="bremslib-soft-hard")
+    assert runner._case_transport_core(case) == "lockstep"
+    assert runner._case_transport_core(case, "per-electron") == "per-electron"
+    assert not runner._cuda_transport_run([case])
+    with pytest.raises(ValueError, match="grooved coupled BremsLib transport requires a CPU core"):
+        runner._case_transport_core(case, "cuda")
+    monkeypatch.setenv("PYRITE_MC_TRANSPORT_CORE", "cuda")
+    with pytest.raises(ValueError, match="grooved coupled BremsLib transport requires a CPU core"):
+        runner._case_transport_core(case)
+
+
 def test_a_case_honors_an_explicit_request(cuda):
     cuda(True)
     assert runner._case_transport_core(_case(), "lockstep") == "lockstep"

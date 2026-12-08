@@ -357,14 +357,14 @@ def _cuda_transport_available():
     return True
 
 
-def resolve_transport_core(requested, Ne, groove=None):
+def resolve_transport_core(requested, Ne, groove=None, *, coupled_radiative=False):
     """Resolve ``transport_core`` for a run of ``Ne`` electrons.
 
     ``"auto"`` is the default and the only value that resolves: it takes the CUDA
     core when this process has a CUDA device and
     ``Ne > CUDA_TRANSPORT_MIN_ELECTRONS``; otherwise the lockstep CPU core. Every
-    explicit value is returned unchanged so a caller that names a core still gets
-    that core or an error, never a silent substitution.
+    explicit value selects that core or raises. Coupled BremsLib with grooves
+    uses the CPU cores.
 
     ``PYRITE_MC_TRANSPORT_CORE`` overrides the *requested* value for the whole
     process, which is how a run pins the historical CPU core (``=lockstep``)
@@ -376,18 +376,18 @@ def resolve_transport_core(requested, Ne, groove=None):
 
     from ..realization import effective_core_pin, required_core
 
-    required = required_core(requested)
-    if required is not None:
-        return required
-    pinned = effective_core_pin()
-    if pinned:
-        if pinned not in TRANSPORT_CORES:
-            raise ValueError(
-                f"PYRITE_MC_TRANSPORT_CORE must be one of {', '.join(TRANSPORT_CORES)}; got {pinned!r}"
-            )
-        requested = pinned
+    pinned = required_core(requested) or effective_core_pin()
+    if pinned and pinned not in TRANSPORT_CORES:
+        raise ValueError(
+            f"PYRITE_MC_TRANSPORT_CORE must be one of {', '.join(TRANSPORT_CORES)}; got {pinned!r}"
+        )
+    requested = pinned or requested
     if requested not in TRANSPORT_CORES:
         raise ValueError(f"transport_core must be one of {', '.join(TRANSPORT_CORES)}")
+    if groove is not None and coupled_radiative:
+        if requested == "cuda":
+            raise ValueError("grooved coupled BremsLib transport requires a CPU core")
+        return "lockstep" if requested == "auto" else requested
     if requested != "auto":
         return requested
     if int(Ne) <= CUDA_TRANSPORT_MIN_ELECTRONS:

@@ -347,7 +347,7 @@ def _validated_controls(p, launch, electron_start):
     if radiative_mode and radiative_cutoff_eV is None:
         radiative_cutoff_eV = DEFAULT_RADIATIVE_CUTOFF_EV
 
-    transport_core = _checked_core(p, launch, electron_start)
+    transport_core = _checked_core(p, launch, electron_start, radiative_mode)
     max_dE_frac = float(p.max_dE_frac)
     if max_dE_frac < 0.0:
         raise ValueError("max_dE_frac must be non-negative")
@@ -388,19 +388,21 @@ def _refuse_ineligible_mixed(p, transport_core):
         raise ValueError(MIXED_URBAN_REFUSAL)
 
 
-def _resolved_core(p):
+def _resolved_core(p, radiative_mode):
     """``transport_core`` for this pass; mixed elastic has no lockstep specialization."""
-    resolved = resolve_transport_core(p.transport_core, p.Ne)
+    resolved = resolve_transport_core(
+        p.transport_core, p.Ne, p.groove, coupled_radiative=radiative_mode
+    )
     if p.mixed_elastic is not None and p.transport_core == "auto" and resolved != "cuda":
         return "per-electron"
     return resolved
 
 
-def _checked_core(p, launch, electron_start):
+def _checked_core(p, launch, electron_start, radiative_mode):
     """Resolved transport core, checked against groove, blocks and device rows."""
     transport_core = p.transport_core
     if launch is None:  # a launched generation names its per-electron core
-        transport_core = _resolved_core(p)
+        transport_core = _resolved_core(p, radiative_mode)
     if p._cone_split is not None and (
         transport_core not in ("per-electron", "cuda")
         or p.groove is not None

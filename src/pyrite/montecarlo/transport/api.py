@@ -273,8 +273,8 @@ def _simulate_trajectories(
     differently-ordered (and, for CUDA, differently-rounded) random streams,
     so each realizes a different sample of the SAME distribution --
     identical models, draw semantics, and aggregate agreement across seeds.
-    Grooved transport runs on all three cores. Grooved electron blocks use
-    the per-electron or CUDA core. See
+    Grooved transport runs on all three cores. Coupled BremsLib with grooves
+    uses the CPU cores. Grooved electron blocks use the per-electron or CUDA core. See
     docs/physics/beam-transport/electron-transport.md.
     Validation: gpu-transport-core
 

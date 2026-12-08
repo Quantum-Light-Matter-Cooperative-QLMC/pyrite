@@ -1108,7 +1108,12 @@ def case_transport_core(case, requested="auto"):
         return adaptive_transport_core(
             case, Precision.from_dict(case["adaptive_precision"]), requested
         )
-    return resolve_transport_core(requested, max(case.get("Ne") or 0, case.get("Ne_brem") or 0))
+    return resolve_transport_core(
+        requested,
+        max(case.get("Ne") or 0, case.get("Ne_brem") or 0),
+        case.get("groove_spacing_ang"),
+        coupled_radiative=case.get("radiative_model") == "bremslib-soft-hard",
+    )
 
 
 def _adaptive_worker_call(function, case, *args, **kwargs):

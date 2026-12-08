@@ -390,9 +390,9 @@ replay contract, including batches that shrink after capacity growth.
 `host_pass.py` selects that mode for the per-electron route (488). Finite spot
 and Twiss entrances retain their separately addressed distributions. The
 signature adapter forwards groove geometry and the extra vacuum counter without
-altering numerical values. Exact grooved CPU routing is selected explicitly;
-`auto` retains lockstep and CUDA grooves remain refused. The small-period flat
-limit has the same exit counts and convergent per-electron material lengths;
+altering numerical values. The CPU qualification pins the exact per-electron
+core explicitly. The small-period flat limit has the same exit counts and
+convergent per-electron material lengths;
 it is a numerical limit, not an assertion of bitwise equality at finite period.
 
 ### 6.3 Filters and verification limits

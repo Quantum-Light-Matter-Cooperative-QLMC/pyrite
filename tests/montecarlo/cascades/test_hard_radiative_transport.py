@@ -70,6 +70,20 @@ def _run(table, core="lockstep", **kwargs):
     )
 
 
+def test_grooved_coupled_transport_rejects_explicit_cuda():
+    tilt = np.pi / 4
+    groove = blazed_groove_spec(20_000.0, np.pi / 2, tilt, np.pi)
+    with pytest.raises(ValueError, match="grooved coupled BremsLib transport requires a CPU core"):
+        _run(
+            _table(1e5),
+            "cuda",
+            groove=groove,
+            beam_dir=np.array([-np.sin(tilt), 0.0, np.cos(tilt)]),
+            tilt_polar_rad=tilt,
+            tilt_azim_rad=np.pi,
+        )
+
+
 @pytest.mark.slow
 @pytest.mark.parametrize("core", CPU_CORES)
 def test_grooved_radiative_tracks_recover_flat_face_limit(core):

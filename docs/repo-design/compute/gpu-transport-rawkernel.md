@@ -504,7 +504,7 @@ Evidence: `qlmc:~/pyrite-841-evidence/` (`timing3/` for job 2915, `timing2/` for
 
 ## Selecting the core
 
-`transport_core="auto"` selects CUDA for flat and grooved runs when the process has a CUDA device and `Ne > CUDA_TRANSPORT_MIN_ELECTRONS` (1000). Other fixed-count runs use lockstep. The threshold applies to `max(Ne, Ne_brem)` because both populations share transport. Use `PYRITE_MC_TRANSPORT_CORE=lockstep` to reproduce the historical fixed-count grooved realization. The `grooved_transport_model` identity marker versions cached grooved results across the routing change.
+`transport_core="auto"` selects CUDA for eligible flat and grooved runs when the process has a CUDA device and `Ne > CUDA_TRANSPORT_MIN_ELECTRONS` (1000). Grooved runs with coupled BremsLib use the exact CPU cores. Other fixed-count runs that fall below the threshold or run on a CPU use lockstep. The threshold applies to `max(Ne, Ne_brem)` because both populations share transport. Use `PYRITE_MC_TRANSPORT_CORE=lockstep` to reproduce the historical fixed-count grooved realization. The `grooved_transport_model` identity marker versions cached grooved results across the routing change.
 
 **Why 1000.** The measured crossover is `Ne ≈ 500–1000` for both a light and a heavy material (see "Measured throughput"): below it the launch and staging overhead outweighs the kernel — at `Ne=250` MoSe2 the device core is *0.46×* the CPU one — and above it the device pulls away monotonically, 4.1× at `Ne=4000` and 4.9–15.9× at `Ne=16000`. 1000 is the conservative end of that band, so no run that would have been faster on the CPU core is moved off it. The `--ne-line` default of 450 stays on the CPU core; a 20000-electron run does not.
 
