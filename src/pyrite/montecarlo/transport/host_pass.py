@@ -406,11 +406,13 @@ def _checked_core(p, launch, electron_start):
             "the CUDA core has no grooved specialization"
         )
     if p._cone_split is not None and (
-        transport_core != "per-electron" or p.groove is not None or p.elastic_model != "elsepa"
+        transport_core not in ("per-electron", "cuda")
+        or p.groove is not None
+        or p.elastic_model != "elsepa"
     ):
         raise ValueError(
-            "detector-cone splitting runs only on the ungrooved per-electron CPU core "
-            "with elastic_model='elsepa'"
+            "detector-cone splitting requires ungrooved exact ELSEPA transport "
+            "on per-electron or cuda"
         )
     _refuse_ineligible_mixed(p, transport_core)
     if electron_start and transport_core == "lockstep":
@@ -744,7 +746,7 @@ def _per_electron_core(t, lut):
     )
     if t.inputs.groove is not None:
         return _grooved_core(t), np
-    if t.inputs._cone_split is not None:
+    if t.inputs._cone_split is not None and not cuda:
         return cone_split_core(inelastic=shell_mode, radiative=t.controls.radiative_mode), np
     if t.inputs.mixed_elastic is not None and not cuda:
         return mixed_elastic_core(inelastic=shell_mode, radiative=t.controls.radiative_mode), np
@@ -764,7 +766,9 @@ def _per_electron_core(t, lut):
     if cuda:
         from ._jit_launch import make_cuda_transport_core
 
-        return make_cuda_transport_core(_launch_config(t), precision)
+        return make_cuda_transport_core(
+            _launch_config(t), precision, cone=t.inputs._cone_split is not None
+        )
     core = exact_ungrooved_core(
         per_electron=True, inelastic=shell_mode, radiative=t.controls.radiative_mode
     )
@@ -790,7 +794,13 @@ def _run_per_electron(t, *, lut):
     """Batched per-electron CPU/CUDA transport, LUT or exact."""
     p, c, s, e, b = t.inputs, t.controls, t.stack, t.entry, t.buffers
     core, core_xp = _per_electron_core(t, lut)
-    split_args = None if p._cone_split is None else p._cone_split.core_args(t.transport_keys, p.Ne)
+    split_args = None
+    if p._cone_split is not None:
+        split_args = (
+            p._cone_split.device_args(core_xp, p.Ne, p.max_steps)
+            if c.transport_core == "cuda"
+            else p._cone_split.core_args(t.transport_keys, p.Ne)
+        )
     # Each re-entry adds an uncharged material fragment. Surface events and
     # charged steps each have a per-history max_steps bound.
     max_segments = p.Ne * p.max_steps * (2 if p.groove is not None else 1)
@@ -866,9 +876,13 @@ def _run_per_electron(t, *, lut):
             split_args=split_args if p.mixed_elastic is None else mixed_args,
         )  # fmt: skip
     seg_xp = core_xp if p.keep_segments_on_device else np
-    split_record = (
-        None if split_args is None else p._cone_split.collect(split_args, t.transport_keys, p.Ne)
-    )
+    split_record = None
+    if split_args is not None:
+        split_record = (
+            p._cone_split.collect_device(core_xp, split_args, p.Ne)
+            if c.transport_core == "cuda"
+            else p._cone_split.collect(split_args, t.transport_keys, p.Ne)
+        )
     vacuum = core.vacuum() if isinstance(core, GroovedVacuumCore) else _NO_VACUUM
     return _CoreOutcome(*counts, seg_xp, vacuum, split_record)
 

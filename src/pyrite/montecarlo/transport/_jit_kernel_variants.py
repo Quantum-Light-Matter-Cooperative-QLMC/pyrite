@@ -47,6 +47,7 @@ class TransportKernelSwitches(NamedTuple):
     rad_on: int
     cont_on: int
     mixed_on: int = 0
+    cone_on: int = 0
 
     @classmethod
     def normalized(cls, **switches):

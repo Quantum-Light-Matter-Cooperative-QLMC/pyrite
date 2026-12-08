@@ -64,14 +64,18 @@ identity change. With it, every case carries the same `cone_split` record as
 case and dataset identity, so a split run never resumes into an analog
 checkpoint.
 
+The CuPy core (`PYRITE_MC_TRANSPORT_CORE=cuda`) uses exact FP64 ELSEPA
+transport on CUDA and ROCm. Automatic selection follows the analog GPU
+history threshold and uses the per-electron CPU core below it. Lockstep
+and the transport LUT have no split specialization.
+
 Catalog validation refuses these profiles and writes nothing: coherent or
 `both` emission, temporal profiles, channeling, secondary/pair/positron
 cascades, transition radiation, mixed transport, the Mott elastic model, a
 physical pixel detector, and a beam energy where `cone_factor / γ0` reaches
 π/2. GDF beams and grooved faces are refused when cases are built. Below
-3 MeV the commands warn that #203 measured near-unit gain. Splitting runs
-on the per-electron CPU core only. For the estimator and its
-evidence, see [detector-cone splitting](../computation/statistical-methods.md#detector-cone-splitting).
+3 MeV the commands warn that #203 measured near-unit gain. For the
+estimator and its evidence, see [detector-cone splitting](../computation/statistical-methods.md#detector-cone-splitting).
 Field names and defaults: [profile settings](../repo-design/profile-settings.md#detector-cone-splitting).
 
 ### Absorption pruning

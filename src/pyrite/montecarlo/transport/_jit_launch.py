@@ -248,6 +248,7 @@ def run_transport_kernel(
     *,
     continuation=None,
     precision="fp64",
+    cone_args=None,
 ):
     """Launch one thread per electron over ``[e_start, e_start + e_count)``.
 
@@ -376,6 +377,13 @@ def run_transport_kernel(
     kernel = monolithic_transport_kernel
     if precision != "fp64" and not _SPECIALIZE_TRANSPORT_KERNEL:
         raise ValueError(f"transport precision {precision!r} needs the specialized kernel")
+    if cone_args is not None and (
+        not _SPECIALIZE_TRANSPORT_KERNEL
+        or precision != "fp64"
+        or mixed_args is not None
+        or elastic_model_code != 2
+    ):
+        raise ValueError("detector-cone splitting needs specialized FP64 ELSEPA transport")
     if _SPECIALIZE_TRANSPORT_KERNEL:
         kernel = transport_kernel_variant(
             TransportKernelSwitches.normalized(
@@ -388,6 +396,7 @@ def run_transport_kernel(
                 rad_on=radiative_arguments[0],
                 cont_on=continuation is not None,
                 mixed_on=mixed_args is not None,
+                cone_on=cone_args is not None,
             ),
             precision,
         )
@@ -471,10 +480,18 @@ def run_transport_kernel(
                 *radiative_arguments,
                 *_continuation_kernel_args(continuation),
                 *_mixed_kernel_args(mixed_args),
+                *_cone_kernel_args(cone_args, E_keV),
             ),
             precision,
         ),
     )
+
+
+def _cone_kernel_args(cone_args, placeholder):
+    """Disabled variants never dereference their placeholders."""
+    if cone_args is None:
+        return (np.int32(0), placeholder, placeholder, placeholder, placeholder, placeholder)
+    return cone_args
 
 
 def _mixed_kernel_args(mixed_args):
@@ -631,8 +648,19 @@ def _radiative_kernel_args(radiative_args, photon_segments):
     )
 
 
-def make_cuda_transport_core(config=DEFAULT_TRANSPORT_KERNEL_CONFIG, precision="fp64"):
+def make_cuda_transport_core(
+    config=DEFAULT_TRANSPORT_KERNEL_CONFIG, precision="fp64", *, cone=False
+):
     """Return ``(core, array_module)`` for ``_run_per_electron_transport``."""
+
+    if cone:
+
+        def split_core(*args, **kwargs):
+            run_transport_kernel(
+                *args[:-1], config=config, precision=precision, cone_args=args[-1], **kwargs
+            )
+
+        return split_core, xp
 
     def core(*args, **kwargs):
         run_transport_kernel(*args, config=config, precision=precision, **kwargs)

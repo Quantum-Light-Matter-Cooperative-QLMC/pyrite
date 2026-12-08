@@ -3,12 +3,15 @@
 Validation: detector-cone-variance-reduction
 """
 
+from types import SimpleNamespace
+
 import numpy as np
 import pytest
 
 from pyrite.montecarlo.transport import _simulate_trajectories as simulate_trajectories
 from pyrite.montecarlo.transport.cone_split import (
     ConeSplit,
+    _ConeSplitPass,
     history_sums,
     weighted_history_statistics,
 )
@@ -124,7 +127,12 @@ def test_history_sums_and_weighted_statistics():
 
 @pytest.mark.parametrize(
     "extra",
-    [{"transport_core": "lockstep"}, {"elastic_model": "sr"}],
+    [
+        {"transport_core": "lockstep"},
+        {"elastic_model": "sr"},
+        {"transport_core": "cuda", "elastic_model": "mott"},
+        {"transport_core": "cuda", "transport_precision": "mixed"},
+    ],
 )
 def test_refuses_cores_and_models_without_splitting(extra):
     with pytest.raises(ValueError, match="detector-cone splitting"):
@@ -142,3 +150,31 @@ def test_cone_split_validates_its_request():
         ConeSplit(N_HAT, THETA_C, 0.05, min_energy_keV=-1.0)
     with pytest.raises(ValueError, match=r"angle_scale must be positive"):
         ConeSplit(N_HAT, THETA_C, 0.05, angle_scale=0.0)
+
+
+def test_device_queue_collector_keeps_primary_and_flight_order():
+    queue = _ConeSplitPass(ConeSplit(N_HAT, THETA_C, 0.05, weight_ladder=True))
+    # Each electron owns two slots. Electron 0's first copy lost ladder roulette,
+    # electron 1 made no copies, and electron 2 wrote only its first slot.
+    count = np.array([2, 0, 1], dtype=np.int32)
+    killed = np.array([0, 1, 0], dtype=np.uint8)
+    values = np.arange(54, dtype=float).reshape(6, 9)
+    values[:, 8] = [0, 0.25, np.nan, np.nan, 0.125, np.nan]
+    lineage = np.array([[2, 11], [4, 12], [0, 0], [0, 0], [3, 13], [0, 0]], dtype=np.uint64)
+    args = (2, None, count, killed, values, lineage)
+    xp = SimpleNamespace(asnumpy=np.asarray, asarray=np.asarray)
+
+    record = queue.collect_device(xp, args, n_electrons=3)
+    np.testing.assert_array_equal(record["parent"], [0, 2])
+    np.testing.assert_array_equal(record["flight"], [4, 3])
+    np.testing.assert_array_equal(record["stream_keys"], [12, 13])
+    np.testing.assert_array_equal(record["weight"], [0.25, 0.125])
+    np.testing.assert_array_equal(record["v_hat"], values[[1, 4], 3:6])
+    np.testing.assert_array_equal(record["killed"], [False, True, False])
+
+    values[1, 8] = -1.0  # Device sentinel for an unrepresentable ladder rung.
+    with pytest.raises(RuntimeError, match="no finite positive FP64 rung"):
+        queue.collect_device(xp, args, n_electrons=3)
+    count[0] = 3
+    with pytest.raises(RuntimeError, match="max_copies_per_electron=2"):
+        queue.collect_device(xp, args, n_electrons=3)

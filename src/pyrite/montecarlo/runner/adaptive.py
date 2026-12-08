@@ -1087,10 +1087,16 @@ def case_transport_core(case, requested="auto"):
 
     realization = case_realization(case)
     if case.get("cone_split") is not None:
-        from ..._cone_splitting import split_transport_core
+        from ..transport.batching import split_transport_core
 
         pinned = None if realization is None else required_core(requested, realization=realization)
-        return split_transport_core(pinned or requested)
+        if case.get("adaptive_precision") is not None:
+            return adaptive_transport_core(
+                case, Precision.from_dict(case["adaptive_precision"]), requested
+            )
+        return split_transport_core(
+            pinned or requested, max(case.get("Ne") or 0, case.get("Ne_brem") or 0)
+        )
     if realization is not None:
         return required_core(requested, realization=realization)
 

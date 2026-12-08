@@ -185,16 +185,6 @@ def warn_low_gain(case: Mapping[str, Any]) -> None:
         )
 
 
-def split_transport_core(requested: str = "auto") -> str:
-    """The only core with a split port: the per-electron CPU core."""
-    if requested in ("auto", "per-electron"):
-        return "per-electron"
-    raise ValueError(
-        "detector-cone splitting runs only on the per-electron CPU transport core; "
-        f"transport_core={requested!r} has no split port"
-    )
-
-
 def _is_real(value) -> bool:
     return not isinstance(value, bool) and isinstance(value, int | float) and math.isfinite(value)
 
@@ -208,6 +198,5 @@ __all__ = [
     "CONE_SPLIT_MODEL",
     "ConeSplitLowGainWarning",
     "ConeSplitting",
-    "split_transport_core",
     "warn_low_gain",
 ]

@@ -223,13 +223,8 @@ def test_fixed_segment_cxr_matches_with_or_without_dispatch(
     # Qualify Mo before scoring so the spy counts only spectrum dispatches.
     # With full Henke terms, refraction primes the memo before reflection setup.
     kernel = chantler._kernel() if not use_henke else None
-    qualified = kernel is not None and chantler._qualified_table("Mo", kernel) is not None
+    expect_dispatch = kernel is not None and chantler._qualified_table("Mo", kernel) is not None
     native_launches.clear()
 
     _assert_bytes(score(), want)
-    # With full Henke terms, refraction primes the memo before the reflection setup.
-    assert bool(native_launches) == (not use_henke and chantler._supported_runtime())
-    if native_launches:
-        kernel = chantler._kernel()
-        qualified = kernel is not None and chantler._qualified_table("Mo", kernel) is not None
-        assert native_launches.count(grid.size) == int(qualified)
+    assert len(native_launches) == int(expect_dispatch)

@@ -215,6 +215,9 @@ def run_provenance(
     from .montecarlo.transport.precision import precision_provenance
 
     git_sha, git_dirty = source_git_state()
+    precision = getattr(transport_kernel_tuning(numerics), "precision", None)
+    if case.get("cone_split") is not None:
+        precision = "fp64"
     return {
         "resolved_physics": json.loads(
             resolved_physics_view(case, table_markers=xsgen_tables or {}).to_json()
@@ -228,9 +231,7 @@ def run_provenance(
         **_lattice_share_provenance(case),
         "backend": BACKEND.name,
         "device": BACKEND.device,
-        "transport_precision": precision_provenance(
-            BACKEND.name, getattr(transport_kernel_tuning(numerics), "precision", None)
-        ),
+        "transport_precision": precision_provenance(BACKEND.name, precision),
         "math": math_provenance(
             case_math_mode(case),
             gpu_model=None if BACKEND.name == "cpu" else BACKEND.device.name,

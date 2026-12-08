@@ -407,6 +407,22 @@ def resolve_transport_core(requested, Ne, groove=None):
     return "cuda" if _cuda_transport_available() else "lockstep"
 
 
+def split_transport_core(requested: str = "auto", n_histories: int = 0) -> str:
+    """Resolve the exact GPU or per-electron CPU core for the copy estimator."""
+    from ..realization import effective_core_pin, required_core
+
+    required = required_core(requested)
+    selection = required or effective_core_pin() or requested
+    if selection == "auto":
+        return "cuda" if resolve_transport_core("auto", n_histories) == "cuda" else "per-electron"
+    if selection in ("per-electron", "cuda"):
+        return selection
+    raise ValueError(
+        f"detector-cone splitting has no split port for transport_core={selection!r}; "
+        "use per-electron or cuda with exact ELSEPA transport"
+    )
+
+
 # Frozen schema only: float64 mid(3) + dir(3) + len + E + t0 = 9, int64 id,
 # int16 layer. Wider schemas are costed by :func:`_scratch_row_bytes`.
 _SEG_SCRATCH_BYTES = 9 * 8 + 8 + 2
