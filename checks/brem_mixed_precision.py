@@ -143,6 +143,38 @@ def _kernel_resources(mode, audit):
     return result
 
 
+#: Device phases recorded per paired score with ``--phase-ms`` (#1890).
+TIMED_PHASES = (
+    "brems.fused_score",
+    "brems.fused_kernel",
+    "brems.row_tile",
+    "brems.row_tile.angular_gather",
+    "brems.p0.prepare_coefficients",
+)
+
+
+def _phase_scored(score_once, fixture, scope):
+    """Score once inside device phase timing; GPU ms per :data:`TIMED_PHASES`.
+
+    Event timing adds the same instrumentation to both arms of a pair. The
+    wall ``seconds`` then include it, so use them only with ``--phase-ms`` off.
+    """
+    import os
+
+    from pyrite import _gpu_phases as gp
+
+    os.environ[gp.PHASES_ENV] = "1"
+    gp.refresh_from_environment()
+    with gp.phase_timing(capacity=8192) as recorder:
+        values, stats = score_once(fixture, scope)
+        summary = gp.PhaseRecorder.summary(recorder.resolve())
+    phases = summary["phases"]
+    stats["phase_gpu_ms"] = {
+        name: phases[name]["gpu_ms"] for name in TIMED_PHASES if name in phases
+    }
+    return values, stats
+
+
 def run(args):
     from pyrite.montecarlo.spectrum._brem_fp64_fused import fp64_fused_trial
 
@@ -153,7 +185,12 @@ def run(args):
     counter = "band_launches" if args.mode == "band" else "spectrum_launches"
 
     def score(flags):
-        values, stats = score_once(fixture, fp64_fused_trial(min_cells=0, **flags))
+        if args.phase_ms:
+            values, stats = _phase_scored(
+                score_once, fixture, fp64_fused_trial(min_cells=0, **flags)
+            )
+        else:
+            values, stats = score_once(fixture, fp64_fused_trial(min_cells=0, **flags))
         if not stats["audit"][counter]:
             raise RuntimeError(f"fused scorer not reached: {stats['audit']}")
         if not np.all(np.isfinite(values)) or np.any(values < 0):
@@ -217,6 +254,8 @@ def run(args):
                     "candidate_route": _executed_route(flags, got_stats["audit"]),
                     "reference_seconds": ref_stats["seconds"],
                     "candidate_seconds": got_stats["seconds"],
+                    "reference_phase_gpu_ms": ref_stats.get("phase_gpu_ms"),
+                    "candidate_phase_gpu_ms": got_stats.get("phase_gpu_ms"),
                     "errors": compare(ref, got),
                     "audit": got_stats["audit"],
                 }
@@ -224,6 +263,15 @@ def run(args):
         entry["median_speedup"] = float(
             np.median([p["reference_seconds"] / p["candidate_seconds"] for p in entry["pairs"]])
         )
+        if args.phase_ms:
+            entry["median_phase_speedup"] = {
+                phase: float(np.median([
+                    p["reference_phase_gpu_ms"][phase] / p["candidate_phase_gpu_ms"][phase]
+                    for p in entry["pairs"]
+                ]))
+                for phase in ("brems.fused_score", "brems.fused_kernel")
+            }  # fmt: skip
+            print(name, "phase speedup", entry["median_phase_speedup"], flush=True)
         audit = entry["pairs"][-1]["audit"]
         if args.kernel_resources:
             entry["kernel_resources"] = _kernel_resources(args.mode, audit)
@@ -261,6 +309,9 @@ def main():
     parser.add_argument("--phase", choices=tuple(PHASES), default="p0")
     parser.add_argument("--matched-geometry", action="store_true")
     parser.add_argument("--kernel-resources", action="store_true")
+    parser.add_argument(
+        "--phase-ms", action="store_true", help="record paired device phase times (#1890)"
+    )
     parser.add_argument("--arms", nargs="+")
     args = parser.parse_args()
     if min(args.reps, args.primaries) < 1:
