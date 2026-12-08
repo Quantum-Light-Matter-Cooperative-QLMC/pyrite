@@ -138,3 +138,107 @@ within each reduction call, the PXR and CBS component spectra, and the
 truncation audit with natural, empty, and full masks. The ARM runs establish
 local parity and block allocation evidence. Pinned x86-64 timing and peak RSS
 comparisons remain open.
+
+## Bracketing only surviving pairs (#1856)
+
+SLURM job 21837 used the pinned PyRITE revision
+`76d93ec7d35b7ca9ce39cf200f7b18e85679549d` on an AMD Ryzen AI Max+ 395.
+The installed Ferrite wheel used the unchanged native tree `5eacb082` and
+SHA-256 `7aa507a8056ed459e601fe5a07123bd5e40947a47ee3693437c28a0edb77a1a7`.
+The locked CPU runtime used Python 3.13.18, NumPy 2.5.5 and Numba 0.68.1.
+The qualification driver was staged separately and checked against its pinned
+file SHA-256 `8209bc105914b493c2796f0951131b8cb86f956be35adfbebb57079bc651ae2a`.
+
+The three arms used the same four bound physical cores, FP64 transport and
+scoring, reproducible math, one BLAS/FFT thread, and Numba budgets of one and
+four. Rayon used the same requested lane count. The Cu case used seed 1 and
+1,000 photon rays. The layered case used seed 1432. All arms kept identical
+tables, photon grids and reflection selection settings for each case. The
+HOPG controls exercised 120,000 dense pairs and 600,000 all-rejected pairs.
+The NumPy/Numba arm used its ordinary pair mask, and both Ferrite arms
+used the production 60% packing cutoff. [Qualification driver](ferrite_cxr_survivors.py)
+
+The process order was NumPy 1, Rayon 1, survivors 1, survivors 4, Rayon 4,
+NumPy 4, then its reverse. Each process discarded its first score and
+contributed two uninstrumented warm scores. A separate replay timed stages
+and checked pair counts. The report gives medians and full warm ranges over
+four samples per entry. Peak RSS uses the process high-water mark through
+the last warm score. Stage medians come from two four-lane diagnostic
+replays. Bracket bytes count the output arrays of the largest bracket call.
+Packed bytes include the packed scoring columns, survivor indices and
+survivor bracket output for one admitted block.
+
+| Case | Lanes | NumPy/Numba wall s | Rayon wall s | Survivor bracketing wall s |
+| --- | ---: | ---: | ---: | ---: |
+| Cu 30 keV | 1 | 11.307 [11.256, 11.385] | 11.193 [11.109, 11.240] | 10.690 [10.686, 10.712] |
+| Cu 30 keV | 4 | 8.511 [8.420, 8.528] | 7.707 [7.700, 7.742] | 7.249 [7.218, 7.276] |
+| Layered MoS₂/Si 100 keV | 1 | 26.775 [26.728, 26.826] | 25.807 [25.734, 25.864] | 24.988 [24.892, 25.121] |
+| Layered MoS₂/Si 100 keV | 4 | 21.896 [21.810, 21.932] | 19.493 [19.388, 19.576] | 18.641 [18.587, 18.739] |
+| HOPG 100% keep | 1 | 0.085 [0.069, 0.100] | 0.103 [0.103, 0.104] | 0.103 [0.103, 0.104] |
+| HOPG 100% keep | 4 | 0.067 [0.066, 0.067] | 0.069 [0.068, 0.069] | 0.069 [0.068, 0.069] |
+| HOPG 0% keep | 1 | 0.077 [0.070, 0.092] | 0.073 [0.068, 0.084] | 0.068 [0.062, 0.076] |
+| HOPG 0% keep | 4 | 0.074 [0.070, 0.084] | 0.074 [0.069, 0.081] | 0.067 [0.061, 0.074] |
+
+| Case | Lanes | Scoring median s (NumPy / Rayon / survivors) | Peak RSS MiB (NumPy / Rayon / survivors) |
+| --- | ---: | ---: | ---: |
+| Cu 30 keV | 1 | 11.126 / 11.016 / 10.513 | 1740.8 / 1533.4 / 1516.4 |
+| Cu 30 keV | 4 | 8.331 / 7.531 / 7.071 | 1575.9 / 1532.8 / 1511.5 |
+| Layered MoS₂/Si 100 keV | 1 | 26.738 / 25.770 / 24.954 | 3883.0 / 3740.5 / 3704.2 |
+| Layered MoS₂/Si 100 keV | 4 | 21.863 / 19.460 / 18.608 | 3747.8 / 3719.1 / 3699.8 |
+
+| Case | Candidate pairs | Bracketed pairs (Rayon → survivors) | Gathered pairs | Largest bracket output bytes (Rayon → survivors) | Largest packed payload plus indices, bytes |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Cu 30 keV | 31,987,140 | 31,987,140 → 13,422,421 | 13,422,421 | 25,999,584 → 11,928,696 | 113,322,612 |
+| Layered MoS₂/Si 100 keV | 53,554,984 | 53,554,984 → 24,551,123 | 24,551,123 | 25,997,920 → 12,531,948 | 119,053,506 |
+| HOPG 100% keep | 120,000 | 120,000 → 120,000 | 120,000 | 3,120,000 → 3,120,000 | 0 |
+| HOPG 0% keep | 600,000 | 600,000 → 0 | 0 | 15,600,000 → 0 | 0 |
+
+| Case | Arm | Window and slope s | Packing s | Bracket s | Gather s |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Cu 30 keV | NumPy/Numba | 0.174 | 0.965 | 0.453 | 1.589 |
+| Cu 30 keV | Rayon | 0.187 | 1.108 | 0.658 | 0.307 |
+| Cu 30 keV | Survivor bracketing | 0.175 | 0.877 | 0.437 | 0.312 |
+| Layered MoS₂/Si 100 keV | NumPy/Numba | 0.288 | 1.698 | 0.697 | 3.608 |
+| Layered MoS₂/Si 100 keV | Rayon | 0.297 | 1.802 | 1.135 | 0.573 |
+| Layered MoS₂/Si 100 keV | Survivor bracketing | 0.286 | 1.425 | 0.799 | 0.581 |
+
+All same-arm timed arrays and reflection selection records matched the
+instrumented replay. Both Ferrite arms matched bytewise for the ordered
+gather inputs and outputs, spectra and reflection selections at both lane
+counts. The installed-wheel tests also covered energy endpoints, layered
+components and audits, and block admission on either side of the cutoff.
+
+Packing remained visible in the stage attribution. A separate bounded
+600,000-pair HOPG block on an Intel Core i7-13620H compared the existing
+row/column projections with flat survivor indices. The latter used
+`flatnonzero` to select directly from contiguous dense pair columns.
+It retained the current native bracket and gather and reproduced the packed
+fields bitwise. Across 12 interleaved samples per arm, median pack, bracket
+and gather time changed from 32.20 to 26.59 ms at one lane and from 27.77 to
+23.71 ms at four. It used 2,160,000 additional index scratch bytes for the
+270,000 survivors. The qualified path uses row and column projections.
+
+A native-only synthetic replay compared packing coupling table rows with
+lookup through an existing flat survivor index. It reused the same
+270,000 prebracketed queries, coupling tables and gather arithmetic.
+Across 16 alternating samples per arm on the same Intel host, the direct
+lookup gave bitwise-identical output and changed median gather time
+including row preparation from 6.43 to 5.55 ms at one lane and from 3.82 to
+3.32 ms at four. These times describe the bounded gather.
+
+Adopt survivor bracketing within the existing Ferrite pair-mask and Rayon
+opt-ins for admitted FP64 CPU incoherent node-grid blocks using the separate
+native bracket binding. Empty admitted blocks skip both bracketing and
+gathering. The dense fallback keeps its dense layout and full bracket.
+Against the current Rayon arm, the whole-case median fell 4.5% and 5.9%
+for Cu at one and four lanes, and 3.2% and 4.4% for layered MoS₂/Si.
+Dense-control warm ranges matched at each lane count, and the empty-control
+medians fell. The existing pair mask and segment-major reduction order
+remain the numerical contract.
+
+The scheduler recorded `FAILED` (exit `1:0`) after 33 min 57 s because
+the pinned summary formatter received a stringified NumPy integer after
+writing all 48 run records. The corrected reader validated all records,
+including all 96 uninstrumented warm scores, and an independent census
+confirmed the allocation, source revision, and bitwise parity across both
+Ferrite arms and both lane counts.

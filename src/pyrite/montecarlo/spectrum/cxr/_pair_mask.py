@@ -12,6 +12,8 @@ from ._cpu_reduce import numpy_backend
 
 # Job 17692 found gains through 60% occupancy and a crossover near 65% (#1716).
 MAX_KEEP_FRACTION: float | None = 0.60
+# The qualification probe can replay bracketing before admission (#1856).
+BRACKET_SURVIVORS = True
 
 
 @dataclass
@@ -88,4 +90,4 @@ def pack_pairs(bt, blk, bracket):
         G_DOT_EP=bt.G_DOT_EP[cols, None],
         ROW_TABLE=bt.ROW_TABLE[cols, None],
     )
-    return packed, tables, tuple(column(a) for a in bracket)
+    return packed, tables, None if bracket is None else tuple(column(a) for a in bracket)

@@ -109,6 +109,7 @@ def test_layered_cxr_rayon_preserves_spectra_selection_and_audit(native, monkeyp
 
     monkeypatch.setattr(_batched, "_batched_tables", capture_tables)
     monkeypatch.setattr(native, "line_gather_parallel", observe_gather)
+    monkeypatch.setattr(_pair_mask, "BRACKET_SURVIVORS", False)
     monkeypatch.setenv("PYRITE_FERRITE_CXR_MASK", str(int(packed)))
     monkeypatch.delenv("PYRITE_FERRITE_CXR_SPANS", raising=False)
     monkeypatch.delenv("PYRITE_FERRITE_CXR", raising=False)
@@ -127,3 +128,70 @@ def test_layered_cxr_rayon_preserves_spectra_selection_and_audit(native, monkeyp
         assert score() == baseline
         assert {threads for _, threads in invocations} == {budget}
         assert (1 in {ndim for ndim, _ in invocations}) == packed
+    monkeypatch.setattr(_pair_mask, "BRACKET_SURVIVORS", True)
+    assert score() == baseline
+
+
+@pytest.mark.skipif(
+    not _pair_mask.numpy_backend() or REAL != np.float64, reason="FP64 NumPy scorer only"
+)
+@pytest.mark.parametrize(
+    ("kept", "queries"), [(0, []), (11, [11]), (12, [12]), (13, [20]), (20, [20])]
+)
+def test_survivor_bracketing_preserves_order_and_dense_fallback(native, monkeypatch, kept, queries):
+    segments = _segments(count=20)
+    segments["v_hat"][:] = [0.0, 0.0, -1.0]
+    accepted = np.random.default_rng(1856).permutation(20)[:kept]
+    segments["v_hat"][accepted, 2] = 1.0
+    segments["E_keV"][:] = np.linspace(24.0, 26.0, 20)
+    grid = np.linspace(10.0, 20_000.0, 400)
+    bracket_queries, gathers = [], []
+    bracket, gather = native.line_bracket, native.line_gather_parallel
+
+    def observe_bracket(energies, table):
+        bracket_queries.append(energies.size)
+        return bracket(energies, table)
+
+    def observe_gather(*args, **kwargs):
+        gathers.append(tuple(array.tobytes() for array in args[:5] + args[-1:]))
+        return gather(*args, **kwargs)
+
+    def score():
+        bracket_queries.clear()
+        gathers.clear()
+        spectrum = mc_cxr_spectrum(
+            segments,
+            grid,
+            crystal="hopg",
+            hkl_list=[(0, 0, 2)],
+            n_hat=TILTED_N_HAT,
+            B_ang2=0.8,
+        )
+        return spectrum.tobytes(), gathers.copy()
+
+    monkeypatch.setattr(native, "line_bracket", observe_bracket)
+    monkeypatch.setattr(native, "line_gather_parallel", observe_gather)
+    for suffix in ("", "_MASK", "_RAYON"):
+        monkeypatch.setenv(f"PYRITE_FERRITE_CXR{suffix}", "1")
+    for suffix in ("_SPANS", "_BUCKETS", "_FUSED_KINEMATICS"):
+        monkeypatch.delenv(f"PYRITE_FERRITE_CXR{suffix}", raising=False)
+    with monkeypatch.context() as old_route:
+        old_route.setattr(_pair_mask, "BRACKET_SURVIVORS", False)
+        baseline = score()
+        assert bracket_queries == [20]
+    assert score() == baseline
+    assert bracket_queries == queries
+
+    monkeypatch.delenv("PYRITE_FERRITE_CXR_RAYON")
+    assert score()[0] == baseline[0]
+    assert bracket_queries == [20]
+
+
+@pytest.mark.parametrize("binding", ["line_bracket", "line_bracket_spans", "line_bracket_bucketed"])
+def test_survivor_brackets_match_dense_energy_endpoints(native, binding):
+    grid = np.array([11.0, 20.0, 50.0])
+    energy = np.array([[0.0, 11.0, 49.0], [10.5, 25.0, 50.0], [20.0, 51.0, 80.0]])
+    keep = np.array([[False, True, False], [True, False, True], [True, True, False]])
+    bracket = getattr(native, binding)
+    expected = tuple(array[keep, None].tobytes() for array in bracket(energy, grid))
+    assert tuple(array.tobytes() for array in bracket(energy[keep, None], grid)) == expected
