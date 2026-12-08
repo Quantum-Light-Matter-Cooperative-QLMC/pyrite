@@ -71,6 +71,7 @@ I8_SIDE = np.int8(3)
 I8_STEP_LIMITED = np.int8(4)
 I8_NOT_ENTERED = np.int8(5)
 I8_SUSPENDED = np.int8(6)  # continuation yield (#789)
+I8_GROOVE_OK = np.int8(-1)
 I8_GROOVE_EVENT_LIMIT = np.int8(8)
 I8_GROOVE_ZERO_LENGTH = np.int8(9)
 
@@ -280,6 +281,35 @@ def _advance_groove_vacuum(
     pos[at] = ex + _groove_mul(eps, dx)
     pos[at + I32_ONE] = ey + _groove_mul(eps, dy)
     pos[at + I32_TWO] = ez + _groove_mul(eps, dz)
+
+
+@jit.rawkernel(device=True)
+def _advance_groove_surface(
+    pos, clock, electron, dx, dy, dz, spacing, depth, st, ct,
+    finite, width, height, z_total, energy, rows, base, cap,
+    vac_count, surface_count, zero_count, step, max_steps, short_fragment,
+):  # fmt: skip
+    at = electron * I32_THREE
+    sx, sy, sz = pos[at], pos[at + I32_ONE], pos[at + I32_TWO]
+    entry, side = _groove_reentry(
+        sx, sy, sz, dx, dy, dz, spacing, depth, st, ct, finite, width, height, z_total
+    )
+    terminal = not xp.isfinite(entry) and not side
+    error = I8_GROOVE_OK
+    if xp.isfinite(entry):
+        _advance_groove_vacuum(
+            pos, clock, electron, entry, dx, dy, dz, spacing, energy,
+            rows, base + vac_count, vac_count < cap,
+        )  # fmt: skip
+        vac_count += I32_ONE
+        surface_count += I32_ONE
+        step -= I32_ONE  # The re-entry fragment is uncharged.
+        if surface_count > max_steps:
+            error = I8_GROOVE_EVENT_LIMIT
+    zero_count = zero_count + I32_ONE if short_fragment else I32_ZERO
+    if error == I8_GROOVE_OK and zero_count >= I32_TWO:
+        error = I8_GROOVE_ZERO_LENGTH
+    return step, vac_count, surface_count, zero_count, terminal, side, error
 
 
 @jit.rawkernel(device=True)

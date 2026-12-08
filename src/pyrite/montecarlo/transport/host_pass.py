@@ -390,7 +390,7 @@ def _refuse_ineligible_mixed(p, transport_core):
 
 def _resolved_core(p):
     """``transport_core`` for this pass; mixed elastic has no lockstep specialization."""
-    resolved = resolve_transport_core(p.transport_core, p.Ne, p.groove)
+    resolved = resolve_transport_core(p.transport_core, p.Ne)
     if p.mixed_elastic is not None and p.transport_core == "auto" and resolved != "cuda":
         return "per-electron"
     return resolved

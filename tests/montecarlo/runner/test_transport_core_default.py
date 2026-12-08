@@ -64,11 +64,13 @@ def test_auto_keeps_the_cpu_core_without_a_device(cuda):
     assert resolve_transport_core("auto", 100_000) == "lockstep"
 
 
-def test_auto_keeps_the_cpu_core_for_a_grooved_run(cuda):
-    # The new cores are ungrooved-only. "auto" degrades rather than raising --
-    # a groove is a physics choice, not a request for a particular core.
-    cuda(True)
-    assert resolve_transport_core("auto", 100_000, groove=object()) == "lockstep"
+@pytest.mark.parametrize("available,expected", [(False, "lockstep"), (True, "cuda")])
+def test_grooved_auto_uses_the_same_threshold(cuda, available, expected):
+    cuda(available)
+    assert resolve_transport_core("auto", 100_000, groove=object()) == expected
+    assert (
+        resolve_transport_core("auto", CUDA_TRANSPORT_MIN_ELECTRONS, groove=object()) == "lockstep"
+    )
 
 
 @pytest.mark.parametrize("core", ["lockstep", "per-electron", "cuda"])
@@ -157,9 +159,9 @@ def test_a_case_counts_both_electron_populations(cuda):
     assert runner._case_transport_core(_case(Ne=10, Ne_brem=10)) == "lockstep"
 
 
-def test_a_grooved_case_stays_on_the_cpu_core(cuda):
+def test_a_grooved_case_uses_the_device_core(cuda):
     cuda(True)
-    assert runner._case_transport_core(_case(groove_spacing_ang=1.0e4)) == "lockstep"
+    assert runner._case_transport_core(_case(groove_spacing_ang=1.0e4)) == "cuda"
 
 
 def test_a_case_honors_an_explicit_request(cuda):
@@ -185,10 +187,13 @@ def test_a_run_moves_to_the_device_only_when_every_case_does(cuda):
 # ---- routing ---------------------------------------------------------------
 
 
-def test_runtime_plan_reports_a_serial_device_transport(cuda, monkeypatch):
+@pytest.mark.parametrize("groove_spacing_ang", [None, 1.0e4])
+def test_runtime_plan_reports_a_serial_device_transport(cuda, monkeypatch, groove_spacing_ang):
     cuda(True)
     monkeypatch.setattr(runner._RESOURCE_POLICY, "gpu", True)
-    plan = runner.runtime_plan([_case(), _case()], max_workers=8)
+    plan = runner.runtime_plan(
+        [_case(groove_spacing_ang=groove_spacing_ang), _case()], max_workers=8
+    )
     assert plan["transport_core"] == "cuda"
     assert plan["engine"] == "serial"
     assert plan["effective_workers"] == 1

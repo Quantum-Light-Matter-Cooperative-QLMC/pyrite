@@ -45,8 +45,8 @@ Inside a beam or bunch child, draws are counter-addressed per electron (`child_s
   - Gaussian entry offsets: counter draws 0 (x) and 1 (y)
 * - `spawn(3)[2]`
   - Groove lateral phase
-  - Uniform phase over one groove period (sequential for lockstep;
-    counter draw 0 of each electron for the per-electron core)
+  - Uniform phase over one groove period. Lockstep draws phases sequentially.
+    The per-electron and exact CUDA cores take counter draw 0 of each electron.
 * - `spawn(4)[3]`
   - Longitudinal bunch
   - Arrival-time offsets: counter draws 0 (Gaussian or train centre),

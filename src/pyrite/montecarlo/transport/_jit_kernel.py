@@ -27,14 +27,16 @@ from ._jit_device import (
     F64_TEN,
     F64_TWO,
     F64_ZERO,
+    FACE_NONE,
+    FACE_X_MAX,
     FACE_X_MIN,
     FACE_Y_MAX,
+    FACE_Y_MIN,
     FACE_Z_MAX,
     FACE_Z_MIN,
     I8_BACKSCATTERED,
     I8_CUTOFF_STOPPED,
-    I8_GROOVE_EVENT_LIMIT,
-    I8_GROOVE_ZERO_LENGTH,
+    I8_GROOVE_OK,
     I8_NOT_ENTERED,
     I8_SIDE,
     I8_STEP_LIMITED,
@@ -46,16 +48,14 @@ from ._jit_device import (
     I32_ZERO,
     U64_ONE,
     U64_ZERO,
-    _advance_groove_vacuum,
+    _advance_groove_surface,
     _alpha_sr_joy,
     _beta_from_keV,
     _dEds_packed,
     _dEds_sbethe,
     _elsepa_quantile_mu,
-    _first_prism_exit,
     _first_surface_event,
     _groove_mul,
-    _groove_reentry,
     _interp_mott_log_alpha,
     _rate_mott,
     _rate_sr,
@@ -169,10 +169,9 @@ def _transport_kernel(
 
     Validation: gpu-mixed-precision-math
     Validation: mixed-elastic-split, mixed-elastic-hinge
-    Validation: detector-cone-variance-reduction
+    Validation: detector-cone-variance-reduction, gpu-transport-core, blazed-groove-geometry
     """
-    # Launch indices are uint32 and the transpiler refuses mixed int32/uint32
-    # casts, so the index is made signed once, at its source.
+    # Convert the unsigned launch index once for the signed layer indices.
     local_electron_index = np.int32(jit.blockIdx.x * jit.blockDim.x + jit.threadIdx.x)
     if local_electron_index >= e_count:
         return
@@ -453,10 +452,41 @@ def _transport_kernel(
         exits_side = False
 
         if finite_footprint == I32_ONE:
-            boundary_distance, best_face = _first_prism_exit(
-                position_x, position_y, position_z, direction_x, direction_y, direction_z,
-                layer_top_ang, layer_bottom_ang, width_ang, height_ang,
-            )  # fmt: skip
+            # Nearest ray/prism intersection, inlined `_first_prism_exit_scalar`.
+            boundary_distance = F64_INF
+            best_face = FACE_NONE
+            half_width_ang = F64_HALF * width_ang
+            half_height_ang = F64_HALF * height_ang
+            if direction_x < F64_ZERO:
+                face_distance = (-half_width_ang - position_x) / direction_x
+                if face_distance > F64_ZERO and face_distance < boundary_distance:
+                    boundary_distance = face_distance
+                    best_face = FACE_X_MIN
+            if direction_x > F64_ZERO:
+                face_distance = (half_width_ang - position_x) / direction_x
+                if face_distance > F64_ZERO and face_distance < boundary_distance:
+                    boundary_distance = face_distance
+                    best_face = FACE_X_MAX
+            if direction_y < F64_ZERO:
+                face_distance = (-half_height_ang - position_y) / direction_y
+                if face_distance > F64_ZERO and face_distance < boundary_distance:
+                    boundary_distance = face_distance
+                    best_face = FACE_Y_MIN
+            if direction_y > F64_ZERO:
+                face_distance = (half_height_ang - position_y) / direction_y
+                if face_distance > F64_ZERO and face_distance < boundary_distance:
+                    boundary_distance = face_distance
+                    best_face = FACE_Y_MAX
+            if direction_z < F64_ZERO:
+                face_distance = (layer_top_ang - position_z) / direction_z
+                if face_distance > F64_ZERO and face_distance < boundary_distance:
+                    boundary_distance = face_distance
+                    best_face = FACE_Z_MIN
+            if direction_z > F64_ZERO:
+                face_distance = (layer_bottom_ang - position_z) / direction_z
+                if face_distance > F64_ZERO and face_distance < boundary_distance:
+                    boundary_distance = face_distance
+                    best_face = FACE_Z_MAX
             if step_length_ang > boundary_distance:
                 step_length_ang = boundary_distance
                 crosses_top = best_face == FACE_Z_MIN
@@ -514,12 +544,8 @@ def _transport_kernel(
         energy_limited = False
         geometry_event = crosses_top or crosses_bottom or exits_side or surface_first
 
-        # Straggling keys are a salted rehash of this thread's elastic key, with a
-        # fresh counter per flight, so they draw nothing from the elastic stream
-        # and cannot perturb its free-path and angle draws. The rules match the
-        # CPU core line for line: the cap before the draw, the cutoff test after
-        # it, the exact indicator `dE >= E_start - E_cut`, and the crossing at
-        # `s_cut = s (E_start - E_cut) / dE`.
+        # Straggling uses its own stream addressed by flight and substep.
+        # An overshoot sets s_cut = s * (E_start - E_cut) / dE.
         if inelastic_on == I32_ONE and straggle_on == I32_ONE:
             # Shell mode: soft losses only. dEds is the soft stopping and the
             # hard tail is explicit, so PENELOPE's two-moment sampler replaces
@@ -942,34 +968,15 @@ def _transport_kernel(
 
         if grooved_on == I32_ONE:
             if segment_event == events.EVENT_GROOVE_SURFACE:
-                sx, sy, sz = (
-                    pos[electron_offset], pos[electron_offset + I32_ONE],
-                    pos[electron_offset + I32_TWO],
+                step, local_vacuum_count, surface_events, zero_surface_events, exits_top, exits_side, error = _advance_groove_surface(
+                    pos, clock, electron_index, direction_x, direction_y, direction_z,
+                    groove_spacing, groove_depth, groove_st, groove_ct,
+                    finite_footprint, width_ang, height_ang, z_total, end_energy_keV, vacuum_rows,
+                    local_electron_index * cap, cap, local_vacuum_count, surface_events,
+                    zero_surface_events, step, max_steps, step_length_ang <= F64_EPS,
                 )  # fmt: skip
-                entry, exits_side = _groove_reentry(
-                    sx, sy, sz, direction_x, direction_y, direction_z, groove_spacing,
-                    groove_depth, groove_st, groove_ct, finite_footprint, width_ang,
-                    height_ang, z_total,
-                )  # fmt: skip
-                if xp.isfinite(entry):
-                    _advance_groove_vacuum(
-                        pos, clock, electron_index, entry, direction_x, direction_y, direction_z,
-                        groove_spacing, end_energy_keV, vacuum_rows,
-                        local_electron_index * cap + local_vacuum_count, local_vacuum_count < cap,
-                    )  # fmt: skip
-                    local_vacuum_count += I32_ONE
-                    surface_events += I32_ONE
-                    step -= I32_ONE  # The CPU's re-entry fragment is uncharged.
-                    if surface_events > max_steps:
-                        exit_code[local_electron_index] = I8_GROOVE_EVENT_LIMIT
-                        break
-                elif not exits_side:
-                    exits_top = True
-                zero_surface_events = (
-                    zero_surface_events + I32_ONE if step_length_ang <= F64_EPS else I32_ZERO
-                )
-                if zero_surface_events >= I32_TWO:
-                    exit_code[local_electron_index] = I8_GROOVE_ZERO_LENGTH
+                if error != I8_GROOVE_OK:
+                    exit_code[local_electron_index] = error
                     break
             else:
                 zero_surface_events = I32_ZERO

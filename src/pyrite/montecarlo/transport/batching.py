@@ -361,7 +361,7 @@ def resolve_transport_core(requested, Ne, groove=None):
     """Resolve ``transport_core`` for a run of ``Ne`` electrons.
 
     ``"auto"`` is the default and the only value that resolves: it takes the CUDA
-    core when this process has a CUDA device, the run is ungrooved, and
+    core when this process has a CUDA device and
     ``Ne > CUDA_TRANSPORT_MIN_ELECTRONS``; otherwise the lockstep CPU core. Every
     explicit value is returned unchanged so a caller that names a core still gets
     that core or an error, never a silent substitution.
@@ -390,7 +390,7 @@ def resolve_transport_core(requested, Ne, groove=None):
         raise ValueError(f"transport_core must be one of {', '.join(TRANSPORT_CORES)}")
     if requested != "auto":
         return requested
-    if groove is not None or int(Ne) <= CUDA_TRANSPORT_MIN_ELECTRONS:
+    if int(Ne) <= CUDA_TRANSPORT_MIN_ELECTRONS:
         return "lockstep"
     return "cuda" if _cuda_transport_available() else "lockstep"
 
@@ -998,6 +998,8 @@ def _run_per_electron_transport(
         secondaries = None if inelastic is None else bool(inelastic[4])
 
         def alloc_rows(rows):
+            if vacuum is not None:
+                vacuum.reserve(rows)
             return _alloc_batch_scratch(
                 xp,
                 rows,

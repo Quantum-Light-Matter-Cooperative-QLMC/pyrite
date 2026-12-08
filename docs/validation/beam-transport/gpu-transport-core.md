@@ -35,3 +35,23 @@ Hard-collision, radiative and straggling draws use the same per-electron keys in
 - the MeV evidence is h-BN plus lockstep si_3mev; other materials rest on the code-structure argument;
 - some observables lack a TOST verdict (all with |z| < 1.7): backscatter, cutoff stops and the 18° cone at 2 MeV 1 mm on 512 seeds; the 18°–37° cones, `hard_radiative_keV` and the outcome counts other than transmission on 192 seeds; side exits at 1 MeV; and at 10 µm backscatter, the hard-radiative tallies and the 18°–60° cones;
 - the CUDA core was not re-examined.
+
+## Grooved exact CUDA transport
+
+The independent #973 review matched the CUDA material and vacuum event order
+to the grooved per-electron CPU reference. A vacuum leg preserves energy and
+direction, advances the clock by $L/\beta(E)$, and consumes no random draws.
+Re-entry starts a new material flight and leaves the charged step budget
+alone. Continuation preserves the stream counters, optical depths, flight
+identity, and surface event counters by history. Its joins restore electron
+and traversal order after lane refills.
+
+The fresh-context verdict was **rederived** for this extension. The
+first-row regressions cover SR, the synthetic Mott fixture, and ELSEPA
+with frozen stopping and straggling disabled, and with midpoint stopping
+and straggling enabled.
+The paired eight-seed test screens for ensemble discrepancies in exit
+fractions, vacuum legs, path length, and path-weighted depth and energy.
+Schedule parity tests use permuted refills, vacuum capacity replay, and
+step-budget retry. The block test joins resident material rows and host
+vacuum rows. The final-revision hardware anchors are pending.

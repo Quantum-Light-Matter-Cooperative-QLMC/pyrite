@@ -1227,12 +1227,6 @@ def test_per_electron_groove_flat_face_limit():
     )
 
 
-def test_grooved_auto_stays_lockstep():
-    from pyrite.montecarlo.transport import resolve_transport_core
-
-    assert resolve_transport_core("auto", 10**6, groove=SPEC) == "lockstep"
-
-
 def _hopg_yields(core, spacing, seed):
     from pyrite.montecarlo.geometry import tilted_geometry
     from pyrite.montecarlo.spectrum.brem import mc_brem_spectrum

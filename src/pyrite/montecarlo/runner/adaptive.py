@@ -1079,7 +1079,7 @@ def case_transport_core(case, requested="auto"):
 
     Mirrors what ``simulate_trajectories`` will decide for this case: transport
     covers both electron populations, so the count that matters is
-    ``max(Ne, Ne_brem)``, and ``auto`` keeps a grooved entrance face on the lockstep core.
+    ``max(Ne, Ne_brem)`` for either entrance geometry.
     """
 
     from ..realization import case_realization, required_core
@@ -1108,11 +1108,7 @@ def case_transport_core(case, requested="auto"):
         return adaptive_transport_core(
             case, Precision.from_dict(case["adaptive_precision"]), requested
         )
-    return resolve_transport_core(
-        requested,
-        max(case.get("Ne") or 0, case.get("Ne_brem") or 0),
-        groove=case.get("groove_spacing_ang"),
-    )
+    return resolve_transport_core(requested, max(case.get("Ne") or 0, case.get("Ne_brem") or 0))
 
 
 def _adaptive_worker_call(function, case, *args, **kwargs):

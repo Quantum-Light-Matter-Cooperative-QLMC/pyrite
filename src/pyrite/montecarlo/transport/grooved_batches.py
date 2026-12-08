@@ -119,6 +119,8 @@ class CudaGroovedVacuumCore:
     material row capacity also bounds the vacuum rows. Full-history replay
     rejects both buffers together. Continuation compacts both before reusing
     the lane and carries only the per-history surface counters across rounds.
+
+    Validation: gpu-transport-core, blazed-groove-geometry
     """
 
     scratch_row_bytes = _VACUUM_SCRATCH_ROW_BYTES
@@ -133,12 +135,14 @@ class CudaGroovedVacuumCore:
         self._runs = []
         self._retained = []
 
+    def reserve(self, rows):
+        if self._scratch.shape[0] < rows:
+            self._scratch = self._xp.empty((rows, 8), dtype=self._xp.float64)
+
     def __call__(self, run, *args, continuation=None):
         xp = self._xp
         _, lanes, cap, _ = run
-        size = lanes * cap
-        if self._scratch.shape[0] < size:
-            self._scratch = xp.empty((size, 8), dtype=xp.float64)
+        self.reserve(lanes * cap)
         if continuation is not None and self._state is None:
             self._state = xp.zeros((self._totals.size, 2), dtype=xp.int32)
         self._count = xp.empty(lanes, dtype=xp.int32)
