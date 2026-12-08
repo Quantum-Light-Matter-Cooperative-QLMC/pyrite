@@ -132,3 +132,41 @@ def test_gpu_compound_matches_per_element_route(count, p0, cupy_dispatch):
     # The no-factor probe drops escape and dielectric: values differ by design.
     probe, _ = run(compound="split_nofactor")
     assert np.all(probe[0] >= reference[0])
+
+
+def test_gpu_compound_support_at_extreme_escape_depth(cupy_dispatch):
+    """Deep escape: multiply-each keeps the per-element support exactly (#1891).
+
+    The per-element route rounds ``ds * factor`` before the track weight, so a
+    factor near the subnormal range underflows to zero there; sum-then-multiply
+    rounds ``(sum of weight * ds) * factor`` and may keep a tiny positive cell.
+    """
+    cp = cupy_dispatch
+    rng = np.random.default_rng(18911)
+    staged = {name: _staged(cp, rng, z, top) for name, z, top in zip("BN", (5, 7), _TOPS)}
+    comp = [("B", 0.04), ("N", 0.05)]
+    t = cp.asarray(rng.uniform(50, 100, 64))
+    depth = cp.asarray(np.linspace(600.0, 760.0, t.size))[:, None]
+    rows = (t, cp.full(t.size, 1e3), cp.asarray(rng.uniform(-1, 1, t.size)), depth, depth + 1.0)
+    grid = cp.asarray(np.geomspace(100, 40000, 17))
+    photons = (grid, cp.ones(grid.size), [])
+
+    def run(**extra):
+        with fp64_fused_trial(min_cells=0, **extra):
+            return cp.asnumpy(
+                try_fp64_spectrum(
+                    comp,
+                    staged,
+                    {"B": True, "N": True},
+                    rows=rows,
+                    photons=photons,
+                    options=("bremslib", 0.0, None, None, 1, None),
+                    xp=cp,
+                )  # fmt: skip
+            )
+
+    reference, each, shared = run(), run(compound="shared_each"), run(compound="shared")
+    np.testing.assert_array_equal(each == 0, reference == 0)
+    assert np.all(shared[reference != 0] > 0)
+    support = reference != 0
+    np.testing.assert_allclose(each[support], reference[support], rtol=1e-12, atol=0)
