@@ -24,7 +24,7 @@ all research diagnostics can be used in production `Case` instances.
   minor release **after release-note notice and migration guidance**; they
   have no stable semver guarantee for argument or result shape.
 - New experimental symbols need one owning domain, an intended stable import,
-  explicit physical bounds, and entry-by-entry approval in `api-surface.toml`.
+  explicit physical bounds, and entry-by-entry approval in `src/api-surface.toml`.
   Kernels, implicit wildcard exports, and private implementation details are
   not eligible merely because a research script calls them.
 - Existing imports are not automatically deprecated or downgraded by an
@@ -77,7 +77,7 @@ new experimental aliases. Their existing bounded contracts remain at
    units, output normalization, known failure modes and missing validation.
 2. **Admit:** expose only approved identity aliases with typing declarations;
    record their exact underlying targets and `experimental` status in
-   `api-surface.toml`. Test import-lightness, identity, and exact inventory.
+   `src/api-surface.toml`. Test import-lightness, identity, and exact inventory.
 3. **Validate science:** provide range-bounded physics tests, benchmarks,
    reference data and reproducibility requirements. API checks cannot replace
    this work.

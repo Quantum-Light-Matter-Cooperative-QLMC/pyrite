@@ -33,7 +33,7 @@ def _project(tmp_path: Path) -> Path:
         exports.append(
             f'{name} = {{classification="retained", canonical="pyrite:{name}", reason="Core"}}'
         )
-    (root / "api-surface.toml").write_text("\n".join(exports) + "\n")
+    (root / "src/api-surface.toml").write_text("\n".join(exports) + "\n")
     return root
 
 
@@ -71,7 +71,7 @@ def test_changed_binding_fails(tmp_path: Path) -> None:
 
 def test_invalid_status_and_duplicate_owner_fail(tmp_path: Path) -> None:
     root = _project(tmp_path)
-    manifest = root / "api-surface.toml"
+    manifest = root / "src/api-surface.toml"
     manifest.write_text(manifest.read_text().replace('status="stable"', 'status="undefined"'))
     _, errors = api_surface.read_manifest(manifest)
     assert any("invalid API status" in error for error in errors)
@@ -126,7 +126,7 @@ def test_missing_canonical_symbol_fails(monkeypatch) -> None:
 
 def test_facade_checker_rejects_missing_and_unapproved_names(tmp_path: Path) -> None:
     root = _project(tmp_path)
-    manifest = root / "api-surface.toml"
+    manifest = root / "src/api-surface.toml"
     manifest.write_text(
         manifest.read_text().replace(
             "schema_version = 1\n", 'schema_version = 1\ncanonical_facades = ["beams"]\n'
@@ -146,7 +146,7 @@ def test_facade_checker_rejects_missing_and_unapproved_names(tmp_path: Path) -> 
 
 def test_facade_checker_rejects_wrong_binding(tmp_path: Path) -> None:
     root = _project(tmp_path)
-    manifest = root / "api-surface.toml"
+    manifest = root / "src/api-surface.toml"
     manifest.write_text(
         manifest.read_text().replace(
             "schema_version = 1\n", 'schema_version = 1\ncanonical_facades = ["beams"]\n'
@@ -163,7 +163,7 @@ def test_facade_checker_rejects_wrong_binding(tmp_path: Path) -> None:
 
 def test_facade_checker_rejects_duplicate_facade_domain(tmp_path: Path) -> None:
     root = _project(tmp_path)
-    manifest = root / "api-surface.toml"
+    manifest = root / "src/api-surface.toml"
     manifest.write_text(
         manifest.read_text().replace(
             "schema_version = 1\n", 'schema_version = 1\ncanonical_facades = ["beams", "beams"]\n'
@@ -187,7 +187,7 @@ def test_root_classification_drift_fails(tmp_path, before, after, expected):
     from pyrite.devtools.api_root import check_root_policy
 
     root = _project(tmp_path)
-    path = root / "api-surface.toml"
+    path = root / "src/api-surface.toml"
     path.write_text(path.read_text().replace(before, after))
     errors = check_root_policy(root, set(api_surface.CORE_ROOT), api_surface.CORE_ROOT)
     assert any(expected in error for error in errors), errors
@@ -208,7 +208,7 @@ def test_runtime_allowlist_and_warning_replacements_are_governed(tmp_path):
 
 def test_facade_can_govern_package_exports_without_root_growth(tmp_path):
     root = _project(tmp_path)
-    manifest = root / "api-surface.toml"
+    manifest = root / "src/api-surface.toml"
     manifest.write_text(
         manifest.read_text().replace(
             "schema_version = 1\n", 'schema_version = 1\ncanonical_facades = ["transport"]\n'

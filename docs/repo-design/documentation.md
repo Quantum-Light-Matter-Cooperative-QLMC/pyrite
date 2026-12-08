@@ -6,7 +6,7 @@ Project documentation is written in MyST Markdown and built with Sphinx. Plain M
 
 Use MyST roles and directives when an object needs a stable label, caption, number, cross-reference, or accessibility metadata. Use raw HTML or embedded reStructuredText only when MyST cannot express the required result; add a short comment explaining the escape hatch and verify both HTML and future LaTeX-neutral semantics.
 
-Agent-operational plans and handoffs do not belong under `docs/`; they belong under `agentdocs/` and are not published as project documentation.
+Agent-operational plans and handoffs do not belong under `docs/`; they belong under `.agents/records/` and are not published as project documentation.
 
 Published documentation and attached evidence use generic usernames, hostnames,
 home paths and example network addresses. Redact operator-identifying metadata
@@ -319,7 +319,7 @@ Durable records of **why** an architectural choice was made belong in the [archi
 
 Long-form RFC/design documents may contain detailed rationale and alternatives while a design is active. Once accepted, the ADR records the durable result; obsolete planning detail may be retired and remains available through Git history.
 
-Agent task plans and handoffs belong under `agentdocs/`, not under `docs/`.
+Agent task plans and handoffs belong under `.agents/records/`, not under `docs/`.
 
 ## Building the documentation
 
@@ -493,6 +493,11 @@ PYRITE_DOCS_SHOW_AUTODOC_WARNINGS=1
 The build intentionally fails while printing every baseline record.
 
 ## Navigation and discovery checks
+
+Set the Read the Docs project's **Build configuration file** to
+`docs/.readthedocs.yaml` under **Admin → Settings**. The path applies to every
+version. Older tags that predate the move can keep their existing builds, but
+rebuilding them requires the config at the new path.
 
 Keep the homepage concise and route users to installation, physics, and API
 workflows. Global navigation shows major sections and the active branch;

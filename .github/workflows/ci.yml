@@ -330,7 +330,7 @@ jobs:
           retention-days: 30
 
   # Opt-in Intel SVML Numba environment (#1459, #1462). Anaconda pkgs/main
-  # terms apply (LICENSE-SVML.md): this job only checks that the SVML
+  # terms apply (docs/development/licenses/LICENSE-SVML.md): this job only checks that the SVML
   # kernels still work and publishes no artifact built from the environment.
   svml:
     runs-on: ubuntu-latest

@@ -56,7 +56,10 @@ def test_nbqa_passes_ruff_subcommand_as_one_shell_command(dev_module, monkeypatc
         ("cmd_lint", ("-m", "ruff", "check", ".")),
         ("cmd_format", ("-m", "ruff", "format", ".")),
         ("cmd_typecheck", ("-m", "ty", "check", "--exit-zero-on-warning")),
-        ("cmd_precommit", ("-m", "pre_commit", "run", "--all-files")),
+        (
+            "cmd_precommit",
+            ("-m", "pre_commit", "run", "--config", ".github/pre-commit.yaml", "--all-files"),
+        ),
     ],
 )
 def test_quality_commands_use_canonical_invocations(
@@ -882,7 +885,10 @@ def test_repo_map_groups_present_vendor_directories_as_agent_tooling(dev_module,
     dev_module.cmd_repo_map(Namespace())
 
     output = capsys.readouterr().out
-    assert "Agent tooling:\n  .agents/\n  .claude/\n  agentdocs/\n\nCanonical commands:" in output
+    assert (
+        "Agent tooling:\n  .agents/\n  .claude/\n  .agents/records/\n\nCanonical commands:"
+        in output
+    )
 
 
 def test_repo_map_write_and_check_delegate_to_importable_generator(dev_module, monkeypatch) -> None:

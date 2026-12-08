@@ -57,7 +57,7 @@ Every packaged data entry belongs to exactly one of three classes.
 Licence gates apply on top of the classes:
 
 - Anything under CC BY or CC BY-NC ships only with its
-  `THIRD-PARTY-NOTICES.md` entry.
+  [third-party notices](../development/licenses/THIRD-PARTY-NOTICES.md) entry.
 - A derived table ships only with a provenance manifest that carries a
   modifications note.
 - BremsLib GPL-3 sources and the BremsLib library are never redistributed.
@@ -149,7 +149,7 @@ change.
 5. **BELLS gdf** is removed from the package under #264, together with the
    GPT guide rework.
 6. **Licences.**
-   - The EEDL attribution is added to `THIRD-PARTY-NOTICES.md` (EPICS2025 is
+   - The EEDL attribution is added to [third-party notices](../development/licenses/THIRD-PARTY-NOTICES.md) (EPICS2025 is
      CC BY 4.0).
    - The stale EADL notice is corrected: the relaxation cascade now reads the
      file.
@@ -199,7 +199,7 @@ change.
      - every clone must be re-cloned;
      - open branches must be rebased onto the orphan `main`;
      - old SHAs resolve only in the archive. That covers issues, PRs,
-       `agentdocs/`, validation check-records, and remote `code_revision`
+       `.agents/records/`, validation check-records, and remote `code_revision`
        metadata.
 
 The legacy `~/.local/share/pyrite/xsgen/tables` tier, and the legacy

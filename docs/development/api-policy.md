@@ -3,7 +3,7 @@
 PyRITE exposes one deliberately governed Python API. A name being importable
 from an internal module does **not** make it supported. The supported contract
 is described by [the API reference](../reference/python-api/index.md) and its package-root and
-canonical-facade inventory in `api-surface.toml`. This page is the review policy for new APIs.
+canonical-facade inventory in `src/api-surface.toml`. This page is the review policy for new APIs.
 
 The [experimental API lifecycle](../reference/experimental-api.md) defines the
 shorter compatibility promise, per-domain triage, scientific validation gates,
@@ -57,7 +57,7 @@ implementation and dependencies lazily.
 This cross-cutting facade is an explicit exception to domain-local import
 ownership: `tools` owns calculator discovery, while each implementation's scientific
 domain still owns its equations, validation, units and numerical behavior. Its
-reviewed inventory is explicit in `api-surface.toml`; it does not automatically
+reviewed inventory is explicit in `src/api-surface.toml`; it does not automatically
 promote other implementation helpers. Existing domain and concrete paths remain
 supported same-object aliases, with unchanged status and no new deprecation.
 The approved root `photon_energies` convenience alias remains available. No new
@@ -97,7 +97,7 @@ the additive beam-energy interface keeps the numeric dataclass representation.
 
 ## Inventory and static check
 
-`api-surface.toml` records **all existing root lazy exports**, the active
+`src/api-surface.toml` records **all existing root lazy exports**, the active
 canonical facades, and the supported package and leaf-module contracts documented
 in the API reference. Its `target` is the *current concrete binding*, while
 `domain` identifies the owning public domain; some domains have no facade yet.
@@ -142,7 +142,7 @@ uninstalled dependency environment.
 `pyrite.beams`, `pyrite.geometry`, and `pyrite.config` are supported import
 facades. Their export names come from the existing root inventory, filtered by
 its `domain` field. The approved set of active facades is listed in
-`api-surface.toml` as `canonical_facades`; `pyrite-dev api check` validates
+`src/api-surface.toml` as `canonical_facades`; `pyrite-dev api check` validates
 both names and concrete target bindings, without importing the runtime. The
 opt-in `--imports` mode also checks that every facade symbol **is** the same
 object as the historical root export. Adding a facade member therefore
@@ -250,7 +250,7 @@ Use a **protocol** for a concrete extension boundary with interchangeable
 implementations, such as the existing detector response capability contracts.
 Do not require unrelated capabilities or introduce a generic pipeline merely
 to wrap one operation. An implementation protocol is not automatically a
-supported public import: `api-surface.toml` remains the authority.
+supported public import: `src/api-surface.toml` remains the authority.
 
 Reference inventories must use governed imports, distinguish canonical owners
 from compatibility paths, and retain published generated URLs. The existing

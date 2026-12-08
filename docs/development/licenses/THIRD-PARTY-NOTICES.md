@@ -4,7 +4,7 @@ PyRITE is distributed under the UCLA Academic Software License (see
 `LICENSE.txt`; academic/nonprofit use only). The external data and codes below
 carry their own licenses and attribution requirements. The external codes are
 integrated as separate driver-tier tooling (`pyrite.xsgen`, tracked under
-`agentdocs/specs/2026-09-21-external-fortran-code-integration.md` and GitHub
+`.agents/records/specs/2026-09-21-external-fortran-code-integration.md` and GitHub
 issue #161); their notices were prepared in advance of that integration,
 per issue #162.
 

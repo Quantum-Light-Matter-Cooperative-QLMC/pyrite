@@ -17,7 +17,7 @@ FACADES = ("radiation", "observations", "quantum")
 
 
 def _inventory():
-    return tomllib.loads((ROOT / "api-surface.toml").read_text(encoding="utf-8"))
+    return tomllib.loads((ROOT / "src/api-surface.toml").read_text(encoding="utf-8"))
 
 
 def test_experimental_facades_have_exact_reviewed_inventory():
@@ -81,7 +81,7 @@ def test_uninventoried_experimental_modules_are_rejected(tmp_path: Path):
     source.mkdir(parents=True)
     (source / "__init__.py").write_text("# namespace\n")
     (source / "surprise.py").write_text("__all__ = ['Leak']\n")
-    (tmp_path / "api-surface.toml").write_text("schema_version = 1\n")
+    (tmp_path / "src/api-surface.toml").write_text("schema_version = 1\n")
     errors = api_packages.check_package_contracts(tmp_path, {})
     assert any("experimental facade missing API inventory" in e for e in errors)
 
@@ -90,7 +90,7 @@ def test_unreviewed_experimental_export_is_rejected(tmp_path: Path):
     source = tmp_path / "src" / "pyrite" / "experimental"
     source.mkdir(parents=True)
     (source / "radiation.py").write_text("__all__ = ['Approved', 'Leak']\n")
-    (tmp_path / "api-surface.toml").write_text(
+    (tmp_path / "src/api-surface.toml").write_text(
         '[package_exports."pyrite.experimental.radiation"]\n'
         'Approved = {target="pyrite.directional:directional_source", status="experimental"}\n'
     )

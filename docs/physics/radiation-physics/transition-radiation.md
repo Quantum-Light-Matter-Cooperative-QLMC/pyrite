@@ -245,7 +245,7 @@ Lorentz–Drude fit to measurements, referenced to Rakić et al.,
 This record covers about **0.2–5 eV**, with actual endpoints determined by the
 rounded wavelength table. It does not cover every range discussed in the
 paper. Source temperature is unspecified. The shipped bytes, revision and hash
-are recorded in `THIRD-PARTY-NOTICES.md`; loading verifies the hash offline.
+are recorded in [third-party notices](../../development/licenses/THIRD-PARTY-NOTICES.md); loading verifies the hash offline.
 For vacuum wavelength $\lambda$ in micrometers,
 
 $$

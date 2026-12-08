@@ -1,5 +1,5 @@
 """Pixel-detector angular-reconstruction oracle (issue #23, Slice 1; archived
-evidence summary in `agentdocs/archive/pixel-reconstruction-oracle/`).
+evidence summary in `.agents/records/archive/pixel-reconstruction-oracle/`).
 
 `SpatialResult` reconstructs each fine pixel's intrinsic spectrum by
 inheriting its coarse angular tile's spectrum unchanged (nearest-tile), then

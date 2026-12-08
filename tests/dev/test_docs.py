@@ -109,9 +109,13 @@ def test_literal_documentation_path_check_reports_missing_target(tmp_path: Path)
         check_doc_paths(tmp_path)
 
 
-def test_literal_documentation_path_check_ignores_agentdocs_substring(tmp_path: Path) -> None:
-    source = tmp_path / "example.md"
-    source.write_text("See agentdocs/README.md.\n", encoding="utf-8")
+@pytest.mark.parametrize("directory", [".agents/records", "scratch"])
+def test_literal_documentation_path_check_skips_local_records(
+    tmp_path: Path, directory: str
+) -> None:
+    source = tmp_path / directory / "example.md"
+    source.parent.mkdir(parents=True)
+    source.write_text("See " + "docs/" + "retired-note.md.\n", encoding="utf-8")
 
     check_doc_paths(tmp_path)
 

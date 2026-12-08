@@ -173,7 +173,7 @@ def _check_experimental_admission(
 
 def check_package_contracts(root: Path, root_exports: dict[str, Export]) -> list[str]:
     """Check explicitly supported package names and frozen private exceptions."""
-    supported, legacy, errors = read_package_inventory(root / "api-surface.toml")
+    supported, legacy, errors = read_package_inventory(root / "src/api-surface.toml")
     errors.extend(_check_experimental_admission(root, supported))
     for package in sorted(set(supported) | set(legacy)):
         source = _namespace_source(root, package)

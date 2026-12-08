@@ -7,7 +7,7 @@ Data Library (EPDL) by D. E. Cullen, distributed by the IAEA Nuclear Data
 Section as part of EPICS2025 (`NDS-IAEA-225`, evaluated August 2023,
 distributed January 2025). EPICS distributes the data under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); see the
-repository's [third-party notices](../../../../THIRD-PARTY-NOTICES.md).
+repository's [third-party notices](../../../../docs/development/licenses/THIRD-PARTY-NOTICES.md).
 
 ## Provenance
 
@@ -60,7 +60,7 @@ EEDL and EADL until hash-pinned fetching lands.
 Compton profiles at zero projected momentum, `J_i(0)` in inverse atomic units,
 for every occupied EADL2025 subshell of Z = 1--100: Biggs, Mendelsohn & Mann,
 ADNDT 16, 201 (1975), via xraylib 4.3.0 (BSD-3-Clause; see the
-[third-party notices](../../../../THIRD-PARTY-NOTICES.md)). The `source`
+[third-party notices](../../../../docs/development/licenses/THIRD-PARTY-NOTICES.md)). The `source`
 column marks the few values taken from a spin-orbit partner or a neighbouring
 element. `scripts/generate_compton_profiles.py` regenerates the file byte for
 byte (needs the `oracle` group); its SHA-256 is pinned in

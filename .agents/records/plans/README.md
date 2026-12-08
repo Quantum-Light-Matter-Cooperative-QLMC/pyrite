@@ -1,11 +1,11 @@
 # Cross-task plans (tracked, ephemeral)
 
 Sequencing plans that coordinate multiple issues and therefore cannot belong in
-one GitHub issue body. Single-task plans and handoffs stay in their issue. Superseded material moves to `agentdocs/archive/`.
+one GitHub issue body. Single-task plans and handoffs stay in their issue. Superseded material moves to `.agents/records/archive/`.
 
 For current behavior use generated and durable material in
-[`../../docs/`](../../docs/). Accepted decisions live in
-[`../../docs/adr/`](../../docs/adr/); long-form rationale lives in the
+[`docs/`](../../../docs). Accepted decisions live in
+[`docs/adr/`](../../../docs/adr); long-form rationale lives in the
 `docs/*-rfc.md` files.
 
 A plan here that shipped code actively cites as an authoritative decision source

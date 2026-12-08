@@ -14,10 +14,10 @@ _SKIP_PARTS = frozenset(
         ".pixi",
         ".venv",
         ".worktrees",
+        "scratch",
         "_autosummary",
         "_build",
         "__pycache__",
-        "agentdocs",
     }
 )
 
@@ -38,6 +38,7 @@ def find_stale_doc_paths(root: Path) -> list[StaleDocPath]:
         if (
             not source.is_file()
             or source.suffix not in _TEXT_SUFFIXES
+            or source.is_relative_to(root / ".agents/records")
             or any(part in _SKIP_PARTS for part in source.relative_to(root).parts)
         ):
             continue

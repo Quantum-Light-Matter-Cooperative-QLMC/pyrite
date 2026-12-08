@@ -1,7 +1,7 @@
 # Compatibility and canonical imports
 
 The public API's stability classifications and canonical owner paths are
-governed by `api-surface.toml`. Domain namespaces are preferred for specialized
+governed by `src/api-surface.toml`. Domain namespaces are preferred for specialized
 classes; curated root imports remain supported as documented.
 
 See the [experimental API lifecycle](../experimental-api.md) for shorter-lived contracts.
@@ -142,7 +142,7 @@ been removed; use their documented domain imports. **Deferred** rows remain
 supported at root without a warning or removal date until their ownership
 decisions are resolved.
 `canonical` gives the recommended import today; deferred paths may be refined
-by the linked follow-up. The governed classification is in `api-surface.toml`;
+by the linked follow-up. The governed classification is in `src/api-surface.toml`;
 removal dates are owned by the existing deprecation registry.
 
 `__version__` and `DATA_DIR` remain package metadata. The lazy `states` module
@@ -185,7 +185,7 @@ public API.
 ## Selected package contracts
 
 The root inventory is supplemented by reviewed package and leaf-module names in
-`api-surface.toml` under `package_exports`. In addition to material authoring,
+`src/api-surface.toml` under `package_exports`. In addition to material authoring,
 the inventory retains the material, transport, detector-response, and analysis
 contracts documented in these namespace pages as advanced-stable, with quantum and channeling interfaces
 (planar included) explicitly experimental. It also includes `pyrite.observations.ObservationPlan`,

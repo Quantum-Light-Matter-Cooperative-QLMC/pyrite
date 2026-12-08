@@ -5,8 +5,7 @@ retained historical handoffs. Per-task records live in the GitHub issue body,
 not here. It is intentionally outside `docs/`, which contains durable project
 documentation and may be published.
 Use ignored `scratch/` or `/tmp` for disposable notes; do not create parallel
-`docs/plans`, `docs/temp`, root `tasks`, `.remember`, or untracked `agentdocs`
-surfaces.
+`docs/plans`, `docs/temp`, root `tasks`, `.remember`, or untracked agent record trees.
 
 - `plans/` — cross-task sequencing that cannot belong to one branch.
 - `archive/` — retained historical handoffs only; never an active authority.

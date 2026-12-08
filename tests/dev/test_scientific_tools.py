@@ -9,7 +9,7 @@ from pathlib import Path
 import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
-INVENTORY = tomllib.loads((ROOT / "api-surface.toml").read_text())["package_exports"][
+INVENTORY = tomllib.loads((ROOT / "src/api-surface.toml").read_text())["package_exports"][
     "pyrite.tools"
 ]
 

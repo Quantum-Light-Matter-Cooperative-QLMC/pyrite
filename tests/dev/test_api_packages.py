@@ -22,7 +22,7 @@ def _fixture(tmp_path: Path) -> Path:
         encoding="utf-8",
     )
     (package / "leaf.py").write_text("class Example: pass\n", encoding="utf-8")
-    (tmp_path / "api-surface.toml").write_text(
+    (tmp_path / "src/api-surface.toml").write_text(
         '[package_exports."pyrite.example"]\n'
         'Example = {target = "pyrite.example.leaf:Example", status = "advanced-stable"}\n'
         "[legacy_private_all]\n"
@@ -77,7 +77,7 @@ def test_root_and_package_status_must_agree(tmp_path: Path) -> None:
 
 def test_bad_package_schema_reports_errors(tmp_path: Path) -> None:
     root = _fixture(tmp_path)
-    path = root / "api-surface.toml"
+    path = root / "src/api-surface.toml"
     path.write_text(path.read_text().replace('status = "advanced-stable"', 'status = ["stable"]'))
     _, _, errors = api_packages.read_package_inventory(path)
     assert any("invalid supported status" in e for e in errors)
@@ -100,15 +100,15 @@ def test_runtime_package_identity_checker(monkeypatch, tmp_path: Path) -> None:
     namespace.Example = object()
     monkeypatch.setitem(sys.modules, "pyrite.example", namespace)
     monkeypatch.setitem(sys.modules, "pyrite.example.leaf", leaf)
-    errors = api_packages.check_runtime_package_contracts(root / "api-surface.toml")
+    errors = api_packages.check_runtime_package_contracts(root / "src/api-surface.toml")
     assert any("not identical" in e for e in errors)
     namespace.Example = leaf.Example
-    assert not api_packages.check_runtime_package_contracts(root / "api-surface.toml")
+    assert not api_packages.check_runtime_package_contracts(root / "src/api-surface.toml")
 
 
 def test_checkout_documented_packages_and_private_exceptions() -> None:
     root = Path(__file__).resolve().parents[2]
-    supported, legacy, errors = api_packages.read_package_inventory(root / "api-surface.toml")
+    supported, legacy, errors = api_packages.read_package_inventory(root / "src/api-surface.toml")
     assert not errors
     assert set(supported) >= {"pyrite.materials", "pyrite.observations", "pyrite.results"}
     assert {name for exports in supported.values() for name in exports} >= {
@@ -130,12 +130,12 @@ def test_documented_autosummary_exports_have_inventory_entries() -> None:
     from pyrite.devtools.api_surface import read_facade_domains, read_manifest
 
     root = Path(__file__).resolve().parents[2]
-    roots, errors = read_manifest(root / "api-surface.toml")
+    roots, errors = read_manifest(root / "src/api-surface.toml")
     assert not errors
-    packages, _, errors = api_packages.read_package_inventory(root / "api-surface.toml")
+    packages, _, errors = api_packages.read_package_inventory(root / "src/api-surface.toml")
     assert not errors
     registered = {f"pyrite.{name}" for name in roots}
-    facades, errors = read_facade_domains(root / "api-surface.toml")
+    facades, errors = read_facade_domains(root / "src/api-surface.toml")
     assert not errors
     registered.update(
         f"pyrite.{export.domain}.{export.name}"
@@ -157,7 +157,7 @@ def test_documented_autosummary_exports_have_inventory_entries() -> None:
 
 def test_supported_leaf_without_star_exports(tmp_path: Path) -> None:
     root = _fixture(tmp_path)
-    manifest = root / "api-surface.toml"
+    manifest = root / "src/api-surface.toml"
     manifest.write_text(
         manifest.read_text()
         + '\n[package_exports."pyrite.example.leaf"]\n'
@@ -173,7 +173,7 @@ def test_supported_leaf_without_star_exports(tmp_path: Path) -> None:
 
 def test_public_export_can_have_private_implementation(tmp_path: Path) -> None:
     root = _fixture(tmp_path)
-    manifest = root / "api-surface.toml"
+    manifest = root / "src/api-surface.toml"
     manifest.write_text(
         manifest.read_text().replace("pyrite.example.leaf:", "pyrite.example._leaf:")
     )

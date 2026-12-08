@@ -30,7 +30,7 @@ Classify the reader's *primary need* before editing (Diátaxis):
    page; update inbound links, explicit labels and source references.
 4. Preserve public API stability, model assumptions, quantities and units,
    provenance, validation state, and current-versus-proposed distinctions.
-5. Keep disposable plans in `agentdocs/`, not public docs.
+5. Keep durable cross-task plans in `.agents/records/plans/` and disposable notes in `scratch/` or `/tmp`.
 
 Example: a Timepix3 acquisition recipe goes in `docs/guides/`; its constructor
 signature belongs in generated Python API reference, and response physics in

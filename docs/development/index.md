@@ -9,6 +9,8 @@ implementation; research pages describe proposals; ADRs record durable decisions
 
 api-policy
 branding
+Third-party notices <licenses/THIRD-PARTY-NOTICES>
+SVML terms <licenses/LICENSE-SVML>
 ../repo-design/index
 ../research/index
 ../adr/index

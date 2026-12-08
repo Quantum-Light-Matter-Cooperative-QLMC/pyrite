@@ -23,7 +23,7 @@ def _literal(path: Path, name: str) -> object:
 def check_root_policy(root: Path, names: set[str], core: frozenset[str]) -> list[str]:
     """Require a classification for every root binding and matching runtime policy."""
     try:
-        payload = tomllib.loads((root / "api-surface.toml").read_text(encoding="utf-8"))
+        payload = tomllib.loads((root / "src/api-surface.toml").read_text(encoding="utf-8"))
         policies = payload.get("root_policy", {})
         retained = _literal(root / "src/pyrite/__init__.py", "_ROOT_API")
         replacements = _literal(root / "src/pyrite/_util/deprecations.py", "ROOT_API_REPLACEMENTS")

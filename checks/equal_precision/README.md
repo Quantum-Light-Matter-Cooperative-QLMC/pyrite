@@ -23,9 +23,8 @@ Use a dedicated linked issue worktree. Stage with the maintained remote sync:
 PYRITE_REMOTE_DIR='~/pyrite-510-benchmarks' pixi run pyrite remote sync
 ```
 
-The current sync file list omits `PYPI.md`, needed by the editable package
-build. Copy that file to the isolated checkout as a separate setup step. On the
-lab box, install the locked environment with `pixi install --locked -e nvidia`.
+On the lab box, install the locked environment with
+`pixi install --locked -e nvidia`.
 Then, from the isolated checkout, submit `sbatch checks/equal_precision/run.sbatch
 pilot`. This site-specific script uses the existing Geant4 11.4.2 installation
 under `~/.local/opt/pyrite-issue-182/`, copied into an isolated build. To reproduce

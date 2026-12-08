@@ -43,7 +43,7 @@ It is installed without modification from
 SHA-256 `78ccf8a4e07c1c120a2e3d94ff051aab2180d151f35e8bc3406d52df5af5e88c`,
 with the upstream 75-column CRLF records. EPICS distributes the data under
 [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/); see the repository's
-[third-party notices](../../../../THIRD-PARTY-NOTICES.md) for attribution.
+[third-party notices](../../../../docs/development/licenses/THIRD-PARTY-NOTICES.md) for attribution.
 
 PyRITE reads EADL File 28 for the characteristic-radiation relaxation
 cascade: subshell binding energies, occupancies, and radiative and

@@ -18,5 +18,5 @@ for explicit backlog audits, not a prerequisite for implementation.
    there is no reason.
 4. Report findings without editing issues, branches, or worktrees.
 
-Optional `agentdocs/` files are noncanonical scratch and are outside backlog
+Optional `.agents/records/` files are internal records and are outside backlog
 consistency checks.

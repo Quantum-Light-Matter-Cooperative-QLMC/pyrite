@@ -11,7 +11,7 @@ core imports it. Transport and spectrum read tables through
 :func:`pyrite.xsgen.store.resolve` only, and never learn whether the bytes
 came from the wheel or from the user's own generated table.
 
-Design: ``agentdocs/specs/2026-09-21-external-fortran-code-integration.md``.
+Design: ``.agents/records/specs/2026-09-21-external-fortran-code-integration.md``.
 """
 
 from ._errors import (

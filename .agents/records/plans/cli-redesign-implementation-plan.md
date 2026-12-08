@@ -2,13 +2,13 @@
 
 - **Status:** Active — tracks three Accepted RFCs
 - **Created:** 2026-08-01
-- **Spans:** [`cli-redesign-rfc.md`](../../docs/cli-redesign-rfc.md) (surface),
-  [`cli-artifact-model-rfc.md`](../../docs/cli-artifact-model-rfc.md) (data model),
-  [`package-structure-rfc.md`](../../docs/package-structure-rfc.md) (structure).
-- **Decisions:** ADRs [0002](../../docs/adr/0002-cli-surface-redesign.md) /
-  [0003](../../docs/adr/0003-content-addressed-artifact-model.md) /
-  [0004](../../docs/adr/0004-package-and-repository-structure.md) /
-  [0005](../../docs/adr/0005-energy-grid-schema-decisions.md).
+- **Spans:** [`cli-redesign-rfc.md`](../../../docs/cli-redesign-rfc.md) (surface),
+  [`cli-artifact-model-rfc.md`](../../../docs/cli-artifact-model-rfc.md) (data model),
+  [`package-structure-rfc.md`](../../../docs/package-structure-rfc.md) (structure).
+- **Decisions:** ADRs [0002](../../../docs/adr/0002-cli-surface-redesign.md) /
+  [0003](../../../docs/adr/0003-content-addressed-artifact-model.md) /
+  [0004](../../../docs/adr/0004-package-and-repository-structure.md) /
+  [0005](../../../docs/adr/0005-energy-grid-schema-decisions.md).
 
 The RFCs each hold the *why* for one layer; each only sees its own slice. This
 plan is the *order* — the linearized cross-cutting sequence with gates and
@@ -30,7 +30,7 @@ triage → dispatch flow; GitHub Issues stay authoritative for status.
 | 6 | content-addressed store, lockfile, gc | artifact RFC (phase 5) | implemented 2026-08-05 on `feature/cli-artifact-model`; unmerged, awaiting slice 5 landing on `main` |
 
 Slices 4 and 5 are gated on 3 in this linearization, but the redesign RFC's own
-migration plan ([§4](../../docs/cli-redesign-rfc.md#4-migration-plan)) sequences the
+migration plan ([§4](../../../docs/cli-redesign-rfc.md#4-migration-plan)) sequences the
 *additive* vocab work — D4/D5 canonical verbs and flags, plus the D7
 deprecation harness — as phase 1, ahead of the D1–D3 noun reshuffle, precisely
 because it changes no existing spelling. Slice 4 and the D7 harness landed on

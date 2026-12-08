@@ -22,9 +22,9 @@ def test_checkout_lazy_exports_are_visible_to_static_tools() -> None:
     from pyrite.devtools.api_surface import read_facade_domains, read_manifest
 
     root = Path(__file__).resolve().parents[2]
-    exports, errors = read_manifest(root / "api-surface.toml")
+    exports, errors = read_manifest(root / "src/api-surface.toml")
     assert not errors
-    domains, errors = read_facade_domains(root / "api-surface.toml")
+    domains, errors = read_facade_domains(root / "src/api-surface.toml")
     assert not errors
     assert not check_typing_exports(root, exports, domains)
 

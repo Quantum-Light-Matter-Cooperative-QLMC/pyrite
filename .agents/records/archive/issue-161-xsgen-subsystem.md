@@ -10,7 +10,7 @@ tables produced by external Fortran codes (ELSEPA, SBETHE, BremsLib).
 GitHub issue: #161. Branch: `issue-161-xsgen-subsystem`.
 Worktree: `/tmp/pyrite-issue-161-xsgen-subsystem` (reattached here because the
 standard worktree directory is read-only to the current editing sandbox).
-Design: `agentdocs/specs/2026-09-21-external-fortran-code-integration.md`.
+Design: `.agents/records/specs/2026-09-21-external-fortran-code-integration.md`.
 
 Prerequisite #162 (third-party notices, license metadata, import-linter
 `forbidden_modules` entries, `extern_codes` marker) landed on `main` at

@@ -322,7 +322,7 @@ blobs that are not in the `main` tree.
   - 33.63
   - 1.14
   - 0.93
-* - Other `src/`, `tests/`, `docs/`, `agentdocs/`, `checks/`, and so on
+* - Other `src/`, `tests/`, `docs/`, `.agents/records/`, `checks/`, and so on
   - about 11 000
   - about 230
   - about 11
@@ -408,7 +408,7 @@ Every commit SHA from the first touched commit onward changes. Costs:
   `meta` files and `.pyrite-sync` stamps record `code_revision`
   (`remote/transport.py`, `validation/check_records.py`). After a rewrite
   these point at commits that no longer exist in the canonical history.
-- SHAs cited in issues and pull requests (260 so far) and in `agentdocs/` stop
+- SHAs cited in issues and pull requests (260 so far) and in `.agents/records/` stop
   resolving on `main`.
 - GitHub keeps 94 read-only `refs/pull/*` refs. Old objects stay on the server,
   and closed-PR diffs break, until GitHub Support dereferences them and runs

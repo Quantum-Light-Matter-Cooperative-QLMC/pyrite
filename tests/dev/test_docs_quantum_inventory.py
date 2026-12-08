@@ -9,7 +9,7 @@ QUANTUM_PAGE = ROOT / "docs/reference/python-api/quantum.md"
 
 
 def test_quantum_exports_are_experimental_and_documented():
-    manifest = tomllib.loads((ROOT / "api-surface.toml").read_text(encoding="utf-8"))
+    manifest = tomllib.loads((ROOT / "src/api-surface.toml").read_text(encoding="utf-8"))
     exports = manifest["package_exports"]["pyrite.quantum"]
     assert {declaration["status"] for declaration in exports.values()} == {"experimental"}
     portable = {

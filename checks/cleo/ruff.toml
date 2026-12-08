@@ -1,5 +1,5 @@
 # Marimo cell returns and final expressions are reactive wiring.
-extend = "../../ruff.toml"
+extend = "../../pyproject.toml"
 src = ["../..", "../../src"]
 
 [lint]

@@ -96,7 +96,7 @@ def test_legacy_api_sections_link_to_namespace_contracts():
 
 def test_storage_reference_covers_supported_inventory():
     """New supported storage exports must remain discoverable in reference."""
-    manifest = tomllib.loads((DOCS.parent / "api-surface.toml").read_text())
+    manifest = tomllib.loads((DOCS.parent / "src/api-surface.toml").read_text())
     supported = manifest["package_exports"]["pyrite.storage"]
     page = (REFERENCE / "storage.md").read_text(encoding="utf-8")
     documented = set(re.findall(r"^   pyrite\.storage\.(\w+)$", page, re.MULTILINE))
@@ -110,7 +110,7 @@ def test_api_reference_covers_every_governed_target():
     duplicate pages. Canonical facade imports derived from root exports have
     the same coverage as their implementation or historical package paths.
     """
-    manifest = tomllib.loads((DOCS.parent / "api-surface.toml").read_text())
+    manifest = tomllib.loads((DOCS.parent / "src/api-surface.toml").read_text())
     exports = {f"pyrite.{name}": row for name, row in manifest["root_exports"].items()}
     for module, rows in manifest["package_exports"].items():
         exports.update({f"{module}.{name}": row for name, row in rows.items()})

@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Regenerate the generated .claude/skills mirror from canonical .agents/skills
 # and stage the result, so canonical edits and their mirror always land in the
-# same commit. Registered as a pre-commit hook in .pre-commit-config.yaml; it
+# same commit. Registered as a pre-commit hook in .github/pre-commit.yaml; it
 # fires only when staged paths touch either skill tree.
 set -euo pipefail
 

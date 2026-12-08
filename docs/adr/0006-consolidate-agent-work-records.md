@@ -16,6 +16,11 @@ Agent plans and handoffs were split across tracked `tasks/`, tracked `docs/plans
 - `docs/` owns durable project design, reference, research, and validation material only. Promote durable results there; do not author task plans there.
 - Disposable notes use ignored `scratch/` or `/tmp`.
 
+## Current location
+
+The records tree moved to `.agents/records/`. See its README for current
+ownership and use.
+
 ## Consequences
 
 The former root `tasks/`, `docs/plans/`, `.remember/`, and `docs/temp/` task surfaces are retired. `TODO.md`, agent workflow skills, code references, and Serena project memory point to `agentdocs/`. The tree is tracked but remains outside the public Sphinx documentation site by construction.

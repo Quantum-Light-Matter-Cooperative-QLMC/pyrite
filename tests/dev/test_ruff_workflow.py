@@ -15,8 +15,7 @@ PROTECTED = ("src/pyrite/apps", "docs/notebooks", "docs/examples", "docs/demo", 
 
 def test_ruff_configuration_and_tasks():
     manifest = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
-    config = tomllib.loads((ROOT / "ruff.toml").read_text(encoding="utf-8"))
-    assert "ruff" not in manifest["tool"]
+    config = manifest["tool"]["ruff"]
     assert config["target-version"] == "py313"
     assert config["unsafe-fixes"] is False
     lint = config["lint"]
@@ -46,7 +45,7 @@ def test_ruff_configuration_and_tasks():
         assert "--config" not in tasks[name]["cmd"]
         assert name not in tasks["verify"]["depends-on"]
         assert name not in tasks["verify-quick"]["depends-on"]
-    hooks = yaml.safe_load((ROOT / ".pre-commit-config.yaml").read_text(encoding="utf-8"))
+    hooks = yaml.safe_load((ROOT / ".github/pre-commit.yaml").read_text(encoding="utf-8"))
     ruff_hooks = [h for repo in hooks["repos"] for h in repo["hooks"] if h["id"].startswith("ruff")]
     assert {hook["id"] for hook in ruff_hooks} == {"ruff", "ruff-format"}
     for hook in ruff_hooks:
@@ -60,7 +59,7 @@ def test_ruff_configuration_and_tasks():
 def test_marimo_configuration_disables_all_lint_fixes(directory):
     path = ROOT / directory / "ruff.toml"
     config = tomllib.loads(path.read_text(encoding="utf-8"))
-    assert (path.parent / config["extend"]).resolve() == ROOT / "ruff.toml"
+    assert (path.parent / config["extend"]).resolve() == ROOT / "pyproject.toml"
     assert config["lint"]["fixable"] == []
     assert config["lint"]["unfixable"] == ["ALL"]
 
@@ -93,7 +92,7 @@ def _ruff(root, *args):
 @pytest.mark.parametrize("directory", PROTECTED)
 def test_real_ruff_fixes_normal_code_but_not_marimo(tmp_path, directory):
     pytest.importorskip("ruff")
-    shutil.copyfile(ROOT / "ruff.toml", tmp_path / "ruff.toml")
+    shutil.copyfile(ROOT / "pyproject.toml", tmp_path / "pyproject.toml")
     protected_dir = tmp_path / directory
     protected_dir.mkdir(parents=True)
     shutil.copyfile(ROOT / directory / "ruff.toml", protected_dir / "ruff.toml")

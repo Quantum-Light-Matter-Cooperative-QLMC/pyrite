@@ -84,7 +84,7 @@ with `Result.acquire()` or `Result.acquisition_image()`; a stored observation
 can be rescored with `StoredObservation.rescore()` while retaining its source
 identity and assigning the appropriate observation identity.
 
-The supported result exports are listed in `api-surface.toml`. Historical
+The supported result exports are listed in `src/api-surface.toml`. Historical
 `results.__all__` entries remain available for compatibility, including legacy
 dictionary/table operations and underscored helpers. Narrowing that star-import
 set requires a separate scheduled compatibility change; this facade slice does

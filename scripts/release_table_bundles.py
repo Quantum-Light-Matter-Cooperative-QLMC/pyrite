@@ -52,7 +52,10 @@ def _creators() -> list[dict]:
 
 def _build(args: argparse.Namespace) -> int:
     index = build_bundles(args.out, archives=args.archives)
-    shutil.copyfile(_REPO / "THIRD-PARTY-NOTICES.md", args.out / "THIRD-PARTY-NOTICES.md")
+    shutil.copyfile(
+        _REPO / "docs/development/licenses/THIRD-PARTY-NOTICES.md",
+        args.out / "THIRD-PARTY-NOTICES.md",
+    )
     (args.out / "README.md").write_text(render_readme(index, args.version), encoding="utf-8")
     (args.out / "zenodo-metadata.json").write_text(
         json.dumps(deposit_metadata(args.version, _creators()), indent=2) + "\n",

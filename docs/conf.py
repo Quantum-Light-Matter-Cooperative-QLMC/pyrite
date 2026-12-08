@@ -152,6 +152,7 @@ exclude_patterns = [
     "Thumbs.db",
     ".DS_Store",
     "*-plan.md",
+    "development/pypi.md",  # Package index description
 ]
 
 # -- HTML output -------------------------------------------------------------
