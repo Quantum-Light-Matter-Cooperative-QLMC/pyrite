@@ -34,7 +34,8 @@ def install_preparation(variant, audit):
 
     def prepare(*args, **kwargs):
         start = time.perf_counter()
-        prepared = original(*args, policy=policy, **kwargs)
+        kwargs["policy"] = policy
+        prepared = original(*args, **kwargs)
         audit.append(
             {
                 "digest": prepared.digest,

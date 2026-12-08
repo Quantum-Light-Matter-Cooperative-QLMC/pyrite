@@ -131,3 +131,27 @@ def test_cuda_raw_score_digest_and_coupling_are_checked(diagnostic, tmp_path):
     path.write_bytes(b"changed")
     with pytest.raises(ValueError, match="score digest mismatch"):
         load(tmp_path, "cuda")
+
+
+@pytest.mark.parametrize(("variant", "rtol"), [("table", 2e-4), ("refined", 1e-4)])
+def test_benchmark_preparation_uses_the_audited_variant(diagnostic, monkeypatch, variant, rtol):
+    from types import SimpleNamespace
+
+    from benchmark_moment_production import install_preparation
+
+    from pyrite.montecarlo.transport import radiative_moment_transport as transport
+    from pyrite.montecarlo.transport.radiative_moments import MomentPolicy
+
+    def prepare(*args, policy, **kwargs):
+        return SimpleNamespace(
+            digest="prepared",
+            identity_json=json.dumps({"rtol": policy.rtol}),
+            max_error_fraction=[0.1],
+            energy_eV=[np.ones(2)],
+        )
+
+    monkeypatch.setattr(transport, "prepare_radiative_moments", prepare)
+    audit = []
+    install_preparation(variant, audit)
+    transport.prepare_radiative_moments(policy=MomentPolicy(), source_admission="exact-reference")
+    assert audit[0]["identity"]["rtol"] == rtol
