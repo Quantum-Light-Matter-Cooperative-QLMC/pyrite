@@ -85,7 +85,8 @@ def test_cli_collection_scores_and_resumes_each_detector(tmp_path, monkeypatch, 
 
     monkeypatch.setattr(runner, "_transport_case", track_transport)
     monkeypatch.setattr(scan, "run_sweep", budgeted_sweep)
-    checkpoints = tmp_path / "checkpoints"
+    # Keep the custom root outside the workspace's legacy migration paths.
+    checkpoints = tmp_path / "custom-output" / "checkpoints"
     argv = ("run", "multi", "--workers", "0", "--no-progress", "--checkpoint-dir", str(checkpoints))
     cli(*argv, exit_code=75)
     np.testing.assert_allclose(executed, np.deg2rad([90]))
@@ -105,7 +106,8 @@ def test_cli_collection_scores_and_resumes_each_detector(tmp_path, monkeypatch, 
     identities = [json.loads(path.read_text())["dataset_identity"] for path in manifests]
     assert {row["variant"] for row in identities} == {"detector-default", "detector-side"}
     assert len({row["parameter_sha256"] for row in identities}) == 2
-    observations = list((tmp_path / "observations").iterdir()) if kind == "planar" else []
+    observation_root = checkpoints.parent / "observations"
+    observations = list(observation_root.iterdir()) if kind == "planar" else []
     assert len(observations) == (1 if kind == "planar" else 0)
     if observations:
         store = ObservationStore(observations[0].name, observations[0].parent)
