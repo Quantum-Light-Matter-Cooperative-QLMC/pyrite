@@ -1,5 +1,7 @@
 //! Detached width-one launch with copied inputs and compatibility columns.
 
+use std::time::Instant;
+
 use ferrite_transport::electron::{self, Control, Entrance, Outcome, Row, Scratch, State};
 use numpy::{
     IntoPyArray, PyReadonlyArray1, PyReadonlyArray2, PyUntypedArrayMethods, ndarray::Array2,
@@ -7,7 +9,7 @@ use numpy::{
 use pyo3::{
     exceptions::{PyMemoryError, PyValueError},
     prelude::*,
-    types::PyTuple,
+    types::{PyList, PyListMethods, PyTuple},
 };
 
 use crate::{
@@ -171,6 +173,7 @@ fn columns<'py>(
 }
 
 #[pyfunction]
+#[pyo3(signature = (range, limits, inputs, layers, interfaces, footprint, mu, radiation, bound, *, profile=None))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn transport_electron_batch<'py>(
     py: Python<'py>,
@@ -183,11 +186,19 @@ pub(crate) fn transport_electron_batch<'py>(
     mu: FloatRow<'_>,
     radiation: (f64, FloatRow<'_>),
     bound: Option<Vec<f64>>,
+    profile: Option<&Bound<'py, PyList>>,
 ) -> PyResult<LaunchOutcome<'py>> {
+    let stamp = || profile.map(|_| Instant::now());
+    let elapsed = |start: Option<Instant>| start.map_or(0, |time| time.elapsed().as_nanos());
     let (start, count, capacity) = range;
     let (max_steps, max_de_frac, secondaries, straggling) = limits;
+    let entrance_start = stamp();
     let entries = entrances(&inputs, start, count)?;
+    let entrance_ns = elapsed(entrance_start);
+    let table_start = stamp();
     let stack = CopiedStack::from_python(&layers, interfaces, footprint, &mu, radiation, bound)?;
+    let table_ns = elapsed(table_start);
+    let reserve_start = stamp();
     let config = Control {
         max_steps,
         max_de_frac,
@@ -203,6 +214,8 @@ pub(crate) fn transport_electron_batch<'py>(
         .ok_or_else(|| PyMemoryError::new_err("Ferrite electron batch row count overflows"))?;
     let mut rows = capacity_vector(prefix.min(slots))?;
     let mut outcomes = capacity_vector(count)?;
+    let reserve_ns = elapsed(reserve_start);
+    let flight_start = stamp();
     py.detach(|| {
         batch(
             &stack,
@@ -215,6 +228,10 @@ pub(crate) fn transport_electron_batch<'py>(
         )
     })
     .map_err(|e| PyValueError::new_err(format!("invalid Ferrite electron flight: {e:?}")))?;
+    let flight_ns = elapsed(flight_start);
+    let row_capacity = rows.capacity();
+    let outcome_capacity = outcomes.capacity();
+    let column_start = stamp();
     let rows = columns(py, &rows, secondaries)?;
     let state = PyTuple::new(
         py,
@@ -228,5 +245,17 @@ pub(crate) fn transport_electron_batch<'py>(
             vector(py, outcomes.iter().map(|r| r.straggling_loss))?,
         ],
     )?;
+    if let Some(profile) = profile {
+        profile.append((
+            entrance_ns,
+            table_ns,
+            reserve_ns,
+            flight_ns,
+            elapsed(column_start),
+            count * size_of::<Entrance>(),
+            row_capacity * size_of::<(usize, i64, Row)>(),
+            outcome_capacity * size_of::<Outcome>(),
+        ))?;
+    }
     Ok((rows, state))
 }
