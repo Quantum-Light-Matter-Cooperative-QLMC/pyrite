@@ -178,3 +178,11 @@ def test_device_queue_collector_keeps_primary_and_flight_order():
     count[0] = 3
     with pytest.raises(RuntimeError, match="max_copies_per_electron=2"):
         queue.collect_device(xp, args, n_electrons=3)
+
+
+def test_escape_gate_refuses_grazing_detector_and_cpu():
+    with pytest.raises(ValueError, match="non-grazing"):
+        ConeSplit(N_HAT, THETA_C, 0.05, max_escape_path_ang=1.0)
+    cone = ConeSplit((0.0, 0.0, 1.0), THETA_C, 0.05, max_escape_path_ang=1.0)
+    with pytest.raises(ValueError, match="single-layer CUDA slab"):
+        simulate_trajectories(**_kw(3, 2), _cone_split=cone)

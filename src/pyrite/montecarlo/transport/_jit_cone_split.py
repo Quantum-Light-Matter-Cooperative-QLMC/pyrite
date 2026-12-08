@@ -20,10 +20,31 @@ from ._jit_device import (
     SM64_GOLDEN,
     U64_ONE,
     _elsepa_quantile_mu,
+    _first_prism_exit,
     _splitmix64,
     _stream_uniform,
 )
 from .cone_split import _BISECTION_STEPS, _COPY_STREAM_SALT, _SPLIT_STREAM_SALT
+
+
+@jit.rawkernel(device=True)
+def _cone_eligible(energy, pos, at, thickness, finite, width, height, policy):
+    """Gate on the current position before replacing either angular contribution."""
+    n_z, min_energy, max_path = policy[2], policy[6], policy[9]
+    if not energy >= min_energy:
+        return False
+    if max_path < F64_ZERO:
+        return True
+    depth = pos[at + I32_TWO]
+    if finite == I32_ONE:
+        distance, _face = _first_prism_exit(
+            pos[at], pos[at + I32_ONE], depth, policy[0], policy[1], n_z,
+            F64_ZERO, thickness, width, height,
+        )  # fmt: skip
+        return distance <= max_path
+    if n_z > F64_ZERO:
+        return thickness - depth <= n_z * max_path
+    return depth <= -n_z * max_path
 
 
 @jit.rawkernel(device=True)

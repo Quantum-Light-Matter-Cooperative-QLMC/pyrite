@@ -16,8 +16,8 @@ import cupy as xp
 import numpy as np
 
 from .._cupy_jit import jit, kernel_parameter
+from . import _jit_cone_split as cone
 from . import events
-from ._jit_cone_split import _append_cone_copy, _cone_event_key, _cone_split_event, _inside_cone
 from ._jit_device import (
     F64_EPS,
     F64_HALF,
@@ -1172,11 +1172,15 @@ def _transport_kernel(
                                 el_row + elastic_lower_index, elastic_fraction, R_ang,
                             )  # fmt: skip
                             if cone_on == I32_ONE:
-                                split_here = E_keV[electron_index] >= sp_policy[6]
+                                split_here = cone._cone_eligible(
+                                    E_keV[electron_index], pos, electron_offset, z_total,
+                                    finite_footprint, width_ang, height_ang, sp_policy,
+                                )  # fmt: skip
                                 if split_here:
                                     copy_flight = flight_id - I32_ONE
-                                    event_key = _cone_event_key(elastic_stream_key, copy_flight)
-                                    made, ox, oy, oz, weight = _cone_split_event(
+                                    event_key = cone._cone_event_key(
+                                        elastic_stream_key, copy_flight)  # fmt: skip
+                                    made, ox, oy, oz, weight = cone._cone_split_event(
                                         direction_x, direction_y, direction_z,
                                         sp_policy[0], sp_policy[1], sp_policy[2], sp_policy[3],
                                         sp_policy[4], sp_policy[5], sp_policy[7], event_key,
@@ -1185,7 +1189,7 @@ def _transport_kernel(
                                         el_row + elastic_lower_index, elastic_fraction,
                                     )  # fmt: skip
                                     if made:
-                                        _append_cone_copy(
+                                        cone._append_cone_copy(
                                             electron_index, copy_flight, event_key, sp_cap,
                                             sp_policy[8] > F64_ZERO, sp_count, sp_rows, sp_lineage,
                                             pos[electron_offset], pos[electron_offset + I32_ONE],
@@ -1202,7 +1206,6 @@ def _transport_kernel(
                             * _stream_uniform(elastic_stream_key, elastic_draw_counter)
                         )
                         elastic_draw_counter = elastic_draw_counter + U64_ONE
-
                     sin_theta_squared = F64_ONE - cos_theta * cos_theta
                     if sin_theta_squared < F64_ZERO:
                         sin_theta_squared = F64_ZERO
@@ -1214,9 +1217,8 @@ def _transport_kernel(
                         dirs[electron_offset + I32_ONE], dirs[electron_offset + I32_TWO],
                         cos_theta, sin_theta, cos_phi, sin_phi,
                     )  # fmt: skip
-
                     if cone_on == I32_ONE:
-                        if split_here and _inside_cone(
+                        if split_here and cone._inside_cone(
                             dirs[electron_offset], dirs[electron_offset + I32_ONE],
                             dirs[electron_offset + I32_TWO], sp_policy[0], sp_policy[1],
                             sp_policy[2], sp_policy[3],

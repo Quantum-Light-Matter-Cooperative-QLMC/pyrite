@@ -10,6 +10,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from pyrite.montecarlo.geometry import first_prism_exit
 from pyrite.montecarlo.transport import _simulate_trajectories as simulate
 from pyrite.montecarlo.transport.cone_split import (
     ConeSplit,
@@ -140,3 +141,42 @@ def test_public_cuda_split_reaches_the_incoherent_scorers():
         result = run_case({**_split(), "Ne": 24, "Ne_brem": 24}, transport_core="cuda")
     assert result["cone_split"]["copies"] > 0
     assert np.isfinite(result["brem_wide"]).all()
+
+
+@pytest.mark.parametrize("normal, width", [(-1.0, None), (1.0, 0.05)])
+def test_escape_gate_limits_copies_and_preserves_disabled_transport(normal, width):
+    kw = _kw(
+        3,
+        48,
+        transport_core="cuda",
+        transport_precision="fp64",
+        radiative_model="uncoupled",
+        crystal_width_mm=width,
+        crystal_height_mm=width,
+        per_electron_config=REFERENCE,
+    )
+    thickness = kw["thickness_ang"]
+    cone = ConeSplit((1.0, 0.0, normal), 0.65, 0.02, weight_ladder=True)
+    unbounded = simulate(**kw, _cone_split=cone)
+    _assert_identical(
+        unbounded, simulate(**kw, _cone_split=replace(cone, max_escape_path_ang=2 * thickness))
+    )
+    analog = simulate(**kw)
+    disabled = simulate(**kw, _cone_split=replace(cone, max_escape_path_ang=0.0))
+    record = disabled.pop("cone_split")
+    assert record["parent"].size == 0 and not record["killed"].any()
+    for key in ("L_ang", "v_hat", "r_mid", "event_kind", "E_end_keV", "electron_id"):
+        np.testing.assert_array_equal(analog[key], disabled[key])
+    gated = simulate(**kw, _cone_split=replace(cone, max_escape_path_ang=0.5 * thickness))
+    positions = gated["cone_split"]["r_ang"]
+    if normal < 0:
+        assert positions.size
+    distance, _ = first_prism_exit(
+        positions,
+        np.array(cone.n_hat),
+        z_min_ang=0.0,
+        z_max_ang=thickness,
+        width_ang=gated["crystal_width_ang"],
+        height_ang=gated["crystal_height_ang"],
+    )
+    assert np.all(distance <= 0.5 * thickness)

@@ -93,6 +93,7 @@ class ConeSplit:
     min_energy_keV: float = 0.0
     angle_scale: float = math.inf
     weight_ladder: bool = False
+    max_escape_path_ang: float | None = None  # Experimental planar CUDA gate.
 
     def __post_init__(self) -> None:
         n = np.asarray(self.n_hat, dtype=float)
@@ -112,6 +113,10 @@ class ConeSplit:
             raise ValueError("angle_scale must be positive (inf disables it)")
         if type(self.weight_ladder) is not bool:
             raise ValueError("weight_ladder must be a bool")
+
+        path = self.max_escape_path_ang
+        if path is not None and (not math.isfinite(path) or path < 0.0 or self.n_hat[2] == 0.0):
+            raise ValueError("escape gate needs a finite nonnegative path and non-grazing detector")
 
     def policy(self):
         """Core policy vector ``[target_weight, min_energy_keV, angle_scale or 0]``."""
@@ -449,6 +454,9 @@ class _ConeSplitPass:
                     math.sin(theta),
                     *self.cone.policy(),
                     self.cone.weight_ladder,
+                    -1.0
+                    if self.cone.max_escape_path_ang is None
+                    else self.cone.max_escape_path_ang,
                 ),
                 dtype=xp.float64,
             ),
@@ -579,6 +587,8 @@ def transport_cone_split(simulate, kw):
         raise ValueError("detector-cone splitting supports neither GDF beams nor grooves")
     base = {k: v for k, v in kw.items() if k not in ("_cone_split", "_secondary")}
     core = split_transport_core(kw["transport_core"], kw["Ne"])
+    if cone.max_escape_path_ang is not None and (core != "cuda" or len(kw.get("layers") or ()) > 1):
+        raise ValueError("escape-gated cone splitting needs a single-layer CUDA slab")
     base["transport_core"] = core
     native = _load_cone_split_cpu() if core == "per-electron" else None
     if core == "cuda":
