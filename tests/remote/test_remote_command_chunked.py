@@ -43,6 +43,7 @@ def test_chunked_dry_run_emits_chain_script(monkeypatch, capsys):
     out = capsys.readouterr().out
     assert "--max-minutes" in out
     assert "export PYRITE_SWEEP_LAUNCH_PATH=remote-chunked" in out
+    assert 'export PYRITE_SWEEP_CENSUS_DIR="$PERFDIR"' in out
     assert "sbatch --parsable --nice=10000" in out  # resubmit + slice 0
     assert "queued slice" in out  # handoff state written BEFORE sbatch
     assert "FAILED (slice resubmission)" in out  # fail-closed resubmit

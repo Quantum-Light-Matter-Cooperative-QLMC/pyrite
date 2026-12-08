@@ -241,7 +241,8 @@ def _validate_records(records: list[dict[str, Any]], source: Path) -> list[str]:
         previous_timestamp = timestamp
     starts = sum(record.get("event") == "start" for record in records)
     terminals = sum(record.get("event") in TERMINAL_EVENTS for record in records)
-    if starts != 1:
+    dispatch_only = len(records) == 1 and records[0].get("collection") == "dispatch-only"
+    if not dispatch_only and starts != 1:
         warnings.append(f"expected one start record; found {starts}")
     if terminals != 1:
         warnings.append(f"expected one terminal record; found {terminals}")
@@ -682,6 +683,8 @@ def analyze_performance_profile(
         row["revision"] = _revision_and_job(profile_root, source)[0]
         row.update(session_dispatch_fields(records))
         session_rows.append(row)
+        if records[0].get("collection") == "dispatch-only":
+            continue
         _plot_timeline(
             timeline_root
             / (

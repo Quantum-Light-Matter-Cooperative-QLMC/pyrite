@@ -166,7 +166,7 @@ class MaterialProgress:
                 self.checkpoint_stems.extend(item for item in stems if isinstance(item, str))
         self.checkpoint_stems = sorted({*self.checkpoint_stems, stem})
 
-    def sweep_callbacks(self, *, logged, case_cost_fn):
+    def sweep_callbacks(self, *, logged, case_cost_fn, on_dispatch=None):
         """``run_sweep`` callback keywords; reporters off when nothing observes them."""
         observed = self.progress_file is not None or logged or self.show_summary
         if not observed:
@@ -174,6 +174,7 @@ class MaterialProgress:
                 "on_progress": None,
                 "on_case": None,
                 "on_runtime": None,
+                "_on_sweep_dispatch": on_dispatch,
                 "on_timing": None,
                 "on_activity": None,
                 "case_cost_fn": None,
@@ -184,7 +185,7 @@ class MaterialProgress:
             "on_progress": self.record_progress,
             "on_case": self.note_case if cost_observed else None,
             "on_runtime": self.record_runtime if logged else None,
-            "_on_sweep_dispatch": self.record_sweep_dispatch if logged else None,
+            "_on_sweep_dispatch": self.record_sweep_dispatch if logged else on_dispatch,
             "on_timing": self.record_timing if logged or self.show_summary else None,
             "on_activity": self.record_activity,
             "case_cost_fn": case_cost_fn if cost_observed else None,

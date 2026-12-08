@@ -141,6 +141,20 @@ These fractions describe the selected profile logs. Unprofiled runs and
 allocations that never reached the performance logger are outside that
 population.
 
+For the temporary #1694 census, ordinary `pyrite run` scans that start before
+2026-12-13 03:16:07 UTC also write one dispatch-only record per material
+invocation or remote slice. This collection preserves cache behavior and uses
+no periodic resource sampler. Quick scans, execution-plan previews, and full
+performance profiles are excluded from this collection.
+
+Pull records from each managed remote with `pyrite remote performance pull
+dispatch-census-1694`, then run `pyrite-dev performance analyze
+dispatch-census-1694` on the combined local and pulled records. Use the actual
+rollout time on each source when reporting coverage. Launches running older
+code, failures before the material invocation, and processes that cannot
+write their final record can leave gaps. Report full performance profiles and
+verification workloads separately.
+
 ## Make comparisons reproducible
 
 Use the same profile, material, beam, grids, electron counts, seeds, software

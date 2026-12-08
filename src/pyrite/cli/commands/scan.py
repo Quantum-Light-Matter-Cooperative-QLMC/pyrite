@@ -713,6 +713,7 @@ def _run_local(options):
         **{name: options[name] for name in _LOCAL_RUN_PARAMETER_NAMES},
         "all": False,
         "beam_uvw": None,
+        "dispatch_census": True,
         "performance_profile": performance_profile,
         "cache_read": cache_read,
         "cache_write": cache_write,

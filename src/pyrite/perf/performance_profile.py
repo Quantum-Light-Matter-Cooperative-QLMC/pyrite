@@ -7,6 +7,7 @@ import math
 import os
 import platform
 import subprocess
+import sys
 import threading
 import time
 import uuid
@@ -17,8 +18,15 @@ from typing import Any
 
 import psutil
 
+from .._util.env import env_value
+from .._util.io import atomic_write_text
+from ..console.outputs import output_dir
+from ._sweep_census import DISPATCH_FIELDS
+
 PROFILE_SCHEMA = "cxr.performance.v1"
 DEFAULT_INTERVAL_SECONDS = 5.0
+DISPATCH_CENSUS_PROFILE = "dispatch-census-1694"
+DISPATCH_CENSUS_END = datetime(2026, 12, 13, 3, 16, 7, tzinfo=UTC)
 
 
 def _optional_float(value: str) -> float | None:
@@ -31,6 +39,62 @@ def _optional_float(value: str) -> float | None:
 
 def _utc_now() -> str:
     return datetime.now(UTC).isoformat().replace("+00:00", "Z")
+
+
+class DispatchCensusSession:
+    """Retain one terminal record for an ordinary scan during the #1694 census."""
+
+    @classmethod
+    def start(cls, args, material):
+        now = datetime.now(UTC)
+        if (
+            not getattr(args, "dispatch_census", False)
+            or now >= DISPATCH_CENSUS_END
+            or getattr(args, "quick", False)
+            or getattr(args, "execution_plan", False)
+            or getattr(args, "performance_profile", None) is not None
+        ):
+            return None
+        return cls(material, now)
+
+    def __init__(self, material, started_at):
+        self._started = time.monotonic()
+        self._record: dict[str, Any] = {
+            "schema": PROFILE_SCHEMA,
+            "profile": DISPATCH_CENSUS_PROFILE,
+            "collection": "dispatch-only",
+            "session_id": uuid.uuid4().hex,
+            "material": material,
+            "started_at": started_at.isoformat(),
+            "sweep_dispatch": {"launch_path": env_value("PYRITE_SWEEP_LAUNCH_PATH", "local")},
+        }
+
+    def record_dispatch(self, info):
+        dispatch = info["sweep_dispatch"]
+        self._record["sweep_dispatch"].update(
+            {
+                key: dispatch[key]
+                for key in DISPATCH_FIELDS
+                if key in dispatch and not key.endswith("_reason")
+            }
+        )
+
+    def finish(self, event):
+        self._record.update(
+            event=event,
+            timestamp=_utc_now(),
+            elapsed_seconds=time.monotonic() - self._started,
+        )
+        try:
+            remote_root = env_value("PYRITE_SWEEP_CENSUS_DIR")
+            root = Path(remote_root) if remote_root else output_dir("performance")
+            path = root / DISPATCH_CENSUS_PROFILE / f"{self._record['session_id']}.ndjson"
+            atomic_write_text(path, json.dumps(self._record, allow_nan=False) + "\n")
+        except OSError as error:
+            print(
+                f"{self._record['material']}: could not retain sweep dispatch: {error}",
+                file=sys.stderr,
+            )
 
 
 def _gpu_metrics() -> dict[str, Any]:

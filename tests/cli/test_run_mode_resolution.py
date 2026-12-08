@@ -69,6 +69,7 @@ def test_environment_profile_reaches_local_run(dispatched, monkeypatch):
     assert label == "run"
     assert (args.catalog_profile, args.material) == ("standard", "hopg")
     assert (args.cache_read, args.cache_write, args.performance_profile) == (True, True, None)
+    assert args.dispatch_census is True
 
 
 @pytest.mark.parametrize(
