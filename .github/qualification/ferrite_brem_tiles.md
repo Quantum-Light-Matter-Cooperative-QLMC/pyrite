@@ -535,14 +535,21 @@ seed 1469 and 24 continuum nodes. The same native transport ran in every
 arm. The SBETHE input SHA-256 was
 `cd239554bb6e823692ea4611d443df8684b4cace06006fc271a4168cb78c62d2`.
 Every arm produced exactly 166,050 rows and identical result array bytes.
-The three scoring blocks had 65,536, 65,536 and 34,978 rows and one
-native output tile apiece. At four cores, the prepared kernel took
-36.4 ms for Numba and 109.9 ms for the pool arm running inline. Median
-staging was 45.0 and 42.6 ms. Whole-case process CPU was 446 and 438 ms
-and caller peak RSS was 582 and 572 MiB. At one core, prepared kernel
-medians were 94.7 and 112.3 ms. The four-core runtime gap is consistent
-with the scoring kernel and the Numba row-parallel path. Scheduling
-reuse cannot change the one-tile native path.
+The three scoring blocks had 65,536, 65,536 and 34,978 rows. Numba's
+narrow-spectrum path parallelizes over photon bins and visits the rows
+of each cache block in order within each bin. Ferrite's 64-bin tile
+gives each 24-bin spectrum block one native output task. The pool and
+inline-cutoff experiments preserve that decomposition, so all Ferrite
+arms score this case inline. For wide ordered spectra, both scorers
+already divide the photon grid into 64-bin tiles.
+
+At four cores, the prepared kernel took 36.4 ms for Numba and 109.9 ms
+for the pool arm running inline. Median staging was 45.0 and 42.6 ms.
+Whole-case process CPU was 446 and 438 ms and caller peak RSS was 582
+and 572 MiB. At one core, prepared kernel medians were 94.7 and
+112.3 ms. The one-core gap shows that the kernels differ in cost even
+when both run on one core. Four cores gave Numba more bin-level
+parallelism, while the native scheduler still had only one task.
 
 The four-core dense 1,024 × 512 band provides the clearest case for
 native parallelism. Against serial Ferrite, both parallel paths improved
