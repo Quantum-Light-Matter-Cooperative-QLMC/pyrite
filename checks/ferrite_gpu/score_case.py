@@ -1,7 +1,9 @@
 """Replay a transported HOPG case through the complete FP64 coherent scorer."""
 
+import argparse
 import json
 import resource
+from contextlib import contextmanager
 from functools import cache
 from itertools import cycle, permutations
 from os import environ
@@ -123,6 +125,14 @@ def timed(call):
     return value, (perf_counter() - start) * 1000
 
 
+@contextmanager
+def field_mode(use_default):
+    with patch.dict(environ, {FUSED_COHERENT_FP64_ENV: "0"}):
+        if use_default:
+            del environ[FUSED_COHERENT_FP64_ENV]
+        yield
+
+
 def diagnostics(call, enabled, profile):
     module, attribute = (
         (_coherent_fields_cuda, "reduce_fields")
@@ -145,7 +155,7 @@ def diagnostics(call, enabled, profile):
     pool.free_all_blocks()
     before = pool.total_bytes()
     with (
-        patch.dict(environ, {FUSED_COHERENT_FP64_ENV: str(int(enabled))}),
+        field_mode(enabled),
         patch.object(module, attribute, measured),
         patch.object(_batched_finalize, "formation_profile", profile),
     ):
@@ -174,7 +184,7 @@ def compare(call, expected_reflections):
         for name in order:
             enabled, profile = controls[name]
             with (
-                patch.dict(environ, {FUSED_COHERENT_FP64_ENV: str(int(enabled))}),
+                field_mode(enabled),
                 patch.object(_batched_finalize, "formation_profile", profile),
             ):
                 outputs[name], elapsed = timed(call)
@@ -268,9 +278,16 @@ def main():
 
     if xp is not cp or cp.cuda.runtime.is_hip or np.dtype(REAL) != np.float64:
         raise RuntimeError("set PYRITE_MC_BACKEND=cuda and PYRITE_FP64=1")
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--compact", action="store_true", help="Run the two-reflection case at 128 and 256 nodes."
+    )
+    args = parser.parse_args()
     check_fields()
-    replay(HISTORIES, ((0, 0, 2),), GRID_SIZES, 2800.0)
-    replay(512, ((0, 0, 2), (0, 0, 4)), (512, 2048), 5400.0)
+    if not args.compact:
+        replay(HISTORIES, ((0, 0, 2),), GRID_SIZES, 2800.0)
+    grids = (128, 256) if args.compact else (512, 2048)
+    replay(512, ((0, 0, 2), (0, 0, 4)), grids, 5400.0)
 
 
 if __name__ == "__main__":

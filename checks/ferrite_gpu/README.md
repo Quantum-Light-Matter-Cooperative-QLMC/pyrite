@@ -326,19 +326,89 @@ Retain direct evaluation for production FP32. The dense FP64 result
 supports considering a recurrence only for a separately qualified
 dense FP64 workload.
 
-## Opt-in coherent scoring
+## Default NVIDIA CUDA FP64 coherent scoring
 
-Set `PYRITE_CXR_FUSED_COHERENT_FP64=1` in the scoring process to select
-field fusion for the batched FP64 coherent route on NVIDIA CUDA. Use
-`PYRITE_MC_BACKEND=cuda` and `PYRITE_FP64=1` to select that backend
-and precision explicitly. The default is the eager FP64 flat reducer.
-The setting only affects the flat field term. Each reflection/orientation
-is reduced independently before the existing decoherence blend.
+The batched FP64 coherent route on NVIDIA CUDA defaults to fused flat
+fields. Set `PYRITE_CXR_FUSED_COHERENT_FP64=0` in the scoring process
+to use the eager flat reducer. Use `PYRITE_MC_BACKEND=cuda` and
+`PYRITE_FP64=1` to select the backend and precision explicitly.
+Each reflection/orientation is reduced independently before the
+existing decoherence blend.
 
-The current `score-case` replay exercises the actual runtime switch.
+The current `score-case` replay exercises the unset default and the explicit rollback.
 It runs the original 128-history one-reflection replay and a 512-history
 replay with (0, 0, 2) and (0, 0, 4) at 512 and 2,048 nodes. Both use
 resident tracks and tracks staged from the host. The diagnostic requires
 the expected number of reflection rows to reach each scored arm. A
 separate complex-field check exercises strided and empty inputs, a ragged
 energy tile, and cancellation across segment batches.
+
+On a 2 GiB device, use `run-slurm.sh score-case --compact` to replay
+the same 512 histories and two reflections at 128 and 256 energy nodes.
+
+### Runtime qualification on RTX 5080
+
+Job **21900** at `e7932e6b5120` completed both replays against the eager
+and formation-only controls. The 128-history replay used 11,023 segments.
+The 512-history replay used 40,583 segments and scored 32,135 pieces
+across its two reflections. Times are milliseconds, median [min, max]
+over 18 samples per arm and boundary.
+
+| Reflections | Nodes | Boundary | Expressions | Formation only | Runtime fusion |
+| ---: | ---: | --- | ---: | ---: | ---: |
+| 1 | 512 | resident | 12.091 [11.760, 16.201] | 11.549 [11.274, 14.158] | 11.617 [11.093, 13.744] |
+| 1 | 512 | host | 12.355 [12.121, 13.985] | 11.901 [11.654, 14.507] | 11.837 [11.397, 13.349] |
+| 1 | 4096 | resident | 13.265 [12.979, 16.906] | 12.752 [12.532, 14.965] | 12.723 [12.484, 16.072] |
+| 1 | 4096 | host | 13.601 [13.362, 16.050] | 13.118 [12.727, 15.541] | 12.975 [12.707, 15.150] |
+| 2 | 512 | resident | 58.588 [57.508, 61.446] | 49.295 [47.844, 51.398] | 47.706 [46.460, 51.153] |
+| 2 | 512 | host | 58.426 [57.811, 61.941] | 49.083 [48.745, 52.317] | 47.769 [47.149, 50.450] |
+| 2 | 2048 | resident | 196.451 [195.557, 198.586] | 158.434 [157.944, 160.930] | 148.878 [148.184, 152.081] |
+| 2 | 2048 | host | 197.610 [196.563, 200.784] | 160.459 [158.858, 163.253] | 150.468 [149.036, 152.680] |
+
+At 2,048 resident nodes with two reflections, fusion saved 24.2% against
+expressions and 6.0% against formation-only. The flat-field interval went
+from 119.66 to 22.36 ms. Whole-scorer pool growth was about 9.84 GiB in
+both the eager and fused arms. The maximum peak-normalized spectrum
+difference across the RTX 5080 replays was `4.44e-16`.
+
+T400 job **21901** at the same revision completed the one-reflection
+replay. On the larger fixture the eager reference exhausted the device
+memory at 512 nodes before the paired comparison could finish.
+
+### Runtime qualification on T400
+
+The one-reflection replay in job **21901** took 77.072 ms eager,
+63.834 ms with formation-only fusion, and 60.824 ms with runtime fusion
+at 4,096 resident nodes. Job **21904** at `829fffa1b5b5` passed
+the two-reflection parity gate on the compact grids. It used 40,583
+segments and scored 32,135 pieces. Times are milliseconds, median
+[min, max] over 18 samples.
+
+| Nodes | Boundary | Expressions | Formation only | Runtime fusion |
+| ---: | --- | ---: | ---: | ---: |
+| 128 | resident | 219.933 [219.474, 220.368] | 191.873 [191.504, 192.318] | 188.301 [187.947, 189.073] |
+| 128 | host | 220.676 [220.202, 221.062] | 192.724 [192.183, 193.304] | 189.266 [188.935, 190.106] |
+| 256 | resident | 422.705 [422.392, 423.403] | 367.045 [366.275, 367.624] | 355.606 [355.033, 356.313] |
+| 256 | host | 423.846 [423.406, 424.489] | 368.190 [367.728, 368.512] | 356.328 [355.845, 356.840] |
+
+At 256 resident nodes, fusion saved 15.9% against expressions and 3.1%
+against formation-only. The maximum peak-normalized spectrum error in
+the compact replay was `1.97e-16`.
+
+### Default and rollback verification
+
+On checkpoint `a787ae92b901`, jobs **21906** and **21907** passed
+with fusion selected by the unset environment and the eager reference
+selected explicitly with `PYRITE_CXR_FUSED_COHERENT_FP64=0`. The
+largest peak-normalized difference was `4.44e-16`. Times are resident
+complete-scorer medians in milliseconds over 18 paired samples.
+
+| Device | Reflections | Nodes | Eager rollback | Formation only | Default fusion |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| RTX 5080 | 1 | 4,096 | 13.108 | 12.621 | 12.470 |
+| RTX 5080 | 2 | 2,048 | 196.174 | 158.246 | 148.564 |
+| T400 | 2 | 256 | 422.806 | 367.253 | 355.590 |
+
+The initial RTX 5080 job **21905** exited with a bus error before it
+wrote any samples. Retry **21907** used the same pinned revision and
+ran after the T400 job completed.

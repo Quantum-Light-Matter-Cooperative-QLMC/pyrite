@@ -32,7 +32,7 @@ _JIT_CXR_LAUNCH_BYTES_PER_PAIR = 256
 
 def _fused_coherent_fp64_enabled(xp, cdtype):
     return (
-        env_value(FUSED_COHERENT_FP64_ENV) == "1"
+        env_value(FUSED_COHERENT_FP64_ENV, "1") == "1"
         and cdtype == xp.complex128
         and xp.__name__ == "cupy"
         and not xp.cuda.runtime.is_hip

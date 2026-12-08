@@ -668,3 +668,12 @@ output moves by at most 1e-5 relative (1.6e-7 measured); HIP and CPU output is
 unchanged. Only identity hashes were re-pinned
 (`pyrite-dev test-suite identity-pins --update-pins`); every recorded output
 keeps its expectation and tolerance.
+
+## FP64 coherent CUDA field fusion (#1864)
+
+The batched NVIDIA CUDA FP64 scorer now sums both complex polarizations with
+the fused reducer. The changed summation order advances the coherent-only
+line marker to `/fp64-spectrum-sum-v5`. Re-pinned the coherent dataset,
+case-content and parameter hashes with
+`pyrite-dev test-suite identity-pins --update-pins`. The reference output
+expectations and tolerances are unchanged.
