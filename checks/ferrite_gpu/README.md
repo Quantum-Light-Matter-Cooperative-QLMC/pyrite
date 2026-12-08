@@ -164,3 +164,48 @@ dense FP64 scoring on slower GPUs. A broader backend decision needs a
 representative full-case gain on its intended hardware. The replay uses
 the fastest resident CUDA control from the primitive benchmark and
 measures the coherent scoring phase on previously transported tracks.
+
+## Coherent FP64 field fusion
+
+The expanded `score-case` replay compares three arms on the same transported
+HOPG tracks. `expressions` uses the eager scorer, `formation_only` applies
+the existing CUDA formation control, and `fused_fields` uses four warps per
+block. Each warp owns an energy and traverses all segments of one reflection
+in groups of 32. It computes formation and propagation once per segment and
+energy and accumulates both complex polarizations. The finalizer squares the
+two full fields and applies the existing decoherence blend. The grouped
+electron term still runs through the existing scorer.
+
+Run `run-slurm.sh score-case` from the pinned deployment on the
+`gpu-cuda` partition with `--gres=gpu:rtx5080:1` and
+`PYRITE_MC_RESOURCE_POLICY=balanced`. The expanded run uses six warmups and
+18 timed samples per arm in all six possible orders. It checks the two
+complex fields on a partial tile with a nonzero medium phase, a strided
+input and cancelling contributions from different segment batches. Every
+timed workload also checks the final spectrum against the eager result.
+A separate diagnostic records the flat-field interval and pool growth
+after releasing cached blocks. Pool growth includes other scorer allocations.
+
+## Direct Fourier phase recurrence
+
+The Fourier probe reuses the production rectangle tiling. Each candidate
+lane owns four adjacent integer modes. For each source it seeds the first
+phase and computes the unit rotation, then advances by complex multiplication
+within the group. It restarts at the next group. Weights, accumulation, and
+atomic merges remain FP64. The probe tests both FP32 and FP64 phase seeds
+and steps against the corresponding direct kernels.
+
+Run `run-slurm.sh fourier-recurrence [CAPTURE.npz ...]` from a pinned
+deployment on the same RTX 5080 partition. The default synthetic fixture
+times 10 million sources with 13 and 125 modes per line. CUDA event timing
+excludes allocation and output reset. It reports registers per thread and
+coefficient errors relative to the sum of contribution magnitudes. A
+separate large-mode cancellation check compares with a host long-double sum.
+
+The full Fourier runs preserve the production FP32 rectangle planner across
+all arms and report synchronized wall time including spectrum readback.
+The synthetic weak-line fixture embeds a line with weight 0.0001 times the stronger line's
+weight on its far wing and checks local shape and yield after subtracting
+the strong-only replay. Optional captures from
+`checks/population_support_fourier_1572.py` add production spectra with
+the saved uniform axes. Each capture is identified by its SHA-256.
