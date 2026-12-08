@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from pyrite.montecarlo.spectrum.cxr import _bin_quadrature as bq
-from pyrite.montecarlo.spectrum.cxr import _fourier_cuda
+from pyrite.montecarlo.spectrum.cxr import _bin_routing, _fourier_cuda
 from pyrite.montecarlo.spectrum.cxr._bin_routing import adaptive_bin_reduction, adaptive_near_far
 
 
@@ -49,27 +49,45 @@ def test_rocm_matrix_cost_allows_workload_the_pairs_selector_declines():
 
 
 @pytest.mark.parametrize(
-    ("rocm", "opt_in", "explicit", "expected"),
+    ("device", "dtype", "opt_in", "explicit", "expected"),
     [
-        (True, False, False, "segmented"),
-        (False, True, False, "pairs"),
-        (True, True, True, "segmented"),
-        (False, True, True, "segmented"),
-        (True, True, False, "matrix"),
+        ("rocm", np.float64, False, False, "segmented"),
+        ("rocm", np.float64, True, True, "segmented"),
+        ("rocm", np.float64, True, False, "matrix"),
+        ("other", np.float64, True, False, "pairs"),
+        ("other", np.float64, False, False, "segmented"),
+        ("rtx5080", np.float64, False, True, "segmented"),
+        ("rtx5080", np.float64, False, False, "pairs"),
+        ("rtx5080", np.float32, False, False, "pairs"),
+        ("laptop", np.float32, False, False, "segmented"),
     ],
 )
 def test_segmented_dispatch_keeps_the_axis_and_honors_explicit_override(
-    monkeypatch, rocm, opt_in, explicit, expected
+    monkeypatch, request, device, dtype, opt_in, explicit, expected
 ):
     edges, runs = _two_runs()
-    density = np.zeros(edges.size - 1)
+    density = np.zeros(edges.size - 1, dtype=dtype)
     inv_width = 1.0 / np.diff(edges)
     energy = np.full(16, 58.0)
     rate = np.full_like(energy, 10.0)
     calls = []
-    cupy = SimpleNamespace(cuda=SimpleNamespace(runtime=SimpleNamespace(is_hip=rocm)))
+    names = {
+        "rocm": "AMD Radeon 8060S",
+        "other": b"NVIDIA GeForce RTX 5090",
+        "rtx5080": b"NVIDIA GeForce RTX 5080",
+        "laptop": "NVIDIA GeForce RTX 5080 Laptop GPU",
+    }
+    _bin_routing._qualified_cuda_device.cache_clear()
+    request.addfinalizer(_bin_routing._qualified_cuda_device.cache_clear)
+    device_names = tuple(names.values())
+    runtime = SimpleNamespace(
+        is_hip=device == "rocm",
+        getDevice=lambda: tuple(names).index(device),
+        getDeviceProperties=lambda index: {"name": device_names[index]},
+    )
+    cupy = SimpleNamespace(cuda=SimpleNamespace(runtime=runtime))
     monkeypatch.setitem(sys.modules, "cupy", cupy)
-    monkeypatch.setattr(bq, "REAL", np.float64)
+    monkeypatch.setattr(bq, "REAL", dtype)
 
     def current_fourier(e, a, w, axes):
         calls.append("segmented")
