@@ -129,15 +129,14 @@ def _alpha_sr_joy(sr_joy_numer, E_keV):
 
 
 @jit.rawkernel(device=True)
-def _rate_sr(E_i, sr_rate_numer, sr_joy_numer):
-    a = _alpha_sr_joy(sr_joy_numer, E_i)
-    E_i_plus_511 = E_i + np.float64(511.0)
-    E_i_plus_1024 = E_i + np.float64(1024.0)
-    E_i_511_over_1024 = E_i_plus_511 / E_i_plus_1024
-    sig_i = (
-        sr_rate_numer / (E_i * E_i) / (a * (F64_ONE + a)) * (E_i_511_over_1024 * E_i_511_over_1024)
-    )
-    return sig_i
+def _sr_energy_factor(E_i):
+    ratio = (E_i + np.float64(511.0)) / (E_i + np.float64(1024.0))
+    return ratio * ratio
+
+
+@jit.rawkernel(device=True)
+def _rate_sr(E_i, energy_factor, sr_rate_over_joy, sr_joy_numer):
+    return sr_rate_over_joy / (E_i + sr_joy_numer) * energy_factor
 
 
 @jit.rawkernel(device=True)
@@ -328,9 +327,36 @@ def _urban_poisson_chunks(lam):
     return chunks
 
 
+@jit.rawkernel()
+def _stage_urban_levels(Z, J, levels, size):
+    """Precompute the candidate two-level solution for each material element."""
+    i = jit.blockIdx.x * jit.blockDim.x + jit.threadIdx.x
+    if i < size:
+        z = Z[i]
+        e2 = URBAN_E2_KEV_PER_Z2 * z * z
+        f2 = F64_ZERO
+        e1 = J[i]
+        if z > F64_TWO:
+            f2 = F64_TWO / z
+            e1 = xp.exp((xp.log(e1) - f2 * xp.log(e2)) / (F64_ONE - f2))
+        levels[3 * i] = e1
+        levels[3 * i + 1] = e2
+        levels[3 * i + 2] = f2
+
+
 @jit.rawkernel(device=True)
 def _urban_sample_compound(
-    L_Zs, L_Js, L_ks, L_coeffs, L_E_cross, row, n_el, E_j, step_j, stopping_scale, flight_key
+    L_urban_levels,
+    L_Js,
+    L_ks,
+    L_coeffs,
+    L_E_cross,
+    row,
+    n_el,
+    E_j,
+    step_j,
+    stopping_scale,
+    flight_key,
 ):
     """Urban collision loss of one layer row over ``step_j`` [keV, positive].
 
@@ -352,7 +378,6 @@ def _urban_sample_compound(
     T_up_u = F64_HALF * E_j
     element_index = I32_ZERO
     while element_index < n_el:
-        Zc = L_Zs[row + element_index]
         Jc = L_Js[row + element_index]
         Cc = (
             -_dEds_spliced_element(
@@ -379,32 +404,25 @@ def _urban_sample_compound(
             # E_2 = 10 Z^2 eV re-solves to f_1=1, E_1=I whenever it is
             # inadmissible, which keeps <dE> = C s exact rather than
             # overshooting under a naive clamp.
-            E_2_u = URBAN_E2_KEV_PER_Z2 * Zc * Zc
-            f_2_u = F64_TWO / Zc if Zc > F64_TWO else F64_ONE
+            level = I32_THREE * (row + element_index)
+            E_2_u = L_urban_levels[level + I32_ONE]
+            f_2_u = L_urban_levels[level + I32_TWO]
             f_1_u = F64_ONE
             E_1_u = Jc
-            resolved_u = False
-            if (
-                Zc > F64_TWO
-                and E_2_u < T_up_u
-                and xp.log(two_mc2_bg2_u / E_2_u) - beta_sq_u > F64_ZERO
-            ):
-                f_1_cand = F64_ONE - f_2_u
-                E_1_cand = xp.exp((xp.log(Jc) - f_2_u * xp.log(E_2_u)) / f_1_cand)
-                if xp.log(two_mc2_bg2_u / E_1_cand) - beta_sq_u > F64_ZERO:
-                    f_1_u = f_1_cand
-                    E_1_u = E_1_cand
-                    resolved_u = True
-            if not resolved_u:
-                f_1_u = F64_ONE
-                E_1_u = Jc
-                f_2_u = F64_ZERO
-
-            soft_u = Cc * (F64_ONE - URBAN_RATE) / L_I_u
-            sigma_1_u = soft_u * (f_1_u / E_1_u) * (xp.log(two_mc2_bg2_u / E_1_u) - beta_sq_u)
+            L_1_u = L_I_u
             sigma_2_u = F64_ZERO
-            if f_2_u > F64_ZERO:
-                sigma_2_u = soft_u * (f_2_u / E_2_u) * (xp.log(two_mc2_bg2_u / E_2_u) - beta_sq_u)
+            soft_u = Cc * (F64_ONE - URBAN_RATE) / L_I_u
+            if f_2_u > F64_ZERO and E_2_u < T_up_u:
+                L_2_u = xp.log(two_mc2_bg2_u / E_2_u) - beta_sq_u
+                if L_2_u > F64_ZERO:
+                    E_1_cand = L_urban_levels[level]
+                    L_1_cand = xp.log(two_mc2_bg2_u / E_1_cand) - beta_sq_u
+                    if L_1_cand > F64_ZERO:
+                        f_1_u = F64_ONE - f_2_u
+                        E_1_u = E_1_cand
+                        L_1_u = L_1_cand
+                        sigma_2_u = soft_u * (f_2_u / E_2_u) * L_2_u
+            sigma_1_u = soft_u * (f_1_u / E_1_u) * L_1_u
             sigma_3_u = (
                 Cc
                 * URBAN_RATE

@@ -55,6 +55,7 @@ from ._jit_device import (
     _rate_mott,
     _rate_sr,
     _searchsorted_right,
+    _sr_energy_factor,
     _stream_uniform,
     _urban_flight_key,
     _urban_sample_compound,
@@ -144,7 +145,7 @@ def _transport_kernel(
     e_start, e_count, cap, stream_key, alive, max_steps, n_layers, internal_bounds,
     elastic_model_code_arg, energy_model_code_arg, max_dE_frac, z_total,
     finite_footprint_arg, width_ang, height_ang, clock, pos, dirs, E_cut_by_electrons,
-    L_Js, L_Zs, L_ks, L_coeffs, L_E_cross, L_ncm3, L_sr_rate_numer, L_mott_numer,
+    L_Js, L_urban_levels, L_ks, L_coeffs, L_E_cross, L_ncm3, L_sr_rate_over_joy, L_mott_numer,
     L_mott_denom1, L_mott_denom2, L_sr_joy_numer,
     sbethe_on_arg, L_sbethe_n, L_sbethe_logE, L_sbethe_logS, sbethe_width,
     L_nel, max_el, L_top, L_bot,
@@ -257,11 +258,10 @@ def _transport_kernel(
         layer_top_ang = L_top[layer_index]
         layer_bottom_ang = L_bot[layer_index]
         energy_keV = E_keV[electron_index]
-
-        # 1. Sample the next elastic-collision distance.
         total_rate = F64_ZERO
         element_index = I32_ZERO
         log_E_eV = xp.log(table_real(energy_keV * np.float64(1e3)))
+        sr_factor = _sr_energy_factor(energy_keV) if elastic_model_code == I32_ZERO else F64_ZERO
         while element_index < n_elements:
             if elastic_model_code == I32_TWO:
                 el_row = el_start[element_row_offset + element_index]
@@ -287,10 +287,10 @@ def _transport_kernel(
                 )
             else:
                 total_rate += _rate_sr(
-                    energy_keV,
-                    L_sr_rate_numer[element_row_offset + element_index],
+                    energy_keV, sr_factor,
+                    L_sr_rate_over_joy[element_row_offset + element_index],
                     L_sr_joy_numer[element_row_offset + element_index],
-                )
+                )  # fmt: skip
             element_index += I32_ONE
 
         mean_free_path_ang = np.float64(1e8) / total_rate
@@ -596,7 +596,7 @@ def _transport_kernel(
             urban_key = _urban_stream_key(elastic_stream_key)
             flight_key = _urban_flight_key(urban_key, np.uint64(flight_id), np.uint64(substep_id))
             stragg_loss = _urban_sample_compound(
-                L_Zs, L_Js, L_ks, L_coeffs, L_E_cross, element_row_offset, n_elements,
+                L_urban_levels, L_Js, L_ks, L_coeffs, L_E_cross, element_row_offset, n_elements,
                 energy_keV, step_length_ang, stopping_scale, flight_key,
             )  # fmt: skip
             stragg_loss += rad_dEds * step_length_ang
@@ -1032,9 +1032,7 @@ def _transport_kernel(
                         cos_theta = hard_cos
                         phi = hard_phi
                     else:
-                        # A full flight ended in an elastic collision. Pick the element
-                        # with probability n_i sigma_i(E); rates are recomputed, as in the
-                        # CPU reference, so no per-thread local array is needed.
+                        # Recompute n_i sigma_i(E) for selection without a per-thread array.
                         if mixed_on == I32_ONE:
                             # Picked at acceptance, so the selection below draws nothing.
                             if mix_element >= I32_ZERO:
@@ -1082,10 +1080,10 @@ def _transport_kernel(
                                     )
                                 else:
                                     cumulative += _rate_sr(
-                                        energy_keV,
-                                        L_sr_rate_numer[element_row_offset + k_el],
+                                        energy_keV, sr_factor,
+                                        L_sr_rate_over_joy[element_row_offset + k_el],
                                         L_sr_joy_numer[element_row_offset + k_el],
-                                    )
+                                    )  # fmt: skip
                                 if cumulative > u:
                                     sel = k_el
                                     break

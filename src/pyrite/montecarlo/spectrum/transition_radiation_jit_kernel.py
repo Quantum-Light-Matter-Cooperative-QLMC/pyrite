@@ -58,8 +58,8 @@ struct TrArgs {
     double coupling, hbarc;
 };
 
-/* Vacuum amplitude of crossing c at pair b: interface_transition_radiation_amplitude. */
-TR_DEVICE void tr_amplitude(const TrArgs &a, int b, long long c, cdouble out[3]) {
+/* Charge-weighted transverse amplitude of crossing c at pair b. */
+TR_DEVICE void tr_amplitude(const TrArgs &a, int b, long long c, cdouble out[2]) {
     const cdouble I(0.0, 1.0);
     const double w = a.omega[b], kx = a.k_perp[2 * b], ky = a.k_perp[2 * b + 1];
     const double vx = a.velocity[3 * c], vy = a.velocity[3 * c + 1], vz = a.velocity[3 * c + 2];
@@ -88,23 +88,22 @@ TR_DEVICE void tr_amplitude(const TrArgs &a, int b, long long c, cdouble out[3])
         et0 += g[2 * r] * s;
         et1 += g[2 * r + 1] * s;
     }
-    const cdouble ez = -(kx * et0 + ky * et1) / a.lam_top[b];
     const double qc = a.charge[c];
     out[0] = qc * et0;
     out[1] = qc * et1;
-    out[2] = qc * ez;
 }
 
 /* One history [lo, hi): add |S_e|^2 to sums[0] and S_e to sums[1..6]. */
 TR_DEVICE void tr_history(const TrArgs &a, int b, long long lo, long long hi, double sums[7]) {
     cdouble s[3] = {0.0, 0.0, 0.0};
-    cdouble amp[3];
+    if (lo == hi) return;
+    cdouble amp[2];
     for (long long c = lo; c < hi; ++c) {
         tr_amplitude(a, b, c, amp);
         s[0] += amp[0];
         s[1] += amp[1];
-        s[2] += amp[2];
     }
+    s[2] = -(a.k_perp[2 * b] * s[0] + a.k_perp[2 * b + 1] * s[1]) / a.lam_top[b];
     for (int k = 0; k < 3; ++k) {
         sums[0] += s[k].real() * s[k].real() + s[k].imag() * s[k].imag();
         sums[1 + 2 * k] += s[k].real();

@@ -112,7 +112,7 @@ def _transport_lut_kernel(
     straggle_on,
     stragg_dE,
     L_Js,
-    L_Zs,
+    L_urban_levels,
     L_ks,
     L_coeffs,
     L_E_cross,
@@ -294,7 +294,7 @@ def _transport_lut_kernel(
                 _urban_stream_key(elastic_stream_key), np.uint64(flight_id), np.uint64(substep_id)
             )
             stragg_loss = _urban_sample_compound(
-                L_Zs,
+                L_urban_levels,
                 L_Js,
                 L_ks,
                 L_coeffs,

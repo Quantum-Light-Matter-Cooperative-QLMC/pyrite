@@ -12,6 +12,7 @@ Validation: tr-crossing-superposition
 import ctypes
 import shutil
 import subprocess
+from dataclasses import replace
 
 import numpy as np
 import pytest
@@ -103,3 +104,22 @@ def test_host_kernel_sums_match_the_numpy_amplitudes(host_sums, bilayer_crossing
     np.testing.assert_allclose(
         field * frame.flip, expected_field, rtol=1e-10, atol=1e-12 * np.max(np.abs(expected_field))
     )
+
+
+def test_history_projection_preserves_destructive_interference(host_sums, bilayer_crossings):
+    crossings = _take(bilayer_crossings, np.array([0, 0]))
+    # Two coincident copies of the same crossing with nearly opposite charges.
+    residual_charge = 2.0**-30
+    crossings = replace(crossings, charge=np.array([1.0, -1.0 + residual_charge]))
+    energy = np.array([[800.0]])
+    direction = np.array([[[0.36, 0.48, 0.8]]])
+    eps = [composition_dielectric(comp, energy) for _, _, comp in _BILAYER]
+    frame = _emission_frame(crossings, direction, eps)
+    stack = interface_response(energy, frame.direction, frame.layers, 1.0)
+    power, field = host_sums(stack, frame, crossings, np.array([0, 2]))
+    single = crossing_amplitudes(_take(crossings, np.array([0])), energy, direction, eps)
+    expected_field = single.reshape(1, 3) * residual_charge
+    expected_power = np.sum(np.abs(expected_field) ** 2, axis=1)
+    # Cancellation of a 2^-30 residual amplifies double rounding by 2^30.
+    np.testing.assert_allclose(field * frame.flip, expected_field, rtol=5e-7)
+    np.testing.assert_allclose(power, expected_power, rtol=1e-6)

@@ -193,7 +193,7 @@ _ENVELOPE_THREADS = 256
 def _envelope_kernel():
     """Per-block partial sums of ``q_l g(pi (c_i - E_l) / P)`` at 24 nodes, FP64.
 
-    Same series/direct split and arithmetic as ``_bin_fourier.
+    Same series/direct split as ``_bin_fourier.
     _inv_sin_sq_minus_inv_sq``; one pass over the lines instead of (24, block)
     temporaries. Partials go to a ``(blocks, 24)`` array, so the final sum
     does not depend on atomic ordering.
@@ -205,17 +205,16 @@ def _envelope_kernel():
 #define THREADS 256
 extern "C" __global__ void envelope_nodes(
     const double* E, const double* q, const long long n, const double* nodes,
-    const double P, double* partial) {
+    const double pi_over_P, double* partial) {
     __shared__ double red[THREADS];
     double acc[NODES];
     double c[NODES];
     for (int i = 0; i < NODES; ++i) { acc[i] = 0.0; c[i] = nodes[i]; }
-    const double pi = 3.141592653589793;
     const long long stride = (long long)gridDim.x * blockDim.x;
     for (long long l = (long long)blockIdx.x * blockDim.x + threadIdx.x; l < n; l += stride) {
         const double e = E[l], ql = q[l];
         for (int i = 0; i < NODES; ++i) {
-            const double x = pi * (c[i] - e) / P;
+            const double x = (c[i] - e) * pi_over_P;
             const double y = x * x;
             double g;
             if (fabs(x) < 0.2) {
@@ -256,7 +255,14 @@ def _device_envelope_node_sums(E_res, q, nodes, P):
     _envelope_kernel()(
         (blocks,),
         (_ENVELOPE_THREADS,),
-        (E, q, np.int64(E.size), cp.asarray(nodes, dtype=cp.float64), np.float64(P), partial),
+        (
+            E,
+            q,
+            np.int64(E.size),
+            cp.asarray(nodes, dtype=cp.float64),
+            np.float64(np.pi / P),
+            partial,
+        ),
     )
     return cp.asnumpy(partial.sum(axis=0))
 

@@ -3,7 +3,7 @@
   "case/hopg/30keV-fixed-n-eedl/case_content_key": "c74de9ab412befc8cafae7d94ddec35793272043d1651f5d0aca0c1a35b88ae2",
   "case/hopg/default-300x150-no-deflection-no-straggling/case_content_key": "359b6892ffcfde7f068cf15e294550d2a85fdf9f72ab83f3a584bcdb0a4a8d0a",
   "case/hopg/default-300x150/case_content_key": "3f4ded1c60d379ca3a4398c1b2b4e7ddfbe7ccc43ed7c0b47b06931afe9bfd4e",
-  "case/silicon/channeling_demo/case_content_key": "0e8b4699d17ff6aa657bca702f4091800e8f5fc20860a277676542125762aa07",
+  "case/silicon/channeling_demo/case_content_key": "c83043ed6342497aed05c667849e4f8696d3cea162455362360425238d3808ff",
   "dataset/hbn/hopg_hbn_compressed_microbunch/parameter_sha256": "706eda054a2fccf23c7a2eceb0d97610f600f583c4321e14c56b0eba15e09a85",
   "dataset/hbn/hopg_hbn_gaussian_200fs/parameter_sha256": "4825057afc4d1d23e5fa4c5a846f0bb03882b43386ec0d8934861041f98556ac",
   "dataset/hbn/hopg_hbn_microtrain_200fs/parameter_sha256": "c585eaf81de2ad00b759a2e68e659215323ad695a07bbc7d43b3d906445a84de",
@@ -17,8 +17,8 @@
   "dataset/hopg/legacy-sweep-detector/parameter_sha256": "ad8159210c438db5c9ebe6f9761b73b2824127577271a2b1272f72f595fe10d6",
   "dataset/hopg/promising_low_ne/parameter_sha256": "70d2e061dd6415a23b751a5274704d8dc84cca966859a648f4b1a61a0e039843",
   "dataset/hopg/standard/parameter_sha256": "0804c935617420aa5b199a5de7beb708cd1e2ae706c36f0a96dbb7170d076f36",
-  "dataset/silicon/channeling_demo/parameter_sha256": "8a30292af1b5b319da65ad85f4f2bc955e84fc6b84f3a386b71b07d2c64d1c8e",
+  "dataset/silicon/channeling_demo/parameter_sha256": "7b10adaff7480948377eb49ccb792de526a944c9d55d57eae09d67813426b0e4",
   "stem/hopg/standard": "hopg@full-0804c9356174",
   "stem/mose2/standard": "mose2@full-62596849aabd",
-  "stem/silicon/channeling_demo": "silicon@channeling_demo-ce11365c000c"
+  "stem/silicon/channeling_demo": "silicon@channeling_demo-9e94d95c9443"
 }
