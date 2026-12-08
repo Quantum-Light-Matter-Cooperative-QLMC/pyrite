@@ -480,7 +480,13 @@ pub(crate) fn brem_accumulate(
         }
     }
     if let Some(q) = band_weights {
-        inputs.add_band(out, borrow("band_weights", &q)?, ordered, positive, schedule);
+        inputs.add_band(
+            out,
+            borrow("band_weights", &q)?,
+            ordered,
+            positive,
+            schedule,
+        );
     } else {
         match grain {
             1 => inputs.add_spectrum::<1>(out, ordered, positive, schedule),
@@ -497,9 +503,14 @@ pub(crate) fn brem_accumulate(
 #[pyfunction]
 pub(crate) fn _brem_dispatch_probe(units: usize, threads: usize, pooled: bool) {
     let mut output = vec![0.0; units];
-    for_output_chunks(&mut output, 1, Schedule { threads, pooled }, |offset, chunk| {
-        std::hint::black_box((offset, chunk));
-    });
+    for_output_chunks(
+        &mut output,
+        1,
+        Schedule { threads, pooled },
+        |offset, chunk| {
+            std::hint::black_box((offset, chunk));
+        },
+    );
 }
 
 #[cfg(test)]
