@@ -493,9 +493,14 @@ def test_split_confirmation_batches_keep_primary_counts_and_independent_batches(
     assert all(
         shard["count"] == 80 for shard in rounded["confirmation"]["equal_precision"][0]["shards"]
     )
+    uncapped = dict(options, limits=dict(options["limits"], max_n=None))
+    row = plan_spectral_resources([pilot], core, uncapped, {"a": timing})["arms"]["a"]
+    assert row["scenarios"]["equal_precision"] == forecast
+    assert row["scenarios"]["fixed_budget"]["n"] == 748
+
     for cap in (
         dict(max_n=639),
-        dict(budget_s=2.55),
+        dict(max_n=None, budget_s=2.55),
         dict(max_host_bytes=119),
     ):
         limited = dict(options, limits=dict(options["limits"], **cap))

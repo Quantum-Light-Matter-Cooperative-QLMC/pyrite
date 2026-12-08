@@ -93,7 +93,8 @@ def test_cli_collection_scores_and_resumes_each_detector(tmp_path, monkeypatch, 
     census = (
         tmp_path / "pyrite-output" / "performance" / performance_profile.DISPATCH_CENSUS_PROFILE
     )
-    assert len(list(census.glob("*.ndjson"))) == 2
+    events = sorted(json.loads(path.read_text())["event"] for path in census.glob("*.ndjson"))
+    assert events == ["done", "paused"]
     (default_meta,) = checkpoints.glob("*/meta.json")
     default_identity = json.loads(default_meta.read_text())["dataset_identity"]
     assert default_identity["variant"] == "detector-default"

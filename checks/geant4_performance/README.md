@@ -187,6 +187,14 @@ four-batch integrated forecast exceeds the PyRITE warm wall budget at the
 observed rates. Confirmation still requires scorer qualification, saturation
 evidence, and an affordable precision plan.
 
+The [2BS pilot amendment](forward-spectral-pilot-amendment-2bs.json) records
+the Geant4-only forecast from 16 independent 80,000-primary shards and seven
+warm profiles. For the W 300 keV D/SS request, the 256-bin spectrum target
+requires an estimated 1.563 billion primaries per repeat. The
+projected 38.74 warm hours across three repeats exclude setup, output and
+allocation overhead. The largest repeated profiling shard was one million
+primaries. The timing and paired confirmation remain unqualified.
+
 ### Plot the two-engine escape pilots
 
 Use `compare_forward_spectra.py` for a first visual comparison of W at
@@ -1209,6 +1217,7 @@ Archived profiling sets with no digest still use timing-boundary admission.
 - `options` declares `fixed_n`, `batches` (at least three), `repeats`,
   `alpha`, `confirmation_namespace`, and `limits` with `max_n`,
   `max_host_bytes`, `max_device_bytes` and total per-arm repeat `budget_s`.
+  Use `max_n: null` to plan without a fixed total-primary ceiling.
   Optional `other_populations` registers frozen tuning, numerical,
   accuracy-reference, profiling and stress-test populations for the
   substream audit.

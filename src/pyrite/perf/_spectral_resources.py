@@ -166,9 +166,10 @@ def _scenario(n, timing, limits, repeats, batches, *, allow_split):
     per_batch = max(per_batch, shards_per_batch * saturation)
     histories = per_batch * batches
     seconds = histories * timing["seconds_per_primary"]
+    max_n = limits["max_n"]
     if (
         per_batch > shards_per_batch * capacity
-        or histories > limits["max_n"]
+        or (max_n is not None and histories > max_n)
         or repeats * seconds > limits["budget_s"]
         or timing["host_bytes"] > limits["max_host_bytes"]
         or timing["device_bytes"] > limits["max_device_bytes"]
@@ -181,10 +182,10 @@ def _scenario(n, timing, limits, repeats, batches, *, allow_split):
 
 
 def _budget_batch_limit(timing, limits, repeats, batches, *, allow_split):
-    limit = min(
-        limits["max_n"] // batches,
-        math.floor(limits["budget_s"] / (repeats * batches * timing["seconds_per_primary"])),
-    )
+    limit = math.floor(limits["budget_s"] / (repeats * batches * timing["seconds_per_primary"]))
+    max_n = limits["max_n"]
+    if max_n is not None:
+        limit = min(limit, max_n // batches)
     capacity = timing["capacity"]
     if not allow_split:
         return min(capacity, limit)
@@ -317,7 +318,9 @@ def _check_options(options):
         raise ValueError("allow_multi_shard_batches must be a boolean")
     limits = options["limits"]
     _positive(limits["budget_s"], "total repeat budget")
-    for name in ("max_n", "max_host_bytes", "max_device_bytes"):
+    if limits["max_n"] is not None:
+        _integer(limits["max_n"], "max_n")
+    for name in ("max_host_bytes", "max_device_bytes"):
         _integer(limits[name], name, zero=name == "max_device_bytes")
 
 
