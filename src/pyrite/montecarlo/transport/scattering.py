@@ -217,6 +217,54 @@ def _scatter_rates_sr_scalar(E_i, sr_rate_numer, sr_joy_numer):
 
 
 @njit(cache=True)
+def _sr_energy_factor_scalar(E_i):
+    """Element-independent ``((E + 511)/(E + 1024))^2`` of the analytic SR rate."""
+    ratio = (E_i + 511.0) / (E_i + 1024.0)
+    return ratio * ratio
+
+
+@njit(cache=True)
+def _sr_step_energy_factor(E_i, mixed, elastic_model_code):
+    """:func:`_sr_energy_factor_scalar`, or ``0.0`` where no SR rate reads it.
+
+    Only the analytic SR rates (not mixed, ``elastic_model_code == 0``) use the
+    factor, so the Mott, ELSEPA and mixed paths skip the division.
+    """
+    if mixed or elastic_model_code != 0:
+        return 0.0
+    return _sr_energy_factor_scalar(E_i)
+
+
+@njit(cache=True)
+def _rate_sr_staged_scalar(E_i, energy_factor, sr_rate_over_joy, sr_joy_numer):
+    """Factored :func:`_scatter_rates_sr_scalar` [1/cm] for production CPU cores.
+
+    With ``alpha = J/E``, ``E^2 alpha (1 + alpha) = J (E + J)``, so the rate is
+    ``(numer/J) / (E + J) * f(E)``: ``numer/J`` is staged per element (``J > 0``)
+    and ``f(E)`` once per step. Physics-equivalent; rounding differs from the
+    retained reference at the 1e-16 relative level.
+
+    Validation: electron-transport
+    """
+    return sr_rate_over_joy / (E_i + sr_joy_numer) * energy_factor
+
+
+@njit(cache=True)
+def _sr_stage_rate_over_joy(L_sr_rate_numer, L_sr_joy_numer):
+    """Stage ``numer/J`` per layer element, ``(n_layers, max_el)``; zero for padding."""
+    max_el = 1
+    for L in range(len(L_sr_rate_numer)):
+        max_el = max(max_el, L_sr_rate_numer[L].size)
+    staged = np.zeros((len(L_sr_rate_numer), max_el))
+    for L in range(len(L_sr_rate_numer)):
+        numer, joy = L_sr_rate_numer[L], L_sr_joy_numer[L]
+        for i in range(numer.size):
+            if joy[i] > 0.0:
+                staged[L, i] = numer[i] / joy[i]
+    return staged
+
+
+@njit(cache=True)
 def _sample_cos_theta_sr_numba(Z, E_keV, R):
     out = np.empty_like(E_keV)
 

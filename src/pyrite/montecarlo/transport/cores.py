@@ -69,10 +69,12 @@ from .scattering import (
     _alpha_sr_joy_scalar,
     _elsepa_rate_scalar,
     _interp_mott_log_alpha_scalar,
+    _rate_sr_staged_scalar,
     _sample_cos_theta_elsepa,
     _sample_cos_theta_from_alpha,
     _scatter_rates_mott_scalar,
-    _scatter_rates_sr_scalar,
+    _sr_stage_rate_over_joy,
+    _sr_step_energy_factor,
 )
 from .stopping import (
     _dEds_sbethe_packed_scalar,
@@ -81,7 +83,8 @@ from .stopping import (
 )
 from .straggling import (
     _urban_flight_key_scalar,
-    _urban_sample_compound_keV,
+    _urban_sample_compound_staged_keV,
+    _urban_stage_layer_levels,
     _urban_stream_key_scalar,
 )
 
@@ -204,6 +207,7 @@ def make_cpu_transport_core(
                 L_sr_joy_numer,
             ) = materials[5:11]
             sbethe_on, L_sbethe_n, L_sbethe_logE, L_sbethe_logS = materials[11:]
+            L_sr_over_joy = _sr_stage_rate_over_joy(L_sr_rate_numer, L_sr_joy_numer)
             (mott_has_table, mott_start, mott_len, mott_logE_flat, mott_logA_flat) = mott[:5]
             (_el_has, el_start, el_len, el_logE, el_log_rate) = mott[5:10]
             (el_cdf, el_pdf, el_mu, el_guide) = mott[10:]
@@ -304,6 +308,7 @@ def make_cpu_transport_core(
 
         EPS = 1e-6
         energy_controlled = max_dE_frac > 0.0
+        urban_levels = _urban_stage_layer_levels(L_Zs, L_Js, straggle_on)
         tau_left = np.full(Ne, -1.0)
         flight_id = np.zeros(Ne, dtype=np.int64)
         substep_id = np.zeros(Ne, dtype=np.int64)
@@ -412,7 +417,7 @@ def make_cpu_transport_core(
             # LUT runs without straggling intentionally carry one-row dummy
             # sampler tables. Keep their dormant reads in bounds in no-JIT mode.
             table_L = L if not lut or straggle_on else 0
-            J_arr, Z_arr, k_arr = L_Js[table_L], L_Zs[table_L], L_ks[table_L]
+            J_arr, k_arr = L_Js[table_L], L_ks[table_L]
             coeff_arr, E_cross_arr = L_coeffs[table_L], L_E_cross[table_L]
             z_top_L, z_bot_L, E_j = L_top[L], L_bot[L], E_keV[e]
             if lut:
@@ -421,9 +426,10 @@ def make_cpu_transport_core(
                 )
                 total_rate = _lut_lerp_2d(lut_total_rate, L, lut_i, lut_f)
             else:
-                sr_rate_numer, mott_numer = L_sr_rate_numer[L], L_mott_numer[L]
+                sr_over_joy, mott_numer = L_sr_over_joy[L], L_mott_numer[L]
                 mott_denom1, mott_denom2 = L_mott_denom1[L], L_mott_denom2[L]
                 sr_joy_numer = L_sr_joy_numer[L]
+                sr_factor = _sr_step_energy_factor(E_j, mixed, elastic_model_code)
                 # Element selection uses this step's layer and starting energy.
                 reuse_element_rates = not per_electron or (
                     not mixed and elastic_model_code == 2 and n_el > 1
@@ -443,8 +449,8 @@ def make_cpu_transport_core(
                             E_j, mott_numer[i_el], mott_denom1[i_el], mott_denom2[i_el]
                         )
                     else:
-                        rate = _scatter_rates_sr_scalar(
-                            E_j, sr_rate_numer[i_el], sr_joy_numer[i_el]
+                        rate = _rate_sr_staged_scalar(
+                            E_j, sr_factor, sr_over_joy[i_el], sr_joy_numer[i_el]
                         )
                     if reuse_element_rates:
                         rate_arr[i_el] = rate
@@ -667,34 +673,20 @@ def make_cpu_transport_core(
                     stream_key[e] if per_electron else stream_keys_arr[e]
                 )
                 flight_key = _urban_flight_key_scalar(urban_key, flight_id[k], substep_id[k])
-                if per_electron:
-                    stragg_loss, _ = _urban_sample_compound_keV(
-                        Z_arr[:n_el],
-                        J_arr[:n_el],
-                        k_arr[:n_el],
-                        coeff_arr[:n_el],
-                        E_cross_arr[:n_el],
-                        0.0,
-                        E_j,
-                        step_j,
-                        flight_key,
-                        _SM64_ZERO,
-                        stopping_scale,
-                    )
-                else:
-                    stragg_loss, _ = _urban_sample_compound_keV(
-                        Z_arr,
-                        J_arr,
-                        k_arr,
-                        coeff_arr,
-                        E_cross_arr,
-                        0.0,
-                        E_j,
-                        step_j,
-                        flight_key,
-                        _SM64_ZERO,
-                        stopping_scale,
-                    )
+                # Lockstep layer tables are unpadded, so ``[:n_el]`` is their full row.
+                stragg_loss, _ = _urban_sample_compound_staged_keV(
+                    urban_levels[table_L, :n_el],
+                    J_arr[:n_el],
+                    k_arr[:n_el],
+                    coeff_arr[:n_el],
+                    E_cross_arr[:n_el],
+                    0.0,
+                    E_j,
+                    step_j,
+                    flight_key,
+                    _SM64_ZERO,
+                    stopping_scale,
+                )
                 stragg_loss += rad_dEds * step_j
                 stragg_dE[e] += stragg_loss
                 delta_cut = E_j - E_cut_e
@@ -1107,8 +1099,9 @@ def make_cpu_transport_core(
                     )
                     if per_electron:
                         draws[k] += _SM64_ONE
+                    # The last element is the fallback when no earlier prefix exceeds u.
                     i_el = n_el - 1
-                    for k_el in range(n_el):
+                    for k_el in range(n_el - 1):
                         if _lut_lerp_3d(lut_cdf, L, k_el, lut_i, lut_f) > u:
                             i_el = k_el
                             break
@@ -1120,8 +1113,9 @@ def make_cpu_transport_core(
                     ) * total_rate
                     if per_electron:
                         draws[k] += _SM64_ONE
+                    # The last element is the fallback when no earlier prefix exceeds u.
                     cumulative, i_el = 0.0, n_el - 1
-                    for k_el in range(n_el):
+                    for k_el in range(n_el - 1):
                         if reuse_element_rates:
                             rate = rate_arr[k_el]
                         elif mixed:
@@ -1133,8 +1127,8 @@ def make_cpu_transport_core(
                                 E_j, mott_numer[k_el], mott_denom1[k_el], mott_denom2[k_el]
                             )
                         else:
-                            rate = _scatter_rates_sr_scalar(
-                                E_j, sr_rate_numer[k_el], sr_joy_numer[k_el]
+                            rate = _rate_sr_staged_scalar(
+                                E_j, sr_factor, sr_over_joy[k_el], sr_joy_numer[k_el]
                             )
                         cumulative += rate
                         if cumulative > u:
