@@ -499,6 +499,8 @@ Options:
                         intel), or runtime-cpu for gpu_vendor none.
   --env-transfer TEXT   Environment provisioning: install (default) or pack (offline
                         compute nodes).
+  --gpu-setup TEXT      Site shell script sourced within a GPU allocation before
+                        selecting the runtime (absolute or ~/path).
   --description TEXT    Free-text note shown by list.
   -h, --help            Show this message and exit.
 ```
@@ -546,6 +548,8 @@ Options:
                         intel), or runtime-cpu for gpu_vendor none.
   --env-transfer TEXT   Environment provisioning: install (default) or pack (offline
                         compute nodes).
+  --gpu-setup TEXT      Site shell script sourced within a GPU allocation before
+                        selecting the runtime (absolute or ~/path).
   --description TEXT    Free-text note shown by list.
   -h, --help            Show this message and exit.
 ```

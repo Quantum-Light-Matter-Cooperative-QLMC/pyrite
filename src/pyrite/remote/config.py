@@ -509,6 +509,12 @@ def remote_gpu_vendor() -> str:
     return _slurm_setting("remote.gpu_vendor", REMOTE_GPU_VENDOR)
 
 
+def remote_gpu_setup() -> str:
+    """Optional site shell script, resolved relative to the remote user's home."""
+    path = _target_field("gpu_setup", "")
+    return _expand_remote_home(path) if path else ""
+
+
 def slurm_partition() -> str:
     """Return validated SLURM partition for new jobs (``remote.partition``)."""
     return _slurm_setting("remote.partition", SLURM_PARTITION)
@@ -980,6 +986,7 @@ class RemoteTarget:
     # vendor's environment (``nvidia``/``amd``/``intel``), or ``runtime-cpu`` for ``none``.
     environment: str = ""
     env_transfer: str = "install"
+    gpu_setup: str = ""
 
     def __post_init__(self):
         from .targets import validate_name
@@ -1005,6 +1012,7 @@ class RemoteTarget:
             "sbatch_extra",
             "environment",
             "env_transfer",
+            "gpu_setup",
         ):
             value = getattr(self, field)
             if not isinstance(value, str) or any(ord(c) < 32 or ord(c) == 127 for c in value):
@@ -1039,7 +1047,7 @@ class RemoteTarget:
             object.__setattr__(
                 self, field, validate_slurm_setting(f"remote.{field}", getattr(self, field))
             )
-        self._validate_automatic_gpu()
+        self._validate_gpu_settings()
         # An unset gres follows the vendor: one GPU, or none for a CPU-only target.
         gres = self.gres
         if self.gpu_vendor == NO_GPU:
@@ -1048,7 +1056,11 @@ class RemoteTarget:
             gres = validate_slurm_setting("remote.gres", gres or "gpu:1")
         object.__setattr__(self, "gres", gres)
 
-    def _validate_automatic_gpu(self) -> None:
+    def _validate_gpu_settings(self) -> None:
+        if self.gpu_setup and not (
+            PurePosixPath(self.gpu_setup).is_absolute() or self.gpu_setup.startswith("~/")
+        ):
+            raise ValueError("gpu_setup must be an absolute POSIX path or ~/path")
         if self.gpu_vendor != AUTO_GPU_VENDOR:
             return
         if self.env_transfer != "install" or self.environment:

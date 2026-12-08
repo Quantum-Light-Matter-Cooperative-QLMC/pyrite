@@ -370,3 +370,24 @@ def test_automatic_remote_targets_accept_generic_and_site_typed_gres():
     assert config.RemoteTarget("box", gpu_vendor="auto", gres="gpu:t400:1").gres == "gpu:t400:1"
     with pytest.raises(ValueError, match="requires one GPU"):
         config.RemoteTarget("box", gpu_vendor="auto", gres="gpu:2")
+
+
+def test_site_gpu_setup_applies_before_remote_runtime_selection(monkeypatch, tmp_path):
+    from pathlib import Path
+
+    jobdir = tmp_path / "jobs" / "j"
+    jobdir.mkdir(parents=True)
+    (tmp_path / "src").symlink_to(Path(__file__).resolve().parents[2] / "src")
+    setup = tmp_path / "site visibility.sh"
+    setup.write_text("export CUDA_VISIBLE_DEVICES=0\n")
+    monkeypatch.delenv("CUDA_VISIBLE_DEVICES", raising=False)
+    monkeypatch.delenv("HIP_VISIBLE_DEVICES", raising=False)
+    monkeypatch.delenv("ROCR_VISIBLE_DEVICES", raising=False)
+    monkeypatch.setenv("SLURM_JOB_GPUS", "11")
+    target = config.RemoteTarget(
+        "box", remote_dir=str(tmp_path), pixi="pixi", gpu_vendor="auto", gpu_setup=str(setup)
+    )
+    with config.use_target(target):
+        script = scripts._slurm_batch_script("j", 'echo "$PYRITE_MC_BACKEND"', job_name="pyrite-j")
+    completed = subprocess.run(["bash", "-c", script], capture_output=True, text=True, check=True)
+    assert completed.stdout == "cuda\n"
