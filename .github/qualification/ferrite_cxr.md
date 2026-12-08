@@ -218,6 +218,14 @@ and gather time changed from 32.20 to 26.59 ms at one lane and from 27.77 to
 23.71 ms at four. It used 2,160,000 additional index scratch bytes for the
 270,000 survivors. The qualified path uses row and column projections.
 
+A native-only synthetic replay compared packing coupling table rows with
+lookup through an existing flat survivor index. It reused the same
+270,000 prebracketed queries, coupling tables and gather arithmetic.
+Across 16 alternating samples per arm on the same Intel host, the direct
+lookup gave bitwise-identical output and changed median gather time
+including row preparation from 6.43 to 5.55 ms at one lane and from 3.82 to
+3.32 ms at four. These times describe the bounded gather.
+
 Adopt survivor bracketing within the existing Ferrite pair-mask and Rayon
 opt-ins for admitted FP64 CPU incoherent node-grid blocks using the separate
 native bracket binding. Empty admitted blocks skip both bracketing and
