@@ -23,7 +23,6 @@ from .photon_sampling import (
     MAX_REJECTIONS,
     UniformDraws,
     clipped_factor_table,
-    cumulative_weights,
     incident_ray,
     scatter_direction,
     select_interval,
@@ -76,21 +75,122 @@ def sample_rayleigh(
     ray = incident_ray(energy_eV, direction)
     draws = UniformDraws(uniforms)
     limit = energy_eV / HC_EV_ANG
-    grid, factor = clipped_factor_table(coherent_form_factor_table(element), limit)
-    low, high = grid[:-1], grid[1:]
-    square_width = (high - low) * (high + low)
-    ceiling = np.maximum(factor[:-1], factor[1:]) ** 2
-    cumulative = cumulative_weights(square_width * ceiling)
+    envelope = _rayleigh_envelope(element, limit)
     for _ in range(MAX_REJECTIONS):
-        slot = select_interval(cumulative, next(draws))
-        x = np.sqrt(low[slot] ** 2 + next(draws) * square_width[slot])
+        low, square_width, ceiling = envelope.interval(envelope.select(next(draws)))
+        x = np.sqrt(low**2 + next(draws) * square_width)
         delta = float(np.clip(2 * (x / limit) ** 2, 0, 2))
-        form = np.interp(x, grid, factor)
-        acceptance = (form**2 / ceiling[slot]) * (1 + (1 - delta) ** 2) / 2
+        acceptance = (envelope.form(x) ** 2 / ceiling) * (1 + (1 - delta) ** 2) / 2
         if next(draws) < acceptance:
             outgoing, _ = scatter_direction(ray, delta, 2 * np.pi * next(draws))
             return PhotonScatter(energy_eV, outgoing, 0.0, None, delta, draws.count)
     raise RuntimeError("Rayleigh rejection budget exhausted")
+
+
+#: Envelope prefixes keyed by the identity of the (read-only, cached) table arrays.
+#: Each entry keeps its table alive, so a key cannot be reused by another table.
+_RAYLEIGH_PREFIXES: dict[tuple[int, int], tuple[np.ndarray, ...]] = {}
+
+
+def _rayleigh_prefix(element: str) -> tuple[np.ndarray, ...]:
+    """Energy-independent envelope of every full EPDL knot interval for ``element``.
+
+    ``cumsum`` is sequential, so a prefix of these sums equals the sums of the
+    clipped table's prefix bit for bit. ``first_bad`` is the first knot whose
+    factor is non-finite or negative, keeping the clipped-table validation.
+    """
+    x, values = coherent_form_factor_table(element)
+    key = (id(x), id(values))
+    cached = _RAYLEIGH_PREFIXES.get(key)
+    if cached is not None:
+        return cached
+    low, high = x[:-1], x[1:]
+    square_width = (high - low) * (high + low)
+    ceiling = np.maximum(values[:-1], values[1:]) ** 2
+    bad = np.flatnonzero(~np.isfinite(values) | (values < 0))
+    first_bad = int(bad[0]) if bad.size else x.size
+    entry = (x, values, square_width, ceiling, np.cumsum(square_width * ceiling), first_bad)
+    if len(_RAYLEIGH_PREFIXES) >= 256:
+        _RAYLEIGH_PREFIXES.clear()
+    _RAYLEIGH_PREFIXES[key] = entry
+    return entry
+
+
+class _RayleighEnvelope(NamedTuple):
+    """Cached full-interval prefix plus the photon-specific partial interval."""
+
+    knots: np.ndarray
+    factors: np.ndarray
+    low: np.ndarray
+    width: np.ndarray
+    ceiling: np.ndarray
+    cumulative: np.ndarray
+    total: float
+    end: float
+    tip: tuple[np.ndarray, np.ndarray, float, float] | None
+
+    def select(self, draw: float) -> int:
+        """:func:`select_interval` on prefix plus tip without concatenating them."""
+        threshold = min(draw * self.total, np.nextafter(self.total, 0.0))
+        return int(np.searchsorted(self.cumulative, threshold, side="right"))
+
+    def interval(self, slot: int) -> tuple[float, float, float]:
+        if slot < self.low.size:
+            return self.low[slot], self.width[slot], self.ceiling[slot]
+        assert self.tip is not None
+        return self.end, self.tip[2], self.tip[3]
+
+    def form(self, point: float) -> float:
+        """``np.interp`` on :func:`clipped_factor_table`, from the full knots."""
+        if point < self.end:
+            return np.interp(point, self.knots, self.factors)
+        if self.tip is None:
+            return self.factors[self.low.size]
+        return np.interp(point, self.tip[0], self.tip[1])
+
+
+def _rayleigh_envelope(element: str, limit: float) -> _RayleighEnvelope:
+    """Rejection envelope of the EPDL F table clipped to ``x <= limit`` (#1877).
+
+    Bitwise equal to building :func:`clipped_factor_table` and
+    :func:`cumulative_weights` per event, without rebuilding the prefix.
+    """
+    x, values, prefix_width, prefix_ceiling, prefix_cumulative, first_bad = _rayleigh_prefix(
+        element
+    )
+    stop = int(np.searchsorted(x, limit, side="right"))
+    if stop == 0 or stop > first_bad:
+        clipped_factor_table((x, values), limit)  # raises the reference validation error
+        raise ValueError("Rayleigh table has no knot below the momentum-transfer limit")
+    n_full = stop - 1
+    end = x[n_full]
+    cumulative = prefix_cumulative[:n_full]
+    total = cumulative[-1] if n_full else 0.0
+    tip = None
+    if end < limit:
+        # Scalar forms of the clipped-table expressions; each is one correctly
+        # rounded operation, so the results equal the array evaluation.
+        end_factor, limit_factor = values[n_full], np.interp(limit, x, values)
+        if not math.isfinite(limit_factor) or limit_factor < 0:
+            raise ValueError("scattering factors must be finite and non-negative")
+        width = (limit - end) * (limit + end)
+        ceiling = max(end_factor, limit_factor) ** 2
+        edges = np.array([end, limit])
+        tip = (edges, np.array([end_factor, limit_factor]), width, ceiling)
+        total = width * ceiling + total
+    if not math.isfinite(total) or total <= 0:
+        raise ValueError("interaction weights must have a positive finite total")
+    return _RayleighEnvelope(
+        x,
+        values,
+        x[:n_full],
+        prefix_width[:n_full],
+        prefix_ceiling[:n_full],
+        cumulative,
+        total,
+        end,
+        tip,
+    )
 
 
 def _compton_proposal(alpha: float, draws: UniformDraws) -> tuple[float, float]:
