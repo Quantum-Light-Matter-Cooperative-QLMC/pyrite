@@ -393,4 +393,22 @@ segments and scored 32,135 pieces. Times are milliseconds, median
 
 At 256 resident nodes, fusion saved 15.9% against expressions and 3.1%
 against formation-only. The maximum peak-normalized spectrum error in
-the compact replay was below `2e-15`.
+the compact replay was `1.97e-16`.
+
+### Default and rollback verification
+
+On checkpoint `a787ae92b901`, jobs **21906** and **21907** passed
+with fusion selected by the unset environment and the eager reference
+selected explicitly with `PYRITE_CXR_FUSED_COHERENT_FP64=0`. The
+largest peak-normalized difference was `4.44e-16`. Times are resident
+complete-scorer medians in milliseconds over 18 paired samples.
+
+| Device | Reflections | Nodes | Eager rollback | Formation only | Default fusion |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| RTX 5080 | 1 | 4,096 | 13.108 | 12.621 | 12.470 |
+| RTX 5080 | 2 | 2,048 | 196.174 | 158.246 | 148.564 |
+| T400 | 2 | 256 | 422.806 | 367.253 | 355.590 |
+
+The initial RTX 5080 job **21905** exited with a bus error before it
+wrote any samples. Retry **21907** used the same pinned revision and
+ran after the T400 job completed.
