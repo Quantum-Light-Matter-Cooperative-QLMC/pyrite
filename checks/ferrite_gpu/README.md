@@ -51,3 +51,52 @@ uses its warmed CuPy allocation pool. Host samples time input uploads, execution
 complex result. Both arms start with the same packed host columns. Fixture
 generation, staging files, process startup, and initial JIT compilation are
 outside those timings.
+
+## Results
+
+Slurm job **21876** used deployment `13d619470cb7` on a 2 GiB NVIDIA T400
+with driver 620.70.06 and two allocated CPUs on an AMD Ryzen 9 9950X3D.
+The locked environment reported CuPy 14.2.0, NumPy 2.5.5, CPython 3.13.18
+and CUDA runtime 13.4. The pilot used CubeCL 0.10.0 and the Rust release
+binary from job **21875** at `3013781ddaf5`. The jobs used identical Rust
+source, manifest and lockfile. The binary SHA-256 was
+`544e60bfa68e67bdbb7b06d1ad8ea84052498bf517e72b8976deb509e54f104c`.
+
+Times are synchronized wall milliseconds, median [min, max], across 50
+samples from the two run orders. The small 3 × 5 fixture is a parity check
+and is excluded from the performance table.
+
+| Pieces × energies | Cutoff | Boundary | CuPy expressions | Fused CUDA control | CubeCL |
+| --- | ---: | --- | ---: | ---: | ---: |
+| 8 × 1024 | none | Resident | 0.248 [0.214, 0.262] | 0.073 [0.056, 0.089] | 0.077 [0.058, 0.091] |
+| 8 × 1024 | none | Host | 0.281 [0.260, 0.314] | 0.125 [0.096, 0.143] | 0.102 [0.086, 0.123] |
+| 8 × 1024 | 8 | Resident | 0.236 [0.225, 0.256] | 0.035 [0.030, 0.037] | 0.033 [0.031, 0.044] |
+| 8 × 1024 | 8 | Host | 0.283 [0.261, 0.309] | 0.088 [0.077, 0.107] | 0.061 [0.051, 0.065] |
+| 32 × 2048 | none | Resident | 0.934 [0.917, 0.951] | 0.372 [0.360, 0.392] | 0.521 [0.470, 0.530] |
+| 32 × 2048 | none | Host | 1.120 [1.097, 1.143] | 0.558 [0.548, 0.581] | 0.528 [0.495, 0.533] |
+| 32 × 2048 | 8 | Resident | 0.981 [0.964, 0.997] | 0.164 [0.157, 0.171] | 0.319 [0.276, 0.326] |
+| 32 × 2048 | 8 | Host | 1.167 [1.149, 1.189] | 0.351 [0.340, 0.362] | 0.326 [0.289, 0.339] |
+| 128 × 5000 | none | Resident | 7.475 [6.950, 8.014] | 2.378 [2.361, 2.389] | 2.826 [2.521, 3.146] |
+| 128 × 5000 | none | Host | 8.218 [8.199, 8.248] | 3.643 [3.614, 3.714] | 3.638 [3.284, 3.968] |
+| 128 × 5000 | 8 | Resident | 7.629 [7.608, 7.651] | 0.987 [0.985, 0.993] | 1.125 [1.076, 1.139] |
+| 128 × 5000 | 8 | Host | 8.903 [8.885, 8.944] | 2.253 [2.235, 2.287] | 1.937 [1.909, 1.961] |
+
+The largest workload uploads 86,144 bytes and returns 10,240,000 bytes. Its
+unwindowed CubeCL speedup over CuPy expressions varied from 2.22× to 3.16×
+resident and 2.08× to 2.45× host-to-host across run orders. The windowed
+speedup was 6.77–6.78× resident and 4.60× host-to-host. The fused CUDA control
+matched or improved on most of the resident savings. CubeCL took 14–19%
+longer on the largest resident grid, tied the control on the unwindowed
+host median, and took 14% less time on the windowed host case.
+
+Both fused implementations passed the FP64 component gate in both run
+orders. Maximum absolute error against NumPy was `3.89e-16` real and
+`1.04e-16` imaginary. Job-level CPU peak RSS was about 1.23 GiB. One-second
+GPU samples reached 252 MiB of device memory use and 75% utilization over
+the combined run. These peaks combine setup and all arms.
+
+The results support fusing dense formation-grid materialization on the T400.
+For an integration decision, compare the fastest fused implementation
+against the existing coherent scorer on a full case with the reduction and
+device-buffer lifetime included. The benchmark scope is one GPU and one
+FP64 scoring primitive.
