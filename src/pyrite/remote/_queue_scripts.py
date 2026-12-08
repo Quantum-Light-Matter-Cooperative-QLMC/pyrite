@@ -384,7 +384,7 @@ PERFCKPT={config.shell_word(config.remote_output_path("checkpoints", "performanc
 cd {config.shell_remote_dir()} || exit 1
 mkdir -p "$JOBDIR/progress"
 echo "started: $(date -Is)" >> "$JOBDIR/meta"
-{_pixi_install_block(once=True)}
+{_pixi_install_block(once=True, validate_explicit_gpu=not cpu_only)}
 {_tables_preflight_block(allow_physics_fallback)}
 {_physics_preflight_block(expected_physics)}
 mats=({mats})
@@ -700,7 +700,7 @@ PERFCKPT={config.shell_word(config.remote_output_path("checkpoints", "performanc
 cd {config.shell_remote_dir()} || exit 1
 mkdir -p "$JOBDIR/progress"
 echo "started: $(date -Is)" >> "$JOBDIR/meta"
-{_pixi_install_block(once=True)}
+{_pixi_install_block(once=True, validate_explicit_gpu=True)}
 {_tables_preflight_block(allow_physics_fallback)}
 {_physics_preflight_block(expected_physics)}
 mats=({mats})

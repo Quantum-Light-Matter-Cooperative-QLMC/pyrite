@@ -538,6 +538,11 @@ def slurm_gres() -> str:
         raise SystemExit(f"invalid remote.gres: {exc}") from exc
 
 
+def single_gpu_gres(gres: str) -> bool:
+    """Recognize one GPU using a generic or site-typed GRES."""
+    return re.fullmatch(r"gpu(?::[A-Za-z0-9_.-]+)?:1", gres) is not None
+
+
 def cpu_only_gres(gres: str) -> str:
     """Return the non-GPU items of GRES; refuse a GPU request on a CPU-only target."""
     items = [item for item in gres.split(",") if item]
@@ -1050,5 +1055,5 @@ class RemoteTarget:
             raise ValueError(
                 "gpu_vendor=auto uses runtime-nvidia/runtime-amd with env_transfer=install"
             )
-        if self.gres not in ("", "gpu:1"):
-            raise ValueError("gpu_vendor=auto requires a vendor-neutral gres of gpu:1")
+        if self.gres and not single_gpu_gres(self.gres):
+            raise ValueError("gpu_vendor=auto requires one GPU, for example gres=gpu:1")

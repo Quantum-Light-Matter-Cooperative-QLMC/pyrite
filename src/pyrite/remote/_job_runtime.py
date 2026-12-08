@@ -3,7 +3,7 @@
 from . import config
 
 
-def _pixi_install_block(once: bool = False) -> str:
+def _pixi_install_block(once: bool = False, *, validate_explicit_gpu: bool = False) -> str:
     """Bash that records environment-install wall time without changing exit semantics.
 
     ``pixi install --locked`` installs the target's pixi environment exactly as
@@ -17,11 +17,13 @@ def _pixi_install_block(once: bool = False) -> str:
     bump).
 
     ``config.shell_remote_install`` owns the per-vendor install command."""
+    vendor = config.remote_gpu_vendor()
+    automatic = vendor == config.AUTO_GPU_VENDOR
+    validation = _runtime_validation(vendor, validate_explicit_gpu)
     if config.remote_env_transfer() == "pack":
         from ._environment_pack import unpack_block
 
-        return unpack_block(verify_gpu=True)
-    automatic = config.remote_gpu_vendor() == config.AUTO_GPU_VENDOR
+        return unpack_block(verify_gpu=True) + validation
     install = _auto_gpu_install() if automatic else config.shell_remote_install()
     sync = f"""pixi_install_start_ns=$(date +%s%N)
 pixi_install_rc=0
@@ -41,13 +43,25 @@ else
 {sync}
   : > "$JOBDIR"/{sentinel}
 fi"""
-    if automatic:
-        sync += f"""
-if ! {config.shell_job_run()} python -m pyrite._device_launch "$PYRITE_MC_BACKEND" >> "$JOBDIR/log" 2>&1; then
+    return sync + validation
+
+
+def _runtime_validation(vendor: str, validate_explicit_gpu: bool) -> str:
+    if vendor == config.AUTO_GPU_VENDOR:
+        pin = ""
+        expected = '"$PYRITE_MC_BACKEND"'
+    elif validate_explicit_gpu and config.single_gpu_gres(config.slurm_gres()):
+        expected = {"nvidia": "cuda", "amd": "rocm"}.get(vendor, "")
+        if not expected:
+            return ""
+        pin = f"export PYRITE_MC_BACKEND={expected}\n"
+    else:
+        return ""
+    return f"""
+{pin}if ! {config.shell_job_run()} python -m pyrite._device_launch {expected} >> "$JOBDIR/log" 2>&1; then
   echo "FAILED (GPU runtime validation) $(date -Is)" > "$JOBDIR/state"
   exit 1
 fi"""
-    return sync
 
 
 def _auto_gpu_install() -> str:

@@ -156,7 +156,7 @@ def _cpu_prelude() -> str:
 def _auto_gpu_prelude() -> str:
     """Resolve the vendor in the allocation before starting either runtime."""
     selector = config.shell_remote_path("src", "pyrite", "_compute.py")
-    return f"""PYRITE_MC_BACKEND=$(python3 {selector} gpu) || exit 1
+    return f"""PYRITE_MC_BACKEND=$(python3 {selector} gpu 2>> "$JOBDIR/log") || exit 1
 export PYRITE_MC_BACKEND
 case "$PYRITE_MC_BACKEND" in
   cuda)
@@ -324,8 +324,8 @@ def _slurm_batch_script(
     if vendor == "amd" and config.remote_env_transfer() == "pack":
         log_probe = '  echo "gpu_vendor: amd"\n  echo "backend: $PYRITE_MC_BACKEND"\n'
     gres = config.slurm_gres()
-    if vendor == config.AUTO_GPU_VENDOR and gres != "gpu:1":
-        raise ValueError("gpu_vendor=auto requires a vendor-neutral gres of gpu:1")
+    if vendor == config.AUTO_GPU_VENDOR and not config.single_gpu_gres(gres):
+        raise ValueError("gpu_vendor=auto requires one GPU, for example gres=gpu:1")
     prelude = _VENDOR_PRELUDES[vendor]() if vendor != config.AUTO_GPU_VENDOR else ""
     if vendor == config.AUTO_GPU_VENDOR:
         early_check += _auto_gpu_prelude()

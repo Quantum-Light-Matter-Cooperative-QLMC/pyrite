@@ -293,7 +293,7 @@ def test_parallel_queue_script_enforces_process_limit(monkeypatch, tmp_path, par
     fake_pixi.write_text(
         "#!/bin/sh\n"
         'if [ "$1" = install ]; then exit 0; fi\n'
-        'case "$*" in *"tables verify"*) exit 0 ;; esac\n'
+        'case "$*" in *"tables verify"*|*"pyrite._device_launch"*) exit 0 ;; esac\n'
         f'echo "start $$" >> "{trace.as_posix()}"\n'
         f'while [ "$(wc -l < "{trace.as_posix()}")" -lt {parallel_materials} ]; do sleep 0.05; done\n'
         f'echo "end $$" >> "{trace.as_posix()}"\n'
@@ -349,5 +349,24 @@ def test_auto_remote_gpu_allocation_selects_environment_before_payload(monkeypat
     monkeypatch.setenv("ROCR_VISIBLE_DEVICES", "0")
     failed = subprocess.run([bash, "-c", script], capture_output=True, text=True)
     assert failed.returncode == 1
-    assert "explicit GPU device visibility" in failed.stderr
+    assert "explicit GPU device visibility" in (jobdir / "log").read_text()
     assert "runtime-nvidia" not in failed.stdout
+
+
+@pytest.mark.parametrize("vendor,backend", [("nvidia", "cuda"), ("amd", "rocm")])
+def test_explicit_remote_scan_gpu_cannot_fall_back_to_cpu(vendor, backend, tmp_path):
+    from pyrite.remote._job_runtime import _pixi_install_block
+
+    target = config.RemoteTarget("box", remote_dir=str(tmp_path), pixi="pixi", gpu_vendor=vendor)
+    with config.use_target(target):
+        script = _pixi_install_block(once=True, validate_explicit_gpu=True)
+    assert f"export PYRITE_MC_BACKEND={backend}" in script
+    assert f"pyrite._device_launch {backend}" in script
+    assert "FAILED (GPU runtime validation)" in script
+
+
+def test_automatic_remote_targets_accept_generic_and_site_typed_gres():
+    assert config.RemoteTarget("box", gpu_vendor="auto").gres == "gpu:1"
+    assert config.RemoteTarget("box", gpu_vendor="auto", gres="gpu:t400:1").gres == "gpu:t400:1"
+    with pytest.raises(ValueError, match="requires one GPU"):
+        config.RemoteTarget("box", gpu_vendor="auto", gres="gpu:2")

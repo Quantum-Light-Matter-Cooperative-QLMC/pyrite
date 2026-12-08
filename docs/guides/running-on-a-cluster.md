@@ -270,7 +270,8 @@ installs it from the Pixi lock, and validates the device before running.
 The job log records the backend, device name, and scheduler GPU ID. A missing
 or unusable GPU fails the job. Use `--gpu-vendor none` with a CPU partition
 for CPU-only targets. Automatic remote targets use the standard vendor
-environments in install mode.
+environments in install mode. A site that requires a typed GRES can use
+its one-GPU directive with the same automatic runtime selection.
 
 (amd-rocm-nodes)=
 ### AMD (ROCm) nodes
