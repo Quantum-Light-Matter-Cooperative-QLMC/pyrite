@@ -2,7 +2,7 @@
 
 Start with `Beam`, `Target`, `Detector`, `Physics`, `Numerics`, and `simulate`. Use the canonical public namespaces for specialized types. Each section lists generated class and function documentation (including source links).
 
-Public API stability is governed by `api-surface.toml`. It is **not** equivalent to scientific validation: see the [capability matrix](../../physics/capabilities.md) and [validation status](../../validation/status-summary.md).
+Public API stability is governed by `src/api-surface.toml`. It is **not** equivalent to scientific validation: see the [capability matrix](../../physics/capabilities.md) and [validation status](../../validation/status-summary.md).
 
 | Reference | Purpose |
 | --- | --- |

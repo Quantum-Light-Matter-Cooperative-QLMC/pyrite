@@ -82,7 +82,7 @@ pixi run pyrite-dev precommit
 
 `pixi run` uses the `default` environment (Python 3.13, every dependency
 group). Others: `-e py314`, `-e docs`, GPU `-e nvidia|amd|intel`, `-e svml`
-(Intel SVML Numba; restrictive terms in `LICENSE-SVML.md`), `-e viz`. Layout
+(Intel SVML Numba; restrictive terms in `docs/development/licenses/LICENSE-SVML.md`), `-e viz`. Layout
 and channel policy: `docs/repo-design/development-workspace.md`. Never use
 `uv`, `pip install` into `.pixi/`, or another interpreter. If the package cache
 is not writable, set `PIXI_CACHE_DIR=/tmp/pyrite-pixi-cache`. Remote targets
@@ -158,7 +158,7 @@ Do not add separate tutorial provenance manifests or HTML/session exports.
 - Public API changes follow [the API checklist](docs/development/api-policy.md#before-approving-a-public-feature):
   owner/status, canonical imports and aliases, compatibility, units/defaults,
   dependencies, docs/tests, and serialization/scientific identity. Update
-  `api-surface.toml`; run `pyrite-dev api check` and `api check --imports`.
+  `src/api-surface.toml`; run `pyrite-dev api check` and `api check --imports`.
 - After editing `src/pyrite/` routines, run `pyrite-dev complexity --check`. On
   a new or worsened CC > 20 routine, simplify it; if the branching is inherent,
   run `complexity --write` and justify each added/raised baseline entry in the
@@ -203,7 +203,7 @@ Do not add separate tutorial provenance manifests or HTML/session exports.
   returns and final expressions are Marimo graph wiring. Review findings by
   hand and run `pixi run --locked marimo check <app.py>` after edits. New Marimo
   sources must live in a protected directory. Never enable unsafe fixes globally.
-  CLI flags override `ruff.toml`: `--select` re-enables ignored rules, and
+  CLI flags override the repository Ruff config: `--select` re-enables ignored rules, and
   `--fixable`/`--extend-fixable` bypass the Marimo fix ban. One-off fixes name
   exact codes, skip Marimo paths, and get reviewed and tested ([Ruff policy](docs/repo-design/development-workspace.md#ruff-policy)).
 - Kill processes by PID (`pgrep -a`, then `kill <pid>`); never `pkill`/`killall`
@@ -263,8 +263,8 @@ repo file. One issue per item, with one status label plus area/type labels;
 the issue body is the sole task record (goal, scope, plan checklist,
 acceptance, decisions).
 `dispatch-task` closes an issue when its task lands. Cross-task agent plans
-live only in `agentdocs/plans/`, outside the public documentation tree; see
-`agentdocs/README.md`. `issue-audit` audits backlog/branch consistency
+live only in `.agents/records/plans/`, outside the public documentation tree; see
+`.agents/records/README.md`. `issue-audit` audits backlog/branch consistency
 read-only.
 
 New/edited physics requires source equation, assumptions, limiting case,

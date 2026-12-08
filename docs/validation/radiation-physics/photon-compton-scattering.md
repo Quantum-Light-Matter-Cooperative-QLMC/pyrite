@@ -138,7 +138,7 @@ It was integrated by trapezoid on 400k points plus points bracketing each edge. 
 - 20 rows are `partner:`/`neighbor:` substitutions, which are documented.
 - The normalization is one electron per shell: $\sum_i f_i^{\rm EADL}J_i(0)$ equals the xraylib total $J(0)$ for Z = 1, 2, 6, 14, 29, 47, 74, 79, 82, 92, to within table rounding (for example H 0.849 = 8/(3π), He 1.07, Cu 5.923 vs 5.93).
 - The file SHA-256 equals the `COMPTON_PROFILE_SHA256` pin, `31671e65…5e81`.
-- The licence claim holds. xraylib is BSD-3-Clause, `THIRD-PARTY-NOTICES.md` reproduces the clause text and states the modifications (rounding, partner assignment, Bk 6d from Cm), and xraylib is not redistributed.
+- The licence claim holds. xraylib is BSD-3-Clause, [third-party notices](../../development/licenses/THIRD-PARTY-NOTICES.md) reproduces the clause text and states the modifications (rounding, partner assignment, Bk 6d from Cm), and xraylib is not redistributed.
 
 **Tests.** `pyrite-dev test tests/montecarlo/transport/test_photon_compton_doppler.py`: 10 passed in 10.6 s.
 

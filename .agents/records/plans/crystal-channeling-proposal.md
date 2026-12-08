@@ -4,9 +4,9 @@
 **Issue:** [#56](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/56)
 ("quantum treatment, possibly MCWF state evolution + scattering/dechanneling,
 below 100 MeV").
-**Builds on:** [`channeling-radiation-physics.md`](../../docs/research/physics/channeling-radiation-physics.md)
+**Builds on:** [`channeling-radiation-physics.md`](../../../docs/research/physics/channeling-radiation-physics.md)
 (physics walkthrough: potential → eigenstates → occupation → evolution → emission)
-and [`relativistic-electron-transport.md`](../../docs/research/physics/relativistic-electron-transport.md)
+and [`relativistic-electron-transport.md`](../../../docs/research/physics/relativistic-electron-transport.md)
 (architecture). This proposal keeps the walkthrough's physics, but revises two of
 its decisions: depth evolution and how the module couples to transport.
 

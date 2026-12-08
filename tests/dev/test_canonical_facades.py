@@ -179,9 +179,9 @@ def test_canonical_facade_preserves_root_object_identity(domain: str, name: str)
 
 def test_canonical_names_match_reviewed_manifest() -> None:
     root = Path(__file__).resolve().parents[2]
-    exports, errors = api_surface.read_manifest(root / "api-surface.toml")
+    exports, errors = api_surface.read_manifest(root / "src/api-surface.toml")
     assert not errors
-    domains, errors = api_surface.read_facade_domains(root / "api-surface.toml")
+    domains, errors = api_surface.read_facade_domains(root / "src/api-surface.toml")
     assert not errors
     assert set(domains) == {
         "tools",

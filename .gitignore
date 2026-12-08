@@ -261,7 +261,7 @@ jobs/
 .pyrite-analyze-default
 
 # Ephemeral tool / assistant scratch output. Tracked agent plans and task
-# records live in agentdocs/; use scratch/ or /tmp for disposable notes.
+# records live in .agents/records/; use scratch/ or /tmp for disposable notes.
 /.playwright-mcp/
 rule-tests/
 rules/

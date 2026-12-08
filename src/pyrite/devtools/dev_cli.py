@@ -164,7 +164,7 @@ def cmd_repo_map(args: argparse.Namespace) -> None:
         else:
             print(rel)
     print("Agent tooling:")
-    for rel in [".agents", ".claude", "agentdocs"]:
+    for rel in [".agents", ".claude", ".agents/records"]:
         if (ROOT / rel).exists():
             print(f"  {rel}/")
     print()
@@ -213,7 +213,7 @@ def cmd_typecheck(_: argparse.Namespace) -> None:
 
 
 def cmd_precommit(_: argparse.Namespace) -> None:
-    run("-m", "pre_commit", "run", "--all-files")
+    run("-m", "pre_commit", "run", "--config", ".github/pre-commit.yaml", "--all-files")
 
 
 def cmd_nbqa(_: argparse.Namespace) -> None:

@@ -25,7 +25,7 @@ Own the issue outcome, not unlimited repository scope.
    never `signed-off`. Route heavy compute through `remote-gpu-jobs`.
 4. The issue body is the task record. Refine its `## Plan` only with
    `issue-writer: yes`; otherwise propose plan changes in the report. Keep
-   disposable working notes in ignored `scratch/`; use `agentdocs/plans/` only
+   disposable working notes in ignored `scratch/`; use `.agents/records/plans/` only
    for sequencing across issues. Durable landed decisions belong in
    docs/source/tests.
 

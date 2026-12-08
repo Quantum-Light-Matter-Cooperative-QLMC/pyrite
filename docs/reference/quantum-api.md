@@ -50,7 +50,7 @@ objects**. The former root modules `pyrite.quantum_state`, `pyrite.states`,
 aliases; import from `pyrite.quantum` instead. Pickle paths, case payloads, model markers,
 random streams, and numerical defaults are unchanged. Other channeling engine
 helpers are not implicitly part of this facade. The exact export/status list
-is governed by `api-surface.toml`.
+is governed by `src/api-surface.toml`.
 
 Portable recipes describe sources; runtime factories produce evaluated state
 objects. Use `TransverseStateSpec.recipe(...)` and `.build()` when a

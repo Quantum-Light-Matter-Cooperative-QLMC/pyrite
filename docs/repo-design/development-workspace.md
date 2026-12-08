@@ -119,6 +119,12 @@ identity bump. If evidence is incomplete, hold the update or narrow the group.
 The automated PR includes its required manual checks and the diff, with the
 full report available as an artifact for oversized reports.
 
+### Optional direnv setup
+
+From the checkout root, copy the template with
+`cp docs/development/examples/envrc .envrc`. Edit the local `.envrc` for your
+workspace before allowing it with direnv.
+
 ### Optional editor setup
 
 VS Code uses the Pixi `default` interpreter prefix. Its debug launch task
@@ -130,7 +136,7 @@ use another environment manager are overridden by `AGENTS.md`.
 
 ### Ruff workflow
 
-The repository's lint and formatting policy lives in `ruff.toml`, with an
+The repository's lint and formatting policy lives in `[tool.ruff]` in `pyproject.toml`, with an
 explicit Python 3.13 target (see [Ruff policy](#ruff-policy)). Use the
 Pixi-locked executable for custom commands or the convenience tasks:
 
@@ -167,7 +173,7 @@ Ruff is more aggressive as a diagnostic tool than as a code transformer
 (#1517). Beyond `E`, `F`, `I`, `UP` and `B`, the policy enables `RUF`, `NPY`,
 `SIM`, `PERF`, `FURB`, `C4`, `PLE`, `LOG`, `G`, `SLOT` and `PT`, plus the
 single rules `RET501`–`RET503`, `TC004` and `TC005`. Every ignored rule has an
-inline reason in `ruff.toml`. The ones that matter most:
+inline reason in `[tool.ruff]` in `pyproject.toml`. The ones that matter most:
 
 - **Rewrites that change meaning.** `RUF005` turns `array + [x]` (NumPy
   broadcasting) into list concatenation. `SIM118` assumes `.keys()` belongs
@@ -333,7 +339,7 @@ install with `--locked`, so a manifest edit without `pixi lock` fails fast.
 | `nvidia` | linux-64 (CUDA 13 driver) | conda-forge `cupy`, `cufinufft` and `cuda-version 13.*`; `test`, `docs`, `notebooks`, `dask`, `optimization` |
 | `amd` | linux-64 | PyPI `amd` extra: CuPy sdist built on the node against the host's ROCm for its GPU (`CUPY_INSTALL_USE_HIP=1`, `HCC_AMDGPU_TARGET` from `rocminfo`); same groups as `nvidia` without `docs` |
 | `intel` | linux-64 | PyPI `intel` extra (`dpnp`, `dpctl`); same groups as `amd` |
-| `svml` | linux-64 | Intel SVML Numba from Anaconda `pkgs/main`; `test` only. Separate terms: [`LICENSE-SVML.md`](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/blob/main/LICENSE-SVML.md) |
+| `svml` | linux-64 | Intel SVML Numba from Anaconda `pkgs/main`; `test` only. Separate terms: [`LICENSE-SVML.md`](../development/licenses/LICENSE-SVML.md) |
 | `viz` | linux-64 | One-off research viewers and digitizers (conda-forge `vtk-base`, `pyvista`, `pymupdf`, `scikit-image`) |
 | `runtime-cpu` | linux-64, linux-aarch64, osx-arm64, win-64 | Core, Dask, optimization; shares the `py313` solve |
 | `runtime-nvidia` | linux-64 (CUDA 13 driver) | Core, Dask, optimization, conda-forge CUDA stack; shares the `nvidia` solve |
@@ -556,8 +562,10 @@ pyrite-dev package-smoke
 
 Agent and git hooks:
 
-- `pixi run --locked pre-commit install` installs both configured stages:
-  commit-time Pixi-managed Ruff (including native Jupyter linting) and
+- Run `pixi run --locked pre-commit install --config .github/pre-commit.yaml`
+  from the checkout root to install both configured stages or update hooks
+  installed with the former root config.
+  The stages cover commit-time Pixi-managed Ruff (including native Jupyter linting) and
   skill-mirror sync, and pre-push import-linter, `check-skills` and
   `repo-map --check`. The separate nbQA hook environment is no longer needed;
   the explicit legacy `nbqa` task remains. `pyrite-dev verify` stays the full

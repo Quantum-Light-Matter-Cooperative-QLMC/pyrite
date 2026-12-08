@@ -104,7 +104,7 @@ def test_retained_and_deferred_root_exports_do_not_warn():
 
 def test_documented_root_classification_matches_governed_inventory():
     root = Path(__file__).resolve().parents[1]
-    policies = tomllib.loads((root / "api-surface.toml").read_text())["root_policy"]
+    policies = tomllib.loads((root / "src/api-surface.toml").read_text())["root_policy"]
     documented = {
         name: (classification.lower(), canonical)
         for name, classification, canonical in re.findall(

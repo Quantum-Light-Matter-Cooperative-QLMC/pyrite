@@ -102,7 +102,6 @@ jobs:
                   ".serena/",
                   ".claude/",
                   ".agents/",
-                  "agentdocs/",
                   ".import_linter_cache/",
                   ".grimp_cache/",
               )

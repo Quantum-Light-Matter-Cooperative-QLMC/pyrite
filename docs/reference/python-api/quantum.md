@@ -10,7 +10,7 @@ Learn the interfaces in [Constructing transverse quantum states](../../notebooks
 then continue to the planar and axial diagnostics.
 
 The tables below link to generated signatures, docstrings, and source code.
-Every name on this page, planar included, is experimental in `api-surface.toml`; exposing a factory here
+Every name on this page, planar included, is experimental in `src/api-surface.toml`; exposing a factory here
 does not make its outputs serializable or production-admitted.
 
 ## Portable sources and configuration

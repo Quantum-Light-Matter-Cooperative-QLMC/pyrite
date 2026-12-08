@@ -2,9 +2,9 @@
 name = "pyrite-mc"
 version = "0.39.0"
 description = "Monte Carlo electron transport and X-ray emission in crystalline and amorphous solids."
-readme = "PYPI.md"
+readme = "docs/development/pypi.md"
 license = { file = "LICENSE.txt" }
-license-files = ["LICENSE.txt", "THIRD-PARTY-NOTICES.md"]
+license-files = ["LICENSE.txt", "docs/development/licenses/THIRD-PARTY-NOTICES.md"]
 classifiers = [
     "Development Status :: 3 - Alpha",
     "Intended Audience :: Science/Research",
@@ -120,10 +120,10 @@ packages = ["src/pyrite"]
 only-include = [
     "src/pyrite",
     "pyproject.toml",
-    "PYPI.md",
+    "docs/development/pypi.md",
     "README.md",
     "LICENSE.txt",
-    "THIRD-PARTY-NOTICES.md",
+    "docs/development/licenses/THIRD-PARTY-NOTICES.md",
 ]
 
 [dependency-groups]
@@ -185,6 +185,151 @@ notebooks = [
     "pyrite-mc[apps]",
     "nbconvert>=7.17.1",
 ]
+
+[tool.ruff]
+# Central lint and formatting policy. Marimo directories extend this file.
+line-length = 100
+# Match project.requires-python; explicit config use must not fall back to Ruff defaults.
+target-version = "py313"
+unsafe-fixes = false
+
+# keep this tight; avoid duplicate exclusion logic
+exclude = [
+    ".pixi",
+    ".venv",
+    "__pycache__",
+    ".ruff_cache",
+    ".pytest_cache",
+    "docs/_build",
+    "docs/_autosummary",
+    "jobs",
+    "scratch",
+    "venv",
+    "env",
+    "site-packages",
+    "__marimo__",
+    ".worktrees",
+    "worktrees",
+    "pyrite-output",
+    "checkpoints",
+    "trajectories",
+    "performance-profiles",
+    ".ipynb_checkpoints",
+    ".mypy_cache",
+    ".ty_cache",
+    ".import_linter_cache",
+]
+
+[tool.ruff.lint]
+# Diagnostics are broader than automatic fixes: risky families below are
+# reported but never rewritten (see extend-unfixable). Policy rationale:
+# docs/repo-design/development-workspace.md#ruff-policy (#1517).
+select = [
+    "E",     # pycodestyle errors
+    "F",     # pyflakes
+    "I",     # import sorting
+    "UP",    # pyupgrade (keeps Python 3.13+ modern)
+    "B",     # bugbear (real bugs, not stylistic nitpicks)
+    "RUF",   # Ruff-specific correctness and hygiene
+    "NPY",   # NumPy deprecations and legacy RNG
+    "SIM",   # simplifications
+    "PERF",  # loop and allocation anti-patterns
+    "FURB",  # modern idioms
+    "C4",    # comprehension hygiene
+    "PLE",   # pylint errors
+    "LOG",   # logging misuse
+    "G",     # logging format strings
+    "SLOT",  # __slots__ on str/tuple/namedtuple subclasses
+    "PT",    # pytest conventions (narrowed below)
+    "RET501", "RET502", "RET503",  # implicit/explicit None returns
+    "TC004", "TC005",  # runtime use of TYPE_CHECKING-only imports; empty blocks
+]
+
+ignore = [
+    "E501",    # long lines in physics formulas/comments
+    "RUF005",  # `arr + [x]` is NumPy broadcasting, not concatenation; shape
+               # tuples ((n,) + a.shape) are idiomatic. Fix would break numerics.
+    "RUF007",  # zip(a, a[1:]) works on arrays and in Numba; pairwise does not
+    "RUF022",  # __all__ order is curated public-surface grouping, not alphabetical
+    "RUF046",  # explicit int() marks numerical/backend integer boundaries
+    "SIM102",  # nested guards keep JIT-kernel branch structure explicit
+    "SIM108",  # ternaries hide physics branches; keep explicit if/else
+    "SIM109",  # `x in (A, B)` rewrites inside JIT kernels; keep explicit compares
+    "SIM114",  # identical arms often document distinct cases (catalog vs profile)
+    "SIM118",  # assumes `.keys()` is a dict's; pyrite.console.config.keys() is a
+               # module function, and the rewrite breaks `pyrite config`
+    "SIM300",  # flags interval maths (lo <= E) on uppercase physics symbols
+    "FURB110", # `x or y` returns a bool under cupyx.jit, unlike `x if x else y`
+    "FURB136", # min()/max() differ from explicit ternaries on NaN and ties in kernels
+    "PERF401", # comprehension rewrites are style; perf claims need measurement
+    "PERF403", # same, for filtered updates of an existing dict
+    "C408",    # dict(key=...) reads as keyword arguments; style only
+    "PT006",   # parametrize name style; churn without behavioural value
+    "PT007",   # parametrize value container style
+    "PT018",   # composite asserts are idiomatic for array/shape checks
+    "PT019",   # underscore fixtures are used for side effects only
+]
+
+# Scientific notation, units and typography are intentional; other confusables
+# (Cyrillic/Greek look-alikes of Latin letters, invisible characters) still fail.
+allowed-confusables = ["–", "×", "−", "σ", "ℓ", "γ", "’", "‘", "′", "α", "ρ"]
+
+# Codes from families not enabled here whose noqa comments record a reviewed
+# exception (trusted pickle, subprocess, broad except, deferred import...).
+# Entries are prefixes: bare "S" or "D" would also hide stale SIM, SLOT or DTZ.
+external = [
+    "S1", "S2", "S3", "S4", "S5", "S6", "S7",  # bandit
+    "D1", "D2", "D3", "D4",  # pydocstyle
+    "BLE", "PLC", "SLF", "PLR", "C901",
+]
+
+# Report, never rewrite: these touch evaluation order, eager defaults, exception
+# scope, dataclass identity or suppression comments. The RUF100 fixer deletes
+# whole comments, including `isort: skip` markers.
+extend-unfixable = [
+    "RUF009", "RUF012", "RUF033", "RUF100",
+    "SIM105", "SIM401", "PERF102", "FURB192",
+]
+
+[tool.ruff.lint.flake8-bugbear]
+# Immutable sentinels, NamedTuples and scalar maths: safe as shared defaults
+# (B008) and dataclass defaults (RUF009).
+extend-immutable-calls = [
+    "numpy.deg2rad",
+    "pyrite.campaign.flat_geometry.retired_flat_input",
+    "pyrite.montecarlo.transport._jit_rawmodule.KernelBuild",  # NamedTuple
+]
+
+[tool.ruff.lint.per-file-ignores]
+# cross-cell references are always undefined to static analysis. Captures
+# mirror their Marimo sources, so their noqa comments are owned there; captured
+# cells keep the source cell's leading prose/statements before imports (E402).
+"*.ipynb" = ["E402", "F821", "RUF100"]
+# Marimo cell noqa comments travel into committed .ipynb captures, where the
+# same lines are analysed with different cell semantics; edit them at source
+# together with a capture regeneration, never through RUF100.
+# Nested mo.status/mo.capture_stdout/persistent_cache wrappers mirror display
+# roles, and editing them needs a tutorial capture regeneration. A leading
+# underscore makes a Marimo name cell-private, so RUF059 renames are graph
+# decisions, not lint.
+"{src/pyrite/apps,docs/notebooks,docs/examples,docs/demo}/**" = ["RUF059", "RUF100", "SIM117"]
+# The runner facade interleaves submodule imports with the package globals
+# they read back through ``from .. import runner`` (case_driver, recovery), so
+# the late-import order is load-bearing; elsewhere E402 sites carry a noqa.
+"src/pyrite/montecarlo/runner/__init__.py" = ["E402"]
+# Tests nest pytest.raises/warns around the configured context on purpose, so
+# the expectation scope reads separately from the setup scope.
+"tests/**" = ["SIM117"]
+# A suite inventory module, not a pytest file; its test_* names are data.
+"src/pyrite/devtools/test_suites.py" = ["PT028"]
+# marimo apps display a cell's value as its bare last
+# expression (e.g. a UI element on its own line) -- that's the framework's render
+# mechanism, not a useless statement.
+"src/pyrite/apps/*_app.py" = ["B018"]
+
+[tool.ruff.format]
+quote-style = "double"
+indent-style = "space"
 
 [tool.pytest.ini_options]
 # Put src/ on the path so `import pyrite` resolves without requiring an install
@@ -717,7 +862,7 @@ fmt = { cmd = "python -m ruff format .", description = "Format source files" }
 fmt-check = { cmd = "python -m ruff format --check .", description = "Check formatting without editing" }
 typecheck = { cmd = "python -m ty check --exit-zero-on-warning", description = "Check Python types" }
 imports = { cmd = "lint-imports --no-cache", description = "Check import boundaries" }
-precommit = { cmd = "python -m pre_commit run --all-files", description = "Run pre-commit hooks" }
+precommit = { cmd = "python -m pre_commit run --config .github/pre-commit.yaml --all-files", description = "Run pre-commit hooks" }
 nbqa = { cmd = "pyrite-dev nbqa", description = "Lint maintained notebooks" }
 nbstrip = { cmd = "pyrite-dev nbstrip", description = "Strip maintained notebook outputs" }
 doctor = { cmd = "pyrite-dev doctor", description = "Check workspace dependency policy" }
@@ -840,7 +985,7 @@ textual-plotext = "==1.0.1"
 platforms = ["linux-64"]
 
 # Opt-in Intel SVML Numba (#1459): only Anaconda pkgs/main ships the
-# SVML-patched llvmlite. Separate, more restrictive terms: LICENSE-SVML.md.
+# SVML-patched llvmlite. Separate, more restrictive terms: docs/development/licenses/LICENSE-SVML.md.
 [tool.pixi.feature.svml]
 platforms = ["linux-64"]
 channels = [{ channel = "https://repo.anaconda.com/pkgs/main", priority = 10 }]

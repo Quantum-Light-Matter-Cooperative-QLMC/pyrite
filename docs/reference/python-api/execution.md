@@ -4,7 +4,7 @@ Execution profiles and executor interfaces are independent of physical scene ide
 
 `pyrite.execution.Executor`, `ExecutionProfile`, `LocalExecutor`,
 `ResourceRequest` and `RetryPolicy` are provisional execution interfaces, outside
-the governed supported API inventory in `api-surface.toml`. See the
+the governed supported API inventory in `src/api-surface.toml`. See the
 [cluster execution reference](../cluster-execution.md#run-and-inspect-a-profile) for profile fields and
 [cluster execution](../cluster-execution.md) for executor usage and limitations.
 API support and scientific validation remain separate contracts.

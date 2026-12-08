@@ -13,7 +13,7 @@ import pytest
 from pyrite.devtools.api_packages import read_package_inventory
 
 ROOT = Path(__file__).resolve().parents[2]
-PACKAGES, _, _ = read_package_inventory(ROOT / "api-surface.toml")
+PACKAGES, _, _ = read_package_inventory(ROOT / "src/api-surface.toml")
 
 
 @pytest.mark.parametrize(

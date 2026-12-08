@@ -298,7 +298,7 @@ def read_facade_exports(source: Path) -> tuple[dict[str, tuple[str, str]], list[
 
 def check_facades(root: Path, exports: dict[str, Export], domains: tuple[str, ...]) -> list[str]:
     """Reject undocumented public facade members and diverging bindings."""
-    packages, _, errors = read_package_inventory(root / "api-surface.toml")
+    packages, _, errors = read_package_inventory(root / "src/api-surface.toml")
     for domain in domains:
         path = root / "src" / "pyrite" / domain / "__init__.py"
         actual, source_errors = read_facade_exports(path)
@@ -364,7 +364,7 @@ def check_runtime_facades(
 
 def check_static(root: Path) -> tuple[dict[str, Export], list[str]]:
     """Check manifest ownership against actual lazy exports and source modules."""
-    manifest = root / "api-surface.toml"
+    manifest = root / "src/api-surface.toml"
     exports, errors = read_manifest(manifest)
     actual, source_errors = read_source_exports(root / "src" / "pyrite" / "__init__.py")
     errors.extend(source_errors)
@@ -425,7 +425,7 @@ def check(root: Path, *, imports: bool = False) -> list[str]:
     exports, errors = check_static(root)
     if not errors and imports:
         errors.extend(check_runtime_aliases(exports))
-        facade_domains, _ = read_facade_domains(root / "api-surface.toml")
+        facade_domains, _ = read_facade_domains(root / "src/api-surface.toml")
         errors.extend(check_runtime_facades(exports, facade_domains))
-        errors.extend(check_runtime_package_contracts(root / "api-surface.toml"))
+        errors.extend(check_runtime_package_contracts(root / "src/api-surface.toml"))
     return errors

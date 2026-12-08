@@ -345,7 +345,7 @@ describes the required integration contract; issue checklists own scheduling.
 | Directional, photon-event and photon-continuum entry points | Use shared source/model validation while retaining each pathway's capability refusals and distinct tally identities. |
 | Result provenance and reconstruction | Record physical scene and resolved run settings separately; retain legacy `Result.scene` access and historical artifact reconstruction. |
 | Apps, notebooks, CLI examples | Teach the independent composition after runtime support exists; regenerate CLI references only if CLI contracts change. |
-| Public imports/dependencies | Register implemented contracts in `api-surface.toml`, preserve alias object identity and lightweight imports, run API checks and import-linter. |
+| Public imports/dependencies | Register implemented contracts in `src/api-surface.toml`, preserve alias object identity and lightweight imports, run API checks and import-linter. |
 
 Before migrating a seam, capture representative legacy case mappings and both
 case/dataset digests. Cover scalar and pixel cases, fixed/adaptive defaults,

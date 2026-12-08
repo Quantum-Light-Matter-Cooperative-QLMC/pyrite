@@ -170,7 +170,7 @@ def project_version():
 def validate_source(path):
     """Reject app/private imports and imports outside the governed public surface."""
     source = path.read_text()
-    inventory = tomllib.loads((DOCS.parent / "api-surface.toml").read_text())
+    inventory = tomllib.loads((DOCS.parent / "src/api-surface.toml").read_text())
     exports = {module: dict(names) for module, names in inventory["package_exports"].items()}
     exports["pyrite"] = inventory["root_exports"]
     for name, entry in inventory["root_exports"].items():
@@ -386,7 +386,7 @@ def format_capture(path):
             "format",
             "--quiet",
             "--config",
-            str(DOCS.parent / "ruff.toml"),
+            str(DOCS.parent / "pyproject.toml"),
             str(path),
         ],
         check=True,

@@ -91,18 +91,13 @@ SYNC_PATHS = [
     "pyproject.toml",
     "pixi.lock",
     "README.md",
-    "PYPI.md",
     "LICENSE.txt",
-    "THIRD-PARTY-NOTICES.md",
-    "LICENSE-SVML.md",
     # Generator sources (ADR-0014): lets the box run `pyrite tables generate`.
     "vendor",
     "tests",
     "docs",
-    "api-surface.toml",
-    "ruff.toml",
     ".gitignore",
-    ".pre-commit-config.yaml",
+    ".github/pre-commit.yaml",
     "AGENTS.md",
 ]
 
