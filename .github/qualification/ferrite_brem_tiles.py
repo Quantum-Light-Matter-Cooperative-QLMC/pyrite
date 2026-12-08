@@ -14,6 +14,7 @@ import os
 import platform
 import resource
 import sys
+from functools import partial
 from importlib import import_module
 from pathlib import Path
 from time import perf_counter, process_time
@@ -21,6 +22,7 @@ from unittest.mock import patch
 
 _SEED = 1794
 _ARMS = ("numba", "serial", "parallel")
+_NARROW_GRAINS = {"bins": 1, "tiles6": 6}
 
 
 def _timed(call):
@@ -48,7 +50,45 @@ def _workload(shape, band):
     return lambda: brem.mc_brem_spectrum(segments, photons, **kwargs)
 
 
-def _kernel(fused, native, caller, arm, threads):
+def _silicon_workload(n_bins):
+    import numpy as np
+
+    import pyrite as pr
+    from pyrite import api
+    from pyrite.config import FixedSampling
+    from pyrite.detectors import EnergyBins
+    from pyrite.montecarlo.runner import run_case
+    from pyrite.montecarlo.runner.case_tables import case_table_markers
+
+    # The #1857 24-bin setting reproduces the exact pinned Si continuum case.
+    scene = pr.Scene(
+        pr.Beam(
+            energy_keV=300, transverse=pr.beams.PointSpot(), longitudinal=pr.beams.PointBunch()
+        ),
+        pr.geometry.Slab("silicon", thickness_ang=2e6, tilt_deg=5, width=None, height=None),
+        pr.Detector(),
+        physics=pr.Physics(
+            bremsstrahlung_model="bremslib",
+            radiative_model="bremslib-soft-hard",
+            radiative_cutoff_eV=1000,
+            cxr_source="none",
+        ),
+    )
+    case = api.build_case(
+        scene,
+        pr.Numerics(
+            energy_model="midpoint",
+            sampling=FixedSampling(64, 64),
+            seed=1469,
+            energy_bins=EnergyBins(
+                cxr=np.linspace(1000, 20000, 16), brem=np.geomspace(2000, 280000, n_bins)
+            ),
+        ),
+    )
+    return partial(run_case, case, transport_core="per-electron"), case_table_markers(case)
+
+
+def _kernel(fused, native, caller, arm, threads, accumulate):
     # Reuse the exact arguments prepared by the whole caller.
     blocks = []
 
@@ -66,7 +106,7 @@ def _kernel(fused, native, caller, arm, threads):
     def run():
         for rows, weight, energy, mu, table, out, q in blocks:
             if arm != "numba":
-                native.brem_accumulate(rows, weight, energy, mu, table, out, q, threads=threads)
+                accumulate(rows, weight, energy, mu, table, out, q, threads=threads)
             elif q is not None:
                 fused._band_rows(rows, weight, q, energy, mu, table, out, True, 0)
             elif energy.size >= 2 * fused._PHOTON_TILE:
@@ -80,16 +120,17 @@ def _kernel(fused, native, caller, arm, threads):
         for block in blocks:
             block[-2].fill(0.0)
 
-    return run, reset, [rows[0].size for rows, *_ in blocks]
+    return run, reset, [(rows[0].size, energy.size) for rows, _, energy, *_ in blocks]
 
 
-def _worker(pipe, shape, band, arm, threads, cpus, index):
+def _worker(pipe, shape, band, arm, allocation, cpus, index, narrow, silicon):
     started = perf_counter()
     if cpus is not None:
         os.sched_setaffinity(0, cpus)
+    threads = 1 if arm == "serial" else allocation
     if root := os.environ.get("NUMBA_CACHE_DIR"):
         rows, bins = shape
-        mode = "band" if band else "spectrum"
+        mode = "silicon" if silicon else ("band" if band else "spectrum")
         cache = Path(root) / f"{rows}x{bins}-{mode}-{arm}-{threads}-{index}"
         cache.mkdir(parents=True, exist_ok=True)
         os.environ["NUMBA_CACHE_DIR"] = str(cache)
@@ -100,16 +141,26 @@ def _worker(pipe, shape, band, arm, threads, cpus, index):
 
     from pyrite.montecarlo.spectrum import _brem_cpu_fused as fused
 
-    numba.set_num_threads(threads if arm == "numba" else 1)
+    numba.set_num_threads(allocation if silicon or arm == "numba" else 1)
     os.environ["PYRITE_FERRITE_BREM"] = str(int(arm != "numba"))
     os.environ["PYRITE_FERRITE_BREM_THREADS"] = str(threads)
+    native_brem = native.brem_accumulate
+    grain = _NARROW_GRAINS.get(arm)
+    accumulate = native_brem if grain is None else partial(native_brem, _narrow_grain=grain)
+    if grain is not None:
+        native.brem_accumulate = accumulate
     ready = perf_counter()
-    caller = _workload(shape, band)
+    if silicon:
+        os.environ["PYRITE_FERRITE_TRANSPORT"] = "1"
+        caller, markers = _silicon_workload(shape[1])
+    else:
+        caller = _workload(shape, band)
+        markers = None
     fixture = perf_counter() - ready
     output, cold = _timed(caller)
     stage = fused._staged_rows
 
-    def score():
+    def timed_preparation(call):
         preparation = 0.0
 
         def timed_stage(*args):
@@ -120,8 +171,15 @@ def _worker(pipe, shape, band, arm, threads, cpus, index):
             return staged
 
         with patch.object(fused, "_staged_rows", timed_stage):
-            _, complete = _timed(caller)
-        return complete, preparation
+            result = call()
+        return result, preparation
+
+    arrays = (
+        {key: value for key, value in output.items() if isinstance(value, np.ndarray)}
+        if silicon
+        else {"score": output}
+    )
+    digests = {key: hashlib.sha256(arr.tobytes()).hexdigest() for key, arr in arrays.items()}
 
     pipe.send(
         {
@@ -132,23 +190,33 @@ def _worker(pipe, shape, band, arm, threads, cpus, index):
             "first_score": cold,
             "numpy": np.__version__,
             "numba": numba.__version__,
-            "extension": import_module(native.brem_accumulate.__module__).__file__,
-            "digest": hashlib.sha256(output.tobytes()).hexdigest(),
-            "output": output.tolist(),
+            "extension": import_module(native_brem.__module__).__file__,
+            "digest": digests if narrow else digests["score"],
+            "output": {key: arr.tolist() for key, arr in arrays.items()}
+            if narrow
+            else output.tolist(),
+            **({"n_segments": output["n_segments"], "table_markers": markers} if silicon else {}),
         }
     )
     for phase in iter(pipe.recv, None):
         if phase == "caller":
-            pipe.send(score())
+            if narrow:
+                pipe.send(_timed(caller)[1])
+            else:
+                complete, staging = timed_preparation(lambda: _timed(caller)[1])
+                pipe.send((complete, staging))
         elif phase == "capture":
             caller_peak = _peak_rss_bytes()
             started = perf_counter()
-            kernel, reset, block_rows = _kernel(fused, native, caller, arm, threads)
+            (kernel, reset, blocks), staging = timed_preparation(
+                lambda: _kernel(fused, native, caller, arm, threads, accumulate)
+            )
             pipe.send(
                 {
                     "capture_s": perf_counter() - started,
-                    "block_rows": block_rows,
+                    "block_rows": [rows for rows, _ in blocks],
                     "caller_peak_rss_bytes": caller_peak,
+                    **({"blocks": blocks, "capture_staging_s": staging} if narrow else {}),
                 }
             )
         else:
@@ -181,24 +249,25 @@ def _receive(pipe, process):
     return pipe.recv()
 
 
-def _compare(shape, band, budget, callers, repeats, affinity):
+def _compare(shape, band, budget, callers, repeats, affinity, narrow, silicon):
     import numpy as np
 
     ctx = multiprocessing.get_context("spawn")
     groups = {}
+    arms = (*_ARMS, *_NARROW_GRAINS) if narrow else _ARMS
     allocation = budget // callers
     slots = [None] * callers
     if affinity is not None:
         slots = [affinity[i : i + allocation] for i in range(0, budget, allocation)]
     try:
-        for arm in _ARMS:
-            width = 1 if arm == "serial" else allocation
+        for arm in arms:
             workers = []
             groups[arm] = workers
             for index, cpus in enumerate(slots):
                 pipe, child = ctx.Pipe()
                 process = ctx.Process(
-                    target=_worker, args=(child, shape, band, arm, width, cpus, index)
+                    target=_worker,
+                    args=(child, shape, band, arm, allocation, cpus, index, narrow, silicon),
                 )
                 launch = perf_counter()
                 process.start()
@@ -211,13 +280,24 @@ def _compare(shape, band, budget, callers, repeats, affinity):
         serial = groups["serial"][0][2]["digest"]
         for arm, workers in groups.items():
             for _, _, cold in workers:
-                np.testing.assert_allclose(
-                    cold.pop("output"), reference, rtol=128 * np.finfo(float).eps, atol=0.0
-                )
+                output = cold.pop("output")
+                if narrow:
+                    if output.keys() != reference.keys():
+                        raise AssertionError("output arrays differ between arms")
+                    for key, expected in reference.items():
+                        np.testing.assert_allclose(
+                            output[key], expected, rtol=128 * np.finfo(float).eps, atol=0.0
+                        )
+                    if silicon and cold["n_segments"] != groups["numba"][0][2]["n_segments"]:
+                        raise AssertionError("transport row count differs between arms")
+                else:
+                    np.testing.assert_allclose(
+                        output, reference, rtol=128 * np.finfo(float).eps, atol=0.0
+                    )
                 if arm != "numba" and cold["digest"] != serial:
                     raise AssertionError("native results differ byte for byte")
 
-        samples = {arm: [{} for _ in range(repeats)] for arm in _ARMS}
+        samples = {arm: [{} for _ in range(repeats)] for arm in arms}
         host_busy = {}
         for phase in ("caller", "kernel"):
             if phase == "kernel":
@@ -229,8 +309,9 @@ def _compare(shape, band, budget, callers, repeats, affinity):
                 if i == 0:
                     phase_started = perf_counter()
                     busy_before = _cpu_busy_ticks()
-                order = _ARMS if i % 2 == 0 else _ARMS[::-1]
-                for arm in order[i % 3 :] + order[: i % 3]:
+                order = arms if (i // len(arms)) % 2 == 0 else arms[::-1]
+                shift = i % len(order)
+                for arm in order[shift:] + order[:shift]:
                     workers = groups[arm]
                     start = perf_counter()
                     for pipe, _, _ in workers:
@@ -283,7 +364,17 @@ def main():
     parser.add_argument("--callers", type=int, default=1)
     parser.add_argument("--repeats", type=int, default=9)
     parser.add_argument("--shape", type=int, nargs=2, action="append", metavar=("ROWS", "BINS"))
+    parser.add_argument(
+        "--narrow-photon", action="store_true", help="compare narrow spectrum tiles"
+    )
+    parser.add_argument(
+        "--silicon-bins", type=int, help="compare a real Si case at this grid width"
+    )
     args = parser.parse_args()
+    silicon = args.silicon_bins is not None
+    narrow = args.narrow_photon or silicon
+    if silicon and (args.silicon_bins < 2 or args.shape):
+        parser.error("the Si fixture needs at least two bins and uses its own shape")
     if not (0 < args.callers <= args.budget <= int(os.environ.get("NUMBA_NUM_THREADS", "0"))):
         parser.error("require 0 < callers <= budget <= NUMBA_NUM_THREADS")
     if args.budget % args.callers:
@@ -298,26 +389,40 @@ def main():
             {
                 "platform": platform.platform(),
                 "python": platform.python_version(),
-                "seed": _SEED,
+                "seed": 1469 if silicon else _SEED,
                 "budget": args.budget,
                 "callers": args.callers,
                 "repeats": args.repeats,
                 "affinity": affinity,
                 "linux_user_hz": os.sysconf("SC_CLK_TCK") if sys.platform == "linux" else None,
                 "cache_dir": os.environ.get("NUMBA_CACHE_DIR"),
-                "fields": "caller: [[wall s, CPU s], row staging wall s]; kernel: [wall s, CPU s]",
+                "fields": (
+                    "caller/kernel: [wall s, CPU s]"
+                    if narrow
+                    else "caller: [[wall s, CPU s], row staging wall s]; kernel: [wall s, CPU s]"
+                ),
             }
         ),
         flush=True,
     )
-    for shape in args.shape or ((64, 32), (1024, 512)):
-        for band in (False, True):
+    shapes = [(64, args.silicon_bins)] if silicon else args.shape or ((64, 32), (1024, 512))
+    for shape in shapes:
+        for band in (False,) if narrow else (False, True):
             print(
                 json.dumps(
                     {
                         "shape": shape,
-                        "mode": "band" if band else "spectrum",
-                        **_compare(shape, band, args.budget, args.callers, args.repeats, affinity),
+                        "mode": "silicon" if silicon else ("band" if band else "spectrum"),
+                        **_compare(
+                            shape,
+                            band,
+                            args.budget,
+                            args.callers,
+                            args.repeats,
+                            affinity,
+                            narrow,
+                            silicon,
+                        ),
                     }
                 ),
                 flush=True,

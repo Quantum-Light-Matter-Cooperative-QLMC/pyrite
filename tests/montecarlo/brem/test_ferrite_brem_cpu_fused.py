@@ -4,6 +4,7 @@ Validation: bremslib-angular-model, segment-escape-average, dielectric-suppressi
 """
 
 import os
+from functools import partial
 from importlib import import_module
 from importlib.machinery import ExtensionFileLoader
 from inspect import isbuiltin
@@ -47,17 +48,18 @@ def tables():
 
 @pytest.mark.parametrize("band", [False, True], ids=["spectrum", "band"])
 @pytest.mark.parametrize("layered", [False, True], ids=["slab", "layered"])
-def test_ferrite_fused_scores_real_caller(native, tables, monkeypatch, band, layered):
+@pytest.mark.parametrize("grid_nodes", [18, 153], ids=["narrow", "wide"])
+def test_ferrite_fused_scores_real_caller(native, tables, monkeypatch, band, layered, grid_nodes):
     segments, kwargs = _case(tables, layered=layered, plasma=30.0 if layered else 0.0, band=False)
     first = tables["C"].minimum_incident_energy_keV
     last = tables["C"].maximum_incident_energy_keV
     segments["E_keV"][:2] = [first, last]
     tip = last * 1e3
     segments["E_repr_keV"][:2] = segments["E_keV"][:2]
-    # More than two photon tiles, including an incident-table knot, the held
-    # top node and all three float64 positions around the kinematic tip.
+    # Include an incident-table knot, the held top node and all three
+    # float64 positions around the kinematic tip in both grid widths.
     photons = np.r_[
-        np.geomspace(800.0, 150_000.0, 153),
+        np.geomspace(800.0, 150_000.0, grid_nodes),
         tip - 50.0,
         np.nextafter(tip, 0.0),
         tip,
@@ -112,6 +114,15 @@ def test_ferrite_fused_scores_real_caller(native, tables, monkeypatch, band, lay
     assert sizes == [(51 + last_block, 2 if layered else 1, band, 4)]
     assert combined.tobytes() == actual.tobytes()
 
+    for grain in (1, 6):
+        monkeypatch.setattr(native, "brem_accumulate", partial(record, _narrow_grain=grain))
+        for block in (17, 1 << 16):
+            monkeypatch.setattr(fused, "FUSED_ROW_BLOCK", block)
+            for threads in ("1", "2", "4"):
+                monkeypatch.setenv("PYRITE_FERRITE_BREM_THREADS", threads)
+                experimental = brem.mc_brem_spectrum(segments, photons, **kwargs)
+                assert experimental.tobytes() == actual.tobytes()
+
 
 @pytest.mark.parametrize("band", [False, True], ids=["spectrum", "band"])
 def test_ferrite_adds_to_existing_output_on_unordered_nodes(native, tables, monkeypatch, band):
@@ -154,13 +165,16 @@ def test_forced_ferrite_missing_reducer_fails_closed(native, tables, monkeypatch
 
 
 @pytest.mark.parametrize("band", [False, True], ids=["spectrum", "band"])
-@pytest.mark.parametrize("order", ["sorted", "reversed", "empty"])
-def test_native_tiles_preserve_prefill_and_row_order(native, tables, band, order):
+@pytest.mark.parametrize(
+    ("nodes", "order"),
+    [(253, "sorted"), (253, "reversed"), (0, "empty"), (24, "sorted"), (24, "reversed")],
+)
+def test_native_tiles_preserve_prefill_and_row_order(native, tables, band, nodes, order):
     staged = [stage_bremslib_table(table) for table in tables.values()]
     energies = np.resize([10.0, 20.0, 50.0], 257)
     paths = np.linspace(0.0, 12.0, 2 * energies.size).reshape(-1, 2)
     weights = (1.0 + paths.T.copy()) * 1e13
-    photons = np.r_[-1.0, 0.0, np.linspace(1500.0, 50_000.0, 253), 55_000.0]
+    photons = np.r_[-1.0, 0.0, np.linspace(1500.0, 50_000.0, nodes), 55_000.0]
     if order == "reversed":
         photons = photons[::-1].copy()
     elif order == "empty":
@@ -180,7 +194,7 @@ def test_native_tiles_preserve_prefill_and_row_order(native, tables, band, order
         positive = np.searchsorted(photons, 0.0, side="right") if hints else 0
         numba = initial.copy()
         fused._band_rows(rows, weights, q, photons, mu, table, numba, hints, positive)
-    elif hints and photons.size:
+    elif hints and photons.size - 2 >= 2 * fused._PHOTON_TILE:
         numba = initial.copy()
         fused._spectrum_photon_tiles(rows, weights, photons, mu, table, 2, numba)
     else:
@@ -195,6 +209,9 @@ def test_native_tiles_preserve_prefill_and_row_order(native, tables, band, order
     if not photons.size:
         assert serial.tobytes() == initial.tobytes()
     for threads in (1, 2, 4):
-        actual = initial.copy()
-        native.brem_accumulate(rows, weights, photons, mu, table, actual, q, threads=threads)
-        assert actual.tobytes() == serial.tobytes()
+        for grain in (None, 1, 6):
+            actual = initial.copy()
+            native.brem_accumulate(
+                rows, weights, photons, mu, table, actual, q, threads=threads, _narrow_grain=grain
+            )
+            assert actual.tobytes() == serial.tobytes()
