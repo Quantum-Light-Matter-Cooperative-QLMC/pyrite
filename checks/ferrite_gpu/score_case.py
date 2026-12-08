@@ -22,6 +22,7 @@ from pyrite.montecarlo.spectrum.cxr._formation import formation_profile
 
 SEED = 1750
 HISTORIES = 128
+BUNCH_CHARGE_PC = 1e-5
 GRID_SIZES = (512, 4096)
 WARMUPS = 3
 PAIRS = 9
@@ -71,7 +72,9 @@ def case_for_transport():
     case = dict(api.build_case(scene, numerics, physics=pr.Physics(emission="coherent")))
     # Compare an explicit reflection and an unwindowed grid every time.
     case.pop("reflection_selection", None)
-    case.update(hkl_list=((0, 0, 2),), sinc_cutoff=None)
+    # Keep the physical bunch below the sampled population so the coherent
+    # distinct-pair estimator does not amplify noise into negative power.
+    case.update(hkl_list=((0, 0, 2),), sinc_cutoff=None, bunch_charge_pc=BUNCH_CHARGE_PC)
     return case
 
 
@@ -122,9 +125,10 @@ def compare(call):
                 outputs[name], elapsed = timed(call)
             if index >= WARMUPS:
                 times[name].append(elapsed)
+    for output in outputs.values():
+        if not np.all(np.isfinite(output)) or np.any(output < 0.0) or not np.any(output > 0.0):
+            raise AssertionError("expected a resolved, nonzero coherent spectrum")
     peak = float(np.max(outputs["expressions"]))
-    if not np.isfinite(peak) or peak <= 0.0:
-        raise AssertionError("expected a nonzero physical spectrum")
     np.testing.assert_allclose(
         outputs["fused_cuda"], outputs["expressions"], rtol=0.0, atol=1e-9 * peak
     )
@@ -156,6 +160,9 @@ def main():
             {
                 "seed": SEED,
                 "histories": HISTORIES,
+                "bunch_charge_pc": BUNCH_CHARGE_PC,
+                "cupy": cp.__version__,
+                "cuda_runtime": cp.cuda.runtime.runtimeGetVersion(),
                 "transport_ms": transport_ms,
                 "initial_upload_ms": upload_ms,
                 "tracks": fingerprint,
