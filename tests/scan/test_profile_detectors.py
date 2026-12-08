@@ -1,6 +1,7 @@
 """CLI-authored detector collections execute and resume independently."""
 
 import json
+from datetime import UTC, datetime
 
 import numpy as np
 import pytest
@@ -9,6 +10,7 @@ from pyrite import materials
 from pyrite.cli import command
 from pyrite.montecarlo import runner
 from pyrite.observations import ObservationStore
+from pyrite.perf import performance_profile
 from pyrite.runs import scan
 from tests.helpers.cli import invoke
 from tests.helpers.user_catalog import copy_full_catalog
@@ -18,6 +20,10 @@ from tests.helpers.user_catalog import copy_full_catalog
 @pytest.mark.parametrize("kind", ["scalar", "planar"])
 def test_cli_collection_scores_and_resumes_each_detector(tmp_path, monkeypatch, kind):
     catalog = copy_full_catalog(tmp_path / "catalog")
+    monkeypatch.delenv("PYRITE_SWEEP_CENSUS_DIR", raising=False)
+    monkeypatch.setattr(
+        performance_profile, "DISPATCH_CENSUS_END", datetime.max.replace(tzinfo=UTC)
+    )
 
     def cli(*args, exit_code=0):
         # CliRunner shares one process across edits and runs. A fresh CLI process
@@ -83,6 +89,10 @@ def test_cli_collection_scores_and_resumes_each_detector(tmp_path, monkeypatch, 
     argv = ("run", "multi", "--workers", "0", "--no-progress", "--checkpoint-dir", str(checkpoints))
     cli(*argv, exit_code=75)
     np.testing.assert_allclose(executed, np.deg2rad([90]))
+    census = (
+        tmp_path / "pyrite-output" / "performance" / performance_profile.DISPATCH_CENSUS_PROFILE
+    )
+    assert len(list(census.glob("*.ndjson"))) == 2
     (default_meta,) = checkpoints.glob("*/meta.json")
     default_identity = json.loads(default_meta.read_text())["dataset_identity"]
     assert default_identity["variant"] == "detector-default"

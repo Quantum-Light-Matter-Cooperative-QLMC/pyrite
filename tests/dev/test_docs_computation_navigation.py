@@ -25,10 +25,14 @@ def _toc_targets(page: Path) -> set[Path]:
 
 def _published_pages() -> list[Path]:
     skipped = {"_build", "_autosummary", "_templates", "_static", ".ipynb_checkpoints"}
+    # Sphinx excludes the package-index description in docs/conf.py.
+    pypi_description = DOCS / "development/pypi.md"
     return [
         page
         for page in sorted(DOCS.rglob("*"))
-        if page.suffix in {".md", ".ipynb"} and not skipped & set(page.relative_to(DOCS).parts)
+        if page.suffix in {".md", ".ipynb"}
+        and page != pypi_description
+        and not skipped & set(page.relative_to(DOCS).parts)
     ]
 
 
