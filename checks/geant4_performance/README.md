@@ -1298,8 +1298,10 @@ population and shard ID. Use one verified attempt per shard in assembly.
 Keep the exact request, rule, population JSON, completed job IDs, receipts,
 application and Slurm logs, and `sacct` output in the archive. Record the
 actual core/SMT layout and GPU class with the timing specification. Archive
-failed attempts as well. For simultaneous shards, retain elapsed group time
-and allocation use in addition to the sum of the warm request intervals.
+failed attempts as well. The warm timing digest includes the CPU model and
+bound threads per core, grouped by NUMA domain and socket. Equivalent
+bindings can use different CPU IDs. For simultaneous shards, retain elapsed
+group time and allocation use alongside the sum of the warm request intervals.
 
 Before planning confirmation, calibrate Geant4 MT versus independent shards
 on the site's CPU cores, and PyRITE block, row tile and pool sizes on the
