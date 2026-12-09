@@ -312,6 +312,8 @@ class CrystalSpec:
 
         Set for fiber texture and for a single crystal declaring
         ``B_scope = "surface-axis"``; ``None`` means the full lattice.
+
+        Validation: reflection-yield-tolerance-selector
         """
         restricted = self.texture == "fiber" or self.B_scope == "surface-axis"
         return self.cut if restricted else None
