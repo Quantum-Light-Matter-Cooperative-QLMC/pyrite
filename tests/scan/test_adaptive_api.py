@@ -132,6 +132,7 @@ def test_fixed_n_identity_matches_the_pre_precision_baseline(identity_pin):
     # #1633: cuda-fused-algebra-v1 BremsLib marker.
     # #1634: cuda-fp32-shallow-escape-v1 BremsLib marker (FP32 shallow escape).
     # #1891: gpu-compound-shared-escape-v1 BremsLib marker (shared compound escape).
+    # #1890: gpu-prepared-slope-v1 BremsLib marker (prepared slope coefficients).
     identity = dataset_identity("hopg", Settings(), sweep, bremsstrahlung_model="eedl")
     identity_pin("dataset/hopg/30keV-fixed-n-eedl/parameter_sha256", identity["parameter_sha256"])
     case = build_cases(

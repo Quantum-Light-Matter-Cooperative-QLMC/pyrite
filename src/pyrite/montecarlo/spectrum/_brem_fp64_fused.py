@@ -23,6 +23,8 @@ _OBSERVE: ContextVar[dict | None] = ContextVar("brem_fp64_fused_observe", defaul
 _ROW_TILE = 65536
 #: Production compound mode (#1891); per-element scoring stays the trial default.
 _PRODUCTION_COMPOUND = "shared_each"
+#: Production ``auto`` P0 coefficient layout (#1890); trials default to none.
+_PRODUCTION_COEFFICIENTS = "slope"
 _THREADS = 128
 # #1575 crossover (v3 kernel, CUDA 16752 / ROCm 16753): fused spectrum calls
 # match or beat portable at every measured size, so the floor only skips
@@ -63,6 +65,7 @@ def _new_stats(
     p0_depth_limit=16.0,
     p0_restrict=False,
     compound=None,
+    p0_coefficients="",
 ):
     return dict(
         row_tile=int(row_tile), min_cells=int(min_cells), threads=int(threads),
@@ -77,6 +80,7 @@ def _new_stats(
         p0_depth_limit=float(p0_depth_limit), p0_restrict=bool(p0_restrict),
         p0_kernel_variants={}, compound=compound, compound_launches=0, compound_elements=0,
         compound_kernel_variants={}, compound_refusals={},
+        p0_coefficients=str(p0_coefficients),
         spectrum_launches=0, band_launches=0, reduce_launches=0, scored_rows=0, refusals={},
     )  # fmt: skip
 
@@ -124,7 +128,9 @@ def _production_stats():
     Both ``auto`` and ``fp64`` score 2-4 element compositions with one shared
     escape/dielectric factor per cell, multiplied into each element before the
     element sum (``shared_each``, #1891). ``fp64_fused_trial()`` keeps the
-    per-element route as the reference.
+    per-element route as the reference. ``auto`` also scores per-element P0
+    tiles from prepared incident-blended intercept/slope coefficients
+    (``slope``, #1890); ``fp64`` keeps the unprepared all-FP64 kernel.
 
     Validation: fp32-escape-depth-admission
     """
@@ -140,6 +146,7 @@ def _production_stats():
     stats.update(
         p0_attenuation=auto,
         p0_depth_limit=_AUTO_DEPTH_LIMIT if auto else 16.0,
+        p0_coefficients=_PRODUCTION_COEFFICIENTS if auto else "",
         compound=_PRODUCTION_COMPOUND,
     )
     return stats
@@ -171,6 +178,20 @@ def _early_dispatch_refusal(rows, grid, band, row_ids, stats, xp, *, production,
     return None
 
 
+def _check_launch_geometry(row_tile, min_cells, threads, node_split, band_chunks):
+    """Reject trial launch geometry outside the bounded partial-sum layout."""
+    if not 1 <= row_tile <= 1048576:
+        raise ValueError("FP64 fused row tile must be in [1, 1048576]")
+    if min_cells < 0:
+        raise ValueError("FP64 fused minimum cells must be nonnegative")
+    if threads not in (32, 64, 128, 256, 512, 1024):
+        raise ValueError("FP64 fused threads must be a power of two in [32, 1024]")
+    if not 1 <= node_split <= _MAX_NODE_SPLIT:
+        raise ValueError(f"FP64 fused node split must be in [1, {_MAX_NODE_SPLIT}]")
+    if not 1 <= band_chunks <= _MAX_BAND_CHUNKS:
+        raise ValueError(f"FP64 fused band chunks must be in [1, {_MAX_BAND_CHUNKS}]")
+
+
 @contextmanager
 def fp64_fused_trial(
     *,
@@ -188,6 +209,7 @@ def fp64_fused_trial(
     p0_depth_limit=16.0,
     p0_restrict=False,
     compound=None,
+    p0_coefficients="",
 ):
     """Scope a benchmark-only reducer; report actual launch and refusal counts.
 
@@ -216,6 +238,10 @@ def fp64_fused_trial(
     ``compound`` (#1891, one of ``_brem_compound_shared.COMPOUND_MODES``) scores
     2-4 element compositions with one shared escape/dielectric factor per cell;
     it follows ``p0_attenuation`` for the escape precision.
+    ``p0_coefficients`` (#1890) prepares incident-blended reduced-energy
+    coefficients once per row: ``"node"`` scores ordinary intervals with one
+    lerp, ``"slope"`` with one intercept-slope product; the final interval
+    keeps the original evaluator. Rounding-level difference only.
     Defaults match production geometry and score like ``fp64`` mode: the
     ``auto`` default also enables ``p0_attenuation`` at depth 32.
     Shell-pair scoring stays on baseline.
@@ -224,6 +250,9 @@ def fp64_fused_trial(
         raise ValueError("P0 depth limit must be in (0, 32]")
     if p0_restrict and not (p0_control or p0_attenuation or p0_inv_t):
         raise ValueError("P0 restrict requires an enabled P0 trial")
+    from ._brem_cuda_p0 import check_coefficients
+
+    check_coefficients(p0_coefficients, p0_control or p0_attenuation or p0_inv_t)
     if (p0_attenuation or p0_inv_t or p0_control) and (mixed_cells or mixed_attenuation):
         raise ValueError("P0 and first-round mixed trials cannot be combined")
     if compound is not None:
@@ -231,22 +260,14 @@ def fp64_fused_trial(
 
         if compound not in COMPOUND_MODES or mixed_cells or mixed_attenuation:
             raise ValueError("compound trial must be one of " + ", ".join(COMPOUND_MODES))
-    if not 1 <= row_tile <= 1048576:
-        raise ValueError("FP64 fused row tile must be in [1, 1048576]")
-    if min_cells < 0:
-        raise ValueError("FP64 fused minimum cells must be nonnegative")
-    if threads not in (32, 64, 128, 256, 512, 1024):
-        raise ValueError("FP64 fused threads must be a power of two in [32, 1024]")
-    if not 1 <= node_split <= _MAX_NODE_SPLIT:
-        raise ValueError(f"FP64 fused node split must be in [1, {_MAX_NODE_SPLIT}]")
-    if not 1 <= band_chunks <= _MAX_BAND_CHUNKS:
-        raise ValueError(f"FP64 fused band chunks must be in [1, {_MAX_BAND_CHUNKS}]")
+    _check_launch_geometry(row_tile, min_cells, threads, node_split, band_chunks)
     stats = _new_stats(
         row_tile, min_cells, threads=threads, node_split=node_split, band_chunks=band_chunks,
         reciprocal=reciprocal, mixed_cells=mixed_cells, mixed_attenuation=mixed_attenuation,
         p0_attenuation=p0_attenuation, p0_inv_t=p0_inv_t,
         p0_control=p0_control, p0_depth_limit=p0_depth_limit, p0_restrict=p0_restrict,
         compound=compound,
+        p0_coefficients=p0_coefficients,
     )  # fmt: skip
     token = _TRIAL.set(stats)
     try:

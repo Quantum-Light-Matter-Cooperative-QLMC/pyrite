@@ -142,6 +142,7 @@ def test_typed_case_content_key_matches_pre_case_golden(identity_pin):
     # #1633: cuda-fused-algebra-v1 (one division per fused CUDA BremsLib cell).
     # #1634: cuda-fp32-shallow-escape-v1 BremsLib marker (FP32 shallow escape).
     # #1891: gpu-compound-shared-escape-v1 BremsLib marker (shared compound escape).
+    # #1890: gpu-prepared-slope-v1 BremsLib marker (prepared slope coefficients).
     # #1173: measured-shell-cutoff-v2 identifies the approved selection policy.
     # #1200: measured-shell-cutoff-v3 sizes selection calls from the table length.
     # #1243: the default line bandwidth is resonance-population (policy payload).
