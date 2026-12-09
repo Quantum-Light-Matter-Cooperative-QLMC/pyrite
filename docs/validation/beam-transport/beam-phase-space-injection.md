@@ -195,3 +195,74 @@ This matches §6.1–6.4 term for term, including the 52-bit shift, half-offset,
 ### 6.7 Result (#361)
 
 The counter construction yields an open-interval uniform law, an exactly symmetric $\mathcal N(0,1)$ truncated only at $8.21\sigma$, and draws that are independent across counters, electrons, and children up to 64-bit collision probability. Courant–Snyder moments are reproduced, the zero-emittance and point-beam limits hold, and blocks equal slices. No discrepancy. Verdict for the stream change: `rederived`; the anchored status is supported.
+
+## 7. Conditioning on aligned rectangular entrance acceptance (#1898)
+
+### 7.1 Independent derivation
+
+Take the entrance reference-plane intersection to depend only on displacements from the nominal beam axis. The rectangular acceptance is centered and aligned with the independent Gaussian position axes. Write the accepted event as $A=\{\lvert q_j\rvert\le b_j\text{ for }j=1,2\}$, where $q_j$ and $b_j$ are in the same length units. For an axis-aligned collimated tilt, a face displacement $g_j q_j$ maps the face half-width $w_j$ to $b_j=w_j/g_j$. The magnification $g_j$ is $1/\cos\theta$ on the tilted axis and $1$ on the perpendicular axis. At normal incidence both magnifications are $1$. The event depends on position alone and represents a test at one plane.
+
+The quadratic invariant in [Courant and Snyder, Eq. (3.22)](https://www.cern.ch/ab-abp-rlc/AP-literature/Courant-Snyder-1958.pdf#page=12) completes the square as
+
+$$
+\gamma_{T,j}q_j^2+2\alpha_j q_j q'_j+\beta_{T,j}(q'_j)^2
+=\frac{q_j^2}{\beta_{T,j}}
++\beta_{T,j}\left(q'_j+\frac{\alpha_j}{\beta_{T,j}}q_j\right)^2.
+$$
+
+Using the Gaussian model with this invariant divided by $2\varepsilon_{g,j}$ in the negative exponent, the two normalized coordinates are independent standard normals. Denote them by $Z_j$ for position and $R_j$ for the slope residual. The transform at nominal kinetic energy is
+
+$$
+q_j=\sigma_j Z_j,\qquad
+q'_j=-\frac{\alpha_j}{\beta_{T,j}}q_j
++\sqrt{\frac{\varepsilon_{g,j}}{\beta_{T,j}}}\,R_j,\qquad
+\sigma_j^2=\varepsilon_{g,j}\beta_{T,j},\qquad
+\varepsilon_{g,j}=\frac{\varepsilon_{n,j}}{\beta_{\rm rel}\gamma_{\rm rel}}.
+$$
+
+Here $\beta_{T,j}$ has units of length per radian, $\varepsilon_{g,j}$ of length times radians, and $q'_j$ of radians. For an uncoupled Gaussian spot specified by its full width at half maximum, $\sigma_j=\mathrm{FWHM}_j/\sqrt{8\ln 2}$.
+
+Let $a_j=b_j/\sigma_j>0$ and let $\Phi$ and $\phi$ denote the standard normal distribution and density. The single-axis mass is $p_j=\Phi(a_j)-\Phi(-a_j)=\operatorname{erf}(a_j/\sqrt{2})$. The two-axis mass is $p_A=p_1p_2$. For $-a_j\le z\le a_j$ the conditional cumulative distribution is $(\Phi(z)-\Phi(-a_j))/p_j$, so an independent uniform $U_j$ on the unit interval gives
+
+$$
+Z_j^A=\Phi^{-1}\!\left(\Phi(-a_j)+p_jU_j\right).
+$$
+
+With $Z_j^A$ substituted for $Z_j$ in both the position and slope, the joint conditional law factors into the two truncated position densities, the two full slope-residual densities, and the original energy measure. In particular
+
+$$
+\begin{aligned}
+\mathbb E[q'_j\mid q_j,A]&=-\frac{\alpha_j}{\beta_{T,j}}q_j,\\
+\operatorname{Var}(q'_j\mid q_j,A)&=\varepsilon_{g,j}/\beta_{T,j},\\
+\operatorname{Cov}(q_j,q'_j\mid A)&=
+-\alpha_j\varepsilon_{g,j}\left(1-\frac{2a_j\phi(a_j)}{p_j}\right).
+\end{aligned}
+$$
+
+The energy remains $E_0[1+f\min(6,\max(-6,Z_E))]$ for independent standard normal $Z_E$ and fractional spread $f$. At positive $f$ it has its Gaussian density on the open interval between $E_0(1-6f)$ and $E_0(1+6f)$, with mass $\Phi(-6)$ at each endpoint. The conditioning leaves this measure, including its endpoint masses, unchanged. The zero-spread energy is the point mass at $E_0$. The source-law statement applies to the model's valid positive-energy range and preserves rejection of nonpositive drawn energies.
+
+For an additive response $Y$ per accepted incident electron, including any subsequent transport loss, the unconditioned per-incident result is
+
+$$
+\mathbb E[\mathbf 1_A Y]=p_A\,\mathbb E[Y\mid A].
+$$
+
+Thus, for $N$ conditional histories, each history has weight $p_A/N$ in the per-incident mean. This includes an acceptance factor exactly once. A constant unit response gives $p_A$.
+
+The mass and quantile arguments are dimensionless, and the weight carries no response units. Reflection symmetry makes both conditional means zero, while the conditional position–slope covariance has sign opposite $\alpha_j$. With $a_j\to\infty$ the unconditioned transform and unit hit mass are recovered. With $a_j\to0^+$ the position collapses to the center, the residual slope variance survives, and the hit mass vanishes as $\sqrt{2/\pi}\,a_j$ on that axis. An exactly zero-width continuous acceptance has zero mass and no conditional law specified by the event. With $\varepsilon_{n,j}\to0$ at fixed $b_j>0$ both Twiss displacements and slopes shrink to zero while that axis's hit mass tends to one.
+
+### 7.2 Comparison with the implementation
+
+At revision 364a26b4d, `condition_rectangular_positions` returns the product of the two error-function masses and retains the original uniform rows. `entry_position_normals` uses the equivalent centered inverse $\sqrt{2}\operatorname{erf}^{-1}[p_j(2U_j-1)]$. This form avoids cancellation around the center of the unit interval for narrow acceptance. The implementation clamps input probabilities to its open 52-bit probability range, bounds the result to the requested window for roundoff, and refuses nonpositive half-widths and masses smaller than the smallest normal floating-point number. The comparison to the continuous law is subject to those finite-precision conventions.
+
+In `initial_beam_positions`, columns 0 and 1 supply the conditional position coordinates, and columns 2 and 3 supply the ordinary slope residuals. The same position normal enters the displacement and the signed Twiss slope term through `transverse_from_normals`. It converts mm to Å before `project_beam_entry` applies the nominal-ray projection. The Gaussian spot path uses the same position quantiles with the FWHM conversion. Column 4 supplies the energy quantile, and `initial_energies_keV` applies the existing $6\sigma$ clamp and positive-energy check. The new step is the position conditioning. The alternate uniforms exercise the existing energy law, including its endpoint masses.
+
+In the grazing fixture, `run_replicate` uses half the full footprint width and height, the isotropic beam RMS width, and the tilt cosine on the first axis. It requires zero realized footprint misses after conditioning. For the fixed-family calculation it multiplies the mean incoherent line, characteristic, and wide bremsstrahlung spectra by the same hit mass exactly once. The identity applies to fixed additive response functions. A reflection selector fed by realized trajectories can change which response is scored, so the selector-enabled diagnostic requires separate empirical qualification. The generic private entry hook accepts caller-supplied limits. The match here requires a nominal projection with the rectangle aligned to the two independent source axes, and gives no bound on how uniform the approximation is for a slope-dependent intersection. The conditioned design metadata retains the parent Gaussian spot covariance. That covariance cannot describe the truncated spot for analytic coherent pair scoring. The optional paired-continuation diagnostic operates on the unconditioned IID arm.
+
+### 7.3 Independent evidence and result
+
+An unequal-width Twiss beam at 83 keV with 3.2% fractional energy spread and a 78° axis-aligned tilt gives dimensionless half-widths of 0.17265829 and 0.62498924. Independent quadrature of the standard normal density over both windows and the code each give a hit mass of 0.0641564250239. For a mixed position, slope and energy response, let $S_j=\beta_{T,j}q'_j/\sigma_j$ and $Z_{\rm c}$ be the clamped energy normal. Direct integration of $1+0.7S_2^2+0.3Z_1S_1+0.2Z_{\rm c}^2$ against the incident measure restricted to the windows gives a per-incident mean of 0.132187649297. Across four independent scrambled Sobol designs with $2^{17}$ rows each, the weighted means range from 0.132186522929 to 0.132188782634. This is a numerical cross-check at one point, with no fitted tolerance.
+
+The 12 focused cases in `tests/montecarlo/transport/test_entry_design.py` passed, together with both explicitly selected slow block and retry cases. The focused checks cover independent Gaussian rejection for the joint source moments, integration of narrow-window quantiles, deterministic energy clamp probes on either side of the $6\sigma$ tail, and a Sobol grazing acceptance check. For the IID rejection comparison, the moment differences are bounded in units of independently estimated sampling errors. No transcribed reference data enter the model. The checks are CPU-based and give no hardware parity result.
+
+The centered hit mass, inverse CDF, signed Twiss slope residual and per-incident normalization match the supported fixed-family additive pilot. Verdict for the conditional source extension: `rederived`.
