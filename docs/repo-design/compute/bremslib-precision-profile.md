@@ -389,3 +389,106 @@ route. The FP32 admission bound uses the original endpoints. Multilayer
 calls and shell-pair scoring use the general kernel. The synthetic `none`
 variant remains in the archived trial branch. The BremsLib marker gains
 `/gpu-single-layer-escape-v1`.
+
+## Paired-shell scoring (#1915)
+
+The paired FP64 kernel evaluates one escape and dielectric factor for both
+shells. In thick tungsten, production `auto` ran 117 paired launches in 13
+batches on each GPU. The isolated share-scoring phase took 1.891 s on the
+RTX 5080 and 2.442 s on the Radeon 8060S. On the Radeon it accounted for
+1.33% of total reflection-selection time. Narrow HOPG ran two paired launches
+and the h-BN zero-share control ran none. [Attribution jobs 22224 and 22226](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1915).
+
+The isolated scorer probe froze two adjacent admitted shells at seed 11.
+Thick W (1 MeV, 1 mm, 32 primaries) supplied 587,190 scored rows and 413
+photon nodes. HOPG (30 keV, 0.5 µm, 4,096 primaries) supplied 36,511 rows and
+335 nodes. Removing all attenuation reduced thick-W time by factors of
+1.95 and 2.10 on CUDA and ROCm. Replacing each interpolation with one gathered
+knot gave factors of 1.21 and 1.22. These nonphysical ablations bound the
+opportunity. The production FP32 mask admitted 22.56% of active W cells and
+56.50% of active HOPG cells. [Isolation jobs 22231 and 22232](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1915).
+
+The physical arms tested shallow FP32 escape and B1 incident-blended node
+coefficients separately. Node preparation preserved the original terminal
+interval. Timings include admission or coefficient staging. Each entry is
+the median baseline/candidate wall ratio with the sample range from 21
+alternating warm pairs. An independent seven-pair round gave the same
+thick-W verdicts. [Screening jobs 22235–22238](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1915).
+
+| Fixture and arm | RTX 5080 | Radeon 8060S |
+| --- | ---: | ---: |
+| Thick W, shallow escape | 1.016× [0.904, 1.020] | 1.139× [1.131, 1.154] |
+| Thick W, prepared nodes | 1.102× [1.095, 1.112] | 1.052× [1.036, 1.077] |
+| HOPG, shallow escape | 1.010× [0.994, 1.033] | 1.037× [0.925, 1.346] |
+| HOPG, prepared nodes | 1.028× [0.690, 1.098] | 0.956× [0.840, 1.170] |
+
+Both shell columns preserved exact zero support, nonnegativity, and same-route
+bitwise replay. The largest pointwise relative errors against independent FP64
+columns were 2.10e-7 for shallow escape and 5.13e-16 for prepared nodes.
+The shallow-escape arm fell short of 1.05× on CUDA. Prepared nodes cleared
+the median target on thick W on both devices, with a ROCm HOPG regression in
+the longer screen. The measured prepared-node gain applies to the tested
+thick-W paired scorer.
+
+The first complete-case qualification hit a 22-minute watchdog at 32
+histories (jobs 22239–22240). At eight histories, the measured CXR line
+band [50, 287300] eV failed the shared bandwidth audit on both devices in
+fixed and adaptive runs. It could omit 2.91% of weighted line yield above
+the upper edge against a 0.01% budget. These runs yielded no paired parity
+verdict. The follow-up uses the same kinematic-ceiling bandwidth and
+bin-mean quadrature for both arms.
+[Qualification jobs 22239–22245](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1915).
+
+A follow-up screened prepared nodes with a 400-photon-node threshold on
+revision `10754a07c754`. Each result uses 21 alternating warm pairs. On the
+413-node tungsten fixture each candidate sample executed nine gathers, nine
+preparation launches and nine paired scoring launches. The 335-node HOPG
+control executed baseline paired scoring with zero preparation launches and
+bitwise matching outputs on both devices.
+[Guarded screening jobs 22254 and 22257](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1915).
+
+| Fixture | GPU | Median wall, baseline / guarded (ms) | Median paired ratio [range] |
+| --- | --- | ---: | ---: |
+| Thick W | RTX 5080 | 70.01 / 63.36 | 1.105 [1.088, 1.110] |
+| Thick W | Radeon 8060S | 108.27 / 102.95 | 1.052 [1.040, 1.066] |
+| HOPG | RTX 5080 | 9.52 / 9.52 | 0.999 [0.969, 1.040] |
+| HOPG | Radeon 8060S | 12.07 / 11.98 | 0.962 [0.834, 1.201] |
+
+Thick-W peak device pool reservations were 2165 MiB on RTX and 932 MiB on
+Radeon, shared across the timed arms. Whole-process peak host RSS was
+2050 MiB and 1587 MiB, respectively. Prepared columns agreed with independent
+FP64 columns to within 5.13e-16 relative, with exact support and bitwise
+same-route replay. A host arithmetic probe exercised exact and one-ULP
+neighbors of reduced-energy knots and the electron-energy cutoff, including
+terminal intervals with both incident-row tip limits. It preserved support and
+matched the paired FP64 values at the tested points.
+
+On the matched thick-W attribution workload, warm selection plus continuum
+correction took 88.40 s on RTX and 187.80 s on Radeon. Applying the guarded
+paired-scorer ratios to the attributed 1.891 s and 2.442 s of share scoring
+estimates savings of 0.180 s and 0.121 s. At fixed variance, the corresponding
+FOM gains are about 0.20% and 0.064% for those warm phases. Including
+transport in the denominator reduces the estimates to 0.15% and 0.051%.
+These estimates use the same baseline attribution and isolated scorer timing
+on each device. A complete case also includes the final line spectrum.
+
+Fixed-case comparisons used eight shared histories (145,496 rows) and a
+412,398-node bin-mean axis from 50 to 966,200 eV. Both devices observed 39
+prepared launches in 13 paired batches with matching shell selection, grid,
+and component support. The largest relative incoherent line discrepancies
+were 4.88e-11 on RTX and 3.47e-11 on Radeon against the 2e-10 case tolerance.
+The characteristic and both continuum arrays matched exactly.
+[Fixed-history jobs 22255 and 22258](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1915).
+
+Adaptive replay used eight realized line and continuum histories on each
+device. Both runs reached the history cap with statistics-limited estimates
+(CXR RSE 0.176 and continuum RSE 0.449 against a target of 0.15). The baseline
+and prepared replays agreed on the stopping record and shell selection.
+Each device observed 39 prepared launches in 13 paired batches. The largest
+relative incoherent line discrepancies were 3.58e-11 on RTX and 4.47e-11 on
+Radeon. Grids, support, characteristic and both continuum arrays agreed.
+[Adaptive jobs 22256 and 22259](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1915).
+
+B12 is archived as a qualified guarded scorer trial on the tested fixture.
+Production adoption is deferred given the estimated gain below 0.21% for
+warm selection plus correction and the statistics-limited adaptive fixture.
