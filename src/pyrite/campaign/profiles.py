@@ -19,6 +19,7 @@ from typing import Any, Literal
 import numpy as np
 
 from .._cone_splitting import cone_split_mosaic_markers
+from .._elsepa_sampling_policy import elsepa_sampling_markers
 from .._hard_loss_policy import hard_loss_markers
 from .._numerics import (
     CHANNELING_KEYS,
@@ -677,6 +678,7 @@ def case_content_key(
         _adaptive_sampling_markers(case.get("adaptive_precision"), case.get("line_roulette"))
     )
     payload.update(hard_loss_markers(case.get("inelastic_model")))  # #916
+    payload.update(elsepa_sampling_markers(case.get("elastic_model", "elsepa")))  # #1426
     payload.update(hard_radiative_completion_markers(case.get("radiative_model")))
     payload.update(_bin_reduction_markers(case))
     payload.update(cone_split_mosaic_markers(case))

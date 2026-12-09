@@ -172,3 +172,191 @@ A second, minor wording point: "the rate is exact at nodes and geometric at the 
 ## Adjudication
 
 Accepted 2026-09-25. The ledger row now states that the trapezoid integral exceeds ELSEPA's total by 0.7–1.4 % above 10 MeV (the sign was reversed), and that a compound's rate is the sum of per-element log-log interpolants. The status moved to `rederived`; no code changed.
+
+## #1426 re-verification: geometric quantile mix (2026-12-09)
+
+Fresh context (Claude Opus 5.5) at `9cbb52a88`, issue #1426; the verifier did not write the implementation. Verdict: `rederived`. CUDA paths were checked by reading; the CUDA hardware run of the merged kernel is recorded in the ledger row. Probe scripts and the original report are archived in `~/dev/pyrite-benches/issue-1426/validation-probes/`.
+
+
+- **Claim**: `elsepa-elastic-sampling`, at `montecarlo/transport/scattering.py::{_geometric_quantile_mix,_sample_cos_theta_elsepa}`, `_jit_device.py::_elsepa_quantile_mu`, `cone_split.py::_mu_of_xi`, `_jit_cone_split.py`, Ferrite `elsepa.rs::{Angles::cosine,geometric_mix}` and `cone_split.rs::mu_of_xi`. Source: the node quantile laws of the row and the #1426 interpolation $\mu(\xi,E)=\mu_k(\xi)^{1-f}\mu_{k+1}(\xi)^f$.
+- **Filters**: units pass ($\mu$, $f$ and $\xi$ are dimensionless, and $\mu\in[0,1]$ is preserved); limits pass (nodes, $\xi=0$, screened Rutherford); signs/conventions pass ($\cos\theta=1-2\mu$; the screened-Rutherford bias has the stated sign).
+- **Re-derivation**: `matches`.
+- **Verdict**: `rederived`.
+
+### Independent derivation
+
+Let $Q_k(\xi)$ be the quantile of the normalized piecewise-linear node law $p_k(\mu)$ on $[0,1]$. It is
+nondecreasing, with $Q_k(0)=0$ and $Q_k(1)=1$. With $f=(\ln E-\ln E_k)/(\ln E_{k+1}-\ln E_k)\in[0,1]$, define
+
+$$
+\mu(\xi,E)=Q_k(\xi)^{1-f}\,Q_{k+1}(\xi)^{f}=Q_k\exp\!\big(f\ln(Q_{k+1}/Q_k)\big).
+$$
+
+1. **Valid quantile.** For fixed $f$, both factors $Q^{a}$ with $a\in[0,1]$ are nonnegative and
+   nondecreasing in $\xi$. A product of nonnegative nondecreasing functions is nondecreasing, so
+   $\mu(\cdot,E)$ is the quantile of a probability law on $[0,1]$. Drawing $\mu(U,E)$ with
+   $U\sim\mathcal U(0,1)$ samples that law exactly.
+2. **Nodes.** At $f=0$ the mix is $Q_k$; at $f=1$ it is $Q_{k+1}$. The node law is reproduced
+   exactly.
+3. **Zero quantile.** For $f\in(0,1)$, $0^{a}=0$ when $a>0$, so the mix is $0$ when either quantile
+   is $0$. This only happens at $\xi=0$, because $F_k$ is strictly increasing from $0$ whenever the
+   first panel has positive mass. At the ends, $0^0=1$ means the end node must be returned first.
+   The code does this by testing $f$ before testing for a zero quantile.
+4. **Between the nodes.** A weighted geometric mean satisfies
+   $\min(Q_k,Q_{k+1})\le\mu\le\max(Q_k,Q_{k+1})$. Item 6 depends on this.
+5. **Screened-Rutherford limit.** Take $p(\mu)\propto(\mu+A)^{-2}$. Then
+   $F(\mu)=(1+A)\mu/(\mu+A)$, $Q(\xi)=A\xi/(1+A-\xi)$ and
+   $\langle\mu\rangle=A[(1+A)\ln(1+1/A)-1]$, so
+   $\langle1-\cos\theta\rangle=2A[(1+A)\ln(1+1/A)-1]$, as in the row.
+   - With $A\propto E^{-n}$ ($n=1$ non-relativistic, $n=2$ ultra-relativistic), $\ln A$ is linear in
+     $\ln E$. The geometric mix then gives $Q=A_m\xi/[(c+A_0)^{1-f}(c+A_1)^f]$ with $c=1-\xi$ and
+     $A_m=A_0^{1-f}A_1^f=A(E)$. This is exact wherever $c\gg A$.
+   - **Sign.** By AM–GM, at $f=\tfrac12$ we have $(c+A_0)(c+A_1)\ge(c+\sqrt{A_0A_1})^2$, so the
+     geometric quantile lies below the exact one. The mean is biased **low**, and only from the tail
+     $c\lesssim A$.
+   - **Size.** Scale $c=A_m s$ with $A_0=2A_m$ and $A_1=A_m/2$ (a 4x interval in $A$). Then
+     $\Delta\langle\mu\rangle\simeq A_m\int_0^\infty\big[((s+2)(s+\tfrac12))^{-1/2}-(s+1)^{-1}\big]ds
+     =A_m\big[2\ln2-2\ln(3/\sqrt2)\big]=-0.118\,A_m$. Since
+     $\langle\mu\rangle\simeq A_m(\ln(1/A_m)-1)$, the relative bias is $-0.118/(\ln(1/A_m)-1)$.
+   - **Linear mix.** The linear mix is linear in the mean. Its bias is
+     $(2.5\,\ell_m-1.5\ln2)/(2\ell_m)-1=0.25-0.52/\ell_m$, with $\ell_m=\ln(1/A_m)-1$. The arithmetic
+     mean of $A$ exceeds the geometric mean by 25 %, less a log correction. The sign is **high**.
+   - **Numbers.** At $A_0=10^{-3}$ ($\ell_m\approx6.6$): geometric $-1.8\,\%$, linear $+17\,\%$. The
+     row states $-1.7\,\%$ and $+18\,\%$, which is consistent. The size depends on $A$ (see the
+     numeric table below), so the row should name the $A$ it used.
+6. **Cone-splitting band bound.** Write $B=\{\xi:\mu_{\rm lo}\le\mu(\xi)\le\mu_{\rm hi}\}$.
+   - From item 4, $\mu(\xi)\ge\mu_{\rm lo}$ implies $\max_kQ_k(\xi)\ge\mu_{\rm lo}$, which implies
+     $\xi\ge\min_kF_k(\mu_{\rm lo})$.
+   - Likewise, $\mu(\xi)\le\mu_{\rm hi}$ implies $\xi\le\max_kF_k(\mu_{\rm hi})$.
+   - So $|B|\le\max_kF_k(\mu_{\rm hi})-\min_kF_k(\mu_{\rm lo})$, the code's `band_bound`. The bound
+     holds for any mix that lies between the node quantiles, including the geometric one and its
+     zero branch ($0\le\min$). Monotonicity (item 1) keeps the bisection for $[\xi_a,\xi_b]$ valid.
+
+### Source-to-code comparison
+
+| Implementation | Form | Ends / zero | Agrees |
+|---|---|---|---|
+| CPU `scattering.py::_geometric_quantile_mix` | `mu0 * exp(f * log(mu1 / mu0))` | `f <= 0` → `mu0`; `f >= 1` → `mu1`; then `mu0 <= 0 or mu1 <= 0` → `0` | yes |
+| CPU `_sample_cos_theta_elsepa` | `1 - 2 * mix(invert(row), invert(row+1), f)`, same `xi`, same bracket | — | yes |
+| CUDA `_elsepa_quantile_mu`, FP64 branch | `_elsepa_invert_row` on both rows, then the same three-way branch | same order | yes (inspected) |
+| CUDA `_elsepa_quantile_mu`, FP32 twin (`ELSEPA_TAIL_INVERSION == 1`) | `_elsepa_invert_tail` on `t = 1 - xi` for both rows, then the same mix | same order | yes (inspected) |
+| CPU `cone_split.py::_mu_of_xi` | `_geometric_quantile_mix(invert(row), invert(row+1), f)` | via the helper | yes |
+| CPU/CUDA `cone_split_event` `band_bound` | `max(F0(mu_hi), F1(mu_hi)) - min(F0(mu_lo), F1(mu_lo))` | — | holds (item 6) |
+| CUDA `_jit_cone_split.py` | calls `_elsepa_quantile_mu` | — | yes |
+| Ferrite `elsepa.rs::geometric_mix`, `Angles::cosine` | `mu0 * (fraction * (mu1 / mu0).ln()).exp()` | same order | yes |
+| Ferrite `cone_split.rs::mu_of_xi` | `geometric_mix(invert(row), invert(row+1), f)` | — | yes |
+
+**Draw order and RNG.** The commit diff of `cores.py`, `_jit_kernel.py` and `host_pass.py` removes only
+the study switch (elastic code 3). The deviates `cos_u`/`R_ang`, their counters, the azimuth draw and
+the mixed hard remap $\xi\mapsto1-h_f(1-u)$ are unchanged. The only change is the mix applied to the two
+inversions, which are themselves unchanged.
+
+**Call sites.** Every call site of the node inversions in `src/` and `native/ferrite` goes through one of
+the functions in the table (`rg` over `_elsepa_invert_row|_elsepa_quantile_mu|_mu_of_xi|invert_row|cosine`).
+No linear mix remains.
+
+### Numeric checks
+
+**Analytic screened-Rutherford midpoint** (continuous quantiles, 4x in $A$, $f=\tfrac12$;
+`scipy.integrate.quad`):
+
+```text
+pixi run --locked python $SCRATCH/sr.py
+A0=0.1   geo -0.0395 lin +0.0649
+A0=0.01  geo -0.0258 lin +0.1348
+A0=0.001 geo -0.0177 lin +0.1718
+A0=1e-4  geo -0.0132 lin +0.1917
+A0=1e-5  geo -0.0105 lin +0.2036
+```
+
+These reproduce the asymptotic forms $-0.118/\ell_m$ and $0.25-0.52/\ell_m$ derived above.
+
+**Released tables** (Z=6, Si, Z=79 and W muffin-tin). For every third panel, $f\in\{0,0.3,0.5,0.8,1\}$ and
+24 001 values of $\xi$ (dense grid plus uniforms), I compared against my own normalization and
+quadratic inversion written from the row:
+
+- node laws: exact (relative difference 0);
+- interior mix: within $5\times10^{-15}$ relative;
+- no decreasing step in $\xi$;
+- every interior sample lies within $[\min,\max]$ of the node quantiles;
+- the CPU sampler cosine equals $1-2\,\mu$ of `cone_split._mu_of_xi` bit for bit.
+
+Script: `sampler_probe.py`. My first version recovered $\mu=(1-\cos\theta)/2$, which loses precision
+by cancellation at $\mu\sim10^{-12}$ (an artifact of the probe), so it now compares at the $\mu$ level.
+
+**Ferrite.** `cargo test -p ferrite-transport -- geometric_mix soft_moment mu_of_xi`: 2 passed. The
+Python extension `_pyrite_ferrite` is not built in this environment, so the CPU↔Ferrite bitwise test
+(`tests/montecarlo/transport/test_ferrite_cone_split.py`) was skipped.
+
+**CPU anchors.** `pyrite-dev test tests/montecarlo/collisions/test_elsepa_elastic.py
+tests/montecarlo/collisions/test_mixed_elastic.py tests/montecarlo/transport/test_ferrite_cone_split.py`:
+95 passed, 11 skipped (CUDA- and Ferrite-gated), 2 slow skipped.
+
+### Findings (not discrepancies)
+
+- **CUDA (FP64 and the FP32 tail twin) was checked by source inspection only.**
+  - The merged body is the same as the former study arm `_elsepa_quantile_mu_geometric`.
+  - The row cites FP64 CUDA paired transport (job 22214), which ran the study arm.
+  - Neither the row nor the issue records a hardware run of the merged FP32 twin, or of the CUDA
+    anchors listed in the row, at this revision.
+  - In the twin, `mixed` is first bound to a binary32 `mu1` and may then be assigned an expression
+    involving the FP64 `fraction`. cupyx.jit typing of that reassignment is only proven by a compile.
+  - Recommendation: record the job ID of a hardware run of `test_elsepa_elastic.py` CUDA anchors and
+    the mixed-precision tests.
+- **Screened-Rutherford numbers depend on $A$.** The row's $-1.7\,\%$ / $+18\,\%$ hold at
+  $A\approx10^{-3}$ (−1.0 to −4.0 % and +6.5 to +20 % over $A_0=10^{-5}$ to $10^{-1}$). The row
+  should name the $A$ of its test table. It should also say "$A\propto E^{-n}$" rather than
+  "$a\sim1/E$", since exactness needs only a power law.
+
+
+### Commands
+
+```text
+SCRATCH=~/dev/pyrite-benches/issue-1426/validation-probes   # probe scripts, archived outside the repository
+pixi run --locked python $SCRATCH/sr.py
+systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 pixi run --locked python $SCRATCH/soft_probe.py
+pixi run --locked python $SCRATCH/conv.py Z=1 57
+systemd-run --user --scope -q -p MemoryMax=8G -p MemorySwapMax=0 pixi run --locked python $SCRATCH/sampler_probe.py
+(cd native/ferrite && cargo test -q -p ferrite-transport -- geometric_mix soft_moment mu_of_xi)
+pixi run --locked pyrite-dev test tests/montecarlo/collisions/test_elsepa_elastic.py \
+  tests/montecarlo/collisions/test_mixed_elastic.py tests/montecarlo/transport/test_ferrite_cone_split.py
+```
+
+(elsepa-grid-convergence)=
+## Native energy-grid convergence with geometric interpolation
+
+Six Si and W scenes spanning 0.3–3 MeV compared the native geometric sampler
+with L3 linear interpolation, which uses eight times as many energy
+intervals. CUDA FP64 job 22214 used 20 paired seeds with 20,000 primaries per
+arm and seed. All 12 electron-score replays agreed bitwise across launch
+layouts. The reduction and per-score hashes are retained in
+[`checks/elsepa_interp_pair_1426_results.json`](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/blob/58e2f99f5/checks/elsepa_interp_pair_1426_results.json).
+
+| Observable per primary | Largest absolute mean shift vs L3 | Upper bound across the six scenes |
+| --- | ---: | ---: |
+| Transmission probability | 0.095 percentage points | 0.31 percentage points |
+| Backscatter probability | 0.055 percentage points | 0.21 percentage points |
+| Transmitted energy | 1.09 keV | 3.0 keV |
+| Path length | 0.34 µm | 1.4 µm |
+
+The bounds round up the maximum of $|\bar d| + 3.56145\,\mathrm{SE}(\bar d)$
+for each observable. The critical value is from a two-sided Bonferroni
+Student-$t$ interval with 19 degrees of freedom and 95% simultaneous coverage
+over 24 scene–observable contrasts. The bounds use seed-to-seed variation
+of mean paired differences and are measured relative to L3. The largest
+standardized residuals were transmitted energy in the 1 and 3 MeV W scenes
+(2.04 and 2.07 standard errors). The earlier linear sampler reached 12.5
+standard errors. These results support keeping the native grid with
+geometric interpolation for the four electron observables in these scenes.
+
+## CUDA hardware checks for #1426
+
+RTX 5080 job 22243 tested the production implementation at pinned revision
+`346d7a610eae`. The elastic, mixed-elastic, precision, and cone-split kernel
+modules had zero failures. The full selection gave 289 passed, 35 skipped,
+and ten failures, all in `test_cone_split_option.py` with the CUDA backend
+forced across the runner suite. Job 22252 reproduced the same ten failures on
+the main-branch control `4c3157410258`. Job 22253 on the production revision
+passed all 12 selected slow checks, including mixed-elastic CPU/CUDA parity
+and CUDA cone splitting. The logs and hashes are tracked in
+[issue #1426](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1426).

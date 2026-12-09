@@ -44,6 +44,9 @@ STEP_END_LIMIT = 0
 STEP_END_ELASTIC = 1
 STEP_END_INELASTIC = 2
 STEP_END_RADIATIVE = 3
+#: Power-basis coefficients per panel of each soft moment's ``ln T(f)``, a cubic
+#: in the panel's log-energy fraction.
+SOFT_MOMENT_COEFFICIENTS = 4
 #: Doubles per history in the CUDA kernel's ``mix_state``: remaining step, distance
 #: to the hinge, full length, three hazard bounds and what ends the step.
 MIX_STATE_WORDS = 7
@@ -74,32 +77,74 @@ def _invert_cdf_row(cdf, pdf, mu, xi):
     return mu[panel] + np.clip(fraction, 0.0, 1.0) * width
 
 
-def _panel_moments(cdf_lo, pdf_lo, cdf_hi, pdf_hi, mu, xi_cut):
-    """``(Q1_lo, Q1_hi, Q2_lo, Q_cross, Q2_hi)`` quantile integrals to ``xi_cut``.
+def _hermite_power_basis(value_lo, value_hi, slope_lo, slope_hi):
+    """Power-basis coefficients of the cubic Hermite interpolant on ``f in [0, 1]``."""
+    jump = value_hi - value_lo
+    return (
+        value_lo,
+        slope_lo,
+        3.0 * jump - 2.0 * slope_lo - slope_hi,
+        -2.0 * jump + slope_lo + slope_hi,
+    )
 
-    ``Q1 = int_0^xi_cut mu(xi) dxi`` on each bracketing node, the second moments
-    likewise, and ``Q_cross`` the node-product integral the quantile-interpolated
-    second moment needs. Gauss-Legendre on the union of both rows' CDF knots,
-    where each inverse is smooth.
+
+def _log_hermite(value_lo, value_hi, slope_lo, slope_hi):
+    """Power-basis cubic in ``f`` of ``ln T`` from ``T`` and ``T'`` at both ends.
+
+    ``-inf`` with zero higher coefficients when the moment vanishes (no soft part).
+
+    Validation: mixed-elastic-soft-moments
+    """
+    if value_lo <= 0.0 or value_hi <= 0.0:
+        return (-np.inf, 0.0, 0.0, 0.0)
+    return _hermite_power_basis(
+        np.log(value_lo), np.log(value_hi), slope_lo / value_lo, slope_hi / value_hi
+    )
+
+
+def _panel_moments(cdf_lo, pdf_lo, cdf_hi, pdf_hi, mu, xi_cut):
+    """Cubic coefficients of ``ln T1(f)`` and ``ln T2(f)``, the soft moments of one panel.
+
+    The detailed sampler mixes the bracketing nodes' quantiles geometrically,
+    ``mu_f(xi) = mu_lo(xi) exp(f L(xi))`` with ``L = ln(mu_hi/mu_lo)``, so
+    ``T1(f) = int_0^xi_cut mu_f dxi`` and ``T2(f) = int_0^xi_cut mu_f^2 dxi``
+    have the end slopes ``T1' = int mu_f L`` and ``T2' = int 2 L mu_f^2``. Where
+    ``L`` is constant ``T`` is exactly exponential in ``f``, so ``ln T`` is
+    interpolated: the cubic Hermite of its values and slopes ``T'/T`` at
+    ``f = 0`` and ``1``, exact at both nodes. Over all released electron tables
+    at ``C1 = 0.05`` it reproduces the node-quadrature ``T1``, ``T2`` and
+    ``T1 - T2`` within 4e-11 relative, and the node quadrature is within 1e-9
+    of the exact piecewise-linear integrals (#1426). Gauss-Legendre on the union of both rows' CDF knots, where
+    each inverse is smooth. Returns two tuples of :data:`SOFT_MOMENT_COEFFICIENTS`
+    power-basis coefficients in ``f``; ``ln T = -inf`` without a soft part.
 
     Validation: mixed-elastic-soft-moments
     """
     if xi_cut <= 0.0:
-        return 0.0, 0.0, 0.0, 0.0, 0.0
+        return _log_hermite(0.0, 0.0, 0.0, 0.0), _log_hermite(0.0, 0.0, 0.0, 0.0)
     knots = np.concatenate([cdf_lo[cdf_lo < xi_cut], cdf_hi[cdf_hi < xi_cut], [0.0, xi_cut]])
     knots = np.unique(knots)
     left, width = knots[:-1], np.diff(knots)
     xi = left[:, None] + 0.5 * width[:, None] * (_GAUSS_NODES + 1.0)
-    weight = 0.5 * width[:, None] * _GAUSS_WEIGHTS
-    mu_lo = _invert_cdf_row(cdf_lo, pdf_lo, mu, xi.ravel()).reshape(xi.shape)
-    mu_hi = _invert_cdf_row(cdf_hi, pdf_hi, mu, xi.ravel()).reshape(xi.shape)
-    return (
+    weight = (0.5 * width[:, None] * _GAUSS_WEIGHTS).ravel()
+    mu_lo = _invert_cdf_row(cdf_lo, pdf_lo, mu, xi.ravel())
+    mu_hi = _invert_cdf_row(cdf_hi, pdf_hi, mu, xi.ravel())
+    positive = (mu_lo > 0.0) & (mu_hi > 0.0)
+    log_ratio = np.zeros_like(mu_lo)
+    np.log(mu_hi / mu_lo, out=log_ratio, where=positive)
+    first = _log_hermite(
         float(np.sum(weight * mu_lo)),
         float(np.sum(weight * mu_hi)),
-        float(np.sum(weight * mu_lo * mu_lo)),
-        float(np.sum(weight * mu_lo * mu_hi)),
-        float(np.sum(weight * mu_hi * mu_hi)),
+        float(np.sum(weight * mu_lo * log_ratio)),
+        float(np.sum(weight * mu_hi * log_ratio)),
     )
+    second = _log_hermite(
+        float(np.sum(weight * mu_lo * mu_lo)),
+        float(np.sum(weight * mu_hi * mu_hi)),
+        float(np.sum(weight * 2.0 * log_ratio * mu_lo * mu_lo)),
+        float(np.sum(weight * 2.0 * log_ratio * mu_hi * mu_hi)),
+    )
+    return first, second
 
 
 def mean_angular_deflection(pdf, mu):
@@ -118,9 +163,11 @@ def mean_angular_deflection(pdf, mu):
 def mixed_elastic_tables(elsepa_group, c1):
     """Per-panel split tables for one packed ELSEPA group.
 
-    Returns ``(hard_fraction, t1_lo, t1_hi, t2_lo, t2_cross, t2_hi)``, indexed
-    like the group's flat node rows; row ``k`` describes the panel from node
-    ``k`` to ``k + 1`` of its element. The hard fraction comes from the lower
+    Returns ``(hard_fraction, t1, t2)``. ``hard_fraction`` is indexed like the
+    group's flat node rows; row ``k`` describes the panel from node ``k`` to
+    ``k + 1`` of its element. ``t1`` and ``t2`` hold that panel's
+    :data:`SOFT_MOMENT_COEFFICIENTS` power-basis coefficients of the soft
+    moments at ``SOFT_MOMENT_COEFFICIENTS * k`` (:func:`_panel_moments`). The hard fraction comes from the lower
     node, whose first moment is usually the larger one (heavy elements below
     about 1 keV are the exception), so the mean deflection per hard step stays
     near or below ``c1`` across the panel:
@@ -132,16 +179,17 @@ def mixed_elastic_tables(elsepa_group, c1):
     has, start, length, _, _, cdf, pdf, mu, _ = elsepa_group
     n_rows = cdf.shape[0]
     hard_fraction = np.ones(n_rows, dtype=np.float64)
-    moments = np.zeros((5, n_rows), dtype=np.float64)
-    if c1 <= 0.0:
-        return (hard_fraction, *moments)
-    hard_fraction = np.minimum(1.0, 2.0 * mean_angular_deflection(pdf, mu) / c1)
-    for begin, count in zip(start[has], length[has], strict=True):
-        for row in range(int(begin), int(begin + count - 1)):
-            moments[:, row] = _panel_moments(
-                cdf[row], pdf[row], cdf[row + 1], pdf[row + 1], mu, 1.0 - hard_fraction[row]
-            )
-    return (hard_fraction, *moments)
+    first = np.zeros((n_rows, SOFT_MOMENT_COEFFICIENTS), dtype=np.float64)
+    first[:, 0] = -np.inf
+    second = first.copy()
+    if c1 > 0.0:
+        hard_fraction = np.minimum(1.0, 2.0 * mean_angular_deflection(pdf, mu) / c1)
+        for begin, count in zip(start[has], length[has], strict=True):
+            for row in range(int(begin), int(begin + count - 1)):
+                first[row], second[row] = _panel_moments(
+                    cdf[row], pdf[row], cdf[row + 1], pdf[row + 1], mu, 1.0 - hard_fraction[row]
+                )
+    return hard_fraction, first.ravel(), second.ravel()
 
 
 def mixed_core_args(elsepa_group, parameters, L_top, L_bot):
@@ -282,23 +330,34 @@ def _mixed_hard_quantile_scalar(u, E_keV, logE_flat, hard_fraction, start, lengt
 
 
 @njit(cache=True)
-def _mixed_soft_rates_scalar(
-    E_keV, logE_flat, log_rate_flat, t1_lo, t1_hi, t2_lo, t2_cross, t2_hi, start, length
-):
+def _soft_moment(coefficients, row, f):
+    """Soft moment ``T(f)`` of panel ``row``: ``exp`` of its ``ln T`` cubic.
+
+    Validation: mixed-elastic-soft-moments
+    """
+    at = SOFT_MOMENT_COEFFICIENTS * row
+    return np.exp(
+        coefficients[at]
+        + f * (coefficients[at + 1] + f * (coefficients[at + 2] + f * coefficients[at + 3]))
+    )
+
+
+@njit(cache=True)
+def _mixed_soft_rates_scalar(E_keV, logE_flat, log_rate_flat, t1, t2, start, length):
     """Inverse soft transport mean free paths ``(1/lam1, 1/lam2)`` [1/cm].
 
     PENELOPE-2024 Eq. (4.38), with the moments of the detailed sampler's
-    quantile-interpolated law at ``E``: ``mu(xi) = (1-f) mu_k(xi) + f mu_k+1(xi)``
-    gives a first moment linear in ``f`` and a second moment quadratic in ``f``.
+    geometrically quantile-interpolated law at ``E``,
+    ``mu(xi) = mu_k(xi)^(1-f) mu_k+1(xi)^f``, each the ``exp`` of a cubic in
+    ``f`` (:func:`_panel_moments`).
 
     Validation: mixed-elastic-soft-moments
     """
     row, f = _elsepa_bracket(np.log(E_keV * 1e3), logE_flat, start, length)
     rate = np.exp(log_rate_flat[row] + f * (log_rate_flat[row + 1] - log_rate_flat[row]))
-    g = 1.0 - f
-    t1 = g * t1_lo[row] + f * t1_hi[row]
-    t2 = g * g * t2_lo[row] + 2.0 * f * g * t2_cross[row] + f * f * t2_hi[row]
-    return 2.0 * rate * t1, 6.0 * rate * (t1 - t2)
+    first = _soft_moment(t1, row, f)
+    second = _soft_moment(t2, row, f)
+    return 2.0 * rate * first, 6.0 * rate * (first - second)
 
 
 @njit(cache=True)
@@ -339,13 +398,12 @@ def _layer_soft_rates(E_keV, L, n_el, logE_flat, log_rate_flat, start, length, t
 
     Validation: mixed-elastic-soft-moments
     """
-    _, t1_lo, t1_hi, t2_lo, t2_cross, t2_hi = tables
+    _, t1, t2 = tables
     soft_1 = soft_2 = 0.0
     for i_el in range(n_el):
         rate_1, rate_2 = _mixed_soft_rates_scalar(
-            E_keV, logE_flat, log_rate_flat, t1_lo, t1_hi, t2_lo, t2_cross, t2_hi,
-            start[L, i_el], length[L, i_el],
-        )  # fmt: skip
+            E_keV, logE_flat, log_rate_flat, t1, t2, start[L, i_el], length[L, i_el]
+        )
         soft_1 += rate_1
         soft_2 += rate_2
     return soft_1, soft_2

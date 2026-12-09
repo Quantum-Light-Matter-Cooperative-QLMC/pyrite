@@ -153,11 +153,19 @@ The flight rate of {eq}`eq-elastic-mean-free-path` interpolates the macroscopic 
 \qquad f = \frac{\ln E - \ln E_k}{\ln E_{k+1} - \ln E_k}.
 ```
 
-At each node the angular density is the tabulated DCS normalized on its native grid, $p(\mu) = \mathrm{DCS}(\mu)/\int_0^1 \mathrm{DCS}\,d\mu$, treated as piecewise linear in $\mu$ (so $d\Omega = 4\pi\,d\mu$ for an azimuthally symmetric DCS). Its cumulative distribution is quadratic within each $\mu$ panel and is inverted exactly. Between nodes one uniform draw is inverted on both bracketing nodes and the two quantiles are interpolated linearly in $\ln E$, which keeps the sample monotone in the draw and reproduces each node's distribution exactly.
+At each node the angular density is the tabulated DCS normalized on its native grid, $p(\mu) = \mathrm{DCS}(\mu)/\int_0^1 \mathrm{DCS}\,d\mu$, treated as piecewise linear in $\mu$ (so $d\Omega = 4\pi\,d\mu$ for an azimuthally symmetric DCS). Its cumulative distribution is quadratic within each $\mu$ panel and is inverted exactly. Between nodes one uniform draw $\xi$ is inverted on both bracketing nodes, and the two quantiles are mixed geometrically in $\ln E$,
+
+```{math}
+:label: eq-elastic-elsepa-quantile-mix
+
+\mu(\xi, E) = \mu_k(\xi)^{1-f}\,\mu_{k+1}(\xi)^{f},
+```
+
+with $f$ as in {eq}`eq-elastic-elsepa-rate`. The mix keeps the sample monotone in the draw and reproduces each node's distribution exactly. The angular moments fall roughly as a power of $E$, so $\ln\mu$ is close to linear in $\ln E$. A linear mix of the quantiles, used before #1426, overshoots that convex law between nodes: on the native Si and W grids it raised $\sigma_1$ by 0.66–0.71 % on average at 0.1–1 MeV. The retired sampler raised backscatter and lowered transmitted energy by up to about 1 % relative in the paired transport study. With the geometric mix, the native grid met the [observable tolerances measured against fresh ELSEPA evaluations](../../validation/beam-transport/elsepa-elastic-sampling.md#elsepa-grid-convergence) in six Si and W scenes. Mixed elastic transport and detector-cone splitting use the same law.
 
 Energies outside a table are refused, never extrapolated. A layer whose tables are not installed fails with the command that installs them.
 
-**Stated tolerance.** Sampled first and second transport moments, $\langle 1 - P_\ell(\cos\theta)\rangle$, reproduce ELSEPA's own $\sigma_\ell/\sigma$ within 0.9 % across every released table and energy. Above about 10 MeV the forward peak outruns ELSEPA's native angular grid, so the trapezoid integral of the DCS exceeds ELSEPA's total by up to 1.4 %. The flight rate uses ELSEPA's total directly, so only the angular shape carries this error. Separately, the total itself, and so the flight rate, has a method step: free-atom rows switch from the partial-wave sum to ELSEPA's high-energy factorization above $20.1\,\mathrm{keV}\times Z$, which steps the total cross section by up to +0.48 % (W at 1.49 MeV; Si +0.16 % at 281 keV in compounds, since a Si crystal uses muffin-tin rows there) and $\sigma_1$ by up to 0.10 %. The step is kept, not blended, and energy interpolation spreads it over one grid interval (#1908).
+**Stated tolerance.** Between nodes, the interpolated $\sigma_1$ is within 0.34 % of fresh ELSEPA nodes above 10 keV on Si and W, and within 1.55 % below 10 keV. At each node, sampled first and second transport moments, $\langle 1 - P_\ell(\cos\theta)\rangle$, reproduce ELSEPA's own $\sigma_\ell/\sigma$ within 0.9 % across every released table and energy. Above about 10 MeV the forward peak outruns ELSEPA's native angular grid, so the trapezoid integral of the DCS exceeds ELSEPA's total by up to 1.4 %. The flight rate uses ELSEPA's total directly, so only the angular shape carries this error.
 
 ### Installing the Mott tables
 

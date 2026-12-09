@@ -810,31 +810,41 @@ def _elsepa_invert_tail(ccdf, pdf, mu, n_mu, guide, guide_cells, row, tail):
 
 #: ``I32_ONE`` in the FP32 twins (``_jit_precision.TWIN_CONSTANTS``), where
 #: :func:`_elsepa_quantile_mu` inverts from the tail; the FP64 build folds the
-#: branch away and emits its historical source.
+#: branch away.
 ELSEPA_TAIL_INVERSION = I32_ZERO
 
 
 @jit.rawkernel(device=True)
 def _elsepa_quantile_mu(cdf, pdf, mu, n_mu, guide, guide_cells, row, fraction, xi):
-    """``ln E`` quantile mix of the inversions on rows ``row`` and ``row + 1``.
+    """``ln E`` geometric quantile mix of the inversions on rows ``row`` and ``row + 1``.
 
     The ``mu`` that :func:`pyrite.montecarlo.transport.scattering._sample_cos_theta_elsepa`
-    maps to ``cos(theta) = 1 - 2 mu``. ``xi`` is the FP64 deviate in both
-    builds. The FP32 twin forms its tail ``1 - xi`` in FP64, rounds that to
-    binary32, and inverts it on ``cdf``, which the mixed launch fills with the
-    complementary CDF ``1 - cdf`` (#1013).
+    maps to ``cos(theta) = 1 - 2 mu``: ``mu0 * exp(f * ln(mu1 / mu0))``, the end
+    node at ``f`` 0 or 1, and ``0`` when a node quantile is ``0``
+    (:func:`pyrite.montecarlo.transport.scattering._geometric_quantile_mix`).
+    ``xi`` is the FP64 deviate in both builds. The FP32 twin forms its tail
+    ``1 - xi`` in FP64, rounds that to binary32, and inverts it on ``cdf``,
+    which the mixed launch fills with the complementary CDF ``1 - cdf`` (#1013).
 
     Validation: gpu-mixed-precision-tables
+    Validation: elsepa-elastic-sampling
     """
     if ELSEPA_TAIL_INVERSION == I32_ONE:
         tail = np.float64(F64_ONE - xi)
-        tail_mu0 = _elsepa_invert_tail(cdf, pdf, mu, n_mu, guide, guide_cells, row, tail)
-        tail_mu1 = _elsepa_invert_tail(cdf, pdf, mu, n_mu, guide, guide_cells, row + I32_ONE, tail)
-        return (F64_ONE - fraction) * tail_mu0 + fraction * tail_mu1
+        mu0 = _elsepa_invert_tail(cdf, pdf, mu, n_mu, guide, guide_cells, row, tail)
+        mu1 = _elsepa_invert_tail(cdf, pdf, mu, n_mu, guide, guide_cells, row + I32_ONE, tail)
     else:
         mu0 = _elsepa_invert_row(cdf, pdf, mu, n_mu, guide, guide_cells, row, xi)
         mu1 = _elsepa_invert_row(cdf, pdf, mu, n_mu, guide, guide_cells, row + I32_ONE, xi)
-        return (F64_ONE - fraction) * mu0 + fraction * mu1
+    mixed = mu1
+    if fraction <= F64_ZERO:
+        mixed = mu0
+    elif fraction < F64_ONE:
+        if mu0 > F64_ZERO and mu1 > F64_ZERO:
+            mixed = mu0 * xp.exp(fraction * xp.log(mu1 / mu0))
+        else:
+            mixed = F64_ZERO
+    return mixed
 
 
 @jit.rawkernel(device=True)

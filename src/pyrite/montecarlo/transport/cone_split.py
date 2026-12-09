@@ -41,7 +41,7 @@ from .kinematics import (
     _stream_uniform_scalar,
 )
 from .kinematics import _splitmix64_array as _mix
-from .scattering import _elsepa_bracket, _elsepa_invert_row
+from .scattering import _elsepa_bracket, _elsepa_invert_row, _geometric_quantile_mix
 from .stopping import _MC2_KEV
 
 __all__ = [
@@ -204,8 +204,10 @@ def _row_cdf_at(cdf, pdf, mu, row, m):
 @njit(cache=True)
 def _mu_of_xi(row, f, xi, cdf, pdf, mu, guide):
     """``mu`` the analog ELSEPA sampler returns for uniform ``xi`` (quantile interpolation)."""
-    return (1.0 - f) * _elsepa_invert_row(cdf, pdf, mu, guide, row, xi) + f * _elsepa_invert_row(
-        cdf, pdf, mu, guide, row + 1, xi
+    return _geometric_quantile_mix(
+        _elsepa_invert_row(cdf, pdf, mu, guide, row, xi),
+        _elsepa_invert_row(cdf, pdf, mu, guide, row + 1, xi),
+        f,
     )
 
 

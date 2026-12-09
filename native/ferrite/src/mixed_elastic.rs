@@ -14,9 +14,6 @@ type Moments<'py> = (
     PyReadonlyArray1<'py, f64>,
     PyReadonlyArray1<'py, f64>,
     PyReadonlyArray1<'py, f64>,
-    PyReadonlyArray1<'py, f64>,
-    PyReadonlyArray1<'py, f64>,
-    PyReadonlyArray1<'py, f64>,
 );
 
 fn native_slice<'a, T: Element, D: Dimension>(
@@ -61,11 +58,8 @@ pub(crate) fn mixed_elastic_batch<'py>(
     let queries = native_slice("queries", &queries)?;
     let columns = [
         native_slice("hard fraction", &moments.0)?,
-        native_slice("first moment lower", &moments.1)?,
-        native_slice("first moment upper", &moments.2)?,
-        native_slice("second moment lower", &moments.3)?,
-        native_slice("second moment cross", &moments.4)?,
-        native_slice("second moment upper", &moments.5)?,
+        native_slice("first moment coefficients", &moments.1)?,
+        native_slice("second moment coefficients", &moments.2)?,
     ];
     let tables = Tables::new(
         native_slice("nodes", &nodes)?,

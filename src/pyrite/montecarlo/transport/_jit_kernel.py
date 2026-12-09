@@ -156,8 +156,7 @@ def _transport_kernel(
     rad_nominal, rad_top, rad_chi, rad_plasma, rad_max_el, rad_max_t, rad_n_red,
     seg_rad_k, seg_rad_Z,
     cont_on_arg, cont_slots, cont_i32, cont_u64, cont_f64,
-    mixed_on_arg, mix_c2, mix_limit, mix_hf, mix_t1_lo, mix_t1_hi, mix_t2_lo, mix_t2_cross,
-    mix_t2_hi, mix_state,
+    mixed_on_arg, mix_c2, mix_limit, mix_hf, mix_t1, mix_t2, mix_state,
     sp_cap, sp_policy, sp_count, sp_killed, sp_rows, sp_lineage,
     groove_spacing, groove_depth, groove_st, groove_ct, vacuum_rows, vacuum_count, cont_groove,
 ):  # fmt: skip
@@ -1012,8 +1011,8 @@ def _transport_kernel(
                             mix_state[mix_at + I32_MIX_LENGTH],
                             xp.log(table_real(E_keV[electron_index] * np.float64(1e3))),
                             _stream_uniform(elastic_stream_key, elastic_draw_counter),
-                            el_logE, el_log_rate, mix_t1_lo, mix_t1_hi, mix_t2_lo, mix_t2_cross,
-                            mix_t2_hi, el_start, el_len, element_row_offset, n_elements,
+                            el_logE, el_log_rate, mix_t1, mix_t2, el_start, el_len,
+                            element_row_offset, n_elements,
                         )  # fmt: skip
                         hard_phi = (
                             F64_TWO

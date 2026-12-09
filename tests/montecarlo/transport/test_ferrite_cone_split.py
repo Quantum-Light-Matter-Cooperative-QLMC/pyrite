@@ -234,12 +234,14 @@ def test_split_event(native, elsepa_tables):
             )
             assert made
     # Disjoint rows make the conservative band bound positive even though the
-    # interpolated quantiles never enter the narrow cone around the incident ray.
+    # interpolated quantiles never enter the narrow cone around the reversed ray:
+    # the upper row reaches mu = 1, but the geometric mix of the 0.5 and 1 keV
+    # rows stays at or below sqrt(0.25 * 1) = 0.5.
     d = (0.0, 0.0, 1.0)
     made, *_ = _compare_event(
         native,
         d,
-        d,
+        (0.0, 0.0, -1.0),
         math.cos(0.15),
         math.sin(0.15),
         1e-20,

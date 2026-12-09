@@ -14,6 +14,7 @@ from pyrite.montecarlo.transport import _simulate_trajectories as simulate_traje
 from pyrite.montecarlo.transport.scattering import (
     _elsepa_invert_row,
     _elsepa_rate_scalar,
+    _geometric_quantile_mix,
     _sample_cos_theta_elsepa,
     elsepa_angular_pdf,
     elsepa_guide_table,
@@ -183,6 +184,78 @@ def test_sampled_moments_reproduce_elsepas_own_transport_cross_sections(referenc
     )
 
 
+def _sampled_mu(E_keV, xi, group):
+    _, start, length, logE, _, cdf, pdf, mu, guide = group
+    return np.array(
+        [
+            0.5
+            * (
+                1.0
+                - _sample_cos_theta_elsepa(
+                    E_keV, x, logE, cdf, pdf, mu, guide, start[0, 0], length[0, 0]
+                )
+            )
+            for x in xi
+        ]
+    )
+
+
+def _node_quantiles(xi, group, row):
+    *_, cdf, pdf, mu, guide = group
+    return np.array([_elsepa_invert_row(cdf, pdf, mu, guide, row, x) for x in xi])
+
+
+def test_geometric_mix_is_exact_at_the_ends_and_zero_at_a_zero_quantile():
+    assert _geometric_quantile_mix(0.3, 0.07, 0.0) == 0.3
+    assert _geometric_quantile_mix(0.3, 0.07, 1.0) == 0.07
+    assert _geometric_quantile_mix(0.0, 0.07, 0.5) == 0.0
+    assert _geometric_quantile_mix(0.04, 0.01, 0.5) == pytest.approx(0.02, rel=1e-15)
+
+
+def test_sampling_reproduces_the_nodes_and_is_monotone_between_them(reference):
+    """The geometric mix keeps each node's law and stays monotone in ``xi`` (#1426)."""
+    group = _group(_sr_table(14.0, [30.0, 120.0], reference.mu))
+    xi = np.linspace(0.0, 1.0 - 1e-12, 2001)
+
+    for row, node_keV in enumerate((30.0, 120.0)):
+        np.testing.assert_allclose(
+            _sampled_mu(node_keV, xi, group),
+            _node_quantiles(xi, group, row),
+            rtol=1e-14,
+            atol=1e-16,  # mu = (1 - cos)/2 keeps cos's absolute roundoff
+        )
+    between = _sampled_mu(60.0, xi, group)
+    assert np.all(np.diff(between) >= 0.0)
+    assert between[0] == 0.0
+    assert between[-1] <= 1.0
+
+
+def test_geometric_mix_recovers_the_screened_rutherford_midpoint(reference):
+    """Limiting case: ``mu(xi) = a xi / (1 + a - xi)`` with ``a ~ 1/E``.
+
+    Nodes at 30 and 120 keV bracket 60 keV at ``f = 1/2``. Away from the
+    tail ``mu ~ a xi / (1 - xi)``, which the geometric mix reproduces
+    exactly; only the saturating tail ``mu -> 1``, which carries the
+    ``ln(1/a)`` of ``<1 - cos> = 2a[(1+a)ln(1+1/a) - 1]``, is mixed
+    approximately: -1.7 % on this 4x interval, against +18 % for the linear
+    quantile mix used before #1426 (convexity of ``a`` in ``ln E``). Both
+    errors scale as ``(Delta ln E)**2``.
+    """
+    Z, E_keV = 14.0, 60.0
+    group = _group(_sr_table(Z, [30.0, 120.0], reference.mu))
+    alpha = 3.4e-3 * Z**0.67 / E_keV
+    expected = 2.0 * alpha * ((1.0 + alpha) * np.log1p(1.0 / alpha) - 1.0)
+    xi = (np.arange(200_000) + 0.5) / 200_000  # stratified: deterministic quadrature
+
+    geometric = 2.0 * _sampled_mu(E_keV, xi, group).mean()
+    nodes = _node_quantiles(xi, group, 0), _node_quantiles(xi, group, 1)
+    linear = 2.0 * (0.5 * nodes[0] + 0.5 * nodes[1]).mean()
+
+    assert geometric == pytest.approx(expected, rel=2.5e-2)
+    assert linear / expected - 1.0 > 0.15
+    assert abs(geometric / expected - 1.0) < 0.15 * abs(linear / expected - 1.0)
+
+
 def test_packing_rejects_mismatched_grids_and_layers(reference):
     table = _two_node_table(reference)
     other = dict(table, mu=reference.mu * 0.5, dcs_cm2_sr=table["dcs_cm2_sr"])
@@ -346,6 +419,25 @@ def test_sr_shaped_elsepa_tables_reproduce_sr_transport(reference, core):
     assert mean_el == pytest.approx(mean_sr, rel=0.03)
 
 
+@pytest.mark.parametrize("core", ["lockstep", "per-electron"])
+def test_coarse_sr_tables_keep_the_analytic_backscatter(reference, core):
+    """End to end on a deliberately coarse SR-shaped table (#1426).
+
+    Three nodes over 4-40 keV: the linear quantile mix used before #1426
+    overshot ``<mu>`` between nodes and raised backscatter by more than 0.005
+    here; the geometric mix restores the analytic SR transport.
+    """
+    table = _sr_table(14.0, np.geomspace(4.0, 40.0, 3), reference.mu)
+
+    sr = _run(core, elastic_model="sr")
+    coarse = _run(core, elastic_model="elsepa", elastic_tables=[[table]])
+
+    n = sr["Ne"]
+    p_sr, p_coarse = (r["n_backscattered"] / n for r in (sr, coarse))
+    sigma = np.sqrt(2.0 * p_sr * (1 - p_sr) / n)
+    assert abs(p_coarse - p_sr) < 3.0 * sigma, (p_sr, p_coarse)
+
+
 def test_elsepa_requires_tables_and_covering_energies(reference):
     table = _sr_table(14.0, np.geomspace(6.0, 40.0, 11), reference.mu)
 
@@ -378,6 +470,7 @@ def _require_cuda():
 
 
 @pytest.mark.hardware
+@pytest.mark.usefixtures("fp64_transport")  # ulp parity needs the FP64 kernel, not mixed
 def test_cuda_elsepa_first_step_matches_the_cpu_reference(reference):
     """Same stream, same draw order: the first row agrees to a few ulp."""
     _require_cuda()

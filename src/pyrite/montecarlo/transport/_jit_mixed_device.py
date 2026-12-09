@@ -23,12 +23,13 @@ import cupy as xp
 import numpy as np
 
 from .._cupy_jit import jit
-from ._jit_device import F64_HALF, F64_ONE, F64_TWO, F64_ZERO, I32_ONE, I32_ZERO
+from ._jit_device import F64_HALF, F64_ONE, F64_TWO, F64_ZERO, I32_ONE, I32_THREE, I32_TWO, I32_ZERO
 from ._jit_shell_device import _log_grid_fraction, _log_grid_lower
 from .mixed_elastic import MIX_STATE_WORDS as MIX_STATE_WORDS
 from .mixed_elastic import (
     MIXED_MAX_STEP_HARD_MFP,
     MIXED_STEP_LOSS_MARGIN,
+    SOFT_MOMENT_COEFFICIENTS,
     STEP_END_ELASTIC,
     STEP_END_INELASTIC,
     STEP_END_LIMIT,
@@ -38,6 +39,7 @@ from .mixed_elastic import (
 # Fields of one history's ``mix_state`` row. Global like position and energy, so
 # a continuation yield stores nothing extra for them.
 I32_MIX_STATE_WORDS = np.int32(MIX_STATE_WORDS)
+I32_SOFT_COEFFICIENTS = np.int32(SOFT_MOMENT_COEFFICIENTS)
 I32_MIX_LEFT = np.int32(0)
 I32_MIX_HINGE = np.int32(1)
 I32_MIX_LENGTH = np.int32(2)
@@ -213,14 +215,15 @@ def _mixed_step_end(elastic, inelastic, radiative, cap):
 
 @jit.rawkernel(device=True)
 def _mixed_hinge_mu(
-    step_ang, log_E_eV, u, el_logE, el_log_rate, t1_lo, t1_hi, t2_lo, t2_cross, t2_hi,
-    el_start, el_len, row_offset, n_elements,
+    step_ang, log_E_eV, u, el_logE, el_log_rate, t1, t2, el_start, el_len, row_offset,
+    n_elements,
 ):  # fmt: skip
     """Hinge ``mu`` for a step of ``step_ang``, at the hinge's energy ``log_E_eV``.
 
     Soft rates (PENELOPE-2024 Eq. 4.38) at the energy reached at the hinge, then
     the moments (4.28)-(4.29) and the two-box law (4.30)-(4.32). Host
-    ``_layer_soft_rates``, ``_hinge_moments`` and ``_sample_hinge_mu``. All FP64,
+    ``_layer_soft_rates``, ``_hinge_moments`` and ``_sample_hinge_mu``; ``t1`` and
+    ``t2`` are the panels' ``ln T`` cubic coefficients (``_soft_moment``). All FP64,
     reading FP32 knots in the mixed build; see the module docstring.
 
     Validation: mixed-elastic-soft-moments
@@ -238,14 +241,18 @@ def _mixed_hinge_mu(
             f = F64_ONE
         elif log_E_eV > el_logE[row]:
             f = (log_E_eV - el_logE[panel]) / np.float64(el_logE[panel + I32_ONE] - el_logE[panel])
-        g = F64_ONE - f
         rate = xp.exp(
             np.float64(el_log_rate[panel]) + f * (el_log_rate[panel + I32_ONE] - el_log_rate[panel])
         )
-        t1 = g * t1_lo[panel] + f * t1_hi[panel]
-        t2 = g * g * t2_lo[panel] + F64_TWO * f * g * t2_cross[panel] + f * f * t2_hi[panel]
-        soft_first += F64_TWO * rate * t1
-        soft_second += F64_SIX * rate * (t1 - t2)
+        at = I32_SOFT_COEFFICIENTS * panel
+        first_moment = xp.exp(
+            t1[at] + f * (t1[at + I32_ONE] + f * (t1[at + I32_TWO] + f * t1[at + I32_THREE]))
+        )
+        second_moment = xp.exp(
+            t2[at] + f * (t2[at + I32_ONE] + f * (t2[at + I32_TWO] + f * t2[at + I32_THREE]))
+        )
+        soft_first += F64_TWO * rate * first_moment
+        soft_second += F64_SIX * rate * (first_moment - second_moment)
         element += I32_ONE
     step_cm = step_ang * F64_CM_PER_ANG
     first = -F64_HALF * xp.expm1(-step_cm * soft_first)

@@ -538,7 +538,7 @@ def _mixed_kernel_args(mixed_args):
     """Mixed elastic kernel arguments, or inert placeholders."""
     if mixed_args is None:
         dummy = xp.zeros(1, dtype=xp.float64)
-        return (np.int32(0), np.float64(0.0), *([dummy] * 8))
+        return (np.int32(0), np.float64(0.0), *([dummy] * 5))
     c2, limits, tables, state = mixed_args
     return (np.int32(1), np.float64(c2), limits, *tables, state.reshape(-1))
 

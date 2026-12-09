@@ -11,6 +11,7 @@ from dataclasses import dataclass
 from typing import TYPE_CHECKING, Any, cast
 
 from .._cascade_rng_policy import CASCADE_RNG_MODEL
+from .._elsepa_sampling_policy import elsepa_sampling_markers
 from .._hard_loss_policy import hard_loss_markers
 from .._math_mode import resolve_math_mode
 from .._mixed_elastic_policy import mixed_case_keys
@@ -202,6 +203,7 @@ def transport_numerics_payload(
         numerics["cascade_rng_model"] = CASCADE_RNG_MODEL  # #923
     if options.elastic_model != "mott":
         numerics["elastic_model"] = options.elastic_model
+        numerics.update(elsepa_sampling_markers(options.elastic_model))  # #1426
     # Atomic-electron deflection (#317): on by default, so it forks every new
     # run's digest once; "none" keeps the elastic-only digest. Recorded only
     # where it runs, as its cases do: a Mott run resolved to shell soft/hard

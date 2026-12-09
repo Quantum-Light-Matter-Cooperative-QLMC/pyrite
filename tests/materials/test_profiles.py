@@ -419,6 +419,7 @@ def test_transport_numerics_fork_dataset_identity_only_when_nondefault():
         "inelastic_cutoff_eV": 50.0,
         "hard_loss_sampling_model": "safeguarded-newton-v1",
         "elastic_model": "elsepa",
+        "elsepa_sampling_model": "geometric-quantile-v1",
         "atomic_electron_deflection": "kawrakow",
         "radiative_model": "bremslib-soft-hard",
         "hard_radiative_completion_model": "host-fp64-v1",
@@ -434,6 +435,7 @@ def test_transport_numerics_fork_dataset_identity_only_when_nondefault():
         "inelastic_cutoff_eV": 50.0,
         "hard_loss_sampling_model": "safeguarded-newton-v1",
         "elastic_model": "elsepa",
+        "elsepa_sampling_model": "geometric-quantile-v1",
         "atomic_electron_deflection": "kawrakow",
         "radiative_model": "bremslib-soft-hard",
         "hard_radiative_completion_model": "host-fp64-v1",
@@ -1044,6 +1046,7 @@ def test_shell_inelastic_mode_forks_identity_and_case_payload_only_when_on():
         "inelastic_cutoff_eV": 50.0,
         "hard_loss_sampling_model": "safeguarded-newton-v1",
         "elastic_model": "elsepa",
+        "elsepa_sampling_model": "geometric-quantile-v1",
         "atomic_electron_deflection": "kawrakow",
         "radiative_model": "bremslib-soft-hard",
         "hard_radiative_completion_model": "host-fp64-v1",
@@ -1168,6 +1171,7 @@ def test_default_elsepa_model_forks_identity_and_case_payload_from_mott():
         "inelastic_cutoff_eV": 50.0,
         "hard_loss_sampling_model": "safeguarded-newton-v1",
         "elastic_model": "elsepa",
+        "elsepa_sampling_model": "geometric-quantile-v1",
         "atomic_electron_deflection": "kawrakow",
         "radiative_model": "bremslib-soft-hard",
         "hard_radiative_completion_model": "host-fp64-v1",
@@ -1175,6 +1179,8 @@ def test_default_elsepa_model_forks_identity_and_case_payload_from_mott():
         "radiative_cutoff_eV": 1000.0,
     }
     assert "elastic_model" not in mott["resolved_parameters"]["transport_numerics"]
+    # The #1426 quantile-law marker re-keys ELSEPA runs only.
+    assert "elsepa_sampling_model" not in mott["resolved_parameters"]["transport_numerics"]
     assert mott["parameter_sha256"] != base["parameter_sha256"]
 
     default_case = build_cases(sweep, 4, 4)[0]
