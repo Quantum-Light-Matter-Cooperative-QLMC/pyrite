@@ -223,8 +223,7 @@ class CylindricalProjection:
         x, y, ey, ex = self._basis(n_theta)
         # Exact band-limited interpolation: phi(r) = (1/N) sum_k phi~_k e^{i k.r}.
         spectrum = np.fft.fft2(phi) / phi.size
-        partial = np.einsum("ab,rtb->rta", spectrum, ey)
-        values = np.einsum("rta,rta->rt", ex, partial)
+        values = np.sum(ex * (ey @ spectrum.T), axis=-1)
         values *= np.exp(1j * (tilt_inv_ang[0] * x + tilt_inv_ang[1] * y))
         return np.fft.fft(values, axis=1) * (np.sqrt(2.0 * np.pi) / n_theta)
 
