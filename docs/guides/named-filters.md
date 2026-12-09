@@ -75,3 +75,12 @@ print the effective geometry before and after; `target detach my-profile silicon
 restores the profile geometry. In Python, `pyrite.geometry.load_target("thin-si")`
 returns a `Slab` or `Stack`. See the
 [schema](../repo-design/materials-catalog-schema.md#named-targets).
+
+Use `--mosaic` or `--no-mosaic` with `pyrite target create` or
+`pyrite target set` to set `mosaic` in `[targets.NAME]`. When enabled, the
+target uses the entrance crystal's catalog mosaic spread if one is defined.
+New targets default to disabled. Cloning or editing preserves the source or
+current value when the option is omitted. Use
+`pyrite target set NAME --mosaic --dry-run` to preview the catalog diff, and
+check the mosaic state in the geometry summary when attaching or detaching the
+target.

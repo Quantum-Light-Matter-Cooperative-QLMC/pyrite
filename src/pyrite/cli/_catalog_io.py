@@ -216,7 +216,8 @@ def existing_profile(document, name):
     return profiles[name]
 
 
-def effective_ranges(document, material, profile_name=DEFAULT_PROFILE):
+def effective_range_rows(document, material, profile_name, *, catalog=None):
+    """Report profile ranges, using the run's resolved scan for attached targets."""
     materials = material_rows(document)
     if material not in materials:
         raise ValueError(f"unknown material: {material}")
@@ -224,7 +225,27 @@ def effective_ranges(document, material, profile_name=DEFAULT_PROFILE):
     override = profile_overrides(profile).get(material, {})
     if not isinstance(override, dict):
         raise ValueError(f"overrides.{material} must be a table")
-    return {
-        label: (range_values(override if key in override else profile, key), key in override)
-        for label, key in RANGES.items()
-    }
+    target = (
+        None if catalog is None else catalog.profile_target_refs.get(profile_name, {}).get(material)
+    )
+    scan = catalog.materials[material].scan if target is not None else None
+    rows = []
+    for label, key in RANGES.items():
+        overridden = key in override
+        source = "overridden" if overridden else "inherited"
+        if scan is None:
+            values = range_values(override if overridden else profile, key)
+        else:
+            values = getattr(scan, key).tolist()
+            if key != "energy_keV":
+                source = f"preset:{target}"
+        rows.append(
+            {
+                "name": label,
+                "catalog_key": key,
+                "values": values,
+                "source": source,
+                "overridden": overridden,
+            }
+        )
+    return rows

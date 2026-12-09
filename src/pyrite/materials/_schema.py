@@ -751,6 +751,8 @@ class MaterialCatalog:
     #: Tabulated curves (``curves/NAME.csv|toml``) referenced by detector
     #: ``response.qe_curve`` or grating ``efficiency_curve``, keyed by curve name.
     curves: Mapping[str, TabulatedCurve] = MappingProxyType({})
+    #: Explicit rocking-curve (grade, FWHM in degrees) selections by profile.
+    profile_mosaic_selections: Mapping[str, tuple[str | None, float | None]] = MappingProxyType({})
 
     def profile_beam(self, name: str) -> Mapping[str, object] | None:
         """Decoded ``[profiles.NAME.beam]`` distribution overrides, or ``None``

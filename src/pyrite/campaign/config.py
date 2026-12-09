@@ -363,6 +363,9 @@ def material_sweep(
     )
     from .target_presets import material_target
 
+    grade, fwhm_deg = _catalog(catalog_profile).profile_mosaic_selections.get(
+        spec.profile, (None, None)
+    )
     sweep = Sweep(
         material=spec.crystal_key,
         detector=resolved_detector,
@@ -373,6 +376,8 @@ def material_sweep(
         # projected onto the target here rather than handed to Sweep's retired
         # flat aliases.
         target=material_target(spec),
+        mosaic_grade=grade,
+        mosaic_fwhm_deg=fwhm_deg,
         n_electrons=scan.n_electrons,
         n_electrons_brem=scan.n_electrons_brem,
         cxr_grid_policy=_profile_cxr_grid_policy(catalog_profile),

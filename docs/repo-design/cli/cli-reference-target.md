@@ -62,6 +62,8 @@ Options:
   --layer MATERIAL ANGSTROM   Stack layer in beam order, entrance first; repeatable.
   --tilt-deg FLOAT            Tilt in degrees (default 30).
   --tilt-azim-deg FLOAT       Azimuth in degrees (default 0).
+  --mosaic / --no-mosaic      Apply the entrance crystal's catalog mosaic spread when
+                              available. New targets default to disabled.
   --crystal-width-mm FLOAT    Width in mm (default 5).
   --crystal-height-mm FLOAT   Height in mm (default 5).
   --groove-spacing-ang FLOAT  Slab groove spacing, Angstrom.
@@ -135,6 +137,8 @@ Options:
   --layer MATERIAL ANGSTROM   Stack layer in beam order, entrance first; repeatable.
   --tilt-deg FLOAT            Tilt in degrees (default 30).
   --tilt-azim-deg FLOAT       Azimuth in degrees (default 0).
+  --mosaic / --no-mosaic      Apply the entrance crystal's catalog mosaic spread when
+                              available. New targets default to disabled.
   --crystal-width-mm FLOAT    Width in mm (default 5).
   --crystal-height-mm FLOAT   Height in mm (default 5).
   --groove-spacing-ang FLOAT  Slab groove spacing, Angstrom.

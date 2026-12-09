@@ -69,7 +69,7 @@ Commands:
   ranges    Inspect campaign sweep ranges, including...
   remove    Remove values from an existing profile's...
   rename    Rename profile NAME to NEW_NAME.
-  set       Replace range grids,...
+  set       Replace ranges, instrument and model...
   show      Show PROFILE in tables grouped by CLI...
   numerics  Show/edit PROFILE's sampling, mosaic, integration and grid fields.
   physics   Show/edit PROFILE's physical models, cutoffs and emission.
@@ -526,6 +526,9 @@ Usage: pyrite profile ranges show [OPTIONS] PROFILE MATERIAL
 
   Show effective ranges and sources for MATERIAL in PROFILE.
 
+  An attached target supplies the geometry. For a stack, thickness is the thickness of
+  the entrance layer.
+
   Preserves the legacy cxr.material.show JSON envelope and units: energy in keV,
   thickness in angstrom, polar/azimuth in degrees. No files are changed.
 
@@ -602,7 +605,7 @@ Options:
 ```text
 Usage: pyrite profile set [OPTIONS] NAME
 
-  Replace range grids, beam/detector/physics/numerics references, or emission.
+  Replace ranges, instrument and model references, emission, or mosaic selection.
 
   NAME must already exist (create it with ``pyrite profile create``); unknown names
   error with suggestions. Editing 'standard' prompts for confirmation unless --yes is
@@ -657,6 +660,10 @@ Options:
   --emission [incoherent|coherent|both]
                                   Replace the emission policy
                                   (incoherent/coherent/both).
+  --mosaic-grade GRADE            Choose a catalog rocking-curve grade, or use 'none' to
+                                  restore the catalog default.
+  --mosaic-fwhm-deg DEG           Use a measured rocking-curve FWHM in degrees instead
+                                  of a grade. Requires target mosaic.  [x>0]
   --temporal-profile / --no-temporal-profile
                                   Also compute the line temporal intensity profile I(t)
                                   (photons/sr/electron/fs) beside each CXR spectrum. Off
@@ -1097,10 +1104,13 @@ Usage: pyrite profile numerics cxr-grid [OPTIONS] COMMAND [ARGS]...
   audited; an explicit one never moves, and the resolution and quadrature never change.
   Any stored selector, even one equal to its default, makes every case of the profile
   resolve its line grid automatically from its own trajectories, ahead of explicit
-  E_grid_line and stored energy-grid rows; automatic resolution does not support
-  coherent emission (#117), and bin-mean does not support a positive max_dE_frac. The
-  table joins the case and dataset identity: editing it gives new checkpoints, and
-  earlier results stay under their old identity.
+  E_grid_cxr and stored energy-grid rows; automatic resolution does not support coherent
+  emission (#117), and bin-mean does not support a positive max_dE_frac. The table joins
+  the case and dataset identity: editing it gives new checkpoints, and earlier results
+  stay under their old identity.
+
+  Set E_grid_cxr in the profile or its material override to supply explicit grid
+  coordinates when no profile policy is set.
 
   A sinc-oversampled axis over the point budget keeps its step only around measured
   lines (3 eV elsewhere, graded up to 10 eV far from every line) and refuses only if
@@ -1176,6 +1186,8 @@ Options:
 Usage: pyrite profile numerics cxr-grid show [OPTIONS] NAME
 
   Show explicit and effective PROFILE cxr-grid selectors and the grid source.
+
+  Set E_grid_cxr in the profile or its material override for explicit coordinates.
 
 Options:
   -o, --output [table|json]  Output format; only json is a stable automation contract.

@@ -39,8 +39,9 @@ Options:
                                   slurm-cpu).
   --execution-config TOML         TOML file containing [execution.NAME] scheduler
                                   settings.
-  --execution-plan                Inspect requested execution resources and task counts
-                                  without running cases.
+  --execution-plan                Inspect execution resources and task counts without
+                                  running cases. Requires --execution NAME. Example:
+                                  pyrite run PROFILE --execution local --execution-plan.
   --quick                         Use a tiny smoke-test grid and write the
                                   <material>_quick/ component directory.
   --n-families NUMBER             Use a positive reflection-family count instead of

@@ -126,6 +126,8 @@ load_filters = { target = "pyrite.campaign.filter_presets:load_filters", status 
 # Quantity size/thickness preserve scalar numeric body and sweep fields.
 RectangularBody = { target = "pyrite.bodies:RectangularBody", status = "advanced-stable" }
 # Paired quantity width/height select finite or infinite slabs; footprint=None was removed in 0.29.0.
+# #1925: Slab, Stack and the root Target accept optional keyword-only
+# mosaic_grade and mosaic_fwhm_deg inputs on their existing bindings.
 Slab = { target = "pyrite.campaign.geometry:Slab", status = "advanced-stable" }
 Stack = { target = "pyrite.campaign.geometry:Stack", status = "advanced-stable" }
 SubstanceRef = { target = "pyrite.bodies:SubstanceRef", status = "advanced-stable" }

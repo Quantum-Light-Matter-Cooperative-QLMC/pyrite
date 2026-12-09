@@ -169,6 +169,41 @@ def _profile_payload(document, name):
     return profile_summary.profile_payload(document, name)
 
 
+def _profile_mosaic_payload(document, name):
+    target = _existing_profile(document, name)
+    if not any(key in target for key in ("mosaic_grade", "mosaic_fwhm_deg", "targets")):
+        return {}
+    from pyrite.materials import load_material_catalog
+
+    catalog = load_material_catalog(_catalog_io.active_catalog_path(), profile=name)
+    grade, fwhm_deg = catalog.profile_mosaic_selections.get(name, (None, None))
+    members = catalog.profile_materials(name)
+    materials = {
+        material: _mosaic_material_payload(catalog, material, grade, fwhm_deg)
+        for material in (catalog.material_keys if members is None else members)
+    }
+    if grade is None and fwhm_deg is None and not any(row["enabled"] for row in materials.values()):
+        return {}
+    return {
+        "grade": grade,
+        "measured_fwhm_deg": fwhm_deg,
+        "materials": materials,
+    }
+
+
+def _mosaic_material_payload(catalog, material, grade, fwhm_deg):
+    spec = catalog.material(material)
+    enabled = bool(spec.target_fields and spec.target_fields["mosaic"])
+    if not enabled:
+        return {"enabled": False, "effective_fwhm_deg": None}
+    crystal = catalog.crystal(spec.crystal_key)
+    if grade is not None:
+        fwhm_deg = crystal.grade_fwhm_deg(grade)
+    elif fwhm_deg is None:
+        grade, fwhm_deg = crystal.mosaic_grade, crystal.mosaic_fwhm_deg
+    return {"enabled": True, "effective_grade": grade, "effective_fwhm_deg": fwhm_deg}
+
+
 def _energy_grid_refs(profile):
     return _profile_document.energy_grid_refs(profile)
 
@@ -267,6 +302,9 @@ def ranges_command():
 def ranges_show_command(name, material, json_output):
     """Show effective ranges and sources for MATERIAL in PROFILE.
 
+    An attached target supplies the geometry. For a stack, thickness is the
+    thickness of the entrance layer.
+
     Preserves the legacy cxr.material.show JSON envelope and units: energy in
     keV, thickness in angstrom, polar/azimuth in degrees. No files are changed.
     """
@@ -344,6 +382,9 @@ def show_command(name, json_output):
     try:
         _text, document = _catalog_io.catalog_text()
         payload = _profile_payload(document, name)
+        mosaic = _profile_mosaic_payload(document, name)
+        if mosaic:
+            payload["mosaic"] = mosaic
         if not json_output:
             from pyrite.campaign import profile_numerics
 
@@ -534,6 +575,17 @@ def create_command(
     help="Replace the emission policy (incoherent/coherent/both).",
 )
 @click.option(
+    "--mosaic-grade",
+    metavar="GRADE",
+    help="Choose a catalog rocking-curve grade, or use 'none' to restore the catalog default.",
+)
+@click.option(
+    "--mosaic-fwhm-deg",
+    type=click.FloatRange(min=0, min_open=True),
+    metavar="DEG",
+    help="Use a measured rocking-curve FWHM in degrees instead of a grade. Requires target mosaic.",
+)
+@click.option(
     "--temporal-profile/--no-temporal-profile",
     "temporal_profile",
     default=None,
@@ -562,11 +614,13 @@ def set_command(
     presets,
     all_materials,
     emission,
+    mosaic_grade,
+    mosaic_fwhm_deg,
     temporal_profile,
     yes,
     dry_run,
 ):
-    """Replace range grids, beam/detector/physics/numerics references, or emission.
+    """Replace ranges, instrument and model references, emission, or mosaic selection.
 
     NAME must already exist (create it with ``pyrite profile create``); unknown
     names error with suggestions. Editing 'standard' prompts for confirmation
@@ -577,6 +631,7 @@ def set_command(
     with ``pyrite beam set`` / ``pyrite detector set``, or attach different ones
     here with --beam NAME / --detector NAME.
     """
+    mosaic_selection = _mosaic_selection(mosaic_grade, mosaic_fwhm_deg)
     updates = _collect_updates(thickness, energy, polar, azimuth, ne_line, ne_brem)
     transport_updates = {
         key: value
@@ -589,20 +644,29 @@ def set_command(
     }
     if materials is not None and all_materials:
         raise click.UsageError("--material and --all-materials are mutually exclusive")
-    if (
-        not updates
-        and beam_name is None
-        and detector_name is None
-        and not presets
-        and not transport_updates
-        and materials is None
-        and not all_materials
-        and emission is None
-        and temporal_profile is None
-    ):
+    action_fields = [
+        *(
+            field
+            for field, value in (("beam", beam_name), ("detector", detector_name))
+            if value is not None
+        ),
+        *_profile_presets.tables(presets),
+        *(
+            field
+            for field, value in (
+                ("emission", emission),
+                ("temporal profile", temporal_profile),
+                ("mosaic selection", mosaic_selection),
+            )
+            if value is not None
+        ),
+        *transport_updates,
+    ]
+    changes_membership = materials is not None or all_materials
+    if not any((updates, action_fields, changes_membership)):
         raise click.UsageError(
             "provide a range, beam, detector, preset, transport, membership, emission, "
-            "or temporal-profile option"
+            "temporal-profile, or mosaic selection option"
         )
     try:
         original, document = _catalog_io.catalog_text()
@@ -620,32 +684,13 @@ def set_command(
             emission=emission,
             temporal_profile=temporal_profile,
             presets=presets,
+            mosaic_selection=mosaic_selection,
         )
     except (OSError, ValueError, ParseError) as exc:
         raise CLIError(str(exc)) from None
-    if (
-        overwriting
-        or beam_name is not None
-        or detector_name is not None
-        or presets
-        or transport_updates
-        or materials is not None
-        or all_materials
-        or emission is not None
-        or temporal_profile is not None
-    ):
-        action_fields = list(dict.fromkeys(overwriting))
-        if beam_name is not None:
-            action_fields.append("beam")
-        if detector_name is not None:
-            action_fields.append("detector")
-        action_fields.extend(_profile_presets.tables(presets))
-        if emission is not None:
-            action_fields.append("emission")
-        if temporal_profile is not None:
-            action_fields.append("temporal profile")
-        action_fields.extend(transport_updates)
-        _confirm_standard(name, f"set {', '.join(action_fields) or 'materials'} on", yes, dry_run)
+    if any((overwriting, action_fields, changes_membership)):
+        fields = ", ".join([*overwriting, *action_fields]) or "materials"
+        _confirm_standard(name, f"set {fields} on", yes, dry_run)
     changes = "; ".join(
         (
             f"{_PROFILE_UPDATE_LABELS.get(label, label)} changed from "
@@ -663,6 +708,14 @@ def set_command(
         dry_run,
         f"updated profile {name}{': ' + changes if changes else ''}",
     )
+
+
+def _mosaic_selection(grade, fwhm_deg):
+    if grade is not None:
+        if fwhm_deg is not None:
+            raise click.UsageError("--mosaic-grade and --mosaic-fwhm-deg are mutually exclusive")
+        return {} if grade == "none" else {"mosaic_grade": grade}
+    return None if fwhm_deg is None else {"mosaic_fwhm_deg": fwhm_deg}
 
 
 def _merge_values(name, updates, *, add):

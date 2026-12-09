@@ -124,7 +124,10 @@ def _trajectories_dir(ctx, param, value):
 @click.option(
     "--execution-plan",
     is_flag=True,
-    help="Inspect requested execution resources and task counts without running cases.",
+    help=(
+        "Inspect execution resources and task counts without running cases. "
+        "Requires --execution NAME. Example: pyrite run PROFILE --execution local --execution-plan."
+    ),
 )
 @click.option(
     "--quick",
