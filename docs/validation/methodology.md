@@ -77,9 +77,11 @@ and regenerates `status-summary.md` locally; that change requires ordinary
 code review before reaching `main`.
 
 For GPU parity, first run `pyrite remote sync` from a clean checkout. On the lab
-host, submit `sbatch -p gpu --gres=gpu:1 checks/scheduled_cuda_parity.sbatch`.
-`pyrite remote sync` ships `checks/` but not `tests/`. Each SLURM allocation
-writes `evidence/validation-344/<job-id>/report.json`, the per-case spectrum
+host, submit `sbatch checks/scheduled_cuda_parity.sbatch`; it requests the
+`gpu-cuda` partition, because the plain `gpu` partition also spans the ROCm
+node. `pyrite remote sync` ships `checks/` but not `tests/`. Each SLURM
+allocation writes `~/runs/344-validation/<job-id>/report.json` (override the
+root with `VALIDATION_344_DIR`), the per-case spectrum
 snapshots and subprocess logs; copy these records back and review the results
 before closing the issue. This is a **hardware-gated**, same-trajectory parity
 check (line, brem, characteristic, coherent; three seeds and energy settings),
@@ -88,23 +90,26 @@ peak/yield tolerance is 3% to allow the discrepancy reported in #298 to be
 measured, while FP64 is initially guarded at `1e-5`; these must be calibrated
 against real hardware evidence, rather than asserted as established accuracy.
 For recurring runs, sync a **dedicated** checkout with
-`PYRITE_REMOTE_DIR=~/pyrite-validation uv run pyrite remote sync` (ensure any
+`PYRITE_REMOTE_DIR=~/pyrite-validation pixi run --locked pyrite remote sync` (ensure any
 selected named target uses that directory too). On the lab host, install this
 entry in the operator's crontab, preserving existing entries:
 
 ```text
-17 8 * * 1 /bin/bash "$HOME/pyrite-validation/checks/schedule_cuda_parity.sh" >> "$HOME/pyrite-validation/validation-cron.log" 2>&1
+17 8 * * 1 mkdir -p "$HOME/runs/344-validation" && /bin/bash "$HOME/pyrite-validation/checks/schedule_cuda_parity.sh" >> "$HOME/runs/344-validation/cron.log" 2>&1
 ```
 
 This runs Mondays at 08:17 in the lab host's timezone. The host and cron service
 must be running. It tests the last explicitly synced revision; it does not fetch
 or deploy new code. Update that dedicated checkout only while no parity job is
 queued or running. The wrapper serializes submissions, skips an existing
-`validation-344` job, and records UTC submission times and job IDs in
-`evidence/validation-344/submissions.tsv`. SLURM singleton dependencies also
+`validation-344` job, and records UTC submission times, job IDs and the synced
+`code_revision` in `~/runs/344-validation/submissions.tsv`. Evidence, lock and
+logs stay outside the checkout: other sessions have deleted
+`~/pyrite-validation`, and that also removed evidence stored inside it. If the
+checkout is missing, `cron.log` records the failed run; resync it. SLURM singleton dependencies also
 serialize jobs with the same name and user. Submission failures go to
-`validation-cron.log`; execution failures appear in SLURM accounting and
-`validation-344-<job-id>.log`, with scientific results in `report.json` when the
+`cron.log`; execution failures appear in SLURM accounting and
+`~/runs/344-validation/validation-344-<job-id>.log`, with scientific results in `report.json` when the
 probe completes. Inspect these outputs after each run; no automated alert or
 GitHub upload is configured. Remove the crontab entry to disable recurring runs.
 

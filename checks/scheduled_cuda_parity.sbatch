@@ -1,8 +1,12 @@
 #!/bin/bash
 # Issue #344: run only on the lab's SLURM CUDA partition after `pyrite remote sync`.
 # Submit on the box (the remote sync includes checks/, not tests/):
-#   sbatch -p gpu --gres=gpu:1 checks/scheduled_cuda_parity.sbatch
+#   sbatch checks/scheduled_cuda_parity.sbatch
+# Results go to VALIDATION_344_DIR (default ~/runs/344-validation), outside the
+# checkout, so deleting or resyncing the checkout keeps the evidence.
 #SBATCH --job-name=validation-344
+#SBATCH --partition=gpu-cuda
+#SBATCH --gres=gpu:1
 #SBATCH --cpus-per-task=8
 #SBATCH --mem=20G
 #SBATCH --time=04:00:00
@@ -16,9 +20,10 @@ export PYRITE_HOME="${PWD}"
 export PYRITE_CATALOG="${PWD}/src/pyrite/data/catalog"
 export PYRITE_USER_CATALOG="${PWD}/user-catalog"
 : "${SLURM_JOB_ID:?SLURM allocation required}"
-output="evidence/validation-344/${SLURM_JOB_ID}"
+output="${VALIDATION_344_DIR:-$HOME/runs/344-validation}/${SLURM_JOB_ID}"
+mkdir -p "$output"
 # Sync the selected GPU extra on the *box*, not on a GitHub runner.
 pixi install --locked -e nvidia
 pixi run -e nvidia pyrite tables fetch
 pixi run -e nvidia python checks/scheduled_cuda_parity.py --output-dir "$output"
-echo "Validation parity evidence: $PWD/$output/report.json"
+echo "Validation parity evidence: $output/report.json"
