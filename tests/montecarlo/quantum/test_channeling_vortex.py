@@ -204,10 +204,20 @@ def test_cached_basis_is_reused_bounded_and_not_pickled(monkeypatch):
         fresh = CylindricalProjection(GRID, (3.3, 7.1), 2.0).harmonics(phi, tilt)
         np.testing.assert_array_equal(fresh, expected)
 
-    monkeypatch.setattr(vortex, "_BASIS_CACHE_BYTES", 0)
-    projection.harmonics(phi, tilts[1])
-    assert list(projection._basis_cache) == [sizes[1]]  # newest entry always kept
-
+    assert "_basis_cache" not in projection.__getstate__()
     clone = pickle.loads(pickle.dumps(projection))
     assert clone._basis_cache == {}
+
+    small_bytes, large_bytes = (
+        sum(array.nbytes for array in projection._basis_cache[size]) for size in sizes
+    )
+    monkeypatch.setattr(vortex, "_BASIS_CACHE_BYTES", large_bytes)
+    for tilt, expected in zip(tilts, first, strict=True):
+        np.testing.assert_array_equal(clone.harmonics(phi, tilt), expected)
+    assert list(clone._basis_cache) == [sizes[1]]
+
+    monkeypatch.setattr(vortex, "_BASIS_CACHE_BYTES", small_bytes)
+    clone = pickle.loads(pickle.dumps(projection))
+    np.testing.assert_array_equal(clone.harmonics(phi, tilts[0]), first[0])
     np.testing.assert_array_equal(clone.harmonics(phi, tilts[1]), first[1])
+    assert list(clone._basis_cache) == [sizes[0]]

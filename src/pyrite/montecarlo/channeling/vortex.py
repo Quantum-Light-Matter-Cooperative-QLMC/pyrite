@@ -41,6 +41,7 @@ from __future__ import annotations
 
 import warnings
 from dataclasses import dataclass, field
+from threading import Lock
 from typing import Literal
 
 import numpy as np
@@ -50,10 +51,9 @@ from .realspace import RealSpaceGrid
 
 #: Azimuthal nodes added above twice the largest occupied ``|l|``.
 _THETA_MARGIN = 16
-# Retained off-grid Fourier bases per projection (least recently used evicted);
-# the newest entry is always kept, so a basis larger than this costs no more
-# than the uncached transient it replaces.
+# Off-grid Fourier bases retained per projection, with least recently used eviction.
 _BASIS_CACHE_BYTES = 256 * 2**20
+_BASIS_CACHE_LOCK = Lock()
 #: Smallest site rotation order for which ``l`` labels states.
 MIN_ELL_SITE_ORDER = 3
 #: Relative ``C_m`` residual (of the potential's full range) accepted as symmetric.
@@ -62,6 +62,7 @@ _SITE_ORDERS = (6, 4, 3, 2)
 _SITE_THETA = 48  # divisible by every order in _SITE_ORDERS
 
 SiteSymmetry = Literal["required", "accept-asymmetric"]
+_RingBasis = tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]
 
 
 def site_rotation_order(
@@ -142,7 +143,9 @@ class CylindricalProjection:
     site_order: int | None = field(init=False, default=None)
     _rho: np.ndarray = field(init=False, repr=False)
     _rho_weight: np.ndarray = field(init=False, repr=False)
-    _basis_cache: dict = field(init=False, repr=False, compare=False, default_factory=dict)
+    _basis_cache: dict[int, _RingBasis] = field(
+        init=False, repr=False, compare=False, default_factory=dict
+    )
 
     def __post_init__(self) -> None:
         if not 0.0 < self.radius_ang <= 0.5 * min(self.grid.extent_ang):
@@ -188,27 +191,40 @@ class CylindricalProjection:
         need = 2 * (int(np.ceil(k_max * self.radius_ang)) + self.max_ell) + _THETA_MARGIN
         return 1 << int(np.ceil(np.log2(need)))
 
-    def _basis(self, n_theta: int) -> tuple[np.ndarray, ...]:
+    def _basis(self, n_theta: int) -> _RingBasis:
         """Ring points ``x, y`` and bases ``e^{i k_y y}``, ``e^{i k_x x}`` for ``n_theta``.
 
         Phi-independent, so cached per ``n_theta`` (byte-bounded LRU).
         """
         cache = self._basis_cache
-        entry = cache.pop(n_theta, None)
-        if entry is None:
-            theta = 2.0 * np.pi * np.arange(n_theta) / n_theta
-            x = self.center_ang[0] + self._rho[:, None] * np.cos(theta)
-            y = self.center_ang[1] + self._rho[:, None] * np.sin(theta)
-            entry = (x, y, _fourier_basis(self.grid.ky, y), _fourier_basis(self.grid.kx, x))
+        with _BASIS_CACHE_LOCK:
+            cached = cache.pop(n_theta, None)
+            if cached is not None:
+                cache[n_theta] = cached
+                return cached
+
+        theta = 2.0 * np.pi * np.arange(n_theta) / n_theta
+        x = self.center_ang[0] + self._rho[:, None] * np.cos(theta)
+        y = self.center_ang[1] + self._rho[:, None] * np.sin(theta)
+        entry = (x, y, _fourier_basis(self.grid.ky, y), _fourier_basis(self.grid.kx, x))
+        if _basis_nbytes(entry) <= _BASIS_CACHE_BYTES:
             for array in entry:
                 array.flags.writeable = False
-        cache[n_theta] = entry
-        while len(cache) > 1 and _nbytes(cache) > _BASIS_CACHE_BYTES:
-            del cache[next(iter(cache))]
+            with _BASIS_CACHE_LOCK:
+                cache[n_theta] = cache.pop(n_theta, entry)
+                while sum(map(_basis_nbytes, cache.values())) > _BASIS_CACHE_BYTES:
+                    del cache[next(iter(cache))]
+                return cache[n_theta]
         return entry
 
     def __getstate__(self) -> dict:
-        return {**self.__dict__, "_basis_cache": {}}
+        state = self.__dict__.copy()
+        del state["_basis_cache"]
+        return state
+
+    def __setstate__(self, state: dict) -> None:
+        self.__dict__.update(state)
+        object.__setattr__(self, "_basis_cache", {})
 
     def harmonics(self, phi: np.ndarray, tilt_inv_ang=(0.0, 0.0)) -> np.ndarray:
         """Return ``a_l(rho_j)`` for all ``n_theta`` harmonics, shape ``(n_radial, n_theta)``.
@@ -257,8 +273,8 @@ def _fourier_basis(k: np.ndarray, coordinate: np.ndarray) -> np.ndarray:
     return basis
 
 
-def _nbytes(cache: dict) -> int:
-    return sum(array.nbytes for entry in cache.values() for array in entry)
+def _basis_nbytes(basis: _RingBasis) -> int:
+    return sum(array.nbytes for array in basis)
 
 
 def angular_momentum(populations: np.ndarray, ells: np.ndarray) -> np.ndarray:
