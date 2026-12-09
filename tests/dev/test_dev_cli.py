@@ -40,6 +40,36 @@ def test_notebook_commands_only_target_the_legacy_validation_notebook(
     assert dev_module.iter_notebooks() == [dev_module.ROOT / "checks" / "feranchuk_analysis.ipynb"]
 
 
+def test_target_maintainer_edits_bundled_catalog_only(dev_module, monkeypatch, tmp_path, capsys):
+    from pyrite import _catalog_layout
+    from pyrite.cli.commands import target
+    from tests.helpers.cli import invoke
+    from tests.helpers.user_catalog import copy_full_catalog
+
+    catalog = copy_full_catalog(tmp_path / "catalog")
+    target_file = catalog / "targets" / "maintainer-probe.toml"
+    target_file.parent.mkdir(exist_ok=True)
+    target_file.write_text('kind = "slab"\nmaterial = "hopg"\nthickness_ang = 290.0\n')
+    user_catalog = tmp_path / "user"
+    monkeypatch.setattr(_catalog_layout, "bundled_catalog", lambda: catalog)
+    monkeypatch.setenv("PYRITE_CATALOG", str(catalog))
+    monkeypatch.setenv("PYRITE_USER_CATALOG", str(user_catalog))
+    args = ["set", "maintainer-probe", "--thickness-ang", "10_000"]
+
+    refused = invoke(target.command, args)
+    assert refused.exit_code == 1
+    assert "maintainers: 'pyrite-dev target'" in refused.stderr
+    assert tomllib.loads(target_file.read_text())["thickness_ang"] == 290.0
+
+    dev_module.main(["target", *args, "--dry-run"])
+    assert "+thickness_ang = 10000.0" in capsys.readouterr().out
+    assert tomllib.loads(target_file.read_text())["thickness_ang"] == 290.0
+
+    dev_module.main(["target", *args])
+    assert tomllib.loads(target_file.read_text())["thickness_ang"] == 10_000
+    assert not user_catalog.exists()
+
+
 def test_nbqa_passes_ruff_subcommand_as_one_shell_command(dev_module, monkeypatch) -> None:
     calls = []
     monkeypatch.setattr(dev_module, "run", lambda *args: calls.append(args))

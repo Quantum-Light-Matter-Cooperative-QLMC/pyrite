@@ -26,7 +26,7 @@ Commands:
   detach    Remove MATERIAL's target from PROFILE, restoring profile/material...
   list      List target presets with source and referencing profile materials.
   rename    Rename a target, updating profile references; identity is unaffected.
-  set       Update a user target; profiles using it resolve the new physical values.
+  set       Update a target preset and affect every profile that uses it.
   show      Show one target definition and the profile materials that use it.
   validate  Validate a target through the selected catalog without writing.
 ```
@@ -128,7 +128,7 @@ Options:
 ```text
 Usage: pyrite target set [OPTIONS] NAME
 
-  Update a user target; profiles using it resolve the new physical values.
+  Update a target preset and affect every profile that uses it.
 
 Options:
   --description TEXT          Optional display description.

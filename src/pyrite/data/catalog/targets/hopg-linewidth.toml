@@ -1,0 +1,6 @@
+kind = "slab"
+material = "hopg"
+thickness_ang = 10000.0
+tilt_deg = 45.0
+tilt_azim_deg = 180.0
+mosaic = true

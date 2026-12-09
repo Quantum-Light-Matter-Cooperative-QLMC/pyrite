@@ -1,0 +1,17 @@
+materials = ["hopg"]
+beam = "trajectory_demo"
+detector = "reference"
+thickness_ang = {values = [50000.0]}
+energy_keV = {values = [500.0]}
+tilt_deg = {values = [45.0]}
+tilt_azim_deg = {values = [180.0]}
+cxr_histories = {values = [2048]}
+brem_histories = {values = [64]}
+inelastic_model = "continuous"
+straggling = false
+mosaic_route = "mc-sampled"
+mosaic_nodes = 256
+n_families = 1
+E_grid_cxr = {arange = {start = 1900.0, stop = 2550.5, step = 0.5}}
+targets = {hopg = "hopg-linewidth"}
+mosaic_grade = "HAPG"

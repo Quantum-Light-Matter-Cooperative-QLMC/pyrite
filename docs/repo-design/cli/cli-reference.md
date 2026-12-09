@@ -43,6 +43,7 @@ Artifact mutation and verification use `pyrite-dev energy-grid`.
 (`catalog.user`, the platform config directory by default) and treats the
 bundled demo profiles as read-only; `pyrite-dev profile` is the same tree
 for maintainers editing the shipped demos.
+Use `pyrite-dev target` to maintain bundled target presets.
 
 Automation contract: usage errors exit 2; runtime failures exit 1;
 interrupted viewers exit 130; resumable compute exits 75. Diagnostics,

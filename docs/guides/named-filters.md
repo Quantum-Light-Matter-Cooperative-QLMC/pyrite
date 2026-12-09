@@ -76,6 +76,11 @@ restores the profile geometry. In Python, `pyrite.geometry.load_target("thin-si"
 returns a `Slab` or `Stack`. See the
 [schema](../repo-design/materials-catalog-schema.md#named-targets).
 
+Use `pyrite target set NAME --thickness-ang 10000` to edit your own target.
+In a source checkout, use `pyrite-dev target set NAME --thickness-ang 10000`
+for a bundled target. Every profile attached to that target uses the new
+thickness.
+
 Use `--mosaic` or `--no-mosaic` with `pyrite target create` or
 `pyrite target set` to set `mosaic` in `[targets.NAME]`. When enabled, the
 target uses the entrance crystal's catalog mosaic spread if one is defined.

@@ -300,7 +300,7 @@ def create_command(name, source, layers, dry_run, **values):
 @_field_options
 @click.option("--dry-run", is_flag=True, help="Print proposed TOML diff; write nothing.")
 def set_command(name, layers, dry_run, **values):
-    """Update a user target; profiles using it resolve the new physical values."""
+    """Update a target preset and affect every profile that uses it."""
     if not layers and all(value is None for value in values.values()):
         raise click.UsageError("pass at least one field option")
 

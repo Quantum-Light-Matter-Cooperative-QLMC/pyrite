@@ -724,6 +724,11 @@ def cmd_detector(args: argparse.Namespace) -> None:
     _cmd_bundled_object(args, "detector")
 
 
+def cmd_target(args: argparse.Namespace) -> None:
+    """Maintain bundled example targets without the user layer."""
+    _cmd_bundled_object(args, "target")
+
+
 def cmd_material(args: argparse.Namespace) -> None:
     """Explicit maintainer authoring against the checkout's bundled catalog."""
     from pyrite._catalog_layout import bundled_catalog, bundled_profile_writes
@@ -964,7 +969,12 @@ def build_parser(prog_name: str = "pyrite-dev") -> argparse.ArgumentParser:
     )
     energy_grid.add_argument("command_args", nargs=argparse.REMAINDER)
     energy_grid.set_defaults(func=cmd_energy_grid)
-    for kind, handler in (("profile", cmd_profile), ("beam", cmd_beam), ("detector", cmd_detector)):
+    for kind, handler in (
+        ("profile", cmd_profile),
+        ("beam", cmd_beam),
+        ("detector", cmd_detector),
+        ("target", cmd_target),
+    ):
         objects = sub.add_parser(
             kind,
             add_help=False,
@@ -1033,6 +1043,7 @@ def main(argv: list[str] | None = None, *, prog_name: str = "pyrite-dev") -> Non
         "profile",
         "beam",
         "detector",
+        "target",
         "material",
     }:
         command = raw_args[0]
@@ -1043,6 +1054,7 @@ def main(argv: list[str] | None = None, *, prog_name: str = "pyrite-dev") -> Non
             "profile": cmd_profile,
             "beam": cmd_beam,
             "detector": cmd_detector,
+            "target": cmd_target,
             "material": cmd_material,
         }[command]
         func(argparse.Namespace(command=command, command_args=raw_args[1:]))
