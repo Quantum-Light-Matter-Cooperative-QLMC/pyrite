@@ -12,11 +12,12 @@ from types import ModuleType
 from typing import TYPE_CHECKING
 
 if TYPE_CHECKING:
+    from . import materials as materials
     from . import observations as observations
     from . import quantum as quantum
     from . import radiation as radiation
 
-__all__ = ["radiation", "observations", "quantum"]
+__all__ = ["radiation", "observations", "quantum", "materials"]
 
 
 def __getattr__(name: str) -> ModuleType:

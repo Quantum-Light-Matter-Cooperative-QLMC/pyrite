@@ -13,7 +13,7 @@ import pytest
 from pyrite.devtools import api_packages
 
 ROOT = Path(__file__).resolve().parents[2]
-FACADES = ("radiation", "observations", "quantum")
+FACADES = ("radiation", "observations", "quantum", "materials")
 
 
 def _inventory():
@@ -55,12 +55,17 @@ warnings.simplefilter("error")
 import pyrite
 before = set(sys.modules)
 import pyrite.experimental
-from pyrite.experimental import radiation, observations, quantum
-assert set(pyrite.experimental.__all__) == {"radiation", "observations", "quantum"}
+from pyrite.experimental import radiation, observations, quantum, materials
+assert set(pyrite.experimental.__all__) == {"radiation", "observations", "quantum", "materials"}
 new = set(sys.modules) - before
 for package in blocked:
     assert not any(name.split(".")[0] == package for name in new), package
-for module in ("pyrite.directional", "pyrite.photon_events", "pyrite.montecarlo.channeling.axial_mcwf"):
+for module in (
+    "pyrite.directional",
+    "pyrite.photon_events",
+    "pyrite.montecarlo.channeling.axial_mcwf",
+    "pyrite.materials.strain",
+):
     assert module not in new, module
 """
     run = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, check=False)
