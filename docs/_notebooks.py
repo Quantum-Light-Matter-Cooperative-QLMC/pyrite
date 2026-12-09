@@ -298,11 +298,85 @@ def output_contains_figure(notebook):
     return False
 
 
-def suppress_model_warnings(notebook):
-    """Omit known model-warning tracebacks and matplotlib font-fallback noise.
+# Marimo can capture an empty anywidget even in import-only setup cells.
+# MyST-NB has no widget runtime; neither wrapper has static content.
+_SPINNER_HTML = re.compile(
+    r"\s*<div\b[^<>]*>\s*<marimo-ui-element\b[^<>]*>\s*"
+    r"<marimo-anywidget\b[^<>]*>\s*</marimo-anywidget>\s*"
+    r"</marimo-ui-element>\s*</div>\s*"
+)
+_LEGACY_SPINNER_HTML = re.compile(
+    r"\s*<div\b[^<>]*>\s*<marimo-mime-renderer\b[^<>]*"
+    r"data-data='(?P<payload>[^']*)'[^<>]*>\s*"
+    r"</marimo-mime-renderer>\s*</div>\s*"
+)
+_BARE_ANYWIDGET = re.compile(r"\s*<marimo-anywidget\b[^<>]*>\s*</marimo-anywidget>\s*")
+_GRID_NUMBER = r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?"
+_GRID_CEILING_WARNING = re.compile(
+    r"^[^\n]*:\d+: CxrGridTruncationWarning: (?P<case>[^\n]+?): "
+    r"grid-ceiling tail bound: the line axis reaches the line-axis ceiling "
+    rf"(?P<ceiling>{_GRID_NUMBER}) eV; line tails above it hold at most "
+    rf"(?P<bound>{_GRID_NUMBER}) of the line yield "
+    r"\(an upper bound, not a measured loss\), above the "
+    rf"(?P<budget>{_GRID_NUMBER}) budget\. "
+    r"The automatic ceiling loses the same tails; this is a grid diagnostic, "
+    r"not a sampling failure\.[ \t]*(?:\n[ \t]+[^\n]*check_cxr_truncation\([^\n]*\))?\n?",
+    re.MULTILINE,
+)
 
-    ``findfont`` lines come from the capture host lacking STIX/Computer Modern
-    fonts; they say nothing about the tutorial.
+
+def _spinner_only_output(cell, output):
+    """Discard inert setup widgets, not figures or other rich outputs."""
+    from html import unescape
+
+    source = "".join(cell.get("source", ""))
+    if "mo.status.spinner(" not in source and "import marimo as mo" not in source:
+        return False
+    if output.get("output_type") not in {"display_data", "execute_result"}:
+        return False
+    data = output.get("data", {})
+    if set(data) != {"text/html"}:
+        return False
+    markup = "".join(data["text/html"])
+    if _SPINNER_HTML.fullmatch(markup):
+        return True
+    # Older ipynb captures encode an escaped widget inside a MIME renderer.
+    # Decode only this exact wrapper, then require an empty anywidget payload.
+    match = _LEGACY_SPINNER_HTML.fullmatch(markup)
+    if match is None:
+        return False
+    try:
+        payload = json.loads(unescape(match["payload"]))
+    except (ValueError, TypeError):
+        return False
+    return isinstance(payload, str) and bool(_BARE_ANYWIDGET.fullmatch(unescape(payload)))
+
+
+def _grid_warning_summary(matches):
+    largest = max(matches, key=lambda match: float(match["bound"]))
+    ratios = [
+        float(match["bound"]) / float(match["budget"])
+        for match in matches
+        if float(match["budget"]) > 0
+    ]
+    ratio = f" Largest bound/budget ratio: {max(ratios):.3g}×." if ratios else ""
+    return (
+        f"CxrGridTruncationWarning: {len(matches)} grid-ceiling diagnostic(s). "
+        f"Largest reported tail upper bound: {largest['bound']} of line yield "
+        f"(budget {largest['budget']}, ceiling {largest['ceiling']} eV; "
+        f"{largest['case']}).{ratio}\n"
+        "These are upper bounds, not measured losses or sampling failures. "
+        "The automatic ceiling omits the same tails. "
+        "Run the notebook for full case diagnostics.\n"
+    )
+
+
+def suppress_model_warnings(notebook):
+    """Clean the static presentation; retain scientific diagnostics in summary form.
+
+    Existing model/font filtering is unchanged. Only the recognized grid-ceiling
+    warning variant is compacted. Native session snapshots and live warnings
+    are never modified, and unrelated stderr and rich outputs are preserved.
     """
     pattern = re.compile(
         r"^[^\n]*:\d+: (?:LineOpticalDataWarning|CoherentSamplingWarning):"
@@ -314,12 +388,32 @@ def suppress_model_warnings(notebook):
         if cell["cell_type"] != "code":
             continue
         outputs = []
+        grid_warnings = []
+        summary_index = -1
         for output in cell.get("outputs", []):
+            if _spinner_only_output(cell, output):
+                continue
             if output.get("output_type") == "stream" and output.get("name") == "stderr":
-                output["text"] = pattern.sub("", output["text"])
-                if not output["text"].strip():
+                text = pattern.sub("", "".join(output["text"]))
+                matches = list(_GRID_CEILING_WARNING.finditer(text))
+                if matches:
+                    if summary_index < 0:
+                        summary_index = len(outputs)
+                    grid_warnings.extend(matches)
+                    text = _GRID_CEILING_WARNING.sub("", text)
+                output["text"] = text
+                if not text.strip():
                     continue
             outputs.append(output)
+        if grid_warnings:
+            import nbformat
+
+            outputs.insert(
+                summary_index,
+                nbformat.v4.new_output(
+                    "stream", name="stderr", text=_grid_warning_summary(grid_warnings)
+                ),
+            )
         cell["outputs"] = outputs
 
 
@@ -886,9 +980,15 @@ def session_source_read(app, docname, text):
     elif page.suffix == ".md":
         text[0] = rewrite_tutorial_links(text[0], page)
     elif page.suffix == ".ipynb":
-        # Rewrite only Markdown source, not captured code or scientific outputs.
+        # Clean old tutorial captures in memory, just like native session replay.
         notebook = json.loads(text[0])
         changed = False
+        if (
+            page.resolve().is_relative_to(NOTEBOOKS.resolve())
+            and "pyrite_docs" in notebook.get("metadata", {})
+        ):
+            suppress_model_warnings(notebook)
+            changed = True
         for cell in notebook["cells"]:
             if cell["cell_type"] != "markdown":
                 continue

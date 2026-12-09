@@ -11,6 +11,133 @@ import nbformat
 import pytest
 
 
+def _grid_diagnostic(case, bound, budget="0.0001"):
+    return (
+        f"/tmp/pyrite/case_driver.py:985: CxrGridTruncationWarning: {case}: "
+        "grid-ceiling tail bound: the line axis reaches the line-axis ceiling "
+        f"3700 eV; line tails above it hold at most {bound} of the line yield "
+        f"(an upper bound, not a measured loss), above the {budget} budget. "
+        "The automatic ceiling loses the same tails; this is a grid diagnostic, "
+        "not a sampling failure.\n"
+        "  None if truncation_audit is None else check_cxr_truncation(case, truncation_audit)\n"
+    )
+
+
+def test_static_outputs_remove_only_inert_spinner_and_compact_grid_warnings(
+    session_module,
+):
+    module = session_module
+    widget = (
+        "<div style='display: flex;gap: 0.5rem'>"
+        "<marimo-ui-element object-id='Hbol-0'>"
+        "<marimo-anywidget data-model-id='model'></marimo-anywidget>"
+        "</marimo-ui-element></div>"
+    )
+    display = nbformat.v4.new_output
+    first = _grid_diagnostic("first case", "0.000294")
+    second = _grid_diagnostic("second case", "0.00028")
+    unknown = "other.py:12: CxrGridTruncationWarning: unrelated warning variant\n"
+    other = "other.py:13: UserWarning: retain me\n"
+    nb = nbformat.v4.new_notebook(
+        cells=[
+            nbformat.v4.new_code_cell(
+                'with mo.status.spinner(title="Setup"):\n    fetch_tables()',
+                outputs=[display("display_data", data={"text/html": widget})],
+            ),
+            nbformat.v4.new_code_cell(
+                "run_cases()",
+                outputs=[
+                    display("stream", name="stderr", text=first + other),
+                    display("stream", name="stderr", text=second + unknown),
+                    display("stream", name="stdout", text="results\n"),
+                    display("display_data", data={"image/png": "iVBORw0KGgo="}),
+                    display("display_data", data={"text/html": widget}),
+                ],
+            ),
+            nbformat.v4.new_code_cell(
+                'with mo.status.spinner(title="Plot"):\n    plot()',
+                outputs=[display("display_data", data={"text/html": widget + "<svg></svg>"})],
+            ),
+        ]
+    )
+    module.suppress_model_warnings(nb)
+    assert not nb.cells[0].outputs
+    outputs = nb.cells[1].outputs
+    assert len(outputs) == 6
+    summary = outputs[0].text
+    assert "2 grid-ceiling diagnostic(s)" in summary
+    assert "0.000294" in summary and "0.0001" in summary
+    assert "first case" in summary and "2.94×" in summary
+    assert "not measured losses or sampling failures" in summary
+    assert outputs[1].text == other and outputs[2].text == unknown
+    assert outputs[3].text == "results\n"
+    assert "image/png" in outputs[4].data
+    assert outputs[5].data["text/html"] == widget
+    assert "<svg>" in nb.cells[2].outputs[0].data["text/html"]
+    original = nbformat.writes(nb)
+    module.suppress_model_warnings(nb)
+    assert nbformat.writes(nb) == original  # Replaying a legacy capture is idempotent.
+
+
+def test_static_setup_widgets_without_spinner_and_legacy_mime_wrapper(session_module):
+    from html import escape
+
+    module = session_module
+    widget = "<marimo-anywidget data-model-id='model'></marimo-anywidget>"
+    native = f"<div><marimo-ui-element>{widget}</marimo-ui-element></div>"
+
+    def legacy(content):
+        payload = escape(json.dumps(escape(content)), quote=True)
+        return (
+            "<div><marimo-mime-renderer data-mime='&quot;text/markdown&quot;' "
+            f"data-data='{payload}'></marimo-mime-renderer></div>"
+        )
+
+    setup = "import marimo as mo\nimport numpy as np"
+    display = nbformat.v4.new_output
+    for markup in (native, legacy(widget)):
+        cell = nbformat.v4.new_code_cell(
+            setup,
+            outputs=[
+                display("display_data", data={"text/html": markup}),
+                display("display_data", data={"text/html": markup + "<p>Keep me</p>"}),
+                display("display_data", data={"text/html": markup, "text/plain": "Keep me"}),
+                display("display_data", data={"text/html": legacy("<p>Keep me</p>")}),
+                display("stream", name="stdout", text="Keep me\n"),
+            ],
+        )
+        nb = nbformat.v4.new_notebook(cells=[cell])
+        expected = list(cell.outputs[1:])
+        module.suppress_model_warnings(nb)
+        assert nb.cells[0].outputs == expected
+
+
+def test_legacy_tutorial_output_cleanup_is_render_only(session_module):
+    module = session_module
+    page = module.NOTEBOOKS / "fundamentals/first.ipynb"
+    nb = nbformat.v4.new_notebook(
+        metadata={"pyrite_docs": {}},
+        cells=[
+            nbformat.v4.new_code_cell(
+                "run()",
+                outputs=[
+                    nbformat.v4.new_output(
+                        "stream", name="stderr", text=_grid_diagnostic("case", "0.001")
+                    )
+                ],
+            )
+        ],
+    )
+    nbformat.write(nb, page)
+    raw = page.read_text()
+    text = [raw]
+    app = SimpleNamespace(env=SimpleNamespace(doc2path=lambda _: str(page)))
+    module.session_source_read(app, "notebooks/fundamentals/first", text)
+    rendered = nbformat.reads(text[0], as_version=4)
+    assert "1 grid-ceiling diagnostic(s)" in rendered.cells[0].outputs[0].text
+    assert page.read_text() == raw
+
+
 @pytest.fixture
 def session_module(tmp_path, monkeypatch):
     path = Path(__file__).parents[2] / "docs/_notebooks.py"

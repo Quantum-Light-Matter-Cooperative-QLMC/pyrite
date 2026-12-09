@@ -15,7 +15,7 @@ __generated_with = "0.25.2"
 app = marimo.App(width="medium")
 
 
-@app.cell(hide_code=False)
+@app.cell
 def _():
     import os
 
@@ -141,10 +141,10 @@ def _(np, ureg):
     )
     numerics = Numerics(
         seed=23,
-        sampling=FixedSampling(cxr_histories=2048, brem_histories=512),
+        sampling=FixedSampling(cxr_histories=65_535, brem_histories=512),
         cxr_reflections=CxrReflections(n_families=6),
     )
-    return acquisition, numerics, observation
+    return numerics, observation
 
 
 @app.cell
@@ -160,9 +160,10 @@ def _(numerics, observation, scenes, simulate, tables_ready):
 @app.cell(hide_code=True)
 def _(mo):
     mo.md(r"""
-    ## Inspect each stage on its own energy axis
+    ## Compare photons at the sensor with measured counts
 
-    The open result supplies source density before any downstream filter.
+    The left panel shows true-energy photons reaching the sensor; the right
+    panel shows the expected measured-energy counts after the Timepix response.
     `spatial.spectra(measured=False)` includes geometric acceptance and filter
     attenuation, but no sensor response. Multiplying once by the physical
     electron rate gives transmitted photons/(s eV).
@@ -172,15 +173,33 @@ def _(mo):
     PXR and CBS interfere, so their combined `cxr` component is the signal.
     Bremsstrahlung and characteristic radiation form the modeled background.
     Each source component retains its own true-energy grid; measured spectra
-    share the acquisition reporting bins. Carbon characteristic emission is
-    soft and largely rejected by this response.
+    share the acquisition reporting bins. Each component and filter condition
+    has its own color, with dashed open and solid filtered curves as a second
+    visual cue. Coincident curves are expected where the filter is transparent.
+    Carbon characteristic emission is soft and largely rejected by this response.
     """)
     return
 
 
 @app.cell
-def _(beam, results, ureg):
+def _(beam, np, results, ureg):
     components = {"cxr": "PXR + CBS", "brem": "Bremsstrahlung", "characteristic": "Characteristic"}
+    # A downstream filter must not change the source or its native energy grid.
+    # Both simulations use the same seed; compare pre-filter tile spectra before
+    # interpreting their differences as attenuation.
+    for _component in components:
+        _open = getattr(results["Open"].spatial, _component)
+        _filtered = getattr(results["Si filter"].spatial, _component)
+        np.testing.assert_array_equal(
+            _open.energy_eV, _filtered.energy_eV, err_msg=f"{_component}: source grid changed"
+        )
+        np.testing.assert_allclose(
+            _open.intrinsic_by_tile,
+            _filtered.intrinsic_by_tile,
+            rtol=1e-6,
+            atol=0,
+            err_msg=f"{_component}: downstream filter changed intrinsic source",
+        )
     electron_rate = (beam.bunch_charge_pc * ureg.pC / ureg.elementary_charge).to(
         ""
     ).magnitude * beam.rep_rate_hz
@@ -223,49 +242,57 @@ def _(band_start):
 
 
 @app.cell
-def _(components, counts, line_band, measured_edges, np, plt, results, transmitted):
-    figure, _axes = plt.subplots(1, 3, figsize=(13, 4), layout="constrained")
-    _source = results["Open"]
-    _native = {
-        "cxr": _source.cxr.incoherent,
-        "brem": _source.brem,
-        "characteristic": _source.characteristic,
+def _(components, counts, line_band, measured_edges, np, plt, transmitted):
+    from matplotlib.lines import Line2D as _Line2D
+
+    figure, _axes = plt.subplots(1, 2, figsize=(10, 4.6), layout="constrained")
+    # Different colors are essential for the densely sampled CXR lines: a
+    # dash pattern alone cannot distinguish two nearly coincident spectra.
+    _colors = {
+        "cxr": {"Open": "#0072B2", "Si filter": "#A23B72"},
+        "brem": {"Open": "#D55E00", "Si filter": "#E69F00"},
+        "characteristic": {"Open": "#009E73", "Si filter": "#666666"},
     }
-    for _color, (_component, _label) in zip(("C0", "C1", "C2"), components.items(), strict=True):
-        _spectrum = _native[_component]
-        _axes[0].plot(
-            _spectrum.photon_energy_eV / 1000, _spectrum.density, color=_color, label=_label
-        )
-        for _name, _style in (("Open", "--"), ("Si filter", "-")):
+    # Draw solid filtered curves first so open dashes remain visible on overlap.
+    for _component in components:
+        for _name, _style, _width, _zorder in (
+            ("Si filter", "-", 1.2, 2),
+            ("Open", "--", 0.9, 3),
+        ):
             _energy, _flux = transmitted[_name, _component]
-            _axes[1].plot(_energy / 1000, _flux, color=_color, ls=_style)
-            _axes[2].stairs(
+            _color = _colors[_component][_name]
+            _axes[0].plot(
+                _energy / 1000, _flux, color=_color, ls=_style, lw=_width, zorder=_zorder
+            )
+            _axes[1].stairs(
                 counts[_name, _component] / np.diff(measured_edges),
                 measured_edges / 1000,
                 color=_color,
                 ls=_style,
+                lw=_width,
+                zorder=_zorder,
             )
     for _ax, _title, _ylabel in zip(
         _axes,
-        (
-            "Emitted source",
-            "At the sensor",
-            "Timepix response",
-        ),
-        ("Photons / (electron · eV · sr)", "Photons / (s · eV)", "Expected counts / eV in 1 s"),
+        ("At the sensor", "Timepix response"),
+        ("Photons / (s · eV)", "Expected counts / eV in 1 s"),
         strict=True,
     ):
         _ax.set(xlabel="Energy (keV)", ylabel=_ylabel, title=_title, xlim=(0.3, 6), yscale="log")
         _ax.grid(alpha=0.25)
-    _axes[0].set_ylim(1e-14, 1e-7)
-    _axes[1].set_ylim(1e-7, 10)
-    _axes[2].set_ylim(1e-9, 0.1)
+    _axes[0].set_ylim(1e-7, 10)
+    _axes[1].set_ylim(1e-9, 0.1)
     for _ax in _axes:
         _ax.axvspan(line_band[0] / 1000, line_band[1] / 1000, color="grey", alpha=0.1)
-    _axes[1].plot([], [], "k--", label="Open")
-    _axes[1].plot([], [], "k-", label="Si filter")
-    _axes[1].legend(fontsize=8)
-    _axes[0].legend(fontsize=8)
+    # Explicit labels for every curve; no need to decode two separate legends.
+    _handles = [
+        _Line2D(
+            [], [], color=_colors[_component][_name], ls=_style, label=f"{_label} · {_name}"
+        )
+        for _component, _label in components.items()
+        for _name, _style in (("Open", "--"), ("Si filter", "-"))
+    ]
+    figure.legend(handles=_handles, loc="outside upper center", ncols=3, fontsize=8)
     figure  # noqa: B018 - marimo captures the final expression
     return
 
