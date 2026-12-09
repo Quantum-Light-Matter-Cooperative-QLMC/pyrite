@@ -157,7 +157,7 @@ At each node the angular density is the tabulated DCS normalized on its native g
 
 Energies outside a table are refused, never extrapolated. A layer whose tables are not installed fails with the command that installs them.
 
-**Stated tolerance.** Sampled first and second transport moments, $\langle 1 - P_\ell(\cos\theta)\rangle$, reproduce ELSEPA's own $\sigma_\ell/\sigma$ within 0.9 % across every released table and energy. Above about 10 MeV the forward peak outruns ELSEPA's native angular grid, so the trapezoid integral of the DCS exceeds ELSEPA's total by up to 1.4 %. The flight rate uses ELSEPA's total directly, so only the angular shape carries this error.
+**Stated tolerance.** Sampled first and second transport moments, $\langle 1 - P_\ell(\cos\theta)\rangle$, reproduce ELSEPA's own $\sigma_\ell/\sigma$ within 0.9 % across every released table and energy. Above about 10 MeV the forward peak outruns ELSEPA's native angular grid, so the trapezoid integral of the DCS exceeds ELSEPA's total by up to 1.4 %. The flight rate uses ELSEPA's total directly, so only the angular shape carries this error. Separately, the total itself, and so the flight rate, has a method step: free-atom rows switch from the partial-wave sum to ELSEPA's high-energy factorization above $20.1\,\mathrm{keV}\times Z$, which steps the total cross section by up to +0.48 % (W at 1.49 MeV; Si +0.16 % at 281 keV in compounds, since a Si crystal uses muffin-tin rows there) and $\sigma_1$ by up to 0.10 %. The step is kept, not blended, and energy interpolation spreads it over one grid interval (#1908).
 
 ### Installing the Mott tables
 

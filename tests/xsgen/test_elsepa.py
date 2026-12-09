@@ -12,7 +12,8 @@ from pyrite.xsgen.elsepa import (
     parse_dcs,
     table_arrays,
 )
-from pyrite.xsgen.elsepa.parse import check_transport_scaling
+from pyrite.xsgen.elsepa.parse import _FACTORIZATION_EV_PER_Z, check_transport_scaling
+from pyrite.xsgen.sources import vendored_root
 from pyrite.xsgen.toolchain import Toolchain
 
 #: ELSEPA's published test-run output, kept as a test fixture (ADR-0014).
@@ -174,6 +175,20 @@ def test_transport_scaling_guard_rejects_a_transport_cross_section_that_stops_fa
 def test_transport_scaling_guard_ignores_panels_outside_the_factorized_range():
     energy = np.asarray([1.0e3, 1.0e4, 1.0e5, 1.0e6, 2.0e8, 3.0e8])
     check_transport_scaling(energy, np.full(energy.size, 1.0e-20), z=74)
+
+
+def test_factorization_onset_matches_the_vendored_elsepa_switch():
+    """The documented free-atom method switch (#1908) is the vendor's own threshold."""
+    source = vendored_root("elsepa") / "elsepa2020.f"
+    if not source.is_file():
+        pytest.skip("vendored ELSEPA source not present")
+    switch = "IF(NELEC.EQ.IZ.AND.MABS.EQ.0.AND.EV.GT.20.1D3*IZ)THEN"
+    assert switch in "".join(source.read_text().split())
+    assert _FACTORIZATION_EV_PER_Z == 20.1e3
+    # The switch only fires for a neutral free atom with IHEF > 0 and MABS = 0.
+    deck = ElsepaDeck(z=74, energies_ev=(2.0e6,))
+    assert deck.high_energy_factorization > 0
+    assert deck.absorption_model == 0
 
 
 def test_generate_runs_each_energy_in_its_own_process(monkeypatch, tmp_path):
