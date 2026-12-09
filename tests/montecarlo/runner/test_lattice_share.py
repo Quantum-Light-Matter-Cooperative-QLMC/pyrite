@@ -162,3 +162,44 @@ def test_eedl_record_without_a_composition_says_why():
     assert ls.lattice_share_record(case, 1)["layers"] == [
         dict(layer=None, corrected=False, reason="no composition")
     ]
+
+
+@pytest.mark.parametrize("model", ["bremslib", "eedl"])
+def test_lattice_share_rebuilds_selected_shells_once(monkeypatch, model):
+    from pyrite.montecarlo.runner import reflection_cutoff
+
+    selected = [(1, 1, 1), (-1, -1, -1)]
+    calls = []
+
+    def shells(*args):
+        calls.append(args)
+        yield 3.0, selected
+
+    def corrected(radiator, hkls, *_args):
+        assert hkls == selected
+        return result, 1
+
+    monkeypatch.setattr(reflection_cutoff, "iter_reflection_shells", shells)
+    monkeypatch.setattr(ls, "_CACHE", {})
+    result = object()
+    case = dict(SI, hkl_list=None, reflection_selection=dict(shell_width_invang=1.0))
+    record = dict(radiators=[dict(layer=None, cutoff_invang=3.0, reflections=len(selected))])
+    case = ls.continuum_case(case, record)
+    composition = [("Si", 0.05)]
+    if model == "eedl":
+        monkeypatch.setattr(ls, "_isotropic_shares", corrected)
+        actual, correction = ls.layer_isotropic_share(case, None, composition)
+    else:
+        from types import SimpleNamespace
+
+        def corrected_tables(*args):
+            table, shells = corrected(*args)
+            return table, [], shells
+
+        monkeypatch.setattr(ls, "_corrected_tables", corrected_tables)
+        tables = {"Si": SimpleNamespace(key="base", digest="fixture")}
+        actual, correction = ls.layer_emission_tables(case, None, composition, tables)
+
+    assert actual is result
+    assert correction["reflections"] == len(selected)
+    assert calls == [("silicon", 0.46, 3.0, 1.0)]

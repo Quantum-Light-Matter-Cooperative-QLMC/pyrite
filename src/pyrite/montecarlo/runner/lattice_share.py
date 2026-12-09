@@ -176,10 +176,17 @@ def _uncorrected_reason(case: Mapping[str, Any], layer: int | None) -> str | Non
 
 def skip_reason(case: Mapping[str, Any], layer: int | None) -> str | None:
     """Why ``layer``'s continuum stays uncorrected, or ``None`` when it is corrected."""
-    reason = _uncorrected_reason(case, layer)
-    if reason is None and not scored_reflections(case, layer):
-        return "no scored reflections"
+    reason, _ = _correction_reflections(case, layer)
     return reason
+
+
+def _correction_reflections(case: Mapping[str, Any], layer: int | None) -> tuple[str | None, list]:
+    """Resolve the scored set once for both correction admission and table preparation."""
+    reason = _uncorrected_reason(case, layer)
+    if reason is not None:
+        return reason, []
+    hkls = scored_reflections(case, layer)
+    return (None if hkls else "no scored reflections"), hkls
 
 
 def lattice_share_applies(case: Mapping[str, Any]) -> bool:
@@ -283,7 +290,7 @@ def layer_isotropic_share(case, layer, composition):
 
     Validation: brem-lattice-share-isotropic
     """
-    reason = skip_reason(case, layer)
+    reason, hkls = _correction_reflections(case, layer)
     if reason is None and case.get("cxr_fiber") is not None:
         raise ValueError("full-fiber CXR requires the BremsLib continuum (#1483)")
     if reason is None and composition is None:
@@ -291,7 +298,6 @@ def layer_isotropic_share(case, layer, composition):
     if reason is not None:
         return None, dict(layer=layer, corrected=False, reason=reason)
     radiator = _radiator(case, layer)
-    hkls = scored_reflections(case, layer)
     composition = [(str(el), float(n)) for el, n in composition]
     floor = _line_cutoff_keV(case)
     key = (
@@ -333,7 +339,7 @@ def layer_emission_tables(case, layer, composition, tables):
 
     Validation: brem-lattice-coherent-fraction
     """
-    reason = skip_reason(case, layer)
+    reason, hkls = _correction_reflections(case, layer)
     if reason is None and case.get("cxr_fiber") is not None:
         from .fiber_emission import fiber_emission_tables
 
@@ -341,7 +347,6 @@ def layer_emission_tables(case, layer, composition, tables):
     if reason is not None or tables is None:
         return tables, dict(layer=layer, corrected=False, reason=reason or "no tables")
     radiator = _radiator(case, layer)
-    hkls = scored_reflections(case, layer)
     composition = [(str(el), float(n)) for el, n in composition]
     floor = _line_cutoff_keV(case)
     key = (
