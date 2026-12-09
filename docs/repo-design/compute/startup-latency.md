@@ -416,17 +416,21 @@ export PYRITE_BREM_ROCM_AOT="$PWD/scratch/bremslib-gfx1151"
 ```
 
 The build works with GPU access disabled. It compiles the production source
-with the reciprocal define, C++17, and CuPy's ROCm flush-to-zero flag, and
-writes the complete HIPRTC code object. The manifest records the compiler
-and runtime versions, target, source and binary digests, flags, and exports.
-Two independent builds produced byte-identical artifacts. The installed
-ELF and manifest total 34,423 bytes, or 12,390 bytes with each file compressed
-using gzip at level 9.
+with the reciprocal define, C++17, and CuPy's ROCm flush-to-zero flag. The
+artifact root contains the general escape code object. The `single/`
+subdirectory contains the single-layer variant (#1892). Each manifest
+records the compiler and runtime versions, target, source and binary
+digests, flags, and exports.
 
-On a compatible device, the scorer loads the reciprocal FP64 spectrum, band,
-and share-pair entry points from the artifact. Helper kernels and other
+On a compatible device, the scorer loads reciprocal FP64 spectrum and band
+entry points from the artifact for the selected escape geometry. The root
+artifact also covers the share-pair entry point. Helper kernels and other
 variants use the managed JIT cache. An absent, incompatible, or unloadable
 artifact also uses JIT. Start a new process to use a rebuilt artifact.
+
+The original general-only pilot produced byte-identical independent builds.
+Its installed ELF and manifest totaled 34,423 bytes, or 12,390 bytes when
+each file was compressed using gzip at level 9.
 
 SLURM job 17871 at `3803cac66f65` ran three fresh processes per arm on
 a Radeon 8060S. Each process transported the same 64 primaries through

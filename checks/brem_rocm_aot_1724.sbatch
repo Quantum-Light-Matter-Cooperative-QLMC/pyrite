@@ -107,9 +107,11 @@ fi
 "${runner[@]}" build "$out/rebuilt"
 cmp "$out/artifact/bremslib-fp64.hsaco" "$out/rebuilt/bremslib-fp64.hsaco"
 cmp "$out/artifact/manifest.json" "$out/rebuilt/manifest.json"
-mkdir "$out/incompatible"
-cp "$out/artifact/bremslib-fp64.hsaco" "$out/incompatible/"
-sed 's/"gfx1151[^"]*"/"gfx1100"/' "$out/artifact/manifest.json" > "$out/incompatible/manifest.json"
+cp -R "$out/artifact" "$out/incompatible"
+for folder in "" "/single"; do
+    sed 's/"gfx1151[^"]*"/"gfx1100"/' "$out/artifact$folder/manifest.json" \
+        > "$out/incompatible$folder/manifest.json"
+done
 
 sample() {
     local rep=$1 arm=$2 cache=$3 artifact=${4:-}

@@ -12,11 +12,12 @@ from pyrite.montecarlo.spectrum import _brem_rocm_aot as aot
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="Linux ROCm pilot")
+@pytest.mark.parametrize("escape", ["general", "single"])
 @pytest.mark.parametrize(
     "case",
     ["matched", "missing", "arch", "runtime", "source", "corrupt", "driver", "variant", "cuda"],
 )
-def test_production_kernel_admission(tmp_path, monkeypatch, case):
+def test_production_kernel_admission(tmp_path, monkeypatch, case, escape):
     class DriverError(RuntimeError):
         pass
 
@@ -49,7 +50,8 @@ def test_production_kernel_admission(tmp_path, monkeypatch, case):
         RawKernel = staticmethod(lambda *_args, **_kwargs: jit_kernel)
 
     binary = b"code object"
-    identity = aot.artifact_identity(fused._SOURCE, "gfx1151", 71400000, "14.2.0")
+    flags = aot.VARIANT_FLAGS + fused.ESCAPE_FLAGS[escape]
+    identity = aot.artifact_identity(fused._SOURCE, "gfx1151", 71400000, "14.2.0", flags)
     identity["binary_sha256"] = hashlib.sha256(binary).hexdigest()
     overrides = {
         "arch": {"arch": "gfx1100"},
@@ -57,10 +59,14 @@ def test_production_kernel_admission(tmp_path, monkeypatch, case):
         "source": {"source_sha256": "old"},
     }
     identity.update(overrides.get(case, {}))
+    artifacts = tmp_path / ("single" if escape == "single" else "")
+    artifacts.mkdir(exist_ok=True)
     if case != "missing":
-        (tmp_path / aot.MANIFEST_NAME).write_text(json.dumps(identity))
-        (tmp_path / aot.BINARY_NAME).write_bytes(b"corrupt" if case == "corrupt" else binary)
+        (artifacts / aot.MANIFEST_NAME).write_text(json.dumps(identity))
+        (artifacts / aot.BINARY_NAME).write_bytes(b"corrupt" if case == "corrupt" else binary)
     xp = FakeCupy()
-    kernel = fused._kernel(xp, "fp64_band", reciprocal=True, mixed_cells=case == "variant")
+    kernel = fused._kernel(
+        xp, "fp64_band", reciprocal=True, mixed_cells=case == "variant", escape=escape
+    )
     assert kernel is (aot_kernel if case == "matched" else jit_kernel)
     assert bool(calls) is (case in {"driver", "matched"})

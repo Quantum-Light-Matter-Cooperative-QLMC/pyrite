@@ -32,14 +32,18 @@ HERE = Path(__file__).parent
 REFERENCE = dict(row_tile=65536, threads=128, node_split=1, band_chunks=1, reciprocal=False)
 
 
-def prepare(args, *, revision=None, case=None):
+def prepare(args, *, revision=None, case=None, live_selection=False):
     from pyrite._backend import REAL, _to_cpu, xp
     from pyrite.campaign.profiles import case_content_key
     from pyrite.energy_grid.bandwidth_check import build_case
     from pyrite.montecarlo import runner
     from pyrite.montecarlo.runner.adaptive import band_weights
     from pyrite.montecarlo.runner.emission_adapters import EmissionBatch, select_emission
-    from pyrite.montecarlo.runner.lattice_share import continuum_case
+    from pyrite.montecarlo.runner.lattice_share import (
+        _SCORED_HKLS_CASE_KEY,
+        continuum_case,
+        scored_reflections,
+    )
     from pyrite.montecarlo.runner.reflection_cutoff import select_batch_reflections
     from pyrite.validation.check_records import current_revision
 
@@ -75,11 +79,19 @@ def prepare(args, *, revision=None, case=None):
         case.get("abs_layers"), transport.get("groove"), electron_limit=n_lines, table_cache={},
     )  # fmt: skip
     emission = select_emission(case)
-    record = None
+    pruned_case = record = None
     if case.get("reflection_selection") is not None:
-        _, record = select_batch_reflections(emission, batch, n_brem)
+        pruned_case, record = select_batch_reflections(emission, batch, n_brem)
     grid = np.asarray(_to_cpu(transport["E_brem"]))
-    batch = replace(batch, case=continuum_case(case, record), energy_eV=grid)
+    scoring_case = continuum_case(case, record, pruned_case=pruned_case if live_selection else None)
+    reused = scoring_case.get(_SCORED_HKLS_CASE_KEY, {})
+    if live_selection and record is not None:
+        cutoff_case = continuum_case(case, record)
+        for radiator in record["radiators"]:
+            layer = radiator["layer"]
+            if scored_reflections(scoring_case, layer) != scored_reflections(cutoff_case, layer):
+                raise RuntimeError(f"live and cutoff reflection selections differ for {layer}")
+    batch = replace(batch, case=scoring_case, energy_eV=grid)
     weights = band_weights(grid, grid[0], grid[-1])
     q = None
     if args.mode == "band":
@@ -99,6 +111,8 @@ def prepare(args, *, revision=None, case=None):
         "metadata": {
             "revision": revision or current_revision(),
             "case_key": case_content_key(case),
+            "reflection_layers_reused": list(reused),
+            "reflection_selection": None if record is None else record["radiators"],
             "settings": {k: v for k, v in vars(args).items() if k != "output"},
             "rows": int(segments["L_ang"].size),
             "primaries": n_brem,
