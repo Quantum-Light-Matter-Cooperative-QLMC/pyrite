@@ -153,8 +153,16 @@ def test_coherent_same_material_interface_is_invisible(sinc_cutoff):
     single = mc_cxr_spectrum(_segments(), _COARSE_GRID, layers=_single_layer(), **kwargs)
     divided = mc_cxr_spectrum(_segments(), _COARSE_GRID, layers=split, **kwargs)
     assert single.max() > 0.0
+    # The split phases use different absolute times and positions. Their
+    # float32 roundoff scales with |omega d| + |g.r|, even near a dark bin.
+    max_depth = interface + 0.5 * SEG_LENGTH_ANG
+    max_d = SEG_LENGTH_ANG / BETA + abs(N_Z) * max_depth
+    phase_scale = (_COARSE_GRID[-1] / HBARC_EV_ANG) * max_d + abs(G_Z) * max_depth
     np.testing.assert_allclose(
-        divided, single, rtol=scaled_rtol(1e-9, eps_multiple=3000.0), atol=0.0
+        divided,
+        single,
+        rtol=scaled_rtol(1e-9, eps_multiple=3000.0),
+        atol=scaled_rtol(0.0, eps_multiple=2.0 * phase_scale) * single.max(),
     )
 
 

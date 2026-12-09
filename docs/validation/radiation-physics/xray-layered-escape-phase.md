@@ -205,3 +205,15 @@ and formation phase in the per-reflection, streaming, and FP64 fused
 reducers, and the two attenuation endpoints in the streaming prologue.
 Its verdict was `rederived`. Atomic tabulations and the frozen coupling
 root were taken as model inputs.
+
+NVIDIA hardware checks used revision `d84045d22`. T400 job `22267` passed
+13 kernel checks, including the layered reduction against a NumPy
+reference and the existing grouped-device checks. RTX 5080 job `22268`
+passed the FP32 streaming and row-reduction comparisons to eager CuPy,
+the one-layer/slab comparison, the temporal/capture check, and both FP64
+batched/per-reflection comparisons. The same-material interface check
+needed an absolute error allowance near dark bins, based on float32
+roundoff of the absolute phases. RTX 5080 job `22269` verified both
+same-material checks with that allowance and compared the mixed C/Si
+spectrum directly with the CPU. Maximum peak-normalized error was
+$8.34\times10^{-6}$ at FP32 and $5.80\times10^{-16}$ at FP64.
