@@ -182,9 +182,13 @@ def test_factorization_onset_matches_the_vendored_elsepa_switch():
     source = vendored_root("elsepa") / "elsepa2020.f"
     if not source.is_file():
         pytest.skip("vendored ELSEPA source not present")
-    switch = "IF(NELEC.EQ.IZ.AND.MABS.EQ.0.AND.EV.GT.20.1D3*IZ) THEN"
-    assert switch in source.read_text()
+    switch = "IF(NELEC.EQ.IZ.AND.MABS.EQ.0.AND.EV.GT.20.1D3*IZ)THEN"
+    assert switch in "".join(source.read_text().split())
     assert _FACTORIZATION_EV_PER_Z == 20.1e3
+    # The switch only fires for a neutral free atom with IHEF > 0 and MABS = 0.
+    deck = ElsepaDeck(z=74, energies_ev=(2.0e6,))
+    assert deck.high_energy_factorization > 0
+    assert deck.absorption_model == 0
 
 
 def test_generate_runs_each_energy_in_its_own_process(monkeypatch, tmp_path):

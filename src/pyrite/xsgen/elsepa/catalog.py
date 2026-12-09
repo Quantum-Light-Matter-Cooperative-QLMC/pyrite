@@ -35,9 +35,14 @@ meet again near 2.7 MeV (W) and 0.58 MeV (Si). The first native node above
 the switch therefore stands off its log-log neighbours, so grid refinement
 does not shrink the interpolation error on that interval. The partial-wave
 sum is no remedy at high energy: for W it flags a convergence check at
-20 MeV (about 1 min per panel) and runs over 12 min per panel at 50-100 MeV. Within the factorized branch, total
-elastic cross sections also carry a narrow quadrature ripple (up to +0.14 %
-near W 5 MeV) with no counterpart in the first transport cross section.
+20 MeV (about 1 min per panel) and runs over 12 min per panel at 50-100 MeV.
+Within the factorized branch, total elastic cross sections also carry a
+narrow quadrature ripple (up to +0.14 % near W 5 MeV) with no counterpart in
+the first transport cross section.
+The step sits in free-atom rows only: an elementary solid takes muffin-tin
+rows up to :data:`MUFFIN_TIN_CEILING_EV`, so Si as a crystal shows none of
+the 281 keV step, while compounds and elementary solids above 1 MeV (W) do.
+The Born replacement above 100 MeV is a separate switch.
 
 Below :data:`ELASTIC_FLOOR_EV` the Dirac-Fock/muffin-tin treatment is not a
 supported physical model, so tables start there and the sampler refuses
