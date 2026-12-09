@@ -50,6 +50,10 @@ from .realspace import RealSpaceGrid
 
 #: Azimuthal nodes added above twice the largest occupied ``|l|``.
 _THETA_MARGIN = 16
+# Retained off-grid Fourier bases per projection (least recently used evicted);
+# the newest entry is always kept, so a basis larger than this costs no more
+# than the uncached transient it replaces.
+_BASIS_CACHE_BYTES = 256 * 2**20
 #: Smallest site rotation order for which ``l`` labels states.
 MIN_ELL_SITE_ORDER = 3
 #: Relative ``C_m`` residual (of the potential's full range) accepted as symmetric.
@@ -138,6 +142,7 @@ class CylindricalProjection:
     site_order: int | None = field(init=False, default=None)
     _rho: np.ndarray = field(init=False, repr=False)
     _rho_weight: np.ndarray = field(init=False, repr=False)
+    _basis_cache: dict = field(init=False, repr=False, compare=False, default_factory=dict)
 
     def __post_init__(self) -> None:
         if not 0.0 < self.radius_ang <= 0.5 * min(self.grid.extent_ang):
@@ -183,6 +188,28 @@ class CylindricalProjection:
         need = 2 * (int(np.ceil(k_max * self.radius_ang)) + self.max_ell) + _THETA_MARGIN
         return 1 << int(np.ceil(np.log2(need)))
 
+    def _basis(self, n_theta: int) -> tuple[np.ndarray, ...]:
+        """Ring points ``x, y`` and bases ``e^{i k_y y}``, ``e^{i k_x x}`` for ``n_theta``.
+
+        Phi-independent, so cached per ``n_theta`` (byte-bounded LRU).
+        """
+        cache = self._basis_cache
+        entry = cache.pop(n_theta, None)
+        if entry is None:
+            theta = 2.0 * np.pi * np.arange(n_theta) / n_theta
+            x = self.center_ang[0] + self._rho[:, None] * np.cos(theta)
+            y = self.center_ang[1] + self._rho[:, None] * np.sin(theta)
+            entry = (x, y, _fourier_basis(self.grid.ky, y), _fourier_basis(self.grid.kx, x))
+            for array in entry:
+                array.flags.writeable = False
+        cache[n_theta] = entry
+        while len(cache) > 1 and _nbytes(cache) > _BASIS_CACHE_BYTES:
+            del cache[next(iter(cache))]
+        return entry
+
+    def __getstate__(self) -> dict:
+        return {**self.__dict__, "_basis_cache": {}}
+
     def harmonics(self, phi: np.ndarray, tilt_inv_ang=(0.0, 0.0)) -> np.ndarray:
         """Return ``a_l(rho_j)`` for all ``n_theta`` harmonics, shape ``(n_radial, n_theta)``.
 
@@ -193,14 +220,10 @@ class CylindricalProjection:
         if phi.shape != self.grid.shape:
             raise ValueError(f"phi must have the grid shape {self.grid.shape}")
         n_theta = self._theta_nodes(tilt_inv_ang)
-        theta = 2.0 * np.pi * np.arange(n_theta) / n_theta
-        x = self.center_ang[0] + self._rho[:, None] * np.cos(theta)
-        y = self.center_ang[1] + self._rho[:, None] * np.sin(theta)
+        x, y, ey, ex = self._basis(n_theta)
         # Exact band-limited interpolation: phi(r) = (1/N) sum_k phi~_k e^{i k.r}.
         spectrum = np.fft.fft2(phi) / phi.size
-        ey = _fourier_basis(self.grid.ky, y)
         partial = np.einsum("ab,rtb->rta", spectrum, ey)
-        ex = _fourier_basis(self.grid.kx, x)
         values = np.einsum("rta,rta->rt", ex, partial)
         values *= np.exp(1j * (tilt_inv_ang[0] * x + tilt_inv_ang[1] * y))
         return np.fft.fft(values, axis=1) * (np.sqrt(2.0 * np.pi) / n_theta)
@@ -233,6 +256,10 @@ def _fourier_basis(k: np.ndarray, coordinate: np.ndarray) -> np.ndarray:
         nyquist = k.size // 2
         basis[..., nyquist] = np.cos(k[nyquist] * coordinate)
     return basis
+
+
+def _nbytes(cache: dict) -> int:
+    return sum(array.nbytes for entry in cache.values() for array in entry)
 
 
 def angular_momentum(populations: np.ndarray, ells: np.ndarray) -> np.ndarray:
