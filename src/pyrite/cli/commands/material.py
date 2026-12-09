@@ -111,39 +111,32 @@ def _payload(document, material, profile_name):
                 "density_g_cm3": _density(tuple(composition.items())),
             },
         }
-    ranges = _catalog_io.effective_ranges(document, material, profile_name)
-    return {
+    catalog = None
+    definition = None
+    if "schema_version" in document:
+        from ...materials.catalog import load_material_catalog
+        from .material_inventory import entries
+
+        path = _catalog_io.active_catalog_path()
+        catalog = load_material_catalog(path, profile=profile_name)
+        definition = next(row for row in entries(path) if row["name"] == material)
+    payload = {
         "material": material,
         "profile": profile_name,
-        "identity": _identity_payload(material),
-        "ranges": [
-            {
-                "name": label,
-                "catalog_key": _catalog_io.RANGES[label],
-                "values": values,
-                "source": "overridden" if overridden else "inherited",
-                "overridden": overridden,
-            }
-            for label, (values, overridden) in ranges.items()
-        ],
+        "identity": _identity_payload(material, catalog),
+        "ranges": _catalog_io.effective_range_rows(
+            document, material, profile_name, catalog=catalog
+        ),
     }
+    if definition is not None:
+        payload["definition"] = definition
+    return payload
 
 
 def _show(material, profile_name, json_output, *, schema="cxr.material.show"):
     try:
         _text, document = _catalog_io.catalog_text()
         payload = _payload(document, material, profile_name)
-        if "definition" not in payload and "schema_version" in document:
-            from ...materials.catalog import load_material_catalog
-            from .material_inventory import entries
-
-            payload["identity"] = _identity_payload(
-                material,
-                load_material_catalog(_catalog_io.active_catalog_path(), profile=profile_name),
-            )
-            payload["definition"] = next(
-                row for row in entries(_catalog_io.active_catalog_path()) if row["name"] == material
-            )
     except (OSError, ValueError, ParseError) as exc:
         if json_output:
             emit_json_result(cli_json.failure(schema, {}, str(exc)))

@@ -526,6 +526,9 @@ Usage: pyrite profile ranges show [OPTIONS] PROFILE MATERIAL
 
   Show effective ranges and sources for MATERIAL in PROFILE.
 
+  An attached target supplies the geometry. For a stack, thickness is the thickness of
+  the entrance layer.
+
   Preserves the legacy cxr.material.show JSON envelope and units: energy in keV,
   thickness in angstrom, polar/azimuth in degrees. No files are changed.
 
