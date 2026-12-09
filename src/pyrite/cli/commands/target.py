@@ -85,9 +85,11 @@ def _geometry(doc, profile, material):
         return "not in profile"
     scan = spec.scan
     layers = "".join(f" + {layer.material}" for layer in spec.stack)
+    mosaic = "on" if spec.target_fields and spec.target_fields["mosaic"] else "off"
     return (
         f"{material}{layers}; thickness {scan.thickness_ang.tolist()} Angstrom; "
-        f"tilt {scan.tilt_deg.tolist()} deg; azimuth {scan.tilt_azim_deg.tolist()} deg"
+        f"tilt {scan.tilt_deg.tolist()} deg; azimuth {scan.tilt_azim_deg.tolist()} deg; "
+        f"mosaic {mosaic}"
     )
 
 
@@ -228,6 +230,14 @@ def _field_options(function):
             {
                 "type": unit_float(float, "deg", "angle", "angle"),
                 "help": "Azimuth in degrees (default 0).",
+            },
+        ),
+        (
+            ("--mosaic/--no-mosaic",),
+            {
+                "default": None,
+                "help": "Apply the entrance crystal's catalog mosaic spread when available. "
+                "New targets default to disabled.",
             },
         ),
         (

@@ -94,6 +94,54 @@ def test_invalid_target_does_not_write(path):
     assert read_text(path) == before
 
 
+def test_target_mosaic_edit_and_clone(path):
+    slab = ["--material", "hopg", "--thickness-ang", "20000"]
+    ok(target_cli.command, "create", "film", *slab)
+    assert "mosaic" not in read_raw(path)["targets"]["film"]
+    assert load_target("film", catalog=load_material_catalog(path)).mosaic is False
+
+    before = read_text(path)
+    preview = ok(target_cli.command, "set", "film", "--mosaic", "--dry-run")
+    assert "+mosaic = true" in preview.stdout
+    assert read_text(path) == before
+
+    ok(target_cli.command, "set", "film", "--mosaic")
+    ok(target_cli.command, "set", "film", "--description", "mosaic film")
+    ok(target_cli.command, "create", "clone", "--from", "film")
+    ok(target_cli.command, "create", "perfect", "--from", "film", "--no-mosaic")
+    ok(target_cli.command, "set", "film", "--no-mosaic")
+    rows = read_raw(path)["targets"]
+    assert rows["film"]["mosaic"] is False
+    assert rows["clone"]["mosaic"] is True
+    assert rows["perfect"]["mosaic"] is False
+    assert load_target("clone", catalog=load_material_catalog(path)).mosaic is True
+
+
+def test_target_attach_reports_mosaic_only_geometry_change(path):
+    document = read_raw(path)
+    document["profiles"]["standard"].update(
+        materials=["hopg"], thickness_ang=20000, tilt_deg=30, tilt_azim_deg=0
+    )
+    write_text(path, tomlkit.dumps(document))
+    ok(
+        target_cli.command,
+        "create",
+        "film",
+        "--material",
+        "hopg",
+        "--thickness-ang",
+        "20000",
+        "--mosaic",
+    )
+    assert read_raw(path)["targets"]["film"]["mosaic"] is True
+    baseline = read_text(path)
+    preview = ok(target_cli.command, "attach", "standard", "film", "--dry-run")
+    geometry = "hopg; thickness [20000.0] Angstrom; tilt [30.0] deg; azimuth [0.0] deg"
+    assert f"geometry before: {geometry}; mosaic off\n" in preview.stderr
+    assert f"geometry after:  {geometry}; mosaic on\n" in preview.stderr
+    assert read_text(path) == baseline
+
+
 def test_sequence_lifecycle_detach_preserves_resolved_values(path):
     ok(filter_cli.command, "create", "a", *PLATE_ARGS, "--distance-mm", "50")
     ok(filter_cli.command, "create", "b", *PLATE_ARGS, "--distance-mm", "60")
