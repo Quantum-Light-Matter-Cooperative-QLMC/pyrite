@@ -11,6 +11,7 @@ sampling identity depends on it. A tail slope below
 the slope is reported only and never a failed criterion (#1339).
 """
 
+import math
 from collections.abc import Mapping
 from typing import Any
 
@@ -19,6 +20,110 @@ HEAVY_TAIL_SLOPE = 3.0
 
 #: Display label of each stopped population.
 _LABELS = {"cxr": "CXR", "brem": "brem"}
+_WORK_STATES = frozenset(
+    {
+        "evaluated",
+        "missing",
+        "disabled",
+        "unsupported",
+        "insufficient",
+        "unstable",
+        "numerical_error_limited",
+    }
+)
+
+
+def _finite(value):
+    return isinstance(value, (int, float)) and not isinstance(value, bool) and math.isfinite(value)
+
+
+def _work_ratio(value, target, state, *, squared=False):
+    if state not in _WORK_STATES:
+        raise ValueError(f"unknown work requirement state {state!r}")
+    if state != "evaluated":
+        return state, None
+    if not (_finite(value) and value >= 0 and _finite(target)):
+        return "insufficient", None
+    if target <= 0:
+        return ("numerical_error_limited" if squared else "insufficient"), None
+    ratio = value / target
+    ratio = ratio * ratio if squared else ratio
+    return ("evaluated", ratio) if math.isfinite(ratio) else ("insufficient", None)
+
+
+def work_attribution(requirements: Mapping[str, Mapping[str, Any] | None]) -> dict[str, Any]:
+    """Report dimensionless work ratios for the declared observables.
+
+    Supply uncertainty and remaining allowance in the same units, and a
+    variance statistic and its matched target. Use an explicit state for a
+    criterion that cannot be evaluated. A missing required observable is
+    represented by ``None``. A disabled criterion is excluded from the joint
+    maximum. The output provides no independent-unit or wall-time forecast.
+    """
+    rows = {}
+    candidates = []
+    unresolved = False
+    for name, requirement in requirements.items():
+        data = requirement or {}
+        default = "missing" if requirement is None else "evaluated"
+        states, ratios = {}, {}
+        criteria = (
+            ("precision", "uncertainty", "remaining_allowance"),
+            ("variance", "variance_statistic", "variance_target"),
+        )
+        for criterion, value, target in criteria:
+            state, ratio = _work_ratio(
+                data.get(value),
+                data.get(target),
+                data.get(f"{criterion}_state", default),
+                squared=criterion == "precision",
+            )
+            states[criterion], ratios[criterion] = state, ratio
+            unresolved |= state not in {"evaluated", "disabled"}
+            if ratio is not None:
+                candidates.append((ratio, name, criterion))
+        rows[name] = {"population": data.get("population"), "states": states, "ratios": ratios}
+    ratio, observable, criterion = (None, None, None)
+    if candidates and not unresolved:
+        ratio, observable, criterion = max(candidates, key=lambda entry: entry[0])
+    return {
+        "observables": rows,
+        "required_work_ratio": ratio,
+        "limiting_observable": observable,
+        "limiting_criterion": criterion,
+        "limiting_population": None if observable is None else rows[observable]["population"],
+    }
+
+
+def monitor_work_attribution(record: Mapping[str, Any]) -> dict[str, Any]:
+    """Use only the production monitor's recorded RSE and variance threshold."""
+    requirements = {}
+    for name, status in record["statistics"].items():
+        if status["monitored_only"]:
+            continue
+        guard = status["variance_guard"]
+        state = guard["state"]
+        if state == "bypassed" or "adaptive_roulette_model" in status:
+            state = "unsupported"
+        tail_slope = status["tail_slope"]
+        requirements[name] = {
+            "population": status.get("stopping_population", "shared"),
+            "uncertainty": status["relative_se"],
+            "remaining_allowance": status.get("target_rse", record["target_rse"]),
+            "variance_statistic": guard["guarded_value"],
+            "variance_target": guard["threshold"],
+            "precision_state": (
+                "unstable"
+                if tail_slope is not None and tail_slope < HEAVY_TAIL_SLOPE
+                else "evaluated"
+            ),
+            "variance_state": state,
+        }
+    return {
+        **work_attribution(requirements),
+        "scope": "monitor_only",
+        "tail_qualification": "unresolved",
+    }
 
 
 def _num(value: float) -> str:

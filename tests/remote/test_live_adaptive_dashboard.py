@@ -217,3 +217,29 @@ def test_snapshot_skips_monitored_only_characteristic_diagnostic():
     plan = SimpleNamespace(floor=128, budget_bytes=2**30, rows_per_electron=4)
     snapshot = adaptive_snapshot(monitor, plan, 256)
     assert set(snapshot["populations"]) == {"cxr", "brem"}
+
+
+def test_variance_audit_telemetry_preserves_unknowns_and_filters_remote_values():
+    report = _record(
+        adaptive_progress={
+            "populations": {
+                "brem": {
+                    "requested_variance_guard_pass": None,
+                    "current_stop_rule_pass": True,
+                    "variance_guard": {
+                        "state": "bypassed",
+                        "threshold": 0.01,
+                        "guarded_value": float("inf"),
+                        "pass_streak": True,
+                        "near_constant_exception": "false",
+                    },
+                }
+            },
+        },
+    )
+    row = parse_progress_records(json.dumps(report))["hopg"]["adaptive_progress"]["populations"]
+    assert row["brem"] == {
+        "requested_variance_guard_pass": None,
+        "current_stop_rule_pass": True,
+        "variance_guard": {"state": "bypassed", "threshold": 0.01},
+    }
