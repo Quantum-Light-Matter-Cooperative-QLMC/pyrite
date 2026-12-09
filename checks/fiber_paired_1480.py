@@ -41,7 +41,9 @@ def reflection_domain(crystal, cutoff):
     info = CRYSTALS[crystal]
     if info.get("texture") != "fiber":
         raise ValueError("expected a fiber-textured catalog crystal")
-    with patch.dict(CRYSTALS, {crystal: dict(info, texture=None)}):
+    # Fiber also sets reflection_axis_hkl (#1498); clear both restrictions.
+    unrestricted = dict(info, texture=None, reflection_axis_hkl=None)
+    with patch.dict(CRYSTALS, {crystal: unrestricted}):
         hkls = dominant_reflections(crystal, n_families=10**9, B_ang2=0, g_max_invang=cutoff)
     full = sorted({tuple(int(i) for i in h) for h in hkls})
     basal = [h for h in full if h[:2] == (0, 0)]

@@ -64,20 +64,31 @@ def test_cuda_scheduler_submission_and_fail_closed(tmp_path, state):
     submit.write_text('#!/bin/bash\nprintf "%s\\n" "$@" > submitted.args\necho 456\n')
     queue.chmod(0o755)
     submit.chmod(0o755)
+    (root / ".pyrite-sync").write_text("code_revision: abc123\ncode_dirty: False\n")
+    evidence = tmp_path / "durable"
     result = subprocess.run(
         ["bash", str(script)],
-        env={**os.environ, "PATH": f"{commands}:{os.environ['PATH']}"},
+        env={
+            **os.environ,
+            "PATH": f"{commands}:{os.environ['PATH']}",
+            "VALIDATION_344_DIR": str(evidence),
+        },
         capture_output=True,
         text=True,
         check=False,
     )
-    submissions = root / "evidence" / "validation-344" / "submissions.tsv"
+    submissions = evidence / "submissions.tsv"
     assert result.returncode == (1 if state == "unavailable" else 0)
     assert submissions.exists() == (state == "idle")
     assert (root / "submitted.args").exists() == (state == "idle")
     if state == "idle":
-        assert submissions.read_text().endswith("\t456\n")
-        assert "--dependency=singleton" in (root / "submitted.args").read_text()
+        assert submissions.read_text().endswith("\t456\tabc123\n")
+        args = (root / "submitted.args").read_text().splitlines()
+        assert "--dependency=singleton" in args
+        # The plain gpu partition also spans the ROCm node.
+        assert "--partition=gpu-cuda" in args
+        assert f"--output={evidence}/validation-344-%j.log" in args
+        assert not (root / "evidence").exists()
 
 
 def test_exhaustive_diagnostics_cannot_be_published(tmp_path, capsys):

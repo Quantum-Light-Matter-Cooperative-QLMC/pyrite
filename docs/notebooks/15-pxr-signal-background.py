@@ -261,9 +261,7 @@ def _(components, counts, line_band, measured_edges, np, plt, transmitted):
         ):
             _energy, _flux = transmitted[_name, _component]
             _color = _colors[_component][_name]
-            _axes[0].plot(
-                _energy / 1000, _flux, color=_color, ls=_style, lw=_width, zorder=_zorder
-            )
+            _axes[0].plot(_energy / 1000, _flux, color=_color, ls=_style, lw=_width, zorder=_zorder)
             _axes[1].stairs(
                 counts[_name, _component] / np.diff(measured_edges),
                 measured_edges / 1000,
@@ -286,9 +284,7 @@ def _(components, counts, line_band, measured_edges, np, plt, transmitted):
         _ax.axvspan(line_band[0] / 1000, line_band[1] / 1000, color="grey", alpha=0.1)
     # Explicit labels for every curve; no need to decode two separate legends.
     _handles = [
-        _Line2D(
-            [], [], color=_colors[_component][_name], ls=_style, label=f"{_label} · {_name}"
-        )
+        _Line2D([], [], color=_colors[_component][_name], ls=_style, label=f"{_label} · {_name}")
         for _component, _label in components.items()
         for _name, _style in (("Open", "--"), ("Si filter", "-"))
     ]

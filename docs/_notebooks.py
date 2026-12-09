@@ -784,11 +784,7 @@ def session_computation_fingerprint(content):
                     node.decorator_list[index] = target
         # Canonical marimo cells end with a generated return statement.
         statements = node.body
-        if (
-            statements
-            and isinstance(statements[-1], ast.Return)
-            and statements[-1].value is None
-        ):
+        if statements and isinstance(statements[-1], ast.Return) and statements[-1].value is None:
             statements = statements[:-1]
         if len(statements) != 1 or not isinstance(statements[0], ast.Expr):
             continue
@@ -912,10 +908,9 @@ def read_session_page(text):
     ):
         raise ValueError("unsupported PyRITE tutorial descriptor schema")
     source = session_source(descriptor)
-    if (
-        descriptor["backend"] != capture_backend(source)
-        or descriptor["computation_sha256"] != session_computation_fingerprint(source.read_text())
-    ):
+    if descriptor["backend"] != capture_backend(source) or descriptor[
+        "computation_sha256"
+    ] != session_computation_fingerprint(source.read_text()):
         raise ValueError(
             f"stale native tutorial capture: {source.stem}; run " + regenerate_command([source])
         )
@@ -983,9 +978,8 @@ def session_source_read(app, docname, text):
         # Clean old tutorial captures in memory, just like native session replay.
         notebook = json.loads(text[0])
         changed = False
-        if (
-            page.resolve().is_relative_to(NOTEBOOKS.resolve())
-            and "pyrite_docs" in notebook.get("metadata", {})
+        if page.resolve().is_relative_to(NOTEBOOKS.resolve()) and "pyrite_docs" in notebook.get(
+            "metadata", {}
         ):
             suppress_model_warnings(notebook)
             changed = True

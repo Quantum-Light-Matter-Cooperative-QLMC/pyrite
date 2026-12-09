@@ -368,7 +368,8 @@ def test_external_catalog_path_and_environment(tmp_path, monkeypatch, catalog):
     path = copy_full_catalog(tmp_path / "catalog")
     # The reference reflection changes only in this catalogue; catch stale CRYSTALS use.
     crystal_file = path / "crystals" / "hopg.toml"
-    crystal_file.write_text(crystal_file.read_text() + "reference_hkl = [0, 0, 4]\n")
+    # Prepend: a trailing key would land inside the last TOML table.
+    crystal_file.write_text("reference_hkl = [0, 0, 4]\n" + crystal_file.read_text())
     expected = photon_energies("hopg", 30_000, catalog=catalog, recoil=False) * 2
     np.testing.assert_allclose(
         photon_energies("hopg", 30_000, catalog=path, recoil=False), expected
