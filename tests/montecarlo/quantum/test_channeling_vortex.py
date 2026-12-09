@@ -183,3 +183,41 @@ def test_site_symmetry_guard_accepts_c4_and_refuses_paired_strings():
     assert opted.site_order == 1
     with pytest.raises(ValueError, match="symmetry must be"):
         CylindricalProjection(grid, string, 0.5, profile=si110, symmetry="off")
+
+
+def test_cached_basis_is_reused_bounded_and_not_pickled(monkeypatch):
+    import pickle
+
+    from pyrite.montecarlo.channeling import vortex
+
+    rng = np.random.default_rng(1436)
+    phi = rng.normal(size=GRID.shape) + 1j * rng.normal(size=GRID.shape)
+    projection = CylindricalProjection(GRID, (3.3, 7.1), 2.0)
+    tilts = ((0.0, 0.0), (40.0, 0.0))
+    first = [projection.harmonics(phi, tilt) for tilt in tilts]
+    sizes = sorted(projection._basis_cache)
+    assert len(sizes) == 2  # the large tilt needs more theta nodes
+    basis = projection._basis_cache[sizes[0]]
+    np.testing.assert_array_equal(projection.harmonics(phi, tilts[0]), first[0])
+    assert projection._basis_cache[sizes[0]] is basis
+    for tilt, expected in zip(tilts, first, strict=True):
+        fresh = CylindricalProjection(GRID, (3.3, 7.1), 2.0).harmonics(phi, tilt)
+        np.testing.assert_array_equal(fresh, expected)
+
+    assert "_basis_cache" not in projection.__getstate__()
+    clone = pickle.loads(pickle.dumps(projection))
+    assert clone._basis_cache == {}
+
+    small_bytes, large_bytes = (
+        sum(array.nbytes for array in projection._basis_cache[size]) for size in sizes
+    )
+    monkeypatch.setattr(vortex, "_BASIS_CACHE_BYTES", large_bytes)
+    for tilt, expected in zip(tilts, first, strict=True):
+        np.testing.assert_array_equal(clone.harmonics(phi, tilt), expected)
+    assert list(clone._basis_cache) == [sizes[1]]
+
+    monkeypatch.setattr(vortex, "_BASIS_CACHE_BYTES", small_bytes)
+    clone = pickle.loads(pickle.dumps(projection))
+    np.testing.assert_array_equal(clone.harmonics(phi, tilts[0]), first[0])
+    np.testing.assert_array_equal(clone.harmonics(phi, tilts[1]), first[1])
+    assert list(clone._basis_cache) == [sizes[0]]
