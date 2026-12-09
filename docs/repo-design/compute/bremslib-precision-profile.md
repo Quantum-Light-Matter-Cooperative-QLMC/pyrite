@@ -292,3 +292,90 @@ Retain `auto` as the CUDA and ROCm default and `fp64` as the all-FP64
 control. The measured gain is concentrated in fused scoring. The tested
 full-case tungsten and reduced MoS₂ profiles had median wall ratios
 of 1.001× and 1.009×, respectively.
+
+## Follow-up: escape-geometry kernel variants (#1892)
+
+**Variants.** An unmerged trial (`fp64_fused_trial(escape_specialization=True)`)
+compiled the escape factor for the geometry a call can prove. The `none` variant
+returns `{1, 1}` when every attenuation coefficient or every escape path
+is exactly zero. It is bitwise identical to the general kernel. The
+`single` variant handles one layer and stages `min(L0, L1)` and
+`|L1 − L0|` per row, so each cell computes `tau_min = mu Lmin` and
+`d = mu dL`. `exp(-tau_min)` is bitwise unchanged; only `d` rounds
+differently. Both the FP64 (`fp64`) and P0 (`auto`) kernels implement the
+variants. The FP32 admission bound covers the staged form; see
+`_brem_cuda_p0.depth_cap`.
+
+**Method.** SLURM 22043 ran on the RTX 5080 and 22045 on the Radeon 8060S.
+Both used revision `6169ba855`, PYRITE_FP64, and
+`checks/brem_mixed_precision.py --phase geometry`. Each specialized arm was
+paired with the same flags on the general kernel in the same process. Each
+fixture ran in two alternating rounds of three warm pairs, with a fresh
+CuPy cache per process. A pinned `main` (`4d226ddd1318`) process ran the
+same fixtures (`--phase followup --arms depth_32`) in the same job.
+
+**Results.** Each row gives the median of six paired general/specialized
+wall ratios per call (CUDA; ROCm).
+
+| Fixture | Route | `fp64` | `auto` |
+| --- | --- | ---: | ---: |
+| W 100 keV, 10 µm spectrum | single | 0.99×; 1.01× | 1.02×; 1.01× |
+| W 100 keV, 10 µm band, 10–60 keV | single | 1.02×; 1.01× | 1.03×; 1.01× |
+| W 300 keV, 100 µm spectrum | single | 1.00×; 1.01× | 1.00×; 1.01× |
+| Same band, all μ = 0 | none | 1.06×; 1.04× | 1.02×; 1.01× |
+
+Individual pairs ranged from 0.74× to 1.13×. The executed route was
+confirmed in every pair. Maximum relative errors were `≤ 5.6e-16` for
+`fp64 single` and `≤ 1.3e-9` for `auto single`. The `none` arms were
+bitwise equal. Zero support and replay were preserved in all arms.
+General-kernel times matched the pinned `main` control within the run
+spread on both devices.
+
+**Verdict.** Do not use `single`: it gains nothing measurable, because
+escape evaluation is a small share of these calls (about 2 s on CUDA,
+1.5–1.9 s on ROCm). The `none` variant is bitwise-safe and about 4–6%
+faster in `fp64` on the synthetic unattenuated fixture. It has no
+production consumer:
+
+- `mc_brem_spectrum` and the D escape-cone benchmark pass the
+  material's total attenuation, which is positive.
+- No supported geometry produces an all-zero-path call.
+- The 4π source (`_brem_source_4pi.py`) does not use the fused route.
+
+The attenuated fixtures recorded zero `none` launches.
+Raw evidence: `~/dev/pyrite-benches/1892`.
+
+**Rerun on the #1890 and #1891 defaults.** Those changes made the cell
+body cheaper, which could raise the share of time spent in escape
+evaluation, so the variants were screened again on top of them. SLURM 22132
+ran on the Radeon 8060S at revision `d8fb24c73`. That revision has the same
+content as the merged branch. The run used
+`--phase geometry --arms prod_fp64_escape prod_auto_escape`. Both arms
+use the production-default trial flags. In `auto`, those are depth-32 escape
+admission and prepared `slope` coefficients. Both modes also use the
+`shared_each` compound kernel for h-BN. Each specialized arm was paired with
+the same flags on the general kernel. There were two alternating rounds of
+three warm pairs. Each row gives the median general/specialized ratio and
+the pair range.
+
+| Fixture | Route | `fp64` | `auto` |
+| --- | --- | ---: | ---: |
+| W 300 keV, 100 µm spectrum | single, P0 `slope` | 1.02× [0.77, 1.10] | 1.02× [1.01, 1.10] |
+| W 100 keV, 10 µm band, 10–60 keV | single, P0 `slope` | 1.01× [0.93, 1.07] | 1.00× [0.91, 1.00] |
+| h-BN 300 keV, 100 µm spectrum | single, `shared_each` | 1.045× [1.03, 1.06] | 1.03× [1.02, 1.04] |
+| h-BN 300 keV, 100 µm band | single, `shared_each` | 1.04× [1.03, 1.04] | 1.03× [1.01, 1.05] |
+
+Every pair ran the `single` route; none fell back to the general kernel.
+Maximum relative errors were `≤ 4.9e-16` in `fp64` and `≤ 2.9e-9` in `auto`.
+Zero support and replay were preserved. The h-BN gain is consistent, but
+it is 3–4 ms on calls of about 75–92 ms. The tungsten calls show no
+gain. No arm reached the 1.05× adoption threshold on ROCm, which the
+decision required on both devices, so the matching CUDA job (22131) was
+cancelled. Raw evidence: `~/dev/pyrite-benches/1892/22132`.
+
+**Disposition.** Neither variant was merged; production kernels, defaults
+and the BremsLib marker are unchanged. The tested trial code (kernel
+variants, compound wiring, `--phase geometry` harness arms and GPU tests)
+is preserved on branch `archive/issue-1892-escape-geometry` (`475b90d39`;
+kernels `14a71f76f`, compound wiring `68e8aaa47`, slope-coefficient tests
+`c0377661c`).
