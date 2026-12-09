@@ -10,7 +10,7 @@ import pytest
 
 from pyrite.materials.catalog import load_material_catalog
 from pyrite.materials.channeling import planar_profile
-from pyrite.materials.crystal import CRYSTALS, reciprocal_g_vector
+from pyrite.materials.crystal import CRYSTALS, _orientation_R, reciprocal_g_vector
 from pyrite.materials.emission import _sample_g, photon_energies
 from pyrite.materials.strain import (
     LatticeStrain,
@@ -131,9 +131,70 @@ def test_pxr_strain_and_tilt_levers(catalog):
         SI, 16.92e6, strain=QuasiStaticDistribution(eps), recoil=False, **common
     )
     assert strained.mean_eV / strained.aligned_eV == pytest.approx(1 / (1 + eps), rel=1e-12)
-    tilted = line_energy_ensemble(SI, 16.92e6, tilt=QuasiStaticDistribution(1e-5), **common)
-    # theta_B = 45 deg: d ln E / d tilt = -cot(theta_B) = -1.
-    assert (tilted.mean_eV / tilted.aligned_eV - 1) / 1e-5 == pytest.approx(-1.0, rel=1e-3)
+    # (220) lies along the (440) cut, so theta_B = 90 deg - tilt_deg.
+    for tilt_deg in (45.0, 15.0):
+        tilted = line_energy_ensemble(
+            SI,
+            16.92e6,
+            tilt=QuasiStaticDistribution(1e-5),
+            recoil=False,
+            **{**common, "tilt_deg": tilt_deg},
+        )
+        slope = (tilted.mean_eV / tilted.aligned_eV - 1) / 1e-5
+        assert slope == pytest.approx(-1.0 / np.tan(np.radians(90.0 - tilt_deg)), rel=1e-3)
+
+
+def _pure_stretch_ratio(catalog, hkl, strain, tilt_deg, azim_deg):
+    """Classical line ratio for ``g -> F^-1 g`` in the unstrained sample frame."""
+    spec = catalog.crystals[SI]
+    lattice = spec.lattice
+    frame = _orientation_R(lattice, spec.beam_uvw, 0.0, surface_hkl=spec.surface_hkl)
+    g, _ = reciprocal_g_vector(hkl, lattice)
+    n, _ = reciprocal_g_vector(strain.normal_hkl, lattice)
+    n = n / np.linalg.norm(n)
+    eps, eps_n = strain.strain, strain.normal_ratio * strain.strain
+    deform = (1 + eps) * np.eye(3) + (eps_n - eps) * np.outer(n, n)
+    t, a = np.radians(tilt_deg), np.radians(azim_deg)
+
+    def projection(vector):  # beam . g in the sample frame (photon_energies convention)
+        v = frame @ vector
+        return abs(-np.sin(t) * (np.cos(a) * v[0] + np.sin(a) * v[1]) + np.cos(t) * v[2])
+
+    return projection(np.linalg.solve(deform, g)) / projection(g)
+
+
+@pytest.mark.parametrize("hkl", [(1, 1, 1), (3, 1, 1)])
+def test_biaxial_film_strain_is_a_pure_stretch_in_the_sample_frame(catalog, hkl):
+    strain = LatticeStrain.biaxial(1e-3, (4, 4, 0), poisson_ratio=0.28)
+    g, _ = _sample_g(catalog, SI, hkl)
+    azim = float(np.degrees(np.arctan2(g[1], g[0]))) + 90.0  # first-order roll sensitivity
+    ens = line_energy_ensemble(
+        SI,
+        16.92e6,
+        strain=QuasiStaticDistribution(strain.strain),
+        strain_mode=strain,
+        hkl=hkl,
+        tilt_deg=45.0,
+        tilt_azim_deg=azim,
+        theta_obs_deg=90.0,
+        catalog=catalog,
+        recoil=False,
+    )
+    expected = _pure_stretch_ratio(catalog, hkl, strain, 45.0, azim)
+    assert ens.mean_eV / ens.aligned_eV == pytest.approx(expected, rel=1e-10)
+
+
+def test_biaxial_line_ensemble_refuses_a_normal_oblique_to_the_cut(catalog):
+    # (111) is neither along nor normal to the (440) cut: the slab normal would rotate.
+    with pytest.raises(ValueError, match="slab normal"):
+        line_energy_ensemble(
+            SI,
+            16.92e6,
+            strain=QuasiStaticDistribution(1e-3),
+            strain_mode=LatticeStrain.biaxial(0.0, (1, 1, 1), poisson_ratio=0.28),
+            hkl=(2, 2, 0),
+            catalog=catalog,
+        )
 
 
 def test_zero_amplitude_ensemble_is_the_aligned_line(catalog):
