@@ -6,7 +6,7 @@
 
 ## Context
 
-The catalog's `texture = "fiber"` (HOPG, pyrolytic h-BN) did two jobs. It
+The catalog's `texture = "fiber"` (HOPG, then also pyrolytic h-BN) did two jobs. It
 described the material: aligned `c` axes and random in-plane grain azimuths.
 It also chose the CXR approximation: only reciprocal vectors parallel to the
 fiber axis, `(00l)`, were scored. #1480 showed that the second job is not a
@@ -20,7 +20,7 @@ campaign path refused it.
 
 1. **Texture stays a catalog fact.** `texture` (`single-crystal` or `fiber`,
    with `surface_hkl` as the fiber axis) describes the material and is not
-   changed. A future `powder` texture belongs here too.
+   changed (see the #1498 amendment below for h-BN). A future `powder` texture belongs here too.
 2. **The reflection domain is a numerics choice.**
    `Numerics.cxr_reflections.fiber` selects it: `None` (default) is the
    basal-only approximation; a `FiberAverage` (required reciprocal cutoff,
@@ -75,3 +75,14 @@ campaign path refused it.
 - Cutoff convergence is the user's responsibility: #1480 measured +22 % /
   +43 % yield going from 6 to 8 / 10 Å⁻¹ at 30 keV, so no cutoff default
   exists.
+
+## Amendment (#1498, 2026-11-27)
+
+Catalog `hbn` is one oriented HPHT single crystal, so its `texture` is
+`single-crystal`, not `fiber`. Decision 1 still holds: `texture` describes the
+material. The basal-only candidate domain that h-BN had inherited from fiber
+texture now has its own catalog key, `B_scope = "surface-axis"`, declaring that
+`B_ang2` is a directional B33 valid along `surface_hkl`, so automatic
+candidates stay on that axis (`CrystalSpec.reflection_axis_hkl`). Fiber
+texture implies it. The numerics reflection domain (decision 2) is unchanged
+and `FiberCXRModel` still refuses h-BN.

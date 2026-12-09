@@ -304,7 +304,7 @@ def _model_generation_markers(emission: str) -> dict[str, Any]:
     return markers
 
 
-def _texture_identity(info) -> dict[str, Any]:
+def _texture_identity(info: Mapping[str, Any]) -> dict[str, Any]:
     """Texture and candidate-axis identity of a domain-restricted crystal.
 
     Fiber entries keep their historical payload; a single crystal restricted

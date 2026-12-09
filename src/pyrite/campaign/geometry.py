@@ -175,9 +175,10 @@ def layer_radiator(layer: LayerSpec, n_families: int = 4):
 def crystal_params(material: str, n_families: int = 4) -> dict[str, Any]:
     """Fixed crystallography for a material: composition, the dominant
     reflections, exactly one direct beam axis [uvw] or reciprocal surface (hkl),
-    and the Debye--Waller B (isotropic, or the fiber-axis B33 for fiber
-    texture). Fiber crystals rank only fiber-axis families, so HOPG/h-BN
-    ``n_families=4`` gives (002)--(008)."""
+    and the Debye--Waller B (isotropic, or the surface-axis B33 for fiber
+    texture or ``B_scope = "surface-axis"``). Such crystals rank only
+    surface-axis families, so HOPG (fiber) and h-BN (single crystal with
+    ``B_scope = "surface-axis"``) at ``n_families=4`` give (002)--(008)."""
     crystal_key = material
     if material in CATALOG.materials:
         crystal_key = CATALOG.material(material).crystal_key

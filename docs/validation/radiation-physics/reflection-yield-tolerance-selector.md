@@ -453,8 +453,11 @@ by the existing structure-factor metric floor. Shells, the geometric tail,
 the net-metric continuum shares and the reconstructed continuum-share set all
 use that one domain; the estimator and tolerance are unchanged.
 
-**Assumptions.** Uniform random grain azimuths about $a$ (HOPG; pyrolytic,
-turbostratic h-BN by user decision 2026-11-18). Restricting candidates to
+**Assumptions.** Uniform random grain azimuths about $a$ (HOPG). Catalog h-BN is one
+oriented HPHT single crystal (#1498, user decision 2026-11-27, superseding the
+pyrolytic-fiber decision of 2026-11-18); `B_scope = "surface-axis"` declares
+its $B$ a directional B33 and restricts candidates to the same $aA$ axis
+without fiber azimuth averaging. Restricting candidates to
 $g\parallel aA$ is a deliberate approximation, not a consequence of the
 texture. **Correction (#1480):** the original rationale, that random azimuths
 leave only $g\parallel aA$ as a coherent line, is wrong for intensities.
@@ -476,8 +479,9 @@ Collinearity is therefore exact in Miller space for any (non-orthogonal)
 cell; no Cartesian angle tolerance enters. $\lvert naA\rvert=\lvert n\rvert\lvert aA\rvert$
 gives the count $\lfloor G_{\max}/\lvert aA\rvert\rfloor$.
 
-**Limits.** (i) Single-crystal texture: the enumeration is the historical
-full grid, unchanged. (ii) HOPG/h-BN (P6₃/mmc): odd $l$ is extinct by the
+**Limits.** (i) Single-crystal texture with the default `B_scope = "isotropic"`: the
+enumeration is the historical full grid, unchanged. A single crystal with
+`B_scope = "surface-axis"` (catalog h-BN) uses the axis domain. (ii) HOPG/h-BN (P6₃/mmc): odd $l$ is extinct by the
 structure factor, so at the default 2 Å⁻¹ shell width the first two shells are exactly the retired
 $(00\bar2),(002)$ and $(00\bar4),(004)$ pins. (iii) A cap below $\lvert aA\rvert$
 gives no candidates; the metric-floor maximum defaults to zero instead of
@@ -486,7 +490,11 @@ raising.
 **Identity.** `CXR_REFLECTION_SELECTION_MODEL = measured-shell-cutoff-v7`.
 Each radiator record carries `texture`, `texture_axis_hkl` and
 `selected_set_sha256` over the sorted selected set and texture domain;
-dataset/case identities carry `crystal_texture` for fiber crystals.
+dataset/case identities carry `crystal_texture` for fiber crystals and for
+single crystals with `B_scope = "surface-axis"` (record field
+`reflection_axis_hkl`; `texture_axis_hkl` stays fiber-only). Selection records
+stored before #1498 for h-BN carry `texture = "fiber"` and a different
+`selected_set_sha256` for the same (00l) set; do not compare them across.
 
 **Evidence (job 13676, qlmc RTX 5080, code `ec0365c5c`, intrinsic spectra,
 4096 histories, tilt 15°).** Frozen pre-change transports scored over every

@@ -97,6 +97,8 @@ CrystalInfo = { target = "pyrite.materials.catalog:CrystalInfo", status = "advan
 # CrystalSpec.texture defaults to single-crystal; fiber uses its reciprocal surface axis.
 # #1497: CrystalSpec.mosaic_grades/mosaic_grade/grade_fwhm_deg are additive
 # members; their MosaicGrade records are reached through them, not exported.
+# B_scope defaults to isotropic; "surface-axis" (#1498) marks B_ang2 as a directional B33 and
+# restricts automatic candidates to that axis, exposed as reflection_axis_hkl (fiber implies it).
 CrystalSpec = { target = "pyrite.materials.catalog:CrystalSpec", status = "advanced-stable" }
 MediumSpec = { target = "pyrite.materials.catalog:MediumSpec", status = "advanced-stable" }
 MaterialSpec = { target = "pyrite.materials.catalog:MaterialSpec", status = "advanced-stable" }
