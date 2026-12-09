@@ -39,6 +39,7 @@ LATTICE_SHARE_CASE_KEY = "_brem_lattice_share"
 #: ``None`` for a single-crystal case). It lives only on the emission batch's
 #: case copy, never on a stored or hashed case.
 SCORED_CUTOFFS_CASE_KEY = "_scored_reflection_cutoffs"
+_SCORED_HKLS_CASE_KEY = "_scored_reflection_hkls"
 
 
 def lines_off(case: Mapping[str, Any]) -> bool:
@@ -98,12 +99,16 @@ def scored_reflections(case: Mapping[str, Any], layer: int | None) -> list:
         # build-time families of an automatic selection on routes that never
         # run the selector (directional; streamed before #1281).
         return list(radiator.get("hkl_list") or [])
-    from .reflection_cutoff import iter_reflection_shells
-
-    selection = case["reflection_selection"]
     if layer not in cutoffs and len(cutoffs) == 1:
         layer = next(iter(cutoffs))  # one-layer stack scored as a single view
     cutoff, expected = cutoffs[layer]
+    retained = case.get(_SCORED_HKLS_CASE_KEY, {}).get(layer)
+    if retained is not None and len(retained) == int(expected):
+        return list(retained)
+
+    from .reflection_cutoff import iter_reflection_shells
+
+    selection = case["reflection_selection"]
     hkls = [
         hkl
         for _, members in iter_reflection_shells(
@@ -122,21 +127,41 @@ def scored_reflections(case: Mapping[str, Any], layer: int | None) -> list:
     return hkls
 
 
-def continuum_case(case: Mapping[str, Any], reflection_selection: Mapping | None):
-    """The case the continuum is scored with: ``case`` plus the selected cutoffs.
-
-    A measured selection leaves ``hkl_list`` unset; its record names each
-    radiator's cutoff and reflection count, from which
-    :func:`scored_reflections` rebuilds the scored set.
-    """
+def continuum_case(
+    case: Mapping[str, Any],
+    reflection_selection: Mapping | None,
+    *,
+    pruned_case: Mapping[str, Any] | None = None,
+):
+    """Use the recorded cutoffs and any equivalent ordered reflections from selection."""
     if reflection_selection is None:
         return case
+    cutoffs = {
+        r["layer"]: (r["cutoff_invang"], r["reflections"])
+        for r in reflection_selection["radiators"]
+    }
+    out = {**case, SCORED_CUTOFFS_CASE_KEY: cutoffs}
+    if pruned_case is not None:
+        out[_SCORED_HKLS_CASE_KEY] = _retained_reflections(pruned_case, cutoffs)
+    return out
+
+
+def _retained_reflections(pruned_case, cutoffs):
+    from .reflection_cutoff import _REFLECTION_FLOOR_CAP_INVANG, _SHELL_EDGE_RTOL, F0_RANGE_INVANG
+
+    selection = pruned_case["reflection_selection"]
+    cap = float(selection["g_max_invang"])
+    width = float(selection["shell_width_invang"])
+    # Both iterations must use the same family inclusion floor and shell edges.
+    # Narrower shells can snap to the final cutoff from an earlier edge.
+    if not 0.0 < cap <= F0_RANGE_INVANG or width <= _SHELL_EDGE_RTOL * cap:
+        return {}
+    floor_cap = min(cap, _REFLECTION_FLOOR_CAP_INVANG)
     return {
-        **case,
-        SCORED_CUTOFFS_CASE_KEY: {
-            r["layer"]: (r["cutoff_invang"], r["reflections"])
-            for r in reflection_selection["radiators"]
-        },
+        layer: tuple(tuple(hkl) for hkl in radiator["hkl_list"])
+        for layer, (cutoff, _) in cutoffs.items()
+        if floor_cap <= float(cutoff) <= cap
+        and (radiator := _radiator(pruned_case, layer)) is not None
     }
 
 

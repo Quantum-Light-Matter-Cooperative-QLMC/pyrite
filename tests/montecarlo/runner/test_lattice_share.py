@@ -203,3 +203,54 @@ def test_lattice_share_rebuilds_selected_shells_once(monkeypatch, model):
     assert actual is result
     assert correction["reflections"] == len(selected)
     assert calls == [("silicon", 0.46, 3.0, 1.0)]
+
+
+@pytest.mark.parametrize("layered", [False, True])
+def test_continuum_reuses_ordered_reflections_from_live_selection(monkeypatch, layered):
+    from pyrite.montecarlo.runner import reflection_cutoff
+
+    cutoff = 8.0
+    selection = dict(g_max_invang=12.0, shell_width_invang=2.0)
+    hkls = [
+        hkl
+        for edge, members in iter_reflection_shells("silicon", 0.46, 12.0, 2.0)
+        if edge <= cutoff
+        for hkl in members
+    ]
+    if layered:
+        case = dict(layer_radiators=[dict(SI)], reflection_selection=selection)
+        pruned = dict(case, layer_radiators=[dict(SI, hkl_list=hkls)])
+    else:
+        case = _case(reflection_selection=selection)
+        pruned = dict(case, hkl_list=hkls)
+    record = dict(
+        radiators=[dict(layer=0 if layered else None, cutoff_invang=cutoff, reflections=len(hkls))]
+    )
+    rebuilt = ls.scored_reflections(ls.continuum_case(case, record), None)
+    assert rebuilt == hkls
+
+    def unexpected(*_args):
+        pytest.fail("live selection should supply the same ordered reflections")
+
+    monkeypatch.setattr(reflection_cutoff, "iter_reflection_shells", unexpected)
+    assert (
+        ls.scored_reflections(ls.continuum_case(case, record, pruned_case=pruned), None) == rebuilt
+    )
+
+
+def test_continuum_rebuilds_when_selection_and_replay_have_different_floor(monkeypatch):
+    from pyrite.montecarlo.runner import reflection_cutoff
+
+    case = _case(reflection_selection=dict(g_max_invang=12.0, shell_width_invang=1.0))
+    retained = [(1, 1, 1)]
+    rebuilt = [(2, 2, 0)]
+    pruned = dict(case, hkl_list=retained)
+    record = dict(radiators=[dict(layer=None, cutoff_invang=3.0, reflections=len(retained))])
+
+    def shells(*_args):
+        yield 3.0, rebuilt
+
+    monkeypatch.setattr(reflection_cutoff, "iter_reflection_shells", shells)
+    assert (
+        ls.scored_reflections(ls.continuum_case(case, record, pruned_case=pruned), None) == rebuilt
+    )
