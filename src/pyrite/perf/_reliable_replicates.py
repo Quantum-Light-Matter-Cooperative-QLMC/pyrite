@@ -1,6 +1,7 @@
 """Repeated-look diagnostics over independent, complete spectral realizations."""
 
 from collections.abc import Mapping
+from typing import cast
 
 import numpy as np
 from scipy.stats import t
@@ -107,6 +108,54 @@ def _admit_target(target, unit):
         raise ValueError("score tail thresholds must be ordered")
 
 
+def matched_sample_policy(request, targets):
+    """Return the frozen policy digest for a full-to-output realization transfer."""
+    if "matched_sample_policy" not in request:
+        return None
+    policy = request["matched_sample_policy"]
+    if (
+        not isinstance(policy, dict)
+        or set(policy) != {"full", "output"}
+        or not all(policy.values())
+        or policy["full"] == policy["output"]
+    ):
+        raise ValueError("matched-sample policy requires distinct full and output scoring policies")
+    digest = canonical_json_digest(policy)
+    if any(
+        target.get("estimator_domain", "full") != "full"
+        or target["certificate_evidence_sha256"] != digest
+        for target in targets.values()
+    ):
+        raise ValueError(
+            "matched-sample targets require the full estimator and frozen policy digest"
+        )
+    return digest
+
+
+def matched_output_scores(contract, records):
+    """Admit output readbacks that the adapter scored on the same histories."""
+    targets = contract["observables"]
+    policy_sha = matched_sample_policy(contract["request"], targets)
+    if policy_sha is None:
+        return None
+    outputs = []
+    for row in records:
+        output = row.get("matched_output", {})
+        scores = output.get("scores", {})
+        if (
+            output.get("policy_sha256") != policy_sha
+            or output.get("stream") != row["stream"]
+            or not output.get("spectrum_sha256")
+            or set(scores) != set(targets)
+        ):
+            raise ValueError("missing or incompatible matched output readback")
+        outputs.append([scores[name] for name in targets])
+    values = np.asarray(outputs, dtype=float)
+    if not np.isfinite(values).all():
+        raise ValueError("nonfinite matched output scores")
+    return values
+
+
 def realization_scores(campaign, records, names):
     """Admit written realizations, adding each residual and scaled proxy mean."""
     scores, proxy = _realization_components(campaign, records, names)
@@ -202,6 +251,9 @@ def realization_look(contract, campaign, index, records, *, elapsed_s, certifica
     targets = contract["observables"]
     scores, proxy = _realization_components(campaign, prefix, targets)
     complete = scores if proxy is None else scores + proxy
+    output = matched_output_scores(contract, prefix)
+    if output is not None and certificates:
+        raise ValueError("matched output readbacks supply the numerical certificates")
     alpha = (1 - contract["simultaneous_coverage"]) / (len(targets) * len(contract["looks"]))
     request_sha = canonical_json_digest(contract["request"])
     sample_sha = canonical_json_digest(prefix)
@@ -214,13 +266,21 @@ def realization_look(contract, campaign, index, records, *, elapsed_s, certifica
             independent_unit=campaign["unit"],
             request_sha256=request_sha,
             sample_sha256=sample_sha,
-            estimator_domain="full",
+            estimator_domain=target.get("estimator_domain", "full"),
         )
-        statistics[name] = dict(
-            _statistic(complete[:, column], target, alpha),
-            interval=interval,
-            certificate=certificates.get(name),
-        )
+        diagnostics = _statistic(complete[:, column], target, alpha)
+        certificate = certificates.get(name)
+        if output is not None:
+            output_center = float(output[:, column].mean())
+            full_center = cast(float, diagnostics["interval_center"])
+            certificate = dict(
+                interval,
+                scope="matched_sample",
+                bound=abs(output_center - full_center),
+                evidence_sha256=target["certificate_evidence_sha256"],
+                output_center=output_center,
+            )
+        statistics[name] = dict(diagnostics, interval=interval, certificate=certificate)
         if proxy is not None:
             statistics[name]["variance_terms"] = dict(
                 residual=float(scores[:, column].var(ddof=1) / size),

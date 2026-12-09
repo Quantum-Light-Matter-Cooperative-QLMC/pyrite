@@ -68,9 +68,9 @@ def _campaign(name, draws=8):
     )
 
 
-def _contract(campaigns, *, target=None):
+def _contract(campaigns, *, target=None, request=_REQUEST):
     return freeze_reliable_precision(
-        request=_REQUEST,
+        request=request,
         observables={"yield": _TARGET if target is None else target},
         campaigns=campaigns,
         looks=[{"line": 4}, {"line": 8}],
@@ -136,6 +136,90 @@ def test_signed_sparse_realizations_use_both_tails_and_centered_variance():
     assert result["time_to_reliable_precision_s"] == 5.0
 
 
+@pytest.mark.parametrize(
+    ("domain", "scope", "expected_pass"),
+    [
+        ("full", "matched_sample", True),
+        ("pruned", "matched_sample", False),
+        ("pruned", "population_uniform", True),
+    ],
+)
+def test_live_look_binds_certificate_to_frozen_estimator_domain(domain, scope, expected_pass):
+    target = {**_TARGET, "estimator_domain": domain}
+    contract = _contract({"run": _campaign("run")}, target=target)
+    records = _rows(contract["campaigns"]["run"], [0, 0, 0, 0, -8, 0, 8, 0])
+    certificate = {**_CERTIFICATE, "scope": scope, "sample_sha256": canonical_json_digest(records)}
+    look = evaluate_realization_look(
+        contract, "run", 1, records, elapsed_s=4, certificates={"yield": certificate}
+    )
+    assert look["passed"] is expected_pass
+    assert look["statistics"]["yield"]["interval"]["estimator_domain"] == domain
+
+
+def _paired_attempt():
+    policy = {"full": "fixed reference grid", "output": "candidate grid"}
+    policy_sha = canonical_json_digest(policy)
+    contract = _contract(
+        {"run": _campaign("run")},
+        request={**_REQUEST, "matched_sample_policy": policy},
+        target={
+            **_TARGET,
+            "certificate_evidence_sha256": policy_sha,
+            "reference": {"interval": [7.0, 7.0], "evidence_sha256": "analytic"},
+        },
+    )
+    attempt = _attempt(contract, [0, 0, 0, 0, -8, 0, 8, 0])
+    for row in attempt["realizations"]:
+        row["matched_output"] = dict(
+            policy_sha256=policy_sha,
+            stream=dict(row["stream"]),
+            spectrum_sha256=row["spectrum_sha256"] + "-output",
+            scores={"yield": row["scores"]["yield"] + 2},
+        )
+    attempt["request_sha256"] = canonical_json_digest(contract["request"])
+    attempt["output"]["sample_sha256"] = canonical_json_digest(attempt["realizations"])
+    attempt["looks"] = [dict(elapsed_s=2.0), dict(elapsed_s=4.0)]
+    return contract, attempt
+
+
+def test_paired_readbacks_debit_exact_prefix_and_keep_full_interval():
+    contract, attempt = _paired_attempt()
+    records = attempt["realizations"]
+    # Opposite paired errors partially cancel at the second look.
+    records[0]["matched_output"]["scores"]["yield"] += 8
+    records[4]["matched_output"]["scores"]["yield"] -= 8
+    attempt["output"]["sample_sha256"] = canonical_json_digest(records)
+    result = replay_reliable_precision(contract, attempt)
+    first, last = result["looks"]
+    assert first["numerical"]["yield"]["certificate"]["bound"] == 4.0
+    assert last["numerical"]["yield"]["certificate"]["bound"] == 2.0
+    assert last["numerical"]["yield"]["remaining_allowance"] == 23.0
+    assert last["statistics"]["yield"]["interval_center"] == 0.0
+    assert last["numerical"]["yield"]["certificate"]["output_center"] == 2.0
+    assert last["reference_coverage"]["yield"] is True
+    assert result["time_to_reliable_precision_s"] == 5.0
+
+
+@pytest.mark.parametrize(
+    "mismatch", ["policy", "stream", "missing", "certificate", "written_prefix"]
+)
+def test_paired_readbacks_reject_unmatched_evidence(mismatch):
+    contract, attempt = _paired_attempt()
+    row = attempt["realizations"][-1]
+    if mismatch == "policy":
+        row["matched_output"]["policy_sha256"] = "other"
+    elif mismatch == "stream":
+        row["matched_output"]["stream"]["entry"] = "other history"
+    elif mismatch == "missing":
+        del row["matched_output"]
+    elif mismatch == "certificate":
+        attempt["looks"][0]["certificates"] = {"yield": _CERTIFICATE}
+    else:
+        attempt["output"]["sample_sha256"] = "other prefix"
+    with pytest.raises(ValueError, match=r"matched|prefix"):
+        replay_reliable_precision(contract, attempt)
+
+
 @pytest.mark.parametrize("scores", [[0] * 8, [7] * 8, [0] * 7 + [8]])
 def test_zero_constant_and_single_unpaired_tail_cannot_qualify(scores):
     contract = _contract({"run": _campaign("run")})
@@ -186,6 +270,24 @@ def test_fixed_budget_uses_whole_scrambles_and_retains_incomplete_campaigns():
     assert row["independent_campaigns"] == 1
     assert row["variance_calibration_ratio"] is None
     assert row["uncertainty_status"] == "unresolved"
+
+
+def test_fixed_prefix_variance_calibration_keeps_campaigns_that_stop_early():
+    campaigns = {name: _campaign(name) for name in ("a", "b")}
+    contract = _contract(campaigns)
+    evidence = {
+        "a": _rows(campaigns["a"], [-1, 1, -1, 1]),
+        "b": _rows(campaigns["b"], [0, 2, 0, 2, 90, 100, 110, 120]),
+    }
+    row = realization_variance_calibration(contract, evidence, look_index=0)["yield"]
+    assert row["units"] == 4
+    assert row["independent_campaigns"] == 2
+    assert row["mean_reported_variance"] == pytest.approx(1 / 3)
+    assert row["variance_calibration_ratio"] == pytest.approx(1.5)
+    evidence["a"].pop()
+    row = realization_variance_calibration(contract, evidence, look_index=0)["yield"]
+    assert row["independent_campaigns"] == 1
+    assert row["variance_calibration_ratio"] is None
 
 
 def test_split_families_preserve_daughter_covariance_and_zero_histories():
