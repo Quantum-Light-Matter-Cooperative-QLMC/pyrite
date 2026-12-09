@@ -129,6 +129,7 @@ constraint. Scripts with no PyRITE import are outside the rule.
 | `escape_pruning_profile_1568.py` | Runs the paired pruning sweep on one retained production trajectory and its native grid. |
 | `absorption_pruning_production_1568.py` | Scores one production case with and without the public `absorption_pruning` record, joined and live-streamed, with continuum and absorption-edge band errors. |
 | `absorption_pruning_budget_1570.py` | Compares observed BremsLib pruning omissions with exact certificates (threshold and per-piece depth times the dropped unattenuated source) per node, band, integral and peak, with certification cost. |
+| `absorption_pruning_factorial_1939.py`, `absorption_pruning_factorial_1939.sbatch` | Four-arm warm screen of public final scoring pruning and experimental continuum setup reuse on frozen trajectories. Includes the all-FP64 control, route diagnostics and a priced continuum certificate. |
 | `cxr_absorption_rejection_1569.py` | Profiles batched incoherent CXR stages on one frozen trajectory and counts the line pairs and rows an exact transmission test could reject before amplitudes. |
 | `fp64_launch_geometry_1575.py` | FP64 fused BremsLib launch-geometry sweep (#1575): block size, row tile, blocks per photon node or band node chunks on one frozen trajectory, with matched current-reducer and portable timings, numerical differences and same-route replay. |
 | `continuum_device_memory_1577.py` | FP64 continuum allocation high-water, table staging, dispatch, and untraced time on frozen trajectories. |
@@ -587,6 +588,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `escape_pruning_profile_1568.py` | Remote GPU for thick targets; one transport plus warm paired scores | Pinned catalog/tables | Measurement record (no gate) |
 | `absorption_pruning_production_1568.py` | Remote GPU for thick targets; one joined transport, warm paired spectra, two streamed transports | Pinned catalog/tables | Measurement record (no gate) |
 | `absorption_pruning_budget_1570.py` | Remote GPU for thick targets; one transport, analog plus three scores per threshold | Pinned catalog/tables | Measurement record (no gate) |
+| `absorption_pruning_factorial_1939.py`, `absorption_pruning_factorial_1939.sbatch` | Remote CUDA and ROCm, one frozen transport per fixture, eight four-arm repeats plus diagnostics and certificate | Pinned deployment and table inventory | Engineering screen |
 | `cxr_absorption_rejection_1569.py` | Remote GPU for thick targets; one transport, warm paired and stage-timed scores, one census pass | Pinned catalog/tables | Measurement record (no gate) |
 | `fp64_launch_geometry_1575.py` | Remote GPU; one transport plus about 100 warm arms of paired scores | Pinned catalog/tables | Measurement record (no gate) |
 | `continuum_device_memory_1577.py` | Remote GPU; one frozen transport plus workload-dependent scoring | Pinned catalog and frozen BremsLib trajectory | Engineering measurement and numerical comparison |
