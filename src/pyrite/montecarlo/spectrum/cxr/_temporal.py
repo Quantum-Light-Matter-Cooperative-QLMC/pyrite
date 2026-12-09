@@ -314,7 +314,7 @@ class CoherentRow:
 
 def _row_fields(profile, row, sel, omega, delta_omega, *, geometric):
     """Per-segment phased formation fields ``(len(sel), n)`` for each polarization."""
-    from ._formation import formation_profile
+    from ._formation import _escape_phase, formation_profile
 
     E_vac, a_vac, half_dL, apb, bma, q = (
         xp.asarray(a, dtype=np.float64)[sel] for a in row.cxr_rows
@@ -326,7 +326,7 @@ def _row_fields(profile, row, sel, omega, delta_omega, *, geometric):
     d = (row.d_geo if geometric else row.d)[sel].astype(np.float64) - profile.t_start_ang
     gp = (row.g_phase_geo if geometric else row.g_phase)[sel].astype(np.float64)
     L = row.L_esc[sel].astype(np.float64)
-    arg = d[:, None] * omega[None, :] - gp[:, None] - L[:, None] * delta_omega[None, :]
+    arg = d[:, None] * omega[None, :] - gp[:, None] - _escape_phase(L, delta_omega)
     SP = F * xp.exp(1j * arg)
     return [xp.asarray(c, dtype=np.complex128)[sel][:, None] * SP for c in row.coefs]
 
@@ -443,9 +443,11 @@ def coherent_offset_chi(st, profile, g_vec_d):
 def delta_omega_on_profile(st, profile):
     """``delta(E) omega(E)`` interpolated from the line axis to the profile grid."""
     E_t = profile.energy_grid()
-    return xp.interp(
-        E_t, xp.asarray(st.E_grid, dtype=np.float64), st.delta_omega_grid.astype(np.float64)
-    )
+    E_grid = xp.asarray(st.E_grid, dtype=np.float64)
+    delta_omega = st.delta_omega_grid.astype(np.float64)
+    if delta_omega.ndim == 1:
+        return xp.interp(E_t, E_grid, delta_omega)
+    return xp.stack([xp.interp(E_t, E_grid, row) for row in delta_omega])
 
 
 __all__ = [

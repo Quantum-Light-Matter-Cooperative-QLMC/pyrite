@@ -12,9 +12,11 @@ import pytest
 
 from pyrite.materials.crystal import CRYSTALS, M_E_EV, reciprocal_g_vector, refractive_index
 from pyrite.montecarlo.spectrum import mc_cxr_spectrum
+from pyrite.montecarlo.spectrum.coherent_windows import CoherentRowCollector
 from pyrite.montecarlo.spectrum.cxr import _observation_direction
+from pyrite.montecarlo.spectrum.cxr._temporal import TemporalProfile
 from pyrite.montecarlo.transport import beta_from_keV
-from tests.helpers import requires_resolvable_grid
+from tests.helpers import requires_resolvable_grid, scaled_rtol
 
 CRYSTAL = "hopg"
 HKL = (0, 0, 2)
@@ -135,11 +137,73 @@ def test_line_sits_on_the_in_medium_resonance_not_the_vacuum_one(layers):
     )
 
 
-def test_coherent_through_a_layer_stack_is_refused():
-    """The per-layer delta along the escape path is not modelled, so the coherent
-    layered combination refuses rather than silently dropping the phase."""
-    with pytest.raises(NotImplementedError, match="LAYERED absorber"):
-        _spectrum(coherent=True, layers=_single_layer())
+@pytest.mark.parametrize("sinc_cutoff", [None, 10.0])
+def test_coherent_same_material_interface_is_invisible(sinc_cutoff):
+    """An interface inside the flight changes neither its phase nor its field."""
+    z0, z1, composition = _single_layer()[0]
+    interface = 5000.0
+    split = [(z0, interface, composition), (interface, z1, composition)]
+    kwargs = dict(
+        crystal=CRYSTAL,
+        hkl_list=[HKL],
+        B_ang2=B_ANG2,
+        coherent=True,
+        sinc_cutoff=sinc_cutoff,
+    )
+    single = mc_cxr_spectrum(_segments(), _COARSE_GRID, layers=_single_layer(), **kwargs)
+    divided = mc_cxr_spectrum(_segments(), _COARSE_GRID, layers=split, **kwargs)
+    assert single.max() > 0.0
+    np.testing.assert_allclose(
+        divided, single, rtol=scaled_rtol(1e-9, eps_multiple=3000.0), atol=0.0
+    )
+
+
+def test_coherent_one_layer_matches_slab_at_common_composition():
+    kwargs = dict(crystal=CRYSTAL, hkl_list=[HKL], B_ang2=B_ANG2, coherent=True)
+    slab = mc_cxr_spectrum(_segments(), _COARSE_GRID, **kwargs)
+    layered = mc_cxr_spectrum(_segments(), _COARSE_GRID, layers=_single_layer(), **kwargs)
+    assert slab.max() > 0
+    # A slab uses log-log tabulated mu; a layer uses the exact EPDL interpolant.
+    np.testing.assert_allclose(layered, slab, rtol=scaled_rtol(2e-6, eps_multiple=3000.0))
+
+
+def test_coherent_layered_temporal_and_capture():
+    z0, z1, composition = _single_layer()[0]
+    interface = 5000.0
+    layers = [(z0, interface, composition), (interface, z1, [("Si", 0.05)])]
+    n = 256
+    step_eV = 0.01
+    grid = _E_CENTRE - 1 + np.arange(n) * step_eV
+    temporal = TemporalProfile(0, 2 * np.pi * HBARC_EV_ANG / (n * step_eV), grid[0], step_eV, n)
+    capture = CoherentRowCollector()
+    spec = mc_cxr_spectrum(
+        _segments(),
+        grid,
+        CRYSTAL,
+        [HKL],
+        B_ang2=B_ANG2,
+        coherent=True,
+        layers=layers,
+        temporal=temporal,
+        coefficient_capture=capture,
+    )
+    field = capture.rows[0]
+    assert field.escape_mid_ang.shape == (2, 2)
+    # The two halves of the flight advance across their own layers only.
+    np.testing.assert_allclose(
+        field.escape_change_ang,
+        -0.5 * SEG_LENGTH_ANG / N_Z * np.eye(2),
+        rtol=scaled_rtol(1e-12, eps_multiple=8.0),
+        atol=scaled_rtol(1e-12, eps_multiple=8.0) * SEG_LENGTH_ANG,
+    )
+    assert spec.max() > 0
+    # Parseval on the identical energy axis. The temporal evaluator uses a
+    # float64 FFT even when the spectrum reduction uses float32.
+    np.testing.assert_allclose(
+        temporal.result()["intensity"].sum() * np.diff(temporal.result()["t_fs"])[0],
+        spec.sum() * step_eV,
+        rtol=scaled_rtol(1e-9, eps_multiple=3000.0),
+    )
 
 
 # --- in-medium coherent propagation phase ---------------------------------

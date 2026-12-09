@@ -206,11 +206,15 @@ def test_treating_substeps_as_independent_emitters_destroys_the_line():
 
 
 @_grouped_is_host_only
-def test_grouped_reduction_equals_a_coherent_sum_per_physical_flight():
+@pytest.mark.parametrize("layered", [False, True], ids=["slab", "layered"])
+def test_grouped_reduction_equals_a_coherent_sum_per_physical_flight(layered):
     """Definition check: coherent within a flight, incoherent across flights."""
+    kwargs = dict(CXR_KWARGS)
+    if layered:
+        kwargs["layers"] = [(0.0, 1500.0, [("Si", 0.04994)]), (1500.0, 4000.0, _hopg_carbon())]
     segments = _flights(Ne=6)
     rows, _ = subdivide_flights(segments, composition=CARBON, max_dE_frac=1e-3)
-    grouped = mc_cxr_spectrum(rows, CXR_GRID_EV, **CXR_KWARGS)
+    grouped = mc_cxr_spectrum(rows, CXR_GRID_EV, **kwargs)
 
     key = np.stack([rows["elec_id"], rows["flight_id"]])
     new_flight = np.concatenate(([True], np.any(key[:, 1:] != key[:, :-1], axis=0)))
@@ -228,7 +232,7 @@ def test_grouped_reduction_equals_a_coherent_sum_per_physical_flight():
         # its per-electron normalization pointed at this flight alone.
         one["elec_id"] = np.zeros(hi - lo, dtype=np.int64)
         one["Ne"] = 1
-        per_flight += mc_cxr_spectrum(one, CXR_GRID_EV, coherent=True, **CXR_KWARGS)
+        per_flight += mc_cxr_spectrum(one, CXR_GRID_EV, coherent=True, **kwargs)
     per_flight /= segments["Ne"]
 
     np.testing.assert_allclose(grouped, per_flight, rtol=1e-9, atol=1e-9 * grouped.max())

@@ -191,8 +191,6 @@ def test_prepare_rejects_mutually_exclusive_and_missing_inputs():
         _prepare_spectrum(_request(B_ang2=None))
     with pytest.raises(ValueError, match="incompatible with components"):
         _prepare_spectrum(_request(coherent=True, components=True))
-    with pytest.raises(NotImplementedError, match="LAYERED absorber"):
-        _prepare_spectrum(_request(coherent=True, layers=[(0.0, 4000.0, [("C", 0.1136)])]))
 
 
 def test_prepare_rejects_line_nodes_collapsed_by_working_precision():
@@ -303,7 +301,6 @@ _STREAM_HANDLES_CUTOFF = (
     [
         ({}, False),
         ({"segments": _segments(footprint=True)}, False),
-        # Incoherent layered absorbers batch (#1194); coherent ones cannot reach setup.
         ({"layers": [(0.0, 4000.0, [("C", 0.1136)])]}, False),
         # The CUDA-fp32 streaming kernel applies the sinc cutoff itself (see
         # ``_needs_per_hkl_route``), so only there the batched route is kept.

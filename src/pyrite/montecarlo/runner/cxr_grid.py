@@ -102,9 +102,9 @@ def _coherent_rows(case, segments, n_hat, Ne, start, stop, abs_layers, groove):
     from ..spectrum.coherent_windows import CoherentRowCollector
     from . import _cxr_for_segments
 
-    if case.get("layer_radiators") is not None:
+    if case.get("layer_radiators") is not None or abs_layers is not None:
         raise ValueError(
-            "coherent windowed line-grid resolution supports single-radiator cases only; "
+            "coherent windowed line-grid resolution requires a single-slab absorber; "
             "supply an explicit E_grid_line for a multilayer coherent case"
         )
     if case.get("sinc_cutoff") is not None:

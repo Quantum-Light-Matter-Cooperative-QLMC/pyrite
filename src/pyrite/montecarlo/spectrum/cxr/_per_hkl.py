@@ -26,6 +26,7 @@ from ._cpu_reduce import numpy_backend
 from ._escape_mu import escape_mu_tables
 from ._formation import (
     _delta_omega_max,
+    _escape_phase,
     _formation_cxr,
     _formation_SP,
     formation_window_half_width,
@@ -397,7 +398,7 @@ def _flat_view(st, keep):
         st,
         E_grid=st.E_grid[k],
         omega_grid=st.omega_grid[k],
-        delta_omega_grid=st.delta_omega_grid[k],
+        delta_omega_grid=st.delta_omega_grid[..., k],
     )
 
 
@@ -454,7 +455,7 @@ def _coherent_electron_grouped_row(
         offsets = bounds[ka:kb] - bounds[ka]
         for e_sl in _energy_slices(bounds[kb] - bounds[ka], chunk, E_grid.size):
             arg = d_p[rows][:, None] * omega_grid[None, e_sl] - gp_p[rows][:, None]
-            arg = arg - Lesc_p[rows][:, None] * delta_omega_grid[None, e_sl]
+            arg = arg - _escape_phase(Lesc_p[rows], delta_omega_grid[..., e_sl])
             SP = _formation_SP(st, block_lines, e_sl, sinc_cutoff=sinc_cutoff) * xp.exp(1j * arg)
             for c in coefs_p:
                 field = xp.add.reduceat(c[rows][:, None] * SP, offsets, axis=0)
@@ -718,7 +719,7 @@ def _accumulate_reflection_coherent(
             if not m.size:
                 continue
             arg = d[m, None] * omega_flat[None, :] - g_phase[m, None]
-            arg = arg - L_esc[m, None] * dom_flat[None, :]
+            arg = arg - _escape_phase(L_esc[m], dom_flat)
             SP = _formation_SP(flat_st, cxr_rows.take(m)) * xp.exp(1j * arg)
             for c, f in zip(coefs, fields, strict=True):
                 f += c[m] @ SP
@@ -743,7 +744,7 @@ def _accumulate_reflection_coherent(
             if i1 <= i0:
                 continue
             arg = d[sel][:, None] * omega_flat[None, i0:i1] - g_phase[sel][:, None]
-            arg = arg - L_esc[sel][:, None] * dom_flat[None, i0:i1]
+            arg = arg - _escape_phase(L_esc[sel], dom_flat[..., i0:i1])
             SP = _formation_SP(
                 flat_st, cxr_rows.take(sel), slice(i0, i1), sinc_cutoff=sinc_cutoff
             ) * xp.exp(1j * arg)
@@ -991,8 +992,8 @@ def _reflection_lines(
     if coherent or grouped:
         # Coherent and flight-grouped reductions: the rows are linear escape
         # pieces (``_setup``), and each carries its exact complex formation
-        # integral under absorption and the escape-path refractive slope; only grouped
-        # takes layers. Validation: coherent-formation-absorption, xray-layered-escape-phase
+        # integral under absorption and the escape-path refractive slope, per layer
+        # for a stack. Validation: coherent-formation-absorption, xray-layered-escape-phase
         L_esc, cxr_rows, recoil_phase = _formation_cxr(st, idx, t_L, vdg, mu_layers, g2, n_dot_g)
     else:
         # Incoherent route: the segment mean of exp(-tau) over the same escape

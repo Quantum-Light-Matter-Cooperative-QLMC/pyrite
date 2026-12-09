@@ -5,7 +5,7 @@ import numpy as np
 from ...._backend import REAL, _to_cpu, xp
 from ....materials.crystal import HBARC_EV_ANG
 from . import _policy
-from ._formation import _FormationLines, formation_profile
+from ._formation import _escape_phase, _FormationLines, formation_profile
 from ._per_hkl import (
     _coherent_electron_grouped_row,
     _coherent_jit_grouped_row,
@@ -14,6 +14,25 @@ from ._per_hkl import (
     _flat_view,
     _row_decoherence_factor,
 )
+
+
+def _pack_coherent_rows(per_cxr, L_esc, elec_id, half_dL, apb, bma, q, shape, gm):
+    """Gather g-major line records, retaining any final escape-layer axis."""
+    if L_esc.ndim == 2:
+        per_cxr = (*per_cxr, L_esc, elec_id, half_dL, apb, bma, q)
+        cols = [xp.ascontiguousarray(xp.broadcast_to(f, shape).T).reshape(-1)[gm] for f in per_cxr]
+    else:
+        n_layers = L_esc.shape[-1]
+
+        def layer_column(paths):
+            broadcast = xp.broadcast_to(paths, (*shape, n_layers))
+            return xp.ascontiguousarray(broadcast.transpose(1, 0, 2)).reshape(-1, n_layers)[gm]
+
+        scalars = (*per_cxr, elec_id, apb, bma, q)
+        cols = [xp.ascontiguousarray(xp.broadcast_to(f, shape).T).reshape(-1)[gm] for f in scalars]
+        cols.insert(8, layer_column(L_esc))
+        cols.insert(10, layer_column(half_dL))
+    return cols
 
 
 def _eager_coherent_fields(row, E_flat, dom_flat, chunk, cdtype):
@@ -26,7 +45,7 @@ def _eager_coherent_fields(row, E_flat, dom_flat, chunk, cdtype):
     for j0 in range(0, E_r_i.size if E_flat.size else 0, chunk):
         sl = slice(j0, min(j0 + chunk, E_r_i.size))
         arg = ps_i[sl][:, None] * E_flat[None, :] - gp_i[sl][:, None]
-        arg = arg - L_i[sl][:, None] * dom_flat[None, :]
+        arg = arg - _escape_phase(L_i[sl], dom_flat)
         ph = xp.exp(1j * arg)
         F = formation_profile(
             E_flat,

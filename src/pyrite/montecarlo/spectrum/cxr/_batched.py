@@ -20,6 +20,7 @@ from .._escape_pruning import cxr_batched_keep, queue_kept_lines
 from . import _fused, _pair_mask, _policy
 from ._attribution import record_cxr_attribution
 from ._batched_finalize import _batched_coherent_finalize as _batched_coherent_finalize
+from ._batched_finalize import _pack_coherent_rows
 from ._bin_quadrature import (
     resolve_bin_reduction,
     run_bin_mean_reduction_kernel,
@@ -29,7 +30,7 @@ from ._bin_queue import flush_bin_line_queues, line_rows_share, open_batched_bin
 from ._block_prologue import block_n_dot_g, block_recoil_pair, block_slope_keep
 from ._cpu_reduce import accumulate_sincsq
 from ._cpu_reduce import numpy_backend as _numpy_backend
-from ._escape_mu import escape_mu_tables
+from ._escape_mu import _pack_layer_paths, _stream_escape_tables, escape_mu_tables
 from ._formation import formation_coefficients
 from ._kernels import (
     _PREF_C1,
@@ -438,7 +439,7 @@ def _batched_tables(st):
         G_DOT_EP=G_DOT_EP,
         wm_rows=wm_rows,
         L_esc_full=L_esc_full,
-        escape_mu=None if coherent else escape_mu_tables(req, st.abs_comp),
+        escape_mu=escape_mu_tables(req, st.abs_comp),
     )
 
 
@@ -621,7 +622,16 @@ def _batched_coherent_block(st, bt, blk, coh_blocks, coh_counts):
     # would double-count it. Validation: coherent-formation-absorption
     L_start = st.escape_ends[0][sb][:, None]
     L_end = st.escape_ends[1][sb][:, None]
-    apb, bma, q = formation_coefficients(L_start * mu, L_end * mu, xp=xp)
+    if st.request.layers is None:
+        tau_start, tau_end = L_start * mu, L_end * mu
+    else:
+        tau_start = xp.zeros_like(omega_res)
+        tau_end = xp.zeros_like(omega_res)
+        for k, table in enumerate(bt.escape_mu):
+            mu_k = table(blk.E_res)
+            tau_start += L_start[..., k] * mu_k
+            tau_end += L_end[..., k] * mu_k
+    apb, bma, q = formation_coefficients(tau_start, tau_end, xp=xp)
     half_dL = 0.5 * (L_end - L_start)
     # Exact vacuum centre/width and the recoil phase over the electron's age.
     # Validation: line-recoil-in-medium-root
@@ -667,9 +677,10 @@ def _batched_coherent_block(st, bt, blk, coh_blocks, coh_counts):
     # electron id rides along too, needed only when
     # decoherence_active blends in the electron-grouped floor. The last
     # four are the formation factor's refractive slope and attenuation.
-    per_cxr = (*per_cxr, L_esc, seg_elec_id[sb][:, None], half_dL, apb, bma, q)
     coh_blocks.append(
-        [xp.ascontiguousarray(xp.broadcast_to(f, shape).T).reshape(-1)[gm] for f in per_cxr]
+        _pack_coherent_rows(
+            per_cxr, L_esc, seg_elec_id[sb][:, None], half_dL, apb, bma, q, shape, gm
+        )
     )
     coh_counts.append(good.sum(axis=0))  # (N_g,), still on device
 
@@ -960,7 +971,6 @@ def _accumulate_batched(st):
     seg_r_geom = st.seg_r_geom
     d_all_geom = st.d_all_geom
 
-    # ---- batched line accumulation (options A + B) -----------------------
     # Every reflection/orientation shares the segment geometry, so run the
     # per-orientation block (steps 1-6) ONCE over an (n_seg, N_g) grid rather
     # than ~N_g separate _accumulate passes -- this collapses the tiny-kernel
@@ -1001,13 +1011,7 @@ def _accumulate_batched(st):
     G_DOT_EP = bt.G_DOT_EP
     L_esc_full = bt.L_esc_full
 
-    # Experimental fused CUDA line reduction.
-    # Keep the existing CuPy/NumPy accumulation as the fallback for:
-    #   - CPU execution
-    #   - components=True
-    #   - sinc_cutoff support
-    #
-    # Lazy import is intentional: spectrum.py also supports NumPy CPU workers.
+    # The fused incoherent reducer is CUDA float32 and total-spectrum only.
     _use_jit_cxr_reduction = (
         _policy._USE_JIT_CXR_REDUCTION
         and getattr(xp, "__name__", "") == "cupy"
@@ -1016,8 +1020,6 @@ def _accumulate_batched(st):
         and sinc_cutoff is None
     )
 
-    if _use_jit_cxr_reduction:
-        pass
     # Coherent CUDA fast path: stream one bounded segment block at a time
     # through a fused (segment, g) prologue and into persistent per-g complex
     # field planes.  The field, not the intensity, is additive across segment
@@ -1075,6 +1077,7 @@ def _accumulate_batched(st):
         _coh_L_start = xp.ascontiguousarray(st.escape_ends[0], dtype=REAL)
         _coh_L_end = xp.ascontiguousarray(st.escape_ends[1], dtype=REAL)
         _coh_half_dL = xp.ascontiguousarray(0.5 * (_coh_L_end - _coh_L_start), dtype=REAL)
+        n_layers, layer_mu = _stream_escape_tables(bt.escape_mu)
         # Exact recoil: hbar c/E and the electron's own midpoint age per
         # segment (CPU twin ``_recoil_formation_line``).
         # Validation: line-recoil-in-medium-root
@@ -1107,7 +1110,7 @@ def _accumulate_batched(st):
                 denom_full[sel].reshape(-1),
                 gamma_full[sel].reshape(-1),
                 t_L_full[sel].reshape(-1),
-                L_esc_full[sel].reshape(-1),
+                _pack_layer_paths(L_esc_full[sel], n_layers),
                 cxr_electron[sel],
                 seg_r_geom[sel].reshape(-1),
                 _coh_phase_slope[sel],
@@ -1135,8 +1138,9 @@ def _accumulate_batched(st):
                 g_dot_ep=_coh_g_dot_ep,
                 delta_tab=delta_tab_g,
                 escape_gradient=st.escape_gradient[sel],
-                L_start=_coh_L_start[sel],
-                L_end=_coh_L_end[sel],
+                L_start=_pack_layer_paths(_coh_L_start[sel], n_layers),
+                L_end=_pack_layer_paths(_coh_L_end[sel], n_layers),
+                layer_mu=layer_mu,
                 table_row=bt.ROW_TABLE,
                 inverse_energy=_coh_inverse_energy[sel],
                 age=_coh_age[sel],
@@ -1154,8 +1158,9 @@ def _accumulate_batched(st):
                 "n_seg": n_sel,
                 # g-independent, so it stays segment-sized here even though
                 # the prologue's other outputs are pair-sized.
-                "L_esc": L_esc_full[sel].reshape(-1),
-                "half_dL": _coh_half_dL[sel],
+                "L_esc": _pack_layer_paths(L_esc_full[sel], n_layers),
+                "half_dL": _pack_layer_paths(_coh_half_dL[sel], n_layers),
+                "n_layers": n_layers,
                 "apb": f_apb,
                 "bma": f_bma,
                 "q": f_q,
@@ -1167,7 +1172,7 @@ def _accumulate_batched(st):
                     *line_data,
                     _E_flat,
                     fields=coherent_fields,
-                    delta_omega=_dom_flat,
+                    delta_omega=_dom_flat.reshape(-1),
                     **common,
                 )
             else:
@@ -1176,7 +1181,7 @@ def _accumulate_batched(st):
                     E_grid,
                     group_starts,
                     out=grouped_out,
-                    delta_omega=delta_omega_grid,
+                    delta_omega=delta_omega_grid.reshape(-1),
                     **common,
                 )
             _nsys_pop()

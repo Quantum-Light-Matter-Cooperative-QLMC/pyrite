@@ -7,8 +7,6 @@ move. The per-hkl loop, reachable through ``_policy._BATCH_LAYERED_ESCAPE``,
 is the reference.
 """
 
-from dataclasses import replace
-
 import numpy as np
 import pytest
 
@@ -105,6 +103,19 @@ def test_layered_and_grooved_batched_route_matches_the_per_hkl_loop(
     _assert_routes_agree(batched, per_hkl)
 
 
+@pytest.mark.parametrize("physical_electrons", [None, 1])
+def test_coherent_layered_batched_matches_per_hkl(monkeypatch, physical_electrons):
+    batched, per_hkl = _both_routes(
+        monkeypatch,
+        E_grid_eV=np.arange(500.0, 4000.0, 7.0),
+        layers=LAYERS,
+        n_hat=TILTED_N_HAT,
+        coherent=True,
+        physical_electrons=physical_electrons,
+    )
+    _assert_routes_agree(batched, per_hkl)
+
+
 @pytest.mark.parametrize(
     "geometry",
     [
@@ -161,7 +172,7 @@ def test_layered_batched_route_matches_with_components_and_mosaic(monkeypatch):
     [
         ({"layers": LAYERS}, False),
         ({"groove": GROOVE, "n_hat": GROOVE_N_HAT}, False),
-        ({"layers": LAYERS, "coherent": True}, True),
+        ({"layers": LAYERS, "coherent": True}, False),
     ],
 )
 def test_route_choice_batches_incoherent_layered_and_grooved_absorbers(over, expected):
@@ -174,12 +185,7 @@ def test_route_choice_batches_incoherent_layered_and_grooved_absorbers(over, exp
         n_hat=TILTED_N_HAT,
     )
     kw.update(over)
-    if kw.get("coherent") and "layers" in kw:
-        # Setup refuses coherent layers; the route predicate alone is the claim.
-        st = _prepare_spectrum(SpectrumRequest(**{**kw, "layers": None}))
-        st.request = replace(st.request, layers=LAYERS)
-    else:
-        st = _prepare_spectrum(SpectrumRequest(**kw))
+    st = _prepare_spectrum(SpectrumRequest(**kw))
     assert _needs_per_hkl_route(st) is expected
 
 

@@ -14,11 +14,10 @@ import cupy as xp
 import numpy as np
 
 from .._cupy_jit import jit
-from .coherent_jit_kernel import _formation_im, _formation_re
+from .coherent_jit_kernel import _escape_weight, _formation_im, _formation_re, _medium_shift
 from .coherent_stream_jit_kernel import (
     _FIELD_KERNELS,
     DEFAULT_COHERENT_STREAM_KERNEL_CONFIG,
-    F32_ONE,
     F32_ZERO,
     U32_ONE,
     U32_TWO,
@@ -28,36 +27,6 @@ from .coherent_stream_jit_kernel import (
     _sinc_windowed,
     _validate_threads,
 )
-
-
-@jit.rawkernel(device=True)
-def _medium_shift(delta_omega, energy_index, n_layers):
-    """One layer: ``delta omega`` at this energy. K layers: 1, since
-    ``_escape_weight`` already folded each layer's ``delta_l omega`` into the
-    row term. Validation: xray-layered-escape-phase"""
-    if n_layers == U32_ONE:
-        return delta_omega[energy_index]
-    return F32_ONE
-
-
-@jit.rawkernel(device=True)
-def _escape_weight(values, delta_omega, segment, energy_index, n_segments, n_energies, n_layers):
-    """One layer: the row scalar, times the hoisted ``delta omega`` as before.
-    K layers (layer-major): ``sum_l values_l delta_l omega``, times 1. It runs
-    for a block's second energy even when the block has none (the value is
-    then unused), so the read is clamped into the grid.
-    Validation: xray-layered-escape-phase"""
-    if n_layers == U32_ONE:
-        return values[segment]
-    energy = energy_index
-    if energy >= n_energies:
-        energy = n_energies - U32_ONE
-    total = F32_ZERO
-    layer = U32_ZERO
-    while layer < n_layers:
-        total += values[layer * n_segments + segment] * delta_omega[layer * n_energies + energy]
-        layer += U32_ONE
-    return total
 
 
 @jit.rawkernel()

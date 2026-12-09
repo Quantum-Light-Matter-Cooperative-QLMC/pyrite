@@ -135,6 +135,8 @@ class CoherentRowField:
     ``(tau_end - tau_start)/(2 dd)``, retained before endpoint underflow.
     ``escape_mid_ang`` and ``escape_change_ang`` retain the midpoint distance
     and signed endpoint change for the full dispersive formation phase.
+    With a layered absorber both have shape ``(pieces, layers)``, in stack order.
+    Validation: xray-layered-escape-phase
     ``phase_rad`` is the captured midpoint susceptibility phase ``g.r``.
     Without it this representation supplies phase-continuous track bounds,
     but cannot reproduce an absolute complex row field.
@@ -960,6 +962,12 @@ def _decoherence_label(decoherence, rows):
     return "analytic F_z"
 
 
+def _require_slab_escape(field):
+    """Guard consumers that certify a captured field using a single dispersion law."""
+    if field.escape_mid_ang is not None and field.escape_mid_ang.ndim == 2:
+        raise ValueError("coherent window certification requires a single-slab dispersion law")
+
+
 def coherent_window_seeds(
     rows,
     *,
@@ -1021,6 +1029,7 @@ def coherent_window_seeds(
         "rows": [],
     }
     for field in rows:
+        _require_slab_escape(field)
         keep = (
             np.isfinite(field.energy_eV)
             & np.isfinite(field.centre_ang)

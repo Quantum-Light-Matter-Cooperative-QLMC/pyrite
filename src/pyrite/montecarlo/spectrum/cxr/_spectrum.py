@@ -101,7 +101,6 @@ def mc_cxr_spectrum(
 
     Mutually exclusive: ``coherent`` with ``components``, ``beam_uvw`` with
     ``surface_hkl``, the Monte-Carlo mosaic with analytic ``mosaic_fwhm_eV``;
-    ``coherent`` is refused for layered absorbers.
 
     Validation: line-absorption-tabulation, self-absorption,
     finite-transverse-crystal, blazed-groove-geometry, xray-in-medium-resonance,
@@ -231,7 +230,7 @@ def mc_cxr_spectrum(
     ValueError
         If required physical inputs or mutually exclusive controls are invalid.
     NotImplementedError
-        For coherent propagation through layered absorbers.
+        For coherent emission from secondary transport.
 
     Validation: coherent-emission, coherent-line-spectrum,
     coherent-segment-midpoint-time, finite-footprint-longitudinal-decoherence,
@@ -328,9 +327,9 @@ def _needs_per_hkl_route(st):
     either way, so it hoists -- for both coherent and incoherent emission.
     Incoherent layered and grooved absorbers take it too: their escape pieces
     are g-independent as well, and only the per-layer mu(E_res) varies per
-    row (``_escape_mu``). Coherent layered and grooved runs stay on the
-    per-hkl loop, as does any layered or grooved run with
-    ``_policy._BATCH_LAYERED_ESCAPE`` off (the cross-check route). Coherent
+    row (``_escape_mu``). Layered runs also batch for coherent emission.
+    Coherent grooves use the per-hkl loop, as does any layered or grooved
+    run with ``_policy._BATCH_LAYERED_ESCAPE`` off. Coherent
     sinc-windowed runs use it except when the CUDA-fp32 streaming kernel can
     apply the same cutoff without materializing dense field matrices.
 
@@ -351,9 +350,9 @@ def _needs_per_hkl_route(st):
     )
     return bool(
         (req.coherent and req.sinc_cutoff is not None and not stream_handles_cutoff)
+        or (req.coherent and req.groove is not None)
         or (
-            (req.groove is not None or req.layers is not None)
-            and (req.coherent or not _policy._BATCH_LAYERED_ESCAPE)
+            (req.groove is not None or req.layers is not None) and not _policy._BATCH_LAYERED_ESCAPE
         )
         or st.grouped
         or req.temporal is not None

@@ -108,16 +108,25 @@ def formation_factor(v, apb, bma, q, xp=np):
     return re + 1j * im
 
 
+def _escape_phase(path, delta_omega):
+    """Positive phase to subtract, with one escape distance per layer.
+
+    Keep the slab multiplication and sum a stack's layer contributions on
+    the last path axis. Validation: xray-layered-escape-phase
+    """
+    if path.ndim == 1:
+        return path[:, None] * delta_omega[None, :]
+    return path @ delta_omega
+
+
 def formation_argument(E_grid, delta_omega, E_vac, a_vac, half_dL, xp=np):
     """``v[j, k] = a_vac_j (E_k - E_vac_j) - (dL_j/2) delta(E_k) omega(E_k)``.
 
-    Row arrays are ``(n,)``; the result is ``(n, n_E)``.
+    For a stack, ``half_dL`` is ``(n, K)`` and ``delta_omega`` is ``(K, n_E)``.
+    Slab inputs have no layer axis. The result is ``(n, n_E)``.
     Validation: coherent-formation-absorption
     """
-    return (
-        a_vac[:, None] * (E_grid[None, :] - E_vac[:, None])
-        - half_dL[:, None] * delta_omega[None, :]
-    )
+    return a_vac[:, None] * (E_grid[None, :] - E_vac[:, None]) - _escape_phase(half_dL, delta_omega)
 
 
 def formation_profile(E_grid, delta_omega, E_vac, a_vac, half_dL, apb, bma, q, *, sinc_cutoff, xp):
@@ -136,10 +145,15 @@ def formation_profile(E_grid, delta_omega, E_vac, a_vac, half_dL, apb, bma, q, *
 def formation_window_half_width(a_vac, half_dL, delta_omega_max, sinc_cutoff):
     """Energy half-width around ``E_vac`` outside which ``|v| > sinc_cutoff``.
 
-    ``|dL/2 delta omega| <= |dL/2| max|delta omega|`` bounds the refractive
-    shift, so the window is conservative. Validation: coherent-formation-absorption
+    The triangle inequality gives
+    ``|sum_l half_dL_l * delta_omega_l| <= sum_l |half_dL_l| * max|delta_omega_l|``.
+    The slab uses one product. Validation: coherent-formation-absorption,
+    xray-layered-escape-phase
     """
-    return (sinc_cutoff + abs(half_dL) * delta_omega_max) / a_vac
+    displacement = abs(half_dL) * delta_omega_max
+    if half_dL.ndim == 2:
+        displacement = displacement.sum(axis=1)
+    return (sinc_cutoff + displacement) / a_vac
 
 
 def expand_escape_pieces(segments, n_hat, *, layers=None, groove=None, keep_f64=False, xp=np):
@@ -293,7 +307,7 @@ def _formation_SP(st, cxr_rows, e_sl=slice(None), sinc_cutoff=None):
     E_vac, a_vac, half_dL, apb, bma, q = cxr_rows
     return formation_profile(
         st.E_grid[e_sl],
-        st.delta_omega_grid[e_sl],
+        st.delta_omega_grid[..., e_sl],
         E_vac,
         a_vac,
         half_dL,
@@ -306,5 +320,8 @@ def _formation_SP(st, cxr_rows, e_sl=slice(None), sinc_cutoff=None):
 
 
 def _delta_omega_max(st):
-    """Host bound ``max |delta(E) omega(E)|`` over the grid, for windows."""
-    return float(_to_cpu(xp.abs(st.delta_omega_grid).max())) if st.E_grid.size else 0.0
+    """Maximum absolute decrement times frequency over energy, per layer."""
+    grid = st.delta_omega_grid
+    if grid.ndim == 2:
+        return xp.abs(grid).max(axis=1) if st.E_grid.size else xp.zeros(grid.shape[0])
+    return float(_to_cpu(xp.abs(grid).max())) if st.E_grid.size else 0.0

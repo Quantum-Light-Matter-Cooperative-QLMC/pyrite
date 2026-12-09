@@ -97,7 +97,7 @@ Snell refraction at the face conserves the tangential wavevector, so the in-medi
 ## Assumptions and scope
 
 - Constant velocity, energy and amplitude over a segment; μ is frozen at the refracted root, while δ(E) is evaluated on the output grid.
-- Escape is straight, single-slab, no re-entry; $L_\text{esc}$ affine on each piece (the `segment-escape-average` cut set). Layered stacks stay refused on the coherent route.
+- Escape is straight with no re-entry. On a single slab $L_\text{esc}$ is affine on each piece. For a stack each layer has its own affine path on that piece, as derived in [Layered escape phase](xray-layered-escape-phase.md).
 - Bulk response only -- no interface/Fresnel amplitude; the refraction enters as the escape-leg phase, as in `xray-in-medium-propagation-phase`.
 
 ## Issue #187: shared root and dispersive Jacobian

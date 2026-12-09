@@ -31,7 +31,7 @@ The temporal phase uses $t_{\rm abs}=t_{\rm ang}+L_{\rm ang}/(2\beta)+t_{0,\rm a
 
 The spatial phase carries $\omega\hat{\mathbf n}\cdot\mathbf r_j$ as far-field retardation and $\mathbf g\cdot\mathbf r_j$ as the reciprocal-harmonic phase. The $\mathbf g$ term is the conjugate-field phase of the harmonic that transfers $-\mathbf g$ to the photon. The amplitude it multiplies is built from the Friedel-mate coupling $\chi_{-\mathbf g}^{*}$, $U_{\mathbf g}$ of {eq}`eq-coherent-radiation-friedel-pairing`, not from the crystallographic $\chi_{\mathbf g}$. The two agree when $f''=0$ (the case the `coherent-emission` record assumed). See `line-energy-dispersion`.
 
-The segment-to-segment propagation phase rides the same dispersion relation: each field picks up $-\delta(E)\,\omega(E)\,L_{{\rm esc},j}$ over its in-crystal escape path — the real partner of the Beer–Lambert amplitude factor already applied over that same path. This is refused for layered absorbers, whose per-layer $\delta$ is not modelled. See [Photon escape and in-medium dispersion](photon-escape-and-dispersion.md).
+The segment-to-segment propagation phase rides the same dispersion relation: each field picks up $-\delta(E)\,\omega(E)\,L_{{\rm esc},j}$ over its in-crystal escape path — the real partner of the Beer–Lambert amplitude factor already applied over that same path. A layered absorber contributes the sum of these phase shifts across its layers, each with its own decrement and escape distance. See [Photon escape and in-medium dispersion](photon-escape-and-dispersion.md).
 
 ## What stays incoherent
 

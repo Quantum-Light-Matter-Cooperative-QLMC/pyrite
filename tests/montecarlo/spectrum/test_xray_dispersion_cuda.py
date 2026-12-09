@@ -110,6 +110,27 @@ def test_reduction_kernel_carries_the_in_medium_phase(epb):
 
 
 @pytest.mark.parametrize("epb", [1, 2, 3])
+def test_reduction_kernel_layered_phase_matches_numpy(epb):
+    d = _reduction_inputs()
+    # A distinct path/dispersion shape for each layer detects both a wrong
+    # stride and an erroneous use of total distance times the crystal index.
+    path = np.column_stack((d["L_esc"], d["L_esc"][::-1] * np.float32(0.9)))
+    dispersion = np.stack((d["delta_omega"], d["delta_omega"][::-1] * np.float32(0.3)))
+    phase = (
+        d["phase_slope"].astype(float)[:, None] * d["E"][None, :]
+        - d["g_phase"][:, None]
+        - path.astype(float) @ dispersion.astype(float)
+    )
+    sinc = np.sinc(d["aw"][:, None] * (d["E"][None, :] - d["E_r"][:, None]) / np.pi)
+    reference = sum(
+        np.abs((d[f"c{pol}_re"] + 1j * d[f"c{pol}_im"]) @ (sinc * np.exp(1j * phase))) ** 2
+        for pol in ("s", "p")
+    )
+    got = _run_reduction(d, epb=epb, L_esc=path, delta_omega=dispersion)
+    np.testing.assert_allclose(got, reference, rtol=2e-5, atol=2e-5)
+
+
+@pytest.mark.parametrize("epb", [1, 2, 3])
 def test_reduction_kernel_applies_sinc_cutoff(epb):
     d = _reduction_inputs()
     cutoff = 0.35
@@ -723,7 +744,8 @@ def test_coherent_decoherence_blend_matches_reference_formula_on_device(route, m
 
 @_device_only
 @pytest.mark.parametrize("route", ["stream", "row-reduction"])
-def test_coherent_decoherence_jit_paths_match_the_generic_fallback(route, monkeypatch):
+@pytest.mark.parametrize("layered", [False, True], ids=["slab", "layered"])
+def test_coherent_decoherence_jit_paths_match_the_generic_fallback(route, layered, monkeypatch):
     """Lockstep against the generic CuPy path these routes used to fall back to
     whenever the blend was active -- across a 9-row mosaic cone, so every row
     carries its own q_perp and therefore its own F.
@@ -739,6 +761,8 @@ def test_coherent_decoherence_jit_paths_match_the_generic_fallback(route, monkey
         **_decoh_route_kwargs(route, monkeypatch),
     }
 
+    if layered:
+        call_kwargs["layers"] = [(0.0, 6.0, [("C", 0.1136)]), (6.0, 10.0, [("Si", 0.04994)])]
     calls = _count_kernel_calls(monkeypatch, route)
     fast = mc_cxr_spectrum(_decoh_active_segments(), _DECOH_E_GRID, coherent=True, **call_kwargs)
     assert calls[0] > 0, "the CUDA-JIT fast path was not taken"

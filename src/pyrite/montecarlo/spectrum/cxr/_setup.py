@@ -449,15 +449,6 @@ def _refuse_incompatible_request(request):
             "shower one emitter (see shell-soft-hard-transport.md)"
         )
     _refuse_mosaic_sampling(request)
-    if request.coherent and request.layers is not None:
-        raise NotImplementedError(
-            "the in-medium dispersion does not cover the coherent path through "
-            "a LAYERED absorber: the dispersive propagation phase needs a "
-            "per-layer delta accumulated along the escape path -- the real "
-            "partner of _stack_tau's per-layer mu -- which is not modelled. "
-            "Single-slab absorbers (with or without a groove or a finite "
-            "footprint) are supported."
-        )
     _refuse_node_support_cutoff(request)
 
 
@@ -542,6 +533,20 @@ def _layer_delta_omega(layers, E_grid_eV, omega_grid, use_henke):
     E = np.asarray(E_grid_eV, dtype=np.float64)
     deltas = np.stack([composition_refractive_decrement(comp, E, use_henke) for *_, comp in layers])
     return xp.asarray(deltas, dtype=REAL) * omega_grid[None, :]
+
+
+def _phase_grids(request, E_grid_eV, omega_grid, crystal, use_henke):
+    """Resolve the coherent grid and the optional flight-grouped layer grid."""
+    layered = _layer_delta_omega(request.layers, E_grid_eV, omega_grid, use_henke)
+    if request.coherent and layered is not None:
+        return layered, layered
+    slab = (
+        xp.asarray(
+            1.0 - np.asarray(refractive_index(crystal, E_grid_eV, use_henke).real), dtype=REAL
+        )
+        * omega_grid
+    )
+    return slab, layered
 
 
 def _refuse_mosaic_sampling(request):
@@ -1046,14 +1051,9 @@ def _prepare_spectrum(request):
         # the line energy. Derivation:
         # docs/physics/radiation-physics/photon-escape-and-dispersion.md
         # Validation: xray-in-medium-propagation-phase
-        delta_omega_grid = (
-            xp.asarray(
-                1.0 - np.asarray(refractive_index(crystal, E_grid_eV, use_henke).real),
-                dtype=REAL,
-            )
-            * omega_grid
+        delta_omega_grid, layer_delta_omega = _phase_grids(
+            request, E_grid_eV, omega_grid, crystal, use_henke
         )
-        layer_delta_omega = _layer_delta_omega(layers, E_grid_eV, omega_grid, use_henke)
 
     # Inter-electron decoherence terms; see _coherent_offsets.
     flat_omission_limit = float(request.coherent_flat_omission_limit)

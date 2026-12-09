@@ -29,7 +29,7 @@ import cupy as xp
 import numpy as np
 
 from .._cupy_jit import jit
-from .coherent_jit_kernel import _formation_im, _formation_re
+from .coherent_jit_kernel import _escape_weight, _formation_im, _formation_re, _medium_shift
 
 F32_ZERO = np.float32(0.0)
 F32_ONE = np.float32(1.0)
@@ -108,6 +108,7 @@ def _field_kernel_1e(
     n_reflections,
     n_energies,
     n_energy_blocks,
+    n_layers,
 ):
     block = jit.blockIdx.x
     reflection = block // n_energy_blocks
@@ -120,7 +121,7 @@ def _field_kernel_1e(
     photon0_eV = energies_eV[energy_index0]
     medium_shift0 = F32_ZERO
     if use_medium:
-        medium_shift0 = delta_omega[energy_index0]
+        medium_shift0 = _medium_shift(delta_omega, energy_index0, n_layers)
     sigma_re_sum0 = F32_ZERO
     sigma_im_sum0 = F32_ZERO
     pi_re_sum0 = F32_ZERO
@@ -145,21 +146,37 @@ def _field_kernel_1e(
             sinc_slope = sinc_slopes[sinc_slope_index]
             phase_rate = phase_slope[phase_slope_index]
             lattice_phase = g_phase[line_id]
-            escape_distance = F32_ZERO
+            escape_distance0 = F32_ZERO
             if use_medium:
-                escape_distance = escape_distances[segment]
-            half_path_change = F32_ZERO
+                escape_distance0 = _escape_weight(
+                    escape_distances,
+                    delta_omega,
+                    segment,
+                    energy_index0,
+                    n_segments,
+                    n_energies,
+                    n_layers,
+                )
+            half_path_change0 = F32_ZERO
             end_sum = F32_ZERO
             end_diff = F32_ZERO
             absorb_q = F32_ZERO
             if use_formation:
-                half_path_change = half_escape_changes[segment]
+                half_path_change0 = _escape_weight(
+                    half_escape_changes,
+                    delta_omega,
+                    segment,
+                    energy_index0,
+                    n_segments,
+                    n_energies,
+                    n_layers,
+                )
                 end_sum = endpoint_sums[line_id]
                 end_diff = endpoint_diffs[line_id]
                 absorb_q = attenuation_q_values[line_id]
             if use_formation:
                 phase_arg = (
-                    sinc_slope * (photon0_eV - resonance_eV) - half_path_change * medium_shift0
+                    sinc_slope * (photon0_eV - resonance_eV) - half_path_change0 * medium_shift0
                 )
                 form_real = F32_ZERO
                 form_imag = F32_ZERO
@@ -174,7 +191,7 @@ def _field_kernel_1e(
                     form_imag = _formation_im(
                         phase_arg, sin_arg, cos_arg, end_sum, end_diff, absorb_q
                     )
-                phase = phase_rate * photon0_eV - lattice_phase - escape_distance * medium_shift0
+                phase = phase_rate * photon0_eV - lattice_phase - escape_distance0 * medium_shift0
                 cos_phase = xp.cos(phase)
                 sin_phase = xp.sin(phase)
                 phased_field_re = form_real * cos_phase - form_imag * sin_phase
@@ -188,7 +205,7 @@ def _field_kernel_1e(
                 sinc_value = _sinc_windowed(sinc_argument, sinc_cutoff, use_sinc_cutoff)
                 phase = phase_rate * photon0_eV - lattice_phase
                 if use_medium:
-                    phase = phase - escape_distance * medium_shift0
+                    phase = phase - escape_distance0 * medium_shift0
                 cos_phase = xp.cos(phase)
                 sin_phase = xp.sin(phase)
                 sigma_re_sum0 += sinc_value * (sigma_re * cos_phase - sigma_im * sin_phase)
@@ -255,6 +272,7 @@ def _field_kernel_2e(
     n_reflections,
     n_energies,
     n_energy_blocks,
+    n_layers,
 ):
     block = jit.blockIdx.x
     reflection = block // n_energy_blocks
@@ -269,13 +287,13 @@ def _field_kernel_2e(
     photon0_eV = energies_eV[energy_index0]
     medium_shift0 = F32_ZERO
     if use_medium:
-        medium_shift0 = delta_omega[energy_index0]
+        medium_shift0 = _medium_shift(delta_omega, energy_index0, n_layers)
     photon1_eV = F32_ZERO
     medium_shift1 = F32_ZERO
     if has_energy_1:
         photon1_eV = energies_eV[energy_index1]
         if use_medium:
-            medium_shift1 = delta_omega[energy_index1]
+            medium_shift1 = _medium_shift(delta_omega, energy_index1, n_layers)
 
     sigma_re_sum0 = F32_ZERO
     sigma_im_sum0 = F32_ZERO
@@ -305,22 +323,58 @@ def _field_kernel_2e(
             sinc_slope = sinc_slopes[sinc_slope_index]
             phase_rate = phase_slope[phase_slope_index]
             lattice_phase = g_phase[line_id]
-            escape_distance = F32_ZERO
+            escape_distance0 = F32_ZERO
+            escape_distance1 = F32_ZERO
             if use_medium:
-                escape_distance = escape_distances[segment]
-            half_path_change = F32_ZERO
+                escape_distance0 = _escape_weight(
+                    escape_distances,
+                    delta_omega,
+                    segment,
+                    energy_index0,
+                    n_segments,
+                    n_energies,
+                    n_layers,
+                )
+                escape_distance1 = _escape_weight(
+                    escape_distances,
+                    delta_omega,
+                    segment,
+                    energy_index1,
+                    n_segments,
+                    n_energies,
+                    n_layers,
+                )
+            half_path_change0 = F32_ZERO
+            half_path_change1 = F32_ZERO
             end_sum = F32_ZERO
             end_diff = F32_ZERO
             absorb_q = F32_ZERO
             if use_formation:
-                half_path_change = half_escape_changes[segment]
+                half_path_change0 = _escape_weight(
+                    half_escape_changes,
+                    delta_omega,
+                    segment,
+                    energy_index0,
+                    n_segments,
+                    n_energies,
+                    n_layers,
+                )
+                half_path_change1 = _escape_weight(
+                    half_escape_changes,
+                    delta_omega,
+                    segment,
+                    energy_index1,
+                    n_segments,
+                    n_energies,
+                    n_layers,
+                )
                 end_sum = endpoint_sums[line_id]
                 end_diff = endpoint_diffs[line_id]
                 absorb_q = attenuation_q_values[line_id]
 
             if use_formation:
                 phase_arg = (
-                    sinc_slope * (photon0_eV - resonance_eV) - half_path_change * medium_shift0
+                    sinc_slope * (photon0_eV - resonance_eV) - half_path_change0 * medium_shift0
                 )
                 form_real = F32_ZERO
                 form_imag = F32_ZERO
@@ -335,7 +389,7 @@ def _field_kernel_2e(
                     form_imag = _formation_im(
                         phase_arg, sin_arg, cos_arg, end_sum, end_diff, absorb_q
                     )
-                phase = phase_rate * photon0_eV - lattice_phase - escape_distance * medium_shift0
+                phase = phase_rate * photon0_eV - lattice_phase - escape_distance0 * medium_shift0
                 cos_phase = xp.cos(phase)
                 sin_phase = xp.sin(phase)
                 phased_field_re = form_real * cos_phase - form_imag * sin_phase
@@ -349,7 +403,7 @@ def _field_kernel_2e(
                 sinc_value = _sinc_windowed(sinc_argument, sinc_cutoff, use_sinc_cutoff)
                 phase = phase_rate * photon0_eV - lattice_phase
                 if use_medium:
-                    phase = phase - escape_distance * medium_shift0
+                    phase = phase - escape_distance0 * medium_shift0
                 cos_phase = xp.cos(phase)
                 sin_phase = xp.sin(phase)
                 sigma_re_sum0 += sinc_value * (sigma_re * cos_phase - sigma_im * sin_phase)
@@ -360,7 +414,7 @@ def _field_kernel_2e(
             if has_energy_1:
                 if use_formation:
                     phase_arg = (
-                        sinc_slope * (photon1_eV - resonance_eV) - half_path_change * medium_shift1
+                        sinc_slope * (photon1_eV - resonance_eV) - half_path_change1 * medium_shift1
                     )
                     form_real = F32_ZERO
                     form_imag = F32_ZERO
@@ -376,7 +430,7 @@ def _field_kernel_2e(
                             phase_arg, sin_arg, cos_arg, end_sum, end_diff, absorb_q
                         )
                     phase = (
-                        phase_rate * photon1_eV - lattice_phase - escape_distance * medium_shift1
+                        phase_rate * photon1_eV - lattice_phase - escape_distance1 * medium_shift1
                     )
                     cos_phase = xp.cos(phase)
                     sin_phase = xp.sin(phase)
@@ -391,7 +445,7 @@ def _field_kernel_2e(
                     sinc_value = _sinc_windowed(sinc_argument, sinc_cutoff, use_sinc_cutoff)
                     phase = phase_rate * photon1_eV - lattice_phase
                     if use_medium:
-                        phase = phase - escape_distance * medium_shift1
+                        phase = phase - escape_distance1 * medium_shift1
                     cos_phase = xp.cos(phase)
                     sin_phase = xp.sin(phase)
                     sigma_re_sum1 += sinc_value * (sigma_re * cos_phase - sigma_im * sin_phase)
@@ -495,7 +549,7 @@ def _validate_threads(nthreads, name):
 def _formation_args(half_dL, apb, bma, q, *, use_medium, n_seg, n_pairs, n_layers=1):
     """Validate the field kernels' formation arguments; bind dummies when off.
 
-    ``n_layers > 1`` (grouped kernel only) takes layer-major ``half_dL``.
+    ``n_layers > 1`` takes layer-major ``half_dL``.
     """
     formation = (half_dL, apb, bma, q)
     use_formation = half_dL is not None
@@ -536,6 +590,7 @@ def run_coherent_field_accumulation_kernel(
     n_seg,
     L_esc=None,
     delta_omega=None,
+    n_layers=1,
     half_dL=None,
     apb=None,
     bma=None,
@@ -591,14 +646,21 @@ def run_coherent_field_accumulation_kernel(
         raise ValueError("L_esc and delta_omega must be given together")
     use_medium = L_esc is not None
     if use_medium:
-        if int(L_esc.size) != n_seg:
-            raise ValueError("L_esc must have one entry per segment")
-        if int(cast(np.ndarray, delta_omega).size) != n_energies:
-            raise ValueError("delta_omega must have one entry per energy bin")
+        if int(L_esc.size) != n_seg * n_layers:
+            raise ValueError("L_esc must have one entry per segment and layer")
+        if int(cast(np.ndarray, delta_omega).size) != n_energies * n_layers:
+            raise ValueError("delta_omega must have one entry per energy bin and layer")
     else:
         L_esc = delta_omega = _dummy()
     use_formation, half_dL, apb, bma, q = _formation_args(
-        half_dL, apb, bma, q, use_medium=use_medium, n_seg=n_seg, n_pairs=n_g * n_seg
+        half_dL,
+        apb,
+        bma,
+        q,
+        use_medium=use_medium,
+        n_seg=n_seg,
+        n_pairs=n_g * n_seg,
+        n_layers=n_layers,
     )
     use_sinc_cutoff = sinc_cutoff is not None
     cutoff = np.float32(0.0 if sinc_cutoff is None else sinc_cutoff)
@@ -640,6 +702,7 @@ def run_coherent_field_accumulation_kernel(
             np.uint32(n_g),
             np.uint32(n_energies),
             np.uint32(n_energy_blocks),
+            np.uint32(n_layers),
         ),
         shared_mem=shared_memory_bytes,
     )

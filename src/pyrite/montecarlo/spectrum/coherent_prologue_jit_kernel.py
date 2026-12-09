@@ -10,11 +10,10 @@ field coefficients. Exact recoil makes ``aw`` and ``phase_slope`` per
 (segment, g) (``line-recoil-in-medium-root``).
 """
 
-from typing import cast
-
 import cupy as xp
 import numpy as np
 
+from ...materials.photon_cross_sections import EPDL_E_MAX_EV, EPDL_E_MIN_EV
 from .._cupy_jit import jit
 from .coherent_stream_jit_kernel import (
     DEFAULT_COHERENT_STREAM_KERNEL_CONFIG,
@@ -33,6 +32,8 @@ from .coherent_stream_jit_kernel import (
     _dummy,
     _validate_threads,
 )
+
+F32_NAN = np.float32(np.nan)
 
 
 @jit.rawkernel(device=True)
@@ -134,6 +135,54 @@ def _bracket_index(grid, energy_eV, n_samples):
     return lower_idx
 
 
+@jit.rawkernel(device=True)
+def _layer_mu(energy, start, stop, knots, values, slopes):
+    """Right-continuous interpolation of one packed exact attenuation table."""
+    if energy < EPDL_E_MIN_EV or energy > EPDL_E_MAX_EV:
+        return F32_NAN
+    if energy < knots[start]:
+        return F32_ZERO
+    lo = start
+    hi = stop
+    while lo < hi:
+        mid = (lo + hi) // U32_TWO
+        if knots[mid] <= energy:
+            lo = mid + U32_ONE
+        else:
+            hi = mid
+    j = lo - U32_ONE
+    return np.float32(values[j] + (energy - knots[j]) * slopes[j])
+
+
+@jit.rawkernel(device=True)
+def _endpoint_optical_depths(
+    energy,
+    segment,
+    n_segments,
+    L_start,
+    L_end,
+    mu_slab,
+    offsets,
+    knots,
+    values,
+    slopes,
+    layer_count,
+):
+    """Sum the per-layer optical depths at both ends of the escape piece."""
+    if layer_count == U32_ZERO:
+        return L_start[segment] * mu_slab, L_end[segment] * mu_slab
+    start_tau = F32_ZERO
+    end_tau = F32_ZERO
+    layer = U32_ZERO
+    while layer < layer_count:
+        mu = _layer_mu(energy, offsets[layer], offsets[layer + U32_ONE], knots, values, slopes)
+        i = layer * n_segments + segment
+        start_tau += L_start[i] * mu
+        end_tau += L_end[i] * mu
+        layer += U32_ONE
+    return start_tau, end_tau
+
+
 @jit.rawkernel()
 def _coherent_prologue_kernel(
     v_flat,
@@ -144,6 +193,11 @@ def _coherent_prologue_kernel(
     L_esc,
     L_start,
     L_end,
+    mu_offsets,
+    mu_knots,
+    mu_values,
+    mu_slopes,
+    mu_layer_count,
     cxr_electron,
     r_flat,
     g_flat,
@@ -320,8 +374,19 @@ def _coherent_prologue_kernel(
     end_diff = F32_ZERO
     absorb_q = F32_ZERO
     if use_formation:
-        start_optical_depth = L_start[segment] * mu
-        end_optical_depth = L_end[segment] * mu
+        start_optical_depth, end_optical_depth = _endpoint_optical_depths(
+            resonance_eV,
+            segment,
+            n_segments,
+            L_start,
+            L_end,
+            mu,
+            mu_offsets,
+            mu_knots,
+            mu_values,
+            mu_slopes,
+            mu_layer_count,
+        )
         absorb_q = F32_QUARTER * (end_optical_depth - start_optical_depth)
         if xp.abs(absorb_q) < F32_FORMATION_SMALL_Q:
             mid_attenuation = xp.exp(-(F32_QUARTER * (start_optical_depth + end_optical_depth)))
@@ -447,6 +512,25 @@ def _recoil_args(inverse_energy, age, centre_ang, default_centre, n_segments):
     return tuple(out)
 
 
+def _prologue_formation_paths(L_start, L_end, layer_mu, n_segments, use_medium):
+    """Resolve endpoint buffers and the optional packed layer tables."""
+    if (L_start is None) != (L_end is None):
+        raise ValueError("L_start and L_end must be given together")
+    use_formation = L_start is not None
+    layer_count = 0 if layer_mu is None else layer_mu[0].size - 1
+    if use_formation:
+        if not use_medium:
+            raise ValueError("the formation factor needs the refractive model (delta_tab)")
+        if L_start.size != n_segments * max(layer_count, 1) or L_end.size != L_start.size:
+            raise ValueError("L_start and L_end must have one entry per segment and layer")
+    elif layer_mu is not None:
+        raise ValueError("layer_mu requires formation endpoint paths")
+    if layer_mu is None:
+        dummy = _dummy()
+        layer_mu = (dummy.view(xp.uint32), dummy, dummy, dummy)
+    return use_formation, layer_mu, np.uint32(layer_count)
+
+
 def run_coherent_prologue_kernel(
     v_flat,
     denom,
@@ -484,6 +568,7 @@ def run_coherent_prologue_kernel(
     escape_gradient=None,
     L_start=None,
     L_end=None,
+    layer_mu=None,
     table_row=None,
     inverse_energy=None,
     age=None,
@@ -520,7 +605,10 @@ def run_coherent_prologue_kernel(
     transmission, ``resonances_eV``/``aw`` are the vacuum sinc centre and width, and the
     tuple gains three pair-layout entries ``(apb, bma, q)`` of
     ``_formation.formation_coefficients`` for the field kernels.
-    Validation: coherent-formation-absorption
+    A layered absorber supplies layer-major endpoint paths and packed exact
+    attenuation tables via ``layer_mu``. The endpoint optical depths sum the
+    layer contributions before forming ``(apb, bma, q)``.
+    Validation: coherent-formation-absorption, xray-layered-escape-phase
 
     ``table_row[g]`` names the coupling-table row g row reads, so mosaic
     orientations share their reflection's tables; omitted, row ``g`` reads
@@ -561,14 +649,9 @@ def run_coherent_prologue_kernel(
             raise ValueError("delta_tab must use the E_tab grid")
         if aw_seg is not None:
             raise ValueError("aw_seg cannot be hoisted per segment under the refractive model")
-    if (L_start is None) != (L_end is None):
-        raise ValueError("L_start and L_end must be given together")
-    use_formation = L_start is not None
-    if use_formation:
-        if not use_medium:
-            raise ValueError("the formation factor needs the refractive model (delta_tab)")
-        if int(L_start.size) != n_segments or int(cast(np.ndarray, L_end).size) != n_segments:
-            raise ValueError("L_start and L_end must have one entry per segment")
+    use_formation, layer_mu, mu_layer_count = _prologue_formation_paths(
+        L_start, L_end, layer_mu, n_segments, use_medium
+    )
 
     G = g_flat.reshape(n_g, 3)
     ES = es_flat.reshape(n_g, 3)
@@ -652,6 +735,8 @@ def run_coherent_prologue_kernel(
             L_esc,
             L_start,
             L_end,
+            *layer_mu,
+            mu_layer_count,
             cxr_electron,
             r_flat,
             g_flat,

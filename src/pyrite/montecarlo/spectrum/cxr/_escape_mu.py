@@ -106,3 +106,26 @@ def escape_mu_tables(request, abs_comp):
 def escape_mu(tables, energy_eV):
     """``(..., K)`` per-layer ``mu`` at ``energy_eV`` for ``piece_mean_transmission``."""
     return xp.stack([table(energy_eV) for table in tables], axis=-1)
+
+
+def _pack_exact_mu_tables(tables):
+    """Pack per-layer right-continuous tables for the fused CUDA prologue."""
+    offsets = np.cumsum([0, *(table.knots.size for table in tables)], dtype=np.uint32)
+    return (
+        xp.asarray(offsets),
+        xp.concatenate([table.knots for table in tables]),
+        xp.concatenate([table.value for table in tables]),
+        xp.concatenate([table.slope for table in tables]),
+    )
+
+
+def _stream_escape_tables(tables):
+    """Number of path columns and packed attenuation tables for the prologue."""
+    if tables is None:
+        return 1, None
+    return len(tables), _pack_exact_mu_tables(tables)
+
+
+def _pack_layer_paths(paths, n_layers):
+    """Flatten escape distances with each layer's segments contiguous."""
+    return xp.ascontiguousarray(paths.reshape(-1, n_layers).T).reshape(-1)
