@@ -213,6 +213,28 @@ score gives a shallower or positive slope. The slope is reported only and never
 stops a run. In the #1254 captures, the false 1 MeV stops still show about
 $-1$, because the heavy electrons had not yet been drawn.
 
+Each observable reports `requested_variance_guard_pass` for the comparison
+of $\mathrm{VOV}+1/n$ with the threshold, before any policy exception or
+streak. It is `null` when bypassed, disabled or unavailable. The
+`variance_guard` record gives the guarded value, threshold, empirical
+near-constant exception and streak separately. BremsLib reports raw VOV
+and bypasses the variance guard and streak. For CXR and characteristic,
+`current_stop_rule_pass` gives the combined production criteria at the
+folded prefix. This flag also applies to active brem and is `null` for a
+`monitored_only` observable. The actual stopping outcome is recorded as
+`stop_reason`, including the effects of the look schedule and independently
+stopped populations. The estimator metadata describes the original-primary
+monitor scores. The timing scope ends at the decision, before final scoring
+and output writes.
+
+The `work_attribution` record reports the squared ratio of RSE to its target
+and the ratio of the guarded variance statistic to its threshold. Its joint
+`required_work_ratio` is the largest applicable ratio when all required
+criteria can be evaluated. The per-observable rows identify the stopping
+population and the state of both criteria. This monitor diagnostic uses the
+policy's statistical target. It leaves tail qualification unresolved and
+provides no projected population size or wall time.
+
 **Reported precision diagnostics.** Beside VOV, each observable's record
 holds three MCNP/Geant4 diagnostics that never stop or hold a run (#1339).
 `tail_slope` is $1+\hat\alpha$, with $\hat\alpha$ a Hill estimate of the

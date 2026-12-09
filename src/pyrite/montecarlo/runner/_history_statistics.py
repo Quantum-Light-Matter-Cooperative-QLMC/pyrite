@@ -46,6 +46,35 @@ class HistoryStatistics:
         required = settings.vov_consecutive_checks
         return raw and (required is None or name == "brem" or self.streak.get(name, 0) >= required)
 
+    def variance_audit(self, name, status, settings):
+        """Read back the threshold comparison separately from policy exceptions."""
+        threshold = settings.max_variance_of_variance
+        bypassed = name == "brem"
+        disabled = threshold >= 1.0
+        vov = status["variance_of_variance"]
+        cv = status["coefficient_of_variation"]
+        guarded = None if bypassed or vov is None else vov + 1.0 / status["n_electrons"]
+        state = "evaluated"
+        if bypassed:
+            state = "bypassed"
+        elif disabled:
+            state = "disabled"
+        elif guarded is None:
+            state = "insufficient"
+        return {
+            "requested_variance_guard_pass": guarded <= threshold if state == "evaluated" else None,
+            "variance_guard": {
+                "state": state,
+                "guarded_value": guarded,
+                "threshold": threshold,
+                "near_constant_exception": None
+                if bypassed
+                else cv is not None and cv <= settings.target_rse,
+                "pass_streak": status.get("vov_pass_streak"),
+                "required_streak": status.get("vov_required_streak"),
+            },
+        }
+
     def status(self, name, moments, settings):
         record = {}
         required = settings.vov_consecutive_checks

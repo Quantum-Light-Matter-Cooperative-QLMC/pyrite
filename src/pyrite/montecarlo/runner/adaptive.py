@@ -54,7 +54,7 @@ from .adaptive_batch_means import _batch_summary as _batch_summary
 from .adaptive_batch_means import _electron_rows as _electron_rows
 from .adaptive_batch_means import batch_means
 from .adaptive_batch_means import batch_spans as batch_spans
-from .adaptive_report import limit_summary
+from .adaptive_report import limit_summary, monitor_work_attribution
 from .artifacts import _case_geometry
 from .stream_sizing import AdaptiveChunkPlan
 
@@ -650,13 +650,32 @@ class StoppingMonitor:
         if self.clock is not None:
             self._origin = self.clock() - self._stamps[-1][1]
 
+    def reported_observable(self, name: str) -> dict[str, Any]:
+        """Describe a folded prefix without taking a new stopping decision."""
+        status = self.observable_status(name)
+        monitored_only = name not in self._active
+        return {
+            **status,
+            **self._history_statistics.variance_audit(name, status, self.settings),
+            "current_stop_rule_pass": None if monitored_only else status["converged"],
+            "monitored_only": monitored_only,
+            "estimator": "mean_of_primary_monitor_scores",
+            "uncertainty_estimator": (
+                "pilot_transport_and_roulette"
+                if name == "cxr" and self.roulette is not None
+                else "primary_score_standard_error"
+            ),
+            "independent_unit": "original_primary_history",
+            "timing_scope": "transport_and_monitor_to_decision",
+        }
+
     def record(self) -> dict[str, Any]:
         """The case's statistics record (settings, guards, stop, per observable)."""
         from ._spectral_measure import spectral_uncertainty
 
         s = self.settings
-        statistics = {name: self.observable_status(name) for name in self.moments}
-        return {
+        statistics = {name: self.reported_observable(name) for name in self.moments}
+        record = {
             "mode": "adaptive",
             "precision": s.to_dict(),
             "target_rse": s.target_rse,
@@ -687,6 +706,8 @@ class StoppingMonitor:
                 else {}
             ),
         }
+        record["work_attribution"] = monitor_work_attribution(record)
+        return record
 
 
 def run_stopping_rule(

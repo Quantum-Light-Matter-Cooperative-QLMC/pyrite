@@ -32,6 +32,8 @@ _GUARDS = (
     "max_electron_share",
     "stability",
 )
+_VERDICTS = ("requested_variance_guard_pass", "current_stop_rule_pass")
+_VARIANCE_STATES = ("bypassed", "disabled", "insufficient", "evaluated")
 _PLAN = (
     "block_histories",
     "chunk_floor",
@@ -72,6 +74,20 @@ def clean_adaptive_progress(data):
         passes = raw.get("passes")
         if isinstance(passes, dict):
             row["passes"] = {key: passes[key] for key in _GUARDS if type(passes.get(key)) is bool}
+        for key in _VERDICTS:
+            if key in raw and (raw[key] is None or type(raw[key]) is bool):
+                row[key] = raw[key]
+        variance = raw.get("variance_guard")
+        if isinstance(variance, dict) and variance.get("state") in _VARIANCE_STATES:
+            row["variance_guard"] = {
+                "state": variance["state"],
+                **_numbers(
+                    variance, ("guarded_value", "threshold", "pass_streak", "required_streak")
+                ),
+            }
+            exception = variance.get("near_constant_exception")
+            if type(exception) is bool:
+                row["variance_guard"]["near_constant_exception"] = exception
         if raw.get("stop_reason") in ("converged", "max_electrons"):
             row["stop_reason"] = raw["stop_reason"]
         clean[name] = row

@@ -4,6 +4,7 @@ from dataclasses import replace
 
 from ..._precision import sampling_model
 from .adaptive import StoppingMonitor, case_measure
+from .adaptive_report import monitor_work_attribution
 
 
 class IndependentStoppingMonitor:
@@ -137,7 +138,7 @@ class IndependentStoppingMonitor:
             replayed_transport=self.replayed_transport,
         )
         record["statistics"].update(
-            (name, self.brem.observable_status(name)) for name in self.brem.moments
+            (name, self.brem.reported_observable(name)) for name in self.brem.moments
         )
         populations = (("cxr", self.cxr), *((name, self.brem) for name in self.brem.moments))
         for name, monitor in populations:
@@ -148,7 +149,9 @@ class IndependentStoppingMonitor:
                 stop_reason=monitor.stop_reason,
                 checks=monitor.checks,
                 pilot=monitor.pilot,
+                stopping_population="cxr" if monitor is self.cxr else "brem",
             )
+        record["work_attribution"] = monitor_work_attribution(record)
         return record
 
 

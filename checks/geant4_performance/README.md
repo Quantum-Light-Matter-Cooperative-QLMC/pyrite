@@ -1285,6 +1285,59 @@ Archived profiling sets with no digest still use timing-boundary admission.
   declared physical zero. An observed zero with positive physical
   support can leave stochastic precision unresolved.
 
+### Reliable-precision replay (#1938)
+
+Use `pyrite.perf._reliable_precision.freeze_reliable_precision` to bind one
+arm's request, independent confirmation populations, observable targets, look
+schedule and timing boundary before replay. The boundary includes final
+scoring, reduction and a synchronized usable output write. Each observable
+declares its population, independent unit, interval and variance estimators,
+absolute target, and any relative target based on independent calibration.
+The larger tolerance applies, giving an absolute floor near zero. Keep the
+case's actual route, grid, reflection policy and scientific tables in the
+request pins.
+
+Supply the frozen contract and attempt records to
+`analyze_reliable_precision`. Include each attempted run and its terminal
+status. A success includes the output digest and elapsed time through the
+write at the first passing look. Supply one-time setup and calibration costs
+separately. The report includes the budgeted success fraction with an exact
+binomial interval and completion quantiles over all attempts. A quantile
+beyond the observed successes remains unresolved at the campaign budget.
+When a frozen independent reference interval is available, the report
+counts containment, misses and unresolved overlap at the selected look.
+Procedure qualification requires independent coverage and repeatability
+evidence for the intended schedule.
+
+For complete-realization campaigns, call `evaluate_realization_look` with
+the exact admitted prefix at a permitted look. Use its decision to begin
+the final write and preserve the look record for replay. Record
+`terminal_elapsed_s` when an elapsed cap interrupts completion after a
+passing look.
+
+A two-sample IID control-variate realization pins the fine and independent
+proxy draw counts and uses distinct stream keys for the proxy. Include the
+frozen coefficient and training evidence in the request's `control_variate`
+pin. Each record supplies the paired residual mean in `scores` and the
+coefficient-scaled independent proxy mean in `proxy_scores`. Replay uses the
+sum for the interval and tail checks and reports each component's variance
+of the mean across complete realizations. For roulette, supply the complete
+family score after the inclusion draw, including signed outcomes.
+
+Each numerical certificate declares its bound, scope, compatible interval
+estimator and evidence digest. A matched-sample certificate can transfer a
+valid full-estimator interval on those histories. Applying the pruned
+estimator's interval to the full population requires a population/uniform
+bound. Numerical allowance and reference coverage are reported separately
+from statistical work attribution.
+
+Use `fixed_budget_variance_calibration` on sealed complete original-primary
+reductions from independent campaigns at a common fixed count. The ratio
+uses between-campaign variance divided by mean reported estimator variance.
+The helper reports calibration uncertainty as unresolved. Replicate-based
+RQMC or nonlinear estimates need their own admitted campaign-level
+uncertainties before using `campaign_variance_ratio`.
+
 ### Recheck the forward D pilot before scheduling confirmation
 
 Use the frozen [W 300 keV D/SS request](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1660)

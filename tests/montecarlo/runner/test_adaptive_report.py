@@ -192,3 +192,85 @@ def test_tail_slope_below_three_is_context_never_a_failed_criterion(slope):
     assert (
         limit_summary(_record({"cxr": converged})) == "CXR at 1002000/1002000 electrons: converged"
     )
+
+
+@pytest.mark.parametrize(
+    ("name", "threshold", "increment", "expected_state", "requested_pass", "rule_pass"),
+    [
+        ("brem", 0.01, 10.0, "bypassed", None, True),
+        ("cxr", 1.0, 10.0, "disabled", None, True),
+        ("cxr", 0.01, 0.001, "evaluated", False, True),
+        ("characteristic", 0.01, 10.0, "evaluated", False, False),
+        ("cxr", 0.5, 0.0, "evaluated", True, True),
+    ],
+)
+def test_variance_guard_audit_distinguishes_request_from_production(
+    name, threshold, increment, expected_state, requested_pass, rule_pass
+):
+    from pyrite.montecarlo.runner.adaptive import StoppingMonitor
+
+    population = np.ones(20)
+    population[0] += increment
+    active = "cxr" if name == "characteristic" else name
+    settings = AdaptiveSettings(
+        0.5,
+        20,
+        20,
+        observables=(active,),
+        max_variance_of_variance=threshold,
+        vov_consecutive_checks=None if name == "brem" else 1,
+        **_RULE_ONLY,
+    )
+    monitor = StoppingMonitor(
+        settings,
+        lambda a, b, _: dict.fromkeys((active, name), population[a:b]),
+        diagnostics=(name,),
+    )
+    monitor.on_block(0, 20, None)
+    assert monitor.should_stop(20)
+    row = monitor.record()["statistics"][name]
+    guard = row["variance_guard"]
+    assert row["monitored_only"] is (name != active)
+    assert row["requested_variance_guard_pass"] is requested_pass
+    assert row["current_stop_rule_pass"] is (rule_pass if name == active else None)
+    assert guard["state"] == expected_state
+    assert guard["threshold"] == threshold
+    assert guard["near_constant_exception"] is (None if name == "brem" else increment < 1)
+    assert guard["pass_streak"] == (None if name == "brem" else int(rule_pass))
+    assert guard["required_streak"] == (None if name == "brem" else 1)
+    if name == "brem":
+        assert row["variance_of_variance"] > threshold
+        assert guard["guarded_value"] is None
+    else:
+        assert guard["guarded_value"] == pytest.approx(row["variance_of_variance"] + 1 / 20)
+    assert row["independent_unit"] == "original_primary_history"
+    assert row["timing_scope"] == "transport_and_monitor_to_decision"
+
+
+def test_work_attribution_retains_the_separate_stopping_populations():
+    population = _lognormal(100)
+    settings = AdaptiveSettings(
+        0.5,
+        20,
+        100,
+        observables=("cxr", "brem"),
+        brem_target_rse=0.3,
+        brem_min_histories=20,
+        brem_max_histories=40,
+        max_variance_of_variance=1.0,
+        **_RULE_ONLY,
+    )
+    record = run_stopping_rule(
+        settings, lambda a, b, _: dict.fromkeys(("cxr", "brem"), population[a:b])
+    )
+    work = record["work_attribution"]
+    lines, brem = (work["observables"][name] for name in ("cxr", "brem"))
+    assert lines["population"] == "cxr"
+    assert lines["states"]["variance"] == "disabled"
+    assert brem["population"] == "brem"
+    assert brem["states"]["variance"] == "unsupported"
+    assert brem["ratios"]["precision"] == pytest.approx(
+        (record["statistics"]["brem"]["relative_se"] / 0.3) ** 2
+    )
+    assert work["required_work_ratio"] is None
+    assert work["tail_qualification"] == "unresolved"
