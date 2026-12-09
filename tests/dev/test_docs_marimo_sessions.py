@@ -252,9 +252,7 @@ def test_real_session_export_and_offline_replay(session_module, tmp_path, monkey
     source = module.NOTEBOOKS / "first.py"
     source.write_text(SOURCE)
     legacy = module.NOTEBOOKS / "fundamentals/first.ipynb"
-    nbformat.write(
-        nbformat.v4.new_notebook(metadata={"pyrite_docs": {"footer": "Next."}}), legacy
-    )
+    nbformat.write(nbformat.v4.new_notebook(metadata={"pyrite_docs": {"footer": "Next."}}), legacy)
     staging = tmp_path / "staging"
     staging.mkdir()
     staged = staging / source.name
@@ -313,7 +311,7 @@ def test_real_session_export_and_offline_replay(session_module, tmp_path, monkey
         'project = "Session replay test"\n'
         'nb_execution_mode = "off"\n'
         'nb_custom_formats = {".marimo": "_notebooks.read_session_page"}\n'
-        'myst_heading_anchors = 3\n'
+        "myst_heading_anchors = 3\n"
     )
     (module.DOCS / "index.md").write_text(
         "# Index\n\n"
@@ -339,7 +337,7 @@ def test_real_session_export_and_offline_replay(session_module, tmp_path, monkey
     app.build()
     assert app.statuscode == 0, warning.getvalue()
     assert (output / "notebooks/fundamentals/first.html").is_file()
-    assert 'notebooks/fundamentals/first.html#first' in (output / "index.html").read_text()
+    assert "notebooks/fundamentals/first.html#first" in (output / "index.html").read_text()
     html = (output / "notebooks/fundamentals/first.html").read_text()
     assert "Original prose" in html
     assert "Captured results" in html
