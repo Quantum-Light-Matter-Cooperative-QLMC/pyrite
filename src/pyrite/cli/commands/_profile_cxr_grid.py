@@ -38,14 +38,14 @@ def _source_lines(sources):
     if sources["automatic_for_every_case"]:
         yield (
             "automatic resolution for every case: the profile policy outranks "
-            "E_grid_line, energy_grid_refs and [energy_grids] rows"
+            "E_grid_cxr, energy_grid_refs and [energy_grids] rows"
         )
         return
     yield "no profile policy; per case, highest first:"
     if sources["explicit_line_grid"]:
-        yield "  explicit E_grid_line on the profile"
+        yield "  explicit E_grid_cxr on the profile"
     for material in sources["explicit_line_grid_overrides"]:
-        yield f"  explicit E_grid_line override for {material}"
+        yield f"  explicit E_grid_cxr override for {material}"
     stored = sorted({*sources["energy_grid_refs"], *sources["shared_energy_grids"]})
     yield (
         f"  stored per-energy rows: {', '.join(stored)}"
@@ -85,11 +85,14 @@ def command():
     one cannot be audited; an explicit one never moves, and the resolution
     and quadrature never change. Any stored selector, even one equal to its
     default, makes every case of the profile resolve its line grid automatically from its own
-    trajectories, ahead of explicit E_grid_line and stored energy-grid rows;
+    trajectories, ahead of explicit E_grid_cxr and stored energy-grid rows;
     automatic resolution does not support coherent emission (#117), and
     bin-mean does not support a positive max_dE_frac. The table joins the case
     and dataset identity: editing it gives new checkpoints, and earlier results
     stay under their old identity.
+
+    Set E_grid_cxr in the profile or its material override to supply explicit
+    grid coordinates when no profile policy is set.
 
     A sinc-oversampled axis over the point budget keeps its step only around
     measured lines (3 eV elsewhere, graded up to 10 eV far from every line) and
@@ -115,7 +118,10 @@ def command():
 @click.argument("name", shell_complete=_cli_completion.complete_profile)
 @output_option
 def cxr_grid_show_command(name, json_output):
-    """Show explicit and effective PROFILE cxr-grid selectors and the grid source."""
+    """Show explicit and effective PROFILE cxr-grid selectors and the grid source.
+
+    Set E_grid_cxr in the profile or its material override for explicit coordinates.
+    """
     try:
         _text, document = _catalog_io.catalog_text()
         target = existing_profile(document, name)

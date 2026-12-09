@@ -302,7 +302,7 @@ def emit_show(payload, target, resolution, numerics_names, grid_rows):
         else [("policy", "none (explicit, stored or built-in grids)")],
     )
 
-    _table("Energy grids (profile defaults / numerics energy-grid)", grid_rows)
+    _table(f"Energy grids (pyrite profile numerics cxr-grid show {payload['name']})", grid_rows)
     non_grid_overrides = {
         material: [key for key in labels if key not in {"E_grid_line", "E_grid_brem"}]
         for material, labels in payload["overrides"].items()

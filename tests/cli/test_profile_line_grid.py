@@ -47,6 +47,7 @@ def test_help_lists_selectors_defaults_combinations_and_identity():
         "node | bin-mean",
         "sinc-shape is a deprecated alias of sinc-oversampled with bin-mean",
         "an explicit one never moves, and the resolution and quadrature never change",
+        "Set E_grid_cxr in the profile or its material override",
         "identity",
     ):
         assert text in " ".join(group.stdout.split())
@@ -56,6 +57,12 @@ def test_help_lists_selectors_defaults_combinations_and_identity():
     flat = " ".join(setting.stdout.split())
     for default in ("resonance-population", "sinc-oversampled", "node"):
         assert f"Default {default}." in flat
+
+    showing = _line_grid("show", "--help")
+    assert_clean_result(showing)
+    assert "Set E_grid_cxr in the profile or its material override" in " ".join(
+        showing.stdout.split()
+    )
 
     root = invoke(root_command, ["profile", "--help"])
     assert_clean_result(root)
@@ -68,6 +75,7 @@ def test_show_reports_explicit_effective_and_grid_source(catalog):
     assert_clean_result(shown)
     assert_row(shown.stdout, "bandwidth", "resonance-population", "profile")
     assert "automatic resolution for every case" in shown.stdout
+    assert "the profile policy outranks E_grid_cxr" in shown.stdout
 
     default = _line_grid("show", "sub_100keV", "-o", "json")
     assert_clean_result(default)
@@ -87,7 +95,19 @@ def test_show_reports_explicit_effective_and_grid_source(catalog):
     assert json.loads(profile_json.stdout)["payload"]["line_grid_policy"] == _FULL_POLICY
     profile_text = invoke(root_command, ["profile", "show", "sub_100keV"])
     assert "CXR-grid policy (profile numerics cxr-grid)" in profile_text.stdout
+    assert "Energy grids (pyrite profile numerics cxr-grid show sub_100keV)" in profile_text.stdout
     assert_table_row(profile_text.stdout, "policy", "none (explicit, stored or built-in grids)")
+
+
+@pytest.mark.parametrize("field", ["E_grid_cxr", "E_grid_line"])
+def test_show_identifies_explicit_cxr_grid_sources(catalog, field):
+    path = catalog / "profiles" / "trajectory_demo.toml"
+    path.write_text(path.read_text() + f"\n{field} = 100.0\n\n[overrides.hopg]\n{field} = 200.0\n")
+
+    shown = _line_grid("show", "trajectory_demo")
+    assert_clean_result(shown)
+    assert "explicit E_grid_cxr on the profile" in shown.stdout
+    assert "explicit E_grid_cxr override for hopg" in shown.stdout
 
 
 def test_set_dry_run_write_reload_and_case_policy(catalog):
