@@ -22,7 +22,9 @@ impl<'a> Tables<'a> {
         let coefficients = len.checked_mul(SOFT_COEFFICIENTS)?;
         if log_rates.len() != len
             || moments[0].len() != len
-            || moments[1..].iter().any(|column| column.len() != coefficients)
+            || moments[1..]
+                .iter()
+                .any(|column| column.len() != coefficients)
         {
             return None;
         }
