@@ -140,3 +140,35 @@ def test_public_cuda_split_reaches_the_incoherent_scorers():
         result = run_case({**_split(), "Ne": 24, "Ne_brem": 24}, transport_core="cuda")
     assert result["cone_split"]["copies"] > 0
     assert np.isfinite(result["brem_wide"]).all()
+
+
+@pytest.mark.parametrize("normal", [-1.0, 1.0])
+def test_escape_gate_limits_copies_and_preserves_disabled_transport(normal):
+    kw = _kw(
+        3,
+        48,
+        transport_core="cuda",
+        transport_precision="fp64",
+        radiative_model="uncoupled",
+        crystal_width_mm=None,
+        crystal_height_mm=None,
+        per_electron_config=REFERENCE,
+    )
+    thickness = kw["thickness_ang"]
+    cone = ConeSplit((1.0, 0.0, normal), 0.65, 0.02, weight_ladder=True)
+    unbounded = simulate(**kw, _cone_split=cone)
+    _assert_identical(
+        unbounded, simulate(**kw, _cone_split=replace(cone, max_escape_path_ang=2 * thickness))
+    )
+    analog = simulate(**kw)
+    disabled = simulate(**kw, _cone_split=replace(cone, max_escape_path_ang=0.0))
+    record = disabled.pop("cone_split")
+    assert record["parent"].size == 0 and not record["killed"].any()
+    for key in ("L_ang", "v_hat", "r_mid", "event_kind", "E_end_keV", "electron_id"):
+        np.testing.assert_array_equal(analog[key], disabled[key])
+    gated = simulate(**kw, _cone_split=replace(cone, max_escape_path_ang=0.5 * thickness))
+    depths = gated["cone_split"]["r_ang"][:, 2]
+    if normal < 0:
+        assert depths.size
+    distance = thickness - depths if normal > 0 else depths
+    assert np.all(distance <= 0.5 * thickness * abs(cone.n_hat[2]))
