@@ -23,6 +23,10 @@ from .study import Constraint, Objective
 
 SCHEMA_VERSION = 1
 
+# Optional dataclass fields added after studies were persisted. Their inactive
+# ``None`` default is omitted so existing study digests (and resume) survive.
+_OMIT_WHEN_NONE = frozenset({"mosaic_grade", "mosaic_fwhm_deg"})
+
 
 def _canonical(value: Any) -> Any:
     """JSON-compatible, type-preserving snapshot; reject unknown/unstable objects.
@@ -56,9 +60,7 @@ def _canonical(value: Any) -> Any:
     if dataclasses.is_dataclass(value) and not isinstance(value, type):
         return {
             "class": f"{type(value).__module__}.{type(value).__qualname__}",
-            "fields": {
-                f.name: _canonical(getattr(value, f.name)) for f in dataclasses.fields(value)
-            },
+            "fields": {name: _canonical(item) for name, item in _identity_fields(value)},
         }
     if isinstance(value, Mapping):
         if not all(isinstance(key, str) for key in value):
@@ -67,6 +69,11 @@ def _canonical(value: Any) -> Any:
     if isinstance(value, (tuple, list)):
         return [_canonical(item) for item in value]
     raise TypeError(f"unsupported study identity type: {type(value).__name__}")
+
+
+def _identity_fields(value: Any) -> list[tuple[str, Any]]:
+    fields = ((f.name, getattr(value, f.name)) for f in dataclasses.fields(value))
+    return [(name, item) for name, item in fields if not (name in _OMIT_WHEN_NONE and item is None)]
 
 
 def study_definition_digest(

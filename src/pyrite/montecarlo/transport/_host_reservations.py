@@ -9,7 +9,7 @@ claim until all aliases and asynchronous readers have finished with storage.
 from __future__ import annotations
 
 from collections import Counter, deque
-from collections.abc import Callable, Generator, Iterator
+from collections.abc import Callable, Generator
 from contextlib import contextmanager
 from dataclasses import dataclass
 from operator import index
@@ -99,7 +99,7 @@ class HostReservationLedger:
         self._scorer = self._new_token(scorer_bytes, "scorer", 0)
 
     @contextmanager
-    def _locked(self) -> Iterator[None]:
+    def _locked(self) -> Generator[None]:
         self._lock.acquire()
         self._lock_owner = get_ident()
         try:
