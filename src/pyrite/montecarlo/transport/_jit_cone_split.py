@@ -27,6 +27,19 @@ from .cone_split import _BISECTION_STEPS, _COPY_STREAM_SALT, _SPLIT_STREAM_SALT
 
 
 @jit.rawkernel(device=True)
+def _cone_eligible(energy, depth, thickness, policy):
+    """Gate on the current position before replacing either angular contribution."""
+    n_z, min_energy, max_path = policy[2], policy[6], policy[9]
+    if not energy >= min_energy:
+        return False
+    if max_path < F64_ZERO:
+        return True
+    if n_z > F64_ZERO:
+        return thickness - depth <= n_z * max_path
+    return depth <= -n_z * max_path
+
+
+@jit.rawkernel(device=True)
 def _cone_event_key(transport_key, flight):
     split_key = _splitmix64(transport_key ^ _SPLIT_STREAM_SALT)
     return _splitmix64(split_key + SM64_GOLDEN * (np.uint64(flight) + U64_ONE))
