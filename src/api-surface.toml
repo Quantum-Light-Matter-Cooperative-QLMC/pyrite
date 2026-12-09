@@ -595,6 +595,17 @@ score_planar_source = { target = "pyrite.quantum.planar_source:score_planar_sour
 RealSpaceGrid = { target = "pyrite.montecarlo.channeling.realspace:RealSpaceGrid", status = "experimental" }
 SplitStepPropagator = { target = "pyrite.montecarlo.channeling.realspace:SplitStepPropagator", status = "experimental" }
 
+[package_exports."pyrite.experimental.materials"]
+# Quasi-static strain/tilt ensemble research input (#1340): no default, CLI or identity change.
+LatticeStrain = { target = "pyrite.materials.strain:LatticeStrain", status = "experimental" }
+QuasiStaticDistribution = { target = "pyrite.materials.strain:QuasiStaticDistribution", status = "experimental" }
+LineEnsemble = { target = "pyrite.materials.strain:LineEnsemble", status = "experimental" }
+line_energy_ensemble = { target = "pyrite.materials.strain:line_energy_ensemble", status = "experimental" }
+strained_catalog = { target = "pyrite.materials.strain:strained_catalog", status = "experimental" }
+strained_planar_profile = { target = "pyrite.materials.strain:strained_planar_profile", status = "experimental" }
+PlanarEnsemble = { target = "pyrite.montecarlo.channeling.strain:PlanarEnsemble", status = "experimental" }
+planar_strain_ensemble = { target = "pyrite.montecarlo.channeling.strain:planar_strain_ensemble", status = "experimental" }
+
 [package_exports."pyrite.beams"]
 capture_beam_metrics = { target = "pyrite.campaign.beam_metrics:capture_beam_metrics", status = "advanced-stable" }
 BunchFrontTilt = { target = "pyrite.campaign.beam:BunchFrontTilt", status = "advanced-stable" }

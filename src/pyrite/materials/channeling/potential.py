@@ -197,7 +197,30 @@ def planar_profile(
     Validation: cr-planar-continuum-potential, cr-mott-bethe-factor,
     bonding-charge-structure-factors
     """
-    info = CRYSTALS[crystal]
+    return _planar_profile_from_info(
+        crystal,
+        CRYSTALS[crystal],
+        hkl,
+        temperature_K,
+        s_max_inv_ang=s_max_inv_ang,
+        bonding_charge=bonding_charge,
+    )
+
+
+def _planar_profile_from_info(
+    crystal: str,
+    info,
+    hkl,
+    temperature_K: float,
+    *,
+    s_max_inv_ang: float,
+    bonding_charge: bool,
+) -> PlanarProfile:
+    """Build :func:`planar_profile` from an explicit registry-style cell ``info``.
+
+    ``crystal`` still keys thermal rows and bonding-charge corrections; ``info``
+    supplies the lattice, basis and cell volume (e.g. a strained copy).
+    """
     basis = info["basis"]
     volume = float(info["V_cell"])
     hkl_c = _coprime(hkl)
