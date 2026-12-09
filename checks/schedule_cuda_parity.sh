@@ -3,7 +3,8 @@
 # Evidence, locks and job logs live outside the checkout, which other sessions
 # may delete or resync: VALIDATION_344_DIR (default ~/runs/344-validation).
 set -euo pipefail
-export PATH="$HOME/.pixi/bin:$PATH"
+# Cron PATH is /usr/bin:/bin; the lab SLURM clients live in /usr/local/bin.
+export PATH="$HOME/.pixi/bin:$PATH:/usr/local/bin"
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 evidence="${VALIDATION_344_DIR:-$HOME/runs/344-validation}"
 mkdir -p "$evidence"

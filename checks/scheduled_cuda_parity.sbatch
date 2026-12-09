@@ -21,7 +21,6 @@ export PYRITE_CATALOG="${PWD}/src/pyrite/data/catalog"
 export PYRITE_USER_CATALOG="${PWD}/user-catalog"
 : "${SLURM_JOB_ID:?SLURM allocation required}"
 output="${VALIDATION_344_DIR:-$HOME/runs/344-validation}/${SLURM_JOB_ID}"
-mkdir -p "$output"
 # Sync the selected GPU extra on the *box*, not on a GitHub runner.
 pixi install --locked -e nvidia
 pixi run -e nvidia pyrite tables fetch
