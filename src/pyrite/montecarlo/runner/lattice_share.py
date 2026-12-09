@@ -39,6 +39,7 @@ LATTICE_SHARE_CASE_KEY = "_brem_lattice_share"
 #: ``None`` for a single-crystal case). It lives only on the emission batch's
 #: case copy, never on a stored or hashed case.
 SCORED_CUTOFFS_CASE_KEY = "_scored_reflection_cutoffs"
+_SCORED_HKLS_CASE_KEY = "_scored_reflection_hkls"
 
 
 def lines_off(case: Mapping[str, Any]) -> bool:
@@ -98,12 +99,16 @@ def scored_reflections(case: Mapping[str, Any], layer: int | None) -> list:
         # build-time families of an automatic selection on routes that never
         # run the selector (directional; streamed before #1281).
         return list(radiator.get("hkl_list") or [])
-    from .reflection_cutoff import iter_reflection_shells
-
-    selection = case["reflection_selection"]
     if layer not in cutoffs and len(cutoffs) == 1:
         layer = next(iter(cutoffs))  # one-layer stack scored as a single view
     cutoff, expected = cutoffs[layer]
+    retained = case.get(_SCORED_HKLS_CASE_KEY, {}).get(layer)
+    if retained is not None and len(retained) == int(expected):
+        return list(retained)
+
+    from .reflection_cutoff import iter_reflection_shells
+
+    selection = case["reflection_selection"]
     hkls = [
         hkl
         for _, members in iter_reflection_shells(
@@ -122,21 +127,41 @@ def scored_reflections(case: Mapping[str, Any], layer: int | None) -> list:
     return hkls
 
 
-def continuum_case(case: Mapping[str, Any], reflection_selection: Mapping | None):
-    """The case the continuum is scored with: ``case`` plus the selected cutoffs.
-
-    A measured selection leaves ``hkl_list`` unset; its record names each
-    radiator's cutoff and reflection count, from which
-    :func:`scored_reflections` rebuilds the scored set.
-    """
+def continuum_case(
+    case: Mapping[str, Any],
+    reflection_selection: Mapping | None,
+    *,
+    pruned_case: Mapping[str, Any] | None = None,
+):
+    """Use the recorded cutoffs and any equivalent ordered reflections from selection."""
     if reflection_selection is None:
         return case
+    cutoffs = {
+        r["layer"]: (r["cutoff_invang"], r["reflections"])
+        for r in reflection_selection["radiators"]
+    }
+    out = {**case, SCORED_CUTOFFS_CASE_KEY: cutoffs}
+    if pruned_case is not None:
+        out[_SCORED_HKLS_CASE_KEY] = _retained_reflections(pruned_case, cutoffs)
+    return out
+
+
+def _retained_reflections(pruned_case, cutoffs):
+    from .reflection_cutoff import _REFLECTION_FLOOR_CAP_INVANG, _SHELL_EDGE_RTOL, F0_RANGE_INVANG
+
+    selection = pruned_case["reflection_selection"]
+    cap = float(selection["g_max_invang"])
+    width = float(selection["shell_width_invang"])
+    # Both iterations must use the same family inclusion floor and shell edges.
+    # Narrower shells can snap to the final cutoff from an earlier edge.
+    if not 0.0 < cap <= F0_RANGE_INVANG or width <= _SHELL_EDGE_RTOL * cap:
+        return {}
+    floor_cap = min(cap, _REFLECTION_FLOOR_CAP_INVANG)
     return {
-        **case,
-        SCORED_CUTOFFS_CASE_KEY: {
-            r["layer"]: (r["cutoff_invang"], r["reflections"])
-            for r in reflection_selection["radiators"]
-        },
+        layer: tuple(tuple(hkl) for hkl in radiator["hkl_list"])
+        for layer, (cutoff, _) in cutoffs.items()
+        if floor_cap <= float(cutoff) <= cap
+        and (radiator := _radiator(pruned_case, layer)) is not None
     }
 
 
@@ -176,10 +201,17 @@ def _uncorrected_reason(case: Mapping[str, Any], layer: int | None) -> str | Non
 
 def skip_reason(case: Mapping[str, Any], layer: int | None) -> str | None:
     """Why ``layer``'s continuum stays uncorrected, or ``None`` when it is corrected."""
-    reason = _uncorrected_reason(case, layer)
-    if reason is None and not scored_reflections(case, layer):
-        return "no scored reflections"
+    reason, _ = _correction_reflections(case, layer)
     return reason
+
+
+def _correction_reflections(case: Mapping[str, Any], layer: int | None) -> tuple[str | None, list]:
+    """Resolve the scored set once for both correction admission and table preparation."""
+    reason = _uncorrected_reason(case, layer)
+    if reason is not None:
+        return reason, []
+    hkls = scored_reflections(case, layer)
+    return (None if hkls else "no scored reflections"), hkls
 
 
 def lattice_share_applies(case: Mapping[str, Any]) -> bool:
@@ -283,7 +315,7 @@ def layer_isotropic_share(case, layer, composition):
 
     Validation: brem-lattice-share-isotropic
     """
-    reason = skip_reason(case, layer)
+    reason, hkls = _correction_reflections(case, layer)
     if reason is None and case.get("cxr_fiber") is not None:
         raise ValueError("full-fiber CXR requires the BremsLib continuum (#1483)")
     if reason is None and composition is None:
@@ -291,7 +323,6 @@ def layer_isotropic_share(case, layer, composition):
     if reason is not None:
         return None, dict(layer=layer, corrected=False, reason=reason)
     radiator = _radiator(case, layer)
-    hkls = scored_reflections(case, layer)
     composition = [(str(el), float(n)) for el, n in composition]
     floor = _line_cutoff_keV(case)
     key = (
@@ -333,7 +364,7 @@ def layer_emission_tables(case, layer, composition, tables):
 
     Validation: brem-lattice-coherent-fraction
     """
-    reason = skip_reason(case, layer)
+    reason, hkls = _correction_reflections(case, layer)
     if reason is None and case.get("cxr_fiber") is not None:
         from .fiber_emission import fiber_emission_tables
 
@@ -341,7 +372,6 @@ def layer_emission_tables(case, layer, composition, tables):
     if reason is not None or tables is None:
         return tables, dict(layer=layer, corrected=False, reason=reason or "no tables")
     radiator = _radiator(case, layer)
-    hkls = scored_reflections(case, layer)
     composition = [(str(el), float(n)) for el, n in composition]
     floor = _line_cutoff_keV(case)
     key = (

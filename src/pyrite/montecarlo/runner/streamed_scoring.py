@@ -166,7 +166,11 @@ class BlockSpectrumScorer:
         self.selection = None if selection is None else selection[1]
         self.line_case = self.case if selection is None else _streaming_case(selection[0])
         # The continuum removes the selected set's lattice share, as retained does.
-        self.brem_case = self.case if selection is None else continuum_case(case, self.selection)
+        self.brem_case = (
+            self.case
+            if selection is None
+            else continuum_case(case, self.selection, pruned_case=selection[0])
+        )
         case = self.case
         self.fallbacks = FallbackAudit(
             case.get("allow_physics_fallback", False), case.get("physics_fallbacks", ())

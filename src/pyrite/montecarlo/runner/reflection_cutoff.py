@@ -62,6 +62,8 @@ __all__ = [
 #: Shell width in 1/Angstrom. Near |g| ~ 30 the measured Si shell shares
 #: halve per 2 /A (0.47--0.70 Debye--Waller e-folds per shell at |g| = 20--30).
 DEFAULT_SHELL_WIDTH_INVANG = 2.0
+_REFLECTION_FLOOR_CAP_INVANG = 8.0
+_SHELL_EDGE_RTOL = 1e-9
 
 #: Waasmaier--Kirfel f0 validity, s = |g| / 4 pi <= 6 /A.
 F0_RANGE_INVANG = 4.0 * np.pi * 6.0
@@ -160,14 +162,20 @@ def iter_reflection_shells(
     # production enumeration; a tiny first cutoff holding only forbidden
     # families would otherwise keep them.
     floor_families = selection_call(
-        "enumeration", _reflection_families, crystal, 1000.0, B_ang2, False, min(g_max_invang, 8.0)
+        "enumeration",
+        _reflection_families,
+        crystal,
+        1000.0,
+        B_ang2,
+        False,
+        min(g_max_invang, _REFLECTION_FLOOR_CAP_INVANG),
     )
     floor = 1e-9 * max((m for _, m in floor_families), default=0.0)
     seen: set = set()
     upper = 0.0
     while upper < g_max_invang:
         upper = min(upper + width_invang, g_max_invang)
-        if g_max_invang - upper < 1e-9 * g_max_invang:
+        if g_max_invang - upper < _SHELL_EDGE_RTOL * g_max_invang:
             upper = g_max_invang
         families = selection_call(
             "enumeration", _reflection_families, crystal, 1000.0, B_ang2, False, upper
@@ -682,6 +690,21 @@ def selected_line_spectrum(
 
     Validation: reflection-yield-tolerance-selector
     """
+    spectrum, record, _ = _score_selected_lines(
+        case=case,
+        evaluate=evaluate,
+        grid=grid,
+        continuum=continuum,
+        reference_evaluate=reference_evaluate,
+        histories=histories,
+        band_mass=band_mass,
+    )
+    return spectrum, record
+
+
+def _score_selected_lines(
+    *, case, evaluate, grid, continuum, reference_evaluate, histories, band_mass
+):
     from .absorption_pruning import final_lines, record_line_bypass
 
     pruned, record, spectrum, separate = _line_selection(
@@ -692,7 +715,7 @@ def selected_line_spectrum(
             spectrum = _selected_spectrum(pruned, evaluate, grid)
     else:
         record_line_bypass("cxr:single_pass_selection")
-    return spectrum, record
+    return spectrum, record, pruned
 
 
 def _selected_set_record(radiator, outcome):
@@ -845,7 +868,8 @@ def selected_batch_spectrum(
     where ``k`` is the smallest electron count whose segment rows reach
     ``rows`` (default :data:`SELECTION_ROWS`, #1368), at most ``histories``
     (default :data:`SELECTION_HISTORIES`); a population no larger selects on
-    every history, as before.
+    every history, as before. Return the spectrum, selection record and
+    pruned case, which holds each radiator's ordered selected reflections.
 
     Validation: reflection-yield-tolerance-selector
     """
@@ -858,8 +882,8 @@ def selected_batch_spectrum(
         pruned, record = select_batch_reflections(
             emission, reference, Ne_brem, histories=histories, rows=rows
         )
-        return roulette_selected_spectrum(pruned, batch, record), record
-    return selected_line_spectrum(**_batch_selection(emission, batch, Ne_brem, histories, rows))
+        return roulette_selected_spectrum(pruned, batch, record), record, pruned
+    return _score_selected_lines(**_batch_selection(emission, batch, Ne_brem, histories, rows))
 
 
 def select_batch_reflections(

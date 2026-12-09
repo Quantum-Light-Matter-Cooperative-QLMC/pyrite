@@ -944,7 +944,7 @@ def _line_phase(
     from .absorption_pruning import final_lines, line_pruning_session
 
     temporal, temporal_coherent = temporal_profiles
-    spec_coherent = selection = None
+    spec_coherent = selection = pruned_case = None
     if case.get("reflection_selection") is not None:
         if want_coherent or temporal is not None:
             raise ValueError(
@@ -962,7 +962,7 @@ def _line_phase(
                 with final_lines():
                     spec = emission.cxr.evaluate(batch, "spec").values
             else:
-                spec, selection = selected_batch_spectrum(emission, batch, Ne_brem)
+                spec, selection, pruned_case = selected_batch_spectrum(emission, batch, Ne_brem)
 
             if want_coherent:
                 spec_coherent = emission.cxr.evaluate(
@@ -996,6 +996,7 @@ def _line_phase(
         temporal,
         temporal_coherent,
         selection,
+        pruned_case,
     )
 
 
@@ -1109,6 +1110,7 @@ def _spectrum_case_impl(case, tp, record_timing=False):
             temporal,
             temporal_coherent,
             reflection_selection,
+            pruned_case,
         ),
         line_pruning,
     ) = _finished_or_run(phase_cache, "lines", line_attempt)
@@ -1146,7 +1148,7 @@ def _spectrum_case_impl(case, tp, record_timing=False):
     from .lattice_share import continuum_case, lattice_share_outputs
 
     _spectrum_stage_start("brem")
-    brem_case = continuum_case(case, reflection_selection)
+    brem_case = continuum_case(case, reflection_selection, pruned_case=pruned_case)
     with _pkg._nsys_range("pyrite.brem"):
         try:
             with final_continuum_pruning(case, pruning):

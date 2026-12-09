@@ -48,8 +48,9 @@ def test_reference_is_analog_and_production_scores_all_parts(monkeypatch):
 
     monkeypatch.setattr(rc, "select_batch_reflections", select)
     monkeypatch.setattr(rc, "selection_call_sizes", lambda *_: {None: 1})
-    spec, actual = rc.selected_batch_spectrum(None, batch, 6)
+    spec, actual, pruned = rc.selected_batch_spectrum(None, batch, 6)
     assert actual is record
+    assert pruned is case
     assert seen == case["hkl_list"]
     np.testing.assert_array_equal(spec, np.ones(2))
     record["selection_histories"]["lines"] = 1
