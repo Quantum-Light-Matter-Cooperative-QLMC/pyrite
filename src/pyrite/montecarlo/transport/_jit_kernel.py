@@ -1151,13 +1151,13 @@ def _transport_kernel(
                             )  # fmt: skip
                             if cone_on == I32_ONE:
                                 split_here = cone._cone_eligible(
-                                    E_keV[electron_index], pos[electron_offset + I32_TWO], z_total, sp_policy,
+                                    E_keV[electron_index], pos, electron_offset, z_total,
+                                    finite_footprint, width_ang, height_ang, sp_policy,
                                 )  # fmt: skip
                                 if split_here:
                                     copy_flight = flight_id - I32_ONE
                                     event_key = cone._cone_event_key(
-                                        elastic_stream_key, copy_flight
-                                    )
+                                        elastic_stream_key, copy_flight)  # fmt: skip
                                     made, ox, oy, oz, weight = cone._cone_split_event(
                                         direction_x, direction_y, direction_z,
                                         sp_policy[0], sp_policy[1], sp_policy[2], sp_policy[3],
