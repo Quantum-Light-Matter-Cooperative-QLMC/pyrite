@@ -229,6 +229,7 @@ def test_equal_acceptance_preserves_lowered_case_and_both_identities(identity_pi
     # #1633: cuda-fused-algebra-v1 BremsLib marker (fused FP64 CUDA algebra).
     # #1634: cuda-fp32-shallow-escape-v1 BremsLib marker (FP32 shallow escape).
     # #1891: gpu-compound-shared-escape-v1 BremsLib marker (shared compound escape).
+    # #1890: gpu-prepared-slope-v1 BremsLib marker (prepared slope coefficients).
     # #1166: the two-beam-laue-dbr-v1 diffracted-brem marker.
     # #1176: two-beam-laue-dbr-kossel-v2 (Kossel lines).
     # #1191: segment-mean-v8-node-support-tail escape marker.

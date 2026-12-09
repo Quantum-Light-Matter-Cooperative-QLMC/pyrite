@@ -1245,8 +1245,8 @@
       "dtheta_obs_rad": 0.0351963661580141,
       "domega_sr": 0.0012390399999999998
     },
-    "case_content_key": "ba87a77c66e7dee20f579a50a448d189a8e7b89bf755b3ee5450d7911c68d1ac",
-    "parameter_sha256": "84fd5d26088012669b8e3d4c9bfd2c05da87418b3bd646cf987f2717dd4571a2"
+    "case_content_key": "e94bc01b296724967033be2ffe18886bc2c9256394b4d78a6b240979656e6913",
+    "parameter_sha256": "18eea81e34408a2c632bf6d53680b7c6c3fbd345e1b2a8dd14c13957206e631a"
   },
   "multilayer": {
     "case": {
@@ -2480,7 +2480,7 @@
       "dtheta_obs_rad": 0.0351963661580141,
       "domega_sr": 0.0012390399999999998
     },
-    "case_content_key": "14eeb91a322c9307affe6a0bca469771bd599f57b26bbf142e98a79dbd44f565",
-    "parameter_sha256": "f31f48bcdba77d0f344f674104ff6e6f12bbb138dfb8fad45da257038348a3b4"
+    "case_content_key": "34102d079a4dc60422b2ad8b5a0279103c4957e623212fb314662efe423ea100",
+    "parameter_sha256": "16d1b62537a3f5f63508be6b475c40c7ca808d7afeb4f0b7ab393a700eb06aa9"
   }
 }

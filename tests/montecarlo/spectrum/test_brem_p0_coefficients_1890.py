@@ -28,10 +28,12 @@ def test_trial_rejects_invalid_coefficients(kwargs, message):
         pass
 
 
-def test_production_stats_keep_original_coefficients(monkeypatch):
+def test_production_auto_uses_slope_coefficients(monkeypatch):
     from pyrite.montecarlo.spectrum._brem_fp64_fused import _production_stats
 
     monkeypatch.delenv("PYRITE_BREM_FP64_FUSED", raising=False)
+    assert _production_stats()["p0_coefficients"] == "slope"
+    monkeypatch.setenv("PYRITE_BREM_FP64_FUSED", "fp64")
     assert _production_stats()["p0_coefficients"] == ""
 
 

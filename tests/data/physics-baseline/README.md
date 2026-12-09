@@ -681,6 +681,18 @@ CPU output is unchanged. Only identity hashes were re-pinned
 (`pyrite-dev test-suite identity-pins --update-pins`); every recorded output
 keeps its expectation and tolerance.
 
+## Prepared slope coefficients on the GPU auto route (#1890)
+
+The default `auto` fused GPU BremsLib scorer (CUDA and ROCm) prepares each
+row's incident-blended reduced-energy intercept and slope once and scores
+ordinary intervals with one intercept-slope product; the final interval keeps
+the original evaluator. `BREMSSTRAHLUNG_BREMSLIB_MODEL` gains
+`/gpu-prepared-slope-v1`. Output moves by rounding only (at most 5.1e-16
+relative measured; zero support unchanged); `fp64`, portable and CPU output is
+unchanged. Only identity hashes were re-pinned
+(`pyrite-dev test-suite identity-pins --update-pins`); every recorded output
+keeps its expectation and tolerance.
+
 ## FP64 coherent CUDA field fusion (#1864)
 
 The batched NVIDIA CUDA FP64 scorer now sums both complex polarizations with
