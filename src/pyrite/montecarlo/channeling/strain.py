@@ -105,7 +105,8 @@ def planar_strain_ensemble(
         Quadrature evaluations per variable.
     even_tilt
         Declare the response even in tilt (symmetric well, zero base
-        incidence and offset) to halve the tilt evaluations.
+        incidence and offset) to halve the tilt evaluations. A truncated
+        Bloch basis breaks that symmetry; check ``+/-`` members when unsure.
     solver_factory
         ``(profile, kinetic_eV) -> DensityMatrixSolver``; default TDS plus
         electronic kernels.

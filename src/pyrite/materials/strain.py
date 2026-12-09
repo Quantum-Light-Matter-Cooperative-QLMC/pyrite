@@ -31,7 +31,7 @@ import numpy as np
 from numpy.typing import NDArray
 
 from .catalog import MaterialCatalog, load_material_catalog
-from .crystal import _direct_lattice_vectors, reciprocal_g_vector
+from .crystal import _direct_lattice_vectors, _orientation_R, reciprocal_g_vector
 
 __all__ = [
     "LatticeStrain",
@@ -119,9 +119,10 @@ def strain_lattice(
     Isotropic strain scales ``a, b, c`` and keeps the system and angles, so
     zero strain returns bitwise-equal parameters. Biaxial strain applies
     ``F = I + eps (I - n n) + eps_n n n`` to the direct vectors (``n`` the unit
-    reciprocal normal of ``normal_hkl``) and returns a ``"general"`` cell; the
-    rigid rotation this frame change implies is irrelevant for ``|g|`` and is
-    reabsorbed by Miller-index orientation.
+    reciprocal normal of ``normal_hkl``) and returns a ``"general"`` cell. That
+    cell is rebuilt in the canonical frame (``a1`` along ``x``), a rigid
+    rotation of ``F a_i``: harmless for ``|g|`` and planar profiles, but a
+    sample-frame orientation must undo it (see :func:`line_energy_ensemble`).
 
     Validation: strain-quasi-static-ensemble
     """
@@ -134,11 +135,7 @@ def strain_lattice(
             if key in scaled:
                 scaled[key] = float(scaled[key]) * (1.0 + eps)
         return MappingProxyType(scaled), (1.0 + eps) ** 3
-    assert strain.normal_ratio is not None
-    eps_n = strain.normal_ratio * eps
-    g_vec, g_mag = reciprocal_g_vector(strain.normal_hkl, lattice)
-    n = g_vec / g_mag
-    deform = (1.0 + eps) * np.eye(3) + (eps_n - eps) * np.outer(n, n)
+    deform = _deformation(lattice, strain)
     a1, a2, a3 = (deform @ v for v in _direct_lattice_vectors(lattice))
     lengths = [float(np.linalg.norm(v)) for v in (a1, a2, a3)]
     original = _cell_angles(_direct_lattice_vectors(lattice))
@@ -148,6 +145,49 @@ def strain_lattice(
     strained = {"system": "general", "a": lengths[0], "b": lengths[1], "c": lengths[2]}
     strained.update(zip(("alpha", "beta", "gamma"), angles, strict=True))
     return MappingProxyType(strained), float(np.linalg.det(deform))
+
+
+def _deformation(lattice, strain: LatticeStrain) -> NDArray:
+    """Biaxial ``F`` in the construction frame of ``lattice``."""
+    assert strain.normal_hkl is not None and strain.normal_ratio is not None
+    eps = float(strain.strain)
+    g_vec, g_mag = reciprocal_g_vector(strain.normal_hkl, lattice)
+    n = g_vec / g_mag
+    return (1.0 + eps) * np.eye(3) + (strain.normal_ratio * eps - eps) * np.outer(n, n)
+
+
+def _biaxial_roll_deg(base: MaterialCatalog, crystal_key: str, strain: LatticeStrain) -> float:
+    """Sample-frame roll about the slab normal introduced by the ``"general"`` rebuild.
+
+    A pure stretch maps a reciprocal vector ``g`` to ``F^-1 g`` (``F``
+    symmetric). When the slab normal is an eigenvector of ``F`` (biaxial
+    normal along or perpendicular to the cut) the stretch keeps the slab
+    normal; the rebuilt cell is oriented by the cut alone, so its sample frame
+    is rolled by ``delta`` about ``+z``: ``g_code = R_z(delta) g_pure``. An
+    oblique normal would rotate the slab normal itself and is refused.
+    """
+    if strain.is_zero or strain.normal_hkl is None:
+        return 0.0
+    spec = base.crystals[crystal_key]
+    lattice0 = spec.lattice
+    lattice1, _ = strain_lattice(lattice0, strain)
+    frame0 = _orientation_R(lattice0, spec.beam_uvw, 0.0, surface_hkl=spec.surface_hkl)
+    frame1 = _orientation_R(lattice1, spec.beam_uvw, 0.0, surface_hkl=spec.surface_hkl)
+    if frame0 is None or frame1 is None:
+        raise ValueError("biaxial line ensembles need a crystal with a declared cut")
+    normal, _ = reciprocal_g_vector(strain.normal_hkl, lattice0)
+    probes = [reciprocal_g_vector(h, lattice0)[0] for h in ((1, 0, 0), (0, 1, 0), (0, 0, 1))]
+    index = int(np.argmax([np.linalg.norm(np.cross(g, normal)) for g in probes]))
+    hkl = tuple(int(i == index) for i in range(3))
+    pure = frame0 @ np.linalg.solve(_deformation(lattice0, strain), probes[index])
+    code = frame1 @ reciprocal_g_vector(hkl, lattice1)[0]
+    scale = np.linalg.norm(pure)
+    if abs(pure[2] - code[2]) > 1e-9 * scale or abs(np.hypot(*pure[:2]) - np.hypot(*code[:2])) > (
+        1e-9 * scale
+    ):
+        raise ValueError("biaxial normal_hkl must lie along or normal to the slab normal (cut)")
+    cross = pure[0] * code[1] - pure[1] * code[0]
+    return float(np.degrees(np.arctan2(cross, pure[0] * code[0] + pure[1] * code[1])))
 
 
 def _cell_angles(vectors) -> tuple[float, float, float]:
@@ -171,7 +211,9 @@ def strained_catalog(
     """Return a catalog copy whose ``crystal_key`` cell carries ``strain``.
 
     Volume and number densities follow ``det F``; ``catalog`` is unchanged.
-    Zero strain returns ``catalog`` itself.
+    Zero strain returns ``catalog`` itself. A biaxial copy is rebuilt in the
+    canonical frame, so its sample-frame in-plane directions are rolled about
+    the cut normal; :func:`line_energy_ensemble` undoes that roll.
 
     Validation: strain-quasi-static-ensemble
     """
@@ -360,14 +402,18 @@ def line_energy_ensemble(
     from ``strain``). ``theta_obs_deg = 0`` with a reflection in the slab
     plane gives forward planar CBS (``delta E / E = delta_psi cot psi``);
     a detector at 90 deg gives PXR (``delta E / E = -cot(theta_B) delta_psi``
-    and ``-epsilon`` for isotropic strain). Geometry inputs are scalars.
+    and ``-epsilon`` for isotropic strain; for a reflection along the cut,
+    ``theta_B = 90 deg - tilt_deg``). Geometry inputs are scalars.
 
     Parameters
     ----------
     tilt, strain
         Distributions of the local tilt [rad] and strain; ``None`` is none.
     strain_mode
-        Strain geometry; default isotropic. Its own ``strain`` is ignored.
+        Strain geometry; default isotropic. Its own ``strain`` is ignored. A
+        biaxial normal must lie along the crystal's cut (a strained film) or
+        normal to it; members keep the unstrained sample-frame directions up
+        to the stretch (pure stretch, no rebuild roll).
     n_tilt, n_strain
         Quadrature orders (evaluations).
     tilt_deg, tilt_azim_deg, theta_obs_deg, phi_obs_deg, hkl, recoil
@@ -391,14 +437,14 @@ def line_energy_ensemble(
     tilt_nodes, tilt_w = (tilt or QuasiStaticDistribution()).nodes(n_tilt)
     strain_nodes, strain_w = (strain or QuasiStaticDistribution()).nodes(n_strain)
 
-    def lines(tilts, cat: MaterialCatalog):
+    def lines(tilts, cat: MaterialCatalog, roll_deg: float):
         return photon_energies(
             material,
             beam_energy_eV,
             tilt_deg=tilts,
-            tilt_azim_deg=tilt_azim_deg,
+            tilt_azim_deg=tilt_azim_deg + roll_deg,
             theta_obs_deg=theta_obs_deg,
-            phi_obs_deg=phi_obs_deg,
+            phi_obs_deg=phi_obs_deg + roll_deg,
             hkl=hkl,
             catalog=cat,
             recoil=recoil,
@@ -406,7 +452,11 @@ def line_energy_ensemble(
 
     energies = np.empty((tilt_nodes.size, strain_nodes.size))
     for j, eps in enumerate(strain_nodes):
-        strained = strained_catalog(base, crystal_key, mode.with_strain(eps))
-        energies[:, j] = lines(tilt_deg + np.degrees(tilt_nodes), strained)
-    aligned = lines(tilt_deg, base)
+        member = mode.with_strain(eps)
+        strained = strained_catalog(base, crystal_key, member)
+        # Undo the rebuild roll: R_tilt(T, a) R_z(d) = R_z(d) R_tilt(T, a - d), and a
+        # lab roll about the beam is absorbed by the detector azimuth.
+        roll = _biaxial_roll_deg(base, crystal_key, member)
+        energies[:, j] = lines(tilt_deg + np.degrees(tilt_nodes), strained, roll)
+    aligned = lines(tilt_deg, base, 0.0)
     return LineEnsemble(tilt_nodes, tilt_w, strain_nodes, strain_w, energies, float(aligned))
