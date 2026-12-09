@@ -10,6 +10,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from pyrite.montecarlo.geometry import first_prism_exit
 from pyrite.montecarlo.transport import _simulate_trajectories as simulate
 from pyrite.montecarlo.transport.cone_split import (
     ConeSplit,
@@ -142,16 +143,16 @@ def test_public_cuda_split_reaches_the_incoherent_scorers():
     assert np.isfinite(result["brem_wide"]).all()
 
 
-@pytest.mark.parametrize("normal", [-1.0, 1.0])
-def test_escape_gate_limits_copies_and_preserves_disabled_transport(normal):
+@pytest.mark.parametrize("normal, width", [(-1.0, None), (1.0, 0.05)])
+def test_escape_gate_limits_copies_and_preserves_disabled_transport(normal, width):
     kw = _kw(
         3,
         48,
         transport_core="cuda",
         transport_precision="fp64",
         radiative_model="uncoupled",
-        crystal_width_mm=None,
-        crystal_height_mm=None,
+        crystal_width_mm=width,
+        crystal_height_mm=width,
         per_electron_config=REFERENCE,
     )
     thickness = kw["thickness_ang"]
@@ -167,8 +168,15 @@ def test_escape_gate_limits_copies_and_preserves_disabled_transport(normal):
     for key in ("L_ang", "v_hat", "r_mid", "event_kind", "E_end_keV", "electron_id"):
         np.testing.assert_array_equal(analog[key], disabled[key])
     gated = simulate(**kw, _cone_split=replace(cone, max_escape_path_ang=0.5 * thickness))
-    depths = gated["cone_split"]["r_ang"][:, 2]
+    positions = gated["cone_split"]["r_ang"]
     if normal < 0:
-        assert depths.size
-    distance = thickness - depths if normal > 0 else depths
-    assert np.all(distance <= 0.5 * thickness * abs(cone.n_hat[2]))
+        assert positions.size
+    distance, _ = first_prism_exit(
+        positions,
+        np.array(cone.n_hat),
+        z_min_ang=0.0,
+        z_max_ang=thickness,
+        width_ang=gated["crystal_width_ang"],
+        height_ang=gated["crystal_height_ang"],
+    )
+    assert np.all(distance <= 0.5 * thickness)

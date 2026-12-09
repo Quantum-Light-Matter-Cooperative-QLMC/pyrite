@@ -15,6 +15,7 @@ from detector_cone_fom_379 import build
 from pyrite._backend import BACKEND, REAL
 from pyrite._precision import Precision
 from pyrite.materials.attenuation import _mu_total_inv_ang
+from pyrite.montecarlo.geometry import first_prism_exit
 from pyrite.montecarlo.runner import case_driver, independent
 from pyrite.montecarlo.runner.adaptive import RunningMoments, transport_case_adaptive
 from pyrite.montecarlo.runner.artifacts import _case_geometry
@@ -80,9 +81,15 @@ def _run(arm, seed, roots, block_size):
             if record["copies"] is not None:
                 counts["copy_rows"] += record["copies"]["L_ang"].size
             if arm == "escape":
-                z = record["r_ang"][:, 2]
-                distance = _FIXTURE.thickness_ang - z if detector[2] > 0 else z
-                np.testing.assert_array_less(distance, np.full_like(z, 0.5e7 + 1e-6))
+                distance, _ = first_prism_exit(
+                    record["r_ang"],
+                    detector,
+                    z_min_ang=0.0,
+                    z_max_ang=_FIXTURE.thickness_ang,
+                    width_ang=block.get("crystal_width_ang"),
+                    height_ang=block.get("crystal_height_ang"),
+                )
+                np.testing.assert_array_less(distance, np.full_like(distance, limit + 1e-6))
 
     started = perf_counter()
     with (

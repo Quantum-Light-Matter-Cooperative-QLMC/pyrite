@@ -587,13 +587,8 @@ def transport_cone_split(simulate, kw):
         raise ValueError("detector-cone splitting supports neither GDF beams nor grooves")
     base = {k: v for k, v in kw.items() if k not in ("_cone_split", "_secondary")}
     core = split_transport_core(kw["transport_core"], kw["Ne"])
-    if cone.max_escape_path_ang is not None and (
-        core != "cuda"
-        or kw.get("crystal_width_mm") is not None
-        or kw.get("crystal_height_mm") is not None
-        or len(kw.get("layers") or ()) > 1
-    ):
-        raise ValueError("escape-gated cone splitting needs an unbounded, single-layer CUDA slab")
+    if cone.max_escape_path_ang is not None and (core != "cuda" or len(kw.get("layers") or ()) > 1):
+        raise ValueError("escape-gated cone splitting needs a single-layer CUDA slab")
     base["transport_core"] = core
     native = _load_cone_split_cpu() if core == "per-electron" else None
     if core == "cuda":
