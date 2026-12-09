@@ -38,6 +38,10 @@ from pyrite.montecarlo.transport.secondaries import LaunchState, SecondaryPass, 
 _BAND = (5e6, 20e6)
 _ENERGY_KEV = 29_999.0
 _MIN_ENERGY_KEV = 0.4 * _ENERGY_KEV
+# Partitioning changes the order of the nonnegative FP64 reductions over
+# rows and bins. Allow several rounding operations per transport row at the
+# 400,000-step ceiling, and retain the observed discrepancy in the report.
+_ADDITIVITY_RTOL = 1e-9
 _REPLICATES = 4
 _REPLAY_SEED_OFFSET = 1_902_000
 
@@ -180,9 +184,10 @@ def _run(angle, seed, histories, block_size):
     states = []
     analog_s = 0.0
     analog_rows = 0
+    max_partition_error = 0.0
 
     def capture(*call_args, **call_kwargs):
-        nonlocal analog_s, analog_rows
+        nonlocal analog_s, analog_rows, max_partition_error
         start = int(call_kwargs.get("_electron_start") or 0)
         size = call_args[1]
         window = slice(start, start + size)
@@ -198,7 +203,11 @@ def _run(angle, seed, histories, block_size):
         pre, post = split_rows(rows, roots, events)
         prefix[window] = measure(0, size, pre)["brem"]
         suffix[window] = measure(0, size, post)["brem"]
-        np.testing.assert_allclose(prefix[window] + suffix[window], total, rtol=2e-11, atol=0)
+        recombined = prefix[window] + suffix[window]
+        np.testing.assert_allclose(recombined, total, rtol=_ADDITIVITY_RTOL, atol=0)
+        positive = total > 0
+        relative_error = np.abs(recombined[positive] - total[positive]) / total[positive]
+        max_partition_error = max(max_partition_error, float(relative_error.max(initial=0)))
         parent = start + roots
         triggered[parent] = True
         for replicate in range(_REPLICATES):
@@ -238,7 +247,10 @@ def _run(angle, seed, histories, block_size):
         raise RuntimeError("the sample contains no eligible states or no scored yield")
     report = summarize(prefix, suffix, triggered, replays, analog_s, replay_s)
     report.update(
-        analog_rows=analog_rows, replay_rows=replay_rows.tolist(), replay_s=replay_s.tolist()
+        analog_rows=analog_rows,
+        replay_rows=replay_rows.tolist(),
+        replay_s=replay_s.tolist(),
+        max_partition_relative_error=max_partition_error,
     )
     return report, dict(
         prefix=prefix,
