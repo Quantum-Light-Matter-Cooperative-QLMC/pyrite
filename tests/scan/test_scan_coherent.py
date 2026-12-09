@@ -97,6 +97,7 @@ def test_catalog_profile_transport_numerics_reach_run_identity(monkeypatch):
         "inelastic_cutoff_eV": 50.0,
         "hard_loss_sampling_model": "safeguarded-newton-v1",
         "elastic_model": "elsepa",
+        "elsepa_sampling_model": "geometric-quantile-v1",
         "atomic_electron_deflection": "kawrakow",
         "radiative_model": "bremslib-soft-hard",
         "hard_radiative_completion_model": "host-fp64-v1",

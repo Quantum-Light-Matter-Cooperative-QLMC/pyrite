@@ -26,6 +26,7 @@ from pyrite.montecarlo.transport.events import (
 )
 from pyrite.montecarlo.transport.mixed_elastic import (
     MIXED_MAX_STEP_LAYER_FRACTION,
+    SOFT_MOMENT_COEFFICIENTS,
     MixedElasticParameters,
     _hinge_moments,
     _invert_cdf_row,
@@ -44,6 +45,7 @@ from pyrite.montecarlo.transport.mixed_elastic import (
 from pyrite.montecarlo.transport.scattering import (
     _elsepa_bracket,
     _elsepa_rate_scalar,
+    _geometric_quantile_mix,
     pack_elsepa_tables,
 )
 
@@ -75,17 +77,15 @@ def group():
 
 def _soft_rates(group, tables, E_keV):
     _, start, length, logE, log_rate, *_ = group
-    _, t1_lo, t1_hi, t2_lo, t2_cross, t2_hi = tables
-    return _mixed_soft_rates_scalar(
-        E_keV, logE, log_rate, t1_lo, t1_hi, t2_lo, t2_cross, t2_hi, start[0, 0], length[0, 0]
-    )
+    _, t1, t2 = tables
+    return _mixed_soft_rates_scalar(E_keV, logE, log_rate, t1, t2, start[0, 0], length[0, 0])
 
 
 def _quantile_mu(group, row, f, xi):
     cdf, pdf, mu = group[5], group[6], group[7]
     lower = _invert_cdf_row(cdf[row], pdf[row], mu, xi)
     upper = _invert_cdf_row(cdf[row + 1], pdf[row + 1], mu, xi)
-    return (1.0 - f) * lower + f * upper
+    return np.array([_geometric_quantile_mix(a, b, f) for a, b in zip(lower, upper, strict=True)])
 
 
 @pytest.mark.parametrize("c1", [0.01, 0.05, 0.2])
@@ -105,12 +105,16 @@ def test_zero_c1_has_no_soft_part(group):
     hard_fraction, *moments = mixed_elastic_tables(group, 0.0)
 
     assert np.all(hard_fraction == 1.0)
-    assert all(np.all(column == 0.0) for column in moments)
+    for column in moments:  # ln T = -inf: no soft moment anywhere
+        coefficients = column.reshape(-1, SOFT_MOMENT_COEFFICIENTS)
+        assert np.all(coefficients[:, 0] == -np.inf)
+        assert np.all(coefficients[:, 1:] == 0.0)
+    assert _soft_rates(group, (hard_fraction, *moments), 100.0) == (0.0, 0.0)
 
 
-@pytest.mark.parametrize("f", [0.0, 0.3, 1.0])
+@pytest.mark.parametrize("f", [0.0, 0.3, 0.5, 1.0])
 def test_soft_moments_are_those_of_the_detailed_quantile_law(group, f):
-    """Exact at any energy in a panel, not only at the nodes."""
+    """Exact at any energy in a panel, not only at the nodes (#1426: ``ln T`` Hermite)."""
     tables = mixed_elastic_tables(group, 0.05)
     row = 8
     xi_cut = 1.0 - tables[0][row]
@@ -141,14 +145,13 @@ def test_soft_and_hard_parts_close_on_the_detailed_first_moment(group):
     E_keV = float(np.exp(np.log(ENERGIES_KEV[row]) + f * np.log(ENERGIES_KEV[9] / ENERGIES_KEV[8])))
     _, start, length, logE, log_rate, *_ = group
     rate = _elsepa_rate_scalar(E_keV, logE, log_rate, start[0, 0], length[0, 0])
-    means = mean_angular_deflection(group[6], group[7])
-    detailed = (1.0 - f) * means[row] + f * means[row + 1]
+    detailed = _quantile_mu(group, row, f, (np.arange(2_000_000) + 0.5) / 2_000_000).mean()
 
     xi = xi_cut + (1.0 - xi_cut) * (np.arange(2_000_000) + 0.5) / 2_000_000
     hard = (1.0 - xi_cut) * _quantile_mu(group, row, f, xi).mean()
     soft = _soft_rates(group, tables, E_keV)[0] / (2.0 * rate)
 
-    assert soft + hard == pytest.approx(detailed, rel=1e-5)
+    assert soft + hard == pytest.approx(detailed, rel=2e-5)
 
 
 def test_hard_rate_and_quantile_share_the_panel_fraction(group):
@@ -287,11 +290,10 @@ def _lewis_rates(group, E_keV):
     _, start, length, log_e, log_rate, cdf, pdf, mu, _ = group
     row, f = _elsepa_bracket(np.log(E_keV * 1e3), log_e, int(start[0, 0]), int(length[0, 0]))
     rate = np.exp(log_rate[row] + f * (log_rate[row + 1] - log_rate[row]))
-    q1_lo, q1_hi, q2_lo, q_cross, q2_hi = _panel_moments(
-        cdf[row], pdf[row], cdf[row + 1], pdf[row + 1], mu, 1.0
+    first, second = (
+        np.exp(np.polyval(coefficients[::-1], f))
+        for coefficients in _panel_moments(cdf[row], pdf[row], cdf[row + 1], pdf[row + 1], mu, 1.0)
     )
-    first = (1.0 - f) * q1_lo + f * q1_hi
-    second = (1.0 - f) ** 2 * q2_lo + 2.0 * f * (1.0 - f) * q_cross + f**2 * q2_hi
     return rate, 2.0 * rate * first, 6.0 * rate * (first - second)
 
 
@@ -717,7 +719,7 @@ def test_mixed_case_records_model_marker_and_default_does_not():
     markers = dict(
         resolved_physics_view(_lowered(_mixed_physics()), table_markers={}).model_markers
     )
-    assert markers["mixed_elastic_model"] == "penelope-random-hinge.v3"
+    assert markers["mixed_elastic_model"] == "penelope-random-hinge.v4"
     assert "mixed_elastic_model" not in dict(
         resolved_physics_view(_lowered(), table_markers={}).model_markers
     )

@@ -12,6 +12,7 @@ from pathlib import PurePath
 from typing import TYPE_CHECKING, Any
 
 from ._cone_splitting import cone_split_mosaic_markers
+from ._elsepa_sampling_policy import elsepa_sampling_markers
 from ._hard_loss_policy import hard_loss_markers
 from ._mixed_elastic_policy import mixed_provenance_markers
 from ._physics_contract import (
@@ -149,6 +150,7 @@ def resolved_physics_view(
     )
     markers.update(mixed_provenance_markers(resolved))
     markers.update(hard_loss_markers(selections["transport.inelastic"]))  # #916
+    markers.update(elsepa_sampling_markers(selections["transport.elastic"]))  # #1426
     markers.update(hard_radiative_completion_markers(selections["transport.radiative"]))
     markers.update(_structure_factor_markers(resolved))
     if resolved.get("photon_transport") is not None:

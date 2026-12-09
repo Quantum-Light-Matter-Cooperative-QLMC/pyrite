@@ -145,7 +145,7 @@ impl<'a> Angles<'a> {
         invert_row(cdf, &self.pdf[first..first + width], self.mu, guide, xi)
     }
 
-    /// Interpolate angular quantiles in log energy for an explicit uniform draw.
+    /// Interpolate angular quantiles geometrically in log energy for an explicit uniform draw.
     ///
     /// Validation: elsepa-elastic-sampling
     #[inline]
@@ -153,8 +153,28 @@ impl<'a> Angles<'a> {
         let (lo, fraction) = bracket(self.nodes, energy_kev);
         let mu0 = self.invert(lo, xi)?;
         let mu1 = self.invert(lo + 1, xi)?;
-        Some(1.0 - 2.0 * ((1.0 - fraction) * mu0 + fraction * mu1))
+        Some(1.0 - 2.0 * geometric_mix(mu0, mu1, fraction))
     }
+}
+
+/// `mu0^(1-f) mu1^f`, the node quantiles mixed geometrically in `ln E`
+/// (`scattering._geometric_quantile_mix`): an end node at `f` 0 or 1, and `0`
+/// when a node quantile is `0`.
+///
+/// Validation: elsepa-elastic-sampling
+#[inline]
+#[must_use]
+pub fn geometric_mix(mu0: f64, mu1: f64, fraction: f64) -> f64 {
+    if fraction <= 0.0 {
+        return mu0;
+    }
+    if fraction >= 1.0 {
+        return mu1;
+    }
+    if mu0 <= 0.0 || mu1 <= 0.0 {
+        return 0.0;
+    }
+    mu0 * (fraction * (mu1 / mu0).ln()).exp()
 }
 
 #[cfg(test)]
@@ -170,5 +190,14 @@ mod tests {
             assert_eq!(panel(&cdf, &guide, xi), Some(expected));
         }
         assert_eq!(panel(&cdf, &[0, 5], 0.25), None);
+    }
+
+    #[test]
+    fn geometric_mix_keeps_nodes_and_the_forward_limit() {
+        assert_eq!(geometric_mix(0.2, 0.05, 0.0), 0.2);
+        assert_eq!(geometric_mix(0.2, 0.05, 1.0), 0.05);
+        assert!((geometric_mix(0.2, 0.05, 0.5) - 0.1).abs() < 1e-15);
+        assert_eq!(geometric_mix(0.0, 0.05, 0.5), 0.0);
+        assert_eq!(geometric_mix(0.0, 0.05, 1.0), 0.05);
     }
 }

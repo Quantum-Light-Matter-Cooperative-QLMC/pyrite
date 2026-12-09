@@ -3,18 +3,29 @@
 
 use crate::elsepa::bracket_log;
 
-/// Packed ELSEPA energy/rate nodes and mixed-elastic split tables.
+/// Power-basis coefficients per panel of each soft moment (`SOFT_MOMENT_COEFFICIENTS`).
+pub const SOFT_COEFFICIENTS: usize = 4;
+
+/// Packed ELSEPA energy/rate nodes and mixed-elastic split tables: the hard
+/// fraction per node row, then the cubic coefficients of each panel's soft
+/// moments `ln T1`, `ln T2` at `SOFT_COEFFICIENTS * row`.
 pub struct Tables<'a> {
     nodes: &'a [f64],
     log_rates: &'a [f64],
-    moments: [&'a [f64]; 6],
+    moments: [&'a [f64]; 3],
 }
 
 impl<'a> Tables<'a> {
     /// Borrow the flat arrays from PyRITE's packed transport group.
-    pub fn new(nodes: &'a [f64], log_rates: &'a [f64], moments: [&'a [f64]; 6]) -> Option<Self> {
+    pub fn new(nodes: &'a [f64], log_rates: &'a [f64], moments: [&'a [f64]; 3]) -> Option<Self> {
         let len = nodes.len();
-        if log_rates.len() != len || moments.iter().any(|column| column.len() != len) {
+        let coefficients = len.checked_mul(SOFT_COEFFICIENTS)?;
+        if log_rates.len() != len
+            || moments[0].len() != len
+            || moments[1..]
+                .iter()
+                .any(|column| column.len() != coefficients)
+        {
             return None;
         }
         Some(Self {
@@ -45,7 +56,7 @@ impl<'a> Tables<'a> {
             return None;
         }
         let [query, low, high] = [e_kev, low_kev, high_kev].map(|e| (e * 1e3).ln());
-        let [hard_fraction, t1_lo, t1_hi, t2_lo, t2_cross, t2_hi] = self.moments;
+        let [hard_fraction, t1_coefficients, t2_coefficients] = self.moments;
         let mut hard = 0.0;
         let mut bound = 0.0;
         let mut soft_1 = 0.0;
@@ -62,11 +73,8 @@ impl<'a> Tables<'a> {
             let (row, frac) = bracket_log(nodes, query);
             let row = start + row;
             let rate = self.rate(row, frac);
-            let complement = 1.0 - frac;
-            let t1 = complement * t1_lo[row] + frac * t1_hi[row];
-            let t2 = complement * complement * t2_lo[row]
-                + 2.0 * frac * complement * t2_cross[row]
-                + frac * frac * t2_hi[row];
+            let t1 = soft_moment(t1_coefficients, row, frac);
+            let t2 = soft_moment(t2_coefficients, row, frac);
             hard += rate * hard_fraction[row];
             soft_1 += 2.0 * rate * t1;
             soft_2 += 6.0 * rate * (t1 - t2);
@@ -102,6 +110,16 @@ impl<'a> Tables<'a> {
     }
 }
 
+/// Soft moment `T(f)` of panel `row`: `exp` of its `ln T` cubic
+/// (`mixed_elastic._soft_moment`).
+///
+/// Validation: mixed-elastic-soft-moments
+fn soft_moment(coefficients: &[f64], row: usize, frac: f64) -> f64 {
+    let at = SOFT_COEFFICIENTS * row;
+    let c = &coefficients[at..at + SOFT_COEFFICIENTS];
+    (c[0] + frac * (c[1] + frac * (c[2] + frac * c[3]))).exp()
+}
+
 fn hinge_moments(step_cm: f64, soft_1: f64, soft_2: f64) -> (f64, f64) {
     let first = -0.5 * (-step_cm * soft_1).exp_m1();
     let second = first + (-step_cm * soft_2).exp_m1() / 6.0;
@@ -117,11 +135,22 @@ mod tests {
         let nodes = [1.0_f64, 2.0, 4.0].map(|e| (1e3 * e).ln());
         let rates = [1.0_f64, 4.0, 1.0].map(f64::ln);
         let hard = [1.0, 0.5, 0.5];
-        let zero = [0.0; 3];
-        let tables =
-            Tables::new(&nodes, &rates, [&hard, &zero, &zero, &zero, &zero, &zero]).unwrap();
+        let none = [f64::NEG_INFINITY, 0.0, 0.0, 0.0].repeat(3);
+        let tables = Tables::new(&nodes, &rates, [&hard, &none, &none]).unwrap();
         let row = tables.layer(&[0], &[3], 1.0, 1.0, 4.0, 3.0).unwrap();
         assert_eq!(row, [1.0, 4.0, 0.0, 0.0, 0.0, 0.0]);
         assert!(tables.layer(&[1], &[3], 1.0, 1.0, 4.0, 0.0).is_none());
+        assert!(Tables::new(&nodes, &rates, [&hard, &hard, &none]).is_none());
+    }
+
+    #[test]
+    fn soft_moment_evaluates_the_panel_cubic() {
+        let coefficients = [9.0, 9.0, 9.0, 9.0, 1.0, 2.0, 3.0, 4.0];
+        assert_eq!(soft_moment(&coefficients, 1, 0.0), 1.0_f64.exp());
+        assert_eq!(soft_moment(&coefficients, 1, 1.0), 10.0_f64.exp());
+        let expected = (1.0_f64 + 0.5 * (2.0 + 0.5 * (3.0 + 0.5 * 4.0))).exp();
+        assert_eq!(soft_moment(&coefficients, 1, 0.5), expected);
+        let none = [f64::NEG_INFINITY, 0.0, 0.0, 0.0];
+        assert_eq!(soft_moment(&none, 0, 0.5), 0.0);
     }
 }

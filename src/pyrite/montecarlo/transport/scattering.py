@@ -657,18 +657,40 @@ def _elsepa_invert_row(cdf, pdf, mu, guide, row, xi):
 
 
 @njit(cache=True)
+def _geometric_quantile_mix(mu0, mu1, f):
+    """``mu0**(1 - f) * mu1**f``: node quantiles mixed geometrically in ``ln E``.
+
+    ``<mu>`` falls roughly as a power of ``E``, so ``ln mu`` is close to linear
+    in ``ln E``; a linear mix of the quantiles overshoots that convex law
+    between nodes (+3 to +4 % in ``sigma_1`` at 0.1-1 MeV on the native grid,
+    #1426), and the geometric mix removes most of it. Returns ``mu0`` at ``f = 0`` and ``mu1`` at ``f = 1``; a product of
+    two increasing nonnegative quantiles is increasing in ``xi``, and a zero
+    node quantile (``xi = 0``) gives the forward limit ``0``.
+
+    Validation: elsepa-elastic-sampling
+    """
+    if f <= 0.0:
+        return mu0
+    if f >= 1.0:
+        return mu1
+    if mu0 <= 0.0 or mu1 <= 0.0:
+        return 0.0
+    return mu0 * np.exp(f * np.log(mu1 / mu0))
+
+
+@njit(cache=True)
 def _sample_cos_theta_elsepa(E_keV, xi, logE_flat, cdf, pdf, mu, guide, start, length):
     """Polar deflection cosine from tabulated ELSEPA angular distributions.
 
     One uniform ``xi`` is inverted on the two bracketing energy nodes and the
-    quantiles are interpolated linearly in ``ln E``. Quantile interpolation
-    keeps the sample monotone in ``xi`` and moves the forward peak's width
-    smoothly between nodes; at a node it reproduces that node's distribution
-    exactly.
+    quantiles are mixed geometrically in ``ln E``
+    (:func:`_geometric_quantile_mix`). Quantile interpolation keeps the sample
+    monotone in ``xi`` and moves the forward peak's width smoothly between
+    nodes; at a node it reproduces that node's distribution exactly.
 
     Validation: elsepa-elastic-sampling
     """
     row, f = _elsepa_bracket(np.log(E_keV * 1e3), logE_flat, start, length)
     mu0 = _elsepa_invert_row(cdf, pdf, mu, guide, row, xi)
     mu1 = _elsepa_invert_row(cdf, pdf, mu, guide, row + 1, xi)
-    return 1.0 - 2.0 * ((1.0 - f) * mu0 + f * mu1)
+    return 1.0 - 2.0 * _geometric_quantile_mix(mu0, mu1, f)

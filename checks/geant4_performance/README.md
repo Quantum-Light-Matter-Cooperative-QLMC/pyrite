@@ -1013,6 +1013,15 @@ pixi run python checks/geant4_performance/analyze.py evidence/run/JOB --output s
 unallocatable, so the host runs nothing else during measurement. Geant4 runs at
 1, 16 and 32 threads (16 cores, SMT 2).
 
+### ELSEPA sampler identity (#1426)
+
+The geometric quantile law carries `elsepa_sampling_model = geometric-quantile-v1`
+in PyRITE case identity and resolved physics. Mixed elastic transport carries
+`penelope-random-hinge.v4`. Table keys alone cannot distinguish these runs
+from earlier #1041 results. Use the pinned PyRITE revision to identify the
+sampler when comparing benchmark artifacts. The frozen v1.1 design keeps
+`elsepa_energy_density` marked `unsupported`.
+
 ### Retained ELSEPA refinement generation (#1041)
 
 `generate_convergence_table.py PLAN KEY --output NEW_DIRECTORY` evaluates one

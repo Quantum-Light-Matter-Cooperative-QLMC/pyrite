@@ -7,7 +7,7 @@ use std::f64::consts::PI;
 
 use ferrite_rng::counter::{address, splitmix64, stream_uniform};
 
-use crate::elsepa::{bracket_log, invert_row};
+use crate::elsepa::{bracket_log, geometric_mix, invert_row};
 use crate::radiative::{py_max, py_min};
 use crate::stopping::MC2_KEV;
 
@@ -163,7 +163,11 @@ fn invert(angles: &ElsepaAngles<'_>, row: usize, xi: f64) -> Option<f64> {
 /// Quantile interpolation of ELSEPA angular densities (`cone_split._mu_of_xi`).
 /// Returns `None` if the required panels are unavailable.
 pub fn mu_of_xi(row: usize, f: f64, xi: f64, angles: &ElsepaAngles<'_>) -> Option<f64> {
-    Some((1.0 - f) * invert(angles, row, xi)? + f * invert(angles, row.checked_add(1)?, xi)?)
+    Some(geometric_mix(
+        invert(angles, row, xi)?,
+        invert(angles, row.checked_add(1)?, xi)?,
+        f,
+    ))
 }
 
 /// Azimuth arc half-width inside the cone (`cone_split._arc_half_width`).
