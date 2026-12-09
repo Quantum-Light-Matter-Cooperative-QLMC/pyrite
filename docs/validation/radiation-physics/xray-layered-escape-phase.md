@@ -160,3 +160,48 @@ Findings (none change the physics):
 ## Assumptions and scope
 
 Kinematic emission; straight, refraction-free escape along $\hat{\mathbf n}$; sharp planar interfaces with no Fresnel reflection or transmission loss; amplitudes frozen at the crystal-$\delta$ root. Flight-grouped incoherent route only; `coherent=True` through a stack remains refused (`_refuse_incompatible_request`).
+
+## Coherent scoring extension (#1184)
+
+Independent review started from the observation-time phase in Jackson (3rd
+ed., §14.5, Eqs. 14.61–14.65). Replacing each vacuum subleg by its optical
+length gives the same midpoint phase and formation argument derived above.
+The intensity attenuation coefficient $\mu_l$ enters the field as
+$\exp(-\sum_l\mu_l L_l/2)$. Reversing the piece coordinate flips both
+formation slopes and leaves the integral invariant. The limit of equal
+materials across an artificial interface preserves the unwindowed integral.
+
+For a cap $v_{\rm cut}$ on the absolute formation argument, every retained
+energy node satisfies
+
+$$
+|E-E_{\rm vac}| \le
+\frac{v_{\rm cut} + \tfrac12\sum_l |\Delta L_l|\max_E |\delta_l(E)\omega(E)|}
+     {|a_{\rm vac}|}.
+$$
+
+This follows by the triangle inequality. The maxima are taken separately
+per layer over the scored axis. The host uses the bound to select candidate
+bins before applying the exact per-piece cutoff. Applying a finite cutoff
+to each piece can change the support when a flight is subdivided. The
+temporal estimator integrates the unwindowed formation field on its own
+Fourier grid and interpolates the dispersion of each layer separately.
+
+At checkpoint `d84045d22`, the verifier evaluated the field integral by
+64-node Gauss–Legendre quadrature on each half of an 8000 Å HOPG trajectory
+crossing a planar interface at depth 5000 Å. The upstream view was 119° and
+251 nodes covered the line near 1.594 keV. The reference used captured frozen
+amplitudes and vacuum line parameters, material $\mu_l$ and $\delta_l$, and
+independently computed layer lengths along the trajectory. The largest absolute
+intensity discrepancy divided by peak intensity was $1.82\times10^{-11}$
+(C/Si), $1.52\times10^{-11}$ (Si/C), and $1.91\times10^{-11}$ (C/C) against
+the per-reflection reducer. The batched and per-reflection intensities
+agreed to $7.59\times10^{-13}$ on the same scale. Flipping the phase sign
+raised the error to 0.935–0.968. Using the first layer's dispersion over the
+entire path raised it to 0.0582–0.0584 in the mixed stacks.
+
+The static review checked the layer-major CUDA indices for the midpoint
+and formation phase in the per-reflection, streaming, and FP64 fused
+reducers, and the two attenuation endpoints in the streaming prologue.
+Its verdict was `rederived`. Atomic tabulations and the frozen coupling
+root were taken as model inputs.

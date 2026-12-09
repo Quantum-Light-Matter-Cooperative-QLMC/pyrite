@@ -900,7 +900,10 @@ def run_coherent_reduction_kernel(
     kernel evaluates the legacy real-sinc expression unchanged.
     Validation: coherent-formation-absorption
 
-    Validation: cross-reflection-coherence
+    For a stack the two path arrays have shape ``(lines, layers)`` and
+    ``delta_omega`` has shape ``(layers, energies)``. The kernel weights each
+    path with its layer's dispersion.
+    Validation: cross-reflection-coherence, xray-layered-escape-phase
     """
     n_threads = int(config.nthreads)
     energies_per_block = int(config.energies_per_block)

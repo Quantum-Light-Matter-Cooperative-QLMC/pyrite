@@ -97,7 +97,11 @@ def _kernel():
 
 
 def reduce_fields(row, energy, delta_omega, _chunk, cdtype):
-    """Sum all segments of one reflection/orientation into two complex fields."""
+    """Sum all segments of one reflection/orientation into two complex fields.
+
+    Pack the per-layer path arrays with each layer's rows contiguous so both
+    dispersion terms use the same layer order. Validation: xray-layered-escape-phase
+    """
     import cupy as cp
 
     columns = (*row[:8], row[8].T, row[10].T, *row[11:14])

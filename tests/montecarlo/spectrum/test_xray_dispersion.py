@@ -139,7 +139,7 @@ def test_line_sits_on_the_in_medium_resonance_not_the_vacuum_one(layers):
 
 @pytest.mark.parametrize("sinc_cutoff", [None, 10.0])
 def test_coherent_same_material_interface_is_invisible(sinc_cutoff):
-    """An interface inside the flight changes neither its phase nor its field."""
+    """An artificial interface preserves the field over the retained band."""
     z0, z1, composition = _single_layer()[0]
     interface = 5000.0
     split = [(z0, interface, composition), (interface, z1, composition)]
