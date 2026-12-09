@@ -9,6 +9,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+from collections import Counter, defaultdict
 from pathlib import Path
 
 from pyrite._util.hashing import canonical_json_digest
@@ -293,12 +294,41 @@ def pinned_lock_digest():
     return lock_digest
 
 
+def cpu_layout(affinity):
+    """Record the CPU model and bound SMT, NUMA and socket shape without CPU IDs."""
+    env = dict(os.environ, LC_ALL="C")
+    summary = json.loads(subprocess.check_output(["lscpu", "--json"], env=env, text=True))
+    model = next((row["data"] for row in summary["lscpu"] if row["field"] == "Model name:"), None)
+    topology = subprocess.check_output(
+        ["lscpu", "--parse=CPU,CORE,SOCKET,NODE"], env=env, text=True
+    )
+    cores = defaultdict(Counter)
+    seen = set()
+    for line in topology.splitlines():
+        if not line or line.startswith("#"):
+            continue
+        cpu, core, socket, node = line.split(",")
+        if int(cpu) in affinity:
+            if not core or not socket:
+                raise ValueError("CPU topology lacks a bound core or socket ID")
+            cores[socket, node][core] += 1
+            seen.add(int(cpu))
+    if not model or seen != affinity:
+        raise ValueError("CPU topology does not identify the model and all bound CPUs")
+    sockets = defaultdict(list)
+    for (socket, _node), occupancy in cores.items():
+        sockets[socket].append(sorted(occupancy.values()))
+    # Each NUMA domain lists the logical threads bound on each occupied core.
+    return dict(model=model, threads_per_core=sorted(sorted(nodes) for nodes in sockets.values()))
+
+
 def spectral_runtime_provenance():
     """Identify a staged spectral run when invoked through the campaign wrapper."""
     runtime_digest = os.environ.get("PYRITE_SPECTRAL_RUNTIME_SHA256")
     if runtime_digest is None:
         return None
-    affinity_threads = len(os.sched_getaffinity(0))
+    affinity = os.sched_getaffinity(0)
+    affinity_threads = len(affinity)
     if str(affinity_threads) != os.environ.get("SLURM_CPUS_PER_TASK"):
         raise ValueError("spectral shard CPU affinity disagrees with SLURM_CPUS_PER_TASK")
     return dict(
@@ -309,6 +339,7 @@ def spectral_runtime_provenance():
         cluster=os.environ["SLURM_CLUSTER_NAME"],
         affinity_threads=affinity_threads,
         cpu_binding=os.environ.get("SLURM_CPU_BIND_TYPE"),
+        cpu_layout=cpu_layout(affinity),
     )
 
 

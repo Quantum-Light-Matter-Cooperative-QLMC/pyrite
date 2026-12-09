@@ -91,6 +91,37 @@ def test_unexpected_affinity_refuses_execution(monkeypatch, tmp_path):
         PILOT["spectral_runtime_provenance"]()
 
 
+def test_spectral_runtime_preserves_cpu_layout_without_machine_local_ids(monkeypatch):
+    # CPUs 0 and 1 are SMT siblings. CPUs 2 and 3 are separate cores on
+    # the same NUMA domain. CPU 4 is on another domain of the same socket.
+    topology = "# CPU,Core,Socket,Node\n0,0,0,0\n1,0,0,0\n2,1,0,0\n3,2,0,0\n4,3,0,1\n"
+
+    def lscpu(command, **_):
+        if command[-1] == "--json":
+            return json.dumps({"lscpu": [{"field": "Model name:", "data": "test CPU"}]})
+        return topology
+
+    monkeypatch.setattr("subprocess.check_output", lscpu)
+    monkeypatch.setenv("PYRITE_SPECTRAL_RUNTIME_SHA256", "c" * 64)
+    monkeypatch.setenv("PYRITE_PILOT_LOCK_SHA256", PILOT["digest"](Path("pixi.lock")))
+    monkeypatch.setenv("SLURM_CPUS_PER_TASK", "2")
+    monkeypatch.setenv("SLURM_CLUSTER_NAME", "test")
+    monkeypatch.setenv("CODE_SHA", "test")
+    monkeypatch.setenv("PYRITE_PILOT_ENV", "runtime-cpu")
+
+    def provenance(*cpus):
+        monkeypatch.setattr("os.sched_getaffinity", lambda _: set(cpus))
+        return PILOT["spectral_runtime_provenance"]()
+
+    two_cores = provenance(0, 2)
+    assert provenance(2, 3) == two_cores
+    assert two_cores["cpu_layout"] == dict(model="test CPU", threads_per_core=[[[1, 1]]])
+    assert provenance(0, 1)["cpu_layout"]["threads_per_core"] == [[[2]]]
+    assert provenance(2, 4)["cpu_layout"]["threads_per_core"] == [[[1], [1]]]
+    with pytest.raises(ValueError, match="all bound CPUs"):
+        provenance(0, 5)
+
+
 def test_missing_or_stale_lock_digest_refuses_before_submission(monkeypatch, tmp_path):
     monkeypatch.chdir(tmp_path)
     (tmp_path / "pixi.lock").write_text("pinned lock")
