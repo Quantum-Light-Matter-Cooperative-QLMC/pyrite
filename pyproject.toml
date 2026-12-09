@@ -1,6 +1,6 @@
 [project]
 name = "pyrite-mc"
-version = "0.39.0"
+version = "0.40.0"
 description = "Monte Carlo electron transport and X-ray emission in crystalline and amorphous solids."
 readme = "docs/development/pypi.md"
 license = { file = "LICENSE.txt" }
