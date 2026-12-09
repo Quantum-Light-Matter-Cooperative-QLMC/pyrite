@@ -107,3 +107,42 @@ def test_cxr_qualification_requires_exact_hashes_for_other_arrays(compare, repor
     diagnostic_path.write_text(json.dumps(diagnostic))
     with pytest.raises(RuntimeError, match=r"Bitwise mismatch.*brem"):
         compare(reports)
+
+
+def test_cxr_diagnostic_replays_numpy_gather_signature(monkeypatch):
+    """The stage probe must call the shared gather with its current argument order."""
+    import numpy as np
+
+    from pyrite.montecarlo.spectrum.cxr._kernels import (
+        _interp_gather_cxr_tables,
+        _interp_index,
+        _log_interp_fraction,
+    )
+
+    qualification = Path(__file__).resolve().parents[2] / ".github/qualification"
+    monkeypatch.syspath_prepend(str(qualification))
+    stages = runpy.run_path(str(qualification / "ferrite_cxr_diagnostic.py"))["ProductionStages"]
+
+    class NumpyNative:
+        @staticmethod
+        def line_bracket(energy, grid):
+            idx, fraction, below, above = _interp_index(energy, grid)
+            return idx, fraction, _log_interp_fraction(energy, grid, idx), below, above
+
+        @staticmethod
+        def line_gather(*args):
+            return _interp_gather_cxr_tables(*args[:-1], args[-1])
+
+    rng = np.random.default_rng(1732)
+    grid = np.geomspace(1e3, 3e4, 41)
+    energy = rng.uniform(5e2, 3.2e4, (7, 3))
+    rows = np.array([0, 2, 1], dtype=np.int32)
+    tables = [rng.normal(size=(3, grid.size)) for _ in range(4)]
+    log_mu = rng.normal(size=(1, grid.size))
+
+    trace = stages(NumpyNative())
+    bracket = tuple(np.ascontiguousarray(a) for a in trace.bracket(energy, grid))
+    trace.gather(*bracket, *tables, log_mu, rows)
+    report = trace.report()
+    assert report["gather_calls"] == 1
+    assert report["first_divergent_stage"] is None
