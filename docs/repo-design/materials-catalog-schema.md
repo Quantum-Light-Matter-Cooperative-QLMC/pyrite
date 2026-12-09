@@ -78,6 +78,13 @@ beam_uvw = [0, 0, 1]
 B_ang2 = 0.3
 ```
 
+A crystal may name commercial mosaic grades in `[mosaic_grades]`, a table of
+`NAME = { fwhm_deg = ..., source = "..." }` with a positive FWHM in degrees and
+a nonempty citation, and a default `mosaic_grade = "NAME"`. The default grade
+supplies `mosaic_fwhm_deg`; an explicit `mosaic_fwhm_deg` beside it must be
+equal. Runs select another grade with `Sweep(mosaic_grade=...)`. See
+[HOPG mosaic grades](../physics/materials/crystal-mosaicity.md#hopg-mosaic-grades-1497).
+
 Crystal `texture` accepts `"single-crystal"` (the default) or `"fiber"`.
 A fiber requires `surface_hkl`: its reciprocal normal is the fiber axis,
 independent of the sample's later cut rotation or miscut. Candidate reflections

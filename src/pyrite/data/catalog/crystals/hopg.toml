@@ -10,7 +10,24 @@ cod_id = 9011577
 # projection the fiber-axis families probe. See docs/validation/materials/hopg-debye-waller-00l.md
 B_ang2 = 1.30
 surface_hkl = [0, 0, 1]
-mosaic_fwhm_deg = 0.8
+# Mosaic is a named commercial grade (#1497, user decision 2026-11-27): the
+# catalog default is ZYB (0.8 deg). mosaic_fwhm_deg follows from the grade;
+# Sweep(mosaic_grade=...) selects another, Sweep(mosaic_fwhm_deg=...) any value.
+mosaic_grade = "ZYB"
 # Random in-plane grain azimuths; automatic selection measures all allowed
 # basal orders and stops at the existing yield tolerance.
 texture = "fiber"
+
+# Nominal (00l) rocking-curve FWHM per grade, in degrees. ZYA/ZYB/ZYH: SPI
+# Supplies, "Technical Note HOPG", Table 1 (PDF 2015-09-04,
+# https://www.2spi.com/catalog/documents/TECHNICAL_NOTE_HOPG.pdf, accessed
+# 2026-12-08): 0.4 +/- 0.1, 0.8 +/- 0.2, 3.5 +/- 1.5 deg (GE Advanced Ceramics
+# grades; the manufacturer, Momentive, quotes typical ranges 0.3-0.5, 0.5-1.0,
+# 1.0-5.0). HAPG: one 15 um film, Legall 2006 (Zotero ML5P554U), (002) mosaic
+# rocking-curve FWHM 0.056 deg (a Lorentzian mosaic fit gives 0.042 deg); a
+# measured film, not a vendor specification.
+[mosaic_grades]
+ZYA = { fwhm_deg = 0.4, source = "SPI Supplies, Technical Note HOPG, Table 1: 0.4 +/- 0.1 deg" }
+ZYB = { fwhm_deg = 0.8, source = "SPI Supplies, Technical Note HOPG, Table 1: 0.8 +/- 0.2 deg" }
+ZYH = { fwhm_deg = 3.5, source = "SPI Supplies, Technical Note HOPG, Table 1: 3.5 +/- 1.5 deg" }
+HAPG = { fwhm_deg = 0.056, source = "H. Legall et al., A New Generation of X-Ray Optics Based on Pyrolytic Graphite (2006), (002) mosaic rocking-curve FWHM of a 15 um HAPG film" }

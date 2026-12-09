@@ -14,6 +14,31 @@ Two implementations are available: **analytic detector broadening** and an expli
 
 The analytic route leaves the intrinsic source spectrum unbroadened. On HOPG at the catalog 0.8°, even its detector-stage Gaussian is about 2.6 % narrow in FWHM against the sampled reference. Sampled `K = 256` meets every #1143 margin from 1024 to 16384 histories, at 1.8× the perfect-crystal scoring cost. See the [default qualification](mosaic-default-qualification-1207).
 
+## HOPG mosaic grades (#1497)
+
+HOPG mosaic is a named commercial grade, not one fixed value. Catalog `hopg` keeps the ideal Bernal fiber and names its default grade, `mosaic_grade = "ZYB"`; its `mosaic_fwhm_deg` (0.8°) follows from that grade. The cited table is `mosaic_grades` in `crystals/hopg.toml`:
+
+| Grade | Nominal FWHM | Source |
+|---|---|---|
+| ZYA | 0.4° | SPI Supplies, *Technical Note HOPG*, Table 1: 0.4 ± 0.1° |
+| ZYB (default) | 0.8° | same table: 0.8 ± 0.2° |
+| ZYH | 3.5° | same table: 3.5 ± 1.5° |
+| HAPG | 0.056° | Legall (2006), (002) mosaic rocking-curve FWHM of one 15 µm film (a Lorentzian mosaic fit gives 0.042°) |
+
+The ZYA/ZYB/ZYH values are nominal vendor centres. The manufacturer (Momentive) quotes typical ranges of 0.3–0.5°, 0.5–1.0° and 1.0–5.0°, and a single sample can lie anywhere in them. HAPG is one measured film, not a specification. Ohler et al. (2000) measured 0.15–0.25° local spreads in HOPG domains. Use an explicit FWHM when your sample's rocking curve is measured.
+
+Select a grade or a value per run on a mosaic target (`Slab(..., mosaic=True)`):
+
+```python
+Sweep(target=Slab("hopg", 5000.0, mosaic=True, footprint=...), mosaic_grade="ZYH")
+Sweep(target=Slab("hopg", 5000.0, mosaic=True, footprint=...), mosaic_fwhm_deg=0.25)
+```
+
+`mosaic_grade` and `mosaic_fwhm_deg` are mutually exclusive. An unknown grade, or a grade on a crystal with no grade table, is refused at construction and the error lists the available grades. The default grade leaves every identity and output unchanged. An explicit grade adds `mosaic_grade` and its resolved `mosaic_grade_fwhm_deg` to the dataset identity. Its mosaic cases record `mosaic_grade` as provenance, excluded from the content key, so a grade and the equal explicit FWHM share cached results. From #1485, 0.4–0.8° changes integrated yield by at most 0.1 % but line shapes by 1–17 %, and 3.5° adds up to +6.6 %.
+
+For the experimental full-fiber model, the direct scorer (`FiberReflectionSet.spectrum`, `score_fiber_case`) accepts `mosaic_sampling="history"` with the deterministic roll quadrature (#1497). At 2 eV the Gauss–Hermite tilt rule is not converged (3² against 5² differs by 4–15 % at 0.8° and 5–33 % at 3.5°), while per-history sampling costs 1.3–1.7× the Bernal arm (#1485). Campaign fiber runs sample mosaic through the joint history roll (`FiberAverage(roll_sampling="history")` with `mosaic_route="mc-sampled"`, #1527); a campaign with quadrature rolls still requires `mosaic_route="mc"`.
+
+
 ---
 
 ## Analytic broadening

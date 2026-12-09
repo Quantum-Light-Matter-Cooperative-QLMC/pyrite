@@ -112,6 +112,33 @@ def test_catalog_surface_axis_domain_requires_axis_and_parallel_pins(tmp_path):
         load_material_catalog(_write_catalog(tmp_path, bad))
 
 
+def test_catalog_mosaic_grades_supply_and_check_the_fwhm(tmp_path):
+    from pyrite.materials import MaterialConfigError, load_material_catalog
+
+    grades = (
+        'mosaic_grade = "B"\n'
+        'mosaic_grades = { A = { fwhm_deg = 0.4, source = "s" }, '
+        'B = { fwhm_deg = 0.8, source = "s" } }'
+    )
+    base = _minimal_catalog(material_rows='[materials.sample]\ncrystal = "mos2"')
+    spec = load_material_catalog(
+        _write_catalog(tmp_path, base.replace("layers_per_cell = 2", grades))
+    ).crystal("mos2")
+    assert spec.mosaic_grade == "B" and spec.mosaic_fwhm_deg == 0.8
+    assert spec.grade_fwhm_deg("A") == 0.4
+    for bad, match in (
+        (grades + "\nmosaic_fwhm_deg = 0.5", r"mosaic_fwhm_deg.*must equal mosaic_grade"),
+        (grades.replace('"B"\n', '"C"\n', 1), r"mosaic_grade.*must name a row"),
+        (grades.replace('source = "s" }, ', 'source = "" }, ', 1), r"mosaic_grades\.A"),
+        (grades.replace("fwhm_deg = 0.4", "fwhm_deg = -1"), r"mosaic_grades\.A"),
+        ("mosaic_grades = { A = { fwhm_deg = 0.4 } }", "exactly fwhm_deg and source"),
+    ):
+        with pytest.raises(MaterialConfigError, match=match):
+            load_material_catalog(
+                _write_catalog(tmp_path, base.replace("layers_per_cell = 2", bad))
+            )
+
+
 PER_BEAM_ENTRIES = (
     "{ energy_keV = 25.0, grid = { linspace = { start = 10.0, stop = 58.0, num = 17, "
     'endpoint = true } }, source = "derived" },\n'
@@ -2317,6 +2344,7 @@ def test_packaged_catalog_matches_independent_serialized_golden(serialized_catal
         assert actual.hkl_reason == config["hkl_reason"]
         assert actual.texture == config["texture"]
         assert actual.B_scope == config["B_scope"]
+        assert actual.mosaic_grade == config["mosaic_grade"]
         reference = list(actual.reference_hkl) if actual.reference_hkl is not None else None
         assert reference == config["reference_hkl"]
         assert actual.layers_per_cell == config["layers_per_cell"]

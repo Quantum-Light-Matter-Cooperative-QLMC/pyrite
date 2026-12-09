@@ -123,7 +123,7 @@ from .inelastic_cases import (
     validate_explicit_shell_cases,
 )
 from .longitudinal import LongitudinalDistribution
-from .mosaic_route import mosaic_case_keys
+from .mosaic_route import film_crystal_key, mosaic_case_keys
 from .reflection_selection import fiber_case_fields, fiber_line_axis, sweep_fiber, with_sources
 
 MATERIAL_LABELS = {key: material.label for key, material in CATALOG.materials.items()}
@@ -446,12 +446,17 @@ class Sweep:
     #   mosaic_fwhm_deg        -> override the per-crystal value for ALL crystals in
     #       the sweep (e.g. HOPG ZYA 0.4 / ZYB 0.8 / ZYH 3.5), or supply one for a
     #       crystal that has none. Ignored unless mosaic=True.
+    #   mosaic_grade           -> a named commercial grade of the film crystal
+    #       (catalog ``mosaic_grades``; HOPG: ZYA, ZYB, ZYH, HAPG), resolved to its
+    #       nominal FWHM; exclusive with mosaic_fwhm_deg. None keeps the catalog
+    #       default grade (HOPG ZYB). Ignored unless mosaic=True (#1497).
     # ``mosaic`` is a property of the target crystal, so it lives on
     # ``Sweep.target`` and this is an alias that normalizes onto it. The
     # ``mosaic_fwhm_deg`` override stays here: it is a run-level substitution for
     # the catalog value, not target state.
     mosaic: InitVar[bool] = retired_flat_input("mosaic")
     mosaic_fwhm_deg: float | None = None
+    mosaic_grade: str | None = None
     # how the mosaic broadening (when mosaic=True) is applied:
     #   "auto" (default)      -> "mc-sampled" (256 draws/history unless mosaic_nodes
     #       is set) for incoherent emission; "analytic" with a warning for coherent
@@ -597,6 +602,19 @@ class Sweep:
                 # mirrors -- it re-selects the film rather than adding a source.
                 self.target = target_replace(self.target, material=self.material)
         self.material = self.target.material
+        self._check_mosaic_grade()
+
+    def _check_mosaic_grade(self) -> None:
+        """Refuse an unknown grade, or a grade beside an explicit FWHM, at construction."""
+        if self.mosaic_grade is None:
+            return
+        if not isinstance(self.mosaic_grade, str):
+            raise TypeError("mosaic_grade must be a grade name or None")
+        if self.mosaic_fwhm_deg is not None:
+            raise ValueError("mosaic_grade and mosaic_fwhm_deg are mutually exclusive")
+        assert self.target is not None
+        crystal = film_crystal_key(self.target.material)
+        CATALOG.crystal(crystal).grade_fwhm_deg(self.mosaic_grade)
 
     def _normalize_detector(
         self,
