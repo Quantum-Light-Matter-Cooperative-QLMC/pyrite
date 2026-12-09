@@ -539,23 +539,28 @@ def analyze_reliable_precision(contract, attempts, *, one_time_costs_s=None):
     """Admit every attempt and report observed completion at the frozen target."""
     _open(contract)
     observed = [replay_reliable_precision(contract, attempt) for attempt in attempts]
-    coverage = _coverage_summary(observed, contract["simultaneous_coverage"])
+    completion = completion_summary(
+        observed,
+        contract["campaigns"],
+        budget_s=contract["budget_s"],
+        high_quantile=contract["high_quantile"],
+        alpha=contract["summary_alpha"],
+        one_time_costs_s=one_time_costs_s,
+    )
     return {
         "contract_sha256": contract["sha256"],
         "procedure_qualification": "unresolved",
-        "reference_coverage": coverage,
-        "completion": completion_summary(
+        "reference_coverage": _coverage_summary(
             observed,
-            contract["campaigns"],
-            budget_s=contract["budget_s"],
-            high_quantile=contract["high_quantile"],
-            alpha=contract["summary_alpha"],
-            one_time_costs_s=one_time_costs_s,
+            target=contract["simultaneous_coverage"],
+            confidence=completion["confidence_level"],
+            missing=completion["outcome_counts"]["missing"],
         ),
+        "completion": completion,
     }
 
 
-def _coverage_summary(attempts, target):
+def _coverage_summary(attempts, *, target, confidence, missing):
     counts = dict.fromkeys(("covered", "missed", "unresolved", "no_usable_output"), 0)
     for attempt in attempts:
         if attempt["status"] != "success":
@@ -568,4 +573,38 @@ def _coverage_summary(attempts, target):
             counts["unresolved"] += 1
         else:
             counts["covered"] += 1
-    return {"simultaneous_target": target, "counts": counts}
+    usable = len(attempts) - counts["no_usable_output"]
+    definite = counts["covered"]
+    possible = definite + counts["unresolved"]
+    return dict(
+        simultaneous_target=target,
+        counts={**counts, "missing": missing},
+        confidence_level_per_interval=confidence,
+        covered_usable_output=(
+            _coverage_interval(definite, possible, len(attempts), confidence)
+            if not missing
+            else None
+        ),
+        coverage_given_usable_output=(
+            _coverage_interval(definite, possible, usable, confidence)
+            if not missing and usable
+            else None
+        ),
+    )
+
+
+def _coverage_interval(definite, possible, count, confidence):
+    """Bound exact binomial intervals over all admissible coverage counts.
+
+    The interval assumes independent repeats of the frozen procedure and
+    conditions on all declared reference intervals enclosing their truths.
+    """
+    from scipy.stats import binomtest
+
+    lower = binomtest(definite, count).proportion_ci(confidence_level=confidence).low
+    upper = binomtest(possible, count).proportion_ci(confidence_level=confidence).high
+    return dict(
+        campaigns=count,
+        observed_fraction_bounds=[definite / count, possible / count],
+        probability_interval_given_reference_enclosure=[float(lower), float(upper)],
+    )
