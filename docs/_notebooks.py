@@ -978,9 +978,8 @@ def session_source_read(app, docname, text):
         # Clean old tutorial captures in memory, just like native session replay.
         notebook = json.loads(text[0])
         changed = False
-        if (
-            page.resolve().is_relative_to(NOTEBOOKS.resolve())
-            and "pyrite_docs" in notebook.get("metadata", {})
+        if page.resolve().is_relative_to(NOTEBOOKS.resolve()) and "pyrite_docs" in notebook.get(
+            "metadata", {}
         ):
             suppress_model_warnings(notebook)
             changed = True
