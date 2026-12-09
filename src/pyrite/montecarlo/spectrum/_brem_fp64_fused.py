@@ -21,6 +21,8 @@ from ._selection_zero_share import zero_share_spectrum
 _TRIAL: ContextVar[dict | None] = ContextVar("brem_fp64_fused_trial", default=None)
 _OBSERVE: ContextVar[dict | None] = ContextVar("brem_fp64_fused_observe", default=None)
 _ROW_TILE = 65536
+#: Production compound mode (#1891); per-element scoring stays the trial default.
+_PRODUCTION_COMPOUND = "shared_each"
 _THREADS = 128
 # #1575 crossover (v3 kernel, CUDA 16752 / ROCm 16753): fused spectrum calls
 # match or beat portable at every measured size, so the floor only skips
@@ -60,6 +62,7 @@ def _new_stats(
     p0_control=False,
     p0_depth_limit=16.0,
     p0_restrict=False,
+    compound=None,
 ):
     return dict(
         row_tile=int(row_tile), min_cells=int(min_cells), threads=int(threads),
@@ -72,7 +75,8 @@ def _new_stats(
         p0_attenuation_refused_tiles=0, p0_inv_t_launches=0, p0_baseline_tiles=0,
         p0_pair_baseline_calls=0,
         p0_depth_limit=float(p0_depth_limit), p0_restrict=bool(p0_restrict),
-        p0_kernel_variants={},
+        p0_kernel_variants={}, compound=compound, compound_launches=0, compound_elements=0,
+        compound_kernel_variants={}, compound_refusals={},
         spectrum_launches=0, band_launches=0, reduce_launches=0, scored_rows=0, refusals={},
     )  # fmt: skip
 
@@ -117,6 +121,11 @@ def continuum_scoring_provenance():
 def _production_stats():
     """Production dispatch state; ``auto`` admits FP32 shallow escape (#1634).
 
+    Both ``auto`` and ``fp64`` score 2-4 element compositions with one shared
+    escape/dielectric factor per cell, multiplied into each element before the
+    element sum (``shared_each``, #1891). ``fp64_fused_trial()`` keeps the
+    per-element route as the reference.
+
     Validation: fp32-escape-depth-admission
     """
     mode = _fused_mode()
@@ -128,7 +137,11 @@ def _production_stats():
     stats = _new_stats(_ROW_TILE, _MIN_CELLS) if stats is None else stats
     # Set on every call: one observer dict may outlive a mode change.
     auto = mode == "auto"
-    stats.update(p0_attenuation=auto, p0_depth_limit=_AUTO_DEPTH_LIMIT if auto else 16.0)
+    stats.update(
+        p0_attenuation=auto,
+        p0_depth_limit=_AUTO_DEPTH_LIMIT if auto else 16.0,
+        compound=_PRODUCTION_COMPOUND,
+    )
     return stats
 
 
@@ -174,6 +187,7 @@ def fp64_fused_trial(
     p0_control=False,
     p0_depth_limit=16.0,
     p0_restrict=False,
+    compound=None,
 ):
     """Scope a benchmark-only reducer; report actual launch and refusal counts.
 
@@ -199,6 +213,9 @@ def fp64_fused_trial(
     ``p0_depth_limit`` sweeps shallow-node bounds (default 16, maximum 32); the
     admitted depth is also capped per layer count by ``_brem_cuda_p0.depth_cap``.
     ``p0_restrict`` tests read-only alias annotations independently of precision.
+    ``compound`` (#1891, one of ``_brem_compound_shared.COMPOUND_MODES``) scores
+    2-4 element compositions with one shared escape/dielectric factor per cell;
+    it follows ``p0_attenuation`` for the escape precision.
     Defaults match production geometry and score like ``fp64`` mode: the
     ``auto`` default also enables ``p0_attenuation`` at depth 32.
     Shell-pair scoring stays on baseline.
@@ -209,6 +226,11 @@ def fp64_fused_trial(
         raise ValueError("P0 restrict requires an enabled P0 trial")
     if (p0_attenuation or p0_inv_t or p0_control) and (mixed_cells or mixed_attenuation):
         raise ValueError("P0 and first-round mixed trials cannot be combined")
+    if compound is not None:
+        from ._brem_compound_shared import COMPOUND_MODES
+
+        if compound not in COMPOUND_MODES or mixed_cells or mixed_attenuation:
+            raise ValueError("compound trial must be one of " + ", ".join(COMPOUND_MODES))
     if not 1 <= row_tile <= 1048576:
         raise ValueError("FP64 fused row tile must be in [1, 1048576]")
     if min_cells < 0:
@@ -224,6 +246,7 @@ def fp64_fused_trial(
         reciprocal=reciprocal, mixed_cells=mixed_cells, mixed_attenuation=mixed_attenuation,
         p0_attenuation=p0_attenuation, p0_inv_t=p0_inv_t,
         p0_control=p0_control, p0_depth_limit=p0_depth_limit, p0_restrict=p0_restrict,
+        compound=compound,
     )  # fmt: skip
     token = _TRIAL.set(stats)
     try:
@@ -738,6 +761,11 @@ def _score(xp, comp, staged, rows, photons, options, stats, q, *, dense_positive
     from . import _brem_cuda_p0 as p0
 
     counter = "spectrum_launches" if q is None else "band_launches"
+    if stats["compound"] is not None:
+        from ._brem_compound_shared import try_score
+
+        if try_score(xp, comp, staged, rows, (grid, mu_by_layer), out, plasma, band, stats):
+            comp = ()  # every element scored with one shared factor per cell (#1891)
     for element, density in comp:
         table = staged[element]
         with phase("brems.element_prep"):

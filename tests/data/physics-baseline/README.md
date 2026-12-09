@@ -669,6 +669,18 @@ unchanged. Only identity hashes were re-pinned
 (`pyrite-dev test-suite identity-pins --update-pins`); every recorded output
 keeps its expectation and tolerance.
 
+## Shared compound escape on GPU (#1891)
+
+The fused GPU BremsLib scorer (`auto` and `fp64`, CUDA and ROCm) scores 2-4
+element compositions with proven-identical nominal grids in one kernel that
+computes the escape and dielectric factor once per cell and multiplies it into
+each element before the element sum. `BREMSSTRAHLUNG_BREMSLIB_MODEL` gains
+`/gpu-compound-shared-escape-v1`. Compound GPU output moves by rounding only
+(at most 7.6e-16 relative measured; zero support unchanged); single-element and
+CPU output is unchanged. Only identity hashes were re-pinned
+(`pyrite-dev test-suite identity-pins --update-pins`); every recorded output
+keeps its expectation and tolerance.
+
 ## FP64 coherent CUDA field fusion (#1864)
 
 The batched NVIDIA CUDA FP64 scorer now sums both complex polarizations with

@@ -3,6 +3,9 @@
 Requires the FP64 CuPy scoring route. Transport and geometry are unchanged.
 The reference uses production launch geometry unless --matched-geometry is
 requested. Followup trials sweep depth admission, row tiles and band control.
+``--phase compound`` (#1891) pairs each shared-escape compound arm with its own
+control route (all-FP64 or ``auto``), records the arm's first (cold) call
+separately, and its ``*_probe`` arms attribute the shared factor's cost.
 """
 
 import argparse
@@ -49,12 +52,31 @@ PROFILE_ARMS = {
     "p0_inv_t": P0_ARMS["p0_inv_t"],
     "depth_32": FOLLOWUP_ARMS["depth_32"],
 }
+# #1891 compound shared escape: each arm names its own control (``_control``);
+# ``_probe`` arms drop the shared factor to attribute its cost (not physical).
+_AUTO = {"p0_attenuation": True, "p0_inv_t": True, "p0_depth_limit": 32}
+COMPOUND_ARMS = {
+    "fp64_shared": {"compound": "shared", "_control": {}},
+    "fp64_each": {"compound": "shared_each", "_control": {}},
+    "fp64_generic": {"compound": "generic", "_control": {}},
+    "fp64_split": {"compound": "split", "_control": {}},
+    "fp64_factor_probe": {"compound": "split_nofactor", "_control": {"compound": "split"},
+                          "_probe": True},
+    "fp64_shared_probe": {"compound": "shared_nofactor", "_control": {"compound": "shared"},
+                          "_probe": True},
+    "auto_shared": {**_AUTO, "compound": "shared", "_control": _AUTO},
+    "auto_each": {**_AUTO, "compound": "shared_each", "_control": _AUTO},
+    "auto_split": {**_AUTO, "compound": "split", "_control": _AUTO},
+    "auto_factor_probe": {**_AUTO, "compound": "split_nofactor",
+                          "_control": {**_AUTO, "compound": "split"}, "_probe": True},
+}  # fmt: skip
 PHASES = {
     "first": ARMS,
     "profile": PROFILE_ARMS,
     "p0": P0_ARMS,
     "followup": FOLLOWUP_ARMS,
     "band-control": BAND_CONTROL_ARMS,
+    "compound": COMPOUND_ARMS,
     "all": {**ARMS, **P0_ARMS, **FOLLOWUP_ARMS},
 }
 
@@ -67,6 +89,7 @@ def _reference_flags(flags, matched):
 def _kernel_resources(mode, audit):
     """Read compiled CUDA function attributes outside the timed region."""
     from pyrite._backend import xp
+    from pyrite.montecarlo.spectrum._brem_compound_shared import _kernel as compound_kernel
     from pyrite.montecarlo.spectrum._brem_cuda_p0 import _kernel as p0_kernel
     from pyrite.montecarlo.spectrum._brem_fp64_fused import _kernel as reference_kernel
 
@@ -82,6 +105,11 @@ def _kernel_resources(mode, audit):
             bool(int(inverse)),
             bool(int(reciprocal)),
             bool(int(restrict)),
+        )
+    for key in audit.get("compound_kernel_variants", {}):
+        name, compound, elements, depth = key.split(":")
+        kernels[key] = compound_kernel(
+            xp, f"compound_{name}", int(elements), bool(int(depth)), compound
         )
     result = {}
     for name, kernel in kernels.items():
@@ -115,6 +143,10 @@ def run(args):
             result = helpers["spectrum_errors"](
                 ref, got, fixture["energy_eV"], fixture["weights"], {}, {}
             )
+        support = ref != 0
+        result["max_rel_nonzero"] = float(
+            np.max(np.abs(got[support] - ref[support]) / ref[support], initial=0.0)
+        )
         # Strict pointwise screen, including faint nonzero bins / primaries.
         result["allclose_1e_5"] = bool(np.allclose(ref, got, rtol=1e-5, atol=0))
         result["zero_support_equal"] = bool(np.array_equal(ref == 0, got == 0))
@@ -126,14 +158,18 @@ def run(args):
     if args.arms:
         arms = {name: arms[name] for name in args.arms}
     args.output.parent.mkdir(parents=True, exist_ok=True)
-    for name, flags in arms.items():
-        ref_flags = _reference_flags(flags, args.matched_geometry)
+    for name, arm in arms.items():
+        flags = {key: value for key, value in arm.items() if not key.startswith("_")}
+        ref_flags = arm.get("_control")
+        if ref_flags is None:
+            ref_flags = _reference_flags(flags, args.matched_geometry)
         if ref_flags:
             score(ref_flags)  # warm changed reference geometry
-        first, _ = score(flags)
+        first, cold = score(flags)
         again, _ = score(flags)
         entry = {
             "flags": flags,
+            "cold_seconds": cold["seconds"],
             "reference_flags": ref_flags,
             "replay_bitwise": bool(np.array_equal(first, again)),
             "pairs": [],
@@ -161,7 +197,7 @@ def run(args):
             entry["kernel_resources"] = _kernel_resources(args.mode, audit)
         report["arms"][name] = entry
         args.output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
-        passed = all(
+        passed = arm.get("_probe", False) or all(
             p["errors"]["allclose_1e_5"] and p["errors"]["zero_support_equal"]
             for p in entry["pairs"]
         )
@@ -169,7 +205,9 @@ def run(args):
               "accuracy", passed, "P0 launches", audit.get("p0_launches", 0),
               "depth nodes", audit.get("p0_attenuation_nodes", 0),
               "/", audit.get("p0_attenuation_total_nodes", 0),
-              "inv_t", audit.get("p0_inv_t_launches", 0), flush=True)  # fmt: skip
+              "inv_t", audit.get("p0_inv_t_launches", 0),
+              "compound", audit.get("compound_launches", 0),
+              audit.get("compound_refusals", {}), flush=True)  # fmt: skip
 
 
 def main():
