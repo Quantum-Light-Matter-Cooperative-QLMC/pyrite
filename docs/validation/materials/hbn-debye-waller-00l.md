@@ -120,16 +120,39 @@ The catalog now stores `B_ang2 = 1.73`, the fitted $B_{33}$ above, and the ledge
 
 The identity generation is `hbn-basal-b33-v2` (`campaign/profiles.py::_HBN_DEBYE_WALLER_MODEL`). Resolved case keys already hash `B_ang2`, but dataset crystallography omits it. The conditional marker invalidates both caches for h-BN films and radiating layers, preserving other materials’ identities.
 
-## Current texture scope (#1301)
+## Sample definition and texture scope (#1301, #1498)
 
-The catalog default represents **pyrolytic/fiber-textured BN**, by user decision,
-with random in-plane grain azimuths and reciprocal `surface_hkl = [0, 0, 1]`.
-`texture = "fiber"` replaces the fixed `(002)/(004)` pair: automatic selection
-can retain higher allowed basal orders. Every candidate still has $g\parallel c$,
-so the current `B_ang2 = 1.73` remains B33 and is never applied to an in-plane
-vector by this selector. No mosaic broadening parameter changes.
+Catalog `hbn` is **one oriented single-crystal flake** (#1498, user decisions
+of 2026-11-27 recorded in the
+[#1485 research note](../../research/physics/fiber-domain-structure-1485.md)):
+2D Semiconductors bulk h-BN grown by high-pressure Ba/Be–BN solution growth
+(above 10 GPa and 1600 °C; vendor page
+<https://2dsemiconductors.com/h-BN-Crystal/>, accessed 2026-11-27), a few mm
+across, under a beam of similar size, mounted with $c$ along the surface
+normal. One flake has one in-plane orientation, so `texture =
+"single-crystal"`; the roll-averaged fiber model does not apply.
 
-An ordered single-crystal h-BN flake is a different orientation model. Its
-in-plane reflections require independently sourced B11 data, which this catalog
-entry does not supply. See
-[the candidate-domain model](../../physics/materials/reflection-selection.md#fiber-texture).
+`B_scope = "surface-axis"` keeps automatic reflection selection on $(00l)$,
+because `B_ang2 = 1.73` is B33 and is valid only for $g\parallel c$. The
+selected set and every default spectrum are unchanged from the #1301 fiber
+entry: on the basal axis a roll is the identity. Only identities moved (the
+three h-BN named-beam dataset pins).
+
+- **Azimuth.** Basal lines do not depend on the in-plane azimuth. A non-basal
+  line would, and also needs in-plane ADPs (#1482). Until both exist, the
+  catalog emits no non-basal h-BN line. An explicit non-basal `hkl_list` with
+  `azimuth_rad` scores one fixed roll with the basal B33 applied
+  isotropically, which this ledger row does not support. With the azimuth
+  unknown, scan it or marginalize it: a uniform marginal equals the fiber
+  average, but one sample is one draw from that distribution, not its mean.
+- **Mosaic.** `mosaic_fwhm_deg` is unset. The only measured HPHT width,
+  0.025° FWHM (Bosak et al., PRB 73, 041402 (2006), Zotero `URREIHUK`), is an
+  in-plane 110 rocking width on selected crystals, not a vendor (002)
+  specification. It is also 16× below the 0.4° HOPG spread that moved
+  integrated #1485 yields by at most 0.1 %, while setting it would route every
+  incoherent h-BN run through sampled mosaic (#1207, about 1.8× cost).
+- **#1480 and #1485 fiber numbers.** The h-BN fiber (Bernal, rod and
+  broad-mosaic) results describe a multi-crystal or pyrolytic sample, not
+  catalog `hbn`. Their basal shares are the azimuth-independent part.
+
+See [the candidate-domain model](../../physics/materials/reflection-selection.md#fiber-texture).

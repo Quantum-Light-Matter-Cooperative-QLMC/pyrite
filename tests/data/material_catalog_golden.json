@@ -222,6 +222,7 @@
         ],
         "hkl_reason": "Emission set restricted by Debye-Waller validity: B_ang2 is the basal B33 projection, valid only for g parallel to c, so only the basal 2H-TaS2 (002) family may radiate until per-site displacement tensors are supplied (#1302).",
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -396,6 +397,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -546,6 +548,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -708,6 +711,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": [
           0,
           0,
@@ -806,6 +810,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -944,6 +949,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -1162,6 +1168,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -1240,6 +1247,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -1354,6 +1362,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -1576,6 +1585,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -1762,6 +1772,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -1944,6 +1955,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -2200,6 +2212,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -2312,6 +2325,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -2486,6 +2500,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -2672,6 +2687,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -2924,6 +2940,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -3082,6 +3099,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -3252,6 +3270,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -3468,6 +3487,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -3816,6 +3836,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -3956,6 +3977,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -4106,6 +4128,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -4596,6 +4619,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -4703,7 +4727,8 @@
         ],
         "hkl_list": [],
         "hkl_reason": null,
-        "texture": "fiber",
+        "texture": "single-crystal",
+        "B_scope": "surface-axis",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -4804,6 +4829,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -4924,6 +4950,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -5044,6 +5071,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -5158,6 +5186,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "fiber",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -5298,6 +5327,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -5472,6 +5502,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": 2
       },
@@ -5616,6 +5647,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -5760,6 +5792,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -5884,6 +5917,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": 2
       },
@@ -6024,6 +6058,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -6198,6 +6233,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -6372,6 +6408,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -6642,6 +6679,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -6756,6 +6794,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -6910,6 +6949,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -7232,6 +7272,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -7434,6 +7475,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -7636,6 +7678,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -7747,6 +7790,7 @@
         ],
         "hkl_reason": "Emission set restricted by Debye-Waller validity: B_ang2 is the basal B33 projection, valid only for g parallel to c, so only the basal 1T-PdTe2 (001) family may radiate until per-site displacement tensors are supplied (#1302).",
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -7905,6 +7949,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -7995,6 +8040,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -8115,6 +8161,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -8235,6 +8282,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -8513,6 +8561,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": [
           0,
           0,
@@ -8689,6 +8738,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -9005,6 +9055,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -9181,6 +9232,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -9481,6 +9533,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -9591,6 +9644,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": [
           0,
           0,
@@ -9715,6 +9769,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -9835,6 +9890,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -9943,6 +9999,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -10201,6 +10258,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -10301,6 +10359,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -10541,6 +10600,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -10675,6 +10735,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -10799,6 +10860,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -11021,6 +11083,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -11111,6 +11174,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -11271,6 +11335,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },
@@ -11549,6 +11614,7 @@
         "hkl_list": [],
         "hkl_reason": null,
         "texture": "single-crystal",
+        "B_scope": "isotropic",
         "reference_hkl": null,
         "layers_per_cell": null
       },

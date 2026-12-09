@@ -304,6 +304,21 @@ def _model_generation_markers(emission: str) -> dict[str, Any]:
     return markers
 
 
+def _texture_identity(info) -> dict[str, Any]:
+    """Texture and candidate-axis identity of a domain-restricted crystal.
+
+    Fiber entries keep their historical payload; a single crystal restricted
+    to its surface axis (catalog h-BN, #1498) records that domain instead.
+    """
+    if info.get("texture") == "fiber":
+        return dict(texture="fiber", axis_hkl=list(info["texture_axis_hkl"]))
+    return dict(
+        texture="single-crystal",
+        B_scope="surface-axis",
+        axis_hkl=list(info["reflection_axis_hkl"]),
+    )
+
+
 def _structure_factor_identity(crystals) -> dict[str, Any]:
     """Crystal-conditional structure-factor and basal thermal-factor generations.
 
@@ -312,9 +327,10 @@ def _structure_factor_identity(crystals) -> dict[str, Any]:
     marker = structure_factor_marker(crystals)
     payload = {} if marker is None else {"structure_factor_model": marker}
     textures = {
-        key: dict(texture="fiber", axis_hkl=list(CRYSTALS[key]["texture_axis_hkl"]))
+        key: _texture_identity(CRYSTALS[key])
         for key in sorted(set(crystals))
         if CRYSTALS[key].get("texture") == "fiber"
+        or CRYSTALS[key].get("reflection_axis_hkl") is not None
     }
     if textures:
         payload["crystal_texture"] = textures

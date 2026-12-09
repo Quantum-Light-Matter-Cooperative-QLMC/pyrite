@@ -86,12 +86,19 @@ Friedel mates. Any explicit `hkl_families` must be parallel to it. An omitted
 family list permits the usual automatic yield-tolerance selection; texture
 does not fix an order count or change the tolerance.
 
-HOPG and the catalog's **pyrolytic h-BN** default declare `texture = "fiber"`
-with `surface_hkl = [0, 0, 1]`, so their automatic candidates are `(00l)`.
-Their scalar `B_ang2` is the axial B33 projection and is applied only to that
-domain. An ordered single-crystal h-BN flake needs separately sourced in-plane
-displacement data before enabling its in-plane reflections. Mosaic FWHM remains
-an independent orientation-spread parameter. See
+HOPG declares `texture = "fiber"` with `surface_hkl = [0, 0, 1]`, so its
+automatic candidates are `(00l)`. Its scalar `B_ang2` is the axial B33
+projection and is applied only to that domain. Mosaic FWHM remains an
+independent orientation-spread parameter.
+
+Crystal `B_scope` says where `B_ang2` is valid: `"isotropic"` (the default)
+or `"surface-axis"`. A single crystal whose `B_ang2` is a directional B33
+declares `"surface-axis"`; it requires `surface_hkl`, its automatic candidates
+are then multiples of that reciprocal axis, and any `hkl_families` must be
+parallel to it. Fiber texture already implies this and rejects the key.
+Catalog h-BN is one oriented HPHT flake: `texture = "single-crystal"`,
+`B_scope = "surface-axis"`, so its automatic candidates are `(00l)` until
+in-plane displacement data exist (#1482). See
 [reflection selection](../physics/materials/reflection-selection.md#fiber-texture).
 
 `hkl_families` is an emission set and requires `hkl_reason`; pin only when the sample is not equivalent to a single crystal or its `B_ang2` is valid only along the pinned direction. Do not pin to record the cut: `surface_hkl` does that, and its first non-extinct harmonic is the catalog primary reflection. Set `reference_hkl` (a positive multiple of `surface_hkl`) only when the conventional primary reflection is a higher harmonic; it never restricts emission.

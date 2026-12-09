@@ -153,6 +153,34 @@ def _crystal_texture(row, surface, families, path, errors):
     return texture
 
 
+def _b_scope(row, texture, surface, families, path, errors):
+    """Validate where ``B_ang2`` applies, retaining grouped errors.
+
+    ``"surface-axis"`` declares a directional B33 valid only along
+    ``surface_hkl``; automatic candidates then stay on that axis. Fiber
+    texture already implies it.
+
+    Validation: reflection-yield-tolerance-selector
+    """
+    scope = row.get("B_scope", "isotropic")
+    if scope not in ("isotropic", "surface-axis"):
+        errors.add(f"{path}.B_scope", "must be 'isotropic' or 'surface-axis'")
+        return "isotropic"
+    if scope == "surface-axis":
+        if texture == "fiber":
+            errors.add(f"{path}.B_scope", "fiber texture already restricts candidates")
+            return "isotropic"
+        if surface is None:
+            errors.add(f"{path}.B_scope", "'surface-axis' requires surface_hkl")
+            return "isotropic"
+        if any(np.any(np.cross(hkl, surface)) for hkl in families):
+            errors.add(
+                f"{path}.hkl_families", "surface-axis families must be parallel to surface_hkl"
+            )
+            return "isotropic"
+    return scope
+
+
 def _parse_crystal_metadata(
     row: Mapping[str, object], path: str, errors: _Errors
 ) -> tuple[str, str, str | None, str | None, int | None, str | None]:
@@ -276,6 +304,7 @@ def _parse_crystals(raw: object, errors: _Errors, *, source: Path) -> dict[str, 
         "layers_per_cell",
         "measured_structure_factors",
         "texture",
+        "B_scope",
     }
     required = {"cif", "validation_id", "formula", "B_ang2"}
     for key, value in table.items():
@@ -293,6 +322,7 @@ def _parse_crystals(raw: object, errors: _Errors, *, source: Path) -> dict[str, 
         B, beam, surface, mosaic = _parse_crystal_geometry(row, path, errors)
         families, reason = _parse_crystal_families(row, path, errors)
         texture = _crystal_texture(row, surface, families, path, errors)
+        b_scope = _b_scope(row, texture, surface, families, path, errors)
         reference = _reference_hkl(row, surface, path, errors)
         layers_raw = row.get("layers_per_cell")
         layers = None
@@ -333,6 +363,7 @@ def _parse_crystals(raw: object, errors: _Errors, *, source: Path) -> dict[str, 
                 measured_structure_factors=measured,
                 texture=texture,
                 reference_hkl=reference,
+                B_scope=b_scope,
             )
     return out
 

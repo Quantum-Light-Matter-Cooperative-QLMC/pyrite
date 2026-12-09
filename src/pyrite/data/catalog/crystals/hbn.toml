@@ -12,6 +12,15 @@ cod_id = 9008997
 # for (00l) families. See docs/validation/materials/hbn-debye-waller-00l.md
 B_ang2 = 1.73
 surface_hkl = [0, 0, 1]
-# This catalog default represents pyrolytic/fiber-textured BN, with random
-# in-plane grain azimuths. Ordered single-crystal flakes need in-plane ADPs.
-texture = "fiber"
+# One oriented HPHT single-crystal flake (2D Semiconductors bulk h-BN, Ba/Be-BN
+# solution growth above 10 GPa; https://2dsemiconductors.com/h-BN-Crystal/,
+# accessed 2026-11-27), mm-sized like the beam, mounted with c along the surface
+# normal; in-plane azimuth unknown unless measured (#1485, #1498). Not a fiber:
+# one flake has one roll. B_ang2 is basal B33, so automatic candidates stay on
+# (00l); non-basal lines need in-plane ADPs (#1482) and an explicit azimuth.
+# mosaic_fwhm_deg is deliberately unset: the only measured HPHT width, 0.025 deg
+# FWHM (Bosak et al., PRB 73, 041402 (2006)), is an in-plane 110 rocking width
+# on selected crystals, not a vendor (002) specification, and is far below the
+# 0.4 deg spread that moved #1485 yields by <= 0.1 %.
+texture = "single-crystal"
+B_scope = "surface-axis"

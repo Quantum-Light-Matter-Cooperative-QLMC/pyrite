@@ -89,6 +89,29 @@ def test_catalog_fiber_requires_reciprocal_axis_and_parallel_pins(tmp_path):
         load_material_catalog(_write_catalog(tmp_path, invalid))
 
 
+def test_catalog_surface_axis_domain_requires_axis_and_parallel_pins(tmp_path):
+    from pyrite.materials import MaterialConfigError, load_material_catalog
+
+    text = _minimal_catalog(material_rows='[materials.sample]\ncrystal = "mos2"').replace(
+        "layers_per_cell = 2", 'B_scope = "surface-axis"'
+    )
+    with pytest.raises(MaterialConfigError, match="requires surface_hkl"):
+        load_material_catalog(_write_catalog(tmp_path, text))
+    valid = text.replace("beam_uvw", "surface_hkl")
+    spec = load_material_catalog(_write_catalog(tmp_path, valid)).crystal("mos2")
+    assert spec.texture == "single-crystal" and spec.reflection_axis_hkl == (0, 0, 1)
+    for extra, match in (
+        ('hkl_families = [[1,0,0]]\nhkl_reason = "test"', "parallel to surface_hkl"),
+        ('texture = "fiber"', "already restricts"),
+    ):
+        invalid = valid.replace('B_scope = "surface-axis"', f'B_scope = "surface-axis"\n{extra}')
+        with pytest.raises(MaterialConfigError, match=match):
+            load_material_catalog(_write_catalog(tmp_path, invalid))
+    bad = valid.replace('"surface-axis"', '"basal"')
+    with pytest.raises(MaterialConfigError, match=r"crystals\.mos2\.B_scope"):
+        load_material_catalog(_write_catalog(tmp_path, bad))
+
+
 PER_BEAM_ENTRIES = (
     "{ energy_keV = 25.0, grid = { linspace = { start = 10.0, stop = 58.0, num = 17, "
     'endpoint = true } }, source = "derived" },\n'
@@ -2293,6 +2316,7 @@ def test_packaged_catalog_matches_independent_serialized_golden(serialized_catal
         assert list(map(list, actual.hkl_list)) == config["hkl_list"]
         assert actual.hkl_reason == config["hkl_reason"]
         assert actual.texture == config["texture"]
+        assert actual.B_scope == config["B_scope"]
         reference = list(actual.reference_hkl) if actual.reference_hkl is not None else None
         assert reference == config["reference_hkl"]
         assert actual.layers_per_cell == config["layers_per_cell"]

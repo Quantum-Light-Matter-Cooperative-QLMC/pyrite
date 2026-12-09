@@ -190,6 +190,7 @@ def load_crystals(catalog=None):
             "bonding_source": _bonding_source(spec),
             "texture": spec.texture,
             "texture_axis_hkl": spec.cut if spec.texture == "fiber" else None,
+            "reflection_axis_hkl": spec.reflection_axis_hkl,
         }
         for key, spec in catalog.crystals.items()
     }
@@ -1013,8 +1014,9 @@ def _reflection_families(crystal, E_ref_eV, B_ang2, use_henke, g_max_invang, *, 
     space-group-free grouping of :func:`dominant_reflections`. Returns
     ``{(|g|, metric): [(h, k, l), ...]}``.
 
-    Fiber texture retains only integer multiples of the primitive reciprocal
-    surface axis, before applying thermal factors. An invertible reciprocal
+    Fiber texture, or a single crystal with ``B_scope =
+    "surface-axis"``, retains only integer multiples of the primitive
+    reciprocal surface axis, before applying thermal factors. An invertible reciprocal
     basis preserves collinearity: h B parallel a B iff h parallel a. Assumes
     the historical basal-only approximation, not elimination of intensity by
     random grain azimuth. ``full_fiber=True`` enumerates the full lattice for
@@ -1026,8 +1028,10 @@ def _reflection_families(crystal, E_ref_eV, B_ang2, use_henke, g_max_invang, *, 
     """
     info = _crystal_registry()[crystal]
     B = _reciprocal_basis(info["lattice"])
-    if info.get("texture") == "fiber" and not full_fiber:
-        axis = np.asarray(reduce_indices(info["texture_axis_hkl"]), dtype=float)
+    fiber = info.get("texture") == "fiber"
+    axis_hkl = info["texture_axis_hkl"] if fiber else info.get("reflection_axis_hkl")
+    if axis_hkl is not None and not full_fiber:
+        axis = np.asarray(reduce_indices(axis_hkl), dtype=float)
         count = int(np.floor(g_max_invang / np.linalg.norm(axis @ B)))
         hkl = np.arange(-count, count + 1)[:, None] * axis
     else:
@@ -1087,8 +1091,9 @@ def dominant_reflections(
     Set ``representatives_only`` to return one deterministic member per ranked
     family, useful when each family should appear once in a visualization.
 
-    Catalog fiber texture restricts candidates to reciprocal vectors parallel
-    to its surface axis before ranking: HOPG and pyrolytic h-BN use only (00l).
+    Catalog fiber texture, or ``B_scope = "surface-axis"``, restricts
+    candidates to reciprocal vectors parallel to the surface axis before
+    ranking: fiber HOPG and single-crystal h-BN use only (00l).
 
     Parameters
     ----------

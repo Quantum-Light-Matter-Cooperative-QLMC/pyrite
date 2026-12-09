@@ -78,10 +78,15 @@ The family-aware prefix budget introduced in v10 (#1774) still applies.
 
 ## Fiber texture
 
-The catalog's HOPG and pyrolytic h-BN use a **basal-only reflection domain**:
-retained reciprocal vectors are parallel to the declared fiber axis
-`surface_hkl`. For the basal axis this means `(00l)`, with systematic
-extinctions still removed by the structure factor.
+The catalog's fiber HOPG and single-crystal h-BN use a **basal-only
+reflection domain**: retained reciprocal vectors are parallel to the declared
+axis `surface_hkl`. For the basal axis this means `(00l)`, with systematic
+extinctions still removed by the structure factor. Fiber texture implies the
+restriction. A single crystal declares it with `B_scope = "surface-axis"`
+when its `B_ang2` is a directional B33 valid only on that axis (catalog h-BN,
+one oriented HPHT flake, #1498). Its basal selection and spectra equal those
+of the former fiber entry; selection records add `reflection_axis_hkl` to the
+texture fields and digest.
 
 This is a deliberate restricted approximation, not a consequence of the
 texture. Random in-plane grain azimuths average each non-basal reflection's
@@ -135,9 +140,9 @@ HOPG/h-BN, it keeps the directional B33 thermal factor on its valid
 reciprocal axis. Lifting the restriction requires the anisotropic thermal
 factor $W=\tfrac12(U_\perp g_\perp^2+U_\parallel g_z^2)$; B33 applied
 isotropically underweights in-plane-heavy families by about 30 % in
-intensity. Ordered h-BN flakes
-require in-plane displacement data and are outside this default. The mosaic
-FWHM is unchanged.
+intensity. Non-basal lines of the oriented h-BN flake also depend on its
+unknown in-plane azimuth and require in-plane displacement data (#1482);
+they are outside this default. The mosaic FWHM is unchanged.
 
 Dataset/case identities include the texture and primitive axis. Each selection
 record includes `texture`, `texture_axis_hkl` and `selected_set_sha256`; the

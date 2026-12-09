@@ -224,6 +224,12 @@ class CrystalSpec:
         ``"single-crystal"`` (default), or ``"fiber"`` with random grain
         azimuths about the reciprocal ``surface_hkl`` axis. Fiber candidates
         are parallel to that axis; basal ``B_ang2`` then denotes B33.
+    B_scope
+        Where ``B_ang2`` is valid. ``"isotropic"`` (default) applies it to
+        every reciprocal vector. ``"surface-axis"`` declares a directional
+        B33 valid only along ``surface_hkl``, so automatic candidates of a
+        single crystal stay parallel to that axis. Fiber texture already
+        implies it and needs no declaration.
     """
 
     key: str
@@ -244,6 +250,7 @@ class CrystalSpec:
     measured_structure_factors: MeasuredStructureFactors | None = None
     texture: Literal["single-crystal", "fiber"] = "single-crystal"
     reference_hkl: tuple[int, int, int] | None = None
+    B_scope: Literal["isotropic", "surface-axis"] = "isotropic"
 
     def __post_init__(self) -> None:
         reject_quantity(self.B_ang2, field="CrystalSpec.B_ang2", unit="angstrom**2")
@@ -254,6 +261,25 @@ class CrystalSpec:
                 raise ValueError("fiber texture requires a nonzero surface_hkl")
             if any(np.any(np.cross(hkl, self.surface_hkl)) for hkl in self.hkl_families):
                 raise ValueError("fiber hkl_families must be parallel to surface_hkl")
+        if self.B_scope not in ("isotropic", "surface-axis"):
+            raise ValueError("B_scope must be 'isotropic' or 'surface-axis'")
+        if self.B_scope == "surface-axis":
+            if self.texture == "fiber":
+                raise ValueError("fiber texture already restricts candidates; omit B_scope")
+            if self.surface_hkl is None or not any(self.surface_hkl):
+                raise ValueError("B_scope 'surface-axis' requires a nonzero surface_hkl")
+            if any(np.any(np.cross(hkl, self.surface_hkl)) for hkl in self.hkl_families):
+                raise ValueError("surface-axis hkl_families must be parallel to surface_hkl")
+
+    @property
+    def reflection_axis_hkl(self) -> tuple[int, int, int] | None:
+        """Primitive reciprocal axis bounding automatic candidates, or ``None``.
+
+        Set for fiber texture and for a single crystal declaring
+        ``B_scope = "surface-axis"``; ``None`` means the full lattice.
+        """
+        restricted = self.texture == "fiber" or self.B_scope == "surface-axis"
+        return self.cut if restricted else None
 
     @property
     def b_factor(self):

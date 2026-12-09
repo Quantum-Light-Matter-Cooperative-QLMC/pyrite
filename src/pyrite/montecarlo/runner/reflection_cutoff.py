@@ -731,6 +731,10 @@ def _selected_set_record(radiator, outcome):
         texture=info.get("texture", "single-crystal"),
         texture_axis_hkl=info.get("texture_axis_hkl"),
     )
+    # A single crystal's surface-axis B scope (#1498) joins the identity; full-
+    # lattice and fiber records keep their historical payloads and digests.
+    if texture["texture"] != "fiber" and info.get("reflection_axis_hkl") is not None:
+        texture["reflection_axis_hkl"] = list(info["reflection_axis_hkl"])
     payload = dict(hkl_list=sorted(outcome.hkl_list), **texture)
     digest = hashlib.sha256(json.dumps(payload, sort_keys=True, separators=(",", ":")).encode())
     return dict(**texture, selected_set_sha256=digest.hexdigest())

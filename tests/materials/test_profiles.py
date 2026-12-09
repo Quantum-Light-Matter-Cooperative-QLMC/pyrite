@@ -753,6 +753,10 @@ def test_named_beam_migration_keeps_shipped_profile_digests_bit_for_bit(
     Issue #1429 re-minted the BremsLib pins for ``cpu-fused-f64-v1``: covered
     CPU BremsLib scoring sums in a fixed fused order (ulp-level change).
 
+    Issue #1498 re-minted the three h-BN pins: catalog h-BN is a single
+    crystal with a surface-axis candidate domain, not a fiber; its selected
+    (00l) set and numerical output are unchanged.
+
     Issue #100's derived photon-continuum floor deliberately did NOT move these:
     it raises a brem grid's ``start`` where the band meets the material, in
     ``build_cases``, so the declared sweep payload these digests hash is
