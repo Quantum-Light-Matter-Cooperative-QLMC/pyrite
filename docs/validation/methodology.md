@@ -55,7 +55,7 @@ The run uploads the records and output for 90 days; failures turn the job red.
 In a repository checkout, run or extend the manifest explicitly:
 
 ```bash
-uv run python checks/refresh_validation_evidence.py \
+pixi run --locked python checks/refresh_validation_evidence.py \
   --output-dir /tmp/pyrite-evidence-344 --check checks/brem_source_comparison.py
 ```
 
@@ -95,7 +95,7 @@ selected named target uses that directory too). On the lab host, install this
 entry in the operator's crontab, preserving existing entries:
 
 ```text
-17 8 * * 1 mkdir -p "$HOME/runs/344-validation" && /bin/bash "$HOME/pyrite-validation/checks/schedule_cuda_parity.sh" >> "$HOME/runs/344-validation/cron.log" 2>&1
+17 8 * * 1 mkdir -p "$HOME/runs/344-validation" && PATH=/usr/local/bin:/usr/bin:/bin /bin/bash "$HOME/pyrite-validation/checks/schedule_cuda_parity.sh" >> "$HOME/runs/344-validation/cron.log" 2>&1
 ```
 
 This runs Mondays at 08:17 in the lab host's timezone. The host and cron service
