@@ -228,7 +228,7 @@ def effective_range_rows(document, material, profile_name, *, catalog=None):
     target = (
         None if catalog is None else catalog.profile_target_refs.get(profile_name, {}).get(material)
     )
-    scan = catalog.materials[material].scan if target is not None else None
+    scan = catalog.materials[material].scan if catalog is not None and target is not None else None
     rows = []
     for label, key in RANGES.items():
         overridden = key in override
