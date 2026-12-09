@@ -21,7 +21,7 @@ from .brem_jit_kernel import (
     F32_ZERO,
     U32_TWO,
     U32_ZERO,
-    _bremslib_scaled_scalar,
+    _bremslib_scaled_pair,
     _eedl_or_bh_weighted_scalar,
     _transmission_scalar,
 )
@@ -78,13 +78,16 @@ def _band_cell_scalar(
         if photon_energy_eV <= F32_ZERO or photon_energy_eV > incident_energy_keV * F32_1E3:
             return F32_ZERO
         reduced = photon_energy_eV / (incident_energy_keV * F32_1E3)
-        lower = _bremslib_scaled_scalar(
-            reduced, bremslib_lower_top, line_id, bremslib_lower_values, nominal_ratio
+        scaled = _bremslib_scaled_pair(
+            reduced,
+            bremslib_lower_top,
+            bremslib_upper_top,
+            line_id,
+            bremslib_lower_values,
+            bremslib_upper_values,
+            nominal_ratio,
+            bremslib_energy_fraction,
         )
-        upper = _bremslib_scaled_scalar(
-            reduced, bremslib_upper_top, line_id, bremslib_upper_values, nominal_ratio
-        )
-        scaled = lower + bremslib_energy_fraction * (upper - lower)
         if plasma_eV > F32_ZERO:
             k2 = photon_energy_eV * photon_energy_eV
             scaled = scaled * (k2 / (k2 + dielectric_scale_squared))

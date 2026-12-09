@@ -62,11 +62,14 @@ def _new_stats(
     mixed_cells=False,
     mixed_attenuation=False,
     p0_attenuation=False,
+    p0_dielectric=False,
+    p0_kinematic_skip=False,
     p0_inv_t=False,
     p0_control=False,
     p0_depth_limit=16.0,
     p0_restrict=False,
     compound=None,
+    compound_coefficients=False,
     p0_coefficients="",
     escape_specialization=False,
 ):
@@ -76,6 +79,8 @@ def _new_stats(
         reciprocal=bool(reciprocal), launches=0,
         mixed_cells=bool(mixed_cells), mixed_attenuation=bool(mixed_attenuation),
         p0_attenuation=bool(p0_attenuation), p0_inv_t=bool(p0_inv_t),
+        p0_dielectric=bool(p0_dielectric), p0_dielectric_launches=0,
+        p0_kinematic_skip=bool(p0_kinematic_skip),
         p0_control=bool(p0_control), p0_launches=0,
         p0_attenuation_launches=0, p0_attenuation_nodes=0, p0_attenuation_total_nodes=0,
         p0_attenuation_refused_tiles=0, p0_inv_t_launches=0, p0_baseline_tiles=0,
@@ -83,6 +88,8 @@ def _new_stats(
         p0_depth_limit=float(p0_depth_limit), p0_restrict=bool(p0_restrict),
         p0_kernel_variants={}, compound=compound, compound_launches=0, compound_elements=0,
         compound_kernel_variants={}, compound_refusals={},
+        compound_coefficients=bool(compound_coefficients), compound_coefficient_launches=0,
+        compound_coefficient_rows=0, compound_coefficient_total_rows=0,
         p0_coefficients=str(p0_coefficients),
         escape_specialization=bool(escape_specialization),
         escape_geometry={"general": 0, "single": 0},
@@ -105,6 +112,7 @@ def fp64_fused_observe():
 def _resolve_device_counts(stats):
     # P0 depth admission counts on the device (#1634); resolve them once.
     stats["p0_attenuation_nodes"] = int(stats["p0_attenuation_nodes"])
+    stats["compound_coefficient_rows"] = int(stats["compound_coefficient_rows"])
 
 
 def _fused_mode():
@@ -153,6 +161,7 @@ def _production_stats():
         p0_depth_limit=_AUTO_DEPTH_LIMIT if auto else 16.0,
         p0_coefficients=_PRODUCTION_COEFFICIENTS if auto else "",
         compound=_PRODUCTION_COMPOUND,
+        compound_coefficients=False,
         escape_specialization=True,
     )
     return stats
@@ -210,11 +219,14 @@ def fp64_fused_trial(
     mixed_cells=False,
     mixed_attenuation=False,
     p0_attenuation=False,
+    p0_dielectric=False,
+    p0_kinematic_skip=False,
     p0_inv_t=False,
     p0_control=False,
     p0_depth_limit=16.0,
     p0_restrict=False,
     compound=None,
+    compound_coefficients=False,
     p0_coefficients="",
     escape_specialization=False,
 ):
@@ -241,10 +253,19 @@ def fp64_fused_trial(
     ``p0_control`` runs the new scalar kernel with no precision changes.
     ``p0_depth_limit`` sweeps shallow-node bounds (default 16, maximum 32); the
     admitted depth is also capped per layer count by ``_brem_cuda_p0.depth_cap``.
+    ``p0_dielectric`` (#1888 B9, trial only) evaluates the dielectric ratio in
+    FP32 for eligible shallow cells, with FP64 fallback for extreme operands.
+    It requires ``p0_attenuation`` and reserves 16 FP32 unit roundoffs from
+    the same per-cell 1e-5 budget by reducing the depth admission cap.
+    ``p0_kinematic_skip`` (#1942, spectrum only) skips groups of rows whose
+    exact FP64 scoring-energy ceiling is below the photon energy.
     ``p0_restrict`` tests read-only alias annotations independently of precision.
     ``compound`` (#1891, one of ``_brem_compound_shared.COMPOUND_MODES``) scores
     2-4 element compositions with one shared escape/dielectric factor per cell;
     it follows ``p0_attenuation`` for the escape precision.
+    ``compound_coefficients`` (#1888 B14) applies prepared intercept/slope
+    coefficients to ``compound="shared_each"`` only; terminal intervals keep
+    their original two incident rows. This is an explicit trial.
     ``p0_coefficients`` (#1890) prepares incident-blended reduced-energy
     coefficients once per row: ``"node"`` scores ordinary intervals with one
     lerp, ``"slope"`` with one intercept-slope product; the final interval
@@ -257,6 +278,8 @@ def fp64_fused_trial(
     """
     if not 0 < p0_depth_limit <= 32:
         raise ValueError("P0 depth limit must be in (0, 32]")
+    if p0_dielectric and not p0_attenuation:
+        raise ValueError("P0 dielectric requires P0 attenuation")
     if p0_restrict and not (p0_control or p0_attenuation or p0_inv_t):
         raise ValueError("P0 restrict requires an enabled P0 trial")
     from ._brem_cuda_p0 import check_coefficients
@@ -264,19 +287,19 @@ def fp64_fused_trial(
     check_coefficients(p0_coefficients, p0_control or p0_attenuation or p0_inv_t)
     if (p0_attenuation or p0_inv_t or p0_control) and (mixed_cells or mixed_attenuation):
         raise ValueError("P0 and first-round mixed trials cannot be combined")
-    if compound is not None:
-        from ._brem_compound_shared import COMPOUND_MODES
+    from ._brem_compound_shared import check_mode
 
-        if compound not in COMPOUND_MODES or mixed_cells or mixed_attenuation:
-            raise ValueError("compound trial must be one of " + ", ".join(COMPOUND_MODES))
+    check_mode(compound, compound_coefficients, mixed_cells, mixed_attenuation)
     _check_launch_geometry(row_tile, min_cells, threads, node_split, band_chunks)
     stats = _new_stats(
         row_tile, min_cells, threads=threads, node_split=node_split, band_chunks=band_chunks,
         reciprocal=reciprocal, mixed_cells=mixed_cells, mixed_attenuation=mixed_attenuation,
         p0_attenuation=p0_attenuation, p0_inv_t=p0_inv_t,
+        p0_dielectric=p0_dielectric,
+        p0_kinematic_skip=p0_kinematic_skip,
         p0_control=p0_control, p0_depth_limit=p0_depth_limit, p0_restrict=p0_restrict,
         escape_specialization=escape_specialization,
-        compound=compound,
+        compound=compound, compound_coefficients=compound_coefficients,
         p0_coefficients=p0_coefficients,
     )  # fmt: skip
     token = _TRIAL.set(stats)

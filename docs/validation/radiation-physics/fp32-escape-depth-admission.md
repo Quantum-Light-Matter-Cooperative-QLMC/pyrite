@@ -88,6 +88,53 @@ which is 32 for $n\le2$ ($45.6$ and $35.5$ uncapped), $29.05$ for three layers a
   the three-layer stack, at `rtol=1e-5` with equal zero support and bitwise
   replay.
 
+## Optional dielectric trial (#1888 B9)
+
+`fp64_fused_trial(p0_attenuation=True, p0_dielectric=True)` also evaluates
+$r=k^2/(k^2+s^2)$ in binary32 for a shallow cell, where $k$ and $s$ are in
+eV. This is an experimental execution path; production `auto`, `fp64` and
+`portable` retain their existing behavior. The helper requires both rounded
+square operands in $[10^{-15},10^{15}]$. Their sum is finite and normal, and
+the ratio is at least approximately $10^{-30}$, also normal. Zero,
+nonfinite or extreme square operands retain the original FP64 expression.
+The kinematic cutoff, DDCS, escape factor returned by `transmission`, final
+products and accumulations remain FP64.
+
+For positive inputs $a=k^2$, $b=s^2$, the cast errors contribute at most
+$2u+O(u^2)$ to $|\delta\ln(a/(a+b))|$: the denominator input error is a
+positive weighted average of the two cast errors. Rounding the sum and
+division adds at most $2u+O(u^2)$. The trial reserves $16u$, exceeding this
+$<5u$ first-order bound and leaving margin for composition and FP64 rounding.
+It reduces the escape cap to
+
+$$
+D_{\max,\mathrm{trial}}(n)=
+\min\left(32,\frac{\ln(1+10^{-5})-8u-16u}{(n+2.5)u}\right).
+$$
+
+Thus the escape and dielectric allowances combine multiplicatively within
+the existing $10^{-5}$ relative budget under the rounding assumptions above.
+The limit as $s\to0$ uses the FP64 fallback, and deep cells retain the
+original combined FP64 denominator. The helper is shared by the per-element
+and compound kernels; compound `shared_each` still multiplies each element
+before summing it. Cells also retain the FP64 expression if the proposed
+mixed result, or its downstream density, quadrature or track-weighted
+contribution, would be subnormal or nonfinite. These guards preserve zero
+support at underflow boundaries without increasing the error allowance.
+
+`tests/montecarlo/spectrum/test_brem_dielectric_1888.py` executes the actual
+scalar source as host C++ against a long-double oracle over 26,896 ratios,
+checks extreme-operand fallback and the composed cap, and supplies GPU
+spectrum/band, layered, compound and replay tests. The additional
+`test_brem_compound_dielectric_1888.py` exercises actual compound source at
+underflow boundaries, including the combined coefficient trial. Host checks do not qualify
+GPU intrinsic behavior or performance. The maintained
+`checks/brem_mixed_precision.py --phase dielectric` screen compares against
+current auto flags and an independent all-FP64 numerical anchor, and rejects
+a timing with no shallow-node admission. Its launch count identifies the
+compiled route, not the number of cells that passed the dielectric guard.
+Device qualification and human sign-off remain pending.
+
 ## Independent verification (2026-12-03, CUDA implementation)
 
 Fresh-context verifier, worktree commit `9caf86567`. The derivation below was written from the ledger row, the source quantity and binary32 arithmetic before the kernel body was read.

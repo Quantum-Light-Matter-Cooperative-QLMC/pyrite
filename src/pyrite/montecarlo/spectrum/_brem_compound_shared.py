@@ -38,6 +38,15 @@ COMPOUND_MODES = (
 #: Specialized element counts; larger compositions keep the per-element route.
 MAX_ELEMENTS = 4
 
+
+def check_mode(mode, coefficients, mixed_cells, mixed_attenuation):
+    """Validate compound variants at the owner of their supported layouts."""
+    if coefficients and mode != "shared_each":
+        raise ValueError("compound coefficients require compound='shared_each'")
+    if mode is not None and (mode not in COMPOUND_MODES or mixed_cells or mixed_attenuation):
+        raise ValueError("compound trial must be one of " + ", ".join(COMPOUND_MODES))
+
+
 _COMPOUND = r"""
 #ifndef COMPOUND_J
 #define COMPOUND_J 2
@@ -52,20 +61,29 @@ _COMPOUND = r"""
     const unsigned char* __restrict__ shallow, const double* __restrict__ lower, \
     const double* __restrict__ upper, const double* __restrict__ fraction, \
     const double* __restrict__ top_lo, const double* __restrict__ top_hi, \
+    const unsigned char* __restrict__ coefficient_rows, \
+    const double* __restrict__ intercept, const double* __restrict__ slope, \
     const double* __restrict__ nominal, const double* __restrict__ inv_dx, \
     const double* __restrict__ node_scale, const double* __restrict__ density, \
     const long long n, const int ne, const int nl, const int nr, const int nj, \
     const double plasma
 #define COMPOUND_PASS start,end,mu,start32,end32,mu32,shallow,lower,upper,fraction, \
-    top_lo,top_hi,nominal,inv_dx,node_scale,density,n,ne,nl,nr,nj,plasma
+    top_lo,top_hi,coefficient_rows,intercept,slope,nominal,inv_dx,node_scale,density, \
+    n,ne,nl,nr,nj,plasma
 __device__ __forceinline__ double shared_factor(COMPOUND_ARGS, long long r, int e,
-    double k, Row row) {
+    double k, Row row, bool allow_dielectric=true) {
 #ifdef COMPOUND_NO_FACTOR
     return 1.;
 #else
     Quotient q = transmission(start,end,mu,start32,end32,mu32,shallow,nl,ne,r,e);
     if (plasma > 0.) {
         const double k2 = k*k;
+#ifdef P0_DIELECTRIC
+        if (allow_dielectric && shallow[e] && q.den == 1.) {
+            const double ratio = admitted_dielectric(k2,row.s2);
+            if (ratio > 0.) return q.num*ratio;
+        }
+#endif
         q.num *= k2;
         q.den *= k2+row.s2;
     }
@@ -76,7 +94,7 @@ __device__ __forceinline__ double shared_factor(COMPOUND_ARGS, long long r, int 
 // shared factor. ``path`` is length * 1e-8 cm (spectrum) or 1 (band, which
 // applies the row's path once after the node sum).
 __device__ __forceinline__ double compound_cell(COMPOUND_ARGS, long long r, int e,
-    double k, Row row, double path, int& hint) {
+    double k, Row row, double path, int& hint, double q_weight=1., double track_weight=1.) {
     if (k <= 0. || k > row.tm) return 0.;
     const double x = fmin(1., k*row.inv_tm);
     const int lo = bracket_from(nominal,x,nr,hint);
@@ -96,6 +114,25 @@ __device__ __forceinline__ double compound_cell(COMPOUND_ARGS, long long r, int 
     for (int j = 0; j < COMPOUND_J; ++j) {
 #endif
         const long long jr = (long long)j*n+r;
+#ifdef COMPOUND_COEFFICIENTS
+        const long long i = ((long long)j*nr+lo)*n+r;
+        const bool prepared = !tip && coefficient_rows[jr];
+        double scaled;
+        if (prepared) {
+            // #1888 B14: admitted rows hold C_j and its interval slope.
+            scaled = fmax(0., intercept[i] + fmax(0.,x-x0)*slope[i]);
+        } else {
+            double fa = mid, fb = mid;
+            if (tip) {
+                fa = fmin(1.,fmax(0.,(x-x0)/(top_lo[jr]-x0)));
+                fb = fmin(1.,fmax(0.,(x-x0)/(top_hi[jr]-x0)));
+            }
+            const double a = lower[i] + fa*(lower[i+n]-lower[i]);
+            const double b = upper[i] + fb*(upper[i+n]-upper[i]);
+            scaled = a + fraction[jr]*(b-a);
+        }
+        double ds = scaled*node_scale[(long long)j*ne+e];
+#else
         double fa = mid, fb = mid;
         if (tip) {
             fa = fmin(1.,fmax(0.,(x-x0)/(top_lo[jr]-x0)));
@@ -105,9 +142,41 @@ __device__ __forceinline__ double compound_cell(COMPOUND_ARGS, long long r, int 
         const double a = lower[i] + fa*(lower[i+n]-lower[i]);
         const double b = upper[i] + fb*(upper[i+n]-upper[i]);
         const double ds = (a + fraction[jr]*(b-a))*node_scale[(long long)j*ne+e];
+#endif
         const double weight = density[j]*1.e24*path;
 #ifdef COMPOUND_EACH
+#ifdef COMPOUND_COEFFICIENTS
+        const double escaped = ds*factor;
+        double contribution = weight*escaped;
+        const double band_product = contribution*q_weight;
+        const double final_product = band_product*track_weight;
+        // Reassociation must not move any intermediate through underflow.
+        // Keep a wide margin above DBL_MIN (and below overflow); band callers
+        // include their later quadrature and path scales in this admission.
+        if (prepared && !(ds >= 1.e-280 && ds <= 1.e280 &&
+                          escaped >= 1.e-280 && escaped <= 1.e280 &&
+                          contribution >= 1.e-280 && contribution <= 1.e280 &&
+                          band_product >= 1.e-280 && band_product <= 1.e280 &&
+                          final_product >= 1.e-280 && final_product <= 1.e280)) {
+            const double a = lower[i] + mid*(lower[i+n]-lower[i]);
+            const double b = upper[i] + mid*(upper[i+n]-upper[i]);
+            ds = (a + fraction[jr]*(b-a))*node_scale[(long long)j*ne+e];
+            contribution = weight*(ds*factor);
+        }
+#endif
+#ifdef P0_DIELECTRIC
+        // The shared approximate factor must preserve each element's
+        // support, including the band weights applied after this cell.
+        double chosen_factor = factor;
+        const double dielectric_value = ds*factor;
+        if (shallow[e] && ds != 0. &&
+            (!dielectric_normal(dielectric_value) ||
+             !dielectric_products_normal(weight*dielectric_value,q_weight,track_weight)))
+            chosen_factor = shared_factor(COMPOUND_PASS,r,e,k,row,false);
+        sum += weight*(ds*chosen_factor);
+#else
         sum += weight*(ds*factor);
+#endif
 #else
         sum += weight*ds;
 #endif
@@ -116,7 +185,13 @@ __device__ __forceinline__ double compound_cell(COMPOUND_ARGS, long long r, int 
     return sum;
 #else
     // Exact zero needs no escape factor: it is finite, so the product is 0.
-    return sum == 0. ? 0. : sum*shared_factor(COMPOUND_PASS,r,e,k,row);
+    if (sum == 0.) return 0.;
+    const double factor = shared_factor(COMPOUND_PASS,r,e,k,row);
+#ifdef P0_DIELECTRIC
+    if (shallow[e] && !dielectric_products_normal(sum*factor,q_weight,track_weight))
+        return sum*shared_factor(COMPOUND_PASS,r,e,k,row,false);
+#endif
+    return sum*factor;
 #endif
 }
 extern "C" __global__ void compound_spectrum(COMPOUND_ARGS, const double* __restrict__ length,
@@ -168,7 +243,7 @@ extern "C" __global__ void compound_band(COMPOUND_ARGS, const double* __restrict
     for (int i = first; i < stop; ++i) {
         const int e = active[i];
         if (!ascending) hint = -1;
-        acc += compound_cell(COMPOUND_PASS,r,e,grid[e],row,1.,hint)*q[e];
+        acc += compound_cell(COMPOUND_PASS,r,e,grid[e],row,1.,hint,q[e],length[r]*1.e-8)*q[e];
     }
     if (chunks == 1) out[r] += (length[r]*1.e-8)*acc;
     else partial[(long long)c*n+r] = (length[r]*1.e-8)*acc;
@@ -177,9 +252,13 @@ extern "C" __global__ void compound_band(COMPOUND_ARGS, const double* __restrict
 
 
 @lru_cache(maxsize=64)
-def _kernel(xp, name, elements, attenuation, mode, escape="general"):
+def _kernel(
+    xp, name, elements, attenuation, mode, escape="general", dielectric=False, coefficients=False
+):
     options = [f"-DCOMPOUND_J={int(elements)}"]
     options += ["-DP0_ATTENUATION"] if attenuation else []
+    options += ["-DP0_DIELECTRIC"] if dielectric else []
+    options += ["-DCOMPOUND_COEFFICIENTS"] if coefficients else []
     options += ["-DCOMPOUND_EACH"] if mode == "shared_each" else []
     options += ["-DCOMPOUND_GENERIC"] if mode == "generic" else []
     options += ["-DCOMPOUND_NO_FACTOR"] if mode.endswith("_nofactor") else []
@@ -240,7 +319,7 @@ def try_score(xp, comp, staged, rows, photons, out, plasma, band, stats, escape=
     return True
 
 
-def _stack_states(xp, group, staged, energy, cosine, first):
+def _stack_states(xp, group, staged, energy, cosine, first, inv_dx, stats):
     from .brem_bremslib import bremslib_segment_state
 
     n = int(energy.size)
@@ -248,16 +327,30 @@ def _stack_states(xp, group, staged, energy, cosine, first):
     lower = xp.empty((len(group), nr, n), dtype=xp.float64)
     upper = xp.empty_like(lower)
     edges = xp.empty((3, len(group), n), dtype=xp.float64)
+    # The control kernel never reads this argument; reuse a live allocation.
+    admitted = (
+        xp.empty((len(group), n), dtype=xp.uint8) if stats["compound_coefficients"] else edges
+    )
+    intercept = xp.empty_like(lower) if stats["compound_coefficients"] else lower
+    slope = xp.empty_like(upper) if stats["compound_coefficients"] else upper
     for j, (element, _) in enumerate(group):
         table = staged[element]
         with phase("brems.row_tile.angular_gather"):
             state = bremslib_segment_state(table, energy, cosine, bracket_slot=first)
         lower[j] = state.lower_values.T
         upper[j] = state.upper_values.T
+        if stats["compound_coefficients"]:
+            from ._brem_compound_coefficients import prepare_into
+
+            with phase("brems.compound.prepare_coefficients"):
+                prepare_into(xp, state, inv_dx, intercept[j], slope[j], admitted[j])
+            stats["compound_coefficient_launches"] += 1
+            stats["compound_coefficient_total_rows"] += n
+            stats["compound_coefficient_rows"] += xp.count_nonzero(admitted[j])
         edges[0, j] = state.energy_fraction
         edges[1, j] = table.top_reduced_energy[state.lower_row]
         edges[2, j] = table.top_reduced_energy[state.lower_row + 1]
-    return lower, upper, edges
+    return lower, upper, edges, admitted, intercept, slope
 
 
 def _launch_tile(xp, group, staged, rows, photons, out, plasma, band, first, stats, escape):
@@ -266,9 +359,11 @@ def _launch_tile(xp, group, staged, rows, photons, out, plasma, band, first, sta
 
     energy, length, cosine, start, end = rows
     grid, mu, mu32, scale, density = photons
-    lower, upper, edges = _stack_states(xp, group, staged, energy, cosine, first)
     nominal = xp.ascontiguousarray(staged[group[0][0]].nominal_reduced_energy, xp.float64)
     inv_dx = 1.0 / (nominal[1:] - nominal[:-1])
+    lower, upper, edges, admitted, intercept, slope = _stack_states(
+        xp, group, staged, energy, cosine, first, inv_dx, stats
+    )
     start = xp.ascontiguousarray(start, dtype=xp.float64)
     end = xp.ascontiguousarray(end, dtype=xp.float64)
     # Single layer (#1892): stage (min(L0, L1), |L1 - L0|); admission still
@@ -286,13 +381,23 @@ def _launch_tile(xp, group, staged, rows, photons, out, plasma, band, first, sta
     n = int(energy.size)
     args = (
         start, end, mu, *extra, lower, upper, edges[0], edges[1], edges[2],
+        admitted, intercept, slope,
         nominal, inv_dx, scale, density, np.int64(n), np.int32(grid.size),
         np.int32(start.shape[1]), np.int32(nominal.size), np.int32(len(group)),
         np.float64(plasma),
     )  # fmt: skip
     mode, threads = stats["compound"], stats["threads"]
+    dielectric = bool(
+        attenuation and stats["p0_dielectric"] and plasma > 0.0 and not mode.endswith("_nofactor")
+    )
     key = ":".join(("spectrum" if band is None else "band", mode, str(len(group)),
                     str(int(attenuation)), escape))  # fmt: skip
+    if dielectric:
+        key += ":dielectric"
+        stats["p0_dielectric_launches"] += 1
+    coefficients = stats["compound_coefficients"]
+    if coefficients:
+        key += ":coefficients"
     variants = stats["compound_kernel_variants"]
     variants[key] = variants.get(key, 0) + 1
     length = xp.ascontiguousarray(length, dtype=xp.float64)
@@ -301,7 +406,9 @@ def _launch_tile(xp, group, staged, rows, photons, out, plasma, band, first, sta
         partial = xp.empty(parts * count if parts > 1 else 1, dtype=xp.float64)
         tms, inv_tms, s2s, _ = row_invariants(xp, energy, length, plasma, 0.0)
         with phase("brems.fused_kernel", kernel="compound_spectrum"):
-            _kernel(xp, "compound_spectrum", len(group), attenuation, mode, escape)(
+            _kernel(
+                xp, "compound_spectrum", len(group), attenuation, mode, escape, dielectric, coefficients
+            )(
                 (count, parts), (threads,),
                 (*args, length, grid, out, partial, np.int32(parts), tms, inv_tms, s2s),
                 shared_mem=threads * 8,
@@ -312,7 +419,9 @@ def _launch_tile(xp, group, staged, rows, photons, out, plasma, band, first, sta
         partial = xp.empty(parts * count if parts > 1 else 1, dtype=xp.float64)
         t = xp.ascontiguousarray(energy, dtype=xp.float64)
         with phase("brems.fused_kernel", kernel="compound_band"):
-            _kernel(xp, "compound_band", len(group), attenuation, mode, escape)(
+            _kernel(
+                xp, "compound_band", len(group), attenuation, mode, escape, dielectric, coefficients
+            )(
                 ((count + threads - 1) // threads, parts), (threads,),
                 (*args, t, length, grid, out, partial, np.int32(parts), q, active,
                  np.int32(active.size), np.int32(ascending)),

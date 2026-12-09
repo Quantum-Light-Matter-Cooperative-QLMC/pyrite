@@ -95,6 +95,37 @@ def test_production_geometry_uses_band_chunks_and_reciprocals(monkeypatch):
     } == {k: stats[k] for k in ("threads", "row_tile", "node_split", "band_chunks", "reciprocal")}
 
 
+@pytest.mark.slow  # Cold ROCm compilation of both scoring kernels takes about 15 s.
+@pytest.mark.parametrize("node_split", [1, 3])
+def test_kinematic_group_skip_preserves_endpoint_and_score_bits(node_split, cupy_dispatch):
+    cp = cupy_dispatch
+    table = _staged_table(cp, np.random.default_rng(1942))
+    t = cp.asarray(np.repeat([10.0, 40.0, 20.0, 30.0], [64, 64, 64, 3]))
+    paths = cp.zeros((t.size, 1))
+    rows = (t, cp.ones_like(t), cp.zeros_like(t), paths, paths)
+    endpoint = np.array([10e3, 20e3, 30e3, 40e3])
+    grid = cp.asarray(
+        np.sort(np.r_[0, np.nextafter(endpoint, 0), endpoint, np.nextafter(endpoint, np.inf)])
+    )
+    photons = (grid, cp.zeros_like(grid), [])
+
+    def score(skip):
+        with fp64_fused_trial(
+            min_cells=0, threads=64, node_split=node_split, p0_attenuation=True,
+            p0_coefficients="slope", p0_kinematic_skip=skip,
+        ) as stats:  # fmt: skip
+            values = _call(cp, rows, photons, {"C": table}, plasma=30.0)
+        return cp.asnumpy(values), stats
+
+    expected, _ = score(False)
+    actual, stats = score(True)
+    assert stats["p0_launches"] == 1
+    assert all(key.endswith(":kinematic") for key in stats["p0_kernel_variants"])
+    assert actual[0] == actual[-1] == 0.0
+    assert np.all(actual[1:-1] > 0.0)
+    np.testing.assert_array_equal(actual.view(np.uint64), expected.view(np.uint64))
+
+
 @pytest.mark.parametrize("plasma", [0.0, 30.0])
 @pytest.mark.parametrize("layer_count", [1, 2])
 def test_gpu_spectrum_matches_portable(plasma, layer_count, cupy_dispatch):

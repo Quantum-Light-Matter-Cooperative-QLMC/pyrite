@@ -211,6 +211,45 @@ def _bremslib_scaled_scalar(reduced, top, line_id, values, nominal_ratio):
 
 
 @jit.rawkernel(device=True)
+def _bremslib_scaled_pair(
+    reduced, lower_top, upper_top, line_id, lower_values, upper_values, nominal_ratio, incident_mix
+):
+    """Blend incident rows with one exact bracket and shared ordinary fraction.
+
+    Both rows use the same nominal knots. Only their last upper edges differ;
+    keep those two tip fractions and the original interpolation order.
+    Validation: bremslib-angular-model
+    """
+    lower = U32_ZERO
+    last = U32_LAST_INNER_NODE
+    while lower < last:
+        middle = (lower + last) // U32_TWO
+        if reduced >= nominal_ratio[middle + U32_ONE]:
+            lower = middle + U32_ONE
+        else:
+            last = middle
+    lower_reduced_energy = nominal_ratio[lower]
+    upper_reduced_energy = nominal_ratio[lower + U32_ONE]
+    if lower == U32_LAST_INNER_NODE:
+        upper_reduced_energy = lower_top
+    fraction = (reduced - lower_reduced_energy) / (upper_reduced_energy - lower_reduced_energy)
+    if fraction < F32_ZERO:
+        fraction = F32_ZERO
+    elif fraction > F32_ONE:
+        fraction = F32_ONE
+    offset = line_id * U32_RATIO_COUNT + lower
+    a = lower_values[offset] + fraction * (lower_values[offset + U32_ONE] - lower_values[offset])
+    if lower == U32_LAST_INNER_NODE:
+        fraction = (reduced - lower_reduced_energy) / (upper_top - lower_reduced_energy)
+        if fraction < F32_ZERO:
+            fraction = F32_ZERO
+        elif fraction > F32_ONE:
+            fraction = F32_ONE
+    b = upper_values[offset] + fraction * (upper_values[offset + U32_ONE] - upper_values[offset])
+    return a + incident_mix * (b - a)
+
+
+@jit.rawkernel(device=True)
 def _bremslib_or_fallback_weighted_scalar(
     incident_energy_keV,
     photon_energy_eV,
@@ -247,13 +286,16 @@ def _bremslib_or_fallback_weighted_scalar(
         if photon_energy_eV <= F32_ZERO or photon_energy_eV > incident_energy_keV * F32_1E3:
             return F32_ZERO
         reduced = photon_energy_eV / (incident_energy_keV * F32_1E3)
-        lower = _bremslib_scaled_scalar(
-            reduced, bremslib_lower_top, line_id, bremslib_lower_values, nominal_ratio
+        scaled = _bremslib_scaled_pair(
+            reduced,
+            bremslib_lower_top,
+            bremslib_upper_top,
+            line_id,
+            bremslib_lower_values,
+            bremslib_upper_values,
+            nominal_ratio,
+            bremslib_energy_fraction,
         )
-        upper = _bremslib_scaled_scalar(
-            reduced, bremslib_upper_top, line_id, bremslib_upper_values, nominal_ratio
-        )
-        scaled = lower + bremslib_energy_fraction * (upper - lower)
         if plasma_eV > F32_ZERO:
             scale = (F32_ONE + incident_energy_keV * F32_1E3 / F32_MC2_EV) * plasma_eV
             k2 = photon_energy_eV * photon_energy_eV

@@ -83,6 +83,11 @@ def prepare(args, *, revision=None, case=None, live_selection=False):
     if case.get("reflection_selection") is not None:
         pruned_case, record = select_batch_reflections(emission, batch, n_brem)
     grid = np.asarray(_to_cpu(transport["E_brem"]))
+    minimum = getattr(args, "min_photon_eV", None)
+    if minimum is not None:
+        grid = grid[grid >= minimum]
+        if grid.size < 2:
+            raise ValueError("the restricted scoring grid requires at least two photon nodes")
     scoring_case = continuum_case(case, record, pruned_case=pruned_case if live_selection else None)
     reused = scoring_case.get(_SCORED_HKLS_CASE_KEY, {})
     if live_selection and record is not None:
