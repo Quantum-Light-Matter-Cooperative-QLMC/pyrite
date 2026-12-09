@@ -136,6 +136,28 @@ def _emit_targets(payload):
         )
 
 
+def _emit_mosaic(payload):
+    mosaic = payload.get("mosaic")
+    if mosaic is None:
+        return
+    selection = mosaic["grade"]
+    if selection is None:
+        measured = mosaic["measured_fwhm_deg"]
+        selection = "catalog default" if measured is None else f"{measured:g} deg (measured)"
+    rows = [("rocking curve", selection)]
+    for material, entry in mosaic["materials"].items():
+        width = entry["effective_fwhm_deg"]
+        if not entry["enabled"]:
+            value = "mosaic disabled"
+        elif width is None:
+            value = "no catalog width"
+        else:
+            grade = entry["effective_grade"]
+            value = f"{width:g} deg FWHM" if grade is None else f"{grade}, {width:g} deg FWHM"
+        rows.append((material, value))
+    _table("Mosaic selection (profile set)", rows)
+
+
 _NUMERICS_GROUP_LABELS = {
     "convergence": "reflections and mosaic",
     "channeling": "channeling (quantum zone)",
@@ -209,6 +231,7 @@ def emit_show(payload, target, resolution, numerics_names, grid_rows):
     )
 
     _emit_targets(payload)
+    _emit_mosaic(payload)
 
     _table(
         "Named presets (profile set --physics/--numerics; pyrite physics|numerics)",

@@ -78,6 +78,8 @@ def lower_simulation(request: ResolvedSimulation) -> Case:
             else scene.beam.to_spec()
         ),
         target=target,
+        mosaic_grade=target.mosaic_grade,
+        mosaic_fwhm_deg=target.mosaic_fwhm_deg,
         detector=scalar_detector,
         energy_bins=numerics.energy_bins or EnergyBins(),
         cxr_grid_policy=_with_line_resolution(None, numerics),

@@ -768,6 +768,8 @@ def _parse_profiles(raw: object, errors: _Errors) -> dict[str, Mapping[str, obje
                 "targets",
                 "physical_detector",
                 "emission",
+                "mosaic_grade",
+                "mosaic_fwhm_deg",
                 "temporal_profile",
                 "precision",
                 "line_grid_policy",

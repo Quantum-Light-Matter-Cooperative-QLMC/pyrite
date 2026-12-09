@@ -35,6 +35,8 @@ on one line. `--output json` retains the stable machine payload.
 | `E_grid_cxr` | grid, eV | TOML (`pyrite-dev energy-grid line` maintains artifacts) | ignored while a line-grid policy is set |
 | `energy_grid_refs` | material -> artifact digest | `pyrite numerics energy-grid derive`, `pyrite-dev energy-grid add` | line rows ignored while a line-grid policy is set; brem still applies |
 | `overrides.MATERIAL.*` | any range/grid key above, plus counts | TOML; prefer a single-material profile | Remove existing override keys by editing the TOML. Bundled stack rows (`thickness_layers`, sapphire thickness) stay until materials and physical objects are separated |
+| `mosaic_grade` | scalar catalog grade supported by each profile material | `profile set --mosaic-grade` | Inactive when the target has mosaic disabled |
+| `mosaic_fwhm_deg` | positive scalar rocking-curve FWHM, degrees | `profile set --mosaic-fwhm-deg` | Mutually exclusive with grade. `profile set --mosaic-grade none` clears either selector |
 
 Catalog writes use `cxr_histories`, `brem_histories`, `E_grid_cxr` and
 `cxr_grid_policy`. The compatibility spellings `E_grid_line` and

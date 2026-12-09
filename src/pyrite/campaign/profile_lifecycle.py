@@ -217,6 +217,7 @@ def set_profile(
     emission,
     temporal_profile=None,
     presets=None,
+    mosaic_selection=None,
 ):
     """Replace supplied profile fields and return overwritten field labels.
 
@@ -256,6 +257,10 @@ def set_profile(
         target["temporal_profile"] = True
     elif temporal_profile is False:
         target.pop("temporal_profile", None)
+    if mosaic_selection is not None:
+        target.pop("mosaic_grade", None)
+        target.pop("mosaic_fwhm_deg", None)
+        target.update(mosaic_selection)
     for kind, preset in (presets or {}).items():
         attach_preset(document, kind, name, preset)
     _check_cxr_grid_policy(target, profile_cxr_grid_values(target))

@@ -22,6 +22,7 @@ from ._beam_detector_parse import _parse_beams, _parse_detectors
 from ._catalog_decode import CxrGridByEnergy, _Errors, _grid
 from ._curves import resolve_object_curves
 from ._gratings import parse_gratings
+from ._mosaic_selection import validate_mosaic_selection
 from ._named_filters import resolve_named_filters
 from ._named_targets import resolve_named_targets
 from ._parse import (
@@ -177,6 +178,7 @@ def _load_material_catalog_cached(
     )
     if errors.items:
         raise MaterialConfigError(errors.items, profile=profile)
+    mosaic_selections = _resolve_profile_mosaic(profiles, materials, crystals, errors)
     profile_memberships = {
         name: tuple(cast("list[str]", row["materials"]))
         for name, row in profiles.items()
@@ -236,6 +238,7 @@ def _load_material_catalog_cached(
         profile_beams=MappingProxyType(profile_beams),
         profile_detectors=MappingProxyType(profile_detectors),
         profile_emissions=MappingProxyType(profile_emissions),
+        profile_mosaic_selections=MappingProxyType(mosaic_selections),
         profile_temporal_profiles=MappingProxyType(profile_temporal_profiles),
         profile_precisions=MappingProxyType(profile_precisions),
         profile_cone_splits=MappingProxyType(profile_cone_splits(profiles)),
@@ -261,6 +264,39 @@ def _load_material_catalog_cached(
         gratings=MappingProxyType(gratings),
         curves=MappingProxyType(curves),
     )
+
+
+def _resolve_profile_mosaic(
+    profiles: Mapping[str, Mapping[str, object]],
+    materials: Mapping[str, MaterialSpec],
+    crystals: Mapping[str, CrystalSpec],
+    errors: _Errors,
+) -> dict[str, tuple[str | None, float | None]]:
+    selections: dict[str, tuple[str | None, float | None]] = {}
+    for name, row in profiles.items():
+        grade = row.get("mosaic_grade")
+        fwhm_deg = row.get("mosaic_fwhm_deg")
+        if grade is None and fwhm_deg is None:
+            continue
+        try:
+            validate_mosaic_selection(grade, fwhm_deg)
+        except ValueError as exc:
+            errors.add(f"profiles.{name}", str(exc))
+            continue
+        if isinstance(grade, str):
+            for key in cast("list[str]", row.get("materials", list(materials))):
+                if key not in materials:
+                    continue  # Profile membership validation owns this error.
+                crystal = crystals[materials[key].crystal_key]
+                try:
+                    crystal.grade_fwhm_deg(grade)
+                except ValueError as exc:
+                    errors.add(f"profiles.{name}.mosaic_grade", str(exc))
+        selections[name] = (
+            cast("str | None", grade),
+            None if fwhm_deg is None else float(cast("float", fwhm_deg)),
+        )
+    return selections
 
 
 def _resolve_profile_beams(

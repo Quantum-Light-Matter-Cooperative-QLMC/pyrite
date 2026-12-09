@@ -1186,7 +1186,7 @@ def test_empty_updates_are_usage_errors(tmp_path, monkeypatch):
     expected_by_verb = {
         "set": (
             "provide a range, beam, detector, preset, transport, membership, emission, "
-            "or temporal-profile option"
+            "temporal-profile, or mosaic selection option"
         ),
         "add": "provide a range, membership, or emission option",
         "remove": "provide a range, membership, beam, preset, or emission option",

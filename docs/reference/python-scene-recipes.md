@@ -147,6 +147,64 @@ These methods *construct* cases; they do not run or persist a sweep. For large
 studies use [Campaign configuration](campaign-configuration.md) and
 [Running on a cluster](../guides/running-on-a-cluster.md).
 
+## Compare HOPG mosaic grades
+
+Vary only the target's catalog grade. The geometry, beam, detector acceptance,
+and deterministic mosaic quadrature below match the
+[named-profile comparison](../guides/configuration-cookbook.md#compare-hopg-mosaic-grades).
+
+```python
+import numpy as np
+import pyrite as pr
+from pyrite.beams import Beam, PointBunch, TransverseSpot
+from pyrite.config import CxrReflections, FixedSampling, Numerics
+from pyrite.detectors import AngularAcceptance, Detector
+from pyrite.geometry import Footprint, Slab
+from scipy.signal import find_peaks, peak_widths
+
+
+def source_linewidth(energy_eV, density, lo_eV, hi_eV):
+    peaks, _ = find_peaks(density)
+    peaks = peaks[(energy_eV[peaks] >= lo_eV) & (energy_eV[peaks] <= hi_eV)]
+    if not peaks.size:
+        return None
+    peak = peaks[density[peaks].argmax()]
+    _, _, left, right = peak_widths(density, [peak], rel_height=0.5)
+    left_eV, right_eV = np.interp([left[0], right[0]], np.arange(len(energy_eV)), energy_eV)
+    return right_eV - left_eV
+
+
+beam = Beam(30.0, transverse=TransverseSpot(fwhm_x_mm=0.001), longitudinal=PointBunch())
+target = Slab(
+    "hopg",
+    thickness_ang=20_000.0,
+    tilt_deg=45.0,
+    tilt_azim_deg=180.0,
+    footprint=Footprint(5.0, 5.0),
+    mosaic=True,
+)
+detector = Detector(
+    90.0,
+    acceptance=AngularAcceptance(polar_deg=2.016603235051288, solid_angle_sr=0.00123904),
+)
+sweep = pr.Sweep(pr.Scene(beam, target, detector), {"target.mosaic_grade": ["ZYA", "ZYB", "ZYH"]})
+numerics = Numerics(
+    sampling=FixedSampling(100, 100),
+    cxr_reflections=CxrReflections(mosaic_route="mc", mosaic_nodes=3),
+)
+
+for label, scene in sweep.expand():
+    line = pr.simulate(scene, numerics=numerics).cxr.incoherent
+    print(label, source_linewidth(line.photon_energy_eV, line.density, 800, 900))
+```
+
+The function uses the strongest local peak in the selected energy window.
+Inspect the spectra to verify that the window tracks the same isolated line
+for every grade. Width is measured at half prominence and interpolated on the
+photon-energy grid. It describes the response-free spectrum within the fixed
+angular acceptance. For a measured rocking curve, set `mosaic_fwhm_deg`
+instead of `mosaic_grade`. Both selectors are inactive with `mosaic=False`.
+
 ## Compare photon energies
 
 Use the [scientific calculators](python-api/calculators.md) in `pyrite.tools`

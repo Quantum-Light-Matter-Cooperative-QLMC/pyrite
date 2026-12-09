@@ -39,6 +39,7 @@ from .._util.spec_defaults import UNSET as _UNSET
 from .._util.spec_defaults import _Unset
 from ..materials import CATALOG, LayerSpec
 from ..materials._composition import resolve_composition
+from ..materials._mosaic_selection import validate_mosaic_selection
 from ..materials.crystal import dominant_reflections
 from ._geometry_table import geometry_table as geometry_table
 from ._geometry_values import (
@@ -923,6 +924,9 @@ class Slab(SlabDimensions, _TargetGeometry):
         likely configuration error.
     mosaic
         Apply the catalog crystal's mosaic spread when one is defined.
+    mosaic_grade, mosaic_fwhm_deg
+        Optional catalog grade or measured rocking-curve FWHM in degrees.
+        Mutually exclusive. Both are inactive when mosaic is disabled.
     cut
         Optional :class:`CrystalCut` orienting the lattice relative to the
         flat entrance face; ``None`` keeps the catalog orientation.
@@ -942,6 +946,8 @@ class Slab(SlabDimensions, _TargetGeometry):
     # and ``mosaic_nodes`` -- stay on ``Sweep``; they are numerics.
     mosaic: bool = False
     cut: CrystalCut | None = None
+    mosaic_grade: str | None = None
+    mosaic_fwhm_deg: float | None = None
 
     def __init__(
         self,
@@ -955,6 +961,8 @@ class Slab(SlabDimensions, _TargetGeometry):
         cut: CrystalCut | None = None,
         *,
         footprint: Footprint | _Unset | None = _UNSET,
+        mosaic_grade: str | None = None,
+        mosaic_fwhm_deg: float | None = None,
         width: object = _UNSET,
         height: object = _UNSET,
         _infinite_via_dimensions: bool = False,
@@ -983,6 +991,8 @@ class Slab(SlabDimensions, _TargetGeometry):
             ("entrance_face", entrance_face),
             ("allow_normal_incidence", allow_normal_incidence),
             ("mosaic", mosaic),
+            ("mosaic_grade", mosaic_grade),
+            ("mosaic_fwhm_deg", mosaic_fwhm_deg),
             ("cut", cut),
         ):
             object.__setattr__(self, name, value)
@@ -1006,6 +1016,7 @@ class Slab(SlabDimensions, _TargetGeometry):
     def __post_init__(self, _infinite_via_dimensions: bool, /) -> None:
         if not isinstance(self.material, str) or not self.material.strip():
             raise ValueError("Slab.material must be a non-empty material key")
+        validate_mosaic_selection(self.mosaic_grade, self.mosaic_fwhm_deg)
         for name, unit, expected, kind in (
             ("thickness_ang", "angstrom", "length", None),
             ("tilt_deg", "degree", "angle", "angle"),
@@ -1071,6 +1082,9 @@ class Stack(_TargetGeometry):
         Permit normally incident geometry.
     mosaic
         Apply the entrance crystal's catalog mosaic spread when available.
+    mosaic_grade, mosaic_fwhm_deg
+        Optional catalog grade or measured rocking-curve FWHM in degrees for
+        the entrance crystal. Mutually exclusive and inactive without mosaic.
     """
 
     layers: tuple[Layer, ...]
@@ -1079,6 +1093,8 @@ class Stack(_TargetGeometry):
     footprint: Footprint | None = field(kw_only=True)
     allow_normal_incidence: bool = False
     mosaic: bool = False
+    mosaic_grade: str | None = None
+    mosaic_fwhm_deg: float | None = None
 
     def __init__(
         self,
@@ -1089,6 +1105,8 @@ class Stack(_TargetGeometry):
         mosaic: bool = False,
         *,
         footprint: Footprint | None,
+        mosaic_grade: str | None = None,
+        mosaic_fwhm_deg: float | None = None,
         tilt: object = _UNSET,
         tilt_azimuth: object = _UNSET,
     ) -> None:
@@ -1102,11 +1120,14 @@ class Stack(_TargetGeometry):
             ("footprint", footprint),
             ("allow_normal_incidence", allow_normal_incidence),
             ("mosaic", mosaic),
+            ("mosaic_grade", mosaic_grade),
+            ("mosaic_fwhm_deg", mosaic_fwhm_deg),
         ):
             object.__setattr__(self, name, value)
         self.__post_init__()
 
     def __post_init__(self) -> None:
+        validate_mosaic_selection(self.mosaic_grade, self.mosaic_fwhm_deg)
         if isinstance(self.layers, Layer) or not isinstance(self.layers, Sequence):
             raise TypeError("Stack.layers must be a sequence of Layer, film first")
         layers = tuple(self.layers)
@@ -1151,6 +1172,8 @@ class Stack(_TargetGeometry):
         footprint: Footprint | None,
         allow_normal_incidence: bool = False,
         mosaic: bool = False,
+        mosaic_grade: str | None = None,
+        mosaic_fwhm_deg: float | None = None,
         tilt: object = _UNSET,
         tilt_azimuth: object = _UNSET,
     ) -> Stack:
@@ -1170,6 +1193,8 @@ class Stack(_TargetGeometry):
             footprint=footprint,
             allow_normal_incidence=allow_normal_incidence,
             mosaic=mosaic,
+            mosaic_grade=mosaic_grade,
+            mosaic_fwhm_deg=mosaic_fwhm_deg,
             tilt=tilt,
             tilt_azimuth=tilt_azimuth,
         )

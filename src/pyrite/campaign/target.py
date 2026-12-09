@@ -30,7 +30,8 @@ class Target:
     ``lattice_cut='catalog'`` retains the selected crystal's existing cut; a
     :class:`~pyrite.geometry.CrystalCut` orients the lattice relative to the entrance
     face instead.
-    ``mosaic`` and ``allow_normal_incidence`` have the same meaning as on
+    ``mosaic``, ``mosaic_grade``, ``mosaic_fwhm_deg``, and
+    ``allow_normal_incidence`` have the same meaning as on
     :class:`~pyrite.geometry.Slab`. The target reference remains the entrance origin.
     Arbitrary lab poses, amorphous entrances, layers and grooves are unsupported
     by this adapter; existing ``Slab``/``Stack`` constructors remain available.
@@ -43,6 +44,8 @@ class Target:
     lattice_cut: Literal["catalog"] | CrystalCut = "catalog"
     mosaic: bool = False
     allow_normal_incidence: bool = False
+    mosaic_grade: str | None = None
+    mosaic_fwhm_deg: float | None = None
 
     def __init__(
         self,
@@ -53,6 +56,8 @@ class Target:
         mosaic: bool = False,
         allow_normal_incidence: bool = False,
         *,
+        mosaic_grade: str | None = None,
+        mosaic_fwhm_deg: float | None = None,
         tilt: object = _UNSET,
         tilt_azimuth: object = _UNSET,
     ) -> None:
@@ -76,6 +81,8 @@ class Target:
             ("body", body),
             ("lattice_cut", lattice_cut),
             ("mosaic", mosaic),
+            ("mosaic_grade", mosaic_grade),
+            ("mosaic_fwhm_deg", mosaic_fwhm_deg),
             ("allow_normal_incidence", allow_normal_incidence),
         ):
             object.__setattr__(self, name, value)
@@ -150,6 +157,8 @@ class Target:
             tilt_azim_deg=self.tilt_azim_deg,
             footprint=Footprint(*self.body.size_mm),
             mosaic=self.mosaic,
+            mosaic_grade=self.mosaic_grade,
+            mosaic_fwhm_deg=self.mosaic_fwhm_deg,
             allow_normal_incidence=self.allow_normal_incidence,
             cut=self.lattice_cut if isinstance(self.lattice_cut, CrystalCut) else None,
         )

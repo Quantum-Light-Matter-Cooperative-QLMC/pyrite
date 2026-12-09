@@ -60,3 +60,45 @@ Use [profile fields](../repo-design/profile-settings.md) for units and setters,
 beams and detectors, and [configuration precedence](../repo-design/configuration-resolution.md)
 to diagnose which value wins. [Catalogs and workspaces](../reference/catalogs-and-workspaces.md)
 owns output directories, input tables and catalog selection.
+
+## Compare HOPG mosaic grades
+
+Clone the single-case `trajectory_demo` profile. Create
+`targets/hopg-mosaic.toml` in the user catalog with the same HOPG slab geometry
+as the demo and enable the target's mosaic spread.
+
+```toml
+kind = "slab"
+material = "hopg"
+thickness_ang = 20000.0
+tilt_deg = 45.0
+tilt_azim_deg = 180.0
+mosaic = true
+```
+
+```sh
+pyrite profile create hopg-grade --from trajectory_demo
+pyrite target attach hopg-grade hopg-mosaic
+pyrite material show hopg
+pyrite profile numerics set hopg-grade --mosaic-route mc --mosaic-nodes 3
+
+for grade in ZYA ZYB ZYH; do
+  pyrite profile set hopg-grade --mosaic-grade "$grade"
+  pyrite profile show hopg-grade
+  pyrite run hopg-grade -m hopg --workers 0
+done
+```
+
+Each run holds the crystal, geometry, transport, and detector fixed. The
+catalog's nominal rocking-curve FWHMs are 0.4°, 0.8°, and 3.5°, respectively.
+ZYB is the catalog default. The HAPG row is a separate measured-film reference.
+Use `--mosaic-fwhm-deg` when you have your own measurement, or
+`--mosaic-grade none` to restore the catalog default.
+
+Use the dataset stems printed by the runs to read each checkpoint. Measure the
+same peak on each record's `E_grid` and `spec` arrays to obtain the source
+linewidth in eV. The demo's 100 histories and three mosaic nodes make this a
+workflow check. For a quantitative comparison, check convergence with more
+histories and mosaic nodes.
+[Checkpoint loading](../reference/python-api/storage.md) ·
+[Python comparison and linewidth measurement](../reference/python-scene-recipes.md#compare-hopg-mosaic-grades)

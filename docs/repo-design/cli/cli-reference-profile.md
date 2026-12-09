@@ -69,7 +69,7 @@ Commands:
   ranges    Inspect campaign sweep ranges, including...
   remove    Remove values from an existing profile's...
   rename    Rename profile NAME to NEW_NAME.
-  set       Replace range grids,...
+  set       Replace ranges, instrument and model...
   show      Show PROFILE in tables grouped by CLI...
   numerics  Show/edit PROFILE's sampling, mosaic, integration and grid fields.
   physics   Show/edit PROFILE's physical models, cutoffs and emission.
@@ -602,7 +602,7 @@ Options:
 ```text
 Usage: pyrite profile set [OPTIONS] NAME
 
-  Replace range grids, beam/detector/physics/numerics references, or emission.
+  Replace ranges, instrument and model references, emission, or mosaic selection.
 
   NAME must already exist (create it with ``pyrite profile create``); unknown names
   error with suggestions. Editing 'standard' prompts for confirmation unless --yes is
@@ -657,6 +657,10 @@ Options:
   --emission [incoherent|coherent|both]
                                   Replace the emission policy
                                   (incoherent/coherent/both).
+  --mosaic-grade GRADE            Choose a catalog rocking-curve grade, or use 'none' to
+                                  restore the catalog default.
+  --mosaic-fwhm-deg DEG           Use a measured rocking-curve FWHM in degrees instead
+                                  of a grade. Requires target mosaic.  [x>0]
   --temporal-profile / --no-temporal-profile
                                   Also compute the line temporal intensity profile I(t)
                                   (photons/sr/electron/fs) beside each CXR spectrum. Off
