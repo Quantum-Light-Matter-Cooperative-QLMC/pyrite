@@ -6,6 +6,9 @@ requested. Followup trials sweep depth admission, row tiles and band control.
 ``--phase compound`` (#1891) pairs each shared-escape compound arm with its own
 control route (all-FP64 or ``auto``), records the arm's first (cold) call
 separately, and its ``*_probe`` arms attribute the shared factor's cost.
+The geometry phase (#1892) pairs each escape-specialized arm with the same
+flags on the general kernel, with live ordered reflection selection when
+eligible.
 """
 
 import argparse
@@ -46,6 +49,17 @@ BAND_CONTROL_ARMS = {
     **{f"control_t{threads}": {"p0_control": True, "threads": threads} for threads in (64, 256)},
     **{f"control_c{chunks}": {"p0_control": True, "band_chunks": chunks} for chunks in (4, 16)},
 }
+# #1892 escape geometry: the reference drops only escape_specialization.
+GEOMETRY_ARMS = {
+    # Production-default trial flags on the #1890/#1891 stack: ``auto`` is
+    # depth-32 attenuation with prepared slope coefficients; both modes score
+    # 2-4 element compositions on the shared_each compound kernel.
+    "prod_fp64_escape": {"compound": "shared_each", "escape_specialization": True},
+    "prod_auto_escape": {
+        "p0_attenuation": True, "p0_depth_limit": 32, "p0_coefficients": "slope",
+        "compound": "shared_each", "escape_specialization": True,
+    },
+}  # fmt: skip
 # #1625 profiling matrix; the reference is the original FP64 scorer.
 PROFILE_ARMS = {
     "p0_control": P0_ARMS["p0_control"],
@@ -90,19 +104,30 @@ PHASES = {
     "compound": COMPOUND_ARMS,
     "coefficients": COEFFICIENT_ARMS,
     "coefficients-fp64": COEFFICIENT_FP64_ARMS,
+    "geometry": GEOMETRY_ARMS,
     "all": {**ARMS, **P0_ARMS, **FOLLOWUP_ARMS},
 }
 
 
 def _reference_flags(flags, matched, phase=None):
+    if flags.get("escape_specialization"):
+        return {key: value for key, value in flags.items() if key != "escape_specialization"}
     keys = ("row_tile", "threads", "node_split", "band_chunks")
     base = dict(REFERENCES.get(phase, {}))
     return {**base, **{key: flags[key] for key in keys if key in flags}} if matched else base
 
 
 def _executed_route(flags, audit):
-    """Reject timings whose tiles fell back off the requested P0 kernel (#1890)."""
+    """Reject timings whose tiles fell back off the requested P0 kernel (#1890).
+
+    Escape-specialized calls (#1892) must also leave the general escape kernel.
+    """
     variants = audit.get("p0_kernel_variants", {})
+    geometry = audit.get("escape_geometry", {})
+    if flags.get("escape_specialization") and (
+        geometry.get("general") or not geometry.get("single")
+    ):
+        raise RuntimeError(f"escape specialization fell back to general: {geometry}")
     if audit.get("compound_launches"):  # #1891 compound kernel scored this call
         return {**variants, **audit.get("compound_kernel_variants", {})}
     if not any(flags.get(key) for key in ("p0_attenuation", "p0_control", "p0_inv_t")):
@@ -110,7 +135,7 @@ def _executed_route(flags, audit):
     mode = flags.get("p0_coefficients", "")
     if not variants or audit.get("p0_baseline_tiles"):
         raise RuntimeError(f"P0 route fell back: {audit}")
-    if any((key.count(":") == 5) != bool(mode) or not key.endswith(mode) for key in variants):
+    if any((key.count(":") == 6) != bool(mode) or not key.endswith(mode) for key in variants):
         raise RuntimeError(f"unexpected P0 variants {variants} for {flags}")
     return variants
 
@@ -125,14 +150,18 @@ def _kernel_resources(mode, audit):
     if xp.__name__ != "cupy" or xp.cuda.runtime.is_hip:
         return {}
     kernels = {"reference": reference_kernel(xp, f"fp64_{mode}", True)}
+    if audit["escape_geometry"]["single"] and not (
+        audit["p0_launches"] or audit["compound_launches"]
+    ):
+        kernels["single"] = reference_kernel(xp, f"fp64_{mode}", True, escape="single")
     for key in audit["p0_kernel_variants"]:
-        name, *flags = key.split(":")
-        switches = (bool(int(flag)) for flag in flags[:4])
-        kernels[key] = p0_kernel(xp, name, *switches, *flags[4:])
+        name, depth, inv_t, reciprocal, restrict, escape, *coefficients = key.split(":")
+        switches = (bool(int(flag)) for flag in (depth, inv_t, reciprocal, restrict))
+        kernels[key] = p0_kernel(xp, name, *switches, next(iter(coefficients), ""), escape)
     for key in audit.get("compound_kernel_variants", {}):
-        name, compound, elements, depth = key.split(":")
+        name, compound, elements, depth, escape = key.split(":")
         kernels[key] = compound_kernel(
-            xp, f"compound_{name}", int(elements), bool(int(depth)), compound
+            xp, f"compound_{name}", int(elements), bool(int(depth)), compound, escape
         )
     result = {}
     for name, kernel in kernels.items():
@@ -180,7 +209,7 @@ def run(args):
 
     prepare = runpy.run_path(str(HERE / "fp64_launch_geometry_1575.py"))["prepare"]
     helpers = runpy.run_path(str(HERE / "score_qualification_1567_1568.py"))
-    fixture = prepare(args)
+    fixture = prepare(args, live_selection=args.phase == "geometry")
     score_once, errors = helpers["score_once"], helpers["errors"]
     counter = "band_launches" if args.mode == "band" else "spectrum_launches"
 
@@ -216,10 +245,12 @@ def run(args):
             else None
         )
         result["zero_support_equal"] = bool(np.array_equal(ref == 0, got == 0))
+        result["bitwise_equal"] = bool(np.array_equal(ref, got))
         return result
 
-    score({})  # compile/warm reference
-    report = {"metadata": fixture["metadata"], "arms": {}}
+    _, cold = score({})  # compile/warm reference
+    report = {"metadata": fixture["metadata"], "reference_cold_seconds": cold["seconds"]}
+    report["arms"] = {}
     arms = PHASES[args.phase]
     if args.arms:
         arms = {name: arms[name] for name in args.arms}
@@ -229,14 +260,14 @@ def run(args):
         ref_flags = arm.get("_control")
         if ref_flags is None:
             ref_flags = _reference_flags(flags, args.matched_geometry, args.phase)
-        if ref_flags:
-            score(ref_flags)  # warm changed reference geometry
+        ref_cold = score(ref_flags)[1]["seconds"] if ref_flags else None  # warm reference
         first, cold = score(flags)
         again, _ = score(flags)
         entry = {
             "flags": flags,
             "cold_seconds": cold["seconds"],
             "reference_flags": ref_flags,
+            "reference_cold_seconds": ref_cold,
             "replay_bitwise": bool(np.array_equal(first, again)),
             "pairs": [],
         }
@@ -287,7 +318,8 @@ def run(args):
               "/", audit.get("p0_attenuation_total_nodes", 0),
               "inv_t", audit.get("p0_inv_t_launches", 0),
               "compound", audit.get("compound_launches", 0),
-              audit.get("compound_refusals", {}), flush=True)  # fmt: skip
+              audit.get("compound_refusals", {}),
+              "escape", audit.get("escape_geometry"), flush=True)  # fmt: skip
 
 
 def main():

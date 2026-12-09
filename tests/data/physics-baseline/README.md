@@ -693,6 +693,16 @@ unchanged. Only identity hashes were re-pinned
 (`pyrite-dev test-suite identity-pins --update-pins`); every recorded output
 keeps its expectation and tolerance.
 
+## Single-layer GPU escape staging (#1892)
+
+The fused GPU BremsLib spectrum and band kernels stage the shorter escape
+path and the absolute endpoint difference once per row for a single
+attenuating layer. `BREMSSTRAHLUNG_BREMSLIB_MODEL` gains
+`/gpu-single-layer-escape-v1`. The post-#1903 paired screen measured
+relative differences up to 5.62e-16 in FP64 and 3.33e-9 in auto, with
+zero support preserved. The identity pins are regenerated and the
+recorded numerical expectations and tolerances are retained.
+
 ## FP64 coherent CUDA field fusion (#1864)
 
 The batched NVIDIA CUDA FP64 scorer now sums both complex polarizations with

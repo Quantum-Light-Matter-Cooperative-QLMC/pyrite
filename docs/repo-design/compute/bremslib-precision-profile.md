@@ -295,7 +295,7 @@ of 1.001× and 1.009×, respectively.
 
 ## Follow-up: escape-geometry kernel variants (#1892)
 
-**Variants.** An unmerged trial (`fp64_fused_trial(escape_specialization=True)`)
+**Variants.** The initial trial (`fp64_fused_trial(escape_specialization=True)`)
 compiled the escape factor for the geometry a call can prove. The `none` variant
 returns `{1, 1}` when every attenuation coefficient or every escape path
 is exactly zero. It is bitwise identical to the general kernel. The
@@ -331,7 +331,7 @@ bitwise equal. Zero support and replay were preserved in all arms.
 General-kernel times matched the pinned `main` control within the run
 spread on both devices.
 
-**Verdict.** Do not use `single`: it gains nothing measurable, because
+**Initial verdict.** The first screen found no measurable gain from `single`, because
 escape evaluation is a small share of these calls (about 2 s on CUDA,
 1.5–1.9 s on ROCm). The `none` variant is bitwise-safe and about 4–6%
 faster in `fp64` on the synthetic unattenuated fixture. It has no
@@ -373,9 +373,19 @@ gain. No arm reached the 1.05× adoption threshold on ROCm, which the
 decision required on both devices, so the matching CUDA job (22131) was
 cancelled. Raw evidence: `~/dev/pyrite-benches/1892/22132`.
 
-**Disposition.** Neither variant was merged; production kernels, defaults
-and the BremsLib marker are unchanged. The tested trial code (kernel
-variants, compound wiring, `--phase geometry` harness arms and GPU tests)
-is preserved on branch `archive/issue-1892-escape-geometry` (`475b90d39`;
-kernels `14a71f76f`, compound wiring `68e8aaa47`, slope-coefficient tests
-`c0377661c`).
+**Rerun after reflection reuse (#1903).** SLURM 22167 (RTX 5080) and
+22168 (Radeon 8060S) reused the live ordered reflection selection in both
+arms. Six alternating warm pairs per fixture and mode used frozen
+trajectories. The W 300 keV spectrum saved roughly 10 ms on the RTX 5080
+and 17–21 ms on the Radeon 8060S. The median speedups (FP64 / auto) were
+1.038× / 1.044× and 1.052× / 1.052×, respectively. All 16 fixture/mode/device
+medians favored the specialized route. The full pair ranges and numerical
+checks are recorded in [#1892](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1892).
+
+**Production route.** The post-#1903 results supported adopting the
+single-layer specialization. Fused GPU spectrum and band scoring select it
+from the number of escape layers, including the `shared_each` compound
+route. The FP32 admission bound uses the original endpoints. Multilayer
+calls and shell-pair scoring use the general kernel. The synthetic `none`
+variant remains in the archived trial branch. The BremsLib marker gains
+`/gpu-single-layer-escape-v1`.

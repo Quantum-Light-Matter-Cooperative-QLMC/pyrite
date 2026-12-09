@@ -68,10 +68,6 @@ def build(output):
     # CuPy 14.2's HIP RawKernel uses C++17 and FTZ. The source has no
     # includes; HIPRTC provides its built-in headers. Pin the target and
     # program name explicitly for an independent, reproducible build.
-    flags = (*aot.VARIANT_FLAGS, *aot.MATH_FLAGS, "--std=c++17", f"--gpu-architecture={arch}")
-    binary = compile_code_object(_SOURCE, flags)
-    manifest = aot.artifact_identity(_SOURCE, arch, runtime.runtimeGetVersion(), cp.__version__)
-    manifest.update(compiler="HIPRTC", compiler_version=list(nvrtc.getVersion()), build_flags=flags)
     output = output.absolute()
     if output.exists():
         raise FileExistsError(output)
@@ -79,10 +75,21 @@ def build(output):
     with TemporaryDirectory(dir=output.parent) as temporary:
         stage = Path(temporary) / "artifact"
         stage.mkdir()
-        payload = stage / aot.BINARY_NAME
-        payload.write_bytes(binary)
-        manifest["binary_sha256"] = file_sha256(payload)
-        (stage / aot.MANIFEST_NAME).write_text(json.dumps(manifest, indent=2) + "\n")
+        for folder, variant in aot.artifact_variants():
+            flags = (*variant, *aot.MATH_FLAGS, "--std=c++17", f"--gpu-architecture={arch}")
+            binary = compile_code_object(_SOURCE, flags)
+            manifest = aot.artifact_identity(
+                _SOURCE, arch, runtime.runtimeGetVersion(), cp.__version__, variant
+            )
+            manifest.update(
+                compiler="HIPRTC", compiler_version=list(nvrtc.getVersion()), build_flags=flags
+            )
+            destination = stage / folder
+            destination.mkdir(exist_ok=True)
+            payload = destination / aot.BINARY_NAME
+            payload.write_bytes(binary)
+            manifest["binary_sha256"] = file_sha256(payload)
+            (destination / aot.MANIFEST_NAME).write_text(json.dumps(manifest, indent=2) + "\n")
         stage.rename(output)
 
 
@@ -232,7 +239,11 @@ def compare(directory, *, bundle_mode=False):
     from pyrite.montecarlo.spectrum import _brem_rocm_aot as aot
 
     def files(artifact):
-        return [(artifact / name).read_bytes() for name in (aot.BINARY_NAME, aot.MANIFEST_NAME)]
+        return [
+            (artifact / folder / name).read_bytes()
+            for folder, _ in aot.artifact_variants()
+            for name in (aot.BINARY_NAME, aot.MANIFEST_NAME)
+        ]
 
     if bundle_mode:
         payloads = [path.read_bytes() for path in (directory / "bundle").iterdir()]

@@ -14,7 +14,7 @@ import numpy as np
 
 from ..._backend import BACKEND
 from ..._gpu_phases import phase
-from ._brem_rocm_aot import ARTIFACT_ENV, precompiled_kernel
+from ._brem_rocm_aot import ARTIFACT_ENV, SINGLE_LAYER_FLAG, precompiled_kernel
 from ._selection_share_batch import ShareBatchRefused, active_share_batch
 from ._selection_zero_share import zero_share_spectrum
 
@@ -47,6 +47,8 @@ _RECIPROCAL = True
 _MAX_NODE_SPLIT = 256
 _MAX_BAND_CHUNKS = 16
 _SHARE_VALUE_BYTES = 36 * 1024**2
+#: One kernel variant per supported escape geometry (#1892).
+ESCAPE_FLAGS = {"general": (), "single": (SINGLE_LAYER_FLAG,)}
 
 
 def _new_stats(
@@ -66,6 +68,7 @@ def _new_stats(
     p0_restrict=False,
     compound=None,
     p0_coefficients="",
+    escape_specialization=False,
 ):
     return dict(
         row_tile=int(row_tile), min_cells=int(min_cells), threads=int(threads),
@@ -81,6 +84,8 @@ def _new_stats(
         p0_kernel_variants={}, compound=compound, compound_launches=0, compound_elements=0,
         compound_kernel_variants={}, compound_refusals={},
         p0_coefficients=str(p0_coefficients),
+        escape_specialization=bool(escape_specialization),
+        escape_geometry={"general": 0, "single": 0},
         spectrum_launches=0, band_launches=0, reduce_launches=0, scored_rows=0, refusals={},
     )  # fmt: skip
 
@@ -148,6 +153,7 @@ def _production_stats():
         p0_depth_limit=_AUTO_DEPTH_LIMIT if auto else 16.0,
         p0_coefficients=_PRODUCTION_COEFFICIENTS if auto else "",
         compound=_PRODUCTION_COMPOUND,
+        escape_specialization=True,
     )
     return stats
 
@@ -210,6 +216,7 @@ def fp64_fused_trial(
     p0_restrict=False,
     compound=None,
     p0_coefficients="",
+    escape_specialization=False,
 ):
     """Scope a benchmark-only reducer; report actual launch and refusal counts.
 
@@ -244,6 +251,8 @@ def fp64_fused_trial(
     keeps the original evaluator. Rounding-level difference only.
     Defaults match production geometry and score like ``fp64`` mode: the
     ``auto`` default also enables ``p0_attenuation`` at depth 32.
+    ``escape_specialization`` enables the production single-layer path staging
+    (#1892). Trials default to the general kernel for paired comparisons.
     Shell-pair scoring stays on baseline.
     """
     if not 0 < p0_depth_limit <= 32:
@@ -266,6 +275,7 @@ def fp64_fused_trial(
         reciprocal=reciprocal, mixed_cells=mixed_cells, mixed_attenuation=mixed_attenuation,
         p0_attenuation=p0_attenuation, p0_inv_t=p0_inv_t,
         p0_control=p0_control, p0_depth_limit=p0_depth_limit, p0_restrict=p0_restrict,
+        escape_specialization=escape_specialization,
         compound=compound,
         p0_coefficients=p0_coefficients,
     )  # fmt: skip
@@ -360,22 +370,31 @@ __device__ __forceinline__ double mixed_transmission(double lo, double d) {
 #endif
 // Escape factor as a quotient num / den so the caller can fold the dielectric
 // ratio into the same division (#1633): one FP64 division per cell.
+// PYRITE_ESCAPE_SINGLE takes one layer staged per row as start = min(L0, L1)
+// and end = |L1 - L0|; min commutes with the monotone rounded product, so
+// exp(-lo) is unchanged and only d = mu |L1 - L0| rounds differently.
 struct Quotient { double num, den; };
 __device__ Quotient escape_transmission(
     const double* start, const double* end, const double* mu,
     const int nl, const int ne, const long long r, const int e) {
+#ifdef PYRITE_ESCAPE_SINGLE
+    const double lo = start[r] * mu[e];
+    const double d = end[r] * mu[e];
+#else
     double tau0 = start[r * nl] * mu[e];
     double tau1 = end[r * nl] * mu[e];
     for (int l = 1; l < nl; ++l) {
         tau0 += start[r * nl + l] * mu[(long long)l * ne + e];
         tau1 += end[r * nl + l] * mu[(long long)l * ne + e];
     }
+    const double lo = fmin(tau0, tau1);
     const double d = fabs(tau1 - tau0);
+#endif
 #ifdef PYRITE_MIXED_ATTENUATION
-    return {mixed_transmission(fmin(tau0, tau1), d), 1.};
+    return {mixed_transmission(lo, d), 1.};
 #else
     // exp(-lo) (1 - exp(-d)) / d, with the d -> 0 series below 1e-4.
-    const double attenuated = exp(-fmin(tau0, tau1));
+    const double attenuated = exp(-lo);
     if (d > 1.e-4) return {attenuated * -expm1(-d), d};
     return {attenuated * (1. - .5*d + d*d/6.), 1.};
 #endif
@@ -655,16 +674,21 @@ extern "C" __global__ void fp64_share_pair(
 """
 
 
-def _kernel(xp, name, reciprocal=False, mixed_cells=False, mixed_attenuation=False):
+def _kernel(
+    xp, name, reciprocal=False, mixed_cells=False, mixed_attenuation=False, escape="general"
+):
     # CuPy maps RawKernel's default compiler to HIPRTC on ROCm. No fast math.
-    options = tuple(
-        flag
-        for enabled, flag in (
-            (reciprocal, "-DPYRITE_RECIPROCAL"),
-            (mixed_cells, "-DPYRITE_MIXED_CELLS"),
-            (mixed_attenuation, "-DPYRITE_MIXED_ATTENUATION"),
+    options = (
+        tuple(
+            flag
+            for enabled, flag in (
+                (reciprocal, "-DPYRITE_RECIPROCAL"),
+                (mixed_cells, "-DPYRITE_MIXED_CELLS"),
+                (mixed_attenuation, "-DPYRITE_MIXED_ATTENUATION"),
+            )
+            if enabled
         )
-        if enabled
+        + ESCAPE_FLAGS[escape]
     )
     if directory := os.environ.get(ARTIFACT_ENV):
         kernel = precompiled_kernel(xp, directory, _SOURCE, name, options)
@@ -695,8 +719,18 @@ def row_invariants(xp, energy, length, plasma, density):
     return out
 
 
-def _scoring_kernel(xp, name, stats):
-    return _kernel(xp, name, stats["reciprocal"], stats["mixed_cells"], stats["mixed_attenuation"])
+def _scoring_kernel(xp, name, stats, escape="general"):
+    return _kernel(
+        xp, name, stats["reciprocal"], stats["mixed_cells"], stats["mixed_attenuation"], escape
+    )
+
+
+def single_layer_paths(xp, start, end):
+    """Stage one layer's escape paths as (min(L0, L1), |L1 - L0|) per row (#1892)."""
+    return (
+        xp.ascontiguousarray(xp.minimum(start, end), dtype=xp.float64),
+        xp.ascontiguousarray(xp.abs(end - start), dtype=xp.float64),
+    )
 
 
 def _route_refusal(comp, staged, covers, rows, options, xp):
@@ -712,12 +746,16 @@ def _route_refusal(comp, staged, covers, rows, options, xp):
     return None
 
 
-def _launch_tile(xp, table, rows, photons, out, density, plasma, band, first, stats):
+def _launch_tile(
+    xp, table, rows, photons, out, density, plasma, band, first, stats, escape="general"
+):
     """Score one row tile; ``photons`` is (grid, mu by layer, per-node scale)."""
     from .brem_bremslib import bremslib_segment_state
 
     energy, length, cosine, start, end = rows
     grid, mu, node_scale = photons
+    if escape == "single":
+        start, end = single_layer_paths(xp, start, end)
     nominal = xp.ascontiguousarray(table.nominal_reduced_energy, xp.float64)
     inv_dx = 1.0 / (nominal[1:] - nominal[:-1])
     with phase("brems.row_tile.angular_gather"):
@@ -743,7 +781,7 @@ def _launch_tile(xp, table, rows, photons, out, density, plasma, band, first, st
         partial = xp.empty(parts * count if parts > 1 else 1, dtype=xp.float64)
         invariants = row_invariants(xp, energy, length, plasma, density)
         with phase("brems.fused_kernel", kernel="fp64_spectrum"):
-            _scoring_kernel(xp, "fp64_spectrum", stats)(
+            _scoring_kernel(xp, "fp64_spectrum", stats, escape)(
                 (count, parts), (threads,), (*args, partial, np.int32(parts), *extra, *invariants),
                 shared_mem=threads * 8,
             )  # fmt: skip
@@ -753,7 +791,7 @@ def _launch_tile(xp, table, rows, photons, out, density, plasma, band, first, st
         partial = xp.empty(parts * count if parts > 1 else 1, dtype=xp.float64)
         blocks = (count + threads - 1) // threads
         with phase("brems.fused_kernel", kernel="fp64_band"):
-            _scoring_kernel(xp, "fp64_band", stats)(
+            _scoring_kernel(xp, "fp64_band", stats, escape)(
                 (blocks, parts), (threads,),
                 (*args, partial, np.int32(parts), q, active, np.int32(active.size),
                  np.int32(ascending), *extra),
@@ -782,10 +820,12 @@ def _score(xp, comp, staged, rows, photons, options, stats, q, *, dense_positive
     from . import _brem_cuda_p0 as p0
 
     counter = "spectrum_launches" if q is None else "band_launches"
+    escape = "single" if stats["escape_specialization"] and mu_by_layer.shape[0] == 1 else "general"
     if stats["compound"] is not None:
         from ._brem_compound_shared import try_score
 
-        if try_score(xp, comp, staged, rows, (grid, mu_by_layer), out, plasma, band, stats):
+        photons = (grid, mu_by_layer)
+        if try_score(xp, comp, staged, rows, photons, out, plasma, band, stats, escape):
             comp = ()  # every element scored with one shared factor per cell (#1891)
     for element, density in comp:
         table = staged[element]
@@ -800,11 +840,24 @@ def _score(xp, comp, staged, rows, photons, options, stats, q, *, dense_positive
             photon_args = (grid, mu_by_layer, node_scale)
             with phase("brems.row_tile"):
                 if plan is None or not p0.launch_tile(
-                    xp, table, tile, photon_args, target, density, plasma, band, first, stats, plan
+                    xp,
+                    table,
+                    tile,
+                    photon_args,
+                    target,
+                    density,
+                    plasma,
+                    band,
+                    first,
+                    stats,
+                    plan,
+                    escape,
                 ):
                     _launch_tile(
-                        xp, table, tile, photon_args, target, density, plasma, band, first, stats
-                    )
+                        xp, table, tile, photon_args, target, density, plasma, band, first, stats,
+                        escape,
+                    )  # fmt: skip
+            stats["escape_geometry"][escape] += 1
             stats["launches"] += 1
             stats[counter] += 1
             stats["scored_rows"] += int(tile[0].size)

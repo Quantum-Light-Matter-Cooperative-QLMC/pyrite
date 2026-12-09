@@ -66,6 +66,7 @@ def test_environment_and_observer(monkeypatch):
     monkeypatch.setenv("PYRITE_BREM_FP64_FUSED", "fp64")
     stats = _production_stats()
     assert not stats["p0_attenuation"]
+    assert stats["escape_specialization"]
 
 
 def test_auto_sets_fp32_depth_admission(monkeypatch):
@@ -73,6 +74,7 @@ def test_auto_sets_fp32_depth_admission(monkeypatch):
     monkeypatch.delenv("PYRITE_BREM_FP64_FUSED", raising=False)
     stats = _production_stats()
     assert stats["p0_attenuation"]
+    assert stats["escape_specialization"]
     assert stats["p0_depth_limit"] == 32.0
     assert not stats["p0_inv_t"] and not stats["p0_control"]
     with fp64_fused_observe():

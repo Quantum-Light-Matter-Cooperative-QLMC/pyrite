@@ -28,6 +28,7 @@ BREMSSTRAHLUNG_BREMSLIB_MODEL = (
     "bremslib-v2.0-sdcs-ddcs/idcs-x18-born-v2-geo4-ln-t-lin-theta-v2/tm-coupled-v2/ee-sb85-v2"
     "/angle-f64-v1/fp32-cell-mb-v1/fp64-segment-sum-v1/cpu-fused-f64-v1/cuda-fused-algebra-v1"
     "/cuda-fp32-shallow-escape-v1/gpu-compound-shared-escape-v1/gpu-prepared-slope-v1"
+    "/gpu-single-layer-escape-v1"
 )
 
 #: Number of library ``k/T1`` grid values per incident energy.

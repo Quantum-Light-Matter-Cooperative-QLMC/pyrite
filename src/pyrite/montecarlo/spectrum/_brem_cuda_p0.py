@@ -16,7 +16,7 @@ from typing import Any, NamedTuple
 import numpy as np
 
 from ..._gpu_phases import phase
-from ._brem_fp64_fused import row_invariants
+from ._brem_fp64_fused import ESCAPE_FLAGS, row_invariants, single_layer_paths
 
 _SOURCE = r"""
 __device__ __forceinline__ int bracket(const double* nominal, double x, int nr) {
@@ -39,10 +39,15 @@ __device__ __forceinline__ Quotient transmission(
     const double* start, const double* end, const double* mu,
     const float* start32, const float* end32, const float* mu32,
     const unsigned char* shallow, int nl, int ne, long long r, int e) {
+// The single-layer variant reads min(L0, L1) and |L1 - L0| (#1892).
 #ifdef P0_ATTENUATION
     // One node-wide qualification, independent of the scored cell. No
     // FP64 contraction for eligible nodes; deep nodes retain the reference.
     if (shallow[e]) {
+#ifdef PYRITE_ESCAPE_SINGLE
+        const float lo = start32[r] * mu32[e];
+        const float d = end32[r] * mu32[e];
+#else
         float a = start32[r*nl] * mu32[e];
         float b = end32[r*nl] * mu32[e];
         for (int l = 1; l < nl; ++l) {
@@ -50,19 +55,25 @@ __device__ __forceinline__ Quotient transmission(
             a += start32[r*nl+l] * m;
             b += end32[r*nl+l] * m;
         }
-        const float d = fabsf(b-a);
+        const float lo = fminf(a,b), d = fabsf(b-a);
+#endif
         const float ratio = d <= .01f ? 1.f-.5f*d+d*d/6.f : -expm1f(-d)/d;
-        return {(double)(expf(-fminf(a,b))*ratio), 1.};
+        return {(double)(expf(-lo)*ratio), 1.};
     }
 #endif
+#ifdef PYRITE_ESCAPE_SINGLE
+    const double lo = start[r] * mu[e], d = end[r] * mu[e];
+#else
     double a = start[r*nl] * mu[e], b = end[r*nl] * mu[e];
     for (int l = 1; l < nl; ++l) {
         const double m = mu[(long long)l*ne+e];
         a += start[r*nl+l]*m;
         b += end[r*nl+l]*m;
     }
+    const double lo = fmin(a,b), d = fabs(b-a);
+#endif
     // Same quotient form as the production escape factor (#1633).
-    const double d = fabs(b-a), attenuated = exp(-fmin(a,b));
+    const double attenuated = exp(-lo);
     if (d > 1.e-4) return {attenuated*-expm1(-d), d};
     return {attenuated*(1.-.5*d+d*d/6.), 1.};
 }
@@ -260,18 +271,23 @@ def check_coefficients(mode, p0_enabled):
 
 
 @lru_cache(maxsize=32)
-def _kernel(xp, name, attenuation, inv_t, reciprocal, restrict=False, coefficients=""):
-    options = tuple(
-        flag
-        for enabled, flag in (
-            (attenuation, "-DP0_ATTENUATION"),
-            (inv_t, "-DP0_INV_T"),
-            (reciprocal, "-DP0_FIXED_RECIP"),
-            (restrict, "-DP0_RESTRICT"),
-            (coefficients == "node", "-DP0_PREPARED"),
-            (coefficients == "slope", "-DP0_SLOPE"),
+def _kernel(
+    xp, name, attenuation, inv_t, reciprocal, restrict=False, coefficients="", escape="general"
+):
+    options = (
+        tuple(
+            flag
+            for enabled, flag in (
+                (attenuation, "-DP0_ATTENUATION"),
+                (inv_t, "-DP0_INV_T"),
+                (reciprocal, "-DP0_FIXED_RECIP"),
+                (restrict, "-DP0_RESTRICT"),
+                (coefficients == "node", "-DP0_PREPARED"),
+                (coefficients == "slope", "-DP0_SLOPE"),
+            )
+            if enabled
         )
-        if enabled
+        + ESCAPE_FLAGS[escape]
     )
     return xp.RawKernel(_SOURCE, name, options=options)
 
@@ -324,12 +340,17 @@ def depth_cap(layers):
     cell sums inherit the bound. Solving for the 1e-5 budget gives 45.6 for
     one layer, 29.0 for three and 15.2 for eight.
 
+    The staged single-layer form (#1892) contracts a = min(L0, L1) mu and
+    d = |L1 - L0| mu from FP64-staged paths, so |da| <= 2 u D and
+    |dd| <= 2 u d <= 2 u D without the subtraction term: with
+    ln f = -a + ln r(d), |d ln f| <= 3 u D + 8 u, inside the one-layer bound.
+
     Validation: fp32-escape-depth-admission
     """
     return (_TRANSMISSION_BUDGET - _INTRINSIC_ERROR) / ((layers + 2.5) * _U32)
 
 
-def _attenuation_inputs(xp, start, end, mu, mu32, stats):
+def _attenuation_inputs(xp, start, end, mu, mu32, stats, staged=None):
     """Admit nodes whose depth bound keeps FP32 transmission within the budget.
 
     The bound is an upper bound over the tile's rows and both endpoints,
@@ -338,7 +359,9 @@ def _attenuation_inputs(xp, start, end, mu, mu32, stats):
     depths is folded into the device mask, so admission never synchronizes
     with the host (#1634); node counts stay on the device until the trial
     exits. Cancellation in the depth difference is handled by the small-d
-    polynomial, not division.
+    polynomial, not division. ``staged`` replaces the FP32 path operands
+    (the single-layer (min, |difference|) paths, #1892); admission still
+    bounds the original endpoint depths.
 
     Validation: fp32-escape-depth-admission
     """
@@ -352,6 +375,8 @@ def _attenuation_inputs(xp, start, end, mu, mu32, stats):
     ok = xp.all(_representable_mask(xp, start)) & xp.all(_representable_mask(xp, end))
     shallow = xp.ascontiguousarray((bound <= limit) & ok, dtype=xp.uint8)
     stats["p0_attenuation_nodes"] = stats["p0_attenuation_nodes"] + xp.count_nonzero(shallow)
+    if staged is not None:
+        start, end = staged
     return True, (
         xp.ascontiguousarray(start, dtype=xp.float32),
         xp.ascontiguousarray(end, dtype=xp.float32),
@@ -360,17 +385,22 @@ def _attenuation_inputs(xp, start, end, mu, mu32, stats):
     )
 
 
-def launch_tile(xp, table, rows, photons, out, density, plasma, band, first, stats, plan):
+def launch_tile(
+    xp, table, rows, photons, out, density, plasma, band, first, stats, plan, escape="general"
+):
     """Score one row tile on the P0 kernel; False leaves it to the reference."""
     from ._brem_fp64_fused import _kernel as reference_kernel
     from .brem_bremslib import bremslib_segment_state
 
     energy, length, cosine, start, end = rows
     grid, mu, node_scale = photons
+    staged = single_layer_paths(xp, start, end) if escape == "single" else None
     attenuation, extra = False, (start, end, mu, mu)
     if stats["p0_attenuation"]:
         with phase("brems.p0.depth_admission"):
-            attenuation, extra = _attenuation_inputs(xp, start, end, mu, plan.mu32, stats)
+            attenuation, extra = _attenuation_inputs(xp, start, end, mu, plan.mu32, stats, staged)
+    if staged is not None:
+        start, end = staged  # the FP64 cells read the staged paths too
     inv_t = stats["p0_inv_t"]
     if not (attenuation or inv_t or stats["p0_control"] or stats["p0_restrict"]):
         stats["p0_baseline_tiles"] += 1
@@ -399,8 +429,9 @@ def launch_tile(xp, table, rows, photons, out, density, plasma, band, first, sta
     )  # fmt: skip
     row_args = () if band is not None else row_invariants(xp, energy, length, plasma, density)
     _launch_reduction(
-        xp, args, row_args, energy, grid, band, out, attenuation, inv_t, stats, reference_kernel
-    )
+        xp, args, row_args, energy, grid, band, out, (attenuation, inv_t, escape), stats,
+        reference_kernel,
+    )  # fmt: skip
     stats["p0_launches"] += 1
     if attenuation:
         stats["p0_attenuation_launches"] += 1
@@ -431,16 +462,15 @@ def _prepare_coefficients(xp, state, inv_dx, stats):
     return coeff, slope if slopes else coeff
 
 
-def _launch_reduction(
-    xp, args, rows, energy, grid, band, out, attenuation, inv_t, stats, reference_kernel
-):
+def _launch_reduction(xp, args, rows, energy, grid, band, out, route, stats, reference_kernel):
     threads = stats["threads"]
-    flags = (attenuation, inv_t, stats["reciprocal"], stats["p0_restrict"])
+    attenuation, inv_t, escape = route
+    flags = (attenuation, inv_t, stats["reciprocal"], stats["p0_restrict"], escape)
     name = "spectrum" if band is None else "band"
-    key = ":".join((name, *(str(int(flag)) for flag in flags)))
+    key = ":".join((name, *(str(int(flag)) for flag in flags[:-1]), escape))
     if stats["p0_coefficients"]:
         key += ":" + stats["p0_coefficients"]
-    flags = (*flags, stats["p0_coefficients"])
+    flags = (*flags[:-1], stats["p0_coefficients"], escape)
     variants = stats["p0_kernel_variants"]
     variants[key] = variants.get(key, 0) + 1
     if band is None:

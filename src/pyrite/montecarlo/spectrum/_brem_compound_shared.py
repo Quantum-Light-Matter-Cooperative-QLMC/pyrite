@@ -24,7 +24,7 @@ import numpy as np
 
 from ..._gpu_phases import phase
 from . import _brem_cuda_p0 as p0
-from ._brem_fp64_fused import _node_scale
+from ._brem_fp64_fused import ESCAPE_FLAGS, _node_scale, single_layer_paths
 
 #: Trial values of ``fp64_fused_trial(compound=...)``.
 COMPOUND_MODES = (
@@ -177,12 +177,14 @@ extern "C" __global__ void compound_band(COMPOUND_ARGS, const double* __restrict
 
 
 @lru_cache(maxsize=64)
-def _kernel(xp, name, elements, attenuation, mode):
+def _kernel(xp, name, elements, attenuation, mode, escape="general"):
     options = [f"-DCOMPOUND_J={int(elements)}"]
     options += ["-DP0_ATTENUATION"] if attenuation else []
     options += ["-DCOMPOUND_EACH"] if mode == "shared_each" else []
     options += ["-DCOMPOUND_GENERIC"] if mode == "generic" else []
     options += ["-DCOMPOUND_NO_FACTOR"] if mode.endswith("_nofactor") else []
+    # Escape geometry (#1892): the shared factor reads p0's transmission().
+    options += ESCAPE_FLAGS[escape]
     return xp.RawKernel(p0._SOURCE + _COMPOUND, name, options=tuple(options))
 
 
@@ -200,8 +202,11 @@ def refusal(comp, staged, stats):
     return None
 
 
-def try_score(xp, comp, staged, rows, photons, out, plasma, band, stats):
-    """Score ``comp`` into ``out`` on the compound kernel; False keeps the per-element route."""
+def try_score(xp, comp, staged, rows, photons, out, plasma, band, stats, escape="general"):
+    """Score ``comp`` into ``out`` on the compound kernel; False keeps the per-element route.
+
+    ``escape`` is the call's proven escape geometry (#1892).
+    """
     reason = refusal(comp, staged, stats)
     if reason is not None:
         refusals = stats["compound_refusals"]
@@ -224,8 +229,9 @@ def try_score(xp, comp, staged, rows, photons, out, plasma, band, stats):
             with phase("brems.row_tile"):
                 _launch_tile(
                     xp, group, staged, tile, (grid, mu, mu32, scale, density), target, plasma,
-                    band, first, stats,
+                    band, first, stats, escape,
                 )  # fmt: skip
+            stats["escape_geometry"][escape] += 1
             stats["launches"] += 1
             stats["spectrum_launches" if band is None else "band_launches"] += 1
             stats["compound_launches"] += 1
@@ -254,7 +260,7 @@ def _stack_states(xp, group, staged, energy, cosine, first):
     return lower, upper, edges
 
 
-def _launch_tile(xp, group, staged, rows, photons, out, plasma, band, first, stats):
+def _launch_tile(xp, group, staged, rows, photons, out, plasma, band, first, stats, escape):
     from ._brem_fp64_fused import _kernel as reference_kernel
     from ._brem_fp64_fused import row_invariants
 
@@ -265,11 +271,18 @@ def _launch_tile(xp, group, staged, rows, photons, out, plasma, band, first, sta
     inv_dx = 1.0 / (nominal[1:] - nominal[:-1])
     start = xp.ascontiguousarray(start, dtype=xp.float64)
     end = xp.ascontiguousarray(end, dtype=xp.float64)
-    attenuation, extra = False, (start, end, mu, mu)
+    # Single layer (#1892): stage (min(L0, L1), |L1 - L0|); admission still
+    # bounds the original endpoints.
+    staged_paths = single_layer_paths(xp, start, end) if escape == "single" else None
+    attenuation, extra = False, (*(staged_paths or (start, end)), mu, mu)
     if stats["p0_attenuation"]:
         # One depth admission per tile, shared by every element.
         with phase("brems.p0.depth_admission"):
-            attenuation, extra = p0._attenuation_inputs(xp, start, end, mu, mu32, stats)
+            attenuation, extra = p0._attenuation_inputs(
+                xp, start, end, mu, mu32, stats, staged_paths
+            )
+    if staged_paths is not None:
+        start, end = staged_paths
     n = int(energy.size)
     args = (
         start, end, mu, *extra, lower, upper, edges[0], edges[1], edges[2],
@@ -279,7 +292,7 @@ def _launch_tile(xp, group, staged, rows, photons, out, plasma, band, first, sta
     )  # fmt: skip
     mode, threads = stats["compound"], stats["threads"]
     key = ":".join(("spectrum" if band is None else "band", mode, str(len(group)),
-                    str(int(attenuation))))  # fmt: skip
+                    str(int(attenuation)), escape))  # fmt: skip
     variants = stats["compound_kernel_variants"]
     variants[key] = variants.get(key, 0) + 1
     length = xp.ascontiguousarray(length, dtype=xp.float64)
@@ -288,7 +301,7 @@ def _launch_tile(xp, group, staged, rows, photons, out, plasma, band, first, sta
         partial = xp.empty(parts * count if parts > 1 else 1, dtype=xp.float64)
         tms, inv_tms, s2s, _ = row_invariants(xp, energy, length, plasma, 0.0)
         with phase("brems.fused_kernel", kernel="compound_spectrum"):
-            _kernel(xp, "compound_spectrum", len(group), attenuation, mode)(
+            _kernel(xp, "compound_spectrum", len(group), attenuation, mode, escape)(
                 (count, parts), (threads,),
                 (*args, length, grid, out, partial, np.int32(parts), tms, inv_tms, s2s),
                 shared_mem=threads * 8,
@@ -299,7 +312,7 @@ def _launch_tile(xp, group, staged, rows, photons, out, plasma, band, first, sta
         partial = xp.empty(parts * count if parts > 1 else 1, dtype=xp.float64)
         t = xp.ascontiguousarray(energy, dtype=xp.float64)
         with phase("brems.fused_kernel", kernel="compound_band"):
-            _kernel(xp, "compound_band", len(group), attenuation, mode)(
+            _kernel(xp, "compound_band", len(group), attenuation, mode, escape)(
                 ((count + threads - 1) // threads, parts), (threads,),
                 (*args, t, length, grid, out, partial, np.int32(parts), q, active,
                  np.int32(active.size), np.int32(ascending)),
