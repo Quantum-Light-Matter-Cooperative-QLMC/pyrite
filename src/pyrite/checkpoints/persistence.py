@@ -217,21 +217,24 @@ def _load_checkpoint_cached(path, signature):
 
 
 def load_checkpoint(material, checkpoint_dir=None):
-    """Load a per-material results checkpoint (``checkpoints/<material>.pkl``)
-    written by :func:`run_sweep`, WITHOUT re-running anything -- this is how the
-    visualization app (``src/pyrite/apps/analysis_app.py``) gets its ``results`` after the
-    scan-runner app (``src/pyrite/apps/scan_app.py``) has produced them. Returns the
-    ``{name: {E0: record}}`` store (empty dict if the checkpoint is missing).
+    """Load saved results by dataset stem without rerunning the simulation.
 
-    Reconstruct the sweep's case list straight from it with
-    ``cases = [r["case"] for r in results.records(results)]`` -- the records
-    carry their own cases, so the visualization app needs no Sweep to filter/plot.
+    Pass the dataset directory name as ``material``. This can be a plain
+    material key or the full identity-qualified stem printed by ``pyrite run``.
+    ``checkpoint_dir`` is the directory containing that dataset and defaults
+    to ``<workspace>/pyrite-output/checkpoints``.
 
-    Cached module-globally keyed on the checkpoint's mtime (see
-    :func:`_load_checkpoint_cached`): repeated calls for the same material are
-    free until the checkpoint file next changes. Prefer :func:`checkpoint_manifest`
-    when only the checkpoint's energies/record count/sweep values are needed --
-    it avoids the unpickle entirely on the common path."""
+    This merges component files such as ``<stem>/line.h5`` and
+    ``<stem>/brem.h5``. Legacy ``<stem>.pkl`` checkpoints and older ``.pkl``
+    component files also load by the same stem.
+
+    Returns a ``{configuration_name: {E0_keV: record}}`` mapping, or an empty
+    dict if the checkpoint is missing. Use :func:`pyrite.results.records` to
+    iterate over the records, each of which carries its own ``case``. Loads
+    are cached against the checkpoint files. Use :func:`checkpoint_manifest`
+    to inspect summary metadata without loading the records when the manifest
+    is current.
+    """
     if checkpoint_dir is None:
         checkpoint_dir = default_checkpoint_dir()
     path = checkpoint_path_for(material, checkpoint_dir)
@@ -515,25 +518,17 @@ def _save_recomputed_checkpoint(checkpoint_path, results, *, components):
 
 
 def checkpoint_manifest(material, checkpoint_dir=None):
-    """Summary of a checkpoint's contents -- distinct beam energies, record
-    count, and swept case fields -- WITHOUT unpickling the checkpoint itself.
+    """Return the beam energies, record count, and swept fields for a dataset.
 
-    The analysis app enumerates beam energies across every catalog material
-    just to populate its selectors; doing that through :func:`load_checkpoint`
-    (even cached) means a real gunzip+unpickle of a 140-225 MB pickle the
-    first time each material is touched. This reads the sidecar
-    ``checkpoints/<material>.meta.json`` instead when it is at least as fresh
-    as the ``.pkl`` (mtime comparison) -- a re-run scan bumps the ``.pkl``'s
-    mtime past the last written manifest via :func:`_manifest_save`, so a
-    stale manifest is detected automatically.
+    Use the same dataset stem and checkpoint root as for :func:`load_checkpoint`.
+    This reads ``<stem>/meta.json`` for a component checkpoint, or
+    ``<stem>.meta.json`` for a legacy single-file checkpoint. A current manifest
+    can be read without loading the checkpoint records.
 
-    Returns ``None`` if no checkpoint exists for ``material``. If the manifest
-    is missing or stale, backfills it: loads the checkpoint (through the
-    :func:`load_checkpoint` cache), computes the manifest, atomically writes
-    it, and returns it. Schema::
-
-        {"energies_keV": [float, ...], "n_records": int,
-         "sweep": {field: [values, ...]}}
+    Returns ``None`` if no checkpoint exists. If the manifest is missing or
+    older than the checkpoint files, this loads the records, rebuilds the
+    manifest, and atomically saves it. The returned mapping includes
+    ``energies_keV``, ``n_records``, and ``sweep``.
     """
     if checkpoint_dir is None:
         checkpoint_dir = default_checkpoint_dir()

@@ -16,6 +16,23 @@ integrity checks and coordinator-owned checkpoint integration.
 
 Resolve checkpoint locations and inspect or load persisted components.
 
+Run `pyrite run trajectory_demo -m hopg` to create a single-case checkpoint.
+The `done ->` line shows the checkpoint directory, whose final path segment is
+the dataset stem. Copy that whole segment, including the profile name and hash,
+and use it in Python from the same workspace:
+
+```python
+from pyrite.results import records
+from pyrite.storage import load_checkpoint
+
+stem = "hopg@trajectory_demo-c9ad7f0145be"
+first_record = next(iter(records(load_checkpoint(stem))))
+print(first_record["case"]["E0_keV"])
+```
+
+If you ran with `--checkpoint-dir DIR`, pass the same parent directory as
+`checkpoint_dir=DIR` to {py:func}`pyrite.storage.load_checkpoint`.
+
 ```{eval-rst}
 .. autosummary::
    :toctree: ../../_autosummary
