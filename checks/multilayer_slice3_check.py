@@ -57,6 +57,10 @@ def _case(substrate):
             "mose2", T_FILM, substrate, T_SUB, tilt_deg=TILT, footprint=DEFAULT_FOOTPRINT
         ),
         energy_bins=EnergyBins(cxr=E_LINE, brem=E_BREM),
+        # Pin the four-family set: automatic reflection selection (#1182) would
+        # score a selected, screened set that _radiate_layer cannot reproduce.
+        # Selection has its own claim (reflection-yield-tolerance-selector).
+        n_families=4,
     )
     # Use the same stopping model in both stacks. The amorphous substrate
     # has no catalog crystal for shell-resolved stopping.
