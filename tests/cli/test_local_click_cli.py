@@ -146,6 +146,22 @@ def test_run_rejects_checkpoint_resume_without_recompute(monkeypatch):
     assert not seen
 
 
+def test_run_execution_plan_help_documents_required_execution():
+    result = invoke(scan_cli.command, ["--help"])
+    assert_clean_result(result)
+    help_text = " ".join(result.stdout.split())
+    assert "Requires --execution NAME." in help_text
+    assert "pyrite run PROFILE --execution local --execution-plan" in help_text
+
+
+def test_run_rejects_execution_plan_without_execution(monkeypatch):
+    seen = _capture(monkeypatch, scan, "run")
+    result = invoke(scan_cli.command, ["standard", "--execution-plan"])
+    assert result.exit_code == 2
+    assert "--execution-plan requires --execution NAME" in result.stderr
+    assert not seen
+
+
 @pytest.mark.parametrize("plan", [False, True])
 def test_run_forwards_explicit_execution_selection(monkeypatch, tmp_path, plan):
     seen = _capture(monkeypatch, scan, "run")
