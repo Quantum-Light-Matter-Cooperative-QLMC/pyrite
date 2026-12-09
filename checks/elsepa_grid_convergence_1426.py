@@ -28,13 +28,13 @@ Validation: elsepa-elastic-sampling
 """
 
 import argparse
-import hashlib
 import json
 import time
 from pathlib import Path
 
 import numpy as np
 
+from pyrite._util.hashing import file_sha256
 from pyrite.validation._elsepa_interpolation import _moments, _normalized_row, _quantile
 from pyrite.xsgen.store import require
 
@@ -49,10 +49,6 @@ METRICS = ("sigma_el", "sigma_1", "sigma_2", "w1_over_mean_mu")
 GAUSS_X, GAUSS_W = np.polynomial.legendre.leggauss(8)
 
 
-def _sha256(path):
-    return hashlib.sha256(path.read_bytes()).hexdigest()
-
-
 def _refined_tables(evidence, plan):
     """Return ``{baseline_key: {level: (arrays, npz_sha256)}}`` from the archive."""
     out = {}
@@ -60,7 +56,7 @@ def _refined_tables(evidence, plan):
         matches = sorted(evidence.glob(f"*/*/*/tables/{request['key']}.npz"))
         if not matches:
             raise FileNotFoundError(f"refined table {request['key']} not in {evidence}")
-        digests = {_sha256(path) for path in matches}
+        digests = {file_sha256(path) for path in matches}
         if len(digests) != 1:
             raise ValueError(f"archived copies of {request['key']} differ")
         arrays = dict(np.load(matches[0]))
@@ -225,7 +221,7 @@ def analyze(evidence):
     result = {
         "schema": "pyrite.elsepa-grid-convergence.v1",
         "issue": 1426,
-        "plan_sha256": _sha256(PLAN),
+        "plan_sha256": file_sha256(PLAN),
         "reference_level": 3,
         "metrics": "relative to the fresh L3 law; w1 is Wasserstein-1 in mu over <mu>",
         "tables": {},

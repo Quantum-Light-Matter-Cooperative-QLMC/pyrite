@@ -711,3 +711,11 @@ line marker to `/fp64-spectrum-sum-v5`. Re-pinned the coherent dataset,
 case-content and parameter hashes with
 `pyrite-dev test-suite identity-pins --update-pins`. The reference output
 expectations and tolerances are unchanged.
+
+## Geometric ELSEPA quantile interpolation (#1426)
+
+`ELSEPA_SAMPLING_MODEL` is `geometric-quantile-v1`. The seeded cascade
+baseline was refreshed on CPU/NumPy fp64 (Python 3.13). Geometric interpolation
+changes the total path length and sampled flight midpoints in the cascade.
+The same generation supplies the ELSEPA pins in
+`tests/montecarlo/transport/test_cpu_element_selection.py`.

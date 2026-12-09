@@ -336,9 +336,10 @@ def test_grooved_per_electron_blocks_equal_one_fixed_n_call():
 def test_grooved_per_electron_batches_and_capacity_replays_are_invisible(monkeypatch):
     from pyrite.montecarlo.transport import PerElectronTransportConfig, grooved_batches
 
-    n, kw = 40, _grooved_kw()
+    # Seed 23 produces multiple vacuum legs in one history with geometric ELSEPA.
+    n, kw = 40, _grooved_kw() | {"seed": 23, "radiative_model": "uncoupled"}
     ref = simulate_trajectories(Ne=n, **kw)
-    assert np.bincount(ref["vacuum_elec_id"]).max() > 1  # one slot must overflow
+    assert np.bincount(ref["vacuum_elec_id"]).max(initial=0) > 1  # one slot must overflow
     monkeypatch.setattr(grooved_batches, "INITIAL_VACUUM_CAPACITY", 1)
     tiny = PerElectronTransportConfig(max_batch=3, seg_capacity=1, probe_electrons=0)
     got = simulate_trajectories(Ne=n, per_electron_config=tiny, **kw)

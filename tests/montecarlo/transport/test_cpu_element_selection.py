@@ -1,11 +1,10 @@
-"""CPU-core element selection is unchanged by the terminal-element shortcut (#1877).
+"""Seeded CPU-core element selection on a three-element layer.
 
 The cores stop the cumulative element scan at ``n_el - 1`` and fall back to the
-last element. Each element has its own screening parameter, so a different pick
-changes the scattered direction and the whole later history. These pins were
-captured from the cores before the shortcut and the factored SR rate on a
-three-element layer; only last-digit rounding may differ, never a segment count
-or a sum beyond ``RTOL``.
+last element. Each element has its own angular law, so a different pick changes
+the scattered direction and the later history. The SR pins predate the shortcut
+and factored SR rate (#1877). The ELSEPA pins use geometric energy interpolation
+(#1426). Segment counts are exact and sums are compared at ``RTOL``.
 """
 
 import numpy as np
@@ -49,25 +48,25 @@ PINS = {
         653185.3416231767,
     ),
     ("lockstep", "elsepa", False): (
-        13715,
-        422.2755288514926,
-        20396.672566552894,
-        249837.69535626943,
-        646683.878916552,
+        13911,
+        127.20538174619665,
+        20835.927602548378,
+        253065.67482355546,
+        658811.8409061274,
     ),
     ("per-electron", "elsepa", False): (
-        13325,
-        -55.22321648698704,
-        19751.58844953812,
-        242585.30722709704,
-        632206.2011436683,
+        13326,
+        57.624014478768515,
+        19765.61086836657,
+        242595.42070425957,
+        632291.3765009306,
     ),
 }
 
 
 @pytest.mark.slow  # Cold compilation of each CPU core variant exceeds five seconds.
 @pytest.mark.parametrize(("core", "model", "lut"), list(PINS))
-def test_three_element_selection_matches_pre_shortcut_cores(core, model, lut):
+def test_three_element_selection_matches_seeded_baseline(core, model, lut):
     out = simulate(
         E0_keV=30.0,
         Ne=24,
