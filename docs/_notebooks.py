@@ -1,10 +1,10 @@
 """Publish cached marimo tutorials as native MyST-NB documents.
 
-The explicit regeneration CLI is the *only* place where PyRITE simulations run.
-Sphinx validates committed captures and never invokes marimo or downloads tables.
-A tutorial whose script metadata declares ``[tool.pyrite] backend = "cuda"`` is
-captured on a CUDA device (the lab GPU through ``checks/tutorial_capture_cuda.sbatch``);
-because a GPU is not always available, its stale capture warns instead of failing.
+Only explicit regeneration executes simulations. Native session captures are
+preferred for migrated tutorials; legacy ipynb pages remain readable until
+individually promoted. Sphinx parses source and restores outputs without running
+notebook cells or downloading tables. Legacy CUDA captures retain their previous
+warning policy; native sessions fail closed on changed computational source.
 """
 
 from __future__ import annotations
@@ -128,6 +128,8 @@ def migrate_hashes():
     rejected = []
     for source in sorted(NOTEBOOKS.glob("*.py")):
         page = page_location(source)
+        if page.suffix == ".marimo":
+            continue
         notebook = nbformat.read(page, as_version=4)
         metadata = notebook.metadata.get("pyrite_docs", {})
         schema = metadata.get("schema")
@@ -253,25 +255,27 @@ def regenerate_command(sources):
 
 
 def page_location(source):
-    """Find the tutorial page: legacy wrapper or notebook, else the notebook with the same number.
-
-    Numbers (``14`` in ``14-axial-channeling.py``) identify tutorials, so retitling or
-    renaming a source still finds its existing page.
-    """
+    """Find a native descriptor or legacy page, preserving its existing docname."""
     candidates = [
         *NOTEBOOKS.glob(f"*/{source.stem}.md"),
         *NOTEBOOKS.glob(f"*/{source.stem}.ipynb"),
+        *NOTEBOOKS.glob(f"*/{source.stem}.marimo"),
     ]
     number = re.match(r"(\d+[a-z]?)-", source.stem)
     if not candidates and number:
-        candidates = list(NOTEBOOKS.glob(f"*/{number.group(1)}-*.ipynb"))
+        candidates = [
+            *NOTEBOOKS.glob(f"*/{number.group(1)}-*.ipynb"),
+            *NOTEBOOKS.glob(f"*/{number.group(1)}-*.marimo"),
+        ]
     if len(candidates) != 1:
         raise ValueError(f"{source.name}: expected exactly one tutorial page, got {candidates}")
     return candidates[0]
 
 
 def page_footer(page):
-    """Preserve authored cross-links while migrating the old iframe wrapper."""
+    """Preserve authored cross-links during publication-format migration."""
+    if page.suffix == ".marimo":
+        return json.loads(page.read_text())["footer"]
     if page.suffix == ".ipynb":
         return json.loads(page.read_text())["metadata"]["pyrite_docs"]["footer"]
     content = page.read_text()
@@ -401,6 +405,12 @@ def check_notebooks(app=None):
     for source in sources:
         validate_source(source)
         page = page_location(source)
+        if page.suffix == ".marimo":
+            text = page.read_text()
+            if session_source(json.loads(text)) != source:
+                raise ValueError(f"{page}: descriptor points to the wrong tutorial")
+            read_session_page(text)
+            continue
         if page.suffix != ".ipynb":
             raise ValueError(
                 f"{source.stem}: old iframe page has not been migrated; run "
@@ -454,8 +464,8 @@ def uses_optuna(source):
     return False
 
 
-def regenerate(names):
-    """Execute tutorials, atomically publishing each checked capture as it finishes."""
+def regenerate(names, *, native=False):
+    """Capture selected tutorials; promote explicitly or refresh an existing session."""
     import nbformat
 
     sources = []
@@ -491,9 +501,13 @@ def regenerate(names):
         directory = Path(temporary)
         for source in sources:
             page = page_location(source)
-            footer = page_footer(page)
             staged_source = directory / source.name
             shutil.copyfile(source, staged_source)
+            if native or page.suffix == ".marimo":
+                print(f"Capturing native session: {source.stem}", flush=True)
+                capture_session(source, page, staged_source, envs[source])
+                continue
+            footer = page_footer(page)
             exported = directory / f"{source.stem}.ipynb"
             print(f"Capturing tutorial: {source.stem}", flush=True)
             subprocess.run(
@@ -594,12 +608,16 @@ def refreshed_notebook(source, exported, captured):
 
 
 def refresh_page(name):
-    """Export presentation only, retaining proven unchanged captured outputs."""
+    """Refresh legacy prose; native pages already render the current source."""
     import nbformat
 
     source = NOTEBOOKS / f"{name}.py"
     validate_source(source)
     page = page_location(source)
+    if page.suffix == ".marimo":
+        read_session_page(page.read_text())
+        print(f"{source.stem}: native presentation is already refreshed at build time")
+        return
     captured = nbformat.read(page, as_version=4)
     with tempfile.TemporaryDirectory(prefix="pyrite-notebook-page-") as temporary:
         exported = Path(temporary) / page.name
@@ -628,9 +646,366 @@ def refresh_page(name):
         os.replace(stage, page)
 
 
+SESSION_SCHEMA = "pyrite.marimo-tutorial.v1"
+SESSION_FINGERPRINT = "python-ast-static-prose-v1"
+
+
+def session_path(source):
+    """The upstream marimo/Molab session cache location, not a PyRITE format."""
+    return source.parent / "__marimo__" / "session" / f"{source.name}.json"
+
+
+def session_computation_fingerprint(content):
+    """Ignore formatting and *standalone literal* Markdown, not dynamic output.
+
+    Do not mask mo.md() calls nested inside computations or assignments. Cell
+    order, dependencies, execution config and all executable code remain bound
+    to the capture. A release-pin-only change follows the existing RTD policy.
+    """
+    tree = ast.parse(content)
+    for node in tree.body:
+        if not isinstance(node, ast.FunctionDef):
+            continue
+        decorators = [d.func if isinstance(d, ast.Call) else d for d in node.decorator_list]
+        if not any(
+            isinstance(d, ast.Attribute)
+            and isinstance(d.value, ast.Name)
+            and d.value.id == "app"
+            and d.attr == "cell"
+            for d in decorators
+        ):
+            continue
+        for index, (decorator, target) in enumerate(
+            zip(node.decorator_list, decorators, strict=True)
+        ):
+            if (
+                isinstance(decorator, ast.Call)
+                and isinstance(target, ast.Attribute)
+                and isinstance(target.value, ast.Name)
+                and target.value.id == "app"
+                and target.attr == "cell"
+            ):
+                decorator.keywords = [kw for kw in decorator.keywords if kw.arg != "hide_code"]
+                if not decorator.args and not decorator.keywords:
+                    node.decorator_list[index] = target
+        # Canonical marimo cells end with a generated return statement.
+        statements = node.body
+        if (
+            statements
+            and isinstance(statements[-1], ast.Return)
+            and statements[-1].value is None
+        ):
+            statements = statements[:-1]
+        if len(statements) != 1 or not isinstance(statements[0], ast.Expr):
+            continue
+        call = statements[0].value
+        if (
+            isinstance(call, ast.Call)
+            and isinstance(call.func, ast.Attribute)
+            and isinstance(call.func.value, ast.Name)
+            and call.func.value.id == "mo"
+            and call.func.attr == "md"
+            and len(call.args) == 1
+            and not call.keywords
+            and isinstance(call.args[0], ast.Constant)
+            and isinstance(call.args[0].value, str)
+        ):
+            call.args[0] = ast.Constant(value="<static Markdown>")
+    payload = json.dumps(
+        [ast.dump(tree, include_attributes=False), unpinned_metadata(content)],
+        sort_keys=True,
+    )
+    return hashlib.sha256(payload.encode()).hexdigest()
+
+
+def session_source(descriptor):
+    name = descriptor.get("source")
+    if not isinstance(name, str) or Path(name).name != name or not name.endswith(".py"):
+        raise ValueError("invalid tutorial descriptor source")
+    source = NOTEBOOKS / name
+    if not source.is_file():
+        raise ValueError(f"missing tutorial source: {name}")
+    return source
+
+
+def restore_session_notebook(source, descriptor, snapshot, *, exact=False):
+    """Bridge marimo's upstream session schema to an *in-memory* MyST-NB node.
+
+    The only dependency on private marimo APIs is confined here. Static loading
+    parses source, never imports or executes the tutorial module. Keep this
+    adapter covered by an actual export/replay test when upgrading marimo.
+    """
+    import nbformat
+    from marimo._convert.ipynb.from_ir import convert_from_ir_to_ipynb
+    from marimo._session.notebook import load_notebook
+    from marimo._session.state.serialize import deserialize_session
+    from marimo._utils.code import hash_code
+
+    if snapshot.get("version") != "1":
+        raise ValueError(f"{source.name}: unsupported marimo session schema")
+    if snapshot.get("metadata", {}).get("marimo_version") != descriptor["marimo_version"]:
+        raise ValueError(f"{source.name}: session marimo version mismatch")
+    app = load_notebook(str(source)).app
+    current = list(app.cell_manager.cell_data())
+    saved = snapshot["cells"]
+    if len(current) != len(saved) or len({cell["id"] for cell in saved}) != len(saved):
+        raise ValueError(f"{source.name}: session cell count or identity mismatch")
+    # deserialize_session matches by hash rather than ID. Rebind only a proven
+    # equivalent source (descriptor fingerprint + raw session digest checked by
+    # caller). Never alter the upstream on-disk snapshot, including its hashes.
+    mapping = {}
+    rebound = []
+    for cell, cached in zip(current, saved, strict=True):
+        code_hash = hash_code(cell.code) if cell.code else None
+        old_hash = cached["code_hash"]
+        outputs = cached["outputs"]
+        console = cached["console"]
+        if any(output.get("type") == "error" for output in outputs):
+            raise ValueError(f"{source.name}: captured execution error in {cached['id']}")
+        if len(outputs) > 1 or any(output.get("type") != "data" for output in outputs):
+            raise ValueError(f"{source.name}: unsupported session output in {cached['id']}")
+        if (exact and code_hash != old_hash) or bool(code_hash) != bool(old_hash):
+            raise ValueError(f"{source.name}: session code hash mismatch in {cached['id']}")
+        if code_hash is None:
+            if outputs or console:
+                raise ValueError(f"{source.name}: output without an executed cell hash")
+            continue
+        if code_hash in mapping:
+            raise ValueError(f"{source.name}: ambiguous duplicate cell code hash")
+        mapping[code_hash] = cell.cell_id
+        rebound.append(dict(cached, code_hash=code_hash))
+    session_view = deserialize_session(dict(snapshot, cells=rebound), mapping)
+    notebook = nbformat.reads(
+        convert_from_ir_to_ipynb(app, sort_mode="top-down", session_view=session_view),
+        as_version=4,
+    )
+    notebook = captured_notebook(source, notebook, descriptor["footer"])
+    # captured_notebook adds presentation metadata; don't claim that rendering
+    # a prose edit or a new release actually executed that source/version.
+    notebook.metadata["pyrite_docs"] = descriptor
+    note = (
+        f"**Captured results:** PyRITE {descriptor['pyrite_version']} · "
+        f"{descriptor['backend'].upper()} · marimo {descriptor['marimo_version']} · "
+        f"source `{descriptor['source_sha256'][:12]}`. "
+        "Open in Molab or run locally to recompute."
+    )
+    if descriptor["source_sha256"] != digest(source):
+        note += (
+            " Source presentation or release pin changed; results are from the recorded capture."
+        )
+    for cell in notebook.cells:
+        if cell.cell_type == "markdown" and MOLAB + source.name in cell.source:
+            marker = f"]({MOLAB}{source.name})"
+            cell.source = cell.source.replace(marker, marker + "\n\n" + note, 1)
+            break
+    # The normal badge points to main locally; immutable RTD builds can launch
+    # the exact corresponding checkout, not main's potentially newer source.
+    revision = os.environ.get("READTHEDOCS_GIT_COMMIT_HASH", "")
+    if re.fullmatch(r"[0-9a-fA-F]{40}", revision):
+        for cell in notebook.cells:
+            if cell.cell_type == "markdown":
+                cell.source = cell.source.replace(MOLAB, MOLAB.replace("/main/", f"/{revision}/"))
+    nbformat.validate(notebook)
+    return notebook
+
+
+def read_session_page(text):
+    """MyST-NB custom reader: parse current source + native snapshot, offline."""
+    descriptor = json.loads(text)
+    if (
+        descriptor.get("schema") != SESSION_SCHEMA
+        or descriptor.get("fingerprint") != SESSION_FINGERPRINT
+    ):
+        raise ValueError("unsupported PyRITE tutorial descriptor schema")
+    source = session_source(descriptor)
+    if (
+        descriptor["backend"] != capture_backend(source)
+        or descriptor["computation_sha256"] != session_computation_fingerprint(source.read_text())
+    ):
+        raise ValueError(
+            f"stale native tutorial capture: {source.stem}; run " + regenerate_command([source])
+        )
+    raw = session_path(source).read_bytes()
+    if hashlib.sha256(raw).hexdigest() != descriptor["session_sha256"]:
+        raise ValueError(f"{source.name}: native session digest mismatch; recapture explicitly")
+    notebook = restore_session_notebook(
+        source, descriptor, json.loads(raw), exact=descriptor["source_sha256"] == digest(source)
+    )
+    page = page_location(source)
+    for cell in notebook.cells:
+        if cell.cell_type == "markdown":
+            cell.source = rewrite_tutorial_links(cell.source, page)
+    return notebook
+
+
+def resolve_tutorial_page(path):
+    """During migration, a legacy source link may target a native descriptor."""
+    if path.suffix == ".ipynb" and not path.is_file():
+        native = path.with_suffix(".marimo")
+        if native.is_file() and native.resolve().is_relative_to(NOTEBOOKS.resolve()):
+            return native
+    return path
+
+
+def read_published_page(path):
+    """Read either publication format for scientific and navigation checks."""
+    import nbformat
+
+    path = resolve_tutorial_page(path)
+    if path.suffix == ".marimo":
+        return read_session_page(path.read_text())
+    return nbformat.read(path, as_version=4)
+
+
+def rewrite_tutorial_links(text, page):
+    """Keep old relative .ipynb links valid without modifying legacy captures.
+
+    Only links to an existing promoted tutorial are rewritten. External URLs,
+    unrelated Jupyter downloads and non-tutorial links remain untouched.
+    """
+
+    def replace(match):
+        target = match.group(1)
+        if ":" in target or target.startswith("/"):
+            return match.group(0)
+        path = page.parent / target
+        if resolve_tutorial_page(path) != path:
+            return f"]({target.removesuffix('.ipynb')}.marimo{match.group(2) or ''})"
+        return match.group(0)
+
+    return re.sub(r"\]\(([^\s)#]+\.ipynb)(#[^\s)]+)?\)", replace, text)
+
+
+def session_source_read(app, docname, text):
+    page = Path(app.env.doc2path(docname))
+    if page.suffix == ".marimo":
+        source = session_source(json.loads(text[0]))
+        app.env.note_dependency(str(source))
+        app.env.note_dependency(str(session_path(source)))
+        # The custom reader handles links in the canonical source and footer.
+    elif page.suffix == ".md":
+        text[0] = rewrite_tutorial_links(text[0], page)
+    elif page.suffix == ".ipynb":
+        # Rewrite only Markdown source, not captured code or scientific outputs.
+        notebook = json.loads(text[0])
+        changed = False
+        for cell in notebook["cells"]:
+            if cell["cell_type"] != "markdown":
+                continue
+            original = "".join(cell["source"])
+            rewritten = rewrite_tutorial_links(original, page)
+            if rewritten != original:
+                cell["source"] = rewritten
+                changed = True
+        if changed:
+            text[0] = json.dumps(notebook)
+
+
+def session_outdated(app, env, added, changed, removed):
+    """Reparse incoming links after a page is promoted or rolled back."""
+    promoted = tuple(sorted(str(p.relative_to(DOCS)) for p in NOTEBOOKS.glob("*/*.marimo")))
+    previous = getattr(env, "pyrite_session_pages", ())
+    env.pyrite_session_pages = promoted
+    return sorted(env.found_docs - removed) if previous != promoted else []
+
+
+def figure_output_count(notebook):
+    return sum(
+        output_contains_figure({"cells": [{"outputs": [output]}]})
+        for cell in notebook["cells"]
+        for output in cell.get("outputs", [])
+    )
+
+
+def atomic_write_bytes(path, content):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.NamedTemporaryFile(
+        dir=path.parent, prefix=f".{path.name}.", delete=False
+    ) as file:
+        temporary = Path(file.name)
+    try:
+        temporary.write_bytes(content)
+        os.replace(temporary, path)
+    finally:
+        temporary.unlink(missing_ok=True)
+
+
+def publish_session_files(page, source, descriptor, raw):
+    """Promote only validated captures; roll back a failed multi-file update."""
+    destination = page.with_suffix(".marimo")
+    session = session_path(source)
+    paths = (session, destination, page)
+    previous = {path: path.read_bytes() if path.exists() else None for path in paths}
+    try:
+        atomic_write_bytes(session, raw)
+        atomic_write_bytes(destination, (json.dumps(descriptor, indent=2) + "\n").encode())
+        if page != destination:
+            page.unlink()
+    except BaseException:
+        for path, content in previous.items():
+            if content is None:
+                path.unlink(missing_ok=True)
+            else:
+                atomic_write_bytes(path, content)
+        raise
+    return destination
+
+
+def capture_session(source, page, staged_source, env):
+    """Execute once with upstream marimo; validate before touching tracked files."""
+    footer = page_footer(page)
+    source_sha = digest(source)
+    if digest(staged_source) != source_sha:
+        raise ValueError(f"{source.name}: staged source changed during capture setup")
+    subprocess.run(
+        [
+            sys.executable,
+            "-m",
+            "marimo",
+            "export",
+            "session",
+            str(staged_source),
+            "--no-sandbox",
+            "--force-overwrite",
+        ],
+        check=True,
+        env=env,
+        cwd=DOCS.parent,
+    )
+    if digest(source) != source_sha or digest(staged_source) != source_sha:
+        raise ValueError(f"{source.name}: source changed during execution; retry")
+    raw = session_path(staged_source).read_bytes()
+    snapshot = json.loads(raw)
+    descriptor = {
+        "schema": SESSION_SCHEMA,
+        "source": source.name,
+        "footer": footer,
+        "fingerprint": SESSION_FINGERPRINT,
+        "source_sha256": source_sha,
+        "computation_sha256": session_computation_fingerprint(source.read_text()),
+        "session_sha256": hashlib.sha256(raw).hexdigest(),
+        "pyrite_version": project_version(),
+        "backend": capture_backend(source),
+        "marimo_version": snapshot["metadata"]["marimo_version"],
+    }
+    notebook = restore_session_notebook(source, descriptor, snapshot, exact=True)
+    if page.suffix == ".ipynb":
+        old_count = figure_output_count(json.loads(page.read_text()))
+        if figure_output_count(notebook) < old_count:
+            raise ValueError(
+                f"{source.name}: session replay lost captured figure outputs; "
+                "retain the legacy page and investigate"
+            )
+    destination = publish_session_files(page, source, descriptor, raw)
+    print(destination, flush=True)
+    return destination
+
+
 def setup(app):
     app.connect("builder-inited", check_notebooks)
-    return {"parallel_read_safe": True, "parallel_write_safe": True}
+    app.connect("source-read", session_source_read)
+    app.connect("env-get-outdated", session_outdated)
+    return {"version": "2", "parallel_read_safe": True, "parallel_write_safe": True}
 
 
 if __name__ == "__main__":
@@ -638,6 +1013,10 @@ if __name__ == "__main__":
     group = parser.add_mutually_exclusive_group(required=True)
     group.add_argument("--regenerate", metavar="NAME")
     group.add_argument("--regenerate-all", action="store_true")
+    group.add_argument("--capture-session", metavar="NAME", help="Promote one tutorial to marimo")
+    group.add_argument(
+        "--capture-sessions", action="store_true", help="Promote all available tutorials"
+    )
     group.add_argument("--check", action="store_true")
     group.add_argument("--migrate-hashes", action="store_true")
     group.add_argument("--refresh-page", metavar="NAME")
@@ -648,7 +1027,7 @@ if __name__ == "__main__":
         sys.exit(0 if migrate_hashes() else 1)
     elif args.check:
         check_notebooks()
-    elif args.regenerate_all:
+    elif args.regenerate_all or args.capture_sessions:
         names = [source.stem for source in sorted(NOTEBOOKS.glob("*.py"))]
         cuda_names = [name for name in names if capture_backend(NOTEBOOKS / f"{name}.py") == "cuda"]
         if cuda_names and not has_cuda(dict(os.environ, PYRITE_MC_BACKEND="cuda")):
@@ -659,6 +1038,6 @@ if __name__ == "__main__":
                 file=sys.stderr,
             )
             names = [name for name in names if name not in cuda_names]
-        regenerate(names)
+        regenerate(names, native=args.capture_sessions)
     else:
-        regenerate([args.regenerate])
+        regenerate([args.capture_session or args.regenerate], native=bool(args.capture_session))

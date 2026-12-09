@@ -125,8 +125,9 @@ myst_enable_extensions = [
 
 myst_heading_anchors = 3
 myst_ref_domains = ["std"]
-# Notebooks include captured outputs; RTD must never run Monte Carlo.
+# Both legacy captures and native sessions contain outputs; never execute here.
 nb_execution_mode = "off"
+nb_custom_formats = {".marimo": "_notebooks.read_session_page"}
 
 # Static tutorials render small committed outputs; never run transport in Sphinx.
 plot_formats = [("png", 150), "svg"]

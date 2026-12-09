@@ -237,6 +237,12 @@ tempCodeRunnerFile.py
 marimo/_static/
 marimo/_lsp/
 __marimo__/
+# Only the documentation's explicitly published upstream session snapshots.
+!/docs/notebooks/__marimo__/
+/docs/notebooks/__marimo__/*
+!/docs/notebooks/__marimo__/session/
+/docs/notebooks/__marimo__/session/*
+!/docs/notebooks/__marimo__/session/*.py.json
 
 # Streamlit
 .streamlit/secrets.toml
@@ -290,6 +296,6 @@ scripts/user_scripts/set_qlmc_ace_remote.sh
 !src/pyrite/_assets/branding/*.png
 !src/pyrite/_assets/branding/head.html
 
-# Tutorial HTML, sessions and other generated outputs are disposable.
+# Tutorial HTML and other generated outputs are disposable; see native sessions above.
 /docs/_static/notebooks/
 /docs/notebooks/outputs/

@@ -531,6 +531,60 @@ retain useful API and validation pages in search.
 
 ## Interactive notebook builds
 
+### Preferred native Marimo sessions (incremental migration)
+
+The canonical `.py` remains the only authored scientific notebook. New captures
+use `marimo export session` and the upstream Molab-compatible
+`docs/notebooks/__marimo__/session/<name>.py.json`. A small `.marimo` descriptor
+in the existing curriculum directory replaces the generated `.ipynb` page and
+contains its source name, authored navigation footer and capture provenance.
+MyST-NB reads the source and session into a temporary in-memory notebook; the
+Sphinx build does not execute cells, download physics tables, write a Jupyter
+file or start a server. The same `.html` document name is preserved.
+
+Start with the analytic tutorial, then verify the HTML before wider promotion:
+
+```bash
+pixi run python docs/_notebooks.py --capture-session 03-pxr-line-energies
+pixi run python docs/_notebooks.py --check
+pixi run sphinx-build -E -j auto -b html -W --keep-going docs docs/_build/html
+```
+
+Commit the descriptor, native session, and deletion of the old `.ipynb` together
+with any changed source. Review the plots, prose, Molab preview, links and Git
+diff. Do not commit editor-written session caches without explicit validation.
+Repeat for a CPU transport example, an expensive CPU example and a CUDA example
+using `checks/tutorial_capture_cuda.sbatch`. After these pass, use
+`--capture-sessions` to promote the remaining available tutorials. A host without
+CUDA keeps the existing CUDA captures; missing optional optimization dependencies
+retain the existing captures as well. `--regenerate` and `--regenerate-all`
+continue to work for both formats, selecting the format already published.
+
+For migrated tutorials, a standalone literal `mo.md` prose edit, formatting, or
+an existing `hide_code` option change can render without a recapture. Changes to
+executable cells, cell order, dynamic Markdown, or dependencies invalidate the
+computational fingerprint. PyRITE-only release pins follow the existing RTD
+policy; the actual captured version and source digest remain visible. Molab's
+own session freshness rules can be stricter and may require a new native capture.
+Never edit the upstream session hashes to make Molab accept stale results.
+
+Native captures fail closed on changed computations (including CUDA tutorials
+and old `freshness = false` exceptions); arrange a hardware run before merging
+such changes. Captures are staged and checked before replacement, including a
+figure-count regression guard against lost session outputs. Relative links to
+old `.ipynb` tutorial paths are redirected to promoted `.marimo` pages at render
+time, without rewriting legacy snapshots. Keep the published URL stable.
+
+The adapter uses marimo 0.26's static notebook loader, session deserializer and
+existing output converter. Run the real export/replay regression tests when
+upgrading marimo. A native session is a display capture, not a simulation
+checkpoint or dependency lock. Large scientific checkpoints remain outside Git.
+If replay cannot preserve a tutorial's outputs, keep the legacy page and file an
+adapter issue rather than producing a lossy capture. To roll back a promotion,
+restore the old `.ipynb` and remove its new descriptor/session together in Git.
+
+### Legacy Jupyter snapshots (unpromoted tutorials only)
+
 Canonical tutorials live in `docs/notebooks/*.py`, independently of
 `pyrite.apps`. Their `.ipynb` documentation pages are **generated snapshots**
 from the same source used by local marimo and Molab. Marimo Markdown cells become

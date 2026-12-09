@@ -118,7 +118,8 @@ def _(mo):
     mo.md(r"""
     ## Follow the electrons
 
-    `simulate_trajectories()` returns NumPy arrays, **one entry per material
+    `simulate_trajectories()` returns a `Trajectories` object whose
+    `.segments` mapping contains NumPy arrays, **one entry per material
     segment**, not one entry per electron. Instead, each entry has an `electron_id`
     field which tags the electron it is associated with. The entry `r_mid` is
     the midpoint in **Å**, `v_hat` the direction unit vector, and `L_ang` the
@@ -136,7 +137,7 @@ def _(mo):
 
 @app.cell(hide_code=True)
 def _(histories, np, transport_result):
-    rows = transport_result
+    rows = transport_result.segments
     midpoint = np.asarray(rows["r_mid"])
     direction = np.asarray(rows["v_hat"])
     length = np.asarray(rows["L_ang"])
@@ -284,12 +285,12 @@ def _(
     )
 
     fates = {
-        "Backscatter": int(transport_result["n_backscattered"]),
-        "Transmission": int(transport_result["n_transmitted"]),
-        "Side exit": int(transport_result["n_side_exited"]),
-        "Cutoff stop": int(transport_result["n_cutoff_stopped"]),
+        "Backscatter": int(transport_result.segments["n_backscattered"]),
+        "Transmission": int(transport_result.segments["n_transmitted"]),
+        "Side exit": int(transport_result.segments["n_side_exited"]),
+        "Cutoff stop": int(transport_result.segments["n_cutoff_stopped"]),
     }
-    assert sum(fates.values()) + int(transport_result.get("n_missed", 0)) == histories
+    assert sum(fates.values()) + int(transport_result.segments.get("n_missed", 0)) == histories
     assert np.count_nonzero(event_codes[last_rows] == 4) == fates["Backscatter"]
     assert np.count_nonzero(event_codes[last_rows] == 5) == fates["Transmission"]
     escaped_top_keV = energy_end_keV[last_rows[event_codes[last_rows] == 4]]

@@ -253,9 +253,10 @@ def test_regenerate_only_missing_optuna_runs_no_subprocesses(tmp_path, monkeypat
 
 
 def test_docs_links_target_exported_notebooks_not_deleted_md_wrappers():
-    """Avoid Sphinx warnings for .md links after MyST-NB takes over the pages."""
+    """Keep links valid while both publication formats are supported."""
     import re
 
+    module = _notebook_extension()
     docs = Path(__file__).parents[2] / "docs"
     notebook_names = {source.stem for source in (docs / "notebooks").glob("*.py")}
     assert notebook_names
@@ -270,16 +271,17 @@ def test_docs_links_target_exported_notebooks_not_deleted_md_wrappers():
                     f"{source.relative_to(docs)} links to deleted notebook wrapper "
                     f"{target}; use .ipynb instead"
                 )
-            if basename.endswith(".ipynb") and basename[:-6] in notebook_names:
-                assert (source.parent / path).is_file(), (
+            if basename.endswith((".ipynb", ".marimo")) and Path(basename).stem in notebook_names:
+                assert module.resolve_tutorial_page(source.parent / path).is_file(), (
                     f"{source.relative_to(docs)}: missing notebook target {target}"
                 )
 
 
 def test_published_tutorial_outputs_have_no_json_dump_widgets():
     notebooks = Path(__file__).parents[2] / "docs/notebooks"
-    for path in notebooks.glob("*/*.ipynb"):
-        captured = nbformat.read(path, as_version=4)
+    module = _notebook_extension()
+    for path in [*notebooks.glob("*/*.ipynb"), *notebooks.glob("*/*.marimo")]:
+        captured = module.read_published_page(path)
         for cell in captured.cells:
             for output in cell.get("outputs", []):
                 html = output.get("data", {}).get("text/html", "")

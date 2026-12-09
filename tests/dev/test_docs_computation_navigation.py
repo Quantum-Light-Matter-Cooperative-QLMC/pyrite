@@ -16,10 +16,10 @@ def _toc_targets(page: Path) -> set[Path]:
             match = re.fullmatch(r"[^<>]+<([^<>]+)>", entry)
             entry = match.group(1) if match else entry
             base = page.parent / entry
-            notebook = base.with_name(f"{base.name}.ipynb")
-            targets.add(
-                (notebook if notebook.is_file() else base.with_name(f"{base.name}.md")).resolve()
-            )
+            candidates = [
+                base.with_name(f"{base.name}{suffix}") for suffix in (".marimo", ".ipynb", ".md")
+            ]
+            targets.add(next((p for p in candidates if p.is_file()), candidates[-1]).resolve())
     return targets
 
 
@@ -30,7 +30,7 @@ def _published_pages() -> list[Path]:
     return [
         page
         for page in sorted(DOCS.rglob("*"))
-        if page.suffix in {".md", ".ipynb"}
+        if page.suffix in {".md", ".ipynb", ".marimo"}
         and page != pypi_description
         and not skipped & set(page.relative_to(DOCS).parts)
     ]

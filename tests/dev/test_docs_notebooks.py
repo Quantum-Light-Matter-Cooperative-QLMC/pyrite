@@ -136,9 +136,9 @@ def test_notebook_links_source_and_navigation_agree(notebooks):
     for source in sorted(notebooks.NOTEBOOKS.glob("*.py")):
         name = source.stem
         page = notebooks.page_location(source)
-        assert page.suffix == ".ipynb", name
+        assert page.suffix in {".ipynb", ".marimo"}, name
         assert name in (page.parent / "index.md").read_text()
-        notebook = __import__("json").loads(page.read_text())
+        notebook = notebooks.read_published_page(page)
         assert notebooks.MOLAB + source.name in str(notebook["cells"])
         assert "iframe" not in str(notebook["cells"])
 

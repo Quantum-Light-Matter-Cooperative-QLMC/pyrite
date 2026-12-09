@@ -1,0 +1,12 @@
+{
+  "schema": "pyrite.marimo-tutorial.v1",
+  "source": "12-transverse-quantum-states.py",
+  "footer": "Next: [Planar channeling and radiation](13-planar-channeling-radiation.ipynb).\nThe [quantum API](../../reference/python-api/quantum.md) separates runtime states\nfrom portable specifications and experimental solvers.\nSee [quantum source contracts](../../reference/quantum-api.md) for dimensions,\nnormalization and production admission, and the\n[quantum ensemble evidence](../../validation/channeling/cr-quantum-ensemble-metrics.md)\nfor mixture and overlap checks.",
+  "fingerprint": "python-ast-static-prose-v1",
+  "source_sha256": "a6e1fb0064d2f21498938107bdc3309d242f62b0eb11f7847d16a3d1d5ef6258",
+  "computation_sha256": "e6804179a4023f7c1ce68cfb89afaedde126e4ae196733c9b5796842ef9e5887",
+  "session_sha256": "69f4c536c48244f9d6a9f7470f7f664f5a3fe3e81fda66048a1abfe4f161bc0e",
+  "pyrite_version": "0.40.0",
+  "backend": "cpu",
+  "marimo_version": "0.26.0"
+}

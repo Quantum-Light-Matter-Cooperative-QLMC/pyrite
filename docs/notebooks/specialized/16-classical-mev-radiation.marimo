@@ -1,0 +1,12 @@
+{
+  "schema": "pyrite.marimo-tutorial.v1",
+  "source": "16-classical-mev-radiation.py",
+  "footer": "- [Beam-energy validity tiers](../../physics/capabilities.md#beam-energy-validity)\n- [Bremsstrahlung](../../physics/radiation-physics/bremsstrahlung.md)\n- [Transition radiation](../../physics/radiation-physics/transition-radiation.md)\n- [MeV transport evidence](../../validation/beam-transport/mev-full-track-transport.md)",
+  "fingerprint": "python-ast-static-prose-v1",
+  "source_sha256": "c374fce94f16d0904833458d46073c08a06e21e6fe1dca0fb75e5d8999c25b5d",
+  "computation_sha256": "81e362cb852107b4bf6cbf142a5e26d996ae14b1d41044ab6edb4772871456c0",
+  "session_sha256": "74bdefa418e2d6ef329be0e3ef08883b9d583abb3e00ce4ec899f082e71f5292",
+  "pyrite_version": "0.40.0",
+  "backend": "cpu",
+  "marimo_version": "0.26.0"
+}

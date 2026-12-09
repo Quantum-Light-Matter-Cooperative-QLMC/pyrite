@@ -1,22 +1,21 @@
 """Directional-source tutorial contracts and checked captured output (#758)."""
 
 import ast
-import json
 from pathlib import Path
 
 DOCS = Path(__file__).parents[2] / "docs"
 NAME = "05-angular-radiation-distributions"
 
 
-def page_contract(path):
-    """Return the native page's Markdown and whether it carries a captured figure."""
-    cells = json.loads(path.read_text())["cells"]
+def page_contract(path, tutorial_page):
+    """Return published Markdown and whether the page carries a captured figure."""
+    cells = tutorial_page(path)["cells"]
     markdown = "".join("".join(cell["source"]) for cell in cells if cell["cell_type"] == "markdown")
     outputs = [output.get("data", {}) for cell in cells for output in cell.get("outputs", [])]
     return markdown, any("image/png" in data or "image/svg+xml" in data for data in outputs)
 
 
-def test_directional_tutorial_uses_public_api_and_fetches_tables_first():
+def test_directional_tutorial_uses_public_api_and_fetches_tables_first(tutorial_page):
     path = DOCS / "notebooks" / f"{NAME}.py"
     text = path.read_text()
     tree = ast.parse(text)
@@ -27,7 +26,7 @@ def test_directional_tutorial_uses_public_api_and_fetches_tables_first():
     fetch = text.index("pyrite.fetch_tables()")
     assert fetch < text.index("source = directional_source(")
     assert "molab-shield.svg" not in text
-    page, figure = page_contract(DOCS / "notebooks" / "designing" / f"{NAME}.ipynb")
+    page, figure = page_contract(DOCS / "notebooks" / "designing" / f"{NAME}.ipynb", tutorial_page)
     group = (DOCS / "notebooks" / "designing" / "index.md").read_text()
     assert NAME in group
     assert f"<../{NAME}.py>" in page

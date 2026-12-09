@@ -21,15 +21,17 @@ packaged marimo applications (which use `notebook-workflow`).
   that exact source; keep badges out of the Marimo source. State units, seeds,
   backend and scientific assumptions visibly; distinguish Monte Carlo sample counts
   from physical populations and flux from acquired detector counts. Do not add
-  hidden provenance cells or separate JSON manifests to tutorials.
+  hidden provenance cells or extra manifests beyond the `.marimo` page descriptor.
 - Mark quantum/channeling and other experimental science with API admission
   boundaries and physical validation limitations, without implying sign-off.
-- Keep Marimo sources output-free. Explicitly regenerate affected native
-  MyST-NB `.ipynb` snapshots with `docs/_notebooks.py --regenerate <name>`
-  and commit them with their sources. Sphinx checks freshness and renders
-  committed outputs without executing tutorials. Use a suitably provisioned
-  worker for expensive regeneration; never lower scientific settings to fit
-  a build host. Do not restore HTML/session exports or separate manifests.
+- Keep Marimo sources output-free. Promote an existing tutorial with
+  `docs/_notebooks.py --capture-session <name>` and commit its canonical source,
+  native `__marimo__/session/<name>.py.json`, and `.marimo` page descriptor;
+  remove the superseded `.ipynb` in the same commit. Later `--regenerate <name>`
+  refreshes the native capture. Sphinx never executes tutorials; static prose
+  changes need no recapture. Unpromoted tutorials keep their old snapshots.
+  Use a suitably provisioned worker; never lower scientific settings to fit
+  a build host. Do not commit duplicate HTML or Jupyter exports.
 - Cross-link related how-to, API, Physics and Validation pages instead of
   turning the notebook into a manual.
 

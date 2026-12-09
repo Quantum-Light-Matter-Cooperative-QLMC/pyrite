@@ -1,0 +1,12 @@
+{
+  "schema": "pyrite.marimo-tutorial.v1",
+  "source": "17-classical-coherent-phase-tracking.py",
+  "footer": "See [Transition radiation](10-transition-radiation.ipynb)\nand [Coherent-emission physics](../../physics/radiation-physics/coherent-emission.md).",
+  "fingerprint": "python-ast-static-prose-v1",
+  "source_sha256": "1274cdfdaddd86b0b6086bc9775d93671b2c06d04793662753cf84761d2f2ff8",
+  "computation_sha256": "9199e68c9652c7b6a0ba709e5ec9aef97fdfe65218cddda3a1bcc9e065ba1579",
+  "session_sha256": "a4019b5acbfa1dc89ce451c57efe0823abb5dc5ca9f4ef68a64d18135c0a8e94",
+  "pyrite_version": "0.40.0",
+  "backend": "cpu",
+  "marimo_version": "0.26.0"
+}

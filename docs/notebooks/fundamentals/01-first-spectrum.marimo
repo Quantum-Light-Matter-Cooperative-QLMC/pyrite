@@ -1,0 +1,12 @@
+{
+  "schema": "pyrite.marimo-tutorial.v1",
+  "source": "01-first-spectrum.py",
+  "footer": "Next: [Understanding simulation results](02-understanding-results.ipynb).\nFor installation and table acquisition, use [Getting started](../../guides/getting-started.md).\nConsult the [scene API](../../reference/python-api/core.md) for object contracts,\n[spectral observables](../../physics/radiation-physics/spectral-observables.md)\nfor normalization, and [validation status](../../validation/status-summary.md)\nfor the evidence behind the selected models.",
+  "fingerprint": "python-ast-static-prose-v1",
+  "source_sha256": "78cc81ecb59844aa2913b972fe7d4c59b4bd49be8d9fb24809944b3705781ac7",
+  "computation_sha256": "93a39594ec6f026be6d98c44eb0842f99cda7beafbf11071d30d46d48c6e1139",
+  "session_sha256": "34b91bd62afc907e47e4a4d2890394be311be752d304268aea4d583a550cc45d",
+  "pyrite_version": "0.40.0",
+  "backend": "cpu",
+  "marimo_version": "0.26.0"
+}
