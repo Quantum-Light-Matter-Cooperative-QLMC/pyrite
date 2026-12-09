@@ -12,7 +12,13 @@ from .._util.hashing import canonical_json_digest
 from ..montecarlo.runner.adaptive_report import work_attribution
 from ._convergence_resources import _integer, _positive
 from ._reliable_replicates import SCHEMA as REALIZATION_SCHEMA
-from ._reliable_replicates import admit_realization_campaigns, realization_look, realization_scores
+from ._reliable_replicates import (
+    admit_realization_campaigns,
+    matched_output_scores,
+    matched_sample_policy,
+    realization_look,
+    realization_scores,
+)
 from ._spectral_primary import _open, _sealed, admit_populations, population_statistics
 from ._spectral_resources import _timing_boundary
 
@@ -254,9 +260,12 @@ def freeze_reliable_precision(
     populations = list(campaigns.values())
     if any(p.get("schema") == REALIZATION_SCHEMA for p in populations):
         admit_realization_campaigns(populations, observables, looks)
+        matched_sample_policy(request, observables)
         if populations[0].get("proxy_draws") is not None and not request.get("control_variate"):
             raise ValueError("freeze the control-variate coefficient and training evidence")
     else:
+        if "matched_sample_policy" in request:
+            raise ValueError("matched output readbacks require complete realizations")
         admit_populations(*populations, engine=request.get("engine"))
     return _sealed(
         deepcopy(
@@ -291,6 +300,8 @@ def _validate_looks(observables, looks):
 
 def _validate_targets(observables):
     for row in observables.values():
+        if row.get("estimator_domain", "full") not in {"full", "pruned"}:
+            raise ValueError("observable estimator domain must be full or pruned")
         _positive(row["absolute_target"], "absolute target")
         _positive(row.get("relative_target", 0), "relative target", zero=True)
         _positive(row["variance_target"], "variance target")
@@ -332,6 +343,8 @@ def _look_observable(contract, name, target, row):
         "independent_unit": target["independent_unit"],
         "request_sha256": canonical_json_digest(contract["request"]),
     }
+    if "estimator_domain" in target:
+        identity["estimator_domain"] = target["estimator_domain"]
     if (
         any(interval.get(key) != value for key, value in identity.items())
         or row["variance_estimator"] != target["variance_estimator"]
@@ -355,15 +368,16 @@ def _look_observable(contract, name, target, row):
     )
 
 
-def _reference_coverage(target, statistic, requirement):
+def _reference_coverage(target, statistic, requirement, *, paired_output=False):
     reference = target.get("reference")
-    center = statistic.get("interval_center")
+    certificate = requirement["numerical"]["certificate"]
+    center = certificate["output_center"] if paired_output else statistic.get("interval_center")
     if reference is None or center is None:
         return None
     if not math.isfinite(center):
         raise ValueError("invalid estimator interval center")
     low, high = reference["interval"]
-    radius = requirement["uncertainty"] + requirement["numerical"]["certificate"]["bound"]
+    radius = requirement["uncertainty"] + certificate["bound"]
     if center - radius <= low and high <= center + radius:
         return True
     if center + radius < low or center - radius > high:
@@ -399,7 +413,12 @@ def _evaluate_look(contract, index, look):
         statistics=look["statistics"],
         numerical={name: row["numerical"] for name, row in requirements.items()},
         reference_coverage={
-            name: _reference_coverage(target, look["statistics"][name], requirements[name])
+            name: _reference_coverage(
+                target,
+                look["statistics"][name],
+                requirements[name],
+                paired_output="matched_sample_policy" in contract["request"],
+            )
             for name, target in targets.items()
         }
         if passed
@@ -486,6 +505,10 @@ def _admit_written_output(contract, output, observed, first):
         or elapsed > contract["budget_s"]
     ):
         raise ValueError("success requires usable output from the first passing look within budget")
+    if "matched_sample_policy" in contract["request"]:
+        row = next(iter(observed[first]["statistics"].values()))
+        if output.get("sample_sha256") != row["interval"]["sample_sha256"]:
+            raise ValueError("written output differs from the matched checkpoint prefix")
     return dict(time_to_reliable_precision_s=elapsed, output_sha256=output["sha256"])
 
 
@@ -493,6 +516,7 @@ def _realization_looks(contract, campaign, attempt):
     # Admit all collected records, including the partial block before a failure.
     records = attempt["realizations"]
     realization_scores(campaign, records, contract["observables"])
+    matched_output_scores(contract, records)
     looks = attempt["looks"]
     expected = sum(next(iter(counts.values())) <= len(records) for counts in contract["looks"])
     if len(looks) != expected:
@@ -510,19 +534,29 @@ def _realization_looks(contract, campaign, attempt):
     ]
 
 
-def realization_variance_calibration(contract, evidence):
-    """Calibrate at the final fixed budget using whole independent campaigns."""
+def realization_variance_calibration(contract, evidence, *, look_index=None):
+    """Compare independent campaigns at a common prespecified realization count.
+
+    Use the final budget by default. For an earlier declared look, campaigns
+    that stop there still contribute their entire fixed-budget prefix.
+    """
     _open(contract)
     names = tuple(contract["observables"])
     campaigns = contract["campaigns"]
     first = next(iter(campaigns.values()))
     if first.get("schema") != REALIZATION_SCHEMA or set(evidence) - set(campaigns):
         raise ValueError("calibration requires declared realization campaigns")
-    budget = len(first["streams"])
+    if look_index is None:
+        budget = len(first["streams"])
+    else:
+        _integer(look_index, "calibration look index", zero=True)
+        if look_index >= len(contract["looks"]):
+            raise ValueError("variance calibration requires a declared look index")
+        budget = next(iter(contract["looks"][look_index].values()))
     complete = [
-        data
+        data[:budget]
         for name, records in evidence.items()
-        if len(data := realization_scores(campaigns[name], records, names)) == budget
+        if len(data := realization_scores(campaigns[name], records, names)) >= budget
     ]
     return {
         name: campaign_variance_ratio(
