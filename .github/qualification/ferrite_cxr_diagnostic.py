@@ -110,8 +110,10 @@ class ProductionStages:
             raise RuntimeError("Unexpected packed or modified bracket in the pinned Cu case")
         tables = args[5:]
         actual = self.native_gather(*args)
-        reference = _gather_line_tables(None, *numpy, *tables)
-        fixed_bracket = _gather_line_tables(None, *args)
+        # The native binding takes (*bracket, *tables, table_rows); the shared
+        # NumPy route takes (bracket, table_rows, *tables).
+        reference = _gather_line_tables(None, numpy, tables[-1], *tables[:-1])
+        fixed_bracket = _gather_line_tables(None, args[:5], tables[-1], *tables[:-1])
         for name, ref, out in zip(GATHER, reference, actual, strict=True):
             block[name] = difference(ref, out)
         block["same_bracket_couplings"] = {
