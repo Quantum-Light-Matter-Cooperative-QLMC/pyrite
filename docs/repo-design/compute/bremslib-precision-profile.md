@@ -493,6 +493,92 @@ B12 is archived as a qualified guarded scorer trial on the tested fixture.
 Production adoption is deferred given the estimated gain below 0.21% for
 warm selection plus correction and the statistics-limited adaptive fixture.
 
+## Final scoring with absorption pruning and photon-block reuse (#1939)
+
+[Engineering screen #1939](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1939)
+used main `ab690dd84` and the pinned harness `0479afd32d3d`. Jobs 22271
+(RTX 5080) and 22272 (Radeon 8060S) stored one seed-11 trajectory per
+fixture and device, then ran eight balanced, warmed repetitions of each arm
+on that trajectory. The scored outputs included all final components. A used
+production `auto`, B added public pruning at `1e-8`, C enabled scoped
+continuum setup reuse, and D enabled both. Each arm retained its production
+photon-block policy. An additional unpruned `fp64` score had separate timing
+and dispatch records.
+
+The columns report median paired ratios of warm whole-score wall time,
+before the certificate pass. Values above 1 favor the candidate. The last
+column for each device adds the separately measured certificate wall time
+to the median D time on admitted continuum calls and divides the median A
+time by that sum. A dash denotes continuum refusal.
+
+| Fixture | RTX A/B | A/C | A/D | A/(D + cert.) | Radeon A/B | A/C | A/D | A/(D + cert.) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| W 1 MeV, 2 primaries | 0.400 | 1.037 | 0.782 | 0.280 | 0.600 | 0.998 | 1.348 | 0.361 |
+| W 1 MeV, 128 primaries | 1.970 | 1.000 | 2.479 | 0.688 | 1.524 | 1.000 | 2.407 | 0.635 |
+| W 100 keV, 2 primaries | 0.311 | 0.999 | 0.561 | 0.206 | 0.354 | 1.016 | 0.794 | 0.248 |
+| W 100 keV, 128 primaries | 1.009 | 0.996 | 1.433 | 0.509 | 1.220 | 1.000 | 1.794 | 0.603 |
+| MoSe₂, 2 primaries | 0.299 | 1.002 | 0.635 | 0.209 | 0.381 | 1.011 | 1.096 | 0.279 |
+| MoSe₂, 32 primaries | 1.052 | 0.995 | 1.693 | 0.501 | 1.376 | 1.001 | 2.457 | 0.598 |
+| MoS₂/Si, 2 primaries | 0.244 | 1.004 | 0.525 | 0.171 | 0.246 | 1.006 | 0.709 | 0.184 |
+| MoS₂/Si, 32 primaries | 0.621 | 1.008 | 1.073 | 0.365 | 0.810 | 0.999 | 1.539 | 0.468 |
+| Thin HOPG, 2 primaries | 1.007 | 0.969 | 1.018 | — | 1.008 | 1.013 | 1.000 | — |
+| Thin HOPG, 4,096 primaries | 0.421 | 0.964 | 0.650 | 0.300 | 0.586 | 1.008 | 0.907 | 0.460 |
+| Thin h-BN, 2 primaries | 1.006 | 1.005 | 1.059 | — | 0.993 | 1.002 | 1.002 | — |
+| Thin h-BN, 1,024 primaries | 0.333 | 0.993 | 0.611 | 0.244 | 0.445 | 1.012 | 0.957 | 0.313 |
+
+A/C and B/D matched bitwise, including the grid and selection digests.
+Route, pruning and warning records matched within those pairs. C had zero
+hits throughout this matrix. D reused clipping, row preparation, geometry
+and coverage only on calls that pruning blocked. Small HOPG and h-BN
+refused continuum pruning at the admission cell floor. The larger thin
+controls were admitted and regressed. The 128-primary W 1 MeV case
+discarded 62% of attempted piece-node pairs on each device. In the D
+attribution replay, screening and compaction used about 1.1% of continuum
+wall on RTX and 1.2% on Radeon. Coverage staging dropped from 44 to 6 ms
+on RTX and from 101 to 13 ms on Radeon when reuse was added to pruning.
+The raw records distinguish setup and phase timing, launches, explicit
+instrumentation fences, host peak RSS and device allocator snapshots.
+
+The depth-weighted [#1570 certificate](../../validation/radiation-physics/absorption-pruning-escape-bound.md)
+covered all measured all-FP64 continuum omissions within the stated
+rounding slack. The certified bound and production A-to-D errors passed
+their node allowances. The largest A-to-D relative difference above the
+spectral floor was `1.47e-7`, and the largest integrated absolute difference
+relative to A's yield was `5.12e-10`. Support matched on all continuum
+fixtures. These comparisons hold for the matched histories and axes.
+They measure omission separately from transport sampling, axis quadrature,
+reflection truncation, Fourier reduction and model uncertainty.
+
+The optional two-primary MoSe₂ line request reached the 420 s fixture
+cap on each device. The follow-up h-BN line controls in jobs 22273 and
+22274 kept all 276 line pairs, with bitwise line spectra across arms.
+Whole-score A/B ratios were 1.012 and 0.997, and A/D ratios were 0.990
+and 0.995, for RTX and Radeon respectively. The line route remains
+unresolved on absorbing fixtures. The thin control establishes admission
+and replay behavior at zero omissions.
+
+B is rejected as a general performance route in this screen. C is
+unsupported on the unblocked production continuum workloads measured
+here. D is a bounded follow-up for large absorbing fixtures if a compatible,
+cheaper certificate can be demonstrated. The exact pass cost 1.05–4.02
+times the corresponding production score on admitted calls. The best
+combined ratio after pricing that pass was 0.688. The thick-W attribution
+puts certification cost ahead of external compaction, fused early exit or
+a new tile bound for this route. Exact kinematic
+skipping remains a separate #1888 B8 question. No route advanced to
+complete-request precision or cone-splitting qualification.
+
+The archive under `~/runs/1939/0479afd32d3d/` on the lab cluster holds
+the frozen trajectories, output arrays, ordered pairs, deployed source and
+catalog/table hashes, runtime records, and profile and warning logs.
+All four archives passed checksum verification. The continuum archive
+manifest SHA-256 digests are
+`11d74250c1ac48b8978e51de53cec1827a8015de902c81cf6d3f84a6c731acd5`
+and `6f8fbc6b471a6ed83e8227f682d0c27af43e290c604aa4864cdb7c774753a828`.
+The raw reports' revision field resolved the enclosing lab checkout.
+The deployment stamp, source hashes, and imported module path identify
+the pinned payload. The harness now bounds Git discovery at the deployment.
+
 ## Earlier continuum screens (#1888)
 
 | Arm | Measured disposition |

@@ -8,6 +8,8 @@ mkdir -p "$out"
 source "$study_root/pinned.env"
 cd "${PYRITE_HOME:?}"
 ./preflight > "$out/preflight.txt"
+# Keep Git revision discovery inside the deployment so evidence uses its stamp.
+export GIT_CEILING_DIRECTORIES="${PWD%/*}"
 export PATH="$HOME/.pixi/bin:$PATH"
 unset PIXI_WORKSPACE_MANIFEST PYRITE_BREM_ZERO_SHARE PYRITE_BREM_FP64_FUSED PYRITE_MC_NSYS PYRITE_GPU_PHASES
 export PYRITE_MC_BACKEND="$backend" PYRITE_FP64=1 PYRITE_MC_TRANSPORT_PRECISION=fp64
