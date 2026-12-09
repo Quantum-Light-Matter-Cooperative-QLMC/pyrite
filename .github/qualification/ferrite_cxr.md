@@ -41,10 +41,59 @@ log and exponential paths, with room above their observed propagated
 spectrum error. Keep byte mismatches visible in the diagnostic report.
 The budget is confined to the hosted qualification comparator.
 
-Keep Ferrite CXR opt-in. The hosted CPU run measured a smaller peak RSS
-and a slower warm median, with no integrated yield difference. The
-numerical result supports retaining the opt-in path while larger tests
-remain responsible for broader adoption decisions.
+### Hosted qualification after the diagnostic fix
+
+Dispatching `ferrite.yml` with `qualify_cxr=true` passed on Linux x86-64
+and macOS arm64 at `26c75879bb7a0b4bd5e41e1cc8c14950dd817ad2`.
+Both runners used the pinned Cu 30 keV case with seed 1, 1,000 photon
+rays, identical table markers, FP64 CPU scoring, and one thread per
+numerical pool. Each arm used a separate fresh Numba cache, one cold
+sample, and three warm samples. The artifacts record the lockfile and
+wheel hashes for Ferrite 0.1.0 ABI 1, built with Rust 1.93.1. Both used
+NumPy 2.5.5 and Numba 0.68.1. Linux used Python 3.13.18 and macOS used
+Python 3.14.10. [Workflow run](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/actions/runs/48359644981)
+
+| Runner | Path | Cold s | Warm median s [min, max] | Cold peak RSS MiB | Peak RSS MiB |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Linux x86-64 | NumPy | 37.874 | 17.668 [17.445, 17.842] | 1766.7 | 1851.9 |
+| Linux x86-64 | Ferrite | 37.761 | 18.098 [17.920, 18.711] | 1680.0 | 1790.2 |
+| macOS arm64 | NumPy | 58.950 | 36.323 [36.256, 37.579] | 2525.4 | 2696.3 |
+| macOS arm64 | Ferrite | 56.563 | 41.640 [40.506, 42.368] | 2574.7 | 2758.1 |
+
+Each Ferrite sample executed 40 native gathers over 31,987,140 pairs
+with zero fallbacks. Each NumPy sample executed zero native gathers.
+The separate diagnostic reproduced all six timed hashes within each
+arm and the native dispatch counts on both runners. The discrete
+brackets agreed bitwise.
+
+| Output | Linux x86-64 | macOS arm64 |
+| --- | --- | --- |
+| `E_grid` | Bitwise equal | Bitwise equal |
+| `E_grid_brem` | Bitwise equal | Bitwise equal |
+| `brem` | Bitwise equal | Bitwise equal |
+| `brem_wide` | Bitwise equal | Bitwise equal |
+| `spec_characteristic` | Bitwise equal | Bitwise equal |
+| `spec` | 17/400 bins differ, qualification passed | Bitwise equal |
+
+On the AMD EPYC 9V74 Linux runner, NumPy used `X86_V4` dispatch for
+`log1p` and `exp`. Log fraction was the first divergent stage, with
+389,723 differing pairs at up to 2 ULP. Substituting NumPy's log
+fraction left 619,001 attenuation differences at up to 1 ULP. At a
+fixed native bracket, the blended log attenuation matched bitwise,
+and NumPy's exponential eliminated the attenuation differences against
+NumPy at that bracket. The final `spec` maximum absolute error was
+`1.03e-25`, maximum relative error was `2.59e-16`, and maximum distance
+was 2 ULP. There were no zero or nonfinite mismatches. Both arms
+integrated to `2.2577849225797745e-6`. [Linux artifact](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/actions/runs/48359644981/artifacts/16312926867)
+
+On macOS, NumPy used baseline NEON dispatch for both functions. The
+diagnostic found no divergent stage and both arms integrated to
+`2.257784922579775e-6`. [macOS artifact](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/actions/runs/48359644981/artifacts/16315403076)
+
+Keep Ferrite CXR opt-in. Both runners passed the existing `1.78e-15`
+budget for individual spectrum bins and integrated yield. Ferrite's
+warm median was 2.4% higher on Linux and 14.6% higher on macOS. Peak
+RSS fell by 61.7 MiB on Linux and rose by 61.8 MiB on macOS.
 
 ## Ferrite gather arms (#1731)
 
