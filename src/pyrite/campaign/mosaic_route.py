@@ -31,16 +31,33 @@ MOSAIC_SAMPLED_DRAWS_DEFAULT = 256
 MOSAIC_GH_NODES_DEFAULT = 5
 
 
+def film_crystal_key(material: str) -> str:
+    """Catalog crystal key of ``material`` (a recipe or a crystal key)."""
+    if material in CATALOG.materials:
+        return CATALOG.material(material).crystal_key
+    return material
+
+
+def _sweep_mosaic_fwhm_deg(sweep: Sweep, crystal: str) -> float | None:
+    """The run's mosaic FWHM [deg]: explicit, named grade, then catalog default.
+
+    ``Sweep.mosaic_grade`` resolves through the crystal's catalog
+    ``mosaic_grades`` (#1497); the catalog default is its ``mosaic_grade``.
+    """
+    if sweep.mosaic_fwhm_deg is not None:
+        return sweep.mosaic_fwhm_deg
+    spec = CATALOG.crystal(crystal)
+    if sweep.mosaic_grade is not None:
+        return spec.grade_fwhm_deg(sweep.mosaic_grade)
+    return spec.mosaic_fwhm_deg
+
+
 def _sweep_mosaic_fwhm_rad(sweep: Sweep, crystal: str) -> float | None:
     """The run's mosaic FWHM [rad], or None for a perfect crystal."""
     assert sweep.target is not None
     if not sweep.target.mosaic:
         return None
-    mosaic_deg = (
-        sweep.mosaic_fwhm_deg
-        if sweep.mosaic_fwhm_deg is not None
-        else CATALOG.crystal(crystal).mosaic_fwhm_deg
-    )
+    mosaic_deg = _sweep_mosaic_fwhm_deg(sweep, crystal)
     return float(np.deg2rad(mosaic_deg)) if mosaic_deg else None
 
 
@@ -60,6 +77,12 @@ def project_mosaic_identity(
     ``MOSAIC_ROUTE_DEFAULT_MODEL``, as its cases do.
     """
     mosaic = _sweep_mosaic_fwhm_rad(sweep, crystal) is not None
+    # Divergence-only (#1497): an explicit grade joins the payload with the
+    # FWHM it resolves to; the default (None) keeps every historical digest.
+    if sweep_payload.get("mosaic_grade") is None or not mosaic:
+        sweep_payload.pop("mosaic_grade", None)
+    else:
+        sweep_payload["mosaic_grade_fwhm_deg"] = _sweep_mosaic_fwhm_deg(sweep, crystal)
     route = _resolved_mosaic_route(sweep, mosaic, coherent_emission, warn=False)
     sampled = route == "mc-sampled" and mosaic
     if sweep_payload.get("mosaic_nodes") is None:
@@ -121,6 +144,8 @@ def mosaic_case_keys(sweep: Sweep, cp: dict, coherent_emission: bool = False) ->
         sampled = route == "mc-sampled" and mosaic_fwhm_rad is not None
         nodes = MOSAIC_SAMPLED_DRAWS_DEFAULT if sampled else MOSAIC_GH_NODES_DEFAULT
     keys: dict[str, Any] = {"mosaic_mc_nodes": nodes}
+    if mosaic_fwhm_rad is not None and sweep.mosaic_grade is not None:
+        keys["mosaic_grade"] = sweep.mosaic_grade  # provenance only (#1497)
     if mosaic_fwhm_rad is None or route == "analytic":
         return keys | {"mosaic_fwhm_rad": mosaic_fwhm_rad, "mosaic_mc_fwhm_rad": None}
     keys |= {"mosaic_fwhm_rad": None, "mosaic_mc_fwhm_rad": mosaic_fwhm_rad}

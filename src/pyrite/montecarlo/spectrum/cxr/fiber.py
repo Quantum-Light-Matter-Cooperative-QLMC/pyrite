@@ -439,8 +439,14 @@ def _validate_route(options):
         raise ValueError("full fiber CXR supports incoherent emission only")
     if options.get("_table_cache") is not None:
         raise ValueError("cross-roll table cache is not supported")
-    if options.get("mosaic_sampling", "quadrature") != "quadrature":
-        raise ValueError("full fiber CXR currently supports deterministic mosaic quadrature only")
+    if options.get("mosaic_sampling", "quadrature") not in ("quadrature", "history"):
+        raise ValueError("full fiber CXR mosaic_sampling must be 'quadrature' or 'history'")
+    if (
+        options.get("mosaic_sampling") == "history"
+        and options.get("mosaic_fwhm_rad")
+        and options.get("mosaic_seed") is None
+    ):
+        raise ValueError("mosaic_sampling='history' needs mosaic_seed (the run seed)")
 
 
 def _validate_geometry(options):

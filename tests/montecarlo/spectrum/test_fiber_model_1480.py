@@ -103,7 +103,7 @@ def test_unsupported_spectrum_options_refuse():
         ({"coherent": True}, "supports incoherent emission only"),
         ({"surface_hkl": (1, 0, 0)}, "requires the positive c axis along the sample normal"),
         ({"truncation_audit": {}}, "fiber-weighted audits"),
-        ({"mosaic_sampling": "history"}, "supports deterministic mosaic quadrature only"),
+        ({"mosaic_sampling": "tilted"}, "must be 'quadrature' or 'history'"),
     ):
         with pytest.raises(ValueError, match=message):
             domain.spectrum({}, [100.0, 200.0], **options)

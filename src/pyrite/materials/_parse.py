@@ -50,6 +50,7 @@ from ._schema import (
     MaterialSpec,
     MaterialValidationSpec,
     MediumSpec,
+    MosaicGrade,
     ScanSpec,
 )
 from ._structure_factors import parse_measured_structure_factors
@@ -242,6 +243,44 @@ def _parse_crystal_geometry(
     return B, beam, surface, mosaic
 
 
+def _parse_mosaic_grades(row, mosaic, path, errors):
+    """Validate the named mosaic-grade table and the default grade.
+
+    ``mosaic_grade`` names a row of ``mosaic_grades`` and supplies the
+    crystal's FWHM; an explicit ``mosaic_fwhm_deg`` must then agree with it.
+    Returns ``(grades, grade, mosaic_fwhm_deg)``.
+    """
+    table = row.get("mosaic_grades")
+    grades: dict[str, MosaicGrade] = {}
+    if table is not None:
+        if not isinstance(table, Mapping) or not table:
+            errors.add(f"{path}.mosaic_grades", "must be a nonempty table")
+            table = {}
+        for name, entry in table.items():
+            entry_path = f"{path}.mosaic_grades.{name}"
+            if not isinstance(entry, Mapping) or set(entry) != {"fwhm_deg", "source"}:
+                errors.add(entry_path, "must hold exactly fwhm_deg and source")
+                continue
+            fwhm = _number(entry["fwhm_deg"])
+            if fwhm is None:
+                errors.add(f"{entry_path}.fwhm_deg", "must be finite and positive")
+                continue
+            try:
+                grades[str(name)] = MosaicGrade(fwhm, entry["source"])
+            except (TypeError, ValueError) as exc:
+                errors.add(entry_path, str(exc))
+    grade = row.get("mosaic_grade")
+    if grade is None:
+        return MappingProxyType(grades), None, mosaic
+    if grade not in grades:
+        errors.add(f"{path}.mosaic_grade", "must name a row of mosaic_grades")
+        return MappingProxyType(grades), None, mosaic
+    nominal = grades[grade].fwhm_deg
+    if mosaic is not None and mosaic != nominal:
+        errors.add(f"{path}.mosaic_fwhm_deg", f"must equal mosaic_grade {grade!r} ({nominal})")
+    return MappingProxyType(grades), str(grade), nominal
+
+
 def _parse_crystal_families(
     row: Mapping[str, object], path: str, errors: _Errors
 ) -> tuple[list[tuple[int, int, int]], str | None]:
@@ -305,6 +344,8 @@ def _parse_crystals(raw: object, errors: _Errors, *, source: Path) -> dict[str, 
         "measured_structure_factors",
         "texture",
         "B_scope",
+        "mosaic_grades",
+        "mosaic_grade",
     }
     required = {"cif", "validation_id", "formula", "B_ang2"}
     for key, value in table.items():
@@ -320,6 +361,7 @@ def _parse_crystals(raw: object, errors: _Errors, *, source: Path) -> dict[str, 
             row, path, errors
         )
         B, beam, surface, mosaic = _parse_crystal_geometry(row, path, errors)
+        grades, grade, mosaic = _parse_mosaic_grades(row, mosaic, path, errors)
         families, reason = _parse_crystal_families(row, path, errors)
         texture = _crystal_texture(row, surface, families, path, errors)
         b_scope = _b_scope(row, texture, surface, families, path, errors)
@@ -364,6 +406,8 @@ def _parse_crystals(raw: object, errors: _Errors, *, source: Path) -> dict[str, 
                 texture=texture,
                 reference_hkl=reference,
                 B_scope=b_scope,
+                mosaic_grades=grades,
+                mosaic_grade=grade,
             )
     return out
 

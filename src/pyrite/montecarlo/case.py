@@ -128,6 +128,7 @@ _CASE_KEY_ORDER = (
     "mosaic_mc_nodes",
     "mosaic_mc_sampling",
     "mosaic_route_model",
+    "mosaic_grade",
     "abs_layers",
     "layer_radiators",
     "brem_file",
@@ -210,6 +211,10 @@ class Case(Mapping[str, Any]):
         (``MOSAIC_ROUTE_DEFAULT_MODEL``, #1207), stamped only on cases that
         ``mosaic_route="auto"`` resolves to the sampled average; absent
         otherwise.
+    mosaic_grade
+        Provenance of an explicit named mosaic grade (``Sweep.mosaic_grade``,
+        #1497); the FWHM it resolved to is in the mosaic keys. Absent for the
+        catalog default and explicit FWHM overrides. Excluded from content keys.
     abs_layers, layer_radiators
         Optional film-first absorber and coherent-radiator payloads.
     brem_file
@@ -405,6 +410,8 @@ class Case(Mapping[str, Any]):
     mosaic_mc_sampling: Literal["history"] | _Absent = _ABSENT
     # Default mosaic route model (#1207): identity only, with the sampled rule.
     mosaic_route_model: str | _Absent = _ABSENT
+    # Explicit named mosaic grade (#1497): provenance, not a physics input.
+    mosaic_grade: str | _Absent = _ABSENT
     groove_spacing_ang: float | _Absent = _ABSENT
     coherent_emission: Literal[True] | _Absent = _ABSENT
     temporal_profile: Literal[True] | _Absent = _ABSENT
@@ -654,6 +661,11 @@ class Case(Mapping[str, Any]):
 
         Validation: mosaic-mc-sampled
         """
+        if self.mosaic_grade is not _ABSENT and (
+            not isinstance(self.mosaic_grade, str)
+            or (self.mosaic_fwhm_rad is None and self.mosaic_mc_fwhm_rad is None)
+        ):
+            raise ValueError("mosaic_grade names the grade of a mosaic case's FWHM")
         if self.mosaic_mc_sampling is _ABSENT:
             if self.mosaic_route_model is not _ABSENT:
                 raise ValueError("mosaic_route_model marks the sampled mosaic rule only")

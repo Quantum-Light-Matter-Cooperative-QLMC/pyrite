@@ -57,6 +57,7 @@ _CONTENT_KEY_DENYLIST = frozenset(
         "rep_rate_hz",
         "bunch_charge_pc",
         "mosaic_fwhm_rad",
+        "mosaic_grade",
         "spec_chunk",
         "brem_chunk",
         "characteristic_chunk",

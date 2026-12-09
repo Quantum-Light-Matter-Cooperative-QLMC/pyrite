@@ -182,6 +182,29 @@ class CrystalInfo:
 
 
 @dataclass(frozen=True)
+class MosaicGrade:
+    """A named commercial mosaic grade of one catalog crystal.
+
+    Attributes
+    ----------
+    fwhm_deg
+        Nominal (00l) rocking-curve FWHM in degrees, the value a run uses.
+    source
+        Citation for that nominal value (vendor note or literature).
+    """
+
+    fwhm_deg: float
+    source: str
+
+    def __post_init__(self) -> None:
+        reject_quantity(self.fwhm_deg, field="MosaicGrade.fwhm_deg", unit="degree")
+        if not np.isfinite(self.fwhm_deg) or self.fwhm_deg <= 0:
+            raise ValueError("MosaicGrade.fwhm_deg must be finite and positive")
+        if not isinstance(self.source, str) or not self.source.strip():
+            raise ValueError("MosaicGrade.source must be a nonempty citation")
+
+
+@dataclass(frozen=True)
 class CrystalSpec:
     """Describe one configured crystal and its CIF-derived structure.
 
@@ -230,6 +253,10 @@ class CrystalSpec:
         B33 valid only along ``surface_hkl``, so automatic candidates of a
         single crystal stay parallel to that axis. Fiber texture already
         implies it and needs no declaration.
+    mosaic_grades
+        Optional named commercial mosaic grades (name to :class:`MosaicGrade`).
+    mosaic_grade
+        Optional default grade; its FWHM is the crystal's ``mosaic_fwhm_deg``.
     """
 
     key: str
@@ -251,9 +278,17 @@ class CrystalSpec:
     texture: Literal["single-crystal", "fiber"] = "single-crystal"
     reference_hkl: tuple[int, int, int] | None = None
     B_scope: Literal["isotropic", "surface-axis"] = "isotropic"
+    mosaic_grades: Mapping[str, MosaicGrade] = MappingProxyType({})
+    mosaic_grade: str | None = None
 
     def __post_init__(self) -> None:
         reject_quantity(self.B_ang2, field="CrystalSpec.B_ang2", unit="angstrom**2")
+        if self.mosaic_grade is not None:
+            grade = self.mosaic_grades.get(self.mosaic_grade)
+            if grade is None:
+                raise ValueError(f"mosaic_grade {self.mosaic_grade!r} is not in mosaic_grades")
+            if self.info.mosaic_fwhm_deg != grade.fwhm_deg:
+                raise ValueError("mosaic_fwhm_deg must equal the named mosaic_grade FWHM")
         if self.texture not in ("single-crystal", "fiber"):
             raise ValueError("texture must be 'single-crystal' or 'fiber'")
         if self.texture == "fiber":
@@ -375,6 +410,19 @@ class CrystalSpec:
     def mosaic_fwhm_deg(self) -> float | None:
         """Configured c-axis mosaic FWHM, if present."""
         return self.info.mosaic_fwhm_deg
+
+    def grade_fwhm_deg(self, grade: str) -> float:
+        """Nominal FWHM [deg] of a named mosaic grade of this crystal.
+
+        Raises ``ValueError`` naming the available grades when ``grade`` is
+        unknown or the crystal defines none.
+        """
+        if grade not in self.mosaic_grades:
+            known = ", ".join(sorted(self.mosaic_grades)) or "none"
+            raise ValueError(
+                f"crystal {self.key!r} has no mosaic grade {grade!r} (available: {known})"
+            )
+        return self.mosaic_grades[grade].fwhm_deg
 
 
 @dataclass(frozen=True)

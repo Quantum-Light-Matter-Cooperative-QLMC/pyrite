@@ -96,6 +96,7 @@ def _serialize_crystal(spec) -> dict:
             "hkl_reason": spec.hkl_reason,
             "texture": spec.texture,
             "B_scope": spec.B_scope,
+            "mosaic_grade": spec.mosaic_grade,
             "reference_hkl": list(spec.reference_hkl) if spec.reference_hkl is not None else None,
             "layers_per_cell": spec.layers_per_cell,
         },
