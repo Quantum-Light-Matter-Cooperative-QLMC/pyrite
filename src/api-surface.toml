@@ -71,7 +71,6 @@ Scene = { target = "pyrite.campaign.model:Scene", status = "stable", domain = "c
 SpatialResult = { target = "pyrite.results.model:SpatialResult", status = "advanced-stable", domain = "results", root_role = "specialized" }
 SpectralDensity = { target = "pyrite.results.model:SpectralDensity", status = "advanced-stable", domain = "results", root_role = "specialized" }
 SpectralFactors = { target = "pyrite.results.model:SpectralFactors", status = "advanced-stable", domain = "results", root_role = "specialized" }
-# #1497: Sweep.mosaic_grade (default None) is additive and divergence-only in identity.
 Sweep = { target = "pyrite.campaign.model:Sweep", status = "stable", domain = "campaign", root_role = "core" }
 Target = { target = "pyrite.campaign.target:Target", status = "stable", domain = "geometry", root_role = "core" }
 TransverseStateSpec = { target = "pyrite.quantum.state:TransverseStateSpec", status = "experimental", domain = "quantum", root_role = "experimental" }

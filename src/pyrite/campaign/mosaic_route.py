@@ -79,7 +79,7 @@ def project_mosaic_identity(
     mosaic = _sweep_mosaic_fwhm_rad(sweep, crystal) is not None
     # Divergence-only (#1497): an explicit grade joins the payload with the
     # FWHM it resolves to; the default (None) keeps every historical digest.
-    if sweep_payload.get("mosaic_grade") is None:
+    if sweep_payload.get("mosaic_grade") is None or not mosaic:
         sweep_payload.pop("mosaic_grade", None)
     else:
         sweep_payload["mosaic_grade_fwhm_deg"] = _sweep_mosaic_fwhm_deg(sweep, crystal)

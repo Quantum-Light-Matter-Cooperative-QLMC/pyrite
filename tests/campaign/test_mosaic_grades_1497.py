@@ -84,3 +84,15 @@ def test_identity_is_divergence_only():
     assert payload["mosaic_grade"] == "ZYA" and payload["mosaic_grade_fwhm_deg"] == 0.4
     digests = {d["parameter_sha256"] for d in (default, zyb, zya)}
     assert len(digests) == 3
+
+
+def test_grade_without_mosaic_does_not_split_identity():
+    perfect = _identity()
+    graded = _identity(mosaic_grade="ZYH")
+    assert perfect["parameter_sha256"] == graded["parameter_sha256"]
+    assert "mosaic_grade" not in graded["resolved_parameters"]["sweep"]
+
+
+def test_grade_is_keyword_only():
+    positional = [f for f in Sweep.__dataclass_fields__.values() if f.name == "mosaic_grade"]
+    assert positional[0].kw_only

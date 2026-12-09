@@ -456,7 +456,7 @@ class Sweep:
     # the catalog value, not target state.
     mosaic: InitVar[bool] = retired_flat_input("mosaic")
     mosaic_fwhm_deg: float | None = None
-    mosaic_grade: str | None = None
+    mosaic_grade: str | None = field(default=None, kw_only=True)
     # how the mosaic broadening (when mosaic=True) is applied:
     #   "auto" (default)      -> "mc-sampled" (256 draws/history unless mosaic_nodes
     #       is set) for incoherent emission; "analytic" with a warning for coherent
@@ -614,6 +614,10 @@ class Sweep:
             raise ValueError("mosaic_grade and mosaic_fwhm_deg are mutually exclusive")
         assert self.target is not None
         crystal = film_crystal_key(self.target.material)
+        if crystal not in CATALOG.crystals:
+            raise ValueError(
+                f"mosaic_grade needs a catalog crystal; {self.target.material!r} has no grade table"
+            )
         CATALOG.crystal(crystal).grade_fwhm_deg(self.mosaic_grade)
 
     def _normalize_detector(
