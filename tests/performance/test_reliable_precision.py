@@ -91,11 +91,11 @@ def _complete_scores(population, scores):
     return merge_population(population, [shard])
 
 
-def _contract():
+def _contract(*, campaigns=("r1",), target=_TARGET):
     return freeze_reliable_precision(
         request=_REQUEST,
-        observables={"yield": _TARGET},
-        campaigns={"r1": _population("r1")},
+        observables={"yield": target},
+        campaigns={name: _population(name) for name in campaigns},
         looks=[{"line": 2}, {"line": 4}],
         budget_s=8.0,
         coverage=0.95,
@@ -122,10 +122,10 @@ def _look(count, elapsed, half_width, vov):
     )
 
 
-def _attempt(contract):
+def _attempt(contract, campaign="r1"):
     return dict(
-        campaign="r1",
-        population_sha256=contract["campaigns"]["r1"]["sha256"],
+        campaign=campaign,
+        population_sha256=contract["campaigns"][campaign]["sha256"],
         contract_sha256=contract["sha256"],
         timing_boundary=contract["timing_boundary"],
         request_sha256=canonical_json_digest(_REQUEST),
@@ -256,6 +256,42 @@ def test_observed_completion_does_not_qualify_coverage_for_a_missed_reference():
     assert report["completion"]["success_probability"] == 1.0
     assert report["completion"]["one_time_costs_s"] == {"calibration": 3}
     assert report["completion"]["attempts"][0]["time_to_reliable_precision_s"] == 6
+
+
+def test_coverage_bounds_distinguish_partial_reference_overlap_and_missing_campaigns():
+    campaigns = ("covered", "missed", "overlap", "exhausted")
+    target = {**_TARGET, "reference": {**_TARGET["reference"], "interval": [0.98, 1.02]}}
+    contract = _contract(campaigns=campaigns, target=target)
+    attempts = [_attempt(contract, name) for name in campaigns]
+    attempts[1]["looks"][1]["statistics"]["yield"]["interval_center"] = 0.8
+    attempts[2]["looks"][1]["statistics"]["yield"]["interval_center"] = 0.95
+    attempts[3]["looks"][1] = _look(4, 3, 0.12, 0.4)
+    attempts[3].update(status="budget_exhaustion", reason="final look failed")
+    report = analyze_reliable_precision(contract, attempts)["reference_coverage"]
+    assert report["counts"] == dict(
+        covered=1, missed=1, unresolved=1, no_usable_output=1, missing=0
+    )
+    joint = report["covered_usable_output"]
+    conditional = report["coverage_given_usable_output"]
+    for row, n in ((joint, 4), (conditional, 3)):
+        assert row["campaigns"] == n
+        assert row["observed_fraction_bounds"] == [1 / n, 2 / n]
+        lo, hi = row["probability_interval_given_reference_enclosure"]
+        assert 0 < lo < 1 / n < 2 / n < hi < 1
+
+    incomplete = analyze_reliable_precision(contract, attempts[:-1])["reference_coverage"]
+    assert incomplete["counts"]["missing"] == 1
+    assert incomplete["covered_usable_output"] is None
+    assert incomplete["coverage_given_usable_output"] is None
+
+
+def test_no_usable_outputs_bound_joint_attainment_only():
+    contract = _contract()
+    attempt = _attempt(contract)
+    attempt.update(looks=[], status="refusal", reason="missing table")
+    coverage = analyze_reliable_precision(contract, [attempt])["reference_coverage"]
+    assert coverage["coverage_given_usable_output"] is None
+    assert coverage["covered_usable_output"]["observed_fraction_bounds"] == [0, 0]
 
 
 @pytest.mark.parametrize(
