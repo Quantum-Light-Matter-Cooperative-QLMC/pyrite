@@ -873,21 +873,6 @@ def restore_session_notebook(source, descriptor, snapshot, *, exact=False):
     # captured_notebook adds presentation metadata; don't claim that rendering
     # a prose edit or a new release actually executed that source/version.
     notebook.metadata["pyrite_docs"] = descriptor
-    note = (
-        f"**Captured results:** PyRITE {descriptor['pyrite_version']} · "
-        f"{descriptor['backend'].upper()} · marimo {descriptor['marimo_version']} · "
-        f"source `{descriptor['source_sha256'][:12]}`. "
-        "Open in Molab or run locally to recompute."
-    )
-    if descriptor["source_sha256"] != digest(source):
-        note += (
-            " Source presentation or release pin changed; results are from the recorded capture."
-        )
-    for cell in notebook.cells:
-        if cell.cell_type == "markdown" and MOLAB + source.name in cell.source:
-            marker = f"]({MOLAB}{source.name})"
-            cell.source = cell.source.replace(marker, marker + "\n\n" + note, 1)
-            break
     # The normal badge points to main locally; immutable RTD builds can launch
     # the exact corresponding checkout, not main's potentially newer source.
     revision = os.environ.get("READTHEDOCS_GIT_COMMIT_HASH", "")

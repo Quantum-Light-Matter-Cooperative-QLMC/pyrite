@@ -12,7 +12,7 @@
         {
           "type": "data",
           "data": {
-            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-ui-element object-id='Hbol-0' random-id='8ddc541d-8593-a2a5-6cb8-0db3f8c3b310'><marimo-anywidget data-initial-value='{&quot;model_id&quot;:&quot;62eeb3ce2afb4f789c25d9a9b0e06a6d&quot;}' data-label='null' data-model-id='&quot;62eeb3ce2afb4f789c25d9a9b0e06a6d&quot;'></marimo-anywidget></marimo-ui-element></div>"
+            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-ui-element object-id='Hbol-0' random-id='0ae8b951-960a-81c6-2e61-93d4d5c7b9ac'><marimo-anywidget data-initial-value='{&quot;model_id&quot;:&quot;7ecf16537bc5416e88ed89171dbe6752&quot;}' data-label='null' data-model-id='&quot;7ecf16537bc5416e88ed89171dbe6752&quot;'></marimo-anywidget></marimo-ui-element></div>"
           }
         }
       ],
@@ -77,7 +77,7 @@
         {
           "type": "data",
           "data": {
-            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-progress data-title='&quot;Scoring coherent CXR (1 eV grid)&quot;' data-subtitle='&quot;train / finite spot: 24.7 s&quot;' data-total='4' data-progress='4' data-rate='0.05217286616805283' data-eta='0.0'></marimo-progress></div>"
+            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-progress data-title='&quot;Scoring coherent CXR (1 eV grid)&quot;' data-subtitle='&quot;train / finite spot: 30.5 s&quot;' data-total='4' data-progress='4' data-rate='0.04371606160007554' data-eta='0.0'></marimo-progress></div>"
           }
         }
       ],
@@ -90,7 +90,7 @@
         {
           "type": "data",
           "data": {
-            "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\"><strong>Measured local wall times</strong> (including any first-run compilation): train / point: 24.4 s, train / low charge: 24.7 s, Gaussian / point: 2.9 s, train / finite spot: 24.7 s</span></span>"
+            "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\"><strong>Measured local wall times</strong> (including any first-run compilation): train / point: 26.8 s, train / low charge: 27.4 s, Gaussian / point: 6.8 s, train / finite spot: 30.5 s</span></span>"
           }
         }
       ],
@@ -175,7 +175,7 @@
         {
           "type": "data",
           "data": {
-            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-progress data-title='&quot;Scoring coherent CXR (refined grid)&quot;' data-subtitle='&quot;train / finite spot: 27.0 s&quot;' data-total='4' data-progress='4' data-rate='0.04597526322081869' data-eta='0.0'></marimo-progress></div>"
+            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-progress data-title='&quot;Scoring coherent CXR (refined grid)&quot;' data-subtitle='&quot;train / finite spot: 28.3 s&quot;' data-total='4' data-progress='4' data-rate='0.041387300537062695' data-eta='0.0'></marimo-progress></div>"
           }
         }
       ],

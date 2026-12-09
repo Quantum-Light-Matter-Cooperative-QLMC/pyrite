@@ -5,7 +5,7 @@
   "fingerprint": "python-ast-static-prose-v1",
   "source_sha256": "6293e18a0a1e8ee70224bcdddac0d5f5ac6327ba0eba259345d61321ceaf978e",
   "computation_sha256": "f3891dfd8b146d7719846a9571ee6a1fa8851c7c3ca11de618be005602cca4a3",
-  "session_sha256": "822a9f9052dd35355bf78b0f0dbd7f4c1a9dc207b00c62a3fb5d44c630b39607",
+  "session_sha256": "0c3b3feb92ebdbd813eb044709a216aa6c9f4688ed952b19b91eefa2d19539bf",
   "pyrite_version": "0.40.0",
   "backend": "cpu",
   "marimo_version": "0.26.0"

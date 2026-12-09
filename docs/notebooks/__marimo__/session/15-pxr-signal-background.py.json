@@ -12,7 +12,7 @@
         {
           "type": "data",
           "data": {
-            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-ui-element object-id='Hbol-0' random-id='117b236e-3a62-f677-cbd3-7725c38233ca'><marimo-anywidget data-initial-value='{&quot;model_id&quot;:&quot;cf9ce1f47c164527bd28c2c76e8e8dfa&quot;}' data-label='null' data-model-id='&quot;cf9ce1f47c164527bd28c2c76e8e8dfa&quot;'></marimo-anywidget></marimo-ui-element></div>"
+            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-ui-element object-id='Hbol-0' random-id='b8f1cb64-7f67-71e0-8cc3-14e1d7528c6c'><marimo-anywidget data-initial-value='{&quot;model_id&quot;:&quot;466a40a0c2904ebea1c066cadda215be&quot;}' data-label='null' data-model-id='&quot;466a40a0c2904ebea1c066cadda215be&quot;'></marimo-anywidget></marimo-ui-element></div>"
           }
         }
       ],
@@ -116,7 +116,7 @@
         {
           "type": "data",
           "data": {
-            "text/html": "<marimo-ui-element object-id='BYtC-0' random-id='d287151c-6a76-f207-2dca-44df9c3ebb66'><marimo-slider data-initial-value='1400' data-label='&quot;&#92;u003cspan class=&#92;&quot;markdown prose dark:prose-invert contents&#92;&quot;&#92;u003e&#92;u003cspan class=&#92;&quot;paragraph&#92;&quot;&#92;u003eLine-band lower edge (eV)&#92;u003c/span&#92;u003e&#92;u003c/span&#92;u003e&quot;' data-start='1000' data-stop='3000' data-step='25' data-steps='&#91;&#93;' data-debounce='false' data-disabled='false' data-orientation='&quot;horizontal&quot;' data-show-value='false' data-include-input='false' data-full-width='false'></marimo-slider></marimo-ui-element>"
+            "text/html": "<marimo-ui-element object-id='BYtC-0' random-id='70ec748f-5b27-288c-0bc5-6ae5dc7bdb2f'><marimo-slider data-initial-value='1400' data-label='&quot;&#92;u003cspan class=&#92;&quot;markdown prose dark:prose-invert contents&#92;&quot;&#92;u003e&#92;u003cspan class=&#92;&quot;paragraph&#92;&quot;&#92;u003eLine-band lower edge (eV)&#92;u003c/span&#92;u003e&#92;u003c/span&#92;u003e&quot;' data-start='1000' data-stop='3000' data-step='25' data-steps='&#91;&#93;' data-debounce='false' data-disabled='false' data-orientation='&quot;horizontal&quot;' data-show-value='false' data-include-input='false' data-full-width='false'></marimo-slider></marimo-ui-element>"
           }
         }
       ],
@@ -137,7 +137,7 @@
     },
     {
       "id": "Kclp",
-      "code_hash": "3985dd45990deed3761138bdb4efb14a",
+      "code_hash": "53a20bdb53f3cd1b090c37f5dde92007",
       "outputs": [
         {
           "type": "data",

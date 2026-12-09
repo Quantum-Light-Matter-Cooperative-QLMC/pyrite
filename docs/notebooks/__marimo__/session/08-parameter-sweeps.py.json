@@ -12,7 +12,7 @@
         {
           "type": "data",
           "data": {
-            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-ui-element object-id='Hbol-0' random-id='57c7bc77-bc69-fb32-3aef-f1a74ecf0685'><marimo-anywidget data-initial-value='{&quot;model_id&quot;:&quot;4304e91e2c614539a52d8de34412d54e&quot;}' data-label='null' data-model-id='&quot;4304e91e2c614539a52d8de34412d54e&quot;'></marimo-anywidget></marimo-ui-element></div>"
+            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-ui-element object-id='Hbol-0' random-id='2c0caaf5-858e-977a-38f2-208ee4a50507'><marimo-anywidget data-initial-value='{&quot;model_id&quot;:&quot;f71ebfcd442c4a27809ffa44c72219e0&quot;}' data-label='null' data-model-id='&quot;f71ebfcd442c4a27809ffa44c72219e0&quot;'></marimo-anywidget></marimo-ui-element></div>"
           }
         }
       ],
@@ -85,7 +85,7 @@
         {
           "type": "stream",
           "name": "stdout",
-          "text": "checkpoint: loading /home/alex/.cache/pyrite-sweep/hopg\ncheckpoint: loaded in 0.096 s\nresumed 30 hopg cases from /home/alex/.cache/pyrite-sweep/hopg\n0 of 30 cases to run (30 cached)\n0 cases in 0 s\n",
+          "text": "checkpoint: loading /home/alex/.cache/pyrite-sweep/hopg\ncheckpoint: loaded in 0.098 s\nresumed 30 hopg cases from /home/alex/.cache/pyrite-sweep/hopg\n0 of 30 cases to run (30 cached)\n0 cases in 0 s\n",
           "mimetype": "text/plain"
         }
       ]
@@ -136,7 +136,7 @@
         {
           "type": "data",
           "data": {
-            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-progress data-title='&quot;Scoring angles per tilt&quot;' data-total='5' data-progress='5' data-rate='0.2440580109331228' data-eta='0.0'></marimo-progress></div>"
+            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-progress data-title='&quot;Scoring angles per tilt&quot;' data-total='5' data-progress='5' data-rate='0.2351787354441979' data-eta='0.0'></marimo-progress></div>"
           }
         }
       ],

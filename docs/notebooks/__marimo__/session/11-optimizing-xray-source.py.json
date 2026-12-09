@@ -12,7 +12,7 @@
         {
           "type": "data",
           "data": {
-            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-ui-element object-id='Hbol-0' random-id='6c184e35-8df5-19da-32f3-d83ee79cd7c0'><marimo-anywidget data-initial-value='{&quot;model_id&quot;:&quot;b621ba5c76274aceb600d0375f67eac9&quot;}' data-label='null' data-model-id='&quot;b621ba5c76274aceb600d0375f67eac9&quot;'></marimo-anywidget></marimo-ui-element></div>"
+            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-ui-element object-id='Hbol-0' random-id='c3b86fba-0975-6cd3-ca9a-56bdddd29c76'><marimo-anywidget data-initial-value='{&quot;model_id&quot;:&quot;b2796804bdfb40b79d77a751fd91d4b2&quot;}' data-label='null' data-model-id='&quot;b2796804bdfb40b79d77a751fd91d4b2&quot;'></marimo-anywidget></marimo-ui-element></div>"
           }
         }
       ],
@@ -90,7 +90,7 @@
         {
           "type": "data",
           "data": {
-            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-progress data-title='&quot;Comparing reference and winner&quot;' data-subtitle='&quot;Finalist, seed 4/4&quot;' data-total='8' data-progress='8' data-rate='12.63' data-eta='0.0'></marimo-progress></div>"
+            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-progress data-title='&quot;Comparing reference and winner&quot;' data-subtitle='&quot;Finalist, seed 4/4&quot;' data-total='8' data-progress='8' data-rate='12.1' data-eta='0.0'></marimo-progress></div>"
           }
         }
       ],

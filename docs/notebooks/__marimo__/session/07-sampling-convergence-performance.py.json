@@ -12,7 +12,7 @@
         {
           "type": "data",
           "data": {
-            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-ui-element object-id='Hbol-0' random-id='e0c41b81-0078-2e53-ddc9-7125c1a56e03'><marimo-anywidget data-initial-value='{&quot;model_id&quot;:&quot;92595bd6d2434be3988dcc5725ca8324&quot;}' data-label='null' data-model-id='&quot;92595bd6d2434be3988dcc5725ca8324&quot;'></marimo-anywidget></marimo-ui-element></div>"
+            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-ui-element object-id='Hbol-0' random-id='9f3784de-347e-783f-6804-08cd98a46ccf'><marimo-anywidget data-initial-value='{&quot;model_id&quot;:&quot;4014d539d01d4c44a7e7c4435c230cc7&quot;}' data-label='null' data-model-id='&quot;4014d539d01d4c44a7e7c4435c230cc7&quot;'></marimo-anywidget></marimo-ui-element></div>"
           }
         }
       ],
@@ -51,7 +51,7 @@
         {
           "type": "data",
           "data": {
-            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-progress data-title='&quot;Sampling independent histories&quot;' data-subtitle='&quot;N=8,192, replicate 6/6&quot;' data-total='36' data-progress='36' data-rate='3.49' data-eta='0.0'></marimo-progress></div>"
+            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-progress data-title='&quot;Sampling independent histories&quot;' data-subtitle='&quot;N=8,192, replicate 6/6&quot;' data-total='36' data-progress='36' data-rate='3.55' data-eta='0.0'></marimo-progress></div>"
           }
         }
       ],
@@ -117,7 +117,7 @@
         {
           "type": "data",
           "data": {
-            "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\">Largest fixed budgets: <strong>0.07 ms per history</strong> (median, this CPU). The adaptive run stopped after <strong>32,768 histories</strong> (<code>max_electrons</code>, statistics-limited: True, guards passed: False) in <strong>3.8 s</strong>. Its internal RSE is <strong>1.4\u00d7</strong> the replicate fit extrapolated to that budget.</span></span>"
+            "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\">Largest fixed budgets: <strong>0.08 ms per history</strong> (median, this CPU). The adaptive run stopped after <strong>32,768 histories</strong> (<code>max_electrons</code>, statistics-limited: True, guards passed: False) in <strong>3.9 s</strong>. Its internal RSE is <strong>1.4\u00d7</strong> the replicate fit extrapolated to that budget.</span></span>"
           }
         }
       ],
