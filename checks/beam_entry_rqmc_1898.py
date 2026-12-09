@@ -1,14 +1,14 @@
 """Fixed-budget additive beam-entry sampling pilot (#1898).
 
 Run with an explicit PYRITE_MC_BACKEND, a pinned catalog, and one output
-directory per backend, fixture, and grid policy. Raw spectra are stored by
+directory per backend, fixture parameters, and grid policy. Raw spectra are stored by
 independent replicate for analysis and replay.
 """
 
 import argparse
 import json
 import platform
-from math import cos, log, radians, sqrt
+from math import cos, isfinite, log, radians, sqrt
 from pathlib import Path
 from resource import RUSAGE_SELF, getrusage
 from time import perf_counter
@@ -30,19 +30,35 @@ _BREM = np.linspace(1000, 20_000, 191)
 _BANDS = {"characteristic": (1700, 1780), "cxr": (1400, 3200), "brem": (2000, 8000)}
 _ARRAYS = ("E_grid", "spec", "spec_characteristic", "E_grid_brem", "brem_wide")
 _ARMS = ("iid", "stratified", "sobol")
+_CONDITIONAL_ARMS = {
+    "conditional": "sobol",
+    "conditional-iid": "iid",
+    "conditional-stratified": "stratified",
+    "conditional-halton": "halton",
+}
 _FIXTURES = ("grazing", "spread", "grooved", "point")
 # Independent root domains for fixed-budget replicates and the ordinary IID reference.
 _SEED = 18_980_127
 _REF_SEED = 18_980_517
 
 
-def pilot_case(fixture, size, *, automatic, production_reflections=False):
+def pilot_case(
+    fixture, size, *, automatic, production_reflections=False, tilt_deg=None, spot_fwhm_mm=None
+):
     """Build one Si case with a common explicit grid or ordinary automatic line grid."""
+    if fixture != "grazing" and (tilt_deg is not None or spot_fwhm_mm is not None):
+        raise ValueError("tilt and spot overrides require the grazing fixture")
     geometry = {"tilt_deg": 30.0, "width": None, "height": None}
     beam = BeamSpec.isotropic(None, energy_keV=30.0)
     if fixture == "grazing":
-        beam = BeamSpec.isotropic(1.0, energy_keV=30.0)
-        geometry = {"tilt_deg": 85.0, "footprint": Footprint(1.0, 1.0)}
+        tilt_deg = 85.0 if tilt_deg is None else tilt_deg
+        spot_fwhm_mm = 1.0 if spot_fwhm_mm is None else spot_fwhm_mm
+        if not 0 < tilt_deg < 90:
+            raise ValueError("emission tilt must be strictly between 0 and 90 degrees")
+        if not isfinite(spot_fwhm_mm) or spot_fwhm_mm <= 0:
+            raise ValueError("spot FWHM must be finite and positive")
+        beam = BeamSpec.isotropic(spot_fwhm_mm, energy_keV=30.0)
+        geometry = {"tilt_deg": tilt_deg, "footprint": Footprint(1.0, 1.0)}
     elif fixture == "grooved":
         geometry = {
             "tilt_deg": 30.0,
@@ -80,9 +96,12 @@ def run_replicate(case, arm, scramble, *, core, conditioned=False, measure=(), o
     )
     weight = 1.0
     if conditioned:
-        # This arm is restricted to the 1 mm isotropic spot, phi=0 square fixture.
-        sigma = 1.0 / (2 * sqrt(2 * log(2)))
-        limits = (0.5 * cos(radians(85)) / sigma, 0.5 / sigma)
+        # The finite-spot fixture uses an isotropic beam and zero azimuth.
+        sigma = case["beam_fwhm_mm"] / (2 * sqrt(2 * log(2)))
+        limits = (
+            0.5 * case["crystal_width_mm"] * cos(radians(case["tilt_deg"])) / sigma,
+            0.5 * case["crystal_height_mm"] / sigma,
+        )
         design, weight = condition_rectangular_positions(design, limits)
 
     engine = {} if ordinary else {"_entry_design": design}
@@ -100,10 +119,12 @@ def run_replicate(case, arm, scramble, *, core, conditioned=False, measure=(), o
     scoring_seconds = perf_counter() - begin - point_seconds - transport_seconds
 
     metadata = {
-        "arm": "conditional-sobol" if conditioned else arm,
+        "arm": f"conditional-{arm}" if conditioned else arm,
         "backend": BACKEND.name,
         "core": core,
         "platform": platform.platform(),
+        "tilt_deg": case["tilt_deg"],
+        "beam_fwhm_mm": case["beam_fwhm_mm"],
         "design": {"generator": "ordinary-iid", "seed": first_case["seed"]}
         if ordinary
         else design.provenance(),
@@ -333,9 +354,15 @@ def main():
     parser.add_argument("--replicates", type=int, default=8)
     parser.add_argument("--reference-histories", type=int)
     parser.add_argument("--reference-replicates", type=int, default=0)
-    parser.add_argument("--arm", action="append", choices=(*_ARMS, "conditional", "reference"))
+    parser.add_argument(
+        "--arm", action="append", choices=(*_ARMS, "halton", *_CONDITIONAL_ARMS, "reference")
+    )
     parser.add_argument("--measure", action="store_true")
     parser.add_argument("--automatic", action="store_true")
+    parser.add_argument("--tilt-deg", type=float, help="tilt for the grazing fixture (default 85)")
+    parser.add_argument(
+        "--spot-fwhm-mm", type=float, help="isotropic spot FWHM for the grazing fixture (default 1)"
+    )
     parser.add_argument(
         "--production-reflections",
         action="store_true",
@@ -348,29 +375,34 @@ def main():
         print(json.dumps(summarize(args.output), indent=2, allow_nan=False))
         return
     arms = args.arm or (*_ARMS, *(("conditional",) if args.fixture == "grazing" else ()))
-    if "conditional" in arms and args.fixture != "grazing":
-        parser.error("the conditional arm requires the grazing fixture")
+    if args.fixture != "grazing" and any(arm in _CONDITIONAL_ARMS for arm in arms):
+        parser.error("conditional arms require the grazing fixture")
     if args.replicates < 1 or args.offset < 0:
         parser.error("replicates must be positive and offset must be non-negative")
-    args.output.mkdir(parents=True, exist_ok=True)
     core = "cuda" if BACKEND.name != "cpu" else "per-electron"
     case_options = {
         "automatic": args.automatic,
         "production_reflections": args.production_reflections,
+        "tilt_deg": args.tilt_deg,
+        "spot_fwhm_mm": args.spot_fwhm_mm,
     }
-    case = pilot_case(args.fixture, args.histories, **case_options)
+    try:
+        case = pilot_case(args.fixture, args.histories, **case_options)
+        ref = pilot_case(args.fixture, args.reference_histories or args.histories, **case_options)
+    except ValueError as exc:
+        parser.error(str(exc))
     measure = tuple(measure_bands(case)) if args.measure else ()
-    ref = pilot_case(args.fixture, args.reference_histories or args.histories, **case_options)
+    args.output.mkdir(parents=True, exist_ok=True)
     warm_key = args.offset + args.replicates + args.reference_replicates
     if args.reference_replicates and "reference" not in arms:
         run_replicate(ref, "reference", warm_key, core=core)
     for arm in arms:
         run_replicate(
             ref if arm == "reference" else case,
-            "sobol" if arm == "conditional" else arm,
+            _CONDITIONAL_ARMS.get(arm, arm),
             warm_key,
             core=core,
-            conditioned=arm == "conditional",
+            conditioned=arm in _CONDITIONAL_ARMS,
         )
     jobs = []
     for k in range(args.offset, args.offset + args.replicates):
@@ -386,10 +418,10 @@ def main():
             raise FileExistsError(f"replicate already exists: {output}")
         metadata = run_replicate(
             ref if arm == "reference" else case,
-            "sobol" if arm == "conditional" else arm,
+            _CONDITIONAL_ARMS.get(arm, arm),
             scramble,
             core=core,
-            conditioned=arm == "conditional",
+            conditioned=arm in _CONDITIONAL_ARMS,
             measure=measure if arm == "iid" else (),
             output=output,
         )

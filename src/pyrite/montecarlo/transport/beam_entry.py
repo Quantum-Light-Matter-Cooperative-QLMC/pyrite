@@ -88,6 +88,7 @@ def initial_beam_positions(
     pos = claimed_zeros((Ne, 3), "beam entrance positions")
     transverse_slopes = None
     points = None if entry_design is None else entry_design.rows(start, Ne)
+    position_limits = None if entry_design is None else entry_design.position_limits_sigma
     if transverse_distribution is not None:
         if beam_fwhm_mm or beam_fwhm_y_mm:
             raise ValueError("transverse_distribution is incompatible with the spot FWHM fields")
@@ -105,7 +106,9 @@ def initial_beam_positions(
             host_array_claims(2 * Ne * np.dtype(float).itemsize, "Twiss slopes") as track,
         ):
             try:
-                x_mm, x_prime, y_mm, y_prime = _twiss_draws(resolved, Ne, seed, start, points)
+                x_mm, x_prime, y_mm, y_prime = _twiss_draws(
+                    resolved, Ne, seed, start, points, position_limits
+                )
                 transverse_slopes = (track(x_prime), track(y_prime))
                 offsets = np.stack((x_mm * MM_TO_ANG, y_mm * MM_TO_ANG), axis=1)
                 pos[:, :2] = project_beam_entry(offsets, tilt_polar_rad, tilt_azim_rad)
@@ -115,7 +118,9 @@ def initial_beam_positions(
         # Two draws alongside their uniforms or the two projected coordinates.
         with _beam_scratch(Ne, 4, "Gaussian spot draws"):
             try:
-                offsets = _spot_offsets_ang(seed, Ne, start, beam_fwhm_mm, beam_fwhm_y_mm, points)
+                offsets = _spot_offsets_ang(
+                    seed, Ne, start, beam_fwhm_mm, beam_fwhm_y_mm, points, position_limits
+                )
                 # Project the lab-frame spot onto the face, including grazing
                 # elongation. At zero tilt the draw is unchanged, bit for bit.
                 pos[:, :2] = project_beam_entry(offsets, tilt_polar_rad, tilt_azim_rad)
@@ -150,26 +155,27 @@ def initial_beam_positions(
     return pos, transverse_slopes, record
 
 
-def _twiss_draws(resolved, count, seed, start, points):
+def _twiss_draws(resolved, count, seed, start, points, position_limits):
     """``(x_mm, x', y_mm, y')`` from the legacy child stream or a pilot design."""
     if points is None:
         return sample_transverse(resolved, count, seed, start=start)
-    from .entry_design import entry_normals
+    from .entry_design import entry_normals, entry_position_normals
 
-    x, y, x_residual, y_residual = entry_normals(points[:, :4]).T
+    x, y = entry_position_normals(points[:, :2], position_limits).T
+    x_residual, y_residual = entry_normals(points[:, 2:4]).T
     return transverse_from_normals(resolved, x, x_residual, y, y_residual)
 
 
-def _spot_offsets_ang(seed, count, start, fwhm_x_mm, fwhm_y_mm, points):
+def _spot_offsets_ang(seed, count, start, fwhm_x_mm, fwhm_y_mm, points, position_limits):
     """Elliptical Gaussian offsets, with the legacy child stream and y default."""
     fwhm_to_sigma = 1.0 / (2.0 * np.sqrt(2.0 * np.log(2.0)))
     fwhm_y_mm = fwhm_x_mm if fwhm_y_mm is None else fwhm_y_mm
     if points is None:
         offsets = counter_normals(child_stream_root(seed, 2, 1), count, 2, start=start)
     else:
-        from .entry_design import entry_normals
+        from .entry_design import entry_position_normals
 
-        offsets = entry_normals(points[:, :2])
+        offsets = entry_position_normals(points[:, :2], position_limits)
     offsets[:, 0] *= float(fwhm_x_mm or 0.0) * 1.0e7 * fwhm_to_sigma
     offsets[:, 1] *= float(fwhm_y_mm or 0.0) * 1.0e7 * fwhm_to_sigma
     return offsets
