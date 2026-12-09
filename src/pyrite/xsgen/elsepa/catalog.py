@@ -23,6 +23,22 @@ muffin-tin node (1 MeV) and the first free-atom node above it; energy
 interpolation turns the step into a ramp over that one grid interval. This is
 an accepted, documented discontinuity, not a fitted blend.
 
+Free-atom tables carry a smaller method step of the same kind (#1908).
+``elscata`` evaluates a neutral free atom by the full partial-wave sum up to
+``EV = 20.1 keV * Z`` (``elsepa2020.f``; 1.487 MeV for W, 281 keV for Si) and
+by the high-energy factorization above it: bare-nucleus phase shifts times a
+tabulated Dirac-Fock screening factor, with exchange switched off. At the
+switch the factorized total elastic cross section sits +0.48 % (W) and
++0.16 % (Si) above the partial-wave value at the same energy; the first
+transport cross section moves +0.10 % (W) and -0.09 % (Si). The two methods
+meet again near 2.7 MeV (W) and 0.58 MeV (Si). The first native node above
+the switch therefore stands off its log-log neighbours, so grid refinement
+does not shrink the interpolation error on that interval. The partial-wave
+sum is no remedy at high energy: for W it flags a convergence check at
+20 MeV (about 1 min per panel) and runs over 12 min per panel at 50-100 MeV. Within the factorized branch, total
+elastic cross sections also carry a narrow quadrature ripple (up to +0.14 %
+near W 5 MeV) with no counterpart in the first transport cross section.
+
 Below :data:`ELASTIC_FLOOR_EV` the Dirac-Fock/muffin-tin treatment is not a
 supported physical model, so tables start there and the sampler refuses
 energies outside ``[ELASTIC_FLOOR_EV, ELASTIC_CEILING_EV]`` rather than
