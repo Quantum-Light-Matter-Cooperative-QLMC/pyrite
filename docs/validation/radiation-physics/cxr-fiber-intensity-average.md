@@ -262,3 +262,171 @@ $N=32$ sector rule against a 360-node full-circle mean, L1 $4.5\times10^{-6}$.
 The closure test covers the $\mathbf g$ set and $B$ only, which is sufficient
 under the HOPG gate." `anchored` is appropriate once a real-kernel
 periodicity or full-circle test (finding 2) is in the `Anchor` field and green.
+
+## Sampled mosaic in the direct scorer (#1497)
+
+Fresh-context verification (2026-12-08, commit `ded462712`) of the Notes
+entry "2026-12-08 (#1497), mosaic sampling". The extension lets
+`FiberReflectionSet.spectrum` and `score_fiber_case` combine the
+deterministic sector roll rule with per-history sampled mosaic tilts
+(`mosaic-mc-sampled`). The derivation below was sketched from the ledger
+note and sections 1–2 before the sampled-mosaic code path was read.
+
+### Estimand
+
+A crystallite has roll $\phi$ about its own $\hat{\mathbf c}$ and a mosaic
+tilt $\mathbf t=(t_x,t_y)$ of that axis, with the two in-plane components
+independent Gaussians of equal $\sigma=\mathrm{FWHM}/2.3548$. With
+$R_0$ taking crystal $\hat{\mathbf c}$ onto the lab slab normal $\hat{\mathbf z}$,
+its lab reciprocal vectors are $R_m(\mathbf t)R_z(\phi)R_0\mathbf g$. Here
+$R_m$ rotates about the lab in-plane axis $(t_x,t_y,0)/\lvert\mathbf t\rvert$
+by $\lvert\mathbf t\rvert$. Since $R_z(\phi)$ rotates about $R_0\hat{\mathbf c}=\hat{\mathbf z}$,
+it is the crystal roll. Roll and tilt are independent, so the incoherent
+ensemble intensity is
+
+$$
+I_{\rm fm}=\mathbb E_{\mathbf t}\!\left[\frac1{2\pi}\int_0^{2\pi}
+\sum_{\mathbf g\in D}I_{\mathbf g}\big(R_m(\mathbf t)R_z(\phi)R_0\mathbf g\big)\,d\phi\right].
+$$
+
+### Closure survives the tilt
+
+Fix $\mathbf t$. Let $C$ be the crystal-frame $\pi/3$ roll about $\hat{\mathbf c}$,
+so that $R_z(\pi/3)R_0=R_0C$. Then
+
+$$
+F_{\mathbf t}(\phi+\tfrac\pi3)=\sum_{\mathbf g\in D}I\big(R_m(\mathbf t)R_z(\phi)R_0C\mathbf g\big)
+=\sum_{\mathbf g'\in CD}I\big(R_m(\mathbf t)R_z(\phi)R_0\mathbf g'\big)=F_{\mathbf t}(\phi),
+$$
+
+using $CD=D$ and the orbit-invariant coupling data of section 2. The period
+holds for every tilt, with no isotropy assumption, because the roll acts on
+crystal vectors before the lab-frame tilt. It would fail for the composition
+$R_z(\phi)R_m(\mathbf t)$ with an anisotropic tilt law. For the isotropic
+Gaussian used here the two orders have equal expectation, because
+$R_z(\phi)R_m(\mathbf t)R_z(-\phi)=R_m(R_z(\phi)\mathbf t)$ and the law of
+$\mathbf t$ is rotation invariant. Basal $\mathbf g\parallel\hat{\mathbf c}$ still
+has $R_z(\phi)R_0\mathbf g=R_0\mathbf g$ for every $\phi$. By Fubini and
+the sector rule of section 2,
+
+$$
+I_{\rm fm}\approx\mathbb E_{\mathbf t}\!\left[\sum_{\mathbf g\parallel c}I\big(R_mR_0\mathbf g\big)
++\frac1N\sum_{i=0}^{N-1}\sum_{\mathbf g\not\parallel c}I\big(R_mR_z(\phi_i)R_0\mathbf g\big)\right],
+$$
+
+where the approximation is the sector-quadrature error alone.
+
+### Estimator and unbiasedness
+
+History $h$ draws $K$ tilts $\mathbf t_{h,k}$, each an exact
+$\mathcal N(0,\sigma^2 I_2)$ sample. The scored quantity is
+
+$$
+\hat I=\frac1{N_e}\sum_h\frac1K\sum_k\left[\sum_{\mathbf g\parallel c}I_h(R_{m,hk}R_0\mathbf g)
++\frac1N\sum_i\sum_{\mathbf g\not\parallel c}I_h(R_{m,hk}R_z(\phi_i)R_0\mathbf g)\right].
+$$
+
+$\hat I$ is linear in each history's integrand, and every draw has the
+correct marginal law. Therefore $\mathbb E[\hat I]$ equals the bracketed
+sector rule above, conditional on the transported trajectories. Reusing one
+history's tilts across roll nodes, reflection batches and basal rows
+correlates the terms. It does not bias the estimate. Bias would require a
+tilt that depends on the integrand, a weight other than $1/K$ per draw and
+$1/N$ per roll node, or a basal row scored more than once.
+
+### Source-to-code comparison
+
+| Requirement | Code | Result |
+|---|---|---|
+| Sampled mosaic admitted on the direct route | `fiber.py:442-443` (`_validate_route`); `fiber_case.py:71-79` passes `mosaic_mc_sampling` to it | admitted, quadrature or history only |
+| Roll nodes, weights, basal once | `fiber.py:317-337`: deterministic `roll_sampling` only; basal `rolls=1` at $\phi_0$; others at $\phi_0+(\pi/3)(i+\frac12)/N$, `/rolls`; `sink.weight = 1/rolls` | matches |
+| Lab composition $R_m R_z R_0$ | `crystal.py:988-991` gives `Rz @ R`; `_mosaic_sampled.py:235-239` gives `tilt_rotate(R_orient @ g)`; GH route `_per_hkl.py:1199-1201` gives `R_m @ R_orient @ g` | same order as GH |
+| Same tilts for every call and batch | `history_tilts` depends only on `(seed, elec_id, fwhm, K)` (`_mosaic_sampled.py:20-25, 71-90`); `fiber.spectrum` reuses one `options` dict for all calls; the memo key holds ids, seed and draw parameters (`_history_population.py:26-42`) | matches |
+| Weight $1/K$ per draw | `_mosaic_sampled.py:232` passes it as the line weight, the same slot the GH weight uses | matches |
+| `score_fiber_case` seed | `case_driver.py:666-669` uses `mosaic_seed=int(case["seed"])`, reached through `row_scorer` (`fiber_selection.py:277-297`) | read only, no test |
+| Shared bin-line sink | `_bin_queue.py:146-187`: weights are scaled by `sink.weight/Ne`, and `flush` is deferred to `result`. The per-call return excludes queued lines, and the sink is added once (`fiber.py:337`). This is the same path as GH. | no double count |
+| Table cache | `_table_cache` is refused (`fiber.py:440-441`), and $\chi$, $U$ tables do not depend on the tilt | n/a |
+| Coverage screen | uses GH nodes for the sampled route, but is diagnostic only (`_coverage.py:1-5, 166-175`) | no yield effect |
+
+No factor, weight or composition order differs from the derivation.
+
+### Numerical checks (CPU, NumPy backend)
+
+These used a verifier probe outside the repository: the anchor's frozen
+64-electron scene, `cutoff_invang=4`, $N=4$ and FWHM $3.5^\circ$. Per-history
+tilts were taken from `history_tilts`, whose RNG belongs to `mosaic-mc-sampled`.
+The independent arm scored each history alone with plain `mc_cxr_spectrum`
+calls. It used the history's tilt as `recip_miscut_rad`, which composes
+$R_{\rm miscut}R_zR_0$ and equals the Rodrigues tilt matrix to $7\times10^{-18}$.
+It summed basal rows once and averaged non-basal rows over its own midpoint
+nodes. All comparisons used the exact host bin mean (`bin_reduction_override("pairs")`)
+unless noted.
+
+| Check | Result |
+|---|---|
+| Code vs independent per-history arm, $K=1$ | L1/sum $3.1\times10^{-16}$ |
+| Same, $K=3$ (mean of three per-draw arms) | L1/sum $2.4\times10^{-16}$ |
+| `reflection_batch_size=3` vs default | max diff / peak $3.0\times10^{-16}$ |
+| Sector $N=32$ vs independent 97-node full circle, under tilt (16 electrons) | L1/sum $2.0\times10^{-6}$; integrated $-1.1\times10^{-6}$ |
+| FWHM $0$ vs perfect crystal | bitwise equal |
+| FWHM $10^{-14}$ rad vs perfect | max abs diff $3.6\times10^{-25}$ |
+| FWHM $10^{-4}$ degree vs perfect | L1/sum $1.6\times10^{-6}$ |
+| Basal-only domain vs direct `mc_cxr_spectrum` sampled mosaic, same seed, $K=2$ | max diff 0 (bitwise) |
+| Default host Fourier reduction vs exact pairs, sampled | L1/sum $1.6\times10^{-5}$; the perfect crystal gives $1.4\times10^{-5}$, so this is the `cxr-line-fourier-reduction` residual and not specific to mosaic |
+
+Both stated limits hold. FWHM $\to0$ recovers the perfect-crystal sector
+result, and a basal-only domain reduces to the existing `mosaic-mc-sampled`
+estimator.
+
+### Anchor adequacy
+
+`test_fiber_sampled_mosaic_1497.py` passes (27 passed with
+`test_fiber_model_1480.py`, 2.8 s). Seeds $0,\dots,7$ give independent
+replicates of $\hat I$ on the same frozen trajectories. The 5×5 Gauss–Hermite
+rule estimates the same conditional expectation, with quadrature error
+$8\times10^{-6}$ relative (5² vs 7²). The seed spread $s/\sqrt8$ is therefore
+a valid standard error for this comparison. With 7 degrees of freedom the
+3σ bound is about a 2 % two-sided tail, not 0.3 %. Because the seeds are
+fixed, the test is deterministic.
+
+Reproduced: 8 seeds give $z=0.61$ and relative SE $1.8\times10^{-3}$, matching
+the note's "about 0.6σ". 64 seeds give $z=-0.10$ and relative SE $4.5\times10^{-4}$.
+The seed-mean spectral L1 against GH falls from 1.0 % to 0.39 %, which is
+consistent with $1/\sqrt{n}$ and shows no shape bias.
+
+**Power is limited.** On this scene the integrated yields are: perfect
+crystal $6.6673$, GH 3.5° $6.6866$, GH 1.49° $6.6713$ and GH 8.24° $6.7463$
+(units $10^{-10}$). The mosaic changes the integrated yield by only 0.29 %
+(1.6 SE). The anchor would therefore still pass a sampler whose tilt was too
+small by a factor 2.35 (1.3 SE). It does catch normalization errors, such as
+a missing $1/N$ or $1/K$ or a basal row counted twice, and an absent tilt
+(zero spread fails `stderr > 0`). The tilt geometry and per-history reuse are
+pinned only by the per-history identity above, which is not yet a repository
+test.
+
+### Findings
+
+1. The estimator, composition order, weights and sink handling match the
+   derivation exactly ($3\times10^{-16}$).
+2. The 60° closure holds for every fixed tilt because the roll precedes the
+   lab tilt. No isotropy is needed for closure. Isotropy matters only for
+   the composition order, which the code already gets right.
+3. The anchor is statistically valid but weak for tilt physics (see above).
+   A cheap deterministic per-history explicit-rotation test would close
+   this. It would score each history with `recip_miscut_rad` set to its
+   drawn tilt against `spectrum(mosaic_sampling="history")` at
+   $\sim10^{-14}$.
+4. No test exercises the `score_fiber_case` sampled-mosaic leg. Its seed
+   wiring (`case["seed"]`) was verified by reading only. With
+   `line_yield_tolerance`, the selector stop reads Monte Carlo noisy rows;
+   that belongs to `reflection-yield-tolerance-selector` and was not reviewed.
+   Because the tilts are keyed by `elec_id`, the selection prefix and the
+   final score share the same crystallites.
+5. The campaign quadrature-roll path still refuses sampled mosaic
+   (`fiber_emission.py:79-86`, which accepts it only when `roll_sampling == "history"`).
+   This is covered by `test_fiber_campaign_1483.py::test_case_refuses_routes_outside_the_envelope[...mosaic...]` (green).
+
+### Verdict (#1497 extension)
+
+`rederived`, with matching terms. Status `anchored` stands with the caveats
+in findings 3 and 4. Status `signed-off` is not suggested.

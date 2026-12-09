@@ -42,7 +42,7 @@ def test_sampled_mosaic_matches_gauss_hermite_yield_within_statistical_error():
 
     The standard error is the spread of the integrated yield over independent
     tilt seeds on the identical trajectories; the 5x5 rule's integrated yield
-    agrees with 3x3 and 7x7 to 1e-5 here, far inside it.
+    agrees with 7x7 to 1e-5 here, far inside it.
     """
     segments, grid, options = _scene()
     domain = _model().prepare()
@@ -81,3 +81,47 @@ def test_sampled_mosaic_is_reproducible_and_needs_a_seed():
     np.testing.assert_array_equal(first, again)
     with pytest.raises(ValueError, match="mosaic_seed"):
         domain.spectrum(segments, grid, **kwargs)
+
+
+def test_sampled_route_equals_explicit_per_history_tilted_sector_rule():
+    """Each history scored at its own drawn tilt reproduces the sampled route.
+
+    Pins tilt magnitude, lab-frame composition and per-history reuse across
+    roll nodes, which the integrated-yield comparison above cannot resolve.
+    """
+    from pyrite.montecarlo.spectrum.cxr._mosaic_sampled import history_tilts
+
+    segments, grid, options = _scene(electrons=6)
+    domain = _model().prepare()
+    fwhm, seed = np.deg2rad(3.5), 11
+    sampled = np.asarray(
+        domain.spectrum(
+            segments,
+            grid,
+            mosaic_fwhm_rad=fwhm,
+            mosaic_sampling="history",
+            mosaic_seed=seed,
+            **options,
+        )
+    )
+    ids = np.unique(segments["elec_id"])
+    tilts = history_tilts(seed, ids, fwhm, 1)[:, 0, :]
+    explicit = np.zeros_like(sampled)
+    for electron, tilt in zip(ids, tilts, strict=True):
+        rows = segments["elec_id"] == electron
+        one = {
+            k: (v[rows] if isinstance(v, np.ndarray) and v.shape[:1] == rows.shape else v)
+            for k, v in segments.items()
+        }
+        # Rotation vector (dx, dy, 0) tilts the normal to polar |t|, azimuth
+        # atan2(-dx, dy): the minimal rotation recip_miscut_rad describes.
+        dx, dy = map(float, tilt)
+        miscut = (float(np.hypot(dx, dy)), float(np.arctan2(-dx, dy)))
+        explicit += np.asarray(domain.spectrum(one, grid, recip_miscut_rad=miscut, **options))
+    scale = np.abs(sampled).sum()
+    assert scale > 0
+    # Not bitwise: the default host Fourier bin-mean reduction sets its image
+    # period per call (cxr-line-fourier-reduction, ~1e-5 L1 even for a perfect
+    # crystal); one call versus one per history differs at that level. A wrong
+    # tilt convention or magnitude moves this scene by percents.
+    assert np.abs(sampled - explicit).sum() / scale < 1e-5
