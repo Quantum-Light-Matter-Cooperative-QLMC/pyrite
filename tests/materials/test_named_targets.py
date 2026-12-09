@@ -32,7 +32,7 @@ def load(document, tmp_path, *, profile="standard"):
 
 
 def test_scalar_slab_loader_and_profile_values(document, tmp_path):
-    document["targets"] = {"film": SLAB}
+    document["targets"] = {**document["targets"], "film": SLAB}
     document["profiles"]["standard"]["targets"] = {"silicon": "film"}
     catalog = load(document, tmp_path)
     target = load_target("film", catalog=catalog)
@@ -51,6 +51,7 @@ def test_scalar_slab_loader_and_profile_values(document, tmp_path):
 
 def test_stack_loader_preserves_layer_namespace_and_order(document, tmp_path):
     document["targets"] = {
+        **document["targets"],
         "supported": {
             "kind": "stack",
             "layers": [
@@ -58,7 +59,7 @@ def test_stack_loader_preserves_layer_namespace_and_order(document, tmp_path):
                 {"material": "silicon", "thickness_ang": 30000.0},
                 {"material": "sio2", "thickness_ang": 40000.0},
             ],
-        }
+        },
     }
     document["profiles"]["standard"]["targets"] = {"silicon": "supported"}
     catalog = load(document, tmp_path)
@@ -89,7 +90,7 @@ def test_stack_loader_preserves_layer_namespace_and_order(document, tmp_path):
     ],
 )
 def test_invalid_unused_definitions_rejected(document, tmp_path, change):
-    document["targets"] = {"bad": {**SLAB, **change}}
+    document["targets"] = {**document["targets"], "bad": {**SLAB, **change}}
     with pytest.raises(MaterialConfigError, match=r"targets\.bad"):
         load(document, tmp_path)
 
@@ -97,13 +98,14 @@ def test_invalid_unused_definitions_rejected(document, tmp_path, change):
 @pytest.mark.parametrize("thickness", [[100.0], float("nan"), float("inf"), -1, True])
 def test_stack_layer_requires_finite_positive_scalar(document, tmp_path, thickness):
     document["targets"] = {
+        **document["targets"],
         "bad": {
             "kind": "stack",
             "layers": [
                 {"material": "silicon", "thickness_ang": 100},
                 {"material": "silicon", "thickness_ang": thickness},
             ],
-        }
+        },
     }
     with pytest.raises(MaterialConfigError, match=r"targets.bad.layers\[1\].thickness_ang"):
         load(document, tmp_path)
@@ -111,14 +113,14 @@ def test_stack_layer_requires_finite_positive_scalar(document, tmp_path, thickne
 
 @pytest.mark.parametrize("refs", [{"silicon": "missing"}, {"hopg": "film"}, [], {"silicon": []}])
 def test_invalid_references_rejected(document, tmp_path, refs):
-    document["targets"] = {"film": SLAB}
+    document["targets"] = {**document["targets"], "film": SLAB}
     document["profiles"]["standard"]["targets"] = refs
     with pytest.raises(MaterialConfigError, match=r"profiles\.standard\.targets"):
         load(document, tmp_path)
 
 
 def test_membership_and_geometry_conflict(document, tmp_path):
-    document["targets"] = {"film": SLAB}
+    document["targets"] = {**document["targets"], "film": SLAB}
     row = document["profiles"]["standard"]
     row["targets"] = {"silicon": "film"}
     row["materials"] = ["hopg"]
@@ -134,7 +136,7 @@ def test_membership_and_geometry_conflict(document, tmp_path):
     "field,value", [("materials", 1), ("overrides", []), ("overrides", {"silicon": 4})]
 )
 def test_malformed_profile_aggregates_catalog_error(document, tmp_path, field, value):
-    document["targets"] = {"film": SLAB}
+    document["targets"] = {**document["targets"], "film": SLAB}
     row = document["profiles"]["standard"]
     row["targets"] = {"silicon": "film"}
     row[field] = value
@@ -155,7 +157,7 @@ def test_named_inline_and_renamed_have_same_identity(document, tmp_path, monkeyp
     inline = load(document, tmp_path)
     monkeypatch.setattr(config, "CATALOG", inline)
     before = named_profile_identity("silicon")
-    document["targets"] = {"film": {**SLAB, "description": "label only"}}
+    document["targets"] = {**document["targets"], "film": {**SLAB, "description": "label only"}}
     row["targets"] = {"silicon": "film"}
     named = load(document, tmp_path)
     monkeypatch.setattr(config, "CATALOG", named)
@@ -177,7 +179,7 @@ def test_reference_lifecycle_and_invalid_delete_rollback(document, tmp_path):
     from pyrite.campaign.target_presets import delete_target, rename_target
     from pyrite.catalog_edit import CatalogDraft
 
-    document["targets"] = {"film": SLAB, "spare": SLAB}
+    document["targets"] = {**document["targets"], "film": SLAB, "spare": SLAB}
     document["profiles"]["standard"]["targets"] = {"silicon": "film"}
     load(document, tmp_path)
     draft = CatalogDraft.open(tmp_path / "catalog.toml")
@@ -206,7 +208,7 @@ def test_multiple_profiles_and_directory_layer_readonly(tmp_path, monkeypatch):
 
     path = copy_full_catalog(tmp_path / "catalog")
     doc = tomlkit.parse(read_text(path))
-    doc["targets"] = {"film": SLAB}
+    doc["targets"] = {**doc["targets"], "film": SLAB}
     doc["profiles"]["survey"] = deepcopy(doc["profiles"]["standard"])
     for name in ("standard", "survey"):
         doc["profiles"][name]["materials"] = ["silicon"]
@@ -244,10 +246,11 @@ def test_stack_named_and_inline_identity_match(document, tmp_path, monkeypatch):
     inline_target = config.material_sweep("silicon").target
     document["materials"]["silicon"].pop("stack")
     document["targets"] = {
+        **document["targets"],
         "supported": {
             "kind": "stack",
             "layers": [{"material": "silicon", "thickness_ang": 20000.0}, *layers],
-        }
+        },
     }
     row["targets"] = {"silicon": "supported"}
     monkeypatch.setattr(config, "CATALOG", load(document, tmp_path))
@@ -261,7 +264,7 @@ def test_unused_presets_do_not_change_identity(document, tmp_path, monkeypatch):
 
     monkeypatch.setattr(config, "CATALOG", load(document, tmp_path))
     before = named_profile_identity("silicon")
-    document["targets"] = {"film": SLAB}
+    document["targets"] = {**document["targets"], "film": SLAB}
     document["filters"] = {
         "window": {
             "material": "silicon",
@@ -285,6 +288,7 @@ def test_cut_and_unbounded_footprint_lower_to_the_slab_api(document, tmp_path):
     from pyrite.geometry import CrystalCut
 
     document["targets"] = {
+        **document["targets"],
         "fibre": {
             **SLAB,
             "thickness_ang": 3000.0,
@@ -292,7 +296,7 @@ def test_cut_and_unbounded_footprint_lower_to_the_slab_api(document, tmp_path):
             "allow_normal_incidence": True,
             "footprint": "unbounded",
             "cut": {"surface_hkl": [0, 0, 1]},
-        }
+        },
     }
     catalog = load(document, tmp_path)
     target = load_target("fibre", catalog=catalog)
@@ -310,7 +314,7 @@ def test_cut_and_unbounded_footprint_lower_to_the_slab_api(document, tmp_path):
 
 
 def _with_plain(document):
-    document["targets"] = {"plain": SLAB}
+    document["targets"] = {**document["targets"], "plain": SLAB}
     return document
 
 
@@ -328,13 +332,14 @@ def _with_plain(document):
     ],
 )
 def test_invalid_cut_and_footprint_rejected(document, tmp_path, change, message):
-    document["targets"] = {"bad": {**SLAB, **change}}
+    document["targets"] = {**document["targets"], "bad": {**SLAB, **change}}
     with pytest.raises(MaterialConfigError, match=message):
         load(document, tmp_path)
 
 
 def test_a_stack_has_no_cut(document, tmp_path):
     document["targets"] = {
+        **document["targets"],
         "bad": {
             "kind": "stack",
             "cut": {"surface_hkl": [0, 0, 1]},
@@ -342,7 +347,7 @@ def test_a_stack_has_no_cut(document, tmp_path):
                 {"material": "silicon", "thickness_ang": 100},
                 {"material": "sio2", "thickness_ang": 100},
             ],
-        }
+        },
     }
     with pytest.raises(MaterialConfigError, match=r"targets\.bad"):
         load(document, tmp_path)

@@ -18,6 +18,7 @@ def catalog_path(tmp_path, monkeypatch):
     path = tmp_path / "catalog.toml"
     document = tomlkit.parse(read_text(bundled_catalog()))
     document["targets"] = {
+        **document["targets"],
         "fixed": {
             "kind": "slab",
             "material": "hopg",
@@ -25,7 +26,7 @@ def catalog_path(tmp_path, monkeypatch):
             "thickness_ang": 20000.0,
             "tilt_deg": 45.0,
             "tilt_azim_deg": 180.0,
-        }
+        },
     }
     document["profiles"]["trajectory_demo"]["targets"] = {"hopg": "fixed"}
     path.write_text(tomlkit.dumps(document))

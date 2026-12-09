@@ -278,7 +278,7 @@ def test_real_session_export_and_offline_replay(session_module, tmp_path, monkey
     assert "Original prose" in str(notebook.cells)
     assert module.MOLAB + source.name in str(notebook.cells)
     assert "Next." in str(notebook.cells)
-    assert "Captured results" in str(notebook.cells)
+    assert "Captured results" not in str(notebook.cells)
 
     source.write_text(SOURCE.replace("Original prose", "Edited prose"))
     module.check_notebooks()
@@ -340,4 +340,4 @@ def test_real_session_export_and_offline_replay(session_module, tmp_path, monkey
     assert "notebooks/fundamentals/first.html#first" in (output / "index.html").read_text()
     html = (output / "notebooks/fundamentals/first.html").read_text()
     assert "Original prose" in html
-    assert "Captured results" in html
+    assert "Captured results" not in html

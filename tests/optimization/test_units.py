@@ -246,3 +246,19 @@ def test_quantity_bounds_reject_non_scalar_non_real_or_unrepresentable_values(va
 def test_quantity_integer_magnitudes_do_not_silently_round_to_float_storage():
     with pytest.raises(ValueError, match="exactly representable"):
         Integer((2**53 + 1) * ureg.keV, (2**54) * ureg.keV)
+
+
+def test_selected_mosaic_grade_changes_study_digest():
+    space = ParameterSpace({"beam.energy_keV": Continuous(30.0, 100.0)})
+    objectives = (Objective("flux", "maximize", "1/s"),)
+
+    def digest(**mosaic):
+        base = Scene(
+            beam=BeamSpec(energy_keV=40),
+            target=Slab(
+                "hopg", thickness_ang=2_000, footprint=Footprint(5.0, 5.0), mosaic=True, **mosaic
+            ),
+        )
+        return study_definition_digest(base, space, objectives, (), evaluation_id="v1")
+
+    assert len({digest(), digest(mosaic_grade="ZYA"), digest(mosaic_fwhm_deg=0.6)}) == 3
