@@ -32,7 +32,7 @@ HERE = Path(__file__).parent
 REFERENCE = dict(row_tile=65536, threads=128, node_split=1, band_chunks=1, reciprocal=False)
 
 
-def prepare(args, *, revision=None, case=None, live_selection=False):
+def prepare(args, *, revision=None, case=None, live_selection=False, precision=np.float64):
     from pyrite._backend import REAL, _to_cpu, xp
     from pyrite.campaign.profiles import case_content_key
     from pyrite.energy_grid.bandwidth_check import build_case
@@ -47,8 +47,8 @@ def prepare(args, *, revision=None, case=None, live_selection=False):
     from pyrite.montecarlo.runner.reflection_cutoff import select_batch_reflections
     from pyrite.validation.check_records import current_revision
 
-    if xp.__name__ != "cupy" or np.dtype(REAL) != np.float64:
-        raise ValueError("this sweep requires a CuPy GPU backend with FP64")
+    if xp.__name__ != "cupy" or np.dtype(REAL) != precision:
+        raise ValueError(f"this sweep requires a CuPy GPU backend with {np.dtype(precision).name}")
     memory_snapshot = runpy.run_path(str(HERE / "brem_band_profile_1567.py"))["memory_snapshot"]
     if case is None:
         case = build_case(

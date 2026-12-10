@@ -1,6 +1,6 @@
 """Compare guarded mixed BremsLib variants on the same frozen trajectory.
 
-Requires the FP64 CuPy scoring route. Transport and geometry are unchanged.
+Uses the FP64 CuPy scorer by default and FP32 for the bracket phase.
 The reference uses production launch geometry unless --matched-geometry is
 requested. Followup trials sweep depth admission, row tiles and band control.
 ``--phase compound`` (#1891) pairs each shared-escape compound arm with its own
@@ -8,13 +8,19 @@ control route (all-FP64 or ``auto``), records the arm's first (cold) call
 separately, and its ``*_probe`` arms attribute the shared factor's cost.
 The geometry phase (#1892) pairs each escape-specialized arm with the same
 flags on the general kernel, with live ordered reflection selection when
-eligible.
+eligible. The fp32-brackets phase (#1944) pairs the legacy CuPy JIT estimators
+with a shared reduced-energy search, varying only the device interpolation.
 """
 
 import argparse
 import json
+import os
 import runpy
+from contextlib import contextmanager
+from functools import cache
 from pathlib import Path
+from types import FunctionType
+from unittest.mock import patch
 
 import numpy as np
 
@@ -204,6 +210,168 @@ def _phase_scored(score_once, fixture, scope):
     return values, stats
 
 
+def _bind_jit(jit, template, *, device=False, **globals_override):
+    bound = FunctionType(
+        template.__code__,
+        dict(template.__globals__, **globals_override),
+        template.__name__,
+        template.__defaults__,
+        template.__closure__,
+    )
+    return jit.rawkernel(device=device)(bound)
+
+
+def _fp32_bracket_scope():
+    from pyrite.montecarlo._cupy_jit import jit
+    from pyrite.montecarlo.spectrum import _brem_spectrum_nodes as nodes
+    from pyrite.montecarlo.spectrum import brem_band_jit as band
+    from pyrite.montecarlo.spectrum import brem_jit_kernel as spectrum
+    from pyrite.montecarlo.spectrum.brem_jit_kernel import _bremslib_scaled_scalar
+
+    @jit.rawkernel(device=True)
+    def legacy(reduced, lower_top, upper_top, row, lower, upper, nominal, incident_mix):
+        a = _bremslib_scaled_scalar(reduced, lower_top, row, lower, nominal)
+        b = _bremslib_scaled_scalar(reduced, upper_top, row, upper, nominal)
+        return a + incident_mix * (b - a)
+
+    scalar = _bind_jit(
+        jit, spectrum._bremslib_weighted_template, device=True, _bremslib_scaled_pair=legacy
+    )
+    cell = _bind_jit(jit, band._band_cell_template, device=True, _bremslib_scaled_pair=legacy)
+    one_node = _bind_jit(
+        jit, spectrum._bremslib_template_1e, _bremslib_or_fallback_weighted_scalar=scalar
+    )
+
+    @cache
+    def multi_node(count):
+        return _bind_jit(
+            jit, nodes._bremslib_spectrum_template, _NODES=np.uint32(count),
+            _bremslib_or_fallback_weighted_scalar=scalar,
+        )  # fmt: skip
+
+    @cache
+    def band_kernel(dtype, evaluate_absorbed):
+        return _bind_jit(
+            jit, band._bremslib_band_template, _ACCUM_REAL=dtype,
+            _EVALUATE_ABSORBED=bool(evaluate_absorbed), _band_cell_scalar=cell,
+        )  # fmt: skip
+
+    current_one, current_multi, current_band = (
+        spectrum._bremslib_kernel_1e, nodes.bremslib_spectrum_kernel, band._band_kernel,
+    )  # fmt: skip
+
+    @contextmanager
+    def scope(shared):
+        calls = {}
+
+        def count_launch(kernel, name):
+            def launch(*args, **kwargs):
+                calls[name] = calls.get(name, 0) + 1
+                return kernel(*args, **kwargs)
+
+            return launch
+
+        one, multi, row_band = (
+            (current_one, current_multi, current_band)
+            if shared
+            else (one_node, multi_node, band_kernel)
+        )
+        with (
+            patch.object(spectrum, "_bremslib_kernel_1e", count_launch(one, "spectrum:1")),
+            patch.object(
+                nodes, "bremslib_spectrum_kernel", lambda n: count_launch(multi(n), f"spectrum:{n}")
+            ),
+            patch.object(
+                band,
+                "_band_kernel",
+                lambda *args: count_launch(row_band(*args), f"band:{band.grouping_route()}"),
+            ),
+        ):
+            yield calls
+
+    return scope
+
+
+def run_fp32_brackets(args):
+    prepare = runpy.run_path(str(HERE / "fp64_launch_geometry_1575.py"))["prepare"]
+    score_once = runpy.run_path(str(HERE / "score_qualification_1567_1568.py"))["score_once"]
+    fixture = prepare(
+        args, revision=os.environ.get("CODE_SHA"), live_selection=True, precision=np.float32
+    )
+    scope = _fp32_bracket_scope()
+    tol = 32 * np.finfo(np.float32).eps
+
+    def score(shared):
+        values, stats = score_once(fixture, scope(shared))
+        if len(stats["audit"]) != 1 or not next(iter(stats["audit"])).startswith(args.mode + ":"):
+            raise RuntimeError(f"unexpected FP32 route: {stats['audit']}")
+        if not np.all(np.isfinite(values)) or np.any(values < 0):
+            raise RuntimeError("invalid score vector")
+        return values, stats
+
+    def bits(values):
+        return values.view(np.uint64)
+
+    expected, legacy_cold = score(False)
+    actual, shared_cold = score(True)
+    route = next(iter(shared_cold["audit"]))
+    exact = not route.endswith(":atomic")
+
+    def check(ref, got, *, replay=False):
+        np.testing.assert_array_equal(ref == 0, got == 0)
+        if exact and replay:
+            np.testing.assert_array_equal(bits(ref), bits(got))
+        else:  # CUDA's atomic primary grouping promises precision, not sum order.
+            np.testing.assert_allclose(got, ref, rtol=tol, atol=0)
+        return float(np.max(np.abs(got[ref > 0] / ref[ref > 0] - 1), initial=0.0))
+
+    pairs = []
+    for rep in range(args.reps):
+        arms = (True, False) if rep % 2 else (False, True)
+        scored = {shared: score(shared) for shared in arms}
+        ref, ref_stats = scored[False]
+        got, got_stats = scored[True]
+        if ref_stats["audit"] != legacy_cold["audit"] or got_stats["audit"] != shared_cold["audit"]:
+            raise RuntimeError(f"changed FP32 route: {ref_stats['audit']}, {got_stats['audit']}")
+        if ref_stats["audit"] != got_stats["audit"]:
+            raise RuntimeError(f"unmatched FP32 routes: {ref_stats['audit']}, {got_stats['audit']}")
+        check(expected, ref, replay=True)
+        check(actual, got, replay=True)
+        relative_error = check(ref, got)
+        pairs.append(
+            {
+                "candidate_first": bool(rep % 2),
+                "legacy": ref_stats,
+                "shared": got_stats,
+                "bitwise_equal": bool(np.array_equal(bits(ref), bits(got))),
+                "max_relative_error": relative_error,
+            }
+        )
+    report = {
+        "metadata": fixture["metadata"],
+        "route": route,
+        "legacy_cold_seconds": legacy_cold["seconds"],
+        "shared_cold_seconds": shared_cold["seconds"],
+        "median_speedup": float(
+            np.median([p["legacy"]["seconds"] / p["shared"]["seconds"] for p in pairs])
+        ),
+        "pairs": pairs,
+    }
+    if args.mode == "band":
+        # Include each primary, including histories with no scored rows.
+        report["per_primary"] = {"legacy": expected.tolist(), "shared": actual.tolist()}
+        report["moments"] = {
+            name: [float(values.mean()), float(np.mean(values**2)), float(values.var())]
+            for name, values in (("legacy", expected), ("shared", actual))
+        }
+        np.testing.assert_allclose(
+            report["moments"]["legacy"], report["moments"]["shared"], rtol=2 * tol, atol=0
+        )
+    args.output.parent.mkdir(parents=True, exist_ok=True)
+    args.output.write_text(json.dumps(report, indent=2, allow_nan=False) + "\n")
+    print("fp32-brackets", route, report["median_speedup"], flush=True)
+
+
 def run(args):
     from pyrite.montecarlo.spectrum._brem_fp64_fused import fp64_fused_trial
 
@@ -338,7 +506,7 @@ def main():
     )
     parser.add_argument("--band", type=float, nargs=2)
     parser.add_argument("--reps", type=int, default=7)
-    parser.add_argument("--phase", choices=tuple(PHASES), default="p0")
+    parser.add_argument("--phase", choices=(*PHASES, "fp32-brackets"), default="p0")
     parser.add_argument("--matched-geometry", action="store_true")
     parser.add_argument("--kernel-resources", action="store_true")
     parser.add_argument(
@@ -350,6 +518,11 @@ def main():
         parser.error("reps and primaries must be positive")
     if args.phase == "band-control" and args.mode != "band":
         parser.error("band-control requires band mode")
+    if args.phase == "fp32-brackets":
+        if args.arms or args.phase_ms or args.kernel_resources or args.matched_geometry:
+            parser.error("fp32-brackets pairs the two matched production routes")
+        run_fp32_brackets(args)
+        return
     available = PHASES[args.phase]
     if args.arms and any(name not in available for name in args.arms):
         parser.error(f"arms for phase {args.phase}: {', '.join(available)}")
