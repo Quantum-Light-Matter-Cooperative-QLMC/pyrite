@@ -15,7 +15,7 @@ from pyrite.campaign.legacy import (
 from pyrite.campaign.model import Analysis, CxrReflections, Numerics, Physics, Scene, Sweep
 from pyrite.campaign.sweep import BeamSpec
 from pyrite.campaign.sweep import build_cases as build_legacy_cases
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics
 from pyrite.detectors import (
     Detector,
     IdealPhotonCounter,
@@ -187,11 +187,13 @@ def test_axis_paths_fail_at_construction(path: str, message: str) -> None:
 
 
 def test_object_defaults_are_separate_by_lifetime() -> None:
-    numerics = Numerics(cxr_reflections=CxrReflections(max_reflections=4))
+    numerics = Numerics(
+        radiation=RadiationNumerics(cxr_reflections=CxrReflections(max_reflections=4))
+    )
     analysis = Analysis()
 
     assert numerics.sampling.cxr_histories == 450
-    assert numerics.cxr_reflections.max_reflections == 4
+    assert numerics.radiation.cxr_reflections.max_reflections == 4
     assert analysis.convolve_with_det is False
 
 

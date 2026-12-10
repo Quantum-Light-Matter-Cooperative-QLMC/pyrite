@@ -27,6 +27,7 @@ FROZEN_EXPORTS = frozenset(
         "Result",
         "SpectralDensity",
         "CxrSpectra",
+        "TotalSpectrum",
         "SpatialResult",
         "SpectralFactors",
         "PixelRayMap",

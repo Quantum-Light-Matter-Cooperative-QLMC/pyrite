@@ -1,4 +1,4 @@
-"""Public ``Numerics.line_resolution`` vocabulary and validation (#1214).
+"""Public ``RadiationNumerics.line_resolution`` vocabulary and validation (#1214).
 
 Kept apart from ``_cxr_grid_policy`` so ``Numerics`` stays import-light; a test
 pins :data:`LINE_RESOLUTIONS` to that module's uniform resolution policies.
@@ -13,7 +13,7 @@ if TYPE_CHECKING:
 
 __all__ = ["LINE_RESOLUTIONS", "validate_line_resolution"]
 
-#: Automatic line-axis steps ``Numerics.line_resolution`` may select.
+#: Automatic line-axis steps ``RadiationNumerics.line_resolution`` may select.
 LINE_RESOLUTIONS = ("sinc-oversampled", "sinc-nyquist")
 
 

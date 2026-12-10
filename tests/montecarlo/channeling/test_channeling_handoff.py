@@ -15,7 +15,7 @@ import pytest
 
 import pyrite as pr
 from pyrite import api
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.case import _ABSENT
 from pyrite.montecarlo.channeling.handoff import (
@@ -59,7 +59,9 @@ def _case(plane=(1, -1, 0), *, n=N, numerics=SMALL, thickness_ang=10000.0):
         scene,
         pr.Numerics(
             sampling=FixedSampling(cxr_histories=n, brem_histories=n),
-            energy_bins=pr.detectors.EnergyBins(cxr=np.linspace(1e3, 2e3, 9)),
+            radiation=RadiationNumerics(
+                energy_bins=pr.detectors.EnergyBins(cxr=np.linspace(1e3, 2e3, 9))
+            ),
         ),
     )
 

@@ -326,7 +326,7 @@ def _(
 
 @app.cell
 def _(depth_edges_nm, depth_loss_per_electron_nm, plt):
-    fig_loss, axis_loss = plt.subplots(1, 1, figsize=(6.5,4.75), layout="constrained")
+    fig_loss, axis_loss = plt.subplots(1, 1, figsize=(6.5, 4.75), layout="constrained")
     centers = 0.5 * (depth_edges_nm[1:] + depth_edges_nm[:-1])
     axis_loss.step(centers, depth_loss_per_electron_nm, where="mid")
     axis_loss.set(
@@ -335,14 +335,16 @@ def _(depth_edges_nm, depth_loss_per_electron_nm, plt):
         title="Energy Loss Along Flights",
     )
     axis_loss.grid(alpha=0.2)
-    fig_loss # noqa: B018 - disp
+    fig_loss  # noqa: B018 - disp
     return
 
 
 @app.cell
 def _(escaped_bottom_keV, escaped_top_keV, np, plt):
 
-    fig_escape_energies, axis_escape_energies = plt.subplots(1, 1, figsize=(6.5,4.75), layout="constrained")
+    fig_escape_energies, axis_escape_energies = plt.subplots(
+        1, 1, figsize=(6.5, 4.75), layout="constrained"
+    )
     bins = np.linspace(0, 30, 61)
     axis_escape_energies.hist(
         [escaped_top_keV, escaped_bottom_keV],
@@ -364,7 +366,7 @@ def _(escaped_bottom_keV, escaped_top_keV, np, plt):
 
 @app.cell
 def _(fates, histories, plt):
-    fig_outcomes, axis_outcomes = plt.subplots(1, 1, figsize=(6.5,4.75), layout="constrained")
+    fig_outcomes, axis_outcomes = plt.subplots(1, 1, figsize=(6.5, 4.75), layout="constrained")
     labels = list(fates)
     percentages = [100.0 * count / histories for count in fates.values()]
     axis_outcomes.bar(range(len(labels)), percentages)

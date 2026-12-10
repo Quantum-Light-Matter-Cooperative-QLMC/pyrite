@@ -10,7 +10,14 @@ from pyrite import Scene
 from pyrite.beams import Beam, PointBunch, Spot
 from pyrite.campaign.lowering import lower_simulation
 from pyrite.campaign.resolution import resolve_simulation
-from pyrite.config import CxrReflections, FiberAverage, FixedSampling, Numerics, Physics
+from pyrite.config import (
+    CxrReflections,
+    FiberAverage,
+    FixedSampling,
+    Numerics,
+    Physics,
+    RadiationNumerics,
+)
 from pyrite.detectors import Detector, EnergyBins
 from pyrite.geometry import Footprint, Slab
 from pyrite.montecarlo import runner
@@ -34,8 +41,9 @@ def _case():
     average = FiberAverage(cutoff_invang=4.0, azimuth_count=ROLLS, reflection_batch_size=BATCH)
     numerics = Numerics(
         sampling=FixedSampling(cxr_histories=2, brem_histories=2),
-        cxr_reflections=CxrReflections(fiber=average),
-        energy_bins=EnergyBins(cxr=GRID),
+        radiation=RadiationNumerics(
+            cxr_reflections=CxrReflections(fiber=average), energy_bins=EnergyBins(cxr=GRID)
+        ),
     )
     physics = Physics(bremsstrahlung_model="bremslib", radiative_model="uncoupled")
     case = lower_simulation(resolve_simulation(scene, physics=physics, numerics=numerics))

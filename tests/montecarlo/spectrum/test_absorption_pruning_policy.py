@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 
 from pyrite._absorption_pruning import ABSORPTION_PRUNING_MODEL, PHOTON_BLOCK, AbsorptionPruning
+from pyrite.config import VarianceReduction
 from pyrite.montecarlo.runner import absorption_pruning as scope
 from pyrite.montecarlo.spectrum import _escape_pruning as pruning
 
@@ -178,13 +179,15 @@ def test_numerics_lowers_the_record_onto_cases():
     case = _base_case()
     plain = _with_run_options([case], Numerics())
     assert "absorption_pruning" not in dict(plain[0])
-    numerics = Numerics(absorption_pruning=AbsorptionPruning(threshold=1e-7))
+    numerics = Numerics(
+        variance_reduction=VarianceReduction(absorption_pruning=AbsorptionPruning(threshold=1e-7))
+    )
     (lowered,) = _with_run_options([case], numerics)
     assert lowered.absorption_pruning["threshold"] == 1e-7
-    radiation = numerics.describe_numerics()["radiation"]["effective"]
-    assert radiation["absorption_pruning"]["threshold"] == 1e-7
+    estimators = numerics.describe_numerics()["variance_reduction"]["effective"]
+    assert estimators["absorption_pruning"]["threshold"] == 1e-7
     with pytest.raises(TypeError):
-        Numerics(absorption_pruning={"threshold": 1e-7})
+        Numerics(variance_reduction=VarianceReduction(absorption_pruning={"threshold": 1e-7}))
 
 
 def test_pruning_is_a_scoring_only_field():

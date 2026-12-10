@@ -161,7 +161,7 @@ def _preflight_scene(scene, *, allow_cuda=False):
         if cuda
         else ("auto", "lockstep", "per-electron")
     )
-    if numerics.transport_core not in cores:
+    if numerics.execution.transport_core not in cores:
         raise ValueError("photon reference needs a CPU transport core")
     return detector, numerics
 
@@ -293,7 +293,7 @@ def simulate_photon_continuum(
         raise ValueError("resolved BremsLib tables are unavailable")
     with transport_tuning(numerics):
         transport = runner._transport_case(
-            case, transport_core=numerics.transport_core, keep_segments_on_device=False
+            case, transport_core=numerics.execution.transport_core, keep_segments_on_device=False
         )
     segments = _sample_segments(transport["segs"], int(case["Ne_brem"]))
     score = score_bremslib_continuum(

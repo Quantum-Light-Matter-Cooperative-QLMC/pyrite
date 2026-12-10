@@ -14,6 +14,7 @@ from pyrite._precision import Precision
 from pyrite.campaign.lowering import build_case
 from pyrite.campaign.profiles import case_content_key
 from pyrite.campaign.sweep import BeamSpec, Sweep, build_cases
+from pyrite.config import KernelTuning, RadiationNumerics
 from pyrite.detectors import PlanarDetector, PlanarPose
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.case import Case
@@ -384,15 +385,17 @@ def _public_scene(detector=None):
     )
 
 
-def _public_numerics(**kwargs):
+def _public_numerics(**estimators):
     return pr.Numerics(
         sampling=pr.config.FixedSampling(cxr_histories=12, brem_histories=16),
         seed=7,
-        energy_bins=EnergyBins(
-            cxr=np.linspace(250.0, 320.0, 15), brem=np.arange(1000.0, 30001.0, 1000.0)
+        variance_reduction=pr.config.VarianceReduction(**estimators),
+        radiation=RadiationNumerics(
+            energy_bins=EnergyBins(
+                cxr=np.linspace(250.0, 320.0, 15), brem=np.arange(1000.0, 30001.0, 1000.0)
+            )
         ),
-        transport_core="per-electron",
-        **kwargs,
+        execution=KernelTuning(transport_core="per-electron"),
     )
 
 
@@ -411,7 +414,7 @@ def test_numerics_on_lowers_the_record_and_changes_identity():
         build_case(_public_scene(), _public_numerics())
     )
     described = _public_numerics(line_roulette=policy).describe_numerics()
-    assert described["radiation"]["effective"]["line_roulette"] == policy.to_dict()
+    assert described["variance_reduction"]["effective"]["line_roulette"] == policy.to_dict()
 
 
 def test_numerics_rejects_a_raw_mapping():

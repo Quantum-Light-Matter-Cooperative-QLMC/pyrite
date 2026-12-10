@@ -8,6 +8,7 @@ from functools import lru_cache
 import numpy as np
 
 from .._numerics import CxrReflections, Numerics
+from .._numerics_groups import KernelTuning, RadiationNumerics
 from .._sampling import FixedSampling
 from ..campaign.beam import Beam, PointBunch, PointSpot
 from ..campaign.geometry import Footprint, Slab
@@ -133,8 +134,10 @@ class MapConfig:
     def numerics(self) -> Numerics:
         return Numerics(
             sampling=FixedSampling(self.electrons, self.electrons),
-            transport_core=self.transport_core,
-            cxr_reflections=CxrReflections(max_reflections=self.max_reflections),
+            execution=KernelTuning(transport_core=self.transport_core),
+            radiation=RadiationNumerics(
+                cxr_reflections=CxrReflections(max_reflections=self.max_reflections)
+            ),
         )
 
     def line_ceiling_eV(self) -> float:

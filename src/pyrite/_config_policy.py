@@ -41,6 +41,7 @@ PHYSICS_FIELD_OWNERS = MappingProxyType(
     }
 )
 
+#: Every ``Numerics`` field and every section setting (#1947), by owner.
 NUMERICS_FIELD_OWNERS = MappingProxyType(
     {
         "cxr_chunk": KERNEL_TUNING,
@@ -60,6 +61,7 @@ NUMERICS_FIELD_OWNERS = MappingProxyType(
         "transport": NUMERICAL_APPROXIMATION,
         "radiation": NUMERICAL_APPROXIMATION,
         "execution": KERNEL_TUNING,
+        "variance_reduction": SAMPLING_CONVERGENCE,
     }
 )
 # Scheduler/resource settings are owned by pyrite.execution, not these fields.

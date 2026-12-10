@@ -29,6 +29,7 @@ from pyrite._energy_grid_encoding import decode_energy_grid
 from pyrite.campaign.config import material_sweep
 from pyrite.campaign.profiles import case_content_key
 from pyrite.campaign.sweep import build_cases
+from pyrite.config import RadiationNumerics
 from pyrite.materials.crystal import (
     CRYSTALS,
     HBARC_EV_ANG,
@@ -614,14 +615,20 @@ def test_numerics_line_resolution_lowers_to_the_case_policy():
     sampling = FixedSampling(cxr_histories=2, brem_histories=2)
     default = api.build_case(scene, pr.Numerics(sampling=sampling))
     coarse = api.build_case(
-        scene, pr.Numerics(sampling=sampling, line_resolution=NYQUIST_RESOLUTION_POLICY)
+        scene,
+        pr.Numerics(
+            sampling=sampling,
+            radiation=RadiationNumerics(line_resolution=NYQUIST_RESOLUTION_POLICY),
+        ),
     )
     assert default.line_grid_policy["resolution"]["policy"] == "sinc-oversampled"
     assert "resolution" not in default.line_grid_policy["sources"]
     assert coarse.line_grid_policy["resolution"]["policy"] == NYQUIST_RESOLUTION_POLICY
     assert coarse.line_grid_policy["sources"]["resolution"] == "per-call"
     assert case_content_key(coarse) != case_content_key(default)
-    explicit = api.build_case(scene, pr.Numerics(sampling=sampling, line_resolution=None))
+    explicit = api.build_case(
+        scene, pr.Numerics(sampling=sampling, radiation=RadiationNumerics(line_resolution=None))
+    )
     assert case_content_key(explicit) == case_content_key(default)
 
 
@@ -630,10 +637,14 @@ def test_numerics_line_resolution_validates_its_value_and_grid():
     from pyrite.detectors import EnergyBins
 
     with pytest.raises(ValueError, match="line_resolution must be one of"):
-        pr.Numerics(line_resolution="resonance-local")
+        pr.Numerics(radiation=RadiationNumerics(line_resolution="resonance-local"))
     with pytest.raises(ValueError, match=r"explicit energy_bins\.cxr"):
         pr.Numerics(
-            line_resolution="sinc-nyquist", energy_bins=EnergyBins(cxr=np.linspace(10, 100, 5))
+            radiation=RadiationNumerics(
+                line_resolution="sinc-nyquist", energy_bins=EnergyBins(cxr=np.linspace(10, 100, 5))
+            )
         )
-    described = pr.Numerics(line_resolution="sinc-nyquist").describe_numerics()
+    described = pr.Numerics(
+        radiation=RadiationNumerics(line_resolution="sinc-nyquist")
+    ).describe_numerics()
     assert described["radiation"]["effective"]["line_resolution"] == "sinc-nyquist"

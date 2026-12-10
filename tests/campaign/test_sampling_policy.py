@@ -10,7 +10,7 @@ import pyrite as pr
 from pyrite._precision import Precision
 from pyrite._sampling import adaptive_sampling
 from pyrite.campaign.profiles import case_content_key
-from pyrite.config import AdaptiveSampling, FixedSampling
+from pyrite.config import AdaptiveSampling, FixedSampling, KernelTuning, TransportNumerics
 
 
 def _scene():
@@ -176,14 +176,14 @@ def test_sampling_requires_a_typed_policy(value):
 
 def test_adaptive_sampling_rejects_the_lockstep_core():
     with pytest.raises(ValueError, match="per-electron or CUDA"):
-        pr.Numerics(sampling=_policy(), transport_core="lockstep")
+        pr.Numerics(sampling=_policy(), execution=KernelTuning(transport_core="lockstep"))
     with pytest.raises(ValueError, match="per-electron or CUDA"):
-        replace(pr.Numerics(transport_core="lockstep"), sampling=_policy())
+        replace(pr.Numerics(execution=KernelTuning(transport_core="lockstep")), sampling=_policy())
 
 
 def test_replace_is_the_update_path_and_cannot_contradict():
     fixed = pr.Numerics(sampling=FixedSampling(31, 17))
-    assert replace(fixed, max_dE_frac=0.01).sampling is fixed.sampling
+    assert replace(fixed, transport=TransportNumerics(max_dE_frac=0.01)).sampling is fixed.sampling
     updated = replace(fixed, sampling=FixedSampling(31, 99))
     assert updated.sampling == FixedSampling(31, 99)
     # An explicit value equal to the old magic default is honored, never snapped back.

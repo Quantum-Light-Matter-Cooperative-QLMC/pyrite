@@ -114,7 +114,7 @@ def test_quantity_edges_and_explicit_acceptance_current_energy():
 
 @pytest.mark.parametrize("edges", [[200], [200, 200], [300, 200], [200, np.nan]])
 def test_invalid_target_edges_refuse(edges):
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="target edges"):
         _result().total_spectrum(edges)
 
 

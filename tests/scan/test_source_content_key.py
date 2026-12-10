@@ -15,7 +15,7 @@ from pyrite import api
 from pyrite.campaign.profiles import case_content_key
 from pyrite.campaign.sweep import Sweep as LegacySweep
 from pyrite.campaign.sweep import build_cases
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics
 from pyrite.detectors import EnergyBins
 from pyrite.montecarlo.runner import case_table_markers
 from pyrite.runs import scan
@@ -29,7 +29,9 @@ def _inputs():
     detector = pr.Detector()
     numerics = pr.Numerics(
         sampling=FixedSampling(cxr_histories=1, brem_histories=1),
-        energy_bins=EnergyBins(cxr=np.array([1000.0, 1050.0]), brem=np.array([1000.0, 1050.0])),
+        radiation=RadiationNumerics(
+            energy_bins=EnergyBins(cxr=np.array([1000.0, 1050.0]), brem=np.array([1000.0, 1050.0]))
+        ),
     )
     return beam, target, detector, numerics
 
@@ -66,7 +68,7 @@ def _sweep_case():
             beam=beam,
             target=target,
             detector=detector,
-            energy_bins=_inputs()[3].energy_bins,
+            energy_bins=_inputs()[3].radiation.energy_bins,
         ),
         n_electrons=1,
         n_electrons_brem=1,

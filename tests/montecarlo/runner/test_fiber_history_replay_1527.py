@@ -10,7 +10,14 @@ from pyrite._backend import _to_cpu
 from pyrite.beams import Beam, PointBunch, Spot
 from pyrite.campaign.lowering import lower_simulation
 from pyrite.campaign.resolution import resolve_simulation
-from pyrite.config import CxrReflections, FiberAverage, FixedSampling, Numerics, Physics
+from pyrite.config import (
+    CxrReflections,
+    FiberAverage,
+    FixedSampling,
+    Numerics,
+    Physics,
+    RadiationNumerics,
+)
 from pyrite.detectors import Detector, EnergyBins
 from pyrite.geometry import Footprint, Slab
 from pyrite.montecarlo import runner
@@ -39,15 +46,19 @@ def _case(lines, brem, mosaic=False, *, joint=False):
     )
     numerics = Numerics(
         sampling=FixedSampling(cxr_histories=lines, brem_histories=brem),
-        cxr_reflections=CxrReflections(
-            fiber=FiberAverage(cutoff_invang=4, reflection_batch_size=16, roll_sampling="history"),
-            mosaic_route="mc-sampled" if joint else "mc" if mosaic else "auto",
-            mosaic_nodes=1 if joint else 2,
-        ),
-        energy_bins=EnergyBins(
-            cxr=np.arange(200.0, 3000.0, 40.0), brem=np.arange(500.0, 30000.0, 500.0)
-        ),
         seed=101,
+        radiation=RadiationNumerics(
+            cxr_reflections=CxrReflections(
+                fiber=FiberAverage(
+                    cutoff_invang=4, reflection_batch_size=16, roll_sampling="history"
+                ),
+                mosaic_route="mc-sampled" if joint else "mc" if mosaic else "auto",
+                mosaic_nodes=1 if joint else 2,
+            ),
+            energy_bins=EnergyBins(
+                cxr=np.arange(200.0, 3000.0, 40.0), brem=np.arange(500.0, 30000.0, 500.0)
+            ),
+        ),
     )
     physics = Physics(bremsstrahlung_model="bremslib", radiative_model="uncoupled")
     return dict(lower_simulation(resolve_simulation(scene, physics=physics, numerics=numerics)))
@@ -225,12 +236,14 @@ def test_history_auto_grid_retained_streamed(joint, monkeypatch):
     )
     numerics = Numerics(
         sampling=FixedSampling(cxr_histories=12, brem_histories=8),
-        cxr_reflections=CxrReflections(
-            mosaic_route="mc-sampled" if joint else "auto",
-            mosaic_nodes=1,
-            fiber=FiberAverage(cutoff_invang=4, roll_sampling="history"),
-        ),
         seed=101,
+        radiation=RadiationNumerics(
+            cxr_reflections=CxrReflections(
+                mosaic_route="mc-sampled" if joint else "auto",
+                mosaic_nodes=1,
+                fiber=FiberAverage(cutoff_invang=4, roll_sampling="history"),
+            )
+        ),
     )
     physics = Physics(bremsstrahlung_model="bremslib", radiative_model="uncoupled")
     case = dict(lower_simulation(resolve_simulation(scene, physics=physics, numerics=numerics)))

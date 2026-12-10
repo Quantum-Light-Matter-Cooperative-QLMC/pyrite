@@ -367,7 +367,9 @@ validate it. The supplied grid must resolve the requested spectrum.
 
 ```python
 import numpy as np
+
 import pyrite as pr
+from pyrite.config import RadiationNumerics
 
 physics = pr.Physics(
     transition_radiation="two-beam",
@@ -377,10 +379,12 @@ physics = pr.Physics(
 )
 numerics = pr.Numerics(
     sampling=pr.config.FixedSampling(cxr_histories=3, brem_histories=3),
-    cxr_reflections=pr.config.CxrReflections(max_reflections=1),
-    energy_bins=pr.detectors.EnergyBins(
-        cxr=np.linspace(500.0, 1500.0, 9),
-        brem=np.array([500.0, 5000.0]),
+    radiation=RadiationNumerics(
+        cxr_reflections=pr.config.CxrReflections(max_reflections=1),
+        energy_bins=pr.detectors.EnergyBins(
+            cxr=np.linspace(500.0, 1500.0, 9),
+            brem=np.array([500.0, 5000.0]),
+        ),
     ),
 )
 result = pr.simulate(

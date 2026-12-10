@@ -10,14 +10,15 @@ from pyrite.campaign.config import material_sweep
 from pyrite.campaign.model import Numerics
 from pyrite.campaign.profiles import case_content_key
 from pyrite.campaign.sweep import build_cases
+from pyrite.config import TransportNumerics
 from pyrite.montecarlo.runner import _transport_case
 
 
 def test_numerics_validates_coupled_energy_controls():
     with pytest.raises(ValueError, match="requires energy_model='midpoint'"):
-        Numerics(energy_model="frozen", max_dE_frac=0.02)
+        Numerics(transport=TransportNumerics(energy_model="frozen", max_dE_frac=0.02))
     with pytest.raises(ValueError, match="finite and non-negative"):
-        Numerics(energy_model="midpoint", max_dE_frac=float("nan"))
+        Numerics(transport=TransportNumerics(energy_model="midpoint", max_dE_frac=float("nan")))
 
 
 def test_transport_controls_lower_into_case_and_content_identity():

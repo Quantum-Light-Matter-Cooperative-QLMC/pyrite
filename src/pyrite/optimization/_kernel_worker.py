@@ -26,6 +26,7 @@ import os
 import pickle
 import sys
 from collections.abc import Iterator
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 from time import perf_counter
@@ -182,7 +183,7 @@ class _Session:
         from ..campaign.trajectories import scene_trajectories
 
         if self._transport is None:
-            numerics = self.scene.numerics.with_kernel_tuning(self.base)
+            numerics = replace(self.scene.numerics, execution=self.base)
             self._transport = scene_trajectories(self.scene, numerics=numerics)
         return self._transport
 
@@ -190,10 +191,10 @@ class _Session:
         from ..campaign.trajectories import scene_trajectories
         from ..scoring import score_spectra
 
-        numerics = self.scene.numerics.with_kernel_tuning(tuning)
+        numerics = replace(self.scene.numerics, execution=tuning)
         if phase == "spectrum":
             transported = self._kept_transport()
-            spectral = transported.numerics.kernel_tuning
+            spectral = transported.numerics.execution
             spectral = type(spectral)(
                 transport_core=spectral.transport_core,
                 transport=spectral.transport,
@@ -207,7 +208,7 @@ class _Session:
             def run(progress):
                 return score_spectra(
                     transported,
-                    numerics=transported.numerics.with_kernel_tuning(spectral),
+                    numerics=replace(transported.numerics, execution=spectral),
                     progress=progress,
                 )
         elif phase == "transport":

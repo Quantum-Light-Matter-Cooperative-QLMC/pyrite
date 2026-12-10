@@ -7,7 +7,12 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 import numpy as np
 
 from .._energy_grid_encoding import encode_energy_grid
-from .._numerics import _emission_selection, default_inelastic_cutoff, default_radiative_cutoff
+from .._numerics import (
+    _emission_selection,
+    default_inelastic_cutoff,
+    default_radiative_cutoff,
+    numerics_from_flat,
+)
 from .._sampling import FixedSampling, SamplingPolicy, adaptive_sampling
 from ..quantum._channeling import channeling_from_fields
 from .observation import filter_from_config, physical_detector_from_config
@@ -65,7 +70,7 @@ def resolve_pixel_scene(
     """Resolve one profile case without constructing a Sweep or checkpoint."""
     from pyrite._cxr_reflections import reflection_controls_from_values
     from pyrite.campaign.longitudinal import LongitudinalDistribution
-    from pyrite.campaign.model import Beam, Numerics, Physics
+    from pyrite.campaign.model import Beam, Physics
     from pyrite.campaign.sweep import BeamSpec, beam_replace, target_from_flat
     from pyrite.config import AngularSampling as PixelScorer
     from pyrite.detectors import EnergyBins
@@ -162,7 +167,7 @@ def resolve_pixel_scene(
         filters,
         scorer,
         None if observation is None else observation.acquisition,
-        Numerics(
+        numerics_from_flat(
             energy_bins=EnergyBins(
                 cxr=scan.E_grid_line,
                 cxr_by_energy=scan.E_grid_line_by_energy,

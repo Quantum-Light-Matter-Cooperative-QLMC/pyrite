@@ -9,7 +9,7 @@ import pytest
 from scipy.constants import elementary_charge
 
 import pyrite as pr
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner import photon_aperture as photon
 from pyrite.montecarlo.transport.photon_histories import PhotonAperture
@@ -170,9 +170,11 @@ def test_public_simulate_returns_separate_aperture_after_one_primary_pass(
         ),
         numerics=pr.Numerics(
             sampling=FixedSampling(cxr_histories=4, brem_histories=3),
-            energy_bins=pr.detectors.EnergyBins(
-                cxr=np.array([1500.0, 2000.0]),
-                brem=np.array([5000.0, 10000.0]),
+            radiation=RadiationNumerics(
+                energy_bins=pr.detectors.EnergyBins(
+                    cxr=np.array([1500.0, 2000.0]),
+                    brem=np.array([5000.0, 10000.0]),
+                )
             ),
         ),
     )

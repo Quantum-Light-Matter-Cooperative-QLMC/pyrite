@@ -190,7 +190,7 @@ def score_spectra(
         return _scalar_result(request, case, xsgen_tables, output)
     transport = _scoring_transport(trajectories, case)
     if isinstance(request.scene.detector, PlanarDetector):
-        if request.numerics.temporal_profile:
+        if request.numerics.radiation.temporal_profile:
             raise ValueError("temporal_profile currently requires a scalar Detector")
         from .montecarlo.runner.case_driver import _directional_outputs
 
@@ -314,11 +314,15 @@ def check_transport_identity(
     fixed = trajectories.numerics
     if fixed is not None:
         for name, before, after in (
-            ("numerics.transport_core", fixed.transport_core, numerics.transport_core),
             (
-                "numerics.kernel_tuning.transport",
-                fixed.kernel_tuning.transport,
-                numerics.kernel_tuning.transport,
+                "numerics.execution.transport_core",
+                fixed.execution.transport_core,
+                numerics.execution.transport_core,
+            ),
+            (
+                "numerics.execution.transport",
+                fixed.execution.transport,
+                numerics.execution.transport,
             ),
         ):
             if before != after:

@@ -16,7 +16,7 @@ from pyrite.campaign import profiles
 from pyrite.campaign.config import default_settings, material_sweep
 from pyrite.campaign.profiles import dataset_identity
 from pyrite.campaign.sweep import build_cases
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics, TransportNumerics
 from pyrite.montecarlo.case import _ABSENT
 from pyrite.montecarlo.runner.case_tables import _case_radiative_kwargs
 from pyrite.montecarlo.transport import pair_production
@@ -115,8 +115,12 @@ def test_case_pair_model_reaches_runner_transport(monkeypatch):
     monkeypatch.setattr(case_tables, "_case_bremslib_tables", lambda _case: {"Si": table})
     numerics = pr.Numerics(
         sampling=FixedSampling(cxr_histories=4, brem_histories=4),
-        energy_model=SHELL["energy_model"],
-        energy_bins=EnergyBins(cxr=np.linspace(1500, 2000, 20), brem=np.linspace(1500, 9000, 20)),
+        transport=TransportNumerics(energy_model=SHELL["energy_model"]),
+        radiation=RadiationNumerics(
+            energy_bins=EnergyBins(
+                cxr=np.linspace(1500, 2000, 20), brem=np.linspace(1500, 9000, 20)
+            )
+        ),
     )
     physics = pr.Physics(
         elastic_model="mott",

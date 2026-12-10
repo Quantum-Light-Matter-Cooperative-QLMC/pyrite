@@ -71,10 +71,11 @@ states, configuration, solver results, and experimental diagnostics through
 and production admission.
 
 Other namespaces retain their existing documented import paths. In particular,
-`pyrite.config.KernelTuning` selects *local kernel controls* and is the **same
-class** as `pyrite.config.ExecutionConfig` (retained for compatibility).
-`Numerics(execution=KernelTuning(...))` and `with_kernel_tuning(...)` preserve
-the historical lowering. This is not a scheduler profile
+`pyrite.config.KernelTuning` selects *local kernel controls*; its former name
+`pyrite.config.ExecutionConfig` is a deprecated alias (#1947), removed in 0.43.0.
+`Numerics(execution=KernelTuning(...))` preserves the historical lowering; the
+flat `Numerics` fields and `with_kernel_tuning(...)` are deprecated (see
+[Numerics sections](config.md#numerics-sections)). This is not a scheduler profile
 (`pyrite.execution.ExecutionProfile`). See the
 [configuration ownership policy](../../repo-design/configuration-resolution.md#physics-numerics-and-kernel-tuning-702).
 `pyrite.config.PhotonTransport` is experimental. See the
@@ -161,8 +162,8 @@ public API.
 | `CxrSpectra` | Deferred | `pyrite.results.model.CxrSpectra` | Keep the existing import pending canonical ownership review in #707. |
 | `Detector` | Retained | `pyrite.Detector` | Foundational simulation entry point. |
 | `DirectionalSpectrum` | Deferred | `pyrite.results.directional.DirectionalSpectrum` | Keep the existing import pending canonical ownership review in #707. |
-| `ExecutionConfig` | Deferred | `pyrite.config.ExecutionConfig` | Historical name for the same class. |
-| `KernelTuning` | Deferred | `pyrite.config.KernelTuning` | Local kernel settings, not scheduling. |
+| `ExecutionConfig` | Deferred | `pyrite.config.ExecutionConfig` | Deprecated alias of KernelTuning since #1947 (root and pyrite.config warn through PUBLIC_EXPORT_DEPRECATIONS); kept in both __all__ lists until removal. |
+| `KernelTuning` | Deferred | `pyrite.config.KernelTuning` | Canonical name of the Numerics execution section (#1947); prefer the pyrite.config namespace for local kernel controls. |
 | `Numerics` | Retained | `pyrite.Numerics` | Foundational simulation entry point. |
 | `PhotonTransport` | Deferred | `pyrite.config.PhotonTransport` | Keep the experimental root path pending lifecycle review in #706. |
 | `Physics` | Retained | `pyrite.Physics` | Foundational simulation entry point. |

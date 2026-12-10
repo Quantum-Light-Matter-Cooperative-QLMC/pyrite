@@ -5,7 +5,7 @@ import pytest
 
 import pyrite as pr
 from pyrite import api
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics
 from pyrite.montecarlo import run_case
 from pyrite.montecarlo.runner import emission_adapters
 from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
@@ -26,7 +26,9 @@ def numerics():
     return pr.Numerics(
         sampling=FixedSampling(cxr_histories=HISTORIES, brem_histories=HISTORIES),
         seed=7,
-        energy_bins=pr.detectors.EnergyBins(cxr=LINE_GRID, brem=BREM_GRID),
+        radiation=RadiationNumerics(
+            energy_bins=pr.detectors.EnergyBins(cxr=LINE_GRID, brem=BREM_GRID)
+        ),
     )
 
 

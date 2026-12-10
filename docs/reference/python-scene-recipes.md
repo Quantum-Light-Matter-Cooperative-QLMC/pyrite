@@ -28,7 +28,7 @@ these components or a configured `Scene`.
 ```python
 import pyrite as pr
 from pyrite.beams import Beam, PointBunch, TransverseSpot
-from pyrite.config import CxrReflections, FixedSampling
+from pyrite.config import CxrReflections, FixedSampling, RadiationNumerics
 from pyrite.geometry import Footprint, Slab
 
 beam = Beam(
@@ -51,7 +51,7 @@ result = pr.simulate(
     physics=pr.Physics(),
     numerics=pr.Numerics(
         sampling=FixedSampling(cxr_histories=450, brem_histories=100),
-        cxr_reflections=CxrReflections(n_families=4),
+        radiation=RadiationNumerics(cxr_reflections=CxrReflections(n_families=4)),
     ),
 )
 ```
@@ -155,12 +155,13 @@ and deterministic mosaic quadrature below match the
 
 ```python
 import numpy as np
+from scipy.signal import find_peaks, peak_widths
+
 import pyrite as pr
 from pyrite.beams import Beam, PointBunch, TransverseSpot
-from pyrite.config import CxrReflections, FixedSampling, Numerics
+from pyrite.config import CxrReflections, FixedSampling, Numerics, RadiationNumerics
 from pyrite.detectors import AngularAcceptance, Detector
 from pyrite.geometry import Footprint, Slab
-from scipy.signal import find_peaks, peak_widths
 
 
 def source_linewidth(energy_eV, density, lo_eV, hi_eV):
@@ -190,7 +191,7 @@ detector = Detector(
 sweep = pr.Sweep(pr.Scene(beam, target, detector), {"target.mosaic_grade": ["ZYA", "ZYB", "ZYH"]})
 numerics = Numerics(
     sampling=FixedSampling(100, 100),
-    cxr_reflections=CxrReflections(mosaic_route="mc", mosaic_nodes=3),
+    radiation=RadiationNumerics(cxr_reflections=CxrReflections(mosaic_route="mc", mosaic_nodes=3)),
 )
 
 for label, scene in sweep.expand():
@@ -238,8 +239,8 @@ make the distinction explicit:
 ```python
 from pyrite.config import (
     CxrReflections,
-    ExecutionConfig,
     FixedSampling,
+    KernelTuning,
     RadiationNumerics,
     TransportNumerics,
 )
@@ -248,18 +249,18 @@ numerics = pr.Numerics(
     sampling=FixedSampling(cxr_histories=400, brem_histories=200),
     transport=TransportNumerics(energy_model="midpoint", max_dE_frac=0.01),
     radiation=RadiationNumerics(cxr_reflections=CxrReflections(n_families=6)),
-    execution=ExecutionConfig(transport_core="per-electron", cxr_chunk=256, brem_chunk=256),
+    execution=KernelTuning(transport_core="per-electron", cxr_chunk=256, brem_chunk=256),
 )
 print(numerics.describe_numerics())
 ```
 
 `TransportNumerics` and `RadiationNumerics` concern numerical accuracy;
-`ExecutionConfig` controls local kernels and batches, **not** a cluster
+`KernelTuning` controls local kernels and batches, **not** a cluster
 scheduler. Named local/SLURM/Dask executor profiles are separate: see
-[Running on a cluster](../guides/running-on-a-cluster.md). The flat `Numerics` fields
-remain usable; don't specify conflicting values in flat and grouped fields.
-The `with_transport()`, `with_radiation()`, and `with_execution()` helpers
-update a section of an existing immutable configuration.
+[Running on a cluster](../guides/running-on-a-cluster.md). Change one section of
+an existing immutable configuration with `dataclasses.replace(numerics,
+radiation=...)`. The flat `Numerics` fields and the `with_*()` helpers are
+deprecated (see [Numerics sections](python-api/config.md#numerics-sections)).
 
 ## Choose adaptive sampling
 
@@ -294,11 +295,13 @@ When a few primaries carry nearly all the line yield, roulette spends scoring
 time on them and scores the rest with a probability floor:
 
 ```python
-from pyrite.config import FixedSampling, LineRoulette
+from pyrite.config import FixedSampling, LineRoulette, VarianceReduction
 
 screened = pr.Numerics(
     sampling=FixedSampling(cxr_histories=4096),
-    line_roulette=LineRoulette(floor=0.05, keep_fraction=0.1, pilot_histories=128),
+    variance_reduction=VarianceReduction(
+        line_roulette=LineRoulette(floor=0.05, keep_fraction=0.1, pilot_histories=128)
+    ),
 )
 # After simulating with `screened`, inspect result.provenance.line_roulette.
 ```
@@ -315,9 +318,11 @@ When a few electrons that elastically scatter toward the detector dominate a
 tally (for example 5 MeV brem through 1 mm of a light crystal), split them:
 
 ```python
-from pyrite.config import ConeSplitting
+from pyrite.config import ConeSplitting, VarianceReduction
 
-split = pr.Numerics(cone_split=ConeSplitting())  # #203 defaults
+split = pr.Numerics(
+    variance_reduction=VarianceReduction(cone_split=ConeSplitting())
+)  # #203 defaults
 # Transport needs the ELSEPA elastic model; inspect result.provenance.cone_split.
 ```
 
@@ -335,9 +340,11 @@ too deep to escape toward the detector. Drop those escape pieces from the
 final BremsLib continuum:
 
 ```python
-from pyrite.config import AbsorptionPruning
+from pyrite.config import AbsorptionPruning, VarianceReduction
 
-pruned = pr.Numerics(absorption_pruning=AbsorptionPruning(threshold=1e-8))
+pruned = pr.Numerics(
+    variance_reduction=VarianceReduction(absorption_pruning=AbsorptionPruning(threshold=1e-8))
+)
 # Inspect result.provenance.absorption_pruning for admissions and bypasses.
 ```
 
@@ -373,7 +380,9 @@ run refuses before scoring and names the coarser opt-out, which keeps line area
 but not line shape:
 
 ```python
-area_only = pr.Numerics(line_resolution="sinc-nyquist")
+from pyrite.config import RadiationNumerics
+
+area_only = pr.Numerics(radiation=RadiationNumerics(line_resolution="sinc-nyquist"))
 ```
 
 `None` (the default) keeps `"sinc-oversampled"` and leaves case identity

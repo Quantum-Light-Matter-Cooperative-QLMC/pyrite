@@ -11,7 +11,7 @@ import pytest
 
 import pyrite as pr
 from pyrite import api
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics
 from pyrite.detectors import EnergyBins
 from pyrite.detectors.optical_energy import CalibratedPulseEnergyDetector
 from pyrite.montecarlo import runner
@@ -65,7 +65,11 @@ def transported():
     )
     numerics = pr.Numerics(
         sampling=FixedSampling(cxr_histories=12, brem_histories=8),
-        energy_bins=EnergyBins(cxr=np.linspace(150.0, 1500.0, 28), brem=np.array([500.0, 5000.0])),
+        radiation=RadiationNumerics(
+            energy_bins=EnergyBins(
+                cxr=np.linspace(150.0, 1500.0, 28), brem=np.array([500.0, 5000.0])
+            )
+        ),
     )
     case = replace(api.build_case(scene, numerics), seed=11)
     transport = runner._transport_case(case)

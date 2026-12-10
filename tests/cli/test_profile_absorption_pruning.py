@@ -174,7 +174,7 @@ def test_profile_key_reaches_cases_and_identity_only_when_present(catalog):
     record = policy.to_dict()
     # Same payload as Numerics(absorption_pruning=...) on the Python route.
     assert cases == [replace(case, absorption_pruning=record) for case in analog_cases]
-    assert numerics_from_legacy(sweep, settings).absorption_pruning == policy
+    assert numerics_from_legacy(sweep, settings).variance_reduction.absorption_pruning == policy
     assert identity["parameter_sha256"] != analog_identity["parameter_sha256"]
     assert identity["resolved_parameters"]["absorption_pruning"] == record
     assert "absorption_pruning" not in identity["resolved_parameters"]["settings"]

@@ -156,7 +156,7 @@ def _production_transport(
         with transport_tuning(numerics):
             transport = _transport_case(
                 case,
-                transport_core=numerics.transport_core,
+                transport_core=numerics.execution.transport_core,
                 keep_segments_on_device=keep_segments_on_device,
                 engine_options={"collect_diagnostics": True} if collect_diagnostics else None,
             )
@@ -181,9 +181,9 @@ def _engine_transport(
     from ..montecarlo.runner.case_driver import electron_cutoffs
     from ..montecarlo.runner.transport_options import per_electron_config
 
-    tuning = numerics.resolved_execution.transport
+    tuning = numerics.execution.transport
     kwargs = case_transport_kwargs(case)
-    core = case_transport_core(case, numerics.transport_core)
+    core = case_transport_core(case, numerics.execution.transport_core)
     # Mirror the case driver: the CUDA LUT kernel lacks explicit inelastic
     # modes, so those runs select the exact CUDA kernel.
     if core == "cuda" and case.get("inelastic_model") is not None:
@@ -234,7 +234,7 @@ def trajectory_request(
         raise ValueError(
             "simulate_trajectories requires fixed sampling; adaptive sampling scores spectra"
         )
-    execution = numerics.resolved_execution
+    execution = numerics.execution
     if execution.stream_block_electrons is not None or execution.stream_memory_mib is not None:
         from ..montecarlo.runner.transport_options import STREAMING_ENTRY_ERROR
 

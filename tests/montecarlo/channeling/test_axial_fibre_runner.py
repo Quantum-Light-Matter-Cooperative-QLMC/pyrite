@@ -12,7 +12,7 @@ import pytest
 import pyrite as pr
 from pyrite.campaign.lowering import build_case
 from pyrite.checkpoints import _checkpoint_store
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics
 from pyrite.detectors import EnergyBins, PointDetector
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.case import (
@@ -48,7 +48,7 @@ def fibre_case(key="B", *, lines=LINES, brem=BREM, thickness_ang=3000.0, admissi
     )
     numerics = pr.Numerics(
         sampling=FixedSampling(cxr_histories=lines, brem_histories=brem),
-        energy_bins=EnergyBins(cxr=GRID, brem=GRID),
+        radiation=RadiationNumerics(energy_bins=EnergyBins(cxr=GRID, brem=GRID)),
     )
     physics = pr.Physics(emission="incoherent", radiative_model="uncoupled")
     channeling = pr.Channeling("axial", axial=FIBRE, admission=admission)
@@ -185,7 +185,7 @@ def test_a_finite_aperture_detector_refuses_at_lowering():
     physics = pr.Physics(radiative_model="uncoupled")
     numerics = pr.Numerics(
         sampling=FixedSampling(cxr_histories=2, brem_histories=2),
-        energy_bins=EnergyBins(cxr=GRID, brem=GRID),
+        radiation=RadiationNumerics(energy_bins=EnergyBins(cxr=GRID, brem=GRID)),
     )
     for detector, message in (
         (pr.Detector(observation_angle_deg=0.0), "zero-aperture"),
@@ -346,7 +346,7 @@ def test_public_simulate_runs_a_runnable_case_from_public_inputs(runnable_b, pro
         channeling=pr.Channeling("axial", axial=FIBRE),
         numerics=pr.Numerics(
             sampling=FixedSampling(cxr_histories=LINES, brem_histories=BREM),
-            energy_bins=EnergyBins(cxr=GRID, brem=GRID),
+            radiation=RadiationNumerics(energy_bins=EnergyBins(cxr=GRID, brem=GRID)),
         ),
     )
     np.testing.assert_array_equal(result.channeling.photon_energy_eV, GRID)

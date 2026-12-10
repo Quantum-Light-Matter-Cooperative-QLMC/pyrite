@@ -14,7 +14,7 @@ import pyrite as pr
 import pyrite.config as cfg
 from pyrite.api import build_case
 from pyrite.campaign.profiles import case_content_key
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics
 from pyrite.detectors import EnergyBins
 from pyrite.execution import LocalExecutor
 from pyrite.montecarlo import runner
@@ -24,15 +24,15 @@ from pyrite.transport import simulate_trajectories
 BINS = EnergyBins(cxr=np.linspace(250.0, 320.0, 15), brem=np.arange(1000.0, 30001.0, 1000.0))
 
 
-def _numerics(block=None, core="per-electron", bins=BINS, **kwargs):
+def _numerics(block=None, core="per-electron", bins=BINS, **radiation):
     # API streaming/spill tests keep explicit families; bins=None still tests
     # automatic grid construction independently of shell selection.
     return pr.Numerics(
         sampling=FixedSampling(cxr_histories=12, brem_histories=16),
-        cxr_reflections=cfg.CxrReflections(n_families=4),
-        energy_bins=bins,
         execution=cfg.KernelTuning(transport_core=core, stream_block_electrons=block),
-        **kwargs,
+        radiation=RadiationNumerics(
+            cxr_reflections=cfg.CxrReflections(n_families=4), energy_bins=bins, **radiation
+        ),
     )
 
 
@@ -111,9 +111,10 @@ def test_other_entry_points_fail_before_transport(monkeypatch):
 def _memory_numerics(target):
     return pr.Numerics(
         sampling=FixedSampling(cxr_histories=12, brem_histories=16),
-        cxr_reflections=cfg.CxrReflections(n_families=4),
-        energy_bins=BINS,
         execution=cfg.KernelTuning(transport_core="per-electron", stream_memory_mib=target),
+        radiation=RadiationNumerics(
+            cxr_reflections=cfg.CxrReflections(n_families=4), energy_bins=BINS
+        ),
     )
 
 
@@ -147,8 +148,8 @@ def test_memory_target_refused_outside_simulate():
             _scene(),
             numerics=pr.Numerics(
                 sampling=FixedSampling(cxr_histories=12, brem_histories=16),
-                energy_bins=BINS,
                 execution=cfg.KernelTuning(stream_memory_mib=64),
+                radiation=RadiationNumerics(energy_bins=BINS),
             ),
             executor=LocalExecutor(),
         )
@@ -167,13 +168,14 @@ def test_memory_target_matches_the_default():
 def _spill_numerics(directory, mib, bins=BINS):
     return pr.Numerics(
         sampling=FixedSampling(cxr_histories=12, brem_histories=16),
-        cxr_reflections=cfg.CxrReflections(n_families=4),
-        energy_bins=bins,
         execution=cfg.KernelTuning(
             transport_core="per-electron",
             stream_block_electrons=5,
             stream_spill_dir=directory,
             stream_spill_mib=mib,
+        ),
+        radiation=RadiationNumerics(
+            cxr_reflections=cfg.CxrReflections(n_families=4), energy_bins=bins
         ),
     )
 

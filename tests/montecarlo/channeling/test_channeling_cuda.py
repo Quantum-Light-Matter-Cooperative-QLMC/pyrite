@@ -11,7 +11,7 @@ import pytest
 
 import pyrite as pr
 from pyrite import api
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics
 from pyrite.detectors import EnergyBins
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.case import _ABSENT
@@ -56,8 +56,10 @@ def _case(*, elastic="elsepa", plane=(1, -1, 0), unit_bearing=False):
     )
     numerics = pr.Numerics(
         sampling=FixedSampling(cxr_histories=32, brem_histories=48),
-        energy_bins=EnergyBins(
-            cxr=np.linspace(1500.0, 3000.0, 31), brem=np.array([5000.0, 10000.0])
+        radiation=RadiationNumerics(
+            energy_bins=EnergyBins(
+                cxr=np.linspace(1500.0, 3000.0, 31), brem=np.array([5000.0, 10000.0])
+            )
         ),
     )
     return replace(api.build_case(scene, numerics), seed=17)

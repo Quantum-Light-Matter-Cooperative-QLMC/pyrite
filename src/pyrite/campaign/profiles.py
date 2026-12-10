@@ -28,12 +28,12 @@ from .._numerics import (
     SAMPLING_KEYS,
     TRANSPORT_KEYS,
     CxrReflections,
-    Numerics,
     Physics,
     default_inelastic_cutoff,
     default_radiative_cutoff,
     default_straggling,
     history_counts,
+    numerics_from_flat,
     validate_bremsstrahlung_model,
     validate_profile_numerics,
 )
@@ -131,7 +131,7 @@ def resolve_numerics(
     ``named`` and ``named_sources`` carry preset values/provenance beneath profile/run overrides.
     """
     convergence = CxrReflections()
-    numerics = Numerics(cxr_reflections=convergence)
+    numerics = numerics_from_flat(cxr_reflections=convergence)
     physics = Physics()
     effective: dict[str, object] = {
         "n_electrons": DEFAULT_N_ELECTRONS,
@@ -143,8 +143,8 @@ def resolve_numerics(
         "mosaic_nodes": convergence.mosaic_nodes,
         "mosaic_route": convergence.mosaic_route,
         "straggling": physics.straggling,
-        "energy_model": numerics.energy_model,
-        "max_dE_frac": numerics.max_dE_frac,
+        "energy_model": numerics.transport.energy_model,
+        "max_dE_frac": numerics.transport.max_dE_frac,
         "inelastic_model": physics.inelastic_model,
         "inelastic_cutoff_eV": physics.inelastic_cutoff_eV,
         "secondary_threshold_eV": physics.secondary_threshold_eV,

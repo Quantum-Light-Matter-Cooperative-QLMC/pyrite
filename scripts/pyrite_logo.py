@@ -49,6 +49,8 @@ from matplotlib.textpath import TextPath
 from matplotlib.transforms import Affine2D
 from PIL import Image, ImageDraw, ImageOps
 
+from pyrite.config import RadiationNumerics
+
 BG = "#0C1628"
 ACCENT = "#FFC858"
 ATOM_BLUE = "#1EDCF5"
@@ -241,8 +243,10 @@ def simulate_i(*, energy_keV: float, thickness_ang: float, electrons: int) -> di
         Detector(observation_angle_deg=90.0),
         numerics=pr.Numerics(
             sampling=FixedSampling(cxr_electrons=electrons, brem_electrons=32),
-            energy_bins=EnergyBins(cxr=grid, brem=np.array([700.0, 1100.0])),
-            cxr_reflections=CxrReflections(n_families=1),
+            radiation=RadiationNumerics(
+                energy_bins=EnergyBins(cxr=grid, brem=np.array([700.0, 1100.0])),
+                cxr_reflections=CxrReflections(n_families=1),
+            ),
         ),
     )
     line = result.cxr.incoherent

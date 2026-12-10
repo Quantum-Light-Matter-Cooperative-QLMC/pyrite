@@ -81,14 +81,14 @@ def lower_simulation(request: ResolvedSimulation) -> Case:
         mosaic_grade=target.mosaic_grade,
         mosaic_fwhm_deg=target.mosaic_fwhm_deg,
         detector=scalar_detector,
-        energy_bins=numerics.energy_bins or EnergyBins(),
+        energy_bins=numerics.radiation.energy_bins or EnergyBins(),
         cxr_grid_policy=_with_line_resolution(None, numerics),
         n_families=convergence.n_families,
         max_reflections=convergence.max_reflections,
         line_yield_tolerance=convergence.line_yield_tolerance,
-        cxr_fiber=numerics.cxr_reflections.fiber,
-        spec_chunk=numerics.cxr_chunk,
-        brem_chunk=numerics.brem_chunk,
+        cxr_fiber=numerics.radiation.cxr_reflections.fiber,
+        spec_chunk=numerics.execution.cxr_chunk,
+        brem_chunk=numerics.execution.brem_chunk,
         mosaic_route=convergence.mosaic_route,
         mosaic_nodes=convergence.mosaic_nodes,
     )
@@ -98,10 +98,10 @@ def lower_simulation(request: ResolvedSimulation) -> Case:
         n_electrons=n_electrons,
         n_electrons_brem=n_electrons_brem,
         coherent_emission=physics.coherent_emission,
-        temporal_profile=numerics.temporal_profile,
+        temporal_profile=numerics.radiation.temporal_profile,
         straggling=physics.straggling,
-        energy_model=numerics.energy_model,
-        max_dE_frac=numerics.max_dE_frac,
+        energy_model=numerics.transport.energy_model,
+        max_dE_frac=numerics.transport.max_dE_frac,
         inelastic_model=physics.inelastic_model,
         inelastic_cutoff_eV=physics.inelastic_cutoff_eV,
         secondary_threshold_eV=physics.secondary_threshold_eV,
@@ -149,7 +149,7 @@ def _uses_default_spectral_precision(request: ResolvedSimulation, case: Case) ->
         or not sampling._implicit
         or request.scene.detector is None
         or isinstance(request.scene.detector, PlanarDetector)
-        or request.numerics.transport_core == "lockstep"
+        or request.numerics.execution.transport_core == "lockstep"
         or not supports_spectral_precision(case)
     ):
         return False
@@ -175,13 +175,13 @@ def _uses_default_spectral_precision(request: ResolvedSimulation, case: Case) ->
 def _with_line_resolution(
     policy: dict[str, Any] | None, numerics: Numerics
 ) -> dict[str, Any] | None:
-    """``policy`` with ``Numerics.line_resolution`` as its per-call resolution (#1214).
+    """``policy`` with ``Numerics.radiation.line_resolution`` as its per-call resolution (#1214).
 
     ``None`` leaves the policy untouched, so the default adds no identity key.
     """
-    if numerics.line_resolution is None:
+    if numerics.radiation.line_resolution is None:
         return policy
-    return {**(policy or {}), "resolution": numerics.line_resolution}
+    return {**(policy or {}), "resolution": numerics.radiation.line_resolution}
 
 
 def _with_run_options(cases: list[Case], numerics: Numerics) -> list[Case]:
@@ -191,22 +191,23 @@ def _with_run_options(cases: list[Case], numerics: Numerics) -> list[Case]:
     """
     if numerics.seed is not None:
         cases = [replace(case, seed=numerics.seed + index) for index, case in enumerate(cases)]
-    if numerics.line_roulette is not None and numerics.cone_split is not None:
+    estimators = numerics.variance_reduction
+    if estimators.line_roulette is not None and estimators.cone_split is not None:
         # Both policies validate their joint case; never construct a half-enabled case.
-        roulette = numerics.line_roulette.to_dict()
-        splitting = numerics.cone_split.to_dict()
+        roulette = estimators.line_roulette.to_dict()
+        splitting = estimators.cone_split.to_dict()
         cases = [replace(case, line_roulette=roulette, cone_split=splitting) for case in cases]
-    elif numerics.line_roulette is not None:
-        record = numerics.line_roulette.to_dict()
+    elif estimators.line_roulette is not None:
+        record = estimators.line_roulette.to_dict()
         cases = [replace(case, line_roulette=record) for case in cases]
-    elif numerics.cone_split is not None:
-        record = numerics.cone_split.to_dict()
+    elif estimators.cone_split is not None:
+        record = estimators.cone_split.to_dict()
         cases = [replace(case, cone_split=record) for case in cases]
-    if numerics.absorption_pruning is not None:  # #1568, scoring-only approximation
-        pruning = numerics.absorption_pruning.to_dict()
+    if estimators.absorption_pruning is not None:  # #1568, scoring-only approximation
+        pruning = estimators.absorption_pruning.to_dict()
         cases = [replace(case, absorption_pruning=pruning) for case in cases]
     # Execution-only (#1455): a case key, never in content or dataset identity.
-    execution = numerics.resolved_execution
+    execution = numerics.execution
     chunk = execution.characteristic_chunk
     if chunk is not None:
         cases = [replace(case, characteristic_chunk=chunk) for case in cases]
@@ -270,7 +271,7 @@ def build_sweep_cases(
         convergence = reflection_controls(resolved_numerics, physics, request.scene.channeling)
         changes: dict[str, Any] = {"n_families": convergence.n_families}
         if numerics is not None:
-            energy_bins = resolved_numerics.energy_bins or EnergyBins()
+            energy_bins = resolved_numerics.radiation.energy_bins or EnergyBins()
             changes.update(
                 energy_bins=energy_bins,
                 # A replacement brem grid is explicit; only the catalog's own
@@ -278,11 +279,11 @@ def build_sweep_cases(
                 brem_band=_kept_brem_band(old_sweep, energy_bins),
                 max_reflections=convergence.max_reflections,
                 line_yield_tolerance=convergence.line_yield_tolerance,
-                cxr_fiber=resolved_numerics.cxr_reflections.fiber,
+                cxr_fiber=resolved_numerics.radiation.cxr_reflections.fiber,
                 mosaic_nodes=convergence.mosaic_nodes,
                 mosaic_route=convergence.mosaic_route,
-                spec_chunk=resolved_numerics.cxr_chunk,
-                brem_chunk=resolved_numerics.brem_chunk,
+                spec_chunk=resolved_numerics.execution.cxr_chunk,
+                brem_chunk=resolved_numerics.execution.brem_chunk,
             )
         # One replace: Sweep checks the family count against the fiber domain.
         old_sweep = replace(old_sweep, **changes)
@@ -297,8 +298,8 @@ def build_sweep_cases(
             n_electrons_brem=n_electrons_brem,
             coherent_emission=physics.coherent_emission,
             straggling=physics.straggling,
-            energy_model=resolved_numerics.energy_model,
-            max_dE_frac=resolved_numerics.max_dE_frac,
+            energy_model=resolved_numerics.transport.energy_model,
+            max_dE_frac=resolved_numerics.transport.max_dE_frac,
             inelastic_model=physics.inelastic_model,
             inelastic_cutoff_eV=physics.inelastic_cutoff_eV,
             secondary_threshold_eV=physics.secondary_threshold_eV,

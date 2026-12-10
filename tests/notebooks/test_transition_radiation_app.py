@@ -19,7 +19,7 @@ from pyrite.apps.transition_radiation import (
     transport_figure,
     transported_demo,
 )
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics
 
 
 @pytest.mark.parametrize("profile,mode", [("tr_demo", "history"), ("ctr_demo", "bunch")])
@@ -42,7 +42,9 @@ def test_reference_profiles_match_notebook_scene(profile, mode):
             sampling=FixedSampling(
                 cxr_histories=DEFAULT_LINE_HISTORIES, brem_histories=2 * DEFAULT_LINE_HISTORIES
             ),
-            energy_bins=EnergyBins(cxr=photon_grid(), brem=np.arange(200.0, 30000.0, 100.0)),
+            radiation=RadiationNumerics(
+                energy_bins=EnergyBins(cxr=photon_grid(), brem=np.arange(200.0, 30000.0, 100.0))
+            ),
         ),
         physics=reference_physics(mode),
     ).to_dict()

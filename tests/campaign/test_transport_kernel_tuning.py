@@ -41,7 +41,7 @@ def _tuned(schedule="continuation", rows=64, core="auto"):
 
 def test_defaults_leave_the_process_schedule_alone():
     assert cfg.KernelTuning().transport == cfg.TransportKernelTuning()
-    assert pr.Numerics().resolved_execution.transport.schedule is None
+    assert pr.Numerics().execution.transport.schedule is None
     with transport_tuning(pr.Numerics(execution=cfg.KernelTuning())):
         assert _TRANSPORT_TUNING.get() is None
 

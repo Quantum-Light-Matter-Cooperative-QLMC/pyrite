@@ -367,7 +367,7 @@ def simulate(
     case, xsgen_tables = _source_case(request)
     refuse_mixed_cxr(case)  # before transport; the line scorer refuses it too
     if isinstance(scene.detector, PlanarDetector):
-        if resolved_numerics.temporal_profile:
+        if resolved_numerics.radiation.temporal_profile:
             raise ValueError("temporal_profile currently requires a scalar Detector")
         with run_progress(progress):
             return _simulate_planar(request, case, xsgen_tables)
@@ -379,7 +379,7 @@ def simulate(
             spill.check_writable()
         with transport_tuning(resolved_numerics, streaming=True), run_progress(progress):
             if block is None and memory is None:
-                core = resolved_numerics.transport_core
+                core = resolved_numerics.execution.transport_core
                 output = run_case(case, transport_core=core, **_resident_rows(case, core))
             else:
                 from .montecarlo.runner.stream_sizing import MemoryBlockSizer
@@ -388,10 +388,13 @@ def simulate(
                 sizing = (
                     block
                     if memory is None
-                    else MemoryBlockSizer(memory, resolved_numerics.resolved_execution.transport)
+                    else MemoryBlockSizer(memory, resolved_numerics.execution.transport)
                 )
                 output = run_case_streamed(
-                    case, sizing, transport_core=resolved_numerics.transport_core, spill=spill
+                    case,
+                    sizing,
+                    transport_core=resolved_numerics.execution.transport_core,
+                    spill=spill,
                 )
     else:
         from .execution._simulation import execute_simulation
@@ -792,7 +795,7 @@ def _execute_planar(
     if request.executor is None:
         with transport_tuning(request.numerics):
             return run_case_directions(
-                case, directions, transport_core=request.numerics.transport_core
+                case, directions, transport_core=request.numerics.execution.transport_core
             )
     from .execution._simulation import execute_simulation
 

@@ -247,40 +247,43 @@ Every `Physics`/`Numerics` field has exactly one owner in the import-light
 | Owner | Fields |
 | --- | --- |
 | Physical model (`Physics`) | `emission`, `brem_source`, `cxr_source`, `straggling`, `inelastic_model`, `inelastic_cutoff_eV`, `secondary_threshold_eV`, `elastic_model`, `transport_mode`, `mixed_c1`, `mixed_c2`, `mixed_max_step_um`, `bremsstrahlung_model`, `radiative_model`, `radiative_cutoff_eV`, `pair_production_model`, `positron_transport`, `atomic_electron_deflection`, `transition_radiation`, `transition_lattice_origin_ang`, `shell_ionization_model`, `photon_transport` |
-| Sampling and convergence (`Numerics`) | `sampling`, `cxr_reflections`, `seed` |
-| Numerical approximation (`Numerics`) | `energy_model`, `max_dE_frac`, `energy_bins`, `transport`, `radiation` |
-| Kernel tuning (`Numerics`) | `transport_core`, `cxr_chunk`, `brem_chunk`, `execution` (incl. `characteristic_chunk`) |
+| Sampling and convergence (`Numerics`) | `sampling`, `seed`, `radiation.cxr_reflections`, `variance_reduction` (`line_roulette`, `cone_split`) |
+| Numerical approximation (`Numerics`) | `transport` (`energy_model`, `max_dE_frac`), `radiation` (`energy_bins`, `line_resolution`, `temporal_profile`), `variance_reduction.absorption_pruning` |
+| Kernel tuning (`Numerics`) | `execution` (`KernelTuning`: `transport_core`, `cxr_chunk`, `brem_chunk`, `characteristic_chunk`, ...) |
 | Channeling (`pyrite.quantum.Channeling`) | No `Physics` or `Numerics` fields (#1017). `model`, `plane`, `axial`, `admission` and `ChannelingNumerics` (`basis_size`, `bloch_cells`, `step_ang`, `zone_max_ang`); profiles use a `[channeling]` table. |
 | Scheduling and resources (`pyrite.execution`) | No `Physics` or `Numerics` fields. `ExecutionProfile`, `Executor`, `ResourceRequest`, Dask and SLURM backends. |
 
-### KernelTuning is a compatibility alias
+### Numerics is a composition of sections (#1947)
 
-`pyrite.config.KernelTuning is pyrite.config.ExecutionConfig`: it is not a
-second class. The historical `Numerics.execution` dataclass field remains
-the **only** grouped storage path. `Numerics.kernel_tuning` provides a
-preferred read view; `Numerics.with_kernel_tuning(...)` is a spelling for
-`with_execution(...)`. These do not introduce a case field or pickle migration.
+`Numerics` stores only `sampling`, `transport`, `radiation`, `execution`,
+`variance_reduction` and `seed`; every other setting lives on exactly one
+section. `KernelTuning` is the execution section's class; `ExecutionConfig` is
+its deprecated alias. Change a section with `dataclasses.replace`:
 
 ```python
+from dataclasses import replace
+
 from pyrite.config import KernelTuning, Numerics
 
 numerics = Numerics(execution=KernelTuning(cxr_chunk=256))
-numerics = numerics.with_kernel_tuning(KernelTuning(transport_core="per-electron", cxr_chunk=512))
-assert numerics.kernel_tuning.cxr_chunk == 512
+numerics = replace(numerics, execution=KernelTuning(transport_core="per-electron", cxr_chunk=512))
+assert numerics.execution.cxr_chunk == 512
 ```
 
 The similarly named `ExecutionProfile` under `pyrite.execution` controls
 job scheduling and resources; it is **not** the local kernel selector.
 
-### Single resolution and conflict policy
+### Single resolution and deprecated flat spellings
 
-`Numerics._resolve_typed_groups` and `_resolve_typed_sampling` remain the
-single Python validation/lowering boundary. A non-default flat value that
-contradicts a grouped value raises with the conflicting field name. When a
-flat value equals its dataclass default, the grouped value wins: a standard
-dataclass constructor cannot distinguish an explicit default from omission.
-Use one spelling per knob in new code. `with_transport`, `with_radiation`
-and `with_kernel_tuning` clear mirrored fields on grouped replacement.
+Sections validate their own fields; `Numerics.__post_init__` checks only
+cross-section rules (adaptive sampling needs a per-electron or CUDA core).
+`campaign/lowering.py` reads the sections and emits the same case fields as
+before, so case identity is unchanged. During the deprecation window
+(0.41.0 to 0.43.0) the flat spellings `Numerics(cxr_chunk=...)` and
+`numerics.cxr_chunk`, the `resolved_*`/`kernel_tuning` views and the
+`with_*` helpers warn through `pyrite._util.deprecations`; a flat argument
+overrides that field of a section passed alongside it. Profile and TOML keys
+stay flat: `numerics_from_flat` maps them onto sections without warning.
 
 `FixedSampling` conflicts with a non-default flat electron budget; an
 `AdaptiveSampling` policy rejects explicit non-default counts or differing

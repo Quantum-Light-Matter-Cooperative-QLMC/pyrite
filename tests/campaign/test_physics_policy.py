@@ -9,6 +9,7 @@ import pytest
 import pyrite as pr
 from pyrite import api
 from pyrite.campaign.profiles import case_content_key
+from pyrite.config import RadiationNumerics, TransportNumerics
 
 
 def scene(**kwargs):
@@ -53,7 +54,7 @@ def test_models_are_frozen_and_integration_constraints_remain():
     with pytest.raises(ValueError, match="midpoint"):
         api.build_case(
             scene(physics=pr.Physics(inelastic_model="shell-soft-hard", inelastic_cutoff_eV=50.0)),
-            pr.Numerics(energy_model="frozen"),
+            pr.Numerics(transport=TransportNumerics(energy_model="frozen")),
         )
     with pytest.raises(ValueError, match="pair_production_model"):
         pr.Physics(positron_transport=True)
@@ -102,7 +103,9 @@ def test_removed_policy_aliases_and_paths_are_rejected():
         with pytest.raises(TypeError, match="energy_bins"):
             factory(energy_bins=pr.detectors.EnergyBins())
     bins = pr.detectors.EnergyBins(cxr=np.array([1000.0, 1050.0]), brem=np.array([1000.0, 2000.0]))
-    case = api.build_case(scene(numerics=pr.Numerics(energy_bins=bins)))
+    case = api.build_case(
+        scene(numerics=pr.Numerics(radiation=RadiationNumerics(energy_bins=bins)))
+    )
     from pyrite._energy_grid_encoding import decode_energy_grid
 
     np.testing.assert_array_equal(decode_energy_grid(case.E_grid_line), bins.cxr)

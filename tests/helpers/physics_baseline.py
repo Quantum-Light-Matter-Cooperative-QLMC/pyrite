@@ -8,7 +8,7 @@ from pyrite.campaign.config import default_settings
 from pyrite.campaign.geometry import Footprint, Slab, Stack
 from pyrite.campaign.profiles import case_content_key, dataset_identity
 from pyrite.campaign.sweep import BeamSpec, Sweep, build_cases
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics
 from pyrite.detectors import EnergyBins
 
 
@@ -221,9 +221,11 @@ def channeling_output_baseline():
     from pyrite.montecarlo import runner
 
     numerics = pr.Numerics(
-        cxr_reflections=pr.config.CxrReflections(n_families=4),
         sampling=FixedSampling(cxr_histories=16, brem_histories=16),
-        energy_bins=EnergyBins(**_CHANNELING_BINS),
+        radiation=RadiationNumerics(
+            cxr_reflections=pr.config.CxrReflections(n_families=4),
+            energy_bins=EnergyBins(**_CHANNELING_BINS),
+        ),
     )
     from pyrite.quantum import ChannelingNumerics
 
@@ -262,9 +264,11 @@ def resolved_channeling_baseline():
 
     scene = _channeling_scene()
     numerics = pr.Numerics(
-        cxr_reflections=pr.config.CxrReflections(n_families=4),
         sampling=FixedSampling(cxr_histories=4, brem_histories=4),
-        energy_bins=EnergyBins(**_CHANNELING_BINS),
+        radiation=RadiationNumerics(
+            cxr_reflections=pr.config.CxrReflections(n_families=4),
+            energy_bins=EnergyBins(**_CHANNELING_BINS),
+        ),
     )
     case = build_case(scene, numerics)
     return {"case": case.to_dict(), "case_content_key": case_content_key(case)}

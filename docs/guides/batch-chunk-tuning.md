@@ -18,6 +18,8 @@ still resolves with a `DeprecationWarning`):
 
 <!-- verify: skip (requires a CUDA device and the optimization extra) -->
 ```python
+from dataclasses import replace
+
 import pyrite as pr
 from pyrite.optimization import KernelSearchSpace, tune_kernels
 
@@ -38,7 +40,7 @@ result = tune_kernels(
 )
 print(result.environment)
 print(result.transport.speedup, result.spectrum.speedup)
-tuned = scene.numerics.with_kernel_tuning(result.best)  # use in a fresh process
+tuned = replace(scene.numerics, execution=result.best)  # use in a fresh process
 ```
 
 The two groups are **separate studies**. Transport candidates run only
@@ -90,6 +92,8 @@ The phases are the stable two-step workflow, independent of tuning:
 
 <!-- verify: skip (requires a CUDA device) -->
 ```python
+from dataclasses import replace
+
 import pyrite
 from pyrite.config import KernelTuning
 from pyrite.transport import simulate_trajectories
@@ -103,7 +107,7 @@ transported = simulate_trajectories(
     keep_segments_on_device=True,
 )  # no spectra
 first = pyrite.score_spectra(transported)  # equals pr.simulate(scene)
-chunks = numerics.with_kernel_tuning(KernelTuning(cxr_chunk=32768))
+chunks = replace(numerics, execution=KernelTuning(cxr_chunk=32768))
 again = pyrite.score_spectra(transported, numerics=chunks)
 ```
 
@@ -151,7 +155,7 @@ from pyrite import (
     SensorAcceptance,
     Slab,
 )
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics
 
 
 def make_scene() -> Scene:
@@ -174,9 +178,11 @@ def make_scene() -> Scene:
         physics=Physics(emission="incoherent", brem_source="mc"),
         numerics=Numerics(
             sampling=FixedSampling(cxr_histories=8192, brem_histories=2048),
-            cxr_reflections=CxrReflections(n_families=2),
-            energy_bins=EnergyBins(cxr=np.linspace(250.0, 1250.0, 1001)),
-            # Do not specify cxr_chunk: the tuner controls it with an env var.
+            radiation=RadiationNumerics(
+                cxr_reflections=CxrReflections(n_families=2),
+                energy_bins=EnergyBins(cxr=np.linspace(250.0, 1250.0, 1001)),
+            ),
+            # Do not specify execution.cxr_chunk: the tuner controls it with an env var.
         ),
     )
 ```
@@ -197,7 +203,7 @@ PYRITE_FP64=1 pixi run --as-is python -m pyrite.perf.batch_chunk_tuner \
 ```
 
 The scene factory file must define `make_scene() -> Scene`, resolve to exactly
-one case, and **leave `numerics.cxr_chunk=None`**. Use at least several thousand
+one case, and **leave `numerics.execution.cxr_chunk=None`**. Use at least several thousand
 transported electrons so that the batch candidates are meaningful. Keep
 physics, random seeds, detector, energy grids, and numerical precision fixed.
 

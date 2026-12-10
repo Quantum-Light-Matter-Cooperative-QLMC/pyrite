@@ -24,7 +24,7 @@ def resolve_photon_transport(scene, case, numerics=None):
         boxes,
         width,
         height,
-        numerics.transport_core,
+        numerics.execution.transport_core,
         box_materials=[plate.material for plate in scene.filter_plates],
     )
     source_digest = case_content_key(case, xsgen_tables=case_table_markers(case))

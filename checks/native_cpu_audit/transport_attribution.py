@@ -23,7 +23,7 @@ from pyrite._backend import BACKEND
 from pyrite._progress import PhaseProgress, progress_heartbeat
 from pyrite._util.io import atomic_write_text
 from pyrite.campaign.trajectories import trajectory_request
-from pyrite.config import ExecutionConfig, FixedSampling, TransportKernelTuning
+from pyrite.config import FixedSampling, KernelTuning, RadiationNumerics, TransportKernelTuning
 from pyrite.detectors import EnergyBins
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner import case_driver
@@ -78,9 +78,13 @@ def request(fixture, mode, precision, histories, schedule=None):
     numerics = pr.Numerics(
         sampling=FixedSampling(histories, histories),
         seed=1469,
-        energy_bins=EnergyBins(cxr=np.linspace(1000, 20000, 400), brem=np.arange(1000, 1e5, 1000)),
-        execution=ExecutionConfig(
+        execution=KernelTuning(
             transport=TransportKernelTuning(precision=precision, schedule=schedule)
+        ),
+        radiation=RadiationNumerics(
+            energy_bins=EnergyBins(
+                cxr=np.linspace(1000, 20000, 400), brem=np.arange(1000, 1e5, 1000)
+            )
         ),
     )
     _, case, resolved = trajectory_request(

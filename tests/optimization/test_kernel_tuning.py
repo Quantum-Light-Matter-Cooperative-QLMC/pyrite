@@ -135,19 +135,14 @@ def test_spectrum_worker_applies_all_proposed_launch_controls(monkeypatch, tmp_p
     )
     session = object.__new__(kw._Session)
     session.base = base
-    session.scene = SimpleNamespace(
-        numerics=SimpleNamespace(with_kernel_tuning=lambda value: value)
-    )
+    session.scene = SimpleNamespace(numerics=pr.Numerics(execution=base))
     session.backend = SimpleNamespace(release_memory=Mock(), synchronize=Mock())
     session.workdir = tmp_path
-    session._transport = SimpleNamespace(numerics=SimpleNamespace(kernel_tuning=base))
     session._warmed = set()
     session._forward = lambda *_args: lambda _event: None
     observed = []
 
-    session._transport = SimpleNamespace(
-        numerics=SimpleNamespace(kernel_tuning=base, with_kernel_tuning=lambda value: value)
-    )
+    session._transport = SimpleNamespace(numerics=pr.Numerics(execution=base))
 
     def fake_score(_transport, *, numerics, progress):
         assert callable(progress)
@@ -159,7 +154,7 @@ def test_spectrum_worker_applies_all_proposed_launch_controls(monkeypatch, tmp_p
     samples, check = session.measure("spectrum", candidate, "spectrum-test", warmups=0, repeats=1)
     # One initial phase warmup and one timed score are both configured identically.
     assert len(observed) == 2
-    assert all(setting == candidate for setting in observed)
+    assert all(setting.execution == candidate for setting in observed)
     assert len(samples) == 1
     assert Path(check["spectra"]).exists()
 

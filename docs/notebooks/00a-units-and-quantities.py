@@ -23,7 +23,6 @@ def _():
 
     from pyrite.units import Q_, ureg
 
-
     return Q_, mo, np, plt, ureg
 
 

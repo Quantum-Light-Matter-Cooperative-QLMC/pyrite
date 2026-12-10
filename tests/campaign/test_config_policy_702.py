@@ -37,7 +37,11 @@ def _scene(numerics):
 
 def test_exhaustive_field_ownership_does_not_drift():
     assert set(PHYSICS_FIELD_OWNERS) == {f.name for f in fields(cfg.Physics)}
-    assert set(NUMERICS_FIELD_OWNERS) == {f.name for f in fields(cfg.Numerics)}
+    from pyrite._numerics import FLAT_NUMERICS_FIELDS
+
+    assert set(NUMERICS_FIELD_OWNERS) == {f.name for f in fields(cfg.Numerics)} | set(
+        FLAT_NUMERICS_FIELDS
+    )
     assert set(PHYSICS_FIELD_OWNERS.values()) == {PHYSICAL_MODEL}
     assert set(NUMERICS_FIELD_OWNERS.values()) == {
         KERNEL_TUNING,
@@ -47,29 +51,31 @@ def test_exhaustive_field_ownership_does_not_drift():
 
 
 def test_kernel_tuning_alias_and_mirrored_case_identity():
-    assert cfg.KernelTuning is cfg.ExecutionConfig is pr.KernelTuning is pr.ExecutionConfig
+    with pytest.warns(DeprecationWarning, match=r"pyrite\.config\.KernelTuning"):
+        assert cfg.ExecutionConfig is cfg.KernelTuning
+    assert cfg.KernelTuning is pr.KernelTuning
     kernel = cfg.KernelTuning(transport_core="per-electron", cxr_chunk=7, brem_chunk=3)
-    assert type(kernel).__name__ == "ExecutionConfig"
+    assert type(kernel).__name__ == "KernelTuning"
     assert pickle.loads(pickle.dumps(kernel)) == kernel
-    old = cfg.Numerics(
-        sampling=FixedSampling(cxr_histories=31, brem_histories=17),
-        transport_core="per-electron",
-        cxr_chunk=7,
-        brem_chunk=3,
-    )
+    with pytest.warns(DeprecationWarning, match="KernelTuning"):
+        old = cfg.Numerics(
+            sampling=FixedSampling(cxr_histories=31, brem_histories=17),
+            transport_core="per-electron",
+            cxr_chunk=7,
+            brem_chunk=3,
+        )
     new = cfg.Numerics(
         sampling=FixedSampling(cxr_histories=31, brem_histories=17), execution=kernel
     )
-    assert new.kernel_tuning is kernel
-    assert new.resolved_execution is kernel
+    assert new.execution is kernel
+    assert old == new
     old_case, new_case = build_case(_scene(old)), build_case(_scene(new))
     assert pickle.dumps(old_case.to_dict(), protocol=5) == pickle.dumps(
         new_case.to_dict(), protocol=5
     )
     assert case_content_key(old_case) == case_content_key(new_case)
-    updated = new.with_kernel_tuning(replace(kernel, cxr_chunk=8))
-    assert updated.kernel_tuning.cxr_chunk == 8
-    assert updated.execution is not None
+    updated = replace(new, execution=replace(kernel, cxr_chunk=8))
+    assert updated.execution.cxr_chunk == 8
 
 
 def test_defaults_and_grouped_forms_lower_identically():
@@ -79,17 +85,22 @@ def test_defaults_and_grouped_forms_lower_identically():
         transport=cfg.TransportNumerics(),
         radiation=cfg.RadiationNumerics(),
         execution=cfg.KernelTuning(),
+        variance_reduction=cfg.VarianceReduction(),
     )
     a, b = build_case(_scene(legacy)), build_case(_scene(grouped))
     assert pickle.dumps(a.to_dict(), protocol=5) == pickle.dumps(b.to_dict(), protocol=5)
     assert case_content_key(a) == case_content_key(b)
 
 
-def test_mixed_group_conflicts_fail_instead_of_overriding():
-    with pytest.raises(ValueError, match="transport_core"):
-        cfg.Numerics(transport_core="lockstep", execution=cfg.KernelTuning(transport_core="cuda"))
-    with pytest.raises(ValueError, match="max_dE_frac"):
-        cfg.Numerics(max_dE_frac=0.1, transport=cfg.TransportNumerics(max_dE_frac=0.2))
+def test_constructor_takes_only_sections_sampling_and_seed():
+    assert [f.name for f in fields(cfg.Numerics)] == [
+        "sampling",
+        "transport",
+        "radiation",
+        "execution",
+        "variance_reduction",
+        "seed",
+    ]
 
 
 def test_canonical_module_does_not_initialize_schedulers_or_backends():

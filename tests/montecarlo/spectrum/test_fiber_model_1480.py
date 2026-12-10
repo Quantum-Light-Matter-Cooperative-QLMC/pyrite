@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from pyrite.config import CxrReflections, FiberAverage, Numerics
+from pyrite.config import CxrReflections, FiberAverage, Numerics, RadiationNumerics
 from pyrite.materials.channeling.thermal import thermal_site
 from pyrite.materials.crystal import (
     CRYSTALS,
@@ -263,7 +263,11 @@ def test_fiber_numerics_sit_beside_mosaic_controls():
     with pytest.raises(TypeError):
         CxrReflections(fiber={"cutoff_invang": 8.0})
     site = thermal_site("hopg", "C")
-    for source in (average, controls, Numerics(cxr_reflections=controls)):
+    for source in (
+        average,
+        controls,
+        Numerics(radiation=RadiationNumerics(cxr_reflections=controls)),
+    ):
         model = fiber.FiberCXRModel.from_numerics(source)
         assert model.numerics is average
         assert model.temperature_K == site.temperature_K

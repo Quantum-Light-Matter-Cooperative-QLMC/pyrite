@@ -13,7 +13,7 @@ import resource
 import statistics
 import time
 
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics
 
 
 def benchmark(repeats: int, electrons: int) -> dict:
@@ -43,8 +43,10 @@ def benchmark(repeats: int, electrons: int) -> dict:
         ),
         pr.Numerics(
             sampling=FixedSampling(cxr_histories=electrons, brem_histories=electrons),
-            energy_bins=pr.detectors.EnergyBins(
-                cxr=np.linspace(1500.0, 4500.0, 31), brem=np.linspace(1000.0, 10000.0, 31)
+            radiation=RadiationNumerics(
+                energy_bins=pr.detectors.EnergyBins(
+                    cxr=np.linspace(1500.0, 4500.0, 31), brem=np.linspace(1000.0, 10000.0, 31)
+                )
             ),
         ),
     )

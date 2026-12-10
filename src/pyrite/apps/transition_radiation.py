@@ -265,19 +265,26 @@ def transported_demo(
     the fused CUDA kernel.
     """
     import pyrite as pr
-    from pyrite.config import FixedSampling
+    from pyrite.config import (
+        FixedSampling,
+        KernelTuning,
+        RadiationNumerics,
+        TransportNumerics,
+    )
     from pyrite.detectors import EnergyBins
 
     stop = config.energy_keV * 1e3
     numerics = pr.Numerics(
         sampling=FixedSampling(trials, 2 * trials),
-        energy_model="midpoint",
-        transport_core=transport_core,
-        energy_bins=EnergyBins(
-            cxr=photon_grid(config),
-            brem=np.arange(200.0, stop, 100.0)
-            if config == DemoConfig()
-            else np.geomspace(max(config.start_eV, 10.0), 0.999 * stop, 300),
+        transport=TransportNumerics(energy_model="midpoint"),
+        execution=KernelTuning(transport_core=transport_core),
+        radiation=RadiationNumerics(
+            energy_bins=EnergyBins(
+                cxr=photon_grid(config),
+                brem=np.arange(200.0, stop, 100.0)
+                if config == DemoConfig()
+                else np.geomspace(max(config.start_eV, 10.0), 0.999 * stop, 300),
+            )
         ),
     )
     start = perf_counter()

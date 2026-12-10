@@ -17,6 +17,8 @@ from unittest.mock import patch
 import numpy as np
 from fiber_randomized_rolls import _device_pool_mib, _host, _rss_mib, _sync
 
+from pyrite.config import RadiationNumerics
+
 
 def parse_args():
     parser = argparse.ArgumentParser(description=__doc__)
@@ -86,17 +88,19 @@ def build_case(a):
             brem_min_histories=a.brem_min,
             brem_max_histories=a.brem_max,
         ),
-        cxr_reflections=CxrReflections(
-            fiber=FiberAverage(
-                cutoff_invang=a.cutoff,
-                azimuth_count=a.roll_nodes,
-                reflection_batch_size=a.batch,
-                roll_sampling="quadrature" if a.arm == "quadrature" else "history",
-            ),
-            mosaic_route="mc-sampled" if a.arm == "joint" else "mc",
-            mosaic_nodes=a.draws if a.arm == "joint" else a.mosaic_nodes,
-        ),
         seed=a.seed,
+        radiation=RadiationNumerics(
+            cxr_reflections=CxrReflections(
+                fiber=FiberAverage(
+                    cutoff_invang=a.cutoff,
+                    azimuth_count=a.roll_nodes,
+                    reflection_batch_size=a.batch,
+                    roll_sampling="quadrature" if a.arm == "quadrature" else "history",
+                ),
+                mosaic_route="mc-sampled" if a.arm == "joint" else "mc",
+                mosaic_nodes=a.draws if a.arm == "joint" else a.mosaic_nodes,
+            )
+        ),
     )
     physics = Physics(bremsstrahlung_model="bremslib", radiative_model="uncoupled")
     return dict(lower_simulation(resolve_simulation(scene, physics=physics, numerics=numerics)))

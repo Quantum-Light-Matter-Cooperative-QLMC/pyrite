@@ -11,14 +11,16 @@ On the issue branch, with the existing verified BremsLib and lattice-share
 assets, use the same transported scene as the paired diagnostic:
 
 ```python
-from pyrite.config import CxrReflections, FiberAverage, Numerics
+from pyrite.config import CxrReflections, FiberAverage, Numerics, RadiationNumerics
 from pyrite.montecarlo.spectrum.cxr.fiber import FiberCXRModel
 from pyrite.montecarlo.spectrum.cxr.fiber_case import score_fiber_case
 
 # Only the fiber field is read; mosaic settings come from the scored case.
 numerics = Numerics(
-    cxr_reflections=CxrReflections(
-        fiber=FiberAverage(cutoff_invang=8.0, azimuth_count=32, reflection_batch_size=256),
+    radiation=RadiationNumerics(
+        cxr_reflections=CxrReflections(
+            fiber=FiberAverage(cutoff_invang=8.0, azimuth_count=32, reflection_batch_size=256),
+        )
     )
 )
 # Tensor at its measured temperature; pass temperature_K= to override.

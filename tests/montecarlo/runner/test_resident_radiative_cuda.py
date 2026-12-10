@@ -8,6 +8,8 @@ tests need a CUDA device and run through ``pyrite remote``.
 Validation: gpu-transport-core
 """
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -16,9 +18,10 @@ from pyrite.beams import Beam, PointBunch, PointSpot
 from pyrite.campaign.trajectories import scene_trajectories as simulate_transport
 from pyrite.config import (
     CxrReflections,
-    ExecutionConfig,
     FixedSampling,
+    KernelTuning,
     Numerics,
+    RadiationNumerics,
     TransportKernelTuning,
 )
 from pyrite.detectors import Detector, EnergyBins
@@ -41,13 +44,18 @@ pytestmark = [
 
 def _scene(electrons=1024):
     """The #905 benchmark scene (W 1 MeV / 10 um) at a test electron count."""
-    numerics = Numerics(
-        sampling=FixedSampling(cxr_histories=electrons, brem_histories=electrons // 4),
-        seed=7,
-        energy_bins=EnergyBins().with_cxr_energies(np.linspace(750, 1_000, 51) * ureg.eV),
-        cxr_reflections=CxrReflections(n_families=1),
-    ).with_kernel_tuning(
-        ExecutionConfig(transport_core="cuda", transport=TransportKernelTuning(kernel_threads=32))
+    numerics = replace(
+        Numerics(
+            sampling=FixedSampling(cxr_histories=electrons, brem_histories=electrons // 4),
+            seed=7,
+            radiation=RadiationNumerics(
+                energy_bins=EnergyBins().with_cxr_energies(np.linspace(750, 1_000, 51) * ureg.eV),
+                cxr_reflections=CxrReflections(n_families=1),
+            ),
+        ),
+        execution=KernelTuning(
+            transport_core="cuda", transport=TransportKernelTuning(kernel_threads=32)
+        ),
     )
     return Scene(
         Beam(kinetic_energy=1 * ureg.MeV, transverse=PointSpot(), longitudinal=PointBunch()),

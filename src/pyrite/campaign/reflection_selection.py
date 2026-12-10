@@ -14,7 +14,7 @@ if TYPE_CHECKING:
 
 def reflection_controls(numerics: Numerics, physics: Physics, channeling: object) -> CxrReflections:
     """Fall back to four families only for an unsupported automatic selection."""
-    controls = numerics.cxr_reflections
+    controls = numerics.radiation.cxr_reflections
     if controls.fiber is not None:
         # The fiber domain owns the line reflections; the four catalog basal
         # families only name the diffracted-brem and Kossel rows (#1483). The
@@ -27,8 +27,8 @@ def reflection_controls(numerics: Numerics, physics: Physics, channeling: object
         and controls.line_yield_tolerance is None
         and (
             physics.coherent_emission
-            or numerics.temporal_profile
-            or numerics.line_roulette is not None
+            or numerics.radiation.temporal_profile
+            or numerics.variance_reduction.line_roulette is not None
             or channeling is not None
             or physics.transition_radiation == "two-beam"
         )

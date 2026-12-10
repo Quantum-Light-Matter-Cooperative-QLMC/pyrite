@@ -18,7 +18,7 @@ import pytest
 
 import pyrite as pr
 from pyrite import api, beams, detectors, geometry
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, KernelTuning, RadiationNumerics
 from pyrite.montecarlo import runner
 from pyrite.results.aperture import aperture_from_payload
 
@@ -70,10 +70,12 @@ def _scene(component="brem", feedback=False):
         physics=physics,
         numerics=pr.Numerics(
             sampling=FixedSampling(cxr_histories=4, brem_histories=4),
-            transport_core="cuda",
-            energy_bins=detectors.EnergyBins(
-                cxr=np.linspace(1500, 2000, 8), brem=np.arange(1000, 40001, 1000)
+            radiation=RadiationNumerics(
+                energy_bins=detectors.EnergyBins(
+                    cxr=np.linspace(1500, 2000, 8), brem=np.arange(1000, 40001, 1000)
+                )
             ),
+            execution=KernelTuning(transport_core="cuda"),
         ),
     )
 

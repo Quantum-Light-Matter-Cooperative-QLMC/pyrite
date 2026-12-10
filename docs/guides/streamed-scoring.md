@@ -17,16 +17,18 @@ Set `KernelTuning.stream_block_electrons` on the scene's `Numerics`:
 import numpy as np
 
 import pyrite as pr
-from pyrite.config import FixedSampling, KernelTuning
+from pyrite.config import FixedSampling, KernelTuning, RadiationNumerics
 from pyrite.detectors import EnergyBins
 
 numerics = pr.Numerics(
     sampling=FixedSampling(cxr_histories=64_000, brem_histories=64_000),
-    # Optional: explicit energy bins skip the grid-resolution pass.
-    energy_bins=EnergyBins(
-        cxr=np.linspace(8000.0, 9000.0, 400), brem=np.arange(1000.0, 300001.0, 1000.0)
-    ),
     execution=KernelTuning(stream_block_electrons=4096),
+    # Optional: explicit energy bins skip the grid-resolution pass.
+    radiation=RadiationNumerics(
+        energy_bins=EnergyBins(
+            cxr=np.linspace(8000.0, 9000.0, 400), brem=np.arange(1000.0, 300001.0, 1000.0)
+        )
+    ),
 )
 result = pr.simulate(scene, numerics=numerics)
 ```
@@ -74,8 +76,13 @@ option:
 
 <!-- verify: skip (illustrative; runs a full simulation) -->
 ```python
-numerics = numerics.with_kernel_tuning(
-    KernelTuning(stream_memory_mib=32_768, stream_spill_dir="/scratch/pyrite", stream_spill_mib=0)
+from pyrite.config import KernelTuning
+
+numerics = replace(
+    numerics,
+    execution=KernelTuning(
+        stream_memory_mib=32_768, stream_spill_dir="/scratch/pyrite", stream_spill_mib=0
+    ),
 )
 ```
 
@@ -108,7 +115,9 @@ rather than an electron count. It excludes `stream_block_electrons`:
 
 <!-- verify: skip (illustrative; runs a full simulation) -->
 ```python
-numerics = numerics.with_kernel_tuning(KernelTuning(stream_memory_mib=32_768))
+from pyrite.config import KernelTuning
+
+numerics = replace(numerics, execution=KernelTuning(stream_memory_mib=32_768))
 ```
 
 The target covers the whole card. At the start the run reads the device memory

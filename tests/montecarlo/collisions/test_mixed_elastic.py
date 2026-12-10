@@ -10,7 +10,7 @@ from functools import partial
 import numpy as np
 import pytest
 
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics
 from pyrite.montecarlo.case import _ABSENT
 from pyrite.montecarlo.transport import _simulate_trajectories as simulate_trajectories
 from pyrite.montecarlo.transport import host_pass
@@ -612,7 +612,7 @@ def _lowered(physics=None):
     grid = np.array([1000.0, 1050.0])
     numerics = pr.Numerics(
         sampling=FixedSampling(cxr_histories=1, brem_histories=1),
-        energy_bins=EnergyBins(cxr=grid, brem=grid),
+        radiation=RadiationNumerics(energy_bins=EnergyBins(cxr=grid, brem=grid)),
     )
     return api.build_case(_mixed_scene(), numerics, physics=physics)
 
@@ -666,7 +666,7 @@ def test_public_mixed_physics_cuts_rows():
     numerics = pr.Numerics(
         sampling=FixedSampling(cxr_histories=40, brem_histories=40),
         seed=7,
-        cxr_reflections=pr.config.CxrReflections(n_families=4),
+        radiation=RadiationNumerics(cxr_reflections=pr.config.CxrReflections(n_families=4)),
     )
     rows = [
         simulate_trajectories(scene.beam, scene.target, physics=physics, numerics=numerics)

@@ -144,8 +144,9 @@ summed = result.total_spectrum(edges, boundary="clip")
 view = summed.quantify().to_energy("keV")
 # For a deliberately partial plot, request only represented emission:
 available = summed.quantify(represented=True).to_energy("keV")
-ax.stairs(available.density.magnitude, available.photon_energy_edges.magnitude,
-          label="Total represented")
+ax.stairs(
+    available.density.magnitude, available.photon_energy_edges.magnitude, label="Total represented"
+)
 ```
 
 Use `boundary="raise"` (the default) to refuse any target window outside a
@@ -161,11 +162,17 @@ To plot the accepted photon rate, explicitly supply mean current and, for
 scalar source densities, acknowledge the uniform angular approximation:
 
 ```python
-rate = result.accepted_total_spectrum(
-    edges, boundary="clip", represented=True, assume_uniform=True,
-).rate(current=mean_current).to_energy("keV")
-ax.stairs(rate.density.magnitude, rate.photon_energy_edges.magnitude,
-          label="Total represented")
+rate = (
+    result.accepted_total_spectrum(
+        edges,
+        boundary="clip",
+        represented=True,
+        assume_uniform=True,
+    )
+    .rate(current=mean_current)
+    .to_energy("keV")
+)
+ax.stairs(rate.density.magnitude, rate.photon_energy_edges.magnitude, label="Total represented")
 ```
 
 For a planar observation average, matching acceptance is applied without

@@ -19,7 +19,7 @@ from pyrite.campaign.config import default_settings, material_sweep
 from pyrite.campaign.geometry import Footprint
 from pyrite.campaign.profiles import dataset_identity
 from pyrite.campaign.sweep import build_cases
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics, TransportNumerics
 from pyrite.detectors import EnergyBins
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner import case_driver
@@ -36,7 +36,7 @@ COUPLED = {"radiative_model": "bremslib-soft-hard", "radiative_cutoff_eV": 1000.
 
 def test_physics_validate_coupled_radiative_requirements():
     assert pr.Physics().radiative_model == "bremslib-soft-hard"
-    assert pr.Numerics().energy_model == "midpoint"
+    assert pr.Numerics().transport.energy_model == "midpoint"
     physics = pr.Physics(**COUPLED)
     assert physics.radiative_model == "bremslib-soft-hard"
     with pytest.raises(ValueError, match="radiative_cutoff_eV requires"):
@@ -176,11 +176,13 @@ def synthetic_si_tables(monkeypatch):
 def _coupled_case(target=None, **numerics_overrides):
     detector = pr.Detector()
     numerics = pr.Numerics(
-        cxr_reflections=pr.config.CxrReflections(n_families=4),
         sampling=FixedSampling(cxr_histories=12, brem_histories=12),
-        energy_model="midpoint",
-        energy_bins=EnergyBins(
-            cxr=np.linspace(1500.0, 2000.0, 20), brem=np.arange(5000.0, 40001.0, 500.0)
+        transport=TransportNumerics(energy_model="midpoint"),
+        radiation=RadiationNumerics(
+            cxr_reflections=pr.config.CxrReflections(n_families=4),
+            energy_bins=EnergyBins(
+                cxr=np.linspace(1500.0, 2000.0, 20), brem=np.arange(5000.0, 40001.0, 500.0)
+            ),
         ),
     )
     physics = pr.Physics(

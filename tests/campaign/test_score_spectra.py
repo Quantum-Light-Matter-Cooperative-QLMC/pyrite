@@ -18,6 +18,7 @@ from pyrite.config import (
     FixedSampling,
     KernelTuning,
     Numerics,
+    RadiationNumerics,
     TransportKernelTuning,
 )
 from pyrite.detectors import Detector, EnergyBins, PlanarDetector, PlanarPose
@@ -31,9 +32,11 @@ from pyrite.transport import Trajectories, simulate_trajectories
 NUMERICS = Numerics(
     sampling=FixedSampling(cxr_histories=8, brem_histories=4),
     seed=3,
-    cxr_reflections=CxrReflections(n_families=2),
-    energy_bins=EnergyBins(
-        cxr=np.linspace(500.0, 8000.0, 32), brem=np.linspace(500.0, 20000.0, 16)
+    radiation=RadiationNumerics(
+        cxr_reflections=CxrReflections(n_families=2),
+        energy_bins=EnergyBins(
+            cxr=np.linspace(500.0, 8000.0, 32), brem=np.linspace(500.0, 20000.0, 16)
+        ),
     ),
 )
 BEAM = Beam(30.0, transverse=Spot(), longitudinal=PointBunch())
@@ -85,7 +88,11 @@ def flat():
     ],
 )
 def test_two_step_reproduces_simulate(target, physics):
-    numerics = replace(NUMERICS, energy_bins=None) if target is AUTO_GRID else NUMERICS
+    numerics = (
+        replace(NUMERICS, radiation=replace(NUMERICS.radiation, energy_bins=None))
+        if target is AUTO_GRID
+        else NUMERICS
+    )
     trajectories = simulate_trajectories(
         BEAM, target, physics=physics, numerics=numerics, detector=Detector()
     )
@@ -112,7 +119,9 @@ def test_one_transport_scores_independent_detectors_and_grids(flat, monkeypatch)
     side = Detector(observation_angle_deg=60.0)
     grid = replace(
         NUMERICS,
-        energy_bins=EnergyBins(cxr=np.linspace(1000.0, 4000.0, 64)),
+        radiation=replace(
+            NUMERICS.radiation, energy_bins=EnergyBins(cxr=np.linspace(1000.0, 4000.0, 64))
+        ),
     )
     expected_side = simulate(BEAM, FLAT, side, numerics=NUMERICS)
     expected_grid = simulate(BEAM, FLAT, Detector(), numerics=grid)
@@ -146,11 +155,11 @@ def _no_spectra(monkeypatch):
             id="population",
         ),
         pytest.param(
-            NUMERICS.with_kernel_tuning(
-                KernelTuning(transport=TransportKernelTuning(electron_batch=64))
+            replace(
+                NUMERICS, execution=KernelTuning(transport=TransportKernelTuning(electron_batch=64))
             ),
             None,
-            "numerics.kernel_tuning.transport",
+            "numerics.execution.transport",
             id="transport-tuning",
         ),
         pytest.param(NUMERICS, Physics(straggling=False), "straggling", id="transport-physics"),

@@ -19,6 +19,7 @@ from pyrite._line_roulette import (
     adaptive_roulette_policy,
 )
 from pyrite._precision import Precision
+from pyrite.config import VarianceReduction
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.case import Case
 from pyrite.montecarlo.runner.adaptive import StoppingMonitor, split_history_values
@@ -156,7 +157,10 @@ def test_adaptive_numerics_lower_both_policies_atomically():
         raw.pop(key, None)
     case = replace(Case(**raw), Ne=8, Ne_brem=8, adaptive_precision=settings.to_dict())
     policy = LineRoulette.from_dict(_policy(0.25))
-    (result,) = _with_run_options([case], Numerics(line_roulette=policy, cone_split=POLICY))
+    (result,) = _with_run_options(
+        [case],
+        Numerics(variance_reduction=VarianceReduction(line_roulette=policy, cone_split=POLICY)),
+    )
     assert result["line_roulette"] == policy.to_dict()
     assert result["cone_split"] == POLICY.to_dict()
 

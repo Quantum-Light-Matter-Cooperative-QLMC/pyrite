@@ -1,9 +1,9 @@
-"""Reusable typed numerical sections and local kernel controls (#680).
+"""Typed ``Numerics`` sections and local kernel controls (#680, #1947).
 
 These are *values*, not schedulers. ``pyrite.execution.Executor`` and
-``ResourceRequest`` (#681) orchestrate case dispatch independently. The
-legacy ``Numerics`` fields remain the canonical lowering boundary during the
-v1 compatibility window; no new case schema is introduced here.
+``ResourceRequest`` (#681) orchestrate case dispatch independently.
+:class:`pyrite.Numerics` is a composition of these sections only; each setting
+has one owning section and lowers to the same case fields as before.
 """
 
 from __future__ import annotations
@@ -13,8 +13,12 @@ import os
 from dataclasses import dataclass, field
 from typing import Literal
 
+from ._absorption_pruning import AbsorptionPruning
+from ._cone_splitting import ConeSplitting
+from ._cxr_reflections import CxrReflections
 from ._energy_bins import EnergyBins
-from ._numerics import CxrReflections
+from ._line_resolution import validate_line_resolution
+from ._line_roulette import LineRoulette
 
 
 @dataclass(frozen=True)
@@ -45,21 +49,67 @@ class TransportNumerics:
 
 @dataclass(frozen=True)
 class RadiationNumerics:
-    """Radiation spectral-grid and CXR quadrature choices.
+    """Radiation spectral-grid, CXR quadrature and radiation-output choices.
 
     Photon grids and truncation choices may affect scientific results; they
-    must not be treated as execution-only options. ``energy_bins`` retains
-    the same established :class:`EnergyBins` contract.
+    must not be treated as execution-only options. ``energy_bins`` holds
+    sampled true-photon energies (:class:`EnergyBins`; ``None`` uses catalog
+    defaults). ``cxr_reflections`` controls reflection truncation and mosaic
+    quadrature. ``line_resolution`` selects ``"sinc-oversampled"`` (default,
+    sinc-Nyquist step / 8; converges peak/FWHM) or ``"sinc-nyquist"`` (8x fewer
+    nodes, area only; over-budget opt-out); ``None`` adds no identity key,
+    explicit values do, and cannot be combined with an explicit
+    ``energy_bins.cxr`` grid. ``temporal_profile`` opts into the temporal CXR
+    output diagnostic; ``False`` adds no case-identity key.
     """
 
     cxr_reflections: CxrReflections = field(default_factory=CxrReflections)
     energy_bins: EnergyBins | None = None
+    line_resolution: Literal["sinc-oversampled", "sinc-nyquist"] | None = None
+    temporal_profile: bool = False
 
     def __post_init__(self) -> None:
         if not isinstance(self.cxr_reflections, CxrReflections):
             raise TypeError("cxr_reflections must be a CxrReflections")
         if self.energy_bins is not None and not isinstance(self.energy_bins, EnergyBins):
             raise TypeError("energy_bins must be an EnergyBins or None")
+        if type(self.temporal_profile) is not bool:
+            raise TypeError("temporal_profile must be a bool")
+        validate_line_resolution(self.line_resolution, self.energy_bins)
+
+    def __setstate__(self, state: dict[str, object]) -> None:
+        # Pickles from before #1947 carry no line-resolution or temporal entry.
+        state.setdefault("line_resolution", None)
+        state.setdefault("temporal_profile", False)
+        self.__dict__.update(state)
+
+
+@dataclass(frozen=True)
+class VarianceReduction:
+    """Opt-in Monte Carlo estimators and approximations (experimental, #1947).
+
+    ``line_roulette`` opts an incoherent scalar-detector run into
+    inverse-probability scoring of its CXR lines. ``cone_split`` (#379) opts
+    transport into detector-cone splitting toward the case's detector
+    direction. ``absorption_pruning`` (#1568) drops final BremsLib continuum
+    escape pieces whose transmission is at most its threshold, on the admitted
+    FP64 GPU workload only. Each ``None`` is analog and adds nothing to case
+    identity.
+    """
+
+    line_roulette: LineRoulette | None = None
+    cone_split: ConeSplitting | None = None
+    absorption_pruning: AbsorptionPruning | None = None
+
+    def __post_init__(self) -> None:
+        for name, kind in (
+            ("line_roulette", LineRoulette),
+            ("cone_split", ConeSplitting),
+            ("absorption_pruning", AbsorptionPruning),
+        ):
+            value = getattr(self, name)
+            if value is not None and not isinstance(value, kind):
+                raise TypeError(f"{name} must be a {kind.__name__} or None")
 
 
 TRANSPORT_SCHEDULES = ("full-history", "continuation", "auto")
@@ -128,7 +178,7 @@ class TransportKernelTuning:
 
 
 @dataclass(frozen=True)
-class ExecutionConfig:
+class KernelTuning:
     """Local transport-kernel selection and spectrum batch sizes.
 
     This is **not** a ``pyrite.execution.Executor`` and does not choose a
@@ -263,5 +313,7 @@ class ExecutionConfig:
         self.__dict__.update(state)
 
 
-# Preferred public spelling (#702). No second dataclass or pickle schema.
-KernelTuning = ExecutionConfig
+# Pickles from before #1947 name this class ``ExecutionConfig``; keep that module
+# attribute so they load. The public ``pyrite.config.ExecutionConfig`` alias is
+# deprecated (#1947); the canonical name is ``KernelTuning``.
+ExecutionConfig = KernelTuning

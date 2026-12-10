@@ -25,6 +25,7 @@ from ._numerics import (
     Numerics,
     Physics,
     _emission_selection,
+    numerics_from_flat,
     validate_profile_numerics,
 )
 from ._off_settings import normalize_off_values
@@ -203,9 +204,9 @@ def numerics_from_values(values: Mapping[str, Any]) -> Numerics:
         and key not in (*CONVERGENCE_KEYS, *SAMPLING_KEYS, *EXECUTION_KEYS)
     }
     if values.get("math") is not None:  # an execution pin (#1468)
-        from ._numerics_groups import ExecutionConfig
+        from ._numerics_groups import KernelTuning
 
-        fields["execution"] = ExecutionConfig(math=values["math"])
+        fields["execution"] = KernelTuning(math=values["math"])
     sampling: SamplingPolicy
     if "precision" in values:
         sampling = AdaptiveSampling.from_dict(values["precision"], source="numerics preset")
@@ -215,7 +216,7 @@ def numerics_from_values(values: Mapping[str, Any]) -> Numerics:
             values.get("n_electrons", default.cxr_histories),
             values.get("n_electrons_brem", default.brem_histories),
         )
-    return Numerics(**fields, cxr_reflections=reflections, sampling=sampling)
+    return numerics_from_flat(**fields, cxr_reflections=reflections, sampling=sampling)
 
 
 def _load(kind: PresetKind, name: str, catalog: Any) -> Mapping[str, Any]:

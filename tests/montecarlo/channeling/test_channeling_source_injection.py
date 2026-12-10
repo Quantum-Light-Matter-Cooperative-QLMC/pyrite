@@ -8,7 +8,7 @@ import pytest
 import pyrite as pr
 from pyrite import api
 from pyrite.campaign.profiles import case_content_key
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics
 from pyrite.montecarlo.channeling.planar_injection import (
     SOURCE_MODEL,
     conditional_handoffs,
@@ -56,9 +56,11 @@ def _numerics():
         sampling=FixedSampling(cxr_histories=8, brem_histories=12),
         # Replay equality needs only a few photon nodes; the automatic grid
         # would score >300,000 nodes at every detector quadrature direction.
-        energy_bins=pr.detectors.EnergyBins(
-            cxr=np.linspace(1e3, 2e3, 9),
-            brem=np.linspace(1e3, 2e3, 9),
+        radiation=RadiationNumerics(
+            energy_bins=pr.detectors.EnergyBins(
+                cxr=np.linspace(1e3, 2e3, 9),
+                brem=np.linspace(1e3, 2e3, 9),
+            )
         ),
     )
 

@@ -19,7 +19,7 @@ from pyrite import api
 from pyrite._backend import _to_cpu
 from pyrite._cxr_grid_policy import CxrYieldStatisticsWarning
 from pyrite._sampling import adaptive_sampling
-from pyrite.config import CxrReflections, FiberAverage
+from pyrite.config import CxrReflections, FiberAverage, KernelTuning, RadiationNumerics
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner import fiber_emission
 from pyrite.montecarlo.runner.adaptive import AdaptiveSettings, case_measure
@@ -66,21 +66,23 @@ def _precision(**extra):
 def _case(precision, *, history=False, joint=False, auto_grid=False):
     numerics = pr.Numerics(
         sampling=adaptive_sampling(precision),
-        transport_core="per-electron",
-        cxr_reflections=CxrReflections(
-            mosaic_route="mc-sampled" if joint else "mc",
-            mosaic_nodes=1 if joint else 2,
-            fiber=FiberAverage(
-                cutoff_invang=4.0,
-                azimuth_count=2,
-                reflection_batch_size=16,
-                roll_sampling="history" if history else "quadrature",
+        radiation=RadiationNumerics(
+            cxr_reflections=CxrReflections(
+                mosaic_route="mc-sampled" if joint else "mc",
+                mosaic_nodes=1 if joint else 2,
+                fiber=FiberAverage(
+                    cutoff_invang=4.0,
+                    azimuth_count=2,
+                    reflection_batch_size=16,
+                    roll_sampling="history" if history else "quadrature",
+                ),
+            ),
+            energy_bins=pr.detectors.EnergyBins(
+                cxr=None if auto_grid else np.arange(200.0, 3000.0, 40.0),
+                brem=np.arange(500.0, 30000.0, 500.0),
             ),
         ),
-        energy_bins=pr.detectors.EnergyBins(
-            cxr=None if auto_grid else np.arange(200.0, 3000.0, 40.0),
-            brem=np.arange(500.0, 30000.0, 500.0),
-        ),
+        execution=KernelTuning(transport_core="per-electron"),
     )
     return api.build_case(_scene(), numerics)
 
@@ -104,10 +106,12 @@ def test_joint_history_automatic_grid_uses_implicit_spectral_budget():
     from pyrite.config import FixedSampling
 
     numerics = pr.Numerics(
-        cxr_reflections=CxrReflections(
-            mosaic_route="mc-sampled",
-            mosaic_nodes=1,
-            fiber=FiberAverage(cutoff_invang=4.0, roll_sampling="history"),
+        radiation=RadiationNumerics(
+            cxr_reflections=CxrReflections(
+                mosaic_route="mc-sampled",
+                mosaic_nodes=1,
+                fiber=FiberAverage(cutoff_invang=4.0, roll_sampling="history"),
+            )
         )
     )
     case = api.build_case(_scene(), numerics)
@@ -120,7 +124,9 @@ def test_joint_history_automatic_grid_uses_implicit_spectral_budget():
     assert "adaptive_precision" not in fixed
 
     bins = pr.detectors.EnergyBins(cxr=np.arange(10.0, 3000.0, 40.0))
-    explicit_grid = api.build_case(_scene(), replace(numerics, energy_bins=bins))
+    explicit_grid = api.build_case(
+        _scene(), replace(numerics, radiation=replace(numerics.radiation, energy_bins=bins))
+    )
     assert "adaptive_precision" not in explicit_grid
 
 

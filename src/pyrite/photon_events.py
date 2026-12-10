@@ -201,7 +201,7 @@ def simulate_photon_events(
     )
     with transport_tuning(numerics):
         transport = runner._transport_case(
-            case, transport_core=numerics.transport_core, keep_segments_on_device=False
+            case, transport_core=numerics.execution.transport_core, keep_segments_on_device=False
         )
     sources, relaxation = _event_sources(transport["segs"], source, n, stage, effective_seed, low)
     score = score_photon_sources(

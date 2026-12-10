@@ -7,7 +7,7 @@ import pytest
 
 from pyrite import Beam, Numerics
 from pyrite.beams import PointBunch, PointSpot
-from pyrite.config import CxrReflections, FixedSampling, RadiationNumerics
+from pyrite.config import CxrReflections, FixedSampling, KernelTuning, RadiationNumerics
 from pyrite.directional import observation_directions
 from pyrite.geometry import Footprint, Slab
 from pyrite.radiation import directional_source
@@ -206,7 +206,7 @@ def test_shared_transport_matches_fixed_direction_cxr_only(inputs, monkeypatch):
 
     controls = Numerics(
         sampling=FixedSampling(cxr_histories=2, brem_histories=2),
-        energy_bins=EnergyBins(cxr=np.linspace(100, 3000, 33)),
+        radiation=RadiationNumerics(energy_bins=EnergyBins(cxr=np.linspace(100, 3000, 33))),
     )
     case = build_case(Scene(*inputs, detector=None, numerics=controls))
     transport = runner._transport_case(case)
@@ -261,7 +261,7 @@ def test_shared_transport_components_match_fixed_direction_scorers(inputs, monke
 
     controls = Numerics(
         sampling=FixedSampling(cxr_histories=2, brem_histories=2),
-        energy_bins=EnergyBins(cxr=np.linspace(500, 3000, 26)),
+        radiation=RadiationNumerics(energy_bins=EnergyBins(cxr=np.linspace(500, 3000, 26))),
     )
     case = build_case(Scene(*inputs, detector=None, numerics=controls))
     transport = runner._transport_case(case)
@@ -346,7 +346,9 @@ def test_unequal_populations_score_own_prefix_and_normalization(inputs):
     target = replace(inputs[1], thickness_ang=2000.0)
 
     def run(cxr, brem):
-        controls = Numerics(sampling=FixedSampling(cxr, brem), transport_core="per-electron")
+        controls = Numerics(
+            sampling=FixedSampling(cxr, brem), execution=KernelTuning(transport_core="per-electron")
+        )
         results = directional_sources(
             inputs[0],
             target,
@@ -522,7 +524,7 @@ def _escape_scan(footprint, keV, energy, angles):
         angle_deg=angles,
         numerics=Numerics(
             sampling=FixedSampling(cxr_histories=2),
-            cxr_reflections=CxrReflections(max_reflections=4),
+            radiation=RadiationNumerics(cxr_reflections=CxrReflections(max_reflections=4)),
         ),
     )
 
@@ -566,5 +568,5 @@ def test_explicit_grid_overrides_a_grouped_radiation_policy(inputs):
     grid = np.array([100.0, 200.0])
     _, controls = _lowered_source(*inputs, grid, numerics, 1)
     assert controls.radiation.cxr_reflections == reflections
-    np.testing.assert_array_equal(controls.energy_bins.cxr, grid)
-    assert controls.resolved_radiation.energy_bins is controls.energy_bins
+    np.testing.assert_array_equal(controls.radiation.energy_bins.cxr, grid)
+    assert controls.radiation.energy_bins is controls.radiation.energy_bins

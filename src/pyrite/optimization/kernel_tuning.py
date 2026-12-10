@@ -175,7 +175,7 @@ class KernelTuningResult:
     """Every phase study and the combined configuration to apply.
 
     ``best`` joins the transport phase's transport controls with the spectrum
-    phase's chunks; apply it with ``numerics.with_kernel_tuning(best)``.
+    phase's chunks; apply it with ``dataclasses.replace(numerics, execution=best)``.
     ``environment`` records the device, driver, CUDA/CuPy versions and
     precision: the timings do not transfer to other hardware. ``baseline``,
     ``trials``, ``chosen``, ``improved`` and ``speedup`` read the single
@@ -464,7 +464,7 @@ def tune_kernels(
 ) -> KernelTuningResult:
     """Tune ``scene``'s CUDA execution controls over ``space`` with Optuna.
 
-    The baseline is the scene's own ``numerics.kernel_tuning`` with
+    The baseline is the scene's own ``numerics.execution`` with
     ``transport_core="cuda"``; every candidate changes only ``space``
     dimensions.
 
@@ -568,7 +568,7 @@ def _checked_baseline(
         raise ValueError("objective must be 'phases' or 'total'; isolate 'phase' or 'candidate'")
     if rtol < 0 or atol < 0 or not np.isfinite([rtol, atol]).all() or min_speedup < 1:
         raise ValueError("rtol and atol must be finite and non-negative, min_speedup >= 1")
-    base = scene.numerics.kernel_tuning
+    base = scene.numerics.execution
     if base.transport_core not in ("auto", "cuda"):
         raise ValueError("tune_kernels times the CUDA transport core; use transport_core='auto'")
     return replace(base, transport_core="cuda")

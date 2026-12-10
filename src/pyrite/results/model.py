@@ -522,8 +522,7 @@ class Result:
             raise ValueError("mode must be 'incoherent' or 'coherent'")
         edges = normalize_unit(edges_eV, "eV", field="edges_eV", expected="energy")
         parts = {
-            name: part.rebin(edges, boundary=boundary)
-            for name, _, part in self._components(mode)
+            name: part.rebin(edges, boundary=boundary) for name, _, part in self._components(mode)
         }
         normalization = cast(
             Literal["source", "observation-average"], self.cxr.incoherent.normalization

@@ -121,13 +121,18 @@ so the estimator is unbiased for the `mosaic-mc` average. The tilts are continuo
 
 ```python
 import pyrite as pr
+from pyrite.config import RadiationNumerics
 
 beam = pr.Beam(
     energy_keV=30.0, transverse=pr.beams.Spot(fwhm_x_mm=1.0), longitudinal=pr.beams.PointBunch()
 )
 target = pr.geometry.Slab("hopg", thickness_ang=10_000.0, width=None, height=None, mosaic=True)
 detector = pr.Detector()
-numerics = pr.Numerics(cxr_reflections=pr.config.CxrReflections(mosaic_route="mc", mosaic_nodes=35))
+numerics = pr.Numerics(
+    radiation=RadiationNumerics(
+        cxr_reflections=pr.config.CxrReflections(mosaic_route="mc", mosaic_nodes=35)
+    )
+)
 result = pr.simulate(beam, target, detector, numerics=numerics)
 ```
 

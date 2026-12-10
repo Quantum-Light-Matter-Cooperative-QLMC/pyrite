@@ -29,7 +29,7 @@ def _():
         _ = pyrite.fetch_tables()  # Fetch data tables
         _ = pyrite.execution.warm_cache()
     tables_ready = True
-    return mo, plt
+    return mo, plt, tables_ready
 
 
 @app.cell(hide_code=True)
@@ -122,7 +122,8 @@ def _(mo):
 
 
 @app.cell
-def _(mo):
+def _(mo, tables_ready):
+    assert tables_ready  # Reference tables must be ready before transport.
     from pyrite import simulate
     from pyrite.beams import Beam, PointBunch, PointSpot
     from pyrite.config import CxrReflections, FixedSampling, Numerics
@@ -155,10 +156,10 @@ def _(mo):
     # and how many for the brem spectrum. Note that these spectra reuse the same electron trajectories,
     # so the total number of transported electrons is simply MAX(cxr_histories, brem_histories)
     numerics = Numerics(
-        sampling=FixedSampling(cxr_histories=2**16, brem_histories=128),
+        sampling=FixedSampling(cxr_histories=2**17, brem_histories=128),
         cxr_reflections=CxrReflections(
             n_families=4
-        ),  # Here we only consider the first two basal-plane reflections
+        ),  # Here we only consider the first four basal-plane reflections
     )
 
     with mo.status.spinner(
@@ -308,7 +309,7 @@ def _(beam, energy_edges_eV, plt, result):
         xlabel="Photon energy (keV)",
         ylabel=r"Photons / (s $\cdot$ keV)",
         title=r"30 keV electrons $\rightarrow$ 400 nm HOPG",
-        xlim=(_lower/1000, _upper/1000),
+        xlim=(_lower / 1000, _upper / 1000),
         yscale="linear",
     )
 

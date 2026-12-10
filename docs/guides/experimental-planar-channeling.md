@@ -111,7 +111,9 @@ default, is off):
 
 ```python
 import numpy as np
+
 import pyrite as pr
+from pyrite.config import RadiationNumerics
 
 result = pr.simulate(
     pr.Beam(
@@ -138,9 +140,11 @@ result = pr.simulate(
     channeling=pr.quantum.Channeling("planar", plane=(1, -1, 0)),
     numerics=pr.Numerics(
         sampling=pr.config.FixedSampling(cxr_histories=200, brem_histories=200),
-        energy_bins=pr.detectors.EnergyBins(
-            cxr=np.arange(1_000, 24_000, 50),
-            brem=np.arange(1_000, 17_000_000, 500),
+        radiation=RadiationNumerics(
+            energy_bins=pr.detectors.EnergyBins(
+                cxr=np.arange(1_000, 24_000, 50),
+                brem=np.arange(1_000, 17_000_000, 500),
+            )
         ),
     ),
 )

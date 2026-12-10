@@ -11,6 +11,7 @@ from pyrite import _numerics
 from pyrite._numerics import Numerics, Physics, resolve_physics
 from pyrite.campaign.config import material_sweep
 from pyrite.campaign.sweep import build_cases
+from pyrite.config import TransportNumerics
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.case import Case
 from pyrite.montecarlo.transport.hard_inelastic import INELASTIC_MODELS
@@ -25,7 +26,9 @@ def test_numerics_inelastic_models_track_the_transport_constant():
 def test_inelastic_settings_validate_coupling(owner):
     def configured(*, energy_model="midpoint", **kwargs):
         if owner is Physics:
-            return resolve_physics(Physics(**kwargs), Numerics(energy_model=energy_model))
+            return resolve_physics(
+                Physics(**kwargs), Numerics(transport=TransportNumerics(energy_model=energy_model))
+            )
         return owner(energy_model=energy_model, **kwargs)
 
     assert owner().inelastic_model == "shell-soft-hard"

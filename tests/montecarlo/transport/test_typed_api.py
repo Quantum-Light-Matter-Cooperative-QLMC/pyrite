@@ -11,8 +11,8 @@ from pyrite.campaign import trajectories as transport_api
 from pyrite.campaign.lowering import build_case
 from pyrite.config import (
     AdaptiveSampling,
-    ExecutionConfig,
     FixedSampling,
+    KernelTuning,
     Numerics,
     Physics,
     TransportKernelTuning,
@@ -45,7 +45,7 @@ def inputs(monkeypatch):
             sampling=FixedSampling(3, 2),
             seed=19,
             transport=TransportNumerics(energy_model="midpoint", max_dE_frac=0.02),
-            execution=ExecutionConfig(transport_core="lockstep"),
+            execution=KernelTuning(transport_core="lockstep"),
         ),
     )
 
@@ -107,7 +107,7 @@ def test_removed_flat_arguments_fail():
             "fixed sampling",
         ),
         (
-            {"numerics": Numerics(execution=ExecutionConfig(stream_block_electrons=2))},
+            {"numerics": Numerics(execution=KernelTuning(stream_block_electrons=2))},
             "stream_block",
         ),
         ({"physics": "continuous"}, "Physics"),
@@ -133,9 +133,7 @@ def test_execution_and_output_controls(inputs, monkeypatch):
         precision="fp64",
     )
     numerics = replace(
-        numerics,
-        execution=ExecutionConfig(transport_core="per-electron", transport=tuning),
-        transport_core="auto",
+        numerics, execution=KernelTuning(transport_core="per-electron", transport=tuning)
     )
     monkeypatch.setattr(transport_api, "_simulate_trajectories", lambda **kw: kw)
 
@@ -167,9 +165,7 @@ def test_execution_and_output_controls(inputs, monkeypatch):
 def test_explicit_inelastic_lut_rule_matches_case_driver(inputs, monkeypatch, core, disabled):
     beam, target, physics, numerics = inputs
     physics = replace(physics, inelastic_model="shell-soft-hard", inelastic_cutoff_eV=50.0)
-    numerics = replace(
-        numerics, execution=ExecutionConfig(transport_core=core), transport_core="auto"
-    )
+    numerics = replace(numerics, execution=KernelTuning(transport_core=core))
     monkeypatch.setattr(transport_api, "_simulate_trajectories", lambda **kw: kw)
     kw = simulate_trajectories(
         beam, target, physics=physics, numerics=numerics, E_cut_keV=5.0

@@ -131,7 +131,7 @@ def test_pixel_demo_keeps_historical_frozen_continuous_identity():
 
     catalog = load_material_catalog(profile="pixelated_detector_demo")
     current = compose_pixel_scene(resolve_pixel_scene(catalog, "hopg", "pixelated_detector_demo"))
-    assert current.numerics.energy_model == "frozen"
+    assert current.numerics.transport.energy_model == "frozen"
     assert current.physics.inelastic_model == "continuous"
     assert current.physics.inelastic_cutoff_eV is None
     case = api.build_case(

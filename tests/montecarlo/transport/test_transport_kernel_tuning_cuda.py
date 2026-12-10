@@ -8,6 +8,8 @@ need a CUDA device and run through ``pyrite remote``.
 Validation: gpu-transport-core
 """
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
@@ -120,7 +122,7 @@ def test_tune_kernels_accepts_exact_quanta_on_a_real_device():
         scene.beam,
         scene.target,
         scene.detector,
-        numerics=scene.numerics.with_kernel_tuning(cfg.KernelTuning()),
+        numerics=replace(scene.numerics, execution=cfg.KernelTuning()),
     )
     lattice = KernelLattice(schedule=("continuation",), continuation_rows=(64, 256))
     result = tune_kernels(scene, lattice, trials=2, warmups=1, repeats=1, rtol=0.0, atol=0.0)

@@ -11,6 +11,7 @@ import numpy as np
 import pytest
 from scipy.linalg import expm
 
+from pyrite.config import RadiationNumerics
 from pyrite.materials.crystal import HBARC_EV_ANG
 from pyrite.montecarlo.spectrum import diffracted_brem as db
 from pyrite.montecarlo.spectrum import diffracted_characteristic as dc
@@ -259,8 +260,10 @@ def germanium():
     numerics = pr.Numerics(
         sampling=FixedSampling(cxr_histories=20, brem_histories=1),
         # Kossel integration needs its (400) cone, not native-line shell selection.
-        cxr_reflections=CxrReflections(n_families=4),
-        energy_bins=EnergyBins(cxr=np.linspace(9.0e3, 11.5e3, 501)),
+        radiation=RadiationNumerics(
+            cxr_reflections=CxrReflections(n_families=4),
+            energy_bins=EnergyBins(cxr=np.linspace(9.0e3, 11.5e3, 501)),
+        ),
     )
     case = build_case(scene, numerics)
     assert any(sorted(map(abs, hkl)) == [0, 0, 4] for hkl in case.hkl_list)

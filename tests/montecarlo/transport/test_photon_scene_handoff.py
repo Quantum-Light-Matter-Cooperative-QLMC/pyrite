@@ -10,7 +10,7 @@ import numpy as np
 import pytest
 
 import pyrite.photon_transport as photon
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, KernelTuning
 
 
 def _physical_scene():
@@ -162,7 +162,13 @@ def test_explicit_call_is_one_transport_and_one_reference_score(
     monkeypatch.setattr(
         photon,
         "_preflight",
-        lambda *a: (object(), SimpleNamespace(transport_core="per-electron"), 1e3, 1e3, 8e4),
+        lambda *a: (
+            object(),
+            SimpleNamespace(execution=KernelTuning(transport_core="per-electron")),
+            1e3,
+            1e3,
+            8e4,
+        ),
     )
     monkeypatch.setattr(
         photon, "_scene_geometry", lambda *a: (["layer"], aperture, (), (None, None))
@@ -226,7 +232,13 @@ def test_unsupported_physics_rejected_before_transport(monkeypatch, key, value, 
     monkeypatch.setattr(
         photon,
         "_preflight",
-        lambda *a: (None, SimpleNamespace(transport_core="per-electron"), 1e3, 1e3, 8e4),
+        lambda *a: (
+            None,
+            SimpleNamespace(execution=KernelTuning(transport_core="per-electron")),
+            1e3,
+            1e3,
+            8e4,
+        ),
     )
     monkeypatch.setattr(lowering, "lower_simulation", lambda request: case)
     monkeypatch.setattr(
