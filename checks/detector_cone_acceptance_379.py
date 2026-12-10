@@ -16,18 +16,24 @@ Modes:
   post-scoring line-yield statistics, the split provenance and wall time. With
   ``--reference cxr=MEAN,CV2`` and an analog full-run timing arm
   (``--analog-ne``) it reports the FOM gain ``CV2_ref t_analog / (CV2_split t_split)``
-  per primary. Acceptance: 5 MeV h-BN 1 mm 10/100 at RSE 0.1 (issue #379).
+  per primary as a historical-reference projection. With ``--analog-adaptive``
+  it also runs the analog arm to the same target and reports the measured
+  time-to-target ratio only if both arms pass their precision guards and, when
+  measuring CXR, their post-scoring line-yield audits.
 * ``fixed``: analog and split full runs at a fixed N on each seed, arm order
   alternating by seed. Integrated line, brem and characteristic yields per arm
   and seed; per-observable split/analog ratio and a seed-level z (SE from the
-  spread of seed values). Agreement at 1-2 MeV, where analog resolves the cone
-  population.
+  spread of seed values), and a paired ±5% equivalence test. Agreement at 1-2 MeV,
+  where analog resolves the cone population. ``--arms analog`` with ``--analog-core lockstep|per-electron``
+  scores the analog arm alone on a pinned transport core: under ``auto`` a CPU
+  analog arm runs ``lockstep`` while a split arm always runs ``per-electron``,
+  so the two cores' analog references can be compared on the same seeds (#1533).
 
 Measurement only; no ledger verdict.
 
     python checks/detector_cone_acceptance_379.py adaptive --energy-keV 5000 \
         --thickness-ang 1e7 --target-rse 0.1 --max-histories 40000 \
-        --reference cxr=1.15e-6,1.9e4 --analog-ne 64 --out out/accept-5mev.json
+        --reference cxr=5.3e-7,1.9e4 --analog-ne 64 --out out/accept-5mev.json
     python checks/detector_cone_acceptance_379.py fixed --energy-keV 2000 \
         --cone-factor 2 --target-weight 1e-2 --ne 512 --seeds 0 1 2 3 4 5 \
         --out out/agree-2mev.json
@@ -37,6 +43,7 @@ import argparse
 import dataclasses
 import json
 import math
+import os
 import time
 import warnings
 from pathlib import Path
@@ -112,66 +119,129 @@ def _small(value, depth=0):
     return repr(value)[:200]
 
 
-def run_one(case):
+def run_one(case, transport_core="auto", *, spectra_path=None):
+    from pyrite._backend import BACKEND
     from pyrite.montecarlo.runner import run_case
 
     started = time.perf_counter()
     with warnings.catch_warnings(record=True) as caught:
         warnings.simplefilter("always")
-        out = run_case(case, transport_core="auto")
+        out = run_case(case, record_timing=True, transport_core=transport_core)
+        BACKEND.synchronize()
     wall = time.perf_counter() - started
     records = {
         key: _small(value)
         for key, value in out.items()
         if isinstance(value, dict) and key != "timing"
     }
-    return {
+    row = {
         "wall_s": wall,
+        "backend": BACKEND.name,
+        "device": BACKEND.device.name,
+        "phase_s": {
+            phase: float(out[key])
+            for phase in ("transport", "spectrum")
+            if (key := f"_t_{phase}") in out
+        },
+        "grids": {
+            key: {"points": grid.size, "min_eV": float(grid[0]), "max_eV": float(grid[-1])}
+            for key in ("E_grid", "E_grid_brem")
+            if (grid := out.get(key)) is not None and grid.size
+        },
+        "spectrum_dtype": str(out["spec"].dtype),
         "yields": yields(out),
         "warnings": sorted({f"{type(w.message).__name__}: {str(w.message)[:300]}" for w in caught}),
         "records": records,
     }
+    if spectra_path is not None:
+        keys = ("E_grid", "spec", "spec_characteristic", "E_grid_brem", "brem_wide")
+        np.savez(spectra_path, **{key: out[key] for key in keys if key in out})
+        row["spectra"] = spectra_path.name
+    return row
+
+
+def spectra_path(args, seed, arm):
+    if args.save_spectra:
+        out = Path(args.out)
+        return out.with_name(f"{out.stem}-{seed}-{arm}.npz")
+    return None
 
 
 def adaptive(args, report, save):
     from pyrite._precision import Precision
 
     def settings(low, high):
+        brem = (
+            dict(brem_target_rse=args.target_rse, brem_min_histories=low, brem_max_histories=high)
+            if {"cxr", "brem"} <= set(args.observables)
+            else {}
+        )
         return Precision(
             target_rse=args.target_rse,
             min_histories=low,
             max_histories=high,
             observables=tuple(args.observables),
-            **(
-                dict(
-                    brem_target_rse=args.target_rse,
-                    brem_min_histories=low,
-                    brem_max_histories=high,
-                )
-                if {"cxr", "brem"} <= set(args.observables)
-                else {}
-            ),
+            **brem,
         )
 
-    # Warm the JIT on a tiny fixed analog and split run (excluded from timing).
-    for split in (False, True):
-        run_one(build(args, args.warmup, args.seeds[0], split))
+    seed = args.seeds[0]
+    # Warm the same transport cores used by the measured adaptive arms.
+    analog_core = "per-electron" if args.analog_core == "auto" else args.analog_core
+    report["warmup_s"] = {
+        label: run_one(build(args, args.warmup, seed, split), core)["wall_s"]
+        for label, split, core in (("analog", False, analog_core), ("split", True, "auto"))
+    }
     if args.analog_ne:
-        # Fixed count through the same monitor, so per-primary costs compare.
         fixed_count = settings(args.analog_ne, args.analog_ne)
-        row = run_one(build(args, args.analog_ne, args.seeds[0], False, fixed_count))
+        row = run_one(build(args, args.analog_ne, seed, False, fixed_count), analog_core)
         report["analog_timing"] = {"ne": args.analog_ne, **row}
         save()
     precision = settings(args.min_histories, args.max_histories)
-    row = run_one(build(args, args.max_histories, args.seeds[0], True, precision))
-    report["split"] = row
-    save()
+    report["split"] = run_one(
+        build(args, args.max_histories, seed, True, precision),
+        spectra_path=spectra_path(args, seed, "split"),
+    )
     report["summary"] = adaptive_summary(args, report)
+    save()
+    if args.analog_adaptive:
+        analog_max = args.analog_max_histories or args.max_histories
+        analog_precision = settings(args.min_histories, analog_max)
+        report["analog_adaptive"] = run_one(
+            build(args, analog_max, seed, False, analog_precision),
+            analog_core,
+            spectra_path=spectra_path(args, seed, "analog-adaptive"),
+        )
+        if all(
+            reaches_target(report[arm], args.observables, args.target_rse)
+            for arm in ("split", "analog_adaptive")
+        ):
+            report["summary"]["measured_time_to_target_ratio"] = (
+                report["analog_adaptive"]["wall_s"] / report["split"]["wall_s"]
+            )
 
 
 def _line(row):
     sampling = row["records"].get("adaptive_sampling", {})
     return sampling, sampling.get("statistics", {}).get("cxr", {})
+
+
+def line_audit(row):
+    records = row["records"]
+    grid = records.get("line_grid_resolved", records.get("line_grid_diagnostic", {}))
+    return grid.get("truncation_audit", {}).get("cxr_yield_statistics", {})
+
+
+def reaches_target(row, observables, target):
+    sampling, _ = _line(row)
+    checks = [sampling.get("statistics", {}).get(name, {}) for name in observables]
+    if "cxr" in observables:
+        checks.append(line_audit(row))
+    return sampling.get("statistics_limited") is False and all(
+        check.get("statistics_limited") is not True
+        and (rse := check.get("relative_se")) is not None
+        and rse <= target
+        for check in checks
+    )
 
 
 def adaptive_summary(args, report):
@@ -182,6 +252,7 @@ def adaptive_summary(args, report):
         "stop_reason": sampling.get("stop_reason"),
         "statistics_limited": sampling.get("statistics_limited"),
         "line_rse": stats.get("relative_se"),
+        "post_scoring_line": line_audit(report["split"]),
         "line_mean": stats.get("mean"),
         "wall_s": report["split"]["wall_s"],
         "monitor_s": stats.get("elapsed_s"),
@@ -204,30 +275,73 @@ def adaptive_summary(args, report):
         cv2_split=cv2_split,
         s_per_primary={"analog": t_analog, "split": t_split},
         reference_mean_ratio=stats["mean"] / mean,
-        fom_gain={k: (cv2 * t_analog[k]) / (cv2_split * t_split[k]) for k in t_split},
+        projected_fom_gain={k: (cv2 * t_analog[k]) / (cv2_split * t_split[k]) for k in t_split},
     )
     return summary
 
 
 def fixed(args, report, save):
-    for split in (False, True):
-        run_one(build(args, args.warmup, args.seeds[0], split))
+    arms = {"both": (False, True), "analog": (False,), "split": (True,)}[args.arms]
+    # A split case always runs per-electron; the pin applies to the analog arm only.
+    core = {False: args.analog_core, True: "auto"}
+    report["warmup_s"] = {
+        str(split): run_one(build(args, args.warmup, args.seeds[0], split), core[split])["wall_s"]
+        for split in arms
+    }
     rows = report.setdefault("rows", [])
     for index, seed in enumerate(args.seeds):
-        for split in (False, True) if index % 2 == 0 else (True, False):
-            row = run_one(build(args, args.ne, seed, split))
-            rows.append({"split": split, "seed": seed, "ne": args.ne, **row})
+        for split in arms if index % 2 == 0 else arms[::-1]:
+            row = run_one(
+                build(args, args.ne, seed, split),
+                core[split],
+                spectra_path=spectra_path(args, seed, "split" if split else "analog"),
+            )
+            rows.append({"split": split, "seed": seed, "ne": args.ne, "core": core[split], **row})
             print(json.dumps({"seed": seed, "split": split, **row["yields"]}), flush=True)
             save()
     report["summary"] = agreement(rows)
 
 
+def paired_equivalence(analog, split, *, margin=0.05):
+    """Invert the paired t statistic for a 90% Fieller interval of the mean ratio."""
+    from scipy.stats import t
+
+    ne = len(analog)
+    if ne < 2:
+        return None
+    # With a noisy denominator the confidence set can be unbounded. Such a
+    # result cannot establish equivalence at a finite ratio margin.
+    critical_sq = float(t.ppf(0.95, ne - 1)) ** 2
+    a_mean, s_mean = float(analog.mean()), float(split.mean())
+    covariance = np.cov(analog, split, ddof=1) / ne
+    a_var, cov, s_var = map(float, (covariance[0, 0], covariance[0, 1], covariance[1, 1]))
+    denom = a_mean**2 - critical_sq * a_var
+    ci = None
+    if a_mean > 0 and denom > 0:
+        center = (a_mean * s_mean - critical_sq * cov) / denom
+        width = math.sqrt(max(0.0, center**2 - (s_mean**2 - critical_sq * s_var) / denom))
+        ci = [center - width, center + width]
+    return {
+        "paired_seeds": ne,
+        "margin": margin,
+        "ratio_ci90": ci,
+        "equivalent": ci is not None and 1 - margin < ci[0] and ci[1] < 1 + margin,
+    }
+
+
 def agreement(rows):
+    by_arm = {
+        split: {r["seed"]: r["yields"] for r in rows if r["split"] is split}
+        for split in (False, True)
+    }
+    paired = sorted(by_arm[False].keys() & by_arm[True].keys())
     out = {}
     for name in rows[0]["yields"]:
         arm = {}
         for label, split in (("analog", False), ("split", True)):
             values = np.array([r["yields"][name] for r in rows if r["split"] is split])
+            if values.size == 0:
+                continue
             se = values.std(ddof=1) / math.sqrt(values.size) if values.size > 1 else math.nan
             arm[label] = {
                 "mean": float(values.mean()),
@@ -235,12 +349,19 @@ def agreement(rows):
                 "seed_values": values.tolist(),
                 "wall_s": float(sum(r["wall_s"] for r in rows if r["split"] is split)),
             }
+        if len(arm) < 2:
+            out[name] = arm
+            continue
         a, b = arm["analog"], arm["split"]
         diff = math.hypot(a["se"], b["se"])
         out[name] = {
             **arm,
             "ratio": b["mean"] / a["mean"] if a["mean"] else None,
             "z": (b["mean"] - a["mean"]) / diff if diff else None,
+            "equivalence": paired_equivalence(
+                np.array([by_arm[False][seed][name] for seed in paired]),
+                np.array([by_arm[True][seed][name] for seed in paired]),
+            ),
         }
     return out
 
@@ -260,7 +381,21 @@ def parse_args():
     parser.add_argument("--min-histories", type=int, default=1000)
     parser.add_argument("--max-histories", type=int, default=40000)
     parser.add_argument("--observables", nargs="+", default=["cxr", "brem"])
+    parser.add_argument("--arms", choices=["both", "analog", "split"], default="both")
+    parser.add_argument(
+        "--analog-core",
+        choices=["auto", "lockstep", "per-electron"],
+        default="auto",
+        help="analog transport core (adaptive auto uses per-electron on CPU)",
+    )
     parser.add_argument("--analog-ne", type=int, default=0, help="adaptive: analog timing arm")
+    parser.add_argument(
+        "--analog-adaptive", action="store_true", help="adaptive: run both arms to target"
+    )
+    parser.add_argument("--analog-max-histories", type=int, help="adaptive: separate analog budget")
+    parser.add_argument(
+        "--save-spectra", action="store_true", help="save native grid and spectrum NPZs"
+    )
     parser.add_argument("--reference", action="append", default=[], metavar="NAME=MEAN,CV2")
     parser.add_argument("--cone-factor", type=float, default=8.0)
     parser.add_argument("--min-energy-fraction", type=float, default=0.4)
@@ -283,17 +418,33 @@ def parse_args():
     args.reference = references
     if args.mode == "fixed" and (args.ne < 2 or len(args.seeds) < 2):
         parser.error("fixed mode needs --ne >= 2 and at least two seeds")
+    if args.mode == "fixed" and args.analog_adaptive:
+        parser.error("--analog-adaptive requires adaptive mode")
+    if args.mode == "adaptive" and len(args.seeds) != 1:
+        parser.error("adaptive mode needs exactly one seed per invocation")
+    if args.analog_max_histories is not None and (
+        not args.analog_adaptive or args.analog_max_histories < args.min_histories
+    ):
+        parser.error("--analog-max-histories requires --analog-adaptive and must be >= the minimum")
+    if len(set(args.seeds)) != len(args.seeds):
+        parser.error("seeds must be unique")
     return args
 
 
 def main():
     args = parse_args()
-    report = {"args": vars(args)}
+    report = {
+        "args": vars(args),
+        "deployment": os.getenv("CODE_SHA"),
+        "max_grid_points": os.getenv("PYRITE_ENERGY_GRID_MAX_POINTS"),
+    }
     out = Path(args.out)
     out.parent.mkdir(parents=True, exist_ok=True)
 
     def save():
-        out.write_text(json.dumps(report, indent=2, default=float))
+        pending = out.with_suffix(out.suffix + ".tmp")
+        pending.write_text(json.dumps(report, indent=2, default=float))
+        pending.replace(out)
 
     try:
         (adaptive if args.mode == "adaptive" else fixed)(args, report, save)
