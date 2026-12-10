@@ -162,6 +162,7 @@ _CASE_KEY_ORDER = (
     "cxr_fiber",
     "cxr_fiber_batch_size",
     "absorption_pruning",
+    "entry_sampling",
 )
 
 
@@ -346,6 +347,10 @@ class Case(Mapping[str, Any]):
         Opt-in final BremsLib continuum absorption pruning (#1568) as a
         :class:`pyrite._absorption_pruning.AbsorptionPruning` record; absent
         is analog scoring. Validation: absorption-pruning-escape-bound
+    entry_sampling
+        Opt-in scrambled Sobol beam entrance (#1898) as a
+        :class:`pyrite._entry_sampling.EntrySampling` record; absent is the
+        ordinary IID entrance. Validation: beam-phase-space-injection
     """
 
     # Producer-required fields. Their declaration order need not match the
@@ -479,14 +484,17 @@ class Case(Mapping[str, Any]):
     # Opt-in final-continuum absorption pruning (#1568), appended for pickle
     # offsets; absent is analog scoring, so existing case keys stay valid.
     absorption_pruning: dict[str, object] | _Absent = _ABSENT
+    # Opt-in scrambled Sobol entrance (#1898), appended for pickle offsets;
+    # absent is the IID entrance, so existing case keys stay valid.
+    entry_sampling: dict[str, object] | _Absent = _ABSENT
 
     def __getstate__(self) -> list[Any]:
         """Keep the historical frozen-slot pickle: drop trailing absent appended fields."""
         state = [getattr(self, field.name) for field in fields(self)]
-        # Only absorption_pruning, cxr_fiber(_batch_size), math,
+        # Only entry_sampling, absorption_pruning, cxr_fiber(_batch_size), math,
         # characteristic_chunk, cone_split and transport_realization postdate
         # the legacy layout.
-        for _ in range(7):
+        for _ in range(8):
             if state[-1] is not _ABSENT:
                 break
             state.pop()
@@ -632,6 +640,7 @@ class Case(Mapping[str, Any]):
         self._validate_line_roulette()
         self._validate_cone_split()
         self._validate_absorption_pruning()
+        self._validate_entry_sampling()
         self._validate_node_support_cutoff()
         self._validate_reflection_selection()
         self._validate_cxr_source()
@@ -915,6 +924,16 @@ class Case(Mapping[str, Any]):
         policy.validate_case(self)
         # One identity per policy: a partial record stores its defaults and model.
         object.__setattr__(self, "absorption_pruning", policy.to_dict())
+
+    def _validate_entry_sampling(self) -> None:
+        if isinstance(self.entry_sampling, _Absent):
+            return
+        from .._entry_sampling import EntrySampling
+
+        policy = EntrySampling.from_dict(self.entry_sampling)
+        policy.validate_case(self)
+        # One identity per policy: a partial record stores its defaults and model.
+        object.__setattr__(self, "entry_sampling", policy.to_dict())
 
     def _validate_line_roulette(self) -> None:
         if isinstance(self.line_roulette, _Absent):

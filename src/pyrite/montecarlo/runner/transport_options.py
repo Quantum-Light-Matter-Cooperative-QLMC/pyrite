@@ -6,6 +6,7 @@ from dataclasses import replace
 from typing import Any
 
 from ..._cone_splitting import ConeSplitting, warn_low_gain
+from ..._entry_sampling import EntrySampling
 from ..case import (
     AxialAdmissionError,
     admit_axial_channeling,
@@ -230,16 +231,34 @@ def _beam_kwargs(case):
     )
 
 
-def split_transport_kwargs(case) -> dict[str, Any]:
-    """``{"_cone_split": request}`` toward the case's detector direction, else none (#379).
+def entry_transport_kwargs(case) -> dict[str, Any]:
+    """``{"_entry_design": sequence}`` for a scrambled Sobol entrance, else none (#1898).
 
-    Option off adds no keyword, so analog transport keeps its call shape.
+    The sequence is seeded by the case seed; the transport streams after entry
+    are the case's ordinary counter-addressed streams.
+
+    Validation: beam-phase-space-injection
+    """
+    record = case.get("entry_sampling")
+    if record is None:
+        return {}
+    from ..transport.entry_design import ScrambledEntrySequence
+
+    policy = EntrySampling.from_dict(record)
+    return {"_entry_design": ScrambledEntrySequence(int(case["seed"]), policy.scramble_size)}
+
+
+def split_transport_kwargs(case) -> dict[str, Any]:
+    """Opt-in transport keywords: ``_cone_split`` (#379) and ``_entry_design`` (#1898).
+
+    Options off add no keyword, so analog transport keeps its call shape.
 
     Validation: detector-cone-variance-reduction
     """
+    entry = entry_transport_kwargs(case)
     record = case.get("cone_split")
     if record is None:
-        return {}
+        return entry
     from ..transport.cone_split import ConeSplit
     from .artifacts import _case_geometry
 

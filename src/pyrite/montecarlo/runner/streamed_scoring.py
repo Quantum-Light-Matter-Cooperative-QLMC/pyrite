@@ -116,6 +116,8 @@ def streaming_refusal(case: Mapping[str, Any], *, live: bool = False) -> str | N
             return "reflection selection with line roulette requires fixed counts"
         if case.get("mosaic_mc_sampling") is not None:
             return "reflection selection with line roulette refuses sampled mosaic"
+    if case.get("entry_sampling") is not None:
+        return "entry-sampling scramble batch means need every segment at once"
     for key in STREAM_REFUSED_KEYS:
         if key == "reflection_selection" and (case.get(key) or {}).get("automatic"):
             continue

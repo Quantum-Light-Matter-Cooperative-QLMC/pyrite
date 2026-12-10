@@ -18,6 +18,7 @@ if TYPE_CHECKING:
     from pyrite._config_presets import (
         load_physics as load_physics,
     )
+    from pyrite._entry_sampling import EntrySampling as EntrySampling
     from pyrite._fiber_average import FiberAverage as FiberAverage
     from pyrite._line_roulette import LineRoulette as LineRoulette
     from pyrite._numerics import (
@@ -66,6 +67,7 @@ _EXPORTS = {
     "AbsorptionPruning": ("pyrite._absorption_pruning", "AbsorptionPruning"),
     "AdaptiveSampling": ("pyrite._sampling", "AdaptiveSampling"),
     "ConeSplitting": ("pyrite._cone_splitting", "ConeSplitting"),
+    "EntrySampling": ("pyrite._entry_sampling", "EntrySampling"),
     "CxrReflections": ("pyrite._numerics", "CxrReflections"),
     # Deprecated alias of KernelTuning (#1947); __getattr__ warns before this lookup.
     "ExecutionConfig": ("pyrite._numerics_groups", "ExecutionConfig"),
@@ -91,6 +93,7 @@ __all__ = [
     "AdaptiveSampling",
     "AngularSampling",
     "ConeSplitting",
+    "EntrySampling",
     "CxrReflections",
     "ExecutionConfig",
     "FiberAverage",

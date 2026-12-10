@@ -185,7 +185,7 @@ def _with_line_resolution(
 
 
 def _with_run_options(cases: list[Case], numerics: Numerics) -> list[Case]:
-    """Apply the seed stream, line roulette/cone splitting, absorption pruning, chunk and math mode.
+    """Apply the seed stream, opt-in estimators, absorption pruning, chunk and math mode.
 
     Replacing re-runs case validation, which refuses non-additive line routes.
     """
@@ -206,6 +206,9 @@ def _with_run_options(cases: list[Case], numerics: Numerics) -> list[Case]:
     if estimators.absorption_pruning is not None:  # #1568, scoring-only approximation
         pruning = estimators.absorption_pruning.to_dict()
         cases = [replace(case, absorption_pruning=pruning) for case in cases]
+    if estimators.entry_sampling is not None:  # #1898, scrambled Sobol entrance
+        entry = estimators.entry_sampling.to_dict()
+        cases = [replace(case, entry_sampling=entry) for case in cases]
     # Execution-only (#1455): a case key, never in content or dataset identity.
     execution = numerics.execution
     chunk = execution.characteristic_chunk

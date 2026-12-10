@@ -679,7 +679,7 @@ class Numerics:
       ``brem_chunk``, streaming, math mode); not a scheduler.
     - ``variance_reduction``: :class:`~pyrite.config.VarianceReduction`,
       opt-in experimental estimators (``line_roulette``, ``cone_split``,
-      ``absorption_pruning``).
+      ``absorption_pruning``, ``entry_sampling``).
     - ``seed``: the reproducible Monte Carlo draw stream; ``None`` retains the
       historical automatically assigned case seed.
 
@@ -822,14 +822,15 @@ class Numerics:
 
         Returns ``{section: {"classification", "effective"}}`` for ``transport``,
         ``radiation``, ``execution`` and ``variance_reduction``. The opt-in
-        estimators (``line_roulette``, ``cone_split``, ``absorption_pruning``)
+        estimators (``line_roulette``, ``cone_split``, ``absorption_pruning``,
+        ``entry_sampling``)
         appear only under ``variance_reduction``, when set. Since #1947 there is
         no typed/legacy distinction, so the former ``"source"`` key is gone.
         """
         radiation = self.radiation
         estimators = {
             name: value.to_dict()
-            for name in ("line_roulette", "cone_split", "absorption_pruning")
+            for name in ("line_roulette", "cone_split", "absorption_pruning", "entry_sampling")
             if (value := getattr(self.variance_reduction, name)) is not None
         }
         return {

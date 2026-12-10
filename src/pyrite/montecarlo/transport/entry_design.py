@@ -1,6 +1,7 @@
-"""Fixed-budget randomized designs for the private beam-entry pilot (#1898)."""
+"""Randomized beam-entry designs: the #1898 pilot and the opt-in scrambled sequence."""
 
 from dataclasses import dataclass, replace
+from functools import lru_cache
 from math import sqrt
 
 import numpy as np
@@ -95,6 +96,64 @@ def make_entry_design(method: str, count: int, seed: int, scramble: int) -> Entr
         raise ValueError(f"unknown beam-entry design {method!r}")
     points.flags.writeable = False
     return EntryDesign(method, seed, scramble, points)
+
+
+@lru_cache(maxsize=16)
+def _scramble_points(method: str, size: int, seed: int, scramble: int) -> np.ndarray:
+    """Read-only rows of one scramble; blocks and the brem prefix reuse them."""
+    return make_entry_design(method, size, seed, scramble).points
+
+
+@dataclass(frozen=True, eq=False)
+class ScrambledEntrySequence:
+    """Global incident rows over consecutive independent scrambles (``EntrySampling``).
+
+    Electron ``i`` reads row ``i % scramble_size`` of scramble
+    ``i // scramble_size``, so any block, shard or retry of ``[start, stop)``
+    reads the same coordinates as one whole-population draw.
+
+    Validation: beam-phase-space-injection, beam-energy-spread-injection
+    """
+
+    seed: int
+    scramble_size: int
+    method: str = "sobol"
+    position_limits_sigma: tuple[float, float] | None = None
+
+    def rows(self, start: int, count: int) -> np.ndarray:
+        if start < 0 or count < 0:
+            raise ValueError("beam-entry range must be non-negative")
+        # Positions and energies of one block read the same range back to back.
+        last = self.__dict__.get("_last")
+        if last is not None and last[0] == (start, count):
+            return last[1]
+        rows = self._rows(start, count)
+        rows.flags.writeable = False
+        object.__setattr__(self, "_last", ((start, count), rows))
+        return rows
+
+    def _rows(self, start: int, count: int) -> np.ndarray:
+        size = self.scramble_size
+        if count == 0:
+            return np.empty((0, len(_COORDINATES)))
+        first, last = start // size, (start + count - 1) // size
+        blocks = [_scramble_points(self.method, size, self.seed, k) for k in range(first, last + 1)]
+        joined = blocks[0] if len(blocks) == 1 else np.concatenate(blocks)
+        offset = start - first * size
+        return joined[offset : offset + count]
+
+    def provenance(self) -> dict:
+        """Plain-data provenance; the transport seed is added by the entrance."""
+        return {
+            "generator": self.method,
+            "implementation": "pyrite-entry-design-v1",
+            "scipy_version": scipy_version,
+            "numpy_version": np.__version__,
+            "seed": self.seed,
+            "scramble_size": self.scramble_size,
+            "source_namespace": _SOURCE_NAMESPACE,
+            "coordinates": list(_COORDINATES),
+        }
 
 
 def condition_rectangular_positions(

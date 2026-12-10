@@ -47,6 +47,7 @@ _SHARED_KEYS = frozenset(
         "line_roulette",
         "cone_split",
         "absorption_pruning",
+        "entry_sampling",
         "reflection_selection",
     }
 )

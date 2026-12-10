@@ -17,6 +17,7 @@ from ._absorption_pruning import AbsorptionPruning
 from ._cone_splitting import ConeSplitting
 from ._cxr_reflections import CxrReflections
 from ._energy_bins import EnergyBins
+from ._entry_sampling import EntrySampling
 from ._line_resolution import validate_line_resolution
 from ._line_roulette import LineRoulette
 
@@ -93,19 +94,22 @@ class VarianceReduction:
     transport into detector-cone splitting toward the case's detector
     direction. ``absorption_pruning`` (#1568) drops final BremsLib continuum
     escape pieces whose transmission is at most its threshold, on the admitted
-    FP64 GPU workload only. Each ``None`` is analog and adds nothing to case
-    identity.
+    FP64 GPU workload only. ``entry_sampling`` (#1898) draws the analytic
+    beam entrance from scrambled Sobol point sets on fixed-budget runs. Each
+    ``None`` is analog and adds nothing to case identity.
     """
 
     line_roulette: LineRoulette | None = None
     cone_split: ConeSplitting | None = None
     absorption_pruning: AbsorptionPruning | None = None
+    entry_sampling: EntrySampling | None = None
 
     def __post_init__(self) -> None:
         for name, kind in (
             ("line_roulette", LineRoulette),
             ("cone_split", ConeSplitting),
             ("absorption_pruning", AbsorptionPruning),
+            ("entry_sampling", EntrySampling),
         ):
             value = getattr(self, name)
             if value is not None and not isinstance(value, kind):
