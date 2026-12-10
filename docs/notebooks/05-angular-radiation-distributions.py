@@ -49,7 +49,7 @@ def _(mo):
 @app.cell
 def _():
     from pyrite.beams import Beam, PointBunch, PointSpot
-    from pyrite.config import CxrReflections, FixedSampling, Numerics
+    from pyrite.config import CxrReflections, FixedSampling, Numerics, RadiationNumerics
     from pyrite.geometry import Slab
     from pyrite.radiation import directional_source
     from pyrite.units import ureg
@@ -70,7 +70,7 @@ def _():
     )
     numerics = Numerics(
         sampling=FixedSampling(cxr_histories=2**16, brem_histories=512),
-        cxr_reflections=CxrReflections(n_families=1),
+        radiation=RadiationNumerics(CxrReflections(n_families=1)),
     )
     return beam, directional_source, numerics, target, ureg
 

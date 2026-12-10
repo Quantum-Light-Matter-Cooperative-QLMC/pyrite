@@ -82,7 +82,14 @@ def _(mo):
 def _(np):
     from pyrite import Scene
     from pyrite.beams import Beam, PointBunch, PointSpot
-    from pyrite.config import CxrReflections, FixedSampling, Numerics, Physics
+    from pyrite.config import (
+        CxrReflections,
+        FixedSampling,
+        KernelTuning,
+        Numerics,
+        Physics,
+        RadiationNumerics,
+    )
     from pyrite.detectors import Detector, EnergyBins
     from pyrite.geometry import Slab
     from pyrite.optimization import (
@@ -98,13 +105,15 @@ def _(np):
 
     search_numerics = Numerics(
         sampling=FixedSampling(cxr_histories=32, brem_histories=32),
-        transport_core="per-electron",
-        energy_bins=(
-            EnergyBins()
-            .with_cxr_energies(np.linspace(750, 1_000, 251) * ureg.eV)
-            .with_brem_energies(np.array([750.0, 1_000.0]) * ureg.eV)
+        execution=KernelTuning(transport_core="per-electron"),
+        radiation=RadiationNumerics(
+            cxr_reflections=CxrReflections(n_families=1),
+            energy_bins=(
+                EnergyBins()
+                .with_cxr_energies(np.linspace(750, 1_000, 251) * ureg.eV)
+                .with_brem_energies(np.array([750.0, 1_000.0]) * ureg.eV)
+            ),
         ),
-        cxr_reflections=CxrReflections(n_families=1),
     )
     base = Scene(
         Beam(kinetic_energy=30 * ureg.keV, transverse=PointSpot(), longitudinal=PointBunch()),
@@ -266,9 +275,7 @@ def _(finalist, np, plt, score, search_result):
 
 @app.cell
 def _(
-    EnergyBins,
     FixedSampling,
-    Numerics,
     PyriteEvaluator,
     base,
     candidate_metrics,
@@ -280,17 +287,9 @@ def _(
     run_options,
     search_numerics,
     score,
-    ureg,
 ):
-    validation_numerics = Numerics(
-        transport_core="per-electron",
-        cxr_reflections=search_numerics.cxr_reflections,
-        sampling=FixedSampling(cxr_histories=256, brem_histories=256),
-        energy_bins=(
-            EnergyBins()
-            .with_cxr_energies(np.linspace(750, 1_000, 251) * ureg.eV)
-            .with_brem_energies(np.array([750.0, 1_000.0]) * ureg.eV)
-        ),
+    validation_numerics = replace(
+        search_numerics, sampling=FixedSampling(cxr_histories=256, brem_histories=256)
     )
     validation_scene = replace(
         definition.scene(finalist.parameters),

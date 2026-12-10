@@ -113,17 +113,18 @@ def _(ureg):
 
 
 @app.cell
-def _(observation, scene, simulate):
-    from pyrite.config import CxrReflections, FixedSampling, Numerics
+def _(mo, observation, scene, simulate):
+    from pyrite.config import CxrReflections, FixedSampling, Numerics, RadiationNumerics
 
-    result = simulate(
-        scene,
-        observation=observation,
-        numerics=Numerics(
-            sampling=FixedSampling(cxr_histories=512, brem_histories=128),
-            cxr_reflections=CxrReflections(n_families=2),
-        ),
-    )
+    with mo.persistent_cache(name="simulate_cache", pin_modules=True):
+        result = simulate(
+            scene,
+            observation=observation,
+            numerics=Numerics(
+                sampling=FixedSampling(cxr_histories=512, brem_histories=128),
+                radiation=RadiationNumerics(CxrReflections(n_families=2)),
+            ),
+        )
     return (result,)
 
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 import argparse
 import ast
 import hashlib
+import importlib.metadata
 import importlib.util
 import io
 import json
@@ -23,6 +24,7 @@ import sys
 import tempfile
 import tokenize
 import tomllib
+import uuid
 from pathlib import Path
 
 from pyrite._util.extras import checkout_environment
@@ -44,6 +46,27 @@ PYRITE_PIN = re.compile(r"^(pyrite-mc(?:\[([^\]]*)\])?)\s*==\s*[^;\s]+")
 
 def digest(path):
     return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+# Per-run marimo artifacts that would otherwise make every recapture differ:
+# each kernel compiles cells under a fresh `<tmp>/marimo_<pid>/` directory, and
+# every UI element gets a random UUID beside its stable object id. Library
+# warnings also name the checkout they ran from (a home or deployment path).
+MARIMO_CELL_DIR = re.compile(r"(?:/[^/\s\"'\\]+)*/marimo_\d+/(?=__marimo__cell_)")
+UI_RANDOM_ID = re.compile(r"object-id='([^']+)' random-id='[0-9a-f-]+'")
+
+
+def normalize_session(raw):
+    """Replace per-run marimo paths and UI ids before the session is hashed."""
+    text = MARIMO_CELL_DIR.sub("/marimo/", raw.decode())
+    text = text.replace(f"{DOCS.parent}/", "")
+    text = UI_RANDOM_ID.sub(
+        lambda match: (
+            f"object-id='{match[1]}' random-id='{uuid.uuid5(uuid.NAMESPACE_URL, match[1])}'"
+        ),
+        text,
+    )
+    return text.encode()
 
 
 def script_metadata(content):
@@ -1030,6 +1053,28 @@ def publish_session_files(page, source, descriptor, raw):
     return destination
 
 
+def capture_is_current(source):
+    """Whether a bulk recapture would only re-execute an unchanged computation.
+
+    True when the promoted descriptor still matches the source's computation,
+    backend, marimo and PyRITE versions and its session bytes. Prose-only
+    edits replay from current source, so they need no recapture.
+    """
+    page = page_location(source)
+    if page.suffix != ".marimo":
+        return False
+    descriptor = json.loads(page.read_text())
+    session = session_path(source)
+    return (
+        descriptor.get("computation_sha256") == session_computation_fingerprint(source.read_text())
+        and descriptor.get("backend") == capture_backend(source)
+        and descriptor.get("marimo_version") == importlib.metadata.version("marimo")
+        and descriptor.get("pyrite_version") == project_version()
+        and session.is_file()
+        and hashlib.sha256(session.read_bytes()).hexdigest() == descriptor.get("session_sha256")
+    )
+
+
 def capture_session(source, page, staged_source, env):
     """Execute once with upstream marimo; validate before touching tracked files."""
     footer = page_footer(page)
@@ -1053,7 +1098,7 @@ def capture_session(source, page, staged_source, env):
     )
     if digest(source) != source_sha or digest(staged_source) != source_sha:
         raise ValueError(f"{source.name}: source changed during execution; retry")
-    raw = session_path(staged_source).read_bytes()
+    raw = normalize_session(session_path(staged_source).read_bytes())
     snapshot = json.loads(raw)
     descriptor = {
         "schema": SESSION_SCHEMA,
@@ -1099,6 +1144,11 @@ if __name__ == "__main__":
     group.add_argument("--check", action="store_true")
     group.add_argument("--migrate-hashes", action="store_true")
     group.add_argument("--refresh-page", metavar="NAME")
+    parser.add_argument(
+        "--force",
+        action="store_true",
+        help="With --regenerate-all/--capture-sessions, also recapture unchanged tutorials",
+    )
     args = parser.parse_args()
     if args.refresh_page:
         refresh_page(args.refresh_page)
@@ -1117,6 +1167,14 @@ if __name__ == "__main__":
                 file=sys.stderr,
             )
             names = [name for name in names if name not in cuda_names]
+        if not args.force:
+            current = [name for name in names if capture_is_current(NOTEBOOKS / f"{name}.py")]
+            if current:
+                print(
+                    "skipping unchanged capture(s) " + ", ".join(current) + " (use --force)",
+                    file=sys.stderr,
+                )
+            names = [name for name in names if name not in current]
         regenerate(names, native=args.capture_sessions)
     else:
         regenerate([args.capture_session or args.regenerate], native=bool(args.capture_session))

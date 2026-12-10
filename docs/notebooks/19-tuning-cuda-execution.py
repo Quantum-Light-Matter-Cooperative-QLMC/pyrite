@@ -199,7 +199,7 @@ def _(card, card_presets, mo):
 def _(electrons, np, workload):
     from pyrite import Scene
     from pyrite.beams import Beam, PointBunch, PointSpot
-    from pyrite.config import CxrReflections, FixedSampling, Numerics
+    from pyrite.config import CxrReflections, FixedSampling, Numerics, RadiationNumerics
     from pyrite.detectors import Detector, EnergyBins
     from pyrite.geometry import Footprint, Slab
     from pyrite.units import ureg
@@ -225,8 +225,10 @@ def _(electrons, np, workload):
             seed=7,
             # A fixed 1 eV window (around the HOPG (002) line) keeps the
             # spectrum grid the same for every candidate and electron count.
-            energy_bins=EnergyBins().with_cxr_energies(np.linspace(750, 1_000, 251) * ureg.eV),
-            cxr_reflections=CxrReflections(n_families=1),
+            radiation=RadiationNumerics(
+                energy_bins=EnergyBins().with_cxr_energies(np.linspace(750, 1_000, 251) * ureg.eV),
+                cxr_reflections=CxrReflections(n_families=1),
+            ),
         ),
     )
     return (scene,)
@@ -245,7 +247,7 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
-def _(mo, scene, tables_ready):
+def _(mo, scene):
     from time import perf_counter
 
     from pyrite import score_spectra
@@ -262,7 +264,6 @@ def _(mo, scene, tables_ready):
             transport_progress=progress,
         )
 
-    assert tables_ready
     with mo.status.progress_bar(total=100, title="One untimed run, then timed phases") as _bar:
 
         def show(event):
@@ -344,7 +345,7 @@ def _(card, card_presets, mo, scene, total_bytes, trial_budget):
         v for v in _preset["scratch_mib"] if v is None or v <= _scratch_cap
     )
     space = KernelSearchSpace(**_preset)
-    _base = scene.numerics.kernel_tuning
+    _base = scene.numerics.execution
     grid = {_p: len(space.choices(_base, _p)) for _p in ("transport", "spectrum")}
     # tune_kernels tries every combination when the budget covers the grid.
     trials = {_p: min(n, trial_budget.value) for _p, n in grid.items()}
@@ -611,11 +612,13 @@ def _(mo):
 
 @app.cell
 def _(mo, np, plt, pyrite, scene, tuning):
+    from dataclasses import replace
+
     with mo.status.progress_bar(total=2, title="Checking spectra after tuning") as _progress:
         baseline_result = pyrite.simulate(scene)
         _progress.update(subtitle="Original configuration")
         tuned_result = pyrite.simulate(
-            scene, numerics=scene.numerics.with_kernel_tuning(tuning.best)
+            scene, numerics=replace(scene.numerics, execution=tuning.best)
         )
         _progress.update(subtitle="Joined transport + spectrum winners")
     _energy = baseline_result.cxr.incoherent.photon_energy_eV
@@ -683,7 +686,7 @@ def _(mo):
     tuning guard, not scientific validation. Winners are GPU-, driver- and
     workload-specific: keep the downloaded record with its device, re-tune for
     a production workload, and apply
-    `scene.numerics.with_kernel_tuning(tuning.best)` in a new process.
+    `dataclasses.replace(scene.numerics, execution=tuning.best)` in a new process.
     """)
     return
 

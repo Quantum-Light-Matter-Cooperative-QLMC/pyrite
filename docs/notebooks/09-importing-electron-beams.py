@@ -100,10 +100,10 @@ def _(fields, np, plt):
 
 
 @app.cell
-def _(beam_path, mean_energy_keV):
+def _(beam_path, mean_energy_keV, mo):
     from pyrite import simulate
     from pyrite.beams import Beam, PointBunch, PointSpot
-    from pyrite.config import CxrReflections, FixedSampling, Numerics, Physics
+    from pyrite.config import CxrReflections, FixedSampling, Numerics, Physics, RadiationNumerics
     from pyrite.detectors import Detector
     from pyrite.geometry import Slab
     from pyrite.units import ureg
@@ -134,19 +134,20 @@ def _(beam_path, mean_energy_keV):
     detector = Detector(observation_angle=135 * ureg.degree)
     numerics = Numerics(
         sampling=FixedSampling(cxr_histories=2_048, brem_histories=2_048),
-        cxr_reflections=CxrReflections(n_families=2),
+        radiation=RadiationNumerics(CxrReflections(n_families=2)),
         seed=1,
     )
 
-    spectra = {
-        _label: simulate(
-            _beam, target, detector, physics=Physics(brem_source="none"), numerics=numerics
-        ).cxr.incoherent
-        for _label, _beam in (
-            ("Imported GDF beam", imported_beam),
-            ("Ideal pencil beam", pencil_beam),
-        )
-    }
+    with mo.persistent_cache(name="simulate_cache", pin_modules=True):
+        spectra = {
+            _label: simulate(
+                _beam, target, detector, physics=Physics(brem_source="none"), numerics=numerics
+            ).cxr.incoherent
+            for _label, _beam in (
+                ("Imported GDF beam", imported_beam),
+                ("Ideal pencil beam", pencil_beam),
+            )
+        }
     return (spectra,)
 
 

@@ -3,9 +3,9 @@
   "source": "02-understanding-results.py",
   "footer": "Next: [Predicting PXR line energies](03-pxr-line-energies.ipynb).\nUse [Working with results](../../guides/working-with-results.md) to inspect saved\ncalculations and the [results API](../../reference/python-api/results.md) for\nanalysis interfaces. [Spectral observables](../../physics/radiation-physics/spectral-observables.md)\nand [energy-grid semantics](../../physics/radiation-physics/energy-grid-semantics.md)\nexplain the units and integration conventions used here.",
   "fingerprint": "python-ast-static-prose-v1",
-  "source_sha256": "88c9e9921db072f2bbc6b468fc6e0c075bdfff803a76b4b20c89b8d89f9dbe7d",
-  "computation_sha256": "3450cf54c46ade28c0a1afc8630fed2718b9ed7526486251cd098dffcb71434a",
-  "session_sha256": "4d63d8b4bdc77ec82c57b7035203b52246398c1fe69ad4f592993ea79675fd23",
+  "source_sha256": "ef08c2bf8328ad88c9eaad4fe421d3a1f4db6caa31cd769354663d164617f810",
+  "computation_sha256": "2e63b79576753c7c1b7ce7c191b3a161b1d197ac8245049d0f3094b7986fd7ba",
+  "session_sha256": "00f2cd764749bf3d046cb5264f62d8dd8bc131800c065031386fb79628ff52ca",
   "pyrite_version": "0.40.1",
   "backend": "cpu",
   "marimo_version": "0.26.1"

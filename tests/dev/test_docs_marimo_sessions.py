@@ -3,6 +3,7 @@
 import importlib.util
 import json
 import os
+import re
 import shutil
 from pathlib import Path
 from types import SimpleNamespace
@@ -260,6 +261,7 @@ def test_real_session_export_and_offline_replay(session_module, tmp_path, monkey
     page = module.capture_session(source, legacy, staged, dict(os.environ, MPLBACKEND="Agg"))
     snapshot = module.session_path(source)
     original_capture = snapshot.read_bytes()
+    assert not re.search(rb"marimo_\d+/", original_capture)
     assert page.suffix == ".marimo"
     assert not legacy.exists()
     assert json.loads(original_capture)["version"] == "1"
@@ -341,3 +343,62 @@ def test_real_session_export_and_offline_replay(session_module, tmp_path, monkey
     html = (output / "notebooks/fundamentals/first.html").read_text()
     assert "Original prose" in html
     assert "Captured results" not in html
+
+
+def test_session_normalization_removes_per_run_marimo_noise(session_module):
+    def capture(pid, uid):
+        return (
+            f'{{"text": "/tmp/marimo_{pid}/__marimo__cell_bkHC_.py:32: Warning\\n'
+            f'/scratch/u/marimo_{pid}/__marimo__cell_vblA_.py:9: x", '
+            f"\"html\": \"<marimo-ui-element object-id='lEQa-0' random-id='{uid}'>\"}}"
+        ).encode()
+
+    first = session_module.normalize_session(
+        capture(265872, "6aaae3d2-9277-c3c2-8a9e-9ac5a089d545")
+    )
+    second = session_module.normalize_session(
+        capture(287961, "c6912efe-f815-9e0e-3bb0-809679dfe4dd")
+    )
+    assert first == second
+    assert not re.search(rb"marimo_\d+/", first)
+    assert b"/marimo/__marimo__cell_bkHC_.py:32" in first
+    assert json.loads(first)["html"].startswith("<marimo-ui-element object-id='lEQa-0'")
+
+
+def test_session_normalization_strips_the_checkout_root(session_module):
+    root = session_module.DOCS.parent
+    raw = json.dumps({"text": f"{root}/src/pyrite/montecarlo/runner.py:9: Warning"}).encode()
+    assert json.loads(session_module.normalize_session(raw))["text"] == (
+        "src/pyrite/montecarlo/runner.py:9: Warning"
+    )
+
+
+def test_bulk_recapture_skips_only_current_captures(session_module, monkeypatch):
+    module = session_module
+    source = module.NOTEBOOKS / "first.py"
+    source.write_text(SOURCE)
+    session = module.session_path(source)
+    session.parent.mkdir(parents=True)
+    session.write_bytes(b"{}")
+    monkeypatch.setattr(module.importlib.metadata, "version", lambda name: "0.26.1")
+    descriptor = {
+        "computation_sha256": module.session_computation_fingerprint(SOURCE),
+        "backend": module.capture_backend(source),
+        "marimo_version": "0.26.1",
+        "pyrite_version": "test-version",
+        "session_sha256": module.hashlib.sha256(b"{}").hexdigest(),
+    }
+    page = module.NOTEBOOKS / "fundamentals/first.marimo"
+    page.write_text(json.dumps(descriptor))
+    assert module.capture_is_current(source)
+    source.write_text(SOURCE.replace("Original prose", "Edited prose"))
+    assert module.capture_is_current(source)
+    source.write_text(SOURCE.replace("[1, 2]", "[1, 3]"))
+    assert not module.capture_is_current(source)
+    source.write_text(SOURCE)
+    for key, stale in (("marimo_version", "0.25.0"), ("pyrite_version", "0.0.0")):
+        page.write_text(json.dumps(dict(descriptor, **{key: stale})))
+        assert not module.capture_is_current(source)
+    page.write_text(json.dumps(descriptor))
+    session.write_bytes(b"{} ")
+    assert not module.capture_is_current(source)

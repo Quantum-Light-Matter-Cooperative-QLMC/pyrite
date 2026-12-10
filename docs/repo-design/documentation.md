@@ -559,6 +559,23 @@ using `checks/tutorial_capture_cuda.sbatch`. After these pass, use
 CUDA keeps the existing CUDA captures; missing optional optimization dependencies
 retain the existing captures as well. `--regenerate` and `--regenerate-all`
 continue to work for both formats, selecting the format already published.
+The bulk forms (`--regenerate-all`, `--capture-sessions`) skip a promoted
+tutorial whose descriptor still matches its computation fingerprint, backend,
+marimo and PyRITE versions and session digest; pass `--force` to re-execute it
+anyway (e.g. after a physics change that leaves tutorial source untouched).
+`--regenerate NAME` always re-executes. Before hashing, captures replace
+marimo's per-run cell paths (`<tmp>/marimo_<pid>/`), UI `random-id` values and
+the checkout root in warning locations with stable values, so an unchanged
+tutorial recaptures byte-identically. Known exceptions print their own
+volatile output: wall-clock timings (07, 18, 19), a temporary checkpoint path
+(18), and warnings from parallel sweep cases in completion order (08).
+
+Tutorials cache expensive calls with `mo.persistent_cache(pin_modules=True)`
+for interactive and Molab sessions. Captures execute a staged copy in a fresh
+directory, so they never read that cache. Cached functions and blocks must not
+read pint quantities or the unit registry (the cache strips units from its key
+or cannot hash them) and must return picklable values; build unit-bearing
+objects inside the cached function, or leave the call uncached.
 
 For migrated tutorials, a standalone literal `mo.md` prose edit, formatting, or
 an existing `hide_code` option change can render without a recapture. Changes to

@@ -58,7 +58,14 @@ def _(mo):
 def _(np):
     from pyrite import simulate
     from pyrite.beams import Beam, PointBunch, PointSpot
-    from pyrite.config import CxrReflections, FixedSampling, Numerics, Physics
+    from pyrite.config import (
+        CxrReflections,
+        FixedSampling,
+        Numerics,
+        Physics,
+        RadiationNumerics,
+        TransportNumerics,
+    )
     from pyrite.detectors import Detector, EnergyBins
     from pyrite.geometry import Slab
     from pyrite.units import ureg
@@ -81,12 +88,14 @@ def _(np):
     )
     numerics = Numerics(
         sampling=FixedSampling(cxr_histories=256, brem_histories=256),
-        cxr_reflections=CxrReflections(n_families=1),
-        energy_model="midpoint",
-        energy_bins=(
-            EnergyBins()
-            .with_cxr_energies(photon_energy_eV * ureg.eV)
-            .with_brem_energies(photon_energy_eV * ureg.eV)
+        transport=TransportNumerics(energy_model="midpoint"),
+        radiation=RadiationNumerics(
+            cxr_reflections=CxrReflections(n_families=1),
+            energy_bins=(
+                EnergyBins()
+                .with_cxr_energies(photon_energy_eV * ureg.eV)
+                .with_brem_energies(photon_energy_eV * ureg.eV)
+            ),
         ),
         seed=775,
     )
@@ -134,26 +143,31 @@ def _(
     PointSpot,
     angles_deg,
     energies_MeV,
+    mo,
     numerics,
     physics,
     simulate,
     target,
     ureg,
 ):
-    runs = {}
-    for _energy in energies_MeV:
-        for _angle in angles_deg:
-            runs[(_energy, _angle)] = simulate(
-                Beam(
-                    kinetic_energy=_energy * ureg.MeV,
-                    transverse=PointSpot(),
-                    longitudinal=PointBunch(),
-                ),
-                target,
-                Detector(observation_angle=_angle * ureg.degree),
-                physics=physics,
-                numerics=numerics,
-            )
+    _setups = {
+        (_energy, _angle): (
+            Beam(
+                kinetic_energy=_energy * ureg.MeV,
+                transverse=PointSpot(),
+                longitudinal=PointBunch(),
+            ),
+            Detector(observation_angle=_angle * ureg.degree),
+        )
+        for _energy in energies_MeV
+        for _angle in angles_deg
+    }
+    # The cache hashes the values this block reads, so the unit registry stays outside.
+    with mo.persistent_cache(name="simulate_cache", pin_modules=True):
+        runs = {
+            _key: simulate(_beam, target, _detector, physics=physics, numerics=numerics)
+            for _key, (_beam, _detector) in _setups.items()
+        }
     return (runs,)
 
 

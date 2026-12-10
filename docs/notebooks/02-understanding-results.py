@@ -47,7 +47,7 @@ def _(mo):
 
 
 @app.cell
-def _():
+def _(mo):
     from pyrite import simulate
     from pyrite.beams import Beam, PointBunch, PointSpot
     from pyrite.config import CxrReflections, FixedSampling, Numerics, RadiationNumerics
@@ -70,12 +70,13 @@ def _():
         height=5 * ureg.mm,
     )
     detector = Detector(observation_angle=135 * ureg.degree)
-    numerics=Numerics(
+    numerics = Numerics(
         sampling=FixedSampling(cxr_histories=8_192, brem_histories=128),
         radiation=RadiationNumerics(CxrReflections(n_families=1)),
     )
 
-    result = simulate(beam, target, detector, numerics=numerics)
+    with mo.persistent_cache(name="simulate_cache", pin_modules=True):
+        result = simulate(beam, target, detector, numerics=numerics)
     return beam, result
 
 
@@ -122,7 +123,7 @@ def _(plt, result):
         title="Raw source components on native grids",
         xlim=(0.3, 3.7),
         yscale="log",
-        ylim=(2e-14, 2e-8)
+        ylim=(2e-14, 2e-8),
     )
     ax_source.grid(alpha=0.25)
     ax_source.legend(fontsize=8)
@@ -221,7 +222,7 @@ def _(into_acceptance, plt):
         title="Native components scaled by explicit current and matching acceptance",
         xlim=(0.3, 3.7),
         yscale="log",
-        ylim=(1e-2, 1e4)
+        ylim=(1e-2, 1e4),
     )
     ax_rate.grid(alpha=0.25)
     ax_rate.legend(fontsize=8)

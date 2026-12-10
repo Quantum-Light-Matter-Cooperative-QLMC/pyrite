@@ -57,7 +57,7 @@ def _(np):
 
     from pyrite import Scene, Sweep
     from pyrite.beams import Beam, PointBunch, PointSpot
-    from pyrite.config import CxrReflections, FixedSampling, Numerics, Physics
+    from pyrite.config import CxrReflections, FixedSampling, Numerics, Physics, RadiationNumerics
     from pyrite.detectors import Detector
     from pyrite.execution import run_sweep
     from pyrite.geometry import Slab
@@ -91,7 +91,7 @@ def _(np):
     )
     numerics = Numerics(
         sampling=FixedSampling(cxr_histories=64, brem_histories=64),
-        cxr_reflections=CxrReflections(n_families=1),
+        radiation=RadiationNumerics(CxrReflections(n_families=1)),
         seed=101,
     )
     physics = Physics(
@@ -120,8 +120,7 @@ def _(np):
 
 
 @app.cell
-def _(TemporaryDirectory, cases, mo, run_sweep, tables_ready):
-    assert tables_ready
+def _(TemporaryDirectory, cases, mo, run_sweep):
     workspace = TemporaryDirectory(prefix="pyrite-persisted-sweep-")
     first_store = {}
     with mo.status.spinner(title="Running and checkpointing four cases"):

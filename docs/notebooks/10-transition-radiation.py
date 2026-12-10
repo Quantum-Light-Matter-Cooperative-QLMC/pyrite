@@ -47,35 +47,47 @@ def _(mo):
 
 
 @app.cell
-def _(np):
+def _(mo, np):
     from scipy.constants import physical_constants
 
     from pyrite import simulate
     from pyrite.beams import Beam, LongitudinalDistribution, TransverseSpot
-    from pyrite.config import CxrReflections, FixedSampling, Numerics, Physics
+    from pyrite.config import (
+        CxrReflections,
+        FixedSampling,
+        Numerics,
+        Physics,
+        RadiationNumerics,
+        TransportNumerics,
+    )
     from pyrite.detectors import Detector, EnergyBins
     from pyrite.geometry import Slab
-    from pyrite.units import ureg
 
     beam_keV, observation_deg = 30.0, 150.0
     bunch_charge_pc = 1e-4  # about 624 physical electrons per bunch
     photon_grid_eV = np.arange(200.0, 600.5, 1.0)  # 1 eV resolves the thinnest fringes
-    numerics = Numerics(
-        sampling=FixedSampling(
-            cxr_histories=64, brem_histories=512
-        ),  # TR uses the continuum population
-        cxr_reflections=CxrReflections(n_families=1),
-        energy_model="midpoint",
-        seed=1,
-        energy_bins=(
-            EnergyBins()
-            .with_cxr_energies(photon_grid_eV * ureg.eV)
-            .with_brem_energies(np.array([200.0, 600.0]) * ureg.eV)
-        ),
-    )
 
+    @mo.persistent_cache(pin_modules=True)
     def transition(thickness_nm, *, coherence="history", rms_as=1.0):
         """TR spectrum per incident electron for one film and bunch duration."""
+        # Build unit-bearing objects inside: the cache cannot hash pint registries.
+        from pyrite.units import ureg
+
+        numerics = Numerics(
+            sampling=FixedSampling(
+                cxr_histories=64, brem_histories=512
+            ),  # TR uses the continuum population
+            transport=TransportNumerics(energy_model="midpoint"),
+            radiation=RadiationNumerics(
+                cxr_reflections=CxrReflections(n_families=1),
+                energy_bins=(
+                    EnergyBins()
+                    .with_cxr_energies(photon_grid_eV * ureg.eV)
+                    .with_brem_energies(np.array([200.0, 600.0]) * ureg.eV)
+                ),
+            ),
+            seed=1,
+        )
         result = simulate(
             Beam(
                 kinetic_energy=beam_keV * ureg.keV,

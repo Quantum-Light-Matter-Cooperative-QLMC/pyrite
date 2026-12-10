@@ -26,7 +26,7 @@ def _():
     import numpy as np
 
     import pyrite as pr
-    from pyrite.config import FixedSampling
+    from pyrite.config import FixedSampling, RadiationNumerics
     from pyrite.detectors import EnergyBins, PointDetector
     from pyrite.experimental.quantum import AxialPropagationConfig, propagate_axial
     from pyrite.quantum import gaussian, laguerre_gauss
@@ -37,6 +37,7 @@ def _():
         EnergyBins,
         FixedSampling,
         PointDetector,
+        RadiationNumerics,
         gaussian,
         laguerre_gauss,
         mo,
@@ -414,9 +415,10 @@ def _(mo):
 
 
 @app.cell
-def _(EnergyBins, FixedSampling, PointDetector, np, pr):
+def _(EnergyBins, FixedSampling, PointDetector, RadiationNumerics, mo, np, pr):
     photon_grid_eV = np.linspace(800.0, 10_000.0, 93)  # inside the admitted band
 
+    @mo.persistent_cache(pin_modules=True)
     def fibre_run(*, energy_keV=3500.0, histories=32):
         """Si<100> slab, exactly on axis (si-fibre/B when energy_keV=3500)."""
         return pr.simulate(
@@ -439,7 +441,9 @@ def _(EnergyBins, FixedSampling, PointDetector, np, pr):
             channeling=pr.quantum.Channeling("axial", axial={"version": 2, "axis_uvw": [0, 0, 1]}),
             numerics=pr.Numerics(
                 sampling=FixedSampling(cxr_histories=histories, brem_histories=histories),
-                energy_bins=EnergyBins(cxr=photon_grid_eV, brem=photon_grid_eV),
+                radiation=RadiationNumerics(
+                    energy_bins=EnergyBins(cxr=photon_grid_eV, brem=photon_grid_eV)
+                ),
                 seed=7,
             ),
         )

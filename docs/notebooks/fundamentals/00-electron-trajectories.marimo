@@ -3,9 +3,9 @@
   "source": "00-electron-trajectories.py",
   "footer": "Continue to [Your first X-ray spectrum](01-first-spectrum.ipynb). Compare the\n[transport physics](../../physics/beam-transport/electron-transport.md),\n[transport outputs](../../physics/beam-transport/transport-outputs.md),\n[How PyRITE works](../../physics/how-pyrite-works.md), and\n[transport validation ledger](../../validation/ledger-transport-background.md).",
   "fingerprint": "python-ast-static-prose-v1",
-  "source_sha256": "ce6783ad03db23eebe6fe625cf44a07d01e734509cac9fb9adbea53ec0021ad7",
-  "computation_sha256": "7b88e0e2e4305dca0011af0526f50e0ddbf05fa5802a30196dbd1d3a6e03f1bf",
-  "session_sha256": "970bc65cdadb51d7f677c5c9c63caf504a57a365a87de4f023e823ae52036237",
+  "source_sha256": "859a615f584a8574b1edb8d004eb15b1fe7d68bd16518b74bfeb0ae5c40cf278",
+  "computation_sha256": "d327f064a82b02376792e4cf620711a4b78b5a049c54884e5d615a80b9d8ae33",
+  "session_sha256": "d4dd4731f7b0c35b0924e2c9be487d0388c294933d22dc57af1e4824f44ea46f",
   "pyrite_version": "0.40.1",
   "backend": "cpu",
   "marimo_version": "0.26.1"

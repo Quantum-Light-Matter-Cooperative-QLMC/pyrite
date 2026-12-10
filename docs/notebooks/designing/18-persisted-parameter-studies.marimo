@@ -3,9 +3,9 @@
   "source": "18-persisted-parameter-studies.py",
   "footer": "Compare with [Parameter sweeps](08-parameter-sweeps.ipynb), then read\n[Working with results](../../guides/working-with-results.md) and the\n[CLI configuration guide](../../guides/configuration-cookbook.md).",
   "fingerprint": "python-ast-static-prose-v1",
-  "source_sha256": "72750047b8cfac876ce87574a9ed5838a7643cc46734537353e2f67b5f31eff2",
-  "computation_sha256": "b11e8da6e32b43de99a273f6dfdd16e585f34898812f2a76140cc4525c22e30b",
-  "session_sha256": "e5844dfc424a4cdb8e4edf661e981aebc35a35659731a2e0f815afbebf6b4875",
+  "source_sha256": "66c45ef88138faca13253271811c0362c8f3d569f019004f3336a690f38ebd64",
+  "computation_sha256": "ab2ff7a729cc066ffc1e06071e0169bf7c8422a02cdb5017550d308a278a9ee0",
+  "session_sha256": "8c1d63dafb34d501da646bca0b8e33574409843389c69d16724687fbcb47d029",
   "pyrite_version": "0.40.1",
   "backend": "cpu",
   "marimo_version": "0.26.1"

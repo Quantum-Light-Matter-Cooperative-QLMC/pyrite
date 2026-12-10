@@ -124,7 +124,7 @@ def _(mo):
 def _(mo):
     from pyrite import simulate
     from pyrite.beams import Beam, PointBunch, PointSpot
-    from pyrite.config import CxrReflections, FixedSampling, Numerics
+    from pyrite.config import CxrReflections, FixedSampling, Numerics, RadiationNumerics
     from pyrite.detectors import Detector
     from pyrite.geometry import Slab
     from pyrite.units import ureg
@@ -155,8 +155,8 @@ def _(mo):
     # so the total number of transported electrons is simply MAX(cxr_histories, brem_histories)
     numerics = Numerics(
         sampling=FixedSampling(cxr_histories=2**17, brem_histories=128),
-        cxr_reflections=CxrReflections(
-            n_families=4
+        radiation=RadiationNumerics(
+            cxr_reflections=CxrReflections(n_families=4)
         ),  # Here we only consider the first four basal-plane reflections
     )
 

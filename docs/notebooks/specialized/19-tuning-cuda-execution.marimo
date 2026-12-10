@@ -1,0 +1,12 @@
+{
+  "schema": "pyrite.marimo-tutorial.v1",
+  "source": "19-tuning-cuda-execution.py",
+  "footer": "The [CUDA execution tuning how-to](../../guides/batch-chunk-tuning.md) applies a\nwinner and covers the CLI and Molab runs; the\n[execution and acceleration explanation](../../computation/execution-and-acceleration.md)\ndescribes each control and its defaults. The\n[experimental API reference](../../reference/python-api/experimental.md#cuda-execution-tuning)\nlists `tune_kernels`, `KernelSearchSpace` and `TransportKernelTuning`.",
+  "fingerprint": "python-ast-static-prose-v1",
+  "source_sha256": "08d79b10bb5c06981707857cd443edaff8010ce60190ab91f12fa29c1295a7d9",
+  "computation_sha256": "6ea3bc6bd243e72d4e702ecf3c61d0e0392efbe9454ac2aa24cbae06e74ccc3f",
+  "session_sha256": "1e24e114b7067cc8e24475e04a8eec215b357915e678416eaa466255d0ace516",
+  "pyrite_version": "0.40.1",
+  "backend": "cuda",
+  "marimo_version": "0.26.1"
+}

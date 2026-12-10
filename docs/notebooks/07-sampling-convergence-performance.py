@@ -56,7 +56,15 @@ def _(np):
 
     from pyrite import simulate
     from pyrite.beams import Beam, PointBunch, PointSpot
-    from pyrite.config import AdaptiveSampling, CxrReflections, FixedSampling, Numerics, Physics
+    from pyrite.config import (
+        AdaptiveSampling,
+        CxrReflections,
+        FixedSampling,
+        KernelTuning,
+        Numerics,
+        Physics,
+        RadiationNumerics,
+    )
     from pyrite.detectors import Detector
     from pyrite.geometry import Slab
     from pyrite.units import ureg
@@ -79,8 +87,8 @@ def _(np):
         """Simulate one case; fixed and adaptive runs share the same transport core."""
         numerics = Numerics(
             sampling=sampling,
-            cxr_reflections=CxrReflections(n_families=2),
-            transport_core="per-electron",
+            radiation=RadiationNumerics(CxrReflections(n_families=2)),
+            execution=KernelTuning(transport_core="per-electron"),
             seed=seed,
         )
         start = perf_counter()

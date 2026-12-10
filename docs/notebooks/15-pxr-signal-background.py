@@ -118,6 +118,7 @@ def _(np, ureg):
         CxrReflections,
         FixedSampling,
         Numerics,
+        RadiationNumerics,
         Timepix3ResponseNumerics,
     )
     from pyrite.detectors import Timepix3Response
@@ -141,17 +142,18 @@ def _(np, ureg):
     numerics = Numerics(
         seed=23,
         sampling=FixedSampling(cxr_histories=65_535, brem_histories=512),
-        cxr_reflections=CxrReflections(n_families=6),
+        radiation=RadiationNumerics(CxrReflections(n_families=6)),
     )
     return numerics, observation
 
 
 @app.cell
-def _(numerics, observation, scenes, simulate):
-    results = {
-        name: simulate(scene, observation=observation, numerics=numerics)
-        for name, scene in scenes.items()
-    }
+def _(mo, numerics, observation, scenes, simulate):
+    with mo.persistent_cache(name="simulate_cache", pin_modules=True):
+        results = {
+            name: simulate(scene, observation=observation, numerics=numerics)
+            for name, scene in scenes.items()
+        }
     return (results,)
 
 

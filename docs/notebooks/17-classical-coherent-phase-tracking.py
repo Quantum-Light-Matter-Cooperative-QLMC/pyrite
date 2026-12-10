@@ -125,7 +125,7 @@ def _(np):
 
     from pyrite import simulate
     from pyrite.beams import Beam, LongitudinalDistribution, PointSpot, TransverseSpot
-    from pyrite.config import CxrReflections, FixedSampling, Numerics, Physics
+    from pyrite.config import CxrReflections, FixedSampling, Numerics, Physics, RadiationNumerics
     from pyrite.detectors import Detector, EnergyBins
     from pyrite.geometry import Slab
     from pyrite.materials import CATALOG
@@ -139,10 +139,12 @@ def _(np):
     def make_numerics(energies_eV):
         return Numerics(
             sampling=FixedSampling(cxr_histories=2**15, brem_histories=16),
-            cxr_reflections=CxrReflections(n_families=1),
-            energy_bins=EnergyBins().with_cxr_energies(energies_eV * ureg.eV),
+            radiation=RadiationNumerics(
+                cxr_reflections=CxrReflections(n_families=1),
+                energy_bins=EnergyBins().with_cxr_energies(energies_eV * ureg.eV),
+                temporal_profile=True,
+            ),
             seed=777,
-            temporal_profile=True,
         )
 
     physics = Physics(emission=("incoherent", "coherent"), brem_source="none")

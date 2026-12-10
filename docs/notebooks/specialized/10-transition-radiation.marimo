@@ -3,9 +3,9 @@
   "source": "10-transition-radiation.py",
   "footer": "See [transition-radiation physics](../../physics/radiation-physics/transition-radiation.md)\nfor the film model, estimator and validated limits.\nThe [transported TR/CTR how-to](../../guides/transition-radiation-demo.md) explores the same mechanisms in the application;\nthe [configuration API](../../reference/python-api/config.md) documents the controls.",
   "fingerprint": "python-ast-static-prose-v1",
-  "source_sha256": "1aca7896b1e11eaebdbab1a5cacc92e6c5ba6d1d8773dbceaaea54d4913a1069",
-  "computation_sha256": "f16429ec862c9d9003be1cbc732eaeb7248c15e7bc6dbc5886547bd9572450ae",
-  "session_sha256": "76e7c15088306a4be01f29bc97b75d4821b0406b21630544c138dc8a0b4e68b7",
+  "source_sha256": "fe3a7521ecf22c91f46884feef93dbe1f5653c4dd9bebd5a877e990993e14b14",
+  "computation_sha256": "340d3d3459f72f21f0554ba9b87a009334d0614d35fcae2b1a93a0f0fab5e94b",
+  "session_sha256": "a712b50ab83e7ff770a71bb4ee5dae5e8ad3f5dd2ba12aab404e571c712a2237",
   "pyrite_version": "0.40.1",
   "backend": "cpu",
   "marimo_version": "0.26.1"

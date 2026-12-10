@@ -70,7 +70,7 @@ def _(mo):
 @app.cell
 def _(mo):
     from pyrite.beams import Beam, PointBunch, PointSpot
-    from pyrite.config import FixedSampling, Numerics, Physics
+    from pyrite.config import FixedSampling, KernelTuning, Numerics, Physics
     from pyrite.geometry import Slab
     from pyrite.transport import simulate_trajectories
     from pyrite.units import ureg
@@ -81,25 +81,25 @@ def _(mo):
 
     beam = Beam(kinetic_energy=30 * ureg.keV, transverse=PointSpot(), longitudinal=PointBunch())
     target = Slab(
-                "hopg",
-                thickness_nm * 10,
-                tilt_deg=0.0,
-                width=None,
-                height=None,
-                allow_normal_incidence=True,
+        "hopg",
+        thickness_nm * 10,
+        tilt_deg=0.0,
+        width=None,
+        height=None,
+        allow_normal_incidence=True,
     )
     physics = Physics(
-                inelastic_model="continuous",
-                straggling=False,
-                elastic_model="elsepa",
-                bremsstrahlung_model="eedl",
-                radiative_model="uncoupled",
-                atomic_electron_deflection="none",
+        inelastic_model="continuous",
+        straggling=False,
+        elastic_model="elsepa",
+        bremsstrahlung_model="eedl",
+        radiative_model="uncoupled",
+        atomic_electron_deflection="none",
     )
     numerics = Numerics(
-                sampling=FixedSampling(histories, histories),
-                seed=seed,
-                transport_core="per-electron",
+        sampling=FixedSampling(histories, histories),
+        seed=seed,
+        execution=KernelTuning(transport_core="per-electron"),
     )
 
     # cache the results of expensive simulate_trajectories calls
@@ -111,7 +111,7 @@ def _(mo):
             numerics=numerics,
             E_cut_keV=(5 * ureg.keV).magnitude,
             max_steps=20_000,
-    )
+        )
     return histories, thickness_nm, transport_result
 
 

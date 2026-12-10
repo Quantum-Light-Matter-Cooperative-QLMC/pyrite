@@ -52,7 +52,7 @@ def _(mo):
 def _(np):
     from pyrite import Scene, Sweep
     from pyrite.beams import Beam, PointBunch, PointSpot
-    from pyrite.config import CxrReflections, FixedSampling, Numerics, Physics
+    from pyrite.config import CxrReflections, FixedSampling, Numerics, Physics, RadiationNumerics
     from pyrite.detectors import Detector
     from pyrite.geometry import Slab
     from pyrite.units import ureg
@@ -70,7 +70,7 @@ def _(np):
     size = {"width": 5 * ureg.mm, "height": 5 * ureg.mm}
     numerics = Numerics(
         sampling=FixedSampling(cxr_histories=256, brem_histories=256),
-        cxr_reflections=CxrReflections(n_families=1),
+        radiation=RadiationNumerics(CxrReflections(n_families=1)),
     )
     return (
         Detector,
@@ -141,16 +141,16 @@ def _(
 
 @app.cell
 def _(band_eV, cases, mo, np, thicknesses, tilts):
-    from pathlib import Path
+    from tempfile import TemporaryDirectory
 
     from pyrite.execution import run_sweep
 
-    # Completed cases persist here, so a rerun resumes instead of recomputing.
-    _checkpoints = Path.home() / ".cache" / "pyrite-sweep"
-    _checkpoints.mkdir(parents=True, exist_ok=True)
-
+    # A fresh checkpoint directory: no stale cases from earlier runs leak in.
     store = {}
-    with mo.status.spinner(title="Running the tilt–thickness sweep"):
+    with (
+        TemporaryDirectory(prefix="pyrite-sweep-") as _checkpoints,
+        mo.status.spinner(title="Running the tilt–thickness sweep"),
+    ):
         assert run_sweep(cases, store, checkpoint_dir=_checkpoints, progress=False)
 
     # Cases follow axis order, so the first axis (tilt) gives the rows.

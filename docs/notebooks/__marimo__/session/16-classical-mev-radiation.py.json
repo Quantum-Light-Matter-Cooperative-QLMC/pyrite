@@ -7,7 +7,7 @@
   "cells": [
     {
       "id": "Hbol",
-      "code_hash": "09f4adc73a781753e2dff3c58f49cd24",
+      "code_hash": "45fda35e49ed14f98a5e6093ef799998",
       "outputs": [],
       "console": []
     },
@@ -26,7 +26,7 @@
     },
     {
       "id": "vblA",
-      "code_hash": "1f41d7b3603e27562b18fb62025ca1e0",
+      "code_hash": "043c36f88e89de6c7e6fc312b0566eba",
       "outputs": [
         {
           "type": "data",
@@ -35,14 +35,7 @@
           }
         }
       ],
-      "console": [
-        {
-          "type": "stream",
-          "name": "stderr",
-          "text": "/tmp/marimo_219859/__marimo__cell_vblA_.py:24: DeprecationWarning: Numerics(cxr_reflections=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(cxr_reflections=...)) instead\n  numerics = Numerics(\n/tmp/marimo_219859/__marimo__cell_vblA_.py:24: DeprecationWarning: Numerics(energy_model=...) is deprecated and will be removed in 0.43.0; use Numerics(transport=TransportNumerics(energy_model=...)) instead\n  numerics = Numerics(\n/tmp/marimo_219859/__marimo__cell_vblA_.py:24: DeprecationWarning: Numerics(energy_bins=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(energy_bins=...)) instead\n  numerics = Numerics(\n",
-          "mimetype": "text/plain"
-        }
-      ]
+      "console": []
     },
     {
       "id": "bkHC",
@@ -59,7 +52,7 @@
     },
     {
       "id": "lEQa",
-      "code_hash": "e104c8e18a5aee34a84b96a5ddbcd5ad",
+      "code_hash": "d09a08d09c23a437b98d0be92483c310",
       "outputs": [
         {
           "type": "data",
