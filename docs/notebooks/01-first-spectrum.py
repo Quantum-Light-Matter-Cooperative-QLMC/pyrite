@@ -155,9 +155,9 @@ def _(mo):
     # and how many for the brem spectrum. Note that these spectra reuse the same electron trajectories,
     # so the total number of transported electrons is simply MAX(cxr_histories, brem_histories)
     numerics = Numerics(
-        sampling=FixedSampling(cxr_histories=32_768, brem_histories=128),
+        sampling=FixedSampling(cxr_histories=2**16, brem_histories=128),
         cxr_reflections=CxrReflections(
-            n_families=2
+            n_families=4
         ),  # Here we only consider the first two basal-plane reflections
     )
 
@@ -184,7 +184,7 @@ def _(mo):
 def _(brem, characteristic, cxr, plt, result):
     import numpy as np
 
-    _figure, _axis = plt.subplots(figsize=(7, 3.8), layout="constrained")
+    _figure, _axis = plt.subplots(figsize=(6.5, 4.75), layout="constrained")
     _axis.plot(cxr.photon_energy_eV / 1_000, cxr.density, label="PXR + CBS", color="blue")
     _axis.plot(brem.photon_energy_eV / 1_000, brem.density, label="Bremsstrahlung", color="orange")
     _axis.plot(
@@ -194,13 +194,14 @@ def _(brem, characteristic, cxr, plt, result):
         color="green",
     )
     # 1 eV bins on the displayed energy window; never extrapolate.
-    energy_edges_eV = np.linspace(100.0, 3700.0, 3601)
+    energy_edges_eV = np.linspace(100.0, 3700.0, 14401)
     total = result.total_spectrum(energy_edges_eV, boundary="clip")
     _axis.stairs(
         total.represented_density,
         total.edges_eV / 1000,
         label="Total represented",
-        color="black",
+        color="purple",
+        linestyle="-.",
         linewidth=1.5,
     )
     _axis.set(
@@ -258,44 +259,63 @@ def _(mo):
 
 @app.cell
 def _(beam, energy_edges_eV, plt, result):
-    from pyrite.units import Q_
+    from scipy.constants import elementary_charge
 
-    mean_current = Q_(beam.bunch_charge_pc, "pC") * Q_(beam.rep_rate_hz, "Hz")
-    accepted_components = result.accepted_spectra(assume_uniform=True)
+    # Mean beam current in amperes.
+    _current_A = beam.bunch_charge_pc * 1e-12 * beam.rep_rate_hz
+
+    # Convert photons/(electron eV sr) to photons/(s keV).
+    _scale = _current_A / elementary_charge * result.accepted_solid_angle_sr() * 1000
+
+    _components = {
+        "PXR + CBS": result.cxr.incoherent,
+        "Bremsstrahlung": result.brem,
+        "Characteristic Radiation": result.characteristic,
+        "Channeling Radiation": result.channeling,
+        "Transition Radiation": result.transition,
+    }
+
+    _lower, _upper = 700, 1000
     _figure, _axis = plt.subplots(figsize=(7, 3.8), layout="constrained")
-    for _name, _component in accepted_components.items():
-        _rate = _component.rate(current=mean_current).to_energy("keV")
-        _energy = _rate.photon_energy.magnitude
-        _visible = (_energy >= 0.3) & (_energy <= 3.7)
-        _axis.plot(_energy[_visible], _rate.density.magnitude[_visible], label=_name)
-    _total_rate = (
-        result.accepted_total_spectrum(
-            energy_edges_eV / 1000,
-            boundary="clip",
-            represented=True,
-            assume_uniform=True,
-        )
-        .rate(current=mean_current)
-        .to_energy("eV")
+
+    for _name, _component in _components.items():
+        if _component is not None:
+            _energies = _component.photon_energy_eV
+            _visible = (_energies >= _lower) & (_energies <= _upper)
+            _axis.plot(
+                _component.photon_energy_eV[_visible] / 1000,
+                _component.density[_visible] * _scale,
+                label=_name,
+            )
+
+    _energies = energy_edges_eV
+    _visible = (_energies >= _lower) & (_energies <= _upper)
+    _total = result.total_spectrum(
+        energy_edges_eV[_visible],
+        boundary="clip",
     )
-    print(_total_rate.density)
+
     _axis.stairs(
-        _total_rate.density.magnitude / 1e12,
-        Q_(_total_rate.photon_energy_edges, 'eV').magnitude / 1000,
-        color="black",
+        _total.represented_density * _scale,
+        _total.edges_eV / 1000,
+        color="purple",
+        linestyle="-.",
+        linewidth=1.5,
         label="Total represented",
     )
+
     _axis.set(
         xlabel="Photon energy (keV)",
         ylabel=r"Photons / (s $\cdot$ keV)",
         title=r"30 keV electrons $\rightarrow$ 400 nm HOPG",
-        xlim=(0.3, 3.7),
+        xlim=(_lower/1000, _upper/1000),
         yscale="linear",
     )
+
     _axis.set_ylim(bottom=0)
     _axis.grid(alpha=0.25)
     _axis.legend()
-    _figure  # noqa: B018 - marimo renders the final expression
+    _figure  # noqa: B018
     return
 
 

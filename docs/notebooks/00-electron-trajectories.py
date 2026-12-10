@@ -2,7 +2,7 @@
 # requires-python = ">=3.13"
 # dependencies = [
 #     "endf-parserpy==0.17.0",
-#     "marimo>=0.23.3",
+#     "marimo>=0.23.11",
 #     "pyrite-mc==0.40.1",
 #     "matplotlib>=3.11",
 #     "numpy>=2",
@@ -110,7 +110,7 @@ def _(mo, tables_ready):
             E_cut_keV=(5 * ureg.keV).magnitude,
             max_steps=20_000,
         )
-    return histories, seed, thickness_nm, transport_result
+    return histories, thickness_nm, transport_result
 
 
 @app.cell(hide_code=True)
@@ -136,7 +136,7 @@ def _(mo):
 
 
 @app.cell(hide_code=True)
-def _(histories, np, transport_result):
+def _(np, transport_result):
     rows = transport_result.segments
     midpoint = np.asarray(rows["r_mid"])
     direction = np.asarray(rows["v_hat"])
@@ -145,9 +145,40 @@ def _(histories, np, transport_result):
     energy_start_keV = np.asarray(rows["E_start_keV"])
     energy_end_keV = np.asarray(rows["E_end_keV"])
     event_codes = np.asarray(rows["event_kind"])
+    return (
+        direction,
+        electron_ids,
+        energy_end_keV,
+        energy_start_keV,
+        event_codes,
+        length,
+        midpoint,
+        rows,
+    )
 
-    # Midpoint rows may arrive in step-major order: do not assume the last
-    # array entry belonging to an electron is its final transport segment.
+
+@app.cell(hide_code=True)
+def _(mo):
+    mo.md(r"""
+    ## Array sorting
+
+    Midpoint rows may arrive ordered preferentially by substep-ID rather than by electron ID's. This means the last entry in an array doesn't necessarily correspond to the end of that electron's transport, and thus we must first sort the electrons into electron-major, substep-minor order.
+    """)
+    return
+
+
+@app.cell
+def _(
+    direction,
+    electron_ids,
+    energy_end_keV,
+    energy_start_keV,
+    histories,
+    length,
+    midpoint,
+    np,
+    rows,
+):
     order = np.lexsort((rows["substep_id"], rows["flight_id"], electron_ids))
     is_terminal = np.r_[np.diff(electron_ids[order]) != 0, True]
     last_rows = order[is_terminal]
@@ -157,20 +188,7 @@ def _(histories, np, transport_result):
     ends_nm = (midpoint + length[:, None] * direction / 2) / 10.0
     representative_keV = 0.5 * (energy_start_keV + energy_end_keV)
     displayed_rows = electron_ids < 32
-
-    # Midpoint is a continuous-energy scoring point, not the position of an
-    # elastic event: event_kind identifies the event at the far endpoint.
-    return (
-        displayed_rows,
-        electron_ids,
-        ends_nm,
-        energy_end_keV,
-        energy_start_keV,
-        event_codes,
-        last_rows,
-        representative_keV,
-        starts_nm,
-    )
+    return displayed_rows, ends_nm, last_rows, representative_keV, starts_nm
 
 
 @app.cell
@@ -191,7 +209,7 @@ def _(
     lines = np.stack(
         (starts_nm[displayed_rows][:, [0, 2]], ends_nm[displayed_rows][:, [0, 2]]), axis=1
     )
-    fig_tracks, ax_tracks = plt.subplots(figsize=(7.5, 5), layout="constrained")
+    fig_tracks, ax_tracks = plt.subplots(figsize=(6.5, 4.75), layout="constrained")
     ax_tracks.axhspan(0, thickness_nm, color="0.4", alpha=0.35, zorder=0)
     tracks = LineCollection(lines, cmap="turbo", linewidths=1.3)
     tracks.set_array(representative_keV[displayed_rows])
@@ -307,56 +325,58 @@ def _(
 
 
 @app.cell
-def _(
-    depth_edges_nm,
-    depth_loss_per_electron_nm,
-    escaped_bottom_keV,
-    escaped_top_keV,
-    fates,
-    histories,
-    np,
-    plt,
-    seed,
-):
-    fig_summary, axes = plt.subplots(3, 1, figsize=(4, 11), layout="constrained")
+def _(depth_edges_nm, depth_loss_per_electron_nm, plt):
+    fig_loss, axis_loss = plt.subplots(1, 1, figsize=(6.5,4.75), layout="constrained")
     centers = 0.5 * (depth_edges_nm[1:] + depth_edges_nm[:-1])
-    axes[0].step(centers, depth_loss_per_electron_nm, where="mid")
-    axes[0].set(
+    axis_loss.step(centers, depth_loss_per_electron_nm, where="mid")
+    axis_loss.set(
         xlabel="Depth (nm)",
         ylabel="Continuous energy loss (keV / electron / nm)",
-        title="Loss along flights",
+        title="Energy Loss Along Flights",
     )
-    axes[0].grid(alpha=0.2)
+    axis_loss.grid(alpha=0.2)
+    fig_loss # noqa: B018 - disp
+    return
 
+
+@app.cell
+def _(escaped_bottom_keV, escaped_top_keV, np, plt):
+
+    fig_escape_energies, axis_escape_energies = plt.subplots(1, 1, figsize=(6.5,4.75), layout="constrained")
     bins = np.linspace(0, 30, 61)
-    axes[1].hist(
+    axis_escape_energies.hist(
         [escaped_top_keV, escaped_bottom_keV],
         bins=bins,
         label=["Backscatter", "Transmission"],
         stacked=True,
     )
-    axes[1].set(
+    axis_escape_energies.set(
         xlabel="Exit kinetic energy (keV)",
         ylabel="Sampled electrons",
-        title="Escaping primaries",
+        title="Escaped Electron Kinetic Energies",
         yscale="log",
     )
-    axes[1].legend(fontsize=8)
-    axes[1].grid(alpha=0.2)
+    axis_escape_energies.legend(fontsize=8)
+    axis_escape_energies.grid(alpha=0.2)
+    fig_escape_energies  # noqa: B018 - display the figure in marimo
+    return
 
+
+@app.cell
+def _(fates, histories, plt):
+    fig_outcomes, axis_outcomes = plt.subplots(1, 1, figsize=(6.5,4.75), layout="constrained")
     labels = list(fates)
     percentages = [100.0 * count / histories for count in fates.values()]
-    axes[2].bar(range(len(labels)), percentages)
-    axes[2].set(
+    axis_outcomes.bar(range(len(labels)), percentages)
+    axis_outcomes.set(
         xticks=range(len(labels)),
         xticklabels=labels,
         ylabel="Incident histories (%)",
         ylim=(0, 105),
-        title="Terminal outcomes",
+        title="Terminal Outcomes",
     )
-    axes[2].tick_params(axis="x", labelrotation=35)
-    fig_summary.suptitle(f"30 keV HOPG · N={histories} histories · seed={seed}")
-    fig_summary  # noqa: B018 - display the figure in marimo
+    axis_outcomes.tick_params(axis="x", labelrotation=35)
+    fig_outcomes  # noqa: B018 - display the figure in marimo
     return
 
 

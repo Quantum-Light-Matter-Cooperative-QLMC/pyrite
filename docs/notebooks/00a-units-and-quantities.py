@@ -23,8 +23,7 @@ def _():
 
     from pyrite.units import Q_, ureg
 
-    # This notebook teaches configuration and post-processing only: no
-    # electron transport, backend selection, or reference-table download.
+
     return Q_, mo, np, plt, ureg
 
 
@@ -141,7 +140,7 @@ def _(mo):
     | Quantity-aware spelling      | Existing numeric field           | Canonical numeric unit |
     | ---------------------------- | -------------------------------- | ---------------------- |
     | `Beam.kinetic_energy`        | `Beam.energy_keV`                | keV                    |
-    | `Slab.thickness`             | `Slab.thickness_ang`             | Å                      |
+    | `Slab.thickness`             | `Slab.thickness_ang`             | $\mathrm{\AA}$         |
     | `Slab.tilt`                  | `Slab.tilt_deg`                  | degree                 |
     | `Slab.width`                 | `Slab.footprint.width_mm`        | mm                     |
     | `Detector.observation_angle` | `Detector.observation_angle_deg` | degree                 |
