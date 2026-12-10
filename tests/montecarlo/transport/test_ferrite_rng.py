@@ -125,3 +125,39 @@ def test_native_rng_rejects_invalid_shapes_and_capacity(native_rng):
         native_rng.stream_keys(3, 2, 2**64 - 1)
     with pytest.raises(ValueError, match="too large"):
         native_rng.keyed_uniforms(roots[:0], 2**61)
+
+
+def _ordered_ulps(a, b):
+    """ULP distance between float64 arrays, ordered so that -0.0 == +0.0."""
+    keys = [
+        np.where(x.view(np.int64) < 0, np.int64(-(2**63)) - x.view(np.int64), x.view(np.int64))
+        for x in (a, b)
+    ]
+    return np.abs(keys[0] - keys[1])
+
+
+@pytest.mark.parametrize(("root", "start"), [(7, 0), (2**64 - 1, 2**40), (20261126, 123)])
+def test_counter_normals_stay_within_the_scipy_budget(native_rng, root, start):
+    # Qualification only: kinematics.counter_normals keeps SciPy in production.
+    from scipy.special import ndtri
+
+    uniforms = kinematics.counter_uniforms(root, 50_000, 4, start=start)
+    expected = ndtri(uniforms)
+    normals = native_rng.counter_normals(root, 50_000, 4, start)
+    assert normals.shape == expected.shape and normals.dtype == np.float64
+
+    # Budget: 8 ULP per draw (5 seen on macOS arm64, where SciPy contracts FMAs).
+    gaps = _ordered_ulps(normals, expected)
+    assert gaps.max() <= 8
+    # No one-signed lean: differing draws split about evenly above and below.
+    differ = normals != expected
+    if differ.any():
+        assert abs(np.mean(np.sign(normals[differ] - expected[differ]))) < 0.05
+
+    # A block addresses the same draws as the matching slice of a larger run.
+    block = native_rng.counter_normals(root, 17, 4, start + 1000)
+    np.testing.assert_array_equal(block, normals[1000:1017])
+    assert native_rng.counter_normals(root, 0, 4, start).shape == (0, 4)
+    assert native_rng.counter_normals(root, 3, 0, start).shape == (3, 0)
+    with pytest.raises(ValueError, match="too large"):
+        native_rng.counter_normals(root, 2**61, 2**61, start)
