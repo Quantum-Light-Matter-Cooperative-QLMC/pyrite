@@ -3,10 +3,10 @@
   "source": "09-importing-electron-beams.py",
   "footer": "Next: [Transition and coherent transition radiation](10-transition-radiation.ipynb).\nSee the [GDF beam reference](../../reference/gdf-beams.md) for snapshot selection, coordinates and restrictions,\nand the [beam API](../../reference/python-api/beams.md) for input contracts.\nThe reusable [synthetic fixture and license](../../examples/data/synthetic_beam.md) describe the input.\n[Phase-space injection evidence](../../validation/beam-transport/beam-phase-space-injection.md) covers the sampling contract.",
   "fingerprint": "python-ast-static-prose-v1",
-  "source_sha256": "28328c4c9af63baa37a0398106e7e8c64e58d7768a7272dee5be0b16a378de12",
-  "computation_sha256": "2fc7439a2c391dc77b54a9f3d13a015790625754db9300489d5bbc3d68a5eded",
-  "session_sha256": "d7475a4b9c32422b9e67a547da5012e0f4d425fb5c438349adb60c41d02ad388",
-  "pyrite_version": "0.40.0",
+  "source_sha256": "85df599c379ef11fe9875301ad55d1e0ff9aff7a0a55b81e2cb35bc38a7721ba",
+  "computation_sha256": "e9f4cce2ab024675df207d5589e5d5550f261d0582687340d12c0e2f21a813c2",
+  "session_sha256": "08d0bd5c9bcbf90ee5ca0093edd8874e3ce343c42fe82ab2739024c04faf1f2a",
+  "pyrite_version": "0.40.1",
   "backend": "cpu",
-  "marimo_version": "0.26.0"
+  "marimo_version": "0.26.1"
 }

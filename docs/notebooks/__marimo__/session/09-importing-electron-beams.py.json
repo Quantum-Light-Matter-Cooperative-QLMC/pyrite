@@ -1,21 +1,14 @@
 {
   "version": "1",
   "metadata": {
-    "marimo_version": "0.26.0",
-    "script_metadata_hash": "bd74407612182df0961fb14cceed4bbb"
+    "marimo_version": "0.26.1",
+    "script_metadata_hash": "dd71ab31e145f44489b2a8cd05cc5172"
   },
   "cells": [
     {
       "id": "Hbol",
       "code_hash": "09f4adc73a781753e2dff3c58f49cd24",
-      "outputs": [
-        {
-          "type": "data",
-          "data": {
-            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-ui-element object-id='Hbol-0' random-id='cdbd9a53-8ee4-3b10-b076-cbafd291fa83'><marimo-anywidget data-initial-value='{&quot;model_id&quot;:&quot;02209afb10934d34ae25945c434f1b73&quot;}' data-label='null' data-model-id='&quot;02209afb10934d34ae25945c434f1b73&quot;'></marimo-anywidget></marimo-ui-element></div>"
-          }
-        }
-      ],
+      "outputs": [],
       "console": []
     },
     {
@@ -72,7 +65,7 @@
         {
           "type": "stream",
           "name": "stderr",
-          "text": "/home/alex/dev/pyrite/src/pyrite/montecarlo/runner/case_driver.py:985: CxrGridTruncationWarning: hopg 100nm pol=30 az=0 footprint=1x1mm at 32.0277 keV: grid-ceiling tail bound: the line axis reaches the line-axis ceiling 3800 eV; line tails above it hold at most 0.000267 of the line yield (an upper bound, not a measured loss), above the 0.0001 budget. The automatic ceiling loses the same tails; this is a grid diagnostic, not a sampling failure.\n  None if truncation_audit is None else check_cxr_truncation(case, truncation_audit)\n/home/alex/dev/pyrite/src/pyrite/montecarlo/runner/case_driver.py:985: CxrGridTruncationWarning: hopg 100nm pol=30 az=0 footprint=1x1mm at 29.9449 keV: grid-ceiling tail bound: the line axis reaches the line-axis ceiling 3700 eV; line tails above it hold at most 0.000279 of the line yield (an upper bound, not a measured loss), above the 0.0001 budget. The automatic ceiling loses the same tails; this is a grid diagnostic, not a sampling failure.\n  None if truncation_audit is None else check_cxr_truncation(case, truncation_audit)\n",
+          "text": "/tmp/marimo_215694/__marimo__cell_lEQa_.py:32: DeprecationWarning: Numerics(cxr_reflections=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(cxr_reflections=...)) instead\n  numerics = Numerics(\n/home/alex/dev/pyrite/src/pyrite/montecarlo/runner/case_driver.py:991: CxrGridTruncationWarning: hopg 100nm pol=30 az=0 footprint=1x1mm at 32.0277 keV: grid-ceiling tail bound: the line axis reaches the line-axis ceiling 3800 eV; line tails above it hold at most 0.000267 of the line yield (an upper bound, not a measured loss), above the 0.0001 budget. The automatic ceiling loses the same tails; this is a grid diagnostic, not a sampling failure.\n  None if truncation_audit is None else check_cxr_truncation(case, truncation_audit)\n/home/alex/dev/pyrite/src/pyrite/montecarlo/runner/case_driver.py:991: CxrGridTruncationWarning: hopg 100nm pol=30 az=0 footprint=1x1mm at 29.9449 keV: grid-ceiling tail bound: the line axis reaches the line-axis ceiling 3700 eV; line tails above it hold at most 0.000279 of the line yield (an upper bound, not a measured loss), above the 0.0001 budget. The automatic ceiling loses the same tails; this is a grid diagnostic, not a sampling failure.\n  None if truncation_audit is None else check_cxr_truncation(case, truncation_audit)\n",
           "mimetype": "text/plain"
         }
       ]

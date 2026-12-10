@@ -3,9 +3,9 @@
   "source": "00a-units-and-quantities.py",
   "footer": "Next: [Your first X-ray spectrum](01-first-spectrum.ipynb),\n[Understanding simulation results](02-understanding-results.ipynb), and the\n[unit API reference](../../reference/python-api/units.md).",
   "fingerprint": "python-ast-static-prose-v1",
-  "source_sha256": "091f5b35d398ac8b0e55a3d44bb7a91efc2a55f12250c859c6dd2536e1d80eea",
-  "computation_sha256": "2a2abeff12c8f6e2dcf6b40b57d9814192a8e82b2051dca7d96ac2fabf04cd58",
-  "session_sha256": "a90ab8236edf18a9e6572102b450e891ec72836f022a0e318ef53d8decc14260",
+  "source_sha256": "2d1db4736a2d2ae1321b2723254ad3488dd5ac3b777f4be5c0e5dd9a568db812",
+  "computation_sha256": "92d11c00df3560f0d04b85beb4d7e531f12563bdcd6925968edb529978fec412",
+  "session_sha256": "90ec3499964fd2c363b7447a78b85afad6a8a3ff3c618b1433ebdfb5e01f05b2",
   "pyrite_version": "0.40.1",
   "backend": "cpu",
   "marimo_version": "0.26.1"

@@ -1,21 +1,14 @@
 {
   "version": "1",
   "metadata": {
-    "marimo_version": "0.26.0",
-    "script_metadata_hash": "bd74407612182df0961fb14cceed4bbb"
+    "marimo_version": "0.26.1",
+    "script_metadata_hash": "dd71ab31e145f44489b2a8cd05cc5172"
   },
   "cells": [
     {
       "id": "Hbol",
       "code_hash": "47fbab8fd715a418d76b76818816b0ae",
-      "outputs": [
-        {
-          "type": "data",
-          "data": {
-            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-ui-element object-id='Hbol-0' random-id='b8f1cb64-7f67-71e0-8cc3-14e1d7528c6c'><marimo-anywidget data-initial-value='{&quot;model_id&quot;:&quot;466a40a0c2904ebea1c066cadda215be&quot;}' data-label='null' data-model-id='&quot;466a40a0c2904ebea1c066cadda215be&quot;'></marimo-anywidget></marimo-ui-element></div>"
-          }
-        }
-      ],
+      "outputs": [],
       "console": []
     },
     {
@@ -68,7 +61,14 @@
           }
         }
       ],
-      "console": []
+      "console": [
+        {
+          "type": "stream",
+          "name": "stderr",
+          "text": "/tmp/marimo_217277/__marimo__cell_lEQa_.py:26: DeprecationWarning: Numerics(cxr_reflections=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(cxr_reflections=...)) instead\n  numerics = Numerics(\n",
+          "mimetype": "text/plain"
+        }
+      ]
     },
     {
       "id": "PKri",
@@ -116,7 +116,7 @@
         {
           "type": "data",
           "data": {
-            "text/html": "<marimo-ui-element object-id='BYtC-0' random-id='70ec748f-5b27-288c-0bc5-6ae5dc7bdb2f'><marimo-slider data-initial-value='1400' data-label='&quot;&#92;u003cspan class=&#92;&quot;markdown prose dark:prose-invert contents&#92;&quot;&#92;u003e&#92;u003cspan class=&#92;&quot;paragraph&#92;&quot;&#92;u003eLine-band lower edge (eV)&#92;u003c/span&#92;u003e&#92;u003c/span&#92;u003e&quot;' data-start='1000' data-stop='3000' data-step='25' data-steps='&#91;&#93;' data-debounce='false' data-disabled='false' data-orientation='&quot;horizontal&quot;' data-show-value='false' data-include-input='false' data-full-width='false'></marimo-slider></marimo-ui-element>"
+            "text/html": "<marimo-ui-element object-id='BYtC-0' random-id='b0963925-0ac2-9f93-b4ed-d5e708fe0def'><marimo-slider data-initial-value='1400' data-label='&quot;&#92;u003cspan class=&#92;&quot;markdown prose dark:prose-invert contents&#92;&quot;&#92;u003e&#92;u003cspan class=&#92;&quot;paragraph&#92;&quot;&#92;u003eLine-band lower edge (eV)&#92;u003c/span&#92;u003e&#92;u003c/span&#92;u003e&quot;' data-start='1000' data-stop='3000' data-step='25' data-steps='&#91;&#93;' data-debounce='false' data-disabled='false' data-orientation='&quot;horizontal&quot;' data-show-value='false' data-include-input='false' data-full-width='false'></marimo-slider></marimo-ui-element>"
           }
         }
       ],

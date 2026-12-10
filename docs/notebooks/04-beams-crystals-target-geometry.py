@@ -2,7 +2,7 @@
 # requires-python = ">=3.13"
 # dependencies = [
 #     "endf-parserpy==0.17.0",
-#     "marimo>=0.23.3",
+#     "marimo>=0.26.1",
 #     "pyrite-mc==0.40.1",
 #     "matplotlib>=3.11",
 #     "numpy>=2",

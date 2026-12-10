@@ -1,21 +1,14 @@
 {
   "version": "1",
   "metadata": {
-    "marimo_version": "0.26.0",
-    "script_metadata_hash": "bd74407612182df0961fb14cceed4bbb"
+    "marimo_version": "0.26.1",
+    "script_metadata_hash": "dd71ab31e145f44489b2a8cd05cc5172"
   },
   "cells": [
     {
       "id": "Hbol",
       "code_hash": "9a30a485b08a4c3a3607fd35db58ef77",
-      "outputs": [
-        {
-          "type": "data",
-          "data": {
-            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-ui-element object-id='Hbol-0' random-id='0ae8b951-960a-81c6-2e61-93d4d5c7b9ac'><marimo-anywidget data-initial-value='{&quot;model_id&quot;:&quot;7ecf16537bc5416e88ed89171dbe6752&quot;}' data-label='null' data-model-id='&quot;7ecf16537bc5416e88ed89171dbe6752&quot;'></marimo-anywidget></marimo-ui-element></div>"
-          }
-        }
-      ],
+      "outputs": [],
       "console": []
     },
     {
@@ -77,11 +70,18 @@
         {
           "type": "data",
           "data": {
-            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-progress data-title='&quot;Scoring coherent CXR (1 eV grid)&quot;' data-subtitle='&quot;train / finite spot: 30.5 s&quot;' data-total='4' data-progress='4' data-rate='0.04371606160007554' data-eta='0.0'></marimo-progress></div>"
+            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-progress data-title='&quot;Scoring coherent CXR (1 eV grid)&quot;' data-subtitle='&quot;train / finite spot: 26.9 s&quot;' data-total='4' data-progress='4' data-rate='0.05039426705954565' data-eta='0.0'></marimo-progress></div>"
           }
         }
       ],
-      "console": []
+      "console": [
+        {
+          "type": "stream",
+          "name": "stderr",
+          "text": "/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(cxr_reflections=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(cxr_reflections=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(energy_bins=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(energy_bins=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(temporal_profile=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(temporal_profile=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(cxr_reflections=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(cxr_reflections=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(energy_bins=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(energy_bins=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(temporal_profile=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(temporal_profile=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(cxr_reflections=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(cxr_reflections=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(energy_bins=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(energy_bins=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(temporal_profile=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(temporal_profile=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(cxr_reflections=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(cxr_reflections=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(energy_bins=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(energy_bins=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(temporal_profile=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(temporal_profile=...)) instead\n  return Numerics(\n",
+          "mimetype": "text/plain"
+        }
+      ]
     },
     {
       "id": "Xref",
@@ -90,7 +90,7 @@
         {
           "type": "data",
           "data": {
-            "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\"><strong>Measured local wall times</strong> (including any first-run compilation): train / point: 26.8 s, train / low charge: 27.4 s, Gaussian / point: 6.8 s, train / finite spot: 30.5 s</span></span>"
+            "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><span class=\"paragraph\"><strong>Measured local wall times</strong> (including any first-run compilation): train / point: 24.8 s, train / low charge: 24.8 s, Gaussian / point: 2.9 s, train / finite spot: 26.9 s</span></span>"
           }
         }
       ],
@@ -175,11 +175,18 @@
         {
           "type": "data",
           "data": {
-            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-progress data-title='&quot;Scoring coherent CXR (refined grid)&quot;' data-subtitle='&quot;train / finite spot: 28.3 s&quot;' data-total='4' data-progress='4' data-rate='0.041387300537062695' data-eta='0.0'></marimo-progress></div>"
+            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-progress data-title='&quot;Scoring coherent CXR (refined grid)&quot;' data-subtitle='&quot;train / finite spot: 27.8 s&quot;' data-total='4' data-progress='4' data-rate='0.044527941790295025' data-eta='0.0'></marimo-progress></div>"
           }
         }
       ],
-      "console": []
+      "console": [
+        {
+          "type": "stream",
+          "name": "stderr",
+          "text": "/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(cxr_reflections=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(cxr_reflections=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(energy_bins=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(energy_bins=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(temporal_profile=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(temporal_profile=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(cxr_reflections=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(cxr_reflections=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(energy_bins=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(energy_bins=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(temporal_profile=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(temporal_profile=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(cxr_reflections=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(cxr_reflections=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(energy_bins=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(energy_bins=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(temporal_profile=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(temporal_profile=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(cxr_reflections=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(cxr_reflections=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(energy_bins=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(energy_bins=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(temporal_profile=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(temporal_profile=...)) instead\n  return Numerics(\n",
+          "mimetype": "text/plain"
+        }
+      ]
     },
     {
       "id": "nWHF",
@@ -231,7 +238,14 @@
           }
         }
       ],
-      "console": []
+      "console": [
+        {
+          "type": "stream",
+          "name": "stderr",
+          "text": "/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(cxr_reflections=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(cxr_reflections=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(energy_bins=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(energy_bins=...)) instead\n  return Numerics(\n/tmp/marimo_220179/__marimo__cell_vblA_.py:18: DeprecationWarning: Numerics(temporal_profile=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(temporal_profile=...)) instead\n  return Numerics(\n",
+          "mimetype": "text/plain"
+        }
+      ]
     },
     {
       "id": "qnkX",

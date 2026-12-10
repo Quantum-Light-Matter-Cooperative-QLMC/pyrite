@@ -3,10 +3,10 @@
   "source": "12-transverse-quantum-states.py",
   "footer": "Next: [Planar channeling and radiation](13-planar-channeling-radiation.ipynb).\nThe [quantum API](../../reference/python-api/quantum.md) separates runtime states\nfrom portable specifications and experimental solvers.\nSee [quantum source contracts](../../reference/quantum-api.md) for dimensions,\nnormalization and production admission, and the\n[quantum ensemble evidence](../../validation/channeling/cr-quantum-ensemble-metrics.md)\nfor mixture and overlap checks.",
   "fingerprint": "python-ast-static-prose-v1",
-  "source_sha256": "a6e1fb0064d2f21498938107bdc3309d242f62b0eb11f7847d16a3d1d5ef6258",
-  "computation_sha256": "e6804179a4023f7c1ce68cfb89afaedde126e4ae196733c9b5796842ef9e5887",
-  "session_sha256": "7154d742ff80ae8fdd49b0357260a7f2a98d4fdba6e93758531e04c3e1122b85",
-  "pyrite_version": "0.40.0",
+  "source_sha256": "3e0c92e7578a43b122610edfdd0bca528a24a3fd263011f5c805e06aa066961c",
+  "computation_sha256": "83d9294f7b6195a98be13814279bc1b440e300dc7abd585146f57e588d0a6d38",
+  "session_sha256": "5bb5b89fe9f297f01d7e93d987c759d88fa0c53cf4493633cb149b920cf48948",
+  "pyrite_version": "0.40.1",
   "backend": "cpu",
-  "marimo_version": "0.26.0"
+  "marimo_version": "0.26.1"
 }

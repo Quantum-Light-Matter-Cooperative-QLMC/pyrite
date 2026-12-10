@@ -3,10 +3,10 @@
   "source": "07-sampling-convergence-performance.py",
   "footer": "Next: [Parameter sweeps](08-parameter-sweeps.ipynb).\nSee [precision and tolerances](../../computation/precision-and-tolerances.md)\nfor stopping controls and the [configuration API](../../reference/python-api/config.md)\nfor their Python interfaces. [Statistical methods](../../computation/statistical-methods.md)\nexplain uncertainty; [adaptive-stopping evidence](../../validation/beam-transport/adaptive-sample-size-stopping.md)\nrecords the estimator's assumptions and checks.",
   "fingerprint": "python-ast-static-prose-v1",
-  "source_sha256": "582799060b834bbd1c5d4f5cf17d764b5aacbfba2f184b38fc054a99d769168f",
-  "computation_sha256": "cd2f3b33f0ebcca68f9a98145d24d60af3ed3916a5696db13a6de4099825f724",
-  "session_sha256": "f7f44873e8516b4d5bfb662329165eedeee531e3fe6d0e7971be0086108e0111",
-  "pyrite_version": "0.40.0",
+  "source_sha256": "c09467dc5d7d390660e74e54e82e2f112834fe59e99417f9e65fa03f0ea42001",
+  "computation_sha256": "55a19b325d5338de54163b14dd8231d358895c9f84b6f37e7ce2e1eb36ddc533",
+  "session_sha256": "97cd719a9da6db4370c083fa6ec3f41305a7261afa81e7957cf5ac8b2627c851",
+  "pyrite_version": "0.40.1",
   "backend": "cpu",
-  "marimo_version": "0.26.0"
+  "marimo_version": "0.26.1"
 }

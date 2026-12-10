@@ -3,10 +3,10 @@
   "source": "03-pxr-line-energies.py",
   "footer": "Next: [Beams, crystals and target geometry](../designing/04-beams-crystals-target-geometry.ipynb).\nSee [photon-energy comparisons](../../reference/python-api/radiation.md#photon-energy-comparisons)\nfor API units and broadcasting, and [crystal tilt conventions](../../physics/geometry/tilt-convention.md)\nfor the orientation geometry. The [PXR amplitude evidence](../../validation/radiation-physics/pxr-amplitude.md)\ndescribes the separate source model; line-centre prediction alone does not determine yield.",
   "fingerprint": "python-ast-static-prose-v1",
-  "source_sha256": "6fd16cb8a6c15330e4a98896a50641f82d514da8cffa796aa75426abbc41468e",
-  "computation_sha256": "1a9d74c236efe9de37b577ab8b600e64d058986482e83c99ff176dd1c99c663e",
-  "session_sha256": "53db1c185de2449540110b71ca67e913cb284a3b8ff9e4c08cff0c4ca04a96da",
-  "pyrite_version": "0.40.0",
+  "source_sha256": "7f430941d741f0adf2e22db53801be61e1570986ace813fb51b34f9c5ff3e444",
+  "computation_sha256": "0c28816f870c358e6b665e054539edfc95936be02693aa15791b8579dc82fded",
+  "session_sha256": "e43a3dfbee170db1be98c46409864120599f32d9711e5b3d7e75c4a00052ebd9",
+  "pyrite_version": "0.40.1",
   "backend": "cpu",
-  "marimo_version": "0.26.0"
+  "marimo_version": "0.26.1"
 }

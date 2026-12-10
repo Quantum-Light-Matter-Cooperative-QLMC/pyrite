@@ -3,10 +3,10 @@
   "source": "15-pxr-signal-background.py",
   "footer": "- [From X-rays to detector counts](06-detector-counts.ipynb)\n- [Acquire detector counts](../../guides/detector-observations.md)\n- [Detector response physics](../../physics/detectors/detector-response.md)\n- [Detector forward-model validation](../../validation/ledger-detector-forward-models.md)",
   "fingerprint": "python-ast-static-prose-v1",
-  "source_sha256": "2011c1d76aec09430b273c3c0dcba228c5efc6bd0f5d8bcddebec4f77c176e83",
-  "computation_sha256": "df4cc7cf42f0d44bccba49992ffb7dcfd3f966871a2796cd89f52cd8d6a4f459",
-  "session_sha256": "febe7b66b78f0419c05f553860e44f7da4f66d411ed039ee8d5b914b5cd1c65a",
-  "pyrite_version": "0.40.0",
+  "source_sha256": "06c10d5d69e015c1d68228392664d1495f8becf3b1cac6001983681e24f02faa",
+  "computation_sha256": "8d76f9aa2274895ca3ac10240a52de6db5e9bac7ac7dca3160fcb5e9e11e0595",
+  "session_sha256": "febf5a6045b633ff8bb3e4b9aabc0f586cf834636c96fc2e11c4cf596b52fdec",
+  "pyrite_version": "0.40.1",
   "backend": "cpu",
-  "marimo_version": "0.26.0"
+  "marimo_version": "0.26.1"
 }

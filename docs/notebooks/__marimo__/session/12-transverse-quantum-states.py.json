@@ -1,21 +1,14 @@
 {
   "version": "1",
   "metadata": {
-    "marimo_version": "0.26.0",
-    "script_metadata_hash": "bd74407612182df0961fb14cceed4bbb"
+    "marimo_version": "0.26.1",
+    "script_metadata_hash": "dd71ab31e145f44489b2a8cd05cc5172"
   },
   "cells": [
     {
       "id": "Hbol",
       "code_hash": "5006c1851ea94eeca0fa0406710c8e21",
-      "outputs": [
-        {
-          "type": "data",
-          "data": {
-            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-ui-element object-id='Hbol-0' random-id='538288cf-d178-9f9d-ea3b-f4ade4686296'><marimo-anywidget data-initial-value='{&quot;model_id&quot;:&quot;7d22f238ff2d42ea909a3375ce3d0499&quot;}' data-label='null' data-model-id='&quot;7d22f238ff2d42ea909a3375ce3d0499&quot;'></marimo-anywidget></marimo-ui-element></div>"
-          }
-        }
-      ],
+      "outputs": [],
       "console": []
     },
     {

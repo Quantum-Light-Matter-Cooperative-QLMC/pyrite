@@ -1,21 +1,14 @@
 {
   "version": "1",
   "metadata": {
-    "marimo_version": "0.26.0",
-    "script_metadata_hash": "bd74407612182df0961fb14cceed4bbb"
+    "marimo_version": "0.26.1",
+    "script_metadata_hash": "dd71ab31e145f44489b2a8cd05cc5172"
   },
   "cells": [
     {
       "id": "Hbol",
       "code_hash": "09f4adc73a781753e2dff3c58f49cd24",
-      "outputs": [
-        {
-          "type": "data",
-          "data": {
-            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-ui-element object-id='Hbol-0' random-id='bb033da4-f3f2-9778-c535-8460499376e5'><marimo-anywidget data-initial-value='{&quot;model_id&quot;:&quot;46084fcaba6f403e8c87ab6ec6bc6399&quot;}' data-label='null' data-model-id='&quot;46084fcaba6f403e8c87ab6ec6bc6399&quot;'></marimo-anywidget></marimo-ui-element></div>"
-          }
-        }
-      ],
+      "outputs": [],
       "console": []
     },
     {
@@ -42,7 +35,14 @@
           }
         }
       ],
-      "console": []
+      "console": [
+        {
+          "type": "stream",
+          "name": "stderr",
+          "text": "/tmp/marimo_219859/__marimo__cell_vblA_.py:24: DeprecationWarning: Numerics(cxr_reflections=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(cxr_reflections=...)) instead\n  numerics = Numerics(\n/tmp/marimo_219859/__marimo__cell_vblA_.py:24: DeprecationWarning: Numerics(energy_model=...) is deprecated and will be removed in 0.43.0; use Numerics(transport=TransportNumerics(energy_model=...)) instead\n  numerics = Numerics(\n/tmp/marimo_219859/__marimo__cell_vblA_.py:24: DeprecationWarning: Numerics(energy_bins=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(energy_bins=...)) instead\n  numerics = Numerics(\n",
+          "mimetype": "text/plain"
+        }
+      ]
     },
     {
       "id": "bkHC",

@@ -1,21 +1,14 @@
 {
   "version": "1",
   "metadata": {
-    "marimo_version": "0.26.0",
-    "script_metadata_hash": "79b257113837dcd94bcc55aa45f95251"
+    "marimo_version": "0.26.1",
+    "script_metadata_hash": "2dc5adaa50d237c38d1719d1a865e1b6"
   },
   "cells": [
     {
       "id": "Hbol",
       "code_hash": "662389739600b15b99a589314e2b36cf",
-      "outputs": [
-        {
-          "type": "data",
-          "data": {
-            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-ui-element object-id='Hbol-0' random-id='c3b86fba-0975-6cd3-ca9a-56bdddd29c76'><marimo-anywidget data-initial-value='{&quot;model_id&quot;:&quot;b2796804bdfb40b79d77a751fd91d4b2&quot;}' data-label='null' data-model-id='&quot;b2796804bdfb40b79d77a751fd91d4b2&quot;'></marimo-anywidget></marimo-ui-element></div>"
-          }
-        }
-      ],
+      "outputs": [],
       "console": []
     },
     {
@@ -42,7 +35,14 @@
           }
         }
       ],
-      "console": []
+      "console": [
+        {
+          "type": "stream",
+          "name": "stderr",
+          "text": "/tmp/marimo_215953/__marimo__cell_vblA_.py:17: DeprecationWarning: Numerics(transport_core=...) is deprecated and will be removed in 0.43.0; use Numerics(execution=KernelTuning(transport_core=...)) instead\n  search_numerics = Numerics(\n/tmp/marimo_215953/__marimo__cell_vblA_.py:17: DeprecationWarning: Numerics(energy_bins=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(energy_bins=...)) instead\n  search_numerics = Numerics(\n/tmp/marimo_215953/__marimo__cell_vblA_.py:17: DeprecationWarning: Numerics(cxr_reflections=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(cxr_reflections=...)) instead\n  search_numerics = Numerics(\n",
+          "mimetype": "text/plain"
+        }
+      ]
     },
     {
       "id": "bkHC",
@@ -90,11 +90,18 @@
         {
           "type": "data",
           "data": {
-            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-progress data-title='&quot;Comparing reference and winner&quot;' data-subtitle='&quot;Finalist, seed 4/4&quot;' data-total='8' data-progress='8' data-rate='12.1' data-eta='0.0'></marimo-progress></div>"
+            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-progress data-title='&quot;Comparing reference and winner&quot;' data-subtitle='&quot;Finalist, seed 4/4&quot;' data-total='8' data-progress='8' data-rate='12.96' data-eta='0.0'></marimo-progress></div>"
           }
         }
       ],
-      "console": []
+      "console": [
+        {
+          "type": "stream",
+          "name": "stderr",
+          "text": "/tmp/marimo_215953/__marimo__cell_Xref_.py:4: DeprecationWarning: Numerics.cxr_reflections is deprecated and will be removed in 0.43.0; use Numerics.radiation.cxr_reflections instead\n  cxr_reflections=search_numerics.cxr_reflections,\n/tmp/marimo_215953/__marimo__cell_Xref_.py:2: DeprecationWarning: Numerics(transport_core=...) is deprecated and will be removed in 0.43.0; use Numerics(execution=KernelTuning(transport_core=...)) instead\n  validation_numerics = Numerics(\n/tmp/marimo_215953/__marimo__cell_Xref_.py:2: DeprecationWarning: Numerics(cxr_reflections=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(cxr_reflections=...)) instead\n  validation_numerics = Numerics(\n/tmp/marimo_215953/__marimo__cell_Xref_.py:2: DeprecationWarning: Numerics(energy_bins=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(energy_bins=...)) instead\n  validation_numerics = Numerics(\n",
+          "mimetype": "text/plain"
+        }
+      ]
     },
     {
       "id": "SFPL",
