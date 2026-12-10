@@ -138,10 +138,30 @@ def _(beam_path, mean_energy_keV, mo):
         seed=1,
     )
 
+    def _tracked(title, run, *args, **kwargs):
+        """Call ``run(..., progress=...)`` under a bar: transport, then spectrum stages."""
+        with mo.status.progress_bar(total=100, title=title, remove_on_exit=True) as bar:
+
+            def report(event):
+                # Transport fills the first half of the bar, spectrum stages the second.
+                percent = int(50 * (event.phase == "spectrum") + 50 * event.fraction)
+                bar.update(
+                    increment=max(percent - bar.current, 0),
+                    subtitle=f"{event.phase}: {event.stage} {event.done:,}/{event.total:,}",
+                )
+
+            return run(*args, progress=report, **kwargs)
+
     with mo.persistent_cache(name="simulate_cache", pin_modules=True):
         spectra = {
-            _label: simulate(
-                _beam, target, detector, physics=Physics(brem_source="none"), numerics=numerics
+            _label: _tracked(
+                f"Simulating: {_label}",
+                simulate,
+                _beam,
+                target,
+                detector,
+                physics=Physics(brem_source="none"),
+                numerics=numerics,
             ).cxr.incoherent
             for _label, _beam in (
                 ("Imported GDF beam", imported_beam),

@@ -264,13 +264,13 @@ def _(mo):
 def _(mo):
     provenance_findings = mo.callout(
         mo.md(r"""
-        **Audit findings from the current implementations**
+        **Audit findings**
 
         - The LiF absolute-flux report remains **1.74 decades above** the paper value;
           it is an unresolved discrepancy, not a calibration or validation anchor.
-        - The idealized Feranchuk line yield agrees with transport for the 29 nm film
-          (ratio **1.00**) but overshoots the 1 mm bulk result (**2.57**) outside its
-          kinematic validity regime.
+        - In the earlier basal-only comparison, the Feranchuk line yield was
+          **1.00×** the Monte Carlo yield for the 29 nm film and **2.57×** for the
+          1 mm bulk, where the idealized model exceeds its kinematic validity range.
         - The applicability audit intentionally emits warnings for recoil and long
           coherent lengths. Those warnings are results, not test failures.
         - The pinned Dans_Diffraction oracle is thresholded and fail-closed;
@@ -396,9 +396,11 @@ def _(mo):
     Reproduces the HOPG spectra and bulk-versus-film comparison from Zhai et al.,
     *Nature Communications* **16**, 11218 (2025). If
     `src/pyrite/validation/reference_data/zhai_fig1c.csv` is present, its digitized curves are
-    overlaid automatically. Use 20,000 line electrons and 200 bremsstrahlung
-    electrons for publication-quality output. Results are cached locally by
-    sample counts, experimental inputs, and implementation version.
+    overlaid automatically. The experimental HOPG model samples one crystallite
+    roll per electron and includes basal and non-basal reflections up to
+    $8\,\mathrm{\AA}^{-1}$. The analytic comparison uses the graphite (002) line.
+    Results are cached locally by sample counts, experimental inputs, and
+    implementation version.
     """)
     return (reproductions_intro,)
 

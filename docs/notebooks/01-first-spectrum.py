@@ -18,10 +18,11 @@ app = marimo.App(width="medium")
 def _():
     import os
 
-    # Change to "cuda" before the first PyRITE import; restart an existing kernel.
-    _ = os.environ.setdefault("PYRITE_MC_BACKEND", "cpu")
     import marimo as mo  # noqa: F401
     import matplotlib.pyplot as plt
+
+    # Change to "cuda" before the first PyRITE import; restart an existing kernel.
+    _ = os.environ.setdefault("PYRITE_MC_BACKEND", "cpu")
 
     import pyrite
 
@@ -42,9 +43,6 @@ def _(mo):
 
     Locally, install the project environment and open this file with
     `pixi run marimo edit docs/notebooks/01-first-spectrum.py`.
-    In Molab, the inline dependencies provide the environment. Use its
-    **built-in package manager** to add packages; if table loading reports a
-    missing MF=26/MT=527 photon yield, enter `endf-parserpy==0.17.0` and restart.
 
     The first cell calls `pyrite.fetch_tables()` to install about 100 MB of
     pinned interaction data once; subsequent runs reuse the installed tables.
@@ -106,7 +104,13 @@ def _(mo):
     factors such as crystal thickness, mosaic spread, electron-beam properties, and detector acceptance.
     These properties make suitably oriented layered crystals attractive candidates for tunable, narrow-linewidth soft-X-ray sources.
 
-    For this introductory example, we use HOPG and retain only two automatically selected reflection families to keep the simulation inexpensive.
+    We use the experimental `FiberAverage` model for HOPG. It samples one uniform
+    roll angle per incident electron over graphite's 60° symmetry sector. The
+    roll leaves basal reflections unchanged and rotates non-basal reflections
+    about the $c$-axis, spreading their emission over photon energy. The $c$-axes
+    are aligned in this example. We use a reciprocal-vector cutoff of
+    $8\,\mathrm{\AA}^{-1}$ to bound the runtime. Quantitative results
+    require checking convergence with the cutoff and the number of histories.
 
     This example uses 30 keV electrons incident upon a 400 nm HOPG slab.
     It's important to note that the sampled electron histories do _not_ represent
@@ -124,7 +128,13 @@ def _(mo):
 def _(mo):
     from pyrite import simulate
     from pyrite.beams import Beam, PointBunch, PointSpot
-    from pyrite.config import CxrReflections, FixedSampling, Numerics, RadiationNumerics
+    from pyrite.config import (
+        CxrReflections,
+        FiberAverage,
+        FixedSampling,
+        Numerics,
+        RadiationNumerics,
+    )
     from pyrite.detectors import Detector
     from pyrite.geometry import Slab
     from pyrite.units import ureg
@@ -154,16 +164,38 @@ def _(mo):
     # and how many for the brem spectrum. Note that these spectra reuse the same electron trajectories,
     # so the total number of transported electrons is simply MAX(cxr_histories, brem_histories)
     numerics = Numerics(
-        sampling=FixedSampling(cxr_histories=2**17, brem_histories=128),
+        sampling=FixedSampling(cxr_histories=2**17, brem_histories=512),
+        seed=101,
         radiation=RadiationNumerics(
-            cxr_reflections=CxrReflections(n_families=4)
-        ),  # Here we only consider the first four basal-plane reflections
+            cxr_reflections=CxrReflections(
+                fiber=FiberAverage(cutoff_invang=8.0, roll_sampling="history"),
+            ),
+        ),
     )
 
-    with mo.status.spinner(
-        title="Simulating electron transport and X-ray spectrum"
-    ) and mo.persistent_cache("simulation_cache"):
-        result = simulate(beam, target, detector, numerics=numerics)
+    def _tracked(title, run, *args, **kwargs):
+        """Call ``run(..., progress=...)`` under a bar: transport, then spectrum stages."""
+        with mo.status.progress_bar(total=100, title=title, remove_on_exit=True) as bar:
+
+            def report(event):
+                # Transport fills the first half of the bar, spectrum stages the second.
+                percent = int(50 * (event.phase == "spectrum") + 50 * event.fraction)
+                bar.update(
+                    increment=max(percent - bar.current, 0),
+                    subtitle=f"{event.phase}: {event.stage} {event.done:,}/{event.total:,}",
+                )
+
+            return run(*args, progress=report, **kwargs)
+
+    with mo.persistent_cache("simulation_cache"):
+        result = _tracked(
+            "Simulating electron transport and X-ray spectrum",
+            simulate,
+            beam,
+            target,
+            detector,
+            numerics=numerics,
+        )
 
     cxr = result.cxr.incoherent
     brem = result.brem
@@ -222,7 +254,10 @@ def _(mo):
     mo.md(r"""
     ## Interpreting the spectrum
 
-    In blue, we see our desired result! The pair of spectral lines corresponding to $(002)$ and $(004)$, with the second line looking to be ~2x the photon energy of the first.
+    The blue PXR + CBS curve shows the basal $(002)$ and $(004)$ lines, with
+    the second near twice the photon energy of the first. Non-basal reflections
+    also contribute to this curve. Their photon energies vary with the sampled
+    crystallite roll, so their contributions are spread across a wider range.
 
     In green, we see the _extremely_ dominant characteristic radiation line from the carbon atoms in the HOPG, at ~277 eV. Luckily, these
     characteristic X-rays are absorbed by a slight breeze (literally), so they shouldn't be too hard to filter out, leaving our
@@ -337,8 +372,8 @@ def _(mo):
     Try halving or doubling the history counts; see what happens to the spectrum, especially the CXR spectrum
     in the log plot. Then, change only the target thickness, or just the observation angle -- watch how the lines change.
 
-    Keep a record of the resolved seed when comparing
-    configurations; different backends need not produce identical random trajectories. Continue to notebook 02
+    The fixed seed of 101 makes comparisons repeatable on the same backend.
+    Continue to notebook 02
     to dive deeper into dissecting simulation results. Notebook 03 discusses how to predict CXR line
     energies; the [results how-to](https://pyrite.readthedocs.io/en/latest/guides/working-with-results.html)
     covers saved checkpoints, to keep from rerunning expensive simulations over and over. See

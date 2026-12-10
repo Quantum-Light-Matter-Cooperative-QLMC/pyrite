@@ -67,6 +67,20 @@ def _(mo, np):
     bunch_charge_pc = 1e-4  # about 624 physical electrons per bunch
     photon_grid_eV = np.arange(200.0, 600.5, 1.0)  # 1 eV resolves the thinnest fringes
 
+    def _tracked(title, run, *args, **kwargs):
+        """Call ``run(..., progress=...)`` under a bar: transport, then spectrum stages."""
+        with mo.status.progress_bar(total=100, title=title, remove_on_exit=True) as bar:
+
+            def report(event):
+                # Transport fills the first half of the bar, spectrum stages the second.
+                percent = int(50 * (event.phase == "spectrum") + 50 * event.fraction)
+                bar.update(
+                    increment=max(percent - bar.current, 0),
+                    subtitle=f"{event.phase}: {event.stage} {event.done:,}/{event.total:,}",
+                )
+
+            return run(*args, progress=report, **kwargs)
+
     @mo.persistent_cache(pin_modules=True)
     def transition(thickness_nm, *, coherence="history", rms_as=1.0):
         """TR spectrum per incident electron for one film and bunch duration."""
@@ -88,7 +102,9 @@ def _(mo, np):
             ),
             seed=1,
         )
-        result = simulate(
+        result = _tracked(
+            f"Simulating {thickness_nm:g} nm film ({coherence}, {rms_as:g} as)",
+            simulate,
             Beam(
                 kinetic_energy=beam_keV * ureg.keV,
                 transverse=TransverseSpot(fwhm_x=1 * ureg.nm),

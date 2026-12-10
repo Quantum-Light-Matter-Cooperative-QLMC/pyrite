@@ -60,6 +60,20 @@ def _(mo, np):
 
     band_eV = (600.0, 2_000.0)
 
+    def _tracked(title, run, *args, **kwargs):
+        """Call ``run(..., progress=...)`` under a bar: transport, then spectrum stages."""
+        with mo.status.progress_bar(total=100, title=title, remove_on_exit=True) as bar:
+
+            def report(event):
+                # Transport fills the first half of the bar, spectrum stages the second.
+                percent = int(50 * (event.phase == "spectrum") + 50 * event.fraction)
+                bar.update(
+                    increment=max(percent - bar.current, 0),
+                    subtitle=f"{event.phase}: {event.stage} {event.done:,}/{event.total:,}",
+                )
+
+            return run(*args, progress=report, **kwargs)
+
     @mo.persistent_cache(pin_modules=True)
     def source(
         *,
@@ -87,7 +101,9 @@ def _(mo, np):
             height=2 * ureg.mm,
             cut=CrystalCut(beam_uvw=(0, 0, 2)),
         )
-        result = simulate(
+        result = _tracked(
+            f"Simulating {tilt_deg:g}° tilt, {thickness_nm:g} nm, {spot_fwhm_mm:g} mm spot",
+            simulate,
             beam,
             target,
             detector,

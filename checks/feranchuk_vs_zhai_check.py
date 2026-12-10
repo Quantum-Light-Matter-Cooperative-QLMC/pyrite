@@ -46,10 +46,10 @@ def comparison_rows(anchor: ZhaiAnchor, model: dict) -> tuple[list[list], list[l
                     note,
                 ],
                 [
-                    "B Monte Carlo (Zhai)",
+                    "B Monte Carlo (fiber HOPG)",
                     label,
                     line_counts,
-                    "",
+                    "all CXR in the comparison window",
                 ],
             ]
         )
@@ -57,11 +57,7 @@ def comparison_rows(anchor: ZhaiAnchor, model: dict) -> tuple[list[list], list[l
             [
                 label,
                 analytic / line_counts,
-                (
-                    "should be ~1 (idealized model valid here)"
-                    if thickness_ang < 1e4
-                    else "idealized bulk extrapolation overshoots"
-                ),
+                "analytic (002) / full-fiber window",
             ]
         )
     return rows, ratios
@@ -90,7 +86,8 @@ def main(argv: list[str] | None = None) -> None:
     print(
         tabulate(
             [
-                ["crystal / reflection", "graphite (002), beam || c-axis"],
+                ["crystal", "HOPG, beam || c-axis"],
+                ["analytic reflection", "graphite (002)"],
                 ["beam energy", f"{anchor.energies_keV[-1]:.1f} keV"],
                 [
                     "detector",

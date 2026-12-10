@@ -418,10 +418,26 @@ def _(mo):
 def _(EnergyBins, FixedSampling, PointDetector, RadiationNumerics, mo, np, pr):
     photon_grid_eV = np.linspace(800.0, 10_000.0, 93)  # inside the admitted band
 
+    def _tracked(title, run, *args, **kwargs):
+        """Call ``run(..., progress=...)`` under a bar: transport, then spectrum stages."""
+        with mo.status.progress_bar(total=100, title=title, remove_on_exit=True) as bar:
+
+            def report(event):
+                # Transport fills the first half of the bar, spectrum stages the second.
+                percent = int(50 * (event.phase == "spectrum") + 50 * event.fraction)
+                bar.update(
+                    increment=max(percent - bar.current, 0),
+                    subtitle=f"{event.phase}: {event.stage} {event.done:,}/{event.total:,}",
+                )
+
+            return run(*args, progress=report, **kwargs)
+
     @mo.persistent_cache(pin_modules=True)
     def fibre_run(*, energy_keV=3500.0, histories=32):
         """Si<100> slab, exactly on axis (si-fibre/B when energy_keV=3500)."""
-        return pr.simulate(
+        return _tracked(
+            f"Simulating {energy_keV / 1e3:g} MeV, {histories} histories",
+            pr.simulate,
             pr.Beam(
                 energy_keV=energy_keV,
                 transverse=pr.beams.Spot(),  # pencil beam, no divergence

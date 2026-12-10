@@ -102,9 +102,22 @@ def _(mo):
         execution=KernelTuning(transport_core="per-electron"),
     )
 
+    def _transport(**kwargs):
+        """Transport under a progress bar of finished electrons."""
+        with mo.status.progress_bar(
+            total=histories, title="Transporting electrons", remove_on_exit=True
+        ) as bar:
+
+            def report(done, total):
+                bar.update(
+                    increment=max(done - bar.current, 0), subtitle=f"{done:,}/{total:,} electrons"
+                )
+
+            return simulate_trajectories(transport_progress=report, **kwargs)
+
     # cache the results of expensive simulate_trajectories calls
     with mo.persistent_cache(name="simulate_trajectories_cache"):
-        transport_result = simulate_trajectories(
+        transport_result = _transport(
             beam=beam,
             target=target,
             physics=physics,
