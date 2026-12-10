@@ -156,10 +156,10 @@ def _(mo, tables_ready):
     # and how many for the brem spectrum. Note that these spectra reuse the same electron trajectories,
     # so the total number of transported electrons is simply MAX(cxr_histories, brem_histories)
     numerics = Numerics(
-        sampling=FixedSampling(cxr_histories=2**16, brem_histories=128),
+        sampling=FixedSampling(cxr_histories=2**17, brem_histories=128),
         cxr_reflections=CxrReflections(
             n_families=4
-        ),  # Here we only consider the first two basal-plane reflections
+        ),  # Here we only consider the first four basal-plane reflections
     )
 
     with mo.status.spinner(
