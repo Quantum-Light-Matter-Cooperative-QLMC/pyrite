@@ -61,7 +61,7 @@ def _(mo, np):
     band_eV = (600.0, 2_000.0)
 
     @mo.persistent_cache(pin_modules=True)
-    def source(*, tilt_deg=30.0, thickness_nm=100.0, spot_fwhm_mm=0.45, histories=2_048):
+    def source(*, tilt_deg=30.0, thickness_nm=100.0, spot_fwhm_mm=0.45, cxr_histories=2**17, brem_histories=256):
         """PXR/CBS source for a 30 keV beam on a 2 mm × 2 mm HOPG (002) slab."""
         # Build unit-bearing objects inside: the cache cannot hash pint registries.
         from pyrite.units import ureg
@@ -86,8 +86,8 @@ def _(mo, np):
             detector,
             physics=Physics(brem_source="none"),  # isolate PXR/CBS
             numerics=Numerics(
-                sampling=FixedSampling(cxr_histories=histories, brem_histories=histories),
-                radiation=RadiationNumerics(CxrReflections(n_families=2)),
+                sampling=FixedSampling(cxr_histories=cxr_histories, brem_histories=brem_histories),
+                radiation=RadiationNumerics(CxrReflections(n_families=3)),
             ),
         )
         return result.cxr.incoherent
@@ -123,7 +123,7 @@ def _(np, source):
             photon_energies(
                 "hopg", 30_000.0, tilt_deg=list(tilts_deg), theta_obs_deg=135.0, hkl=_hkl
             )[0]
-            for _hkl in ((0, 0, 2), (0, 0, 4))
+            for _hkl in ((0, 0, 2), (0, 0, 4), (0, 0, 6))
         ]
     )  # shape: (reflection, tilt)
     return predicted_eV, tilt_spectra, tilts_deg
@@ -144,7 +144,7 @@ def _(plt, predicted_eV, tilt_spectra, tilts_deg):
     _ax.set(
         xlabel="Photon energy (keV)",
         ylabel="Photons / (incident electron · eV · sr)",
-        title="100 nm HOPG at 135°: dotted lines are ideal (002)/(004) centers",
+        title="100 nm HOPG at 135°: dotted lines are ideal (002)/(004)/(006) centers",
         xlim=(0.3, 3.0),
         yscale="log",
     )
@@ -173,7 +173,7 @@ def _(band_yield, np, source):
     thickness_yield = np.array(
         [
             [
-                band_yield(source(thickness_nm=_t, spot_fwhm_mm=_spot, histories=1_024))
+                band_yield(source(thickness_nm=_t, spot_fwhm_mm=_spot, cxr_histories=2**12))
                 for _t in thicknesses_nm
             ]
             for _spot in spots_mm

@@ -62,23 +62,24 @@ def _():
         repetition_rate=50 * ureg.kHz,
     )
     target = Slab(
-        "silicon",
+        "hbn",
         thickness=100 * ureg.nm,
-        tilt=30 * ureg.degree,
+        tilt=45 * ureg.degree,
+        tilt_azimuth=180 * ureg.degree,
         width=5 * ureg.mm,
         height=5 * ureg.mm,
     )
     numerics = Numerics(
         sampling=FixedSampling(cxr_histories=2**16, brem_histories=512),
-        radiation=RadiationNumerics(CxrReflections(n_families=1)),
+        radiation=RadiationNumerics(CxrReflections(n_families=3)),
     )
     return beam, directional_source, numerics, target, ureg
 
 
 @app.cell
 def _(beam, directional_source, np, numerics, target, ureg):
-    angles = np.linspace(-180.0, 180.0, 48, endpoint=False) * ureg.degree
-    energies = np.linspace(100.0, 2_000.0, 257) * ureg.eV
+    angles = np.linspace(-180.0, 180.0, 96, endpoint=False) * ureg.degree
+    energies = np.linspace(500.0, 2_000.0, 257) * ureg.eV
     source = directional_source(
         beam,
         target,
@@ -97,7 +98,7 @@ def _(beam, directional_source, np, numerics, target, ureg):
 def _(np, plt, source):
     from matplotlib.colors import LogNorm
 
-    # Unsupported directions are NaN, never zero. A finite slab typically has none.
+    # Unsupported directions are NaN (masked, white)
     _density = np.where(source.supported[:, None], source.density, np.nan)
     _positive = _density[np.isfinite(_density) & (_density > 0)]
     if _positive.size == 0:
@@ -117,13 +118,13 @@ def _(np, plt, source):
     )
     fig_map.colorbar(_mesh, ax=_map_ax, label="Photons / (electron · eV · sr)")
     _map_ax.set(
-        title="30 keV electrons → 100 nm Si: escaped PXR/CBS",
-        xlabel="Signed lab angle (°)",
+        title="30 keV electrons → 100 nm h-BN: Observed CXR",
+        xlabel="Observation Direction (°)",
         ylabel="Photon energy (keV)",
     )
 
     _rate = source.rate()  # photons / (s · eV · sr), no angular acceptance
-    for _direction in (0.0, 90.0, 135.0):
+    for _direction in (-150.0, 15.0, 75.0):
         _i = int(np.argmin(np.abs(source.angle_deg - _direction)))
         if source.supported[_i]:
             _cut_ax.plot(source.energy_eV / 1_000, _rate[_i], label=f"{source.angle_deg[_i]:g}°")
@@ -132,6 +133,7 @@ def _(np, plt, source):
         ylabel="Photons / (s · eV · sr)",
         yscale="log",
         xlim=(source.energy_eV[0] / 1_000, source.energy_eV[-1] / 1_000),
+        ylim=(0.1, 2e3)
     )
     _cut_ax.legend(title="Observation direction")
     _cut_ax.grid(alpha=0.25)
@@ -146,10 +148,9 @@ def _(mo):
 
     The map gives **photons / (electron · eV · sr)**; the line cuts use
     the configured **50 nA** current to give photons / (s · eV · sr).
-    Neither includes angular acceptance or detector response. Only PXR/CBS
-    is calculated here; the energy range is restricted to **100–2,000 eV**.
+    Neither includes angular acceptance or detector response. Only CXR
+    is calculated here.
 
-    Unsupported directions are masked, not physical zeros.
     Try changing target tilt, history count or grid spacing.
     See the [directional-source reference](https://pyrite.readthedocs.io/en/latest/reference/directional-sources.html).
     """)

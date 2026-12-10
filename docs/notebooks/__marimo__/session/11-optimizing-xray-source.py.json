@@ -8,7 +8,14 @@
     {
       "id": "Hbol",
       "code_hash": "e9a800b463f4049a0774948faa41c6ff",
-      "outputs": [],
+      "outputs": [
+        {
+          "type": "data",
+          "data": {
+            "text/plain": ""
+          }
+        }
+      ],
       "console": []
     },
     {
@@ -83,7 +90,7 @@
         {
           "type": "data",
           "data": {
-            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-progress data-title='&quot;Comparing reference and winner&quot;' data-subtitle='&quot;Finalist, seed 4/4&quot;' data-total='8' data-progress='8' data-rate='23.1' data-eta='0.0'></marimo-progress></div>"
+            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-progress data-title='&quot;Comparing reference and winner&quot;' data-subtitle='&quot;Finalist, seed 4/4&quot;' data-total='8' data-progress='8' data-rate='14.43' data-eta='0.0'></marimo-progress></div>"
           }
         }
       ],

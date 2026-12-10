@@ -276,7 +276,13 @@ def _(components, counts, line_band, measured_edges, np, plt, transmitted):
         ("Photons / (s · eV)", "Expected counts / eV in 1 s"),
         strict=True,
     ):
-        _ax.set(xlabel="Energy (keV)", ylabel=_ylabel, title=_title, xlim=(0.3, 6), yscale="log")
+        _ax.set(
+            xlabel="Energy (keV)",
+            ylabel=_ylabel,
+            title=_title,
+            xlim=(0.3, 3.5),
+            yscale="log"
+        )
         _ax.grid(alpha=0.25)
     _axes[0].set_ylim(1e-7, 10)
     _axes[1].set_ylim(1e-9, 0.1)

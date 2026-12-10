@@ -98,7 +98,7 @@ def _(ureg):
     from pyrite.observations import Acquisition, Observation
 
     acquisition = Acquisition(
-        exposure=1 * ureg.s,
+        exposure=10 * ureg.s,
         measured_edges=ureg.Quantity([0.5, 4.0], "keV"),
         mode="poisson",
         seed=23,
@@ -121,8 +121,8 @@ def _(mo, observation, scene, simulate):
             scene,
             observation=observation,
             numerics=Numerics(
-                sampling=FixedSampling(cxr_histories=512, brem_histories=128),
-                radiation=RadiationNumerics(CxrReflections(n_families=2)),
+                sampling=FixedSampling(cxr_histories=2**12, brem_histories=512),
+                radiation=RadiationNumerics(CxrReflections(n_families=3)),
             ),
         )
     return (result,)

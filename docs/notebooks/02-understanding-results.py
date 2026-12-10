@@ -71,10 +71,9 @@ def _(mo):
     )
     detector = Detector(observation_angle=135 * ureg.degree)
     numerics = Numerics(
-        sampling=FixedSampling(cxr_histories=8_192, brem_histories=128),
-        radiation=RadiationNumerics(CxrReflections(n_families=1)),
+        sampling=FixedSampling(cxr_histories=2**17, brem_histories=128),
+        radiation=RadiationNumerics(cxr_reflections=CxrReflections(n_families=1)),
     )
-
     with mo.persistent_cache(name="simulate_cache", pin_modules=True):
         result = simulate(beam, target, detector, numerics=numerics)
     return beam, result

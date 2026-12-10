@@ -38,14 +38,14 @@ def _(mo):
     mo.md(r"""
     # Sampling, convergence and performance
 
-    How many electron histories does a PXR/CBS yield need? Repeat each
-    history budget with **independent seeds**, measure the spread, and compare
-    it with the $1/\sqrt{N}$ law and with an adaptive stopping rule. All runs
-    use a 30 keV beam, 100 nm HOPG, 135° observation and no bremsstrahlung.
+    How many electron histories does a PXR/CBS yield need to be genuinely representative?
+    To explore this, we repeat each history budget with **independent RNG seeds**, measure
+    the seed-to-seed spread, and compare it with the $1/\sqrt{N}$ law and with an adaptive
+    stopping rule. All runs use a 30 keV beam, 100 nm HOPG, 135° observation and
+    no bremsstrahlung.
 
     The observable is the source yield integrated over **600–2,000 eV**, in
-    photons / (incident electron · sr). Sampled histories are numerical
-    estimators, not physical bunch charge.
+    photons / (incident electron · sr).
     """)
     return
 
