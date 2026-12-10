@@ -23,6 +23,7 @@ Use `pyrite.results` for computed values. Historical root object pages remain li
    pyrite.SpectralDensity
    pyrite.results.SpectralYield
    pyrite.results.BinnedSpectrum
+   pyrite.results.TotalSpectrum
    pyrite.results.TemporalIntensity
    pyrite.results.directional.DirectionalSpectrum
 ```
@@ -122,6 +123,56 @@ unsupported NaNs. Array read-back returns fresh copies; case and provenance
 remain on the numeric source. Reconstruct views after loading numeric results.
 See the [output contract](../../repo-design/quantity-output-contract.md) for
 measure and normalization details.
+
+## Combine all radiation families on a common energy grid
+
+`Result.total_spectrum()` conservatively rebins one CXR mode, bremsstrahlung,
+and any calculated characteristic, channeling and transition radiation onto
+explicit target edges. It integrates node-sampled linear interpolants and
+uses exact overlap for native bin means, rather than interpolating all
+components as point samples. Coherent and incoherent CXR are alternatives,
+not additive contributions. The experimental `TotalSpectrum` carrier
+preserves each family's represented mass, coverage and cropped tails.
+
+```python
+import numpy as np
+from pyrite.units import ureg
+
+edges = np.linspace(0.1, 3.7, 3601) * ureg.keV
+summed = result.total_spectrum(edges, boundary="clip")
+# By default, bins not fully covered by every family are NaN.
+view = summed.quantify().to_energy("keV")
+# For a deliberately partial plot, request only represented emission:
+available = summed.quantify(represented=True).to_energy("keV")
+ax.stairs(available.density.magnitude, available.photon_energy_edges.magnitude,
+          label="Total represented")
+```
+
+Use `boundary="raise"` (the default) to refuse any target window outside a
+family's declared support. With `boundary="clip"`, `summed.fully_supported`
+is a per-bin mask across **all** included families; `summed.components`
+provides the original per-family `BinnedSpectrum` diagnostics. The represented
+view divides available mass by the full target-bin width; it never establishes
+zero emission beyond support. Bins with no family coverage remain NaN.
+`summed.total` includes the cropped `below` and `above` yields, and agrees
+with `result.integrated_yield()["total"].total` up to numerical roundoff.
+
+To plot the accepted photon rate, explicitly supply mean current and, for
+scalar source densities, acknowledge the uniform angular approximation:
+
+```python
+rate = result.accepted_total_spectrum(
+    edges, boundary="clip", represented=True, assume_uniform=True,
+).rate(current=mean_current).to_energy("keV")
+ax.stairs(rate.density.magnitude, rate.photon_energy_edges.magnitude,
+          label="Total represented")
+```
+
+For a planar observation average, matching acceptance is applied without
+replaying transmission. Neither method applies detector response or exposure,
+and neither includes the separate photon aperture tally. Unit conversion
+changes the density as well as the energy edges. For integrated totals only,
+prefer `Result.integrated_yield()` without resampling.
 
 ## Binned photon-aperture histograms
 

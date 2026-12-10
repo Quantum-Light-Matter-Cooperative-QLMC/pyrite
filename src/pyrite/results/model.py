@@ -9,6 +9,7 @@ from typing import TYPE_CHECKING, Any, Literal, cast
 
 import numpy as np
 
+from .._units import normalize_unit
 from ..instrument import PlanarDetector
 from ..montecarlo import Case
 from .aperture import ApertureResult, aperture_dataframe
@@ -186,6 +187,112 @@ class SpectralDensity:
         )
 
 
+@dataclass(frozen=True, slots=True, eq=False)
+class TotalSpectrum:
+    """Conservative sum of one CXR mode and the available emission families.
+
+    Obtain from :meth:`Result.total_spectrum`. Every component is rebinned
+    independently; ``components`` retains its mass, support widths and cropped
+    tails. Masses are photons / incident electron / sr. No aperture tally,
+    detector response, acceptance or current scaling is included.
+
+    ``mean_density`` is NaN wherever any selected family lacks full bin
+    support. ``represented_density`` explicitly reports only represented mass
+    divided by the *full* target-bin width; it is NaN where no family has
+    support. It is not evidence that missing emission is zero.
+    """
+
+    components: Mapping[str, BinnedSpectrum]
+    """Read-only mapping of component names to conservative binning results."""
+    normalization: Literal["source", "observation-average"]
+    mode: Literal["incoherent", "coherent"]
+
+    def __post_init__(self) -> None:
+        parts = dict(self.components)
+        if not parts:
+            raise ValueError("a total spectrum requires at least one component")
+        edges = next(iter(parts.values())).edges_eV
+        if any(not np.array_equal(part.edges_eV, edges) for part in parts.values()):
+            raise ValueError("total spectrum components must share target edges")
+        if self.normalization not in {"source", "observation-average"}:
+            raise ValueError("invalid spectrum normalization")
+        if self.mode not in {"incoherent", "coherent"}:
+            raise ValueError("mode must be 'incoherent' or 'coherent'")
+        object.__setattr__(self, "components", MappingProxyType(parts))
+
+    @property
+    def edges_eV(self) -> np.ndarray:
+        """Common, read-only bin edges in eV."""
+        return next(iter(self.components.values())).edges_eV
+
+    @property
+    def photon_energy_eV(self) -> np.ndarray:
+        """Target-bin midpoints in eV (not point samples of the spectrum)."""
+        edges = self.edges_eV
+        return edges[:-1] + 0.5 * np.diff(edges)
+
+    @property
+    def mass(self) -> np.ndarray:
+        """Sum of represented photon yields in each target bin."""
+        return np.sum([part.mass for part in self.components.values()], axis=0)
+
+    @property
+    def below(self) -> float:
+        """Represented yield cropped below the target window."""
+        return sum(part.below for part in self.components.values())
+
+    @property
+    def above(self) -> float:
+        """Represented yield cropped above the target window."""
+        return sum(part.above for part in self.components.values())
+
+    @property
+    def total(self) -> float:
+        """Full represented yield, including both cropped tails."""
+        return float(self.mass.sum()) + self.below + self.above
+
+    @property
+    def fully_supported(self) -> np.ndarray:
+        """True in bins fully supported by *every* selected family."""
+        widths = np.diff(self.edges_eV)
+        return np.logical_and.reduce(
+            [part.supported_width_eV == widths for part in self.components.values()]
+        )
+
+    @property
+    def mean_density(self) -> np.ndarray:
+        """Complete bin-mean sum; NaN where any family has incomplete support."""
+        return np.where(self.fully_supported, self.mass / np.diff(self.edges_eV), np.nan)
+
+    @property
+    def represented_density(self) -> np.ndarray:
+        """Available mass/full bin width; NaN where no family has any support."""
+        supported = np.logical_or.reduce(
+            [part.supported_width_eV > 0.0 for part in self.components.values()]
+        )
+        return np.where(supported, self.mass / np.diff(self.edges_eV), np.nan)
+
+    def quantify(self, *, represented: bool = False) -> QuantifiedSpectrum:
+        """Independent, unit-aware bin means, per electron and steradian.
+
+        By default incomplete bins are NaN. Pass ``represented=True`` to
+        explicitly plot only the available yield in each bin. Keep this
+        numeric carrier for coverage diagnostics and cropped yields; the
+        quantity view does not carry those diagnostics.
+        """
+        if not isinstance(represented, bool):
+            raise TypeError("represented must be boolean")
+        density = self.represented_density if represented else self.mean_density
+        return QuantifiedSpectrum(
+            self.photon_energy_eV,
+            density,
+            self.normalization,
+            sampling="bin-mean",
+            _bin_edges_eV=self.edges_eV,
+            component="total",
+        )
+
+
 @dataclass(frozen=True)
 class CxrSpectra:
     """PXR/CBS densities in photons / incident electron / eV / sr.
@@ -238,7 +345,8 @@ class Result:
     Every :class:`SpectralDensity` holds photons / incident electron / eV / sr
     on its own grid; no family includes another. Derived views:
     :meth:`to_dataframe` (long, native grids), :meth:`accepted_spectra`
-    (explicit acceptance and current transforms), and
+    (explicit acceptance and current transforms), :meth:`total_spectrum`
+    (conservative common-bin sum of all available families), and
     :meth:`combined_cxr` (CXR plus characteristic, channeling and transition radiation). Displaying a result in a
     notebook renders this layout with grid sizes and ranges.
     """
@@ -386,6 +494,84 @@ class Result:
             )
             for name, component_mode, part in parts
         }
+
+    def total_spectrum(
+        self,
+        edges_eV: object,
+        *,
+        boundary: BoundaryPolicy = "raise",
+        mode: Literal["incoherent", "coherent"] = "incoherent",
+    ) -> TotalSpectrum:
+        """Sum all available spectral families on explicit common energy bins.
+
+        ``edges_eV`` accepts numeric eV edges or a Pint energy quantity.
+        Rebin node samples by exact integration of their linear interpolant
+        and bin means by exact overlap. Select one CXR mode, never both;
+        include brem and available characteristic, channeling and transition
+        radiation. Transition adds as intensity without a TR-line cross term.
+
+        ``boundary='raise'`` requires each family to support the full target
+        window; ``'clip'`` retains only represented mass, with per-family
+        coverage and cropped tails available on the returned
+        :class:`TotalSpectrum`. The result retains the original per-electron,
+        per-sr normalization; no detector acceptance or current is applied.
+
+        Validation: spectral-support-yield-conservation
+        """
+        if mode not in {"incoherent", "coherent"}:
+            raise ValueError("mode must be 'incoherent' or 'coherent'")
+        edges = normalize_unit(edges_eV, "eV", field="edges_eV", expected="energy")
+        parts = {
+            name: part.rebin(edges, boundary=boundary)
+            for name, _, part in self._components(mode)
+        }
+        normalization = cast(
+            Literal["source", "observation-average"], self.cxr.incoherent.normalization
+        )
+        return TotalSpectrum(parts, normalization, mode)
+
+    def accepted_total_spectrum(
+        self,
+        edges_eV: object,
+        *,
+        boundary: BoundaryPolicy = "raise",
+        mode: Literal["incoherent", "coherent"] = "incoherent",
+        assume_uniform: bool = False,
+        represented: bool = False,
+    ) -> QuantifiedSpectrum:
+        """Common-bin sum with matching detector acceptance, per electron.
+
+        Same support and mode policy as :meth:`total_spectrum`; same
+        acceptance contract as :meth:`accepted_spectra`. Source densities
+        require ``assume_uniform=True``. Observation averages already include
+        transmission. No response, current or exposure is applied. Use
+        ``.rate(current=...)`` and ``.to_energy(...)`` on the result.
+        Incomplete bins are NaN unless ``represented=True`` explicitly
+        requests available mass/full bin width. Obtain coverage diagnostics
+        separately from :meth:`total_spectrum`.
+
+        Validation: spectral-explicit-rate-normalization
+        """
+        if not isinstance(assume_uniform, bool):
+            raise TypeError("assume_uniform must be boolean")
+        if not isinstance(represented, bool):
+            raise TypeError("represented must be boolean")
+        if self.cxr.incoherent.normalization == "source" and not assume_uniform:
+            raise ValueError("source acceptance requires assume_uniform=True")
+        total = self.total_spectrum(edges_eV, boundary=boundary, mode=mode)
+        density = total.represented_density if represented else total.mean_density
+        solid_angle = self.accepted_solid_angle_sr()
+        return QuantifiedSpectrum(
+            total.photon_energy_eV,
+            density * solid_angle,
+            total.normalization,
+            sampling="bin-mean",
+            measure="per_energy",
+            _bin_edges_eV=total.edges_eV,
+            acceptance_applied=True,
+            accepted_solid_angle_sr=solid_angle,
+            component="total",
+        )
 
     def combined_cxr(
         self,

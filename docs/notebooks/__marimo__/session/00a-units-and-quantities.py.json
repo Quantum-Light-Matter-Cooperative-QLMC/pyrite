@@ -2,17 +2,17 @@
   "version": "1",
   "metadata": {
     "marimo_version": "0.26.0",
-    "script_metadata_hash": "bd74407612182df0961fb14cceed4bbb"
+    "script_metadata_hash": "44558f89652b2c1844600248d487bae8"
   },
   "cells": [
     {
       "id": "Hbol",
-      "code_hash": "c449237798db2b904b775501f506ad7f",
+      "code_hash": "621f25b917f412e2dd5988e654fe9098",
       "outputs": [
         {
           "type": "data",
           "data": {
-            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-ui-element object-id='Hbol-0' random-id='efd7473e-2485-76f5-66c9-d3bb32fc6b19'><marimo-anywidget data-initial-value='{&quot;model_id&quot;:&quot;12693280be764d55a3c4d11d60e428fe&quot;}' data-label='null' data-model-id='&quot;12693280be764d55a3c4d11d60e428fe&quot;'></marimo-anywidget></marimo-ui-element></div>"
+            "text/plain": ""
           }
         }
       ],
@@ -20,7 +20,7 @@
     },
     {
       "id": "MJUe",
-      "code_hash": "3dc2d76664fdf53c4129fe8653d6a29d",
+      "code_hash": "2f1cd30ce86c0c88f8b981c33d5e57b2",
       "outputs": [
         {
           "type": "data",
@@ -33,7 +33,7 @@
     },
     {
       "id": "vblA",
-      "code_hash": "66bd07bd9e58a71a1bdc328a6bb4b976",
+      "code_hash": "bae4bb4cde1113587fd371199dc651f5",
       "outputs": [
         {
           "type": "data",
@@ -66,7 +66,7 @@
     },
     {
       "id": "lEQa",
-      "code_hash": "22615d77c2b30d417749a8c8b71a96fb",
+      "code_hash": "58afa33767ac6b0219cd0701b08159a4",
       "outputs": [
         {
           "type": "data",
@@ -99,7 +99,7 @@
     },
     {
       "id": "Xref",
-      "code_hash": "509569211257eda9dce00b61ee5d7538",
+      "code_hash": "45feb3d14aeabaaab5cf64cde1159bbb",
       "outputs": [
         {
           "type": "data",
@@ -132,7 +132,7 @@
     },
     {
       "id": "BYtC",
-      "code_hash": "2a61cd273233745bf11ad0b5dbd39756",
+      "code_hash": "d8a4a739d5e3ec2d99b900dfc491d124",
       "outputs": [
         {
           "type": "data",
@@ -165,7 +165,7 @@
     },
     {
       "id": "Kclp",
-      "code_hash": "ed103b1bc9890f2e34fc7303311a0ac8",
+      "code_hash": "8625dce28925c7deee414267f04dc351",
       "outputs": [
         {
           "type": "data",
@@ -198,7 +198,7 @@
     },
     {
       "id": "Hstk",
-      "code_hash": "a8b47200260a5d7f9be316ce14b7b0ed",
+      "code_hash": "dfa755e743b83e374f0739c82eea82c0",
       "outputs": [
         {
           "type": "data",
@@ -231,7 +231,7 @@
     },
     {
       "id": "iLit",
-      "code_hash": "869aa7341d1fb75e6d9152a882071d77",
+      "code_hash": "617bce90dfd2a5738fd5ab783b725eb6",
       "outputs": [
         {
           "type": "data",
@@ -270,7 +270,7 @@
     },
     {
       "id": "qnkX",
-      "code_hash": "d49c131104b28e096ee728837e0c0d34",
+      "code_hash": "ad1851405c6567e23a3206c02fd93ce9",
       "outputs": [
         {
           "type": "data",
@@ -303,7 +303,7 @@
     },
     {
       "id": "Vxnm",
-      "code_hash": "d5351f37942094a9c3d1a8adcb8f9ecc",
+      "code_hash": "19ef853b39bc8e5e5f7b671e4f413c64",
       "outputs": [
         {
           "type": "data",

@@ -49,6 +49,7 @@ from .model import (
     SpatialResult,
     SpectralDensity,
     SpectralFactors,
+    TotalSpectrum,
 )
 from .provenance import Provenance
 from .quantified import QuantifiedSpectrum
@@ -122,6 +123,7 @@ __all__ = [
     "QuantifiedSpectrum",
     "SpectralYield",
     "BinnedSpectrum",
+    "TotalSpectrum",
     "QuantifiedAcquisitionBatch",
     "QuantifiedApertureSpectrum",
     "QuantifiedDirectionalSpectrum",

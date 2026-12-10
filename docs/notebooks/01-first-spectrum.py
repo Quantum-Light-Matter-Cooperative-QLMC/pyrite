@@ -2,8 +2,7 @@
 # requires-python = ">=3.13"
 # dependencies = [
 #     "endf-parserpy==0.17.0",
-#     "marimo>=0.23.3",
-#     "pyrite-mc==0.40.1",
+#     "marimo>=0.23.11",
 #     "matplotlib>=3.11",
 #     "numpy>=2",
 # ]
@@ -30,7 +29,7 @@ def _():
         _ = pyrite.fetch_tables()  # Fetch data tables
         _ = pyrite.execution.warm_cache()
     tables_ready = True
-    return mo, plt, tables_ready
+    return mo, plt
 
 
 @app.cell(hide_code=True)
@@ -111,7 +110,7 @@ def _(mo):
     For this introductory example, we use HOPG and retain only two automatically selected reflection families to keep the simulation inexpensive.
 
     This example uses 30 keV electrons incident upon a 400 nm HOPG slab.
-    It's important to note that the sampled electron histories do *not* represent
+    It's important to note that the sampled electron histories do _not_ represent
     a physical number of electrons in a bunch -- rather, they are simply the number
     of Monte Carlo trials that are simulated to produce these plots. The more histories,
     the less noisy the spectrum, with the statistical noise generally going down as $1/\sqrt{N}$.
@@ -123,8 +122,7 @@ def _(mo):
 
 
 @app.cell
-def _(mo, tables_ready):
-    assert tables_ready
+def _(mo):
     from pyrite import simulate
     from pyrite.beams import Beam, PointBunch, PointSpot
     from pyrite.config import CxrReflections, FixedSampling, Numerics
@@ -163,7 +161,9 @@ def _(mo, tables_ready):
         ),  # Here we only consider the first two basal-plane reflections
     )
 
-    with mo.status.spinner(title="Simulating electron transport and X-ray spectrum"):
+    with mo.status.spinner(
+        title="Simulating electron transport and X-ray spectrum"
+    ) and mo.persistent_cache("simulation_cache"):
         result = simulate(beam, target, detector, numerics=numerics)
 
     cxr = result.cxr.incoherent
@@ -181,7 +181,9 @@ def _(mo):
 
 
 @app.cell
-def _(brem, characteristic, cxr, plt):
+def _(brem, characteristic, cxr, plt, result):
+    import numpy as np
+
     _figure, _axis = plt.subplots(figsize=(7, 3.8), layout="constrained")
     _axis.plot(cxr.photon_energy_eV / 1_000, cxr.density, label="PXR + CBS", color="blue")
     _axis.plot(brem.photon_energy_eV / 1_000, brem.density, label="Bremsstrahlung", color="orange")
@@ -190,6 +192,16 @@ def _(brem, characteristic, cxr, plt):
         characteristic.density,
         label="Characteristic Radiation",
         color="green",
+    )
+    # 1 eV bins on the displayed energy window; never extrapolate.
+    energy_edges_eV = np.linspace(100.0, 3700.0, 3601)
+    total = result.total_spectrum(energy_edges_eV, boundary="clip")
+    _axis.stairs(
+        total.represented_density,
+        total.edges_eV / 1000,
+        label="Total represented",
+        color="black",
+        linewidth=1.5,
     )
     _axis.set(
         xlabel="Photon energy (keV)",
@@ -202,7 +214,7 @@ def _(brem, characteristic, cxr, plt):
     _axis.grid(alpha=0.25)
     _axis.legend()
     _figure  # noqa: B018 - marimo renders the final expression
-    return
+    return (energy_edges_eV,)
 
 
 @app.cell(hide_code=True)
@@ -212,7 +224,7 @@ def _(mo):
 
     In blue, we see our desired result! The pair of spectral lines corresponding to $(002)$ and $(004)$, with the second line looking to be ~2x the photon energy of the first.
 
-    In green, we see the *extremely* dominant characteristic radiation line from the carbon atoms in the HOPG, at ~277 eV. Luckily, these
+    In green, we see the _extremely_ dominant characteristic radiation line from the carbon atoms in the HOPG, at ~277 eV. Luckily, these
     characteristic X-rays are absorbed by a slight breeze (literally), so they shouldn't be too hard to filter out, leaving our
     soft-X-ray lines of interest.
 
@@ -230,7 +242,12 @@ def _(mo):
     ### Now, together, and linear
 
     Plot components on their own native grids; they need no interpolation to
-    share axes. Convert energy and density together with `to_energy("keV")`.
+    share axes. To add them, `total_spectrum()` conservatively rebins all
+    available families onto common 1 eV bins, preserving represented yield.
+    `boundary="clip"` includes only supported emission; incomplete bins do
+    not establish zero emission from missing families. The black curve is
+    explicitly the represented sum, not extrapolation. Convert energy and
+    density together with `to_energy("keV")`.
     The explicit mean current is bunch charge times repetition rate. Here we
     also acknowledge uniform directional density over the scalar detector's
     matching acceptance. The resulting curves are expected accepted photon
@@ -240,7 +257,7 @@ def _(mo):
 
 
 @app.cell
-def _(beam, plt, result):
+def _(beam, energy_edges_eV, plt, result):
     from pyrite.units import Q_
 
     mean_current = Q_(beam.bunch_charge_pc, "pC") * Q_(beam.rep_rate_hz, "Hz")
@@ -251,6 +268,23 @@ def _(beam, plt, result):
         _energy = _rate.photon_energy.magnitude
         _visible = (_energy >= 0.3) & (_energy <= 3.7)
         _axis.plot(_energy[_visible], _rate.density.magnitude[_visible], label=_name)
+    _total_rate = (
+        result.accepted_total_spectrum(
+            energy_edges_eV / 1000,
+            boundary="clip",
+            represented=True,
+            assume_uniform=True,
+        )
+        .rate(current=mean_current)
+        .to_energy("eV")
+    )
+    print(_total_rate.density)
+    _axis.stairs(
+        _total_rate.density.magnitude / 1e12,
+        Q_(_total_rate.photon_energy_edges, 'eV').magnitude / 1000,
+        color="black",
+        label="Total represented",
+    )
     _axis.set(
         xlabel="Photon energy (keV)",
         ylabel=r"Photons / (s $\cdot$ keV)",
@@ -273,9 +307,10 @@ def _(mo):
     PXR and CBS are combined here because their amplitudes interfere. The electron bunch duration
     is, however, generally far longer than the wavelength of interest, meaning the interference
     is generally between many incoherent emitters which averages to the spectrum above.
-    The last plot shows separate accepted components, each on its native grid.
-    For an integrated total, `result.integrated_yield()` integrates each original
-    component according to its node/bin-mean sampling before adding yields.
+    The last plot shows accepted components on native grids and their
+    conservative common-bin represented sum. For an integrated total,
+    `result.integrated_yield()` integrates each original component according
+    to its node/bin-mean sampling before adding yields.
     Apply current and matching acceptance to those represented integrals; report
     uncovered windows rather than assuming missing emission is zero. Never sum
     alternative coherent and incoherent CXR modes.
