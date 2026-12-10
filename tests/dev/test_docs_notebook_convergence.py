@@ -19,8 +19,13 @@ def test_convergence_tutorial_structure(tutorial_page):
     source = (DOCS / "notebooks" / f"{NAME}.py").read_text()
     tree = ast.parse(source)
     assert "pyrite.fetch_tables()" in source
-    assert "from pyrite.config import AdaptiveSampling" in source
-    assert "FixedSampling" in source
+    sampling_imports = {
+        alias.name
+        for node in ast.walk(tree)
+        if isinstance(node, ast.ImportFrom) and node.module == "pyrite.config"
+        for alias in node.names
+    }
+    assert {"AdaptiveSampling", "FixedSampling"} <= sampling_imports
     assert 'brem_source="none"' in source
     assert "perf_counter" in source
     assert r"1/\sqrt{N}" in source

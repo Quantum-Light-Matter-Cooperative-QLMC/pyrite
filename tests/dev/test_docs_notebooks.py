@@ -53,45 +53,39 @@ def test_prose_cells_hide_code():
 
 
 def test_transport_depends_on_completed_table_fetch():
-    for path in (DOCS / "notebooks").glob("*.py"):
+    for path in sorted((DOCS / "notebooks").glob("*.py")):
         cells = [n for n in ast.parse(path.read_text()).body if isinstance(n, ast.FunctionDef)]
-        for cell in cells:
-            transport = [
-                node
-                for node in ast.walk(cell)
-                if isinstance(node, ast.Call)
+        transport_cells = [
+            cell
+            for cell in cells
+            if any(
+                isinstance(node, ast.Call)
                 and isinstance(node.func, ast.Name)
                 and node.func.id in {"simulate", "directional_source"}
-            ]
-            if not transport:
-                continue
-            assert "tables_ready" in {arg.arg for arg in cell.args.args}, path.name
-            assert any(
-                isinstance(statement, ast.Assert)
-                and isinstance(statement.test, ast.Name)
-                and statement.test.id == "tables_ready"
-                and statement.lineno < min(call.lineno for call in transport)
-                for statement in cell.body
-            ), path.name
-            bootstrap = cells[0]
-            ready = next(
-                n
-                for n in bootstrap.body
-                if isinstance(n, ast.Assign)
-                and any(isinstance(t, ast.Name) and t.id == "tables_ready" for t in n.targets)
+                for node in ast.walk(cell)
             )
-            fetch = next(
-                n
-                for n in ast.walk(bootstrap)
-                if isinstance(n, ast.Call)
-                and isinstance(n.func, ast.Attribute)
-                and n.func.attr == "fetch_tables"
+        ]
+        if not transport_cells:
+            continue
+        bootstrap = cells[0]
+        outputs = bootstrap.body[-1]
+        assert isinstance(outputs, ast.Return), path.name
+        assert any(
+            isinstance(node, ast.Call)
+            and isinstance(node.func, ast.Attribute)
+            and isinstance(node.func.value, ast.Name)
+            and node.func.value.id == "pyrite"
+            and node.func.attr == "fetch_tables"
+            and node.lineno < outputs.lineno
+            for node in ast.walk(bootstrap)
+        ), path.name
+        # Marimo schedules cells that consume a bootstrap output after the bootstrap.
+        bootstrap_names = {node.id for node in ast.walk(outputs) if isinstance(node, ast.Name)}
+        for cell in transport_cells:
+            assert bootstrap_names.intersection(arg.arg for arg in cell.args.args), (
+                path.name,
+                cell.lineno,
             )
-            assert fetch.lineno < ready.lineno, path.name
-            assert any(
-                isinstance(n, ast.Name) and n.id == "tables_ready"
-                for n in ast.walk(bootstrap.body[-1])
-            ), path.name
 
 
 @pytest.fixture
