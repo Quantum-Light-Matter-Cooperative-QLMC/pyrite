@@ -380,6 +380,26 @@ TEMPORAL_RECORD_KEYS = (
 )
 
 
+#: Run records copied verbatim when present, in stored order: the resolved
+#: automatic line grid and its truncation/statistics audit (#192, absent for
+#: fixed grids), physics fallbacks, realized sampling, opt-in estimator
+#: records, reflection selection, the brem lattice share, and the trajectory
+#: file an artifact-scored record replayed (#186).
+RUN_RECORD_KEYS = (
+    "line_grid_resolved",
+    "line_data_coverage",
+    "physics_fallbacks",
+    "adaptive_sampling",
+    "line_roulette",
+    "cone_split",
+    "absorption_pruning",
+    "entry_sampling",
+    "reflection_selection",
+    "brem_lattice_share",
+    "source_trajectory",
+)
+
+
 def store_result(results, case, out):
     """Post-process one finished case into ``results[name][E0]`` (in place)."""
     if case.get("photon_transport") is not None or out.get("photon_aperture") is not None:
@@ -436,30 +456,9 @@ def store_result(results, case, out):
     for key in TEMPORAL_RECORD_KEYS:
         if out.get(key) is not None:
             results[name][E0][key] = out[key]
-    # Resolved automatic line grid and its truncation/statistics audit, so scan
-    # checkpoints carry ``capped_at_ceiling`` / ``statistics_limited`` rather
-    # than only log warnings (#192). Absent for fixed-grid cases.
-    if out.get("line_grid_resolved") is not None:
-        results[name][E0]["line_grid_resolved"] = out["line_grid_resolved"]
-    if out.get("line_data_coverage") is not None:
-        results[name][E0]["line_data_coverage"] = out["line_data_coverage"]
-    if out.get("physics_fallbacks") is not None:
-        results[name][E0]["physics_fallbacks"] = out["physics_fallbacks"]
-    if out.get("adaptive_sampling") is not None:
-        results[name][E0]["adaptive_sampling"] = out["adaptive_sampling"]
-    if out.get("line_roulette") is not None:
-        results[name][E0]["line_roulette"] = out["line_roulette"]
-    if out.get("cone_split") is not None:
-        results[name][E0]["cone_split"] = out["cone_split"]
-    if out.get("absorption_pruning") is not None:
-        results[name][E0]["absorption_pruning"] = out["absorption_pruning"]
-    if out.get("reflection_selection") is not None:
-        results[name][E0]["reflection_selection"] = out["reflection_selection"]
-    if out.get("brem_lattice_share") is not None:
-        results[name][E0]["brem_lattice_share"] = out["brem_lattice_share"]
-    # Artifact-scored records name the trajectory file they replayed (#186).
-    if out.get("source_trajectory") is not None:
-        results[name][E0]["source_trajectory"] = out["source_trajectory"]
+    for key in RUN_RECORD_KEYS:
+        if out.get(key) is not None:
+            results[name][E0][key] = out[key]
 
 
 def detected_background(r, settings, convolve=None):

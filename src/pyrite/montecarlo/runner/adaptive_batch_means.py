@@ -74,6 +74,77 @@ def _summary(energies, mean, se):
     }
 
 
+def scored_batches(
+    case,
+    transport,
+    cxr_spans,
+    brem_spans,
+    *,
+    characteristic=False,
+    diffracted=False,
+    table_cache=None,
+):
+    """Each span's own per-electron ``spec`` and ``brem_wide`` on the final grids.
+
+    Spans are contiguous incident-primary ranges of the realized ``Ne`` and
+    ``Ne_brem`` populations, scored by the production emission adapters. With
+    ``characteristic``, a third list scores ``spec_characteristic`` on the
+    line grid over the brem spans (its population is the brem prefix). With
+    ``diffracted``, a final list scores the case's diffracted bremsstrahlung on
+    the line grid over the brem spans. A shared ``table_cache`` builds the line tables once for every span, not per span.
+
+    Validation: adaptive-sample-size-stopping
+    """
+    from .emission_adapters import EmissionBatch, select_emission
+
+    emission = select_emission(case)
+    emission.preflight(case, streaming=True)
+    segs = transport["segs"]
+    n, n_brem = int(segs["Ne"]), int(transport["Ne_brem"])
+    E_grid, E_brem = np.asarray(transport["E_grid"]), np.asarray(transport["E_brem"])
+    abs_layers = case.get("abs_layers")
+
+    def batch(start, stop, energies, limit):
+        return EmissionBatch(
+            _electron_rows(segs, start, stop),
+            energies,
+            case,
+            transport["n_hat"],
+            abs_layers,
+            transport.get("groove"),
+            electron_limit=limit,
+            table_cache=table_cache,
+        )
+
+    cxr_batches, brem_batches = [], []
+    for start, stop in cxr_spans:
+        # Normalized by n; n / n_b turns it into this batch's own mean.
+        line = emission.cxr.evaluate(batch(start, stop, E_grid, n), "spec").values
+        cxr_batches.append(np.asarray(_to_cpu(line)) * n / (stop - start))
+    for start, stop in brem_spans:
+        brem = emission.continuum.evaluate(batch(start, stop, E_brem, n_brem), "brem_wide").values
+        brem_batches.append(np.asarray(_to_cpu(brem)) * n_brem / (stop - start))
+    out = [cxr_batches, brem_batches]
+    if characteristic:
+        lines = []
+        for start, stop in brem_spans:
+            values = emission.characteristic.evaluate(
+                batch(start, stop, E_grid, n_brem), "spec_characteristic"
+            ).values
+            lines.append(np.asarray(_to_cpu(values)) * n_brem / (stop - start))
+        out.append(lines)
+    if diffracted:
+        from .diffracted_brem import case_diffracted_brem
+
+        dbr_batches = []
+        for start, stop in brem_spans:
+            rows = _electron_rows(segs, start, stop)
+            dbr = case_diffracted_brem(case, rows, E_grid, transport["n_hat"], n_brem)
+            dbr_batches.append(np.asarray(_to_cpu(dbr)) * n_brem / (stop - start))
+        out.append(dbr_batches)
+    return tuple(out)
+
+
 def batch_means(case, transport, settings: Precision) -> dict[str, Any]:
     """Per-bin batch-means standard errors of ``spec`` and ``brem_wide`` in a band.
 
@@ -91,45 +162,20 @@ def batch_means(case, transport, settings: Precision) -> dict[str, Any]:
 
     Validation: adaptive-sample-size-stopping
     """
-    from .diffracted_brem import case_diffracted_brem
-    from .emission_adapters import EmissionBatch, select_emission
-
-    emission = select_emission(case)
-    emission.preflight(case, streaming=True)
     if settings.batch_means_band_eV is None:
         raise ValueError("batch means need settings.batch_means_band_eV")
     start_eV, stop_eV = settings.batch_means_band_eV
-    segs = transport["segs"]
-    n = int(segs["Ne"])
-    n_brem = int(transport["Ne_brem"])
+    n, n_brem = int(transport["segs"]["Ne"]), int(transport["Ne_brem"])
     E_grid, E_brem = np.asarray(transport["E_grid"]), np.asarray(transport["E_brem"])
     cxr_bins = (E_grid >= start_eV) & (E_grid <= stop_eV)
     brem_bins = (E_brem >= start_eV) & (E_brem <= stop_eV)
-    abs_layers = case.get("abs_layers")
-
-    def batch(start, stop, energies, limit):
-        return EmissionBatch(
-            _electron_rows(segs, start, stop),
-            energies,
-            case,
-            transport["n_hat"],
-            abs_layers,
-            transport.get("groove"),
-            electron_limit=limit,
-        )
-
     cxr_spans, brem_spans = batch_spans(n), batch_spans(n_brem)
-    cxr_batches, brem_batches, dbr_batches = [], [], []
-    for start, stop in cxr_spans:
-        # Normalized by n; n / n_b turns it into this batch's own mean.
-        line = emission.cxr.evaluate(batch(start, stop, E_grid, n), "spec").values
-        cxr_batches.append(np.asarray(_to_cpu(line))[cxr_bins] * n / (stop - start))
-    for start, stop in brem_spans:
-        brem = emission.continuum.evaluate(batch(start, stop, E_brem, n_brem), "brem_wide").values
-        brem_batches.append(np.asarray(_to_cpu(brem))[brem_bins] * n_brem / (stop - start))
-        rows = _electron_rows(segs, start, stop)
-        dbr = case_diffracted_brem(case, rows, E_grid, transport["n_hat"], n_brem)
-        dbr_batches.append(np.asarray(_to_cpu(dbr))[cxr_bins] * n_brem / (stop - start))
+    cxr_batches, brem_batches, dbr_batches = scored_batches(
+        case, transport, cxr_spans, brem_spans, diffracted=True
+    )
+    cxr_batches = [values[cxr_bins] for values in cxr_batches]
+    brem_batches = [values[brem_bins] for values in brem_batches]
+    dbr_batches = [values[cxr_bins] for values in dbr_batches]
     spec = _batch_summary(E_grid[cxr_bins], cxr_batches, [b - a for a, b in cxr_spans])
     dbr = _batch_summary(E_grid[cxr_bins], dbr_batches, [b - a for a, b in brem_spans])
     if np.any(dbr["mean"]):
