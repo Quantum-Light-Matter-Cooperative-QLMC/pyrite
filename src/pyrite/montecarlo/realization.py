@@ -27,13 +27,13 @@ _CORE_PIN = ContextVar[str | None]("transport_core_pin", default=None)
 
 
 def effective_core_pin() -> str:
-    """The transport-core pin in force: a context override, else the environment."""
+    """The concrete transport-core pin from the context or environment, or empty."""
     from .._util.env import env_value
 
-    override = _CORE_PIN.get()
-    if override is not None:
-        return override
-    return env_value("PYRITE_MC_TRANSPORT_CORE", "").strip().lower()
+    pin = _CORE_PIN.get()
+    if pin is None:
+        pin = env_value("PYRITE_MC_TRANSPORT_CORE", "").strip().lower()
+    return "" if pin == "auto" else pin
 
 
 @contextmanager
@@ -240,7 +240,7 @@ def required_core(requested="auto", *, realization=None):
     if core == _FERRITE_COPY_CORE:
         core = "per-electron"
     pinned = effective_core_pin()
-    if requested not in ("auto", core) or pinned not in ("", "auto", core):
+    if requested not in ("auto", core) or pinned not in ("", core):
         raise ValueError(
             "transport_realization conflicts with requested/environment transport core: "
             f"requested={requested!r}, PYRITE_MC_TRANSPORT_CORE={pinned!r}"

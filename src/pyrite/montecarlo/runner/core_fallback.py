@@ -31,7 +31,7 @@ def _automatic_lockstep(case, requested: str, resolved: str, channeling: bool) -
         not channeling
         and requested == "auto"
         and resolved == "lockstep"
-        and effective_core_pin() in ("", "auto")
+        and not effective_core_pin()
         and required_core(requested) is None
         and case_realization(case) is None
     )

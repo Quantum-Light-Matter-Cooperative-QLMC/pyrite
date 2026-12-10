@@ -91,8 +91,8 @@ plots = [
 apps = [
     "pyrite-mc[plots]",
     "anywidget>=0.11.0",
-    "marimo[recommended]>=0.26.0; python_version < '3.15'",
-    "marimo[sql,sandbox]>=0.26.0; python_version >= '3.15'",
+    "marimo[recommended]>=0.26.1,<0.27; python_version < '3.15'",
+    "marimo[sql,sandbox]>=0.26.1,<0.27; python_version >= '3.15'",
     "altair>=5.4.0; python_version >= '3.15'",
     "cryptography>=42.0.0; python_version >= '3.15'",
     "nbformat>=5.7.0; python_version >= '3.15'",
@@ -161,7 +161,7 @@ docs = [
     "pydata-sphinx-theme>=0.20.0",
     "sphinxcontrib-bibtex>=2.6",
     # Exports the browser-only results demo (docs/demo/) during the HTML build.
-    "marimo>=0.26.0",
+    "marimo>=0.26.1,<0.27",
     "sphinx-design>=0.6.1",
 ]
 

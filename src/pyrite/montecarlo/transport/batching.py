@@ -366,10 +366,9 @@ def resolve_transport_core(requested, Ne, groove=None, *, coupled_radiative=Fals
     explicit value selects that core or raises. Coupled BremsLib with grooves
     uses the CPU cores.
 
-    ``PYRITE_MC_TRANSPORT_CORE`` overrides the *requested* value for the whole
-    process, which is how a run pins the historical CPU core (``=lockstep``)
-    without touching call sites -- reproducing a pre-existing result, or
-    bisecting a device/host difference.
+    A concrete ``PYRITE_MC_TRANSPORT_CORE`` overrides the *requested* value for
+    the whole process, so a run can pin the historical CPU core
+    (``=lockstep``). Setting the variable to ``auto`` leaves the request in force.
 
     Validation: gpu-transport-core
     """

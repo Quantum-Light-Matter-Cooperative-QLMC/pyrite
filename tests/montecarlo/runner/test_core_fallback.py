@@ -44,7 +44,11 @@ def refuse_lockstep_rows(monkeypatch):
     monkeypatch.setattr(host_pass, "_row_buffers", row_buffers)
 
 
-def test_auto_reruns_a_refused_lockstep_reservation_per_electron(refuse_lockstep_rows):
+@pytest.mark.parametrize("env_core", ["", "auto"])
+def test_auto_reruns_a_refused_lockstep_reservation_per_electron(
+    refuse_lockstep_rows, monkeypatch, env_core
+):
+    monkeypatch.setenv("PYRITE_MC_TRANSPORT_CORE", env_core)
     case = _case()
     got = runner._transport_case(case)
     ref = runner._transport_case(case, transport_core="per-electron")
@@ -62,7 +66,9 @@ def test_pinned_lockstep_still_refuses(refuse_lockstep_rows, monkeypatch):
         runner._transport_case(case)
 
 
-def test_auto_electron_blocks_use_the_per_electron_core():
+@pytest.mark.parametrize("env_core", ["", "auto"])
+def test_auto_electron_blocks_use_the_per_electron_core(monkeypatch, env_core):
+    monkeypatch.setenv("PYRITE_MC_TRANSPORT_CORE", env_core)
     case = _case()
     got = runner._transport_case(case, block_electrons=4)
     ref = runner._transport_case(case, transport_core="per-electron", block_electrons=4)
