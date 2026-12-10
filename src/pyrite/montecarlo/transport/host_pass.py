@@ -60,7 +60,12 @@ from .fixed_buffers import replay_fixed_buffers, row_schema
 from .grooved_batches import CudaGroovedVacuumCore, GroovedVacuumCore
 from .hard_inelastic import hard_keys_from_stream_keys, validate_inelastic_args
 from .hard_radiative import validate_radiative_args
-from .host_memory import GrowingHostRows, admit_host_allocation, reserve_or_raise
+from .host_memory import (
+    LOCKSTEP_RESERVATION_PHASE,
+    GrowingHostRows,
+    admit_host_allocation,
+    reserve_or_raise,
+)
 from .kinematics import _sample_bunch_offsets, stream_keys
 from .layer_tables import build_layer_tables
 from .lut import build_transport_energy_lut
@@ -702,7 +707,7 @@ def _row_buffers(p, c, sec_on):
     # signatures. ``np.empty`` is a lazy reservation (only written rows become
     # resident), so charging the whole maximum would reject runs that fit; only
     # a failed reservation (strict overcommit) becomes the typed error.
-    with reserve_or_raise("lockstep retained transport output"):
+    with reserve_or_raise(LOCKSTEP_RESERVATION_PHASE):
         return {
             name: np.empty((n, *tail), dtype=dtype) for name, (n, tail, dtype) in schema.items()
         }

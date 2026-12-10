@@ -19,6 +19,9 @@ import psutil
 from ..._backend import BackendResourceError
 from ..._util.env import env_value
 
+#: ``reserve_or_raise`` phase of lockstep's fixed ``Ne * max_steps`` row buffers.
+LOCKSTEP_RESERVATION_PHASE = "lockstep retained transport output"
+
 
 class HostMemoryResourceError(BackendResourceError):
     """A retained transport allocation cannot fit the effective host budget."""
