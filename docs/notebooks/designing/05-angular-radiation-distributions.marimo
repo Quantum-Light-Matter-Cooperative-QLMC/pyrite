@@ -3,9 +3,9 @@
   "source": "05-angular-radiation-distributions.py",
   "footer": "Next: [From X-rays to detector counts](06-detector-counts.ipynb).\nFor a task recipe, use [Directional source heatmaps](../../guides/directional-source-heatmap.md).\nThe [directional source reference](../../reference/directional-sources.md) defines\ncoordinates, support masks and limits; [spectral observables](../../physics/radiation-physics/spectral-observables.md)\nexplain density normalization. See [finite-crystal evidence](../../validation/geometry/finite-transverse-crystal.md)\nfor the escape-geometry checks.",
   "fingerprint": "python-ast-static-prose-v1",
-  "source_sha256": "e07d3b4b324f0ce3b523d6faea3fe64380bc2d04026a6f763c2bc6bb41af8a93",
-  "computation_sha256": "b0fff1119a32f3c2f710b1b444b2385f41dc81f608824360b85a333a6e0c978e",
-  "session_sha256": "df9ed08c4f1194f8c9c5b9021a4a029c5f528dbed51edac3c367058ba921579e",
+  "source_sha256": "cbe886c1c08b8662a7de18108799e1a8378b472b53044fa3e712c38acf9c5e37",
+  "computation_sha256": "8220561f737f8d4fb1cd52f4b90c75a4bf37528059223e00794ddb8b2cef01ec",
+  "session_sha256": "063e6ccc54ff40dd7e81784ec20acbc4034440dd7d7934880322ebc4ae525d56",
   "pyrite_version": "0.40.1",
   "backend": "cpu",
   "marimo_version": "0.26.1"

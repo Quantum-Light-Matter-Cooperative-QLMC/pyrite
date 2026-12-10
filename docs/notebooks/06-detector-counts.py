@@ -29,9 +29,7 @@ def _():
     with mo.status.spinner(title="Preparing PyRITE reference tables, warming JIT caches"):
         _ = pyrite.fetch_tables()  # Fetch data tables
         _ = pyrite.execution.warm_cache()
-
-    tables_ready = True
-    return mo, plt, tables_ready
+    return mo, plt
 
 
 @app.cell(hide_code=True)
@@ -115,8 +113,7 @@ def _(ureg):
 
 
 @app.cell
-def _(observation, scene, simulate, tables_ready):
-    assert tables_ready  # Wait for reference-table installation before transport.
+def _(observation, scene, simulate):
     from pyrite.config import CxrReflections, FixedSampling, Numerics
 
     result = simulate(

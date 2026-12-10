@@ -7,7 +7,7 @@
   "cells": [
     {
       "id": "Hbol",
-      "code_hash": "af6cbe25ebe96e382854fb89056b21ac",
+      "code_hash": "de585d9896bebf05759dfdc2e4a3dbdf",
       "outputs": [],
       "console": []
     },
@@ -39,7 +39,7 @@
     },
     {
       "id": "bkHC",
-      "code_hash": "b4293b21ae3d584b73ca5ae0329bd9f4",
+      "code_hash": "7c8f6247e31983a6f0242cdb835e2197",
       "outputs": [
         {
           "type": "data",
@@ -52,7 +52,7 @@
         {
           "type": "stream",
           "name": "stderr",
-          "text": "/tmp/marimo_210413/__marimo__cell_bkHC_.py:33: DeprecationWarning: Numerics(cxr_reflections=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(cxr_reflections=...)) instead\n  numerics = Numerics(\n",
+          "text": "/tmp/marimo_265872/__marimo__cell_bkHC_.py:32: DeprecationWarning: Numerics(cxr_reflections=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(cxr_reflections=...)) instead\n  numerics = Numerics(\n",
           "mimetype": "text/plain"
         }
       ]

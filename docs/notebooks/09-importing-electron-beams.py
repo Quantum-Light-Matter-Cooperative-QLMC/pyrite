@@ -29,9 +29,7 @@ def _():
     with mo.status.spinner(title="Preparing PyRITE reference tables, warming JIT caches"):
         _ = pyrite.fetch_tables()  # Fetch data tables
         _ = pyrite.execution.warm_cache()
-
-    tables_ready = True
-    return mo, np, plt, pyrite, tables_ready
+    return mo, np, plt, pyrite
 
 
 @app.cell(hide_code=True)
@@ -102,7 +100,7 @@ def _(fields, np, plt):
 
 
 @app.cell
-def _(beam_path, mean_energy_keV, tables_ready):
+def _(beam_path, mean_energy_keV):
     from pyrite import simulate
     from pyrite.beams import Beam, PointBunch, PointSpot
     from pyrite.config import CxrReflections, FixedSampling, Numerics, Physics
@@ -139,7 +137,7 @@ def _(beam_path, mean_energy_keV, tables_ready):
         cxr_reflections=CxrReflections(n_families=2),
         seed=1,
     )
-    assert tables_ready
+
     spectra = {
         _label: simulate(
             _beam, target, detector, physics=Physics(brem_source="none"), numerics=numerics

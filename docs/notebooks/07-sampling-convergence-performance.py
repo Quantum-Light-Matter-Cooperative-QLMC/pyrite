@@ -30,9 +30,7 @@ def _():
     with mo.status.spinner(title="Preparing PyRITE reference tables, warming JIT caches"):
         _ = pyrite.fetch_tables()  # Fetch data tables
         _ = pyrite.execution.warm_cache()
-
-    tables_ready = True
-    return mo, np, plt, tables_ready
+    return mo, np, plt
 
 
 @app.cell(hide_code=True)
@@ -53,8 +51,7 @@ def _(mo):
 
 
 @app.cell
-def _(np, tables_ready):
-    assert tables_ready  # Wait for reference tables before executing transport.
+def _(np):
     from time import perf_counter
 
     from pyrite import simulate
@@ -109,17 +106,7 @@ def _(np, tables_ready):
 
 
 @app.cell
-def _(
-    FixedSampling,
-    band_yield,
-    budgets,
-    mo,
-    np,
-    replicates,
-    run,
-    tables_ready,
-):
-    assert tables_ready  # Wait for reference tables before executing transport.
+def _(FixedSampling, band_yield, budgets, mo, np, replicates, run):
     with mo.status.spinner(title="Compiling the sampling workload"):
         _ = run(FixedSampling(cxr_histories=16, brem_histories=16), seed=1)  # untimed warmup
     yields = np.zeros((len(budgets), replicates))
@@ -160,8 +147,7 @@ def _(mo):
 
 
 @app.cell
-def _(AdaptiveSampling, band_eV, band_yield, mo, run, tables_ready):
-    assert tables_ready
+def _(AdaptiveSampling, band_eV, band_yield, mo, run):
     policy = AdaptiveSampling(
         target_rse=5e-4,
         max_histories=32_768,

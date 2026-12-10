@@ -1,26 +1,19 @@
 {
   "version": "1",
   "metadata": {
-    "marimo_version": "0.26.0",
+    "marimo_version": "0.26.1",
     "script_metadata_hash": "dd71ab31e145f44489b2a8cd05cc5172"
   },
   "cells": [
     {
       "id": "Hbol",
-      "code_hash": "621f25b917f412e2dd5988e654fe9098",
-      "outputs": [
-        {
-          "type": "data",
-          "data": {
-            "text/plain": ""
-          }
-        }
-      ],
+      "code_hash": "a06e050f4b6c045bdc74cb7affad72fe",
+      "outputs": [],
       "console": []
     },
     {
       "id": "MJUe",
-      "code_hash": "2f1cd30ce86c0c88f8b981c33d5e57b2",
+      "code_hash": "3dc2d76664fdf53c4129fe8653d6a29d",
       "outputs": [
         {
           "type": "data",
@@ -33,7 +26,7 @@
     },
     {
       "id": "vblA",
-      "code_hash": "bae4bb4cde1113587fd371199dc651f5",
+      "code_hash": "66bd07bd9e58a71a1bdc328a6bb4b976",
       "outputs": [
         {
           "type": "data",
@@ -66,7 +59,7 @@
     },
     {
       "id": "lEQa",
-      "code_hash": "58afa33767ac6b0219cd0701b08159a4",
+      "code_hash": "22615d77c2b30d417749a8c8b71a96fb",
       "outputs": [
         {
           "type": "data",
@@ -99,12 +92,12 @@
     },
     {
       "id": "Xref",
-      "code_hash": "45feb3d14aeabaaab5cf64cde1159bbb",
+      "code_hash": "425868e9eff438be306cffae0ae0eea4",
       "outputs": [
         {
           "type": "data",
           "data": {
-            "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><h2 id=\"3-quantities-at-public-configuration-boundaries\">3. Quantities at public configuration boundaries</h2>\n<span class=\"paragraph\">The <strong>semantic</strong> input spellings (<code>kinetic_energy</code>, <code>thickness</code>, <code>tilt</code>,\n<code>observation_angle</code>, <code>width</code>) require Pint quantities. Equivalent choices\nof input unit produce the same <strong>canonical numeric fields</strong> used internally.\nThe matching semantic properties return fresh quantities for convenient\nconversion; this does <strong>not</strong> mean Pint values enter transport kernels.</span>\n<span class=\"paragraph\">Keep the two naming styles distinct:</span>\n<table>\n<thead>\n<tr>\n<th>Quantity-aware spelling</th>\n<th>Existing numeric field</th>\n<th>Canonical numeric unit</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><code>Beam.kinetic_energy</code></td>\n<td><code>Beam.energy_keV</code></td>\n<td>keV</td>\n</tr>\n<tr>\n<td><code>Slab.thickness</code></td>\n<td><code>Slab.thickness_ang</code></td>\n<td>\u00c5</td>\n</tr>\n<tr>\n<td><code>Slab.tilt</code></td>\n<td><code>Slab.tilt_deg</code></td>\n<td>degree</td>\n</tr>\n<tr>\n<td><code>Slab.width</code></td>\n<td><code>Slab.footprint.width_mm</code></td>\n<td>mm</td>\n</tr>\n<tr>\n<td><code>Detector.observation_angle</code></td>\n<td><code>Detector.observation_angle_deg</code></td>\n<td>degree</td>\n</tr>\n</tbody>\n</table>\n<span class=\"paragraph\"><code>Slab.thickness</code> is a <strong>physical thickness</strong>, not an electron transport\nstep length. <code>Slab.width</code> is the <em>full</em> transverse width, not a half\nwidth or standard deviation. Detector polar angle is measured from the\nbeam axis; it is not a solid-angle acceptance.</span></span>"
+            "text/markdown": "<span class=\"markdown prose dark:prose-invert contents\"><h2 id=\"3-quantities-at-public-configuration-boundaries\">3. Quantities at public configuration boundaries</h2>\n<span class=\"paragraph\">The <strong>semantic</strong> input spellings (<code>kinetic_energy</code>, <code>thickness</code>, <code>tilt</code>,\n<code>observation_angle</code>, <code>width</code>) require Pint quantities. Equivalent choices\nof input unit produce the same <strong>canonical numeric fields</strong> used internally.\nThe matching semantic properties return fresh quantities for convenient\nconversion; this does <strong>not</strong> mean Pint values enter transport kernels.</span>\n<span class=\"paragraph\">Keep the two naming styles distinct:</span>\n<table>\n<thead>\n<tr>\n<th>Quantity-aware spelling</th>\n<th>Existing numeric field</th>\n<th>Canonical numeric unit</th>\n</tr>\n</thead>\n<tbody>\n<tr>\n<td><code>Beam.kinetic_energy</code></td>\n<td><code>Beam.energy_keV</code></td>\n<td>keV</td>\n</tr>\n<tr>\n<td><code>Slab.thickness</code></td>\n<td><code>Slab.thickness_ang</code></td>\n<td><marimo-tex class=\"arithmatex\">||(\\mathrm{\\AA}||)</marimo-tex></td>\n</tr>\n<tr>\n<td><code>Slab.tilt</code></td>\n<td><code>Slab.tilt_deg</code></td>\n<td>degree</td>\n</tr>\n<tr>\n<td><code>Slab.width</code></td>\n<td><code>Slab.footprint.width_mm</code></td>\n<td>mm</td>\n</tr>\n<tr>\n<td><code>Detector.observation_angle</code></td>\n<td><code>Detector.observation_angle_deg</code></td>\n<td>degree</td>\n</tr>\n</tbody>\n</table>\n<span class=\"paragraph\"><code>Slab.thickness</code> is a <strong>physical thickness</strong>, not an electron transport\nstep length. <code>Slab.width</code> is the <em>full</em> transverse width, not a half\nwidth or standard deviation. Detector polar angle is measured from the\nbeam axis; it is not a solid-angle acceptance.</span></span>"
           }
         }
       ],
@@ -132,7 +125,7 @@
     },
     {
       "id": "BYtC",
-      "code_hash": "d8a4a739d5e3ec2d99b900dfc491d124",
+      "code_hash": "2a61cd273233745bf11ad0b5dbd39756",
       "outputs": [
         {
           "type": "data",
@@ -165,7 +158,7 @@
     },
     {
       "id": "Kclp",
-      "code_hash": "8625dce28925c7deee414267f04dc351",
+      "code_hash": "ed103b1bc9890f2e34fc7303311a0ac8",
       "outputs": [
         {
           "type": "data",
@@ -198,7 +191,7 @@
     },
     {
       "id": "Hstk",
-      "code_hash": "dfa755e743b83e374f0739c82eea82c0",
+      "code_hash": "a8b47200260a5d7f9be316ce14b7b0ed",
       "outputs": [
         {
           "type": "data",
@@ -231,7 +224,7 @@
     },
     {
       "id": "iLit",
-      "code_hash": "617bce90dfd2a5738fd5ab783b725eb6",
+      "code_hash": "869aa7341d1fb75e6d9152a882071d77",
       "outputs": [
         {
           "type": "data",
@@ -270,7 +263,7 @@
     },
     {
       "id": "qnkX",
-      "code_hash": "ad1851405c6567e23a3206c02fd93ce9",
+      "code_hash": "d49c131104b28e096ee728837e0c0d34",
       "outputs": [
         {
           "type": "data",
@@ -303,7 +296,7 @@
     },
     {
       "id": "Vxnm",
-      "code_hash": "19ef853b39bc8e5e5f7b671e4f413c64",
+      "code_hash": "d5351f37942094a9c3d1a8adcb8f9ecc",
       "outputs": [
         {
           "type": "data",

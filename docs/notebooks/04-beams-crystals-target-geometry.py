@@ -30,9 +30,7 @@ def _():
     with mo.status.spinner(title="Preparing PyRITE reference tables, warming JIT caches"):
         _ = pyrite.fetch_tables()  # Fetch data tables
         _ = pyrite.execution.warm_cache()
-
-    tables_ready = True
-    return mo, np, plt, tables_ready
+    return mo, np, plt
 
 
 @app.cell(hide_code=True)
@@ -53,11 +51,10 @@ def _(mo):
 
 
 @app.cell
-def _(np, tables_ready):
-    assert tables_ready  # Wait for reference-table installation before transport.
+def _(np):
     from pyrite import simulate
     from pyrite.beams import Beam, PointBunch, TransverseSpot
-    from pyrite.config import CxrReflections, FixedSampling, Numerics, Physics
+    from pyrite.config import CxrReflections, FixedSampling, Numerics, Physics, RadiationNumerics
     from pyrite.detectors import Detector
     from pyrite.geometry import CrystalCut, Slab
     from pyrite.units import ureg
@@ -87,7 +84,7 @@ def _(np, tables_ready):
             physics=Physics(brem_source="none"),  # isolate PXR/CBS
             numerics=Numerics(
                 sampling=FixedSampling(cxr_histories=histories, brem_histories=histories),
-                cxr_reflections=CxrReflections(n_families=2),
+                radiation=RadiationNumerics(CxrReflections(n_families=2)),
             ),
         )
         return result.cxr.incoherent
@@ -113,8 +110,7 @@ def _(mo):
 
 
 @app.cell
-def _(np, source, tables_ready):
-    assert tables_ready  # Wait for reference-table installation before transport.
+def _(np, source):
     from pyrite.tools import photon_energies
 
     tilts_deg = (20.0, 30.0, 40.0)
@@ -168,8 +164,7 @@ def _(mo):
 
 
 @app.cell
-def _(band_yield, np, source, tables_ready):
-    assert tables_ready
+def _(band_yield, np, source):
     thicknesses_nm = np.array([25.0, 50.0, 100.0, 200.0, 400.0])
     spots_mm = (0.45, 4.0)
     thickness_yield = np.array(

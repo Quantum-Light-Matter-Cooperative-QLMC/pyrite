@@ -34,8 +34,7 @@ def _():
         _ = pyrite.fetch_tables()  # Fetch data tables
         _ = pyrite.execution.warm_cache()
 
-    tables_ready = True
-    return mo, np, perf_counter, plt, tables_ready
+    return mo, np, perf_counter, plt
 
 
 @app.cell(hide_code=True)
@@ -121,8 +120,7 @@ def _(mo):
 
 
 @app.cell
-def _(np, tables_ready):
-    assert tables_ready
+def _(np):
     from scipy.constants import elementary_charge, hbar, physical_constants
 
     from pyrite import simulate
@@ -324,8 +322,7 @@ def _(mo):
 
 
 @app.cell
-def _(energy_eV, run_all, tables_ready):
-    assert tables_ready
+def _(energy_eV, run_all):
     coarse, coarse_elapsed = run_all(energy_eV, "Scoring coherent CXR (1 eV grid)")
     return coarse, coarse_elapsed
 
@@ -409,8 +406,7 @@ def _(mo):
 
 
 @app.cell
-def _(energy_eV, line_eV, np, run_all, tables_ready):
-    assert tables_ready
+def _(energy_eV, line_eV, np, run_all):
     fine_eV = np.union1d(energy_eV, line_eV + np.linspace(-0.6, 0.6, 441))
     samples, elapsed = run_all(fine_eV, "Scoring coherent CXR (refined grid)")
     return fine_eV, samples
@@ -440,8 +436,7 @@ def _(mo):
 
 
 @app.cell
-def _(fine_eV, make_train, samples, simulate_case, tables_ready):
-    assert tables_ready
+def _(fine_eV, make_train, samples, simulate_case):
     trains = {
         "10 fs train": samples["train / point"],
         "1 fs train": simulate_case(make_train(1.0), energies_eV=fine_eV),

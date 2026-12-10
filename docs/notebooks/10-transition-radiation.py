@@ -29,9 +29,7 @@ def _():
     with mo.status.spinner(title="Preparing PyRITE reference tables, warming JIT caches"):
         _ = pyrite.fetch_tables()  # Fetch data tables
         _ = pyrite.execution.warm_cache()
-
-    tables_ready = True
-    return mo, np, plt, tables_ready
+    return mo, np, plt
 
 
 @app.cell(hide_code=True)
@@ -49,8 +47,7 @@ def _(mo):
 
 
 @app.cell
-def _(np, tables_ready):
-    assert tables_ready
+def _(np):
     from scipy.constants import physical_constants
 
     from pyrite import simulate
@@ -118,8 +115,7 @@ def _(np, tables_ready):
 
 
 @app.cell
-def _(tables_ready, transition):
-    assert tables_ready
+def _(transition):
     film_nm = (10.0, 40.0)
     films = {_t: transition(_t) for _t in film_nm}
     # Same 20 nm film and seed: incoherent histories versus two bunch durations.

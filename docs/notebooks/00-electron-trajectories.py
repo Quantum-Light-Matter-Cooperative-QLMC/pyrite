@@ -30,9 +30,7 @@ def _():
     with mo.status.spinner(title="Preparing PyRITE reference tables, warming JIT caches"):
         _ = pyrite.fetch_tables()  # Fetch data tables
         _ = pyrite.execution.warm_cache()
-
-    tables_ready = True
-    return mo, np, plt, tables_ready
+    return mo, np, plt
 
 
 @app.cell(hide_code=True)
@@ -70,7 +68,7 @@ def _(mo):
 
 
 @app.cell
-def _(mo, tables_ready):
+def _(mo):
     from pyrite.beams import Beam, PointBunch, PointSpot
     from pyrite.config import FixedSampling, Numerics, Physics
     from pyrite.geometry import Slab
@@ -80,36 +78,40 @@ def _(mo, tables_ready):
     histories = 65_536
     seed = 1
     thickness_nm = (4 * ureg.um).to("nm").magnitude
-    assert tables_ready  # Finish reference-table setup before transport.
 
-    # cache the results of expensive simulate_trajectories calls
-    with mo.persistent_cache(name="simulate_trajectories_cache"):
-        transport_result = simulate_trajectories(
-            Beam(kinetic_energy=30 * ureg.keV, transverse=PointSpot(), longitudinal=PointBunch()),
-            Slab(
+    beam = Beam(kinetic_energy=30 * ureg.keV, transverse=PointSpot(), longitudinal=PointBunch())
+    target = Slab(
                 "hopg",
                 thickness_nm * 10,
                 tilt_deg=0.0,
                 width=None,
                 height=None,
                 allow_normal_incidence=True,
-            ),
-            physics=Physics(
+    )
+    physics = Physics(
                 inelastic_model="continuous",
                 straggling=False,
                 elastic_model="elsepa",
                 bremsstrahlung_model="eedl",
                 radiative_model="uncoupled",
                 atomic_electron_deflection="none",
-            ),
-            numerics=Numerics(
+    )
+    numerics = Numerics(
                 sampling=FixedSampling(histories, histories),
                 seed=seed,
                 transport_core="per-electron",
-            ),
+    )
+
+    # cache the results of expensive simulate_trajectories calls
+    with mo.persistent_cache(name="simulate_trajectories_cache"):
+        transport_result = simulate_trajectories(
+            beam=beam,
+            target=target,
+            physics=physics,
+            numerics=numerics,
             E_cut_keV=(5 * ureg.keV).magnitude,
             max_steps=20_000,
-        )
+    )
     return histories, thickness_nm, transport_result
 
 
@@ -162,7 +164,7 @@ def _(mo):
     mo.md(r"""
     ## Array sorting
 
-    Midpoint rows may arrive ordered preferentially by substep-ID rather than by electron ID's. This means the last entry in an array doesn't necessarily correspond to the end of that electron's transport, and thus we must first sort the electrons into electron-major, substep-minor order.
+    Midpoint rows may be ordered by substep-ID rather than by electron ID. This means the last entry in an array doesn't necessarily correspond to the end of that electron's transport, and thus we must first sort the electrons into electron-major, substep-minor order.
     """)
     return
 

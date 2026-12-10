@@ -30,9 +30,7 @@ def _():
     with mo.status.spinner(title="Preparing PyRITE reference tables, warming JIT caches"):
         _ = pyrite.fetch_tables()  # Fetch data tables
         _ = pyrite.execution.warm_cache()
-
-    tables_ready = True
-    return mo, np, plt, tables_ready
+    return mo, np, plt
 
 
 @app.cell(hide_code=True)
@@ -71,15 +69,14 @@ def _():
         height=5 * ureg.mm,
     )
     numerics = Numerics(
-        sampling=FixedSampling(cxr_histories=512, brem_histories=512),
+        sampling=FixedSampling(cxr_histories=2**16, brem_histories=512),
         cxr_reflections=CxrReflections(n_families=1),
     )
     return beam, directional_source, numerics, target, ureg
 
 
 @app.cell
-def _(beam, directional_source, np, numerics, tables_ready, target, ureg):
-    assert tables_ready  # Wait for reference-table installation before transport.
+def _(beam, directional_source, np, numerics, target, ureg):
     angles = np.linspace(-180.0, 180.0, 48, endpoint=False) * ureg.degree
     energies = np.linspace(100.0, 2_000.0, 257) * ureg.eV
     source = directional_source(

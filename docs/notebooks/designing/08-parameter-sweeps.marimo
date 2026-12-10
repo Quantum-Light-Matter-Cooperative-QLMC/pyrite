@@ -3,9 +3,9 @@
   "source": "08-parameter-sweeps.py",
   "footer": "Revisit [sampling](07-sampling-convergence-performance.ipynb) before comparing\nnearby yields. For reusable campaign settings, use\n[Campaign configuration](../../guides/sweep-profiles.md); the\n[scene and sweep API](../../reference/python-api/core.md) defines parameter studies.\n[Spectral observables](../../physics/radiation-physics/spectral-observables.md)\nexplain band-yield normalization. Review the selected models'\n[validation status](../../validation/status-summary.md) before interpreting a response surface.",
   "fingerprint": "python-ast-static-prose-v1",
-  "source_sha256": "c0269f5a340e12496c561f3e154dfc877afb873039b1a3d8221112e3b142c10f",
-  "computation_sha256": "356963687cbd698b585213a15cc908fef38de86324ef0e84104bf7d95d7bb3ad",
-  "session_sha256": "f7c9f233636cb1385621b7a0eb58f0aeac9a35e4b396a8362644ee74371411f2",
+  "source_sha256": "be3fbcdf4ec56049d8ff4db960e91cc024af2481525ab72372123d6b8d67280d",
+  "computation_sha256": "e225382ff4f3875ddeec4e1ec9ff4308e8f4903e067f544e6d52aaa65d38fa01",
+  "session_sha256": "0d956c47ee9c80acd771add6d00351a667fef15fc4dbd64634dc0f6e4cdd025c",
   "pyrite_version": "0.40.1",
   "backend": "cpu",
   "marimo_version": "0.26.1"

@@ -30,9 +30,7 @@ def _():
     with mo.status.spinner(title="Preparing PyRITE reference tables, warming JIT caches"):
         _ = pyrite.fetch_tables()  # Fetch data tables
         _ = pyrite.execution.warm_cache()
-
-    tables_ready = True
-    return mo, np, plt, tables_ready
+    return mo, np, plt
 
 
 @app.cell(hide_code=True)
@@ -142,7 +140,7 @@ def _(
 
 
 @app.cell
-def _(band_eV, cases, mo, np, tables_ready, thicknesses, tilts):
+def _(band_eV, cases, mo, np, thicknesses, tilts):
     from pathlib import Path
 
     from pyrite.execution import run_sweep
@@ -151,7 +149,6 @@ def _(band_eV, cases, mo, np, tables_ready, thicknesses, tilts):
     _checkpoints = Path.home() / ".cache" / "pyrite-sweep"
     _checkpoints.mkdir(parents=True, exist_ok=True)
 
-    assert tables_ready
     store = {}
     with mo.status.spinner(title="Running the tilt–thickness sweep"):
         assert run_sweep(cases, store, checkpoint_dir=_checkpoints, progress=False)
@@ -234,7 +231,6 @@ def _(
     np,
     numerics,
     size,
-    tables_ready,
     tilt_azimuth,
     tilts,
     ureg,
@@ -242,7 +238,6 @@ def _(
     from pyrite.radiation import directional_sources
     from pyrite.tools import photon_energies
 
-    assert tables_ready
     observation_angles = np.linspace(4, 180.0, 181) * ureg.degree
     energy_grid = np.arange(band_eV[0], band_eV[1] + 0.5, 1.0) * ureg.eV
     line_window = 0.05  # integrate over line energy * (1 ± 5%)

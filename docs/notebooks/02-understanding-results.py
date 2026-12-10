@@ -30,9 +30,7 @@ def _():
     with mo.status.spinner(title="Preparing PyRITE reference tables, warming JIT caches"):
         _ = pyrite.fetch_tables()  # Fetch data tables
         _ = pyrite.execution.warm_cache()
-
-    tables_ready = True
-    return mo, np, plt, tables_ready
+    return mo, np, plt
 
 
 @app.cell(hide_code=True)
@@ -49,10 +47,10 @@ def _(mo):
 
 
 @app.cell
-def _(tables_ready):
+def _():
     from pyrite import simulate
     from pyrite.beams import Beam, PointBunch, PointSpot
-    from pyrite.config import CxrReflections, FixedSampling, Numerics
+    from pyrite.config import CxrReflections, FixedSampling, Numerics, RadiationNumerics
     from pyrite.detectors import Detector
     from pyrite.geometry import Slab
     from pyrite.units import ureg
@@ -72,11 +70,11 @@ def _(tables_ready):
         height=5 * ureg.mm,
     )
     detector = Detector(observation_angle=135 * ureg.degree)
-    numerics = Numerics(
+    numerics=Numerics(
         sampling=FixedSampling(cxr_histories=8_192, brem_histories=128),
-        cxr_reflections=CxrReflections(n_families=1),
+        radiation=RadiationNumerics(CxrReflections(n_families=1)),
     )
-    assert tables_ready  # Reference tables must be ready before transport.
+
     result = simulate(beam, target, detector, numerics=numerics)
     return beam, result
 
@@ -124,11 +122,12 @@ def _(plt, result):
         title="Raw source components on native grids",
         xlim=(0.3, 3.7),
         yscale="log",
+        ylim=(2e-14, 2e-8)
     )
     ax_source.grid(alpha=0.25)
     ax_source.legend(fontsize=8)
     fig_source  # noqa: B018 - marimo displays the figure
-    return (cxr,)
+    return
 
 
 @app.cell(hide_code=True)
@@ -222,6 +221,7 @@ def _(into_acceptance, plt):
         title="Native components scaled by explicit current and matching acceptance",
         xlim=(0.3, 3.7),
         yscale="log",
+        ylim=(1e-2, 1e4)
     )
     ax_rate.grid(alpha=0.25)
     ax_rate.legend(fontsize=8)

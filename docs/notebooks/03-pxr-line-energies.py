@@ -30,7 +30,6 @@ def _():
     with mo.status.spinner(title="Preparing PyRITE reference tables, warming JIT caches"):
         _ = pyrite.fetch_tables()  # Fetch data tables
         _ = pyrite.execution.warm_cache()
-
     return mo, np, plt
 
 
@@ -87,7 +86,7 @@ def _(
     from pyrite.units import ureg
 
     angles_deg = np.linspace(5, 175, 171)
-    reference_keV = np.array([30.0, 100.0, 200.0, 1_000.0, 30_000.0])
+    reference_keV = np.array([30.0, 100.0, 200.0, 1_000.0, 5_000.0])
     # The analytic API takes numeric eV/degree magnitudes, not Pint objects.
     beam_energies_eV = (np.r_[reference_keV, energy_keV.value] * ureg.keV).to("eV").magnitude
     lines_eV = photon_energies(

@@ -35,9 +35,7 @@ def _():
     with mo.status.spinner(title="Preparing PyRITE reference tables, warming JIT caches"):
         _ = pyrite.fetch_tables()  # Fetch data tables
         _ = pyrite.execution.warm_cache()
-
-    tables_ready = True
-    return mo, np, plt, pyrite, tables_ready
+    return mo, np, plt, pyrite
 
 
 @app.cell(hide_code=True)

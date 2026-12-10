@@ -492,3 +492,161 @@ Radeon. Grids, support, characteristic and both continuum arrays agreed.
 B12 is archived as a qualified guarded scorer trial on the tested fixture.
 Production adoption is deferred given the estimated gain below 0.21% for
 warm selection plus correction and the statistics-limited adaptive fixture.
+
+## Earlier continuum screens (#1888)
+
+| Arm | Measured disposition |
+| --- | --- |
+| B4, 256-row shallow-attenuation mask | Rejected. Warm scorer medians improved 0.6–1.8% across W and h-BN spectrum and band. The 1e-5 cell bound, exact support, and bitwise replay held. Jobs 22170/22171. [B4 evidence](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1906). |
+| B5, cheaper deep escape evaluation | Rejected. The large-depth cutoff measured 0.990–1.011× on CUDA and 0.979–0.998× on ROCm. The small-depth polynomial measured 0.950× on CUDA and 1.025× on ROCm on thick W. Both passed the numerical gates. [B5 evidence](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1913). |
+| B6, width-two photon grouping | Rejected. The carried bracket hint recovered about 1% within the two-photon route. The hinted route scored at 0.998× on CUDA and 0.993× on ROCm against production, with exact support and bitwise same-route replay. [B6 evidence](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1914). |
+| B7, prefix-sum band integration | Deferred. The production band score has row-dependent escape and may have row-dependent dielectric suppression. The angle-integrated source also uses row-specific quadrature nodes. [B7 source audit](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1888). |
+| B11, generic photon-block reuse | Unsupported on the measured production calls. They were unblocked and returned zero cache hits. The combined pruning and reuse arm stays conditional on a cheaper compatible certificate. Ordered reflection reuse shipped separately. [B11 evidence](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1939). |
+
+## Mixed dielectric and compound preparation (#1888)
+
+The standalone B9 trial compared guarded FP32 dielectric arithmetic with
+matched production-auto flags on a 300 keV, 100 µm tungsten spectrum.
+ROCm job 22293 pinned revision `16743e5195ce` and froze 128 histories
+with seed 42 (700,274 rows and 3,332 photon nodes). Across seven alternating
+warm, uninstrumented pairs, median scoring wall was 1.348 s for the control
+and 1.332 s for B9. The median paired ratio was 1.012× [1.001×, 1.119×].
+All 11 scoring tiles executed B9. Exact zero support and bitwise replay
+passed. The largest pointwise relative difference against the all-FP64
+anchor was 7.23e-8. The Radeon run recorded 2.15 GiB peak
+process RSS and a 15.86 GiB post-score CuPy pool reservation.
+
+The earlier instrumented run reported 1.0275× in the fused kernel and
+1.0264× in the fused scoring phase on the same workload. Depth admission
+covered 9,871 of 36,652 tile–photon mask entries. The FP32 dielectric usage
+fraction per cell remains unmeasured. The uninstrumented median fell below the
+campaign's 1.05× gate.
+
+CUDA job 22324 repeated the same pinned comparison on the RTX 5080. The
+median paired scorer ratio was 0.999× [0.985×, 1.058×] over seven uninstrumented
+pairs, with median wall times of 1.442 s for the control and 1.428 s for the
+candidate. All 11 tiles ran B9. Zero support and same-route replay matched, and
+the largest pointwise error against the all-FP64 control was 7.65e-8. A separate
+three-pair attribution pass measured 0.987× for the fused kernel and 0.988× for
+the fused scoring phase. Both devices fell below the warm scorer gate. The
+standalone B9 trial is archived. [B9 workload and evidence](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1943).
+
+The prior compound screens reported fused-kernel ratios of 0.9673× for
+coefficient preparation alone on both h-BN and MoS₂, and 0.9990× and 0.9771×
+respectively with B9 added. The two combinations were each compared with a
+control. Dividing those ratios gives an indirect estimate of B9's contribution.
+The reported screens support rejecting the tested compound preparation,
+alone or combined with B9. The exact interval lookup proposal remains open.
+[Campaign dispositions](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1888).
+
+## Exact kinematic row-group skipping (#1942)
+
+ROCm job 22295 screened an exact skip inside the spectrum loop on pinned
+revision `54051d6dc22f`. The scorer computed a maximum scoring energy per
+group of 128 rows and bypassed the group when the photon energy exceeded
+that maximum. Retained rows kept their original reduction positions.
+The GPU endpoint tests covered equality, one-ULP neighbors, a partial final
+group and one- and three-part reductions.
+
+Each fixture used seven alternating warm pairs on shared frozen trajectories
+with seed 42. Matched scorer calls used cutoff replay for reflection setup.
+
+| Tungsten fixture | Rows × photon nodes | Median paired wall ratio [range] |
+| --- | ---: | ---: |
+| 1 MeV, 1 mm, ≥750 keV | 591,424 × 117 | 1.002× [0.844×, 1.010×] |
+| 1 MeV, 1 mm, broad | 591,424 × 3,814 | 0.999× [0.995×, 1.074×] |
+| 300 keV, 100 µm, broad | 353,595 × 3,332 | 0.999× [0.900×, 1.003×] |
+
+All compared spectra matched bitwise and all candidate tiles executed the
+skip. An independent device-event replay of the upper grid measured
+1.157× in the fused kernel (3.57 to 3.08 ms median) and 1.019× in the fused
+scoring phase (19.85 to 19.43 ms). In the control, the median angular gather
+and coefficient preparation each took about 6.6 ms. The warm scorer medians
+fell below 1.05×. CUDA job 22341 repeated the fixture matrix and confirmed
+both device endpoint tests and bitwise output parity in all pairs. CUDA
+median paired scorer ratios were 0.998× [0.752×, 1.063×] for the upper grid,
+0.998× [0.992×, 1.055×] for broad 1 MeV W, and 0.996× [0.924×, 1.005×]
+for broad 300 keV W. CUDA event attribution on the upper grid measured
+1.144× in the fused kernel and 1.065× in the fused scoring phase.
+
+The in-loop skip is archived on both devices. A future screening pass can
+price exact exclusion before angular gather and coefficient staging. Absorption
+pruning and its certificate remain a separate qualification. [B8 evidence](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1942).
+
+## Exact reduced-energy bucket lookup (#1945)
+
+The P0 spectrum trial staged a 256-byte table from the actual nominal FP64
+knots. It used the reference bracket at each bucket's left edge and one exact
+comparison with the next knot. Grids with more than one interior knot in a
+bucket kept the binary search. Device tests checked knot and bucket neighbors,
+the exact kinematic endpoint, unsupported-grid fallback, and split reductions.
+
+Jobs 22323 (RTX 5080) and 22326 (Radeon 8060S) pinned `681b4efb3548`.
+Both arms used the same frozen histories, live reflection-selection reuse,
+and production auto launch geometry. Each row shows seven alternating
+uninstrumented pairs. All candidate tiles used the lookup and all spectrum
+comparisons and replay checks matched bitwise.
+
+| W spectrum | Rows × photon nodes | CUDA median ratio [range] | ROCm median ratio [range] |
+| --- | ---: | ---: | ---: |
+| 300 keV, 100 µm | 700,274 × 3,332 | 1.016× [1.004×, 1.028×] | 0.994× [0.992×, 0.997×] |
+| 1 MeV, 1 mm | 232,693 × 3,814 | 1.025× [1.006×, 1.031×] | 0.997× [0.992×, 1.017×] |
+
+The lookup missed the 1.05× gate on both devices. A separate CUDA event pass
+on 300 keV W measured 1.020× in the fused kernel and 1.015× for its enclosing
+phase. The matching ROCm pass measured 0.994× in both. [B14 qualification and disposition](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1945).
+
+## Shared legacy FP32 bracket search (#1944)
+
+Jobs 22340 (CUDA) and 22339 (ROCm) pinned `cd0220854dd7` for seven alternating
+warm pairs within each legacy CuPy spectrum and band route. Both arms
+used the same frozen tungsten histories and live reflection-selection reuse.
+The band integrated 10–60 keV. The candidate shared the reduced-energy
+bracket across the two incident rows and retained both terminal fractions.
+
+| W fixture and estimator | CUDA median ratio [range] | ROCm median ratio [range] |
+| --- | ---: | ---: |
+| 300 keV, 100 µm spectrum | 1.003× [0.949×, 1.043×] | 0.989× [0.969×, 1.152×] |
+| 300 keV, 100 µm band | 0.992× [0.912×, 1.073×] | 1.003× [0.974×, 1.031×] |
+| 100 keV, 10 µm spectrum | 1.000× [0.877×, 1.160×] | 1.018× [0.995×, 1.188×] |
+| 100 keV, 10 µm band | 0.954× [0.829×, 1.049×] | 1.002× [0.983×, 1.221×] |
+
+All 12 focused tests passed on each device. Spectrum counts were one photon
+node per block on CUDA and 16 on ROCm. Both spectrum routes and ROCm's
+ordered band kept exact score bits. CUDA's atomic band kept exact support
+and per-primary moments, with maximum relative inter-arm drift of
+1.67e-15. The candidate missed the timing gate on both devices. The trial
+commit reached main before qualification finished. The rollback restores the
+two-search production kernels. [B10 evidence](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1944).
+
+## Combined measurements of the landed routes (#1888)
+
+Jobs 22347 (CUDA) and 22348 (ROCm) pinned main `00f2ff520f8f`. They compared
+production auto with B0 scorer settings on the same source and frozen rows.
+Both sides used live ordered reflection reuse. The B0 control retained the
+tile-wide FP32 depth guard and used unprepared incident rows, per-element
+scoring and general escape. Each measurement is seven alternating warm pairs
+at 300 keV, 100 µm and seed 42. W used 32 histories and 181,717 rows, and h-BN
+used 64 histories and 42,886 rows. Both bands covered 10–60 keV.
+
+| Fixture and estimator | CUDA median ratio [range] | ROCm median ratio [range] |
+| --- | ---: | ---: |
+| W spectrum | 1.103× [1.076×, 1.131×] | 1.111× [1.105×, 1.114×] |
+| W band | 1.043× [1.008×, 1.104×] | 1.047× [1.037×, 1.137×] |
+| h-BN spectrum | 1.412× [1.262×, 1.461×] | 1.461× [1.449×, 1.470×] |
+| h-BN band | 1.050× [0.794×, 1.264×] | 1.115× [0.846×, 1.176×] |
+
+Same-route replay was bitwise and exact zero support held across both routes.
+The maximum relative output difference was 2.80e-9 against B0 auto and
+7.71e-8 against the independent all-FP64 control. Band results retain the
+observed timing spread. These ratios cover continuum scoring.
+
+Complete-case jobs 22349 and 22350 used 100 keV W, a 10 µm foil, seed 42 and
+the same kinematic-ceiling line grid. At fixed N = 16, both routes scored the
+same 27,661 frozen rows. The adaptive comparisons realized 16 CXR and 16
+continuum histories in both arms and stopped at the cap. CXR RSE was 0.164
+and continuum RSE was 0.119 on both devices against a target of 0.15.
+The reflection selections, axes and support matched. The largest relative
+differences across the fixed and capped adaptive cases were 2.63e-12 in
+incoherent line intensity and 3.26e-9 in the continuum. The characteristic
+component had zero reported error. [Combined campaign evidence](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/issues/1888).

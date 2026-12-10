@@ -7,7 +7,7 @@
   "cells": [
     {
       "id": "Hbol",
-      "code_hash": "e6752cb296647236923eb3ce26dfe9ad",
+      "code_hash": "7e6640385b8a953de2567e6341701028",
       "outputs": [],
       "console": []
     },
@@ -39,7 +39,7 @@
         {
           "type": "stream",
           "name": "stderr",
-          "text": "/tmp/marimo_215426/__marimo__cell_vblA_.py:19: DeprecationWarning: Numerics(cxr_reflections=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(cxr_reflections=...)) instead\n  numerics = Numerics(\n",
+          "text": "/tmp/marimo_269959/__marimo__cell_vblA_.py:19: DeprecationWarning: Numerics(cxr_reflections=...) is deprecated and will be removed in 0.43.0; use Numerics(radiation=RadiationNumerics(cxr_reflections=...)) instead\n  numerics = Numerics(\n",
           "mimetype": "text/plain"
         }
       ]
@@ -72,7 +72,7 @@
     },
     {
       "id": "PKri",
-      "code_hash": "5aa677f891ff47028522af53d65d6855",
+      "code_hash": "b57e22338640e04ff78d58ceffd7465e",
       "outputs": [
         {
           "type": "data",
@@ -85,7 +85,7 @@
         {
           "type": "stream",
           "name": "stdout",
-          "text": "checkpoint: loading /home/alex/.cache/pyrite-sweep/hopg\ncheckpoint: loaded in 0.103 s\nresumed 30 hopg cases from /home/alex/.cache/pyrite-sweep/hopg\n0 of 30 cases to run (30 cached)\n0 cases in 0 s\n",
+          "text": "checkpoint: loading /home/alex/.cache/pyrite-sweep/hopg\ncheckpoint: loaded in 0.098 s\nresumed 30 hopg cases from /home/alex/.cache/pyrite-sweep/hopg\n0 of 30 cases to run (30 cached)\n0 cases in 0 s\n",
           "mimetype": "text/plain"
         }
       ]
@@ -131,12 +131,12 @@
     },
     {
       "id": "RGSE",
-      "code_hash": "6717ec65ac6824e467523715b3f3f00f",
+      "code_hash": "e1c0b892dbd1a2f24894b9b19ca64dac",
       "outputs": [
         {
           "type": "data",
           "data": {
-            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-progress data-title='&quot;Scoring angles per tilt&quot;' data-total='5' data-progress='5' data-rate='0.23651762035136573' data-eta='0.0'></marimo-progress></div>"
+            "text/html": "<div style='display: flex;flex: 1;flex-direction: column;justify-content: flex-start;align-items: normal;flex-wrap: nowrap;gap: 0.5rem'><marimo-progress data-title='&quot;Scoring angles per tilt&quot;' data-total='5' data-progress='5' data-rate='0.21209095164117525' data-eta='0.0'></marimo-progress></div>"
           }
         }
       ],

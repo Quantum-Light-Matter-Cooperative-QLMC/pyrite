@@ -36,8 +36,6 @@ def _():
         _ = pyrite.fetch_tables()  # Fetch data tables
         _ = pyrite.execution.warm_cache()
 
-    tables_ready = True
-
     checkpoint_directory = TemporaryDirectory(prefix="pyrite-optimization-tutorial-")
     return (
         Path,
@@ -47,7 +45,6 @@ def _():
         optuna,
         plt,
         replace,
-        tables_ready,
         warnings,
     )
 
@@ -173,10 +170,8 @@ def _(
     definition,
     mo,
     optuna,
-    tables_ready,
     warnings,
 ):
-    assert tables_ready
     run_options = {
         "checkpoint_path": str(Path(checkpoint_directory.name) / "search.h5"),
         "max_workers": 0,
@@ -285,10 +280,8 @@ def _(
     run_options,
     search_numerics,
     score,
-    tables_ready,
     ureg,
 ):
-    assert tables_ready
     validation_numerics = Numerics(
         transport_core="per-electron",
         cxr_reflections=search_numerics.cxr_reflections,

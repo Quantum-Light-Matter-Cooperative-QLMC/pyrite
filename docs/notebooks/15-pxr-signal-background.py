@@ -27,8 +27,7 @@ def _():
     import pyrite
 
     _ = pyrite.fetch_tables()
-    tables_ready = True
-    return mo, np, plt, tables_ready
+    return mo, np, plt
 
 
 @app.cell(hide_code=True)
@@ -148,8 +147,7 @@ def _(np, ureg):
 
 
 @app.cell
-def _(numerics, observation, scenes, simulate, tables_ready):
-    assert tables_ready
+def _(numerics, observation, scenes, simulate):
     results = {
         name: simulate(scene, observation=observation, numerics=numerics)
         for name, scene in scenes.items()

@@ -29,9 +29,7 @@ def _():
     with mo.status.spinner(title="Preparing PyRITE reference tables, warming JIT caches"):
         _ = pyrite.fetch_tables()  # Fetch data tables
         _ = pyrite.execution.warm_cache()
-
-    tables_ready = True
-    return mo, np, plt, tables_ready
+    return mo, np, plt
 
 
 @app.cell(hide_code=True)
@@ -139,11 +137,9 @@ def _(
     numerics,
     physics,
     simulate,
-    tables_ready,
     target,
     ureg,
 ):
-    assert tables_ready
     runs = {}
     for _energy in energies_MeV:
         for _angle in angles_deg:
