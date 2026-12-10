@@ -133,7 +133,11 @@ def prepare_source(
             layers,
             width,
             height,
-            SimpleNamespace(transport_core="cuda" if backend == "cuda" else transport_core),
+            SimpleNamespace(
+                execution=SimpleNamespace(
+                    transport_core="cuda" if backend == "cuda" else transport_core
+                )
+            ),
             selection.photon_cutoff_eV,
             selection.electron_cutoff_eV,
             **({"boxes": boxes, "box_materials": box_materials} if boxes else {}),

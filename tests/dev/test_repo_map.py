@@ -66,11 +66,12 @@ import sys
 from types import SimpleNamespace
 from pyrite._component_support import ComponentSupport, component_grid
 from pyrite._executor_contract import validate_executor, execution_provenance
+from pyrite._numerics_groups import KernelTuning
 
 support = ComponentSupport("test", "source", ((1.0, 3.0),))
 assert list(component_grid([1.0, 2.0], required=(("test", "source"),), support=(support,))) == [1.0, 2.0]
 executor = SimpleNamespace(execute=lambda *args, **kwargs: [])
-validate_executor(executor, SimpleNamespace(transport_core="auto"))
+validate_executor(executor, SimpleNamespace(execution=KernelTuning()))
 assert execution_provenance(executor) == {"executor": "types.SimpleNamespace"}
 drivers = {
     "campaign", "checkpoints", "energy_grid", "execution", "montecarlo",
