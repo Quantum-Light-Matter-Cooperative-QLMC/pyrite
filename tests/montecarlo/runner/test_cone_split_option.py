@@ -26,13 +26,31 @@ from pyrite.montecarlo.runner.adaptive import (
 )
 from pyrite.montecarlo.runner.transport_options import split_transport_kwargs
 from pyrite.montecarlo.transport.cone_split import ConeSplit, history_sums
-from tests.helpers import host_backend_only
+from tests.helpers import IS_FLOAT32, host_backend_only, real_eps, scaled_rtol, to_host
 from tests.helpers.chunks import set_chunk_floor
 from tests.montecarlo.runner.test_adaptive_stopping import _case
 
 # 30 keV: a wide cone (1/gamma0 ~ 0.94 rad) and a high target weight make copies
 # frequent in a few dozen histories; the low-gain warning is expected here.
 POLICY = ConeSplitting(cone_factor=1.0, min_energy_fraction=0.0, target_weight=0.05)
+# Fold/replay identities regroup the same row sums; on a float32 REAL session
+# their reassociation error is a few dozen REAL ulps (#1920). fp64 keeps the
+# historical bound.
+_REASSOCIATION_EPS = 64
+
+
+def _fold_rtol(host_rtol):
+    return scaled_rtol(host_rtol, eps_multiple=_REASSOCIATION_EPS)
+
+
+def _pin_fp64_brem(monkeypatch):
+    """Exact brem fold claims need the all-FP64 continuum route.
+
+    The default device route admits FP32 escape factors per scoring batch
+    (#1634, within its own budget), so a whole population and its parts can
+    round differently; these tests check copy bookkeeping, not that route.
+    """
+    monkeypatch.setenv("PYRITE_BREM_FP64_FUSED", "fp64")
 
 
 def _base(*, energy_bins=None):
@@ -233,7 +251,7 @@ def test_brem_repair_replays_the_split_copies():
         live = runner.run_case(case)
         repaired = runner._brem_for_case(case, live["E_grid_brem"])
     assert live["cone_split"]["copies"] > 0
-    np.testing.assert_allclose(repaired, live["brem_wide"], rtol=1e-12)
+    np.testing.assert_allclose(repaired, live["brem_wide"], rtol=_fold_rtol(1e-12))
 
 
 def test_selection_continuum_folds_the_split_copies():
@@ -350,10 +368,12 @@ def test_monitor_scores_primary_plus_weighted_copies_per_history():
     primary = measure(0, n, plain)
     copies = measure(0, parent.size, record["copies"])
     for name in ("cxr", "brem"):
-        expected = history_sums(primary[name], copies[name], parent, record["weight"], n)
-        np.testing.assert_array_equal(got[name], expected)
-        np.testing.assert_array_equal(shared[name], expected)
-        assert np.any(got[name] != primary[name])
+        # history_sums is a host fold; production hands it host arrays too (#1920).
+        p, c = to_host(primary[name]), to_host(copies[name])
+        expected = history_sums(p, c, parent, record["weight"], n)
+        np.testing.assert_array_equal(to_host(got[name]), expected)
+        np.testing.assert_array_equal(to_host(shared[name]), expected)
+        assert np.any(to_host(got[name]) != p)
 
 
 def test_split_monitor_is_chunk_invariant():
@@ -534,12 +554,12 @@ def test_grid_populations_carry_copy_lines_at_their_weight():
         alone = mass(_direction_populations(args[0], rows, *args[1:]))
         expected += scale * n / n_copies * alone
     assert expected > 0.0
-    np.testing.assert_allclose(full, primaries + expected, rtol=1e-10)
+    np.testing.assert_allclose(full, primaries + expected, rtol=_fold_rtol(1e-10))
     # The streamed grid pass collects a block slice by slice (#1527).
     parts = list(iter_sized_electron_blocks(segs, lambda: 7))
     assert len(parts) > 1
     sliced = sum(mass(_direction_populations(args[0], part, *args[1:])) for part in parts)
-    np.testing.assert_allclose(sliced, full, rtol=1e-10)
+    np.testing.assert_allclose(sliced, full, rtol=_fold_rtol(1e-10))
 
 
 @pytest.mark.parametrize("blocks", [None, 3])
@@ -548,6 +568,7 @@ def test_continuum_folds_copies_exactly_once(monkeypatch, blocks):
     from pyrite.montecarlo.runner import emission
     from pyrite.montecarlo.runner.electron_blocks import iter_electron_blocks
 
+    _pin_fp64_brem(monkeypatch)
     if blocks is not None:  # the GPU headroom/OOM branch of score_in_electron_blocks
 
         def blocked(score, segments):
@@ -581,7 +602,7 @@ def test_continuum_folds_copies_exactly_once(monkeypatch, blocks):
     for c, w in enumerate(record["weight"]):
         alone = {**copies, "elec_id": np.where(ids == c, 0, 1)}
         expected += w * brem(alone, 1) / n
-    np.testing.assert_allclose(added, expected, rtol=1e-10, atol=1e-30)
+    np.testing.assert_allclose(added, expected, rtol=_fold_rtol(1e-10), atol=1e-30)
 
 
 def test_retained_block_join_keeps_every_split_record(monkeypatch):
@@ -631,6 +652,8 @@ def test_split_provenance_reaches_spectrum_output_and_numerics():
 def test_streamed_split_spectrum_matches_the_retained_path(shared, monkeypatch):
     """Blocks of 8 stream the same weighted spectra and provenance as one join."""
     from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
+
+    _pin_fp64_brem(monkeypatch)
     from pyrite.montecarlo.spectrum.cxr._bin_fourier import FOURIER_RESIDUAL_TOL
     from pyrite.montecarlo.spectrum.cxr._bin_queue import SharedLineSink
     from pyrite.montecarlo.spectrum.cxr._cpu_reduce import numpy_backend
@@ -661,9 +684,11 @@ def test_streamed_split_spectrum_matches_the_retained_path(shared, monkeypatch):
         assert float(np.max(retained["spec"])) > 0
     for key in ("spec", "brem_wide", "spec_characteristic"):
         # Each Fourier flush chooses its image period from the lines it holds.
-        tolerance = FOURIER_RESIDUAL_TOL if shared and key == "spec" else 1e-10
+        tolerance = FOURIER_RESIDUAL_TOL if shared and key == "spec" else _fold_rtol(1e-10)
         atol = tolerance * float(np.max(np.abs(retained[key])))
-        np.testing.assert_allclose(streamed[key], retained[key], rtol=1e-12, atol=atol, err_msg=key)
+        np.testing.assert_allclose(
+            streamed[key], retained[key], rtol=_fold_rtol(1e-12), atol=atol, err_msg=key
+        )
     assert streamed["cone_split"] == retained["cone_split"]
 
 
@@ -913,12 +938,13 @@ def test_shared_strata_preserve_adaptive_uncertainty():
             )
 
 
-def test_independent_stopping_with_split_matches_fixed_pair_and_batch_means():
+def test_independent_stopping_with_split_matches_fixed_pair_and_batch_means(monkeypatch):
     """#366 brem-prefix stopping on a split case: realized pair equals the fixed run.
 
     Copies of primaries past the brem freeze drop from brem with their parents;
     every batch-means batch folds only its own primaries' copies.
     """
+    _pin_fp64_brem(monkeypatch)
     settings = Precision(
         target_rse=1.0,
         min_histories=48,
@@ -968,7 +994,7 @@ def test_independent_stopping_with_split_matches_fixed_pair_and_batch_means():
         mask = (energies >= 1000) & (energies <= 10000)
         expected = output[key][mask]
         # Strata rescaling per batch reassociates the copy sums.
-        tolerance = 64 * np.finfo(expected.dtype).eps
+        tolerance = _REASSOCIATION_EPS * max(np.finfo(expected.dtype).eps, real_eps())
         np.testing.assert_allclose(
             batches[key]["mean"], expected, rtol=tolerance, atol=tolerance * np.abs(expected).max()
         )
@@ -1011,6 +1037,7 @@ def _line_adapter(edges, flushes):
     """
     from types import SimpleNamespace
 
+    from pyrite._backend import _to_cpu
     from pyrite._physics_contract import BUILTIN_DESCRIPTORS
     from pyrite.montecarlo.runner.emission_adapters import EmissionAdapter, EmissionOutput
     from pyrite.montecarlo.spectrum.cxr import _bin_queue
@@ -1031,8 +1058,11 @@ def _line_adapter(edges, flushes):
         )
         target = np.zeros(edges.size - 1)
         queues = _bin_queue._host_queues(st, Counted(*resolve_host_bin_reduction(edges)))
-        w = np.asarray(rows["L_ang"], dtype=np.float64)
-        queues.add([(w, target)], 1000.0 * rows["E_keV"], rows["E_start_keV"], slice(None))
+        # Host queue: the fold may hand device-resident rows on an accelerator (#1920).
+        w = np.asarray(_to_cpu(rows["L_ang"]), dtype=np.float64)
+        energy = 1000.0 * np.asarray(_to_cpu(rows["E_keV"]), dtype=np.float64)
+        start = np.asarray(_to_cpu(rows["E_start_keV"]), dtype=np.float64)
+        queues.add([(w, target)], energy, start, slice(None))
         queues.flush()
         return EmissionOutput("spec", target / n)
 
@@ -1062,6 +1092,13 @@ def _split_lines(rng, n_prim=6, n_copy=40):
     return {**rows(n_prim, 4), "cone_split": record}
 
 
+@pytest.mark.skipif(
+    IS_FLOAT32,
+    reason=(
+        "fp64 claim: the fold casts the synthetic ~5.5 keV line energies to float32 REAL "
+        "(~3e-4 eV), shifting 0.5 eV-bin masses by ~1e-3 against the host shared flush (#1920)"
+    ),
+)
 @pytest.mark.parametrize("primary", [None, 0, 5])
 def test_shared_strata_lines_match_the_stratum_fold(primary):
     """#1571 prototype: primaries and strata share one host Fourier flush.
