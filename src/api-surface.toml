@@ -58,6 +58,7 @@ ChannelingNumerics = { target = "pyrite.quantum:ChannelingNumerics", status = "e
 CxrSpectra = { target = "pyrite.results.model:CxrSpectra", status = "advanced-stable", domain = "results", root_role = "specialized" }
 Detector = { target = "pyrite.detectors:Detector", status = "stable", domain = "detectors", root_role = "core" }
 DirectionalSpectrum = { target = "pyrite.results.directional:DirectionalSpectrum", status = "experimental", domain = "results", root_role = "experimental" }
+# #1947: deprecated alias of KernelTuning (warns via PUBLIC_EXPORT_DEPRECATIONS); kept in the frozen root __all__.
 ExecutionConfig = { target = "pyrite._numerics_groups:ExecutionConfig", status = "advanced-stable", domain = "config", root_role = "specialized" }
 KernelTuning = { target = "pyrite._numerics_groups:KernelTuning", status = "advanced-stable", domain = "config", root_role = "specialized" }
 Numerics = { target = "pyrite.campaign.model:Numerics", status = "stable", domain = "config", root_role = "core" }
@@ -424,6 +425,8 @@ ConeSplitting = { target = "pyrite._cone_splitting:ConeSplitting", status = "exp
 PixelScorer = { target = "pyrite.instrument:PixelScorer", status = "advanced-stable" }
 RadiationNumerics = { target = "pyrite._numerics_groups:RadiationNumerics", status = "advanced-stable" }
 TransportNumerics = { target = "pyrite._numerics_groups:TransportNumerics", status = "advanced-stable" }
+# #1947: Numerics(variance_reduction=...) section for the opt-in experimental estimators.
+VarianceReduction = { target = "pyrite._numerics_groups:VarianceReduction", status = "experimental" }
 load_numerics = { target = "pyrite._config_presets:load_numerics", status = "advanced-stable" }
 load_physics = { target = "pyrite._config_presets:load_physics", status = "advanced-stable" }
 AngularSampling = { target = "pyrite.config:AngularSampling", status = "advanced-stable" }
@@ -507,8 +510,8 @@ ChannelingNumerics = { classification = "deferred", canonical = "pyrite.quantum:
 CxrSpectra = { classification = "deferred", canonical = "pyrite.results.model:CxrSpectra", reason = "Keep the existing import pending canonical ownership review in #707." }
 Detector = { classification = "retained", canonical = "pyrite:Detector", reason = "Foundational simulation entry point." }
 DirectionalSpectrum = { classification = "deferred", canonical = "pyrite.results.directional:DirectionalSpectrum", reason = "Keep the existing import pending canonical ownership review in #707." }
-ExecutionConfig = { classification = "deferred", canonical = "pyrite.config:ExecutionConfig", reason = "Preserve the legacy kernel-control import during the #695 composition migration; KernelTuning is its preferred identity-preserving alias." }
-KernelTuning = { classification = "deferred", canonical = "pyrite.config:KernelTuning", reason = "Preserve compatibility during the #695 composition migration; prefer the canonical namespace for local kernel controls." }
+ExecutionConfig = { classification = "deferred", canonical = "pyrite.config:ExecutionConfig", reason = "Deprecated alias of KernelTuning since #1947 (root and pyrite.config warn through PUBLIC_EXPORT_DEPRECATIONS); kept in both __all__ lists until removal." }
+KernelTuning = { classification = "deferred", canonical = "pyrite.config:KernelTuning", reason = "Canonical name of the Numerics execution section (#1947); prefer the pyrite.config namespace for local kernel controls." }
 Numerics = { classification = "retained", canonical = "pyrite:Numerics", reason = "Foundational simulation entry point." }
 PhotonTransport = { classification = "deferred", canonical = "pyrite.config:PhotonTransport", reason = "Keep the experimental root path pending lifecycle review in #706." }
 Physics = { classification = "retained", canonical = "pyrite:Physics", reason = "Foundational simulation entry point." }

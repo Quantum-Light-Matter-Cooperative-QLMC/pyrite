@@ -7,7 +7,7 @@ import pytest
 
 from pyrite import Scene, Sweep, api
 from pyrite.beams import Beam, PointBunch, Spot
-from pyrite.config import FixedSampling, Numerics, Physics
+from pyrite.config import FixedSampling, Numerics, Physics, RadiationNumerics
 from pyrite.detectors import Detector, EnergyBins
 from pyrite.geometry import Footprint, Slab
 from pyrite.quantum import Channeling, ChannelingNumerics
@@ -28,7 +28,9 @@ def scene():
 def numerics():
     return Numerics(
         sampling=FixedSampling(cxr_histories=1, brem_histories=1),
-        energy_bins=EnergyBins(cxr=(1_000.0, 1_500.0), brem=(1_000.0, 1_500.0)),
+        radiation=RadiationNumerics(
+            energy_bins=EnergyBins(cxr=(1_000.0, 1_500.0), brem=(1_000.0, 1_500.0))
+        ),
     )
 
 
@@ -67,7 +69,7 @@ def test_one_scene_runs_under_independent_configurations(scene, numerics, transp
         numerics=replace(
             numerics,
             sampling=replace(numerics.sampling, cxr_histories=2),
-            transport_core="per-electron",
+            execution=replace(numerics.execution, transport_core="per-electron"),
         ),
     )
 

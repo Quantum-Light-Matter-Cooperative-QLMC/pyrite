@@ -19,6 +19,8 @@ from time import perf_counter
 
 import numpy as np
 
+from pyrite.config import RadiationNumerics
+
 
 def smoke_cases():
     import pyrite as pr
@@ -30,10 +32,12 @@ def smoke_cases():
         target=pr.geometry.Slab("hopg", thickness_ang=100, tilt_deg=30, width=None, height=None),
         numerics=pr.Numerics(
             sampling=pr.config.FixedSampling(4, 2),
-            energy_bins=pr.detectors.EnergyBins(
-                cxr=np.linspace(100, 1_000, 19), brem=np.linspace(100, 1_000, 19)
+            radiation=RadiationNumerics(
+                energy_bins=pr.detectors.EnergyBins(
+                    cxr=np.linspace(100, 1_000, 19), brem=np.linspace(100, 1_000, 19)
+                ),
+                cxr_reflections=pr.config.CxrReflections(n_families=1, max_reflections=2),
             ),
-            cxr_reflections=pr.config.CxrReflections(n_families=1, max_reflections=2),
         ),
     )
     (case,) = pr.Sweep(base=scene).cases()

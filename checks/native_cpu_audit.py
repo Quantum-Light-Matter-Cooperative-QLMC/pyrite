@@ -24,6 +24,8 @@ from pathlib import Path
 
 import numpy as np
 
+from pyrite.config import RadiationNumerics, TransportNumerics
+
 ROOT = Path(__file__).resolve().parents[1]
 CASES = (
     "thin30",
@@ -175,10 +177,12 @@ def coherent_case(energy_keV, thickness_ang, histories, cxr_nodes=400):
     )
     numerics = pr.Numerics(
         sampling=FixedSampling(cxr_histories=histories, brem_histories=histories),
-        energy_model="midpoint",
-        energy_bins=EnergyBins(
-            cxr=np.linspace(1000.0, 20000.0, cxr_nodes),
-            brem=np.arange(1000.0, energy_keV * 1e3, 1000.0),
+        transport=TransportNumerics(energy_model="midpoint"),
+        radiation=RadiationNumerics(
+            energy_bins=EnergyBins(
+                cxr=np.linspace(1000.0, 20000.0, cxr_nodes),
+                brem=np.arange(1000.0, energy_keV * 1e3, 1000.0),
+            )
         ),
     )
     case = api.build_case(scene, numerics)
@@ -232,9 +236,11 @@ def case_workload(name, *, record_selection=False):
             ),
             pr.Numerics(
                 sampling=pr.config.FixedSampling(count, count),
-                energy_model="midpoint",
-                energy_bins=EnergyBins(
-                    cxr=np.linspace(1000, 20000, 400), brem=np.arange(1000, 1e5, 1000)
+                transport=TransportNumerics(energy_model="midpoint"),
+                radiation=RadiationNumerics(
+                    energy_bins=EnergyBins(
+                        cxr=np.linspace(1000, 20000, 400), brem=np.arange(1000, 1e5, 1000)
+                    )
                 ),
             ),
         )
@@ -284,8 +290,10 @@ def photon_case_workload(*, record_selection=False, capture_arrays=None):
         ),
         numerics=pr.Numerics(
             sampling=FixedSampling(cxr_histories=histories, brem_histories=histories),
-            energy_bins=pr.detectors.EnergyBins(
-                cxr=np.linspace(1000, 20000, 400), brem=np.arange(1000, 3e4, 500)
+            radiation=RadiationNumerics(
+                energy_bins=pr.detectors.EnergyBins(
+                    cxr=np.linspace(1000, 20000, 400), brem=np.arange(1000, 3e4, 500)
+                )
             ),
         ),
     )
@@ -383,8 +391,10 @@ def channeling_workload():
         channeling=pr.quantum.Channeling("planar", plane=(1, -1, 0)),
         numerics=pr.Numerics(
             sampling=pr.config.FixedSampling(cxr_histories=200, brem_histories=200),
-            energy_bins=pr.detectors.EnergyBins(
-                cxr=np.arange(1_000, 24_000, 50), brem=np.arange(1_000, 17_000_000, 500)
+            radiation=RadiationNumerics(
+                energy_bins=pr.detectors.EnergyBins(
+                    cxr=np.arange(1_000, 24_000, 50), brem=np.arange(1_000, 17_000_000, 500)
+                )
             ),
         ),
     )

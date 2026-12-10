@@ -5,11 +5,17 @@ from __future__ import annotations
 from collections.abc import Callable, Mapping
 from dataclasses import fields
 from html import escape
-from typing import Any, Literal, get_args, get_origin
+from typing import Any, Literal, get_args, get_origin, get_type_hints
 
 from pyrite._config_presets import EMISSION_VALUES, NUMERICS, PHYSICS
 from pyrite._cxr_vocabulary import CATALOG_FIELDS
 from pyrite._numerics import CxrReflections, Numerics, Physics
+from pyrite._numerics_groups import (
+    KernelTuning,
+    RadiationNumerics,
+    TransportNumerics,
+    VarianceReduction,
+)
 from pyrite._sampling import FixedSampling
 from pyrite.campaign.configuration_editor import plain
 
@@ -38,9 +44,12 @@ def parameter_list(
 
 def choices() -> dict[str, list[Any]]:
     result = {"emission": list(EMISSION_VALUES)}
-    for cls in (Physics, Numerics, CxrReflections):
+    sections = (TransportNumerics, RadiationNumerics, KernelTuning, VarianceReduction)
+    for cls in (Physics, Numerics, *sections, CxrReflections):
+        # Section modules use postponed annotations: resolve, do not read field.type.
+        hints = get_type_hints(cls)
         for field in fields(cls):
-            name, annotation = field.name, field.type
+            name, annotation = field.name, hints[field.name]
             types = (annotation, *get_args(annotation))
             values = [
                 value for item in types if get_origin(item) is Literal for value in get_args(item)
@@ -56,7 +65,16 @@ CHOICES = choices()
 def calculation_defaults(kind: str) -> dict[str, Any]:
     """Suggestions from typed API defaults; unchecked fields retain inheritance."""
     policy = PHYSICS if kind == "physics" else NUMERICS
-    values = {**plain(Physics()), **plain(Numerics()), **plain(CxrReflections())}
+    numerics = Numerics()
+    values = {
+        **plain(Physics()),
+        **{key: value for key, value in plain(numerics).items() if key in ("sampling", "seed")},
+        **plain(numerics.transport),
+        **plain(numerics.radiation),
+        **plain(numerics.execution),
+        **plain(numerics.variance_reduction),
+        **plain(CxrReflections()),
+    }
     values["emission"] = Physics().emission_policy
     values.update(
         n_electrons={"values": [FixedSampling().cxr_histories]},

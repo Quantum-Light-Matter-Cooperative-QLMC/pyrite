@@ -15,7 +15,7 @@ from pyrite.campaign.profiles import case_content_key, dataset_identity
 from pyrite.campaign.sweep import BeamSpec, build_cases
 from pyrite.campaign.sweep import Sweep as LegacySweep
 from pyrite.checkpoints import _checkpoint_io, _checkpoint_store
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, KernelTuning, RadiationNumerics
 from pyrite.montecarlo import Case, runner
 from pyrite.montecarlo.runner.adaptive import without_wall_clock
 from pyrite.results import Settings, store_result
@@ -56,11 +56,13 @@ def _bounded_numerics(sampling):
     # selection or grid convergence. Keep real scoring on a bounded fixed set.
     return pr.Numerics(
         sampling=sampling,
-        transport_core="per-electron",
-        cxr_reflections=pr.config.CxrReflections(n_families=2),
-        energy_bins=pr.detectors.EnergyBins(
-            cxr=np.arange(500.0, 8000.0, 100.0), brem=np.arange(500.0, 30000.0, 500.0)
+        radiation=RadiationNumerics(
+            cxr_reflections=pr.config.CxrReflections(n_families=2),
+            energy_bins=pr.detectors.EnergyBins(
+                cxr=np.arange(500.0, 8000.0, 100.0), brem=np.arange(500.0, 30000.0, 500.0)
+            ),
         ),
+        execution=KernelTuning(transport_core="per-electron"),
     )
 
 
@@ -87,7 +89,10 @@ def test_numerics_requires_typed_precision():
     with pytest.raises(TypeError, match="sampling must be"):
         pr.Numerics(sampling={"target_rse": 0.1})
     with pytest.raises(ValueError, match="per-electron or CUDA"):
-        pr.Numerics(sampling=pr.config.AdaptiveSampling(0.1, 40, 60), transport_core="lockstep")
+        pr.Numerics(
+            sampling=pr.config.AdaptiveSampling(0.1, 40, 60),
+            execution=KernelTuning(transport_core="lockstep"),
+        )
 
 
 @pytest.mark.parametrize("invalid", [True, 1.5, "123"])
@@ -333,7 +338,7 @@ def test_pre_precision_case_pickle_state_keeps_manual_controls(scene):
     # prefix below models a pre-precision state (fiber HOPG selects, #1301).
     numerics = pr.Numerics(
         sampling=FixedSampling(cxr_histories=8, brem_histories=4),
-        cxr_reflections=pr.config.CxrReflections(n_families=2),
+        radiation=RadiationNumerics(cxr_reflections=pr.config.CxrReflections(n_families=2)),
     )
     case = api.build_case(scene, numerics)
     case = replace(case, E_cut_lines_keV=7.0, E_cut_brem_keV=2.0, brem_step_eV=100.0)

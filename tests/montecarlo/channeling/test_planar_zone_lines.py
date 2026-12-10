@@ -7,7 +7,7 @@ import pytest
 
 import pyrite as pr
 from pyrite.api import build_case
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics
 from pyrite.detectors import EnergyBins, PointDetector
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner import channeling_emission
@@ -46,7 +46,7 @@ def _case(tilt_azim_deg=TILT_AZIM_DEG, channeling=True, thickness_ang=20000.0):
     )
     numerics = pr.Numerics(
         sampling=FixedSampling(cxr_histories=12, brem_histories=1),
-        energy_bins=EnergyBins(cxr=np.linspace(5e3, 25e3, 81)),
+        radiation=RadiationNumerics(energy_bins=EnergyBins(cxr=np.linspace(5e3, 25e3, 81))),
     )
     return build_case(scene, numerics)
 

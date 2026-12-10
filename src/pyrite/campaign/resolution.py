@@ -57,7 +57,7 @@ def resolve_models(scene: Scene, numerics: Numerics) -> tuple[Physics, Numerics]
     """Validate the channeling section and source/model applicability once."""
     physics = resolve_physics(scene.physics, numerics)
     channeling = scene.channeling
-    validate_channeling_run(channeling, physics, numerics.energy_model)
+    validate_channeling_run(channeling, physics, numerics.transport.energy_model)
     if channeling is not None:
         from ..quantum._admission import refuse_unverified_axial_settings
 
@@ -81,9 +81,13 @@ def resolve_models(scene: Scene, numerics: Numerics) -> tuple[Physics, Numerics]
         raise ValueError("adaptive precision does not support physical detectors; use fixed counts")
     if physics.cxr_source == "none":
         _validate_cxr_off(numerics, channeling)
-    if numerics.line_roulette is not None and isinstance(scene.detector, PlanarDetector):
+    if numerics.variance_reduction.line_roulette is not None and isinstance(
+        scene.detector, PlanarDetector
+    ):
         raise ValueError("line_roulette currently requires a scalar Detector")
-    if numerics.cone_split is not None and isinstance(scene.detector, PlanarDetector):
+    if numerics.variance_reduction.cone_split is not None and isinstance(
+        scene.detector, PlanarDetector
+    ):
         # One transport is biased toward one detector direction (#379).
         raise ValueError("cone_split requires a scalar Detector (one detector direction)")
     return physics, numerics
@@ -93,7 +97,7 @@ def _validate_cxr_off(numerics: Numerics, channeling: Channeling | None) -> None
     """Refuse run settings that need the lines ``Physics(cxr_source="none")`` skips (#1327)."""
     if channeling is not None:
         raise ValueError("cxr_source='none' scores no lines; it refuses channeling")
-    if numerics.temporal_profile or numerics.line_roulette is not None:
+    if numerics.radiation.temporal_profile or numerics.variance_reduction.line_roulette is not None:
         raise ValueError(
             "cxr_source='none' scores no lines; it refuses temporal_profile/line_roulette"
         )

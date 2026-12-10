@@ -118,7 +118,10 @@ def test_numerics_preset_resolves_into_profiles_with_provenance(_isolate_user_ca
     expected = replace(
         pyrite.Numerics(),
         sampling=pyrite.config.FixedSampling(cxr_histories=200),
-        cxr_reflections=pyrite.config.CxrReflections(mosaic_nodes=7),
+        radiation=replace(
+            pyrite.Numerics().radiation,
+            cxr_reflections=pyrite.config.CxrReflections(mosaic_nodes=7),
+        ),
     )
     assert numerics == expected
     assert pickle.loads(pickle.dumps(numerics)) == numerics
@@ -291,7 +294,7 @@ def test_math_mode_preset_and_profile_key(_isolate_user_catalog):
     """``math`` (#1468) is a numerics preset/profile key that lowers to KernelTuning."""
     ok("numerics", "create", "fastmath", "--math", "fast")
     numerics = pyrite.config.load_numerics("fastmath", catalog=load_material_catalog())
-    assert numerics.resolved_execution.math == "fast"
+    assert numerics.execution.math == "fast"
     ok("profile", "create", "campaign", "--from", "quickstart")
     ok("profile", "set", "campaign", "--numerics", "fastmath")
     catalog = load_material_catalog(profile="campaign")

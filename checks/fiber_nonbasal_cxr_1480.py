@@ -42,6 +42,7 @@ from collections import defaultdict
 
 import numpy as np
 
+from pyrite.config import RadiationNumerics
 from pyrite.materials._reflection_thermal import common_uniaxial_b
 from pyrite.materials.crystal import (
     CRYSTALS,
@@ -802,9 +803,10 @@ def _campaign_case(args):
     )
     numerics = Numerics(
         sampling=FixedSampling(cxr_histories=args.electrons, brem_histories=args.electrons),
-        cxr_reflections=CxrReflections(fiber=average),
-        energy_bins=EnergyBins(cxr=E),
         seed=args.seed,
+        radiation=RadiationNumerics(
+            cxr_reflections=CxrReflections(fiber=average), energy_bins=EnergyBins(cxr=E)
+        ),
     )
     physics = Physics(bremsstrahlung_model="bremslib", radiative_model="uncoupled")
     return E, lower_simulation(resolve_simulation(scene, physics=physics, numerics=numerics))

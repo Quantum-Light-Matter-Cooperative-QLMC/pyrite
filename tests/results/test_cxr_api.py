@@ -9,7 +9,7 @@ import pytest
 from pyrite import CxrSpectra, Numerics, Result, SpectralDensity
 from pyrite.campaign.beam import PointBunch, Spot
 from pyrite.campaign.geometry import Footprint
-from pyrite.config import AdaptiveSampling, FixedSampling
+from pyrite.config import AdaptiveSampling, FixedSampling, KernelTuning
 from pyrite.detectors import EnergyBins
 
 
@@ -99,7 +99,10 @@ def test_result_accepts_matching_brem_normalization_on_independent_grid(norm):
 
 
 def test_numerics_uses_sampling_budget_and_rejects_old_keywords():
-    new = Numerics(sampling=FixedSampling(cxr_histories=7, brem_histories=3), cxr_chunk=2)
+    new = Numerics(
+        sampling=FixedSampling(cxr_histories=7, brem_histories=3),
+        execution=KernelTuning(cxr_chunk=2),
+    )
     assert asdict(new)["sampling"] == {"cxr_histories": 7, "brem_histories": 3}
     assert "n_electrons" not in asdict(new)
     assert replace(new, sampling=FixedSampling(9, 3)).sampling.cxr_histories == 9
@@ -247,8 +250,8 @@ def test_old_sweep_axis_path_is_removed():
         Sweep(scene, {"detector.energy_bins.line": ([1, 2],)}).expand()
     with pytest.raises(ValueError, match="energy_bins"):
         Sweep(scene, {"detector.energy_bins.cxr": ([1, 2],)})
-    expanded = Sweep(scene, {"numerics.energy_bins.cxr": ([1, 2],)}).expand()[0][1]
-    np.testing.assert_array_equal(expanded.numerics.energy_bins.cxr, [1, 2])
+    expanded = Sweep(scene, {"numerics.radiation.energy_bins.cxr": ([1, 2],)}).expand()[0][1]
+    np.testing.assert_array_equal(expanded.numerics.radiation.energy_bins.cxr, [1, 2])
 
 
 def test_removed_api_alias_helpers_are_unavailable():

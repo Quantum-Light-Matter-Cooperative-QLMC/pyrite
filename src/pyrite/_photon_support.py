@@ -168,7 +168,7 @@ def _scene_feedback(
         "stopping_tables": _case_stopping_tables(case),
         "secondary_threshold_eV": electron_cutoff,
         "E_cut_keV": electron_cutoff * 1e-3,
-        "transport_core": numerics.transport_core,
+        "transport_core": numerics.execution.transport_core,
         "energy_model": case.get("energy_model", "frozen"),
         "straggling": bool(case.get("straggling", False)),
         "max_dE_frac": case.get("max_dE_frac", 0.0),

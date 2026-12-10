@@ -18,6 +18,8 @@ from time import perf_counter
 
 import numpy as np
 
+from pyrite.config import RadiationNumerics
+
 SECTOR = math.pi / 3
 RNG_NAMESPACE = 0xF1527
 
@@ -172,17 +174,19 @@ def _case(args, energy):
     )
     numerics = Numerics(
         sampling=FixedSampling(cxr_histories=args.histories, brem_histories=args.histories),
-        cxr_reflections=CxrReflections(
-            fiber=FiberAverage(
-                cutoff_invang=args.cutoff,
-                azimuth_count=args.reference,
-                reflection_batch_size=args.batch,
-            ),
-            mosaic_nodes=args.mosaic_nodes,
-            mosaic_route=args.mosaic_route,
-        ),
-        energy_bins=EnergyBins(cxr=energy),
         seed=args.transport_seed,
+        radiation=RadiationNumerics(
+            cxr_reflections=CxrReflections(
+                fiber=FiberAverage(
+                    cutoff_invang=args.cutoff,
+                    azimuth_count=args.reference,
+                    reflection_batch_size=args.batch,
+                ),
+                mosaic_nodes=args.mosaic_nodes,
+                mosaic_route=args.mosaic_route,
+            ),
+            energy_bins=EnergyBins(cxr=energy),
+        ),
     )
     physics = Physics(bremsstrahlung_model="bremslib", radiative_model="uncoupled")
     return lower_simulation(resolve_simulation(scene, physics=physics, numerics=numerics))

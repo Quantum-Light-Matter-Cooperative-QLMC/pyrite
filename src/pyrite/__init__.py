@@ -315,6 +315,11 @@ def __getattr__(name: str) -> Any:
         raise AttributeError(name) from exc
 
     value = getattr(import_module(module_name), attribute)
+    if name == "ExecutionConfig":  # deprecated alias of KernelTuning (#1947)
+        from pyrite._util.deprecations import warn_public_export_deprecation
+
+        warn_public_export_deprecation(__name__, name)
+        return value
     globals()[name] = value
     return value
 

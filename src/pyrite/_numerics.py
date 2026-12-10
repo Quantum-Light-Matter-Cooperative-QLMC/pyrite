@@ -1,5 +1,6 @@
 """Low-level typed calculation-numerics policy and profile validation."""
 
+import dataclasses
 from collections.abc import Mapping, Sequence
 from dataclasses import asdict, dataclass, field, replace
 from functools import wraps
@@ -7,18 +8,14 @@ from typing import TYPE_CHECKING, Any, Literal, Self, cast
 
 import numpy as np
 
-from ._absorption_pruning import AbsorptionPruning
-from ._cone_splitting import ConeSplitting
 from ._cxr_reflections import CxrReflections as CxrReflections
 from ._cxr_reflections import MosaicRoute as MosaicRoute
 from ._cxr_source import validate_cxr_source
 from ._cxr_vocabulary import catalog_key
-from ._energy_bins import EnergyBins
-from ._line_resolution import validate_line_resolution
-from ._line_roulette import LineRoulette
 from ._math_mode import EXECUTION_KEYS as EXECUTION_KEYS
 from ._math_mode import validate_optional_math_mode
 from ._mixed_elastic_policy import MIXED_URBAN_REFUSAL, validate_transport_mode
+from ._numerics_groups import KernelTuning, RadiationNumerics, TransportNumerics, VarianceReduction
 from ._numerics_vocabulary import (  # noqa: F401 - historical vocabulary exports
     CHANNELING_KEYS,
     CHANNELING_PHYSICS_KEYS,
@@ -35,12 +32,12 @@ from ._pair_production_policy import validate_pair_production_numerics
 from ._photon_config import PhotonTransport
 from ._sampling import AdaptiveSampling, FixedSampling, SamplingPolicy, _implicit_fixed_sampling
 from ._units import _length_vector, _quantity_spelling, _scalar_quantity, normalize_unit
+from ._util.deprecations import NUMERICS_FLAT_SECTIONS, warn_api
 from ._util.spec_defaults import UNSET, _Unset
 
 if TYPE_CHECKING:
     from pint import Quantity
 
-    from ._numerics_groups import ExecutionConfig, RadiationNumerics, TransportNumerics
 
 EmissionMode = Literal["incoherent", "coherent"]
 EmissionSelection = (
@@ -601,272 +598,268 @@ def _reject_removed_numerics_arguments[T: type](cls: T) -> T:
     return cls
 
 
-@_reject_removed_numerics_arguments
-@dataclass(frozen=True, kw_only=True)
-class Numerics:
-    """Control sampling, integration, CXR truncation, and local kernel tuning.
+#: Deprecated flat ``Numerics`` fields (#1947) and the section owning each.
+FLAT_NUMERICS_FIELDS = NUMERICS_FLAT_SECTIONS
 
-    ``sampling`` is the only Monte Carlo history budget: a :class:`FixedSampling`
-    or :class:`AdaptiveSampling` policy. With sampling omitted, eligible
-    automatic-grid joint-history HOPG scenes select spectral precision at
-    case lowering. The fallback is
-    ``FixedSampling(cxr_histories=450, brem_histories=100)``. Change it with
-    ``dataclasses.replace(numerics, sampling=...)``. All arguments are
-    keyword-only. Optional ``cxr_chunk`` and ``brem_chunk`` bound
-    spectrum-kernel batches.
-    ``seed`` sets the reproducible Monte Carlo draw stream; ``None`` retains
-    the historical automatically assigned case seed.
-    ``energy_model`` is frozen left-endpoint or midpoint integration;
-    ``max_dE_frac`` limits predicted fractional mean loss per row (zero disables
-    substeps). ``transport_core`` chooses auto, lockstep, per-electron, or CUDA.
-    ``energy_bins`` holds sampled true-photon energies; ``None`` uses catalog
-    defaults.
-    ``cxr_reflections`` controls reflection truncation and mosaic quadrature.
-    Channeling-zone numerics belong to
-    :class:`pyrite.quantum.ChannelingNumerics`, not to Numerics.
-    ``line_roulette`` opts an incoherent scalar-detector run into
-    inverse-probability scoring of its CXR lines; ``None`` is analog scoring
-    and adds nothing to case identity.
-    ``cone_split`` (experimental, #379) opts transport into detector-cone
-    splitting toward the case's detector direction; ``None`` is analog
-    transport and adds nothing to case identity.
-    ``absorption_pruning`` (experimental, #1568) drops final BremsLib
-    continuum escape pieces whose transmission is at most its threshold, on
-    the admitted FP64 GPU workload only; ``None`` is analog scoring and adds
-    nothing to case identity.
-    ``line_resolution`` selects ``"sinc-oversampled"`` (default, sinc-Nyquist
-    step / 8; converges peak/FWHM) or ``"sinc-nyquist"`` (8x fewer nodes, area
-    only; over-budget opt-out). ``None`` adds no identity key; explicit values
-    do, and cannot be combined with an explicit ``energy_bins.cxr`` grid.
-    Select ``PYRITE_MC_BACKEND`` before import; models belong to :class:`Physics`.
+#: Section argument name -> section class name, for messages and validation.
+NUMERICS_SECTIONS: dict[str, type] = {
+    "transport": TransportNumerics,
+    "radiation": RadiationNumerics,
+    "execution": KernelTuning,
+    "variance_reduction": VarianceReduction,
+}
+
+_DATACLASSES_FILE = (dataclasses.__file__,)
+
+
+def numerics_sections_from_flat(
+    flat: Mapping[str, object], sections: Mapping[str, object] | None = None
+) -> dict[str, object]:
+    """Apply flat ``Numerics`` field values to their owning sections, without warning.
+
+    For internal lowering of flat vocabularies (profiles, presets, apps);
+    returns ``{section_name: section}`` for every section.
+    """
+    out: dict[str, Any] = {
+        name: (sections or {}).get(name) or kind() for name, kind in NUMERICS_SECTIONS.items()
+    }
+    grouped: dict[str, dict[str, object]] = {}
+    for key, value in flat.items():
+        section = FLAT_NUMERICS_FIELDS.get(key)
+        if section is None:
+            raise TypeError(f"Numerics has no setting {key!r}")
+        grouped.setdefault(section, {})[key] = value
+    for section, values in grouped.items():
+        out[section] = replace(out[section], **values)
+    return out
+
+
+def numerics_from_flat(flat: Mapping[str, object] | None = None, **kwargs: object) -> "Numerics":
+    """Build :class:`Numerics` from flat field names without a deprecation warning.
+
+    Internal helper for flat vocabularies (profile keys stay flat, #1947).
+    ``sampling`` and ``seed`` pass through; other names map onto sections.
+    """
+    values: dict[str, Any] = {**(flat or {}), **kwargs}
+    direct = {key: values.pop(key) for key in ("sampling", "seed") if key in values}
+    given = {key: values.pop(key) for key in NUMERICS_SECTIONS if key in values}
+    sections: dict[str, Any] = numerics_sections_from_flat(values, given)
+    return Numerics(**direct, **sections)
+
+
+def _flat_property(name: str) -> property:
+    section = FLAT_NUMERICS_FIELDS[name]
+
+    def getter(self: "Numerics") -> object:
+        warn_api(f"Numerics.{name}", stacklevel=3)
+        return getattr(getattr(self, section), name)
+
+    getter.__doc__ = f"Deprecated (#1947): read ``Numerics.{section}.{name}``."
+    return property(getter)
+
+
+@_reject_removed_numerics_arguments
+@dataclass(frozen=True, init=False)
+class Numerics:
+    """Compose sampling, transport, radiation, execution and estimator sections.
+
+    Every argument is keyword-only and every setting has one owning section:
+
+    - ``sampling``: the Monte Carlo history budget, a :class:`FixedSampling` or
+      :class:`AdaptiveSampling` policy. With sampling omitted, eligible
+      automatic-grid joint-history HOPG scenes select spectral precision at
+      case lowering; the fallback is
+      ``FixedSampling(cxr_histories=450, brem_histories=100)``.
+    - ``transport``: :class:`~pyrite.config.TransportNumerics`, the electron
+      integration scheme (``energy_model``, ``max_dE_frac``).
+    - ``radiation``: :class:`~pyrite.config.RadiationNumerics`, photon grids,
+      CXR reflection truncation, line resolution and the temporal output.
+    - ``execution``: :class:`~pyrite.config.KernelTuning`, local kernel
+      selection and batch sizes (``transport_core``, ``cxr_chunk``,
+      ``brem_chunk``, streaming, math mode); not a scheduler.
+    - ``variance_reduction``: :class:`~pyrite.config.VarianceReduction`,
+      opt-in experimental estimators (``line_roulette``, ``cone_split``,
+      ``absorption_pruning``).
+    - ``seed``: the reproducible Monte Carlo draw stream; ``None`` retains the
+      historical automatically assigned case seed.
+
+    An omitted section takes its defaults. Change one with
+    ``dataclasses.replace(numerics, radiation=...)``. The flat spellings
+    (``Numerics(cxr_chunk=...)``, ``numerics.energy_model``) are deprecated
+    (#1947): they still build an equal value and warn with the section
+    spelling. Channeling-zone numerics belong to
+    :class:`pyrite.quantum.ChannelingNumerics`, and models to :class:`Physics`.
+    Select ``PYRITE_MC_BACKEND`` before import.
     """
 
     sampling: SamplingPolicy = field(default_factory=_implicit_fixed_sampling)
-    cxr_chunk: int | None = None
-    brem_chunk: int | None = None
-    transport_core: str = "auto"
-    energy_model: Literal["frozen", "midpoint"] = "midpoint"
-    max_dE_frac: float = 0.0
-    cxr_reflections: CxrReflections = field(default_factory=CxrReflections)
+    transport: TransportNumerics = field(default_factory=TransportNumerics)
+    radiation: RadiationNumerics = field(default_factory=RadiationNumerics)
+    execution: KernelTuning = field(default_factory=KernelTuning)
+    variance_reduction: VarianceReduction = field(default_factory=VarianceReduction)
     seed: int | None = None
-    energy_bins: EnergyBins | None = None
-    # Opt-in output diagnostic; False must not add a key to a Case identity.
-    temporal_profile: bool = False
-    # Opt-in estimator; None must not add a key to a Case identity.
-    line_roulette: LineRoulette | None = None
-    # Opt-in transport estimator (#379); None must not add a key to a Case identity.
-    cone_split: ConeSplitting | None = None
-    # Opt-in continuum approximation (#1568); None must not add a key to a Case identity.
-    absorption_pruning: AbsorptionPruning | None = None
-    line_resolution: Literal["sinc-oversampled", "sinc-nyquist"] | None = None
-    transport: "TransportNumerics | None" = None
-    radiation: "RadiationNumerics | None" = None
-    execution: "ExecutionConfig | None" = None
+
+    def __init__(
+        self,
+        *,
+        sampling: SamplingPolicy | _Unset = UNSET,
+        transport: TransportNumerics | None = None,
+        radiation: RadiationNumerics | None = None,
+        execution: KernelTuning | None = None,
+        variance_reduction: VarianceReduction | None = None,
+        seed: int | None = None,
+        **legacy: object,
+    ) -> None:
+        sections: dict[str, object] = {
+            "transport": transport,
+            "radiation": radiation,
+            "execution": execution,
+            "variance_reduction": variance_reduction,
+        }
+        for name, kind in NUMERICS_SECTIONS.items():
+            value = sections[name]
+            if value is not None and not isinstance(value, kind):
+                raise TypeError(f"{name} must be a {kind.__name__} or None")
+        if legacy:
+            for key in legacy:
+                if key not in FLAT_NUMERICS_FIELDS:
+                    raise TypeError(f"Numerics() got an unexpected keyword argument {key!r}")
+                warn_api(
+                    f"Numerics({key}=...)",
+                    stacklevel=4,
+                    skip_file_prefixes=_DATACLASSES_FILE,
+                )
+        resolved = numerics_sections_from_flat(legacy, sections)
+        object.__setattr__(
+            self, "sampling", _implicit_fixed_sampling() if sampling is UNSET else sampling
+        )
+        for name, value in resolved.items():
+            object.__setattr__(self, name, value)
+        object.__setattr__(self, "seed", seed)
+        self.__post_init__()
 
     def __post_init__(self) -> None:
-        self._resolve_typed_groups()
         if not isinstance(self.sampling, (FixedSampling, AdaptiveSampling)):
             raise TypeError("sampling must be a FixedSampling or AdaptiveSampling")
-        if isinstance(self.sampling, AdaptiveSampling) and self.transport_core == "lockstep":
+        if (
+            isinstance(self.sampling, AdaptiveSampling)
+            and self.execution.transport_core == "lockstep"
+        ):
             raise ValueError("adaptive sampling requires the per-electron or CUDA core")
-        for name in ("cxr_chunk", "brem_chunk"):
-            value = getattr(self, name)
-            if value is not None and (type(value) is not int or value <= 0):
-                raise ValueError(f"{name} must be a positive integer or None")
         if self.seed is not None and type(self.seed) is not int:
             raise ValueError("seed must be an integer or None")
-        self._validate_typed_options()
-        if self.energy_model not in {"frozen", "midpoint"}:
-            raise ValueError("energy_model must be 'frozen' or 'midpoint'")
-        if (
-            isinstance(self.max_dE_frac, bool)
-            or not isinstance(self.max_dE_frac, (int, float))
-            or not np.isfinite(self.max_dE_frac)
-            or self.max_dE_frac < 0.0
-        ):
-            raise ValueError("max_dE_frac must be finite and non-negative")
-        if self.max_dE_frac > 0.0 and self.energy_model != "midpoint":
-            raise ValueError("max_dE_frac > 0 requires energy_model='midpoint'")
 
-    def _validate_typed_options(self) -> None:
-        if type(self.temporal_profile) is not bool:
-            raise TypeError("temporal_profile must be a bool")
-        if self.line_roulette is not None and not isinstance(self.line_roulette, LineRoulette):
-            raise TypeError("line_roulette must be a LineRoulette or None")
-        if self.cone_split is not None and not isinstance(self.cone_split, ConeSplitting):
-            raise TypeError("cone_split must be a ConeSplitting or None")
-        if self.absorption_pruning is not None and not isinstance(
-            self.absorption_pruning, AbsorptionPruning
-        ):
-            raise TypeError("absorption_pruning must be an AbsorptionPruning or None")
-        if not isinstance(self.cxr_reflections, CxrReflections):
-            raise TypeError("cxr_reflections must be a CxrReflections")
-        if self.energy_bins is not None and not isinstance(self.energy_bins, EnergyBins):
-            raise TypeError("energy_bins must be an EnergyBins or None")
-        # A typed radiation group was mirrored into energy_bins above.
-        validate_line_resolution(self.line_resolution, self.energy_bins)
+    def __setstate__(self, state: dict[str, object]) -> None:
+        # Pickles from before #1947 carry flat fields and optional (None) sections.
+        flat = {key: state.pop(key) for key in list(state) if key in FLAT_NUMERICS_FIELDS}
+        given = {name: state.get(name) for name in NUMERICS_SECTIONS}
+        # A typed section already absorbed its mirrored flat values.
+        for key in list(flat):
+            if given[FLAT_NUMERICS_FIELDS[key]] is not None:
+                del flat[key]
+        state.update(numerics_sections_from_flat(flat, given))
+        self.__dict__.update(state)
 
-    def _resolve_typed_groups(self) -> None:
-        """Lower opt-in grouped sections through the existing flat API.
-
-        Explicit non-default legacy settings must agree. A flat argument equal
-        to its historical default cannot be distinguished from an implicit
-        dataclass default; the typed setting wins in that case. Legacy-only
-        construction is never modified.
-        """
-        if self.transport is None and self.radiation is None and self.execution is None:
-            return  # legacy construction stays import-light and behaviorally untouched
-        from ._numerics_groups import ExecutionConfig, RadiationNumerics, TransportNumerics
-
-        groups = (
-            ("transport", TransportNumerics, (("energy_model", "midpoint"), ("max_dE_frac", 0.0))),
-            (
-                "radiation",
-                RadiationNumerics,
-                (("cxr_reflections", CxrReflections()), ("energy_bins", None)),
-            ),
-            (
-                "execution",
-                ExecutionConfig,
-                (("transport_core", "auto"), ("cxr_chunk", None), ("brem_chunk", None)),
-            ),
-        )
-        for group_name, expected_type, mirrors in groups:
-            group = getattr(self, group_name)
-            if group is None:
-                continue
-            if not isinstance(group, expected_type):
-                raise TypeError(f"{group_name} must be a {expected_type.__name__} or None")
-            for field_name, default in mirrors:
-                original = getattr(self, field_name)
-                value = getattr(group, field_name)
-                # EnergyBins may contain arrays whose equality is not scalar.
-                # Treat a shared object as equal; two separate grid instances
-                # should be specified through only one configuration route.
-                if field_name == "energy_bins":
-                    agrees = original is value
-                    is_default = original is None
-                else:
-                    agrees = original == value
-                    is_default = original == default
-                if not (agrees or is_default):
-                    raise ValueError(
-                        f"{group_name}.{field_name} conflicts with legacy Numerics."
-                        f"{field_name}; specify the value in only one place"
-                    )
-                object.__setattr__(self, field_name, value)
+    energy_model = _flat_property("energy_model")
+    max_dE_frac = _flat_property("max_dE_frac")
+    cxr_reflections = _flat_property("cxr_reflections")
+    energy_bins = _flat_property("energy_bins")
+    line_resolution = _flat_property("line_resolution")
+    temporal_profile = _flat_property("temporal_profile")
+    transport_core = _flat_property("transport_core")
+    cxr_chunk = _flat_property("cxr_chunk")
+    brem_chunk = _flat_property("brem_chunk")
+    line_roulette = _flat_property("line_roulette")
+    cone_split = _flat_property("cone_split")
+    absorption_pruning = _flat_property("absorption_pruning")
 
     @property
-    def resolved_transport(self) -> "TransportNumerics":
-        """Return the effective transport integration policy for either API."""
-        from ._numerics_groups import TransportNumerics
-
-        return (
-            self.transport
-            if self.transport is not None
-            else TransportNumerics(self.energy_model, self.max_dE_frac)
-        )
+    def resolved_transport(self) -> TransportNumerics:
+        """Deprecated (#1947): the same object as :attr:`transport`."""
+        warn_api("Numerics.resolved_transport")
+        return self.transport
 
     @property
-    def resolved_radiation(self) -> "RadiationNumerics":
-        """Return the effective CXR/reflection and energy-grid policy."""
-        from ._numerics_groups import RadiationNumerics
-
-        return (
-            self.radiation
-            if self.radiation is not None
-            else RadiationNumerics(self.cxr_reflections, self.energy_bins)
-        )
+    def resolved_radiation(self) -> RadiationNumerics:
+        """Deprecated (#1947): the same object as :attr:`radiation`."""
+        warn_api("Numerics.resolved_radiation")
+        return self.radiation
 
     @property
-    def resolved_execution(self) -> "ExecutionConfig":
-        """Return local kernel settings, not a scheduler/Executor."""
-        from ._numerics_groups import ExecutionConfig
-
-        return (
-            self.execution
-            if self.execution is not None
-            else ExecutionConfig(self.transport_core, self.cxr_chunk, self.brem_chunk)
-        )
-
-    def with_transport(self, value: "TransportNumerics") -> "Numerics":
-        """Change transport policy, clearing mirrored legacy values."""
-        from dataclasses import replace
-
-        return replace(self, transport=value, energy_model="midpoint", max_dE_frac=0.0)
-
-    def with_radiation(self, value: "RadiationNumerics") -> "Numerics":
-        """Change radiation policy, clearing mirrored legacy values."""
-        from dataclasses import replace
-
-        return replace(self, radiation=value, cxr_reflections=CxrReflections(), energy_bins=None)
+    def resolved_execution(self) -> KernelTuning:
+        """Deprecated (#1947): the same object as :attr:`execution`."""
+        warn_api("Numerics.resolved_execution")
+        return self.execution
 
     @property
-    def kernel_tuning(self) -> "ExecutionConfig":
-        """Preferred read view for local kernel controls, not a scheduler.
+    def kernel_tuning(self) -> KernelTuning:
+        """Deprecated (#1947): the same object as :attr:`execution`."""
+        warn_api("Numerics.kernel_tuning")
+        return self.execution
 
-        This mirrors resolved_execution without adding a dataclass field or
-        altering serialized case payloads.
-        """
-        return self.resolved_execution
+    def _with(self, spelling: str, **changes: object) -> "Numerics":
+        warn_api(spelling, stacklevel=4)
+        return replace(self, **changes)
 
-    def with_kernel_tuning(self, value: "ExecutionConfig") -> "Numerics":
-        """Update local kernel controls through the existing grouped path."""
-        return self.with_execution(value)
+    def with_transport(self, value: TransportNumerics) -> "Numerics":
+        """Deprecated (#1947): use ``dataclasses.replace(numerics, transport=...)``."""
+        return self._with("Numerics.with_transport()", transport=value)
 
-    def with_execution(self, value: "ExecutionConfig") -> "Numerics":
-        """Change local kernel policy, clearing mirrored legacy values."""
-        from dataclasses import replace
+    def with_radiation(self, value: RadiationNumerics) -> "Numerics":
+        """Deprecated (#1947): use ``dataclasses.replace(numerics, radiation=...)``."""
+        return self._with("Numerics.with_radiation()", radiation=value)
 
-        return replace(
-            self, execution=value, transport_core="auto", cxr_chunk=None, brem_chunk=None
-        )
+    def with_execution(self, value: KernelTuning) -> "Numerics":
+        """Deprecated (#1947): use ``dataclasses.replace(numerics, execution=...)``."""
+        return self._with("Numerics.with_execution()", execution=value)
+
+    def with_kernel_tuning(self, value: KernelTuning) -> "Numerics":
+        """Deprecated (#1947): use ``dataclasses.replace(numerics, execution=...)``."""
+        return self._with("Numerics.with_kernel_tuning()", execution=value)
 
     def describe_numerics(self) -> dict[str, dict[str, object]]:
-        """Explain grouped settings without material loading or execution."""
-        from dataclasses import asdict
+        """Explain each section without material loading or execution.
 
+        Returns ``{section: {"classification", "effective"}}`` for ``transport``,
+        ``radiation``, ``execution`` and ``variance_reduction``. The opt-in
+        estimators (``line_roulette``, ``cone_split``, ``absorption_pruning``)
+        appear only under ``variance_reduction``, when set. Since #1947 there is
+        no typed/legacy distinction, so the former ``"source"`` key is gone.
+        """
+        radiation = self.radiation
+        estimators = {
+            name: value.to_dict()
+            for name in ("line_roulette", "cone_split", "absorption_pruning")
+            if (value := getattr(self.variance_reduction, name)) is not None
+        }
         return {
             "transport": {
                 "classification": "scientific",
-                "source": "typed" if self.transport is not None else "legacy",
-                "effective": {
-                    **asdict(self.resolved_transport),
-                    **(
-                        {"cone_split": self.cone_split.to_dict()}
-                        if self.cone_split is not None
-                        else {}
-                    ),
-                },
+                "effective": asdict(self.transport),
             },
             "radiation": {
                 "classification": "scientific",
-                "source": "typed" if self.radiation is not None else "legacy",
                 # Grid arrays may be large: do not expand them for inspection.
                 "effective": {
-                    "cxr_reflections": asdict(self.cxr_reflections),
-                    "energy_bins": "custom" if self.energy_bins is not None else "catalog-default",
-                    **(
-                        {"line_roulette": self.line_roulette.to_dict()}
-                        if self.line_roulette is not None
-                        else {}
+                    "cxr_reflections": asdict(radiation.cxr_reflections),
+                    "energy_bins": (
+                        "custom" if radiation.energy_bins is not None else "catalog-default"
                     ),
                     **(
-                        {"absorption_pruning": self.absorption_pruning.to_dict()}
-                        if self.absorption_pruning is not None
+                        {"line_resolution": radiation.line_resolution}
+                        if radiation.line_resolution is not None
                         else {}
                     ),
-                    **(
-                        {"line_resolution": self.line_resolution}
-                        if self.line_resolution is not None
-                        else {}
-                    ),
+                    **({"temporal_profile": True} if radiation.temporal_profile else {}),
                 },
             },
             "execution": {
                 "classification": "kernel-tuning",
-                "source": "typed" if self.execution is not None else "legacy",
-                "effective": asdict(self.resolved_execution),
+                "effective": asdict(self.execution),
+            },
+            "variance_reduction": {
+                "classification": "experimental-estimators",
+                "effective": estimators,
             },
         }
 
@@ -907,7 +900,7 @@ def resolve_physics(physics: Physics | None, numerics: Numerics) -> Physics:
     if physics is not None and not isinstance(physics, Physics):
         raise TypeError("physics must be a Physics or None")
     resolved = Physics() if physics is None else physics
-    resolved.validate_transport(numerics.energy_model)
+    resolved.validate_transport(numerics.transport.energy_model)
     return resolved
 
 
@@ -1156,8 +1149,8 @@ def validate_profile_numerics(values: Mapping[str, object]) -> None:
     physics = Physics(
         **{key: value for key, value in transport_values.items() if key in PHYSICS_FIELDS}
     )
-    numerics = Numerics(
-        **{key: value for key, value in transport_values.items() if key not in PHYSICS_FIELDS},
+    numerics = numerics_from_flat(
+        {key: value for key, value in transport_values.items() if key not in PHYSICS_FIELDS},
         cxr_reflections=reflections,
     )
     resolve_physics(physics, numerics)
@@ -1166,4 +1159,4 @@ def validate_profile_numerics(values: Mapping[str, object]) -> None:
     channeling = channeling_from_fields(
         {key: values[key] for key in CHANNELING_KEYS if key in values}
     )
-    validate_channeling_run(channeling, physics, numerics.energy_model)
+    validate_channeling_run(channeling, physics, numerics.transport.energy_model)

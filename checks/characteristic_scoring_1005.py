@@ -37,6 +37,8 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import streamed_scoring_memory as harness
 
+from pyrite.config import RadiationNumerics, TransportNumerics
+
 CHAR_TIMERS = ("total", "clip", "escape", "accumulate", "interp")
 
 
@@ -49,10 +51,12 @@ def _case(material, ne, e0_kev, thickness_ang=1.0e4, seed=None):
     numerics = pr.Numerics(
         cxr_trials=ne,
         brem_trials=ne,
-        energy_model="midpoint",
-        energy_bins=EnergyBins(
-            cxr=np.linspace(1000.0, 20000.0, int(os.environ.get("C1005_LINE_BINS", "400"))),
-            brem=np.arange(1000.0, e0_kev * 1e3, 1000.0),
+        transport=TransportNumerics(energy_model="midpoint"),
+        radiation=RadiationNumerics(
+            energy_bins=EnergyBins(
+                cxr=np.linspace(1000.0, 20000.0, int(os.environ.get("C1005_LINE_BINS", "400"))),
+                brem=np.arange(1000.0, e0_kev * 1e3, 1000.0),
+            )
         ),
     )
     physics = pr.Physics(

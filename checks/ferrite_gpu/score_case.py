@@ -16,7 +16,7 @@ import numpy as np
 
 import pyrite as pr
 from pyrite import api
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics
 from pyrite.energy_grid.convergence import segment_fingerprint
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner.case_tables import case_table_markers
@@ -104,9 +104,11 @@ def case_for_transport(histories, reflections):
     numerics = pr.Numerics(
         sampling=FixedSampling(histories, histories),
         seed=SEED,
-        energy_bins=pr.detectors.EnergyBins(
-            cxr=np.linspace(1000.0, 2800.0, GRID_SIZES[0]),
-            brem=np.geomspace(1000.0, 95000.0, 16),
+        radiation=RadiationNumerics(
+            energy_bins=pr.detectors.EnergyBins(
+                cxr=np.linspace(1000.0, 2800.0, GRID_SIZES[0]),
+                brem=np.geomspace(1000.0, 95000.0, 16),
+            )
         ),
     )
     case = dict(api.build_case(scene, numerics, physics=pr.Physics(emission="coherent")))

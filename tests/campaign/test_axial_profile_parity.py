@@ -20,7 +20,7 @@ from pyrite.api import build_configured_cases
 from pyrite.campaign.config import default_settings, material_sweep
 from pyrite.campaign.lowering import build_case
 from pyrite.campaign.profiles import case_content_key, profile_run_settings
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics
 from pyrite.detectors import EnergyBins, PointDetector
 from pyrite.materials.catalog import load_material_catalog
 from pyrite.quantum._admission import AxialAdmissionError
@@ -54,7 +54,7 @@ def api_case(key):
     )
     numerics = pr.Numerics(
         sampling=FixedSampling(cxr_histories=LINES, brem_histories=BREM),
-        energy_bins=EnergyBins(cxr=GRID),
+        radiation=RadiationNumerics(energy_bins=EnergyBins(cxr=GRID)),
     )
     return build_case(
         pr.Scene(beam, target, PointDetector()),

@@ -12,7 +12,7 @@ import pytest
 
 import pyrite as pr
 from pyrite import api
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics, TransportNumerics
 from pyrite.detectors import EnergyBins
 from pyrite.montecarlo import runner
 from pyrite.montecarlo import shell_configuration as config
@@ -48,13 +48,15 @@ def _cascade_case(
         else {"radiative_model": "uncoupled"}
     )
     numerics = pr.Numerics(
-        cxr_reflections=pr.config.CxrReflections(n_families=4),
         sampling=FixedSampling(cxr_histories=Ne, brem_histories=Ne_brem),
-        energy_model="midpoint",
-        energy_bins=EnergyBins(
-            cxr=np.linspace(1500.0, 2000.0, 20), brem=np.arange(5000.0, 150001.0, 5000.0)
-        ),
         **({} if seed is None else {"seed": seed}),
+        transport=TransportNumerics(energy_model="midpoint"),
+        radiation=RadiationNumerics(
+            cxr_reflections=pr.config.CxrReflections(n_families=4),
+            energy_bins=EnergyBins(
+                cxr=np.linspace(1500.0, 2000.0, 20), brem=np.arange(5000.0, 150001.0, 5000.0)
+            ),
+        ),
     )
     physics = pr.Physics(
         elastic_model="mott",
@@ -177,12 +179,14 @@ def _pair_case(monkeypatch, *, positrons, Ne, Ne_brem, seed=11):
         bremslib_tables, "load_bremsstrahlung_tables", lambda *_args, **_kwargs: {"Si": table}
     )
     numerics = pr.Numerics(
-        cxr_reflections=pr.config.CxrReflections(n_families=4),
         sampling=FixedSampling(cxr_histories=Ne, brem_histories=Ne_brem),
-        energy_model="midpoint",
         seed=seed,
-        energy_bins=EnergyBins(
-            cxr=np.linspace(1500.0, 2000.0, 20), brem=np.geomspace(2.0e4, 2.5e6, 24)
+        transport=TransportNumerics(energy_model="midpoint"),
+        radiation=RadiationNumerics(
+            cxr_reflections=pr.config.CxrReflections(n_families=4),
+            energy_bins=EnergyBins(
+                cxr=np.linspace(1500.0, 2000.0, 20), brem=np.geomspace(2.0e4, 2.5e6, 24)
+            ),
         ),
     )
     physics = pr.Physics(

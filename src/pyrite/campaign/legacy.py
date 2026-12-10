@@ -12,8 +12,8 @@ from typing import Any
 
 import numpy as np
 
-from .._numerics import CHANNELING_KEYS, _emission_selection
-from .._numerics_groups import ExecutionConfig
+from .._numerics import CHANNELING_KEYS, _emission_selection, numerics_from_flat
+from .._numerics_groups import KernelTuning
 from .._off_settings import NONE, off_value
 from .._sampling import FixedSampling, SamplingPolicy, adaptive_sampling
 from ..quantum import Channeling
@@ -159,12 +159,12 @@ def numerics_from_legacy(old_sweep: Any, settings: Any) -> Numerics:
         {"cxr_chunk": old_sweep.spec_chunk, "brem_chunk": old_sweep.brem_chunk}
         if math is None
         else {
-            "execution": ExecutionConfig(
+            "execution": KernelTuning(
                 cxr_chunk=old_sweep.spec_chunk, brem_chunk=old_sweep.brem_chunk, math=math
             )
         }
     )
-    return Numerics(
+    return numerics_from_flat(
         sampling=sampling,
         energy_bins=old_sweep.energy_bins,
         **chunks,

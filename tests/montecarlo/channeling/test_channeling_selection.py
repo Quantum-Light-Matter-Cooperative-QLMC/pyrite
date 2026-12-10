@@ -14,6 +14,7 @@ import pytest
 import pyrite as pr
 from pyrite import api
 from pyrite.campaign.profiles import case_content_key
+from pyrite.config import RadiationNumerics, TransportNumerics
 from pyrite.materials.channeling import planar_profile
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.case import Case, channeling_case_record
@@ -39,7 +40,9 @@ def _scene(physics=None, *, energy_keV=5000.0, channeling=PLANAR, **slab):
 
 
 def _case(physics=None, numerics=None, **kwargs):
-    fixed = pr.Numerics(cxr_reflections=pr.config.CxrReflections(n_families=4))
+    fixed = pr.Numerics(
+        radiation=RadiationNumerics(cxr_reflections=pr.config.CxrReflections(n_families=4))
+    )
     return api.build_case(_scene(physics, **kwargs), numerics or fixed)
 
 
@@ -128,7 +131,7 @@ def test_run_refuses_unsupported_physics(physics, message):
     with pytest.raises(ValueError, match="energy_model='midpoint'"):
         _case(
             pr.Physics(**UNCOUPLED, inelastic_model="continuous", straggling=False),
-            pr.Numerics(energy_model="frozen"),
+            pr.Numerics(transport=TransportNumerics(energy_model="frozen")),
         )
 
 

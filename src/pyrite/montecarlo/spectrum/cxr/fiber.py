@@ -72,7 +72,7 @@ class FiberCXRModel:
         measured tensor's own temperature.
         """
         if isinstance(source, Numerics):
-            source = source.cxr_reflections
+            source = source.radiation.cxr_reflections
         if isinstance(source, CxrReflections):
             if source.fiber is None:
                 raise ValueError("CxrReflections.fiber is None (basal-only domain)")

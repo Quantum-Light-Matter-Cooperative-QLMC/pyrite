@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 import pyrite.photon_events as events
+from pyrite.config import KernelTuning
 
 
 def _physical_scene():
@@ -45,7 +46,7 @@ def boundary(monkeypatch):
         aperture=PhotonAperture((0, 0, 100), (1, 0, 0), (0, 1, 0), 10, 10),
     )
     state.scene = _physical_scene()
-    state.numerics = SimpleNamespace(transport_core="per-electron")
+    state.numerics = SimpleNamespace(execution=KernelTuning(transport_core="per-electron"))
     state.relaxation = SimpleNamespace(
         photons=dict(
             position_ang=np.zeros((2, 3)),

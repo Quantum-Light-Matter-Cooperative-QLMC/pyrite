@@ -15,7 +15,14 @@ from pyrite.beams import Beam, PointBunch, Spot
 from pyrite.campaign.identity_options import _CONTENT_KEY_DENYLIST
 from pyrite.campaign.lowering import lower_simulation
 from pyrite.campaign.resolution import resolve_simulation
-from pyrite.config import CxrReflections, FiberAverage, FixedSampling, Numerics, Physics
+from pyrite.config import (
+    CxrReflections,
+    FiberAverage,
+    FixedSampling,
+    Numerics,
+    Physics,
+    RadiationNumerics,
+)
 from pyrite.detectors import Detector, EnergyBins
 from pyrite.geometry import Footprint, Slab
 from pyrite.montecarlo.runner import fiber_emission
@@ -38,9 +45,11 @@ def _scene():
 def _numerics(fiber_average=None, *, grid=GRID, **extra):
     return Numerics(
         sampling=FixedSampling(cxr_histories=2, brem_histories=2),
-        cxr_reflections=CxrReflections(fiber=fiber_average),
-        energy_bins=None if grid is None else EnergyBins(cxr=grid),
         **extra,
+        radiation=RadiationNumerics(
+            cxr_reflections=CxrReflections(fiber=fiber_average),
+            energy_bins=None if grid is None else EnergyBins(cxr=grid),
+        ),
     )
 
 
@@ -375,10 +384,13 @@ def test_converted_fiber_sweep_keeps_and_can_drop_the_domain():
     old = replace(old, n_families=4, cxr_fiber=average)
     converted = adapt_configured_sweep(old, default_settings())
     numerics = converted.base.numerics
-    assert numerics.cxr_reflections.fiber == average
+    assert numerics.radiation.cxr_reflections.fiber == average
     kept = converted.cases(replace(numerics, seed=5))
     assert kept and all(case["cxr_fiber"]["cutoff_invang"] == 6.0 for case in kept)
-    eight = replace(numerics, cxr_reflections=CxrReflections(n_families=8))
+    eight = replace(
+        numerics,
+        radiation=replace(numerics.radiation, cxr_reflections=CxrReflections(n_families=8)),
+    )
     dropped = converted.cases(eight)
     assert dropped and all("cxr_fiber" not in case for case in dropped)
 
@@ -391,7 +403,7 @@ def test_pixel_scene_keeps_the_profile_fiber_domain():
 
     name = "pixelated_detector_demo"
     catalog = load_material_catalog(profile=name)
-    assert resolve_pixel_scene(catalog, "hopg", name)[6].cxr_reflections.fiber is None
+    assert resolve_pixel_scene(catalog, "hopg", name)[6].radiation.cxr_reflections.fiber is None
     existing = catalog.profile_transport_numerics.get(name, {})
     table = {**existing, "cxr_fiber": {"cutoff_invang": 6.0}}
     custom = replace(
@@ -401,7 +413,7 @@ def test_pixel_scene_keeps_the_profile_fiber_domain():
         ),
     )
     numerics = resolve_pixel_scene(custom, "hopg", name)[6]
-    assert numerics.cxr_reflections.fiber == FiberAverage(cutoff_invang=6.0)
+    assert numerics.radiation.cxr_reflections.fiber == FiberAverage(cutoff_invang=6.0)
 
 
 def json_payload(sweep, settings):

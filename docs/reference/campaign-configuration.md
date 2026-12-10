@@ -60,7 +60,7 @@ pyrite profile numerics cone-split show lab-5mev
 
 Without the key, transport is analog, and neither cases nor the dataset
 identity change. With it, every case carries the same `cone_split` record as
-`Numerics(cone_split=ConeSplitting(...))` in Python. The record joins the
+`Numerics(variance_reduction=VarianceReduction(cone_split=ConeSplitting(...)))` in Python. The record joins the
 case and dataset identity, so a split run never resumes into an analog
 checkpoint.
 
@@ -93,7 +93,7 @@ pyrite profile numerics absorption-pruning set mose2-thick --lines
 
 Without the key, scoring is analog, and neither cases nor the dataset
 identity change. With it, every case carries the same `absorption_pruning`
-record as `Numerics(absorption_pruning=AbsorptionPruning(...))` in Python,
+record as `Numerics(variance_reduction=VarianceReduction(absorption_pruning=AbsorptionPruning(...)))` in Python,
 and that record joins the case and dataset identity. Remote runs of the
 profile (`pyrite remote`) carry it the same way.
 

@@ -27,7 +27,7 @@ import pyrite as pr
 from pyrite._backend import xp
 from pyrite._photon_continuum_floor import continuum_medium_key, photon_continuum_floor_eV
 from pyrite.campaign.inelastic_cases import covered_shell_materials
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics
 from pyrite.montecarlo.geometry import sample_to_lab_R
 from pyrite.montecarlo.spectrum.transition_radiation import (
     beta_from_kinetic_eV,
@@ -126,7 +126,7 @@ def _simulate(scene: Scene, grid: np.ndarray, trials: int):
         ),
         numerics=pr.Numerics(
             sampling=FixedSampling(cxr_histories=trials, brem_histories=trials),
-            energy_bins=pr.detectors.EnergyBins(brem=grid),
+            radiation=RadiationNumerics(energy_bins=pr.detectors.EnergyBins(brem=grid)),
         ),
     )
     return result.brem.photon_energy_eV, result.brem.density

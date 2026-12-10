@@ -7,12 +7,14 @@ the host-row path bit for bit. Needs a CUDA device; runs through ``pyrite remote
 Validation: gpu-transport-core
 """
 
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 import pyrite as pr
 from pyrite import api
-from pyrite.config import ExecutionConfig, FixedSampling
+from pyrite.config import FixedSampling, KernelTuning, RadiationNumerics
 from pyrite.detectors import EnergyBins
 from pyrite.montecarlo.runner import case_driver, electron_blocks
 
@@ -34,13 +36,18 @@ def _inputs():
     target = pr.geometry.Slab(
         "hopg", thickness_ang=10_000.0, tilt_deg=30.0, footprint=pr.geometry.Footprint(5.0, 5.0)
     )
-    numerics = pr.Numerics(
-        sampling=FixedSampling(cxr_histories=2048, brem_histories=512),
-        seed=11,
-        energy_bins=EnergyBins(
-            cxr=np.linspace(1_000.0, 3_000.0, 41), brem=np.linspace(1_000.0, 30_000.0, 59)
+    numerics = replace(
+        pr.Numerics(
+            sampling=FixedSampling(cxr_histories=2048, brem_histories=512),
+            seed=11,
+            radiation=RadiationNumerics(
+                energy_bins=EnergyBins(
+                    cxr=np.linspace(1_000.0, 3_000.0, 41), brem=np.linspace(1_000.0, 30_000.0, 59)
+                )
+            ),
         ),
-    ).with_kernel_tuning(ExecutionConfig(transport_core="cuda"))
+        execution=KernelTuning(transport_core="cuda"),
+    )
     return beam, target, pr.Detector(), numerics
 
 

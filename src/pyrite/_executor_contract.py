@@ -14,12 +14,12 @@ def validate_executor(executor: Executor, numerics: Numerics) -> None:
     """Reject unsupported scheduling/kernel composition before case preparation."""
     if not callable(getattr(executor, "execute", None)):
         raise TypeError("executor must implement execute(cases, **run_options)")
-    if numerics.transport_core != "auto":
+    if numerics.execution.transport_core != "auto":
         raise ValueError(
-            "executor requires numerics.transport_core='auto'; "
+            "executor requires numerics.execution.transport_core='auto'; "
             "batch executors cannot preserve an explicit transport-core override"
         )
-    execution = getattr(numerics, "resolved_execution", None)
+    execution = getattr(numerics, "execution", None)
     if execution is not None and not execution.spectrum_launch_default():
         raise ValueError(
             "executor requires the default KernelTuning CXR launch (cxr_threads, "

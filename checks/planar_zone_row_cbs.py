@@ -47,7 +47,7 @@ from scipy.optimize import brentq
 
 import pyrite as pr
 from pyrite.campaign.lowering import build_case
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics
 from pyrite.detectors import EnergyBins, PointDetector
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.channeling.handoff import (
@@ -66,8 +66,10 @@ PLANES = {"silicon": (1, -1, 0), "diamond": (0, 1, -1)}
 def _case(args, crystal, azimuth_deg):
     numerics = pr.Numerics(
         sampling=FixedSampling(cxr_histories=args.electrons, brem_histories=1),
-        energy_bins=EnergyBins(
-            cxr=np.linspace(args.e_min_keV * 1e3, args.e_max_keV * 1e3, args.n_energy)
+        radiation=RadiationNumerics(
+            energy_bins=EnergyBins(
+                cxr=np.linspace(args.e_min_keV * 1e3, args.e_max_keV * 1e3, args.n_energy)
+            )
         ),
     )
     physics = pr.Physics(radiative_model="uncoupled")

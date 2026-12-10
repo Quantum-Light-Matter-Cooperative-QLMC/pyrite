@@ -42,10 +42,13 @@ import time
 
 os.environ.setdefault("PYRITE_MC_BACKEND", "cuda")
 
+from dataclasses import replace
 from pathlib import Path
 
 import cupy
 import numpy as np
+
+from pyrite.config import RadiationNumerics
 
 
 def scene_for(electrons, block, scratch, threads, batch):
@@ -53,8 +56,8 @@ def scene_for(electrons, block, scratch, threads, batch):
     from pyrite.beams import Beam, PointBunch, PointSpot
     from pyrite.config import (
         CxrReflections,
-        ExecutionConfig,
         FixedSampling,
+        KernelTuning,
         Numerics,
         TransportKernelTuning,
     )
@@ -70,13 +73,20 @@ def scene_for(electrons, block, scratch, threads, batch):
         schedule=None if rows is None else "auto",
         continuation_rows=rows,
     )
-    numerics = Numerics(
-        sampling=FixedSampling(cxr_histories=electrons, brem_histories=max(1_024, electrons // 16)),
-        seed=7,
-        energy_bins=EnergyBins().with_cxr_energies(np.linspace(750, 1_000, 251) * ureg.eV),
-        cxr_reflections=CxrReflections(n_families=1),
-    ).with_kernel_tuning(
-        ExecutionConfig(transport_core="cuda", transport=tuning, stream_block_electrons=block)
+    numerics = replace(
+        Numerics(
+            sampling=FixedSampling(
+                cxr_histories=electrons, brem_histories=max(1_024, electrons // 16)
+            ),
+            seed=7,
+            radiation=RadiationNumerics(
+                energy_bins=EnergyBins().with_cxr_energies(np.linspace(750, 1_000, 251) * ureg.eV),
+                cxr_reflections=CxrReflections(n_families=1),
+            ),
+        ),
+        execution=KernelTuning(
+            transport_core="cuda", transport=tuning, stream_block_electrons=block
+        ),
     )
     return Scene(
         Beam(kinetic_energy=1 * ureg.MeV, transverse=PointSpot(), longitudinal=PointBunch()),

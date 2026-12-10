@@ -94,10 +94,10 @@ def _load_scene(path: Path) -> Any:
     scene = factory()
     if not isinstance(scene, Scene):
         raise TypeError("make_scene() must return pyrite.Scene")
-    if scene.numerics.cxr_chunk is not None:
-        raise ValueError("make_scene must leave numerics.cxr_chunk=None so tuning controls it")
-    if scene.numerics.execution is not None and scene.numerics.execution.cxr_chunk is not None:
-        raise ValueError("make_scene must leave execution.cxr_chunk=None")
+    if scene.numerics.execution.cxr_chunk is not None:
+        raise ValueError(
+            "make_scene must leave numerics.execution.cxr_chunk=None so tuning controls it"
+        )
     return scene
 
 

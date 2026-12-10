@@ -211,7 +211,7 @@ class ConfigurationEditor:
 
         row = effective_profile(self.draft.document, existing_profile(self.draft.document, name))
         physics_from_values(row).validate_transport(
-            row.get("energy_model", Numerics().energy_model)
+            row.get("energy_model", Numerics().transport.energy_model)
         )
         _check_cxr_grid_policy(row, profile_cxr_grid_values(row))
         if catalog.profile_precision(name) is None:

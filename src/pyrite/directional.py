@@ -58,8 +58,7 @@ def _lowered_source(beam, target, grid, numerics, seed, *, transition=False):
         )
     # Only the grid is overridden: both requested populations are kept (#1004).
     bins = EnergyBins(cxr=grid)
-    radiation = controls.radiation and replace(controls.radiation, energy_bins=bins)
-    controls = replace(controls, energy_bins=bins, radiation=radiation)
+    controls = replace(controls, radiation=replace(controls.radiation, energy_bins=bins))
     physics = Physics(transition_radiation="history" if transition else "none")
     scene = Scene(beam, target, detector=None)
     slab = scene.target_spec
@@ -254,7 +253,7 @@ def directional_sources(
             sample,
             components=components,
             direction_batch=direction_batch,
-            transport_core=controls.transport_core,
+            transport_core=controls.execution.transport_core,
         )
     tables = case_table_markers(case)
     provenance = {

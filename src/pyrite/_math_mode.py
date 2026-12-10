@@ -13,7 +13,7 @@
     outputs must stay statistically equivalent to ``"reproducible"``.
 
 The mode resolves once per run, in this order: an explicit value
-(:class:`pyrite.ExecutionConfig` ``math``, or a profile/``[numerics.*]``
+(:class:`pyrite.config.KernelTuning` ``math``, or a profile/``[numerics.*]``
 preset ``math`` key), then ``PYRITE_MATH``, then the ``numerics.math``
 ``pyrite config`` key, then :data:`DEFAULT_MATH_MODE`. Lowering stamps a
 ``"fast"`` case with ``math="fast"`` (case and dataset identity, so resume
@@ -53,7 +53,7 @@ MATH_CONFIG_KEY = "numerics.math"
 #: Numba ``fastmath`` flags a ``fast`` kernel may request (LLVM fast-math flags).
 FASTMATH_FLAGS = frozenset({"nnan", "ninf", "nsz", "arcp", "contract", "afn", "reassoc"})
 #: Execution keys a profile or ``[numerics.*]`` preset may pin. They lower to
-#: :class:`~pyrite.ExecutionConfig`, not to Physics or flat Numerics.
+#: :class:`~pyrite.config.KernelTuning`, not to Physics or flat Numerics.
 EXECUTION_KEYS = ("math",)
 #: Suffix that gives a ``fast`` Numba variant its own on-disk cache index.
 FAST_QUALNAME_SUFFIX = "__math_fast"

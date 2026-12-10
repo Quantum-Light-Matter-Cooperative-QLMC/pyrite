@@ -96,10 +96,18 @@ def test_unknown_root_attribute_keeps_attribute_error():
 
 
 def test_retained_and_deferred_root_exports_do_not_warn():
+    from pyrite._util.deprecations import PUBLIC_EXPORT_DEPRECATIONS
+
     with warnings.catch_warnings():
         warnings.simplefilter("error", DeprecationWarning)
         for name in pyrite._PUBLIC_OBJECTS:
-            assert getattr(pyrite, name) is not None
+            if ("pyrite", name) not in PUBLIC_EXPORT_DEPRECATIONS:
+                assert getattr(pyrite, name) is not None
+
+
+def test_deprecated_root_exports_warn_with_their_replacement():
+    with pytest.warns(DeprecationWarning, match=r"pyrite\.config\.KernelTuning"):
+        assert pyrite.ExecutionConfig is pyrite.KernelTuning
 
 
 def test_documented_root_classification_matches_governed_inventory():

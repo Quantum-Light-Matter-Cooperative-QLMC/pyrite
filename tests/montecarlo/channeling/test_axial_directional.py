@@ -10,7 +10,7 @@ import pytest
 
 import pyrite as pr
 from pyrite.campaign.lowering import build_case
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics
 from pyrite.detectors import EnergyBins, PointDetector
 from pyrite.materials.crystal import HBARC_EV_ANG
 from pyrite.montecarlo import runner
@@ -40,7 +40,7 @@ def _scene(detector, admission="accept-inaccurate", lines=4):
     )
     numerics = pr.Numerics(
         sampling=FixedSampling(cxr_histories=lines, brem_histories=lines),
-        energy_bins=EnergyBins(cxr=GRID, brem=GRID),
+        radiation=RadiationNumerics(energy_bins=EnergyBins(cxr=GRID, brem=GRID)),
     )
     channeling = pr.Channeling(
         "axial", axial={"version": 2, "axis_uvw": [0, 0, 1]}, admission=admission

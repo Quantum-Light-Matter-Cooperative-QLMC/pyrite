@@ -22,7 +22,7 @@ import pytest
 import pyrite as pr
 from pyrite import api
 from pyrite._math_mode import case_math_mode, resolve_math_mode
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics
 from pyrite.montecarlo import run_case
 
 HISTORIES = 24
@@ -44,8 +44,10 @@ def _case(math):
     numerics = pr.Numerics(
         sampling=FixedSampling(cxr_histories=HISTORIES, brem_histories=HISTORIES),
         seed=7,
-        energy_bins=pr.detectors.EnergyBins(cxr=LINE_GRID, brem=BREM_GRID),
-        execution=pr.ExecutionConfig(math=math),
+        execution=pr.KernelTuning(math=math),
+        radiation=RadiationNumerics(
+            energy_bins=pr.detectors.EnergyBins(cxr=LINE_GRID, brem=BREM_GRID)
+        ),
     )
     return api.build_case(scene, numerics)
 

@@ -93,7 +93,7 @@ catalog/CLI configuration and remote scheduling are not added.
 ## CUDA execution
 
 Select `PYRITE_MC_BACKEND=cuda` before importing PyRITE and use
-`Numerics(transport_core="cuda")` for explicit GPU primary transport. The
+`Numerics(execution=KernelTuning(transport_core="cuda"))` for explicit GPU primary transport. The
 production photon selector accepts CPU or CUDA; it refuses other backends.
 Missing CUDA raises rather than falling back to CPU photon sampling.
 

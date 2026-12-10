@@ -76,7 +76,13 @@ MODULE_DEPRECATIONS: dict[str, ModuleDeprecation] = {}
 #: Keyed by the compatibility package and exported attribute.
 #:
 #: Empty since 0.5.0, when the relocated detector-response exports were removed.
-PUBLIC_EXPORT_DEPRECATIONS: dict[tuple[str, str], PublicExportDeprecation] = {}
+PUBLIC_EXPORT_DEPRECATIONS: dict[tuple[str, str], PublicExportDeprecation] = {
+    # #1947: one canonical name for the Numerics ``execution`` section.
+    (module, "ExecutionConfig"): _public_export_entry(
+        module, "ExecutionConfig", "pyrite.config.KernelTuning", since="0.41.0"
+    )
+    for module in ("pyrite", "pyrite.config")
+}
 
 
 def warn_module_deprecation(module: str) -> None:
@@ -139,7 +145,60 @@ def _api_entry(spelling: str, replacement: str, *, since: str) -> ApiDeprecation
 # announcement version (and recalculate the window if bundled in a later minor).
 ROOT_API_REPLACEMENTS = {}
 
-API_DEPRECATIONS: dict[str, ApiDeprecation] = {}
+#: #1947: ``Numerics`` is a composition of typed sections; each flat field has
+#: one owning section; ``pyrite._numerics`` reads this mapping.
+_NUMERICS_SECTION_CLASSES = {
+    "transport": "TransportNumerics",
+    "radiation": "RadiationNumerics",
+    "execution": "KernelTuning",
+    "variance_reduction": "VarianceReduction",
+}
+NUMERICS_FLAT_SECTIONS = {
+    "energy_model": "transport",
+    "max_dE_frac": "transport",
+    "cxr_reflections": "radiation",
+    "energy_bins": "radiation",
+    "line_resolution": "radiation",
+    "temporal_profile": "radiation",
+    "transport_core": "execution",
+    "cxr_chunk": "execution",
+    "brem_chunk": "execution",
+    "line_roulette": "variance_reduction",
+    "cone_split": "variance_reduction",
+    "absorption_pruning": "variance_reduction",
+}
+# First eligible release after tagged 0.40.1; the release PR confirms it.
+_NUMERICS_SINCE = "0.41.0"
+
+API_DEPRECATIONS: dict[str, ApiDeprecation] = {
+    **{
+        f"Numerics({name}=...)": _api_entry(
+            f"Numerics({name}=...)",
+            f"Numerics({section}={_NUMERICS_SECTION_CLASSES[section]}({name}=...))",
+            since=_NUMERICS_SINCE,
+        )
+        for name, section in NUMERICS_FLAT_SECTIONS.items()
+    },
+    **{
+        f"Numerics.{name}": _api_entry(
+            f"Numerics.{name}", f"Numerics.{section}.{name}", since=_NUMERICS_SINCE
+        )
+        for name, section in NUMERICS_FLAT_SECTIONS.items()
+    },
+    **{
+        spelling: _api_entry(spelling, replacement, since=_NUMERICS_SINCE)
+        for spelling, replacement in (
+            ("Numerics.resolved_transport", "Numerics.transport"),
+            ("Numerics.resolved_radiation", "Numerics.radiation"),
+            ("Numerics.resolved_execution", "Numerics.execution"),
+            ("Numerics.kernel_tuning", "Numerics.execution"),
+            ("Numerics.with_transport()", "dataclasses.replace(numerics, transport=...)"),
+            ("Numerics.with_radiation()", "dataclasses.replace(numerics, radiation=...)"),
+            ("Numerics.with_execution()", "dataclasses.replace(numerics, execution=...)"),
+            ("Numerics.with_kernel_tuning()", "dataclasses.replace(numerics, execution=...)"),
+        )
+    },
+}
 
 
 def warn_api(

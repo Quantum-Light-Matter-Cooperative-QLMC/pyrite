@@ -548,7 +548,7 @@ def node_local_axis(
             "with PYRITE_ENERGY_GRID_MAX_POINTS, "
             "narrow the bandwidth, or supply an explicit grid. Or select the "
             f"{oversampling:.3g}x coarser sinc-nyquist resolution, which keeps line area but not "
-            "peak height or FWHM: in Python, Numerics(line_resolution='sinc-nyquist'); in a "
+            "peak height or FWHM: in Python, Numerics(radiation=RadiationNumerics(line_resolution='sinc-nyquist')); in a "
             "profile, `pyrite profile numerics cxr-grid set NAME --resolution sinc-nyquist`. "
             f"{_LOCAL_HINT if measured else ''}The grid is not coarsened automatically."
         )

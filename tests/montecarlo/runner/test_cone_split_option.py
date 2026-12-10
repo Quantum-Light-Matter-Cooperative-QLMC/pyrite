@@ -16,6 +16,7 @@ from pyrite._cone_splitting import (
     ConeSplitting,
 )
 from pyrite._precision import Precision
+from pyrite.config import VarianceReduction
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner.adaptive import (
     case_measure,
@@ -383,19 +384,26 @@ def test_numerics_lowers_cone_split_into_case_identity():
 
     case = Case(**_base())
     assert "cone_split" not in case
-    (lowered,) = _with_run_options([case], Numerics(cone_split=POLICY))
+    (lowered,) = _with_run_options(
+        [case], Numerics(variance_reduction=VarianceReduction(cone_split=POLICY))
+    )
     assert lowered["cone_split"] == POLICY.to_dict()
     (unchanged,) = _with_run_options([case], Numerics())
     assert dict(unchanged) == dict(case)
     with pytest.raises(TypeError, match="ConeSplitting"):
-        Numerics(cone_split=POLICY.to_dict())
+        Numerics(variance_reduction=VarianceReduction(cone_split=POLICY.to_dict()))
     omitted = {k: v for k, v in _base().items() if k != "elastic_model"}
-    (lowered_default,) = _with_run_options([Case(**omitted)], Numerics(cone_split=POLICY))
+    (lowered_default,) = _with_run_options(
+        [Case(**omitted)], Numerics(variance_reduction=VarianceReduction(cone_split=POLICY))
+    )
     assert lowered_default["elastic_model"] == "elsepa"
     # Case validation runs the cone guardrail on replace().
     mott = {k: v for k, v in _base().items() if k != "atomic_electron_deflection"}
     with pytest.raises(ValueError, match="elsepa"):
-        _with_run_options([Case(**{**mott, "elastic_model": "mott"})], Numerics(cone_split=POLICY))
+        _with_run_options(
+            [Case(**{**mott, "elastic_model": "mott"})],
+            Numerics(variance_reduction=VarianceReduction(cone_split=POLICY)),
+        )
 
 
 @pytest.mark.parametrize(
@@ -597,7 +605,7 @@ def test_retained_block_join_keeps_every_split_record(monkeypatch):
 
 
 def test_split_provenance_reaches_spectrum_output_and_numerics():
-    from pyrite.config import Numerics
+    from pyrite.config import Numerics, VarianceReduction
 
     n = 24
     case = {**_split(), "Ne": n, "Ne_brem": n}
@@ -613,9 +621,10 @@ def test_split_provenance_reaches_spectrum_output_and_numerics():
     )
     assert record["half_angle_rad"] == pytest.approx(POLICY.half_angle_rad(case["E0_keV"]))
     assert record["primaries_killed"] == int(transport["segs"]["cone_split"]["killed"].sum())
-    described = Numerics(cone_split=POLICY).describe_numerics()["transport"]["effective"]
-    assert described["cone_split"] == POLICY.to_dict()
-    assert "cone_split" not in Numerics().describe_numerics()["transport"]["effective"]
+    described = Numerics(variance_reduction=VarianceReduction(cone_split=POLICY))
+    effective = described.describe_numerics()["variance_reduction"]["effective"]
+    assert effective["cone_split"] == POLICY.to_dict()
+    assert "cone_split" not in Numerics().describe_numerics()["variance_reduction"]["effective"]
 
 
 @pytest.mark.parametrize("shared", [False, True], ids=["strata", "shared-fourier"])

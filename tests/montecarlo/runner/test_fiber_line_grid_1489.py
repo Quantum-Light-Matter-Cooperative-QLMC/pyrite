@@ -17,7 +17,14 @@ from pyrite.beams import Beam, PointBunch, Spot
 from pyrite.campaign.lowering import lower_simulation
 from pyrite.campaign.reflection_selection import FIBER_DOMAIN_BANDWIDTH_MODEL
 from pyrite.campaign.resolution import resolve_simulation
-from pyrite.config import CxrReflections, FiberAverage, FixedSampling, Numerics, Physics
+from pyrite.config import (
+    CxrReflections,
+    FiberAverage,
+    FixedSampling,
+    Numerics,
+    Physics,
+    RadiationNumerics,
+)
 from pyrite.detectors import Detector, EnergyBins
 from pyrite.geometry import Footprint, Slab
 from pyrite.materials.crystal import CRYSTALS, reciprocal_g_vector
@@ -42,8 +49,10 @@ def _lower(energy_keV=30.0, average=AVERAGE, *, histories=2, grid=None):
     )
     numerics = Numerics(
         sampling=FixedSampling(cxr_histories=histories, brem_histories=histories),
-        cxr_reflections=CxrReflections(fiber=average),
-        energy_bins=None if grid is None else EnergyBins(cxr=grid),
+        radiation=RadiationNumerics(
+            cxr_reflections=CxrReflections(fiber=average),
+            energy_bins=None if grid is None else EnergyBins(cxr=grid),
+        ),
     )
     return lower_simulation(resolve_simulation(scene, physics=PHYSICS, numerics=numerics))
 

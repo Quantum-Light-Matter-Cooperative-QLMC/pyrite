@@ -8,7 +8,7 @@ import pytest
 
 import pyrite as pr
 from pyrite.campaign.lowering import build_case
-from pyrite.config import FixedSampling
+from pyrite.config import FixedSampling, RadiationNumerics
 from pyrite.detectors import AngularAcceptance, Detector, EnergyBins, PointDetector
 from pyrite.units import Q_
 
@@ -50,8 +50,10 @@ def test_lowers_to_a_zero_aperture_case():
     )
     numerics = pr.Numerics(
         sampling=FixedSampling(cxr_histories=2, brem_histories=2),
-        energy_bins=EnergyBins(
-            cxr=np.linspace(1500.0, 3000.0, 16), brem=np.array([1000.0, 4000.0])
+        radiation=RadiationNumerics(
+            energy_bins=EnergyBins(
+                cxr=np.linspace(1500.0, 3000.0, 16), brem=np.array([1000.0, 4000.0])
+            )
         ),
     )
     case = build_case(pr.Scene(beam, target, PointDetector(20.0)), numerics)

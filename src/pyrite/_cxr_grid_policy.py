@@ -1096,7 +1096,7 @@ def _coarser_resolution_hint(oversampling: float, payload: Mapping[str, Any]) ->
     return (
         f" Or select the {oversampling:.3g}x coarser sinc-nyquist resolution, which keeps "
         "line area but not peak height or FWHM: in Python, "
-        "Numerics(line_resolution='sinc-nyquist'); in a profile, `pyrite profile "
+        "Numerics(radiation=RadiationNumerics(line_resolution='sinc-nyquist')); in a profile, `pyrite profile "
         "numerics cxr-grid set NAME --resolution sinc-nyquist`." + (local if measured else "")
     )
 

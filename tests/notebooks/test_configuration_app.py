@@ -607,3 +607,10 @@ def test_saved_notebook_profile_reaches_existing_pipeline_and_preserves_identity
     changed = cases("notebook")
     assert changed[0]["E0_keV"] == 40.0
     assert case_content_key(changed[0]) != case_content_key(configured[0])
+
+
+def test_section_literals_keep_their_dropdown_choices():
+    from pyrite.apps.configuration_controls import CHOICES
+
+    assert CHOICES["energy_model"] == ["frozen", "midpoint"]
+    assert CHOICES["line_resolution"] == ["sinc-oversampled", "sinc-nyquist"]

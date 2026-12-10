@@ -59,7 +59,7 @@ def prepare_feedback_scene(
                 )
             )
         )
-    backend = "cuda" if numerics.transport_core == "cuda" else "cpu"
+    backend = "cuda" if numerics.execution.transport_core == "cuda" else "cpu"
     stage = scene_feedback_stage(
         layers,
         boxes=boxes,
@@ -75,7 +75,7 @@ def prepare_feedback_scene(
         inelastic_materials=materials,
         secondary_threshold_eV=electron_cutoff,
         E_cut_keV=electron_cutoff * 1e-3,
-        transport_core=numerics.transport_core,
+        transport_core=numerics.execution.transport_core,
         energy_model=case.get("energy_model", "frozen"),
         straggling=bool(case.get("straggling", False)),
         max_dE_frac=case.get("max_dE_frac", 0.0),
@@ -92,7 +92,9 @@ def prepare_feedback_scene(
         "max_crossings": stage.max_crossings,
         "max_relaxation_rounds": [region.stage.max_relaxation_rounds for region in stage.regions],
         "navigation": "analytic-binary64-device" if backend == "cuda" else "analytic-binary64-host",
-        "charged_transport_core": "cuda" if backend == "cuda" else numerics.transport_core,
+        "charged_transport_core": "cuda"
+        if backend == "cuda"
+        else numerics.execution.transport_core,
     }
 
 

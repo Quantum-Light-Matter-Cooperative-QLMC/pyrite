@@ -4,6 +4,55 @@ Select physical models, sampling and integration settings, and local kernel cont
 
 The entries below use generated docstrings, signatures, and source links. API support and scientific validation are separate contracts.
 
+## Numerics sections
+
+`pyrite.Numerics` is a composition of typed sections (#1947). Each setting has
+one owning section:
+
+```python
+from pyrite import Numerics
+from pyrite.config import (
+    FixedSampling,
+    KernelTuning,
+    RadiationNumerics,
+    TransportNumerics,
+    VarianceReduction,
+)
+
+numerics = Numerics(
+    sampling=FixedSampling(cxr_histories=450, brem_histories=100),
+    transport=TransportNumerics(energy_model="midpoint", max_dE_frac=0.0),
+    radiation=RadiationNumerics(
+        cxr_reflections=..., energy_bins=None, line_resolution=None, temporal_profile=False
+    ),
+    execution=KernelTuning(transport_core="auto", cxr_chunk=None, brem_chunk=None),
+    variance_reduction=VarianceReduction(
+        line_roulette=None, cone_split=None, absorption_pruning=None
+    ),
+    seed=None,
+)
+```
+
+| Section | Class | Settings |
+|---|---|---|
+| `sampling` | `FixedSampling` or `AdaptiveSampling` | Monte Carlo history budget |
+| `transport` | `TransportNumerics` | `energy_model`, `max_dE_frac` |
+| `radiation` | `RadiationNumerics` | `cxr_reflections`, `energy_bins`, `line_resolution`, `temporal_profile` |
+| `execution` | `KernelTuning` | `transport_core`, `cxr_chunk`, `brem_chunk`, streaming, math mode and CUDA launch controls |
+| `variance_reduction` | `VarianceReduction` (experimental) | `line_roulette`, `cone_split`, `absorption_pruning` |
+
+An omitted section takes its defaults; change one with
+`dataclasses.replace(numerics, radiation=...)`. Sections lower to the same case
+fields, so case identity and checkpoints are unchanged. Profile and TOML
+numerics keys stay flat and map onto these sections.
+
+The flat spellings `Numerics(cxr_chunk=...)` and `numerics.cxr_chunk`, the
+`resolved_*` and `kernel_tuning` read views, and the `with_transport`,
+`with_radiation`, `with_execution` and `with_kernel_tuning` helpers are
+deprecated since 0.41.0 and removed in 0.43.0. They still build an equal
+`Numerics` and warn with the section spelling; a flat argument overrides that
+field of a section passed alongside it.
+
 ```{eval-rst}
 .. autosummary::
    :toctree: ../../_autosummary
@@ -20,6 +69,7 @@ The entries below use generated docstrings, signatures, and source links. API su
    pyrite.config.AbsorptionPruning
    pyrite.config.RadiationNumerics
    pyrite.config.TransportNumerics
+   pyrite.config.VarianceReduction
    pyrite.config.Timepix3ResponseNumerics
 ```
 
@@ -41,9 +91,9 @@ See the [observation request](observations.md#measurement-requests) for composit
 
 ## Advanced local kernel controls
 
-`KernelTuning` is the preferred public spelling of the existing
-`ExecutionConfig` class. It selects local kernel controls; executor scheduling
-is documented in [execution and scheduling](execution.md).
+`KernelTuning` is the `Numerics(execution=...)` section. It selects local
+kernel controls; executor scheduling is documented in
+[execution and scheduling](execution.md).
 
 ```{eval-rst}
 .. autosummary::
@@ -94,9 +144,9 @@ control, leave the grid bitwise unchanged and never enter case identity.
 
 ## Compatibility kernel controls
 
-`ExecutionConfig` retains its advanced-stable root compatibility import and
-identity with `pyrite.config.KernelTuning`. Prefer the configuration spelling
-for new code; executor scheduling belongs to [execution](execution.md).
+`ExecutionConfig` is a deprecated alias of `pyrite.config.KernelTuning`
+(#1947): `pyrite.ExecutionConfig` and `pyrite.config.ExecutionConfig` warn and
+are removed in 0.43.0. Executor scheduling belongs to [execution](execution.md).
 
 ```{eval-rst}
 .. autosummary::

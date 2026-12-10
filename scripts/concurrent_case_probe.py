@@ -46,6 +46,7 @@ import numba
 import numpy as np
 import psutil
 
+from pyrite.config import RadiationNumerics, TransportNumerics
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.runner.adaptive import without_wall_clock
 
@@ -79,8 +80,12 @@ def _layered_case():
     )
     numerics = pr.Numerics(
         sampling=pr.config.FixedSampling(NE, NE),
-        energy_model="midpoint",
-        energy_bins=EnergyBins(cxr=np.linspace(1000, 20000, 400), brem=np.arange(1000, 1e5, 1000)),
+        transport=TransportNumerics(energy_model="midpoint"),
+        radiation=RadiationNumerics(
+            energy_bins=EnergyBins(
+                cxr=np.linspace(1000, 20000, 400), brem=np.arange(1000, 1e5, 1000)
+            )
+        ),
     )
     return api.build_case(pr.Scene(beam, stack, pr.Detector(), physics=physics), numerics)
 
@@ -115,9 +120,11 @@ def _adaptive_case():
     )
     numerics = pr.Numerics(
         sampling=adaptive_sampling(precision),
-        energy_model="midpoint",
-        energy_bins=EnergyBins(
-            cxr=np.linspace(1000, 8000, 400), brem=np.arange(1000, ENERGY_KEV * 1e3, 500)
+        transport=TransportNumerics(energy_model="midpoint"),
+        radiation=RadiationNumerics(
+            energy_bins=EnergyBins(
+                cxr=np.linspace(1000, 8000, 400), brem=np.arange(1000, ENERGY_KEV * 1e3, 500)
+            )
         ),
     )
     return api.build_case(pr.Scene(beam, slab, pr.Detector(), physics=physics), numerics)
@@ -148,8 +155,10 @@ def _channeling(seed):
         numerics=pr.Numerics(
             seed=seed,
             sampling=pr.config.FixedSampling(cxr_histories=NE, brem_histories=NE),
-            energy_bins=pr.detectors.EnergyBins(
-                cxr=np.arange(1_000, 24_000, 50), brem=np.arange(1_000, 17_000_000, 500)
+            radiation=RadiationNumerics(
+                energy_bins=pr.detectors.EnergyBins(
+                    cxr=np.arange(1_000, 24_000, 50), brem=np.arange(1_000, 17_000_000, 500)
+                )
             ),
         ),
     )

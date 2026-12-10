@@ -51,7 +51,7 @@ def tuned_transport_kwargs():
 
 def transport_kernel_tuning(numerics):
     """``numerics``' ``TransportKernelTuning``, or None for a duck-typed stand-in."""
-    execution = getattr(numerics, "resolved_execution", None)
+    execution = getattr(numerics, "execution", None)
     return None if execution is None else execution.transport
 
 
@@ -79,13 +79,13 @@ def per_electron_config(tuning):
 
 def stream_block_electrons(numerics) -> int | None:
     """``numerics``' ``KernelTuning.stream_block_electrons`` (#865), or None."""
-    execution = getattr(numerics, "resolved_execution", None)
+    execution = getattr(numerics, "execution", None)
     return None if execution is None else execution.stream_block_electrons
 
 
 def stream_memory_mib(numerics) -> int | None:
     """``numerics``' ``KernelTuning.stream_memory_mib`` (#868), or None."""
-    execution = getattr(numerics, "resolved_execution", None)
+    execution = getattr(numerics, "execution", None)
     return None if execution is None else execution.stream_memory_mib
 
 
@@ -95,7 +95,7 @@ def stream_spill_policy(numerics):
     ``None`` when neither ``KernelTuning.stream_spill_dir`` nor
     ``stream_spill_mib`` is set, so the grid pass keeps its default policy.
     """
-    execution = getattr(numerics, "resolved_execution", None)
+    execution = getattr(numerics, "execution", None)
     if execution is None or (
         execution.stream_spill_dir is None and execution.stream_spill_mib is None
     ):
@@ -128,7 +128,7 @@ def transport_tuning(numerics, *, streaming=False):
     ):
         raise ValueError(STREAMING_ENTRY_ERROR)
     tuning = transport_kernel_tuning(numerics)
-    launch = _spectrum_launch(getattr(numerics, "resolved_execution", None))
+    launch = _spectrum_launch(getattr(numerics, "execution", None))
     precision = None if tuning is None else tuning.precision
     batching = None if tuning is None else replace(tuning, precision=None)
     transport = (

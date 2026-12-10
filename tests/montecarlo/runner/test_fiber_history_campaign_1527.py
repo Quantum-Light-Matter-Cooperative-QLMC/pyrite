@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from pyrite.config import FiberAverage
+from pyrite.config import FiberAverage, RadiationNumerics
 from pyrite.montecarlo.runner import fiber_emission
 from pyrite.montecarlo.spectrum.cxr._fiber_history import (
     FIBER_ROLL_STREAM,
@@ -87,8 +87,12 @@ def test_history_configuration_lowers_to_fixed_campaign():
     def lower(mode, grid):
         numerics = Numerics(
             sampling=FixedSampling(cxr_histories=2, brem_histories=2),
-            cxr_reflections=CxrReflections(fiber=FiberAverage(cutoff_invang=4, roll_sampling=mode)),
-            energy_bins=None if grid is None else EnergyBins(cxr=grid),
+            radiation=RadiationNumerics(
+                cxr_reflections=CxrReflections(
+                    fiber=FiberAverage(cutoff_invang=4, roll_sampling=mode)
+                ),
+                energy_bins=None if grid is None else EnergyBins(cxr=grid),
+            ),
         )
         return lower_simulation(resolve_simulation(scene, physics=physics, numerics=numerics))
 

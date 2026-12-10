@@ -80,7 +80,7 @@ from pathlib import Path
 
 import numpy as np
 
-from pyrite.config import CxrReflections, FixedSampling
+from pyrite.config import CxrReflections, FixedSampling, RadiationNumerics, TransportNumerics
 
 SPECTRA = ("spec", "spec_characteristic", "brem_wide")
 GRID = os.environ.get("STREAM_GRID", "final")
@@ -107,9 +107,11 @@ def _case(
     cxr = np.linspace(1000.0, 20000.0, 400) if GRID == "final" else None
     numerics = pr.Numerics(
         sampling=FixedSampling(cxr_histories=ne, brem_histories=ne),
-        energy_model="midpoint",
-        cxr_reflections=CxrReflections(n_families=4 if fixed_reflections else None),
-        energy_bins=EnergyBins(cxr=cxr, brem=np.arange(1000.0, e0_kev * 1e3, 1000.0)),
+        transport=TransportNumerics(energy_model="midpoint"),
+        radiation=RadiationNumerics(
+            cxr_reflections=CxrReflections(n_families=4 if fixed_reflections else None),
+            energy_bins=EnergyBins(cxr=cxr, brem=np.arange(1000.0, e0_kev * 1e3, 1000.0)),
+        ),
     )
     physics = pr.Physics(
         bremsstrahlung_model="bremslib",

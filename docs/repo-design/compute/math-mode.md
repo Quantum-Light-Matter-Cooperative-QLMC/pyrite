@@ -23,7 +23,7 @@ The mode resolves once per run, at one point: case lowering
 `dataset_identity` plus the legacy-sweep adapter for configured campaigns. Both
 call `pyrite._math_mode.resolve_math_mode`:
 
-1. an explicit value: `KernelTuning(math=...)` (`ExecutionConfig.math`) in
+1. an explicit value: `KernelTuning(math=...)` (`Numerics.execution.math`) in
    Python, or a `math` key in a catalog profile or `[numerics.NAME]` preset
    (`pyrite profile numerics set PROFILE --math fast`,
    `pyrite numerics create|set NAME --math fast`);

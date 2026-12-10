@@ -151,7 +151,11 @@ def test_invalid_execution_refuses_before_material_preparation(
 
     monkeypatch.setattr(api, "_source_case", forbidden)
     with pytest.raises(error, match="executor"):
-        api.simulate(scene, numerics=replace(controls, transport_core=core), executor=executor)
+        api.simulate(
+            scene,
+            numerics=replace(controls, execution=replace(controls.execution, transport_core=core)),
+            executor=executor,
+        )
 
 
 @pytest.mark.parametrize("returned", [[], [None], [{}, {}]])

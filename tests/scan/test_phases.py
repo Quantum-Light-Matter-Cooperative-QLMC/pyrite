@@ -63,8 +63,8 @@ def test_spectral_chunks_rescore_without_transport(transported, monkeypatch):
 
     monkeypatch.setattr(runner, "_transport_case", forbidden)
     tuning = cfg.KernelTuning(cxr_chunk=3, brem_chunk=5)
-    result = score_spectra(transported, numerics=transported.numerics.with_kernel_tuning(tuning))
-    assert result.provenance["numerics"].kernel_tuning == tuning
+    result = score_spectra(transported, numerics=replace(transported.numerics, execution=tuning))
+    assert result.provenance["numerics"].execution == tuning
     assert (
         result.provenance["identity_digest"]
         == score_spectra(transported).provenance["identity_digest"]
@@ -76,8 +76,8 @@ def test_spectral_chunks_rescore_without_transport(transported, monkeypatch):
 
 def test_transport_settings_are_fixed_by_the_transport(transported):
     changed = cfg.KernelTuning(transport=cfg.TransportKernelTuning(electron_batch=64))
-    with pytest.raises(ValueError, match=r"kernel_tuning\.transport"):
-        score_spectra(transported, numerics=transported.numerics.with_kernel_tuning(changed))
+    with pytest.raises(ValueError, match=r"execution\.transport"):
+        score_spectra(transported, numerics=replace(transported.numerics, execution=changed))
     with pytest.raises(TypeError, match="Trajectories"):
         score_spectra(object())
 

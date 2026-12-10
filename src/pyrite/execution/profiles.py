@@ -1,4 +1,4 @@
-"""Named scheduler configurations, separate from Numerics.ExecutionConfig.
+"""Named scheduler configurations, separate from the Numerics execution section (KernelTuning).
 
 The latter controls *local numerical kernels*. An ExecutionProfile controls
 *where and how cases are scheduled*, never the case's physics identity.

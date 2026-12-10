@@ -73,7 +73,7 @@ def save_trajectories(
         else None
     )
     numerics = trajectories.numerics
-    core = "auto" if numerics is None else numerics.transport_core
+    core = "auto" if numerics is None else numerics.execution.transport_core
     settings: dict[str, Any] = {
         "transport_core": case_transport_core(case, core),
         "segments_on_device": not isinstance(segments["L_ang"], np.ndarray),

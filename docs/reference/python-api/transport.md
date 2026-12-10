@@ -110,7 +110,7 @@ former direct function's analytic-stopping/continuous-inelastic defaults.
 
 ```python
 from pyrite.beams import Beam, PointBunch, PointSpot
-from pyrite.config import FixedSampling, Numerics, Physics
+from pyrite.config import FixedSampling, KernelTuning, Numerics, Physics
 from pyrite.geometry import Slab
 from pyrite.transport import simulate_trajectories
 
@@ -120,7 +120,11 @@ trajectories = simulate_trajectories(
     physics=Physics(
         inelastic_model="continuous", radiative_model="uncoupled", bremsstrahlung_model="eedl"
     ),
-    numerics=Numerics(sampling=FixedSampling(100, 100), seed=4, transport_core="per-electron"),
+    numerics=Numerics(
+        sampling=FixedSampling(100, 100),
+        seed=4,
+        execution=KernelTuning(transport_core="per-electron"),
+    ),
 )
 segments = trajectories.segments
 ```
@@ -183,7 +187,7 @@ PyRITE to force the reference schedule; `continuation` forces continuation
 and rejects unsupported modes. `pyrite remote` forwards this override.
 
 Advanced callers configure scheduling with
-`Numerics(execution=ExecutionConfig(transport=TransportKernelTuning(...)))`.
+`Numerics(execution=KernelTuning(transport=TransportKernelTuning(...)))`.
 Internal `PerElectronTransportConfig` values keep the existing
 `schedule=None` rule (continuation exactly when a continuation config is
 provided). Scheduling does not change scientific case/checkpoint identity.

@@ -201,7 +201,7 @@ def test_simulation_scene_resolves_real_profile_objects(tmp_path, monkeypatch):
     assert isinstance(numerics, Numerics)
     assert numerics.sampling == FixedSampling(7, 3)
     assert physics.straggling is True
-    assert numerics.energy_model == "midpoint"
+    assert numerics.transport.energy_model == "midpoint"
     assert physics.emission == ("incoherent",)
     assert configured.detector_id == "physical"
     assert configured.observation.sampling.angular_shape == (1, 1)
@@ -233,7 +233,7 @@ measured_edges_eV = [0.0, 100.0, 200.0]
     assert acquisition.measured_edges_eV == (0.0, 100.0, 200.0)
     assert isinstance(observation.response, IdealPhotonCounter)
     assert configured.scene.detector.response is None
-    assert configured.numerics.energy_bins.cxr is not None
+    assert configured.numerics.radiation.energy_bins.cxr is not None
 
 
 def test_simulation_scene_rejects_non_singleton_profile_grid(tmp_path, monkeypatch):
@@ -610,8 +610,8 @@ def test_single_scene_and_checkpoint_lowering_share_seed_counts_and_explicit_gri
     settings = replace(
         config.default_settings(),
         straggling=physics.straggling,
-        energy_model=numerics.energy_model,
-        max_dE_frac=numerics.max_dE_frac,
+        energy_model=numerics.transport.energy_model,
+        max_dE_frac=numerics.transport.max_dE_frac,
     )
     checkpoint = api.build_configured_cases(
         config.material_sweep("hopg", catalog_profile="single", detector_id="physical"), settings

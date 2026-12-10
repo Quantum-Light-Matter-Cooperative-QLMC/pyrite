@@ -5,6 +5,8 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from pyrite.config import RadiationNumerics
+
 
 def test_temporal_intensity_has_common_time_axis_and_allows_signed_bins():
     from pyrite.results import TemporalIntensity
@@ -37,10 +39,11 @@ def test_microtrain_is_public_and_accepted_by_beam():
 def test_temporal_opt_in_validates_bool_and_keeps_default_off():
     from pyrite.config import Numerics
 
-    assert Numerics().temporal_profile is False
-    assert Numerics(temporal_profile=True).temporal_profile is True
+    assert Numerics().radiation.temporal_profile is False
+    numerics = Numerics(radiation=RadiationNumerics(temporal_profile=True))
+    assert numerics.radiation.temporal_profile is True
     with pytest.raises(TypeError, match="temporal_profile"):
-        Numerics(temporal_profile=1)
+        Numerics(radiation=RadiationNumerics(temporal_profile=1))
 
 
 def test_result_accepts_opt_in_profile_without_changing_spectral_contract():

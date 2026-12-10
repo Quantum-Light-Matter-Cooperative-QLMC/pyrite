@@ -8,6 +8,7 @@ import pytest
 import pyrite as pr
 from pyrite import api
 from pyrite.campaign.profiles import case_content_key
+from pyrite.config import RadiationNumerics
 
 
 def scene(**kwargs):
@@ -66,7 +67,9 @@ def test_physics_refuses_line_only_settings(setting, match):
 def test_numerics_refuse_line_only_settings():
     off = pr.Physics(cxr_source="none")
     with pytest.raises(ValueError, match="temporal_profile"):
-        api.build_case(scene(physics=off), pr.Numerics(temporal_profile=True))
+        api.build_case(
+            scene(physics=off), pr.Numerics(radiation=RadiationNumerics(temporal_profile=True))
+        )
     adaptive = pr.Numerics(sampling=pr.config.AdaptiveSampling(target_rse=0.05, max_histories=200))
     with pytest.raises(ValueError, match="brem and characteristic adaptive-precision"):
         api.build_case(scene(physics=off), adaptive)
@@ -80,7 +83,7 @@ def test_off_line_grid_is_the_continuum_grid_unless_explicit():
     line = np.linspace(1.0e3, 6.0e3, 50)
     explicit = api.build_case(
         scene(physics=pr.Physics(cxr_source="none")),
-        pr.Numerics(energy_bins=pr.detectors.EnergyBins(cxr=line)),
+        pr.Numerics(radiation=RadiationNumerics(energy_bins=pr.detectors.EnergyBins(cxr=line))),
     )
     assert np.array_equal(np.asarray(explicit["E_grid"], dtype=float), line)
     assert np.array_equal(np.asarray(explicit["E_grid_line"], dtype=float), line)

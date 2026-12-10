@@ -11,6 +11,7 @@ import pytest
 
 from pyrite._backend import xp
 from pyrite.campaign.sweep import BeamSpec, Sweep, build_cases
+from pyrite.config import RadiationNumerics
 from pyrite.detectors import EnergyBins
 from pyrite.materials.crystal import dominant_reflections
 from pyrite.montecarlo import runner
@@ -288,10 +289,12 @@ def test_simulate_reports_the_selection_in_provenance():
         return pr.Numerics(
             sampling=pr.config.FixedSampling(cxr_histories=6, brem_histories=3),
             seed=7,
-            energy_bins=EnergyBins(
-                cxr=np.arange(500.0, 8000.0, 25.0), brem=np.arange(1000.0, 30001.0, 1000.0)
+            radiation=RadiationNumerics(
+                energy_bins=EnergyBins(
+                    cxr=np.arange(500.0, 8000.0, 25.0), brem=np.arange(1000.0, 30001.0, 1000.0)
+                ),
+                cxr_reflections=pr.config.CxrReflections(**reflections),
             ),
-            cxr_reflections=pr.config.CxrReflections(**reflections),
         )
 
     result = pr.simulate(scene, numerics=numerics(line_yield_tolerance=0.3))

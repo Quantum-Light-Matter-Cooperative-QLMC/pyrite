@@ -2,7 +2,7 @@
 
 PyRITE can schedule independent simulation cases locally, as native SLURM job
 arrays, or through Dask. **Execution profiles** select *where* cases run;
-`Numerics` and `ExecutionConfig` select numerical methods and local kernel
+`Numerics` and its `KernelTuning` execution section select numerical methods and local kernel
 settings. Changing the executor does not change the physics case identity or
 random seeds.
 

@@ -69,7 +69,7 @@ def test_default_and_config_default_agree():
 def test_suite_runs_reproducible():
     """conftest pins PYRITE_MATH so identity pins and baselines stay bitwise."""
     assert resolve_math_mode().mode in MATH_MODES
-    assert pr.ExecutionConfig().math is None
+    assert pr.KernelTuning().math is None
 
 
 # ---- active scope ----------------------------------------------------------------
@@ -160,14 +160,14 @@ def test_rawkernel_options_per_mode(hip):
 
 # ---- configuration surfaces -------------------------------------------------------
 def test_execution_config_field_and_pickle():
-    assert pr.ExecutionConfig(math="fast").math == "fast"
+    assert pr.KernelTuning(math="fast").math == "fast"
     with pytest.raises(ValueError, match="math must be one of"):
-        pr.ExecutionConfig(math="exact")
-    state = dict(pr.ExecutionConfig().__dict__)
+        pr.KernelTuning(math="exact")
+    state = dict(pr.KernelTuning().__dict__)
     del state["math"]
-    restored = object.__new__(pr.ExecutionConfig)
+    restored = object.__new__(pr.KernelTuning)
     restored.__setstate__(state)
-    assert restored == pr.ExecutionConfig()
+    assert restored == pr.KernelTuning()
 
 
 def test_profile_and_preset_key(store):
@@ -204,7 +204,7 @@ def _bytes(case):
 
 
 def _case(math=None):
-    numerics = pr.Numerics(execution=pr.ExecutionConfig(math=math))
+    numerics = pr.Numerics(execution=pr.KernelTuning(math=math))
     return build_case(replace(_scene(), numerics=numerics))
 
 
