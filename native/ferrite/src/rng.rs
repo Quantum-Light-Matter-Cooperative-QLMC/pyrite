@@ -2,6 +2,7 @@
 //! 061da137324ce077e2d108e1075ac501777c3e58.
 
 use ferrite_rng::{counter, lineage};
+use ferrite_special::cephes;
 use numpy::{
     IntoPyArray, PyArray1, PyArray2, PyArrayDyn, PyReadonlyArrayDyn,
     ndarray::{Array2, ArrayD, Zip},
@@ -83,6 +84,37 @@ pub(crate) fn keyed_uniforms<'py>(
         values.extend((0..n_draws as u64).map(|draw| counter::stream_uniform(key, draw)));
     }
     let array = Array2::from_shape_vec(shape, values)
+        .map_err(|err| PyValueError::new_err(err.to_string()))?;
+    Ok(array.into_pyarray(py))
+}
+
+/// Standard normals `ndtri(u(e, c))` for electrons `start..start + n_electrons`
+/// (`kinematics.counter_normals`).
+///
+/// The uniforms are bit-exact; `ndtri` is the Cephes port held to a ULP budget
+/// against SciPy. No input arrays are borrowed, so the fill runs detached.
+#[pyfunction]
+pub(crate) fn counter_normals<'py>(
+    py: Python<'py>,
+    root: u64,
+    n_electrons: usize,
+    n_draws: usize,
+    start: u64,
+) -> PyResult<Bound<'py, PyArray2<f64>>> {
+    let max_elements = isize::MAX as usize / size_of::<f64>();
+    if n_draws.max(1) > max_elements / n_electrons.max(1) {
+        return Err(PyValueError::new_err("requested RNG array is too large"));
+    }
+    let mut values = reserved_vec(n_electrons * n_draws)?;
+    py.detach(|| {
+        for offset in 0..n_electrons as u64 {
+            let key = counter::stream_key(root, start.wrapping_add(offset));
+            values.extend(
+                (0..n_draws as u64).map(|draw| cephes::ndtri(counter::open_uniform(key, draw))),
+            );
+        }
+    });
+    let array = Array2::from_shape_vec((n_electrons, n_draws), values)
         .map_err(|err| PyValueError::new_err(err.to_string()))?;
     Ok(array.into_pyarray(py))
 }

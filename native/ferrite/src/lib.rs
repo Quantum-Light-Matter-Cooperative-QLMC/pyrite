@@ -175,6 +175,7 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_function(wrap_pyfunction!(rng::stream_keys, module)?)?;
     module.add_function(wrap_pyfunction!(rng::daughter_keys, module)?)?;
     module.add_function(wrap_pyfunction!(rng::keyed_uniforms, module)?)?;
+    module.add_function(wrap_pyfunction!(rng::counter_normals, module)?)?;
     module.add_function(wrap_pyfunction!(elsepa::elsepa_rate_batch, module)?)?;
     module.add_function(wrap_pyfunction!(elsepa::elsepa_cosine_batch, module)?)?;
     module.add_function(wrap_pyfunction!(prism_exit::first_prism_exit, module)?)?;
