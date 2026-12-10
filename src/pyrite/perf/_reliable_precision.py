@@ -226,6 +226,7 @@ def freeze_reliable_precision(
     timing_boundary,
     high_quantile=0.9,
     summary_alpha=0.05,
+    confirmation=None,
 ):
     """Seal one arm's scientific, timing and repeated-look contract."""
     pins = (
@@ -280,9 +281,22 @@ def freeze_reliable_precision(
                 high_quantile=high_quantile,
                 summary_alpha=summary_alpha,
                 timing_boundary=timing,
+                **_confirmation_contract_fields(confirmation, observables),
             )
         )
     )
+
+
+def _confirmation_contract_fields(criteria, observables):
+    """Bind qualification criteria while preserving the digest of earlier contracts."""
+    if criteria is None:
+        return {}
+    fields = {"alpha_per_bound", "attainment_floor", "conditional_coverage_floor"}
+    if set(criteria) != fields or not all(0 < value < 1 for value in criteria.values()):
+        raise ValueError("confirmation requires an alpha and both probability floors")
+    if any(row.get("reference") is None for row in observables.values()):
+        raise ValueError("confirmation requires independent references for all observables")
+    return {"confirmation": criteria}
 
 
 def _validate_looks(observables, looks):
@@ -581,17 +595,59 @@ def analyze_reliable_precision(contract, attempts, *, one_time_costs_s=None):
         alpha=contract["summary_alpha"],
         one_time_costs_s=one_time_costs_s,
     )
-    return {
+    reference_coverage = _coverage_summary(
+        observed,
+        target=contract["simultaneous_coverage"],
+        confidence=completion["confidence_level"],
+        missing=completion["outcome_counts"]["missing"],
+    )
+    report = {
         "contract_sha256": contract["sha256"],
         "procedure_qualification": "unresolved",
-        "reference_coverage": _coverage_summary(
-            observed,
-            target=contract["simultaneous_coverage"],
-            confidence=completion["confidence_level"],
-            missing=completion["outcome_counts"]["missing"],
-        ),
+        "reference_coverage": reference_coverage,
         "completion": completion,
     }
+    if "confirmation" in contract:
+        report["confirmation_gates"] = _confirmation_gates(
+            contract["confirmation"], reference_coverage["counts"]
+        )
+    return report
+
+
+def _confirmation_gates(criteria, counts):
+    """Apply exact one-sided bounds after the full frozen inventory is observed."""
+    from scipy.stats import binomtest
+
+    alpha = criteria["alpha_per_bound"]
+    definite = counts["covered"]
+    usable = definite + counts["missed"] + counts["unresolved"]
+    attempted = usable + counts["no_usable_output"]
+
+    def bound(successes, total, floor):
+        lower = None
+        if total and not counts["missing"]:
+            result = binomtest(successes, total, alternative="greater")
+            lower = float(result.proportion_ci(confidence_level=1 - alpha).low)
+        return dict(
+            successes=successes,
+            campaigns=total,
+            floor=floor,
+            lower_bound=lower,
+            passed=None if lower is None else lower >= floor,
+        )
+
+    attainment = bound(usable, attempted, criteria["attainment_floor"])
+    coverage = bound(definite, usable, criteria["conditional_coverage_floor"])
+    return dict(
+        alpha_per_bound=alpha,
+        attainment=attainment,
+        conditional_reference_coverage=coverage,
+        comparison_eligible=(
+            None
+            if counts["missing"]
+            else attainment["passed"] is True and coverage["passed"] is True
+        ),
+    )
 
 
 def _coverage_summary(attempts, *, target, confidence, missing):

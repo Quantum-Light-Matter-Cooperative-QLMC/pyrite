@@ -91,7 +91,7 @@ def _complete_scores(population, scores):
     return merge_population(population, [shard])
 
 
-def _contract(*, campaigns=("r1",), target=_TARGET):
+def _contract(*, campaigns=("r1",), target=_TARGET, **options):
     return freeze_reliable_precision(
         request=_REQUEST,
         observables={"yield": target},
@@ -100,6 +100,7 @@ def _contract(*, campaigns=("r1",), target=_TARGET):
         budget_s=8.0,
         coverage=0.95,
         timing_boundary=_BOUNDARY,
+        **options,
     )
 
 
@@ -292,6 +293,35 @@ def test_no_usable_outputs_bound_joint_attainment_only():
     coverage = analyze_reliable_precision(contract, [attempt])["reference_coverage"]
     assert coverage["coverage_given_usable_output"] is None
     assert coverage["covered_usable_output"]["observed_fraction_bounds"] == [0, 0]
+
+
+def test_confirmation_bounds_use_all_attempts_and_only_definite_reference_coverage():
+    target = {**_TARGET, "reference": {**_TARGET["reference"], "interval": [0.98, 1.02]}}
+    criteria = dict(alpha_per_bound=0.2, attainment_floor=0.2, conditional_coverage_floor=0.15)
+    contract = _contract(
+        campaigns=("covered", "overlap", "refused"), target=target, confirmation=criteria
+    )
+    covered, overlap, refused = [_attempt(contract, name) for name in contract["campaigns"]]
+    overlap["looks"][1]["statistics"]["yield"]["interval_center"] = 0.95
+    refused.update(looks=[], status="refusal", reason="missing table")
+
+    report = analyze_reliable_precision(contract, [covered, overlap, refused])
+    checks = report["confirmation_gates"]
+    assert checks["attainment"]["lower_bound"] == pytest.approx(0.2871407)
+    assert checks["conditional_reference_coverage"]["lower_bound"] == pytest.approx(1 - 0.8**0.5)
+    assert checks["attainment"]["passed"] is True
+    assert checks["conditional_reference_coverage"]["passed"] is False
+    assert checks["comparison_eligible"] is False
+
+    report = analyze_reliable_precision(contract, [covered, overlap])
+    checks = report["confirmation_gates"]
+    assert checks["attainment"]["lower_bound"] is None
+    assert checks["conditional_reference_coverage"]["lower_bound"] is None
+    assert checks["comparison_eligible"] is None
+
+    overlap["looks"][1]["statistics"]["yield"]["interval_center"] = 1.0
+    report = analyze_reliable_precision(contract, [covered, overlap, refused])
+    assert report["confirmation_gates"]["comparison_eligible"] is True
 
 
 @pytest.mark.parametrize(
