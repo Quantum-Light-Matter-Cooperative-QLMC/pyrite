@@ -793,6 +793,55 @@ def test_cgroup_limits_are_reread_after_topology_is_cached(monkeypatch, tmp_path
     assert host_memory._cgroup_limit_bytes() == 30 * _GIB
 
 
+def test_cgroup_stat_reads_the_exact_inactive_file_key(monkeypatch, tmp_path):
+    """``active_file`` precedes ``inactive_file``; only the latter is reclaimable."""
+    from pyrite.montecarlo.transport import host_memory
+
+    _fake_cgroup(monkeypatch, tmp_path, 120 * _GIB)
+    job = tmp_path / "cgroup" / "job"
+    (job / "memory.current").write_text(f"{119 * _GIB}\n")
+    (job / "memory.stat").write_text(f"active_file {50 * _GIB}\ninactive_file {9 * _GIB}\n")
+    assert host_memory._cgroup_headroom_bytes() == 10 * _GIB
+    (job / "memory.stat").write_text(f"inactive_file {19 * _GIB}\n")
+    assert host_memory._cgroup_headroom_bytes() == 20 * _GIB
+
+
+def test_meminfo_and_statm_are_reread_from_cached_descriptors(monkeypatch, tmp_path):
+    """Values change between samples; the parsed fields are exactly MemAvailable and RSS."""
+    import os
+
+    from pyrite.montecarlo.transport import host_memory
+
+    meminfo = tmp_path / "meminfo"
+    statm = tmp_path / "statm"
+    monkeypatch.setattr(host_memory, "_PROC_MEMINFO", str(meminfo))
+    monkeypatch.setattr(host_memory, "_PROC_SELF_STATM", str(statm))
+    meminfo.write_text("MemTotal: 900 kB\nMemFree: 7 kB\nMemAvailable:   512 kB\n")
+    statm.write_text("100 30 5 1 0 20 0\n")
+    assert host_memory._mem_available_bytes() == 512 * 1024
+    assert host_memory._process_rss_bytes() == 30 * os.sysconf("SC_PAGE_SIZE")
+    meminfo.write_text("MemTotal: 900 kB\nMemAvailable: 64 kB\n")
+    statm.write_text("100 31 5 1 0 20 0\n")
+    assert host_memory._mem_available_bytes() == 64 * 1024
+    assert host_memory._process_rss_bytes() == 31 * os.sysconf("SC_PAGE_SIZE")
+
+
+def test_meminfo_without_mem_available_falls_back_to_psutil(monkeypatch, tmp_path):
+    from types import SimpleNamespace
+
+    from pyrite.montecarlo.transport import host_memory
+
+    meminfo = tmp_path / "meminfo"
+    meminfo.write_text("MemTotal: 900 kB\n")
+    monkeypatch.setattr(host_memory, "_PROC_MEMINFO", str(meminfo))
+    monkeypatch.setattr(
+        host_memory.psutil, "virtual_memory", lambda: SimpleNamespace(available=12345)
+    )
+    assert host_memory._mem_available_bytes() == 12345
+    monkeypatch.setattr(host_memory, "_PROC_MEMINFO", str(tmp_path / "absent"))
+    assert host_memory._mem_available_bytes() == 12345
+
+
 def test_mem_worker_cap_unlimited_cgroup_keeps_host_figures(monkeypatch, tmp_path):
     runner = _fake_cgroup(monkeypatch, tmp_path, "max")
     expected = min(480 * _GIB // 1_000_000, int(500 * _GIB // 1_000_000 * 0.9)) // 6_144

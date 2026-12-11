@@ -444,9 +444,7 @@ def _host(monkeypatch, *, available, cgroup=None):
     from pyrite.montecarlo.transport import host_memory
 
     monkeypatch.delenv("PYRITE_MC_HOST_LIMIT_BYTES", raising=False)
-    monkeypatch.setattr(
-        host_memory.psutil, "virtual_memory", lambda: type("VM", (), {"available": available})()
-    )
+    monkeypatch.setattr(host_memory, "_mem_available_bytes", lambda: available)
     monkeypatch.setattr(host_memory, "_cgroup_headroom_bytes", lambda: cgroup)
 
 
@@ -483,7 +481,7 @@ def test_unreadable_memory_falls_back_to_the_floor(monkeypatch, failure):
     def broken(*args, **kwargs):
         raise failure
 
-    monkeypatch.setattr(host_memory.psutil, "virtual_memory", broken)
+    monkeypatch.setattr(host_memory, "_mem_available_bytes", broken)
     assert line_grid_spill.default_spill_threshold_bytes() == 2 * GIB
 
 
@@ -500,9 +498,7 @@ def test_missing_cgroup_files_leave_meminfo_alone(monkeypatch, tmp_path):
     monkeypatch.undo()  # keep the cgroup reader real, over a root that is absent
     monkeypatch.delenv("PYRITE_MC_HOST_LIMIT_BYTES", raising=False)
     monkeypatch.setattr(host_memory, "Path", lambda *parts: tmp_path / "absent")
-    monkeypatch.setattr(
-        host_memory.psutil, "virtual_memory", lambda: type("VM", (), {"available": 40 * GIB})()
-    )
+    monkeypatch.setattr(host_memory, "_mem_available_bytes", lambda: 40 * GIB)
     assert host_memory._cgroup_headroom_bytes() is None
     assert line_grid_spill.default_spill_threshold_bytes() == int(0.25 * 38 * GIB)
 

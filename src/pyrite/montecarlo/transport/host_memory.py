@@ -8,9 +8,11 @@ allocation size. Grow physical host output from emitted rows instead of reservin
 
 from __future__ import annotations
 
+import os
 from contextlib import contextmanager
 from functools import lru_cache
 from pathlib import Path
+from threading import Lock
 from typing import Any
 
 import numpy as np
@@ -47,6 +49,74 @@ class HostMemoryResourceError(BackendResourceError):
 #: cgroup v2 mount and this process's membership file; test seams.
 _CGROUP_ROOT = "/sys/fs/cgroup"
 _PROC_SELF_CGROUP = "/proc/self/cgroup"
+_PROC_MEMINFO = "/proc/meminfo"
+_PROC_SELF_STATM = "/proc/self/statm"
+
+# Threaded admission samples headroom on every array claim, under the ledger
+# lock (#1602). Opening a file and decoding it through ``pathlib``/``psutil``
+# cost 70-150 us of GIL-held Python per sample; reusing one descriptor per
+# file and re-reading it from offset 0 still returns fresh kernel values.
+_FDS: dict[str, int] = {}
+_FDS_LOCK = Lock()
+
+
+def _forget_descriptors() -> None:
+    # A forked child must neither share nor close the parent's descriptors.
+    global _FDS_LOCK
+    _FDS.clear()
+    _FDS_LOCK = Lock()
+
+
+os.register_at_fork(after_in_child=_forget_descriptors)
+
+
+def _read_bytes(path: str) -> bytes:
+    """Fresh contents of a small procfs/cgroupfs file through a cached descriptor.
+
+    procfs and kernfs regenerate a file at offset 0, so ``pread`` sees current
+    values. Raise ``OSError`` like ``open`` when the file cannot be read.
+    """
+    fd = _FDS.get(path)
+    if fd is None:
+        opened = os.open(path, os.O_RDONLY | os.O_CLOEXEC)
+        with _FDS_LOCK:
+            fd = _FDS.setdefault(path, opened)
+        if fd != opened:
+            os.close(opened)
+    chunks = []
+    offset = 0
+    while chunk := os.pread(fd, 65536, offset):
+        chunks.append(chunk)
+        offset += len(chunk)
+    return b"".join(chunks)
+
+
+def _keyed_int(text: bytes, key: bytes) -> int | None:
+    """The first integer after ``key`` at the start of a line, or ``None``."""
+    at = (b"\n" + text).find(b"\n" + key)
+    if at < 0:
+        return None
+    return int(text[at + len(key) :].split(None, 1)[0])
+
+
+def _mem_available_bytes() -> int:
+    """``MemAvailable``; psutil off Linux or on an unexpected ``/proc``."""
+    try:
+        kib = _keyed_int(_read_bytes(_PROC_MEMINFO), b"MemAvailable:")
+    except (OSError, ValueError):
+        kib = None
+    if kib is None:
+        return int(psutil.virtual_memory().available)
+    return kib * 1024
+
+
+def _process_rss_bytes() -> int:
+    """Resident set size from ``statm``; psutil off Linux."""
+    try:
+        pages = int(_read_bytes(_PROC_SELF_STATM).split(None, 2)[1])
+    except (OSError, ValueError, IndexError):
+        return int(psutil.Process().memory_info().rss)
+    return pages * os.sysconf("SC_PAGE_SIZE")
 
 
 @lru_cache(maxsize=8)
@@ -83,15 +153,14 @@ def _cgroup_limits() -> list[tuple[int, Path]]:
     if not root.exists():
         return []
     try:
-        membership = Path(_PROC_SELF_CGROUP).read_text()
-    except OSError:
+        membership = _read_bytes(_PROC_SELF_CGROUP).decode()
+    except (OSError, UnicodeDecodeError):
         membership = ""
     limits = []
     for folder, max_file in _cgroup_candidate_dirs(str(root), membership):
         try:
-            with open(max_file) as handle:
-                raw = handle.read().strip()
-            if raw != "max":
+            raw = _read_bytes(max_file).strip()
+            if raw != b"max":
                 limits.append((int(raw), folder))
         except (OSError, ValueError):
             continue
@@ -107,13 +176,10 @@ def _cgroup_limit_bytes() -> int | None:
 def _reclaimable_file_bytes(folder: Path) -> int:
     """``inactive_file`` from ``memory.stat``: page cache the kernel reclaims first."""
     try:
-        for line in (folder / "memory.stat").read_text().splitlines():
-            key, _, value = line.partition(" ")
-            if key == "inactive_file":
-                return int(value)
+        value = _keyed_int(_read_bytes(f"{folder}/memory.stat"), b"inactive_file ")
     except (OSError, ValueError):
-        pass
-    return 0
+        return 0
+    return 0 if value is None else value
 
 
 def _cgroup_headroom_bytes() -> int | None:
@@ -126,7 +192,7 @@ def _cgroup_headroom_bytes() -> int | None:
     remaining = []
     for maximum, folder in _cgroup_limits():
         try:
-            used = int((folder / "memory.current").read_text().strip())
+            used = int(_read_bytes(f"{folder}/memory.current").strip())
         except (OSError, ValueError):
             continue
         used = max(0, used - _reclaimable_file_bytes(folder))
@@ -141,7 +207,7 @@ def host_headroom_bytes() -> int:
     reproducible small-budget checks; a :class:`pyrite.execution.HostResources`
     run scopes another (#1956). Each can only *reduce* system headroom.
     """
-    available = int(psutil.virtual_memory().available)
+    available = _mem_available_bytes()
     cgroup = _cgroup_headroom_bytes()
     if cgroup is not None:
         available = min(available, cgroup)
@@ -153,10 +219,10 @@ def host_headroom_bytes() -> int:
                 raise ValueError
         except ValueError as error:
             raise HostMemoryResourceError("invalid PYRITE_MC_HOST_LIMIT_BYTES", 1, 0) from error
-        available = min(available, max(0, limit - int(psutil.Process().memory_info().rss)))
+        available = min(available, max(0, limit - _process_rss_bytes()))
     scoped = scoped_limit_bytes()
     if scoped is not None:
-        available = min(available, max(0, scoped - int(psutil.Process().memory_info().rss)))
+        available = min(available, max(0, scoped - _process_rss_bytes()))
     # A reserve leaves room for Python/CUDA housekeeping and unrelated workers.
     reserve = min(2 * (1 << 30), available // 10)
     return max(0, available - reserve)
