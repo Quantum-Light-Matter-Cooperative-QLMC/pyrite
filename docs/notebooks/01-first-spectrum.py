@@ -74,8 +74,9 @@ def _(mo):
     Parametric X-ray Radiation (PXR) and Coherent Bremsstrahlung (CBS) are both generated through
     interactions which are fundamentally mediated by these reciprocal lattice vectors, as the lattice
     vectors define the momentum exchange which can occur between electrons and atoms in the lattice.
-    For a given reciprocal lattice vector $\mathbf{g}_{hkl}$ and an incident electron with velocity $\mathbf{v}$,
-    at an emission (or "observation") angle $\hat{n}$, both PXR and CBS produce photons with energy
+    For a given reciprocal lattice vector $\mathbf{g}_{hkl}$ and an incident electron with velocity
+    $\mathbf{v}$, at an emission (or "observation") angle $\hat{n}$, under classical approximations
+    both PXR and CBS produce photons with energy
 
     $$
     E_p = \hbar \frac{\mathbf{v} \cdot \mathbf{g}_{hkl}}{1 - (\mathbf{v} \cdot \hat{n})/c}
@@ -112,7 +113,7 @@ def _(mo):
     $8\,\mathrm{\AA}^{-1}$ to bound the runtime. Quantitative results
     require checking convergence with the cutoff and the number of histories.
 
-    This example uses 30 keV electrons incident upon a 400 nm HOPG slab.
+    This example uses 100 keV electrons incident upon a 300 nm HOPG slab.
     It's important to note that the sampled electron histories do _not_ represent
     a physical number of electrons in a bunch -- rather, they are simply the number
     of Monte Carlo trials that are simulated to produce these plots. The more histories,
@@ -141,31 +142,31 @@ def _(mo):
 
     # First, we define our electron beam:
     beam = Beam(
-        kinetic_energy=30 * ureg.keV,  # 30 keV beam energy
+        kinetic_energy=30 * ureg.keV,
         transverse=PointSpot(),  # point-like bunch (nonrealistic, of course),
         longitudinal=PointBunch(),
         repetition_rate=5.0 * ureg.kHz,
         bunch_charge=1.0 * ureg.pC,
     )
 
-    # Next, our crystalline target: a 400 nm thick slab of Highly Oriented Pyrolytic Graphite
+    # Next, our crystalline target: a 300 nm thick slab of Highly Oriented Pyrolytic Graphite
     target = Slab(
         "hopg",
-        thickness=400 * ureg.nm,
-        tilt=45 * ureg.degree,
+        thickness=300 * ureg.nm,
+        tilt=60 * ureg.degree,
         tilt_azimuth=180 * ureg.degree,
         width=5 * ureg.mm,
         height=5 * ureg.mm,
     )
 
     # Our detector: in this case, an ideal point-like detector sampling per steradian
-    detector = Detector(observation_angle=135 * ureg.degree)
+    detector = Detector(observation_angle=60 * ureg.degree)
 
     # Numerical settings for the simulation: how many trials to score for PXR/CBS spectra,
     # and how many for the brem spectrum. Note that these spectra reuse the same electron trajectories,
     # so the total number of transported electrons is simply MAX(cxr_histories, brem_histories)
     numerics = Numerics(
-        sampling=FixedSampling(cxr_histories=2**14, brem_histories=512),
+        sampling=FixedSampling(cxr_histories=2**18, brem_histories=512),
         seed=101,
         radiation=RadiationNumerics(
             cxr_reflections=CxrReflections(
@@ -242,7 +243,7 @@ def _(brem, characteristic, cxr, plt, result):
     _axis.set(
         xlabel="Photon energy (keV)",
         ylabel=r"Photons / (electron $\cdot$ eV $\cdot$ sr)",
-        title=r"30 keV electrons $\rightarrow$ 400 nm HOPG",
+        title=r"30 keV electrons $\rightarrow$ 300 nm HOPG",
         xlim=(0.1, 3.7),
         yscale="log",
         ylim=(1e-14, 1e-5),
@@ -313,7 +314,7 @@ def _(beam, energy_edges_eV, plt, result):
         "Transition Radiation": result.transition,
     }
 
-    _lower, _upper = 700, 1000
+    _lower, _upper = 600, 800
     _figure, _axis = plt.subplots(figsize=(7, 3.8), layout="constrained")
 
     for _name, _component in _components.items():
@@ -345,7 +346,7 @@ def _(beam, energy_edges_eV, plt, result):
     _axis.set(
         xlabel="Photon energy (keV)",
         ylabel=r"Photons / (s $\cdot$ keV)",
-        title=r"30 keV electrons $\rightarrow$ 400 nm HOPG",
+        title=r"30 keV electrons $\rightarrow$ 300 nm HOPG",
         xlim=(_lower / 1000, _upper / 1000),
         yscale="linear",
     )
@@ -353,7 +354,7 @@ def _(beam, energy_edges_eV, plt, result):
     _axis.set_ylim(bottom=0)
     _axis.grid(alpha=0.25)
     _axis.legend()
-    _figure  # noqa: B018
+    _figure
     return
 
 
