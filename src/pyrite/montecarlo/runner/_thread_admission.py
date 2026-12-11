@@ -157,17 +157,26 @@ def _validate_physics(case: Mapping[str, Any]) -> None:
         raise ValueError("thread pipeline requires ordinary straggling selection")
     if len(case["composition"]) != 1:
         raise ValueError("thread pipeline initially supports single-element slabs")
+
+
+def _validate_scoring(case: Mapping[str, Any]) -> None:
+    from ..._energy_grid_encoding import decode_energy_grid
+
     cxr_source = case.get("cxr_source", "mc")
     if cxr_source == "none":
         if case["hkl_list"]:
             raise ValueError("thread pipeline requires an empty reflection list with CXR off")
     elif cxr_source != "mc" or not case["hkl_list"]:
         raise ValueError("thread pipeline requires CXR off or fixed crystalline reflections")
+    for name in ("E_grid_line", "E_grid_brem"):
+        grid = np.asarray(decode_energy_grid(case[name]))
+        if grid.ndim != 1 or grid.size < 2 or not np.all(np.isfinite(grid)):
+            raise ValueError(f"thread pipeline requires a finite fixed {name}")
+        if np.any(grid[1:] <= grid[:-1]):
+            raise ValueError(f"thread pipeline requires increasing {name}")
 
 
 def _validate_population(case: Mapping[str, Any]) -> None:
-    from ..._energy_grid_encoding import decode_energy_grid
-
     if case["Ne"] != case["Ne_brem"] or int(case["Ne"]) <= 0:
         raise ValueError("thread pipeline requires equal positive fixed history counts")
     cut = float(case.get("E_cut_lines_keV", 5.0))
@@ -179,12 +188,6 @@ def _validate_population(case: Mapping[str, Any]) -> None:
         )
     if not 0 < float(case.get("radiative_cutoff_eV", 0)) <= 1e3 * cut < 1e3 * case["E0_keV"]:
         raise ValueError("thread pipeline requires an ordered radiative/electron energy range")
-    for name in ("E_grid_line", "E_grid_brem"):
-        grid = np.asarray(decode_energy_grid(case[name]))
-        if grid.ndim != 1 or grid.size < 2 or not np.all(np.isfinite(grid)):
-            raise ValueError(f"thread pipeline requires a finite fixed {name}")
-        if np.any(grid[1:] <= grid[:-1]):
-            raise ValueError(f"thread pipeline requires increasing {name}")
 
 
 def validate_thread_pipeline_case(case: Mapping[str, Any]) -> None:
@@ -192,7 +195,40 @@ def validate_thread_pipeline_case(case: Mapping[str, Any]) -> None:
     validate_worker_case(case)
     _validate_fields(case)
     _validate_physics(case)
+    _validate_scoring(case)
     _validate_population(case)
+
+
+# Spectrum-phase controls a transport-only shard thread never reads.
+_SCORING_FIELDS = frozenset(
+    [
+        "coherent_emission",
+        "temporal_profile",
+        "reflection_selection",
+        "line_grid_policy",
+        "_diagnostic_line_grid",
+        "cxr_fiber",
+        "cxr_fiber_batch_size",
+    ]
+)
+
+
+def validate_shard_thread_case(case: Mapping[str, Any]) -> None:
+    """The pipeline's qualified envelope, for transport-only shard threads (#1961).
+
+    Their sealed table pins come from :func:`_prepare_case_tables`, which serves
+    exactly these cases. The realization mark and core pin are the shard
+    route's own (it binds them per task), and spectrum-phase fields, grids and
+    reflections are scored on the coordinator after the join.
+    """
+    from ._thread_transport import refuse_unsupported_routes
+
+    ignored = _SCORING_FIELDS | {"transport_realization"}
+    transport = {key: value for key, value in case.items() if key not in ignored}
+    refuse_unsupported_routes(transport)
+    _validate_fields(transport)
+    _validate_physics(transport)
+    _validate_population(transport)
 
 
 def _prepare_case_tables(case: Mapping[str, Any]) -> None:

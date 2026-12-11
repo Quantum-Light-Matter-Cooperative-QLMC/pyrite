@@ -271,6 +271,24 @@ def realization_context(case):
         _CORE.reset(token)
 
 
+@contextmanager
+def shard_thread_realization(case):
+    """Bind ``case``'s core for a transport-only shard thread (#1961).
+
+    The nested :func:`realization_context` then sees its core already bound and
+    leaves the process-wide spectrum backend alone: a shard never scores, and
+    other threads (the coordinator included) share that backend.
+    """
+    realization = case_realization(case)
+    if realization is not None:
+        required_core(realization=realization)
+    token = _CORE.set(None if realization is None else realization.core)
+    try:
+        yield
+    finally:
+        _CORE.reset(token)
+
+
 def with_realization(function):
     """Carry a case's core requirement through nested transport dispatchers."""
 

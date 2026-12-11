@@ -68,6 +68,11 @@ def validate_worker_case(case: Mapping[str, Any]) -> None:
     inherited = env_value("PYRITE_MC_TRANSPORT_CORE", "").strip().lower()
     if inherited != "per-electron" or effective_core_pin() != inherited:
         raise ValueError("thread transport requires an explicit per-electron core pin")
+    refuse_unsupported_routes(case)
+
+
+def refuse_unsupported_routes(case: Mapping[str, Any]) -> None:
+    """Refuse fields whose transport the worker phase (and its table pins) cannot run."""
     for key in _UNSUPPORTED:
         value = case.get(key)
         if value is not None and value is not False:
