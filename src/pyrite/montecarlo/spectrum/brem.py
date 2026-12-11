@@ -851,6 +851,7 @@ class _PackedBandWeights:
     weights: np.ndarray
     offsets: np.ndarray
     unit_transmission: bool = False
+    sorted_nodes: bool = False
 
 
 def _prepare_brem_escape(segments, rows, n_hat, layers, groove, *, grid, stage, model, weights):
@@ -888,7 +889,11 @@ def _prepare_primary_bands(weights, grid, n_electrons, fused, row_ids):
     row_electron = row_ids()
     if isinstance(weights, _PackedBandWeights):
         assert fused
-        launch = xp.asarray(weights.weights, dtype=REAL), xp.asarray(weights.offsets)
+        launch = (
+            xp.asarray(weights.weights, dtype=REAL),
+            xp.asarray(weights.offsets),
+            weights.sorted_nodes,
+        )
         out = xp.zeros((n_electrons, weights.offsets.size - 1), dtype=_BAND_PRIMARY_DTYPE)
         return None, row_electron, None, launch, out
     band_q = xp.asarray(weights, dtype=REAL)

@@ -173,7 +173,10 @@ def _score_coupled_brem_bands(
             segments,
             np.concatenate(grids),
             electron_band_weights=_PackedBandWeights(
-                np.concatenate(weights), offsets, unit_transmission=unit_transmission
+                np.concatenate(weights),
+                offsets,
+                unit_transmission=unit_transmission,
+                sorted_nodes=all(np.all(grid[1:] >= grid[:-1]) for grid in grids),
             ),
             **kwargs,
         )

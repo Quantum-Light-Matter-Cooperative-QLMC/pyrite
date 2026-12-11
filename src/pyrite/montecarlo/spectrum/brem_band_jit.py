@@ -34,6 +34,7 @@ _ACCUM_REAL = np.float64
 # for A/B measurements and regression tests.
 _EVALUATE_ABSORBED = False
 _UNIT_TRANSMISSION = False
+_SORTED_NODES = False
 
 
 @jit.rawkernel(device=True)
@@ -143,15 +144,19 @@ def _bremslib_band_template(
     thread_idx = jit.threadIdx.x
     n_threads = jit.blockDim.x
     spectrum_sum = _ACCUM_REAL(0.0)
+    incident_keV = kinetic_energies_keV[line_id]
+    incident_eV = incident_keV * F32_1E3
     dielectric_scale_squared = F32_ZERO
     if plasma_eV > F32_ZERO:
-        dielectric_scale = (
-            F32_ONE + kinetic_energies_keV[line_id] * F32_1E3 / F32_MC2_EV
-        ) * plasma_eV
+        dielectric_scale = (F32_ONE + incident_eV / F32_MC2_EV) * plasma_eV
         dielectric_scale_squared = dielectric_scale * dielectric_scale
     energy_index = band_offsets[band] + thread_idx
     while energy_index < band_offsets[band + 1]:
         photon_eV = energies_eV[energy_index]
+        if _SORTED_NODES and bremslib_available[line_id] > F32_ZERO:
+            # Each lane owns increasing indices. Keep k == T, as in the cell scorer.
+            if photon_eV > incident_eV:
+                break
         transmission = F32_ONE
         if not _UNIT_TRANSMISSION:
             transmission = _transmission_scalar(
@@ -163,7 +168,7 @@ def _bremslib_band_template(
         # no longer poisons the row (inf * 0 = NaN) once skipped.
         if _EVALUATE_ABSORBED or transmission != F32_ZERO:
             weighted_cross_section = _band_cell_scalar(
-                kinetic_energies_keV[line_id],
+                incident_keV,
                 photon_eV,
                 energy_index,
                 line_id,
@@ -206,12 +211,13 @@ def _bremslib_band_template(
 
 
 @cache
-def _band_kernel(dtype, evaluate_absorbed=False, unit_transmission=False):
+def _band_kernel(dtype, evaluate_absorbed=False, unit_transmission=False, sorted_nodes=False):
     namespace = dict(
         _bremslib_band_template.__globals__,
         _ACCUM_REAL=dtype,
         _EVALUATE_ABSORBED=bool(evaluate_absorbed),
         _UNIT_TRANSMISSION=bool(unit_transmission),
+        _SORTED_NODES=bool(sorted_nodes),
     )
     template = FunctionType(
         _bremslib_band_template.__code__,
@@ -301,14 +307,21 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
     fields and CXR never change.
     """
     n_rows = int(row_electron.size)
+    sorted_nodes = False
     if isinstance(band_weights, tuple):
-        band_weights, offsets = band_weights
+        band_weights, offsets, *flags = band_weights
+        sorted_nodes = bool(flags and flags[0])
     else:
         offsets = xp.asarray([0, band_weights.size], dtype=np.uint32)
     n_bands = int(offsets.size) - 1
     row_sum = xp.empty(n_rows * n_bands, dtype=ROW_ACCUMULATION_DTYPE)
     args = (*arguments[:19], row_sum, band_weights, offsets, np.uint32(n_bands), *arguments[20:])
-    _band_kernel(ROW_ACCUMULATION_DTYPE, _EVALUATE_ABSORBED, unit_transmission=args[-1] == 0)(
+    _band_kernel(
+        ROW_ACCUMULATION_DTYPE,
+        _EVALUATE_ABSORBED,
+        unit_transmission=args[-1] == 0,
+        sorted_nodes=sorted_nodes,
+    )(
         (n_rows, n_bands),
         (n_threads,),
         args,

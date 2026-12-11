@@ -34,10 +34,14 @@ import os
 import resource
 import sys
 import time
+from functools import cache
 from itertools import pairwise
 from pathlib import Path
 
 START = time.perf_counter()
+
+import numpy as np  # noqa: E402 - include import in startup timing
+
 HERE = Path(__file__).parent
 BANDS = (
     ("photons_1_10keV", 1e3, 1e4),
@@ -584,26 +588,40 @@ def electron_groups(r, n, max_rows):
         first = last
 
 
+def _count_events_and_path(ids, events, lengths_ang, n, kinds):
+    counts = np.zeros((n, kinds), dtype=np.float64)
+    path_um = np.zeros(n, dtype=np.float64)
+    for row in range(ids.size):
+        primary = int(ids[row])
+        event = int(events[row])
+        if primary < 0 or primary >= n or event < 0 or event >= kinds:
+            raise ValueError("invalid primary ids or event kinds")
+        length_um = np.float64(lengths_ang[row]) / 1e4
+        if not np.isfinite(length_um):
+            raise ValueError("invalid primary ids, scores or incident population")
+        counts[primary, event] += 1.0
+        path_um[primary] += length_um
+    return counts, path_um
+
+
+@cache
+def _block_tally_kernel():
+    from numba import njit
+
+    return njit(_count_events_and_path)
+
+
 def block_scores(r, n, e0_keV):
-    """Per-primary observables and work counts for one block.
-
-    One ``bincount`` over (primary, event kind) gives every row count; the
-    photon and exit observables touch only their (small) row subsets, so the
-    reduction makes a few passes over a block's rows rather than one per
-    observable. Sums keep row order, so values equal per-observable
-    :func:`grouped_scores` bitwise.
-    """
-    import numpy as np
-
+    """Count events and sum track lengths together in original row order."""
     from pyrite.montecarlo.transport.events import SegmentEvent as EventKind
     from pyrite.perf.precision import grouped_scores
 
-    ids = np.asarray(r["electron_id"], dtype=np.int64)
-    ev = np.asarray(r["event_kind"]).astype(np.int64)
-    kinds = max(EventKind) + 1
-    if ids.size and (ids.min() < 0 or ids.max() >= n or ev.min() < 0 or ev.max() >= kinds):
-        raise ValueError("invalid primary ids or event kinds")
-    counts = np.bincount(ids * kinds + ev, minlength=n * kinds).reshape(n, kinds).astype(np.float64)
+    ids = np.asarray(r["electron_id"])
+    ev = np.asarray(r["event_kind"])
+    lengths = np.asarray(r["L_ang"])
+    if n < 1 or ids.ndim != 1 or ev.shape != ids.shape or lengths.shape != ids.shape:
+        raise ValueError("invalid primary ids, scores or incident population")
+    counts, path_um = _block_tally_kernel()(ids, ev, lengths, n, max(EventKind) + 1)
     out = {
         name: counts[:, code]
         for name, code in [
@@ -626,7 +644,7 @@ def block_scores(r, n, e0_keV):
         out[name] = grouped_scores(k_ids[m], np.ones(m.sum()), n)
     m = k >= 1e4
     out["photon_keV_ge10keV"] = grouped_scores(k_ids[m], k[m] / 1e3, n)
-    out["path_um"] = grouped_scores(ids, np.asarray(r["L_ang"], dtype=np.float64) / 1e4, n)
+    out["path_um"] = path_um
     out["rows"] = counts.sum(axis=1)
     for name, code in [
         ("rows_elastic", EventKind.ELASTIC),
@@ -660,8 +678,8 @@ def exit_distribution_scores(r, ids, ev, n, e0_keV):
     ]:
         rows = np.flatnonzero(ev == code)
         sub = ids[rows]
-        mu = sign * np.asarray(r["v_hat"], dtype=np.float64)[rows, 2]
-        energy = np.asarray(r["E_end_keV"], dtype=np.float64)[rows] / float(e0_keV)
+        mu = sign * np.asarray(r["v_hat"])[rows, 2].astype(np.float64)
+        energy = np.asarray(r["E_end_keV"])[rows].astype(np.float64) / float(e0_keV)
         for index, (low, high) in enumerate(pairwise(COSINE_EDGES)):
             sel = (mu >= low) & (mu < high)
             out[f"{prefix}_mu_bin_{index}"] = grouped_scores(sub[sel], np.ones(sel.sum()), n)

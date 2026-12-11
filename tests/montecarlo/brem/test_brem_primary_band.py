@@ -42,6 +42,7 @@ def test_coupled_bands_share_one_cuda_scorer_call(monkeypatch, table, absorbing)
     segments = _segments(n=97, n_electrons=6)
     segments["elec_id"] %= 5  # Keep primary 5 in the output without any rows.
     segments["E_repr_keV"] = segments["E_keV"] * 0.99
+    segments["E_repr_keV"][0] = 100.0  # The weighted k == T node must still score.
     segments["radiative"] = {
         "model": "bremslib-soft-hard",
         "cutoff_eV": 1000.0,
@@ -55,6 +56,7 @@ def test_coupled_bands_share_one_cuda_scorer_call(monkeypatch, table, absorbing)
             (21000.0, 150000.0, 65),
         ]
     ]
+    grids[-1] = np.sort(np.append(grids[-1], 100_000.0))
     rules = [None, *((grid, np.gradient(grid)) for grid in grids)]
     kwargs = dict(
         cutoff_eV=1000.0,
@@ -84,9 +86,9 @@ def test_coupled_bands_share_one_cuda_scorer_call(monkeypatch, table, absorbing)
         segments, rules, unit_transmission=not absorbing, **kwargs
     )
     if BACKEND.name == "cuda" and brem._jit_reduction_enabled():
-        assert calls == [125]
+        assert calls == [126]
     else:
-        assert calls == [19, 41, 65]
+        assert calls == [19, 41, 66]
     assert values.dtype == np.float64
     np.testing.assert_array_equal(values[:, 0], 0.0)
     np.testing.assert_array_equal(values[5], 0.0)
