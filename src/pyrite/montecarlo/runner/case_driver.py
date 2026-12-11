@@ -50,7 +50,7 @@ from . import _TRANSPORT_PROGRESS
 from . import adaptive as _adaptive
 from ._case_geometry import _case_geometry
 from .bandwidth_fallback import spectrum_with_bandwidth_fallback
-from .block_transport import ElectronShard, ShardJoin, transport_case_blocks
+from .block_transport import transport_case_blocks
 from .case_tables import (
     _case_elastic_kwargs,
     _case_inelastic_kwargs,
@@ -291,11 +291,9 @@ def _transport_case(
     Ne_transport = max(Ne, Ne_brem)
 
     E_cut_lines = case.get("E_cut_lines_keV", 5.0)
-    # A monitored (adaptive) case sizes Ne by max_histories: keep the cutoffs as
-    # runs and slice per block rather than allocate ~1e8 doubles (#1452). A
-    # history shard slices only its own range of the population (#1961).
-    shard = isinstance(block_electrons, (ElectronShard, ShardJoin))
-    E_cut_by_electrons = electron_cutoffs(case, piecewise=block_monitor is not None or shard)
+    # Blocked transport (adaptive cases sized by max_histories #1452, history
+    # shards #1961) slices per block: keep the cutoffs as runs, not N doubles.
+    E_cut_by_electrons = electron_cutoffs(case, piecewise=block_electrons is not None)
 
     core = _pkg._case_transport_core(case, transport_core)
     core, zone_transport = _zone_transport(case, core)
