@@ -43,12 +43,14 @@ CUPY_ENV = "CUPY_CACHE_DIR"
 _ENV = {"numba": NUMBA_ENV, "cupy": CUPY_ENV}
 _PACKAGE_ROOT = Path(__file__).resolve().parent
 _NUMBA_SUFFIXES = (".nbi", ".nbc")
+# Invalidate kernels compiled before transitive transport dependency tracking.
+_NUMBA_CACHE_REVISION = 2
 
 
 def _environment_key() -> str:
     """Short stable key for the running interpreter's environment (``sys.prefix``)."""
-    prefix = str(Path(sys.prefix).resolve())
-    return "env-" + hashlib.sha256(prefix.encode()).hexdigest()[:12]
+    identity = f"{_NUMBA_CACHE_REVISION}:{Path(sys.prefix).resolve()}"
+    return "env-" + hashlib.sha256(identity.encode()).hexdigest()[:12]
 
 
 def managed_dir(backend: str) -> Path:
@@ -363,9 +365,8 @@ def _module_source_digest(module_name: str) -> str:
 def _dispatch_modules(dispatcher) -> set[str]:
     """Modules whose source a dispatcher's generated code depends on.
 
-    Follows the dispatcher's own module, every dispatcher it names as a global
-    or as ``module.attr`` on a PyRITE module global, and, recursively, every
-    dispatcher captured in its closure cells (with that closure's own globals).
+    Recursively follows dispatchers named as globals, PyRITE module attributes
+    or captured closure cells, including the globals of each callee.
     Disk-cached callees are not re-checked by Numba when a caller loads, so
     each module reached here must invalidate the caller's entry.
     """
@@ -383,10 +384,13 @@ def _dispatch_modules(dispatcher) -> set[str]:
         for name in names:
             value = func.__globals__.get(name)
             if isinstance(value, Dispatcher):
-                modules.add(value.py_func.__module__)
+                visit(value.py_func)
             elif isinstance(value, types.ModuleType) and value.__name__.startswith("pyrite."):
-                if any(isinstance(getattr(value, attr, None), Dispatcher) for attr in names):
-                    modules.add(value.__name__)
+                for attr in names:
+                    callee = getattr(value, attr, None)
+                    if isinstance(callee, Dispatcher):
+                        modules.add(value.__name__)
+                        visit(callee.py_func)
         for cell in func.__closure__ or ():
             try:
                 value = cell.cell_contents
