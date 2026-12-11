@@ -411,7 +411,11 @@ pub fn transport_electron_history(
             Ok(Layer {
                 bounds: *bounds,
                 stopping: elastic.stopping,
-                elastic: elastic.elements,
+                elastic: elastic
+                    .elements
+                    .into_iter()
+                    .map(ferrite_transport::electron::Elastic::Elsepa)
+                    .collect(),
                 cutoff_bound: bound.as_ref().map(|v| v[i]),
                 shell: shell_model(shell)?,
                 radiative: Radiative {

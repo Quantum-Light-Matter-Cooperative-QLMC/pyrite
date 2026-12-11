@@ -51,6 +51,34 @@ The installed-wheel module passed 10 tests. A no-wheel run passed 23
 existing coupled-cascade and thread-worker tests through the normal path.
 The locked native transport crate passed 38 tests.
 
+## Analytic elastic models
+
+The native core also accepts `elastic_model="sr"` and `"mott"`. The binding
+takes per-element analytic inputs through `analytic_elastic`: the staged
+screened-Rutherford `numer / J` and Joy numerator, or the Browning
+coefficients with the optional calibrated `(log10 E, log10 alpha)` table.
+Wheels advertise support in `transport_electron_elastic_models`; the Python
+gate refuses SR and Mott on an older wheel. Rates and cosines keep the Numba
+core's operation order. The Mott screening power uses an opaque base so
+LLVM keeps libm `pow`; a constant-base `powf` becomes `exp10`, which rounded
+374 of 200,000 sampled exponents differently.
+
+[`ferrite_electron_elastic.py`](ferrite_electron_elastic.py) ran the coupled
+host pass (30 keV, seed 11, 1,000 histories, SBETHE shell, synthetic
+BremsLib, secondaries) on macOS arm64 at load 2.5. Every row field was
+bitwise equal to compiled Numba. Times are the warm run of interleaved
+pairs and include Python cascade orchestration.
+
+| Model | Target | Rows | Numba (s) | Ferrite (s) | Speedup |
+| --- | --- | ---: | ---: | ---: | ---: |
+| SR | Si | 415,487 | 4.27 | 2.14 | 1.99× |
+| SR | C+Si | 943,260 | 19.18 | 9.48 | 2.02× |
+| Mott | Si | 600,418 | 6.43 | 3.12 | 2.06× |
+| Mott | C+Si | 1,196,931 | 24.17 | 12.19 | 1.98× |
+
+Mott used the synthetic SRD 64-format fixture. The installed-wheel lineage
+test covers both models on Si and C+Si. Numba remains the default.
+
 ## Open qualification
 
 The copied arm is ready for local correctness comparisons at the host-pass

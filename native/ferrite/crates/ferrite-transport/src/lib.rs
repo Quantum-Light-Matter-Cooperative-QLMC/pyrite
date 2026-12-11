@@ -3,6 +3,7 @@
 
 #![forbid(unsafe_code)]
 
+pub mod analytic_elastic;
 pub mod compton_profiles;
 pub mod cone_split;
 pub mod continuation;

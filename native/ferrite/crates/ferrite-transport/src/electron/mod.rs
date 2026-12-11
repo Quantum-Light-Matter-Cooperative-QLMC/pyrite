@@ -1,4 +1,5 @@
-//! Exact per-electron ELSEPA/SBETHE shell and BremsLib transport.
+//! Exact per-electron SBETHE shell and BremsLib transport with ELSEPA,
+//! screened-Rutherford or Mott elastic scattering.
 //!
 //! Flight ordering follows the archived specialization at Ferrite
 //! 56dc57a7607bb6fc78db136081ed79a12fab8113, transport_core/mod.rs and inputs.rs.
@@ -11,13 +12,12 @@
 
 mod models;
 
-pub use models::{BremsElement, ChannelTable, Layer, Radiative, Shell};
+pub use models::{BremsElement, ChannelTable, Elastic, Layer, Radiative, Shell};
 
 use ferrite_rng::counter::stream_uniform;
 
 use crate::{
     cutoff_bound::cutoff_solve_idle,
-    elsepa,
     geometry::{Z_MAX, Z_MIN, prism_exit, rotate},
     hard_inelastic::soft_loss_sample_kev,
     stopping::beta,
@@ -383,7 +383,6 @@ fn elastic_direction(
             .unwrap_or_else(|| more.last().unwrap())
     };
     let cosine = chosen
-        .angles
         .cosine(end_energy, stream.uniform())
         .ok_or(Error::ElasticTable)?;
     let azimuth = std::f64::consts::TAU * stream.uniform();
@@ -408,7 +407,7 @@ fn material_row(
         .moments(state.energy * 1e3, &mut scratch.radiative)?;
     let mut total = 0.0;
     for (element, slot) in layer.elastic.iter().zip(&mut scratch.elastic) {
-        *slot = elsepa::rate(element.log_energy, element.log_rate, state.energy);
+        *slot = element.rate(state.energy);
         total += *slot;
     }
     let mean_free_path = 1e8 / total;
