@@ -376,7 +376,6 @@ class _Retained:
         self.flush_peak = max(self.flush_peak, self.peak_bytes())
         chunks, self.chunks = self.chunks, []
         self.staged_bytes, self.column_bytes, self.run_bytes = 0, None, 0
-        self.flushes += 1
         return chunks
 
     def _host(self, chunk):
@@ -506,7 +505,8 @@ def _flush_rounds(xp, retained, chunks, Ne, columns, sink):
     staged = retained.take()
     runs = list(_canonical_runs(chunks, rows_total))
     chunks.clear()
-    if nseg:
+    if nseg:  # ``flushes`` counts sink calls; an empty remainder makes none
+        retained.flushes += 1
         sink(join_rounds(xp, runs, staged, columns, nseg), nseg)
     return nseg
 

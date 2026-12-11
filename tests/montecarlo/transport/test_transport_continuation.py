@@ -754,7 +754,7 @@ def test_row_sink_flushes_each_history_in_canonical_order(budget, active):
     assert all(column.shape[0] == 0 for column in joined)
     assert sum(rows for rows, _ in flushes) == LENGTHS.sum()
     assert all(rows > 0 for rows, _ in flushes)
-    assert records[-1]["flushes"] >= len(flushes)
+    assert records[-1]["flushes"] == len(flushes)
     if budget == 1 << 30:
         assert len(flushes) == 1
     if budget == 0:
@@ -790,7 +790,7 @@ def test_row_sink_flush_restarts_the_staging_account():
     assert retained.full() and retained.on_device and retained.spilled_round is None
     assert len(retained.take()) == 2
     assert retained.peak_bytes() == 0 and not retained.full()
-    assert retained.flushes == 1 and retained.flush_peak == 800
+    assert retained.flush_peak == 800
 
 
 def test_row_sink_rejects_a_full_history_pass():
