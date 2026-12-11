@@ -84,6 +84,7 @@ and when sizing workers, so a run that will not fit fails early instead of
 swapping. They are not operating-system limits. For a hard cap, run inside a
 cgroup, which PyRITE also reads:
 
+<!-- verify: skip (host-specific cgroup launcher, not a pyrite command) -->
 ```bash
 systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 pixi run marimo edit notebook.py
 ```
