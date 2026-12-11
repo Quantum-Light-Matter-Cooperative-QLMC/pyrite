@@ -1,0 +1,111 @@
+"""Per-case reuse of immutable scoring inputs across blocks and shards (#2012)."""
+
+import threading
+
+import numpy as np
+import pytest
+
+from pyrite import _device_constants as constants
+from pyrite._device_constants import (
+    active_case_constants,
+    case_constant,
+    case_constants_scope,
+    drop_case_constants,
+)
+
+
+def _counting_build(calls):
+    def build():
+        calls.append(1)
+        return np.arange(4.0)
+
+    return build
+
+
+def test_without_a_scope_every_call_builds():
+    calls = []
+    first = case_constant("k", (), 1, _counting_build(calls))
+    second = case_constant("k", (), 1, _counting_build(calls))
+    assert len(calls) == 2 and first is not second
+
+
+def test_a_scope_builds_once_per_key_and_anchor_and_releases_on_exit():
+    calls, anchor, other = [], object(), object()
+    with case_constants_scope() as scope:
+        a = case_constant("k", (anchor,), 1, _counting_build(calls))
+        assert case_constant("k", (anchor,), 1, _counting_build(calls)) is a
+        case_constant("k", (other,), 1, _counting_build(calls))
+        case_constant("k", (anchor,), 2, _counting_build(calls))
+        assert (scope.hits, scope.misses, scope.nbytes) == (1, 3, 3 * a.nbytes)
+    assert len(calls) == 3
+    assert scope.closed and not scope._entries and not scope._tables
+    assert active_case_constants() is None
+
+
+def test_scope_is_released_when_scoring_fails():
+    opened = []
+
+    def score():
+        with case_constants_scope() as scope:
+            opened.append(scope)
+            case_constant("k", (), 1, lambda: np.ones(3))
+            raise RuntimeError("scorer failed")
+
+    with pytest.raises(RuntimeError, match="scorer failed"):
+        score()
+    (scope,) = opened
+    assert scope.closed and not scope._entries
+    assert constants._SCOPE.get() is None
+
+
+def test_nested_scopes_reuse_the_case_owner():
+    with case_constants_scope() as outer:
+        with case_constants_scope() as inner:
+            assert inner is outer
+        assert not outer.closed
+    assert outer.closed
+
+
+def test_other_threads_bypass_a_copied_scope():
+    """Transport workers run in a copy of the coordinator's context."""
+    import contextvars
+
+    calls = []
+    with case_constants_scope() as scope:
+        context = contextvars.copy_context()
+        worker = threading.Thread(
+            target=context.run,
+            args=(lambda: [case_constant("k", (), 1, _counting_build(calls)) for _ in range(2)],),
+        )
+        worker.start()
+        worker.join()
+        assert len(calls) == 2 and not scope._entries
+
+
+def test_drop_keeps_the_scope_and_its_table_caches():
+    with case_constants_scope() as scope:
+        tables = scope.table_cache("plan", dict)
+        tables["x"] = 1
+        case_constant("k", (), 1, lambda: np.ones(3))
+        drop_case_constants()
+        assert not scope._entries and scope.nbytes == 0
+        assert scope.table_cache("plan", dict) is tables
+
+
+def test_shards_share_tables_and_match_unscoped_scoring(monkeypatch):
+    """Shard scoring inside one case scope stages each constant once, bit for bit."""
+    from pyrite.montecarlo.runner import shard_scoring
+    from tests.montecarlo.runner.test_shard_scoring import _case, _shards
+
+    case = _case()
+    shards = _shards(case, 4)
+    plan = shard_scoring.resolve_shard_plan(case, lambda: iter(shards))
+    plain = [shard_scoring.score_history_shard(case, rows, plan) for rows in shards]
+    with case_constants_scope() as scope:
+        scoped = [shard_scoring.score_history_shard(case, rows, plan) for rows in shards]
+        assert scope.hits > 0
+        assert len(scope._tables) == 1
+    for got, ref in zip(scoped, plain, strict=True):
+        for left, right in zip(got["totals"], ref["totals"], strict=True):
+            np.testing.assert_array_equal(left, right)
+    assert scope.closed and not scope._entries

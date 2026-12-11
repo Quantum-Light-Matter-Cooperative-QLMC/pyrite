@@ -214,7 +214,18 @@ def _case_bremslib_tables(case):
     if case.get("bremsstrahlung_model") != "bremslib":
         return None
     if not thread_tables_active():
-        return _load_case_bremslib_tables(case)
+        from ..._device_constants import case_constant
+
+        # Store/config resolution reads TOML; once per case scope, not per block (#2012).
+        fallback = bool(case.get("allow_physics_fallback") and not case.get("radiative_model"))
+        return dict(
+            case_constant(
+                "bremslib-case-tables",
+                (),
+                (tuple(_case_elements(case)), fallback),
+                lambda: _load_case_bremslib_tables(case),
+            )
+        )
     key = tuple(_case_elements(case))
     pinned = lookup_thread_table("bremslib", key)
     if pinned is not None:

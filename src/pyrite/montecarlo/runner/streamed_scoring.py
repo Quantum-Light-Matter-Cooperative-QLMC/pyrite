@@ -307,6 +307,9 @@ class BlockSpectrumScorer:
             from .. import runner
 
             del batch, brem_batch, block
+            from ..._device_constants import drop_case_constants
+
+            drop_case_constants()
             runner.BACKEND.release_memory()
             continuum = EmissionBatch(
                 {
@@ -729,6 +732,7 @@ def _score_streamed_pass(case, inputs, block_electrons, transport_core, grid_rec
     Raises :class:`~pyrite._cxr_grid_policy.CxrGridToleranceError` when the
     axis's truncation audit refuses it.
     """
+    from ..._device_constants import case_constants_scope
     from ..spectrum.cxr._coverage import collect_line_data_coverage
     from . import _announce_transport_pass, _transport_case
     from .stream_checkpoint import SnapshotState, checkpoint_pass
@@ -743,7 +747,8 @@ def _score_streamed_pass(case, inputs, block_electrons, transport_core, grid_rec
             line_coverage[:] = state[1]
 
         owner = SnapshotState(lambda: (scorer.snapshot(), line_coverage), restore)
-        with checkpoint_pass((case, inputs["E_grid"]), "scoring", owner):
+        # Immutable scoring inputs stay staged for the pass, not per block (#2012).
+        with case_constants_scope(), checkpoint_pass((case, inputs["E_grid"]), "scoring", owner):
             tp = _transport_case(
                 case,
                 transport_core=transport_core,

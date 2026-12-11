@@ -199,6 +199,7 @@ def score_history_shard(
     _ensure_pool_limit()
     scorer = _scorer(case, plan)
     scorer.report_block_work = False
+    _share_case_tables(scorer, plan)
     with collect_line_data_coverage(warn=False) as coverage:
         scorer.add(rows)
     partial = scorer.partial()
@@ -268,6 +269,7 @@ def run_case_shard_scored(
     returned them, in electron order) skips transport. The result is what
     the Dask executor produces for the same marked case.
     """
+    from ..._device_constants import case_constants_scope
     from ..realization import case_scoring
     from .history_shards import refuse_unshardable, shard_ranges, transport_history_shard
     from .timing import phase_clock
@@ -280,7 +282,8 @@ def run_case_shard_scored(
     core = refuse_unshardable(case, transport_core)
     clock = phase_clock(record_timing)
     transport_started = clock() if shards is None else None
-    with scoring_scope(case):
+    # One case scope: shards reuse staged tables and line preparations (#2012).
+    with scoring_scope(case), case_constants_scope():
         if shards is None:
             shards = [
                 transport_history_shard(case, start, stop, transport_core=core)
@@ -400,6 +403,23 @@ def _scorer(case, plan: ShardScoringPlan):
     from .streamed_scoring import BlockSpectrumScorer
 
     return BlockSpectrumScorer(case, _inputs(case, plan.E_grid), selection=plan.selection)
+
+
+def _share_case_tables(scorer, plan: ShardScoringPlan) -> None:
+    """Give ``scorer`` the case's table cache for ``plan`` when a case scope is open.
+
+    The streamed route keeps one scorer, and so one table cache, for all of a
+    case's blocks; shards scored inside one :func:`.._device_constants.case_constants_scope`
+    share the cache the same way (#2012). Keyed by the plan digest, so an
+    extended axis never reads the old axis's tables.
+    """
+    from ..._device_constants import active_case_constants
+
+    scope = active_case_constants()
+    if scope is not None:
+        scorer.table_cache = scope.table_cache(
+            ("shard-scorer-tables", plan.digest), lambda: scorer.table_cache
+        )
 
 
 def _selection_prefix(case) -> int:
