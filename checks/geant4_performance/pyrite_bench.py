@@ -558,30 +558,81 @@ def balanced_blocks(histories, block):
         offset += n
 
 
+def _is_device(value):
+    """Whether ``value`` is a CUDA device array (CuPy) rather than host data."""
+    return hasattr(value, "__cuda_array_interface__")
+
+
+def _array_module(value):
+    if _is_device(value):
+        import cupy as cp
+
+        return cp
+    return np
+
+
+def _host(value):
+    """Host NumPy view or copy of a host or device array (same dtype and order)."""
+    return value.get() if _is_device(value) else np.asarray(value)
+
+
+def _host_rows(value, rows):
+    """``value[rows]`` on the host; a device array is gathered before the copy."""
+    if _is_device(value):
+        import cupy as cp
+
+        return value[cp.asarray(rows)].get()
+    return np.asarray(value)[rows]
+
+
+def host_segments(r):
+    """Host copy of a block for host-only consumers; host blocks pass through."""
+    if not any(_is_device(v) for v in r.values()):
+        return r
+    return {k: _host(v) if _is_device(v) else v for k, v in r.items()}
+
+
 def electron_groups(r, n, max_rows):
     """Split a block's rows into contiguous electron ranges of at most ``max_rows`` rows.
 
     Yields ``(first, count, segments)`` with ``elec_id`` rebased to the range and
     every per-row field restricted to it, so the continuous estimator's whole-block
     temporaries stay inside VRAM independently of the transport block size.
+
+    Device-resident (CuPy) rows stay on the device: grouping, the stable
+    sort and every field restriction run there, and only the ``n + 1`` group
+    offsets cross to the host. Host fields of a device block are indexed
+    with a host copy of the same permutation, so both layouts select the
+    same rows in the same order.
     """
     import numpy as np
 
-    eid = np.asarray(r["elec_id"])
+    eid = r["elec_id"]
+    xp = _array_module(eid)
+    if xp is np:
+        eid = np.asarray(eid)
     rows = eid.size
-    order = None if np.all(eid[1:] >= eid[:-1]) else np.argsort(eid, kind="stable")
+    # Both argsorts are stable (CuPy sorts are always stable).
+    order = None if bool(xp.all(eid[1:] >= eid[:-1])) else xp.argsort(eid, kind="stable")
     sorted_eid = eid if order is None else eid[order]
-    starts = np.searchsorted(sorted_eid, np.arange(n + 1))
+    starts = _host(xp.searchsorted(sorted_eid, xp.arange(n + 1)))
+    host_order = None
     first = 0
     while first < n:
         last = int(np.searchsorted(starts, starts[first] + max_rows, side="right")) - 1
         last = min(max(last, first + 1), n)
         lo, hi = int(starts[first]), int(starts[last])
         pick = slice(lo, hi) if order is None else order[lo:hi]
-        sub = {
-            k: (np.asarray(v)[pick] if getattr(v, "shape", ()) and v.shape[0] == rows else v)
-            for k, v in r.items()
-        }
+        sub = {}
+        for k, v in r.items():
+            if not (getattr(v, "shape", ()) and v.shape[0] == rows):
+                sub[k] = v
+            elif xp is np or _is_device(v) or order is None:
+                sub[k] = (v if _is_device(v) else np.asarray(v))[pick]
+            else:
+                if host_order is None:
+                    host_order = _host(order)
+                sub[k] = np.asarray(v)[host_order[lo:hi]]
         sub["elec_id"] = sorted_eid[lo:hi] - first
         sub["Ne"] = last - first
         yield first, last - first, sub
@@ -611,17 +662,86 @@ def _block_tally_kernel():
     return njit(_count_events_and_path)
 
 
+_PATH_SUM_SOURCE = r"""
+extern "C" __global__ void path_sum(
+    const long long* order, const long long* starts, const {real}* length_ang,
+    double* path_um, const long long n)
+{{
+    long long primary = (long long)blockDim.x * blockIdx.x + threadIdx.x;
+    if (primary >= n) return;
+    double total = 0.0;
+    for (long long j = starts[primary]; j < starts[primary + 1]; ++j) {{
+        total += (double)length_ang[order[j]] / 1e4;
+    }}
+    path_um[primary] = total;
+}}
+"""
+
+
+@cache
+def _path_sum_kernel(real):
+    import cupy as cp
+
+    return cp.RawKernel(_PATH_SUM_SOURCE.format(real=real), "path_sum")
+
+
+def _device_block_tally(ids, events, lengths_ang, n, kinds):
+    """Device twin of :func:`_count_events_and_path`, equal bit for bit.
+
+    Counts are exact integers. Each primary's path is summed by one thread
+    over its rows in original order (a stable sort keeps that order), with
+    the same FP64 widening and division as the host loop.
+    """
+    import cupy as cp
+
+    real = {np.dtype(np.float32): "float", np.dtype(np.float64): "double"}[lengths_ang.dtype]
+    if bool(((ids < 0) | (ids >= n) | (events < 0) | (events >= kinds)).any()) or not bool(
+        cp.isfinite(lengths_ang).all()
+    ):
+        raise ValueError("invalid primary ids or event kinds")
+    keys = ids.astype(cp.int64)
+    flat = keys * kinds + events.astype(cp.int64)
+    counts = cp.bincount(flat, minlength=n * kinds).astype(cp.float64).reshape(n, kinds)
+    order = cp.argsort(keys)  # stable
+    starts = cp.searchsorted(keys[order], cp.arange(n + 1, dtype=cp.int64))
+    path_um = cp.empty(n, dtype=cp.float64)
+    lengths = cp.ascontiguousarray(lengths_ang)
+    threads = 128
+    _path_sum_kernel(real)(
+        ((n + threads - 1) // threads,),
+        (threads,),
+        (order.astype(cp.int64), starts.astype(cp.int64), lengths, path_um, cp.int64(n)),
+    )
+    return counts.get(), path_um.get()
+
+
+def _event_rows(events, code):
+    """Host indices of rows ending in ``code``, in row order."""
+    if _is_device(events):
+        import cupy as cp
+
+        # CuPy refuses IntEnum operands; the plain code compares identically.
+        return cp.flatnonzero(events == int(code)).get()
+    return np.flatnonzero(events == code)
+
+
 def block_scores(r, n, e0_keV):
     """Count events and sum track lengths together in original row order."""
     from pyrite.montecarlo.transport.events import SegmentEvent as EventKind
     from pyrite.perf.precision import grouped_scores
 
-    ids = np.asarray(r["electron_id"])
-    ev = np.asarray(r["event_kind"])
-    lengths = np.asarray(r["L_ang"])
+    # A device-resident block tallies on the device and copies back only
+    # per-primary results and the selected exit and photon rows.
+    ids, ev, lengths = (
+        v if _is_device(v) else np.asarray(v)
+        for v in (r["electron_id"], r["event_kind"], r["L_ang"])
+    )
     if n < 1 or ids.ndim != 1 or ev.shape != ids.shape or lengths.shape != ids.shape:
         raise ValueError("invalid primary ids, scores or incident population")
-    counts, path_um = _block_tally_kernel()(ids, ev, lengths, n, max(EventKind) + 1)
+    if _is_device(ids):
+        counts, path_um = _device_block_tally(ids, ev, lengths, n, max(EventKind) + 1)
+    else:
+        counts, path_um = _block_tally_kernel()(ids, ev, lengths, n, max(EventKind) + 1)
     out = {
         name: counts[:, code]
         for name, code in [
@@ -634,11 +754,12 @@ def block_scores(r, n, e0_keV):
     terminal = out["backscattered"] + out["transmitted"] + out["side_exited"] + out["stopped"]
     if not np.all(terminal == 1.0):
         raise RuntimeError("every primary needs exactly one terminal row")
-    m = np.flatnonzero(ev == EventKind.EXIT_BOTTOM)
-    out["transmitted_energy_keV"] = grouped_scores(ids[m], np.asarray(r["E_end_keV"])[m], n)
-    k_all = np.asarray(r["hard_radiative_k_eV"], dtype=np.float64)
-    photon = np.flatnonzero(k_all >= BANDS[0][1])
-    k, k_ids = k_all[photon], ids[photon]
+    m = _event_rows(ev, EventKind.EXIT_BOTTOM)
+    out["transmitted_energy_keV"] = grouped_scores(
+        _host_rows(ids, m), _host_rows(r["E_end_keV"], m), n
+    )
+    k, photon = _photon_rows(r["hard_radiative_k_eV"], BANDS[0][1])
+    k_ids = _host_rows(ids, photon)
     for name, lo, hi in BANDS:
         m = (k >= lo) & (k < hi)
         out[name] = grouped_scores(k_ids[m], np.ones(m.sum()), n)
@@ -659,6 +780,23 @@ def block_scores(r, n, e0_keV):
     return out
 
 
+def _photon_rows(k_eV, low_eV):
+    """FP64 photon energies ``>= low_eV`` and their row indices, in row order.
+
+    Widening precedes the comparison on either layout, so a device block
+    selects exactly the rows the host comparison does.
+    """
+    if _is_device(k_eV):
+        import cupy as cp
+
+        k_all = k_eV.astype(cp.float64)
+        photon = cp.flatnonzero(k_all >= low_eV)
+        return k_all[photon].get(), photon.get()
+    k_all = np.asarray(k_eV, dtype=np.float64)
+    photon = np.flatnonzero(k_all >= low_eV)
+    return k_all[photon], photon
+
+
 def exit_distribution_scores(r, ids, ev, n, e0_keV):
     """Per-primary exit-distribution indicators (#894): cosine and energy-fraction bins.
 
@@ -676,10 +814,10 @@ def exit_distribution_scores(r, ids, ev, n, e0_keV):
         ("transmitted", EventKind.EXIT_BOTTOM, 1.0),
         ("backscattered", EventKind.EXIT_TOP, -1.0),
     ]:
-        rows = np.flatnonzero(ev == code)
-        sub = ids[rows]
-        mu = sign * np.asarray(r["v_hat"])[rows, 2].astype(np.float64)
-        energy = np.asarray(r["E_end_keV"])[rows].astype(np.float64) / float(e0_keV)
+        rows = _event_rows(ev, code)
+        sub = _host_rows(ids, rows)
+        mu = sign * _host_rows(r["v_hat"], rows)[:, 2].astype(np.float64)
+        energy = _host_rows(r["E_end_keV"], rows).astype(np.float64) / float(e0_keV)
         for index, (low, high) in enumerate(pairwise(COSINE_EDGES)):
             sel = (mu >= low) & (mu < high)
             out[f"{prefix}_mu_bin_{index}"] = grouped_scores(sub[sel], np.ones(sel.sum()), n)
@@ -777,6 +915,19 @@ def main():
     )
     parser.add_argument("--rows-per-round", type=int, default=256)
     parser.add_argument("--device-staging", action="store_true")
+    parser.add_argument(
+        "--device-segments",
+        action="store_true",
+        help="keep each block's transport rows on the GPU for scoring (#1993); "
+        "host-only arms receive a host copy",
+    )
+    parser.add_argument(
+        "--pool-release",
+        choices=["block", "request"],
+        default="block",
+        help="release cached CuPy pool blocks before each block's scoring, "
+        "or only between requests (#1993)",
+    )
     parser.add_argument("--seed", type=int)
     parser.add_argument(
         "--warmup-histories",
@@ -1013,6 +1164,8 @@ def main():
             "--transport-core per-electron supports discrete FP64 scoring or capture-only, "
             "without CUDA kernels or spectrum grids"
         )
+    if args.device_segments and args.transport_core != "cuda":
+        parser.error("--device-segments requires --transport-core cuda")
     if args.tally == "absorbing" and (
         args.estimator != "continuous"
         or args.cone_mode == "point"
@@ -1140,8 +1293,12 @@ def main():
         if cp is not None:
             cp.cuda.Device().synchronize()
 
-    def free():
-        if pool is not None and (forward is None or args.forward_pool == "clear"):
+    def free(*, request=False):
+        # "block" keeps the historical release before every block's scoring;
+        # "request" keeps the cache warm across blocks and releases between requests.
+        if pool is None or (args.pool_release == "request") != request:
+            return
+        if forward is None or args.forward_pool == "clear":
             pool.free_all_blocks()
 
     # WSL2/WDDM pages device memory to host instead of failing an allocation
@@ -1223,6 +1380,7 @@ def main():
         per_electron_config=config,
         # ELSEPA bypasses the LUT anyway; explicit so `auto` cannot fall back on it.
         transport_lut_config=TransportLUTConfig(enabled=False),
+        keep_segments_on_device=args.device_segments,
     )
     if (args.mixed_c1 is None) != (args.mixed_c2 is None):
         parser.error("--mixed-c1 and --mixed-c2 go together")
@@ -1278,6 +1436,7 @@ def main():
         retained = 0
         rounds.update(launched_rows=0, launches=0, assembly=[])
         log.messages.clear()
+        free(request=True)
         sync()
         t0 = time.perf_counter()
         transport_s = scoring_s = 0.0
@@ -1292,15 +1451,17 @@ def main():
                 moment_identities[identity["moment_table_sha256"]] = {
                     key: value for key, value in identity.items() if key.startswith("moment_")
                 }
-            retained += int(np.asarray(r["event_kind"]).size)
+            retained += int(r["event_kind"].size)
             t2 = time.perf_counter()
             free()
             block = {} if reducer is not None else block_scores(r, n, kwargs["E0_keV"])
             if capture is not None:
-                for first, count, sub in electron_groups(r, n, args.score_rows):
+                for first, count, sub in electron_groups(host_segments(r), n, args.score_rows):
                     capture.append(sub, offset + first, count)
             if forward is not None:
-                block.update(forward_block_scores(r, n, ctx, forward, args.score_rows))
+                block.update(
+                    forward_block_scores(host_segments(r), n, ctx, forward, args.score_rows)
+                )
             elif not args.capture_only and args.estimator == "continuous":
                 parts = [
                     (first, continuous_cone_scores(sub, count, cone, ctx))
@@ -1312,7 +1473,7 @@ def main():
                         v[first : first + part[key].size] = part[key]
                     block[key] = v
             elif not args.capture_only:
-                block |= discrete_cone_scores(r, n, cone)
+                block |= discrete_cone_scores(host_segments(r), n, cone)
             sync()
             scoring_s += time.perf_counter() - t2
             for label, g in grids.items():
@@ -1524,6 +1685,8 @@ def main():
             schedule=config.schedule,
             rows_per_round=args.rows_per_round,
             device_staging=args.device_staging,
+            device_segments=args.device_segments,
+            pool_release=args.pool_release,
             radiative_moments=args.radiative_moments,
             moment_level=args.moment_level,
             moment_policy=moment_policy_record,
