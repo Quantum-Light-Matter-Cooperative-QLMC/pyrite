@@ -1,5 +1,7 @@
 """In-process host CPU workers, thread cap and memory admission for simulate (#1956)."""
 
+import pickle
+from concurrent.futures import Future
 from dataclasses import replace
 
 import numba
@@ -9,12 +11,15 @@ from threadpoolctl import threadpool_info
 
 from pyrite import Scene, api
 from pyrite.beams import Beam, PointBunch, Spot
+from pyrite.campaign.sweep import BeamSpec, Sweep, build_cases
 from pyrite.config import FixedSampling, KernelTuning, Numerics
 from pyrite.detectors import Detector
 from pyrite.execution import HostResources, LocalExecutor
 from pyrite.geometry import Footprint, Slab
-from pyrite.montecarlo import _host_limits
+from pyrite.montecarlo import _host_limits, runner
+from pyrite.montecarlo.realization import TransportRealization, bind_realization
 from pyrite.montecarlo.runner import host_parallel
+from pyrite.montecarlo.runner.scheduling import _UNTIMED_OUTPUT_KEYS
 from pyrite.montecarlo.transport import host_memory
 from pyrite.units import ureg
 
@@ -153,3 +158,149 @@ def test_host_resources_accepts_numpy_integers_and_refuses_bool():
     assert type(resources.cpu_workers) is int
     with pytest.raises(ValueError, match="cpu_workers"):
         HostResources(cpu_workers=True)
+
+
+class _InlinePool:
+    """A synchronous stand-in for the spawned shard pool; records submitted ranges."""
+
+    def __init__(self):
+        self.ranges = []
+
+    def submit(self, fn, case, start, stop, core):
+        self.ranges.append((start, stop))
+        future = Future()
+        try:
+            future.set_result(fn(case, start, stop, core))
+        except BaseException as error:  # noqa: BLE001 - delivered through the future
+            future.set_exception(error)
+        return future
+
+    def shutdown(self, wait=True, cancel_futures=False):
+        pass
+
+
+@pytest.fixture(scope="module")
+def shard_case():
+    sweep = Sweep(
+        material="hopg",
+        thickness_ang=1e4,
+        beam=BeamSpec(energy_keV=30.0, energy_spread_frac=1e-3, bunch_length_fs=5.0),
+        tilt_deg=30.0,
+        n_electrons=13,
+        n_electrons_brem=7,
+    )
+    case = bind_realization(build_cases(sweep)[0], TransportRealization())
+    reference = runner.run_case(case, transport_core="per-electron")
+    for key in _UNTIMED_OUTPUT_KEYS:
+        reference.pop(key, None)
+    return case, reference
+
+
+@pytest.fixture
+def inline_pool(monkeypatch):
+    pool = _InlinePool()
+    monkeypatch.setattr(host_parallel, "_shard_pool", lambda workers, worker_bytes: pool)
+    return pool
+
+
+def _assert_identical(got, ref, path=""):
+    for key, value in ref.items():
+        where = f"{path}.{key}"
+        if isinstance(value, dict):
+            _assert_identical(got[key], value, where)
+        elif isinstance(value, np.ndarray):
+            np.testing.assert_array_equal(got[key], value, err_msg=where)
+
+
+def test_fitted_shard_size_keeps_the_worker_reserve():
+    fit = host_parallel.fitted_shard_electrons
+    peak = host_parallel.SHARD_PEAK_FACTOR
+    assert fit(100, GIB, GIB // 2, 0.0) == 100  # no rows: nothing to bound
+    assert fit(100, GIB, GIB // 2, 1.0) == 100  # default already fits
+    free = (GIB - GIB // 2) - (GIB - GIB // 2) // 10
+    assert fit(10**9, GIB, GIB // 2, 1.0) == int(free / peak)
+    assert fit(100, GIB, GIB, 1.0) == 0  # baseline fills the budget
+    assert fit(100, GIB, 0, GIB) == 0  # one electron cannot fit
+
+
+def test_small_worker_memory_streams_smaller_shards_bit_for_bit(
+    shard_case, inline_pool, monkeypatch
+):
+    """Default 4-electron shards are cut to fitted 1-electron shards; the join is unchanged."""
+    case, reference = shard_case
+    budget = 64 * 1_000_000
+    fitted = []
+
+    def fit(default, worker_bytes, baseline, bytes_per_electron):
+        assert worker_bytes == budget and bytes_per_electron > 0
+        fitted.append(default)
+        return 1
+
+    monkeypatch.setattr(host_parallel, "fitted_shard_electrons", fit)
+    monkeypatch.setattr(host_parallel, "_resident_bytes", lambda: 32 * 1_000_000)
+    output, record = host_parallel.run_case_parallel(
+        case, transport_core="per-electron", workers=1, worker_bytes=budget
+    )
+    _assert_identical(output, reference)
+    default = 4  # ceil(13 / (1 worker * SHARDS_PER_WORKER))
+    assert fitted and set(fitted) == {default}
+    assert inline_pool.ranges[0] == (0, default)  # the probe
+    assert inline_pool.ranges[1:] == [(start, start + 1) for start in range(default, 13)]
+    assert record == {
+        "cpu_workers": 1,
+        "shards": 1 + 13 - default,
+        "shard_electrons": 1,
+        "probe_electrons": default,
+    }
+
+
+def test_measured_shard_fits_the_worker_budget(shard_case):
+    case, _ = shard_case
+    from pyrite.montecarlo.runner.history_shards import transport_history_shard
+    from pyrite.montecarlo.runner.stream_sizing import retained_nbytes
+
+    segments = transport_history_shard(case, 0, 4)
+    rate = retained_nbytes(segments) / 4
+    baseline = 100 * 1_000_000
+    sizer = host_parallel.ShardSizer(
+        13, 13, baseline + int(5 * host_parallel.SHARD_PEAK_FACTOR * rate)
+    )
+    sizer.observe(0, 4, segments, baseline + retained_nbytes(segments))
+    assert sizer.baseline_bytes == baseline and sizer.bytes_per_electron == rate
+    assert 1 <= sizer.fitted < 5  # default 13 would not fit; the reserve trims below 5
+    assert sizer.fitted * host_parallel.SHARD_PEAK_FACTOR * rate <= sizer.worker_bytes - baseline
+
+
+def test_worker_memory_below_resident_refuses_before_fan_out(shard_case, inline_pool, monkeypatch):
+    case, _ = shard_case
+    monkeypatch.setattr(host_parallel, "_resident_bytes", lambda: 64 * 1_000_000)
+    with pytest.raises(ValueError, match="worker_memory=1000000 B cannot hold a history shard"):
+        host_parallel.run_case_parallel(
+            case, transport_core="per-electron", workers=2, worker_bytes=1_000_000
+        )
+    assert len(inline_pool.ranges) == 1  # only the probe ran
+
+
+def test_probe_admission_failure_names_worker_memory(shard_case, inline_pool, monkeypatch):
+    case, _ = shard_case
+
+    def refuse(case, start, stop, core):
+        raise host_memory.HostMemoryResourceError("retained transport output", 4096, 0)
+
+    monkeypatch.setattr(host_parallel, "_transport_shard", refuse)
+    with pytest.raises(ValueError, match=r"worker_memory=1000000 B cannot transport a 2-electron"):
+        host_parallel.run_case_parallel(
+            case, transport_core="per-electron", workers=2, worker_bytes=1_000_000
+        )
+    assert inline_pool.ranges == [(0, 2)]
+
+
+def test_host_memory_error_survives_a_process_boundary():
+    error = host_memory.HostMemoryResourceError("retained transport output", 4096, 1024)
+    copy = pickle.loads(pickle.dumps(error))
+    assert (copy.phase, copy.required_bytes, copy.available_bytes) == (
+        "retained transport output",
+        4096,
+        1024,
+    )
+    assert str(copy) == str(error)

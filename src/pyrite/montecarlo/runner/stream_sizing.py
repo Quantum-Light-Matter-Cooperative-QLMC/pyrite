@@ -39,6 +39,15 @@ MIN_POOL_FRACTION = 0.5
 _MIB = 1024**2
 
 
+def retained_nbytes(block: Mapping[str, Any]) -> int:
+    """Bytes of a block result's top-level row arrays (scalars and metadata excluded)."""
+    return sum(
+        int(value.nbytes)
+        for value in block.values()
+        if hasattr(value, "nbytes") and getattr(value, "ndim", 0) >= 1
+    )
+
+
 class MemoryBlockSizer:
     """Choose whole-electron blocks for one streamed run from ``target_mib``."""
 
@@ -69,11 +78,7 @@ class MemoryBlockSizer:
 
     def observe(self, start: int, stop: int, block: Mapping[str, Any]) -> None:
         """Keep the largest retained bytes per electron seen."""
-        size = sum(
-            int(value.nbytes)
-            for value in block.values()
-            if hasattr(value, "nbytes") and getattr(value, "ndim", 0) >= 1
-        )
+        size = retained_nbytes(block)
         self.bytes_per_electron = max(self.bytes_per_electron, size / max(stop - start, 1))
 
     @contextmanager

@@ -39,6 +39,10 @@ class HostMemoryResourceError(BackendResourceError):
             "or request a larger enforced memory limit. No histories were truncated."
         )
 
+    def __reduce__(self):
+        # Worker processes raise this; the default reduction replays only the message.
+        return type(self), (self.phase, self.required_bytes, self.available_bytes)
+
 
 #: cgroup v2 mount and this process's membership file; test seams.
 _CGROUP_ROOT = "/sys/fs/cgroup"
