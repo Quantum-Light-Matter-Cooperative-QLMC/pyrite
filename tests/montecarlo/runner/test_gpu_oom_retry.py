@@ -745,18 +745,24 @@ def test_brem_oom_keeps_the_characteristic_chunk(monkeypatch):
 
 def test_allocation_retry_counts_pruning_diagnostics_once(monkeypatch):
     """A retry after a finished continuum does not repeat its pruning record (#1600)."""
-    from pyrite.montecarlo.runner import diffracted_brem
+    from pyrite.montecarlo.runner import absorption_pruning, diffracted_brem
     from pyrite.montecarlo.spectrum import _escape_pruning
     from tests.helpers.segments import runner_transport_payload
 
-    def scored(*_args, **_kwargs):
-        state = _escape_pruning._ACTIVE.get()
-        if state is not None:  # stand-in for a scorer's per-call diagnostics
-            state.record("brem", 4, 1)
-        return np.ones(2)
+    def scored(family):
+        def score(*_args, **_kwargs):
+            state = _escape_pruning._ACTIVE.get()
+            if state is not None:
+                state.record(family, 4, 1)
+            return np.ones(2)
 
-    for name in ("_cxr_for_segments", "_characteristic_from_segments", "_brem_wide_from_segments"):
-        monkeypatch.setattr(runner, name, scored)
+        return score
+
+    # Exercise the GPU's admitted line-pruning scope even in a CPU test.
+    monkeypatch.setattr(absorption_pruning, "line_admission_refusal", lambda: None)
+    monkeypatch.setattr(runner, "_cxr_for_segments", scored("cxr"))
+    monkeypatch.setattr(runner, "_characteristic_from_segments", lambda *a, **kw: np.ones(2))
+    monkeypatch.setattr(runner, "_brem_wide_from_segments", scored("brem"))
     monkeypatch.setattr(runner._RESOURCE_POLICY, "gpu_oom", (DummyOOM,))
     original = diffracted_brem.case_diffracted_brem
     failures = []
@@ -788,6 +794,7 @@ def test_allocation_retry_counts_pruning_diagnostics_once(monkeypatch):
     monkeypatch.setattr(diffracted_brem, "case_diffracted_brem", diffracted)
     retried = recovery._spectrum_case_retry(dict(case), transport())
     assert failures
+    assert reference["absorption_pruning"]["counts"]["cxr"]["calls"] == 1
     assert reference["absorption_pruning"]["counts"]["brem"]["calls"] == 1
     assert retried["absorption_pruning"] == reference["absorption_pruning"]
 
