@@ -842,7 +842,9 @@ def _sbethe_stopping_magnitude_xp(E_eval, layer_index, stopping_tables):
     return stopping
 
 
-def _clip_segments_to_cutoff(segments, E_cut_keV, composition, layers=None):
+def _clip_segments_to_cutoff(
+    segments, E_cut_keV, composition, layers=None, *, population_limit=None
+):
     """Clip terminal material flights to a population-specific energy floor.
 
     Transport may be shared by radiation populations with different cutoffs.
@@ -860,12 +862,20 @@ def _clip_segments_to_cutoff(segments, E_cut_keV, composition, layers=None):
     The solve uses the SBETHE tables the transport attached as
     ``stopping_tables`` when they are present, and falls back to the
     Joy-Luo/Berger-Seltzer reference splice only for segments transported
-    without tables (the explicit reference path)."""
+    without tables (the explicit reference path).
+
+    ``population_limit`` additionally keeps only rows with
+    ``elec_id < population_limit`` in the same index gather (#1958). Every
+    clip step is row-local, so this equals clipping all rows and filtering
+    afterwards, row for row and bit for bit, without gathering, staging or
+    solving the stopping power of histories the caller would discard."""
     if E_cut_keV is None:
         return segments
 
     seg_E = xp.asarray(segments["E_keV"], dtype=REAL)
     keep = seg_E >= REAL(E_cut_keV)
+    if population_limit is not None:
+        keep &= xp.asarray(segments["elec_id"]) < int(population_limit)
     # Gather with an explicit index, NOT with the boolean mask. CuPy has to know
     # the survivor COUNT to size a boolean-mask result, and reads it back to the
     # host to find out -- a blocking device->host sync for EVERY key, i.e. one

@@ -663,6 +663,21 @@ def characteristic_line_window_mass(
     return report
 
 
+def _scored_population(segments, electron_limit):
+    """Scored electron count and the clip's background selection (#1958).
+
+    A limit below the transported ``Ne`` is selected inside the cutoff clip;
+    equal and unlimited counts keep the unmasked clip.
+    """
+    Ne = segments["Ne"] if electron_limit is None else electron_limit
+    if isinstance(Ne, bool) or int(Ne) <= 0:
+        raise ValueError("electron_limit/segments['Ne'] must be a positive integer")
+    transported = segments.get("Ne")
+    if electron_limit is None or transported is None or int(Ne) >= int(transported):
+        return Ne, None
+    return Ne, int(Ne)
+
+
 def _characteristic_transport_cutoff_keV(E_cut_keV: object) -> float:
     """Resolve the enforced lower validity boundary for characteristic scoring.
 
@@ -1106,10 +1121,10 @@ def mc_characteristic_spectrum(
     all_tables, relaxation_cutoff = _scoring_tables_and_cutoff(
         comp, data_dir, fluorescence_yields, ionization_model, relaxation_cutoff_eV
     )
-    segments = _clip_segments_to_cutoff(segments, characteristic_cutoff_keV, comp, layers)
-    Ne = segments["Ne"] if electron_limit is None else electron_limit
-    if isinstance(Ne, bool) or int(Ne) <= 0:
-        raise ValueError("electron_limit/segments['Ne'] must be a positive integer")
+    Ne, population_limit = _scored_population(segments, electron_limit)
+    segments = _clip_segments_to_cutoff(
+        segments, characteristic_cutoff_keV, comp, layers, population_limit=population_limit
+    )
 
     measure_histories = _electron_band_eV is not None
     if _electron_band_eV is None:
