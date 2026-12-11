@@ -9,6 +9,10 @@ from pyrite.montecarlo.spectrum.cxr._fourier_cutoffs import (
     cutoff_rectangles,
     partitioned_positive_modes,
 )
+from pyrite.montecarlo.spectrum.cxr._fourier_host_setup import (
+    host_cutoff_rectangles,
+    stable_mode_order,
+)
 
 _RANDOM_COUNTS = np.sort(np.random.default_rng(1192).integers(0, 700, 400)).tolist()
 
@@ -35,6 +39,25 @@ def test_odd_prefix_plan_equals_per_bit_plan(counts):
     got = _odd_prefix_rectangles(counts, int(counts[-1]))
     assert got.dtype == np.int64
     np.testing.assert_array_equal(got, expected)
+
+
+@pytest.mark.parametrize("case", ["empty", "zeros", "ties", "random", "outlier"])
+def test_host_setup_preserves_stable_order_and_rectangle_rows(case):
+    rng = np.random.default_rng(1971)
+    n = 16_385
+    counts = {
+        "empty": np.empty(0, dtype=np.int64),
+        "zeros": np.zeros(n, dtype=np.int64),
+        "ties": np.resize(np.array([7, 0, 15, 7, 16, 15, 8]), n),
+        "random": rng.integers(0, 1 << 14, n),
+        "outlier": np.r_[np.zeros(n - 1, dtype=np.int64), 1 << 40],
+    }[case]
+    order = np.argsort(counts, kind="stable")
+    np.testing.assert_array_equal(stable_mode_order(counts), order)
+    sorted_counts = counts[order]
+    np.testing.assert_array_equal(
+        host_cutoff_rectangles(sorted_counts), cutoff_rectangle_array(sorted_counts)
+    )
 
 
 def test_large_repeated_cutoffs_need_no_line_index_duplication():

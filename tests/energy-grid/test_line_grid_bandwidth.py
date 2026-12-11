@@ -49,6 +49,7 @@ from pyrite.montecarlo.runner.cxr_grid import (
     cxr_truncation_audit,
     cxr_yield_statistics,
 )
+from pyrite.montecarlo.spectrum.cxr import _kernels
 from pyrite.montecarlo.spectrum.cxr._bin_quadrature import sincsq_window_mass
 from pyrite.montecarlo.spectrum.cxr._kernels import _accumulate_edge_truncation
 from pyrite.montecarlo.spectrum.cxr_seeds import (
@@ -330,6 +331,50 @@ def test_audit_sums_line_mass_per_electron_when_counted():
     assert float(audit["line_mass"]) == pytest.approx(4.0)
     with pytest.raises(ValueError, match="outside the 3 line electrons"):
         _accumulate_edge_truncation(audit, E_r[:1], a_width[:1], xp.ones(1), xp.asarray([3]))
+
+
+@pytest.mark.skipif(xp is not np, reason="NumPy host audit")
+def test_host_edge_audit_preserves_all_mass_bits(monkeypatch):
+    rng = np.random.default_rng(1971)
+    n = 16_393  # Odd length exercises the NumPy reduction's trailing elements.
+    energy = rng.uniform(100.0, 1500.0, n)
+    energy[:3] = [50.0, 1000.0, 1250.0]
+    width = np.exp(rng.uniform(-10.0, 3.0, n))
+    weight = np.exp(rng.uniform(-12.0, 1.0, n))
+    electron = rng.integers(0, 257, n)
+    settings = dict(
+        start_eV=50.0,
+        stop_eV=1000.0,
+        extension_stops_eV=(1250.0, 1500.0),
+        n_electrons=257,
+        band_eV=(100.0, 500.0),
+        spectral_bands_eV=((400.0, 450.0), (450.0, 500.0)),
+    )
+
+    def audit():
+        result = settings.copy()
+        for batch in (slice(None), slice(1, None)):
+            _accumulate_edge_truncation(
+                result, energy[batch], width[batch], weight[batch], electron[batch]
+            )
+        return result
+
+    actual = audit()
+    monkeypatch.setattr(_kernels, "_HOST_EDGE_MIN_LINES", n + 1)
+    with np.errstate(over="ignore"):
+        expected = audit()
+    for key in (
+        "line_mass",
+        "mass_above",
+        "mass_below",
+        "mass_above_extension",
+        "electron_mass",
+        "band_mass",
+        "electron_spectral_mass",
+    ):
+        np.testing.assert_array_equal(
+            np.asarray(actual[key]).view(np.uint64), np.asarray(expected[key]).view(np.uint64)
+        )
 
 
 def test_line_yield_statistics_is_the_relative_standard_error_of_the_mean():
