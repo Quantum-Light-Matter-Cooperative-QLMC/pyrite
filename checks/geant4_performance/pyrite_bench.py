@@ -56,12 +56,10 @@ ENERGY_FRACTION_EDGES = (0.0, 0.25, 0.5, 0.75, 0.9, 1.0000000001)
 # Only these CXR-package helpers may run: segment clipping/orientation geometry
 # the bremsstrahlung estimator imports. They compute no PXR/CBS amplitude or line.
 SHARED_GEOMETRY = {
-    "pyrite.montecarlo.spectrum.cxr._kernels." + name
-    for name in (
-        "_clip_segments_to_cutoff",
-        "_observation_direction",
-        "_validate_groove_escape_direction",
-    )
+    "pyrite.montecarlo.spectrum.cxr._cutoff_clip._background_population_limit",
+    "pyrite.montecarlo.spectrum.cxr._cutoff_clip._clip_segments_to_cutoff",
+    "pyrite.montecarlo.spectrum.cxr._kernels._observation_direction",
+    "pyrite.montecarlo.spectrum.cxr._kernels._validate_groove_escape_direction",
 }
 
 
