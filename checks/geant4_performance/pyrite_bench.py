@@ -720,7 +720,8 @@ def _event_rows(events, code):
     if _is_device(events):
         import cupy as cp
 
-        return cp.flatnonzero(events == code).get()
+        # CuPy refuses IntEnum operands; the plain code compares identically.
+        return cp.flatnonzero(events == int(code)).get()
     return np.flatnonzero(events == code)
 
 
