@@ -428,8 +428,8 @@ def test_shared_mode_runs_handle_empty_and_all_broad_lines():
         host_fourier_runs_reduce(E, -a, w, axes)
 
 
-def test_direct_rectangles_are_bitwise_serial_and_thread_independent():
-    """Work-balanced direct chunks equal the serial item sums exactly (#1966).
+def test_direct_rectangles_match_serial_and_are_thread_independent():
+    """Work-balanced direct chunks match the serial item sums (#1966, #1978).
 
     Validation: cxr-line-fourier-reduction
     """
@@ -476,8 +476,12 @@ def test_direct_rectangles_are_bitwise_serial_and_thread_independent():
                 results.append(out)
     finally:
         numba.set_num_threads(before)
+    # The rotation recurrence (#1978) rounds differently from one cos/sin
+    # pair per (line, mode) but never depends on threads or chunking.
+    scale = np.abs(constant).sum() + dt * size * np.abs(linear).sum()
     for out in results:
-        np.testing.assert_array_equal(out, expected)
+        np.testing.assert_array_equal(out, results[0])
+    assert np.abs(results[0] - expected).max() <= 1e-12 * scale
     empty = np.zeros(4, dtype=np.complex128)
     _direct_rectangles(phase, constant, linear, rectangles[:0], dt, empty, 8)
     np.testing.assert_array_equal(empty, 0.0)

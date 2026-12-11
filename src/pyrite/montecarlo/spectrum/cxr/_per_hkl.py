@@ -32,6 +32,7 @@ from ._formation import (
     formation_window_half_width,
 )
 from ._grouped import accumulate_flight_grouped
+from ._host_lines import host_lines_apply, host_reflection_lines
 from ._kernels import (
     _cxr_amp_sq_core,
     _energy_slices,
@@ -839,12 +840,17 @@ def _reflection_lines(
 
     Pure for the incoherent route: reads ``st`` and writes nothing, so rows
     may be built concurrently (#1970) and committed in order. The coherent
-    and flight-grouped routes accumulate here and return ``None``.
+    and flight-grouped routes accumulate here and return ``None``. On the
+    NumPy backend the incoherent lines come from the fused kernel of
+    :mod:`._host_lines` when it applies.
 
+    Validation: host-line-kernel-fusion
     Validation: segment-escape-average
     Validation: temporal-intensity-profile
     Validation: cbs-amplitude
     """
+    if host_lines_apply(st, mu_tables):
+        return host_reflection_lines(st, g_vec_d, e_s, e_p, g2, (chi_re, chi_im, u_re, u_im), wm)
     req = st.request
     components = req.components
     coherent = req.coherent
