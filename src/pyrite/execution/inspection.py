@@ -39,9 +39,8 @@ def inspect_execution(profile: ExecutionProfile, case_count: int) -> dict[str, A
         units = math.ceil(case_count / batch)
         maximum = (cfg.max_workers or cfg.workers) if cfg.adaptive else cfg.workers
         if cfg.cluster == "slurm":
-            # Each SLURM job holds `resources` and packs one single-unit
-            # worker process per core (one per GPU job); jobs stay requested.
-            per_allocation = processes_per_job(profile.resources)
+            # Each SLURM job holds `resources` and packs one task slot per process.
+            per_allocation = processes_per_job(profile.resources, cfg.cpu_threads_per_worker)
             concurrency = min(units, maximum * per_allocation)
             allocations = maximum
         else:

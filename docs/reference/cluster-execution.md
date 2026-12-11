@@ -225,12 +225,18 @@ A single-allocation batch runner (`SLURMRunner`, `dask-mpi`) is not supported.
 
 With `cluster = "slurm"`, each worker **job** holds the profile's `resources`:
 `cpu_cores` cores and `memory_bytes` of memory (`4GiB` when unset and the site
-config gives none). A CPU job runs `cpu_cores` single-threaded Dask worker
-processes. Each process runs one work unit at a time, serially, with BLAS
-threads limited to one, so `workers` jobs run `workers × cpu_cores` work units
-at once. dask-jobqueue divides the job's memory evenly among its processes.
-`--execution-plan` reports `worker_processes_per_allocation`, and each run's
-`execution.json` records the same layout under `worker_topology`.
+config gives none). By default a CPU job starts one Dask process per
+allocated CPU. For CPU SLURM case sweeps, set `cpu_threads_per_worker` to a
+positive divisor of `cpu_cores` to use fewer processes. For example,
+`cpu_threads_per_worker = 4` with `cpu_cores = 16` starts four workers.
+Each runs one work unit at a time with a Numba thread cap of four and a
+BLAS thread cap of one. A lower `NUMBA_NUM_THREADS` takes precedence.
+dask-jobqueue divides the job's memory evenly among its processes.
+
+`--execution-plan` reports `worker_processes_per_allocation`. Each run's
+`execution.json` records the layout and the requested Numba cap under
+`worker_topology`. The wider cap requires PyRITE-managed CPU SLURM
+workers and whole-case work units.
 
 Workers that PyRITE starts (`local` and `slurm`) do not inherit Dask's stock
 `MALLOC_TRIM_THRESHOLD_=65536` (`distributed.nanny.pre-spawn-environ`). That

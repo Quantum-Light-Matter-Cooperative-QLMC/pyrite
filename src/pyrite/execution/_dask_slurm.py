@@ -121,9 +121,16 @@ def lifetime_args(walltime: Any) -> list[str]:
     return ["--lifetime", f"{lifetime}s", "--lifetime-stagger", f"{stagger}s"]
 
 
-def processes_per_job(resources: Any) -> int:
-    """Dask worker processes in one SLURM job: one per core, or one per GPU job."""
-    return 1 if resources.gpu_count else resources.cpu_cores
+def processes_per_job(resources: Any, cpu_threads_per_worker: int = 1) -> int:
+    """Dask worker processes in one SLURM allocation."""
+    if resources.gpu_count:
+        if cpu_threads_per_worker != 1:
+            raise ValueError("cpu_threads_per_worker > 1 requires a CPU allocation")
+        return 1
+    processes, remainder = divmod(resources.cpu_cores, cpu_threads_per_worker)
+    if remainder:
+        raise ValueError("cpu_threads_per_worker must divide the allocation's cpu_cores")
+    return processes
 
 
 def _accepted_keywords() -> set[str]:
@@ -172,6 +179,17 @@ def _flag_present(args: list[Any], flag: str) -> bool:
     return any(str(arg) == flag or str(arg).startswith(f"{flag}=") for arg in args)
 
 
+def _worker_packing(config: Any, resources: Any, worker_args: list[Any]) -> dict[str, int]:
+    """Keep one Dask slot per CPU process and reserve space for native teams."""
+    threads = config.cpu_threads_per_worker
+    processes = processes_per_job(resources, threads)
+    if threads == 1:
+        return {"cores": resources.cpu_cores, "processes": processes}
+    if any(_flag_present(worker_args, flag) for flag in ("--nthreads", "--nworkers", "--nprocs")):
+        raise ValueError("cpu_threads_per_worker owns the Dask worker count and task slots")
+    return {"cores": processes, "processes": processes, "job_cpu": resources.cpu_cores}
+
+
 def cluster_kwargs(config: Any, resources: Any) -> dict[str, Any]:
     """Keywords for ``SLURMCluster``: site table/config, then PyRITE fields on top.
 
@@ -197,8 +215,6 @@ def cluster_kwargs(config: Any, resources: Any) -> dict[str, Any]:
     kwargs = dict(config.jobqueue)
     if config.config_name:
         kwargs["config_name"] = config.config_name
-    kwargs["cores"] = resources.cpu_cores
-    kwargs["processes"] = processes_per_job(resources)
     if resources.memory_bytes:
         kwargs["memory"] = f"{max(1, resources.memory_bytes // 1024**2)}MiB"
     elif effective("memory") is None:
@@ -208,6 +224,7 @@ def cluster_kwargs(config: Any, resources: Any) -> dict[str, Any]:
     if config.walltime:
         kwargs["walltime"] = config.walltime
     worker_args = list(effective("worker_extra_args") or [])
+    kwargs.update(_worker_packing(config, resources, worker_args))
     if resources.gpu_count:
         directives = [*(effective("job_extra_directives") or []), *(effective("job_extra") or [])]
         if not any(_GPU_DIRECTIVE.search(str(d)) for d in directives):
