@@ -45,6 +45,7 @@ from ._kernels import (
     _PREF_C1,
     _RESONANCE_ROOT_RTOL,
     _SEG_ARRAYS,
+    _background_population_limit,
     _clip_segments_to_cutoff,
     _dot3_core,
     _elemental_log_mu_table,

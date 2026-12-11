@@ -842,6 +842,19 @@ def _sbethe_stopping_magnitude_xp(E_eval, layer_index, stopping_tables):
     return stopping
 
 
+def _background_population_limit(segments, electron_limit):
+    """``electron_limit`` when it selects fewer histories than were transported.
+
+    The clip's ``population_limit`` for a scorer that keeps ``elec_id <
+    electron_limit`` afterwards (#1958); ``None`` (unmasked clip) for unlimited
+    and equal counts.
+    """
+    transported = segments.get("Ne")
+    if electron_limit is None or transported is None:
+        return None
+    return int(electron_limit) if int(electron_limit) < int(transported) else None
+
+
 def _clip_segments_to_cutoff(
     segments, E_cut_keV, composition, layers=None, *, population_limit=None
 ):

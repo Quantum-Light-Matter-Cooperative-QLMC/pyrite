@@ -114,3 +114,54 @@ def test_spectrum_is_bitwise_with_and_without_population_clip(
         np.testing.assert_array_equal(selected, reference, err_msg=name)
         if name == "sorted":
             assert reference.max() > 0.0
+
+
+def _unmasked_brem_clip(patch, brem):
+    calls = []
+    original = brem._clip_segments_to_cutoff
+
+    def clip(*args, population_limit=None, **kwargs):
+        calls.append(population_limit)
+        return original(*args, **kwargs)
+
+    patch.setattr(brem, "_clip_segments_to_cutoff", clip)
+    return calls
+
+
+@pytest.mark.parametrize("model", ["bethe-heitler", "eedl"])
+@pytest.mark.parametrize("limit", [1, 5, NE, None])
+@pytest.mark.parametrize("variant", ["plain", "band", "photon-block"])
+def test_uncoupled_brem_is_bitwise_with_and_without_population_clip(
+    transported, monkeypatch, model, limit, variant
+):
+    """The uncoupled continuum clip selects the same background rows (#1958)."""
+    pytest.importorskip("endf_parserpy")
+    from pyrite.montecarlo.spectrum import brem
+    from pyrite.montecarlo.spectrum._brem_block_setup import brem_setup_override
+
+    grid = np.linspace(2.0e3, 3.0e4, 24)
+    options = dict(
+        composition=CARBON, layers=LAYERS, electron_limit=limit, E_cut_keV=25.0,
+        cross_section_model=model, chunk=97,
+    )  # fmt: skip
+    if variant == "band":
+        options["electron_band_weights"] = np.where(grid < 1.0e4, 1.0, 0.0)
+    if variant == "photon-block":
+        options["photon_block"] = 7
+
+    def score(segments):
+        if variant != "photon-block":
+            return brem.mc_brem_spectrum(segments, grid, **options)
+        with brem_setup_override():
+            return brem.mc_brem_spectrum(segments, grid, **options)
+
+    for name, segments in _layouts(transported):
+        selected = score(segments)
+        with monkeypatch.context() as patch:
+            calls = _unmasked_brem_clip(patch, brem)
+            reference = score(segments)
+        expected = limit if limit is not None and limit < NE else None
+        assert calls and set(calls) == {expected}, name
+        np.testing.assert_array_equal(selected, reference, err_msg=name)
+        if name == "sorted":
+            assert np.max(reference) > 0.0

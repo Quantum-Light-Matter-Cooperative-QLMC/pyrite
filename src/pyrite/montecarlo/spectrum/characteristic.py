@@ -61,6 +61,7 @@ from ._characteristic_profiles import _lorentzian_bin_weights as _lorentzian_bin
 from ._escape_pruning import score_characteristic_groups
 from ._ordered_bincount import ordered_bincount
 from .cxr import (
+    _background_population_limit,
     _clip_segments_to_cutoff,
     _observation_direction,
     _validate_groove_escape_direction,
@@ -664,18 +665,11 @@ def characteristic_line_window_mass(
 
 
 def _scored_population(segments, electron_limit):
-    """Scored electron count and the clip's background selection (#1958).
-
-    A limit below the transported ``Ne`` is selected inside the cutoff clip;
-    equal and unlimited counts keep the unmasked clip.
-    """
+    """Scored electron count and the clip's background selection (#1958)."""
     Ne = segments["Ne"] if electron_limit is None else electron_limit
     if isinstance(Ne, bool) or int(Ne) <= 0:
         raise ValueError("electron_limit/segments['Ne'] must be a positive integer")
-    transported = segments.get("Ne")
-    if electron_limit is None or transported is None or int(Ne) >= int(transported):
-        return Ne, None
-    return Ne, int(Ne)
+    return Ne, _background_population_limit(segments, electron_limit)
 
 
 def _characteristic_transport_cutoff_keV(E_cut_keV: object) -> float:

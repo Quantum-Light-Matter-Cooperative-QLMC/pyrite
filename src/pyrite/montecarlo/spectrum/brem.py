@@ -48,6 +48,7 @@ from .characteristic import (
     CHARACTERISTIC_ENDF_PARSERPY_VERSION as BREM_ENDF_PARSERPY_VERSION,
 )
 from .cxr import (
+    _background_population_limit,
     _clip_segments_to_cutoff,
     _observation_direction,
     _validate_groove_escape_direction,
@@ -979,8 +980,9 @@ def mc_brem_spectrum(
         _require_bremslib_tables(bremslib_tables) if cross_section_model == "bremslib" else {}
     )
     segments = cached_brem_setup(
-        "clip", _clip_segments_to_cutoff, segments, E_cut_keV, comp, layers
-    )
+        "clip", _clip_segments_to_cutoff, segments, E_cut_keV, comp, layers,
+        population_limit=_background_population_limit(segments, electron_limit),
+    )  # fmt: skip
     Ne = segments["Ne"] if electron_limit is None else electron_limit
 
     n_hat = _observation_direction(theta_obs_rad, n_hat)
