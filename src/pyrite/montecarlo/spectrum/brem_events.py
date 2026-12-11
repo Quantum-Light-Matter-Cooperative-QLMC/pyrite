@@ -15,7 +15,8 @@ from ...materials.attenuation import (
     _normalize_composition,
 )
 from ..transport.events import EVENT_CUTOFF, EVENT_HARD_RADIATIVE
-from .brem import _jit_reduction_enabled, _PackedBandWeights, mc_brem_spectrum
+from ._brem_primary_bands import _PackedBandWeights
+from .brem import _jit_reduction_enabled, mc_brem_spectrum
 from .brem_bremslib import (
     BremsLibBremsstrahlungTable,
     _cell_unit_cm2,
