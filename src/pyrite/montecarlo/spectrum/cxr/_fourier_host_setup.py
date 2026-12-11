@@ -1,4 +1,4 @@
-"""Integer-only setup for the exact-cutoff host Fourier reducer."""
+"""Mode ordering and line setup for the exact-cutoff host Fourier reducer."""
 
 import numpy as np
 from numba import get_num_threads, njit, prange
@@ -9,6 +9,10 @@ from ._fourier_cutoffs import cutoff_rectangle_array
 # bound scratch for sparse mode ranges and high thread counts.
 _MIN_LINES = 16_384
 _MAX_COUNTERS = 8 << 20
+
+# Combine the three low cutoff bits in one direct rectangle. Keep the
+# binary partition above this boundary to preserve the large FFT grids.
+_DIRECT_TAIL_RADIX = 8
 
 
 def stable_mode_order(counts):
@@ -80,7 +84,12 @@ def _gather_line_terms(
 
 
 def host_cutoff_rectangles(counts):
-    """Plan rectangles for already sorted, nonnegative last active modes."""
+    """Plan rectangles for already sorted, nonnegative last active modes.
+
+    The dense route groups the low three cutoff bits into a single exact
+    tail and keeps the wider binary blocks. The sparse binary planner does
+    not allocate by maximum cutoff.
+    """
     if counts.size >= _MIN_LINES and 0 <= counts[0] <= counts[-1] < min(counts.size, _MAX_COUNTERS):
         return _dense_rectangles(counts, int(counts[-1]))
     return cutoff_rectangle_array(counts)
@@ -89,7 +98,7 @@ def host_cutoff_rectangles(counts):
 @njit(cache=True)
 def _dense_rectangles(counts, top):  # pragma: no cover - numba
     # offsets[mode] is the first line whose last active mode is >= mode.
-    # Walk the sorted lines once, then visit odd prefixes in reference order.
+    # Walk the sorted lines once, then visit binary prefixes, most significant first, then the low-mode tails.
     offsets = np.empty(top + 2, dtype=np.intp)
     mode = 0
     for i in range(counts.size):
@@ -101,10 +110,10 @@ def _dense_rectangles(counts, top):  # pragma: no cover - numba
     width = 1
     while width <= top // 2:
         width *= 2
-    # Each positive cutoff starts at most one odd-prefix group.
+    # Each nonempty row starts at a distinct positive cutoff group.
     rows = np.empty((top, 4), dtype=np.int64)
     n = 0
-    while width:
+    while width >= _DIRECT_TAIL_RADIX:
         for first in range(width, top + 1, 2 * width):
             lo, hi = offsets[first], offsets[min(first + width, top + 1)]
             if hi != lo:
@@ -113,4 +122,12 @@ def _dense_rectangles(counts, top):  # pragma: no cover - numba
                 rows[n, 2], rows[n, 3] = lo, hi
                 n += 1
         width //= 2
+
+    for prefix in range(0, top + 1, _DIRECT_TAIL_RADIX):
+        for cutoff in range(prefix + 1, min(prefix + _DIRECT_TAIL_RADIX, top + 1)):
+            lo, hi = offsets[cutoff], offsets[cutoff + 1]
+            if hi != lo:
+                rows[n, 0], rows[n, 1] = prefix + 1, cutoff + 1
+                rows[n, 2], rows[n, 3] = lo, hi
+                n += 1
     return rows[:n]
