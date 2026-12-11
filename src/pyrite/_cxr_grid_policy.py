@@ -1194,13 +1194,7 @@ _COORDINATE_CACHE_REVISION = 1
 
 
 def coordinate_cache_key(payload: Mapping[str, Any], resolution_inputs: Mapping[str, Any]) -> str:
-    """Content address for one automatically resolved grid.
-
-    Keyed by the policy plus every case input the resolution depends on
-    (material, geometry, beam, seed, electron count). Purely a speed cache: it
-    never participates in case identity, so a cold and a warm cache produce the
-    same result key.
-    """
+    """Address a speed-cache entry by revision, policy and resolution inputs."""
     encoded = json.dumps(
         {"revision": _COORDINATE_CACHE_REVISION, "policy": payload, "inputs": resolution_inputs},
         sort_keys=True,
