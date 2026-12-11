@@ -133,7 +133,7 @@ def _(np, plt, source):
         ylabel="Photons / (s · eV · sr)",
         yscale="log",
         xlim=(source.energy_eV[0] / 1_000, source.energy_eV[-1] / 1_000),
-        ylim=(0.1, 2e3)
+        ylim=(0.1, 2e3),
     )
     _cut_ax.legend(title="Observation direction")
     _cut_ax.grid(alpha=0.25)

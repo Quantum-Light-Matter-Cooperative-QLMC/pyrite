@@ -61,7 +61,14 @@ def _(mo, np):
     band_eV = (600.0, 2_000.0)
 
     @mo.persistent_cache(pin_modules=True)
-    def source(*, tilt_deg=30.0, thickness_nm=100.0, spot_fwhm_mm=0.45, cxr_histories=2**17, brem_histories=256):
+    def source(
+        *,
+        tilt_deg=30.0,
+        thickness_nm=100.0,
+        spot_fwhm_mm=0.45,
+        cxr_histories=2**17,
+        brem_histories=256,
+    ):
         """PXR/CBS source for a 30 keV beam on a 2 mm × 2 mm HOPG (002) slab."""
         # Build unit-bearing objects inside: the cache cannot hash pint registries.
         from pyrite.units import ureg

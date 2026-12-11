@@ -298,6 +298,7 @@ _SPECTRUM_BACKEND_MODULES = (
     "cxr._bin_queue",
     "cxr._chunk_slices",
     "cxr._coverage",
+    "cxr._cutoff_clip",
     "cxr._cpu_reduce",
     "cxr._escape_mu",
     "cxr._fiber_history",

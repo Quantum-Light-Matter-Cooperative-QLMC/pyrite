@@ -63,6 +63,7 @@ from ._ordered_bincount import ordered_bincount
 from .cxr import (
     _clip_segments_to_cutoff,
     _observation_direction,
+    _scored_population,
     _validate_groove_escape_direction,
 )
 from .segment_escape import mean_transmission, segment_escape_paths
@@ -1106,10 +1107,10 @@ def mc_characteristic_spectrum(
     all_tables, relaxation_cutoff = _scoring_tables_and_cutoff(
         comp, data_dir, fluorescence_yields, ionization_model, relaxation_cutoff_eV
     )
-    segments = _clip_segments_to_cutoff(segments, characteristic_cutoff_keV, comp, layers)
-    Ne = segments["Ne"] if electron_limit is None else electron_limit
-    if isinstance(Ne, bool) or int(Ne) <= 0:
-        raise ValueError("electron_limit/segments['Ne'] must be a positive integer")
+    Ne, population_limit = _scored_population(segments, electron_limit)
+    segments = _clip_segments_to_cutoff(
+        segments, characteristic_cutoff_keV, comp, layers, population_limit=population_limit
+    )
 
     measure_histories = _electron_band_eV is not None
     if _electron_band_eV is None:
