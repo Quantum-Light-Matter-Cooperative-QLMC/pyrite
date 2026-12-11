@@ -9,7 +9,7 @@ Accelerator modules stay lazily imported.
 Validation: sbethe-corrected-stopping
 """
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from typing import Any
 
 import numpy as np
@@ -863,6 +863,7 @@ def _run_per_electron(t, *, lut):
         "keys": t.transport_keys,
         "on_batch": p.transport_progress,
     }
+    options["config"] = _with_row_sink(t, options["config"], core_xp, lut)
     if lut:
         lut_tables = (t.transport_lut.n_el, s.L_top, s.L_bot, t.transport_lut, e.E_keV)
         straggling = (t.stragg_layer_tables, t.straggle_on, t.stragg_dE)
@@ -899,6 +900,44 @@ def _run_per_electron(t, *, lut):
         )
     vacuum = getattr(core, "vacuum", lambda: _NO_VACUUM)()
     return _CoreOutcome(*counts, seg_xp, vacuum, split_record)
+
+
+def _with_row_sink(t, config, core_xp, lut):
+    """Adapt a continuation ``_row_sink`` to per-flush partial results (#1998).
+
+    The caller's sink receives, per flush, the result dict this pass would
+    return for those rows alone: per-segment fields cover only the flushed
+    rows (``electron_id`` stays block-local), while exit tallies and
+    per-electron fields belong to the final result, which holds no rows.
+    Fails closed wherever rows must be whole: host rows, the LUT, cascades,
+    cone splitting, grooves, and completed hard-photon directions (their
+    draws follow the block's canonical row order).
+    """
+    p = t.inputs
+    requested = p.per_electron_config.continuation
+    sink = None if requested is None else requested._row_sink
+    if sink is None:
+        return config
+    unsupported = {
+        "keep_segments_on_device=False": not p.keep_segments_on_device,
+        "a non-continuation schedule": config.continuation is None,
+        "the transport LUT": lut,
+        "secondary cascades": p._secondary is not None,
+        "cone splitting": p._cone_split is not None,
+        "grooves": p.groove is not None,
+        "completed hard-photon directions": (
+            t.controls.radiative_mode and p._complete_hard_photons
+        ),
+    }
+    blocked = [name for name, hit in unsupported.items() if hit]
+    if blocked:
+        raise ValueError(f"a continuation row sink does not support {', '.join(blocked)}")
+
+    def flush(joined, nseg):
+        partial = _CoreOutcome(nseg, 0, 0, 0, 0, 0, joined, t.stragg_dE, core_xp, _NO_VACUUM)
+        sink(_assemble_result(t, partial))
+
+    return replace(config, continuation=replace(config.continuation, _row_sink=flush))
 
 
 def _energy_model_code(p):

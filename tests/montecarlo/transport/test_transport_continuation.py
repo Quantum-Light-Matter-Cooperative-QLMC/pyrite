@@ -726,3 +726,83 @@ def test_schedule_environment_does_not_change_case_identity():
         assert selected == (schedule or "auto")
         keys.append(key)
     assert len(set(keys)) == 1
+
+
+def _drive_sink(cont, budget):
+    """Drive a device-resident pass whose rows go to a row sink (#1998)."""
+    flushes = []
+    records = []
+    sink = replace(
+        cont,
+        staging_budget_bytes=budget,
+        on_round=records.append,
+        _row_sink=lambda columns, rows: flushes.append((rows, columns)),
+    )
+    counts, joined, _, _ = _drive(sink, keep_on_device=True)
+    return counts, joined, flushes, records
+
+
+@pytest.mark.parametrize("budget", [0, 3000, 1 << 30])
+@pytest.mark.parametrize("active", [1, 3, NE])
+def test_row_sink_flushes_each_history_in_canonical_order(budget, active):
+    cont = TransportContinuationConfig(rows_per_round=5, active_histories=active)
+    reference, joined_rows, _, _ = _drive(cont, keep_on_device=True)
+    counts, joined, flushes, records = _drive_sink(cont, budget)
+
+    # Tallies are unchanged; the pass itself returns no rows.
+    assert counts[:6] == reference[:6]
+    assert all(column.shape[0] == 0 for column in joined)
+    assert sum(rows for rows, _ in flushes) == LENGTHS.sum()
+    assert all(rows > 0 for rows, _ in flushes)
+    assert records[-1]["flushes"] >= len(flushes)
+    if budget == 1 << 30:
+        assert len(flushes) == 1
+    if budget == 0:
+        assert len(flushes) > 1
+    # Concatenated flushes, stably grouped by history, are the joined rows.
+    for column in WRITTEN:
+        flushed = np.concatenate([columns[column] for _, columns in flushes])
+        history = np.concatenate([columns[5] for _, columns in flushes])
+        order = np.argsort(history, kind="stable")
+        np.testing.assert_array_equal(flushed[order], joined_rows[column])
+    # Within each flush, rows are history-major with ordinals ascending.
+    for _, columns in flushes:
+        history, ordinal = columns[5], columns[2]
+        assert np.all(np.diff(history) >= 0)
+        same = np.diff(history) == 0
+        assert np.all(np.diff(ordinal)[same] == 1)
+
+
+def test_row_sink_needs_device_resident_rows():
+    cont = TransportContinuationConfig(rows_per_round=5, _row_sink=lambda *_: None)
+    with pytest.raises(ValueError, match="row sink needs keep_on_device"):
+        _drive(cont)
+
+
+def test_row_sink_flush_restarts_the_staging_account():
+    from pyrite.montecarlo.transport.continuation import _Retained
+
+    cont = TransportContinuationConfig(staging_budget_bytes=500)
+    retained = _Retained(np, cont, keep_on_device=True, to_host=np.array, flush=True)
+    retained.append((np.zeros(25),))  # 200 staged + 200 column
+    assert not retained.full()
+    retained.append((np.zeros(25),))  # 400 + 400: past the budget, no spill
+    assert retained.full() and retained.on_device and retained.spilled_round is None
+    assert len(retained.take()) == 2
+    assert retained.peak_bytes() == 0 and not retained.full()
+    assert retained.flushes == 1 and retained.flush_peak == 800
+
+
+def test_row_sink_rejects_a_full_history_pass():
+    sink = TransportContinuationConfig(_row_sink=lambda result: None)
+    with pytest.raises(ValueError, match=r"row sink does not support .*non-continuation"):
+        simulate_trajectories(
+            E0_keV=60.0,
+            Ne=4,
+            thickness_ang=1_000.0,
+            element="C",
+            n_atoms_per_ang3=0.1,
+            seed=1,
+            transport_core="per-electron",
+            per_electron_config=PerElectronTransportConfig(schedule="auto", continuation=sink),
+        )

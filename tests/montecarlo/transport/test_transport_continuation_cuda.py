@@ -255,6 +255,45 @@ def test_resident_completion_without_photons_matches_host():
     _assert_identical(reference, resident)
 
 
+@pytest.mark.parametrize("budget", [0, 200_000, None], ids=["every-round", "mid", "one-flush"])
+def test_row_sink_flushes_equal_the_joined_rows(budget):
+    """#1998: flushed rows, regrouped per history, are the joined rows bit for bit."""
+    kw = {"keep_segments_on_device": True, "_complete_hard_photons": False}
+    joined = _radiative(_continued(7, 37), **kw)
+    flushes, records = [], []
+    cont = TransportContinuationConfig(
+        rows_per_round=7,
+        active_histories=37,
+        staging_budget_bytes=1 << 40 if budget is None else budget,
+        on_round=records.append,
+        _row_sink=flushes.append,
+    )
+    result = _radiative(replace(REFERENCE, continuation=cont), **kw)
+    for key in ("n_backscattered", "n_transmitted", "n_side_exited", "n_cutoff_stopped"):
+        assert result[key] == joined[key], key
+    assert result["electron_id"].size == 0
+    assert (len(flushes) == 1) is (budget is None)
+    assert records[-1]["flushes"] == len(flushes)
+    ids = np.concatenate([_host(f["electron_id"]) for f in flushes])
+    order = np.argsort(ids, kind="stable")
+    per_row = [k for k, v in joined.items() if getattr(v, "shape", ())[:1] == (ids.size,)]
+    assert {"L_ang", "E_end_keV", "event_kind", "hard_radiative_k_eV"} <= set(per_row)
+    for key in per_row:
+        flushed = np.concatenate([_host(f[key]) for f in flushes])[order]
+        expected = _host(joined[key])
+        assert flushed.dtype == expected.dtype, key
+        assert np.array_equal(
+            np.ascontiguousarray(expected).view(np.uint8),
+            np.ascontiguousarray(flushed).view(np.uint8),
+        ), key
+
+
+def test_row_sink_rejects_completed_photon_directions():
+    cont = TransportContinuationConfig(rows_per_round=7, _row_sink=lambda result: None)
+    with pytest.raises(ValueError, match="completed hard-photon directions"):
+        _radiative(replace(REFERENCE, continuation=cont), keep_segments_on_device=True)
+
+
 def test_step_limit_is_reported_identically():
     with pytest.raises(TransportStepLimitError) as expected:
         _layered(REFERENCE, max_steps=6)
