@@ -64,6 +64,8 @@ def test_host_setup_preserves_stable_order_and_exact_support(case):
     # lines at radix boundaries. Every interval must start where the last
     # ended, with the final endpoint one past the cutoff.
     starts, indexes = np.unique(sorted_counts, return_index=True)
+    boundaries = np.append(indexes, sorted_counts.size)
+    assert np.isin(rows[:, 2:], boundaries).all()
     for cutoff, index in zip(starts, indexes, strict=True):
         intervals = rows[(rows[:, 2] <= index) & (index < rows[:, 3]), :2]
         if cutoff == 0:
@@ -73,7 +75,7 @@ def test_host_setup_preserves_stable_order_and_exact_support(case):
         assert intervals[0, 0] == 1
         assert intervals[-1, 1] == cutoff + 1
         np.testing.assert_array_equal(intervals[1:, 0], intervals[:-1, 1])
-        assert len(intervals) <= (int(cutoff).bit_length() + 2) // 3
+        assert len(intervals) == (int(cutoff) >> 3).bit_count() + bool(cutoff % 8)
 
 
 def test_large_repeated_cutoffs_need_no_line_index_duplication():

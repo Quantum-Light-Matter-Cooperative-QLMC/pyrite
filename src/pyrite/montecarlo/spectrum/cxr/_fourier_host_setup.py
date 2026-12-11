@@ -10,9 +10,9 @@ from ._fourier_cutoffs import cutoff_rectangle_array
 _MIN_LINES = 16_384
 _MAX_COUNTERS = 8 << 20
 
-# Three cutoff bits share one transform. Radix 8 caps the odd factors in
-# the fine FFT length at 3, 5 or 7.
-_CUTOFF_RADIX = 8
+# Combine the three low cutoff bits in one direct rectangle. Keep the
+# binary partition above this boundary to preserve the large FFT grids.
+_DIRECT_TAIL_RADIX = 8
 
 
 def stable_mode_order(counts):
@@ -86,9 +86,9 @@ def _gather_line_terms(
 def host_cutoff_rectangles(counts):
     """Plan rectangles for already sorted, nonnegative last active modes.
 
-    In the dense route, use one block per nonzero base-8 digit of each
-    cutoff. In the sparse route, keep the binary planner, which does not
-    allocate by maximum cutoff.
+    The dense route groups the low three cutoff bits into a single exact
+    tail and keeps the wider binary blocks. The sparse binary planner does
+    not allocate by maximum cutoff.
     """
     if counts.size >= _MIN_LINES and 0 <= counts[0] <= counts[-1] < min(counts.size, _MAX_COUNTERS):
         return _dense_rectangles(counts, int(counts[-1]))
@@ -98,7 +98,7 @@ def host_cutoff_rectangles(counts):
 @njit(cache=True)
 def _dense_rectangles(counts, top):  # pragma: no cover - numba
     # offsets[mode] is the first line whose last active mode is >= mode.
-    # Walk the sorted lines once, then visit nonzero digits, most significant first.
+    # Walk the sorted lines once, then visit binary prefixes, most significant first, then the low-mode tails.
     offsets = np.empty(top + 2, dtype=np.intp)
     mode = 0
     for i in range(counts.size):
@@ -107,20 +107,27 @@ def _dense_rectangles(counts, top):  # pragma: no cover - numba
             mode += 1
     offsets[top + 1] = counts.size
 
-    unit = 1
-    while unit <= top // _CUTOFF_RADIX:
-        unit *= _CUTOFF_RADIX
+    width = 1
+    while width <= top // 2:
+        width *= 2
     # Each nonempty row starts at a distinct positive cutoff group.
     rows = np.empty((top, 4), dtype=np.int64)
     n = 0
-    while unit:
-        stride = _CUTOFF_RADIX * unit
-        for prefix in range(0, top + 1, stride):
-            for first in range(prefix + unit, min(prefix + stride, top + 1), unit):
-                lo, hi = offsets[first], offsets[min(first + unit, top + 1)]
-                if hi != lo:
-                    rows[n, 0], rows[n, 1] = prefix + 1, first + 1
-                    rows[n, 2], rows[n, 3] = lo, hi
-                    n += 1
-        unit //= _CUTOFF_RADIX
+    while width >= _DIRECT_TAIL_RADIX:
+        for first in range(width, top + 1, 2 * width):
+            lo, hi = offsets[first], offsets[min(first + width, top + 1)]
+            if hi != lo:
+                j0 = first - width + 1
+                rows[n, 0], rows[n, 1] = j0, j0 + width
+                rows[n, 2], rows[n, 3] = lo, hi
+                n += 1
+        width //= 2
+
+    for prefix in range(0, top + 1, _DIRECT_TAIL_RADIX):
+        for cutoff in range(prefix + 1, min(prefix + _DIRECT_TAIL_RADIX, top + 1)):
+            lo, hi = offsets[cutoff], offsets[cutoff + 1]
+            if hi != lo:
+                rows[n, 0], rows[n, 1] = prefix + 1, cutoff + 1
+                rows[n, 2], rows[n, 3] = lo, hi
+                n += 1
     return rows[:n]

@@ -318,8 +318,8 @@ def _positive_modes(E, a, w, c0, period, eps):
     """Host exact-cutoff partition with small rectangles accumulated in one call.
 
     Same triangle moments as ``partitioned_positive_modes``. The dense host
-    planner groups cutoff bits to reduce source spreading. Large rectangles
-    retain the ES NUFFT.
+    planner groups low cutoff bits to reduce repeated direct phase setup.
+    Large rectangles retain the ES NUFFT.
 
     Validation: cxr-line-fourier-reduction
     """
@@ -329,8 +329,10 @@ def _positive_modes(E, a, w, c0, period, eps):
     counts, phase, constant, linear = sorted_line_terms(
         *(np.ascontiguousarray(v, dtype=np.float64) for v in (E, a, w)), counts, order, c0, dt
     )
-    positive = np.zeros(int(counts[-1]) + 1, dtype=np.complex128)
+    del order
     rectangles = host_cutoff_rectangles(counts)
+    positive = np.zeros(int(counts[-1]) + 1, dtype=np.complex128)
+    del counts
     modes = rectangles[:, 1] - rectangles[:, 0]
     sources = rectangles[:, 3] - rectangles[:, 2]
     large = (
@@ -494,7 +496,9 @@ def host_fourier_bin_mean_reduce(
     if not (E.shape == a.shape == w.shape):
         raise ValueError("E_res, a_width and weight must have one shape")
     keep = w != 0.0
-    E, a, w = E[keep], a[keep], w[keep]
+    if not keep.all():
+        E, a, w = E[keep], a[keep], w[keep]
+    del keep
     out = np.zeros(n_bins, dtype=np.float64)
     if E.size == 0:
         return out
