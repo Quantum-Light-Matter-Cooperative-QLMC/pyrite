@@ -144,3 +144,55 @@ def test_flushed_device_block_scores_equal_the_whole_block(count):
     assert_scores_equal(actual, expected)
     np.testing.assert_array_equal(cone, expected["rows"])
     assert sink.flushes == count and sink.rows == host["electron_id"].size
+
+
+def device_args(**overrides):
+    from types import SimpleNamespace
+
+    base = dict(
+        device_segments="auto",
+        flush_mib=None,
+        transport_core="cuda",
+        estimator="continuous",
+        capture_tracks=None,
+        capture_only=False,
+        forward_request=None,
+        forward_rule=None,
+        spectrum_step_ev=[],
+        spectrum_geometric_nodes=[],
+    )
+    return SimpleNamespace(**(base | overrides))
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({}, (True, 2048)),
+        ({"flush_mib": 0}, (True, 0)),
+        ({"flush_mib": 4096}, (True, 4096)),
+        ({"device_segments": "off"}, (False, 0)),
+        ({"estimator": "discrete"}, (False, 0)),
+        ({"estimator": "discrete", "device_segments": "on"}, (True, 0)),
+        ({"transport_core": "per-electron", "estimator": "discrete"}, (False, 0)),
+        ({"capture_only": True}, (False, 0)),
+        ({"spectrum_step_ev": [25.0]}, (False, 0)),
+        ({"spectrum_step_ev": [25.0], "device_segments": "on"}, (True, 0)),
+    ],
+)
+def test_cuda_continuous_scoring_defaults_to_flushed_device_rows(overrides, expected):
+    assert BENCH["resolve_device_rows"](device_args(**overrides)) == expected
+    assert BENCH["DEFAULT_FLUSH_MIB"] == 2048
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"device_segments": "on", "transport_core": "per-electron"},
+        {"flush_mib": -1},
+        {"flush_mib": 1024, "device_segments": "off"},
+        {"flush_mib": 1024, "estimator": "discrete", "device_segments": "on"},
+    ],
+)
+def test_unsupported_device_row_controls_are_refused(overrides):
+    with pytest.raises(ValueError, match=r"requires --transport-core cuda|--flush-mib needs"):
+        BENCH["resolve_device_rows"](device_args(**overrides))

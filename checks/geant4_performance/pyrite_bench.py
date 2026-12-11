@@ -559,6 +559,44 @@ def balanced_blocks(histories, block):
         offset += n
 
 
+#: Row-sink flush budget of the default CUDA continuous route (#1998). Job 22584
+#: (RTX 5080, Si 3 MeV / 1 mm, 11,657-history blocks): 2048 and 4096 MiB tie
+#: (76.3 vs 76.4 s warm); 2048 peaks at 12.8 GB of device use instead of 16.1.
+DEFAULT_FLUSH_MIB = 2048
+
+
+def resolve_device_rows(args):
+    """``(device_segments, flush_mib)`` from the ``auto``/``on``/``off`` and MiB controls.
+
+    The row sink needs CUDA rows scored by the continuous estimator only:
+    capture, forward replay and spectrum grids read whole blocks. ``auto``
+    turns device rows on exactly there, and an unset ``--flush-mib`` then
+    flushes at :data:`DEFAULT_FLUSH_MIB`; elsewhere blocks stay whole.
+    """
+    sink_ok = (
+        args.transport_core == "cuda"
+        and args.estimator == "continuous"
+        and args.capture_tracks is None
+        and not args.capture_only
+        and args.forward_request is None
+        and args.forward_rule is None
+        and not args.spectrum_step_ev
+        and not args.spectrum_geometric_nodes
+    )
+    device = args.device_segments == "on" or (args.device_segments == "auto" and sink_ok)
+    if device and args.transport_core != "cuda":
+        raise ValueError("--device-segments requires --transport-core cuda")
+    flush = args.flush_mib
+    if flush is None:
+        flush = DEFAULT_FLUSH_MIB if device and sink_ok else 0
+    if flush < 0 or (flush and not (device and sink_ok)):
+        raise ValueError(
+            "--flush-mib needs device segments and the continuous estimator, "
+            "without capture, forward replay or spectrum grids"
+        )
+    return device, flush
+
+
 def _is_device(value):
     """Whether ``value`` is a CUDA device array (CuPy) rather than host data."""
     return hasattr(value, "__cuda_array_interface__")
@@ -1013,17 +1051,22 @@ def main():
     parser.add_argument("--device-staging", action="store_true")
     parser.add_argument(
         "--device-segments",
-        action="store_true",
-        help="keep each block's transport rows on the GPU for scoring (#1993); "
-        "host-only arms receive a host copy",
+        nargs="?",
+        choices=["auto", "on", "off"],
+        const="on",
+        default="auto",
+        help="keep each block's transport rows on the GPU for scoring (#1993); host-only "
+        "arms receive a host copy. auto (default): on for CUDA continuous scoring without "
+        "capture, forward replay or spectrum grids (#1998); bare flag: on",
     )
     parser.add_argument(
         "--flush-mib",
         type=int,
-        default=0,
-        help="with --device-segments and the continuous estimator: score each block's "
+        default=None,
+        help="with device segments and the continuous estimator: score each block's "
         "retained rows whenever they reach this many MiB on the GPU, then continue the "
-        "same electrons (#1998); 0 keeps whole blocks",
+        f"same electrons (#1998). Default {DEFAULT_FLUSH_MIB} where supported; 0 keeps "
+        "whole blocks",
     )
     parser.add_argument(
         "--pool-release",
@@ -1268,25 +1311,10 @@ def main():
             "--transport-core per-electron supports discrete FP64 scoring or capture-only, "
             "without CUDA kernels or spectrum grids"
         )
-    if args.device_segments and args.transport_core != "cuda":
-        parser.error("--device-segments requires --transport-core cuda")
-    if args.flush_mib < 0 or (
-        args.flush_mib
-        and (
-            not args.device_segments
-            or args.estimator != "continuous"
-            or args.capture_tracks is not None
-            or args.capture_only
-            or args.forward_request is not None
-            or args.forward_rule is not None
-            or args.spectrum_step_ev
-            or args.spectrum_geometric_nodes
-        )
-    ):
-        parser.error(
-            "--flush-mib needs --device-segments and the continuous estimator, "
-            "without capture, forward replay or spectrum grids"
-        )
+    try:
+        args.device_segments, args.flush_mib = resolve_device_rows(args)
+    except ValueError as error:
+        parser.error(str(error))
     if args.tally == "absorbing" and (
         args.estimator != "continuous"
         or args.cone_mode == "point"
