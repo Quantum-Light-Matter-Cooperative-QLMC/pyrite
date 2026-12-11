@@ -403,9 +403,11 @@ def accumulate_history_rolls(st, tables, accumulate_reflection, mu_tables, parts
     _ordered_map(build, items, lambda built: commit(st, built), workers)
 
 
-#: Most threads building history rows concurrently (#1970). NumPy releases
-#: the GIL inside large ufuncs, not between them, so more threads mostly wait.
-HISTORY_ROW_WORKERS = 4
+#: Most threads building history rows concurrently (#1970); 1 keeps rows on
+#: the scorer's thread. Off by default: on Queen (16 CPUs, tutorial 01) four
+#: workers ran 2.5 s slower than the background flush alone and added ~0.4 GB,
+#: as they compete with the flush's Numba team; locally they helped.
+HISTORY_ROW_WORKERS = 1
 
 
 def history_row_workers() -> int:
