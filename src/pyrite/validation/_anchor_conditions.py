@@ -6,6 +6,7 @@ cross-checks. Public compatibility imports remain in
 """
 
 from dataclasses import dataclass, replace
+from typing import TypedDict
 
 import numpy as np
 
@@ -29,6 +30,10 @@ from pyrite.validation._zhai import (
 from .feranchuk_spence import photons_per_electron
 
 GRAPHITE_B_002 = 0.8  # graphite c-axis Debye-Waller B-factor [Ang^2], approx (Zhai SI)
+
+
+class _AnchorBuildOptions(TypedDict, total=False):
+    radiative_model: str
 
 
 @dataclass(frozen=True)
@@ -311,7 +316,9 @@ def _resolved_case(
         energy_bins=EnergyBins(cxr=E_grid, brem=E_grid),
         cxr_fiber=fiber,
     )
-    build_options = {"radiative_model": "uncoupled"} if fiber is not None else {}
+    build_options: _AnchorBuildOptions = (
+        {"radiative_model": "uncoupled"} if fiber is not None else {}
+    )
     case = build_cases(sweep, n_electrons=ne, n_electrons_brem=ne_brem, **build_options)[0]
     # Literature anchors may intentionally pin a narrower reflection set or
     # published Debye-Waller value than the general catalog sweep. The

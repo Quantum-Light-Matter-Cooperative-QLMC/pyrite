@@ -14,7 +14,7 @@ from pyrite.detectors import Detector, PlanarDetector, PlanarPose
 from pyrite.geometry import Footprint, Slab
 from pyrite.montecarlo import progress_spans, runner
 from pyrite.phases import SimulationProgress
-from pyrite.transport import Trajectories
+from pyrite.transport import Trajectories, simulate_trajectories
 
 
 @pytest.fixture(scope="module")
@@ -106,7 +106,18 @@ def test_progress_reports_transport_batches_and_spectrum_stages(scene):
         return [(e.phase, e.stage) for e in log if e.stage_fraction is None]
 
     phased = []
-    score_spectra(simulate_transport(scene, progress=phased.append), progress=phased.append)
+    trajectories = simulate_trajectories(
+        scene.beam,
+        scene.target,
+        detector=scene.detector,
+        numerics=scene.numerics,
+        progress=phased.append,
+    )
+    assert phased and all(event.phase == "transport" for event in phased)
+    assert phased[-1].done == phased[-1].total == 8
+    first_scoring_event = len(phased)
+    _assert_same(score_spectra(trajectories, progress=phased.append), result)
+    assert phased[first_scoring_event].stage == "grid preparation"
     assert completions(phased) == completions(events)
 
 

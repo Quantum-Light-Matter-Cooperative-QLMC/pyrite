@@ -79,7 +79,7 @@ fetch_tables = { target = "pyrite.xsgen.install:fetch_tables", status = "advance
 photon_energies = { target = "pyrite.materials.emission:photon_energies", status = "advanced-stable", domain = "radiation", root_role = "specialized" }
 # simulate composes independent models, observations and executor= scheduling;
 # no public request-wrapper export or change to serialized Case identity.
-# progress= (#776) is an additive, experimental keyword; it never changes results.
+# progress= (#776, #1955) reports transport batches and in-stage spectrum progress.
 simulate = { target = "pyrite.api:simulate", status = "stable", domain = "simulation", root_role = "core" }
 # #1162: second step of the stable two-step workflow; scores a Trajectories
 # without transporting and returns the Result simulate would. Absorbs the
@@ -535,6 +535,7 @@ score_spectra = { classification = "retained", canonical = "pyrite:score_spectra
 Case = { target = "pyrite.montecarlo.case:Case", status = "advanced-stable" }
 # #1162: simulate_trajectories returns the typed Trajectories (Mapping-compatible
 # for one deprecation window); its default cutoff/step budget are now production.
+# #1955: progress= emits typed transport events; score_spectra owns scoring events.
 simulate_trajectories = { target = "pyrite.campaign.trajectories:simulate_trajectories", status = "advanced-stable" }
 Trajectories = { target = "pyrite.campaign.trajectory_product:Trajectories", status = "advanced-stable" }
 ScoringRefusedError = { target = "pyrite.scoring:ScoringRefusedError", status = "advanced-stable" }
@@ -621,6 +622,7 @@ TuningProgress = { target = "pyrite.optimization.kernel_tuning:TuningProgress", 
 
 # Scalar transport/spectrum phases run separately (#776); scoring never transports.
 [package_exports."pyrite.phases"]
+# #1955: optional stage_fraction/detail and nominal run_fraction.
 SimulationProgress = { target = "pyrite._simulation_progress:SimulationProgress", status = "experimental" }
 
 # Explicit remote I/O; experimental synchronous job-handle lifecycle (#899).

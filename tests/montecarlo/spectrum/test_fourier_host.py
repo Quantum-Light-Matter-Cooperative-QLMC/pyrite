@@ -435,18 +435,25 @@ def test_direct_rectangles_are_bitwise_serial_and_thread_independent():
     np.testing.assert_array_equal(empty, 0.0)
 
 
-def test_progress_chunked_rectangles_are_bit_identical():
+def test_progress_chunked_rectangles_are_bit_identical(monkeypatch):
     """Reporting progress (#1955) splits the direct rectangles, never their sum.
 
     Validation: cxr-line-fourier-reduction
     """
     from pyrite.montecarlo import progress_spans
+    from pyrite.montecarlo.spectrum.cxr import _fourier_host
 
     rng = np.random.default_rng(1955)
     E = rng.uniform(-100.0, 200.0, 3000)
     a = rng.uniform(0.1, 500.0, 3000)
     w = rng.normal(size=3000)
-    plain = _positive_modes(E, a, w, 20.0, 100.0, 1e-12)
+
+    def unexpected_weights(*args):
+        pytest.fail("progress weights evaluated without a callback")
+
+    with monkeypatch.context() as patch:
+        patch.setattr(_fourier_host, "_rectangle_work", unexpected_weights)
+        plain = _positive_modes(E, a, w, 20.0, 100.0, 1e-12)
     events = []
     root = progress_spans.StageProgress(lambda *event: events.append(event), interval=0.0)
     with progress_spans.install(root):

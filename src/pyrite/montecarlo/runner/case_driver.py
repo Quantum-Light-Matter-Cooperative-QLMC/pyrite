@@ -425,7 +425,6 @@ def _transport_case(
     # Monte Carlo job is started for either path; see runner/line_grid.py.
     # A block consumer keeps the rows, so live streaming resolves its own grid
     # (runner/streamed_line_grid.py).
-    _spectrum_stage_start("grid preparation")
     spectrum_inputs = case_spectrum_inputs(
         case, segs_all, Ne, Ne_brem, resolve_grid=block_consumer is None
     )
@@ -472,6 +471,7 @@ def case_spectrum_inputs(case, segs, Ne, Ne_brem, *, resolve_grid=True) -> dict[
     segments. :func:`_transport_case` and :func:`pyrite.score_spectra` share
     this derivation, so scoring a kept transport reproduces the live run.
     """
+    _spectrum_stage_start("grid preparation")
     E_grid, E_brem, _beam, n_hat, groove = _case_geometry(case)
     diagnostic_grid_result = None
     if resolve_grid:
