@@ -35,6 +35,7 @@ if TYPE_CHECKING:
     from .cache import warm_cache as warm_cache
     from .dask import DaskConfig as DaskConfig
     from .dask import DaskExecutor as DaskExecutor
+    from .host import HostResources as HostResources
     from .inspection import inspect_execution as inspect_execution
     from .local import LocalExecutor as LocalExecutor
     from .model import ExecutionState as ExecutionState
@@ -63,6 +64,7 @@ _EXPORTS = {
     "ExecutionProfile": ("pyrite.execution.profiles", "ExecutionProfile"),
     "ExecutionCancelledError": ("pyrite.execution.slurm", "ExecutionCancelledError"),
     "Executor": ("pyrite.execution.protocol", "Executor"),
+    "HostResources": ("pyrite.execution.host", "HostResources"),
     "LocalExecutor": ("pyrite.execution.local", "LocalExecutor"),
     "ResourceRequest": ("pyrite.execution.model", "ResourceRequest"),
     "RetryPolicy": ("pyrite.execution.model", "RetryPolicy"),
@@ -90,6 +92,7 @@ __all__ = [
     "ExecutionProfile",
     "ExecutionCancelledError",
     "Executor",
+    "HostResources",
     "LocalExecutor",
     "ResourceRequest",
     "RetryPolicy",
