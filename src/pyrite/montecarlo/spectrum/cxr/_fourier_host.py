@@ -1,7 +1,7 @@
 """Host (CPU) Fourier-domain bin-mean line reduction (#1230).
 
 The NumPy-backend counterpart of ``_fourier_cuda.cuda_fourier_bin_mean_reduce``.
-It uses the same exact-cutoff mode partition (``_fourier_cutoffs``), period
+It uses the same per-line exact cutoff, period
 (``fourier_period``), broad-line route (``_bin_broad``) and envelope-image
 correction (``_bin_fourier``). Large rectangles go through a two-row type-1
 NUFFT: the exponential-of-semicircle (ES) kernel of ``_fourier_spread``
@@ -155,7 +155,7 @@ def host_es_mode_transform(phase, strengths, j0, j1, *, eps=1e-12):
     s0, s1 = (np.ascontiguousarray(row) for row in strengths)
     grid = np.zeros((n_fine, 2), dtype=np.complex128)
     _es_spread(phase, s0, s1, float(shift), n_fine, width, _BETA_PER_WIDTH * width, grid)
-    spectrum = sf.fft(grid, axis=0)
+    spectrum = sf.fft(grid, axis=0, overwrite_x=True)
     centred = np.arange(-(modes // 2), modes - modes // 2) % n_fine
     factors = _cached_deconvolution(modes, n_fine, width)
     return spectrum[centred].T * factors
@@ -317,8 +317,9 @@ def _direct_rectangles(phase, constant, linear, rectangles, dt, out, n_chunks): 
 def _positive_modes(E, a, w, c0, period, eps):
     """Host exact-cutoff partition with small rectangles accumulated in one call.
 
-    Same triangle moments as ``partitioned_positive_modes``; only their host
-    scheduling differs. Large rectangles retain the ES NUFFT.
+    Same triangle moments as ``partitioned_positive_modes``. The dense host
+    planner groups cutoff bits to reduce source spreading. Large rectangles
+    retain the ES NUFFT.
 
     Validation: cxr-line-fourier-reduction
     """
@@ -554,8 +555,8 @@ def host_fourier_bin_mean_reduce(
     g0 = float(np.sum(w * np.pi / a))
     # A multi-million-point inverse FFT, threaded on the caller's Numba team
     # size (#1978); its bits do not depend on the worker count (tested).
-    spectrum = sf.ifft(folded, workers=get_num_threads())
-    out += (g0 + 2.0 * (n_fft * spectrum).real[:n_bins]) / P
+    spectrum = sf.ifft(folded, overwrite_x=True, workers=get_num_threads())
+    out += (g0 + 2.0 * (n_fft * spectrum[:n_bins]).real) / P
     out -= _envelope_image_correction(E, a, w, c0, h, n_bins, P, node_sums=_host_node_sums)
     return out
 
