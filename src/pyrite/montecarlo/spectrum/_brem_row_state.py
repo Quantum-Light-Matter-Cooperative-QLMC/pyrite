@@ -5,8 +5,15 @@ angle and gathers its 2 x 18 node values with about fifty small CuPy
 launches; the band scorer repeats them for every 65,536-row batch. This
 kernel performs the same operations per row in one launch: the same
 single-precision ``logf``, double-precision ``acos`` and binary searches, and
-separate subtract/multiply/add with contraction off, so every staged value is
-bitwise equal to the array route. Its source compiles under NVRTC and hipRTC.
+an unfused subtract/multiply/add for the angular interpolation, so every
+staged value is bitwise equal to the array route. Its source compiles under
+NVRTC and hipRTC.
+
+The kernel keeps CuPy's default compile options, as CuPy's own elementwise
+kernels do: hipRTC inlines its math library as bitcode, so
+``-ffp-contract=off`` changes ``logf`` itself (qlmc-ace, #1996) and moves rows
+at exact table nodes into the next energy bracket. Only the interpolation
+blocks contraction (``__f*_rn`` intrinsics on CUDA, a clang pragma on HIP).
 
 Validation: bremslib-angular-model
 """
@@ -17,6 +24,17 @@ import numpy as np
 
 _KERNEL = "pyrite_bremslib_row_state"
 _SOURCE = r"""
+#if defined(__HIPCC_RTC__) || defined(__HIPCC__) || defined(__HIP__)
+__device__ __forceinline__ float pyrite_lerp(float left, float right, float f) {
+#pragma clang fp contract(off)
+    return left + f * (right - left);
+}
+#else
+__device__ __forceinline__ float pyrite_lerp(float left, float right, float f) {
+    return __fadd_rn(left, __fmul_rn(f, __fsub_rn(right, left)));
+}
+#endif
+
 __device__ __forceinline__ long long upper_index(const float* grid, long long n, float x) {
     // numpy/cupy ``searchsorted(grid, x, side="right")``.
     long long lo = 0, hi = n;
@@ -71,10 +89,8 @@ extern "C" __global__ void pyrite_bremslib_row_state(
     const long long base = (row * n_theta + cell) * n_ratio;
     const long long next = base + n_theta * n_ratio;
     for (long long k = 0; k < n_ratio; ++k) {
-        const float l0 = ddcs[base + k], r0 = ddcs[base + n_ratio + k];
-        const float l1 = ddcs[next + k], r1 = ddcs[next + n_ratio + k];
-        lower_values[i * n_ratio + k] = l0 + f * (r0 - l0);
-        upper_values[i * n_ratio + k] = l1 + f * (r1 - l1);
+        lower_values[i * n_ratio + k] = pyrite_lerp(ddcs[base + k], ddcs[base + n_ratio + k], f);
+        upper_values[i * n_ratio + k] = pyrite_lerp(ddcs[next + k], ddcs[next + n_ratio + k], f);
     }
 }
 """
@@ -84,9 +100,8 @@ extern "C" __global__ void pyrite_bremslib_row_state(
 def _kernel():
     import cupy
 
-    from ..._backend import exact_rawkernel_options
-
-    return cupy.RawKernel(_SOURCE, _KERNEL, options=exact_rawkernel_options(cupy))
+    # CuPy's defaults: see the module docstring before adding contraction flags.
+    return cupy.RawKernel(_SOURCE, _KERNEL)
 
 
 def _fused_inputs(staged, T_keV, cos_theta, L_ang):
