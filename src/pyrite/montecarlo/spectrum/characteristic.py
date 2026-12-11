@@ -61,9 +61,9 @@ from ._characteristic_profiles import _lorentzian_bin_weights as _lorentzian_bin
 from ._escape_pruning import score_characteristic_groups
 from ._ordered_bincount import ordered_bincount
 from .cxr import (
-    _background_population_limit,
     _clip_segments_to_cutoff,
     _observation_direction,
+    _scored_population,
     _validate_groove_escape_direction,
 )
 from .segment_escape import mean_transmission, segment_escape_paths
@@ -662,14 +662,6 @@ def characteristic_line_window_mass(
         captured = float(_lorentzian_bin_weights(edges, energy, fwhm).sum())
         report[str(label)] = (captured, 1.0 - captured)
     return report
-
-
-def _scored_population(segments, electron_limit):
-    """Scored electron count and the clip's background selection (#1958)."""
-    Ne = segments["Ne"] if electron_limit is None else electron_limit
-    if isinstance(Ne, bool) or int(Ne) <= 0:
-        raise ValueError("electron_limit/segments['Ne'] must be a positive integer")
-    return Ne, _background_population_limit(segments, electron_limit)
 
 
 def _characteristic_transport_cutoff_keV(E_cut_keV: object) -> float:

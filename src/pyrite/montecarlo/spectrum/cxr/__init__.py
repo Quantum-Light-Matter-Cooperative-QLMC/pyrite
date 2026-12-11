@@ -40,13 +40,17 @@ from ._batched import (
     _BatchedTables,
     _CxrBatch,
 )
+from ._cutoff_clip import (
+    _background_population_limit,
+    _clip_segments_to_cutoff,
+    _scored_population,
+    _spliced_stopping_magnitude_xp,
+)
 from ._kernels import (
     _INTERP_GATHER_CXR_TABLES_F32,
     _PREF_C1,
     _RESONANCE_ROOT_RTOL,
     _SEG_ARRAYS,
-    _background_population_limit,
-    _clip_segments_to_cutoff,
     _dot3_core,
     _elemental_log_mu_table,
     _escape_length,
@@ -75,7 +79,6 @@ from ._kernels import (
     _segments_in_layer,
     _segments_on_device,
     _sincsq_lineshape,
-    _spliced_stopping_magnitude_xp,
     _validate_groove_escape_direction,
 )
 from ._per_hkl import (

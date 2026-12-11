@@ -27,9 +27,9 @@ from ..coherent_population import pair_scale
 from ..coherent_transverse import require_footprint_support, transverse_spot
 from ..segment_escape import segment_escape_gradient, segment_escape_pieces
 from ._bin_quadrature import BIN_MEAN_QUADRATURE, bin_axis, validate_cxr_quadrature
+from ._cutoff_clip import _clip_segments_to_cutoff
 from ._formation import expand_escape_pieces
 from ._kernels import (
-    _clip_segments_to_cutoff,
     _cxr_setup_ceiling,
     _cxr_tabulation_grid,
     _elemental_log_mu_table,
