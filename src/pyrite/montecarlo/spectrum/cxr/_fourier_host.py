@@ -44,7 +44,7 @@ from ._bin_fourier import (
     fourier_period,
 )
 from ._bin_mean_jit import host_near_far_bin_mean_reduce
-from ._fourier_cutoffs import cutoff_rectangle_array
+from ._fourier_host_setup import host_cutoff_rectangles, stable_mode_order
 from ._fourier_spread import _BETA_PER_WIDTH, _deconvolution, _fine_size, es_width
 
 #: Lines queued per target before a host flush (three FP64 arrays each).
@@ -267,13 +267,13 @@ def _positive_modes(E, a, w, c0, period, eps):
     """
     dt = 2.0 * np.pi / period
     counts = np.floor(2.0 * a / dt).astype(np.int64)
-    order = np.argsort(counts, kind="stable")
+    order = stable_mode_order(counts)
     counts = counts[order]
     positive = np.zeros(int(counts[-1]) + 1, dtype=np.complex128)
     phase = np.ascontiguousarray((E[order] - c0) * dt)
     constant = np.ascontiguousarray(w[order] * np.pi / a[order])
     linear = np.ascontiguousarray(constant / (2.0 * a[order]))
-    rectangles = cutoff_rectangle_array(counts)
+    rectangles = host_cutoff_rectangles(counts)
     modes = rectangles[:, 1] - rectangles[:, 0]
     sources = rectangles[:, 3] - rectangles[:, 2]
     large = (
