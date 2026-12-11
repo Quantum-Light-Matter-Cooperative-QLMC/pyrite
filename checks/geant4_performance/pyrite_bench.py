@@ -662,19 +662,85 @@ def _block_tally_kernel():
     return njit(_count_events_and_path)
 
 
+_PATH_SUM_SOURCE = r"""
+extern "C" __global__ void path_sum(
+    const long long* order, const long long* starts, const {real}* length_ang,
+    double* path_um, const long long n)
+{{
+    long long primary = (long long)blockDim.x * blockIdx.x + threadIdx.x;
+    if (primary >= n) return;
+    double total = 0.0;
+    for (long long j = starts[primary]; j < starts[primary + 1]; ++j) {{
+        total += (double)length_ang[order[j]] / 1e4;
+    }}
+    path_um[primary] = total;
+}}
+"""
+
+
+@cache
+def _path_sum_kernel(real):
+    import cupy as cp
+
+    return cp.RawKernel(_PATH_SUM_SOURCE.format(real=real), "path_sum")
+
+
+def _device_block_tally(ids, events, lengths_ang, n, kinds):
+    """Device twin of :func:`_count_events_and_path`, equal bit for bit.
+
+    Counts are exact integers. Each primary's path is summed by one thread
+    over its rows in original order (a stable sort keeps that order), with
+    the same FP64 widening and division as the host loop.
+    """
+    import cupy as cp
+
+    real = {np.dtype(np.float32): "float", np.dtype(np.float64): "double"}[lengths_ang.dtype]
+    if bool(((ids < 0) | (ids >= n) | (events < 0) | (events >= kinds)).any()) or not bool(
+        cp.isfinite(lengths_ang).all()
+    ):
+        raise ValueError("invalid primary ids or event kinds")
+    keys = ids.astype(cp.int64)
+    flat = keys * kinds + events.astype(cp.int64)
+    counts = cp.bincount(flat, minlength=n * kinds).astype(cp.float64).reshape(n, kinds)
+    order = cp.argsort(keys)  # stable
+    starts = cp.searchsorted(keys[order], cp.arange(n + 1, dtype=cp.int64))
+    path_um = cp.empty(n, dtype=cp.float64)
+    lengths = cp.ascontiguousarray(lengths_ang)
+    threads = 128
+    _path_sum_kernel(real)(
+        ((n + threads - 1) // threads,),
+        (threads,),
+        (order.astype(cp.int64), starts.astype(cp.int64), lengths, path_um, cp.int64(n)),
+    )
+    return counts.get(), path_um.get()
+
+
+def _event_rows(events, code):
+    """Host indices of rows ending in ``code``, in row order."""
+    if _is_device(events):
+        import cupy as cp
+
+        return cp.flatnonzero(events == code).get()
+    return np.flatnonzero(events == code)
+
+
 def block_scores(r, n, e0_keV):
     """Count events and sum track lengths together in original row order."""
     from pyrite.montecarlo.transport.events import SegmentEvent as EventKind
     from pyrite.perf.precision import grouped_scores
 
-    # Device-resident blocks copy only these three columns in full; the
-    # exit and photon rows below are gathered on the device first.
-    ids = _host(r["electron_id"])
-    ev = _host(r["event_kind"])
-    lengths = _host(r["L_ang"])
+    # A device-resident block tallies on the device and copies back only
+    # per-primary results and the selected exit and photon rows.
+    ids, ev, lengths = (
+        v if _is_device(v) else np.asarray(v)
+        for v in (r["electron_id"], r["event_kind"], r["L_ang"])
+    )
     if n < 1 or ids.ndim != 1 or ev.shape != ids.shape or lengths.shape != ids.shape:
         raise ValueError("invalid primary ids, scores or incident population")
-    counts, path_um = _block_tally_kernel()(ids, ev, lengths, n, max(EventKind) + 1)
+    if _is_device(ids):
+        counts, path_um = _device_block_tally(ids, ev, lengths, n, max(EventKind) + 1)
+    else:
+        counts, path_um = _block_tally_kernel()(ids, ev, lengths, n, max(EventKind) + 1)
     out = {
         name: counts[:, code]
         for name, code in [
@@ -687,10 +753,12 @@ def block_scores(r, n, e0_keV):
     terminal = out["backscattered"] + out["transmitted"] + out["side_exited"] + out["stopped"]
     if not np.all(terminal == 1.0):
         raise RuntimeError("every primary needs exactly one terminal row")
-    m = np.flatnonzero(ev == EventKind.EXIT_BOTTOM)
-    out["transmitted_energy_keV"] = grouped_scores(ids[m], _host_rows(r["E_end_keV"], m), n)
+    m = _event_rows(ev, EventKind.EXIT_BOTTOM)
+    out["transmitted_energy_keV"] = grouped_scores(
+        _host_rows(ids, m), _host_rows(r["E_end_keV"], m), n
+    )
     k, photon = _photon_rows(r["hard_radiative_k_eV"], BANDS[0][1])
-    k_ids = ids[photon]
+    k_ids = _host_rows(ids, photon)
     for name, lo, hi in BANDS:
         m = (k >= lo) & (k < hi)
         out[name] = grouped_scores(k_ids[m], np.ones(m.sum()), n)
@@ -745,8 +813,8 @@ def exit_distribution_scores(r, ids, ev, n, e0_keV):
         ("transmitted", EventKind.EXIT_BOTTOM, 1.0),
         ("backscattered", EventKind.EXIT_TOP, -1.0),
     ]:
-        rows = np.flatnonzero(ev == code)
-        sub = ids[rows]
+        rows = _event_rows(ev, code)
+        sub = _host_rows(ids, rows)
         mu = sign * _host_rows(r["v_hat"], rows)[:, 2].astype(np.float64)
         energy = _host_rows(r["E_end_keV"], rows).astype(np.float64) / float(e0_keV)
         for index, (low, high) in enumerate(pairwise(COSINE_EDGES)):

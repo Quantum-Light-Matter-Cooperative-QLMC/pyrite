@@ -14,8 +14,8 @@ BENCH = runpy.run_path(str(HARNESS))
 TERMINAL = (Event.EXIT_TOP, Event.EXIT_BOTTOM, Event.EXIT_SIDE, Event.CUTOFF)
 
 
-def block(n=9, per=(5, 60), seed=3):
-    """Interleaved primaries (unsorted ids), one terminal row each, FP32 row fields."""
+def block(n=9, per=(5, 60), seed=3, length_dtype=np.float32):
+    """Interleaved primaries (unsorted ids), one terminal row each, FP32 or FP64 lengths."""
     rng = np.random.default_rng(seed)
     ids, events = [], []
     for primary in range(n):
@@ -35,7 +35,7 @@ def block(n=9, per=(5, 60), seed=3):
         elec_id=ids,
         electron_id=ids,
         event_kind=events,
-        L_ang=rng.uniform(1.0, 50.0, rows).astype(np.float32),
+        L_ang=rng.uniform(1.0, 50.0, rows).astype(length_dtype),
         E_end_keV=rng.uniform(0.0, 300.0, rows).astype(np.float32),
         v_hat=v / np.linalg.norm(v, axis=1, keepdims=True),
         hard_radiative_k_eV=k.astype(np.float32),
@@ -54,10 +54,11 @@ def test_host_blocks_pass_through_unchanged():
 
 
 @pytest.mark.skipif(BACKEND.name != "cuda", reason="CUDA device-resident rows")
-def test_device_rows_match_host_tallies_and_groups_exactly():
+@pytest.mark.parametrize("length_dtype", [np.float32, np.float64])
+def test_device_rows_match_host_tallies_and_groups_exactly(length_dtype):
     import cupy as cp
 
-    host = block()
+    host = block(n=300, per=(5, 400), length_dtype=length_dtype)
     device = {
         k: cp.asarray(v) if isinstance(v, np.ndarray) and k != "host_only" else v
         for k, v in host.items()
@@ -68,8 +69,8 @@ def test_device_rows_match_host_tallies_and_groups_exactly():
     for key in expected:
         np.testing.assert_array_equal(actual[key], expected[key], err_msg=key)
 
-    groups = list(BENCH["electron_groups"](host, host["Ne"], 70))
-    device_groups = list(BENCH["electron_groups"](device, host["Ne"], 70))
+    groups = list(BENCH["electron_groups"](host, host["Ne"], 5000))
+    device_groups = list(BENCH["electron_groups"](device, host["Ne"], 5000))
     assert len(groups) > 2 and len(groups) == len(device_groups)
     for (first, count, sub), (d_first, d_count, d_sub) in zip(groups, device_groups, strict=True):
         assert (first, count) == (d_first, d_count)
