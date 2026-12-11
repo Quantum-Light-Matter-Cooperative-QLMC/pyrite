@@ -24,8 +24,7 @@ def test_tutorials_use_molab_package_manager_instructions():
     for path in (DOCS / "notebooks").glob("*.py"):
         assert "pip install" not in path.read_text(), path.name
     setup = (DOCS / "notebooks" / "01-first-spectrum.py").read_text()
-    assert "built-in package manager" in setup
-    assert "enter `endf-parserpy==0.17.0`" in setup
+    assert '"endf-parserpy==0.17.0"' in setup
 
 
 def test_prose_cells_hide_code():

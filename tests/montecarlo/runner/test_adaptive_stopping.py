@@ -1018,7 +1018,7 @@ def test_measure_skips_the_grid_reduction_with_identical_line_masses(monkeypatch
     Bitwise on NumPy; CuPy's ``bincount`` adds with atomics in unspecified order.
     """
     from pyrite._backend import BACKEND, _to_cpu
-    from pyrite.montecarlo.spectrum.cxr import _batched, _per_hkl
+    from pyrite.montecarlo.spectrum.cxr import _batched, _per_hkl_reduce
 
     sweep = Sweep(
         material="hopg",
@@ -1032,14 +1032,14 @@ def test_measure_skips_the_grid_reduction_with_identical_line_masses(monkeypatch
     tp = runner._transport_case(case, transport_core="per-electron")
     settings = AdaptiveSettings(target_rse=1.0, min_histories=40, max_histories=40)
     seen = []
-    for module in (_batched, _per_hkl):
+    for module in (_batched, _per_hkl_reduce):
         real = module._audit_skips_reduction
         monkeypatch.setattr(
             module, "_audit_skips_reduction", lambda a, real=real: seen.append(a) or real(a)
         )
     skipped = case_measure(case, settings)(0, 40, tp["segs"])["cxr"]
     assert seen and all(a["mass_only"] for a in seen)
-    for module in (_batched, _per_hkl):
+    for module in (_batched, _per_hkl_reduce):
         monkeypatch.setattr(
             module, "_audit_skips_reduction", lambda a: a is not None and "collect" in a
         )
