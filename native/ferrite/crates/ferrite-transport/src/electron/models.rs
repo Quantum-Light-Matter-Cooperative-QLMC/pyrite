@@ -1,7 +1,8 @@
 //! Layer borrows for the exact per-electron shell/BremsLib specialization.
 
 use crate::{
-    elsepa::Element,
+    analytic_elastic::{Mott, ScreenedRutherford},
+    elsepa::{self, Element},
     hard_inelastic::{log_grid_frac_hinted, sample_hard_collision},
     moment_lookup::MomentTable,
     radiative::{radiative_moments_scalar, sample_hard_photon_energy_scalar},
@@ -12,7 +13,7 @@ use super::{Error, Stream};
 
 pub struct Layer<'a> {
     pub bounds: [f64; 2],
-    pub elastic: Vec<Element<'a>>,
+    pub elastic: Vec<Elastic<'a>>,
     pub stopping: (&'a [f64], &'a [f64]),
     pub cutoff_bound: Option<f64>,
     pub shell: Shell<'a>,
@@ -32,6 +33,34 @@ impl Layer<'_> {
     ) -> Result<f64, Error> {
         let (soft, _) = self.radiative.moments(energy * 1e3, rates)?;
         Ok(self.stopping(energy, hint) - soft * 1e-3)
+    }
+}
+
+/// One layer element's elastic model: tabulated ELSEPA, analytic
+/// screened Rutherford, or the Browning/Mott fit.
+pub enum Elastic<'a> {
+    Elsepa(Element<'a>),
+    ScreenedRutherford(ScreenedRutherford),
+    Mott(Mott<'a>),
+}
+
+impl Elastic<'_> {
+    /// Elastic rate [cm⁻¹] at the step's starting energy [keV].
+    pub(super) fn rate(&self, energy_kev: f64) -> f64 {
+        match self {
+            Self::Elsepa(element) => elsepa::rate(element.log_energy, element.log_rate, energy_kev),
+            Self::ScreenedRutherford(element) => element.rate(energy_kev),
+            Self::Mott(element) => element.rate(energy_kev),
+        }
+    }
+
+    /// Polar cosine at the event energy [keV].
+    pub(super) fn cosine(&self, energy_kev: f64, uniform: f64) -> Option<f64> {
+        match self {
+            Self::Elsepa(element) => element.angles.cosine(energy_kev, uniform),
+            Self::ScreenedRutherford(element) => Some(element.cosine(energy_kev, uniform)),
+            Self::Mott(element) => element.cosine(energy_kev, uniform),
+        }
     }
 }
 
