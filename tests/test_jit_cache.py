@@ -284,6 +284,8 @@ def test_transport_core_digest_reaches_module_attribute_callees():
     prefix = "pyrite.montecarlo.transport."
     for leaf in ("cores", "stopping", "lut", "_jit_cutoff_bound", "_jit_moment_lookup"):
         assert prefix + leaf in modules
+    # The core reaches this module through its radiative helper's dispatcher.
+    assert prefix + "dielectric_radiative" in modules
     assert all(m.startswith("pyrite.") for m in modules)
 
 

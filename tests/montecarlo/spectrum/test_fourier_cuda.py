@@ -307,6 +307,7 @@ def test_segmented_device_route_matches_exact_and_near_far_per_run(cp, monkeypat
         resolve_bin_reduction,
         run_bin_mean_reduction_kernel,
     )
+    from pyrite.montecarlo.spectrum.cxr._fourier_cuda import DIRECT_FP32_PHASE_ERROR
 
     monkeypatch.setattr(_bin_quadrature, "_cupy_backend", lambda: True)
     monkeypatch.setattr(_bin_quadrature, "_to_cpu", cp.asnumpy)
@@ -341,7 +342,15 @@ def test_segmented_device_route_matches_exact_and_near_far_per_run(cp, monkeypat
     scale = np.abs(w).sum()
     for start, stop, axis in runs:
         want = (exact if axis is not None else near_far)[start:stop]
-        assert np.max(abs(got[start:stop] - want)) < 1e-7 * scale
+        tolerance = 1e-7
+        if axis is not None:
+            # The positive triangular coefficients sum, with their mirrored
+            # modes and DC term, to the periodized unit peak. The noncentral
+            # images are bounded by the period selection, and the bin sinc
+            # multiplier has magnitude at most one. Use the phase-factor
+            # bound on that coefficient mass with a margin for the images.
+            tolerance += np.sqrt(2) * DIRECT_FP32_PHASE_ERROR * (1 + 1e-6)
+        assert np.max(abs(got[start:stop] - want)) < tolerance * scale
 
 
 def test_es_width_follows_tolerance():

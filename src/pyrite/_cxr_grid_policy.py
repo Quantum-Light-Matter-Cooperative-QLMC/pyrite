@@ -1188,16 +1188,15 @@ def windowed_coordinates(
     return grid, record
 
 
-def coordinate_cache_key(payload: Mapping[str, Any], resolution_inputs: Mapping[str, Any]) -> str:
-    """Content address for one automatically resolved grid.
+# Revision 1 invalidates line-grid records produced before the current
+# resolution implementation (#1980). This version is local to the speed cache.
+_COORDINATE_CACHE_REVISION = 1
 
-    Keyed by the policy plus every case input the resolution depends on
-    (material, geometry, beam, seed, electron count). Purely a speed cache: it
-    never participates in case identity, so a cold and a warm cache produce the
-    same result key.
-    """
+
+def coordinate_cache_key(payload: Mapping[str, Any], resolution_inputs: Mapping[str, Any]) -> str:
+    """Address a speed-cache entry by revision, policy and resolution inputs."""
     encoded = json.dumps(
-        {"policy": payload, "inputs": resolution_inputs},
+        {"revision": _COORDINATE_CACHE_REVISION, "policy": payload, "inputs": resolution_inputs},
         sort_keys=True,
         separators=(",", ":"),
         default=repr,
