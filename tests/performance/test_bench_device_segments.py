@@ -1,0 +1,84 @@
+"""Device-resident benchmark rows score exactly like host rows (#1993)."""
+
+import runpy
+from pathlib import Path
+
+import numpy as np
+import pytest
+
+from pyrite._backend import BACKEND
+from pyrite.montecarlo.transport.events import SegmentEvent as Event
+
+HARNESS = Path(__file__).resolve().parents[2] / "checks/geant4_performance/pyrite_bench.py"
+BENCH = runpy.run_path(str(HARNESS))
+TERMINAL = (Event.EXIT_TOP, Event.EXIT_BOTTOM, Event.EXIT_SIDE, Event.CUTOFF)
+
+
+def block(n=9, per=(5, 60), seed=3):
+    """Interleaved primaries (unsorted ids), one terminal row each, FP32 row fields."""
+    rng = np.random.default_rng(seed)
+    ids, events = [], []
+    for primary in range(n):
+        rows = int(rng.integers(*per))
+        ids += [primary] * rows
+        events += [Event.ELASTIC] * (rows - 2) + [Event.HARD_RADIATIVE, TERMINAL[primary % 4]]
+    order = rng.permutation(len(ids))
+    ids = np.asarray(ids, dtype=np.int32)[order]
+    events = np.asarray(events, dtype=np.int8)[order]
+    rows = ids.size
+    # Photon energies straddle every band edge, including the edges themselves.
+    edges = np.array([1e3, 1e4, 5e4, 1e5], dtype=np.float32)
+    k = rng.choice(np.concatenate([edges, np.nextafter(edges, 0), [0.0, 3e5]]), rows)
+    v = rng.normal(size=(rows, 3)).astype(np.float32)
+    return dict(
+        Ne=n,
+        elec_id=ids,
+        electron_id=ids,
+        event_kind=events,
+        L_ang=rng.uniform(1.0, 50.0, rows).astype(np.float32),
+        E_end_keV=rng.uniform(0.0, 300.0, rows).astype(np.float32),
+        v_hat=v / np.linalg.norm(v, axis=1, keepdims=True),
+        hard_radiative_k_eV=k.astype(np.float32),
+        host_only=np.arange(rows, dtype=np.float64),
+        thickness_ang=1e4,
+    )
+
+
+def test_host_blocks_pass_through_unchanged():
+    r = block()
+    assert BENCH["host_segments"](r) is r
+    k, photon = BENCH["_photon_rows"](r["hard_radiative_k_eV"], 1e3)
+    expected = np.flatnonzero(r["hard_radiative_k_eV"].astype(np.float64) >= 1e3)
+    np.testing.assert_array_equal(photon, expected)
+    assert k.dtype == np.float64
+
+
+@pytest.mark.skipif(BACKEND.name != "cuda", reason="CUDA device-resident rows")
+def test_device_rows_match_host_tallies_and_groups_exactly():
+    import cupy as cp
+
+    host = block()
+    device = {
+        k: cp.asarray(v) if isinstance(v, np.ndarray) and k != "host_only" else v
+        for k, v in host.items()
+    }
+    expected = BENCH["block_scores"](host, host["Ne"], 300.0)
+    actual = BENCH["block_scores"](device, host["Ne"], 300.0)
+    assert expected.keys() == actual.keys()
+    for key in expected:
+        np.testing.assert_array_equal(actual[key], expected[key], err_msg=key)
+
+    groups = list(BENCH["electron_groups"](host, host["Ne"], 70))
+    device_groups = list(BENCH["electron_groups"](device, host["Ne"], 70))
+    assert len(groups) > 2 and len(groups) == len(device_groups)
+    for (first, count, sub), (d_first, d_count, d_sub) in zip(groups, device_groups, strict=True):
+        assert (first, count) == (d_first, d_count)
+        assert sub.keys() == d_sub.keys()
+        for key, value in sub.items():
+            got = d_sub[key]
+            if key == "host_only":
+                assert isinstance(got, np.ndarray)
+            got = got.get() if hasattr(got, "__cuda_array_interface__") else got
+            np.testing.assert_array_equal(got, value, err_msg=key)
+    host_copy = BENCH["host_segments"](device)
+    assert all(not hasattr(v, "__cuda_array_interface__") for v in host_copy.values())
