@@ -113,6 +113,10 @@ def run_case_from_shards(
     phase runs as the serial scheduler runs it, on the backend a marked case's
     realization names (``scoring``: CPU by default, or the process's GPU);
     untimed private metrics are dropped exactly as there.
+
+    A ``shards`` list is emptied: once the join has concatenated their rows,
+    the shard rows are released before the spectrum phase (#1961), provided
+    the caller holds no other reference.
     """
     from .. import runner
     from ..realization import case_realization, realization_context
@@ -122,13 +126,14 @@ def run_case_from_shards(
     core = refuse_unshardable(case, transport_core)
     # A marked case's realization names the spectrum backend ("cpu" or "gpu").
     marked = case_realization(case) is not None
+    join = ShardJoin(tuple(shards))
+    if isinstance(shards, list):
+        shards.clear()
     with realization_context(case) if marked else _unmarked_cpu_scope():
         transport = runner._transport_case(
-            case,
-            record_timing,
-            transport_core=core,
-            block_electrons=ShardJoin(tuple(shards)),
+            case, record_timing, transport_core=core, block_electrons=join
         )
+        del join  # the joined rows own copies; retire the shards before scoring
         out = _spectrum_with_recovery(case, transport, record_timing)
     if not record_timing:
         for key in _UNTIMED_OUTPUT_KEYS:

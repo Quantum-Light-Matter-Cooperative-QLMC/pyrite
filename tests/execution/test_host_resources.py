@@ -429,3 +429,37 @@ def test_process_shard_reenters_the_submitting_transport_tuning(shard_case, monk
     Context().run(host_parallel._transport_shard, case, 0, 2, "per-electron", captured)
     assert seen[0]["per_electron_config"].max_batch == 7
     assert transport_options.tuned_transport_kwargs() == {}
+
+
+def test_shard_rows_are_released_before_scoring(shard_case, inline_pool, monkeypatch):
+    """No shard row (future, loop name or join list) outlives the join (#1961)."""
+    import gc
+    import weakref
+
+    from pyrite.montecarlo.runner import recovery
+
+    case, reference = shard_case
+    transport = host_parallel._transport_shard
+    refs = []
+
+    def tracked(*args):
+        segments, resident = transport(*args)
+        refs.extend(weakref.ref(v) for v in segments.values() if isinstance(v, np.ndarray))
+        return segments, resident
+
+    score = recovery._spectrum_with_recovery
+    alive = []
+
+    def checked(*args, **kwargs):
+        gc.collect()
+        alive.append(sum(ref() is not None for ref in refs))
+        return score(*args, **kwargs)
+
+    monkeypatch.setattr(host_parallel, "_transport_shard", tracked)
+    monkeypatch.setattr(host_parallel, "_resident_bytes", lambda: 0)
+    monkeypatch.setattr(recovery, "_spectrum_with_recovery", checked)
+    output, _ = host_parallel.run_case_parallel(
+        case, transport_core="per-electron", workers=2, worker_bytes=GIB
+    )
+    _assert_identical(output, reference)
+    assert refs and alive == [0]

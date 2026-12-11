@@ -362,6 +362,40 @@ class _ThreadRoute(_ProcessRoute):
         }
 
 
+def _collect_shards(shard_route, sizer, workers: int, worker_bytes: int) -> dict[int, Any]:
+    """Every shard's rows by index; futures and loop references die on return."""
+    from . import _TRANSPORT_PROGRESS
+
+    report = _TRANSPORT_PROGRESS.get()
+    depth = workers * (1 + shard_route.queued_per_worker)
+    shards: dict[int, dict[str, Any]] = {}
+    # The probe runs alone; the fan-out waits for its measured rates.
+    pending = {}
+    if sizer.total > 0:
+        pending[shard_route.submit(*sizer.cut())] = 0
+    done = 0
+    while pending:
+        finished, _ = wait(pending, return_when=FIRST_COMPLETED)
+        for future in finished:
+            index = pending.pop(future)
+            start, stop = sizer.ranges[index]
+            try:
+                segments, resident = shard_route.finished(future)
+            except HostMemoryResourceError as error:
+                if index:
+                    raise
+                raise _refuse_probe(error, worker_bytes, stop - start) from error
+            sizer.observe(start, stop, segments, resident)
+            shards[index] = segments
+            done += stop - start
+            if report is not None:
+                report(done, sizer.total)
+        while not sizer.exhausted and len(pending) < depth:
+            start, stop = sizer.cut()
+            pending[shard_route.submit(start, stop)] = len(sizer.ranges) - 1
+    return shards
+
+
 def run_case_parallel(
     case,
     *,
@@ -384,8 +418,6 @@ def run_case_parallel(
     other shard is submitted), or when a finished shard's measured baseline and
     row rate leave no room for one electron.
     """
-    from . import _TRANSPORT_PROGRESS
-
     routes = {"process": _ProcessRoute, "thread": _ThreadRoute}
     if route not in routes:
         raise ValueError(f"route must be 'process' or 'thread', not {route!r}")
@@ -394,36 +426,11 @@ def run_case_parallel(
     total = max(int(case["Ne"]), int(case["Ne_brem"]))
     default = max(1, math.ceil(total / (workers * SHARDS_PER_WORKER)))
     sizer = ShardSizer(total, default, worker_bytes)
-    report = _TRANSPORT_PROGRESS.get()
-    depth = workers * (1 + shard_route.queued_per_worker)
-    shards: dict[int, dict[str, Any]] = {}
     with shard_route.scope():
-        # The probe runs alone; the fan-out waits for its measured rates.
-        pending = {}
-        if total > 0:
-            pending[shard_route.submit(*sizer.cut())] = 0
-        done = 0
-        while pending:
-            finished, _ = wait(pending, return_when=FIRST_COMPLETED)
-            for future in finished:
-                index = pending.pop(future)
-                start, stop = sizer.ranges[index]
-                try:
-                    segments, resident = shard_route.finished(future)
-                except HostMemoryResourceError as error:
-                    if index:
-                        raise
-                    raise _refuse_probe(error, worker_bytes, stop - start) from error
-                sizer.observe(start, stop, segments, resident)
-                shards[index] = segments
-                done += stop - start
-                if report is not None:
-                    report(done, total)
-            while not sizer.exhausted and len(pending) < depth:
-                start, stop = sizer.cut()
-                pending[shard_route.submit(start, stop)] = len(sizer.ranges) - 1
+        shards = _collect_shards(shard_route, sizer, workers, worker_bytes)
     with process_limit(memory_limit):
         joined = [shards.pop(index) for index in range(len(sizer.ranges))]
+        # Consumes ``joined``: no shard row outlives the join into scoring.
         output = run_case_from_shards(case, joined, transport_core=core)
     record = {
         **shard_route.record(),
