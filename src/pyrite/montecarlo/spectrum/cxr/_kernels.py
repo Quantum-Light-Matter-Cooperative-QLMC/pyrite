@@ -132,6 +132,39 @@ def _line_keep_window(E_grid, audit=None):
     return e_lo - pad, hi
 
 
+_HOST_EDGE_MIN_LINES = 16_384
+
+
+def _edge_tail_sums(E_r, a_width, mass, start, stop, extensions):
+    """Sum each edge's weighted bounds with the original NumPy/CuPy reduction."""
+    tiny = xp.finfo(E_r.dtype).tiny
+    pi_width = xp.pi * a_width
+    host = (
+        xp is np
+        and E_r.size >= _HOST_EDGE_MIN_LINES
+        and E_r.dtype == mass.dtype == pi_width.dtype == np.float64
+        and type(start) in (float, np.float64)
+        and type(stop) in (float, np.float64)
+    )
+    if host:
+        from ._edge_tail_host import fill_edge_mass
+
+        out = np.empty_like(mass)
+
+    def total(edge, upper):
+        if host:
+            fill_edge_mass(out, mass, E_r, pi_width, edge, upper, tiny)
+            return out.sum(dtype=np.float64)
+        distance = edge - E_r if upper else E_r - edge
+        tail = 1.0 / (pi_width * xp.maximum(distance, tiny))
+        share = xp.where(distance > 0.0, xp.minimum(tail, 1.0), 1.0)
+        return (mass * share).sum(dtype=xp.float64)
+
+    above, below = total(stop, True), total(start, False)
+    extra = None if extensions is None else xp.stack([total(float(e), True) for e in extensions])
+    return above, below, extra
+
+
 def _accumulate_edge_truncation(audit, E_r, a_width, weight, electron=None):
     """Add these lines' whole and out-of-axis ``sinc**2`` mass to ``audit``.
 
@@ -187,11 +220,6 @@ def _accumulate_edge_truncation(audit, E_r, a_width, weight, electron=None):
 
         accumulate_spectral_mass(audit, E_r, a_width, weight, electron)
     mass = weight * (xp.pi / a_width)
-    tiny = xp.finfo(E_r.dtype).tiny
-    beyond = []
-    for distance in (audit["stop_eV"] - E_r, E_r - audit["start_eV"]):
-        tail = 1.0 / (xp.pi * a_width * xp.maximum(distance, tiny))
-        beyond.append(xp.where(distance > 0.0, xp.minimum(tail, 1.0), 1.0))
     n_electrons = audit.get("n_electrons")
     # Off the main thread on CuPy (#1481), else here: both fixed-order sums,
     # since atomic bincount would break same-seed adaptive replay (#1292).
@@ -200,23 +228,17 @@ def _accumulate_edge_truncation(audit, E_r, a_width, weight, electron=None):
         if per_electron.size != int(n_electrons):
             raise ValueError(f"line electron id outside the {n_electrons} line electrons")
         audit["electron_mass"] = audit.get("electron_mass", 0.0) + per_electron
+    above, below, extra = _edge_tail_sums(
+        E_r, a_width, mass, audit["start_eV"], audit["stop_eV"], audit.get("extension_stops_eV")
+    )
     for key, value in (
-        ("line_mass", mass),
-        ("mass_above", mass * beyond[0]),
-        ("mass_below", mass * beyond[1]),
+        ("line_mass", mass.sum(dtype=xp.float64)),
+        ("mass_above", above),
+        ("mass_below", below),
     ):
-        audit[key] = audit.get(key, 0.0) + value.sum(dtype=xp.float64)
-    stops = audit.get("extension_stops_eV")
-    if stops is not None:
-        # The same upper bound at each candidate stop above the axis, so a
-        # refused default can extend to the first stop under its share (#1243).
-        sums = []
-        for stop in stops:
-            distance = float(stop) - E_r
-            tail = 1.0 / (xp.pi * a_width * xp.maximum(distance, tiny))
-            share = xp.where(distance > 0.0, xp.minimum(tail, 1.0), 1.0)
-            sums.append((mass * share).sum(dtype=xp.float64))
-        audit["mass_above_extension"] = audit.get("mass_above_extension", 0.0) + xp.stack(sums)
+        audit[key] = audit.get(key, 0.0) + value
+    if extra is not None:
+        audit["mass_above_extension"] = audit.get("mass_above_extension", 0.0) + extra
 
 
 def _cxr_amp_sq_core(
