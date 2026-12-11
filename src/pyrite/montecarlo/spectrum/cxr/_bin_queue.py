@@ -100,8 +100,8 @@ class HostBinLineQueues:
         if not _overlap_applies():
             self.flush()
             return
+        self._drain()  # before detaching: a failed batch must not drop this one
         pending = self._take()
-        self._drain()
         self._in_flight = _flush_pool().submit(
             _reduce_pending, self._reduce, pending, _numba_threads()
         )
@@ -117,6 +117,7 @@ class HostBinLineQueues:
         progress = steps(len(pending), "targets") if len(pending) > 1 else None
         for index, (tgt, lines) in enumerate(pending):
             E_r, a_width, w = _joined(lines)
+            lines.clear()  # free the per-row chunks while this target reduces
             with share(0.0, 1.0) if progress is None else progress.item(index):
                 tgt += self._reduce(E_r, a_width, w).astype(tgt.dtype)
 
@@ -155,7 +156,12 @@ def _reduce_pending(reduce, pending, threads):
     import numba
 
     numba.set_num_threads(threads)
-    return [(tgt, reduce(*_joined(lines))) for tgt, lines in pending]
+    parts = []
+    for tgt, lines in pending:
+        joined = _joined(lines)
+        lines.clear()  # free the per-row chunks while this target reduces
+        parts.append((tgt, reduce(*joined)))
+    return parts
 
 
 #: Reduce full host queues in the background while lines are built (#1970).

@@ -27,6 +27,7 @@ from pyrite.montecarlo.spectrum.cxr._fourier_spread import (
     es_width,
 )
 from pyrite.montecarlo.spectrum.cxr._fourier_transform import direct_mode_transform
+from tests.helpers.numba_layer import require_concurrent_numba_launches
 
 
 def _exact(E, a, w, c0, h, n):
@@ -99,6 +100,8 @@ def test_host_reduction_matches_exact_bin_means_and_reference():
 
 @pytest.mark.parametrize("overlap", [False, True])
 def test_host_queue_flushes_per_target_and_at_the_line_threshold(monkeypatch, overlap):
+    if overlap:
+        require_concurrent_numba_launches()
     monkeypatch.setattr(bin_queue, "_overlap_applies", lambda: overlap)
     rng = np.random.default_rng(2)
     c0, h, n = 500.0, 0.5, 400
@@ -111,7 +114,7 @@ def test_host_queue_flushes_per_target_and_at_the_line_threshold(monkeypatch, ov
     tail = [(w[150:], first), (2 * w[150:], second)]
     queues.add(tail, E[150:], a[150:], mask[150:])  # 450 queued lines cross 250: flushed
     # A background flush reaches its targets only at the next drain (#1970).
-    assert first.any() is not overlap
+    assert bool(first.any()) is (not overlap)
     queues.flush()  # nothing left: no double counting
     expected = _exact(E, a, w, c0, h, n)
     np.testing.assert_allclose(first, expected, rtol=0, atol=5e-6 * expected.max())
@@ -122,6 +125,7 @@ def test_host_queue_flushes_per_target_and_at_the_line_threshold(monkeypatch, ov
 @pytest.mark.parametrize("segmented", [False, True])
 def test_background_flushes_are_bitwise_the_synchronous_queue(monkeypatch, segmented):
     """Several overlapped flushes keep the batches, order and sums of the inline queue (#1970)."""
+    require_concurrent_numba_launches()
     c0, h, n = 500.0, 0.5, 400
     edges = c0 + h * (np.arange(n + 1) - 0.5)
     edges[n // 2 :] += np.linspace(0.0, 30.0, n + 1 - n // 2)  # non-uniform tail

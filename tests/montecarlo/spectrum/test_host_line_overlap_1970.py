@@ -11,12 +11,14 @@ import pytest
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.spectrum.cxr import _bin_queue, _fiber_history
 from pyrite.montecarlo.spectrum.cxr._bin_quadrature import bin_reduction_override
+from tests.helpers.numba_layer import require_concurrent_numba_launches
 
 from ..runner.test_fiber_history_replay_1527 import SPECTRA, _case
 
 
 @pytest.mark.parametrize("joint", [False, True])
 def test_parallel_rows_and_background_flushes_match_sequential(monkeypatch, joint):
+    require_concurrent_numba_launches()
     case = _case(8, 4, joint=joint)
     tp = runner._transport_case(case, transport_core="per-electron")
     ordered = []
