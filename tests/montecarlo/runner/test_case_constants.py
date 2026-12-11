@@ -109,3 +109,34 @@ def test_shards_share_tables_and_match_unscoped_scoring(monkeypatch):
         for left, right in zip(got["totals"], ref["totals"], strict=True):
             np.testing.assert_array_equal(left, right)
     assert scope.closed and not scope._entries
+
+
+def test_a_failed_case_leaves_no_live_device_bytes():
+    """Staged device constants die with their case scope, even on failure (CUDA/ROCm)."""
+    from pyrite._backend import BACKEND
+
+    cp = getattr(BACKEND, "cp", None)
+    if cp is None:
+        pytest.skip("needs a CuPy device backend")
+    from pyrite.montecarlo.spectrum.brem_bremslib import stage_bremslib_table
+    from pyrite.xsgen.bremslib.tables import load_bremsstrahlung_tables
+
+    table = load_bremsstrahlung_tables(["C"])["C"]
+    pool = cp.get_default_memory_pool()
+    cp.cuda.runtime.deviceSynchronize()
+    before = pool.used_bytes()
+    opened = []
+
+    def score():
+        with case_constants_scope() as scope:
+            opened.append(scope)
+            first = stage_bremslib_table(table)
+            assert stage_bremslib_table(table) is first
+            assert pool.used_bytes() > before and scope.nbytes > 0
+            del first
+            raise KeyboardInterrupt  # an interruption, not only an error
+
+    with pytest.raises(KeyboardInterrupt):
+        score()
+    cp.cuda.runtime.deviceSynchronize()
+    assert opened[0].closed and pool.used_bytes() == before
