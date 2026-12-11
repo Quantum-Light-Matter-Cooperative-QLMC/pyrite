@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from pyrite._backend import BACKEND, CUPY_BACKENDS, REAL
-from pyrite.montecarlo.spectrum import brem
+from pyrite.montecarlo.spectrum import brem, brem_events
 from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
 from pyrite.montecarlo.spectrum.brem_events import mc_coupled_brem_spectrum
 from tests.helpers.bremslib import synthetic_bremslib_arrays
@@ -35,6 +35,61 @@ def test_requested_backend_precision():
 @pytest.fixture
 def table():
     return prepare_bremslib_table(synthetic_bremslib_arrays(), atomic_number=6)
+
+
+@pytest.mark.parametrize("absorbing", [False, True])
+def test_coupled_bands_share_one_cuda_scorer_call(monkeypatch, table, absorbing):
+    segments = _segments(n=97, n_electrons=6)
+    segments["elec_id"] %= 5  # Keep primary 5 in the output without any rows.
+    segments["E_repr_keV"] = segments["E_keV"] * 0.99
+    segments["radiative"] = {
+        "model": "bremslib-soft-hard",
+        "cutoff_eV": 1000.0,
+        "bremslib_tables": (("C", 6, table.key, table.digest),),
+    }
+    grids = [
+        np.linspace(lo, hi, size)
+        for lo, hi, size in [
+            (1100.0, 10000.0, 19),
+            (11000.0, 20000.0, 41),
+            (21000.0, 150000.0, 65),
+        ]
+    ]
+    rules = [None, *((grid, np.gradient(grid)) for grid in grids)]
+    kwargs = dict(
+        cutoff_eV=1000.0,
+        bremslib_tables={"C": table},
+        composition=[("C", 0.1)],
+        n_hat=np.array([0.6, 0.0, 0.8]),
+        layers=[(0.0, 2000.0, [("C", 0.1 if absorbing else 0.0)])],
+        chunk=1000,
+    )
+    reference = np.column_stack(
+        [
+            np.zeros(segments["Ne"]),
+            *(
+                mc_coupled_brem_spectrum(segments, grid, electron_band_weights=q, **kwargs)
+                for grid, q in rules[1:]
+            ),
+        ]
+    )
+    calls = []
+
+    def counted(segments, grid, **kwargs):
+        calls.append(grid.size)
+        return mc_coupled_brem_spectrum(segments, grid, **kwargs)
+
+    monkeypatch.setattr(brem_events, "mc_coupled_brem_spectrum", counted)
+    values = brem_events._score_coupled_brem_bands(segments, rules, **kwargs)
+    if BACKEND.name == "cuda" and brem._jit_reduction_enabled():
+        assert calls == [125]
+    else:
+        assert calls == [19, 41, 65]
+    assert values.dtype == np.float64
+    np.testing.assert_array_equal(values[:, 0], 0.0)
+    np.testing.assert_array_equal(values[5], 0.0)
+    np.testing.assert_allclose(values, reference, rtol=2e-13)
+    np.testing.assert_allclose((values**2).sum(axis=0), (reference**2).sum(axis=0), rtol=4e-13)
 
 
 @pytest.mark.parametrize("nodes", [64, 176, 496])

@@ -15,7 +15,7 @@ from ...materials.attenuation import (
     _normalize_composition,
 )
 from ..transport.events import EVENT_CUTOFF, EVENT_HARD_RADIATIVE
-from .brem import mc_brem_spectrum
+from .brem import _jit_reduction_enabled, _PackedBandWeights, mc_brem_spectrum
 from .brem_bremslib import (
     BremsLibBremsstrahlungTable,
     _cell_unit_cm2,
@@ -129,6 +129,45 @@ def mc_coupled_brem_spectrum(segments, E_grid_eV, *, cutoff_eV, bremslib_tables,
         dielectric_plasma_eV=plasma_eV,
         **kwargs,
     )
+
+
+def _score_coupled_brem_bands(
+    segments, rules, *, cutoff_eV, bremslib_tables, composition, n_hat, layers, chunk
+):
+    """Score adjacent weighted bands for one direction, in original primary order."""
+    values = np.zeros((segments["Ne"], len(rules)))
+    active = [band for band, rule in enumerate(rules) if rule is not None]
+    kwargs = dict(
+        cutoff_eV=cutoff_eV,
+        bremslib_tables=bremslib_tables,
+        composition=composition,
+        n_hat=n_hat,
+        layers=layers,
+        chunk=chunk,
+    )
+    if (
+        len(active) > 1
+        and BACKEND.name == "cuda"
+        and _jit_reduction_enabled()
+        and all(element in bremslib_tables for element, _ in composition)
+    ):
+        grids, weights = zip(*(rules[band] for band in active), strict=True)
+        offsets = np.empty(len(grids) + 1, dtype=np.uint32)
+        offsets[0] = 0
+        np.cumsum([grid.size for grid in grids], out=offsets[1:])
+        values[:, active] = mc_coupled_brem_spectrum(
+            segments,
+            np.concatenate(grids),
+            electron_band_weights=_PackedBandWeights(np.concatenate(weights), offsets),
+            **kwargs,
+        )
+    else:
+        for band in active:
+            grid, weights = rules[band]
+            values[:, band] = mc_coupled_brem_spectrum(
+                segments, grid, electron_band_weights=weights, **kwargs
+            )
+    return values
 
 
 def mc_soft_brem_spectrum(segments, E_grid_eV, *, cutoff_eV, bremslib_tables, **kwargs):

@@ -162,7 +162,7 @@ def continuous_cone_scores(r, n, cone, ctx):
     """
     import numpy as np
 
-    from pyrite.montecarlo.spectrum.brem_events import mc_coupled_brem_spectrum
+    from pyrite.montecarlo.spectrum.brem_events import _score_coupled_brem_bands
     from pyrite.perf.comparison import (
         cone_rule,
         cone_solid_angle,
@@ -187,21 +187,16 @@ def continuous_cone_scores(r, n, cone, ctx):
             for p in bands
         ]
         for i, n_hat in enumerate(directions):
-            for b, rule in enumerate(rules):
-                if rule is None:
-                    continue
-                v = mc_coupled_brem_spectrum(
-                    r,
-                    rule[0],
-                    cutoff_eV=ctx["cutoff_eV"],
-                    bremslib_tables=ctx["brem"],
-                    composition=comp,
-                    n_hat=n_hat,
-                    layers=layers,
-                    electron_band_weights=rule[1],
-                    chunk=ctx["chunk"],
-                )
-                out[i, :, b] = v.get() if hasattr(v, "get") else np.asarray(v)
+            out[i] = _score_coupled_brem_bands(
+                r,
+                rules,
+                cutoff_eV=ctx["cutoff_eV"],
+                bremslib_tables=ctx["brem"],
+                composition=comp,
+                n_hat=n_hat,
+                layers=layers,
+                chunk=ctx["chunk"],
+            )
         return out
 
     axis = cone_axis(cone)
