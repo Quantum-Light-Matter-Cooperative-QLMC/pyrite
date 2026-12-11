@@ -139,12 +139,10 @@ DIRECT_PRECISIONS = ("fp32", "fp64")
 DIRECT_FP32_PHASE_ERROR = 5e-7
 
 _DIRECT_SOURCE = r"""
-extern "C" __global__ void rectangles(
+__device__ __forceinline__ void direct_tile(
     const double* phase, const double* constant, const double* linear,
-    const long long* rect, const double dt, double* out) {
-    const long long r = 4LL * blockIdx.x;
-    const long long j0 = rect[r], j1 = rect[r+1];
-    const long long lo = rect[r+2], hi = rect[r+3];
+    const long long j0, const long long j1, const long long lo, const long long hi,
+    const double dt, double* out) {
     for (long long j = j0 + threadIdx.x; j < j1; j += blockDim.x) {
         double re = 0.0, im = 0.0;
         const double jd = double(j);
@@ -169,6 +167,36 @@ extern "C" __global__ void rectangles(
         atomicAdd(out + 2*j+1, im);
     }
 }
+
+// One block per explicit (j0, j1, lo, hi) tile (``_direct_tiles``).
+extern "C" __global__ void rectangles(
+    const double* phase, const double* constant, const double* linear,
+    const long long* rect, const double dt, double* out) {
+    const long long r = 4LL * blockIdx.x;
+    direct_tile(phase, constant, linear, rect[r], rect[r+1], rect[r+2], rect[r+3], dt, out);
+}
+
+// One block per tile of the rectangles themselves (#1985): block b belongs
+// to the last rectangle with first[r] <= b and takes its tile b - first[r],
+// modes fastest, exactly as ``_direct_tiles`` orders them.
+extern "C" __global__ void rectangles_tiled(
+    const double* phase, const double* constant, const double* linear,
+    const long long* rect, const long long* first, const long long n_rect,
+    const double dt, double* out) {
+    const long long b = blockIdx.x;
+    long long lo = 0, hi = n_rect;
+    while (hi - lo > 1) {
+        const long long mid = (lo + hi) >> 1;
+        if (first[mid] <= b) lo = mid; else hi = mid;
+    }
+    const long long* q = rect + 4LL * lo;
+    const long long nj = (q[1] - q[0] + TILE_MODES - 1) / TILE_MODES;
+    const long long t = b - first[lo];
+    const long long j0 = q[0] + (t % nj) * TILE_MODES;
+    const long long l0 = q[2] + (t / nj) * TILE_LINES;
+    direct_tile(phase, constant, linear, j0, min(j0 + TILE_MODES, q[1]),
+                l0, min(l0 + TILE_LINES, q[3]), dt, out);
+}
 """
 
 
@@ -180,9 +208,28 @@ def _direct_kernel(precision="fp64"):
     slower on RTX 5080 and only 7 % faster on gfx1151, at 2-3x the FP32 phase
     error; NVRTC defaults (FMA) plus CuPy's ``-ftz`` are already applied.
     """
+    return _direct_source_kernel("rectangles", precision)
+
+
+@lru_cache(maxsize=2)
+def _tiled_direct_kernel(precision="fp64"):
+    """Production direct launch: each block looks up its rectangle and tile (#1985).
+
+    Same tiles and per-thread summation as :func:`_direct_kernel` over
+    :func:`_direct_tiles`, without building the tile list on the host.
+    """
+    return _direct_source_kernel("rectangles_tiled", precision)
+
+
+def _direct_source_kernel(name, precision):
     cp = import_module("cupy")
     flag = "1" if precision == "fp32" else "0"
-    return cp.RawKernel(_DIRECT_SOURCE, "rectangles", options=(f"-DDIRECT_FP32={flag}",))
+    options = (
+        f"-DDIRECT_FP32={flag}",
+        f"-DTILE_MODES={_TILE_MODES}LL",
+        f"-DTILE_LINES={_TILE_LINES}LL",
+    )
+    return cp.RawKernel(_DIRECT_SOURCE, name, options=options)
 
 
 #: Threads per envelope-image block, divisible by the CUDA warp width.
@@ -301,16 +348,24 @@ _TILE_MODES = 128
 _TILE_LINES = 4096
 
 
+def _direct_tile_counts(rects):
+    """Tiles per ``(j0, j1, l0, l1)`` rectangle (modes by lines); host or device rows."""
+    n_j = -(-(rects[:, 1] - rects[:, 0]) // _TILE_MODES)
+    n_l = -(-(rects[:, 3] - rects[:, 2]) // _TILE_LINES)
+    return n_j * n_l
+
+
 def _direct_tiles(rects):
     """Split ``(j0, j1, l0, l1)`` rectangles into at most 128-mode x 4096-line tiles.
 
     Tiles partition each rectangle exactly; the kernel's atomic accumulation
-    makes the split a summation reordering only.
+    makes the split a summation reordering only. Host reference for the
+    ``rectangles_tiled`` lookup, which derives the same tiles in the same
+    order on the device.
     """
     rects = np.asarray(rects, dtype=np.int64).reshape(-1, 4)
     n_j = -(-(rects[:, 1] - rects[:, 0]) // _TILE_MODES)
-    n_l = -(-(rects[:, 3] - rects[:, 2]) // _TILE_LINES)
-    per = n_j * n_l
+    per = _direct_tile_counts(rects)
     row = np.repeat(np.arange(rects.shape[0]), per)
     t = np.arange(int(per.sum())) - np.repeat(np.cumsum(per) - per, per)
     j0 = rects[row, 0] + (t % n_j[row]) * _TILE_MODES
@@ -339,7 +394,8 @@ def cuda_positive_modes(
     Large rectangles use a two-row type-1 NUFFT: the portable ES spreader
     (``_fourier_spread``) by default, or cuFINUFFT with
     ``nufft="cufinufft"`` (CUDA only). All others share one direct launch with FP64 atomic
-    accumulation over 128-mode x 4096-line tiles; ``direct_precision="fp32"``
+    accumulation over 128-mode x 4096-line tiles, split and located on the
+    device (#1985); ``direct_precision="fp32"``
     evaluates their phase factors with ``sincosf`` after FP64 range reduction
     (:data:`DIRECT_PRECISIONS`). ``spread`` picks the ES spreader
     (:data:`_fourier_spread.SPREADERS`): the default ``"gather"`` transforms
@@ -371,15 +427,17 @@ def cuda_positive_modes(
     constant = weight[order] * np.pi / a
     linear = constant / (2.0 * a)
     # Integer planning: one copy and host passes for small flushes, the
-    # device odd-prefix search otherwise. Same rectangles either way.
+    # device odd-prefix search otherwise. Same rectangles either way, on
+    # both sides: the host copy feeds the NUFFT, the device one the direct tiles.
     if counts.size <= _HOST_PLAN_MAX_LINES:
         rects = cutoff_rectangle_array(cp.asnumpy(counts))
+        rects_d = cp.asarray(rects)
     else:
-        rects = cp.asnumpy(cutoff_rectangle_array(counts, xp=cp))
+        rects_d = cutoff_rectangle_array(counts, xp=cp)
+        rects = cp.asnumpy(rects_d)
     # The rectangles of the sorted lines end at the largest last mode.
     last = int(rects[:, 1].max()) - 1 if rects.size else 0
     out = cp.zeros(last + 1, dtype=cp.complex128)
-    modes, sources = rects[:, 1] - rects[:, 0], rects[:, 3] - rects[:, 2]
     min_work = _NUFFT_MIN_WORK[direct_precision]
     if (
         direct_precision == "fp32"
@@ -388,9 +446,8 @@ def cuda_positive_modes(
         and not cp.cuda.runtime.is_hip
     ):
         min_work = _CUDA_FP32_ES_GATHER_MIN_WORK
-    large = (sources >= 64) & (modes >= 32) & (sources * modes >= min_work)
-    if not use_nufft:
-        large[:] = False
+    min_work = min_work if use_nufft else None
+    large = _nufft_rectangles(rects, min_work)
     plans = {}
     if nufft == "es" and spread == "gather":
         es_gather_accumulate(phase, (constant, linear), rects[large], out, dt, eps=eps, plans=plans)
@@ -417,14 +474,36 @@ def cuda_positive_modes(
     if plans and nufft == "cufinufft":
         cp.cuda.get_current_stream().synchronize()
         plans.clear()
-    direct = _direct_tiles(rects[~large])
-    if direct.size:
-        _direct_kernel(direct_precision)(
-            (len(direct),),
-            (128,),
-            (phase, constant, linear, cp.asarray(direct), np.float64(dt), out),
-        )
+    _direct_rectangles(rects_d, min_work, direct_precision, (phase, constant, linear), dt, out)
     return out
+
+
+def _direct_rectangles(rects, min_work, precision, rows, dt, out):
+    """Launch the direct tiles of the non-NUFFT device ``rects`` into ``out`` (#1985).
+
+    The NUFFT split, tile counts and their exclusive prefix stay on the
+    device; one scalar readback sizes the launch.
+    """
+    cp = import_module("cupy")
+    small = rects[~_nufft_rectangles(rects, min_work)]
+    per = _direct_tile_counts(small)
+    total = int(per.sum()) if per.size else 0
+    if total:
+        first = cp.cumsum(per) - per
+        _tiled_direct_kernel(precision)(
+            (total,), (128,), (*rows, small, first, np.int64(len(small)), np.float64(dt), out)
+        )
+
+
+def _nufft_rectangles(rects, min_work):
+    """Rectangles for the NUFFT route; ``min_work=None`` keeps all direct.
+
+    Same mask on host and device rectangle arrays.
+    """
+    modes, sources = rects[:, 1] - rects[:, 0], rects[:, 3] - rects[:, 2]
+    if min_work is None:
+        return sources < 0  # all False, on either array module
+    return (sources >= 64) & (modes >= 32) & (sources * modes >= min_work)
 
 
 #: Requested ES/NUFFT accuracy of the production device route (#1296): width
