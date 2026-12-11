@@ -60,6 +60,10 @@ _TALLIED = (EXIT_BACKSCATTERED, EXIT_TRANSMITTED, EXIT_SIDE, EXIT_CUTOFF_STOPPED
 _GATHER_INDEX_BYTES = 3 * 8
 # Per-lane round arrays: int32 slot, int64 row count, int8 exit code.
 _LANE_BYTES = 4 + 8 + 1
+# Finite work window per launch, including the initial wave. Per ticket:
+# int32 history ID, scratch offset, count and exit, plus an int64 gather prefix.
+_TICKETS_PER_WORKER = 8
+_REFILL_LANE_BYTES = _TICKETS_PER_WORKER * (4 * 4 + 8) + 4  # includes the shared cursor
 # Fraction of free device memory the derived staging budget leaves unused.
 STAGING_HEADROOM = 0.1
 #: Automatic row quantum range (#1396). The first round of an automatic pass
@@ -101,6 +105,18 @@ class TransportContinuationConfig:
     enabled row schema. Ne-sized per-history state and retained output are
     outside it: bounded scratch does not bound total trajectory storage.
 
+    ``device_refill`` (#2010, experimental) lets a CUDA lane spend its
+    remaining row budget on more primaries within the same launch. Up to
+    eight tickets per worker are offered across the grid, subject to
+    ``max_batch``. ``active_histories`` still limits the physical workers.
+    One ticket identifies one history, including any resumed state. This
+    mode requires NVIDIA CUDA exact primary transport without grooves,
+    cone splitting, secondary cascades, external launches or GDF beams. The
+    first wave needs no atomics. Further claims use a finite device counter.
+    The round record distinguishes ``claimed`` histories and ``device_refills``
+    from ``launched`` workers and host ``refilled`` lanes. ``claim_atomics``
+    includes unsuccessful attempts at the end of the window.
+
     ``device_staging`` (default on again since #866; off in #825) keeps each round's retained
     rows on the device, joins them there column by column with a run-copy
     kernel and downloads each joined column through pinned chunks (#866).
@@ -140,6 +156,7 @@ class TransportContinuationConfig:
     staging_budget_bytes: int | None = None
     on_round: Callable[[dict[str, Any]], None] | None = None
     _row_sink: Callable[[tuple, int], None] | None = None
+    device_refill: bool = False
 
     def __post_init__(self):
         if self.rows_per_round is not None and int(self.rows_per_round) < 1:
@@ -184,7 +201,8 @@ def active_population(Ne, row_bytes, config, cont, quantum=None):
     ``config.max_batch`` caps the population only by the budget and ``Ne``.
     """
     quantum = initial_quantum(cont) if quantum is None else int(quantum)
-    per_lane = quantum * (2 * row_bytes + _GATHER_INDEX_BYTES) + _LANE_BYTES
+    lane_bytes = _REFILL_LANE_BYTES if cont.device_refill else _LANE_BYTES
+    per_lane = quantum * (2 * row_bytes + _GATHER_INDEX_BYTES) + lane_bytes
     fit = int(config.scratch_budget_bytes) // per_lane
     if fit < 1:
         raise ValueError(
@@ -244,6 +262,26 @@ def effective_schedule(config):
     if config.schedule is not None:
         return config.schedule
     return "full-history" if config.continuation is None else "continuation"
+
+
+def check_device_refill(p, core, lut):
+    """Restrict the opt-in worker to fixed primary IDs and one row arena."""
+    config = p.per_electron_config
+    if config.continuation is None or not config.continuation.device_refill:
+        return
+    if (
+        core != "cuda"
+        or lut
+        or effective_schedule(config) == "full-history"
+        or p.groove is not None
+        or p._secondary is not None
+        or p._cone_split is not None
+        or p.gdf_source is not None
+    ):
+        raise ValueError(
+            "device refill requires exact CUDA continuation with ungrooved primaries "
+            "and no GDF, cascade, external launch or cone splitting"
+        )
 
 
 def _auto_fallback_reason(*, cuda, lut, external_launch, gdf):
@@ -423,14 +461,22 @@ class _ColumnArena:
         return view
 
 
-def _gather_index(xp, counts, quantum):
-    """Flat scratch slot of each retained row, slot-major and step-minor."""
-    ends = xp.cumsum(counts)
-    total = int(ends[-1]) if counts.size else 0
+def _gather_index(xp, counts, quantum, *, offsets=None, total=None):
+    """Flat scratch row in ticket order, then step order within the ticket."""
+    ends = xp.cumsum(counts, dtype=xp.int64)
+    if total is None:
+        total = int(ends[-1]) if counts.size else 0
     rows = xp.arange(total, dtype=xp.int64)
     lane = xp.searchsorted(ends, rows, side="right")
-    rows -= ends[lane] - counts[lane]
-    rows += lane * quantum
+    if offsets is None:
+        rows -= ends[lane] - counts[lane]
+        rows += lane * quantum
+    else:
+        # Reuse the prefix as the shift from each physical run to its
+        # compacted start. Avoid a per-row copy of both endpoints.
+        ends -= counts
+        ends -= offsets
+        rows -= ends[lane]
     return rows
 
 
@@ -558,6 +604,75 @@ def _round_buffers(xp, alloc_scratch, n_active, quantum):
     return scratch, xp.zeros(n_active, dtype=xp.int64), xp.zeros(n_active, dtype=xp.int8)
 
 
+class _RoundBuffers:
+    """Reusable arena and ticket metadata for one continuation population.
+
+    A ticket is an index into this launch's unique history IDs. The owning
+    worker writes its offset, count and exit. Only the counter is shared.
+    """
+
+    def __init__(self, xp, alloc_scratch, lanes, quantum, config, Ne):
+        self.xp = xp
+        self.limit = lanes
+        self.status = None
+        self.claim_atomics = 0
+        if config.continuation.device_refill:
+            self.limit = min(Ne, int(config.max_batch or Ne), lanes * _TICKETS_PER_WORKER)
+            # Kernel row-vector offsets and atomic claims are signed int32.
+            if max(3 * Ne, 3 * lanes * quantum, self.limit + lanes) > np.iinfo(np.int32).max:
+                raise ValueError("device refill exceeds the int32 arena or ticket range")
+            self.offsets = xp.empty(self.limit, dtype=xp.int32)
+            # One readback per launch: cursor, counts and exit codes. Unclaimed
+            # entries are ignored, including stale values from earlier rounds.
+            self.status = xp.zeros(1 + 2 * self.limit, dtype=xp.int32)
+            self.scratch = alloc_scratch(lanes * quantum)
+        else:
+            self.scratch, self.counts, self.codes = _round_buffers(
+                xp, alloc_scratch, lanes, quantum
+            )
+
+    def offer(self, active, pending):
+        """Offer suspended and first-wave IDs first, then pending primaries."""
+        if self.status is None:
+            return active, (self.counts[: active.size], self.codes[: active.size]), {}
+        tickets = np.concatenate((active, pending[: self.limit - active.size]))
+        n = tickets.size
+        self.workers = active.size
+        self.status[:1].fill(self.workers)
+        outputs = self.status[1 : 1 + n], self.status[1 + n : 1 + 2 * n]
+        return tickets, outputs, {"refill": (self.offsets[:n], self.status[:1])}
+
+    def stage(self, tickets, outputs, cap, retained, n_columns, to_host):
+        """Compact only claimed runs. Return their host counts and exits."""
+        n = tickets.size
+        seg_count, exit_code = outputs
+        if self.status is None:
+            index = _gather_index(self.xp, seg_count, cap)
+        else:
+            status = to_host(self.status[: 1 + 2 * n])
+            # A final atomic per worker can run past the end of the window.
+            self.claim_atomics = int(status[0]) - self.workers
+            claimed = min(n, int(status[0]))
+            counts = status[1 : 1 + claimed].astype(np.int64)
+            codes = status[1 + n : 1 + n + claimed]
+            index = _gather_index(
+                self.xp,
+                seg_count[:claimed],
+                cap,
+                offsets=self.offsets[:claimed],
+                total=int(counts.sum()),
+            )
+        # Frozen rows keep seven columns. The kernel takes empty end fields too.
+        gathered = tuple(a[index] if a.shape[0] else a for a in self.scratch[:n_columns])
+        del index
+        if self.status is None:
+            retained.append(gathered, lanes=n)
+            del gathered
+            return to_host(seg_count).astype(np.int64), to_host(exit_code)
+        retained.append(gathered, lanes=claimed)
+        return counts, codes
+
+
 def _finish_rounds(xp, cont, retained, pending_rows, Ne, columns, out_bufs, keep_on_device):
     """Assemble the retained rounds, or flush the last ones to the sink; the joined rows.
 
@@ -628,7 +743,7 @@ def _drive_continuation_rounds(
     history_order=None,
     vacuum=None,
 ):
-    """Host-orchestrated rounds of bounded continuation; see the module doc.
+    """Drive bounded continuation with host or device refill; see the module doc.
 
     Arguments follow :func:`.batching._drive_per_electron_batches`, with the
     row-column allocator ``alloc_scratch(rows)`` instead of the schema flags.
@@ -642,7 +757,7 @@ def _drive_continuation_rounds(
     automatic = sizing = cont.rows_per_round is None
     row_bytes = continuation_row_bytes(alloc_scratch(1)) + getattr(vacuum, "scratch_row_bytes", 0)
     n_active, per_lane = active_population(Ne, row_bytes, config, cont, quantum)
-    scratch, seg_count, exit_code = _round_buffers(xp, alloc_scratch, n_active, quantum)
+    buffers = _RoundBuffers(xp, alloc_scratch, n_active, quantum, config, Ne)
     sink = cont._row_sink
     retained = _Retained(xp, cont, keep_on_device, to_host, flush=sink is not None)
     state = tuple(xp.zeros((Ne, _STATE_WORDS), dtype=t) for t in (xp.int32, xp.uint64, xp.float64))
@@ -664,27 +779,28 @@ def _drive_continuation_rounds(
             # Draining: spread the fixed scratch over the remaining lanes.
             cap = min(AUTO_ROWS_PER_ROUND[1], max(quantum, n_active * quantum // m))
         _nsys_push("pyrite.transport.continuation.launch")
+        tickets, outputs, options = buffers.offer(active, pending[next_pending:])
         core(
-            (0, m, cap, d_keys),
+            (tickets.size if options else 0, m, cap, d_keys),
             *core_args,
-            scratch,
-            (seg_count[:m], exit_code[:m]),
+            buffers.scratch,
+            outputs,
             straggling_args,
             *extra_args,
-            continuation=(xp.asarray(active), *state),
+            continuation=(xp.asarray(tickets), *state),
+            **options,
         )
         _nsys_pop()
         # The first device read in the stage range is also the launch's sync.
         _nsys_push("pyrite.transport.continuation.stage")
-        index = _gather_index(xp, seg_count[:m], cap)
-        # Frozen rows keep seven columns; the kernel still takes the empty end fields.
-        gathered = tuple(a[index] if a.shape[0] else a for a in scratch[: len(out_bufs)])
-        nseg += int(index.size)
-        del index
-        retained.append(gathered, lanes=m)
-        del gathered
-        counts = to_host(seg_count[:m]).astype(np.int64)
-        codes = to_host(exit_code[:m])
+        counts, codes = buffers.stage(tickets, outputs, cap, retained, len(out_bufs), to_host)
+        del outputs, options
+        # Only a prefix was claimed. The rest stays in pending and can be
+        # offered again without replaying a history or advancing its RNG.
+        claimed = counts.size
+        active = tickets[:claimed]
+        next_pending += claimed - m
+        nseg += int(counts.sum())
         if vacuum is not None:
             vacuum.retain(active, codes)
         _nsys_pop()
@@ -693,7 +809,7 @@ def _drive_continuation_rounds(
         staged_chunks.append((active.copy(), counts))
         rows_total[active] += counts
         if retained.full():  # never without a sink
-            _flush_rounds(xp, retained, staged_chunks, Ne, scratch[: len(out_bufs)], sink)
+            _flush_rounds(xp, retained, staged_chunks, Ne, buffers.scratch[: len(out_bufs)], sink)
         rounds += 1
         for code in tallies:
             tallies[code] += int((codes == code).sum())
@@ -701,8 +817,12 @@ def _drive_continuation_rounds(
         record = {
             "round": rounds - 1,
             "launched": m,
+            "offered": tickets.size,
+            "claimed": claimed,
+            "claim_atomics": buffers.claim_atomics,
+            "device_refills": claimed - m,
             "rows_per_round": cap,
-            "scratch_bytes": int(sum(a.nbytes for a in scratch))
+            "scratch_bytes": int(sum(a.nbytes for a in buffers.scratch))
             + getattr(vacuum, "scratch_bytes", 0),
             "budgeted_lane_bytes": per_lane,
         }
@@ -712,10 +832,10 @@ def _drive_continuation_rounds(
             if resized != quantum:
                 quantum = resized
                 n_active, per_lane = active_population(Ne, row_bytes, config, cont, quantum)
-                del scratch, seg_count, exit_code
-                scratch, seg_count, exit_code = _round_buffers(xp, alloc_scratch, n_active, quantum)
-        # Fill every free lane; equal to the finished count unless just resized.
-        room = n_active - int(m - finished.sum())
+                del buffers
+                buffers = _RoundBuffers(xp, alloc_scratch, n_active, quantum, config, Ne)
+        # One suspended history at most per worker, always in the next wave.
+        room = n_active - int(claimed - finished.sum())
         refill = pending[next_pending : next_pending + room]
         next_pending += refill.size
         if cont.on_round is not None:
@@ -738,6 +858,13 @@ def _drive_continuation_rounds(
     _record_pass(quantum, n_active, rounds)
     pending_rows = (chunks, staged_chunks, rows_total, nseg)
     joined = _finish_rounds(
-        xp, cont, retained, pending_rows, Ne, scratch[: len(out_bufs)], out_bufs, keep_on_device
+        xp,
+        cont,
+        retained,
+        pending_rows,
+        Ne,
+        buffers.scratch[: len(out_bufs)],
+        out_bufs,
+        keep_on_device,
     )
     return (nseg, *(tallies[code] for code in _TALLIED), joined, to_host(d_stragg))

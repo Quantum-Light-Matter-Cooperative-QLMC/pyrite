@@ -49,6 +49,7 @@ class TransportKernelSwitches(NamedTuple):
     mixed_on: int = 0
     cone_on: int = 0
     grooved_on: int = 0
+    refill_on: int = 0
 
     @classmethod
     def normalized(cls, **switches):
@@ -71,6 +72,10 @@ def _bind_transport_kernel(constants, precision="fp64"):
         _transport_kernel.__defaults__,
         _transport_kernel.__closure__,
     )
+    if constants.get("refill_on"):
+        from ._jit_refill import refill_kernel
+
+        return refill_kernel(jit, jit.rawkernel(device=True)(body))
     return jit.rawkernel()(body)
 
 

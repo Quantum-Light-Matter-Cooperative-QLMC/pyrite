@@ -473,8 +473,8 @@
     {
       "path": "src/pyrite/montecarlo/transport/_jit_kernel.py",
       "name": "_transport_kernel",
-      "cc": 217,
-      "exception": "Numerical transport kernel: a split or rewrite needs RNG-stream, event-order, CPU/GPU parity and performance evidence (#567, #344); never refactor for the metric alone."
+      "cc": 218,
+      "exception": "#2010 adds one compile-time choice of lane and row base so both schedules share the exact step loop. Numerical transport kernel: a split or rewrite needs RNG-stream, event-order, CPU/GPU parity and performance evidence (#567, #344); never refactor for the metric alone."
     },
     {
       "path": "src/pyrite/montecarlo/transport/_jit_lut_kernel.py",

@@ -167,6 +167,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     # Characteristic vs continuum budget evaluation (#1006): engineering evidence.
     # Streamed-block sizing sweep (#907): engineering evidence.
     "checks/streamed_block_sizing.py": (),
+    "checks/transport_refill_2010.py": (),
     # Adaptive block size: wall, memory and stopping cost (#1252): engineering evidence.
     "checks/_fourier_probe.py": (),
     "checks/adaptive_block_size_1252.py": (),

@@ -45,6 +45,7 @@ from pyrite.montecarlo.transport.events import (
     TransportStepLimitError,
 )
 from pyrite.xsgen.sbethe.catalog import resolve_catalog_table
+from tests.helpers.backend import cupy_device_backend
 from tests.helpers.bremslib import synthetic_bremslib_arrays
 
 try:  # pragma: no cover - depends on the machine, not the branch
@@ -269,12 +270,18 @@ def test_row_sink_flushes_equal_the_joined_rows(budget):
         _row_sink=flushes.append,
     )
     result = _radiative(replace(REFERENCE, continuation=cont), **kw)
+    assert (len(flushes) == 1) is (budget is None)
+    assert records[-1]["flushes"] == len(flushes)
+    _assert_flushed_rows(joined, result, flushes)
+
+
+def _assert_flushed_rows(joined, result, flushes):
     for key in ("n_backscattered", "n_transmitted", "n_side_exited", "n_cutoff_stopped"):
         assert result[key] == joined[key], key
     assert result["electron_id"].size == 0
-    assert (len(flushes) == 1) is (budget is None)
-    assert records[-1]["flushes"] == len(flushes)
-    ids = np.concatenate([_host(f["electron_id"]) for f in flushes])
+    groups = [_host(f["electron_id"]) for f in flushes]
+    assert all(np.all(ids[1:] >= ids[:-1]) for ids in groups)
+    ids = np.concatenate(groups)
     order = np.argsort(ids, kind="stable")
     per_row = [k for k, v in joined.items() if getattr(v, "shape", ())[:1] == (ids.size,)]
     assert {"L_ang", "E_end_keV", "event_kind", "hard_radiative_k_eV"} <= set(per_row)
@@ -433,6 +440,90 @@ def test_shell_step_limit_is_reported_identically():
         _shell(REFERENCE, straggling=True, max_steps=6)
     with pytest.raises(TransportStepLimitError) as actual:
         _shell(_continued(4, 50), straggling=True, max_steps=6)
+    assert str(actual.value) == str(expected.value)
+
+
+_nvidia = pytest.mark.skipif(cupy_device_backend() != "cuda", reason="CUDA refill requires NVIDIA")
+
+
+def _device_refill(rows, workers, **kwargs):
+    cont = TransportContinuationConfig(
+        rows_per_round=rows, active_histories=workers, device_refill=True, **kwargs
+    )
+    return replace(REFERENCE, continuation=cont)
+
+
+@_nvidia
+@pytest.mark.slow
+def test_device_refill_permuted_misses_and_resumed_tracks(monkeypatch):
+    """#2010: zero-row exits leave room for more IDs, long tracks span launches."""
+    kw = dict(beam_fwhm_mm=2e-3, keep_segments_on_device=True, transport_precision="fp64")
+    reference = _layered(replace(REFERENCE, schedule="auto"), **kw)
+    ne = reference["Ne"]
+    workers, rows = 37, 64
+    lengths = np.bincount(_host(reference["electron_id"]), minlength=ne)
+    assert reference["n_missed"] >= workers
+    assert lengths.max() > rows
+    # Force every worker to start with a miss and then refill in shuffled order.
+    order = np.random.default_rng(2010).permutation(ne)
+    order = order[np.argsort(lengths[order] > 0, kind="stable")].astype(np.int32)
+    monkeypatch.setattr(
+        batching,
+        "_drive_continuation_rounds",
+        partial(_drive_continuation_rounds, history_order=order),
+    )
+    records = []
+    config = _device_refill(rows, workers, on_round=records.append)
+    _assert_identical(reference, _layered(config, **kw))
+    rounds = [r for r in records if r["phase"] == "round"]
+    assert rounds[0]["claimed"] > rounds[0]["launched"]
+    assert sum(r["finished"] for r in rounds) == ne
+    assert sum(r["claimed"] for r in rounds) > ne
+    assert sum(r["rows"] for r in rounds) == lengths.sum()
+    assert all(r["rows"] <= r["launched"] * rows for r in rounds)
+
+
+@_nvidia
+@pytest.mark.slow
+@pytest.mark.parametrize("precision", ["fp64", "mixed"])
+def test_device_refill_row_sink_preserves_radiative_order(precision):
+    """Flush after every launch, including partially filled worker arenas."""
+    kw = dict(
+        keep_segments_on_device=True,
+        _complete_hard_photons=False,
+        transport_precision=precision,
+        elastic_model="sr",
+    )
+    joined = _radiative(_continued(7, 37), **kw)
+    assert np.any(_host(joined["hard_radiative_k_eV"]) > 0)
+    records, flushes = [], []
+    config = _device_refill(
+        9, 23, staging_budget_bytes=0, on_round=records.append, _row_sink=flushes.append
+    )
+    result = _radiative(config, **kw)
+    assert records[-1]["flushes"] == len(flushes) > 1
+    assert any(r["device_refills"] for r in records if r["phase"] == "round")
+    assert sum(np.unique(_host(f["electron_id"])).size for f in flushes) > joined["Ne"]
+    _assert_flushed_rows(joined, result, flushes)
+
+
+@_nvidia
+@pytest.mark.slow
+@pytest.mark.parametrize("precision", ["fp64", "mixed"])
+def test_device_refill_shell_streams_match_full_history(precision):
+    kw = dict(straggling=True, radiative=True, transport_precision=precision)
+    reference = _shell(REFERENCE, **kw)
+    _assert_identical(reference, _shell(_device_refill(7, 37), **kw))
+
+
+@_nvidia
+@pytest.mark.slow
+def test_device_refill_step_limit_wins_at_yield_boundary():
+    kw = dict(max_steps=6, transport_precision="fp64")
+    with pytest.raises(TransportStepLimitError) as expected:
+        _layered(REFERENCE, **kw)
+    with pytest.raises(TransportStepLimitError) as actual:
+        _layered(_device_refill(3, 37), **kw)
     assert str(actual.value) == str(expected.value)
 
 

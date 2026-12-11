@@ -1,4 +1,4 @@
-"""CUDA transport kernel: one thread owns one electron, start to finish.
+"""Exact CUDA transport of one electron through completion or a yield.
 
 Each thread uses counter-addressed SplitMix64 streams as on the CPU.
 See ``docs/repo-design/compute/transport-jit-kernel-walkthrough.md`` for the
@@ -130,6 +130,7 @@ rad_on = kernel_parameter("rad_on_arg", np.int32)
 cont_on = kernel_parameter("cont_on_arg", np.int32)
 mixed_on = kernel_parameter("mixed_on_arg", np.int32)
 cone_on = I32_ZERO  # Only specialized kernels can launch the split queue.
+refill_on = I32_ZERO  # Device call from _jit_refill instead of a direct launch.
 grooved_on = I32_ZERO  # Launcher selects a separate monolithic groove reference.
 # Precision globals (#838): identity casts here, rebound by `_jit_precision`.
 table_real = math_real = np.float64
@@ -160,20 +161,20 @@ def _transport_kernel(
     sp_cap, sp_policy, sp_count, sp_killed, sp_rows, sp_lineage,
     groove_spacing, groove_depth, groove_st, groove_ct, vacuum_rows, vacuum_count, cont_groove,
 ):  # fmt: skip
-    """One electron per thread, run to completion or to a continuation yield.
-
-    Phase-space and layer-element arrays are flattened C-order. The launch
-    contract and mode-specific arguments live in ``run_transport_kernel``.
-    ``_jit_kernel_variants`` binds feature switches as module globals.
+    """Transport one history. See ``run_transport_kernel`` for the launch ABI.
 
     Validation: gpu-mixed-precision-math
     Validation: mixed-elastic-split, mixed-elastic-hinge
     Validation: detector-cone-variance-reduction, gpu-transport-core, blazed-groove-geometry
     """
-    # Convert the unsigned launch index once for the signed layer indices.
-    local_electron_index = np.int32(jit.blockIdx.x * jit.blockDim.x + jit.threadIdx.x)
-    if local_electron_index >= e_count:
-        return
+    if refill_on == I32_ONE:  # Device call: (ticket, first free row, remaining rows).
+        local_electron_index = e_start
+        row_base = e_count
+    else:
+        local_electron_index = np.int32(jit.blockIdx.x * jit.blockDim.x + jit.threadIdx.x)
+        if local_electron_index >= e_count:
+            return
+        row_base = local_electron_index * cap
 
     seg_count[local_electron_index] = I32_ZERO
     exit_code[local_electron_index] = I8_NOT_ENTERED
@@ -892,7 +893,7 @@ def _transport_kernel(
                 at_energy_cutoff = True
 
         if local_segment_count < cap:
-            slot = local_electron_index * cap + local_segment_count
+            slot = row_base + local_segment_count
             segment_offset = slot * I32_THREE
             seg_dir[segment_offset] = direction_x
             seg_dir[segment_offset + I32_ONE] = direction_y
@@ -971,7 +972,7 @@ def _transport_kernel(
                     pos, clock, electron_index, direction_x, direction_y, direction_z,
                     groove_spacing, groove_depth, groove_st, groove_ct,
                     finite_footprint, width_ang, height_ang, z_total, end_energy_keV, vacuum_rows,
-                    local_electron_index * cap, cap, local_vacuum_count, surface_events,
+                    row_base, cap, local_vacuum_count, surface_events,
                     zero_surface_events, step, max_steps, step_length_ang <= F64_EPS,
                 )  # fmt: skip
                 if error != I8_GROOVE_OK:

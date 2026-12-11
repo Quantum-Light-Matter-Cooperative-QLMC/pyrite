@@ -41,7 +41,7 @@ from .beam_entry import (
     upper_beam_energy_keV,
 )
 from .beam_prefetch import sample_beam_positions
-from .continuation import effective_schedule, resolve_schedule
+from .continuation import check_device_refill, effective_schedule, resolve_schedule
 from .core_specializations import (
     _transport_core_grooved,
     _transport_core_grooved_perelectron,
@@ -258,6 +258,7 @@ def _run_validated_pass(p, launch, electron_start, c):
     _nsys_pop()
 
     transport_lut = _transport_lut(p, c, stack, table_lo, table_hi, stopping)
+    check_device_refill(p, c.transport_core, transport_lut is not None)
     sbethe_group = pack_sbethe_stopping_tables(stopping, stack.n_layers)
 
     _nsys_push("pyrite.transport.alloc")

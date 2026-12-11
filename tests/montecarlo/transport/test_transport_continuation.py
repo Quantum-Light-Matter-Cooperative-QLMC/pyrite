@@ -13,12 +13,15 @@ import subprocess
 import sys
 import textwrap
 from dataclasses import replace
+from inspect import signature
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
 
 from pyrite.montecarlo.groove import GrooveSpec
 from pyrite.montecarlo.transport import _simulate_trajectories as simulate_trajectories
+from pyrite.montecarlo.transport._jit_refill import refill_kernel
 from pyrite.montecarlo.transport.batching import (
     PerElectronTransportConfig,
     _alloc_hard_scratch,
@@ -31,6 +34,7 @@ from pyrite.montecarlo.transport.continuation import (
     _drive_continuation_rounds,
     active_population,
     automatic_quantum,
+    check_device_refill,
     continuation_row_bytes,
     effective_schedule,
     resolve_schedule,
@@ -55,7 +59,10 @@ def _value(history, ordinal):
 def _fake_core(lengths, launches):
     """NumPy core with the continuation kernel's slot/state/row contract."""
 
-    def core(run, *args, continuation):
+    def core(run, *args, continuation, refill=None):
+        if refill is not None:
+            _refill_lanes(core, run, *args[:2], continuation, refill)
+            return
         _start, count, cap, _keys = run
         scratch, (seg_count, exit_code) = args[0], args[1]
         slots, state_i32, _state_u64, _state_f64 = continuation
@@ -83,6 +90,40 @@ def _fake_core(lengths, launches):
     return core
 
 
+def _refill_lanes(core, run, scratch, outputs, continuation, refill):
+    """Run the actual worker loop with serial atomics and the existing toy core."""
+    tickets, workers, cap, keys = run
+    slots, *state = continuation
+
+    def atomic_add(array, index, value):
+        prior = array[index]
+        array[index] += value
+        return prior
+
+    def transport(ticket, base, left, *_args):
+        # Translate the device subroutine's ticket to a one-history run.
+        area = tuple(col[base : base + left] for col in scratch)
+        status = tuple(col[ticket : ticket + 1] for col in outputs)
+        core((0, 1, left, keys), area, status, continuation=(slots[ticket : ticket + 1], *state))
+
+    jit = SimpleNamespace(
+        rawkernel=lambda: lambda fn: fn,
+        atomic_add=atomic_add,
+        blockIdx=SimpleNamespace(x=0),
+        blockDim=SimpleNamespace(x=workers + 1),
+        threadIdx=SimpleNamespace(x=0),
+    )
+    worker = refill_kernel(jit, transport)
+    args = dict.fromkeys(signature(worker).parameters)
+    args.update(tickets=tickets, workers=workers, cap=cap, seg_count=outputs[0])
+    args["offsets"], args["cursor"] = refill
+    # Include a padded thread and reverse the physical order. Consecutive
+    # tickets then occupy discontiguous, non-monotone scratch addresses.
+    for lane in reversed(range(workers + 1)):
+        jit.threadIdx.x = lane
+        worker(**args)
+
+
 def _alloc(rows):
     return _alloc_scratch(np, rows, 1, midpoint=True) + _alloc_hard_scratch(np, rows, 1)
 
@@ -107,14 +148,23 @@ def _expected():
 
 
 def _drive(
-    cont, *, budget=1 << 30, keep_on_device=False, order=None, lengths=LENGTHS, alloc=_alloc
+    cont,
+    *,
+    budget=1 << 30,
+    keep_on_device=False,
+    order=None,
+    lengths=LENGTHS,
+    alloc=_alloc,
+    max_batch=None,
 ):
     launches = []
     total = int(lengths.sum())
     out = tuple(
         np.full((total,) + a.shape[1:], -7, dtype=a.dtype) if a.shape[0] else a for a in alloc(1)
     )
-    config = PerElectronTransportConfig(scratch_budget_bytes=budget, continuation=cont)
+    config = PerElectronTransportConfig(
+        scratch_budget_bytes=budget, continuation=cont, max_batch=max_batch
+    )
     progress = []
     counts = _drive_continuation_rounds(
         _fake_core(lengths, launches),
@@ -167,6 +217,78 @@ def test_rows_reassemble_in_canonical_order(quantum, active, order):
     assert set(launched.tolist()) == set(range(NE))
     assert progress[-1] == (NE, NE)
     assert [done for done, _ in progress] == sorted({done for done, _ in progress})
+
+
+@pytest.mark.parametrize("cap", [1, 5, 32, None])
+@pytest.mark.parametrize("resident", [False, True])
+def test_device_refill_preserves_permuted_rows_and_progress(cap, resident):
+    records = []
+    cont = TransportContinuationConfig(
+        rows_per_round=cap, active_histories=2, device_refill=True, on_round=records.append
+    )
+    order = np.random.default_rng(2010).permutation(NE)
+    result, rows, _, progress = _drive(cont, order=order, keep_on_device=resident)
+    reference, expected, _, _ = _drive(TransportContinuationConfig(rows_per_round=5))
+    assert result[:6] == reference[:6]
+    for column in WRITTEN:
+        np.testing.assert_array_equal(rows[column], expected[column])
+    assert progress[-1] == (NE, NE)
+    assert [done for done, _ in progress] == sorted({done for done, _ in progress})
+    rounds = records[:-1]
+    assert sum(r["finished"] for r in rounds) == NE
+    assert any(r["device_refills"] > 0 for r in rounds)
+    assert all(r["device_refills"] <= r["claim_atomics"] for r in rounds)
+    assert all(r["rows"] <= r["launched"] * r["rows_per_round"] for r in rounds)
+    if cap == 5:  # Unclaimed IDs survive pressure. Long tracks must resume.
+        assert rounds[0]["claimed"] < NE and sum(r["claimed"] for r in rounds) > NE
+
+
+def test_device_refill_finite_zero_row_window_and_budget():
+    records = []
+    cont = TransportContinuationConfig(
+        rows_per_round=3, active_histories=1, device_refill=True, on_round=records.append
+    )
+    config = PerElectronTransportConfig(continuation=cont)
+    _, budget = active_population(NE, continuation_row_bytes(_alloc(1)), config, cont)
+    with pytest.raises(ValueError, match="scratch_budget_bytes"):
+        _drive(cont, budget=budget - 1)
+    counts, _, _, progress = _drive(cont, budget=budget, lengths=np.zeros(NE, dtype=np.int64))
+    assert counts[:6] == (0, 0, 0, 0, 0, 0)
+    assert [r["claimed"] for r in records[:-1]] == [8, NE - 8]
+    assert progress == [(8, NE), (NE, NE)]
+    assert [r["claim_atomics"] for r in records[:-1]] == [8, 4]
+
+
+def test_device_refill_resizes_and_spills_without_exceeding_batch_limit():
+    records = []
+    cont = TransportContinuationConfig(
+        active_histories=4, device_refill=True, staging_budget_bytes=0, on_round=records.append
+    )
+    counts, rows, _, _ = _drive(cont, lengths=SHORT, max_batch=17)
+    assert counts[0] == SHORT.sum()
+    assert records[-1]["spilled_round"] == 0
+    assert records[0]["claimed"] == 17
+    assert records[1]["rows_per_round"] == 16
+    assert all(r["claimed"] <= r["offered"] <= 17 for r in records[:-1])
+    np.testing.assert_array_equal(rows[5], np.repeat(np.arange(SHORT.size), SHORT))
+    np.testing.assert_array_equal(rows[2], np.concatenate([np.arange(n) for n in SHORT]))
+
+
+@pytest.mark.parametrize("field", ["groove", "_secondary", "_cone_split", "gdf_source"])
+def test_device_refill_refuses_incompatible_modes(field):
+    p = SimpleNamespace(
+        per_electron_config=PerElectronTransportConfig(
+            continuation=TransportContinuationConfig(device_refill=True)
+        ),
+        groove=None,
+        _secondary=None,
+        _cone_split=None,
+        gdf_source=None,
+    )
+    check_device_refill(p, "cuda", False)
+    setattr(p, field, object())
+    with pytest.raises(ValueError, match="device refill requires exact CUDA"):
+        check_device_refill(p, "cuda", False)
 
 
 def test_finished_lanes_are_refilled_and_long_histories_resume():
@@ -229,8 +351,6 @@ def test_staging_spill_matches_host_rows(budget, spills):
 
 def test_spill_releases_the_device_pool_once():
     """Spilled rounds' cached pool blocks go back to the driver (#825)."""
-    from types import SimpleNamespace
-
     from pyrite.montecarlo.transport.continuation import _Retained
 
     released = []
@@ -262,8 +382,6 @@ def test_staging_bound_is_payload_plus_largest_column():
 @pytest.mark.parametrize(("limit", "budget"), [(0, 900), (500, 270)])
 def test_derived_staging_budget_respects_the_pool_limit(limit, budget):
     """A pool limit caps staging below driver-free memory, so it spills, not OOMs."""
-    from types import SimpleNamespace
-
     from pyrite.montecarlo.transport.continuation import staging_budget
 
     pool = SimpleNamespace(free_bytes=lambda: 200, get_limit=lambda: limit, used_bytes=lambda: 200)
@@ -546,8 +664,9 @@ def test_history_order_must_be_a_permutation():
         _drive(cont, order=np.zeros(NE, dtype=np.int32))
 
 
-def test_segment_overflow_raises():
-    cont = TransportContinuationConfig(rows_per_round=2)
+@pytest.mark.parametrize("device_refill", [False, True])
+def test_segment_overflow_raises(device_refill):
+    cont = TransportContinuationConfig(rows_per_round=2, device_refill=device_refill)
     launches = []
     out = tuple(np.empty((1,) + a.shape[1:], a.dtype) if a.shape[0] else a for a in _alloc(1))
     with pytest.raises(RuntimeError, match="segment buffer exhausted"):
@@ -744,8 +863,11 @@ def _drive_sink(cont, budget):
 
 @pytest.mark.parametrize("budget", [0, 3000, 1 << 30])
 @pytest.mark.parametrize("active", [1, 3, NE])
-def test_row_sink_flushes_each_history_in_canonical_order(budget, active):
-    cont = TransportContinuationConfig(rows_per_round=5, active_histories=active)
+@pytest.mark.parametrize("device_refill", [False, True])
+def test_row_sink_flushes_each_history_in_canonical_order(budget, active, device_refill):
+    cont = TransportContinuationConfig(
+        rows_per_round=5, active_histories=active, device_refill=device_refill
+    )
     reference, joined_rows, _, _ = _drive(cont, keep_on_device=True)
     counts, joined, flushes, records = _drive_sink(cont, budget)
 

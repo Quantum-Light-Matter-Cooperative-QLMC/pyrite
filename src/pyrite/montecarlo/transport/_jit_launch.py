@@ -251,6 +251,16 @@ def make_cuda_transport_lut_core(config=DEFAULT_TRANSPORT_KERNEL_CONFIG):
     return core, xp
 
 
+def _refill_kernel_args(refill, continuation):
+    if refill is None:
+        return ()
+    if not _SPECIALIZE_TRANSPORT_KERNEL or continuation is None:
+        raise ValueError("device refill requires specialized exact CUDA continuation")
+    if getattr(xp, "cuda", None) is not None and xp.cuda.runtime.is_hip:
+        raise ValueError("device refill requires NVIDIA CUDA")
+    return refill
+
+
 def run_transport_kernel(
     run,
     control,
@@ -267,6 +277,7 @@ def run_transport_kernel(
     config=DEFAULT_TRANSPORT_KERNEL_CONFIG,
     *,
     continuation=None,
+    refill=None,
     precision="fp64",
     cone_args=None,
     groove_args=None,
@@ -320,6 +331,10 @@ def run_transport_kernel(
     arithmetic, draws and rows are those of one uninterrupted run. Rows land
     at ``i * cap`` plus their index within the launch, and ``seg_count``
     counts this launch's rows only.
+
+    With ``refill=(offsets, cursor)`` the run tuple instead starts with
+    (ticket count, worker count, rows per worker). Each ticket indexes
+    slots/counts/exits. Its first scratch row is recorded in ``offsets``.
 
     ``mixed_args`` (#894) is :func:`.mixed_elastic.mixed_device_args`, which
     selects mixed elastic transport. Its per-history state is written by the
@@ -424,6 +439,7 @@ def run_transport_kernel(
                 mixed_on=mixed_args is not None,
                 cone_on=cone_args is not None,
                 grooved_on=grooved,
+                refill_on=refill is not None,
             ),
             precision,
         )
@@ -509,6 +525,7 @@ def run_transport_kernel(
                 *_mixed_kernel_args(mixed_args),
                 *_cone_kernel_args(cone_args, E_keV),
                 *_groove_kernel_args(groove_args, E_keV, seg_count),
+                *_refill_kernel_args(refill, continuation),
             ),
             precision,
         ),

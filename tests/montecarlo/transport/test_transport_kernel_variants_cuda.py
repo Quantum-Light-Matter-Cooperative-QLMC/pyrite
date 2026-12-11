@@ -44,8 +44,8 @@ SWITCHES = (
     "mixed_on",
 )
 # Secondary directions stay runtime-switched: see `TransportKernelSwitches`.
-GEOMETRY_SWITCHES = ("cone_on", "grooved_on")
-SPECIALIZED = tuple(name for name in SWITCHES if name != "sec_on") + GEOMETRY_SWITCHES
+SPECIALIZED_ONLY = ("cone_on", "grooved_on", "refill_on")
+SPECIALIZED = tuple(name for name in SWITCHES if name != "sec_on") + SPECIALIZED_ONLY
 
 
 def _module_tree(name):
@@ -71,7 +71,7 @@ def test_switches_are_module_globals_not_kernel_parameters():
         assert name not in parameters
         assert f"{name}_arg" in parameters
         assert name in bound
-    for name in GEOMETRY_SWITCHES:
+    for name in SPECIALIZED_ONLY:
         assert name in bound and f"{name}_arg" not in parameters
     assert not kernel.decorator_list
     switches = next(
@@ -81,6 +81,37 @@ def test_switches_are_module_globals_not_kernel_parameters():
     )
     fields = [node.target.id for node in switches.body if isinstance(node, ast.AnnAssign)]
     assert tuple(fields) == SPECIALIZED
+
+
+def test_refill_worker_forwards_the_exact_kernel_abi():
+    """The JIT requires the worker to name every positional argument explicitly."""
+
+    def function(module, name):
+        return next(
+            node
+            for node in ast.walk(_module_tree(module))
+            if isinstance(node, ast.FunctionDef) and node.name == name
+        )
+
+    body = function("_jit_kernel", "_transport_kernel")
+    worker = function("_jit_refill", "_refill_kernel")
+    expected = [arg.arg for arg in body.args.args][3:]
+    assert [arg.arg for arg in worker.args.args] == [
+        "tickets",
+        "workers",
+        "cap",
+        *expected,
+        "offsets",
+        "cursor",
+    ]
+    (call,) = [
+        node
+        for node in ast.walk(worker)
+        if isinstance(node, ast.Call)
+        and isinstance(node.func, ast.Name)
+        and node.func.id == "transport"
+    ]
+    assert [arg.id for arg in call.args] == ["ticket", "base", "left", *expected]
 
 
 def _paired(run, monkeypatch, *args, **kwargs):
