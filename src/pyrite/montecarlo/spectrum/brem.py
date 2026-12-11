@@ -22,7 +22,7 @@ from ...materials.attenuation import (
 from ...materials.crystal import ALPHA_FS
 from ..eedl_ionization import eedl_path
 from ..transport import TRANSPORT_ELEMENTS
-from ._brem_block_setup import cached_brem_setup, prepare_brem_rows, staged_escape_rows
+from ._brem_block_setup import EscapeRows, cached_brem_setup, prepare_brem_rows, staged_escape_rows
 from ._brem_fp64_fused import try_fp64_spectrum
 from ._escape_pruning import brem_call_plan
 from ._ordered_bincount import ordered_bincount
@@ -850,6 +850,36 @@ class _PackedBandWeights:
 
     weights: np.ndarray
     offsets: np.ndarray
+    unit_transmission: bool = False
+
+
+def _prepare_brem_escape(segments, rows, n_hat, layers, groove, *, grid, stage, model, weights):
+    """Prepare scored rows and attenuation, or keep source rows whole at unit transmission.
+
+    At zero optical depth, every piece has unit transmission and its length
+    fraction enters additively. Scoring the full source row uses the same
+    row energy and direction while avoiding its geometric subdivisions.
+
+    Validation: segment-escape-average, bremslib-angular-model
+    """
+    comp, tables, seg_energy, plasma_eV = stage
+    if isinstance(weights, _PackedBandWeights) and weights.unit_transmission:
+        staged, covers = stage_bremslib_elements(comp, tables, seg_energy, strict=bool(plasma_eV))
+        empty = xp.empty((0, 0), dtype=REAL)
+        pieces = (slice(None), 1.0, empty, empty)
+        return EscapeRows(pieces, staged, covers, int(rows.size)), empty.reshape(-1), []
+    label = "mc_brem_spectrum E_grid_eV"
+    mu = _finite_mu_or_raise(_mu_total_inv_ang(comp, grid), grid, label)
+    layer_mu = [
+        _finite_mu_or_raise(_mu_total_inv_ang(c, grid), grid, label) for _, _, c in (layers or ())
+    ]
+    escape = staged_escape_rows(
+        segments, rows, n_hat, layers, groove, xp=xp, model=model,
+        geometry=segment_escape_paths,
+        stage=(stage_bremslib_elements, comp, tables, seg_energy, plasma_eV),
+        attenuation=(mu, layer_mu), electron_band_weights=weights,
+    )  # fmt: skip
+    return escape, mu, layer_mu
 
 
 def _prepare_primary_bands(weights, grid, n_electrons, fused, row_ids):
@@ -1018,23 +1048,13 @@ def mc_brem_spectrum(
         _validate_groove_escape_direction(n_hat, groove)
 
     E_grid = xp.asarray(E_grid_eV, dtype=REAL)
-    mu = _finite_mu_or_raise(_mu_total_inv_ang(comp, E_grid), E_grid, "mc_brem_spectrum E_grid_eV")
-    layer_mu = []
-    if layers is not None:
-        layer_mu = [
-            _finite_mu_or_raise(_mu_total_inv_ang(c, E_grid), E_grid, "mc_brem_spectrum E_grid_eV")
-            for (_, _, c) in layers
-        ]
-
     # Validation: substep-radiation-invariance
     seg_elec_id, brem_idx, seg_L, seg_E = cached_brem_setup(
         "rows", prepare_brem_rows, segments, Ne, xp=xp, real=REAL
     )
-    escape = staged_escape_rows(
-        segments, brem_idx, n_hat, layers, groove, xp=xp, model=cross_section_model,
-        geometry=segment_escape_paths,
-        stage=(stage_bremslib_elements, comp, supplied_bremslib, seg_E, plasma_eV),
-        attenuation=(mu, layer_mu), electron_band_weights=electron_band_weights,
+    escape, mu, layer_mu = _prepare_brem_escape(
+        segments, brem_idx, n_hat, layers, groove, grid=E_grid, model=cross_section_model,
+        stage=(comp, supplied_bremslib, seg_E, plasma_eV), weights=electron_band_weights,
     )  # fmt: skip
     owner, fraction, path_start, path_end = escape.pieces
     bremslib_staged, bremslib_covers = escape.staged, escape.covers
@@ -1098,7 +1118,7 @@ def mc_brem_spectrum(
             run_eedl_brem_reduction_kernel,
         )
 
-        mu_by_layer = mu[None, :] if layers is None else xp.stack(layer_mu, axis=0)
+        mu_by_layer = xp.stack(layer_mu, axis=0) if layer_mu else mu[None, :]
         path_by_layer = xp.ascontiguousarray(xp.stack((path_start, path_end), axis=1), dtype=REAL)
         mu_by_layer = xp.ascontiguousarray(mu_by_layer, dtype=REAL)
         path_flat = path_by_layer.reshape(-1)

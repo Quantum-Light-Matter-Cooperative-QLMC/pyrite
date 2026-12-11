@@ -132,9 +132,22 @@ def mc_coupled_brem_spectrum(segments, E_grid_eV, *, cutoff_eV, bremslib_tables,
 
 
 def _score_coupled_brem_bands(
-    segments, rules, *, cutoff_eV, bremslib_tables, composition, n_hat, layers, chunk
+    segments,
+    rules,
+    *,
+    cutoff_eV,
+    bremslib_tables,
+    composition,
+    n_hat,
+    layers,
+    chunk,
+    unit_transmission=False,
 ):
-    """Score adjacent weighted bands for one direction, in original primary order."""
+    """Score adjacent weighted bands for one direction, in original primary order.
+
+    The source tally requests unit transmission on CUDA FP32. Its layers must
+    also have zero attenuation for the portable fallback.
+    """
     values = np.zeros((segments["Ne"], len(rules)))
     active = [band for band, rule in enumerate(rules) if rule is not None]
     kwargs = dict(
@@ -146,7 +159,8 @@ def _score_coupled_brem_bands(
         chunk=chunk,
     )
     if (
-        len(active) > 1
+        active
+        and (len(active) > 1 or unit_transmission)
         and BACKEND.name == "cuda"
         and _jit_reduction_enabled()
         and all(element in bremslib_tables for element, _ in composition)
@@ -158,7 +172,9 @@ def _score_coupled_brem_bands(
         values[:, active] = mc_coupled_brem_spectrum(
             segments,
             np.concatenate(grids),
-            electron_band_weights=_PackedBandWeights(np.concatenate(weights), offsets),
+            electron_band_weights=_PackedBandWeights(
+                np.concatenate(weights), offsets, unit_transmission=unit_transmission
+            ),
             **kwargs,
         )
     else:

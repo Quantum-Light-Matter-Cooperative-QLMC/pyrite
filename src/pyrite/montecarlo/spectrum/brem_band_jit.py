@@ -33,6 +33,7 @@ _ACCUM_REAL = np.float64
 # section is finite (0 * inf would be NaN); ``True`` restores full evaluation
 # for A/B measurements and regression tests.
 _EVALUATE_ABSORBED = False
+_UNIT_TRANSMISSION = False
 
 
 @jit.rawkernel(device=True)
@@ -151,9 +152,11 @@ def _bremslib_band_template(
     energy_index = band_offsets[band] + thread_idx
     while energy_index < band_offsets[band + 1]:
         photon_eV = energies_eV[energy_index]
-        transmission = _transmission_scalar(
-            path_flat, mu_flat, line_id, energy_index, n_layers, n_energies
-        )
+        transmission = F32_ONE
+        if not _UNIT_TRANSMISSION:
+            transmission = _transmission_scalar(
+                path_flat, mu_flat, line_id, energy_index, n_layers, n_energies
+            )
         # With a finite cross section, a zero transmission makes the cell an
         # exact signed zero, which never changes ``spectrum_sum`` (it starts at
         # +0); skip its cross section. A non-finite table value in such a cell
@@ -203,11 +206,12 @@ def _bremslib_band_template(
 
 
 @cache
-def _band_kernel(dtype, evaluate_absorbed=False):
+def _band_kernel(dtype, evaluate_absorbed=False, unit_transmission=False):
     namespace = dict(
         _bremslib_band_template.__globals__,
         _ACCUM_REAL=dtype,
         _EVALUATE_ABSORBED=bool(evaluate_absorbed),
+        _UNIT_TRANSMISSION=bool(unit_transmission),
     )
     template = FunctionType(
         _bremslib_band_template.__code__,
@@ -304,7 +308,7 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
     n_bands = int(offsets.size) - 1
     row_sum = xp.empty(n_rows * n_bands, dtype=ROW_ACCUMULATION_DTYPE)
     args = (*arguments[:19], row_sum, band_weights, offsets, np.uint32(n_bands), *arguments[20:])
-    _band_kernel(ROW_ACCUMULATION_DTYPE, _EVALUATE_ABSORBED)(
+    _band_kernel(ROW_ACCUMULATION_DTYPE, _EVALUATE_ABSORBED, unit_transmission=args[-1] == 0)(
         (n_rows, n_bands),
         (n_threads,),
         args,

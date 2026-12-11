@@ -196,6 +196,7 @@ def continuous_cone_scores(r, n, cone, ctx):
                 n_hat=n_hat,
                 layers=layers,
                 chunk=ctx["chunk"],
+                unit_transmission=not absorbing,
             )
         return out
 

@@ -1075,7 +1075,7 @@ def run_bremslib_element_reduction(
                 L_ang[rows],
                 p_i[rows],
                 bethe_heitler_prefactor[rows],
-                path_flat.reshape(-1, 2 * n_layers)[rows].reshape(-1),
+                path_flat.reshape(T_keV.size, 2 * n_layers)[rows].reshape(-1),
                 mu_flat,
                 E_grid,
                 staged,
