@@ -13,7 +13,7 @@ import pytest
 from pyrite._backend import BACKEND
 from pyrite.montecarlo import mc_cxr_spectrum
 from pyrite.montecarlo.spectrum import _escape_pruning as pruning
-from pyrite.montecarlo.spectrum.cxr import _per_hkl, _policy, _row_compaction
+from pyrite.montecarlo.spectrum.cxr import _per_hkl_reduce, _policy, _row_compaction
 from pyrite.montecarlo.spectrum.segment_escape import (
     _ferrite_cxr_transmission_override,
     mean_transmission,
@@ -117,13 +117,13 @@ def _record_rows(monkeypatch, batched):
 
         monkeypatch.setattr(_row_compaction, "_surviving_rows", record)
     else:
-        reduce = _per_hkl._reduce_lineshapes
+        reduce = _per_hkl_reduce._reduce_lineshapes
 
         def record(st, targets, E_r, width, good):
             rows.append(E_r[good].copy())
             return reduce(st, targets, E_r, width, good)
 
-        monkeypatch.setattr(_per_hkl, "_reduce_lineshapes", record)
+        monkeypatch.setattr(_per_hkl_reduce, "_reduce_lineshapes", record)
     return rows
 
 

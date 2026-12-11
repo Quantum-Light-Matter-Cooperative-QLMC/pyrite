@@ -16,15 +16,13 @@ import numpy as np
 from ...._backend import REAL, _to_cpu, xp
 from ....materials.crystal import ALPHA_FS, HBARC_EV_ANG, reciprocal_g_vector
 from ...progress_spans import share, tracked
-from .._escape_pruning import cxr_per_hkl_keep
 from ..coherent_population import mixed_row_power, pair_scale
 from ..coherent_transverse import transverse_envelope, transverse_form_factor
 from ..segment_escape import _cxr_piece_mean_transmission
 from . import _policy
-from ._bin_quadrature import sincsq_bin_lineshape
 from ._bin_queue import flush_bin_line_queues, line_rows_share, open_bin_line_queues
 from ._chunk_slices import _sinc_window_bounds
-from ._cpu_reduce import accumulate_sincsq, numpy_backend
+from ._cpu_reduce import numpy_backend
 from ._escape_mu import escape_mu_tables
 from ._formation import (
     _delta_omega_max,
@@ -34,8 +32,6 @@ from ._formation import (
 )
 from ._grouped import accumulate_flight_grouped
 from ._kernels import (
-    _accumulate_edge_truncation,
-    _audit_skips_reduction,
     _cxr_amp_sq_core,
     _energy_slices,
     _flight_blocks,
@@ -49,10 +45,9 @@ from ._kernels import (
     _polarization_pair,
     _reflection_tables,
     _rowdot3,
-    _sincsq_lineshape,
 )
 from ._mosaic_sampled import accumulate_sampled_mosaic, dot_g, kept_orientation
-from ._node_window import accumulate_sincsq_windowed
+from ._per_hkl_reduce import ReflectionLines, commit_reflection_lines
 from ._recoil import (
     _line_recoil_terms,
     _quantum_line_factors,
@@ -797,14 +792,58 @@ def _accumulate_reflection(
     (``e_s``, ``e_p``) vary per orientation. wm = 1.0 for the perfect-crystal
     path. The sampled mosaic passes g, e_s, e_p and dots per row (mosaic-mc-sampled).
 
+    :func:`_reflection_lines` builds the lines; :func:`commit_reflection_lines`
+    audits, prunes and reduces them.
+
     Validation: segment-escape-average
     Validation: temporal-intensity-profile
     Validation: cbs-amplitude
     """
-    # NVTX sub-ranges are a no-op off the profiled GPU path. Lazy import:
-    # runner imports this module, so a top-level import would be circular.
-    from ...runner import _nsys_pop, _nsys_push
+    lines = _reflection_lines(
+        st,
+        g_vec_d,
+        e_s,
+        e_p,
+        g2,
+        n_dot_g,
+        g_dot_es,
+        g_dot_ep,
+        chi_re,
+        chi_im,
+        u_re,
+        u_im,
+        wm,
+        mu_tables,
+    )
+    commit_reflection_lines(st, lines)
 
+
+def _reflection_lines(
+    st,
+    g_vec_d,
+    e_s,
+    e_p,
+    g2,
+    n_dot_g,
+    g_dot_es,
+    g_dot_ep,
+    chi_re,
+    chi_im,
+    u_re,
+    u_im,
+    wm,
+    mu_tables=None,
+):
+    """One reflection's incoherent lines for :func:`_accumulate_reflection`, or ``None``.
+
+    Pure for the incoherent route: reads ``st`` and writes nothing, so rows
+    may be built concurrently (#1970) and committed in order. The coherent
+    and flight-grouped routes accumulate here and return ``None``.
+
+    Validation: segment-escape-average
+    Validation: temporal-intensity-profile
+    Validation: cbs-amplitude
+    """
     req = st.request
     components = req.components
     coherent = req.coherent
@@ -850,7 +889,7 @@ def _accumulate_reflection(
         & _recoil_line_allowed(denom, omega_res, inv_E, gamma_all)
     )
     if not keep.any():
-        return
+        return None
     idx = xp.flatnonzero(keep)
     orient = kept_orientation(idx, g_vec_d, e_s, e_p, n_dot_g, g_dot_es, g_dot_ep)
     g_vec_d, e_s, e_p, n_dot_g, g_dot_es, g_dot_ep = orient
@@ -980,7 +1019,7 @@ def _accumulate_reflection(
         good = _formation_good(amp, t_L, cxr_rows, coefs)
         sel = xp.flatnonzero(good)
         if sel.size == 0:
-            return
+            return None
         if st.temporal_buf is not None:
             # Substep pieces tile their flight's pulse in arrival time, so
             # per-piece boxes square per flight. Validation: temporal-intensity-profile
@@ -995,7 +1034,7 @@ def _accumulate_reflection(
                 mass,
             )
         accumulate_flight_grouped(st, idx, sel, coefs, cxr_rows, L_esc, recoil_phase, g_vec_d, wm)
-        return
+        return None
 
     # -- 7c. coherent (phased) accumulation -----------------------------------
     # Build the complex field per polarization within THIS reflection and
@@ -1009,14 +1048,13 @@ def _accumulate_reflection(
         _accumulate_reflection_coherent(
             st, g_vec_d, wm, idx, om, t_L, L_esc, cxr_rows, pol_A, recoil_phase
         )
-        return
+        return None
 
     # -- 7. accumulate the finite-segment lineshape ---------------------------
     # d2N/dE dOmega = alpha*omega/(4 pi^2 hbar c) |A|^2 t_L^2
     #                  * sinc^2[(1 - v.n)(omega - omega_res) t_L / 2] * T_abs
     # weight = everything except the sinc^2 (times the mosaic weight wm);
     # a_width converts (E - E_res) to the sinc argument: P t_L = a_width(E - E_res).
-    _nsys_push("pyrite.lines.accum")
     pref = ALPHA_FS * om / (4.0 * xp.pi**2 * HBARC_EV_ANG) * t_L**2 * T_abs
     weight = pref * A2 * wm
     targets = [(weight, spec)]
@@ -1025,109 +1063,7 @@ def _accumulate_reflection(
     # Exact slope kappa D at the root: the sinc width and its energy Jacobian.
     # Validation: line-recoil-in-medium-root
     a_width = (dnm * kappa) * t_L / (2.0 * HBARC_EV_ANG)
-    good = xp.isfinite(weight) & (weight > 0)
-    _accumulate_edge_truncation(
-        st.request.truncation_audit,
-        E_r[good],
-        a_width[good],
-        weight[good],
-        st.seg_elec_id[idx][good],
-    )
-    if _audit_skips_reduction(st.request.truncation_audit):
-        _nsys_pop()
-        return
-    if st.temporal_buf is not None:
-        # Each line's inverse transform is a box of duration 2 hbar c a_width
-        # carrying its whole sinc^2 mass. Validation: temporal-intensity-profile
-        add_boxes(
-            req.temporal,
-            st.temporal_buf,
-            st.temporal_tau[idx][good],
-            HBARC_EV_ANG * a_width[good],
-            weight[good] * xp.pi / a_width[good],
-        )
-
-    good = cxr_per_hkl_keep(st, T_abs, st.piece_fraction[idx], good, xp=xp)
-    _reduce_lineshapes(st, targets, E_r, a_width, good)
-    _nsys_pop()
-
-
-def _reduce_bin_mean(st, targets, E_r, a_width, good):
-    """Bin-mean quadrature (setup refused sinc_cutoff): each row's profile
-    integrated over each node's bin, written as the bin mean. When the
-    device Fourier reduction applies (#1192), the rows are queued instead and
-    reduced together after the last row.
-
-    Validation: sinc-bin-integration
-    """
-    if st.bin_line_queues is not None:
-        st.bin_line_queues.add(targets, E_r, a_width, good)
-        return
-    chunk = st.request.chunk
-    n_rows = E_r.size
-    for j0 in range(0, n_rows, chunk):
-        sl = slice(j0, min(j0 + chunk, n_rows))
-        m = good[sl]
-        if not m.any():
-            continue
-        S = sincsq_bin_lineshape(a_width[sl][m], E_r[sl][m], st.bin_edges, st.bin_inv_width)
-        for w, tgt in targets:
-            tgt += w[sl][m] @ S
-
-
-def _reduce_lineshapes(st, targets, E_r, a_width, good):
-    """Step 7 reduction: add each ``(w, tgt)`` pair's ``w @ sinc^2`` for the
-    ``good`` rows, under bin-mean, full-axis node, or ``sinc_cutoff``-windowed
-    quadrature. On NumPy the node path takes the fused CPU kernel.
-    """
-    chunk = st.request.chunk
-    sinc_cutoff = st.request.sinc_cutoff
-    E_grid = st.E_grid
-    n_rows = E_r.size
-    if st.bin_edges is not None:
-        _reduce_bin_mean(st, targets, E_r, a_width, good)
-    elif st.row_tail is not None:
-        # Support-windowed node reduction with the analytic far tail.
-        # Validation: node-support-window-tail
-        accumulate_sincsq_windowed(
-            E_r[good],
-            a_width[good],
-            [w[good] for w, _ in targets],
-            E_grid,
-            [t for _, t in targets],
-            st.row_tail,
-            range(len(targets)),
-        )
-    elif sinc_cutoff is None and numpy_backend():
-        accumulate_sincsq(
-            E_r[good], a_width[good], [w[good] for w, _ in targets], E_grid, [t for _, t in targets]
-        )
-    elif sinc_cutoff is None:
-        for j0 in range(0, n_rows, chunk):
-            sl = slice(j0, min(j0 + chunk, n_rows))
-            m = good[sl]
-            if not m.any():
-                continue
-            S = _sincsq_lineshape(a_width[sl][m, None], E_grid[None, :], E_r[sl][m, None])
-            for w, tgt in targets:
-                tgt += w[sl][m] @ S
-    else:
-        order = xp.argsort(E_r)
-        blk = 8192
-        for j0 in range(0, order.size, blk):
-            sel = order[j0 : j0 + blk]
-            sel = sel[good[sel]]
-            if sel.size == 0:
-                continue
-            half = sinc_cutoff / a_width[sel]
-            lo = float(_to_cpu((E_r[sel] - half).min()))
-            hi = float(_to_cpu((E_r[sel] + half).max()))
-            i0, i1 = _sinc_window_bounds(E_grid, lo, hi)
-            if i1 <= i0:
-                continue
-            S = _sincsq_lineshape(a_width[sel][:, None], E_grid[None, i0:i1], E_r[sel][:, None])
-            for w, tgt in targets:
-                tgt[i0:i1] += w[sel] @ S
+    return ReflectionLines(targets, E_r, a_width, weight, idx, T_abs)
 
 
 def _accumulate_per_hkl(st):
@@ -1181,7 +1117,13 @@ def _accumulate_per_hkl(st):
 
         _nsys_pop()
         with share(0.0, rows_share):
-            accumulate_history_rolls(st, (CHI_RE, CHI_IM, U_RE, U_IM), _tracked_rows(st), mu_tables)
+            accumulate_history_rolls(
+                st,
+                (CHI_RE, CHI_IM, U_RE, U_IM),
+                _tracked_rows(st),
+                mu_tables,
+                _row_parts(st),
+            )
         flush_bin_line_queues(st)
         return
     if st.mosaic_sampled is not None:
@@ -1236,6 +1178,21 @@ def _accumulate_per_hkl(st):
                 mu_tables,
             )
     flush_bin_line_queues(st)
+
+
+def _row_parts(st):
+    """``(lines, commit)`` of :func:`_accumulate_reflection` for concurrent rows, or ``None``.
+
+    Only the host incoherent, ungrouped route builds lines without writing
+    ``st``. The commit reports each row as a progress item, as
+    :func:`_tracked_rows` does.
+    """
+    if not numpy_backend() or st.request.coherent or st.grouped:
+        return None
+    sampled, quad = st.mosaic_sampled, st.mosaic_quad
+    orientations = sampled.draws if sampled is not None else 1 if quad is None else len(quad)
+    total = len(st.request.hkl_list) * orientations
+    return _reflection_lines, tracked(commit_reflection_lines, total, "reflection rows")
 
 
 def _tracked_rows(st, total=None):

@@ -11,6 +11,7 @@ import pytest
 
 from pyrite.montecarlo.spectrum.characteristic import _energy_bin_edges_and_widths
 from pyrite.montecarlo.spectrum.cxr import _bin_quadrature as bq
+from pyrite.montecarlo.spectrum.cxr import _bin_queue as bin_queue
 from pyrite.montecarlo.spectrum.cxr._bin_fourier import fourier_bin_mean_reduce
 from pyrite.montecarlo.spectrum.cxr._bin_queue import HostBinLineQueues
 from pyrite.montecarlo.spectrum.cxr._fourier_host import (
@@ -96,7 +97,9 @@ def test_host_reduction_matches_exact_bin_means_and_reference():
     assert np.abs(got - reference).max() <= 1e-9 * exact.max()
 
 
-def test_host_queue_flushes_per_target_and_at_the_line_threshold():
+@pytest.mark.parametrize("overlap", [False, True])
+def test_host_queue_flushes_per_target_and_at_the_line_threshold(monkeypatch, overlap):
+    monkeypatch.setattr(bin_queue, "_overlap_applies", lambda: overlap)
     rng = np.random.default_rng(2)
     c0, h, n = 500.0, 0.5, 400
     E, a, w = rng.uniform(c0, c0 + n * h, 300), np.pi / rng.uniform(0.2, 9.0, 300), np.ones(300)
@@ -107,12 +110,53 @@ def test_host_queue_flushes_per_target_and_at_the_line_threshold():
     assert not first.any()
     tail = [(w[150:], first), (2 * w[150:], second)]
     queues.add(tail, E[150:], a[150:], mask[150:])  # 450 queued lines cross 250: flushed
-    assert first.any()
+    # A background flush reaches its targets only at the next drain (#1970).
+    assert first.any() is not overlap
     queues.flush()  # nothing left: no double counting
     expected = _exact(E, a, w, c0, h, n)
     np.testing.assert_allclose(first, expected, rtol=0, atol=5e-6 * expected.max())
     tail = _exact(E[150:], a[150:], 2 * w[150:], c0, h, n)
     np.testing.assert_allclose(second, tail, rtol=0, atol=5e-6 * tail.max())
+
+
+@pytest.mark.parametrize("segmented", [False, True])
+def test_background_flushes_are_bitwise_the_synchronous_queue(monkeypatch, segmented):
+    """Several overlapped flushes keep the batches, order and sums of the inline queue (#1970)."""
+    c0, h, n = 500.0, 0.5, 400
+    edges = c0 + h * (np.arange(n + 1) - 0.5)
+    edges[n // 2 :] += np.linspace(0.0, 30.0, n + 1 - n // 2)  # non-uniform tail
+
+    def run(overlap):
+        monkeypatch.setattr(bin_queue, "_overlap_applies", lambda: overlap)
+        if segmented:
+            queues = bin_queue.HostSegmentedLineQueues(edges, 1.0 / np.diff(edges), 700)
+        else:
+            queues = HostBinLineQueues((c0, h, n), flush_lines=700)
+        targets = np.zeros((3, n))
+        reduced = []
+        reduce = queues._reduce
+
+        def tracked(E, a, w):
+            reduced.append(E.size)
+            return reduce(E, a, w)
+
+        queues._reduce = tracked
+        rows = np.random.default_rng(19)
+        for _ in range(12):
+            m = int(rows.integers(150, 400))
+            E = rows.uniform(c0, edges[-1], m)
+            a = np.pi / rows.uniform(0.2, 9.0, m)
+            w = rows.uniform(0.5, 2.0, (3, m))
+            mask = rows.random(m) < 0.9
+            queues.add([(w[k], targets[k]) for k in range(3)], E, a, mask)
+        queues.flush()
+        return targets, reduced
+
+    inline, inline_batches = run(False)
+    overlapped, batches = run(True)
+    assert len(inline_batches) >= 3 * 4  # several flushes of three targets
+    assert batches == inline_batches
+    assert np.array_equal(overlapped, inline)
 
 
 @pytest.mark.parametrize(

@@ -13,8 +13,10 @@ dense ``(line, bin)`` matrix.
 from __future__ import annotations
 
 from collections.abc import Generator
+from concurrent.futures import Future, ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
+from threading import Lock
 from typing import Any
 
 import numpy as np
@@ -70,6 +72,12 @@ class HostBinLineQueues:
 
     Each target collects ``(E_r, a_width, w)`` until ``flush_lines`` lines are
     queued in total, then every target is reduced on the uniform ``axis``.
+    A full queue's reduction runs on one background thread while the caller
+    builds the next lines (#1970); at most one batch is in flight, so at most
+    two are resident. Contributions are added to their targets on the
+    caller's thread, in the synchronous queue's batch and target order, so the
+    sums are bitwise unchanged. :meth:`flush` waits for it, then reduces the
+    remainder in place.
 
     Validation: cxr-line-fourier-reduction
     """
@@ -79,6 +87,7 @@ class HostBinLineQueues:
         self._flush_lines = int(flush_lines)
         self._queued = 0
         self._queues: dict[int, tuple[Any, list[tuple[Any, Any, Any]]]] = {}
+        self._in_flight: Future | None = None
 
     def add(self, targets, E_r, a_width, weights_mask) -> None:
         """Queue ``(E_r, a_width, w)[mask]`` for every ``(w, target)`` pair."""
@@ -86,28 +95,109 @@ class HostBinLineQueues:
             _, lines = self._queues.setdefault(id(tgt), (tgt, []))
             lines.append((E_r[weights_mask], a_width[weights_mask], w[weights_mask]))
             self._queued += int(lines[-1][0].size)
-        if self._queued >= self._flush_lines:
+        if self._queued < self._flush_lines:
+            return
+        if not _overlap_applies():
             self.flush()
+            return
+        pending = self._take()
+        self._drain()
+        self._in_flight = _flush_pool().submit(
+            _reduce_pending, self._reduce, pending, _numba_threads()
+        )
 
     def flush(self) -> None:
         """Reduce every queued line into its target.
 
         Validation: cxr-line-fourier-reduction
         """
-        pending = [(tgt, lines) for tgt, lines in self._queues.values() if lines]
+        self._drain()
+        pending = self._take()
         # Several targets (PXR/CBS components) split the flush's progress.
         progress = steps(len(pending), "targets") if len(pending) > 1 else None
         for index, (tgt, lines) in enumerate(pending):
-            E_r, a_width, w = (np.concatenate(part) for part in zip(*lines, strict=True))
-            lines.clear()
+            E_r, a_width, w = _joined(lines)
             with share(0.0, 1.0) if progress is None else progress.item(index):
                 tgt += self._reduce(E_r, a_width, w).astype(tgt.dtype)
+
+    def _take(self):
+        """Detach the queued ``(target, lines)`` pairs, in target order."""
+        pending = [(tgt, lines) for tgt, lines in self._queues.values() if lines]
+        for key, (tgt, _) in self._queues.items():
+            self._queues[key] = (tgt, [])
         self._queued = 0
+        return pending
+
+    def _drain(self) -> None:
+        """Wait for the in-flight batch and add it to its targets."""
+        future, self._in_flight = self._in_flight, None
+        if future is not None:
+            for tgt, part in future.result():
+                tgt += part.astype(tgt.dtype)
 
     def _reduce(self, E_r, a_width, w):
         from ._fourier_host import host_fourier_bin_mean_reduce
 
         return host_fourier_bin_mean_reduce(E_r, a_width, w, self._axis)
+
+
+def _joined(lines):
+    """One target's queued lines as three concatenated arrays."""
+    return tuple(np.concatenate(part) for part in zip(*lines, strict=True))
+
+
+def _reduce_pending(reduce, pending, threads):
+    """Background reduction of one detached batch, on the caller's Numba team size.
+
+    Numba's thread count is per thread, so the caller's (already capped by
+    ``HostResources``) is set here. The host reductions do not depend on it.
+    """
+    import numba
+
+    numba.set_num_threads(threads)
+    return [(tgt, reduce(*_joined(lines))) for tgt, lines in pending]
+
+
+#: Reduce full host queues in the background while lines are built (#1970).
+HOST_FLUSH_OVERLAP = True
+#: Numba threading layers that accept parallel launches from two threads.
+_CONCURRENT_LAYERS = ("tbb", "omp")
+_POOL: ThreadPoolExecutor | None = None
+_POOL_LOCK = Lock()
+
+
+def _overlap_applies() -> bool:
+    """Whether a full queue may reduce in the background."""
+    return HOST_FLUSH_OVERLAP and concurrent_numba_launches()
+
+
+def concurrent_numba_launches() -> bool:
+    """Whether Numba parallel kernels may launch from two threads at once.
+
+    TBB and OpenMP allow it; the workqueue layer does not. Before the first
+    parallel launch the layer is unknown, so callers stay on one thread.
+    """
+    import numba
+
+    try:
+        return numba.threading_layer() in _CONCURRENT_LAYERS
+    except ValueError:
+        return False
+
+
+def _numba_threads() -> int:
+    import numba
+
+    return numba.get_num_threads()
+
+
+def _flush_pool() -> ThreadPoolExecutor:
+    """The process's single host-flush worker thread."""
+    global _POOL
+    with _POOL_LOCK:
+        if _POOL is None:
+            _POOL = ThreadPoolExecutor(max_workers=1, thread_name_prefix="pyrite-host-flush")
+        return _POOL
 
 
 class HostSegmentedLineQueues(HostBinLineQueues):
