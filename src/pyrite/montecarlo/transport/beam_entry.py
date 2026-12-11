@@ -6,6 +6,9 @@ main free-path and scattering stream is untouched. Spot and Twiss draws are
 counter-addressed per electron inside that namespace (#361).
 """
 
+from contextlib import contextmanager
+from traceback import clear_frames
+
 import numpy as np
 
 from ..bunch_front import resolve_front_tilt
@@ -18,12 +21,33 @@ from ..geometry import (
 from ..groove import entry_points
 from ..transverse import resolved_from_mapping, sample_transverse
 from ._host_array_claims import (
+    active_transport_reservation,
     claimed_host_array,
     claimed_zeros,
+    host_array_claims,
     require_supported_host_allocation,
     transport_reservation_active,
 )
 from .kinematics import beta_from_keV, child_stream_root, counter_normals, counter_uniforms
+
+
+@contextmanager
+def _beam_scratch(count, columns, phase):
+    """Reserve temporary float64 columns while sampling a shard's analytic beam."""
+    token = active_transport_reservation()
+    if token is None:
+        yield
+        return
+    with token.temporary(count * columns * np.dtype(float).itemsize, phase):
+        try:
+            yield
+        except BaseException as error:
+            # A failed sampler's traceback can outlive the reservation. Its
+            # caller drops local scratch in finally. Clear the completed
+            # sampler frames before returning their allowance to the ledger.
+            if error.__traceback__ is not None:
+                clear_frames(error.__traceback__)
+            raise
 
 
 def initial_beam_positions(
@@ -57,13 +81,7 @@ def initial_beam_positions(
     ``simulate_trajectories`` for the beam-spot, Twiss and groove-phase
     conventions.
     """
-    require_supported_host_allocation(
-        transverse_distribution is not None
-        or bool(beam_fwhm_mm or beam_fwhm_y_mm)
-        or groove is not None
-        or bunch_front_tilt is not None,
-        "non-point transverse beam",
-    )
+    require_supported_host_allocation(groove is not None, "grooved beam entry")
     pos = claimed_zeros((Ne, 3), "beam entrance positions")
     transverse_slopes = None
     if transverse_distribution is not None:
@@ -76,10 +94,19 @@ def initial_beam_positions(
         # spawn(4)[3]) keeps the main free-path / scattering draws untouched.
         MM_TO_ANG = 1.0e7
         resolved = resolved_from_mapping(transverse_distribution)
-        x_mm, x_prime, y_mm, y_prime = sample_transverse(resolved, Ne, seed, start=start)
-        transverse_slopes = (x_prime, y_prime)
-        offsets = np.stack((x_mm * MM_TO_ANG, y_mm * MM_TO_ANG), axis=1)
-        pos[:, :2] = project_beam_entry(offsets, tilt_polar_rad, tilt_azim_rad)
+        # Four uniforms and four normal draws overlap. The same allowance
+        # covers the position, offset and projection work after sampling.
+        with (
+            _beam_scratch(Ne, 8, "Twiss beam draws"),
+            host_array_claims(2 * Ne * np.dtype(float).itemsize, "Twiss slopes") as track,
+        ):
+            try:
+                x_mm, x_prime, y_mm, y_prime = sample_transverse(resolved, Ne, seed, start=start)
+                transverse_slopes = (track(x_prime), track(y_prime))
+                offsets = np.stack((x_mm * MM_TO_ANG, y_mm * MM_TO_ANG), axis=1)
+                pos[:, :2] = project_beam_entry(offsets, tilt_polar_rad, tilt_azim_rad)
+            finally:
+                x_mm = y_mm = offsets = None
     elif beam_fwhm_mm or beam_fwhm_y_mm:
         # independent child stream: does not consume from `rng`, so the main
         # transport draws (free path, scattering angle) are untouched -- see
@@ -93,13 +120,17 @@ def initial_beam_positions(
         fwhm_y = beam_fwhm_mm if beam_fwhm_y_mm is None else beam_fwhm_y_mm
         sigma_x = float(beam_fwhm_mm or 0.0) * MM_TO_ANG * fwhm_to_sigma
         sigma_y = float(fwhm_y or 0.0) * MM_TO_ANG * fwhm_to_sigma
-        offsets = counter_normals(child_stream_root(seed, 2, 1), Ne, 2, start=start)
-        offsets[:, 0] *= sigma_x
-        offsets[:, 1] *= sigma_y
-        # Project the lab-frame Gaussian spot onto the tilted sample entrance
-        # face (grazing-incidence footprint elongation). tilt=0 -> (u, v)
-        # bit-for-bit, so the untilted beam draw is unchanged.
-        pos[:, :2] = project_beam_entry(offsets, tilt_polar_rad, tilt_azim_rad)
+        # Two draws alongside their uniforms or the two projected coordinates.
+        with _beam_scratch(Ne, 4, "Gaussian spot draws"):
+            try:
+                offsets = counter_normals(child_stream_root(seed, 2, 1), Ne, 2, start=start)
+                offsets[:, 0] *= sigma_x
+                offsets[:, 1] *= sigma_y
+                # Project onto the tilted entrance face. At zero tilt the
+                # untilted beam draw is unchanged, bit for bit.
+                pos[:, :2] = project_beam_entry(offsets, tilt_polar_rad, tilt_azim_rad)
+            finally:
+                offsets = None
     elif groove is not None:
         # A point source at the flat face must sample the groove period instead
         # of concentrating every electron at the same facet. Both modes use the
@@ -206,10 +237,11 @@ def bunch_front_delay_ang(record, initial_r_ang):
     positions = np.asarray(initial_r_ang, dtype=float)
     if not record or "bunch_front_gradient" not in record:
         return claimed_zeros(positions.shape[0], "bunch front delay")
-    require_supported_host_allocation(True, "tilted bunch front")
     J = beam_entry_jacobian(record["tilt_polar_rad"], record["tilt_azim_rad"])
     gradient_face = np.linalg.solve(J.T, np.asarray(record["bunch_front_gradient"]))
-    return positions[:, :2] @ gradient_face
+    return claimed_host_array(
+        positions.shape[0], float, "tilted bunch front", lambda: positions[:, :2] @ gradient_face
+    )
 
 
 def face_arrival_delay_ang(record, initial_r_ang, initial_E_keV):
@@ -230,11 +262,19 @@ def face_arrival_delay_ang(record, initial_r_ang, initial_E_keV):
     n_electrons = initial_r_ang.shape[0]
     if not record or not record["face_arrival_delay"] or not record["tilt_polar_rad"]:
         return claimed_zeros(n_electrons, "face arrival delay")
-    require_supported_host_allocation(True, "analytic spot face arrival")
-    path = face_arrival_path_ang(
-        initial_r_ang[:, :2], record["tilt_polar_rad"], record["tilt_azim_rad"]
-    )
-    return path / beta_from_keV(np.asarray(initial_E_keV, dtype=float))
+    # The path, energy conversion and intermediates of beta_from_keV.
+    with _beam_scratch(n_electrons, 5, "face arrival scratch"):
+        return claimed_host_array(
+            n_electrons,
+            float,
+            "face arrival delay",
+            lambda: (
+                face_arrival_path_ang(
+                    initial_r_ang[:, :2], record["tilt_polar_rad"], record["tilt_azim_rad"]
+                )
+                / beta_from_keV(np.asarray(initial_E_keV, dtype=float))
+            ),
+        )
 
 
 def resolve_bunch_times(t0_ang, clock, record, pos, E_keV, *, gdf_t0=None, launch=None):
@@ -320,19 +360,24 @@ def initial_energies_keV(E0_keV, Ne, seed, energy_spread_frac, *, start=0):
 
     Validation: beam-energy-spread-injection
     """
-    require_supported_host_allocation(bool(energy_spread_frac), "beam energy spread")
     E_keV = claimed_host_array(
         Ne, np.float64, "initial beam energies", lambda: np.full(Ne, float(E0_keV))
     )
     if energy_spread_frac:
-        spread = counter_normals(child_stream_root(seed, 6, 5), Ne, 1, start=start)
-        z = np.clip(spread[:, 0], -ENERGY_SPREAD_CLAMP_SIGMA, ENERGY_SPREAD_CLAMP_SIGMA)
-        E_keV = E_keV * (1.0 + float(energy_spread_frac) * z)
-        if not np.all(np.isfinite(E_keV)) or not np.all(E_keV > 0.0):
-            raise ValueError(
-                f"energy_spread_frac={energy_spread_frac} drew a non-finite or non-positive "
-                "electron energy; the Gaussian spread model needs spread << 1"
-            )
+        # Draw, clipped value, scaled deviation and multiplier. Keep the
+        # final energy on the original owning allocation.
+        with _beam_scratch(Ne, 4, "beam energy spread"):
+            try:
+                spread = counter_normals(child_stream_root(seed, 6, 5), Ne, 1, start=start)
+                z = np.clip(spread[:, 0], -ENERGY_SPREAD_CLAMP_SIGMA, ENERGY_SPREAD_CLAMP_SIGMA)
+                E_keV *= 1.0 + float(energy_spread_frac) * z
+            finally:
+                spread = z = None
+            if not np.all(np.isfinite(E_keV)) or not np.all(E_keV > 0.0):
+                raise ValueError(
+                    f"energy_spread_frac={energy_spread_frac} drew a non-finite or non-positive "
+                    "electron energy; the Gaussian spread model needs spread << 1"
+                )
     return E_keV
 
 
@@ -406,7 +451,6 @@ def normalized_beam_dir(beam_dir):
 
 def primary_directions(beam_dir, transverse_slopes, Ne):
     """Per-electron incident directions ``(Ne, 3)`` about the unit ``beam_dir``."""
-    require_supported_host_allocation(transverse_slopes is not None, "beam angular slopes")
     if transverse_slopes is None:
         if transport_reservation_active():
             return claimed_host_array(
@@ -422,8 +466,15 @@ def primary_directions(beam_dir, transverse_slopes, Ne):
     # bit-for-bit rather than merely close.
     x_prime, y_prime = transverse_slopes
     basis = beam_frame_basis(beam_dir)
-    dirs = x_prime[:, None] * basis[:, 0] + y_prime[:, None] * basis[:, 1] + beam_dir
-    dirs /= np.linalg.norm(dirs, axis=1, keepdims=True)
+    # Two scaled basis vectors and their sum, then row norms.
+    with _beam_scratch(Ne, 9, "beam angular slopes"):
+        dirs = claimed_host_array(
+            (Ne, 3),
+            float,
+            "initial beam directions",
+            lambda: x_prime[:, None] * basis[:, 0] + y_prime[:, None] * basis[:, 1] + beam_dir,
+        )
+        dirs /= np.linalg.norm(dirs, axis=1, keepdims=True)
     return dirs
 
 

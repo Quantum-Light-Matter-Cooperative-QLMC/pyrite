@@ -1,10 +1,9 @@
 # Use more CPU cores or cap memory for one run (experimental)
 
-A single `pyrite.simulate` call transports its electrons in one process. On a
-CPU-only machine that process uses about one core during transport; only some
-spectral-scoring kernels run on several threads. `HostResources` lets you
-spread one run's transport across worker processes, cap the scoring threads,
-and bound host memory, all from the Python API.
+By default, a CPU-only `pyrite.simulate` call uses about one core for electron
+transport. Some spectral-scoring kernels use several threads. With
+`HostResources` you can spread transport across CPU workers, cap the scoring
+threads and bound host memory for one run.
 
 ## Use several CPU cores
 
@@ -33,10 +32,23 @@ print(result.provenance["host_execution"])
 ```
 
 The run's histories are split into contiguous electron ranges ("history
-shards"), about four per worker. Each range is transported in its own worker
-process on the CPU backend, then this process joins the ranges in electron
-order and scores the spectra. A `progress=` callback still receives transport
-events, one per finished shard.
+shards"), about four per worker. The coordinator prepares read-only physics
+tables, then CPU threads transport the shards. If the case needs a transport
+route that cannot share those tables, PyRITE selects worker processes before
+transport starts. The coordinator joins the ranges in electron order and
+scores the spectra. A `progress=` callback receives one transport event per
+finished shard.
+
+The default ELSEPA, shell and coupled BremsLib models support threaded
+transport for finite spots, Twiss beams, energy spread and finite bunches.
+The line and bremsstrahlung populations can have different sizes and electron
+cutoffs. Compounds and stacks work when every layer has a catalog material.
+Grooved targets and mixed elastic transport use processes.
+
+Check `result.provenance["host_execution"]["route"]` for `"thread"`,
+`"process"` or `"serial"`. When a case cannot use threads, the same record
+includes a `thread_refusal` reason. Errors during transport propagate without
+restarting the case on another route.
 
 **Why the per-electron core is required.** The automatic CPU core (lockstep)
 draws random numbers across electrons together, so it cannot be split.
@@ -69,10 +81,11 @@ resources = HostResources(cpu_workers=6, memory_limit="16GiB", worker_memory="1.
 
 Sizes are integer bytes, strings such as `"16GiB"`, or Pint quantities.
 
-- `memory_limit` is the total host memory the run may admit. While workers
-  run, this process is held to `memory_limit - cpu_workers * worker_memory`;
-  afterwards, during scoring, it gets all of it.
-- `worker_memory` is the budget per transport worker (default 1536 MiB,
+- `memory_limit` covers the entire run. Threads share one limit with the
+  coordinator, including tables and retained rows. For worker processes,
+  the coordinator gets `memory_limit - cpu_workers * worker_memory` during
+  transport and the full limit during scoring.
+- `worker_memory` caps each transport worker (default 1536 MB,
   `PYRITE_MC_PIPELINE_WORKER_MEM_MB`).
 - If the limit, or the machine's available memory, cannot hold the requested
   workers, the count is reduced and a `RuntimeWarning` says why.
@@ -83,9 +96,12 @@ Sizes are integer bytes, strings such as `"16GiB"`, or Pint quantities.
 
 Shard size follows `worker_memory`, not only the history count. The first
 shard is a small probe (64 electrons, or one default shard if smaller), run
-alone on one worker. It measures how much memory the worker holds before any
-shard rows, and how many bytes of rows each electron retains. Every later
-shard is cut so that about three times its rows, plus that baseline, fit
+alone on one worker. Threads reserve scratch space based on the probe's
+peak allocation claims and the measured cost of earlier runs. The coordinator
+adds an allowance for rows based on the observed bytes per electron.
+If another reservation cannot fit, it waits for an active shard to finish.
+For processes the baseline is the worker's resident memory before shard rows.
+Every later shard is cut so that about three times its rows, plus its baseline, fit
 `worker_memory`, keeping a tenth of the free budget in reserve (at most
 2 GiB). The factor of
 three covers growing row buffers and the copy made when a shard returns. Each
@@ -94,7 +110,9 @@ no rows to retain, shards keep the default size of about four per worker.
 
 Shards stay contiguous, so smaller shards join to the same result bit for bit.
 `Result.provenance["host_execution"]` records the resolved `shard_electrons`
-(the smallest fitted size), `probe_electrons` and the shard count.
+(the smallest fitted size), `probe_electrons` and the shard count. Thread
+runs also record `probe_claimed_bytes`, `peak_reserved_bytes` and
+`peak_claimed_bytes` for the shared allocation ledger.
 
 If the probe cannot run within `worker_memory`, the run raises `ValueError`
 naming `worker_memory` before any other shard starts. The same error is raised

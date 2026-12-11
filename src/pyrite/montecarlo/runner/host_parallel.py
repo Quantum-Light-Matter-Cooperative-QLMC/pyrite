@@ -3,7 +3,7 @@
 The in-process counterpart of :class:`pyrite.execution.dask_shards.ShardedDaskExecutor`
 for :class:`pyrite.execution.HostResources`: the case is cut into contiguous
 history shards (:mod:`.history_shards`), each shard is transported in a
-CPU-backend worker process, and this process joins them in electron order and
+CPU-backend worker, and this process joins them in electron order and
 scores the spectra. The join equals the single-process per-electron run bit
 for bit, so the realization is the per-electron core's and case identity is
 unchanged. Shards finish out of order; transport progress counts finished
@@ -14,19 +14,19 @@ its worker reports its resident set and the shard's retained row bytes, and
 each later shard is cut, contiguously, to fit ``worker_bytes`` at the largest
 bytes-per-electron rate seen so far. Shard boundaries never change the join.
 
-The private ``route="thread"`` runs the same shards on threads of this
-process instead (#1961, measurement only), reusing the thread-fed GPU
+HostResources prefers threads of this process (#1961, #2005), reusing the thread-fed GPU
 pipeline's worker isolation: a fresh copy of the submitting context per task,
 one native thread, no progress sink or fallback collector of its own (as a
 spawned worker has none), a CPU transport worker role that refuses device
 access, sealed table pins prepared on the coordinator, and the case's core
 bound without the process-wide spectrum backend switch (a shard never
-scores). Each running shard holds one ``worker_bytes`` host-ledger
-reservation; returned rows stay in this process, which ``memory_limit``
-bounds as a whole. Cases outside the pipeline's pinned-table envelope are
-refused before any shard starts.
+scores). Each running shard reserves its estimated working set, capped by
+``worker_bytes``. Returned rows stay in this process, which ``memory_limit``
+bounds as a whole. Cases outside the shard pins' envelope fall back to
+processes at preflight only.
 """
 
+import gc
 import math
 import os
 import sys
@@ -35,6 +35,7 @@ from collections.abc import Generator
 from concurrent.futures import FIRST_COMPLETED, ProcessPoolExecutor, ThreadPoolExecutor, wait
 from contextlib import contextmanager
 from contextvars import copy_context
+from dataclasses import replace
 from typing import Any
 
 from .._host_limits import process_limit
@@ -54,6 +55,9 @@ PROBE_ELECTRONS = 64
 #: and the 1.5x-grown copy while copying (2.5x the rows), and the returned
 #: shard is pickled while its rows are live (2x); 3x covers both with margin.
 SHARD_PEAK_FACTOR = 3.0
+#: #1961 measured 90–125 MiB claimed per running shard. Allow 50% over
+#: the high end for scratch/replay, then add the observed row cost.
+_THREAD_SCRATCH_BYTES = 192 << 20
 #: Shards queued per worker beyond the running one, so sizes follow new rates.
 _QUEUED_PER_WORKER = 1
 _NATIVE_THREAD_ENV = ("OMP_NUM_THREADS", "OPENBLAS_NUM_THREADS", "MKL_NUM_THREADS")
@@ -207,12 +211,16 @@ class ShardSizer:
     def exhausted(self) -> bool:
         return bool(self.ranges) and self.ranges[-1][1] >= self.total
 
-    def cut(self) -> tuple[int, int]:
-        """The next contiguous electron range."""
+    def next_range(self) -> tuple[int, int]:
+        """Preview the next range for admission, including a short final shard."""
         start = self.ranges[-1][1] if self.ranges else 0
-        stop = min(self.total, start + self.size)
-        self.ranges.append((start, stop))
-        return start, stop
+        return start, min(self.total, start + self.size)
+
+    def cut(self) -> tuple[int, int]:
+        """Commit the next contiguous electron range."""
+        bounds = self.next_range()
+        self.ranges.append(bounds)
+        return bounds
 
     def observe(self, start: int, stop: int, segments: dict[str, Any], resident: int) -> None:
         """Fold one finished shard into the rates; refuse when no shard can fit."""
@@ -295,7 +303,8 @@ class _ProcessRoute:
                 raise
             self.pool.shutdown(wait=True)
 
-    def submit(self, start: int, stop: int):
+    def submit(self, sizer: ShardSizer):
+        start, stop = sizer.cut()
         case, core, tuning = self.args
         return self.pool.submit(_transport_shard, case, start, stop, core, tuning)
 
@@ -303,7 +312,7 @@ class _ProcessRoute:
         return future.result()
 
     def record(self) -> dict[str, Any]:
-        return {}
+        return {"route": "process"}
 
 
 class _ThreadRoute(_ProcessRoute):
@@ -318,45 +327,123 @@ class _ThreadRoute(_ProcessRoute):
     queued_per_worker = 0
 
     def __init__(self, case, core, workers, worker_bytes, memory_limit):
+        from ..case import case_layers
+        from .pool import _pipeline_host_ledger
+
         super().__init__(case, core, workers, worker_bytes, memory_limit)
         self.limit = memory_limit
-        self.pins = _shard_table_pins(case)
+        with process_limit(self.limit):
+            self.pins = _shard_table_pins(case)
+            # Count pinned tables in the shared baseline exactly once.
+            self.ledger = _pipeline_host_ledger(resident_bytes=_resident_bytes(), scorer_bytes=0)
+        self.probe_peak: int | None = None
+        # Only the isolated probe gets a provisional allowance per layer.
+        # Subsequent shards share the pins and use measured claims instead.
+        budget = self.ledger.snapshot().budget_bytes
+        self.worker_bytes = min(worker_bytes, budget - budget // 10)
+        self.scratch = min(self.worker_bytes, len(case_layers(case)) * _THREAD_SCRATCH_BYTES)
         self.tokens: dict[Any, Any] = {}
-        self.snapshot: Any = None
+
+    def admit_workers(self) -> None:
+        """Clamp to the scoped, post-warmup ledger before opening the pool."""
+        size = max(1, min(_THREAD_SCRATCH_BYTES, self.worker_bytes))
+        budget = self.ledger.snapshot().budget_bytes
+        cap = budget // size
+        if cap < self.workers:
+            warnings.warn(
+                f"HostResources(cpu_workers={self.workers}) reduced to {max(1, cap)}: "
+                f"available host memory after applying memory_limit={self.limit} "
+                f"admits {cap} thread reservations of {size} B",
+                RuntimeWarning,
+                stacklevel=4,
+            )
+            self.workers = max(1, cap)
+        if self.workers < 2:
+            self.ledger.close()
 
     @contextmanager
     def scope(self) -> Generator[None]:
-        from .pool import _pipeline_host_ledger
-
         with process_limit(self.limit), self.pins.activate():
-            ledger = _pipeline_host_ledger(resident_bytes=_resident_bytes(), scorer_bytes=0)
-            self.ledger, self.pool = ledger, _thread_pool(self.workers)
+            self.pool = _thread_pool(self.workers)
             try:
                 yield
             finally:
                 # A thread cannot be abandoned: no shard outlives the call.
                 self.pool.shutdown(wait=True, cancel_futures=True)
-            ledger.close()
-            self.snapshot = ledger.snapshot()
+                self._release_pending()
+                self.ledger.close()
 
-    def submit(self, start: int, stop: int):
+    def _release_pending(self) -> None:
+        """Discard traceback-held arrays of failed shards only after the pool joins."""
+        from ._thread_feed import _clear_error_frames
+
+        for future, token in self.tokens.items():
+            if future is not None and not future.cancelled():
+                _clear_error_frames(future.exception())
+            self._release(token)
+        self.tokens.clear()
+
+    @staticmethod
+    def _release(token) -> None:
+        # Cold Numba compilation can leave unreachable cycles holding inputs.
+        # As in _thread_feed, only the finalizers can return allocation credit.
+        if token.claimed_bytes:
+            gc.collect()
+        token.release()
+
+    def submit(self, sizer: ShardSizer):
         case, core, tuning = self.args
-        token = self.ledger.reserve(self.worker_bytes, "history shard")
+        start, stop = sizer.next_range()
+        rows = math.ceil(SHARD_PEAK_FACTOR * sizer.bytes_per_electron * (stop - start))
+        size = min(self.worker_bytes, self.scratch + rows)
+        try:
+            token = self.ledger.reserve(size, "history shard")
+        except HostMemoryResourceError:
+            # A larger fitted range or retained rows may constrain concurrency.
+            # Drain a running shard before trying again. Never wait on an empty pool.
+            if self.tokens:
+                return None
+            raise
+        # Even a failed submit can have queued the task. Retain its token
+        # until shutdown confirms that no worker still uses it.
+        self.tokens[None] = token
+        sizer.cut()
         future = self.pool.submit(
             copy_context().run, _thread_shard, case, start, stop, core, tuning, token
         )
-        self.tokens[future] = token
+        self.tokens[future] = self.tokens.pop(None)
         return future
 
+    def _fit_scratch(self, peak: int) -> None:
+        """Keep room for rows and the simultaneous old and new replay grids."""
+        from ..transport import DEFAULT_PER_ELECTRON_TRANSPORT_CONFIG
+
+        self.probe_peak = peak
+        # With a small explicit ceiling, leave a quarter for growing rows
+        # unless the measured probe already needs more.
+        self.scratch = min(
+            max(peak, self.worker_bytes * 3 // 4), max(_THREAD_SCRATCH_BYTES, 2 * peak)
+        )
+        case, core, (config, precision) = self.args
+        config = config or DEFAULT_PER_ELECTRON_TRANSPORT_CONFIG
+        grid = max(1, (self.scratch - peak) // 2)
+        if grid < config.scratch_budget_bytes:
+            self.args = case, core, (replace(config, scratch_budget_bytes=grid), precision)
+
     def finished(self, future) -> tuple[dict[str, Any], int]:
-        result = future.result()
-        self.tokens.pop(future).release()
-        return result
+        segments, rows = future.result()
+        if self.probe_peak is None:
+            # Only the probe has run. Later ledger peaks include concurrent shards.
+            self._fit_scratch(self.ledger.snapshot().peak_claimed_bytes)
+        self._release(self.tokens[future])
+        del self.tokens[future]
+        return segments, rows + self.scratch
 
     def record(self) -> dict[str, Any]:
-        snapshot = self.snapshot
+        snapshot = self.ledger.snapshot()
         return {
             "route": "thread",
+            "probe_claimed_bytes": self.probe_peak,
             "peak_reserved_bytes": snapshot.peak_reserved_bytes,
             "peak_claimed_bytes": snapshot.peak_claimed_bytes,
         }
@@ -372,7 +459,7 @@ def _collect_shards(shard_route, sizer, workers: int, worker_bytes: int) -> dict
     # The probe runs alone; the fan-out waits for its measured rates.
     pending = {}
     if sizer.total > 0:
-        pending[shard_route.submit(*sizer.cut())] = 0
+        pending[shard_route.submit(sizer)] = 0
     done = 0
     while pending:
         finished, _ = wait(pending, return_when=FIRST_COMPLETED)
@@ -391,9 +478,25 @@ def _collect_shards(shard_route, sizer, workers: int, worker_bytes: int) -> dict
             if report is not None:
                 report(done, sizer.total)
         while not sizer.exhausted and len(pending) < depth:
-            start, stop = sizer.cut()
-            pending[shard_route.submit(start, stop)] = len(sizer.ranges) - 1
+            future = shard_route.submit(sizer)
+            if future is None:
+                break
+            pending[future] = len(sizer.ranges) - 1
     return shards
+
+
+def _admitted_route(case, core, workers, worker_bytes, memory_limit):
+    """Choose before submission. Only a named thread refusal selects processes."""
+    from ._thread_admission import ShardThreadRefusal
+
+    try:
+        threads = _ThreadRoute(case, core, workers, worker_bytes, memory_limit)
+    except ShardThreadRefusal as error:
+        workers = admitted_workers(workers, worker_bytes, memory_limit)
+        process = _ProcessRoute(case, core, workers, worker_bytes, memory_limit)
+        return process, {"thread_refusal": str(error)}
+    threads.admit_workers()
+    return threads, {}
 
 
 def run_case_parallel(
@@ -405,10 +508,10 @@ def run_case_parallel(
     memory_limit: int | None = None,
     route: str = "process",
 ) -> tuple[dict[str, Any], dict[str, Any]]:
-    """``run_case``'s output from ``workers`` local shard processes, and its record.
+    """``run_case``'s output from local shard workers, and its record.
 
-    ``route="thread"`` transports the same shards on threads of this process
-    instead (private, #1961); the join is identical.
+    ``route="auto"`` selects threads when the coordinator can pin the tables,
+    otherwise processes. Explicit routes force the requested benchmark arm.
 
     Refuses an unshardable case (or a core other than per-electron) before any
     process starts. Returns ``(output, record)``; ``record`` names the worker
@@ -419,13 +522,24 @@ def run_case_parallel(
     row rate leave no room for one electron.
     """
     routes = {"process": _ProcessRoute, "thread": _ThreadRoute}
-    if route not in routes:
-        raise ValueError(f"route must be 'process' or 'thread', not {route!r}")
+    if route not in routes and route != "auto":
+        raise ValueError(f"route must be 'auto', 'process' or 'thread', not {route!r}")
     core = refuse_unshardable(case, transport_core)
-    shard_route = routes[route](case, core, workers, worker_bytes, memory_limit)
+    details = {}
+    if route == "auto":
+        shard_route, details = _admitted_route(case, core, workers, worker_bytes, memory_limit)
+        workers = shard_route.workers
+        if workers < 2:
+            from .. import run_case
+
+            with process_limit(memory_limit):
+                output = run_case(case, transport_core=core)
+            return output, {"route": "serial", "cpu_workers": 1, "shards": 1, **details}
+    else:
+        shard_route = routes[route](case, core, workers, worker_bytes, memory_limit)
     total = max(int(case["Ne"]), int(case["Ne_brem"]))
     default = max(1, math.ceil(total / (workers * SHARDS_PER_WORKER)))
-    sizer = ShardSizer(total, default, worker_bytes)
+    sizer = ShardSizer(total, default, shard_route.worker_bytes)
     with shard_route.scope():
         shards = _collect_shards(shard_route, sizer, workers, worker_bytes)
     with process_limit(memory_limit):
@@ -433,6 +547,7 @@ def run_case_parallel(
         # Consumes ``joined``: no shard row outlives the join into scoring.
         output = run_case_from_shards(case, joined, transport_core=core)
     record = {
+        **details,
         **shard_route.record(),
         "cpu_workers": workers,
         "shards": len(sizer.ranges),

@@ -14,7 +14,7 @@ from pyrite import Scene, api
 from pyrite.beams import Beam, PointBunch, Spot
 from pyrite.campaign.sweep import BeamSpec, Sweep, build_cases
 from pyrite.config import FixedSampling, KernelTuning, Numerics
-from pyrite.detectors import Detector
+from pyrite.detectors import Detector, EnergyBins
 from pyrite.execution import HostResources, LocalExecutor
 from pyrite.geometry import Footprint, Slab
 from pyrite.montecarlo import _host_limits, runner
@@ -130,7 +130,7 @@ def test_memory_limit_below_resident_refuses_before_transport(scene, per_electro
 
 @pytest.mark.slow
 def test_parallel_workers_equal_serial_per_electron_run(scene, per_electron):
-    """Two spawned shard workers join to the one-process per-electron run bit for bit."""
+    """A finite spot and unequal populations use threads and preserve identity."""
     serial = api.simulate(scene, numerics=per_electron)
     events = []
     parallel = api.simulate(
@@ -143,6 +143,7 @@ def test_parallel_workers_equal_serial_per_electron_run(scene, per_electron):
     np.testing.assert_array_equal(parallel.brem.density, serial.brem.density)
     assert parallel.provenance["identity_digest"] == serial.provenance["identity_digest"]
     record = parallel.provenance["host_execution"]
+    assert record["route"] == "thread"
     assert record["cpu_workers"] == 2 and record["shards"] >= 2 and record["threads"] == 1
     assert "host_execution" not in serial.provenance
     done = [event.done for event in events if event.phase == "transport"]
@@ -180,8 +181,7 @@ class _InlinePool:
         pass
 
 
-@pytest.fixture(scope="module")
-def shard_case():
+def _spread_reference(**options):
     sweep = Sweep(
         material="hopg",
         thickness_ang=1e4,
@@ -189,12 +189,29 @@ def shard_case():
         tilt_deg=30.0,
         n_electrons=13,
         n_electrons_brem=7,
+        **options,
     )
     case = bind_realization(build_cases(sweep)[0], TransportRealization())
     reference = runner.run_case(case, transport_core="per-electron")
     for key in _UNTIMED_OUTPUT_KEYS:
         reference.pop(key, None)
     return case, reference
+
+
+@pytest.fixture(scope="module")
+def shard_case():
+    return _spread_reference()
+
+
+@pytest.fixture(scope="module")
+def routing_case():
+    """Keep both spectra in the routing tests without scoring the full default grids."""
+    return _spread_reference(
+        n_families=2,
+        energy_bins=EnergyBins(
+            cxr=np.linspace(1000.0, 20000.0, 100), brem=np.arange(1000.0, 30000.0, 1000.0)
+        ),
+    )
 
 
 @pytest.fixture
@@ -248,6 +265,7 @@ def test_small_worker_memory_streams_smaller_shards_bit_for_bit(
     assert inline_pool.ranges[0] == (0, default)  # the probe
     assert inline_pool.ranges[1:] == [(start, start + 1) for start in range(default, 13)]
     assert record == {
+        "route": "process",
         "cpu_workers": 1,
         "shards": 1 + 13 - default,
         "shard_electrons": 1,
@@ -309,7 +327,7 @@ def test_host_memory_error_survives_a_process_boundary():
 
 @pytest.fixture(scope="module")
 def point_case():
-    """A case inside the thread pipeline's qualified envelope, which shard threads share."""
+    """The original single-cutoff point-beam control from #1961."""
     sweep = Sweep(
         material="hopg",
         thickness_ang=1e4,
@@ -319,7 +337,7 @@ def point_case():
         n_electrons_brem=13,
     )
     case = build_cases(sweep)[0]
-    # Absent spot keys are the point beam; the pins serve one common cutoff.
+    # Use a point beam and one common cutoff.
     case = {
         **case,
         "beam_fwhm_mm": None,
@@ -360,14 +378,110 @@ def test_thread_route_refuses_an_unknown_route(shard_case):
         )
 
 
-def test_thread_route_refuses_unpinned_beam_routes_before_transport(shard_case, monkeypatch):
-    """A case outside the pinned envelope (energy spread) is refused before any shard."""
-    case, _ = shard_case
+def test_thread_route_with_spread_fits_a_shared_memory_limit(routing_case, monkeypatch):
+    """A shared budget can admit threads even when one process budget would not fit."""
+    from pyrite.execution._host_run import run_parallel_case
+
+    case, reference = routing_case
+    monkeypatch.setattr(host_parallel, "_shard_pool", lambda *args: pytest.fail("spawned"))
+    limit = host_parallel._resident_bytes() + GIB
+    output = run_parallel_case(HostResources(2, worker_memory=2 * GIB, memory_limit=limit), case)
+    record = output["host_execution"]
+    assert record["route"] == "thread" and record["cpu_workers"] == 2
+    assert 0 < record["peak_claimed_bytes"] <= record["peak_reserved_bytes"] <= GIB
+    _assert_identical(output, reference)
+
+
+def test_thread_limit_below_two_reservations_selects_serial(routing_case, monkeypatch):
+    from pyrite.execution._host_run import run_parallel_case
+    from pyrite.montecarlo.runner import pool
+    from pyrite.montecarlo.transport._host_reservations import HostReservationLedger
+
+    case, reference = routing_case
+    ledger = HostReservationLedger(256 << 20, 0, headroom=lambda: GIB)
+    monkeypatch.setattr(pool, "_pipeline_host_ledger", lambda **kwargs: ledger)
     monkeypatch.setattr(host_parallel, "_thread_pool", lambda workers: pytest.fail("started"))
-    with pytest.raises(ValueError, match="thread transport does not support"):
+    with pytest.warns(RuntimeWarning, match="reduced to 1"):
+        output = run_parallel_case(HostResources(2), case)
+    record = output["host_execution"]
+    assert record["route"] == "serial" and record["cpu_workers"] == 1
+    assert ledger.snapshot().closed
+    _assert_identical(output, reference)
+
+
+def test_thread_reservations_follow_probe_and_drain_before_refill(routing_case, monkeypatch):
+    """Exercise pressure without allocating the logical scratch bytes."""
+    from pyrite.execution._host_run import run_parallel_case
+    from pyrite.montecarlo.runner import pool
+    from pyrite.montecarlo.transport._host_reservations import HostReservationLedger
+
+    case, _ = routing_case
+    budget = 400 << 20
+    ledger = HostReservationLedger(budget, 0, headroom=lambda: budget)
+    monkeypatch.setattr(pool, "_pipeline_host_ledger", lambda **kwargs: ledger)
+    probe = 120 << 20
+    ranges = []
+
+    def shard(case, start, stop, core, tuning, reservation):
+        ranges.append((start, stop))
+        # The two initial 192 MiB estimates fit. The measured peak plus
+        # replay margin requires larger reservations, so only one fits.
+        with reservation.temporary(probe, "measured scratch"):
+            return {"Ne": stop - start}, 0
+
+    monkeypatch.setattr(host_parallel, "_thread_shard", shard)
+    monkeypatch.setattr(host_parallel, "run_case_from_shards", lambda *a, **k: {})
+    record = run_parallel_case(HostResources(2, worker_memory=2 * GIB), case)["host_execution"]
+    assert record["route"] == "thread" and record["probe_claimed_bytes"] == probe
+    assert probe < record["peak_reserved_bytes"] <= budget
+    assert ranges == [(i, min(i + 2, 13)) for i in range(0, 13, 2)]
+    assert ledger.snapshot().closed
+
+
+def test_worker_failure_drains_claims_and_never_restarts_on_processes(routing_case, monkeypatch):
+    from pyrite.execution._host_run import run_parallel_case
+    from pyrite.montecarlo.runner import pool
+    from pyrite.montecarlo.transport._host_array_claims import claimed_zeros
+    from pyrite.montecarlo.transport._host_reservations import HostReservationLedger
+
+    case, _ = routing_case
+    ledger = HostReservationLedger(GIB, 0, headroom=lambda: GIB)
+    monkeypatch.setattr(pool, "_pipeline_host_ledger", lambda **kwargs: ledger)
+    monkeypatch.setattr(host_parallel, "_shard_pool", lambda *args: pytest.fail("restarted"))
+
+    def fail(*args, **kwargs):
+        cycle = [claimed_zeros(16, "shard input")]
+        cycle.append(cycle)
+        raise ValueError("worker failed")
+
+    monkeypatch.setattr("pyrite.montecarlo.runner.history_shards.transport_history_shard", fail)
+    with pytest.raises(ValueError, match="worker failed"):
+        run_parallel_case(HostResources(2), case)
+    snapshot = ledger.snapshot()
+    assert snapshot.peak_claimed_bytes > 0
+    assert snapshot.closed and snapshot.claimed_bytes == snapshot.reserved_bytes == 0
+
+
+def test_unpinned_case_refuses_threads_and_names_process_fallback(
+    routing_case, inline_pool, monkeypatch
+):
+    from pyrite.execution._host_run import run_parallel_case
+
+    case, reference = routing_case
+    # A future option cannot silently enter the positive list of qualified fields.
+    case = {**case, "unqualified_option": True}
+    monkeypatch.setattr(host_parallel, "_thread_pool", lambda workers: pytest.fail("started"))
+    monkeypatch.setattr("pyrite.montecarlo.runner.pool._mem_worker_cap", lambda mb: 2)
+    monkeypatch.setattr(host_parallel, "_resident_bytes", lambda: 0)
+    with pytest.raises(ValueError, match="unqualified_option"):
         host_parallel.run_case_parallel(
             case, transport_core="per-electron", workers=2, worker_bytes=GIB, route="thread"
         )
+    output = run_parallel_case(HostResources(2), case)
+    assert inline_pool.ranges
+    assert output["host_execution"]["route"] == "process"
+    assert "unqualified_option" in output["host_execution"]["thread_refusal"]
+    _assert_identical(output, reference)
 
 
 def test_thread_shard_runs_isolated_from_its_coordinator(shard_case, monkeypatch):

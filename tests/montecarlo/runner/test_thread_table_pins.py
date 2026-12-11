@@ -197,3 +197,13 @@ def test_case_source_snapshots_survive_loader_replacement(monkeypatch):
         with cpu_transport_worker_scope():
             with pytest.raises(ReservationInvariantError, match=r"unprepared.*sbethe"):
                 case_tables._case_stopping_tables({**case, "crystal": "different"})
+
+            # A film alone cannot serve a stack with the same first layer.
+            stack = {
+                **case,
+                "abs_layers": [(0, 1, case["composition"]), (1, 2, [("Si", 0.05)])],
+                "layer_radiators": [None, {"crystal": "silicon"}],
+            }
+            for read, _, _ in readers:
+                with pytest.raises(ReservationInvariantError, match="unprepared"):
+                    read(stack)

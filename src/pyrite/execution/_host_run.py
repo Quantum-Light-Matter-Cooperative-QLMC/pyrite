@@ -9,7 +9,7 @@ from typing import Any
 from .host import HostResources
 
 _OPT_IN = (
-    "HostResources(cpu_workers > 1) splits histories across processes, which needs the "
+    "HostResources(cpu_workers > 1) splits histories across CPU workers, which needs the "
     "per-electron transport core: pass Numerics(execution=KernelTuning("
     "transport_core='per-electron')). It is a different Monte Carlo realization than the "
     "automatic CPU (lockstep) core, so it is never selected implicitly"
@@ -70,26 +70,17 @@ def host_scope(resources: HostResources | None) -> Generator[None]:
 
 def run_parallel_case(resources: HostResources, case: Any) -> dict[str, Any]:
     """``run_case`` output on admitted workers, with its ``host_execution`` record."""
-    from ..montecarlo import run_case
-    from ..montecarlo.runner.host_parallel import (
-        admitted_workers,
-        run_case_parallel,
-        worker_budget_bytes,
-    )
+    from ..montecarlo.runner.host_parallel import run_case_parallel, worker_budget_bytes
 
     worker_bytes = worker_budget_bytes(resources.worker_memory)
-    workers = admitted_workers(resources.cpu_workers, worker_bytes, resources.memory_limit)
-    if workers < 2:
-        output = run_case(case, transport_core="per-electron")
-        layout = {"cpu_workers": 1, "shards": 1}
-    else:
-        output, layout = run_case_parallel(
-            case,
-            transport_core="per-electron",
-            workers=workers,
-            worker_bytes=worker_bytes,
-            memory_limit=resources.memory_limit,
-        )
+    output, layout = run_case_parallel(
+        case,
+        transport_core="per-electron",
+        workers=resources.cpu_workers,
+        worker_bytes=worker_bytes,
+        memory_limit=resources.memory_limit,
+        route="auto",
+    )
     return {**output, "host_execution": host_record(resources, layout, worker_bytes)}
 
 
@@ -99,7 +90,7 @@ def host_record(
     """Requested and resolved host settings; provenance only, never identity."""
     return {
         "requested_cpu_workers": resources.cpu_workers,
-        **(layout or {"cpu_workers": 1, "shards": 1}),
+        **(layout or {"route": "serial", "cpu_workers": 1, "shards": 1}),
         "threads": resources.threads,
         "memory_limit_bytes": resources.memory_limit,
         "worker_memory_bytes": worker_bytes,

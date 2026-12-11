@@ -125,7 +125,7 @@ def _case_stopping_tables(case):
     """Load SBETHE stopping arrays or return prepared logs from thread pins."""
     if not thread_tables_active():
         return _load_case_stopping_tables(case)
-    key = (case["crystal"], _thread_composition_key(case))
+    key = (tuple(case_shell_materials(case)), _thread_composition_key(case))
     pinned = lookup_thread_table("sbethe", key)
     if pinned is not None:
         return pinned
@@ -180,7 +180,9 @@ def _case_elastic_kwargs(case):
 
 
 def _thread_composition_key(case):
-    return tuple(tuple(row) for row in case["composition"])
+    return tuple(
+        tuple(tuple(row) for row in composition) for composition in _case_layer_compositions(case)
+    )
 
 
 def _load_case_elastic_kwargs(case):
@@ -213,7 +215,7 @@ def _case_bremslib_tables(case):
         return None
     if not thread_tables_active():
         return _load_case_bremslib_tables(case)
-    key = tuple(str(element) for element in _composition_elements(case["composition"]))
+    key = tuple(_case_elements(case))
     pinned = lookup_thread_table("bremslib", key)
     if pinned is not None:
         return pinned
@@ -222,14 +224,16 @@ def _case_bremslib_tables(case):
     )
 
 
+def _case_elements(case):
+    return [
+        str(element) for composition in _case_layer_compositions(case) for element, _ in composition
+    ]
+
+
 def _load_case_bremslib_tables(case):
     from ...xsgen.bremslib.tables import load_bremsstrahlung_tables
 
-    elements = [
-        str(element)
-        for composition in _case_layer_compositions(case)
-        for element in _composition_elements(composition)
-    ]
+    elements = _case_elements(case)
     if case.get("allow_physics_fallback") and not case.get("radiative_model"):
         return load_bremsstrahlung_tables(elements, allow_fallback=True)
     return load_bremsstrahlung_tables(elements)
@@ -262,10 +266,6 @@ def _case_radiative_kwargs(case):
         # Opt-in positron transport (#276); absent records positrons only.
         **({"positron_transport": True} if case.get("positron_transport") else {}),
     )
-
-
-def _composition_elements(composition):
-    return [row[0] for row in composition]
 
 
 def _case_bremslib_table_records(case):

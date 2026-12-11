@@ -283,6 +283,7 @@ def _real_itemsize() -> int:
 _SPECTRUM_BACKEND_MODULES = (
     "_brem_cpu_fused",
     "_brem_fp64_fused",
+    "_brem_primary_bands",
     "_brem_source_4pi",
     "_characteristic_chunk_kernel",
     "_characteristic_fused",

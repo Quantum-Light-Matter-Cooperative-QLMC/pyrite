@@ -1,4 +1,4 @@
-"""Narrow, pre-submission capability and cache preparation for thread feeding.
+"""Pre-submission capability and cache preparation for thread transport.
 
 The positive predicate is a qualification target, not a declaration that the
 entire supported call graph has passed remote numerical/memory gates. Keep
@@ -113,17 +113,22 @@ _NEUTRAL_FIELDS = frozenset(
 )
 
 
-def _validate_fields(case: Mapping[str, Any]) -> None:
+def _validate_fields(case: Mapping[str, Any], *, extra: frozenset[str] = frozenset()) -> None:
     missing = _BASE_FIELDS - case.keys()
     if missing:
         raise ValueError(f"thread pipeline missing case fields: {', '.join(sorted(missing))}")
-    unknown = case.keys() - (_BASE_FIELDS | _OPTIONAL_FIELDS | _NEUTRAL_FIELDS)
+    unknown = case.keys() - (_BASE_FIELDS | _OPTIONAL_FIELDS | _NEUTRAL_FIELDS | extra)
     if unknown:
         raise ValueError(f"thread pipeline unqualified case fields: {', '.join(sorted(unknown))}")
-    for key in _NEUTRAL_FIELDS:
+    for key in sorted(_NEUTRAL_FIELDS - extra):
         value = case.get(key)
         if value is not None and value is not False:
             raise ValueError(f"thread pipeline does not support {key}")
+
+
+def _validate_pipeline_geometry(case: Mapping[str, Any]) -> None:
+    if len(case["composition"]) != 1:
+        raise ValueError("thread pipeline initially supports single-element slabs")
     for key in (
         "abs_layers",
         "layer_radiators",
@@ -151,17 +156,15 @@ def _validate_physics(case: Mapping[str, Any]) -> None:
     for name, value in required.items():
         if case.get(name) != value:
             raise ValueError(f"thread pipeline requires {name}={value!r}")
-    if case.get("line_quadrature", "node") not in ("node", "bin-mean"):
-        raise ValueError("thread pipeline requires an explicit supported line quadrature")
     if not isinstance(case.get("straggling", False), bool):
         raise ValueError("thread pipeline requires ordinary straggling selection")
-    if len(case["composition"]) != 1:
-        raise ValueError("thread pipeline initially supports single-element slabs")
 
 
 def _validate_scoring(case: Mapping[str, Any]) -> None:
     from ..._energy_grid_encoding import decode_energy_grid
 
+    if case.get("line_quadrature", "node") not in ("node", "bin-mean"):
+        raise ValueError("thread pipeline requires an explicit supported line quadrature")
     cxr_source = case.get("cxr_source", "mc")
     if cxr_source == "none":
         if case["hkl_list"]:
@@ -176,17 +179,26 @@ def _validate_scoring(case: Mapping[str, Any]) -> None:
             raise ValueError(f"thread pipeline requires increasing {name}")
 
 
+def _table_range_keV(case: Mapping[str, Any]) -> tuple[float, float]:
+    """Same whole-population range as transport_case_blocks, even on tail shards."""
+    from ..transport.beam_entry import upper_beam_energy_keV
+    from .cutoffs import case_cutoffs
+
+    cuts = case_cutoffs(case)
+    return cuts.prefix_min(cuts.size), upper_beam_energy_keV(
+        case["E0_keV"], case.get("energy_spread_frac")
+    )
+
+
 def _validate_population(case: Mapping[str, Any]) -> None:
-    if case["Ne"] != case["Ne_brem"] or int(case["Ne"]) <= 0:
-        raise ValueError("thread pipeline requires equal positive fixed history counts")
-    cut = float(case.get("E_cut_lines_keV", 5.0))
-    if cut != float(case.get("E_cut_brem_keV", 1.0)):
-        raise ValueError("thread pipeline requires a common electron cutoff")
+    if min(int(case["Ne"]), int(case["Ne_brem"])) <= 0:
+        raise ValueError("thread pipeline requires positive fixed history counts")
+    cut, upper = _table_range_keV(case)
     if not 0 < float(case.get("inelastic_cutoff_eV", 0)) <= 1e3 * cut:
         raise ValueError(
             "thread pipeline requires a positive inelastic cutoff below the electron cutoff"
         )
-    if not 0 < float(case.get("radiative_cutoff_eV", 0)) <= 1e3 * cut < 1e3 * case["E0_keV"]:
+    if not 0 < float(case.get("radiative_cutoff_eV", 0)) <= 1e3 * cut < 1e3 * upper:
         raise ValueError("thread pipeline requires an ordered radiative/electron energy range")
 
 
@@ -194,16 +206,41 @@ def validate_thread_pipeline_case(case: Mapping[str, Any]) -> None:
     """Refuse before submission; use only the explicitly enumerated routes."""
     validate_worker_case(case)
     _validate_fields(case)
+    _validate_pipeline_geometry(case)
     _validate_physics(case)
     _validate_scoring(case)
+    if case["Ne"] != case["Ne_brem"]:
+        raise ValueError("thread pipeline requires equal positive fixed history counts")
+    if float(case.get("E_cut_lines_keV", 5.0)) != float(case.get("E_cut_brem_keV", 1.0)):
+        raise ValueError("thread pipeline requires a common electron cutoff")
     _validate_population(case)
 
 
-# Spectrum-phase controls a transport-only shard thread never reads.
-_SCORING_FIELDS = frozenset(
+# Shards sample counter-addressed transverse/energy draws. Bunch offsets and
+# spectrum controls only take effect on the coordinator after the ordered join.
+_SHARD_FIELDS = frozenset(
     [
+        "transport_realization",
+        "math",
+        "abs_layers",
+        "layer_radiators",
+        "beam_fwhm_mm",
+        "beam_fwhm_y_mm",
+        "transverse_distribution",
+        "energy_spread_frac",
+        "bunch_length_fs",
+        "long_offsets_fs",
+        "longitudinal_distribution",
+        "bunch_front_tilt",
         "coherent_emission",
+        "coherent_flat_omission_limit",
         "temporal_profile",
+        "mosaic_mc_sampling",
+        "mosaic_route_model",
+        "mosaic_grade",
+        "shell_ionization_model",
+        "line_roulette",
+        "absorption_pruning",
         "reflection_selection",
         "line_grid_policy",
         "_diagnostic_line_grid",
@@ -213,43 +250,68 @@ _SCORING_FIELDS = frozenset(
 )
 
 
+class ShardThreadRefusal(ValueError):
+    """A transport capability miss detected before preparing or starting shards."""
+
+
 def validate_shard_thread_case(case: Mapping[str, Any]) -> None:
-    """The pipeline's qualified envelope, for transport-only shard threads (#1961).
-
-    Their sealed table pins come from :func:`_prepare_case_tables`, which serves
-    exactly these cases. The realization mark and core pin are the shard
-    route's own (it binds them per task), and spectrum-phase fields, grids and
-    reflections are scored on the coordinator after the join.
-    """
+    """Check the single-case shard route without widening GPU pipeline admission."""
+    from ..._math_mode import case_math_mode
+    from ..._util.env import env_value
+    from ..realization import _FERRITE_COPY_CORE, case_realization
     from ._thread_transport import refuse_unsupported_routes
+    from .case_tables import case_shell_materials
 
-    ignored = _SCORING_FIELDS | {"transport_realization"}
-    transport = {key: value for key, value in case.items() if key not in ignored}
-    refuse_unsupported_routes(transport)
-    _validate_fields(transport)
-    _validate_physics(transport)
-    _validate_population(transport)
+    if case_math_mode(case) != "reproducible":
+        raise ShardThreadRefusal("thread transport requires reproducible math")
+    if env_value("PYRITE_FERRITE_TRANSPORT_OWNED") == "1":
+        realization = case_realization(case)
+        ferrite = (
+            realization.core == _FERRITE_COPY_CORE
+            if realization is not None
+            else env_value("PYRITE_FERRITE_TRANSPORT") == "1"
+        )
+        if ferrite:
+            raise ShardThreadRefusal("Ferrite owned columns require unreserved transport")
+    try:
+        refuse_unsupported_routes({k: v for k, v in case.items() if k not in _SHARD_FIELDS})
+        _validate_fields(case, extra=_SHARD_FIELDS)
+        _validate_physics(case)
+        _validate_population(case)
+    except ValueError as error:
+        raise ShardThreadRefusal(str(error)) from error
+    for index, material in enumerate(case_shell_materials(case)):
+        if material is None:
+            raise ShardThreadRefusal(
+                f"cannot pin shell tables for layer {index} without a catalog material"
+            )
 
 
 def _prepare_case_tables(case: Mapping[str, Any]) -> None:
-    """Resolve the exact monoenergetic shell/moment requests on the coordinator."""
+    """Resolve the block driver's exact layer, shell and moment requests once."""
+    from ..case import case_layers
     from ..transport.hard_radiative import pack_radiative_layer_tables
     from ..transport.layer_tables import build_layer_tables
     from ..transport.radiative_moment_transport import pack_transport_moments
     from ..transport.shell_transport import cached_shell_inelastic_tables
-    from .case_tables import _case_bremslib_tables, _case_elastic_kwargs, _case_stopping_tables
+    from .case_tables import (
+        _case_bremslib_tables,
+        _case_elastic_kwargs,
+        _case_stopping_tables,
+        case_shell_materials,
+    )
 
-    lo = float(case.get("E_cut_lines_keV", 5.0))
-    hi = float(case["E0_keV"])
+    lo, hi = _table_range_keV(case)
+    layers = case_layers(case)
     stopping = _case_stopping_tables(case)
-    if len(stopping) != 1:
-        raise ValueError("thread pipeline requires one prepared SBETHE stopping table")
+    if len(stopping) != len(layers):
+        raise ValueError("thread transport requires one prepared SBETHE stopping table per layer")
     cached_shell_inelastic_tables(
-        [str(case["crystal"])], float(case["inelastic_cutoff_eV"]), stopping, lo, hi
+        case_shell_materials(case), float(case["inelastic_cutoff_eV"]), stopping, lo, hi
     )
     elastic = _case_elastic_kwargs(case)
     build_layer_tables(
-        [(0.0, float(case["thickness_ang"]), case["composition"])],
+        layers,
         elastic["elastic_model"],
         elastic["elastic_tables"],
         elastic["atomic_electron_deflection"],
@@ -258,7 +320,7 @@ def _prepare_case_tables(case: Mapping[str, Any]) -> None:
     tables = _case_bremslib_tables(case)
     if tables is None:
         raise ValueError("thread pipeline requires BremsLib tables")
-    compositions = [case["composition"]]
+    compositions = [composition for _, _, composition in layers]
     lo_eV, hi_eV = lo * 1e3, hi * 1e3
     packed = pack_radiative_layer_tables(compositions, tables, lo_eV, hi_eV, dielectric=True)
     pack_transport_moments(
