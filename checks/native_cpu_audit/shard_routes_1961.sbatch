@@ -7,6 +7,13 @@
 # Serial vs process vs thread single-case history shards (#1961).
 #   sbatch shard_routes_1961.sbatch DEPLOY RUNTIME [HISTORIES] [REPEATS]
 # One fresh process per arm; arms alternate routes at each worker count.
+# A 64-history warm-up per deployment fills its Numba cache before any arm.
+# MATRIX=routes (default): serial, then process/thread at 2, 4 and all
+#   physical cores, in DEPLOY.
+# MATRIX=changes: process/thread at all physical cores in each deployment of
+#   CHANGE_DEPLOYS (space-separated, oldest first), measuring each commit's
+#   increment; arm names carry the deployment's SHA12.
+# WORKER_GIB (default 1) is every route's per-worker budget and thread envelope.
 # RUN_ROOT (default ~/runs/1961) holds one directory per job.
 set -euo pipefail
 deploy=$1
@@ -32,7 +39,6 @@ rows = [r.split(",") for r in subprocess.check_output(["lscpu", "-p=CPU,CORE"], 
         if not r.startswith("#")]
 print(len({core for cpu, core in rows if int(cpu) in cpus}))')
 export NUMBA_NUM_THREADS=$physical OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
-export NUMBA_CACHE_DIR="$out/numba"
 {
     hostname
     lscpu
@@ -45,19 +51,36 @@ seal() {
 }
 trap seal EXIT
 pixi install --locked -e "$runtime" > "$out/install.log" 2>&1
-probe=(pixi run --as-is -e "$runtime" python checks/native_cpu_audit/shard_routes_1961.py
-    --histories "$histories" --repeats "$repeats")
-arm() {
-    local name="$1-$2-w$3"
+arm() {  # DEPLOY TAG SCENE ROUTE WORKERS [HISTORIES REPEATS]
+    local name="$2$3-$4-w$5"
     local rc=0
-    "${probe[@]}" --scene "$1" --route "$2" --workers "$3" --out "$out/$name.json" \
+    (cd "$1" && NUMBA_CACHE_DIR="$out/numba/$(basename "$1")" \
+        pixi run --as-is -e "$runtime" python checks/native_cpu_audit/shard_routes_1961.py \
+        --scene "$3" --route "$4" --workers "$5" --histories "${6:-$histories}" \
+        --repeats "${7:-$repeats}" --worker-gib "${WORKER_GIB:-1}" --out "$out/$name.json") \
         > "$out/$name.log" 2>&1 || rc=$?
     printf '%s\t%s\n' "$name" "$rc" >> "$out/probe-status.tsv"
 }
+if [[ "${MATRIX:-routes}" == changes ]]; then
+    read -r -a deploys <<< "${CHANGE_DEPLOYS:?MATRIX=changes needs CHANGE_DEPLOYS}"
+    for d in "${deploys[@]}"; do
+        (cd "$d" && pixi install --locked -e "$runtime") >> "$out/install.log" 2>&1
+        arm "$d" "warmup-$(basename "$d")-" hopg-cxr serial 1 64 1
+    done
+    for scene in hopg-transport hopg-cxr; do
+        for d in "${deploys[@]}"; do
+            for route in process thread; do
+                arm "$d" "$(basename "$d")-" "$scene" "$route" "$physical"
+            done
+        done
+    done
+    exit 0
+fi
+arm "$deploy" warmup- hopg-cxr serial 1 64 1
 for scene in hopg-cxr hopg-transport; do
-    arm "$scene" serial 1
+    arm "$deploy" "" "$scene" serial 1
     for workers in 2 4 "$physical"; do
-        arm "$scene" process "$workers"
-        arm "$scene" thread "$workers"
+        arm "$deploy" "" "$scene" process "$workers"
+        arm "$deploy" "" "$scene" thread "$workers"
     done
 done
