@@ -52,6 +52,7 @@ def test_host_resources_validates_and_normalizes_sizes():
     for bad in (
         {"cpu_workers": 0},
         {"threads": 0},
+        {"shard_electrons": 0},
         {"memory_limit": "8 eV"},
         {"memory_limit": 1 * ureg.m},
         {"memory_limit": -1},
@@ -304,3 +305,28 @@ def test_host_memory_error_survives_a_process_boundary():
         1024,
     )
     assert str(copy) == str(error)
+
+
+@pytest.mark.slow
+def test_parallel_scoring_preserves_shard_sum_identity(scene, per_electron):
+    from pyrite.montecarlo.realization import case_reduction
+    from pyrite.montecarlo.runner.streamed_scoring import run_case_streamed
+
+    with _host_limits.native_threads(1):
+        joined = api.simulate(scene, numerics=per_electron)
+        expected = run_case_streamed(joined.case, 4, transport_core="per-electron")
+    events = []
+    summed = api.simulate(
+        scene,
+        numerics=per_electron,
+        resources=HostResources(cpu_workers=2, shard_electrons=4),
+        progress=events.append,
+    )
+    realization = case_reduction(summed.case)
+    assert realization is not None and realization.shard_electrons == 4
+    assert summed.provenance["identity_digest"] != joined.provenance["identity_digest"]
+    np.testing.assert_array_equal(summed.cxr.incoherent.density, expected["spec"])
+    np.testing.assert_array_equal(summed.brem.density, expected["brem_wide"])
+    assert summed.provenance["host_execution"]["shard_electrons"] == 4
+    done = [event.done for event in events if event.phase == "transport"]
+    assert done == [4, 8, 9]

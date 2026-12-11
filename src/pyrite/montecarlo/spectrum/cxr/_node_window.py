@@ -41,6 +41,7 @@ from ...._math_mode import active_math_mode, mode_njit
 from ...._native_cpu import load_native_cpu
 from ...._util.env import env_value
 from ....materials.crystal import HBARC_EV_ANG
+from ..._host_limits import THREAD_LIMIT
 from ._vector_sin import VECTOR_SIN_LIMIT, sinc2_fast
 
 #: Default window parameter: exact within ``|v| <= x_c`` of each flight.
@@ -149,7 +150,7 @@ class NodeTail:
         with np.errstate(divide="ignore"):
             inv = np.where(j == 0, 0.0, 1.0 / x)
         nfft = next_fast_len(3 * L - 2, real=True)
-        return nfft, [rfft(inv**k, nfft, workers=-1) for k in (2, 3, 4)]
+        return nfft, [rfft(inv**k, nfft, workers=THREAD_LIMIT.get() or -1) for k in (2, 3, 4)]
 
     def _convolve(self, dep, nfft, kern_hat):
         from scipy.fft import irfft, rfft
@@ -159,9 +160,9 @@ class NodeTail:
         for k in range(3):
             if not np.any(dep[k]):
                 continue
-            term = rfft(dep[k], nfft, workers=-1) * kern_hat[k]
+            term = rfft(dep[k], nfft, workers=THREAD_LIMIT.get() or -1) * kern_hat[k]
             acc = term if acc is None else acc + term
-        full = irfft(acc, nfft, workers=-1)
+        full = irfft(acc, nfft, workers=THREAD_LIMIT.get() or -1)
         start = self.pad + L - 1
         return full[start : start + self.n]
 

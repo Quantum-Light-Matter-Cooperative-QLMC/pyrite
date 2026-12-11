@@ -323,3 +323,42 @@ def test_cone_split_tally_absorbs_shard_snapshots():
     for tally in shards:
         merged.absorb(tally.snapshot())
     assert merged.record() == whole.record()
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("policy", ["fixed", "measured"])
+def test_local_worker_shard_sum_matches_streaming(policy):
+    from pyrite.montecarlo._host_limits import native_threads
+    from pyrite.montecarlo.runner.host_shard_scoring import run_local_shard_scored
+
+    case = _case()
+    if policy == "measured":
+        case = {**case, "line_grid_policy": _measured_policy(case)}
+    else:
+        case = {**case, "line_quadrature": "bin-mean"}
+    marked = bind_realization(case, TransportRealization(reduction="shard-sum", shard_electrons=4))
+    got, layout = run_local_shard_scored(marked, workers=2, worker_bytes=768 * 2**20)
+    with native_threads(1):
+        _assert_bitwise(got, run_case_shard_scored(marked))
+        _assert_bitwise(got, run_case_streamed(case, 4, transport_core="per-electron"))
+    assert layout == {"cpu_workers": 2, "shards": 4, "shard_electrons": 4}
+    if policy == "fixed":
+        joined = run_case_from_shards(case, _shards(case, 13))
+        peak = np.abs(joined["spec"]).max()
+        np.testing.assert_allclose(got["spec"], joined["spec"], rtol=0, atol=1e-5 * peak)
+
+
+def test_local_shard_score_refuses_population_coherence(monkeypatch):
+    from pyrite.montecarlo.runner import host_shard_scoring
+
+    case = bind_realization(
+        {**_case(), "coherent_emission": True},
+        TransportRealization(reduction="shard-sum", shard_electrons=4),
+    )
+
+    def never(*args, **kwargs):
+        pytest.fail("population-dependent scoring must be refused before the pool starts")
+
+    monkeypatch.setattr(host_shard_scoring, "ProcessPoolExecutor", never)
+    with pytest.raises(ValueError, match="coherent_emission needs every segment"):
+        host_shard_scoring.run_local_shard_scored(case, workers=2, worker_bytes=768 * 2**20)

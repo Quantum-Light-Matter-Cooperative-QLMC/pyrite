@@ -121,8 +121,14 @@ whole population in one process, which is almost all of its wall time: in
 every case measured for #1387, transport was under 3 % of it. Once the
 population-wide choices are frozen, the line, characteristic and continuum
 estimators add over electrons, so each shard scores its own rows.
-`runner/shard_scoring.py` owns the three steps; the executor runs each as a
-Dask task.
+`runner/shard_scoring.py` owns the three steps. The Dask executor runs each as
+a task. Local `simulate(..., resources=HostResources(shard_electrons=...))`
+uses the same plan, partial and merge with CPU processes. Workers transport
+and score in one task when the grid and reflections are fixed. Automatic
+plans read temporary shard files in electron order and keep them through any
+bandwidth extension. Local scoring queues at most two ranges per worker,
+reduces partials in range order, and releases consumed partials. Each process
+uses one native thread.
 
 For opt-in FP64 CUDA/ROCm execution, see
 [mixed CUDA and ROCm history shards](../../reference/cluster-execution.md#mixed-cuda-and-rocm-history-shards).

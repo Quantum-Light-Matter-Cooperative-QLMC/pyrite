@@ -1,7 +1,8 @@
 """Host CPU and memory settings for one in-process :func:`pyrite.simulate` call (#1956).
 
 :class:`HostResources` is a local scheduling setting, separate from
-:class:`pyrite.Numerics`: it never enters case identity or checkpoint keys.
+:class:`pyrite.Numerics`. Opting into shard-summed scoring also binds a
+numerical realization that records the shard size in case identity.
 Remote and cluster scheduling stay with :class:`pyrite.execution.Executor`.
 """
 
@@ -66,7 +67,8 @@ class HostResources:
         Native threads for this process's parallel kernels (Numba ``prange``
         spectral scoring, BLAS/OpenMP pools, BremsLib). ``None`` keeps the
         process setting (Numba's default is every CPU). Transport workers
-        always run one thread each.
+        always run one thread each. Shard-summed scoring uses one thread
+        per process, including the coordinator.
     memory_limit
         Total host memory this run may admit, in bytes, a ``"16GiB"`` string
         or a Pint quantity. While workers run, this process is held to
@@ -79,6 +81,12 @@ class HostResources:
         Host memory admitted per transport worker. ``None``: the runner's
         transport-worker budget (``PYRITE_MC_PIPELINE_WORKER_MEM_MB``, default
         1536 MiB).
+    shard_electrons
+        Enable CPU shard-summed scoring using this fixed positive history
+        count per shard. Workers score as well as transport. ``None`` uses
+        joined scoring. Shard-summed scoring requires the explicit per-electron
+        core and an eligible fixed-count, scalar, incoherent case. The shard
+        size enters case identity, and each process uses one native thread.
 
     Notes
     -----
@@ -86,7 +94,7 @@ class HostResources:
     allocations and when sizing workers; they make a run fail early, before
     transport, instead of swapping. They are not operating-system limits: for
     a hard cap run under a cgroup (``systemd-run --scope -p MemoryMax=...``),
-    which PyRITE also reads. None of these settings enters case identity; the
+    which PyRITE also reads. The
     resolved values are recorded in ``Result.provenance["host_execution"]``.
     """
 
@@ -94,6 +102,7 @@ class HostResources:
     threads: int | None = None
     memory_limit: Any = None
     worker_memory: Any = None
+    shard_electrons: int | None = None
 
     def __post_init__(self) -> None:
         object.__setattr__(self, "cpu_workers", _count(self.cpu_workers, "cpu_workers"))
@@ -101,5 +110,9 @@ class HostResources:
             object.__setattr__(self, "threads", _count(self.threads, "threads", " or None"))
         object.__setattr__(self, "memory_limit", _byte_count(self.memory_limit, "memory_limit"))
         object.__setattr__(self, "worker_memory", _byte_count(self.worker_memory, "worker_memory"))
-        if self.worker_memory is not None and self.cpu_workers == 1:
-            raise ValueError("worker_memory requires cpu_workers > 1")
+        if self.shard_electrons is not None:
+            object.__setattr__(
+                self, "shard_electrons", _count(self.shard_electrons, "shard_electrons")
+            )
+        elif self.worker_memory is not None and self.cpu_workers == 1:
+            raise ValueError("worker_memory requires cpu_workers > 1 or shard_electrons")

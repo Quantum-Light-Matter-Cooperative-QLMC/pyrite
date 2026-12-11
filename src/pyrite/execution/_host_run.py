@@ -9,7 +9,7 @@ from typing import Any
 from .host import HostResources
 
 _OPT_IN = (
-    "HostResources(cpu_workers > 1) splits histories across processes, which needs the "
+    "HostResources(cpu_workers > 1 or shard_electrons set) splits histories, which needs the "
     "per-electron transport core: pass Numerics(execution=KernelTuning("
     "transport_core='per-electron')). It is a different Monte Carlo realization than the "
     "automatic CPU (lockstep) core, so it is never selected implicitly"
@@ -32,12 +32,12 @@ def check_host_resources(
     if executor is not None:
         raise ValueError("resources= applies to in-process runs; an executor sizes its own workers")
     _check_memory_limit(resources.memory_limit)
-    if resources.cpu_workers == 1:
+    if resources.cpu_workers == 1 and resources.shard_electrons is None:
         return
     if planar:
-        raise ValueError("HostResources(cpu_workers > 1) supports scalar Detector runs only")
+        raise ValueError("host history shards support scalar Detector runs only")
     if streaming:
-        raise ValueError("HostResources(cpu_workers > 1) cannot combine with streamed scoring")
+        raise ValueError("host history shards cannot combine with streamed scoring")
     if transport_core != "per-electron":
         raise ValueError(f"{_OPT_IN}; got transport_core={transport_core!r}")
 
@@ -64,8 +64,20 @@ def host_scope(resources: HostResources | None) -> Generator[None]:
         return
     from ..montecarlo._host_limits import native_threads, process_limit
 
-    with native_threads(resources.threads), process_limit(resources.memory_limit):
+    threads = 1 if resources.shard_electrons is not None else resources.threads
+    with native_threads(threads), process_limit(resources.memory_limit):
         yield
+
+
+def bind_host_realization(resources: HostResources, case: Any) -> Any:
+    """Bind the numerical layout before simulation or result identity."""
+    if resources.shard_electrons is None:
+        return case
+    from ..montecarlo.realization import TransportRealization, bind_realization
+
+    return bind_realization(
+        case, TransportRealization(reduction="shard-sum", shard_electrons=resources.shard_electrons)
+    )
 
 
 def run_parallel_case(resources: HostResources, case: Any) -> dict[str, Any]:
@@ -79,7 +91,14 @@ def run_parallel_case(resources: HostResources, case: Any) -> dict[str, Any]:
 
     worker_bytes = worker_budget_bytes(resources.worker_memory)
     workers = admitted_workers(resources.cpu_workers, worker_bytes, resources.memory_limit)
-    if workers < 2:
+    if resources.shard_electrons is not None:
+        from ..montecarlo.runner.host_shard_scoring import run_local_shard_scored
+
+        output, layout = run_local_shard_scored(
+            case, workers=workers, worker_bytes=worker_bytes, memory_limit=resources.memory_limit
+        )
+        layout["worker_threads"] = 1
+    elif workers < 2:
         output = run_case(case, transport_core="per-electron")
         layout = {"cpu_workers": 1, "shards": 1}
     else:
@@ -96,11 +115,11 @@ def run_parallel_case(resources: HostResources, case: Any) -> dict[str, Any]:
 def host_record(
     resources: HostResources, layout: dict[str, Any] | None = None, worker_bytes: int | None = None
 ) -> dict[str, Any]:
-    """Requested and resolved host settings; provenance only, never identity."""
+    """Requested and resolved host settings for result provenance."""
     return {
         "requested_cpu_workers": resources.cpu_workers,
         **(layout or {"cpu_workers": 1, "shards": 1}),
-        "threads": resources.threads,
+        "threads": 1 if resources.shard_electrons is not None else resources.threads,
         "memory_limit_bytes": resources.memory_limit,
         "worker_memory_bytes": worker_bytes,
     }

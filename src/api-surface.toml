@@ -254,8 +254,8 @@ PixelMetadata = { target = "pyrite.results.model:PixelMetadata", status = "advan
 [package_exports."pyrite.execution"]
 # #1988: optional native CPU threads per case in a managed SLURM worker.
 DaskConfig = { target = "pyrite.execution.dask:DaskConfig", status = "experimental" }
-# #1956: in-process CPU workers, thread cap and host-memory admission for simulate(resources=);
-# never enters case identity. cpu_workers > 1 needs the per-electron core (explicit opt-in).
+# #1956/#1960: in-process CPU workers, thread cap and host-memory admission for simulate(resources=).
+# Opt-in shard-sum scoring records shard_electrons in the existing realization marker.
 HostResources = { target = "pyrite.execution.host:HostResources", status = "experimental" }
 warm_cache = { target = "pyrite.execution.cache:warm_cache", status = "advanced-stable" }
 # gpu_transport_executor= (#1667) is an experimental keyword; default "auto" (#1705)

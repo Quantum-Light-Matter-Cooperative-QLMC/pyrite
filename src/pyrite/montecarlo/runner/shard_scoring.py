@@ -211,7 +211,7 @@ def score_history_shard(
 
 
 def merge_shard_spectra(
-    case: Mapping[str, Any], plan: ShardScoringPlan, partials: Sequence[Mapping[str, Any]]
+    case: Mapping[str, Any], plan: ShardScoringPlan, partials: Iterable[Mapping[str, Any]]
 ) -> dict[str, Any]:
     """The case's spectrum-phase output from its shard payloads, in electron order.
 
@@ -223,21 +223,24 @@ def merge_shard_spectra(
     """
     from ..spectrum.cxr._coverage import collect_line_data_coverage, publish_line_data_coverage
 
-    if not partials:
-        raise ValueError("no shard spectra to merge")
-    stale = [i for i, partial in enumerate(partials) if partial["plan"] != plan.digest]
-    if stale:
-        raise ValueError(f"shard spectra {stale} were scored against another plan")
     scorer = _scorer(case, plan)
     counts: dict[str, int] = {}
-    for partial in partials:
+    entries = []
+    count = 0
+    for index, partial in enumerate(partials):
+        if partial["plan"] != plan.digest:
+            raise ValueError(f"shard spectra {[index]} were scored against another plan")
         scorer.absorb(partial)
         for key, value in partial["counts"].items():
             counts[key] = counts.get(key, 0) + int(value)
+        entries.extend(partial["coverage"])
+        count += 1
+        del partial
+    if not count:
+        raise ValueError("no shard spectra to merge")
     with collect_line_data_coverage() as coverage:
-        for partial in partials:
-            for entry in partial["coverage"]:
-                publish_line_data_coverage(entry)
+        for entry in entries:
+            publish_line_data_coverage(entry)
     out = scorer.result(
         Ne=counts["Ne"],
         n_backscattered=counts.get("n_backscattered", 0),
@@ -247,7 +250,7 @@ def merge_shard_spectra(
     )
     out[SHARD_SCORING_KEY] = {
         "plan_digest": plan.digest,
-        "shards": len(partials),
+        "shards": count,
         "grid_pass": plan.grid_pass,
     }
     return out

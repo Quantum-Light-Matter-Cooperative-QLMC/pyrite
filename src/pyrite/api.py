@@ -30,7 +30,13 @@ from .campaign.profiles import (
 )
 from .campaign.resolution import UNSET, ResolvedSimulation, _Unset, resolve_simulation
 from .detectors import Detector
-from .execution._host_run import check_host_resources, host_record, host_scope, run_parallel_case
+from .execution._host_run import (
+    bind_host_realization,
+    check_host_resources,
+    host_record,
+    host_scope,
+    run_parallel_case,
+)
 from .instrument import (
     Acquisition,
     Filter,
@@ -351,9 +357,10 @@ def simulate(
     resources
         Optional experimental :class:`~pyrite.execution.HostResources`: CPU
         transport workers, native thread cap and host-memory limits of this
-        in-process run. ``cpu_workers > 1`` requires the per-electron
-        transport core. Never enters case identity; the resolved settings are
-        recorded in ``provenance["host_execution"]``. Not with ``executor``.
+        in-process run. Parallel transport and shard-summed scoring both
+        require the per-electron transport core. The shard-sum realization
+        records its shard size in case identity. Host settings are recorded
+        in ``provenance["host_execution"]``. Use with in-process execution.
 
     Returns
     -------
@@ -411,7 +418,10 @@ def _simulate_resolved(request: ResolvedSimulation, progress, resources) -> Resu
             return _simulate_planar(
                 request, case, xsgen_tables, host_execution=host_record(resources)
             )
-    if resources is not None and resources.cpu_workers > 1:
+    if resources is not None and (
+        resources.cpu_workers > 1 or resources.shard_electrons is not None
+    ):
+        case = bind_host_realization(resources, case)
         with transport_tuning(resolved_numerics, streaming=True), run_progress(progress):
             output = run_parallel_case(resources, case)
     elif request.executor is None:

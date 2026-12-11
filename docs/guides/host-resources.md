@@ -51,11 +51,39 @@ Choose `cpu_workers` at most one less than your physical cores; this process
 needs a core to collect shards. More workers than cores, or fewer histories
 than a few hundred per worker, slows the run down.
 
+## Score shards in parallel
+
+For a fixed-count, incoherent scalar spectrum, set `shard_electrons` to a
+positive number of electron histories per shard.
+
+```python
+resources = HostResources(cpu_workers=4, shard_electrons=8192)
+```
+
+Use the same explicit per-electron core as above. With an explicit line grid
+and fixed reflections, each worker transports and scores a range in one task.
+The progress callback counts a fused range when scoring finishes. With an
+automatic grid or reflection selection, workers first save rows in
+the system temporary directory. The parent freezes the grid and selections
+before scoring starts, reusing the rows if the bandwidth expands.
+
+Each scoring worker and the parent use one native thread in this mode. Size
+`worker_memory` for a complete shard and its spectrum workspace. To reduce a
+shard's memory footprint, choose a smaller `shard_electrons` explicitly.
+Temporary disk usage for an automatic plan scales with the transported rows.
+
+The result records the existing `shard-sum` realization and shard size in its
+case identity. The worker count is a scheduling choice. For bitwise comparison,
+use streamed scoring with the same block size and one native thread. See the
+[shard-sum numerical contract](../repo-design/compute/history-shards.md#shard-summed-scoring)
+for the tolerance against joined spectra, including Fourier bin means. Coherent
+spectra use joined scoring with `shard_electrons` omitted.
+
 ## Cap scoring threads
 
 `HostResources(threads=4)` caps Numba's parallel kernels, BLAS/OpenMP pools
 and the BremsLib accumulator for the duration of the call, then restores the
-previous settings. Numba's own default is every CPU. Transport workers always
+previous settings. Numba's own default is every CPU. Joined transport workers
 run one thread each. `threads` works with `cpu_workers=1`, so you can use it
 on any run, including the lockstep core.
 
@@ -71,15 +99,15 @@ Sizes are integer bytes, strings such as `"16GiB"`, or Pint quantities.
 
 - `memory_limit` is the total host memory the run may admit. While workers
   run, this process is held to `memory_limit - cpu_workers * worker_memory`;
-  afterwards, during scoring, it gets all of it.
-- `worker_memory` is the budget per transport worker (default 1536 MiB,
+  after a joined run finishes transport, it gets all of it for scoring.
+- `worker_memory` is the budget per worker (default 1536 MiB,
   `PYRITE_MC_PIPELINE_WORKER_MEM_MB`).
 - If the limit, or the machine's available memory, cannot hold the requested
   workers, the count is reduced and a `RuntimeWarning` says why.
 - A `memory_limit` at or below what this process already uses raises
   `ValueError` before any transport.
 
-### How shards fit `worker_memory`
+### How joined transport shards fit `worker_memory`
 
 Shard size follows `worker_memory`, not only the history count. The first
 shard is a small probe (64 electrons, or one default shard if smaller), run
@@ -104,7 +132,7 @@ fewer workers do not help. The estimate assumes the probe is typical: a much
 denser later stretch of the population can still exceed the budget, and then
 the worker raises `HostMemoryResourceError` with nothing truncated.
 
-This process still joins every shard's rows before scoring, so its memory
+With joined scoring, this process holds every shard's rows, so its memory
 grows with the total history count. `worker_memory` bounds the workers only;
 size `memory_limit` for the join.
 
@@ -133,7 +161,6 @@ transport:
 - any `resources=` together with `executor=`: an executor sizes its own
   workers.
 
-`HostResources` never enters case identity or checkpoint keys. The requested
-and resolved settings are recorded in `Result.provenance["host_execution"]`.
+The requested and resolved host settings are recorded in `Result.provenance["host_execution"]`.
 For several cases at once, use `run_sweep` (its pool sizes itself); for a
 cluster, use the [Dask or SLURM executors](running-on-a-cluster.md).

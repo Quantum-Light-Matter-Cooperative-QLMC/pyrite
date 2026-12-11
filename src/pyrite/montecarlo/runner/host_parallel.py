@@ -76,21 +76,21 @@ def admitted_workers(requested: int, worker_bytes: int, memory_limit: int | None
     return workers
 
 
-def _shard_worker_init(limit_bytes: int) -> None:
-    """One native thread and a process-RSS ceiling for a transport worker."""
+def _shard_worker_init(limit_bytes: int, threads: int) -> None:
+    """Set the worker's native thread and process-RSS ceilings."""
     for name in _NATIVE_THREAD_ENV:
-        os.environ[name] = "1"
+        os.environ[name] = str(threads)
     os.environ["PYRITE_MC_HOST_LIMIT_BYTES"] = str(int(limit_bytes))
     numba = sys.modules.get("numba")
     if numba is None:
-        os.environ["NUMBA_NUM_THREADS"] = "1"
+        os.environ["NUMBA_NUM_THREADS"] = str(threads)
     else:
-        numba.set_num_threads(1)
+        numba.set_num_threads(min(threads, numba.config.NUMBA_NUM_THREADS))
     # The BLAS/OpenMP pools of the already-imported stack read the variables at
     # load, so cap them in place as well.
     from threadpoolctl import threadpool_limits
 
-    threadpool_limits(limits=1)
+    threadpool_limits(limits=threads)
 
 
 def _transport_shard(case, start: int, stop: int, core: str) -> tuple[dict[str, Any], int]:
@@ -188,7 +188,7 @@ def _shard_pool(workers: int, worker_bytes: int) -> ProcessPoolExecutor:
         max_workers=workers,
         mp_context=CpuBackendSpawnContext(),
         initializer=_shard_worker_init,
-        initargs=(worker_bytes,),
+        initargs=(worker_bytes, 1),
     )
 
 

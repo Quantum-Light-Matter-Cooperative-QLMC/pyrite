@@ -41,9 +41,10 @@ for case in report["cases"]:
 
 ## Experimental in-process host resources
 
-`HostResources` sets CPU transport workers, a native thread cap and host-memory
-admission limits for one `pyrite.simulate(..., resources=...)` call. It never
-enters case identity. See [Use more CPU cores or cap memory for one run](../../guides/host-resources.md).
+`HostResources` sets CPU workers, a native thread cap and host-memory
+admission limits for one `pyrite.simulate(..., resources=...)` call.
+`shard_electrons` opts into local shard-summed scoring and records the fixed
+shard size in case identity. See [Use more CPU cores or cap memory for one run](../../guides/host-resources.md).
 
 ```{eval-rst}
 .. autosummary::
