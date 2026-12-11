@@ -2,7 +2,7 @@
 #SBATCH --job-name=pyrite-1961
 #SBATCH --partition=cpu-dedicated
 #SBATCH --cpus-per-task=16
-#SBATCH --mem=24G
+#SBATCH --mem=20000M
 #SBATCH --time=03:00:00
 # Serial vs process vs thread single-case history shards (#1961).
 #   sbatch shard_routes_1961.sbatch DEPLOY RUNTIME [HISTORIES] [REPEATS]
@@ -25,7 +25,12 @@ export PYRITE_DATA_DIR="$deploy" PYRITE_HOME="$deploy" PYRITE_CACHE_DIR="$out/ca
 export PYRITE_CATALOG="$deploy/src/pyrite/data/catalog" PYRITE_USER_CATALOG="$deploy/user-catalog"
 export PYRITE_MATH=reproducible PYRITE_MC_BACKEND=cpu
 # Join scoring uses the physical cores; transport workers pin themselves to one lane.
-physical=$(lscpu -p=CORE | grep -v '^#' | sort -u | wc -l)
+# Physical cores inside this job's CPU affinity (Queen: 16 logical = 8 cores).
+physical=$(python3 -c 'import os, subprocess
+cpus = os.sched_getaffinity(0)
+rows = [r.split(",") for r in subprocess.check_output(["lscpu", "-p=CPU,CORE"], text=True).splitlines()
+        if not r.startswith("#")]
+print(len({core for cpu, core in rows if int(cpu) in cpus}))')
 export NUMBA_NUM_THREADS=$physical OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1
 export NUMBA_CACHE_DIR="$out/numba"
 {
