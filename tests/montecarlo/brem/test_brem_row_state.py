@@ -60,6 +60,8 @@ def test_fused_row_state_is_bitwise(monkeypatch, table):
     weight = np.float32(0.731)
     fused = _brem_row_state.bremslib_row_state(staged, energy, cosine, length, weight)
     assert fused is not None
+    empty = _brem_row_state.bremslib_row_state(staged, energy[:0], cosine[:0], length[:0], weight)
+    assert empty is not None and all(part.size == 0 for part in empty)
     _array_route(monkeypatch)
     expected = brem_jit_kernel._bremslib_row_arrays(staged, energy, cosine, length, weight)
     assert len(fused) == len(expected) == 7
@@ -67,8 +69,6 @@ def test_fused_row_state_is_bitwise(monkeypatch, table):
         assert got.dtype == want.dtype == np.float32
         assert got.flags.c_contiguous
         np.testing.assert_array_equal(xp.asnumpy(got), xp.asnumpy(want))
-    empty = _brem_row_state.bremslib_row_state(staged, energy[:0], cosine[:0], length[:0], weight)
-    assert all(part.size == 0 for part in empty)
 
 
 @pytest.mark.skipif(not _GPU_FP32, reason="fused row state is FP32 CuPy (CUDA/ROCm) only")
