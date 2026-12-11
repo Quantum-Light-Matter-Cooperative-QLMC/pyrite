@@ -206,8 +206,9 @@ def run_case_parallel(
     process starts. Returns ``(output, record)``; ``record`` names the worker
     and shard layout for provenance: worker and shard counts, the probe size
     and the smallest fitted ``shard_electrons``. Raises ``ValueError`` naming
-    ``worker_memory`` when the probe shard does not fit one worker, before any
-    other shard is submitted.
+    ``worker_memory`` when the probe shard does not fit one worker (before any
+    other shard is submitted), or when a finished shard's measured baseline and
+    row rate leave no room for one electron.
     """
     from . import _TRANSPORT_PROGRESS
 
@@ -222,8 +223,9 @@ def run_case_parallel(
         pool = _shard_pool(workers, worker_bytes)
         try:
             # The probe runs alone; the fan-out waits for its measured rates.
-            probe = sizer.cut()
-            pending = {pool.submit(_transport_shard, case, *probe, core): 0}
+            pending = {}
+            if total > 0:
+                pending[pool.submit(_transport_shard, case, *sizer.cut(), core)] = 0
             done = 0
             while pending:
                 finished, _ = wait(pending, return_when=FIRST_COMPLETED)
@@ -257,6 +259,6 @@ def run_case_parallel(
         "cpu_workers": workers,
         "shards": len(sizer.ranges),
         "shard_electrons": sizer.fitted,
-        "probe_electrons": probe[1] - probe[0],
+        "probe_electrons": sizer.ranges[0][1] - sizer.ranges[0][0] if sizer.ranges else 0,
     }
     return output, record

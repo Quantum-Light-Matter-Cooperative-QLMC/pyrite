@@ -86,7 +86,8 @@ shard is a small probe (64 electrons, or one default shard if smaller), run
 alone on one worker. It measures how much memory the worker holds before any
 shard rows, and how many bytes of rows each electron retains. Every later
 shard is cut so that about three times its rows, plus that baseline, fit
-`worker_memory`, keeping a tenth of the free budget in reserve. The factor of
+`worker_memory`, keeping a tenth of the free budget in reserve (at most
+2 GiB). The factor of
 three covers growing row buffers and the copy made when a shard returns. Each
 finished shard updates the estimate, and later shards only get smaller. With
 no rows to retain, shards keep the default size of about four per worker.
@@ -95,9 +96,10 @@ Shards stay contiguous, so smaller shards join to the same result bit for bit.
 `Result.provenance["host_execution"]` records the resolved `shard_electrons`
 (the smallest fitted size), `probe_electrons` and the shard count.
 
-If the probe cannot run within `worker_memory`, or a worker's baseline leaves
-no room for even one electron's rows, the run raises `ValueError` naming
-`worker_memory` before any other shard starts. Raise `worker_memory`; more or
+If the probe cannot run within `worker_memory`, the run raises `ValueError`
+naming `worker_memory` before any other shard starts. The same error is raised
+later if a finished shard's measured baseline leaves no room for even one
+electron's rows. Raise `worker_memory`; more or
 fewer workers do not help. The estimate assumes the probe is typical: a much
 denser later stretch of the population can still exceed the budget, and then
 the worker raises `HostMemoryResourceError` with nothing truncated.
