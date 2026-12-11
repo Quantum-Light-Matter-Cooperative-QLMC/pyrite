@@ -33,6 +33,7 @@ from numba import get_num_threads, njit, prange
 
 from ...._native_cpu import load_native_cpu
 from ...._util.env import env_value
+from ...progress_spans import share, weighted_ticks
 from ._bin_broad import broad_bin_mean_reduce, broad_width_for_axis
 from ._bin_fourier import (
     FOURIER_MAX_LINE_MODES,
@@ -279,8 +280,13 @@ def _positive_modes(E, a, w, c0, period, eps):
         & (modes >= _NUFFT_MIN_MODES)
         & (sources * modes >= _NUFFT_MIN_WORK)
     )
+    direct = rectangles[~large]
+    jobs = rectangles[large]
     chunks = _DIRECT_CHUNKS_PER_THREAD * get_num_threads()
-    _direct_rectangles(phase, constant, linear, rectangles[~large], dt, positive, chunks)
+    # Progress (#1955): direct rectangles in ordered chunks, then NUFFT jobs.
+    with share(0.0, 0.5 if len(jobs) else 1.0):
+        for part in _direct_chunks(direct):
+            _direct_rectangles(phase, constant, linear, part, dt, positive, chunks)
 
     def transform(rect):
         j0, j1, lo, hi = rect
@@ -290,11 +296,49 @@ def _positive_modes(E, a, w, c0, period, eps):
     # The spreader releases the GIL and scipy.fft threads, so rectangles
     # transform concurrently (#1390); they are added in rectangle order, so the
     # sum does not depend on the worker count.
-    jobs = rectangles[large]
-    with ThreadPoolExecutor(max_workers=_transform_workers(len(jobs))) as pool:
-        for (j0, j1, _, _), moments in zip(jobs, pool.map(transform, jobs), strict=True):
-            positive[j0:j1] += moments[0] - dt * np.arange(j0, j1) * moments[1]
+    with share(0.5 if len(direct) else 0.0, 1.0):
+        tick = weighted_ticks(_rectangle_work(jobs), "transforms")
+        with ThreadPoolExecutor(max_workers=_transform_workers(len(jobs))) as pool:
+            for done, ((j0, j1, _, _), moments) in enumerate(
+                zip(jobs, pool.map(transform, jobs), strict=True), start=1
+            ):
+                positive[j0:j1] += moments[0] - dt * np.arange(j0, j1) * moments[1]
+                if tick is not None:
+                    tick(done)
     return positive
+
+
+#: Ordered chunks of direct rectangles when progress is reported (#1955).
+_DIRECT_PROGRESS_CHUNKS = 32
+
+
+def _rectangle_work(rectangles):
+    """Lines times modes of each ``(j0, j1, lo, hi)`` rectangle, a cost proxy."""
+    return (rectangles[:, 1] - rectangles[:, 0]) * (rectangles[:, 3] - rectangles[:, 2])
+
+
+def _direct_chunks(rectangles):
+    """``rectangles`` whole, or in ordered equal-work chunks while reporting progress.
+
+    :func:`_direct_rectangles` adds rectangles to ``out`` in their order and
+    fills each (rectangle, mode) scratch slot independently, so consecutive
+    chunks give the bit-identical sum.
+    """
+    tick = (
+        weighted_ticks(_rectangle_work(rectangles), "line rectangles") if len(rectangles) else None
+    )
+    if tick is None:
+        yield rectangles
+        return
+    work = np.cumsum(_rectangle_work(rectangles), dtype=np.float64)
+    targets = work[-1] * np.arange(1, _DIRECT_PROGRESS_CHUNKS) / _DIRECT_PROGRESS_CHUNKS
+    cuts = np.unique(np.searchsorted(work, targets, side="right"))
+    start = 0
+    for stop in (*cuts.tolist(), len(rectangles)):
+        if stop > start:
+            yield rectangles[start:stop]
+            tick(stop)
+            start = stop
 
 
 def _transform_workers(n_jobs):
@@ -412,17 +456,18 @@ def host_fourier_bin_mean_reduce(
             # its extrema (and hence its period) cannot change. Bound the
             # retry to one pass; remaining over-cap lines keep near/far.
             if _retry_over_cap and not over.all():
-                out += host_fourier_bin_mean_reduce(
-                    E[over],
-                    a[over],
-                    w[over],
-                    axis,
-                    residual_tol=residual_tol,
-                    broad_width_eV=None,
-                    eps=eps,
-                    max_line_modes=max_line_modes,
-                    _retry_over_cap=False,
-                )
+                with share(0.0, 0.0):  # a small subset; the main pass reports
+                    out += host_fourier_bin_mean_reduce(
+                        E[over],
+                        a[over],
+                        w[over],
+                        axis,
+                        residual_tol=residual_tol,
+                        broad_width_eV=None,
+                        eps=eps,
+                        max_line_modes=max_line_modes,
+                        _retry_over_cap=False,
+                    )
             else:
                 out += host_near_far_bin_mean_reduce(E[over], a[over], w[over], axis)
             E, a, w = E[~over], a[~over], w[~over]

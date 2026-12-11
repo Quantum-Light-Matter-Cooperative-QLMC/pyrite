@@ -175,6 +175,7 @@ class _Session:
             self.send(
                 event="progress", label=label, run=run, runs=runs, phase=event.phase,
                 stage=event.stage, done=event.done, total=event.total,
+                stage_fraction=event.stage_fraction, detail=event.detail,
             )  # fmt: skip
 
         return progress

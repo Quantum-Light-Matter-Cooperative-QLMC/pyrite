@@ -331,8 +331,9 @@ def simulate(
     progress
         Optional experimental callback receiving
         :class:`~pyrite.phases.SimulationProgress` after each transport batch
-        and spectrum stage of an in-process run; executor workers send none.
-        It never changes results.
+        and spectrum stage of an in-process run, plus rate-limited in-stage
+        updates (``stage_fraction``, ``detail``) during spectral scoring;
+        executor workers send none. It never changes results.
 
     Returns
     -------

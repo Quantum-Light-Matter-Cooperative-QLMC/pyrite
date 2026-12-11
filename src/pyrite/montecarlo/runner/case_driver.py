@@ -36,6 +36,7 @@ from ..case import (
     admit_axial_channeling,
     refuse_axial_directions,
 )
+from ..progress_spans import tracked
 from ..realization import with_realization
 from ..spectrum import _segments_in_layer, _segments_on_device, mc_cxr_spectrum
 from ..spectrum.coherent_population import physical_bunch_electrons
@@ -581,8 +582,8 @@ def _cxr_for_segments(
                 if n_blocks == 1:
                     return once(segs)
                 spec = None
-                for block in iter_electron_blocks(segs, n_blocks):
-                    part = once(block)
+                score = tracked(once, n_blocks, "electron blocks")
+                for part in map(score, iter_electron_blocks(segs, n_blocks)):
                     spec = part if spec is None else spec + part
                 return spec
         except Exception as error:
@@ -610,8 +611,7 @@ def _whole_case_lines(segs, E_grid, case, n_hat, abs_layers, groove, Ne, extras)
 
     if capture is not None or temporal is not None:
         raise ValueError("two-beam scoring does not support coefficient capture or temporal output")
-    if coherent is None:
-        coherent = bool(case.get("coherent_emission", False))
+    coherent = bool(case.get("coherent_emission", False) if coherent is None else coherent)
     return (case_dtr_spectrum(case, segs, E_grid, n_hat, coherent=coherent, count=Ne),)
 
 
@@ -624,8 +624,9 @@ def _score_line_parts(parts, E_grid, n_hat, abs_layers, groove, **options):
     Validation: cr-planar-zone-row-ownership, cr-axial-zone-row-native-lines
     """
     spec = None
+    score = tracked(_cxr_for_segments, len(parts), "row sets")
     for part_case, part_segs in parts:
-        part = _cxr_for_segments(part_segs, E_grid, part_case, n_hat, abs_layers, groove, **options)
+        part = score(part_segs, E_grid, part_case, n_hat, abs_layers, groove, **options)
         spec = part if spec is None else spec + part
     return spec
 
@@ -678,10 +679,7 @@ def _cxr_for_segments_once(
         if radiators is not None:
             raise ValueError("history fiber rolls require a single slab")
         mosaic_kw["_fiber_history_rolls"] = case["_fiber_history_rolls"]
-    if coherent is None:
-        coherent = bool(case.get("coherent_emission", False))
-    else:
-        coherent = bool(coherent)
+    coherent = bool(case.get("coherent_emission", False) if coherent is None else coherent)
     spec_chunk = _resolve_spec_chunk(case, E_grid.size, coherent=coherent)
     # Divergence-only case key (#116); mc_cxr_spectrum refuses it on coherent calls.
     line_quadrature = case.get("line_quadrature", "node")
@@ -726,13 +724,14 @@ def _cxr_for_segments_once(
         raise ValueError("coefficient_capture supports single-radiator cases only")
     assert case.get("groove_spacing_ang") is None
     spec = np.zeros(E_grid.shape, dtype=float)
+    layer_lines = tracked(mc_cxr_spectrum, sum(r is not None for r in radiators), "layers")
     for L, rad in enumerate(radiators):
         if rad is None:
             continue
         sL = _segments_in_layer(segs, L)
         if sL["L_ang"].size == 0:
             continue
-        spec = spec + mc_cxr_spectrum(
+        spec = spec + layer_lines(
             sL,
             E_grid,
             crystal=rad["crystal"],
@@ -963,15 +962,16 @@ def _line_phase(
         collect_line_data_coverage() as line_coverage,
         line_pruning_session(case, pruning),
     ):
+        evaluate = tracked(emission.cxr.evaluate, 1 + want_coherent, "line spectra")
         try:
             if case.get("reflection_selection") is None:
                 with final_lines():
-                    spec = emission.cxr.evaluate(batch, "spec").values
+                    spec = evaluate(batch, "spec").values
             else:
                 spec, selection, pruned_case = selected_batch_spectrum(emission, batch, Ne_brem)
 
             if want_coherent:
-                spec_coherent = emission.cxr.evaluate(
+                spec_coherent = evaluate(
                     batch_replace(
                         batch,
                         coherent=True,

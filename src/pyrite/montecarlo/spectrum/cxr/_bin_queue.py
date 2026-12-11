@@ -21,6 +21,7 @@ import numpy as np
 
 from pyrite._backend import REAL
 
+from ...progress_spans import share, steps
 from ._bin_quadrature import (
     host_near_far_applies,
     resolve_bin_reduction,
@@ -30,6 +31,14 @@ from ._cpu_reduce import numpy_backend
 
 #: Lines queued per target before a host near/far flush (three FP64 arrays each).
 HOST_NEAR_FAR_FLUSH_LINES = 4_000_000
+#: Progress share of a spectrum call's line construction when its own final
+#: bin-mean flush follows (#1955); the flush takes the rest. Nominal: on the
+#: host the Fourier flush is typically the larger part.
+LINE_ROWS_PROGRESS_SHARE = 0.4
+#: Progress share of the calls feeding a :class:`SharedLineSink`. Its queue
+#: flushes whenever it fills, inside the calls, so the final reduction
+#: holds only the remainder.
+SHARED_LINE_CALLS_PROGRESS_SHARE = 0.9
 
 
 class BinLineQueues:
@@ -85,12 +94,14 @@ class HostBinLineQueues:
 
         Validation: cxr-line-fourier-reduction
         """
-        for tgt, lines in self._queues.values():
-            if not lines:
-                continue
+        pending = [(tgt, lines) for tgt, lines in self._queues.values() if lines]
+        # Several targets (PXR/CBS components) split the flush's progress.
+        progress = steps(len(pending), "targets") if len(pending) > 1 else None
+        for index, (tgt, lines) in enumerate(pending):
             E_r, a_width, w = (np.concatenate(part) for part in zip(*lines, strict=True))
             lines.clear()
-            tgt += self._reduce(E_r, a_width, w).astype(tgt.dtype)
+            with share(0.0, 1.0) if progress is None else progress.item(index):
+                tgt += self._reduce(E_r, a_width, w).astype(tgt.dtype)
         self._queued = 0
 
     def _reduce(self, E_r, a_width, w):
@@ -171,6 +182,8 @@ class SharedLineSink:
 class _SinkView:
     """One call's handle on a :class:`SharedLineSink`; the sink owns the flush."""
 
+    defers_flush = True
+
     def __init__(self, queues, target, scale) -> None:
         self._queues, self._target, self._scale = queues, target, scale
 
@@ -250,8 +263,21 @@ def open_batched_bin_line_queues(st) -> None:
         open_bin_line_queues(st)
 
 
+def line_rows_share(st) -> float:
+    """Progress share of ``st``'s line construction before its own final flush."""
+    queues = st.bin_line_queues
+    if queues is None or getattr(queues, "defers_flush", False):
+        return 1.0
+    return LINE_ROWS_PROGRESS_SHARE
+
+
 def flush_bin_line_queues(st) -> None:
-    """Reduce the lines ``st`` queued during this call, if any, and detach the queues."""
+    """Reduce the lines ``st`` queued during this call, if any, and detach the queues.
+
+    The reduction reports progress over the call's last
+    ``1 - line_rows_share(st)`` (#1955).
+    """
     if st.bin_line_queues is not None:
-        st.bin_line_queues.flush()
+        with share(line_rows_share(st), 1.0, "bin reduction"):
+            st.bin_line_queues.flush()
     st.bin_line_queues = None

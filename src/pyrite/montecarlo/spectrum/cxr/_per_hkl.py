@@ -15,13 +15,14 @@ import numpy as np
 
 from ...._backend import REAL, _to_cpu, xp
 from ....materials.crystal import ALPHA_FS, HBARC_EV_ANG, reciprocal_g_vector
+from ...progress_spans import share, tracked
 from .._escape_pruning import cxr_per_hkl_keep
 from ..coherent_population import mixed_row_power, pair_scale
 from ..coherent_transverse import transverse_envelope, transverse_form_factor
 from ..segment_escape import _cxr_piece_mean_transmission
 from . import _policy
 from ._bin_quadrature import sincsq_bin_lineshape
-from ._bin_queue import flush_bin_line_queues, open_bin_line_queues
+from ._bin_queue import flush_bin_line_queues, line_rows_share, open_bin_line_queues
 from ._chunk_slices import _sinc_window_bounds
 from ._cpu_reduce import accumulate_sincsq, numpy_backend
 from ._escape_mu import escape_mu_tables
@@ -1174,20 +1175,21 @@ def _accumulate_per_hkl(st):
     # Exact per-layer (or groove) escape mu, folded once per call.
     mu_tables = escape_mu_tables(req, st.abs_comp)
     open_bin_line_queues(st)
+    rows_share = line_rows_share(st)
     if req._fiber_history_rolls is not None:
         from ._fiber_history import accumulate_history_rolls
 
         _nsys_pop()
-        accumulate_history_rolls(
-            st, (CHI_RE, CHI_IM, U_RE, U_IM), _accumulate_reflection, mu_tables
-        )
+        with share(0.0, rows_share):
+            accumulate_history_rolls(st, (CHI_RE, CHI_IM, U_RE, U_IM), _tracked_rows(st), mu_tables)
         flush_bin_line_queues(st)
         return
     if st.mosaic_sampled is not None:
         _nsys_pop()
-        accumulate_sampled_mosaic(
-            st, (CHI_RE, CHI_IM, U_RE, U_IM), _accumulate_reflection, mu_tables
-        )
+        with share(0.0, rows_share):
+            accumulate_sampled_mosaic(
+                st, (CHI_RE, CHI_IM, U_RE, U_IM), _tracked_rows(st), mu_tables
+            )
         flush_bin_line_queues(st)
         return
     orients = ((None, 1.0),) if mosaic_quad is None else mosaic_quad
@@ -1214,21 +1216,35 @@ def _accumulate_per_hkl(st):
     G_DOT_EP = _rowdot3(G, EP)
     _nsys_pop()
 
-    for i_row, (wm, i_hkl) in enumerate(zip(wm_rows, hkl_of_row, strict=True)):
-        _accumulate_reflection(
-            st,
-            G[i_row],
-            ES[i_row],
-            EP[i_row],
-            G2[i_row],
-            N_DOT_G[i_row],
-            G_DOT_ES[i_row],
-            G_DOT_EP[i_row],
-            CHI_RE[i_hkl],
-            CHI_IM[i_hkl],
-            U_RE[i_hkl],
-            U_IM[i_hkl],
-            wm,
-            mu_tables,
-        )
+    with share(0.0, rows_share):
+        accumulate = _tracked_rows(st, len(wm_rows))
+        for i_row, (wm, i_hkl) in enumerate(zip(wm_rows, hkl_of_row, strict=True)):
+            accumulate(
+                st,
+                G[i_row],
+                ES[i_row],
+                EP[i_row],
+                G2[i_row],
+                N_DOT_G[i_row],
+                G_DOT_ES[i_row],
+                G_DOT_EP[i_row],
+                CHI_RE[i_hkl],
+                CHI_IM[i_hkl],
+                U_RE[i_hkl],
+                U_IM[i_hkl],
+                wm,
+                mu_tables,
+            )
     flush_bin_line_queues(st)
+
+
+def _tracked_rows(st, total=None):
+    """``_accumulate_reflection`` reporting each row as a progress item (#1955).
+
+    ``total`` defaults to reflections times orientations (draws, nodes or one).
+    """
+    if total is None:
+        sampled, quad = st.mosaic_sampled, st.mosaic_quad
+        orientations = sampled.draws if sampled is not None else 1 if quad is None else len(quad)
+        total = len(st.request.hkl_list) * orientations
+    return tracked(_accumulate_reflection, total, "reflection rows")

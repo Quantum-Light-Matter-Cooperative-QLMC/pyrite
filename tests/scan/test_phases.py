@@ -12,7 +12,7 @@ from pyrite.campaign.trajectories import scene_trajectories as simulate_transpor
 from pyrite.config import FixedSampling, Numerics
 from pyrite.detectors import Detector, PlanarDetector, PlanarPose
 from pyrite.geometry import Footprint, Slab
-from pyrite.montecarlo import runner
+from pyrite.montecarlo import progress_spans, runner
 from pyrite.phases import SimulationProgress
 from pyrite.transport import Trajectories
 
@@ -87,17 +87,27 @@ def test_progress_reports_transport_batches_and_spectrum_stages(scene):
     result = simulate(scene, progress=events.append)
     assert all(isinstance(event, SimulationProgress) for event in events)
     transport = [e for e in events if e.phase == "transport"]
-    spectrum = [e for e in events if e.phase == "spectrum"]
+    spectrum = [e for e in events if e.phase == "spectrum" and e.stage_fraction is None]
     assert transport and transport[-1].done == transport[-1].total == 8
     assert [e.stage for e in spectrum] == list(runner.SPECTRUM_STAGES)
     assert spectrum[-1].fraction == 1.0
+    # In-stage updates (#1955) start every stage at 0 and stay in [0, 1].
+    within = [e for e in events if e.stage_fraction is not None]
+    assert {"setup", *runner.SPECTRUM_STAGES} <= {e.stage for e in within}
+    assert all(0.0 <= e.stage_fraction <= 1.0 for e in within)
+    runs = [e.run_fraction for e in events if e.run_fraction is not None]
+    assert runs == sorted(runs) and runs[-1] <= 1.0
     _assert_same(result, simulate(scene))  # progress never changes results
     assert runner._TRANSPORT_PROGRESS.get() is None
     assert runner._SPECTRUM_PROGRESS.get() is None
+    assert not progress_spans.active()
+
+    def completions(log):
+        return [(e.phase, e.stage) for e in log if e.stage_fraction is None]
 
     phased = []
     score_spectra(simulate_transport(scene, progress=phased.append), progress=phased.append)
-    assert [e.phase for e in phased] == [e.phase for e in events]
+    assert completions(phased) == completions(events)
 
 
 def test_pixel_detectors_are_refused(scene, monkeypatch):

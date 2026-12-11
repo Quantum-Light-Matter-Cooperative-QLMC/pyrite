@@ -130,7 +130,8 @@ def score_spectra(
         detector.
     progress
         Optional callback receiving one
-        :class:`~pyrite.phases.SimulationProgress` per spectrum stage.
+        :class:`~pyrite.phases.SimulationProgress` per spectrum stage, plus
+        rate-limited in-stage updates (``stage_fraction``, ``detail``).
 
     Returns
     -------

@@ -433,3 +433,26 @@ def test_direct_rectangles_are_bitwise_serial_and_thread_independent():
     empty = np.zeros(4, dtype=np.complex128)
     _direct_rectangles(phase, constant, linear, rectangles[:0], dt, empty, 8)
     np.testing.assert_array_equal(empty, 0.0)
+
+
+def test_progress_chunked_rectangles_are_bit_identical():
+    """Reporting progress (#1955) splits the direct rectangles, never their sum.
+
+    Validation: cxr-line-fourier-reduction
+    """
+    from pyrite.montecarlo import progress_spans
+
+    rng = np.random.default_rng(1955)
+    E = rng.uniform(-100.0, 200.0, 3000)
+    a = rng.uniform(0.1, 500.0, 3000)
+    w = rng.normal(size=3000)
+    plain = _positive_modes(E, a, w, 20.0, 100.0, 1e-12)
+    events = []
+    root = progress_spans.StageProgress(lambda *event: events.append(event), interval=0.0)
+    with progress_spans.install(root):
+        root.begin("lines")
+        reported = _positive_modes(E, a, w, 20.0, 100.0, 1e-12)
+    assert np.array_equal(plain, reported)
+    details = [detail for _, _, detail in events if detail]
+    assert sum("line rectangles" in detail for detail in details) > 1
+    assert events[-1][1] == pytest.approx(1.0)

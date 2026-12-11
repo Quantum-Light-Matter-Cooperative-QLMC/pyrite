@@ -24,6 +24,7 @@ from contextlib import contextmanager
 from contextvars import ContextVar
 from typing import Any
 
+from ..progress_spans import steps
 from . import electron_blocks
 from .oom import _register_evictable
 
@@ -442,12 +443,18 @@ def _history_lines(segs, grid, case, base, domain, n_hat, abs_layers, groove, Ne
     batch = domain.model.reflection_batch_size
     total = np.zeros(grid.shape, dtype=np.float64)
     staged = _roll_audit(audit)
+    passes = [
+        (hkls[start : start + batch], sampled)
+        for hkls, sampled in ((basal, False), (other, True))
+        for start in range(0, len(hkls), batch)
+    ]
+    progress = steps(len(passes), "history pass")
     with history_population_scope():
-        for hkls, sampled in ((basal, False), (other, True)):
-            for start in range(0, len(hkls), batch):
-                part = dict(base, hkl_list=hkls[start : start + batch], B_ang2=lookup.__getitem__)
-                if sampled:
-                    part["_fiber_history_rolls"] = roll_seed
+        for index, (hkls, sampled) in enumerate(passes):
+            part = dict(base, hkl_list=hkls, B_ang2=lookup.__getitem__)
+            if sampled:
+                part["_fiber_history_rolls"] = roll_seed
+            with progress.item(index):
                 value = runner._cxr_for_segments(
                     segs,
                     grid,
@@ -460,7 +467,7 @@ def _history_lines(segs, grid, case, base, domain, n_hat, abs_layers, groove, Ne
                     table_cache=_history_pass_cache(tables) if sampled else tables,
                     truncation_audit=staged,
                 )
-                total += _checked(value, grid.shape)
+            total += _checked(value, grid.shape)
     if staged is not None:
         _fold_roll_audit(audit, staged, 1.0)
     return total
