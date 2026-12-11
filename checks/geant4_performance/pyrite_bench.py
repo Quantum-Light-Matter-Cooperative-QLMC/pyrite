@@ -1621,8 +1621,9 @@ def main():
                 block.update(
                     forward_block_scores(host_segments(r), n, ctx, forward, args.score_rows)
                 )
-            elif sink is None and not args.capture_only and args.estimator == "continuous":
-                block |= cone_block(r, n)
+            elif not args.capture_only and args.estimator == "continuous":
+                if sink is None:  # a row sink scored the cone flush by flush
+                    block |= cone_block(r, n)
             elif not args.capture_only:
                 block |= discrete_cone_scores(host_segments(r), n, cone)
             sync()
