@@ -122,6 +122,11 @@ class ZhaiCacheMiss(FileNotFoundError):
 # ---- the (slow) Monte-Carlo model spectra ------------------------------------
 
 
+def _fig1c_radiative_model(case):
+    """Uncoupled transport for the fiber model; the transport default otherwise."""
+    return "uncoupled" if case.get("cxr_fiber") is not None else "auto"
+
+
 def _fig1c_lines(segs, E_grid, case, n_hat):
     if case.get("cxr_fiber") is not None:
         return _cxr_for_segments(segs, E_grid, case, n_hat, None, None, Ne=case["Ne"])
@@ -180,7 +185,7 @@ def model_spectra(anchor: ZhaiAnchor, ne: int = 500, ne_brem: int = 200) -> dict
             case["thickness_ang"],
             composition=case["composition"],
             E_cut_keV=5.0,
-            radiative_model="uncoupled",
+            radiative_model=_fig1c_radiative_model(case),
             seed=case["seed"],
             beam_dir=beam_dir,
         )
@@ -205,7 +210,7 @@ def model_spectra(anchor: ZhaiAnchor, ne: int = 500, ne_brem: int = 200) -> dict
             case["thickness_ang"],
             composition=case["composition"],
             E_cut_keV=1.0,
-            radiative_model="uncoupled",
+            radiative_model=_fig1c_radiative_model(case),
             seed=case["seed"] + 1,
             beam_dir=beam_dir,
         )
@@ -259,7 +264,7 @@ def model_spectra(anchor: ZhaiAnchor, ne: int = 500, ne_brem: int = 200) -> dict
         film_case["thickness_ang"],
         composition=film_case["composition"],
         E_cut_keV=5.0,
-        radiative_model="uncoupled",
+        radiative_model=_fig1c_radiative_model(film_case),
         seed=film_case["seed"],
         beam_dir=film_beam_dir,
     )

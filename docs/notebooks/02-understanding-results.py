@@ -80,12 +80,15 @@ def _(mo):
         with mo.status.progress_bar(total=100, title=title, remove_on_exit=True) as bar:
 
             def report(event):
-                # Transport fills the first half of the bar, spectrum stages the second.
-                percent = int(50 * (event.phase == "spectrum") + 50 * event.fraction)
-                bar.update(
-                    increment=max(percent - bar.current, 0),
-                    subtitle=f"{event.phase}: {event.stage} {event.done:,}/{event.total:,}",
-                )
+                # run_fraction is a nominal whole-run share: transport, then spectrum stages.
+                percent = int(100 * (event.run_fraction or 0.0))
+                if event.phase == "transport":
+                    subtitle = f"transport: {event.done:,}/{event.total:,} electrons"
+                else:
+                    subtitle = f"spectrum: {event.stage}"
+                    if event.detail:
+                        subtitle += f" · {event.detail}"
+                bar.update(increment=max(percent - bar.current, 0), subtitle=subtitle)
 
             return run(*args, progress=report, **kwargs)
 
