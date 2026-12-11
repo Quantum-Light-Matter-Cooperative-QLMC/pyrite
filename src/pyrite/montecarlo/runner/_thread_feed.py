@@ -175,8 +175,14 @@ class _ThreadFeed:
         # Authorize publication after the environment check, not before it.
         self.gate.raise_if_failed()
 
-    def observe_stop(self) -> None:
-        self.check()
+    def observe_stop(self, *, environment: bool = True) -> None:
+        # The environment is checked after each prepare (before submission)
+        # and around scoring and publication; between them a stop poll only
+        # needs the failure latch (#2012: each snapshot reads every variable).
+        if environment:
+            self.check()
+        else:
+            self.gate.raise_if_failed()
         if not self.stopped and self.should_stop is not None and self.should_stop():
             self.stopped = True
             self.gate.stop()
@@ -189,7 +195,7 @@ class _ThreadFeed:
 
     def fill(self, pool: ThreadPoolExecutor) -> None:
         while self.submitted < len(self.task_bytes) and len(self.slots) < self.depth:
-            self.observe_stop()
+            self.observe_stop(environment=False)
             if not self.gate.accepting():
                 return
             index = self.submitted
@@ -207,7 +213,6 @@ class _ThreadFeed:
             # accounted until shutdown has joined any work it may have started.
             self.slots[index] = slot
             self.peak_slots = max(self.peak_slots, len(self.slots))
-            self.check()
             task = self.prepare(index, token)
             self.check()
             slot.future = pool.submit(slot.run, self.gate, task)
@@ -316,7 +321,7 @@ class _ThreadFeed:
             slot = next(iter(self.slots.values()))
             self.consume(slot)
             self.release(slot)
-            self.observe_stop()
+            self.observe_stop(environment=False)
             self.fill(pool)
         self.check()
 
