@@ -150,6 +150,28 @@ def transport_tuning(numerics, *, streaming=False):
             var.reset(token)
 
 
+def captured_transport_tuning() -> tuple[Any, str | None]:
+    """The active transport override, picklable for a spawned shard worker (#1961).
+
+    Context variables do not cross a process boundary; the worker re-enters
+    them with :func:`restored_transport_tuning` so it transports exactly as
+    the submitting call would.
+    """
+    return _TRANSPORT_TUNING.get(), _TRANSPORT_PRECISION.get()
+
+
+@contextmanager
+def restored_transport_tuning(captured: tuple[Any, str | None]):
+    """Re-enter a :func:`captured_transport_tuning` value around worker transport."""
+    config, precision = captured
+    tokens = (_TRANSPORT_TUNING.set(config), _TRANSPORT_PRECISION.set(precision))
+    try:
+        yield
+    finally:
+        _TRANSPORT_PRECISION.reset(tokens[1])
+        _TRANSPORT_TUNING.reset(tokens[0])
+
+
 @contextmanager
 def override_transport_tuning(tuning):
     """Run the enclosed transport under ``tuning`` (a ``TransportKernelTuning``)."""

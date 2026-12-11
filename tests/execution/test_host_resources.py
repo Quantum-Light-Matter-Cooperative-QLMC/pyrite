@@ -2,6 +2,7 @@
 
 import pickle
 from concurrent.futures import Future
+from contextvars import copy_context
 from dataclasses import replace
 
 import numba
@@ -166,11 +167,11 @@ class _InlinePool:
     def __init__(self):
         self.ranges = []
 
-    def submit(self, fn, case, start, stop, core):
+    def submit(self, fn, case, start, stop, core, tuning):
         self.ranges.append((start, stop))
         future = Future()
         try:
-            future.set_result(fn(case, start, stop, core))
+            future.set_result(fn(case, start, stop, core, tuning))
         except BaseException as error:  # noqa: BLE001 - delivered through the future
             future.set_exception(error)
         return future
@@ -284,7 +285,7 @@ def test_worker_memory_below_resident_refuses_before_fan_out(shard_case, inline_
 def test_probe_admission_failure_names_worker_memory(shard_case, inline_pool, monkeypatch):
     case, _ = shard_case
 
-    def refuse(case, start, stop, core):
+    def refuse(case, start, stop, core, tuning):
         raise host_memory.HostMemoryResourceError("retained transport output", 4096, 0)
 
     monkeypatch.setattr(host_parallel, "_transport_shard", refuse)
@@ -304,3 +305,161 @@ def test_host_memory_error_survives_a_process_boundary():
         1024,
     )
     assert str(copy) == str(error)
+
+
+@pytest.fixture(scope="module")
+def point_case():
+    """A case inside the thread pipeline's qualified envelope, which shard threads share."""
+    sweep = Sweep(
+        material="hopg",
+        thickness_ang=1e4,
+        beam=BeamSpec(energy_keV=30.0),
+        tilt_deg=30.0,
+        n_electrons=13,
+        n_electrons_brem=13,
+    )
+    case = build_cases(sweep)[0]
+    # Absent spot keys are the point beam; the pins serve one common cutoff.
+    case = {
+        **case,
+        "beam_fwhm_mm": None,
+        "beam_fwhm_y_mm": None,
+        "E_cut_brem_keV": case.get("E_cut_lines_keV", 5.0),
+    }
+    case = bind_realization(case, TransportRealization())
+    reference = runner.run_case(case, transport_core="per-electron")
+    for key in _UNTIMED_OUTPUT_KEYS:
+        reference.pop(key, None)
+    return case, reference
+
+
+def test_thread_route_equals_serial_per_electron_run(point_case):
+    """Two pool threads join to the one-process per-electron run bit for bit (#1961)."""
+    case, reference = point_case
+    events = []
+    token = runner._TRANSPORT_PROGRESS.set(lambda done, total: events.append((done, total)))
+    try:
+        output, record = host_parallel.run_case_parallel(
+            case, transport_core="per-electron", workers=2, worker_bytes=GIB, route="thread"
+        )
+    finally:
+        runner._TRANSPORT_PROGRESS.reset(token)
+    _assert_identical(output, reference)
+    assert record["route"] == "thread" and record["cpu_workers"] == 2 and record["shards"] >= 2
+    # Envelopes are held only while shards run: at most one per worker.
+    assert 0 < record["peak_claimed_bytes"] <= record["peak_reserved_bytes"] <= 2 * GIB
+    done = [done for done, _ in events]
+    assert done == sorted(done) and events[-1] == (13, 13)
+
+
+def test_thread_route_refuses_an_unknown_route(shard_case):
+    case, _ = shard_case
+    with pytest.raises(ValueError, match="route must be"):
+        host_parallel.run_case_parallel(
+            case, transport_core="per-electron", workers=2, worker_bytes=GIB, route="dask"
+        )
+
+
+def test_thread_route_refuses_unpinned_beam_routes_before_transport(shard_case, monkeypatch):
+    """A case outside the pinned envelope (energy spread) is refused before any shard."""
+    case, _ = shard_case
+    monkeypatch.setattr(host_parallel, "_thread_pool", lambda workers: pytest.fail("started"))
+    with pytest.raises(ValueError, match="thread transport does not support"):
+        host_parallel.run_case_parallel(
+            case, transport_core="per-electron", workers=2, worker_bytes=GIB, route="thread"
+        )
+
+
+def test_thread_shard_runs_isolated_from_its_coordinator(shard_case, monkeypatch):
+    """No progress sink, fallback collector or device role leaks into a shard thread."""
+    from pyrite import _device_access, _physics_fallback
+    from pyrite.montecarlo.runner import history_shards
+    from pyrite.montecarlo.transport._host_array_claims import active_transport_reservation
+    from pyrite.montecarlo.transport._host_reservations import HostReservationLedger
+
+    case, _ = shard_case
+    seen = {}
+
+    def spy(case, start, stop, *, transport_core):
+        seen["progress"] = runner._TRANSPORT_PROGRESS.get()
+        seen["audit"] = _physics_fallback._AUDIT.get()
+        seen["threads"] = numba.get_num_threads()
+        seen["reserved"] = active_transport_reservation() is token
+        with pytest.raises(_device_access.DeviceOwnershipError):
+            _device_access.require_device_access("score a shard")
+        return {"Ne": stop - start}
+
+    monkeypatch.setattr(history_shards, "transport_history_shard", spy)
+    monkeypatch.setattr(host_parallel, "retained_nbytes", lambda segments: 8)
+    ledger = HostReservationLedger(GIB, 0, headroom=lambda: GIB)
+    token = ledger.reserve(1 << 20, "history shard")
+    sink = runner._TRANSPORT_PROGRESS.set(print)
+    pool = host_parallel._thread_pool(1)
+    try:
+        args = (host_parallel._thread_shard, case, 0, 2, "per-electron", (None, None), token)
+        rows, resident = pool.submit(copy_context().run, *args).result()
+        assert runner._TRANSPORT_PROGRESS.get() is print  # the coordinator keeps its sink
+    finally:
+        pool.shutdown()
+        runner._TRANSPORT_PROGRESS.reset(sink)
+    token.release()
+    ledger.close()
+    assert seen == {"progress": None, "audit": None, "threads": 1, "reserved": True}
+    assert rows == {"Ne": 2} and resident == 8
+
+
+def test_process_shard_reenters_the_submitting_transport_tuning(shard_case, monkeypatch):
+    """Per-call KernelTuning.transport reaches a spawned shard worker (#1961)."""
+    from contextvars import Context
+
+    from pyrite.config import TransportKernelTuning
+    from pyrite.montecarlo.runner import history_shards, transport_options
+
+    case, _ = shard_case
+    seen = []
+    monkeypatch.setattr(
+        history_shards,
+        "transport_history_shard",
+        lambda *a, **k: seen.append(transport_options.tuned_transport_kwargs()) or {},
+    )
+    monkeypatch.setattr(host_parallel, "_resident_bytes", lambda: 0)
+    with transport_options.override_transport_tuning(TransportKernelTuning(electron_batch=7)):
+        captured = transport_options.captured_transport_tuning()
+    # A fresh context stands in for the spawned worker's empty one.
+    Context().run(host_parallel._transport_shard, case, 0, 2, "per-electron", captured)
+    assert seen[0]["per_electron_config"].max_batch == 7
+    assert transport_options.tuned_transport_kwargs() == {}
+
+
+def test_shard_rows_are_released_before_scoring(shard_case, inline_pool, monkeypatch):
+    """No shard row (future, loop name or join list) outlives the join (#1961)."""
+    import gc
+    import weakref
+
+    from pyrite.montecarlo.runner import recovery
+
+    case, reference = shard_case
+    transport = host_parallel._transport_shard
+    refs = []
+
+    def tracked(*args):
+        segments, resident = transport(*args)
+        refs.extend(weakref.ref(v) for v in segments.values() if isinstance(v, np.ndarray))
+        return segments, resident
+
+    score = recovery._spectrum_with_recovery
+    alive = []
+
+    def checked(*args, **kwargs):
+        gc.collect()
+        alive.append(sum(ref() is not None for ref in refs))
+        return score(*args, **kwargs)
+
+    monkeypatch.setattr(host_parallel, "_transport_shard", tracked)
+    monkeypatch.setattr(host_parallel, "_resident_bytes", lambda: 0)
+    monkeypatch.setattr(recovery, "_spectrum_with_recovery", checked)
+    output, _ = host_parallel.run_case_parallel(
+        case, transport_core="per-electron", workers=2, worker_bytes=GIB
+    )
+    _assert_identical(output, reference)
+    assert refs and alive == [0]

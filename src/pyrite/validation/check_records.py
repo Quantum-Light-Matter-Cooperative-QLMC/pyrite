@@ -32,6 +32,7 @@ CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
     "checks/native_cpu_audit/cxr_mask_1716.py": (),  # #1716 CPU pair masking experiment
     "checks/native_cpu_audit/cxr_prep_1690.py": (),  # #1690 CPU attribution
     "checks/native_cpu_audit/transport_attribution.py": (),  # #1693 performance attribution
+    "checks/native_cpu_audit/shard_routes_1961.py": (),  # #1961 performance comparison
     "checks/gpu_fast_math_1463.py": (),  # #1463 device fast-math arms, no physics claim
     "checks/ferrite_gpu/score_case.py": (),  # #1864 coherent scoring performance
     "checks/ferrite_gpu/fourier_recurrence.py": (),  # #1870 Fourier reduction performance

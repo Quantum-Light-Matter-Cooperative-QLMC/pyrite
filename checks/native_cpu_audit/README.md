@@ -43,6 +43,7 @@ reproducible protocol, the route inventory, the retained measurements
 | `math_gpu.sbatch` | #1469 math-mode validation on one GPU (gpu-rocm by default): each case under `PYRITE_MATH=reproducible` and `fast` |
 | `compare_modes.py` | Compares one case's `--arrays` output under the two math modes (bitwise equality, change over peak, sum change) |
 | `cxr_prep_1690.py`, `cxr_prep_1690.sbatch` | Matched one/four-thread CXR preparation attribution with incremental timing and a separate stage, cProfile and reuse pass. [Job 17619 results](results/job-17619/report.md). |
+| `shard_routes_1961.py`, `shard_routes_1961.sbatch` | Serial vs process vs thread single-case history shards (#1961): wall, transport/join split, row bytes, peak RSS/PSS, digests. |
 | `inventory.json` | Code-referenced routes and explicit unknowns |
 | `report.md` | Findings, rank, coverage gaps, evidence index |
 | `results/job-<id>/` | Retained evidence per job: `summary.json`, `manifest.json` (SHA-256 of retained and dropped files), selected raw JSON |
