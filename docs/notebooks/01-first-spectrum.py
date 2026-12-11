@@ -152,7 +152,8 @@ def _(mo):
     target = Slab(
         "hopg",
         thickness=400 * ureg.nm,
-        tilt=30 * ureg.degree,
+        tilt=45 * ureg.degree,
+        tilt_azimuth=180 * ureg.degree,
         width=5 * ureg.mm,
         height=5 * ureg.mm,
     )
@@ -164,7 +165,7 @@ def _(mo):
     # and how many for the brem spectrum. Note that these spectra reuse the same electron trajectories,
     # so the total number of transported electrons is simply MAX(cxr_histories, brem_histories)
     numerics = Numerics(
-        sampling=FixedSampling(cxr_histories=2**17, brem_histories=512),
+        sampling=FixedSampling(cxr_histories=2**14, brem_histories=512),
         seed=101,
         radiation=RadiationNumerics(
             cxr_reflections=CxrReflections(
@@ -178,12 +179,15 @@ def _(mo):
         with mo.status.progress_bar(total=100, title=title, remove_on_exit=True) as bar:
 
             def report(event):
-                # Transport fills the first half of the bar, spectrum stages the second.
-                percent = int(50 * (event.phase == "spectrum") + 50 * event.fraction)
-                bar.update(
-                    increment=max(percent - bar.current, 0),
-                    subtitle=f"{event.phase}: {event.stage} {event.done:,}/{event.total:,}",
-                )
+                # run_fraction is a nominal whole-run share: transport, then spectrum stages.
+                percent = int(100 * (event.run_fraction or 0.0))
+                if event.phase == "transport":
+                    subtitle = f"transport: {event.done:,}/{event.total:,} electrons"
+                else:
+                    subtitle = f"spectrum: {event.stage}"
+                    if event.detail:
+                        subtitle += f" · {event.detail}"
+                bar.update(increment=max(percent - bar.current, 0), subtitle=subtitle)
 
             return run(*args, progress=report, **kwargs)
 
@@ -241,7 +245,7 @@ def _(brem, characteristic, cxr, plt, result):
         title=r"30 keV electrons $\rightarrow$ 400 nm HOPG",
         xlim=(0.1, 3.7),
         yscale="log",
-        ylim=(1e-14, 1e-7),
+        ylim=(1e-14, 1e-5),
     )
     _axis.grid(alpha=0.25)
     _axis.legend()
