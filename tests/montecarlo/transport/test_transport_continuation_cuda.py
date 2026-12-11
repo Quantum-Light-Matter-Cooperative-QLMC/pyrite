@@ -290,7 +290,7 @@ def test_row_sink_flushes_equal_the_joined_rows(budget):
 
 def test_row_sink_rejects_completed_photon_directions():
     cont = TransportContinuationConfig(rows_per_round=7, _row_sink=lambda result: None)
-    with pytest.raises(ValueError, match="completed hard-photon directions"):
+    with pytest.raises(ValueError, match="completed photon directions"):
         _radiative(replace(REFERENCE, continuation=cont), keep_segments_on_device=True)
 
 

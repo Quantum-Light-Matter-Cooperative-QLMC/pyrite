@@ -905,13 +905,9 @@ def _run_per_electron(t, *, lut):
 def _with_row_sink(t, config, core_xp, lut):
     """Adapt a continuation ``_row_sink`` to per-flush partial results (#1998).
 
-    The caller's sink receives, per flush, the result dict this pass would
-    return for those rows alone: per-segment fields cover only the flushed
-    rows (``electron_id`` stays block-local), while exit tallies and
-    per-electron fields belong to the final result, which holds no rows.
-    Fails closed wherever rows must be whole: host rows, the LUT, cascades,
-    cone splitting, grooves, and completed hard-photon directions (their
-    draws follow the block's canonical row order).
+    Per flush the sink gets this pass's result for those rows alone; exit
+    tallies stay in the final, row-free result. Fails closed where rows must
+    be whole (photon completion draws in the block's canonical row order).
     """
     p = t.inputs
     requested = p.per_electron_config.continuation
@@ -925,9 +921,7 @@ def _with_row_sink(t, config, core_xp, lut):
         "secondary cascades": p._secondary is not None,
         "cone splitting": p._cone_split is not None,
         "grooves": p.groove is not None,
-        "completed hard-photon directions": (
-            t.controls.radiative_mode and p._complete_hard_photons
-        ),
+        "completed photon directions": t.controls.radiative_mode and p._complete_hard_photons,
     }
     blocked = [name for name, hit in unsupported.items() if hit]
     if blocked:
