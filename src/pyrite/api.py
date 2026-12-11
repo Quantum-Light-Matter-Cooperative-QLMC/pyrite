@@ -395,7 +395,11 @@ def _simulate_resolved(request: ResolvedSimulation, progress, resources) -> Resu
         if resolved_numerics.radiation.temporal_profile:
             raise ValueError("temporal_profile currently requires a scalar Detector")
         with run_progress(progress):
-            return _simulate_planar(request, case, xsgen_tables)
+            if resources is None:
+                return _simulate_planar(request, case, xsgen_tables)
+            return _simulate_planar(
+                request, case, xsgen_tables, host_execution=host_record(resources)
+            )
     if resources is not None and resources.cpu_workers > 1:
         with transport_tuning(resolved_numerics, streaming=True), run_progress(progress):
             output = run_parallel_case(resources, case)
@@ -690,6 +694,7 @@ def _simulate_planar(
     case: Case,
     xsgen_tables: Mapping[str, str],
     directional: "Callable[[np.ndarray], dict[str, Any]] | None" = None,
+    host_execution: dict[str, Any] | None = None,
 ) -> Result:
     """Planar-detector ``Result``; ``directional(directions)`` scores a kept transport.
 
@@ -795,6 +800,7 @@ def _simulate_planar(
             "numerics": numerics,
             "identity_digest": source_digest,
             **_cxr_grid_provenance(case, output),
+            **({} if host_execution is None else {"host_execution": host_execution}),
             "observation_identity_digest": observation_digest,
             "observation": observation,
             **identity_provenance,

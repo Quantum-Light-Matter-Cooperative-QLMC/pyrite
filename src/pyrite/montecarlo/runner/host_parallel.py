@@ -70,6 +70,11 @@ def _shard_worker_init(limit_bytes: int) -> None:
         os.environ["NUMBA_NUM_THREADS"] = "1"
     else:
         numba.set_num_threads(1)
+    # The BLAS/OpenMP pools of the already-imported stack read the variables at
+    # load, so cap them in place as well.
+    from threadpoolctl import threadpool_limits
+
+    threadpool_limits(limits=1)
 
 
 def _transport_shard(case, start: int, stop: int, core: str) -> dict[str, Any]:

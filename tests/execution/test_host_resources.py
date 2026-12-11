@@ -141,3 +141,15 @@ def test_parallel_workers_equal_serial_per_electron_run(scene, per_electron):
     assert "host_execution" not in serial.provenance
     done = [event.done for event in events if event.phase == "transport"]
     assert done == sorted(done) and done[-1] == 9
+
+
+def test_host_resources_accepts_numpy_integers_and_refuses_bool():
+    import numpy as np
+
+    resources = HostResources(
+        cpu_workers=np.int64(2), threads=np.int32(1), memory_limit=np.int64(1 << 30)
+    )
+    assert (resources.cpu_workers, resources.threads, resources.memory_limit) == (2, 1, 1 << 30)
+    assert type(resources.cpu_workers) is int
+    with pytest.raises(ValueError, match="cpu_workers"):
+        HostResources(cpu_workers=True)

@@ -8,17 +8,25 @@ Remote and cluster scheduling stay with :class:`pyrite.execution.Executor`.
 from __future__ import annotations
 
 from dataclasses import dataclass
+from numbers import Integral
 from typing import Any
 
 from ..units import ureg
+
+
+def _count(value: Any, name: str, suffix: str = "") -> int:
+    """``value`` as a positive ``int`` (NumPy integers allowed, ``bool`` refused)."""
+    if not isinstance(value, Integral) or isinstance(value, bool) or value < 1:
+        raise ValueError(f"{name} must be a positive integer{suffix}")
+    return int(value)
 
 
 def _byte_count(value: Any, name: str) -> int | None:
     """``None``, positive ``int`` bytes, ``"8GiB"``-style text or a Pint information quantity."""
     if value is None:
         return None
-    if type(value) is int:
-        count = value
+    if isinstance(value, Integral) and not isinstance(value, bool):
+        count = int(value)
     elif isinstance(value, str):
         try:
             count = int(ureg.Quantity(value.replace(" ", "")).to("B").magnitude)
@@ -88,10 +96,9 @@ class HostResources:
     worker_memory: Any = None
 
     def __post_init__(self) -> None:
-        if type(self.cpu_workers) is not int or self.cpu_workers < 1:
-            raise ValueError("cpu_workers must be a positive integer")
-        if self.threads is not None and (type(self.threads) is not int or self.threads < 1):
-            raise ValueError("threads must be a positive integer or None")
+        object.__setattr__(self, "cpu_workers", _count(self.cpu_workers, "cpu_workers"))
+        if self.threads is not None:
+            object.__setattr__(self, "threads", _count(self.threads, "threads", " or None"))
         object.__setattr__(self, "memory_limit", _byte_count(self.memory_limit, "memory_limit"))
         object.__setattr__(self, "worker_memory", _byte_count(self.worker_memory, "worker_memory"))
         if self.worker_memory is not None and self.cpu_workers == 1:
