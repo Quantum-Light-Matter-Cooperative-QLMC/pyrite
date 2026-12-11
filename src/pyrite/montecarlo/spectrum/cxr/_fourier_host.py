@@ -29,7 +29,7 @@ from threading import Lock
 
 import numpy as np
 import scipy.fft as sf
-from numba import njit, prange
+from numba import get_num_threads, njit, prange
 
 from ...._native_cpu import load_native_cpu
 from ...._util.env import env_value
@@ -52,6 +52,9 @@ HOST_FOURIER_FLUSH_LINES = 4_000_000
 _NUFFT_MIN_WORK = 262_144
 _NUFFT_MIN_SOURCES = 64
 _NUFFT_MIN_MODES = 32
+#: Direct-rectangle chunks per Numba thread (#1966): equal line work per chunk;
+#: several per thread absorb uneven thread speed. Never changes results.
+_DIRECT_CHUNKS_PER_THREAD = 4
 
 
 class _HostFactorCache:
@@ -199,34 +202,52 @@ def host_es_mode_evaluate(coeffs, j0, x, *, eps=1e-12, factors=None):
 
 
 @njit(parallel=True, cache=True)
-def _direct_rectangles(phase, constant, linear, rectangles, dt, out):  # pragma: no cover - numba
+def _direct_rectangles(phase, constant, linear, rectangles, dt, out, n_chunks):  # pragma: no cover
     """Accumulate exact triangle moments without one Python callback per rectangle.
 
-    Each (rectangle, mode) fills one scratch slot in parallel, summing its
-    lines serially; the slices are then added to ``out`` in
-    rectangle order, the serial sum's order, so the result does not depend on
-    thread count.
+    Each (rectangle, mode) fills one scratch slot, summing its lines serially;
+    the slices are then added to ``out`` in rectangle order, the serial sum's
+    order, so the result does not depend on thread count or chunking.
+
+    The items run in ``n_chunks`` contiguous chunks of equal line work
+    (#1966). Rectangles arrive sorted by mode count, so a static split of the
+    item range would give the last threads most of the high-mode work. Any
+    threading layer can run these chunks, unlike Numba's dynamic chunk size,
+    which needs TBB.
     """
     n = rectangles.shape[0]
     offsets = np.zeros(n + 1, dtype=np.int64)
     for r in range(n):
         offsets[r + 1] = offsets[r] + rectangles[r, 1] - rectangles[r, 0]
-    scratch = np.empty(offsets[n], dtype=np.complex128)
-    # One parallel item per (rectangle, mode): the few high-mode rectangles
-    # hold most of the work, so a split over rectangles would serialize them.
-    for m in prange(offsets[n]):
-        r = np.searchsorted(offsets, m, side="right") - 1
-        j0, lo, hi = rectangles[r, 0], rectangles[r, 2], rectangles[r, 3]
-        j = j0 + m - offsets[r]
-        re0 = im0 = re1 = im1 = 0.0
-        for k in range(lo, hi):
-            angle = -j * phase[k]
-            c, s = np.cos(angle), np.sin(angle)
-            re0 += constant[k] * c
-            im0 += constant[k] * s
-            re1 += linear[k] * c
-            im1 += linear[k] * s
-        scratch[m] = complex(re0 - dt * j * re1, im0 - dt * j * im1)
+    total = offsets[n]
+    # work[m] = line visits before item m (each item costs its sources + 1).
+    work = np.empty(total + 1, dtype=np.int64)
+    work[0] = 0
+    for r in range(n):
+        cost = rectangles[r, 3] - rectangles[r, 2] + 1
+        for m in range(offsets[r], offsets[r + 1]):
+            work[m + 1] = work[m] + cost
+    n_chunks = max(1, min(total, n_chunks))
+    targets = np.empty(n_chunks + 1, dtype=np.int64)
+    for c in range(n_chunks + 1):
+        targets[c] = (work[total] * c) // n_chunks
+    bounds = np.searchsorted(work, targets)
+    bounds[0], bounds[n_chunks] = 0, total
+    scratch = np.empty(total, dtype=np.complex128)
+    for chunk in prange(n_chunks):
+        for m in range(bounds[chunk], bounds[chunk + 1]):
+            r = np.searchsorted(offsets, m, side="right") - 1
+            j0, lo, hi = rectangles[r, 0], rectangles[r, 2], rectangles[r, 3]
+            j = j0 + m - offsets[r]
+            re0 = im0 = re1 = im1 = 0.0
+            for k in range(lo, hi):
+                angle = -j * phase[k]
+                c, s = np.cos(angle), np.sin(angle)
+                re0 += constant[k] * c
+                im0 += constant[k] * s
+                re1 += linear[k] * c
+                im1 += linear[k] * s
+            scratch[m] = complex(re0 - dt * j * re1, im0 - dt * j * im1)
     for r in range(n):
         j0, j1 = rectangles[r, 0], rectangles[r, 1]
         base = offsets[r] - j0
@@ -258,7 +279,8 @@ def _positive_modes(E, a, w, c0, period, eps):
         & (modes >= _NUFFT_MIN_MODES)
         & (sources * modes >= _NUFFT_MIN_WORK)
     )
-    _direct_rectangles(phase, constant, linear, rectangles[~large], dt, positive)
+    chunks = _DIRECT_CHUNKS_PER_THREAD * get_num_threads()
+    _direct_rectangles(phase, constant, linear, rectangles[~large], dt, positive, chunks)
 
     def transform(rect):
         j0, j1, lo, hi = rect
@@ -277,8 +299,6 @@ def _positive_modes(E, a, w, c0, period, eps):
 
 def _transform_workers(n_jobs):
     """Worker threads for the host ES rectangles: numba's thread budget, at least one."""
-    from numba import get_num_threads
-
     return max(1, min(int(n_jobs), get_num_threads()))
 
 

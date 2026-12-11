@@ -378,3 +378,58 @@ def test_shared_mode_runs_handle_empty_and_all_broad_lines():
         assert np.abs(part - exact).max() <= 1e-6 * np.abs(exact).max()
     with pytest.raises(ValueError, match="positive finite"):
         host_fourier_runs_reduce(E, -a, w, axes)
+
+
+def test_direct_rectangles_are_bitwise_serial_and_thread_independent():
+    """Work-balanced direct chunks equal the serial item sums exactly (#1966).
+
+    Validation: cxr-line-fourier-reduction
+    """
+    import numba
+
+    from pyrite.montecarlo.spectrum.cxr._fourier_cutoffs import cutoff_rectangle_array
+    from pyrite.montecarlo.spectrum.cxr._fourier_host import _direct_rectangles
+
+    rng = np.random.default_rng(1966)
+    # Skewed last modes: most lines few modes, a tail with many, as in a flush.
+    counts = np.sort(np.concatenate((rng.integers(0, 40, 3000), rng.integers(500, 3000, 40))))
+    phase = rng.uniform(-50.0, 50.0, counts.size)
+    constant = rng.normal(size=counts.size)
+    linear = rng.normal(size=counts.size)
+    rectangles = cutoff_rectangle_array(counts)
+    dt = 0.0123
+
+    @numba.njit
+    def serial(phase, constant, linear, rectangles, dt, out):
+        for r in range(rectangles.shape[0]):
+            j0, j1, lo, hi = rectangles[r, 0], rectangles[r, 1], rectangles[r, 2], rectangles[r, 3]
+            for j in range(j0, j1):
+                re0 = im0 = re1 = im1 = 0.0
+                for k in range(lo, hi):
+                    angle = -j * phase[k]
+                    c, s = np.cos(angle), np.sin(angle)
+                    re0 += constant[k] * c
+                    im0 += constant[k] * s
+                    re1 += linear[k] * c
+                    im1 += linear[k] * s
+                out[j] += complex(re0 - dt * j * re1, im0 - dt * j * im1)
+
+    size = int(counts[-1]) + 1
+    expected = np.zeros(size, dtype=np.complex128)
+    serial(phase, constant, linear, rectangles, dt, expected)
+    before = numba.get_num_threads()
+    results = []
+    try:
+        for threads in sorted({1, before}):
+            numba.set_num_threads(threads)
+            for chunks in (1, 7, 64, 10**9):
+                out = np.zeros(size, dtype=np.complex128)
+                _direct_rectangles(phase, constant, linear, rectangles, dt, out, chunks)
+                results.append(out)
+    finally:
+        numba.set_num_threads(before)
+    for out in results:
+        np.testing.assert_array_equal(out, expected)
+    empty = np.zeros(4, dtype=np.complex128)
+    _direct_rectangles(phase, constant, linear, rectangles[:0], dt, empty, 8)
+    np.testing.assert_array_equal(empty, 0.0)
