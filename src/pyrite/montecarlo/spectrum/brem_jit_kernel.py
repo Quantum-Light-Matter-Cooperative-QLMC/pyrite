@@ -1049,13 +1049,17 @@ def run_bremslib_element_reduction(
     plasma_eV=0.0,
     band_weights=None,
     row_electron=None,
+    _eedl_zeros=None,
 ):
     """Stage one element's segment state and launch the BremsLib reducer.
+
+    Band batches share one set of zero EEDL inputs when no element rows need
+    the fallback; FP32 CuPy stages each batch's BremsLib rows in one launch
+    (:func:`._brem_row_state.bremslib_row_state`, #1996).
 
     Validation: bremslib-angular-model
     """
     from ._brem_band_batch import band_batch_rows, record_band_launch, record_band_preparation
-    from .brem_bremslib import bremslib_segment_state
 
     # Bound angle-interpolated table state independently of the photon grid.
     row_limit = band_batch_rows()
@@ -1065,6 +1069,7 @@ def run_bremslib_element_reduction(
         from .brem import _slice_eedl_state
 
         assert row_electron is not None
+        zeros = _zero_eedl_inputs(T_keV, row_limit, E_grid) if eedl_context is None else None
         for first in range(0, int(T_keV.size), row_limit):
             rows = slice(first, first + row_limit)
             context = eedl_context
@@ -1088,17 +1093,20 @@ def run_bremslib_element_reduction(
                 plasma_eV=plasma_eV,
                 band_weights=band_weights,
                 row_electron=row_electron[rows],
+                _eedl_zeros=zeros,
             )
         return out
 
     record_band_preparation(T_keV.size, band_weights)
-    state = bremslib_segment_state(staged, T_keV, cos_theta)
+    weight = np.float32(number_density_ang3 * 1.0e24 * 1.0e-8 * 4.0 * np.pi * 1.0e-27 * Z * Z)
+    bremslib_rows = _bremslib_row_arrays(staged, T_keV, cos_theta, L_ang, weight)
     if eedl_context is None:
-        eedl_weight = xp.zeros_like(T_keV)
-        eedl_lower_panel = xp.zeros(T_keV.size, dtype=np.uint32)
-        eedl_panel_fraction = xp.zeros_like(T_keV)
-        eedl_available = xp.zeros_like(T_keV)
-        panel_probability = xp.zeros(max(2 * int(E_grid.size), 1), dtype=xp.float32)
+        zeros = _eedl_zeros or _zero_eedl_inputs(T_keV, T_keV.size, E_grid)
+        n_rows = int(T_keV.size)
+        eedl_weight, eedl_lower_panel, eedl_panel_fraction, eedl_available = (
+            zero[:n_rows] for zero in zeros[:4]
+        )
+        panel_probability = zeros[4]
     else:
         eedl_state = eedl_context.state
         eedl_weight = xp.ascontiguousarray(
@@ -1115,8 +1123,6 @@ def run_bremslib_element_reduction(
             eedl_context.prepared.photon_probability_on_grid_per_eV.reshape(-1),
             dtype=xp.float32,
         )
-    weight = np.float32(number_density_ang3 * 1.0e24 * 1.0e-8 * 4.0 * np.pi * 1.0e-27 * Z * Z)
-    lower_row = state.lower_row
     record_band_launch(band_weights)
     return run_bremslib_brem_reduction_kernel(
         T_keV,
@@ -1130,6 +1136,41 @@ def run_bremslib_element_reduction(
         mu_flat,
         E_grid,
         panel_probability,
+        *bremslib_rows,
+        # Staged FP32 nodes: equal to the table's, without a per-batch upload.
+        xp.asarray(staged.nominal_reduced_energy, dtype=xp.float32),
+        Z=Z,
+        n_layers=n_layers,
+        plasma_eV=plasma_eV,
+        out=out,
+        band_weights=band_weights,
+        row_electron=row_electron,
+    )
+
+
+def _zero_eedl_inputs(T_keV, n_rows, E_grid):
+    """Zero EEDL row inputs for up to ``n_rows`` rows and the panel table."""
+    n_rows = int(min(int(n_rows), int(T_keV.size)))
+    return (
+        xp.zeros(n_rows, dtype=T_keV.dtype),
+        xp.zeros(n_rows, dtype=np.uint32),
+        xp.zeros(n_rows, dtype=T_keV.dtype),
+        xp.zeros(n_rows, dtype=T_keV.dtype),
+        xp.zeros(max(2 * int(E_grid.size), 1), dtype=xp.float32),
+    )
+
+
+def _bremslib_row_arrays(staged, T_keV, cos_theta, L_ang, weight):
+    """BremsLib row inputs of the reducer: one fused launch, else the array route."""
+    from ._brem_row_state import bremslib_row_state
+    from .brem_bremslib import bremslib_segment_state
+
+    fused = bremslib_row_state(staged, T_keV, cos_theta, L_ang, weight)
+    if fused is not None:
+        return fused
+    state = bremslib_segment_state(staged, T_keV, cos_theta)
+    lower_row = state.lower_row
+    return (
         xp.ascontiguousarray(L_ang * weight, dtype=xp.float32),
         xp.ascontiguousarray(staged.top_reduced_energy[lower_row], dtype=xp.float32),
         xp.ascontiguousarray(staged.top_reduced_energy[lower_row + 1], dtype=xp.float32),
@@ -1137,11 +1178,4 @@ def run_bremslib_element_reduction(
         xp.ascontiguousarray(state.available, dtype=xp.float32),
         xp.ascontiguousarray(state.lower_values.reshape(-1), dtype=xp.float32),
         xp.ascontiguousarray(state.upper_values.reshape(-1), dtype=xp.float32),
-        xp.asarray(staged.table.nominal_reduced_energy, dtype=xp.float32),
-        Z=Z,
-        n_layers=n_layers,
-        plasma_eV=plasma_eV,
-        out=out,
-        band_weights=band_weights,
-        row_electron=row_electron,
     )
