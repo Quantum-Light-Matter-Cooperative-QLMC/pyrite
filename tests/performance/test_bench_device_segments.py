@@ -83,3 +83,116 @@ def test_device_rows_match_host_tallies_and_groups_exactly(length_dtype):
             np.testing.assert_array_equal(got, value, err_msg=key)
     host_copy = BENCH["host_segments"](device)
     assert all(not hasattr(v, "__cuda_array_interface__") for v in host_copy.values())
+
+
+def flushes(r, count, seed=5):
+    """Split a block into ``count`` row-sink flushes, each primary's rows kept in order.
+
+    A primary's ``j``-th of ``m`` rows goes to flush ``j * count // m``
+    shifted by a per-primary offset, so primaries straddle flushes at
+    different points, as transport flushes split them (#1998).
+    """
+    ids = np.asarray(r["electron_id"])
+    shift = np.random.default_rng(seed).integers(0, count, r["Ne"])
+    flush = np.empty(ids.size, dtype=np.int64)
+    for primary in range(r["Ne"]):
+        rows = np.flatnonzero(ids == primary)
+        flush[rows] = np.minimum(
+            np.arange(rows.size) * count // rows.size + shift[primary], count - 1
+        )
+    per_row = {k for k, v in r.items() if getattr(v, "shape", ())[:1] == ids.shape}
+    return [{k: (v[flush == f] if k in per_row else v) for k, v in r.items()} for f in range(count)]
+
+
+def assert_scores_equal(actual, expected):
+    assert actual.keys() == expected.keys()
+    for key in expected:
+        np.testing.assert_array_equal(actual[key], expected[key], err_msg=key)
+
+
+def test_flushed_block_rows_concatenate_to_the_block_rows():
+    r = block(n=40, per=(5, 120))
+    parts = flushes(r, 4)
+    assert all(part["electron_id"].size for part in parts)
+    kinds = max(Event) + 1
+    counts, path_um = BENCH["_block_tally_kernel"]()(
+        r["electron_id"], r["event_kind"], r["L_ang"], r["Ne"], kinds
+    )
+    rows = BENCH["concat_block_rows"]([BENCH["block_rows"](part) for part in parts])
+    actual = BENCH["scores_from_tallies"](counts, path_um, rows, r["Ne"], 300.0)
+    assert_scores_equal(actual, BENCH["block_scores"](r, r["Ne"], 300.0))
+
+
+@pytest.mark.skipif(BACKEND.name != "cuda", reason="CUDA device-resident rows")
+@pytest.mark.parametrize("count", [1, 3, 7])
+def test_flushed_device_block_scores_equal_the_whole_block(count):
+    import cupy as cp
+
+    host = block(n=300, per=(5, 400))
+    expected = BENCH["block_scores"](host, host["Ne"], 300.0)
+    sink = BENCH["FlushedBlock"](
+        host["Ne"],
+        300.0,
+        cone_scorer=lambda r, n: {
+            "cone": np.bincount(cp.asnumpy(r["electron_id"]), minlength=n).astype(float)
+        },
+    )
+    for part in flushes(host, count):
+        sink({k: cp.asarray(v) if isinstance(v, np.ndarray) else v for k, v in part.items()})
+    actual = sink.finish()
+    cone = actual.pop("cone")
+    assert_scores_equal(actual, expected)
+    np.testing.assert_array_equal(cone, expected["rows"])
+    assert sink.flushes == count and sink.rows == host["electron_id"].size
+
+
+def device_args(**overrides):
+    from types import SimpleNamespace
+
+    base = dict(
+        device_segments="auto",
+        flush_mib=None,
+        transport_core="cuda",
+        estimator="continuous",
+        capture_tracks=None,
+        capture_only=False,
+        forward_request=None,
+        forward_rule=None,
+        spectrum_step_ev=[],
+        spectrum_geometric_nodes=[],
+    )
+    return SimpleNamespace(**(base | overrides))
+
+
+@pytest.mark.parametrize(
+    ("overrides", "expected"),
+    [
+        ({}, (True, 2048)),
+        ({"flush_mib": 0}, (True, 0)),
+        ({"flush_mib": 4096}, (True, 4096)),
+        ({"device_segments": "off"}, (False, 0)),
+        ({"estimator": "discrete"}, (False, 0)),
+        ({"estimator": "discrete", "device_segments": "on"}, (True, 0)),
+        ({"transport_core": "per-electron", "estimator": "discrete"}, (False, 0)),
+        ({"capture_only": True}, (False, 0)),
+        ({"spectrum_step_ev": [25.0]}, (False, 0)),
+        ({"spectrum_step_ev": [25.0], "device_segments": "on"}, (True, 0)),
+    ],
+)
+def test_cuda_continuous_scoring_defaults_to_flushed_device_rows(overrides, expected):
+    assert BENCH["resolve_device_rows"](device_args(**overrides)) == expected
+    assert BENCH["DEFAULT_FLUSH_MIB"] == 2048
+
+
+@pytest.mark.parametrize(
+    "overrides",
+    [
+        {"device_segments": "on", "transport_core": "per-electron"},
+        {"flush_mib": -1},
+        {"flush_mib": 1024, "device_segments": "off"},
+        {"flush_mib": 1024, "estimator": "discrete", "device_segments": "on"},
+    ],
+)
+def test_unsupported_device_row_controls_are_refused(overrides):
+    with pytest.raises(ValueError, match=r"requires --transport-core cuda|--flush-mib needs"):
+        BENCH["resolve_device_rows"](device_args(**overrides))

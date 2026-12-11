@@ -120,6 +120,18 @@ class TransportContinuationConfig:
     ``on_round`` (diagnostics only) receives one ``phase="round"`` dict per
     launch with the launched population, rows, finished/refilled counts and
     scratch bytes, then one ``phase="assembly"`` dict timing the reassembly.
+
+    ``_row_sink`` (private, opt-in, #1998) bounds the rows a device-resident
+    pass retains instead of returning them joined. Whenever the staged rounds'
+    join peak passes ``staging_budget_bytes`` (one round may overshoot it),
+    the driver joins those rounds history-major, calls ``_row_sink(columns,
+    rows)`` with the joined device columns, drops them and continues the same
+    in-flight histories; the remainder is flushed at the end and the pass
+    returns no rows. Rounds are chronological per history, so each history's
+    rows across flushes are its canonical rows in order; rows of different
+    histories interleave by flush. Only ``keep_on_device`` passes take a sink.
+    The transport pass (``host_pass``) adapts it so callers of
+    ``_simulate_trajectories`` receive one partial result dict per flush.
     """
 
     rows_per_round: int | None = None
@@ -127,6 +139,7 @@ class TransportContinuationConfig:
     device_staging: bool = True
     staging_budget_bytes: int | None = None
     on_round: Callable[[dict[str, Any]], None] | None = None
+    _row_sink: Callable[[tuple, int], None] | None = None
 
     def __post_init__(self):
         if self.rows_per_round is not None and int(self.rows_per_round) < 1:
@@ -296,11 +309,21 @@ def _chunk_bytes(chunk):
 
 
 class _Retained:
-    """Retained rounds, staged on the device within a budget, else on the host."""
+    """Retained rounds, staged on the device within a budget, else on the host.
 
-    def __init__(self, xp, cont, keep_on_device, to_host):
+    ``flush`` (a row sink, #1998) keeps every round on the device and reports
+    :meth:`full` past the budget instead of spilling to the host.
+    """
+
+    def __init__(self, xp, cont, keep_on_device, to_host, *, flush=False):
+        if flush and not keep_on_device:
+            raise ValueError("a continuation row sink needs keep_on_device")
         self.on_device = keep_on_device or cont.device_staging
-        self.budget = None if keep_on_device or not self.on_device else staging_budget(xp, cont)
+        self.flush = flush
+        bounded = flush or (self.on_device and not keep_on_device)
+        self.budget = staging_budget(xp, cont) if bounded else None
+        self.flushes = 0
+        self.flush_peak = 0
         self.xp = xp
         self.to_host = to_host
         self.arena = None
@@ -326,7 +349,7 @@ class _Retained:
             self.run_bytes += RUN_BYTES * int(lanes)
             # The join holds the staged rounds, one joined column (each column
             # frees its round slices once joined) and the run table.
-            if self.peak_bytes() > self.budget:
+            if not self.flush and self.peak_bytes() > self.budget:
                 # Spilling copies every staged round plus this one to the host.
                 admit_host_allocation(self.staged_bytes, "continuation staged-round spill")
                 self.chunks = [self._host(c) for c in self.chunks]
@@ -343,6 +366,17 @@ class _Retained:
             # alongside every previously retained round.
             admit_host_allocation(_chunk_bytes(gathered), "continuation retained round download")
         self.chunks.append(gathered if self.on_device else self._host(gathered))
+
+    def full(self):
+        """Whether a sink should flush: the staged join peak passed the budget."""
+        return self.flush and self.peak_bytes() > self.budget
+
+    def take(self):
+        """Hand over the staged rounds for a flush and restart the accounting."""
+        self.flush_peak = max(self.flush_peak, self.peak_bytes())
+        chunks, self.chunks = self.chunks, []
+        self.staged_bytes, self.column_bytes, self.run_bytes = 0, None, 0
+        return chunks
 
     def _host(self, chunk):
         return tuple(self._download(c, a) for c, a in enumerate(chunk))
@@ -456,6 +490,27 @@ def _scatter_host(chunks, rows_total, retained, targets, nseg, *, qualify_native
     retained.clear()
 
 
+def _flush_rounds(xp, retained, chunks, Ne, columns, sink):
+    """Join the staged rounds history-major and hand them to ``sink`` (#1998).
+
+    ``chunks`` are those rounds' ``(histories, counts)`` records and are
+    consumed. A history's rows inside one flush stay in round order, the
+    order its canonical rows have, so flushes split each history's rows into
+    consecutive in-order pieces. Returns the flushed row count.
+    """
+    rows_total = np.zeros(Ne, dtype=np.int64)
+    for histories, counts in chunks:
+        rows_total[histories] += counts  # a round holds each history once
+    nseg = int(rows_total.sum())
+    staged = retained.take()
+    runs = list(_canonical_runs(chunks, rows_total))
+    chunks.clear()
+    if nseg:  # ``flushes`` counts sink calls; an empty remainder makes none
+        retained.flushes += 1
+        sink(join_rounds(xp, runs, staged, columns, nseg), nseg)
+    return nseg
+
+
 def _pending_order(Ne, history_order):
     pending = np.arange(Ne, dtype=np.int32) if history_order is None else history_order
     pending = np.asarray(pending, dtype=np.int32)
@@ -503,6 +558,57 @@ def _round_buffers(xp, alloc_scratch, n_active, quantum):
     return scratch, xp.zeros(n_active, dtype=xp.int64), xp.zeros(n_active, dtype=xp.int8)
 
 
+def _finish_rounds(xp, cont, retained, pending_rows, Ne, columns, out_bufs, keep_on_device):
+    """Assemble the retained rounds, or flush the last ones to the sink; the joined rows.
+
+    ``pending_rows`` is ``(chunks, staged_chunks, rows_total, nseg)`` from the
+    round loop. Reports the ``phase="assembly"`` record to ``cont.on_round``.
+    """
+    from ..runner import _nsys_pop, _nsys_push
+
+    chunks, staged_chunks, rows_total, nseg = pending_rows
+    sink = cont._row_sink
+    assembly = time.perf_counter()
+    _nsys_push("pyrite.transport.continuation.assemble")
+    on_device = retained.on_device
+    retained.close()
+    join_stats = {}
+    if sink is not None:
+        _flush_rounds(xp, retained, staged_chunks, Ne, columns, sink)
+        # The rows went to the sink: the pass returns empty joined columns.
+        joined = tuple(a[:0] for a in columns)
+    else:
+        joined = _assemble(
+            xp,
+            chunks,
+            rows_total,
+            retained.chunks,
+            columns,
+            out_bufs,
+            nseg,
+            on_device,
+            keep_on_device,
+            join_stats,
+        )
+    _nsys_pop()
+    if cont.on_round is not None:
+        cont.on_round(
+            {
+                "phase": "assembly",
+                "rows": nseg,
+                "wall_s": time.perf_counter() - assembly,
+                "staged": on_device,
+                "staging_budget_bytes": retained.budget,
+                "spilled_round": retained.spilled_round,
+                "staged_peak_bytes": retained.peak_bytes() if on_device else None,
+                "pool_peak_bytes": join_stats.get("pool_peak_bytes"),
+                "flushes": retained.flushes,
+                "flush_peak_bytes": retained.flush_peak if sink is not None else None,
+            }
+        )
+    return joined
+
+
 def _drive_continuation_rounds(
     core,
     core_args,
@@ -537,15 +643,18 @@ def _drive_continuation_rounds(
     row_bytes = continuation_row_bytes(alloc_scratch(1)) + getattr(vacuum, "scratch_row_bytes", 0)
     n_active, per_lane = active_population(Ne, row_bytes, config, cont, quantum)
     scratch, seg_count, exit_code = _round_buffers(xp, alloc_scratch, n_active, quantum)
-    retained = _Retained(xp, cont, keep_on_device, to_host)
+    sink = cont._row_sink
+    retained = _Retained(xp, cont, keep_on_device, to_host, flush=sink is not None)
     state = tuple(xp.zeros((Ne, _STATE_WORDS), dtype=t) for t in (xp.int32, xp.uint64, xp.float64))
     pending = _pending_order(Ne, history_order)
     rows_total = np.zeros(Ne, dtype=np.int64)
     chunks = []
+    # Records of the rounds staged since the last flush; ``chunks`` without a sink.
+    staged_chunks = [] if sink is not None else chunks
     tallies = dict.fromkeys(_TALLIED, 0)
     active = pending[:n_active]
     next_pending = active.size
-    nseg = 0
+    nseg = rounds = 0
     from ..runner import _nsys_pop, _nsys_push
 
     while active.size:
@@ -581,13 +690,16 @@ def _drive_continuation_rounds(
         _nsys_pop()
         if nseg > max_segments:
             raise RuntimeError("segment buffer exhausted")
-        chunks.append((active.copy(), counts))
+        staged_chunks.append((active.copy(), counts))
         rows_total[active] += counts
+        if retained.full():  # never without a sink
+            _flush_rounds(xp, retained, staged_chunks, Ne, scratch[: len(out_bufs)], sink)
+        rounds += 1
         for code in tallies:
             tallies[code] += int((codes == code).sum())
         finished = codes != EXIT_SUSPENDED
         record = {
-            "round": len(chunks) - 1,
+            "round": rounds - 1,
             "launched": m,
             "rows_per_round": cap,
             "scratch_bytes": int(sum(a.nbytes for a in scratch))
@@ -623,36 +735,9 @@ def _drive_continuation_rounds(
         if finished.any() and on_batch is not None:
             on_batch(int(next_pending - active.size), Ne)
 
-    _record_pass(quantum, n_active, len(chunks))
-    assembly = time.perf_counter()
-    _nsys_push("pyrite.transport.continuation.assemble")
-    on_device = retained.on_device
-    retained.close()
-    join_stats = {}
-    joined = _assemble(
-        xp,
-        chunks,
-        rows_total,
-        retained.chunks,
-        scratch[: len(out_bufs)],
-        out_bufs,
-        nseg,
-        on_device,
-        keep_on_device,
-        join_stats,
+    _record_pass(quantum, n_active, rounds)
+    pending_rows = (chunks, staged_chunks, rows_total, nseg)
+    joined = _finish_rounds(
+        xp, cont, retained, pending_rows, Ne, scratch[: len(out_bufs)], out_bufs, keep_on_device
     )
-    _nsys_pop()
-    if cont.on_round is not None:
-        cont.on_round(
-            {
-                "phase": "assembly",
-                "rows": nseg,
-                "wall_s": time.perf_counter() - assembly,
-                "staged": on_device,
-                "staging_budget_bytes": retained.budget,
-                "spilled_round": retained.spilled_round,
-                "staged_peak_bytes": retained.peak_bytes() if on_device else None,
-                "pool_peak_bytes": join_stats.get("pool_peak_bytes"),
-            }
-        )
     return (nseg, *(tallies[code] for code in _TALLIED), joined, to_host(d_stragg))
