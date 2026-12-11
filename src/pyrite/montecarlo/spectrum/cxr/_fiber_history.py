@@ -13,6 +13,7 @@ from dataclasses import dataclass
 from numbers import Integral
 
 import numpy as np
+from numba import njit, prange
 
 from ...._backend import REAL, xp
 
@@ -329,6 +330,31 @@ def _prepared_history_rows(st, route):
     return primary_roll_rows(ids, rolls, xp=xp)
 
 
+@njit(cache=True, inline="always")
+def _history_dot(a, b):  # pragma: no cover - numba
+    return a[0] * b[0] + a[1] * b[1] + a[2] * b[2]
+
+
+@njit(cache=True, parallel=True, fastmath=False)
+def _host_history_gather(g, es, ep, rows, n_hat):  # pragma: no cover - numba
+    """Gather FP64 geometry and contract in the elementwise NumPy order."""
+    n = rows.size
+    G = np.empty((n, 3), dtype=np.float64)
+    ES = np.empty_like(G)
+    EP = np.empty_like(G)
+    ndg = np.empty(n, dtype=np.float64)
+    ges = np.empty_like(ndg)
+    gep = np.empty_like(ndg)
+    for i in prange(n):
+        j = rows[i]
+        for k in range(3):
+            G[i, k], ES[i, k], EP[i, k] = g[j, k], es[j, k], ep[j, k]
+        ndg[i] = _history_dot(G[i], n_hat)
+        ges[i] = _history_dot(G[i], ES[i])
+        gep[i] = _history_dot(G[i], EP[i])
+    return G, ES, EP, ndg, ges, gep
+
+
 def accumulate_history_rolls(st, tables, accumulate_reflection, mu_tables):
     """One coupling row per reflection, one roll per represented primary.
 
@@ -355,6 +381,8 @@ def accumulate_history_rolls(st, tables, accumulate_reflection, mu_tables):
     for i, g2, geometry, weight in _history_orientation_rows(st, c, s, xp=xp):
         if gather:
             G, ES, EP, ndg, ges, gep = fused_history_gather(geometry, rows, st.n_hat_d)
+        elif xp is np and rows.size >= 16_384:
+            G, ES, EP, ndg, ges, gep = _host_history_gather(*geometry, rows, st.n_hat_d)
         else:
             G, ES, EP = (a.astype(REAL, copy=False)[rows] for a in geometry)
             ndg, ges, gep = _matvec3(G, st.n_hat_d), _rowdot3(G, ES), _rowdot3(G, EP)
