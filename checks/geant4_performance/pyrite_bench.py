@@ -34,6 +34,7 @@ import os
 import resource
 import sys
 import time
+from dataclasses import replace
 from functools import cache
 from itertools import pairwise
 from pathlib import Path
@@ -669,7 +670,7 @@ extern "C" __global__ void path_sum(
 {{
     long long primary = (long long)blockDim.x * blockIdx.x + threadIdx.x;
     if (primary >= n) return;
-    double total = 0.0;
+    double total = path_um[primary];  // zero, or the earlier flushes' sum
     for (long long j = starts[primary]; j < starts[primary + 1]; ++j) {{
         total += (double)length_ang[order[j]] / 1e4;
     }}
@@ -685,12 +686,15 @@ def _path_sum_kernel(real):
     return cp.RawKernel(_PATH_SUM_SOURCE.format(real=real), "path_sum")
 
 
-def _device_block_tally(ids, events, lengths_ang, n, kinds):
-    """Device twin of :func:`_count_events_and_path`, equal bit for bit.
+def _device_block_tally(ids, events, lengths_ang, n, kinds, totals=None):
+    """Device twin of :func:`_count_events_and_path`, equal bit for bit; device arrays.
 
     Counts are exact integers. Each primary's path is summed by one thread
     over its rows in original order (a stable sort keeps that order), with
-    the same FP64 widening and division as the host loop.
+    the same FP64 widening and division as the host loop. ``totals`` (the
+    ``(counts, path_um)`` of earlier row-sink flushes, #1998) is updated in
+    place: counts add exactly and each path sum continues from its total, so
+    a primary's rows split over in-order flushes sum as one block would.
     """
     import cupy as cp
 
@@ -704,7 +708,10 @@ def _device_block_tally(ids, events, lengths_ang, n, kinds):
     counts = cp.bincount(flat, minlength=n * kinds).astype(cp.float64).reshape(n, kinds)
     order = cp.argsort(keys)  # stable
     starts = cp.searchsorted(keys[order], cp.arange(n + 1, dtype=cp.int64))
-    path_um = cp.empty(n, dtype=cp.float64)
+    if totals is None:
+        totals = cp.zeros((n, kinds), dtype=cp.float64), cp.zeros(n, dtype=cp.float64)
+    cumulative, path_um = totals
+    cumulative += counts
     lengths = cp.ascontiguousarray(lengths_ang)
     threads = 128
     _path_sum_kernel(real)(
@@ -712,7 +719,7 @@ def _device_block_tally(ids, events, lengths_ang, n, kinds):
         (threads,),
         (order.astype(cp.int64), starts.astype(cp.int64), lengths, path_um, cp.int64(n)),
     )
-    return counts.get(), path_um.get()
+    return cumulative, path_um
 
 
 def _event_rows(events, code):
@@ -725,10 +732,46 @@ def _event_rows(events, code):
     return np.flatnonzero(events == code)
 
 
+def _check_rows(ids, ev, lengths, n):
+    if n < 1 or ids.ndim != 1 or ev.shape != ids.shape or lengths.shape != ids.shape:
+        raise ValueError("invalid primary ids, scores or incident population")
+
+
+def block_rows(r):
+    """Host copies of the few rows :func:`scores_from_tallies` reads besides the tallies.
+
+    Exit rows (primary, FP32 exit energy, exit direction cosine) per exit
+    face and photon rows (primary, FP64 energy) at or above the lowest band,
+    each in row order. Concatenating these over in-order row-sink flushes
+    keeps every primary's rows in order, so the scores stay bitwise.
+    """
+    from pyrite.montecarlo.transport.events import SegmentEvent as EventKind
+
+    ids, ev = r["electron_id"], r["event_kind"]
+    out = {}
+    for code in (EventKind.EXIT_BOTTOM, EventKind.EXIT_TOP):
+        rows = _event_rows(ev, code)
+        out[code] = (
+            _host_rows(ids, rows),
+            _host_rows(r["E_end_keV"], rows),
+            _host_rows(r["v_hat"], rows)[:, 2],
+        )
+    k, photon = _photon_rows(r["hard_radiative_k_eV"], BANDS[0][1])
+    out["photon"] = (_host_rows(ids, photon), k)
+    return out
+
+
+def concat_block_rows(parts):
+    """One :func:`block_rows` record from several flushes', in flush order."""
+    return {
+        key: tuple(np.concatenate([p[key][i] for p in parts]) for i in range(len(parts[0][key])))
+        for key in parts[0]
+    }
+
+
 def block_scores(r, n, e0_keV):
     """Count events and sum track lengths together in original row order."""
     from pyrite.montecarlo.transport.events import SegmentEvent as EventKind
-    from pyrite.perf.precision import grouped_scores
 
     # A device-resident block tallies on the device and copies back only
     # per-primary results and the selected exit and photon rows.
@@ -736,12 +779,20 @@ def block_scores(r, n, e0_keV):
         v if _is_device(v) else np.asarray(v)
         for v in (r["electron_id"], r["event_kind"], r["L_ang"])
     )
-    if n < 1 or ids.ndim != 1 or ev.shape != ids.shape or lengths.shape != ids.shape:
-        raise ValueError("invalid primary ids, scores or incident population")
+    _check_rows(ids, ev, lengths, n)
     if _is_device(ids):
         counts, path_um = _device_block_tally(ids, ev, lengths, n, max(EventKind) + 1)
+        counts, path_um = counts.get(), path_um.get()
     else:
         counts, path_um = _block_tally_kernel()(ids, ev, lengths, n, max(EventKind) + 1)
+    return scores_from_tallies(counts, path_um, block_rows(r), n, e0_keV)
+
+
+def scores_from_tallies(counts, path_um, rows, n, e0_keV):
+    """Per-primary block scores from event counts, path sums and :func:`block_rows`."""
+    from pyrite.montecarlo.transport.events import SegmentEvent as EventKind
+    from pyrite.perf.precision import grouped_scores
+
     out = {
         name: counts[:, code]
         for name, code in [
@@ -754,12 +805,9 @@ def block_scores(r, n, e0_keV):
     terminal = out["backscattered"] + out["transmitted"] + out["side_exited"] + out["stopped"]
     if not np.all(terminal == 1.0):
         raise RuntimeError("every primary needs exactly one terminal row")
-    m = _event_rows(ev, EventKind.EXIT_BOTTOM)
-    out["transmitted_energy_keV"] = grouped_scores(
-        _host_rows(ids, m), _host_rows(r["E_end_keV"], m), n
-    )
-    k, photon = _photon_rows(r["hard_radiative_k_eV"], BANDS[0][1])
-    k_ids = _host_rows(ids, photon)
+    exit_ids, exit_energy, _mu = rows[EventKind.EXIT_BOTTOM]
+    out["transmitted_energy_keV"] = grouped_scores(exit_ids, exit_energy, n)
+    k_ids, k = rows["photon"]
     for name, lo, hi in BANDS:
         m = (k >= lo) & (k < hi)
         out[name] = grouped_scores(k_ids[m], np.ones(m.sum()), n)
@@ -776,7 +824,7 @@ def block_scores(r, n, e0_keV):
         ("rows_delta", EventKind.DELTA),
     ]:
         out[name] = counts[:, code]
-    out |= exit_distribution_scores(r, ids, ev, n, e0_keV)
+    out |= exit_distribution_scores(rows, n, e0_keV)
     return out
 
 
@@ -797,12 +845,13 @@ def _photon_rows(k_eV, low_eV):
     return k_all[photon], photon
 
 
-def exit_distribution_scores(r, ids, ev, n, e0_keV):
+def exit_distribution_scores(rows, n, e0_keV):
     """Per-primary exit-distribution indicators (#894): cosine and energy-fraction bins.
 
     Exit energy is binned as a fraction of the beam energy, so every scene shares
     the bin definitions. Cosine edges follow the #838 equivalence study; a
     backscattered electron's cosine is taken against the outward normal.
+    ``rows`` is a :func:`block_rows` record.
     """
     import numpy as np
 
@@ -814,10 +863,9 @@ def exit_distribution_scores(r, ids, ev, n, e0_keV):
         ("transmitted", EventKind.EXIT_BOTTOM, 1.0),
         ("backscattered", EventKind.EXIT_TOP, -1.0),
     ]:
-        rows = _event_rows(ev, code)
-        sub = _host_rows(ids, rows)
-        mu = sign * _host_rows(r["v_hat"], rows)[:, 2].astype(np.float64)
-        energy = _host_rows(r["E_end_keV"], rows).astype(np.float64) / float(e0_keV)
+        sub, energy_keV, mu_z = rows[code]
+        mu = sign * mu_z.astype(np.float64)
+        energy = energy_keV.astype(np.float64) / float(e0_keV)
         for index, (low, high) in enumerate(pairwise(COSINE_EDGES)):
             sel = (mu >= low) & (mu < high)
             out[f"{prefix}_mu_bin_{index}"] = grouped_scores(sub[sel], np.ones(sel.sum()), n)
@@ -825,6 +873,54 @@ def exit_distribution_scores(r, ids, ev, n, e0_keV):
             sel = (energy >= low) & (energy < high)
             out[f"{prefix}_energy_bin_{index}"] = grouped_scores(sub[sel], np.ones(sel.sum()), n)
     return out
+
+
+class FlushedBlock:
+    """Row sink that scores one device-resident block flush by flush (#1998).
+
+    Each flush tallies events and continues the path sums on the device,
+    keeps its exit and photon rows (:func:`block_rows`) and adds the
+    continuous cone scores of its rows. Transport flushes in order per
+    primary, so :meth:`finish` returns :func:`block_scores` bit for bit; the
+    cone sums regroup by flush and agree to rounding. ``seconds`` is the
+    synchronized wall time spent in the sink.
+    """
+
+    def __init__(self, n, e0_keV, cone_scorer=None, sync=lambda: None):
+        self.n, self.e0_keV, self.cone_scorer, self.sync = n, e0_keV, cone_scorer, sync
+        self.totals, self.parts, self.cone = None, [], None
+        self.rows = self.flushes = 0
+        self.seconds = 0.0
+
+    def __call__(self, r):
+        from pyrite.montecarlo.transport.events import SegmentEvent as EventKind
+
+        self.sync()
+        t0 = time.perf_counter()
+        ids, ev, lengths = r["electron_id"], r["event_kind"], r["L_ang"]
+        _check_rows(ids, ev, lengths, self.n)
+        self.totals = _device_block_tally(ids, ev, lengths, self.n, max(EventKind) + 1, self.totals)
+        self.parts.append(block_rows(r))
+        if self.cone_scorer is not None:
+            scores = self.cone_scorer(r, self.n)
+            if self.cone is None:
+                self.cone = scores
+            else:
+                for key, value in scores.items():
+                    self.cone[key] += value
+        self.rows += int(ids.size)
+        self.flushes += 1
+        self.sync()
+        self.seconds += time.perf_counter() - t0
+
+    def finish(self):
+        """The block's per-primary scores; a block without flushes has no rows."""
+        if not self.parts:
+            raise RuntimeError("the row sink received no rows")
+        counts, path_um = (a.get() for a in self.totals)
+        rows = concat_block_rows(self.parts)
+        out = scores_from_tallies(counts, path_um, rows, self.n, self.e0_keV)
+        return out | (self.cone or {})
 
 
 class Messages(logging.Handler):
@@ -920,6 +1016,14 @@ def main():
         action="store_true",
         help="keep each block's transport rows on the GPU for scoring (#1993); "
         "host-only arms receive a host copy",
+    )
+    parser.add_argument(
+        "--flush-mib",
+        type=int,
+        default=0,
+        help="with --device-segments and the continuous estimator: score each block's "
+        "retained rows whenever they reach this many MiB on the GPU, then continue the "
+        "same electrons (#1998); 0 keeps whole blocks",
     )
     parser.add_argument(
         "--pool-release",
@@ -1166,6 +1270,23 @@ def main():
         )
     if args.device_segments and args.transport_core != "cuda":
         parser.error("--device-segments requires --transport-core cuda")
+    if args.flush_mib < 0 or (
+        args.flush_mib
+        and (
+            not args.device_segments
+            or args.estimator != "continuous"
+            or args.capture_tracks is not None
+            or args.capture_only
+            or args.forward_request is not None
+            or args.forward_rule is not None
+            or args.spectrum_step_ev
+            or args.spectrum_geometric_nodes
+        )
+    ):
+        parser.error(
+            "--flush-mib needs --device-segments and the continuous estimator, "
+            "without capture, forward replay or spectrum grids"
+        )
     if args.tally == "absorbing" and (
         args.estimator != "continuous"
         or args.cone_mode == "point"
@@ -1425,6 +1546,34 @@ def main():
     last_grids = {}
     grid_nodes = spectrum_grids(args, mat, comp, float(scene["energy_keV"]))
 
+    def cone_block(r, n):
+        """Continuous cone scores of a block's (or flush's) rows, per primary."""
+        parts = [
+            (first, continuous_cone_scores(sub, count, cone, ctx))
+            for first, count, sub in electron_groups(r, n, args.score_rows)
+        ]
+        out = {}
+        for key in parts[0][1]:
+            v = np.empty(n)
+            for first, part in parts:
+                v[first : first + part[key].size] = part[key]
+            out[key] = v
+        return out
+
+    def flushed_block(n):
+        """A block's row sink and transport arguments; ``(None, kwargs)`` without one."""
+        if not args.flush_mib:
+            return None, kwargs
+        sink = FlushedBlock(n, kwargs["E0_keV"], cone_block, sync)
+        cont = replace(
+            config.continuation, staging_budget_bytes=args.flush_mib * 1024**2, _row_sink=sink
+        )
+        # Photon directions are drawn in whole-block row order; no score here reads them.
+        block_kwargs = kwargs | dict(
+            per_electron_config=replace(config, continuation=cont), _complete_hard_photons=False
+        )
+        return sink, block_kwargs
+
     def request(seed, histories, capture=None, *, primary=None):
         # Optional study instrumentation supplied by a runpy caller (#895).
         # The ordinary benchmark creates no events or timing proxies.
@@ -1435,6 +1584,7 @@ def main():
         moment_identities = {}
         retained = 0
         rounds.update(launched_rows=0, launches=0, assembly=[])
+        flushes = []
         log.messages.clear()
         free(request=True)
         sync()
@@ -1442,19 +1592,28 @@ def main():
         transport_s = scoring_s = 0.0
         grids = {label: dict(seconds=0.0, density_sum=None, chunks=set()) for label in grid_nodes}
         for offset, n in balanced_blocks(histories, args.block):
+            sink, block_kwargs = flushed_block(n)
             t1 = time.perf_counter()
-            r = simulate_trajectories(**kwargs, Ne=n, seed=seed, _electron_start=offset)
+            r = simulate_trajectories(**block_kwargs, Ne=n, seed=seed, _electron_start=offset)
             sync()
-            transport_s += time.perf_counter() - t1
+            # Flush scoring runs inside the transport call; book it as scoring.
+            sink_s = 0.0 if sink is None else sink.seconds
+            transport_s += time.perf_counter() - t1 - sink_s
             if moment_policy is not None:
                 identity = r["radiative"]
                 moment_identities[identity["moment_table_sha256"]] = {
                     key: value for key, value in identity.items() if key.startswith("moment_")
                 }
-            retained += int(r["event_kind"].size)
-            t2 = time.perf_counter()
+            retained += int(r["event_kind"].size) if sink is None else sink.rows
+            t2 = time.perf_counter() - sink_s
             free()
-            block = {} if reducer is not None else block_scores(r, n, kwargs["E0_keV"])
+            if sink is not None:
+                block = sink.finish()
+                flushes.append(sink.flushes)
+            elif reducer is not None:
+                block = {}
+            else:
+                block = block_scores(r, n, kwargs["E0_keV"])
             if capture is not None:
                 for first, count, sub in electron_groups(host_segments(r), n, args.score_rows):
                     capture.append(sub, offset + first, count)
@@ -1462,16 +1621,8 @@ def main():
                 block.update(
                     forward_block_scores(host_segments(r), n, ctx, forward, args.score_rows)
                 )
-            elif not args.capture_only and args.estimator == "continuous":
-                parts = [
-                    (first, continuous_cone_scores(sub, count, cone, ctx))
-                    for first, count, sub in electron_groups(r, n, args.score_rows)
-                ]
-                for key in parts[0][1]:
-                    v = np.empty(n)
-                    for first, part in parts:
-                        v[first : first + part[key].size] = part[key]
-                    block[key] = v
+            elif sink is None and not args.capture_only and args.estimator == "continuous":
+                block |= cone_block(r, n)
             elif not args.capture_only:
                 block |= discrete_cone_scores(host_segments(r), n, cone)
             sync()
@@ -1502,6 +1653,7 @@ def main():
         work = dict(
             rounds,
             retained_rows=retained,
+            flushes_per_block=flushes,
             scoring_s=scoring_s,
             schedule=sorted({m for m in log.messages if "schedule" in m}),
         )
@@ -1686,6 +1838,7 @@ def main():
             rows_per_round=args.rows_per_round,
             device_staging=args.device_staging,
             device_segments=args.device_segments,
+            flush_mib=args.flush_mib,
             pool_release=args.pool_release,
             radiative_moments=args.radiative_moments,
             moment_level=args.moment_level,
