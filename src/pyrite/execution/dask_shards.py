@@ -80,6 +80,8 @@ class ShardedDaskExecutor(DaskExecutor):
         return execute_sharded(self, cases, callback=callback, **options)
 
     def _validate_configuration(self) -> None:
+        if self.config.cpu_threads_per_worker > 1:
+            raise ValueError("history-sharded Dask requires cpu_threads_per_worker=1")
         if self.sharding.scoring == "mixed-gpu":
             if self.config.cluster != "existing":
                 raise ValueError("mixed-gpu scoring requires cluster='existing'")

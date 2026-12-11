@@ -252,6 +252,8 @@ PixelRayMap = { target = "pyrite.results.model:PixelRayMap", status = "advanced-
 PixelMetadata = { target = "pyrite.results.model:PixelMetadata", status = "advanced-stable" }
 
 [package_exports."pyrite.execution"]
+# #1988: optional native CPU threads per case in a managed SLURM worker.
+DaskConfig = { target = "pyrite.execution.dask:DaskConfig", status = "experimental" }
 # #1956: in-process CPU workers, thread cap and host-memory admission for simulate(resources=);
 # never enters case identity. cpu_workers > 1 needs the per-electron core (explicit opt-in).
 HostResources = { target = "pyrite.execution.host:HostResources", status = "experimental" }

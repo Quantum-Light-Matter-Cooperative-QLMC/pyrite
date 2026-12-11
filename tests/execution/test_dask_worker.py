@@ -1,5 +1,6 @@
 """Worker-side staged artifact recovery without a Dask cluster or GPU."""
 
+import json
 import sys
 from contextlib import nullcontext
 from types import ModuleType
@@ -30,7 +31,7 @@ def _stage(tmp_path, monkeypatch, records):
     )
     package = ModuleType("pyrite.montecarlo")
     monkeypatch.setitem(sys.modules, "pyrite.montecarlo", package)
-    monkeypatch.setattr(backend, "single_native_thread", nullcontext)
+    monkeypatch.setattr(backend, "_native_thread_cap", nullcontext)
     return CaseArtifactStore(tmp_path / "store"), package
 
 
@@ -108,3 +109,28 @@ def test_worker_validates_directional_survivor_without_scalar(tmp_path, monkeypa
     with pytest.raises(ArtifactIntegrityError):
         backend._worker_run_unit(str(tmp_path), 0)
     assert store.reference("hopg", record["content_key"]) is None
+
+
+def test_worker_applies_staged_numba_cap_and_restores_previous(tmp_path, monkeypatch):
+    import numba
+
+    native_thread_cap = backend._native_thread_cap
+    _, package = _stage(tmp_path, monkeypatch, [_record(0)])
+    monkeypatch.setattr(backend, "_native_thread_cap", native_thread_cap)
+    path = tmp_path / "plan.json"
+    plan = json.loads(path.read_text())
+    plan["numba_threads_per_task"] = 4
+    _atomic_json(path, plan)
+
+    def run_cases(cases, *, callback, **options):
+        assert numba.get_num_threads() == min(4, numba.config.NUMBA_NUM_THREADS)
+        callback(0, cases[0], {"value": 1})
+
+    package.run_cases = run_cases
+    original = numba.get_num_threads()
+    numba.set_num_threads(1)
+    try:
+        backend._worker_run_unit(str(tmp_path), 0)
+        assert numba.get_num_threads() == 1
+    finally:
+        numba.set_num_threads(original)

@@ -80,6 +80,26 @@ def test_cpu_job_packs_one_single_threaded_worker_per_core(tmp_path):
     assert plan["worker_processes_per_allocation"] == 6
 
 
+def test_cpu_job_can_pack_fewer_workers_with_one_task_slot_each(tmp_path):
+    executor = _executor(
+        tmp_path,
+        {"cluster": "slurm", "cpu_threads_per_worker": 4},
+        resources={"cpu_cores": 16},
+    )
+    script = _job_script(executor)
+    assert "#SBATCH --cpus-per-task=16" in script
+    assert "--nworkers 4" in script and "--nthreads 1" in script
+    assert executor.topology()["worker_processes_per_allocation"] == 4
+    assert executor.topology()["threads_per_worker_process"] == 1
+    assert executor.topology()["numba_threads_per_task"] == 4
+
+
+def test_cpu_threads_per_worker_must_divide_allocation(tmp_path):
+    executor = _executor(tmp_path, {"cluster": "slurm", "cpu_threads_per_worker": 4})
+    with pytest.raises(ValueError, match="must divide"):
+        executor.validate_run_options({})
+
+
 def test_site_settings_from_named_dask_config_section(tmp_path):
     section = dict(dask.config.get("jobqueue.slurm"))
     section.update({key.replace("_", "-"): value for key, value in SITE.items()})

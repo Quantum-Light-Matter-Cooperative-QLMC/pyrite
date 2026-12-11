@@ -12,7 +12,7 @@ import os
 import uuid
 from collections import deque
 from collections.abc import Callable, Generator, Mapping, Sequence
-from contextlib import closing, contextmanager
+from contextlib import AbstractContextManager, closing, contextmanager
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from threading import Event, Lock
@@ -37,25 +37,23 @@ from .slurm import _atomic_json, _save_input
 
 
 @contextmanager
-def single_native_thread() -> Generator[None]:
-    """Run a Dask task body on one native thread: BLAS/OpenMP pools and Numba's team.
-
-    ``threadpool_limits(limits=1)`` caps the pools threadpoolctl sees, but not
-    Numba's parallel team: a ``prange`` kernel inside it still spans the
-    worker's full CPU mask (#1432, qlmc job 15941). Workers already own one
-    allocated CPU each, so both are capped here and Numba's count is restored
-    on exit (#1395).
-    """
+def _native_thread_cap(count: int) -> Generator[None]:
+    """Limit a Dask task's Numba team and keep BLAS pools at one (#1395/#1432)."""
     import numba
     from threadpoolctl import threadpool_limits
 
     previous = numba.get_num_threads()
-    numba.set_num_threads(1)
+    numba.set_num_threads(min(count, vars(numba.config)["NUMBA_NUM_THREADS"]))
     try:
         with threadpool_limits(limits=1):
             yield
     finally:
         numba.set_num_threads(previous)
+
+
+def single_native_thread() -> AbstractContextManager[None]:
+    """Run a history-shard task with one thread in each native pool."""
+    return _native_thread_cap(1)
 
 
 @dataclass(frozen=True, slots=True)
@@ -65,7 +63,9 @@ class DaskConfig:
     `cluster='existing'` connects through exactly one of `scheduler_address`
     or `scheduler_file`. With `cluster='slurm'`, `workers`/`max_workers`
     count SLURM jobs; each CPU job packs one single-threaded Dask worker
-    process per allocated core, and a GPU job runs one worker labelled
+    process per allocated core by default. Set `cpu_threads_per_worker` to
+    divide a CPU allocation among fewer workers with wider Numba teams. Each
+    process still has one Dask task slot. A GPU job runs one worker labelled
     `GPU=1`. Site settings come from dask-jobqueue configuration, selected
     by `config_name`, plus the `jobqueue` table of cluster keywords; PyRITE
     fields (resources, `partition`, `walltime`) override both. GPU jobs need
@@ -89,13 +89,13 @@ class DaskConfig:
     scheduler_file: str | None = None
     config_name: str | None = None
     jobqueue: dict[str, Any] = field(default_factory=dict, hash=False)
+    cpu_threads_per_worker: int = 1
 
     def __post_init__(self) -> None:
         from .slurm import _WALLTIME, _token
 
         if self.cluster not in ("existing", "local", "slurm"):
             raise ValueError("cluster must be existing, local, or slurm")
-        self._validate_connection()
         if self.cluster != "slurm" and (self.config_name is not None or self.jobqueue):
             raise ValueError("config_name and jobqueue apply only to cluster='slurm'")
         object.__setattr__(self, "jobqueue", _dask_slurm.normalize_jobqueue(self.jobqueue))
@@ -105,6 +105,7 @@ class DaskConfig:
             raise ValueError("adaptive scaling requires cluster='slurm'")
         limits = {
             "workers": (self.workers, 1),
+            "cpu_threads_per_worker": (self.cpu_threads_per_worker, 1),
             "cases_per_task": (self.cases_per_task, 1),
             "max_workers": (
                 self.workers if self.max_workers is None else self.max_workers,
@@ -115,6 +116,7 @@ class DaskConfig:
         for name, (value, minimum) in limits.items():
             if type(value) is not int or value < minimum:
                 raise ValueError(f"{name} must be an integer >= {minimum}")
+        self._validate_connection()
         _token("partition", self.partition)
         _token("config_name", self.config_name)
         if self.walltime is not None and not _WALLTIME.fullmatch(self.walltime):
@@ -123,7 +125,9 @@ class DaskConfig:
             raise ValueError("poll_seconds must be positive")
 
     def _validate_connection(self) -> None:
-        """An existing cluster is reached through exactly one scheduler locator."""
+        """Check the settings that depend on cluster ownership."""
+        if self.cpu_threads_per_worker > 1 and self.cluster != "slurm":
+            raise ValueError("cpu_threads_per_worker > 1 requires cluster='slurm'")
         given = [v for v in (self.scheduler_address, self.scheduler_file) if v is not None]
         if self.cluster != "existing":
             if given:
@@ -209,7 +213,7 @@ def _worker_run_unit(run_dir: str, unit_index: int) -> list[dict[str, Any]]:
         # Prevent nested BLAS fan-out when a Dask worker already owns its
         # allocated CPU/GPU resources. PyRITE's usual local multiprocessing
         # stays untouched; distributed tasks use serial local dispatch.
-        with single_native_thread():
+        with _native_thread_cap(plan.get("numba_threads_per_task", 1)):
             run_cases(
                 [r["case"] for r in pending],
                 callback=publish,
@@ -312,17 +316,18 @@ class DaskExecutor:
     def _processes_per_job(self) -> int:
         if self.config.cluster != "slurm":
             return 1
-        return _dask_slurm.processes_per_job(self.resources)
+        return _dask_slurm.processes_per_job(self.resources, self.config.cpu_threads_per_worker)
 
     def topology(self) -> dict[str, Any]:
         """Requested worker layout: allocations and Dask worker processes in each."""
         per_job = self._processes_per_job()
-        threads = {"slurm": self.resources.cpu_cores // per_job, "local": 1}
+        threads = {"slurm": self.resources.cpu_cores if self.resources.gpu_count else 1, "local": 1}
         return {
             "cluster": self.config.cluster,
             "max_allocations": self._max_jobs(),
             "worker_processes_per_allocation": per_job,
             "threads_per_worker_process": threads.get(self.config.cluster),
+            "numba_threads_per_task": self.config.cpu_threads_per_worker,
             "max_worker_processes": self._max_jobs() * per_job,
         }
 
@@ -391,6 +396,8 @@ class DaskExecutor:
             raise ValueError("Dask GPU requires any, cuda, or rocm accelerator")
         if self.resources.gpu_count and self.config.cluster == "local":
             raise ValueError("local Dask cluster has no GPU isolation; use existing scheduler")
+        if self.config.cpu_threads_per_worker > 1 and self._client is not None:
+            raise ValueError("cpu_threads_per_worker > 1 requires PyRITE-managed SLURM workers")
         if self.config.cluster == "local" and self._client is None:
             # A request above the job's memory allocation fails before staging.
             local_worker_memory(self.config.workers, self.resources.memory_bytes)
@@ -432,6 +439,7 @@ class DaskExecutor:
             "requested_workers": max_workers,
             "effective_workers": topology["max_worker_processes"],
             "worker_processes_per_allocation": topology["worker_processes_per_allocation"],
+            "numba_threads_per_task": topology["numba_threads_per_task"],
             "cases_per_task": cfg.cases_per_task,
             "work_units": (len(cases) + cfg.cases_per_task - 1) // cfg.cases_per_task,
             "cpu_cores_per_task": self.resources.cpu_cores,
@@ -493,6 +501,7 @@ class DaskExecutor:
                 "artifact_root": str(self.store.root),
                 "resources": asdict(self.resources),
                 "local_workers": 0,
+                "numba_threads_per_task": cfg.cpu_threads_per_worker,
                 **scoring_policy,
             },
         )

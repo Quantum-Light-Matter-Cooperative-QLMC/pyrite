@@ -33,7 +33,7 @@ def staged(tmp_path, monkeypatch):
         row["directions"] = directions
         row["direction_key"] = directional_content_key(row["content_key"], directions)
     _save_input(root / "inputs" / "0.h5", rows)
-    monkeypatch.setattr(dask, "single_native_thread", nullcontext)
+    monkeypatch.setattr(dask, "_native_thread_cap", nullcontext)
     monkeypatch.delenv("PYRITE_SLURM_ATTEMPT", raising=False)
     return store, root, rows
 
