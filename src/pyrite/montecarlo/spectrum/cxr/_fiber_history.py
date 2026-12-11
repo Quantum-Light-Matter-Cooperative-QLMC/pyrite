@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import math
 from dataclasses import dataclass
+from functools import partial
 from numbers import Integral
 
 import numpy as np
@@ -267,7 +268,11 @@ def _history_geometry(g, c, s, n_hat, *, xp, fused, mosaic=None, terms=None):
 
 
 def _history_orientation_rows(st, c, s, *, xp):
-    """Yield reflection index, invariant g², oriented history rows and weight."""
+    """Yield reflection index, invariant g², oriented-row builder and weight.
+
+    The builder is a no-argument callable, so the rows can be oriented on
+    the thread that consumes them (#1970).
+    """
     from ....materials.crystal import reciprocal_g_vector
     from ._history_geometry_gpu import history_stage_route
 
@@ -293,7 +298,9 @@ def _history_orientation_rows(st, c, s, *, xp):
         for draw in range(sampled.draws):
             terms = tilt_terms(sampled.tilts[:, draw, :], xp=xp)
             for i, (g, g2) in enumerate(reflections):
-                geometry = _history_geometry(g, c, s, n_hat, xp=xp, fused=fused, terms=terms)
+                geometry = partial(
+                    _history_geometry, g, c, s, n_hat, xp=xp, fused=fused, terms=terms
+                )
                 yield i, g2, geometry, 1.0 / sampled.draws
         return
     orientations = ((None, 1.0),) if st.mosaic_quad is None else st.mosaic_quad
@@ -303,7 +310,7 @@ def _history_orientation_rows(st, c, s, *, xp):
     # Keep the existing deterministic accumulation order unchanged.
     for i, (g, g2) in enumerate(reflections):
         for mosaic, weight in orientations:
-            geometry = _history_geometry(g, c, s, n_hat, xp=xp, fused=fused, mosaic=mosaic)
+            geometry = partial(_history_geometry, g, c, s, n_hat, xp=xp, fused=fused, mosaic=mosaic)
             yield i, g2, geometry, weight
 
 
@@ -355,15 +362,20 @@ def _host_history_gather(g, es, ep, rows, n_hat):  # pragma: no cover - numba
     return G, ES, EP, ndg, ges, gep
 
 
-def accumulate_history_rolls(st, tables, accumulate_reflection, mu_tables):
+def accumulate_history_rolls(st, tables, accumulate_reflection, mu_tables, parts=None):
     """One coupling row per reflection, one roll per represented primary.
 
     Mosaic tilts are either deterministic quadrature or K counter-addressed
     draws of the existing sampled-mosaic route. No history x reflection x
     energy tensor is materialized. Each draw retains weight 1/K.
+
+    ``parts`` is an optional ``(lines, commit)`` split of
+    ``accumulate_reflection`` whose ``lines`` reads ``st`` only. With it and
+    more than one :func:`history_row_workers`, rows are oriented and their
+    lines built on a bounded thread pool, then committed in the sequential
+    row order, so the commits and their sums are bitwise unchanged (#1970).
     """
-    from ._history_geometry_gpu import fused_history_gather, history_stage_route
-    from ._kernels import _matvec3, _rowdot3
+    from ._history_geometry_gpu import history_stage_route
 
     route = history_stage_route()
     rolls, rows = _prepared_history_rows(st, route)
@@ -377,28 +389,90 @@ def accumulate_history_rolls(st, tables, accumulate_reflection, mu_tables):
             accumulate_history_batched(st, tables, c, s, rows, mu_tables)
             return
     gather = route in ("cuda-fused-gather-v1", "cuda-fused-reuse-v1", "cuda-fused-batch-v1")
+    items = _history_orientation_rows(st, c, s, xp=xp)
+    workers = history_row_workers() if parts is not None and xp is np else 1
+    if parts is None or workers == 1:
+        for item in items:
+            accumulate_reflection(*_reflection_args(st, tables, mu_tables, rows, gather, item))
+        return
+    lines, commit = parts
+
+    def build(item):
+        return lines(*_reflection_args(st, tables, mu_tables, rows, gather, item))
+
+    _ordered_map(build, items, lambda built: commit(st, built), workers)
+
+
+#: Most threads building history rows concurrently (#1970); 1 keeps rows on
+#: the scorer's thread. Off by default: on Queen (16 CPUs, tutorial 01) four
+#: workers ran 2.5 s slower than the background flush alone and added ~0.4 GB,
+#: as they compete with the flush's Numba team; locally they helped.
+HISTORY_ROW_WORKERS = 1
+
+
+def history_row_workers() -> int:
+    """Row-building threads: half the Numba team, which a flush shares, within the cap.
+
+    Numba's team size already reflects ``HostResources(threads=...)``. One
+    thread unless Numba's threading layer accepts concurrent launches.
+    """
+    import numba
+
+    from ..._host_limits import thread_limit
+    from ._bin_queue import concurrent_numba_launches
+
+    if not concurrent_numba_launches():
+        return 1
+    return thread_limit(min(HISTORY_ROW_WORKERS, max(1, numba.get_num_threads() // 2)))
+
+
+def _ordered_map(build, items, commit, workers):
+    """``commit(build(item))`` for each item in order, building up to ``workers`` ahead."""
+    from collections import deque
+    from concurrent.futures import ThreadPoolExecutor
+
+    with ThreadPoolExecutor(max_workers=workers, thread_name_prefix="pyrite-rows") as pool:
+        pending = deque()
+        try:
+            for item in items:
+                pending.append(pool.submit(build, item))
+                if len(pending) > workers:
+                    commit(pending.popleft().result())
+            while pending:
+                commit(pending.popleft().result())
+        finally:
+            for future in pending:
+                future.cancel()
+
+
+def _reflection_args(st, tables, mu_tables, rows, gather, item):
+    """Orient one ``(reflection, roll)`` item on the represented rows: reflection arguments."""
+    from ._history_geometry_gpu import fused_history_gather
+    from ._kernels import _matvec3, _rowdot3
+
+    i, g2, geometry, weight = item
+    geometry = geometry()
+    if gather:
+        G, ES, EP, ndg, ges, gep = fused_history_gather(geometry, rows, st.n_hat_d)
+    elif xp is np and rows.size >= 16_384:
+        G, ES, EP, ndg, ges, gep = _host_history_gather(*geometry, rows, st.n_hat_d)
+    else:
+        G, ES, EP = (a.astype(REAL, copy=False)[rows] for a in geometry)
+        ndg, ges, gep = _matvec3(G, st.n_hat_d), _rowdot3(G, ES), _rowdot3(G, EP)
     chi_re, chi_im, u_re, u_im = tables
-    for i, g2, geometry, weight in _history_orientation_rows(st, c, s, xp=xp):
-        if gather:
-            G, ES, EP, ndg, ges, gep = fused_history_gather(geometry, rows, st.n_hat_d)
-        elif xp is np and rows.size >= 16_384:
-            G, ES, EP, ndg, ges, gep = _host_history_gather(*geometry, rows, st.n_hat_d)
-        else:
-            G, ES, EP = (a.astype(REAL, copy=False)[rows] for a in geometry)
-            ndg, ges, gep = _matvec3(G, st.n_hat_d), _rowdot3(G, ES), _rowdot3(G, EP)
-        accumulate_reflection(
-            st,
-            G,
-            ES,
-            EP,
-            REAL(g2),
-            ndg,
-            ges,
-            gep,
-            chi_re[i],
-            chi_im[i],
-            u_re[i],
-            u_im[i],
-            weight,
-            mu_tables,
-        )
+    return (
+        st,
+        G,
+        ES,
+        EP,
+        REAL(g2),
+        ndg,
+        ges,
+        gep,
+        chi_re[i],
+        chi_im[i],
+        u_re[i],
+        u_im[i],
+        weight,
+        mu_tables,
+    )
