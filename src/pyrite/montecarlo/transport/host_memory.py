@@ -18,6 +18,7 @@ import psutil
 
 from ..._backend import BackendResourceError
 from ..._util.env import env_value
+from .._host_limits import scoped_limit_bytes
 
 #: ``reserve_or_raise`` phase of lockstep's fixed ``Ne * max_steps`` row buffers.
 LOCKSTEP_RESERVATION_PHASE = "lockstep retained transport output"
@@ -133,7 +134,8 @@ def host_headroom_bytes() -> int:
     """Conservative allocatable RAM, considering MemAvailable and cgroup v2.
 
     ``PYRITE_MC_HOST_LIMIT_BYTES`` is an optional process-RSS ceiling for
-    reproducible small-budget checks. It can only *reduce* system headroom.
+    reproducible small-budget checks; a :class:`pyrite.execution.HostResources`
+    run scopes another (#1956). Each can only *reduce* system headroom.
     """
     available = int(psutil.virtual_memory().available)
     cgroup = _cgroup_headroom_bytes()
@@ -148,6 +150,9 @@ def host_headroom_bytes() -> int:
         except ValueError as error:
             raise HostMemoryResourceError("invalid PYRITE_MC_HOST_LIMIT_BYTES", 1, 0) from error
         available = min(available, max(0, limit - int(psutil.Process().memory_info().rss)))
+    scoped = scoped_limit_bytes()
+    if scoped is not None:
+        available = min(available, max(0, scoped - int(psutil.Process().memory_info().rss)))
     # A reserve leaves room for Python/CUDA housekeeping and unrelated workers.
     reserve = min(2 * (1 << 30), available // 10)
     return max(0, available - reserve)

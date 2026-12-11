@@ -41,6 +41,7 @@ from numba import njit, prange
 from ..._backend import REAL, xp
 from ..._native_cpu import load_native_cpu
 from ..._util.env import env_value
+from .._host_limits import THREAD_LIMIT
 
 #: Scalar spectrum path: keep the row node values cache-resident.
 _ROW_TILE = 256
@@ -327,6 +328,9 @@ def _native_accumulator():
         )
     # Omit the keyword by default to keep compatibility with older wheels.
     threads = env_value("PYRITE_FERRITE_BREM_THREADS")
+    scoped = THREAD_LIMIT.get()
+    if scoped is not None:
+        threads = str(min(int(threads), scoped)) if threads else str(scoped)
     return bind(accumulate_native, threads=int(threads)) if threads else accumulate_native
 
 

@@ -39,6 +39,20 @@ for case in report["cases"]:
     print(case["case"], case["status"])
 ```
 
+## Experimental in-process host resources
+
+`HostResources` sets CPU transport workers, a native thread cap and host-memory
+admission limits for one `pyrite.simulate(..., resources=...)` call. It never
+enters case identity. See [Use more CPU cores or cap memory for one run](../../guides/host-resources.md).
+
+```{eval-rst}
+.. autosummary::
+   :toctree: ../../_autosummary
+   :nosignatures:
+
+   pyrite.execution.HostResources
+```
+
 ## Experimental history-sharded execution
 
 These interfaces split a case into history shards. See the

@@ -30,6 +30,7 @@ from .campaign.profiles import (
 )
 from .campaign.resolution import UNSET, ResolvedSimulation, _Unset, resolve_simulation
 from .detectors import Detector
+from .execution._host_run import check_host_resources, host_record, host_scope, run_parallel_case
 from .instrument import (
     Acquisition,
     Filter,
@@ -66,6 +67,7 @@ if TYPE_CHECKING:
     from collections.abc import Callable
 
     from ._simulation_progress import SimulationProgress
+    from .execution.host import HostResources
     from .execution.protocol import Executor
 
 
@@ -280,6 +282,7 @@ def simulate(
     observation: Observation | None = None,
     executor: "Executor | None" = None,
     progress: "Callable[[SimulationProgress], None] | None" = None,
+    resources: "HostResources | None" = None,
 ) -> Result:
     """Simulate one scene without reading or writing a checkpoint.
 
@@ -334,6 +337,12 @@ def simulate(
         and spectrum stage of an in-process run, plus rate-limited in-stage
         updates (``stage_fraction``, ``detail``) during spectral scoring;
         executor workers send none. It never changes results.
+    resources
+        Optional experimental :class:`~pyrite.execution.HostResources`: CPU
+        transport workers, native thread cap and host-memory limits of this
+        in-process run. ``cpu_workers > 1`` requires the per-electron
+        transport core. Never enters case identity; the resolved settings are
+        recorded in ``provenance["host_execution"]``. Not with ``executor``.
 
     Returns
     -------
@@ -365,14 +374,36 @@ def simulate(
         require_detector=True,
     )
     scene, resolved_numerics = request.scene, request.numerics
+    check_host_resources(
+        resources,
+        executor=request.executor,
+        planar=isinstance(scene.detector, PlanarDetector),
+        transport_core=resolved_numerics.execution.transport_core,
+        streaming=stream_block_electrons(resolved_numerics) is not None
+        or stream_memory_mib(resolved_numerics) is not None,
+    )
+    with host_scope(resources):
+        return _simulate_resolved(request, progress, resources)
+
+
+def _simulate_resolved(request: ResolvedSimulation, progress, resources) -> Result:
+    """:func:`simulate` after resolution, inside its host-resource scope."""
+    scene, resolved_numerics = request.scene, request.numerics
     case, xsgen_tables = _source_case(request)
     refuse_mixed_cxr(case)  # before transport; the line scorer refuses it too
     if isinstance(scene.detector, PlanarDetector):
         if resolved_numerics.radiation.temporal_profile:
             raise ValueError("temporal_profile currently requires a scalar Detector")
         with run_progress(progress):
-            return _simulate_planar(request, case, xsgen_tables)
-    if request.executor is None:
+            if resources is None:
+                return _simulate_planar(request, case, xsgen_tables)
+            return _simulate_planar(
+                request, case, xsgen_tables, host_execution=host_record(resources)
+            )
+    if resources is not None and resources.cpu_workers > 1:
+        with transport_tuning(resolved_numerics, streaming=True), run_progress(progress):
+            output = run_parallel_case(resources, case)
+    elif request.executor is None:
         block = stream_block_electrons(resolved_numerics)
         memory = stream_memory_mib(resolved_numerics)
         spill = stream_spill_policy(resolved_numerics)
@@ -401,6 +432,8 @@ def simulate(
         from .execution._simulation import execute_simulation
 
         output = execute_simulation(request.executor, case, xsgen_tables)
+    if resources is not None and "host_execution" not in output:
+        output = {**output, "host_execution": host_record(resources)}
     return _scalar_result(request, case, xsgen_tables, output)
 
 
@@ -538,6 +571,7 @@ def _case_result(
                 or ("_recovery_path" in output and output["_recovery_path"] != "device_spectrum")
                 else {}
             ),
+            **({"host_execution": output["host_execution"]} if "host_execution" in output else {}),
             # Channeling-zone fates and angles (#506); absent when off.
             **({"channeling": output["channeling"]} if "channeling" in output else {}),
             **run_provenance(case, xsgen_tables, resolved_numerics),
@@ -660,6 +694,7 @@ def _simulate_planar(
     case: Case,
     xsgen_tables: Mapping[str, str],
     directional: "Callable[[np.ndarray], dict[str, Any]] | None" = None,
+    host_execution: dict[str, Any] | None = None,
 ) -> Result:
     """Planar-detector ``Result``; ``directional(directions)`` scores a kept transport.
 
@@ -765,6 +800,7 @@ def _simulate_planar(
             "numerics": numerics,
             "identity_digest": source_digest,
             **_cxr_grid_provenance(case, output),
+            **({} if host_execution is None else {"host_execution": host_execution}),
             "observation_identity_digest": observation_digest,
             "observation": observation,
             **identity_provenance,

@@ -183,7 +183,9 @@ class KernelTuning:
 
     This is **not** a ``pyrite.execution.Executor`` and does not choose a
     SLURM/local scheduler, process-pool size or resource request. The latter
-    are owned by #681's execution orchestration API. These controls still
+    are owned by #681's execution orchestration API; in-process CPU workers,
+    thread caps and host-memory limits are :class:`pyrite.execution.HostResources`
+    (#1956). These controls still
     lower through existing case fields; their effect on cache identity is
     **not** changed or presumed invariant in this compatibility slice.
     ``transport`` holds the experimental CUDA transport schedule

@@ -252,6 +252,9 @@ PixelRayMap = { target = "pyrite.results.model:PixelRayMap", status = "advanced-
 PixelMetadata = { target = "pyrite.results.model:PixelMetadata", status = "advanced-stable" }
 
 [package_exports."pyrite.execution"]
+# #1956: in-process CPU workers, thread cap and host-memory admission for simulate(resources=);
+# never enters case identity. cpu_workers > 1 needs the per-electron core (explicit opt-in).
+HostResources = { target = "pyrite.execution.host:HostResources", status = "experimental" }
 warm_cache = { target = "pyrite.execution.cache:warm_cache", status = "advanced-stable" }
 # gpu_transport_executor= (#1667) is an experimental keyword; default "auto" (#1705)
 # selects thread for admitted widths 2/4, else process. Width 6 is explicit-only (#1694).

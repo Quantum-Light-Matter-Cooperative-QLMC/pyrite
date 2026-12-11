@@ -11,6 +11,7 @@ import psutil
 from ..._backend import _GPU, BACKEND, NumPyBackend
 from ..._util.env import env_value
 from .. import spectrum as _spectrum_mod
+from .._host_limits import scoped_limit_bytes
 from .._resources import admitted_chunk, resolve_resource_policy
 from ..spectrum.brem_blocks import eedl_staged_panel_count
 from ..transport import host_memory
@@ -30,10 +31,16 @@ def _env_chunk(name, default):
 
 
 def _available_mem_mb() -> int:
-    """MemAvailable, bounded by the tightest cgroup v2 headroom (#1460)."""
+    """MemAvailable, bounded by cgroup v2 headroom (#1460) and a scoped run limit (#1956)."""
     available = int(psutil.virtual_memory().available)
     headroom = host_memory._cgroup_headroom_bytes()
-    return (available if headroom is None else min(available, headroom)) // 1_000_000
+    if headroom is not None:
+        available = min(available, headroom)
+    scoped = scoped_limit_bytes()
+    if scoped is not None:
+        rss = int(psutil.Process().memory_info().rss)
+        available = min(available, max(0, scoped - rss))
+    return available // 1_000_000
 
 
 def _total_mem_mb() -> int:

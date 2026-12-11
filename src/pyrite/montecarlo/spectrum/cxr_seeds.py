@@ -25,6 +25,7 @@ import numpy as np
 from ..._cxr_windows import FeatureSeed
 from ..._util.arrays import host_array as _host
 from ...materials.crystal import CRYSTALS, HBARC_EV_ANG
+from .._host_limits import thread_limit
 from ._device_sizing import DeviceTail, device_resident
 from ._local_spacing import LOCAL_SPACING_SOURCE, plan_local_spacing
 from ._population_tail import block_tail_sums
@@ -305,7 +306,7 @@ class _HostTail:
     def numerator(self, stop: float) -> float:
         if self._blocks is None:
             self._blocks = list(_population_blocks(self._populations))
-            threads = max(1, min(8, getattr(os, "process_cpu_count", os.cpu_count)() or 1))
+            threads = thread_limit(min(8, getattr(os, "process_cpu_count", os.cpu_count)() or 1))
             if len(self._blocks) > 1 and threads > 1:
                 self._pool = ThreadPoolExecutor(threads)
         numerator = 0.0
