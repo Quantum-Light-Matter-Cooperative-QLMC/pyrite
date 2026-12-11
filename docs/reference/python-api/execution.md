@@ -55,15 +55,17 @@ enters case identity. See [Use more CPU cores or cap memory for one run](../../g
 
 ## Experimental history-sharded execution
 
-These interfaces split a case into history shards. See the
-[cluster execution reference](../cluster-execution.md) for configuration and
-mixed-GPU limitations.
+Use `ShardPolicy` and `ShardedDaskExecutor` to split a case into history shards.
+`DaskConfig` selects an existing scheduler, a local cluster or workers
+provisioned through SLURM. See the [cluster execution reference](../cluster-execution.md)
+for configuration and mixed-GPU limitations.
 
 ```{eval-rst}
 .. autosummary::
    :toctree: ../../_autosummary
    :nosignatures:
 
+   pyrite.execution.DaskConfig
    pyrite.execution.dask_shards.ShardedDaskExecutor
    pyrite.execution.shards.ShardPolicy
 ```

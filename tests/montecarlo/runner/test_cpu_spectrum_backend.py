@@ -4,7 +4,7 @@ import numpy as np
 import pytest
 
 from pyrite.montecarlo.runner.chunking import _cpu_spectrum_backend
-from pyrite.montecarlo.spectrum import _brem_source_4pi
+from pyrite.montecarlo.spectrum import _brem_primary_bands, _brem_source_4pi
 from pyrite.montecarlo.spectrum.cxr import (
     _history_batch,
     _history_geometry_gpu,
@@ -26,6 +26,8 @@ def test_cpu_context_switches_leaf_staging_and_restores_on_error(monkeypatch):
     monkeypatch.setattr(_line_interp, "xp", device)
     monkeypatch.setattr(_history_geometry_gpu, "BACKEND", backend)
     monkeypatch.setattr(_history_tuning, "BACKEND", backend)
+    monkeypatch.setattr(_brem_primary_bands, "xp", device)
+    monkeypatch.setattr(_brem_primary_bands, "REAL", np.float32)
     monkeypatch.setattr(_brem_source_4pi, "BACKEND", backend)
     monkeypatch.setenv("PYRITE_FUSED_HISTORY_GEOMETRY", "1")
     monkeypatch.setenv("PYRITE_HISTORY_GPU_STAGE", "batch")
@@ -36,6 +38,8 @@ def test_cpu_context_switches_leaf_staging_and_restores_on_error(monkeypatch):
         assert _history_batch.xp is np
         assert _line_interp.xp is np
         assert _history_tuning.history_execution_identity() == "reference"
+        assert _brem_primary_bands.xp is np
+        assert _brem_primary_bands.REAL is np.float64
         assert _brem_source_4pi.BACKEND.name == "cpu"
         with _kernels._RowStager() as stage:
             np.testing.assert_array_equal(stage(row), row)
@@ -47,6 +51,8 @@ def test_cpu_context_switches_leaf_staging_and_restores_on_error(monkeypatch):
     assert _line_interp.xp is device
     assert _history_geometry_gpu.BACKEND is backend
     assert _history_tuning.BACKEND is backend
+    assert _brem_primary_bands.xp is device
+    assert _brem_primary_bands.REAL is np.float32
     assert _brem_source_4pi.BACKEND is backend
 
 

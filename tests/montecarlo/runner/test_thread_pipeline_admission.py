@@ -47,6 +47,49 @@ def test_candidate_passes(candidate):
     admission.validate_thread_pipeline_case(candidate)
 
 
+def test_shard_range_covers_all_histories_without_widening_pipeline(candidate):
+    case = {
+        **candidate,
+        "Ne": 2**17,
+        "Ne_brem": 128,
+        "E_cut_brem_keV": 1.0,
+        "energy_spread_frac": 0.01,
+        "beam_fwhm_mm": 0.2,
+        "bunch_length_fs": 5.0,
+        "cxr_fiber": {"roll_sampling": "history"},
+    }
+    admission.validate_shard_thread_case(case)
+    assert admission._table_range_keV(case) == (1.0, 30.0 * 1.06)
+    with pytest.raises(ValueError, match="thread pipeline"):
+        admission.validate_thread_pipeline_case(case)
+
+
+@pytest.mark.parametrize(
+    "overrides,reason",
+    [
+        ({"groove_spacing_ang": 100.0}, "groove_spacing_ang"),
+        ({"math": "fast"}, "reproducible math"),
+        ({"transport_mode": "mixed"}, "mixed elastic"),
+        ({"elastic_model": "mott"}, "elastic_model"),
+        ({"inelastic_model": None}, "inelastic_model"),
+        ({"radiative_model": None}, "radiative_model"),
+        ({"allow_physics_fallback": True}, "allow_physics_fallback"),
+        ({"E_cut_brem_keV": 0.5}, "radiative"),
+        ({"abs_layers": [(0, 1, [("C", 0.1)]), (1, 2, [("Si", 0.05)])]}, "layer 1"),
+    ],
+)
+def test_shard_capability_refusal_names_the_reason(candidate, overrides, reason):
+    with pytest.raises(admission.ShardThreadRefusal, match=reason):
+        admission.validate_shard_thread_case({**candidate, **overrides})
+
+
+def test_unaccounted_ferrite_columns_need_a_process(candidate, monkeypatch):
+    monkeypatch.setenv("PYRITE_FERRITE_TRANSPORT", "1")
+    monkeypatch.setenv("PYRITE_FERRITE_TRANSPORT_OWNED", "1")
+    with pytest.raises(admission.ShardThreadRefusal, match="Ferrite owned columns"):
+        admission.validate_shard_thread_case(candidate)
+
+
 def test_cxr_off_accepts_empty_reflections_only(candidate):
     admission.validate_thread_pipeline_case({**candidate, "cxr_source": "none", "hkl_list": []})
     with pytest.raises(ValueError, match="empty reflection list"):

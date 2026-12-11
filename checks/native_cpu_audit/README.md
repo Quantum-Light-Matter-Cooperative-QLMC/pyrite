@@ -43,10 +43,25 @@ reproducible protocol, the route inventory, the retained measurements
 | `math_gpu.sbatch` | #1469 math-mode validation on one GPU (gpu-rocm by default): each case under `PYRITE_MATH=reproducible` and `fast` |
 | `compare_modes.py` | Compares one case's `--arrays` output under the two math modes (bitwise equality, change over peak, sum change) |
 | `cxr_prep_1690.py`, `cxr_prep_1690.sbatch` | Matched one/four-thread CXR preparation attribution with incremental timing and a separate stage, cProfile and reuse pass. [Job 17619 results](results/job-17619/report.md). |
-| `shard_routes_1961.py`, `shard_routes_1961.sbatch` | Serial vs process vs thread single-case history shards (#1961): wall, transport/join split, row bytes, peak RSS/PSS, digests. |
+| `shard_routes_1961.py`, `shard_routes_1961.sbatch` | Compare serial, process and thread routes for history shards (#1961) or the full `simulate` call with `HostResources` (#2005). |
 | `inventory.json` | Code-referenced routes and explicit unknowns |
 | `report.md` | Findings, rank, coverage gaps, evidence index |
 | `results/job-<id>/` | Retained evidence per job: `summary.json`, `manifest.json` (SHA-256 of retained and dropped files), selected raw JSON |
+
+The #2005 workload sends 30 keV electrons with energy spread into HOPG.
+It uses half as many bremsstrahlung histories as line histories. The process control forces a
+preflight refusal in the benchmark only. On Queen, run both commands against
+the same pinned deployment to compare the public routes and check the two
+original #1961 fixtures. Each job writes to `$RUN_ROOT/$SLURM_JOB_ID` (default
+`~/runs/1961/$SLURM_JOB_ID`). The host job checks identity and spectrum digests
+against serial before reporting warm wall times and peak PSS in
+`host-summary.tsv`. The first call in each process is excluded from the timing
+summary.
+
+```bash
+MATRIX=host sbatch checks/native_cpu_audit/shard_routes_1961.sbatch "$DEPLOY" runtime-cpu 65536 4
+MATRIX=routes sbatch checks/native_cpu_audit/shard_routes_1961.sbatch "$DEPLOY" runtime-cpu 65536 4
+```
 
 ```bash
 # CPU: complete cases, then the cold/warm startup fixture

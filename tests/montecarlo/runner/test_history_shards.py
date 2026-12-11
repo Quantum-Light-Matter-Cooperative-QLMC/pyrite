@@ -98,6 +98,80 @@ def test_shard_rows_are_the_matching_slice(case_and_reference):
     assert part["hard_radiative_direction"] is None  # completed once, at the join
 
 
+@pytest.mark.slow
+@pytest.mark.parametrize("scenario", ["spread", "twiss", "compound", "layers"])
+def test_thread_shards_match_serial_rows_and_spectra(scenario, monkeypatch):
+    """Check entry states, layer tables, the joined bunch and the final spectra (#2005)."""
+    from dataclasses import replace
+
+    from pyrite.campaign.longitudinal import LongitudinalDistribution
+    from pyrite.detectors import EnergyBins
+    from pyrite.geometry import Layer, Slab, Stack
+    from pyrite.montecarlo.bunch_front import BunchFrontTilt
+    from pyrite.montecarlo.runner.host_parallel import run_case_parallel
+    from pyrite.montecarlo.transverse import TransverseDistribution
+
+    beam = BeamSpec.isotropic(None, energy_keV=30.0)
+    target = Slab("hopg", 1000.0, tilt_deg=30.0, width=None, height=None)
+    if scenario == "spread":
+        beam = BeamSpec(
+            energy_keV=30.0,
+            energy_spread_frac=0.002,
+            transverse_fwhm_y_mm=0.3,
+            bunch_length_fs=5.0,
+            long_shape="uniform",
+        )
+    elif scenario == "twiss":
+        beam = BeamSpec.with_transverse(
+            TransverseDistribution(
+                normalized_emittance_x_mm_mrad=1.0, beta_twiss_x_m=0.5, alpha_twiss_x=-0.8
+            ),
+            energy_keV=30.0,
+            longitudinal=LongitudinalDistribution("gaussian", 5.0),
+        )
+    elif scenario == "compound":
+        target = Slab("hbn", 1000.0, tilt_deg=30.0, width=None, height=None)
+        beam = BeamSpec(energy_keV=30.0, bunch_front_tilt=BunchFrontTilt(10.0))
+    else:
+        target = Stack((Layer("hopg", 500.0), Layer("silicon", 500.0)), 30.0, footprint=None)
+        beam = replace(beam, long_offsets_fs=tuple(float(i) for i in range(13)))
+    sweep = Sweep(
+        target=target,
+        beam=beam,
+        energy_bins=EnergyBins(
+            cxr=np.linspace(1000.0, 20000.0, 100), brem=np.arange(1000.0, 30000.0, 1000.0)
+        ),
+        n_families=2,
+    )
+    # Exercise tails of both kinds, with a non-default common table floor.
+    counts = (7, 13) if scenario == "twiss" else (13, 7)
+    case = replace(build_cases(sweep, *counts)[0], E_cut_lines_keV=4.0, E_cut_brem_keV=1.5)
+    case = bind_realization(case, TransportRealization())
+    transport = runner._transport_case
+    reference_rows = transport(case, transport_core="per-electron")["segs"]
+    reference = runner.run_case(case, transport_core="per-electron")
+    for key in _UNTIMED_OUTPUT_KEYS:
+        reference.pop(key, None)
+
+    checked_join = False
+
+    def checked(*args, **kwargs):
+        nonlocal checked_join
+        result = transport(*args, **kwargs)
+        if isinstance(kwargs.get("block_electrons"), ShardJoin):
+            _assert_identical(result["segs"], reference_rows)
+            checked_join = True
+        return result
+
+    monkeypatch.setattr(runner, "_transport_case", checked)
+    output, record = run_case_parallel(
+        case, transport_core="per-electron", workers=2, worker_bytes=1 << 30, route="thread"
+    )
+    assert checked_join
+    assert record["route"] == "thread" and record["shards"] > 2
+    _assert_identical(output, reference)
+
+
 def test_join_refuses_an_incomplete_shard_set(case_and_reference):
     case, _, _ = case_and_reference
     shard = transport_history_shard(case, 0, 5)

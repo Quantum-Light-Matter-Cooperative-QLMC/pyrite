@@ -10,10 +10,12 @@
 # A 64-history warm-up per deployment fills its Numba cache before any arm.
 # MATRIX=routes (default): serial, then process/thread at 2, 4 and all
 #   physical cores, in DEPLOY.
+# MATRIX=host (#2005): public simulate on spread HOPG with half as many
+#   bremsstrahlung histories. Compare one worker, process and auto threads.
 # MATRIX=changes: process/thread at all physical cores in each deployment of
 #   CHANGE_DEPLOYS (space-separated, oldest first), measuring each commit's
 #   increment; arm names carry the deployment's SHA12.
-# WORKER_GIB (default 1) is every route's per-worker budget and thread envelope.
+# WORKER_GIB (default 1) is the per-worker budget.
 # RUN_ROOT (default ~/runs/1961) holds one directory per job.
 set -euo pipefail
 deploy=$1
@@ -60,7 +62,40 @@ arm() {  # DEPLOY TAG SCENE ROUTE WORKERS [HISTORIES REPEATS]
         --repeats "${7:-$repeats}" --worker-gib "${WORKER_GIB:-1}" --out "$out/$name.json") \
         > "$out/$name.log" 2>&1 || rc=$?
     printf '%s\t%s\n' "$name" "$rc" >> "$out/probe-status.tsv"
+    if [[ "${MATRIX:-routes}" == host ]]; then return "$rc"; fi
 }
+if [[ "${MATRIX:-routes}" == host ]]; then
+    if (( physical < 2 || repeats < 2 || histories < 2 )); then
+        echo "MATRIX=host needs at least two cores, repeats and histories" >&2
+        exit 1
+    fi
+    arm "$deploy" warmup- hopg-spread serial 1 64 1
+    arm "$deploy" "" hopg-spread serial 1
+    arm "$deploy" "" hopg-spread process "$physical"
+    arm "$deploy" "" hopg-spread thread "$physical"
+    python3 - "$out" "$physical" <<'PY' | tee "$out/host-summary.tsv"
+import json, statistics, sys
+from pathlib import Path
+
+reference = None
+print("route\tworkers\twarm_median_s\twarm_min_s\twarm_max_s\twarm_peak_pss_MiB")
+for route in ("serial", "process", "thread"):
+    workers = 1 if route == "serial" else int(sys.argv[2])
+    path = Path(sys.argv[1]) / f"hopg-spread-{route}-w{workers}.json"
+    runs = json.loads(path.read_text())["runs"]
+    for row in runs:
+        signature = row["identity"], row["digests"]
+        if reference is None:
+            reference = signature
+        if signature != reference:
+            raise SystemExit(f"Identity or spectra differ from serial in {path}, repeat {row['repeat']}")
+    warm = [row for row in runs if row["phase"] == "warm"]
+    wall = [row["wall_s"] for row in warm]
+    peak = max(row["peak_pss_bytes"] for row in warm) / 2**20
+    print(route, workers, statistics.median(wall), min(wall), max(wall), peak, sep="\t")
+PY
+    exit 0
+fi
 if [[ "${MATRIX:-routes}" == changes ]]; then
     read -r -a deploys <<< "${CHANGE_DEPLOYS:?MATRIX=changes needs CHANGE_DEPLOYS}"
     for d in "${deploys[@]}"; do

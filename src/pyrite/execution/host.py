@@ -52,11 +52,12 @@ class HostResources:
     Parameters
     ----------
     cpu_workers
-        Processes that transport electron histories in parallel. ``1`` (the
-        default) is today's single-process run. Above one, the case's histories
+        CPU workers that transport electron histories in parallel. ``1`` (the
+        default) keeps transport serial. Above one, the case's histories
         are split into contiguous electron ranges ("history shards", #1387),
-        transported in that many CPU-backend worker processes, and joined in
-        electron order before spectral scoring in this process. This requires
+        transported on threads sharing read-only tables, and joined in
+        electron order before spectral scoring. Cases whose tables cannot be
+        prepared for threads use worker processes instead. This requires
         an explicit ``Numerics(execution=KernelTuning(transport_core="per-electron"))``:
         the automatic CPU core (lockstep) cannot be split, and per-electron is
         a different Monte Carlo realization of the same physics. The joined
@@ -69,16 +70,18 @@ class HostResources:
         always run one thread each.
     memory_limit
         Total host memory this run may admit, in bytes, a ``"16GiB"`` string
-        or a Pint quantity. While workers run, this process is held to
-        ``memory_limit - cpu_workers * worker_memory`` and each worker to
-        ``worker_memory``; afterwards this process gets all of it. The worker
+        or a Pint quantity. Threads share the limit with the coordinator.
+        When using worker processes, the coordinator is held to
+        ``memory_limit - cpu_workers * worker_memory`` until transport ends. The worker
         count is reduced (with a warning) when the limit, or the host's
         available memory, cannot hold the requested workers. ``None``: system
         and cgroup headroom only.
     worker_memory
-        Host memory admitted per transport worker. ``None``: the runner's
+        Upper bound per transport worker. A thread reserves its estimated
+        scratch and row storage up to this bound. A worker process counts
+        its whole resident set against the bound. ``None``: the runner's
         transport-worker budget (``PYRITE_MC_PIPELINE_WORKER_MEM_MB``, default
-        1536 MiB).
+        1536 MB).
 
     Notes
     -----

@@ -8,6 +8,10 @@ spectrum phase, the first shard's completion time (spawn/warm-up proxy), the
 row bytes that cross the route boundary, peak RSS and PSS summed over this
 process and its children, and SHA-256 digests of the spectra. The serial arm
 runs the same per-electron core in one process (one native transport lane).
+
+The hopg-spread scene (#2005) times the whole public simulate call instead.
+It uses energy spread, unequal populations and the public electron cutoffs.
+Only the process control forces a thread admission refusal.
 """
 
 from __future__ import annotations
@@ -20,6 +24,7 @@ import platform
 import sys
 import threading
 import time
+from contextlib import nullcontext
 from dataclasses import replace
 from pathlib import Path
 from unittest.mock import patch
@@ -31,24 +36,30 @@ SCENES = {
     "hopg-cxr": {"thickness_ang": 1.0e4, "cxr_source": "mc"},
     # Transport-heavy control: ten times thicker, CXR off.
     "hopg-transport": {"thickness_ang": 1.0e5, "cxr_source": "none"},
+    "hopg-spread": {"thickness_ang": 1.0e4, "cxr_source": "mc"},
 }
 SPECTRA = ("spec", "spec_characteristic", "brem_wide")
 
 
-def build_case(scene: str, histories: int, seed: int):
+def build_input(scene: str, histories: int, seed: int):
     import pyrite as pr
     from pyrite import api
     from pyrite.config import (
         CxrReflections,
         FixedSampling,
+        KernelTuning,
         RadiationNumerics,
         TransportNumerics,
     )
     from pyrite.detectors import EnergyBins
 
     spec = SCENES[scene]
+    host = scene == "hopg-spread"
     numerics = pr.Numerics(
-        sampling=FixedSampling(cxr_histories=histories, brem_histories=histories),
+        sampling=FixedSampling(
+            cxr_histories=histories, brem_histories=max(1, histories // 2) if host else histories
+        ),
+        execution=KernelTuning(transport_core="per-electron") if host else None,
         seed=seed,
         transport=TransportNumerics(energy_model="midpoint"),
         radiation=RadiationNumerics(
@@ -65,7 +76,12 @@ def build_case(scene: str, histories: int, seed: int):
         cxr_source=spec["cxr_source"],
     )
     scene_obj = pr.Scene(
-        pr.Beam(30.0, transverse=pr.beams.PointSpot(), longitudinal=pr.beams.PointBunch()),
+        pr.Beam(
+            30.0,
+            transverse=pr.beams.PointSpot(),
+            longitudinal=pr.beams.PointBunch(),
+            energy_spread_frac=1e-3 if host else None,
+        ),
         pr.geometry.Slab(
             "hopg",
             thickness_ang=spec["thickness_ang"],
@@ -75,6 +91,8 @@ def build_case(scene: str, histories: int, seed: int):
         pr.Detector(),
         physics=physics,
     )
+    if host:
+        return scene_obj, numerics
     case = api.build_case(scene_obj, numerics)
     return replace(case, E_cut_lines_keV=5.0, E_cut_brem_keV=5.0)
 
@@ -128,6 +146,48 @@ def digests(output) -> dict[str, str]:
             array = np.ascontiguousarray(np.asarray(value))
             out[key] = hashlib.sha256(array.tobytes()).hexdigest()
     return out
+
+
+def run_host(request, route: str, workers: int, worker_bytes: int) -> dict:
+    from pyrite import simulate
+    from pyrite.execution import HostResources
+    from pyrite.montecarlo.runner import _thread_admission
+
+    scene, numerics = request
+    resources = HostResources(
+        cpu_workers=workers, worker_memory=worker_bytes if workers > 1 else None
+    )
+    # Exercise the real fallback without adding a public route override.
+    control = (
+        patch.object(
+            _thread_admission,
+            "validate_shard_thread_case",
+            side_effect=_thread_admission.ShardThreadRefusal("#2005 process control"),
+        )
+        if route == "process"
+        else nullcontext()
+    )
+    with control, MemorySampler() as memory:
+        start = time.perf_counter()
+        result = simulate(scene, numerics=numerics, resources=resources)
+        elapsed = time.perf_counter() - start
+    layout = result.provenance["host_execution"]
+    if layout["route"] != route or layout["cpu_workers"] != workers:
+        raise RuntimeError(f"expected {route} at {workers} workers, got {layout}")
+    output = {
+        "spec": result.cxr.incoherent.density,
+        "brem_wide": result.brem.density,
+    }
+    if result.characteristic is not None:
+        output["spec_characteristic"] = result.characteristic.density
+    return {
+        "wall_s": elapsed,
+        "peak_rss_bytes": memory.peak_rss,
+        "peak_pss_bytes": memory.peak_pss,
+        "layout": layout,
+        "identity": result.provenance["identity_digest"],
+        "digests": digests(output),
+    }
 
 
 def run_once(case, route: str, workers: int, worker_bytes: int) -> dict:
@@ -216,11 +276,13 @@ def main() -> int:
     args = parser.parse_args()
     if args.route == "serial" and args.workers != 1:
         parser.error("the serial arm runs one worker")
-    case = build_case(args.scene, args.histories, args.seed)
+    host = args.scene == "hopg-spread"
+    case = build_input(args.scene, args.histories, args.seed)
+    run = run_host if host else run_once
     worker_bytes = int(args.worker_gib * 2**30)
     runs = []
     for repeat in range(args.repeats):
-        row = run_once(case, args.route, args.workers, worker_bytes)
+        row = run(case, args.route, args.workers, worker_bytes)
         row["repeat"] = repeat
         row["phase"] = "cold" if repeat == 0 else "warm"
         runs.append(row)
@@ -232,7 +294,7 @@ def main() -> int:
     except ValueError:
         layer = None  # no parallel region ran
     result = {
-        "issue": 1961,
+        "issue": 2005 if host else 1961,
         "args": {k: str(v) if isinstance(v, Path) else v for k, v in vars(args).items()},
         "environment": {**environment(), "numba_threading_layer": layer},
         "runs": runs,

@@ -39,7 +39,7 @@ def _score(monkeypatch, angular=4, energy=None, mode="fixed"):
     )
     if energy is not None:
         ctx["energy_order"] = energy
-    scores = NS["continuous_cone_scores"]({}, 2, dict(center_deg=90, half_angle_deg=10), ctx)
+    scores = NS["continuous_cone_scores"]({"Ne": 2}, 2, dict(center_deg=90, half_angle_deg=10), ctx)
     return scores, calls
 
 
