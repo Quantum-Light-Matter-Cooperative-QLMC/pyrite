@@ -205,31 +205,3 @@ def _host(value):
     if isinstance(value, dict):
         return {key: _host(item) for key, item in value.items()}
     return BACKEND.to_cpu(value) if BACKEND.is_array(value) else value
-
-
-def test_single_block_shard_keeps_owned_rows_and_copies_views():
-    """A one-block shard returns its owned rows uncopied; views are compacted (#1961)."""
-    from pyrite.montecarlo.runner.block_transport import transport_shard_range
-
-    parent = np.arange(10.0)
-
-    def block(view):
-        def simulate(start, stop):
-            n = stop - start
-            energy = parent[:n] if view else np.arange(float(n))
-            return {"Ne": np.int64(n), "E_keV": energy, "electron_id": np.arange(n)}
-
-        return simulate
-
-    owned_source = {}
-
-    def recording(start, stop):
-        owned_source.update(block(False)(start, stop))
-        return dict(owned_source)
-
-    owned = transport_shard_range(recording, 4, 8, 4)
-    assert owned["E_keV"] is owned_source["E_keV"] and type(owned["Ne"]) is int
-    np.testing.assert_array_equal(owned["electron_id"], np.arange(4, 8))
-    viewed = transport_shard_range(block(True), 0, 4, 4)
-    assert viewed["E_keV"].base is None and not np.shares_memory(viewed["E_keV"], parent)
-    np.testing.assert_array_equal(viewed["E_keV"], parent[:4])

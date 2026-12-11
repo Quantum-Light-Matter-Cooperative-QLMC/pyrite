@@ -237,29 +237,7 @@ def transport_shard_range(
             block.update(dict.fromkeys(_RECOMPLETED_FIELDS))
         blocks.append(block)
         del block
-    if len(blocks) == 1:
-        owned = _owned_single_block(blocks[0])
-        if owned is not None:
-            return owned
     return merge_electron_blocks(blocks)
-
-
-def _owned_single_block(block: dict[str, Any]) -> dict[str, Any] | None:
-    """``merge_electron_blocks([block])`` without copying its rows (#1961).
-
-    Only when every array is a host array that owns its storage. A view is
-    copied (the copy compacts an oversized parent buffer), as are device
-    arrays and rows claimed against a transport reservation, whose claims must
-    not outlive the task that made them.
-    """
-    from ..transport._host_array_claims import transport_reservation_active
-
-    if transport_reservation_active() or block.get("cone_split") is not None:
-        return None
-    for value in block.values():
-        if _is_array(value) and not (isinstance(value, np.ndarray) and value.base is None):
-            return None
-    return {key: int(value) if key in _ADDITIVE_COUNTS else value for key, value in block.items()}
 
 
 def _shard_transport(shard, simulate_block, case, beam_kw, n_electrons, monitor, consume):
