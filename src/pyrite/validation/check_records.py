@@ -13,6 +13,14 @@ SCHEMA_REVISION = 1
 Verdict = Literal["pass", "fail", "skip"]
 
 CHECK_LEDGER_IDS: Final[dict[str, tuple[str, ...]]] = {
+    "checks/w_transport_tails/capture_pyrite.py": (),
+    "checks/w_transport_tails/merge.py": (),
+    "checks/w_transport_tails/numerical.py": (),
+    "checks/w_transport_tails/projection_audit.py": (),
+    "checks/w_transport_tails/reduce.py": (),
+    "checks/w_transport_tails/replay.py": (),
+    "checks/w_transport_tails/replay_summary.py": (),
+    "checks/w_transport_tails/summarize.py": (),
     "checks/cleo/figure_2.py": (),  # #1041 plots archived measurements only
     "checks/cleo/precision-timing/pruned_scene.py": (),  # #1041 timing only
     "checks/geant4_performance/absorbing_accuracy.py": (),  # #1601 accuracy reference, no claim
