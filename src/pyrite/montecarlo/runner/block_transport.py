@@ -29,7 +29,7 @@ once, as one call over ``[0, N)`` would. Both travel as ``block_electrons``.
 from collections.abc import Callable, Mapping
 from contextlib import nullcontext
 from dataclasses import dataclass
-from functools import partial
+from functools import partial, wraps
 from typing import Any
 
 import numpy as np
@@ -98,6 +98,19 @@ class ShardJoin:
     """
 
     shards: tuple[dict[str, Any], ...]
+
+
+def guard_transport_phase(function):
+    """A ShardJoin completes existing rows on the scorer. It never transports."""
+    from ..._device_access import runner_entry_scope
+
+    @wraps(function)
+    def guarded(*args, **kwargs):
+        blocks = args[5] if len(args) > 5 else kwargs.get("block_electrons")
+        with runner_entry_scope("scoring" if isinstance(blocks, ShardJoin) else "transport"):
+            return function(*args, **kwargs)
+
+    return guarded
 
 
 def _is_array(value) -> bool:

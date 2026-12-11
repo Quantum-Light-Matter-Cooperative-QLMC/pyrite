@@ -1,17 +1,16 @@
-"""Bounded, ordered thread feed with coordinator-owned payload slots (#1602).
+"""Bounded thread feed with coordinator-owned payload slots (#1602, #1962).
 
-Internal state machine only: no production runner selects it yet. The caller
-must establish the exclusive run lease, immutable cases/table pins and a
-qualified memory envelope. Scoring/delivery must not retain payloads or
-outputs beyond the call, and synchronize must drain *all* device readers.
+The caller establishes the exclusive run lease, immutable cases/table pins
+and a memory envelope. Only independently owned results can outlive their
+slot. Synchronization must drain *all* device readers.
 """
 
 from __future__ import annotations
 
 import gc
 from collections import Counter
-from collections.abc import Callable, Sequence
-from concurrent.futures import BrokenExecutor, Future, ThreadPoolExecutor
+from collections.abc import Callable, Iterable
+from concurrent.futures import FIRST_COMPLETED, BrokenExecutor, Future, ThreadPoolExecutor, wait
 from dataclasses import dataclass, field
 from threading import Lock
 from time import perf_counter
@@ -140,7 +139,7 @@ class _ThreadFeed:
     def __init__(
         self,
         ledger: HostReservationLedger,
-        task_bytes: Sequence[int],
+        task_bytes: Iterable[int],
         depth: int,
         prepare: Callable[[int, HostReservation], Callable[[], Any]],
         score: Callable[[int, Any], Any],
@@ -151,7 +150,8 @@ class _ThreadFeed:
         check_environment: Callable[[], None] | None,
     ) -> None:
         self.ledger = ledger
-        self.task_bytes = task_bytes
+        self.task_bytes = iter(task_bytes)
+        self.next_size: int | None = None
         self.depth = depth
         self.prepare = prepare
         self.score = score
@@ -188,15 +188,17 @@ class _ThreadFeed:
                 slot.future.cancel()
 
     def fill(self, pool: ThreadPoolExecutor) -> None:
-        while self.submitted < len(self.task_bytes) and len(self.slots) < self.depth:
+        # Bound the index window too. A slow first range must not let the
+        # coordinator accumulate an entire case of out-of-order partials.
+        while self.next_size is not None:
+            if self.slots and self.submitted - next(iter(self.slots)) >= self.depth:
+                return
             self.observe_stop()
             if not self.gate.accepting():
                 return
             index = self.submitted
             try:
-                token = self.ledger.reserve(
-                    self.task_bytes[index], f"thread transport case {index}"
-                )
+                token = self.ledger.reserve(self.next_size, f"thread transport case {index}")
             except HostMemoryResourceError:
                 # Drain in order before retrying admission; never spin when empty.
                 if not self.slots:
@@ -212,6 +214,7 @@ class _ThreadFeed:
             self.check()
             slot.future = pool.submit(slot.run, self.gate, task)
             self.submitted += 1
+            self.next_size = next(self.task_bytes, None)
 
     def case_failure(self, slot: _Slot) -> None:
         error = slot.error
@@ -310,10 +313,14 @@ class _ThreadFeed:
         self.gc_reclaimed_bytes += reclaimed.total()
         self.gc_reclaimed_by_phase.update(reclaimed)
 
-    def drain(self, pool: ThreadPoolExecutor) -> None:
+    def drain(self, pool: ThreadPoolExecutor, *, ready_first: bool = False) -> None:
         self.fill(pool)
         while self.slots:
             slot = next(iter(self.slots.values()))
+            if ready_first:
+                futures = {s.future: s for s in self.slots.values() if s.future is not None}
+                done, _ = wait(futures, return_when=FIRST_COMPLETED)
+                slot = min((futures[f] for f in done), key=lambda s: s.index)
             self.consume(slot)
             self.release(slot)
             self.observe_stop()
@@ -401,7 +408,7 @@ def _raise_cleanup(primary: BaseException | None, errors: list[BaseException]) -
 
 def run_thread_feed(
     ledger: HostReservationLedger,
-    task_bytes: Sequence[int],
+    task_bytes: Iterable[int],
     *,
     workers: int,
     depth: int,
@@ -413,8 +420,17 @@ def run_thread_feed(
     on_case_error: Callable[[int, Exception], bool] | None = None,
     check_environment: Callable[[], None] | None = None,
     dispatch_record=None,
+    ready_first: bool = False,
+    shared_pool: ThreadPoolExecutor | None = None,
 ) -> ThreadFeedStats:
-    """Consume a feed in index order, with at most depth live task tokens.
+    """Consume a feed with at most depth live task tokens.
+
+    Cases are always ordered. For independent ranges of a single case,
+    ``ready_first`` lets score and deliver run in readiness order. The caller
+    must fold their partials in index order before publishing any result.
+    A shared pool belongs to the enclosing exclusive run. Only a fully
+    drained feed can return it to that run. Failure shuts it down here,
+    before exception frames or reservations can be released.
 
     A stop predicate forces depth one, as in the bounded process path. The
     coordinator calls every hook except the prepared worker callable. Once
@@ -443,9 +459,13 @@ def run_thread_feed(
     primary = None
     try:
         feed.observe_stop()
-        if task_bytes and not feed.stopped:
-            pool = ThreadPoolExecutor(max_workers=workers, thread_name_prefix="pyrite-transport")
-            feed.drain(pool)
+        if not feed.stopped:
+            feed.next_size = next(feed.task_bytes, None)
+        if feed.next_size is not None:
+            pool = shared_pool or ThreadPoolExecutor(
+                max_workers=workers, thread_name_prefix="pyrite-transport"
+            )
+            feed.drain(pool, ready_first=ready_first)
     except BaseException as error:
         primary = error
         feed.gate.abort(error)
@@ -456,7 +476,7 @@ def run_thread_feed(
             dispatch_record.started = feed.started > 0 or any(
                 slot.started for slot in feed.slots.values()
             )
-        feed.cleanup(pool, primary)
+        feed.cleanup(None if primary is None and shared_pool is not None else pool, primary)
     return ThreadFeedStats(
         feed.submitted,
         feed.started,

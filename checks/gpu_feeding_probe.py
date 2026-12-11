@@ -10,7 +10,8 @@ from collections import defaultdict
 from contextlib import ExitStack, contextmanager, nullcontext
 from itertools import accumulate
 from pathlib import Path
-from time import perf_counter_ns, sleep
+from statistics import median
+from time import perf_counter_ns, process_time_ns, sleep
 from unittest.mock import patch
 
 from checks.thread_pipeline_integration import (
@@ -56,6 +57,7 @@ class Trace:
         self.delay = delay
         self.events = defaultdict(dict)
         self.admission = []
+        self.pool_times = {}
 
     def event(self, index, name, timestamp=None):
         self.events[index][name] = perf_counter_ns() if timestamp is None else timestamp
@@ -113,7 +115,7 @@ class Trace:
         scope.enter_context(patch.object(scheduling._CaseRun, "_submit_transport", submit))
         scope.enter_context(patch.object(scheduling._CaseRun, "_pipeline_spectrum", score))
 
-    def thread(self, scope):
+    def thread(self, scope, *, ranges=False):
         from pyrite.montecarlo.runner import _thread_feed
         from pyrite.montecarlo.runner._thread_transport import thread_payload_bytes
 
@@ -130,8 +132,13 @@ class Trace:
                     sleep(self.delay)
                 handoff = task()
                 self.event(slot.index, "worker_end")
-                self.event(slot.index, "bytes", thread_payload_bytes(handoff.pending._payload))
-                self.event(slot.index, "rows", int(handoff.pending._payload["segs"]["L_ang"].size))
+                if ranges:
+                    rows, size = handoff
+                else:
+                    rows = handoff.pending._payload["segs"]
+                    size = thread_payload_bytes(handoff.pending._payload)
+                self.event(slot.index, "bytes", size)
+                self.event(slot.index, "rows", int(rows["L_ang"].size))
                 return handoff
 
             try:
@@ -140,8 +147,10 @@ class Trace:
                 if slot.started and slot.error is None:
                     self.event(slot.index, "ready")
 
+        wait_start = None
+
         def take(pipeline, slot):
-            self.event(slot.index, "wait")
+            self.event(slot.index, "wait", wait_start)
             return consume(pipeline, slot)
 
         def score(pipeline, slot):
@@ -163,6 +172,37 @@ class Trace:
         scope.enter_context(patch.object(feed, "consume", take))
         scope.enter_context(patch.object(feed, "score_slot", score))
         scope.enter_context(patch.object(_thread_feed.HostReservationLedger, "reserve", admit))
+        if ranges:
+            # Eager selection waits before consume() knows the winning slot.
+            def wait_ready(*args, **kwargs):
+                nonlocal wait_start
+                wait_start = perf_counter_ns()
+                return futures.wait(*args, **kwargs)
+
+            times = self.pool_times
+
+            class TimedPool(futures.ThreadPoolExecutor):
+                def __init__(self, *args, **kwargs):
+                    times["created"] = perf_counter_ns()
+                    super().__init__(*args, **kwargs)
+
+                def shutdown(self, *args, **kwargs):
+                    start = perf_counter_ns()
+                    super().shutdown(*args, **kwargs)
+                    times["shutdown_ns"] = perf_counter_ns() - start
+
+            scope.enter_context(patch.object(_thread_feed, "wait", wait_ready))
+            scope.enter_context(patch.object(_thread_feed, "ThreadPoolExecutor", TimedPool))
+
+    def range_metrics(self):
+        """Host-side delays. First start includes admission and task preparation."""
+        metrics = _wait_attribution(self.events)
+        metrics["coordinator_wait_ns"] = sum(metrics.pop("wait_ns").values())
+        starts = [e["start"] for e in self.events.values() if "start" in e]
+        if starts and "created" in self.pool_times:
+            metrics["pool_to_first_worker_ns"] = min(starts) - self.pool_times["created"]
+            metrics["pool_shutdown_ns"] = self.pool_times.get("shutdown_ns")
+        return metrics
 
 
 def _wait_attribution(events):
@@ -901,13 +941,318 @@ def _production_replay(cases, args, record):
         raise RuntimeError("bounded checkpoint did not contain the expected prefix")
 
 
+def _resident_cases(cases, callback, stop, cp, block, *, overlap=False):
+    """Same admission boundary as the CPU ranges. Verify residency *before* staging."""
+    from checks.streamed_scoring_memory import _block_sizing
+    from pyrite.montecarlo import runner
+    from pyrite.montecarlo.realization import core_pin_override
+    from pyrite.montecarlo.runner import stream_overlap
+    from pyrite.montecarlo.runner.streamed_scoring import BlockSpectrumScorer, run_case_streamed
+
+    score, add = runner._spectrum_case, BlockSpectrumScorer.add
+    original = stream_overlap.stream_overlapped
+    observed = overlaps = 0
+
+    def check(rows):
+        nonlocal observed
+        if not isinstance(rows["L_ang"], cp.ndarray):
+            raise RuntimeError("GPU transport returned host rows")
+        observed += 1
+
+    def joined(case, tp, *args):
+        check(tp["segs"])
+        return score(case, tp, *args)
+
+    def streamed(scorer, rows):
+        check(rows)
+        return add(scorer, rows)
+
+    def concurrent(*args):
+        nonlocal overlaps
+        if original(*args):
+            raise RuntimeError("resident stream overlap fell back to serial")
+        overlaps += 1
+        return []
+
+    with (
+        core_pin_override("cuda"),
+        patch.object(runner, "_spectrum_case", joined),
+        patch.object(BlockSpectrumScorer, "add", streamed),
+        patch.object(stream_overlap, "stream_overlapped", concurrent),
+        patch.dict(os.environ, PYRITE_STREAM_OVERLAP=str(int(overlap))),
+    ):
+        for index, case in enumerate(cases):
+            if stop is not None and stop():
+                break
+            observed = 0
+            if block is None:
+                output = runner.run_case(case, keep_segments_on_device=True, transport_core="cuda")
+            else:
+                output = run_case_streamed(case, _block_sizing(block), transport_core="cuda")
+            if not observed or (overlap and overlaps != index + 1):
+                raise RuntimeError("requested resident GPU path did not run")
+            callback(index, case, output)
+
+
+def _range_trial(arm, execute, cases, sync, *, budget_ns=None, cold=False, profile=False):
+    """Fence every trial. Keep hashing and sampling outside the latency and deadline passes."""
+    import numpy as np
+
+    from pyrite.montecarlo import runner
+
+    delivered, published, outputs, retries = [], [], [], []
+    is_oom = runner._is_gpu_oom
+
+    def observe_oom(error):
+        if not is_oom(error):
+            return False
+        retries.append(str(error))
+        return True
+
+    def publish(index, case, output):
+        published.append(perf_counter_ns() - start)
+        delivered.append(index)
+        if budget_ns is None:
+            outputs.append(output)
+
+    def stop():
+        return perf_counter_ns() - start >= budget_ns
+
+    error = None
+    sync()
+    with patch.object(runner, "_is_gpu_oom", observe_oom):
+        cpu = process_time_ns()
+        start = perf_counter_ns()
+        try:
+            execute(cases, publish, stop if budget_ns is not None else None)
+        except Exception as exc:
+            error = f"{type(exc).__name__}: {exc}"
+        finally:
+            sync()
+        wall, cpu = perf_counter_ns() - start, process_time_ns() - cpu
+    late = sum(t > budget_ns for t in published) if budget_ns is not None else 0
+    if not error and retries:
+        error = f"GPU allocation recovery: {retries}"
+    if not error and (
+        delivered != list(range(len(delivered)))
+        or (budget_ns is None and len(delivered) != len(cases))
+        or (budget_ns is not None and wall < budget_ns and len(delivered) < len(cases))
+        or (budget_ns == 0 and delivered)
+        or late > 1
+    ):
+        error = f"invalid publication order or drain: {delivered}, {late} late"
+    result = dict(
+        arm=arm,
+        cold=cold,
+        profile=profile,
+        wall_ns=wall,
+        cpu_ns=cpu,
+        error=error,
+        delivered=delivered,
+        published_ns=published,
+        deadline_ns=budget_ns,
+        late=late,
+        drain_ns=max(0, wall - budget_ns) if budget_ns is not None else None,
+    )
+    if not error and outputs:
+        bins = _spectrum_bins(outputs[0])
+        if not all(np.isfinite(values).all() for values in bins.values()):
+            result["error"] = "nonfinite spectrum"
+        result.update(digest=_digest(bins), rows=int(outputs[0]["n_segments"]))
+        if cold:
+            result["spectrum_bins"] = bins
+    return result
+
+
+def _range_latency(arms, hybrids, case, repeats, sync, record):
+    """Rotate warm trials, retaining refusals but ranking only complete arms."""
+    import numpy as np
+
+    from pyrite.validation._spectral_error import relative_max_bin
+
+    warm = defaultdict(list)
+    active = list(arms)
+    expected = reference = None
+    for repeat in range(repeats + 1):
+        for arm in active.copy():
+            sample = _range_trial(arm, arms[arm], [case], sync, cold=repeat == 0)
+            if sample["cold"] and not sample["error"]:
+                if arm == "joined":
+                    reference = sample
+                elif reference is not None:
+                    sample["max_bin_error_over_joined_peak"] = {
+                        key: relative_max_bin(
+                            np.asarray(sample["spectrum_bins"][key]), np.asarray(bins)
+                        )
+                        if np.any(bins)
+                        else None
+                        for key, bins in reference["spectrum_bins"].items()
+                    }
+                    if arm in hybrids and sample["rows"] != reference["rows"]:
+                        sample["error"] = "transport count differs from joined"
+            if arm in ("ranges", "eager") and not sample["error"]:
+                # Schedules share a numerical identity and merge order.
+                expected = expected or sample["digest"]
+                if sample["digest"] != expected:
+                    sample["error"] = "ordered/eager spectrum mismatch"
+            record(sample)
+            if sample["error"]:
+                active.remove(arm)
+            elif repeat:
+                warm[arm].append(sample["wall_ns"])
+        active = active[1:] + active[:1]
+    medians = {arm: median(warm[arm]) for arm in active}
+    resident = [arm for arm in active if arm not in hybrids]
+    if not resident or not set(hybrids).issubset(active):
+        raise RuntimeError("missing comparison arm; inspect recorded refusals")
+    return medians, min(resident, key=medians.__getitem__)
+
+
+def _range_upload_failure(execute, case, cp):
+    """Fail after real row staging, outside timed passes. Count live, not cached, bytes."""
+    import gc
+
+    from pyrite.montecarlo import runner
+
+    class AfterUpload(RuntimeError):
+        pass
+
+    stage = runner._segments_on_device
+    pool = cp.get_default_memory_pool()
+    published = []
+
+    def fail(rows):
+        uploaded = stage(rows)
+        if not isinstance(uploaded["L_ang"], cp.ndarray):
+            raise RuntimeError("CPU-fed scorer never staged rows on the device")
+        raise AfterUpload
+
+    def live():
+        cp.cuda.Device().synchronize()
+        gc.collect()
+        return int(pool.used_bytes())
+
+    baseline = live()
+    with patch.object(runner, "_segments_on_device", fail):
+        try:
+            execute([case], lambda i, *_: published.append(i), None)
+        except AfterUpload:
+            pass
+        else:
+            raise RuntimeError("the injected upload failure did not propagate")
+    after = live()
+    if published or after > baseline:
+        raise RuntimeError(
+            f"failed upload published {published}, live GPU bytes {baseline} -> {after}"
+        )
+    return {"before_bytes": baseline, "after_bytes": after}
+
+
+def _range_contrast(cases, args, cp, record):
+    """#1962: rank admitted #1959 arms on warm single calls, then give all the same clock."""
+    from functools import partial
+
+    from checks.independent_pipeline_probe import Sampler
+    from checks.streamed_scoring_memory import _PoolPeak
+    from pyrite._backend import REAL
+    from pyrite.execution.history_gpu import HistoryGPUExecutor
+    from pyrite.montecarlo import runner
+    from pyrite.montecarlo.transport.precision import precision_from_env
+
+    if precision_from_env() != "fp64" or os.environ.get("PYRITE_MATH") != "reproducible":
+        raise ValueError("ranges requires fp64 transport and reproducible math")
+    if os.environ.get("PYRITE_STREAM_CHECKPOINT_DIR"):
+        raise ValueError("disable block restart for timing")
+
+    class AceSampler(Sampler):
+        # #1631 monitored child pipelines. All work here runs in this process.
+        def _pids(self):
+            return {os.getpid()}
+
+    def hybrid(cases, callback, stop, *, block, eager=False):
+        HistoryGPUExecutor(block_electrons=block, eager=eager).execute(
+            cases,
+            max_workers=args.workers,
+            callback=callback,
+            should_stop=stop,
+            progress=False,
+            keep_results=False,
+        )
+
+    block = args.range_block
+    arms = {
+        "joined": partial(hybrid, block=None),
+        "ranges": partial(hybrid, block=block),
+        "eager": partial(hybrid, block=block, eager=True),
+    }
+    hybrids = tuple(arms)
+    arms["resident"] = partial(_resident_cases, cp=cp, block=None)
+    for size in sorted({block, int(cases[0]["Ne"]) // 2}):
+        arms[f"stream-{size}"] = partial(_resident_cases, cp=cp, block=size)
+        if args.backend == "cuda":
+            arms[f"overlap-{size}"] = partial(_resident_cases, cp=cp, block=size, overlap=True)
+    if target := runner._RESOURCE_POLICY.device_budget_bytes:
+        arms["stream-auto"] = partial(_resident_cases, cp=cp, block=f"mem:{target >> 20}")
+
+    sync = cp.cuda.Device().synchronize
+    medians, fastest = _range_latency(arms, hybrids, cases[0], args.repeats, sync, record)
+    summary = dict(
+        warm_median_ns=medians,
+        warm_speedup_vs_joined={arm: medians["joined"] / medians[arm] for arm in hybrids},
+        warm_speedup_vs_resident={arm: medians[fastest] / medians[arm] for arm in hybrids},
+        fastest_resident=fastest,
+        scoring_dtype=REAL.__name__,
+        transport_precision=precision_from_env(),
+    )
+    failures = []
+    for arm in (*hybrids, fastest):
+        trace = Trace(cp, False, 0) if arm in ("ranges", "eager") else None
+        with (
+            ExitStack() as scope,
+            _MemorySampler() as host,
+            _PoolPeak() as pool,
+            AceSampler() if args.backend == "rocm" else nullcontext() as ace,
+        ):
+            if trace is not None:
+                trace.thread(scope, ranges=True)
+            sample = _range_trial(arm, arms[arm], cases[:1], sync, profile=True)
+        if trace is not None:
+            sample.update(
+                trace.range_metrics(), events=dict(trace.events), admission_refusals=trace.admission
+            )
+            if not sample["error"]:
+                try:
+                    sample["upload_failure"] = _range_upload_failure(arms[arm], cases[0], cp)
+                except Exception as error:
+                    sample["error"] = f"upload failure check: {error}"
+        record(
+            dict(
+                sample,
+                **summary,
+                host=host.report(),
+                pool_peak_bytes=pool.used_peak,
+                shared=ace.report() if ace else None,
+            )
+        )
+        if sample["error"]:
+            failures.append(sample["error"])
+        for budget in (0, int(1.5 * medians["joined"])):
+            trial = _range_trial(arm, arms[arm], cases, sync, budget_ns=budget)
+            record(trial)
+            if trial["error"]:
+                failures.append(trial["error"])
+    if failures:
+        raise RuntimeError(f"range profiles or deadlines failed: {failures}")
+
+
 def main():
     from dataclasses import asdict, is_dataclass
 
     from pyrite.montecarlo.runner._thread_pipeline import _validate_device
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("route", choices=("process", "public", "private"))
+    parser.add_argument("route", choices=("process", "public", "private", "ranges"))
+    parser.add_argument("--range-block", type=int, help="whole histories per GPU score (#1962)")
     parser.add_argument("--backend", choices=("cuda", "rocm"), required=True)
     parser.add_argument("--histories", type=int, nargs="+", required=True)
     parser.add_argument("--cases", type=int, default=6)
@@ -926,6 +1271,18 @@ def main():
     args = parser.parse_args()
     if args.cases < 3 or args.repeats < 1 or min(args.histories) < 1:
         parser.error("require at least three cases and positive histories and repeats")
+    if args.route == "ranges":
+        if (
+            len(args.histories) != 1
+            or not 0 < (args.range_block or 0) <= args.histories[0] // 2
+            or args.trace
+            or os.environ.get("STREAM_GRID", "final") != "final"
+        ):
+            parser.error(
+                "ranges requires one fixed population, >=2 blocks, final grid and no trace"
+            )
+    elif args.range_block is not None:
+        parser.error("--range-block requires the ranges route")
     if args.delay < 0 or ((args.delay or args.nvtx) and not args.trace):
         parser.error("injected delay and NVTX require a trace pass")
     if args.width_screen and (args.contrast_block is None or args.cases < 8 or args.repeats < 7):
@@ -973,6 +1330,8 @@ def main():
         lock_sha256=hashlib.sha256((ROOT / "pixi.lock").read_bytes()).hexdigest(),
         catalog=os.environ.get("PYRITE_CATALOG"),
         slurm_job=os.environ.get("SLURM_JOB_ID"),
+        cxr_source=cases[0].get("cxr_source", "mc"),
+        reflection_count=len(cases[0]["hkl_list"]),
         precision="fp64" if os.environ.get("PYRITE_FP64") == "1" else "mixed",
         math_mode=os.environ.get("PYRITE_MATH"),
         node=os.uname().nodename,
@@ -1001,6 +1360,9 @@ def main():
             raise RuntimeError(f"width-screen arm failed: {sample['arm']}: {sample['error']}")
         return sample
 
+    if args.route == "ranges":
+        _range_contrast(cases, args, device.cp, record)
+        return
     if args.production_refusals:
         _production_refusals(cases, args, device.cp, record)
         return

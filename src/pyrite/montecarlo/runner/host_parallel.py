@@ -485,6 +485,17 @@ def _collect_shards(shard_route, sizer, workers: int, worker_bytes: int) -> dict
     return shards
 
 
+def _ordered_shards(case, shard_route, worker_bytes):
+    """Collect the full population for a single joined scoring pass."""
+    workers = shard_route.workers
+    total = max(int(case["Ne"]), int(case["Ne_brem"]))
+    default = max(1, math.ceil(total / (workers * SHARDS_PER_WORKER)))
+    sizer = ShardSizer(total, default, shard_route.worker_bytes)
+    with shard_route.scope():
+        shards = _collect_shards(shard_route, sizer, workers, worker_bytes)
+    return [shards.pop(index) for index in range(len(sizer.ranges))], sizer
+
+
 def _admitted_route(case, core, workers, worker_bytes, memory_limit):
     """Choose before submission. Only a named thread refusal selects processes."""
     from ._thread_admission import ShardThreadRefusal
@@ -537,13 +548,8 @@ def run_case_parallel(
             return output, {"route": "serial", "cpu_workers": 1, "shards": 1, **details}
     else:
         shard_route = routes[route](case, core, workers, worker_bytes, memory_limit)
-    total = max(int(case["Ne"]), int(case["Ne_brem"]))
-    default = max(1, math.ceil(total / (workers * SHARDS_PER_WORKER)))
-    sizer = ShardSizer(total, default, shard_route.worker_bytes)
-    with shard_route.scope():
-        shards = _collect_shards(shard_route, sizer, workers, worker_bytes)
+    joined, sizer = _ordered_shards(case, shard_route, worker_bytes)
     with process_limit(memory_limit):
-        joined = [shards.pop(index) for index in range(len(sizer.ranges))]
         # Consumes ``joined``: no shard row outlives the join into scoring.
         output = run_case_from_shards(case, joined, transport_core=core)
     record = {

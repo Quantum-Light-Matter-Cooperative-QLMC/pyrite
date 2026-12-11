@@ -238,6 +238,11 @@ def merge_shard_spectra(
         for partial in partials:
             for entry in partial["coverage"]:
                 publish_line_data_coverage(entry)
+    return _finish_shard_spectra(scorer, plan, counts, coverage, len(partials))
+
+
+def _finish_shard_spectra(scorer, plan, counts, coverage, shards):
+    """Finalize either a retained or an incrementally folded set of partials."""
     out = scorer.result(
         Ne=counts["Ne"],
         n_backscattered=counts.get("n_backscattered", 0),
@@ -247,7 +252,7 @@ def merge_shard_spectra(
     )
     out[SHARD_SCORING_KEY] = {
         "plan_digest": plan.digest,
-        "shards": len(partials),
+        "shards": shards,
         "grid_pass": plan.grid_pass,
     }
     return out
