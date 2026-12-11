@@ -201,6 +201,7 @@ def _cuda_available():
         return False
 
 
+@pytest.mark.slow
 @pytest.mark.hardware
 @pytest.mark.skipif(not _cuda_available(), reason="no CUDA device")
 def test_cuda_blocked_fixed_grid_prism_parity(case, monkeypatch):
