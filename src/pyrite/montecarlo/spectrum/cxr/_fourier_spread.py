@@ -7,10 +7,12 @@ C479), a ``cupy.fft`` (cuFFT or hipFFT) of the 2x upsampled grid, and
 division by the kernel's Fourier transform. It runs on CUDA too, which is
 how it is cross-checked against cuFINUFFT.
 
-Two spreaders add the same ES terms (:data:`SPREADERS`): one thread per
-source with FP64 atomics, and (default, #1297) a sorted warp gather over
-batches of rectangles. On an RTX 5080 the gather spreads about 5x faster
-and whole device flushes run 1.3-1.5x faster.
+Two spreaders add the same (source, point) ES terms (:data:`SPREADERS`):
+one thread per source with FP64 atomics, and (default, #1297) a sorted warp
+gather over batches of rectangles. On an RTX 5080 the gather spreads about
+5x faster and whole device flushes run 1.3-1.5x faster. Since #1987 the
+gather evaluates the kernel from degree-16 piecewise polynomials
+(:func:`_horner_table`), within :data:`HORNER_PHI_ERROR` of ``exp``/``sqrt``.
 
 For sources ``x_k`` and strengths ``c_k`` it returns
 ``f_j = sum_k c_k exp(-i j x_k)`` for ``j0 <= j < j1``, the convention of
@@ -111,6 +113,70 @@ def _rule_arrays(xp, width):
     return _device_rule(xp.cuda.Device().id, width)
 
 
+#: Degree of the gather's piecewise ES polynomials (#1987): within
+#: :data:`HORNER_PHI_ERROR` of ``phi`` for widths 2-16 (peak 1).
+_HORNER_DEGREE = 16
+#: Bound on ``|phi_poly - phi|`` of the gather's kernel values (max 6.1e-15
+#: over widths 2-16 on 2e5 points per interval, host FP64), rounded up.
+HORNER_PHI_ERROR = 1e-14
+
+
+def _chebyshev_monomial(f, a, b):
+    """Monomial coefficients in ``t`` on [-1, 1] of ``f`` on [a, b], degree 16.
+
+    Interpolation at Chebyshev points by explicit cosine sums (no
+    least-squares solve), so the table is the same wherever NumPy runs.
+    """
+    n = _HORNER_DEGREE + 1
+    theta = np.pi * (np.arange(n) + 0.5) / n
+    values = f(a + (b - a) * (np.cos(theta) + 1.0) / 2.0)
+    cheb = 2.0 / n * np.cos(np.outer(np.arange(n), theta)) @ values
+    cheb[0] /= 2.0
+    return np.polynomial.chebyshev.cheb2poly(cheb)
+
+
+@lru_cache(maxsize=16)
+def _horner_table(width):
+    """``(width + 2, 17)`` ES polynomial rows and the edge range ``s_max`` (#1987).
+
+    With ``xf = l0 - u + w/2`` in [0, 1), point ``p`` of a source has
+    ``z = (xf - w/2 + p) / (w/2)``. Rows ``1 .. w-2`` are polynomials of
+    ``phi(z)`` in ``t = 2 xf - 1``. The two edge points (``|z| -> 1``) have a
+    square-root branch point in ``xf``; there ``phi = exp(beta (s - 1))``
+    with ``s = sqrt(y (2 - y))``, ``y = xf/(w/2)`` (``p = 0``) or
+    ``(1 - xf)/(w/2)`` (``p = w-1``), is entire in ``s`` on [0, s_max]. Rows
+    ``0``/``w-1`` hold its lower half and ``w``/``w+1`` its upper half.
+    """
+    beta = _BETA_PER_WIDTH * width
+    half = 0.5 * width
+
+    def phi(z):
+        arg = 1.0 - z * z
+        return np.where(arg > 0.0, np.exp(beta * (np.sqrt(np.clip(arg, 0.0, None)) - 1.0)), 0.0)
+
+    def edge(s):
+        return np.exp(beta * (s - 1.0))
+
+    s_max = float(np.sqrt(1.0 - (1.0 - 1.0 / half) ** 2))
+    lower = _chebyshev_monomial(edge, 0.0, 0.5 * s_max)
+    upper = _chebyshev_monomial(edge, 0.5 * s_max, s_max)
+    rows = [lower] * (width + 2)
+    rows[width] = rows[width + 1] = upper
+    for p in range(1, width - 1):
+        rows[p] = _chebyshev_monomial(lambda x, p=p: phi((x - half + p) / half), 0.0, 1.0)
+    return np.stack(rows), s_max
+
+
+@lru_cache(maxsize=32)
+def _device_horner_table(device_id, width):
+    """Device copy of :func:`_horner_table`'s rows, completed before first use."""
+    cp = import_module("cupy")
+    with cp.cuda.Device(device_id):
+        rows = cp.asarray(_horner_table(width)[0])
+        cp.cuda.get_current_stream().synchronize()
+    return rows
+
+
 def _deconvolution(cp, modes, n_fine, width):
     """``2 / (width * I(m))`` for centred modes ``m``, ``I`` the ES transform.
 
@@ -172,8 +238,9 @@ extern "C" __global__ void es_spread(
 #: Spreaders: ``"gather"`` (default since ``fourier-auto-v7``, #1297) sorts the
 #: sources of a batch of rectangles by first fine point and sums each point's
 #: window by warps in registers; ``"atomic"`` is the one-thread-per-source
-#: FP64 atomic kernel above. Same (source, point, phi) terms; only the FP64
-#: summation order differs.
+#: FP64 atomic kernel above. Same (source, point) terms; the FP64 summation
+#: order differs and the gather's kernel values are polynomial (#1987), within
+#: :data:`HORNER_PHI_ERROR` of the atomic kernel's ``exp``/``sqrt`` values.
 SPREADERS = ("gather", "atomic")
 #: Source copies per gather batch: bounds its ~80 B/source device workspace.
 _BATCH_SOURCES = 1 << 23
@@ -223,10 +290,10 @@ extern "C" __global__ void es_batch_keys(
 extern "C" __global__ void es_batch_sources(
     const double* phase, const double* c0, const double* c1, const long long* order,
     const long long* first, const long long* lo, const long long* off, const double* shift,
-    const int nrect, const long long n, const int width,
-    double* u_out, long long* l0_out, double* src) {
-    // Sorted copy s: fine coordinate and the modulated strengths
-    // c * exp(-i shift x) of production, in key order.
+    const int nrect, const long long n, const int width, const double s_max,
+    double* v_out, long long* l0_out, double* src) {
+    // Sorted copy s: first point, polynomial variables (_horner_table) and the
+    // modulated strengths c * exp(-i shift x) of production, in key order.
     const long long s = (long long)blockIdx.x * blockDim.x + threadIdx.x;
     if (s >= n) return;
     const long long t = order[s];
@@ -237,23 +304,44 @@ extern "C" __global__ void es_batch_sources(
     fine_point(x, off[r + 1] - off[r], width, &u, &l0);
     double sn, cs;
     sincos(-shift[r] * x, &sn, &cs);
-    u_out[s] = u; l0_out[s] = l0;
+    // xf in [0, 1): z_p = (xf - w/2 + p) / (w/2). Edge variables s0 (p = 0)
+    // and s1 (p = w-1), each mapped onto [-1, 1] within its half of [0, s_max].
+    const double half = 0.5 * double(width), hs = 0.5 * s_max;
+    const double xf = (double(l0) - u) + half;
+    const double y0 = xf / half, y1 = (1.0 - xf) / half;
+    const double s0 = sqrt(y0 * (2.0 - y0)), s1 = sqrt(y1 * (2.0 - y1));
+    const int b0 = s0 > hs, b1 = s1 > hs;
+    v_out[4*s] = 2.0 * xf - 1.0;
+    v_out[4*s+1] = 2.0 * (s0 - (b0 ? hs : 0.0)) / hs - 1.0;
+    v_out[4*s+2] = 2.0 * (s1 - (b1 ? hs : 0.0)) / hs - 1.0;
+    // bit 0/1: upper edge half for p = 0 / w-1. Bits 2/3: es_spread's skip
+    // test (1 - z^2 <= 0) at p = 0 / w-1, same FP64 expression for z.
+    const double z0 = (double(l0) - u) / half, z1 = (double(l0 + width - 1) - u) / half;
+    const int k0 = 1.0 - z0 * z0 <= 0.0, k1 = 1.0 - z1 * z1 <= 0.0;
+    v_out[4*s+3] = double(b0 | (b1 << 1) | (k0 << 2) | (k1 << 3));
+    l0_out[s] = l0;
     src[4*s] = c0[i] * cs; src[4*s+1] = c0[i] * sn;
     src[4*s+2] = c1[i] * cs; src[4*s+3] = c1[i] * sn;
 }
 
 #define GATHER_THREADS 128
+#define HORNER_DEGREE 16
+#define MAX_WIDTH 16
 extern "C" __global__ void es_gather(
-    const double* u, const long long* l0, const double* src, const long long* item,
+    const double* v, const long long* l0, const double* src, const long long* item,
     const long long n_items, const long long* off, const int nrect,
-    const int width, const double beta, double* grid) {
+    const int width, const double* coef, double* grid) {
     // One 32-thread group per (fine point g, sorted copies s_lo .. s_hi) item;
     // every copy of an item has its first point in g's window g-w+1 .. g, so
-    // it adds phi(l0 + p - u) at p = g - l0 (mod n_fine), as es_spread does.
+    // it adds phi at p = g - l0 (mod n_fine), as es_spread does, with phi from
+    // the degree-16 Horner rows of _horner_table (#1987) instead of exp/sqrt.
     // Groups reduce through shared memory (no warp shuffles: portable to
     // wave64 and to HIP's 64-bit-mask *_sync builtins).
     __shared__ double red[4][GATHER_THREADS];
+    __shared__ double cf[(MAX_WIDTH + 2) * (HORNER_DEGREE + 1)];
     const int tid = threadIdx.x, lane = tid & 31;
+    for (int k = tid; k < (width + 2) * (HORNER_DEGREE + 1); k += GATHER_THREADS) cf[k] = coef[k];
+    __syncthreads();
     const long long it = ((long long)blockIdx.x * GATHER_THREADS + tid) >> 5;
     double ar = 0.0, ai = 0.0, br = 0.0, bi = 0.0;
     long long base = 0, n_fine = 1, l = 0;
@@ -261,13 +349,19 @@ extern "C" __global__ void es_gather(
         const long long g = item[3*it], s_lo = item[3*it+1], s_hi = item[3*it+2];
         const int r = find_rect(off, nrect, g);
         base = off[r]; n_fine = off[r + 1] - base; l = g - base;
-        const double half = 0.5 * double(width);
         for (long long s = s_lo + lane; s < s_hi; s += 32) {
-            const long long p = wrap(l - l0[s], n_fine);
-            const double z = (double(l0[s] + p) - u[s]) / half;
-            const double arg = 1.0 - z * z;
-            if (arg <= 0.0) continue;
-            const double phi = exp(beta * (sqrt(arg) - 1.0));
+            // l - l0 lies in (-n_fine, n_fine + w/2], n_fine >= 2w: one fold.
+            long long pl = l - l0[s];
+            if (pl < 0) pl += n_fine; else if (pl >= n_fine) pl -= n_fine;
+            const int p = (int)pl, f = (int)v[4*s+3];
+            double t = v[4*s];
+            int row = p;
+            if (p == 0) { t = v[4*s+1]; row = (f & 1) ? width : 0; }
+            else if (p == width - 1) { t = v[4*s+2]; row = (f & 2) ? width + 1 : width - 1; }
+            const double* c = cf + row * (HORNER_DEGREE + 1);
+            double phi = c[HORNER_DEGREE];
+            for (int k = HORNER_DEGREE - 1; k >= 0; --k) phi = fma(phi, t, c[k]);
+            if ((p == 0 && (f & 4)) || (p == width - 1 && (f & 8))) phi = 0.0;
             ar += phi * src[4*s]; ai += phi * src[4*s+1];
             br += phi * src[4*s+2]; bi += phi * src[4*s+3];
         }
@@ -358,7 +452,8 @@ def _gather_spectrum_batches(phase, rows, rects, *, eps):
     """Yield consecutive ranges and their contiguous equal-size FFT output."""
     cp = import_module("cupy")
     width = es_width(eps)
-    beta = np.float64(_BETA_PER_WIDTH * width)
+    s_max = np.float64(_horner_table(width)[1])
+    coef = _device_horner_table(cp.cuda.Device().id, width)
     phase = cp.ascontiguousarray(phase, dtype=cp.float64)
     c0, c1 = (cp.ascontiguousarray(row, dtype=cp.float64) for row in rows)
     rects = np.asarray(rects, dtype=np.int64).reshape(-1, 4)
@@ -385,9 +480,12 @@ def _gather_spectrum_batches(phase, rows, rects, *, eps):
                 (256,),
                 (phase, d_first, d_lo, d_off, nrect, np.int64(n), np.int32(width), key),
             )
-            order = cp.argsort(key)
+            # Stable radix sort: int32 keys give the same permutation in half
+            # the passes (#1987); batch fine grids stay far below 2**31 points.
+            narrow = int(off[-1]) < 2**31
+            order = cp.argsort(key.astype(cp.int32) if narrow else key)
             key = key[order]
-            u = cp.empty(n, dtype=cp.float64)
+            v = cp.empty(4 * n, dtype=cp.float64)
             l0 = cp.empty(n, dtype=cp.int64)
             src = cp.empty(4 * n, dtype=cp.float64)
             # Exact integers below 2**53: the same FP64 values as a host cast.
@@ -407,7 +505,8 @@ def _gather_spectrum_batches(phase, rows, rects, *, eps):
                     nrect,
                     np.int64(n),
                     np.int32(width),
-                    u,
+                    s_max,
+                    v,
                     l0,
                     src,
                 ),
@@ -419,46 +518,59 @@ def _gather_spectrum_batches(phase, rows, rects, *, eps):
             _gather_kernel("es_gather")(
                 ((n_items + 3) // 4,),
                 (128,),
-                (u, l0, src, item, np.int64(n_items), d_off, nrect, np.int32(width), beta, grid),
+                (v, l0, src, item, np.int64(n_items), d_off, nrect, np.int32(width), coef, grid),
             )
-            del u, l0, src, item
+            del v, l0, src, item
         ranges = group[:, :2].tolist()
         for start, end, spectra in _gather_ffts(cp, grid, n_fine, off):
             yield ranges[start:end], spectra
 
 
-def _gather_deconvolution(cp, plans, m, nf, eps):
-    deconv = plans.get(m)
-    if deconv is None:
-        deconv = plans[m] = _deconvolution(cp, m, nf, es_width(eps))
+def _gather_deconvolution(cp, m, nf, eps):
+    """Deconvolution factors of ``m`` modes on ``nf`` points, cached across flushes."""
+    return _device_deconvolution(cp.cuda.Device().id, m, nf, es_width(eps))
+
+
+@lru_cache(maxsize=64)
+def _device_deconvolution(device_id, m, nf, width):
+    """:func:`_deconvolution` once per device and shape (#1987).
+
+    Flushes reuse the same power-of-two block rectangles, so most shapes
+    repeat. Completed before first use, so any stream may read the result.
+    """
+    cp = import_module("cupy")
+    with cp.cuda.Device(device_id):
+        deconv = _deconvolution(cp, m, nf, width)
+        cp.cuda.get_current_stream().synchronize()
     return deconv
 
 
-def _gather_spectra(phase, rows, rects, *, eps, plans):
+def _gather_spectra(phase, rows, rects, *, eps):
     """Yield each rectangle's spectrum and deconvolution in input order."""
     cp = import_module("cupy")
     for ranges, spectra in _gather_spectrum_batches(phase, rows, rects, eps=eps):
         for (j0, j1), spectrum in zip(ranges, spectra, strict=True):
-            deconv = _gather_deconvolution(cp, plans, j1 - j0, spectrum.shape[1], eps)
+            deconv = _gather_deconvolution(cp, j1 - j0, spectrum.shape[1], eps)
             yield j0, j1, spectrum, deconv
 
 
-def es_gather_moments(phase, rows, rects, *, eps=1e-12, plans=None):
+def es_gather_moments(phase, rows, rects, *, eps=1e-12):
     """Two-row type-1 transforms of many rectangles; yields ``(j0, j1, moments)``.
 
     Rectangle ``(j0, j1, lo, hi)`` transforms the lines ``lo:hi`` of
     ``phase`` with strength rows ``rows[0][lo:hi]``, ``rows[1][lo:hi]`` into
     modes ``j0..j1-1``, as ``es_mode_transform(..., spread="atomic")`` would:
-    the same ES terms, summed by sorted warp gathers instead of atomics. The
+    the same ES terms up to :data:`HORNER_PHI_ERROR` in each kernel value
+    (#1987), summed by sorted warp gathers instead of atomics. The
     rectangles of a batch share one key sort and one gather launch; each
     keeps its own fine grid and FFT. ``moments`` is ``(2, j1 - j0)``
-    complex128 on the current stream; ``plans`` caches deconvolution factors.
+    complex128 on the current stream; deconvolution factors are cached per
+    device across calls.
 
     Validation: cxr-line-fourier-reduction
     """
     cp = import_module("cupy")
-    plans = {} if plans is None else plans
-    for j0, j1, spectrum, deconv in _gather_spectra(phase, rows, rects, eps=eps, plans=plans):
+    for j0, j1, spectrum, deconv in _gather_spectra(phase, rows, rects, eps=eps):
         m, nf = j1 - j0, spectrum.shape[1]
         centred = cp.arange(-(m // 2), m - m // 2) % nf
         yield j0, j1, spectrum[:, centred] * deconv
@@ -543,7 +655,7 @@ def _disjoint_mode_batches(ranges):
         start = end
 
 
-def es_gather_accumulate(phase, rows, rects, out, dt, *, eps=1e-12, plans=None):
+def es_gather_accumulate(phase, rows, rects, out, dt, *, eps=1e-12):
     """Add ``moments[0] - dt j moments[1]`` of :func:`es_gather_moments` into ``out[j]``.
 
     Same rectangles, order and FP64 arithmetic as accumulating the yielded
@@ -554,11 +666,10 @@ def es_gather_accumulate(phase, rows, rects, out, dt, *, eps=1e-12, plans=None):
     Validation: cxr-line-fourier-reduction
     """
     cp = import_module("cupy")
-    plans = {} if plans is None else plans
     for ranges, spectra in _gather_spectrum_batches(phase, rows, rects, eps=eps):
         nf = spectra.shape[-1]
         for start, end, width in _disjoint_mode_batches(ranges):
-            deconv = _gather_deconvolution(cp, plans, width, nf, eps)
+            deconv = _gather_deconvolution(cp, width, nf, eps)
             if end == start + 1:
                 j0, j1 = ranges[start]
                 combine_moments(out, j0, j1, spectra[start], deconv, dt)
@@ -599,7 +710,7 @@ def es_mode_transform(phase, strengths, j0, j1, *, eps=1e-12, plans=None, spread
         raise ValueError(f"spread must be one of {SPREADERS}")
     if spread == "gather":
         rect = [(j0, j1, 0, phase.size)]
-        return next(es_gather_moments(phase, strengths, rect, eps=eps, plans=plans))[2]
+        return next(es_gather_moments(phase, strengths, rect, eps=eps))[2]
     cp = import_module("cupy")
     modes = j1 - j0
     width = es_width(eps)

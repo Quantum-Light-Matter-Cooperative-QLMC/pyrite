@@ -450,7 +450,7 @@ def cuda_positive_modes(
     large = _nufft_rectangles(rects, min_work)
     plans = {}
     if nufft == "es" and spread == "gather":
-        es_gather_accumulate(phase, (constant, linear), rects[large], out, dt, eps=eps, plans=plans)
+        es_gather_accumulate(phase, (constant, linear), rects[large], out, dt, eps=eps)
         moments = ()
     else:
         moments = (

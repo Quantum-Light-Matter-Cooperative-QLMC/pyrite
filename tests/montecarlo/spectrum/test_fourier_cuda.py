@@ -437,6 +437,46 @@ def test_es_width_follows_tolerance():
         es_width(0.0)
 
 
+def _horner_phi(width, xf, p):
+    """Host mirror of ``es_gather``'s kernel value at point ``p`` (row, variable, skip)."""
+    from pyrite.montecarlo.spectrum.cxr._fourier_spread import _horner_table
+
+    rows, s_max = _horner_table(width)
+    half, hs = 0.5 * width, 0.5 * s_max
+    if p in (0, width - 1):
+        y = (xf if p == 0 else 1.0 - xf) / half
+        s = np.sqrt(y * (2.0 - y))
+        upper = s > hs
+        t = 2.0 * (s - np.where(upper, hs, 0.0)) / hs - 1.0
+        row = np.where(upper, width if p == 0 else width + 1, p)
+    else:
+        t, row = 2.0 * xf - 1.0, np.full(xf.shape, p)
+    phi = rows[row, -1]
+    for k in range(rows.shape[1] - 2, -1, -1):
+        phi = phi * t + rows[row, k]
+    z = (xf - half + p) / half
+    return np.where(1.0 - z * z <= 0.0, 0.0, phi)
+
+
+@pytest.mark.parametrize("width", range(2, 17))
+def test_gather_kernel_polynomials_stay_inside_their_bound(width):
+    """Host-only (#1987): every point's polynomial is within HORNER_PHI_ERROR of the ES kernel.
+
+    Covers the edge pieces' split, the skipped ``|z| = 1`` terms and both
+    ends of the first-point offset ``xf`` in [0, 1).
+    """
+    from pyrite.montecarlo.spectrum.cxr._fourier_spread import _BETA_PER_WIDTH, HORNER_PHI_ERROR
+
+    beta, half = _BETA_PER_WIDTH * width, 0.5 * width
+    xf = np.r_[0.0, np.linspace(0.0, 1.0, 40001)[1:-1], np.nextafter(1.0, 0.0)]
+    for p in range(width):
+        z = (xf - half + p) / half
+        arg = 1.0 - z * z
+        exact = np.where(arg > 0.0, np.exp(beta * (np.sqrt(np.clip(arg, 0.0, None)) - 1.0)), 0.0)
+        assert np.max(np.abs(_horner_phi(width, xf, p) - exact)) <= HORNER_PHI_ERROR
+    assert _horner_phi(width, np.array([0.0]), 0)[0] == 0.0  # z_0 = -1: no term
+
+
 def test_gather_spreader_matches_atomic_across_batches_and_wrap(cp, monkeypatch):
     """Batched warp gather (#1297) = atomic spread up to FP64 summation order.
 
@@ -654,8 +694,7 @@ def test_fused_moment_combine_is_bitwise_the_cupy_combine(cp):
     dt = 2.0 * np.pi / 1234.5
     fused = cp.zeros(546, dtype=cp.complex128)
     ref = cp.zeros_like(fused)
-    plans = {}
-    spectra = _fourier_spread._gather_spectra(phase, rows, rects, eps=1e-9, plans=plans)
+    spectra = _fourier_spread._gather_spectra(phase, rows, rects, eps=1e-9)
     for j0, j1, spectrum, deconv in spectra:
         m = j1 - j0
         centred = cp.arange(-(m // 2), m - m // 2) % spectrum.shape[1]
@@ -681,8 +720,9 @@ def test_batched_moment_combine_preserves_overlapping_addition_order(cp, monkeyp
         _fourier_spread, "_gather_spectrum_batches", lambda *args, **kwargs: [(ranges, spectra)]
     )
     deconv = cp.ones(2, dtype=cp.float64)
+    monkeypatch.setattr(_fourier_spread, "_gather_deconvolution", lambda *args: deconv)
     out = cp.zeros(5, dtype=cp.complex128)
-    _fourier_spread.es_gather_accumulate(None, None, None, out, 0.1, plans={2: deconv})
+    _fourier_spread.es_gather_accumulate(None, None, None, out, 0.1)
     np.testing.assert_array_equal(cp.asnumpy(out), [0, 1 + 1j, 1 + 1j, 7 + 7j, 7 + 7j])
 
 

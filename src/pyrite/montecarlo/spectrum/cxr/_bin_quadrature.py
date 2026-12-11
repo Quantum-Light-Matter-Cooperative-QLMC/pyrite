@@ -813,7 +813,10 @@ def sincsq_bin_lineshape(
 #: v19 (#1978): host direct rectangles sum each line's modes by a complex
 #: rotation re-anchored every 64 modes in fixed line blocks, instead of one
 #: cos/sin pair per (line, mode); ~1e-12 of the moment scale per flush.
-CXR_BIN_REDUCTION_MODEL = "fourier-auto-v20"
+#: v21 (#1987): the device ES gather evaluates its kernel from degree-16
+#: piecewise polynomials (within 1e-14 of exp/sqrt, peak 1); device spectra
+#: move at rounding level (<= 3e-16 of peak on the #1956 flushes).
+CXR_BIN_REDUCTION_MODEL = "fourier-auto-v21"
 #: Lines per Fourier-route flush: amortises the per-call FFT and planning.
 FOURIER_FLUSH_LINES = 10_000_000
 
