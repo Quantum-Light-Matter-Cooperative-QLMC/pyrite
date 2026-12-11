@@ -1188,6 +1188,11 @@ def windowed_coordinates(
     return grid, record
 
 
+# Revision 1 invalidates line-grid records produced before the current
+# resolution implementation (#1980). This version is local to the speed cache.
+_COORDINATE_CACHE_REVISION = 1
+
+
 def coordinate_cache_key(payload: Mapping[str, Any], resolution_inputs: Mapping[str, Any]) -> str:
     """Content address for one automatically resolved grid.
 
@@ -1197,7 +1202,7 @@ def coordinate_cache_key(payload: Mapping[str, Any], resolution_inputs: Mapping[
     same result key.
     """
     encoded = json.dumps(
-        {"policy": payload, "inputs": resolution_inputs},
+        {"revision": _COORDINATE_CACHE_REVISION, "policy": payload, "inputs": resolution_inputs},
         sort_keys=True,
         separators=(",", ":"),
         default=repr,

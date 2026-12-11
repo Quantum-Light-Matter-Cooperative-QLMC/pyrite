@@ -513,6 +513,21 @@ def test_cache_key_depends_on_policy_and_on_resolution_inputs():
     assert key != coordinate_cache_key(_payload(max_points=99), inputs)
 
 
+def test_coordinate_cache_revision_invalidates_stored_grid(monkeypatch, tmp_path):
+    from pyrite import _cxr_grid_policy as policy
+
+    monkeypatch.setenv("PYRITE_CACHE_DIR", str(tmp_path))
+    payload = _payload()
+    inputs = {"E0_keV": 77.0, "seed": 1}
+    _, record = resolved_coordinates(payload, 12.0)
+    key = coordinate_cache_key(payload, inputs)
+    policy.store_coordinates(key, record)
+    assert policy.cached_coordinates(key) is not None
+
+    monkeypatch.setattr(policy, "_COORDINATE_CACHE_REVISION", policy._COORDINATE_CACHE_REVISION + 1)
+    assert policy.cached_coordinates(coordinate_cache_key(payload, inputs)) is None
+
+
 def test_spread_beam_bounds_use_the_declared_upper_incident_energy():
     """Validation: line-grid-kinematic-bandwidth
 
