@@ -206,15 +206,23 @@ def run_provenance(
     from ``numerics``' ``KernelTuning.transport.precision`` when given.
     ``math`` (#1468) records the case's math mode and the stack that shapes
     its floating-point results: Numba version, SVML state, host CPU and its
-    vector features, and the GPU model (``None`` on the CPU).
+    vector features, and the GPU model (``None`` on the CPU). It also records
+    the producer process's initialized Numba threading layer, if any.
     ``continuum_scoring`` (#1574) records the requested FP64 BremsLib fusion
     mode and exact-zero share switch; they change reduction order, not identity.
     """
+    import numba
+
     from ._math_mode import case_math_mode, math_provenance
     from .campaign.physics_view import resolved_physics_view
     from .montecarlo.runner.transport_options import transport_kernel_tuning
     from .montecarlo.spectrum._brem_fp64_fused import continuum_scoring_provenance
     from .montecarlo.transport.precision import precision_provenance
+
+    try:
+        threading_layer = numba.threading_layer()
+    except ValueError:
+        threading_layer = None
 
     git_sha, git_dirty = source_git_state()
     precision = getattr(transport_kernel_tuning(numerics), "precision", None)
@@ -234,10 +242,13 @@ def run_provenance(
         "backend": BACKEND.name,
         "device": BACKEND.device,
         "transport_precision": precision_provenance(BACKEND.name, precision),
-        "math": math_provenance(
-            case_math_mode(case),
-            gpu_model=None if BACKEND.name == "cpu" else BACKEND.device.name,
-        ),
+        "math": {
+            **math_provenance(
+                case_math_mode(case),
+                gpu_model=None if BACKEND.name == "cpu" else BACKEND.device.name,
+            ),
+            "numba_threading_layer": threading_layer,
+        },
         "continuum_scoring": continuum_scoring_provenance(),
         "git_sha": git_sha,
         "git_dirty": git_dirty,

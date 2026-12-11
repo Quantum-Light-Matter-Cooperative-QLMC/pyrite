@@ -288,10 +288,18 @@ def test_provenance_names_mode_and_stack():
     assert record["gpu_model"] == "Test GPU"
 
 
-def test_run_provenance_records_the_case_mode(store):
+def test_run_provenance_records_the_case_mode(store, monkeypatch):
     from pyrite.api import run_provenance
 
+    def uninitialized():
+        raise ValueError("threading layer is uninitialized")
+
+    monkeypatch.setattr(numba, "threading_layer", uninitialized)
     record = run_provenance(_case("fast"), None)
+    assert record["math"]["numba_threading_layer"] is None
     assert record["math"]["mode"] == "fast"
     assert record["math"]["gpu_model"] is None
-    assert run_provenance(build_case(_scene()), None)["math"]["mode"] == "reproducible"
+    monkeypatch.setattr(numba, "threading_layer", lambda: "tbb")
+    record = run_provenance(build_case(_scene()), None)["math"]
+    assert record["mode"] == "reproducible"
+    assert record["numba_threading_layer"] == "tbb"

@@ -293,15 +293,4 @@ def math_provenance(mode: str, *, gpu_model: str | None = None) -> dict[str, Any
 
     ``gpu_model`` is the selected accelerator's name, ``None`` on the CPU.
     """
-    import numba
-
-    try:
-        layer = numba.threading_layer()
-    except ValueError:
-        layer = None
-    return {
-        "mode": validate_math_mode(mode),
-        **_math_stack(),
-        "gpu_model": gpu_model,
-        "numba_threading_layer": layer,
-    }
+    return {"mode": validate_math_mode(mode), **_math_stack(), "gpu_model": gpu_model}
