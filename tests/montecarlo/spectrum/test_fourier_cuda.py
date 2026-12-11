@@ -5,8 +5,12 @@ from functools import partial
 import numpy as np
 import pytest
 
+from pyrite.montecarlo.spectrum.cxr import _fourier_cuda
 from pyrite.montecarlo.spectrum.cxr._fourier_cuda import (
+    _direct_kernel,
+    _direct_tile_counts,
     _direct_tiles,
+    _tiled_direct_kernel,
     cuda_positive_modes,
     cufinufft_mode_transform,
 )
@@ -134,6 +138,78 @@ def _line_set(rng, n):
     width = np.r_[rng.uniform(0.05, 40.0, n), [5.0, 2500.0, 1500.0]]
     w = np.r_[rng.uniform(-1.0, 1.0, n), [1.0, 2.0, 0.5]]
     return e, np.pi / width, w
+
+
+#: Multi-tile, single-tile, zero-line and overlapping-mode rectangles.
+_TILE_RECTS = np.array(
+    [
+        [1, 300, 0, 9000],
+        [300, 301, 9000, 9001],
+        [301, 429, 9001, 13097],
+        [429, 430, 13097, 13097],
+        [5, 140, 13097, 17200],
+        [600, 601, 17200, 17300],
+    ]
+)
+
+
+def _tiled_launch(cp, kernel, phase, constant, linear, rects, dt):
+    small = cp.asarray(rects)
+    per = _direct_tile_counts(small)
+    first = cp.cumsum(per) - per
+    out = cp.zeros(int(rects[:, 1].max()), dtype=cp.complex128)
+    args = (phase, constant, linear, small, first, np.int64(len(rects)), np.float64(dt), out)
+    kernel((int(per.sum()),), (128,), args)
+    return cp.asnumpy(out)
+
+
+@pytest.mark.parametrize("precision", ["fp64", "fp32"])
+def test_device_tile_lookup_covers_each_rectangle_once(cp, precision):
+    """``rectangles_tiled`` sums every (mode, line) pair of each rectangle exactly once (#1985).
+
+    Zero phase and integer weights make each mode an exact FP64 integer sum, so
+    a missed, repeated or misplaced tile changes the result.
+    """
+    lines = int(_TILE_RECTS[:, 3].max())
+    constant = cp.arange(1, lines + 1, dtype=cp.float64)
+    zero = cp.zeros(lines, dtype=cp.float64)
+    got = _tiled_launch(cp, _tiled_direct_kernel(precision), zero, constant, zero, _TILE_RECTS, 1.0)
+    want = np.zeros(got.size)
+    for j0, j1, l0, l1 in _TILE_RECTS:
+        want[j0:j1] += np.arange(l0 + 1, l1 + 1, dtype=np.float64).sum()
+    np.testing.assert_array_equal(got, want)
+
+
+@pytest.mark.parametrize("precision", ["fp64", "fp32"])
+def test_device_tile_lookup_matches_explicit_tiles(cp, precision):
+    """Lookup and host ``_direct_tiles`` launches agree to atomic-order rounding (#1985)."""
+    rng = np.random.default_rng(1985)
+    lines = int(_TILE_RECTS[:, 3].max())
+    phase, constant, linear = (cp.asarray(rng.uniform(-3.0, 3.0, lines)) for _ in range(3))
+    dt = 0.01
+    got = _tiled_launch(
+        cp, _tiled_direct_kernel(precision), phase, constant, linear, _TILE_RECTS, dt
+    )
+    tiles = _direct_tiles(_TILE_RECTS)
+    ref = cp.zeros(got.size, dtype=cp.complex128)
+    _direct_kernel(precision)(
+        (len(tiles),), (128,), (phase, constant, linear, cp.asarray(tiles), np.float64(dt), ref)
+    )
+    ref = cp.asnumpy(ref)
+    np.testing.assert_allclose(got, ref, rtol=0, atol=1e-12 * np.max(np.abs(ref)))
+
+
+def test_host_and_device_planned_direct_routes_agree(cp, monkeypatch):
+    """Host-planned and device-planned flushes give one direct result (#1985)."""
+    rng = np.random.default_rng(19850)
+    e = rng.uniform(-50.0, 1050.0, 3000)
+    a = np.pi / rng.uniform(0.2, 40.0, e.size)
+    w = rng.uniform(-1.0, 1.0, e.size)
+    args = (e, a, w, 500.0, 2048.0)
+    host = cp.asnumpy(cuda_positive_modes(*args, use_nufft=False))
+    monkeypatch.setattr(_fourier_cuda, "_HOST_PLAN_MAX_LINES", 0)
+    device = cp.asnumpy(cuda_positive_modes(*args, use_nufft=False))
+    np.testing.assert_allclose(device, host, rtol=0, atol=1e-12 * np.max(np.abs(host)))
 
 
 def test_fp32_direct_phase_factors_stay_inside_their_bound(cp):
