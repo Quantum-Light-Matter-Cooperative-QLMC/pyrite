@@ -981,7 +981,7 @@ def mc_brem_spectrum(
     )
     segments = cached_brem_setup(
         "clip", _clip_segments_to_cutoff, segments, E_cut_keV, comp, layers,
-        population_limit=_background_population_limit(segments, electron_limit),
+        population_limit=_background_population_limit(electron_limit),
     )  # fmt: skip
     Ne = segments["Ne"] if electron_limit is None else electron_limit
 

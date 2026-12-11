@@ -94,17 +94,15 @@ def _sbethe_stopping_magnitude_xp(E_eval, layer_index, stopping_tables):
     return stopping
 
 
-def _background_population_limit(segments, electron_limit):
-    """``electron_limit`` when it selects fewer histories than were transported.
+def _background_population_limit(electron_limit):
+    """The clip's ``population_limit`` for a scorer keeping ``elec_id < electron_limit``.
 
-    The clip's ``population_limit`` for a scorer that keeps ``elec_id <
-    electron_limit`` afterwards (#1958); ``None`` (unmasked clip) for unlimited
-    and equal counts.
+    Applied whenever a limit is given (#1958): streamed transport blocks carry
+    global ids with a block-local ``Ne``, so ``Ne`` cannot tell whether a block
+    lies past the limit. At equal counts the extra comparison costs nothing
+    measurable.
     """
-    transported = segments.get("Ne")
-    if electron_limit is None or transported is None:
-        return None
-    return int(electron_limit) if int(electron_limit) < int(transported) else None
+    return None if electron_limit is None else int(electron_limit)
 
 
 def _scored_population(segments, electron_limit):
@@ -112,7 +110,7 @@ def _scored_population(segments, electron_limit):
     Ne = segments["Ne"] if electron_limit is None else electron_limit
     if isinstance(Ne, bool) or int(Ne) <= 0:
         raise ValueError("electron_limit/segments['Ne'] must be a positive integer")
-    return Ne, _background_population_limit(segments, electron_limit)
+    return Ne, _background_population_limit(electron_limit)
 
 
 def _clip_segments_to_cutoff(

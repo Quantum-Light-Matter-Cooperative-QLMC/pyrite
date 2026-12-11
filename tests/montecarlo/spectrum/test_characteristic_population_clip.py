@@ -53,6 +53,8 @@ def _layouts(segments):
     yield "shard", _rows(segments, np.arange(n), elec_id=ids + 5)
     yield "missing", _rows(segments, np.flatnonzero(ids % 3 != 1))
     yield "empty", _rows(segments, np.flatnonzero(ids >= NE // 2), elec_id=ids[ids >= NE // 2])
+    # A streamed transport block: global ids past the limit, block-local Ne.
+    yield "streamed", {**_rows(segments, np.arange(n), elec_id=ids + NE + 9), "Ne": 4}
 
 
 def _snapshot(segments):
@@ -109,7 +111,7 @@ def test_spectrum_is_bitwise_with_and_without_population_clip(
         with monkeypatch.context() as patch:
             calls = _unmasked_clip(patch)
             reference = characteristic.mc_characteristic_spectrum(segments, energy, **options)
-        expected = limit if limit is not None and limit < NE else None
+        expected = limit
         assert calls == [expected], name
         np.testing.assert_array_equal(selected, reference, err_msg=name)
         if name == "sorted":
@@ -160,7 +162,7 @@ def test_uncoupled_brem_is_bitwise_with_and_without_population_clip(
         with monkeypatch.context() as patch:
             calls = _unmasked_brem_clip(patch, brem)
             reference = score(segments)
-        expected = limit if limit is not None and limit < NE else None
+        expected = limit
         assert calls and set(calls) == {expected}, name
         np.testing.assert_array_equal(selected, reference, err_msg=name)
         if name == "sorted":
