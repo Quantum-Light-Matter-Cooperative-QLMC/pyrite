@@ -201,6 +201,36 @@ def _cuda_available():
         return False
 
 
+@pytest.mark.hardware
+@pytest.mark.skipif(not _cuda_available(), reason="no CUDA device")
+def test_cuda_blocked_fixed_grid_prism_parity(case, monkeypatch):
+    """Reuse the seed and short tail with the production fused path and the array query."""
+    from pyrite._backend import BACKEND, REAL
+    from pyrite.montecarlo.runner import streamed_scoring
+    from pyrite.montecarlo.spectrum import _prism_exit_cuda
+
+    if BACKEND.name != "cuda" or REAL != np.float32:
+        pytest.skip("requires CUDA scoring in FP32")
+    case = {**case, "crystal_width_mm": 5.0, "crystal_height_mm": 5.0}
+    with monkeypatch.context() as patch:
+        patch.setattr(streamed_scoring, "_fixed_prism_batch", lambda batch, source_rows: batch)
+        reference = run_case_streamed(case, 20, transport_core="cuda")
+
+    kernel = _prism_exit_cuda._kernel
+    launches = []
+
+    def observe(cp):
+        launches.append(True)
+        return kernel(cp)
+
+    monkeypatch.setattr(_prism_exit_cuda, "_kernel", observe)
+    actual = run_case_streamed(case, 20, transport_core="cuda")
+    assert len(launches) >= 3  # 52 histories in two full blocks and a tail.
+    for key in (*SPECTRA, "E_grid", "E_grid_brem"):
+        assert actual[key].dtype == reference[key].dtype
+        assert actual[key].tobytes() == reference[key].tobytes(), key
+
+
 @pytest.mark.slow
 @pytest.mark.hardware
 @pytest.mark.skipif(not _cuda_available(), reason="no CUDA device")

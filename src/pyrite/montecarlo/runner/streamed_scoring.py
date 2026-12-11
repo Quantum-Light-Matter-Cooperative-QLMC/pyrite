@@ -255,7 +255,7 @@ class BlockSpectrumScorer:
             line_screen=self.line_screen,
         )
         brem_batch = replace(batch, electron_limit=self.Ne_brem)
-        spec = self._lines(batch)
+        spec = self._lines(batch, source_rows=segs)
         if lines_only:
             # A whole block past the brem freeze adds nothing to the brem
             # population: its estimators would score zero rows (#1397).
@@ -446,13 +446,14 @@ class BlockSpectrumScorer:
         provisional = float(self.Ne_lines)
         return lambda values: np.asarray(values, dtype=np.float64) * provisional / realized
 
-    def _lines(self, batch):
+    def _lines(self, batch, *, source_rows):
         """The block's incoherent lines; a selected set scores in admitted chunks.
 
         Both routes return host arrays, like the other block totals: the
         result adds host diffracted spectra to them (#1281, CUDA job 13652).
         """
         if self.selection is None:
+            batch = _fixed_prism_batch(batch, source_rows)
             with line_pruning_session(self.case, self.pruning), final_lines():
                 return self.emission.cxr.evaluate(batch, "spec").values
         from .reflection_cutoff import _selected_spectrum, roulette_selected_spectrum
@@ -560,6 +561,33 @@ class BlockSpectrumScorer:
         if events := self.fallbacks.events():
             out["physics_fallbacks"] = events
         return out
+
+
+def _fixed_prism_batch(batch, source_rows):
+    """Use the fused query only for resident, fixed-grid CXR line blocks."""
+    from .. import runner
+
+    if runner.BACKEND.name != "cuda" or not runner.BACKEND.is_array(source_rows["L_ang"]):
+        return batch
+    case = batch.case
+    segments = batch.segments
+    if (
+        batch.abs_layers is not None
+        or batch.groove is not None
+        or batch.truncation_audit is not None
+        or batch.line_screen is not None
+        or segments.get("_stream_escape_recovery") is not None
+        or segments.get("crystal_width_ang") is None
+        or segments.get("crystal_height_ang") is None
+        or any(
+            case.get(key) is not None
+            for key in ("line_grid_policy", "reflection_selection", "cxr_fiber", "cone_split")
+        )
+    ):
+        return batch
+    from ..spectrum._prism_exit_cuda import blocked_prism_exit
+
+    return replace(batch, segments={**segments, "_cxr_prism_exit": blocked_prism_exit})
 
 
 @guard_runner_entry
