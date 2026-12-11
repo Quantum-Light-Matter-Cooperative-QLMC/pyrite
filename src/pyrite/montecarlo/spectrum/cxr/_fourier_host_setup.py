@@ -47,6 +47,38 @@ def _counting_order(counts, bins, shards):  # pragma: no cover - numba
     return order
 
 
+def sorted_line_terms(E, a, w, counts, order, c0, dt):
+    """Line terms in mode order: ``counts``, ``phase``, constant and linear moments.
+
+    One parallel gather in place of NumPy's serial fancy-index passes and
+    temporaries (#1978). Each element uses the same FP64 operations as
+    ``(E[o] - c0) * dt``, ``w[o] * pi / a[o]`` and ``constant / (2 a[o])``,
+    so the arrays are bit-identical to that form.
+    """
+    n = order.size
+    out = (
+        np.empty(n, dtype=np.int64),
+        np.empty(n),
+        np.empty(n),
+        np.empty(n),
+    )
+    _gather_line_terms(E, a, w, counts, order, float(c0), float(dt), *out)
+    return out
+
+
+@njit(cache=True, parallel=True)
+def _gather_line_terms(
+    E, a, w, counts, order, c0, dt, sorted_counts, phase, constant, linear
+):  # pragma: no cover
+    for i in prange(order.size):
+        o = order[i]
+        sorted_counts[i] = counts[o]
+        phase[i] = (E[o] - c0) * dt
+        c = w[o] * np.pi / a[o]
+        constant[i] = c
+        linear[i] = c / (2.0 * a[o])
+
+
 def host_cutoff_rectangles(counts):
     """Plan rectangles for already sorted, nonnegative last active modes."""
     if counts.size >= _MIN_LINES and 0 <= counts[0] <= counts[-1] < min(counts.size, _MAX_COUNTERS):

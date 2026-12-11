@@ -123,3 +123,73 @@ def test_direct_rectangles_match_exact_phases_and_thread_count():
     assert np.array_equal(outs[0], outs[1])
     scale = np.sum(np.abs(constant)) + np.sum(np.abs(linear)) * dt * size
     assert np.abs(outs[0] - exact).max() <= 1e-12 * scale
+
+
+def test_sorted_line_terms_are_the_numpy_gathers():
+    from pyrite.montecarlo.spectrum.cxr._fourier_host_setup import sorted_line_terms
+
+    rng = np.random.default_rng(19781)
+    n, c0, dt = 50_000, 7_500.25, 3.3e-3
+    E = rng.uniform(5_000.0, 12_000.0, n)
+    a = rng.uniform(1e-3, 2e-1, n)
+    w = rng.normal(size=n)
+    counts = np.floor(2.0 * a / dt).astype(np.int64)
+    order = np.argsort(counts, kind="stable")
+    got = sorted_line_terms(E, a, w, counts, order, c0, dt)
+    constant = w[order] * np.pi / a[order]
+    want = (counts[order], (E[order] - c0) * dt, constant, constant / (2.0 * a[order]))
+    for g, ref in zip(got, want, strict=True):
+        assert g.dtype == ref.dtype
+        assert np.array_equal(g, ref)
+
+
+@pytest.mark.parametrize("n_hat", [(0.3, -0.5, 0.81), (0.0, 1.0, 0.0), (0.0, 0.0, 1.0)])
+def test_host_polarization_rows_are_the_numpy_rows(monkeypatch, n_hat):
+    from pyrite.montecarlo.spectrum.cxr import _fiber_history
+
+    rng = np.random.default_rng(19782)
+    n = np.asarray(n_hat) / np.linalg.norm(n_hat)
+    g = 3.0 * rng.normal(size=(2 * _fiber_history._HOST_POLARIZATION_MIN_ROWS, 3))
+    g[:20] = n * rng.normal(size=(20, 1))  # parallel to n: the fallback basis
+    g[20:30] = 0.0
+    fast = _fiber_history.polarization_rows(n, g, xp=np)
+    monkeypatch.setattr(_fiber_history, "_HOST_POLARIZATION_MIN_ROWS", g.shape[0] + 1)
+    reference = _fiber_history.polarization_rows(n, g, xp=np)
+    for got, want in zip(fast, reference, strict=True):
+        assert np.array_equal(got, want)
+
+
+def test_es_transform_takes_row_views_and_keeps_the_modulated_sum():
+    rng = np.random.default_rng(19783)
+    phase = rng.uniform(-40.0, 40.0, 3_000)
+    real = rng.normal(size=(2, phase.size))
+    complex_rows = real + 1j * rng.normal(size=real.shape)
+    j0, j1 = 400, 400 + 512
+    views = _fourier_host.host_es_mode_transform(phase, (real[0], real[1]), j0, j1)
+    assert np.array_equal(views, _fourier_host.host_es_mode_transform(phase, real, j0, j1))
+    # The per-point modulation is the former NumPy pre-pass up to rounding.
+    shift = j0 + (j1 - j0) // 2
+    for rows in (real, complex_rows):
+        got = _fourier_host.host_es_mode_transform(phase, rows, j0, j1)
+        unshifted = _fourier_host.host_es_mode_transform(
+            phase, rows * np.exp(-1j * shift * phase), j0 - shift, j1 - shift
+        )
+        assert np.abs(got - unshifted).max() <= 1e-13 * np.abs(got).max()
+
+
+def test_host_reduction_is_independent_of_thread_count():
+    rng = np.random.default_rng(19784)
+    n = 200_000
+    E = rng.uniform(1_000.0, 1_400.0, n)
+    a = rng.uniform(0.02, 0.5, n)
+    w = rng.uniform(0.1, 1.0, n)
+    axis = (1_000.0, 0.05, 8_001)
+    threads = numba.get_num_threads()
+    try:
+        outs = []
+        for t in (1, threads):
+            numba.set_num_threads(t)
+            outs.append(_fourier_host.host_fourier_bin_mean_reduce(E, a, w, axis))
+    finally:
+        numba.set_num_threads(threads)
+    assert np.array_equal(outs[0], outs[1])

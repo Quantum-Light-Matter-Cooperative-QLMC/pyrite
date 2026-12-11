@@ -44,7 +44,7 @@ from ._bin_fourier import (
     fourier_period,
 )
 from ._bin_mean_jit import host_near_far_bin_mean_reduce
-from ._fourier_host_setup import host_cutoff_rectangles, stable_mode_order
+from ._fourier_host_setup import host_cutoff_rectangles, sorted_line_terms, stable_mode_order
 from ._fourier_spread import _BETA_PER_WIDTH, _deconvolution, _fine_size, es_width
 
 #: Lines queued per target before a host flush (three FP64 arrays each).
@@ -108,13 +108,22 @@ def _cached_deconvolution(modes, n_fine, width):
 
 
 @njit(cache=True, nogil=True)
-def _es_spread(x, sources, n_fine, width, beta, grid):  # pragma: no cover - numba
+def _es_spread(x, s0, s1, shift, n_fine, width, beta, grid):  # pragma: no cover - numba
+    """Spread ``(s0, s1)[k] exp(-i shift x_k)`` onto the interleaved ``(n_fine, 2)`` grid.
+
+    The shift modulation is applied per point here, and both rows of a fine
+    point share one cache line (#1978; before it, a NumPy modulation pass and
+    a ``(2, n_fine)`` grid).
+    """
     two_pi = 2.0 * np.pi
     step = two_pi / n_fine
     half = 0.5 * width
     for k in range(x.shape[0]):
-        xk = x[k] % two_pi
-        u = xk / step
+        angle = -shift * x[k]
+        modulation = complex(np.cos(angle), np.sin(angle))
+        v0 = s0[k] * modulation
+        v1 = s1[k] * modulation
+        u = (x[k] % two_pi) / step
         l0 = int(np.ceil(u - half))
         for p in range(width):
             index = l0 + p
@@ -124,8 +133,8 @@ def _es_spread(x, sources, n_fine, width, beta, grid):  # pragma: no cover - num
                 continue
             phi = np.exp(beta * (np.sqrt(arg) - 1.0))
             index %= n_fine
-            grid[0, index] += phi * sources[0, k]
-            grid[1, index] += phi * sources[1, k]
+            grid[index, 0] += phi * v0
+            grid[index, 1] += phi * v1
 
 
 def host_es_mode_transform(phase, strengths, j0, j1, *, eps=1e-12):
@@ -133,6 +142,8 @@ def host_es_mode_transform(phase, strengths, j0, j1, *, eps=1e-12):
 
     Host counterpart of ``_fourier_spread.es_mode_transform`` with the same
     kernel width, shape parameter, upsampling and deconvolution.
+    ``strengths`` is any pair of real or complex rows, such as a tuple of two
+    line-array views (no stacked copy).
 
     Validation: cxr-line-fourier-reduction
     """
@@ -141,13 +152,13 @@ def host_es_mode_transform(phase, strengths, j0, j1, *, eps=1e-12):
     n_fine = _fine_size(modes, width)
     shift = j0 + modes // 2
     phase = np.ascontiguousarray(phase, dtype=np.float64)
-    sources = np.ascontiguousarray(strengths * np.exp(-1j * shift * phase), dtype=np.complex128)
-    grid = np.zeros((2, n_fine), dtype=np.complex128)
-    _es_spread(phase, sources, n_fine, width, _BETA_PER_WIDTH * width, grid)
-    spectrum = sf.fft(grid, axis=1)
+    s0, s1 = (np.ascontiguousarray(row) for row in strengths)
+    grid = np.zeros((n_fine, 2), dtype=np.complex128)
+    _es_spread(phase, s0, s1, float(shift), n_fine, width, _BETA_PER_WIDTH * width, grid)
+    spectrum = sf.fft(grid, axis=0)
     centred = np.arange(-(modes // 2), modes - modes // 2) % n_fine
     factors = _cached_deconvolution(modes, n_fine, width)
-    return spectrum[:, centred] * factors
+    return spectrum[centred].T * factors
 
 
 @njit(parallel=True, cache=True)
@@ -314,11 +325,10 @@ def _positive_modes(E, a, w, c0, period, eps):
     dt = 2.0 * np.pi / period
     counts = np.floor(2.0 * a / dt).astype(np.int64)
     order = stable_mode_order(counts)
-    counts = counts[order]
+    counts, phase, constant, linear = sorted_line_terms(
+        *(np.ascontiguousarray(v, dtype=np.float64) for v in (E, a, w)), counts, order, c0, dt
+    )
     positive = np.zeros(int(counts[-1]) + 1, dtype=np.complex128)
-    phase = np.ascontiguousarray((E[order] - c0) * dt)
-    constant = np.ascontiguousarray(w[order] * np.pi / a[order])
-    linear = np.ascontiguousarray(constant / (2.0 * a[order]))
     rectangles = host_cutoff_rectangles(counts)
     modes = rectangles[:, 1] - rectangles[:, 0]
     sources = rectangles[:, 3] - rectangles[:, 2]
@@ -343,7 +353,7 @@ def _positive_modes(E, a, w, c0, period, eps):
 
     def transform(rect):
         j0, j1, lo, hi = rect
-        strengths = np.stack((constant[lo:hi], linear[lo:hi]))
+        strengths = (constant[lo:hi], linear[lo:hi])
         return host_es_mode_transform(phase[lo:hi], strengths, j0, j1, eps=eps)
 
     # The spreader releases the GIL and scipy.fft threads, so rectangles
@@ -542,7 +552,10 @@ def host_fourier_bin_mean_reduce(
             idx, positive.imag, minlength=n_fft
         )
     g0 = float(np.sum(w * np.pi / a))
-    out += (g0 + 2.0 * (n_fft * sf.ifft(folded)).real[:n_bins]) / P
+    # A multi-million-point inverse FFT, threaded on the caller's Numba team
+    # size (#1978); its bits do not depend on the worker count (tested).
+    spectrum = sf.ifft(folded, workers=get_num_threads())
+    out += (g0 + 2.0 * (n_fft * spectrum).real[:n_bins]) / P
     out -= _envelope_image_correction(E, a, w, c0, h, n_bins, P, node_sums=_host_node_sums)
     return out
 
