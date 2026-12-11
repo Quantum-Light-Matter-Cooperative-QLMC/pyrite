@@ -73,9 +73,15 @@ from ._temporal import segment_arrival_times
 # sinc2_fast (pi reduction, one polynomial, <= 6.6 ulp of sinc^2; absolute
 # sin^2 error < 1e-15) on the direct argument a (E - E_r), compiled without
 # fastmath; ~1e-16 of the peak on the reduced spectrum.
+# host-fused-lines-v1 (#1978, incoherent only): host per-hkl incoherent lines
+# come from one fused Numba kernel (host-line-kernel-fusion), ~1e-15 relative
+# per line and ~4e-15 of the peak on the reduced spectrum.
+_HOST_LINE_KERNEL = "host-fused-lines-v1"
 _LINE_ESCAPE_GENERATION = "segment-mean-v9-edge-geometric-tables"
 _LINE_SUM_VERSION = 3
-CXR_ESCAPE_MODEL = f"{_LINE_ESCAPE_GENERATION}/fp64-spectrum-sum-v{_LINE_SUM_VERSION}"
+CXR_ESCAPE_MODEL = (
+    f"{_LINE_ESCAPE_GENERATION}/fp64-spectrum-sum-v{_LINE_SUM_VERSION}/{_HOST_LINE_KERNEL}"
+)
 # Coherent-only regroupings: cache-sized CPU chunks (#1425) and the default
 # NVIDIA FP64 flat-field fusion (#1864). A shared version bump moves both keys.
 COHERENT_CXR_ESCAPE_MODEL = f"{_LINE_ESCAPE_GENERATION}/fp64-spectrum-sum-v{_LINE_SUM_VERSION + 2}"

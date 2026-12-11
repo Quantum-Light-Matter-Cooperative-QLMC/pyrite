@@ -170,21 +170,59 @@ def roll_vectors(g, cos_phi, sin_phi, *, xp, mosaic=None):
     return out
 
 
+#: Host rows from which :func:`polarization_rows` takes one parallel Numba
+#: pass instead of about twenty NumPy row passes (#1978).
+_HOST_POLARIZATION_MIN_ROWS = 4096
+
+
 def polarization_rows(n_hat, g_rows, *, xp):
     """Row version of the scalar sigma/pi basis, on CPU or GPU."""
     n = xp.asarray(n_hat, dtype=np.float64)
-    normal = xp.cross(n, g_rows)
-    length = xp.linalg.norm(normal, axis=1)
     fallback = xp.cross(n, xp.asarray([0.0, 1.0, 0.0]))
     # The scalar fallback uses y. If n itself is y, use x instead to avoid
     # a zero polarization basis in that exceptional geometry.
     fallback = xp.where(
         xp.linalg.norm(fallback) < 1e-12, xp.cross(n, xp.asarray([1.0, 0.0, 0.0])), fallback
     )
+    if xp is np and g_rows.ndim == 2 and g_rows.shape[0] >= _HOST_POLARIZATION_MIN_ROWS:
+        g = np.ascontiguousarray(g_rows, dtype=np.float64)
+        es, ep = np.empty_like(g), np.empty_like(g)
+        _host_polarization_rows(n, fallback, g, es, ep)
+        return es, ep
+    normal = xp.cross(n, g_rows)
+    length = xp.linalg.norm(normal, axis=1)
     normal = xp.where((length < 1e-12)[:, None], fallback, normal)
     es = normal / xp.linalg.norm(normal, axis=1)[:, None]
     ep = xp.cross(es, n)
     return es, ep / xp.linalg.norm(ep, axis=1)[:, None]
+
+
+@njit(cache=True, inline="always")
+def _cross3(a0, a1, a2, b0, b1, b2):  # pragma: no cover - numba
+    # numpy.cross's operation order: a1 b2 - a2 b1, a2 b0 - a0 b2, a0 b1 - a1 b0.
+    return a1 * b2 - a2 * b1, a2 * b0 - a0 * b2, a0 * b1 - a1 * b0
+
+
+@njit(cache=True, inline="always")
+def _norm3(v0, v1, v2):  # pragma: no cover - numba
+    # numpy.linalg.norm(axis=1) on three columns: sqrt((v0² + v1²) + v2²).
+    return np.sqrt(v0 * v0 + v1 * v1 + v2 * v2)
+
+
+@njit(cache=True, parallel=True, fastmath=False)
+def _host_polarization_rows(n, fallback, g, es, ep):  # pragma: no cover - numba
+    """:func:`polarization_rows` per row, in its NumPy operation order (bit-identical)."""
+    n0, n1, n2 = n[0], n[1], n[2]
+    for i in prange(g.shape[0]):
+        v0, v1, v2 = _cross3(n0, n1, n2, g[i, 0], g[i, 1], g[i, 2])
+        if _norm3(v0, v1, v2) < 1e-12:
+            v0, v1, v2 = fallback[0], fallback[1], fallback[2]
+        length = _norm3(v0, v1, v2)
+        s0, s1, s2 = v0 / length, v1 / length, v2 / length
+        es[i, 0], es[i, 1], es[i, 2] = s0, s1, s2
+        p0, p1, p2 = _cross3(s0, s1, s2, n0, n1, n2)
+        length = _norm3(p0, p1, p2)
+        ep[i, 0], ep[i, 1], ep[i, 2] = p0 / length, p1 / length, p2 / length
 
 
 def history_coupling_tables(st, build):

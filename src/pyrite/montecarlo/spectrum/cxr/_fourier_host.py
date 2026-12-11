@@ -44,7 +44,7 @@ from ._bin_fourier import (
     fourier_period,
 )
 from ._bin_mean_jit import host_near_far_bin_mean_reduce
-from ._fourier_host_setup import host_cutoff_rectangles, stable_mode_order
+from ._fourier_host_setup import host_cutoff_rectangles, sorted_line_terms, stable_mode_order
 from ._fourier_spread import _BETA_PER_WIDTH, _deconvolution, _fine_size, es_width
 
 #: Lines queued per target before a host flush (three FP64 arrays each).
@@ -57,6 +57,9 @@ _NUFFT_MIN_MODES = 32
 #: Direct-rectangle chunks per Numba thread (#1966): equal line work per chunk;
 #: several per thread absorb uneven thread speed. Never changes results.
 _DIRECT_CHUNKS_PER_THREAD = 4
+#: Lines per direct-rectangle block and modes between exact phase anchors (#1978).
+_DIRECT_BLOCK_LINES = 2048
+_DIRECT_ANCHOR = 64
 
 
 class _HostFactorCache:
@@ -105,13 +108,22 @@ def _cached_deconvolution(modes, n_fine, width):
 
 
 @njit(cache=True, nogil=True)
-def _es_spread(x, sources, n_fine, width, beta, grid):  # pragma: no cover - numba
+def _es_spread(x, s0, s1, shift, n_fine, width, beta, grid):  # pragma: no cover - numba
+    """Spread ``(s0, s1)[k] exp(-i shift x_k)`` onto the interleaved ``(n_fine, 2)`` grid.
+
+    The shift modulation is applied per point here, and both rows of a fine
+    point share one cache line (#1978; before it, a NumPy modulation pass and
+    a ``(2, n_fine)`` grid).
+    """
     two_pi = 2.0 * np.pi
     step = two_pi / n_fine
     half = 0.5 * width
     for k in range(x.shape[0]):
-        xk = x[k] % two_pi
-        u = xk / step
+        angle = -shift * x[k]
+        modulation = complex(np.cos(angle), np.sin(angle))
+        v0 = s0[k] * modulation
+        v1 = s1[k] * modulation
+        u = (x[k] % two_pi) / step
         l0 = int(np.ceil(u - half))
         for p in range(width):
             index = l0 + p
@@ -121,8 +133,8 @@ def _es_spread(x, sources, n_fine, width, beta, grid):  # pragma: no cover - num
                 continue
             phi = np.exp(beta * (np.sqrt(arg) - 1.0))
             index %= n_fine
-            grid[0, index] += phi * sources[0, k]
-            grid[1, index] += phi * sources[1, k]
+            grid[index, 0] += phi * v0
+            grid[index, 1] += phi * v1
 
 
 def host_es_mode_transform(phase, strengths, j0, j1, *, eps=1e-12):
@@ -130,6 +142,8 @@ def host_es_mode_transform(phase, strengths, j0, j1, *, eps=1e-12):
 
     Host counterpart of ``_fourier_spread.es_mode_transform`` with the same
     kernel width, shape parameter, upsampling and deconvolution.
+    ``strengths`` is any pair of real or complex rows, such as a tuple of two
+    line-array views (no stacked copy).
 
     Validation: cxr-line-fourier-reduction
     """
@@ -138,13 +152,13 @@ def host_es_mode_transform(phase, strengths, j0, j1, *, eps=1e-12):
     n_fine = _fine_size(modes, width)
     shift = j0 + modes // 2
     phase = np.ascontiguousarray(phase, dtype=np.float64)
-    sources = np.ascontiguousarray(strengths * np.exp(-1j * shift * phase), dtype=np.complex128)
-    grid = np.zeros((2, n_fine), dtype=np.complex128)
-    _es_spread(phase, sources, n_fine, width, _BETA_PER_WIDTH * width, grid)
-    spectrum = sf.fft(grid, axis=1)
+    s0, s1 = (np.ascontiguousarray(row) for row in strengths)
+    grid = np.zeros((n_fine, 2), dtype=np.complex128)
+    _es_spread(phase, s0, s1, float(shift), n_fine, width, _BETA_PER_WIDTH * width, grid)
+    spectrum = sf.fft(grid, axis=0)
     centred = np.arange(-(modes // 2), modes - modes // 2) % n_fine
     factors = _cached_deconvolution(modes, n_fine, width)
-    return spectrum[:, centred] * factors
+    return spectrum[centred].T * factors
 
 
 @njit(parallel=True, cache=True)
@@ -203,58 +217,101 @@ def host_es_mode_evaluate(coeffs, j0, x, *, eps=1e-12, factors=None):
     return out * np.exp(1j * shift * x)
 
 
-@njit(parallel=True, cache=True)
-def _direct_rectangles(phase, constant, linear, rectangles, dt, out, n_chunks):  # pragma: no cover
-    """Accumulate exact triangle moments without one Python callback per rectangle.
+@njit(cache=True, inline="always")
+def _direct_blocks(rectangles):  # pragma: no cover - numba
+    """Fixed line blocks of each rectangle: offsets, owners, scratch offsets, work.
 
-    Each (rectangle, mode) fills one scratch slot, summing its lines serially;
-    the slices are then added to ``out`` in rectangle order, the serial sum's
-    order, so the result does not depend on thread count or chunking.
-
-    The items run in ``n_chunks`` contiguous chunks of equal line work
-    (#1966). Rectangles arrive sorted by mode count, so a static split of the
-    item range would give the last threads most of the high-mode work. Any
-    threading layer can run these chunks, unlike Numba's dynamic chunk size,
-    which needs TBB.
+    Blocks hold at most ``_DIRECT_BLOCK_LINES`` lines, independent of thread
+    count, so the per-block partial sums are too.
     """
     n = rectangles.shape[0]
-    offsets = np.zeros(n + 1, dtype=np.int64)
+    first = np.zeros(n + 1, dtype=np.int64)
     for r in range(n):
-        offsets[r + 1] = offsets[r] + rectangles[r, 1] - rectangles[r, 0]
-    total = offsets[n]
-    # work[m] = line visits before item m (each item costs its sources + 1).
-    work = np.empty(total + 1, dtype=np.int64)
-    work[0] = 0
+        lines = rectangles[r, 3] - rectangles[r, 2]
+        first[r + 1] = first[r] + max(1, (lines + _DIRECT_BLOCK_LINES - 1) // _DIRECT_BLOCK_LINES)
+    blocks = first[n]
+    owner = np.empty(blocks, dtype=np.int64)
+    slots = np.zeros(blocks + 1, dtype=np.int64)
+    work = np.zeros(blocks + 1, dtype=np.int64)
     for r in range(n):
-        cost = rectangles[r, 3] - rectangles[r, 2] + 1
-        for m in range(offsets[r], offsets[r + 1]):
-            work[m + 1] = work[m] + cost
-    n_chunks = max(1, min(total, n_chunks))
+        modes = rectangles[r, 1] - rectangles[r, 0]
+        for b in range(first[r], first[r + 1]):
+            lo = rectangles[r, 2] + (b - first[r]) * _DIRECT_BLOCK_LINES
+            lines = min(lo + _DIRECT_BLOCK_LINES, rectangles[r, 3]) - lo
+            owner[b] = r
+            slots[b + 1] = slots[b] + modes
+            work[b + 1] = work[b] + (lines + 1) * modes
+    return first, owner, slots, work
+
+
+@njit(cache=True, inline="always")
+def _rotate_line(j0, modes, phase, c, lin, part, base):  # pragma: no cover - numba
+    """Add ``(c, lin) exp(-i j phase)`` for ``j0 <= j < j0 + modes`` to ``part``.
+
+    ``exp(-i j phase)`` advances by one complex rotation per mode and is
+    re-evaluated exactly every ``_DIRECT_ANCHOR`` modes, which bounds the
+    recurrence's rounding growth.
+    """
+    sr = np.cos(phase)
+    si = -np.sin(phase)
+    for t0 in range(0, modes, _DIRECT_ANCHOR):
+        angle = -(j0 + t0) * phase
+        zr = np.cos(angle)
+        zi = np.sin(angle)
+        for t in range(t0, min(t0 + _DIRECT_ANCHOR, modes)):
+            q = base + t
+            part[0, q] += c * zr
+            part[1, q] += c * zi
+            part[2, q] += lin * zr
+            part[3, q] += lin * zi
+            zr, zi = zr * sr - zi * si, zr * si + zi * sr
+
+
+@njit(parallel=True, cache=True)
+def _direct_rectangles(phase, constant, linear, rectangles, dt, out, n_chunks):  # pragma: no cover
+    """Accumulate triangle moments of small rectangles in one parallel call.
+
+    Each rectangle's lines are split into fixed blocks; every block sums its
+    lines' modes into its own scratch slice by a rotation recurrence
+    (:func:`_rotate_line`), and the slices are then added to ``out`` in
+    rectangle and block order. The result does not depend on thread count or
+    chunking (#1978; before it, one ``cos``/``sin`` pair per line and mode).
+
+    The blocks run in ``n_chunks`` contiguous chunks of equal line work
+    (#1966). Rectangles arrive sorted by mode count, so a static split would
+    give the last threads most of the high-mode work. Any threading layer can
+    run these chunks, unlike Numba's dynamic chunk size, which needs TBB.
+
+    Validation: cxr-line-fourier-reduction
+    """
+    first, owner, slots, work = _direct_blocks(rectangles)
+    blocks = owner.size
+    part = np.zeros((4, slots[blocks]))
+    n_chunks = max(1, min(blocks, n_chunks))
     targets = np.empty(n_chunks + 1, dtype=np.int64)
     for c in range(n_chunks + 1):
-        targets[c] = (work[total] * c) // n_chunks
+        targets[c] = (work[blocks] * c) // n_chunks
     bounds = np.searchsorted(work, targets)
-    bounds[0], bounds[n_chunks] = 0, total
-    scratch = np.empty(total, dtype=np.complex128)
+    bounds[0], bounds[n_chunks] = 0, blocks
     for chunk in prange(n_chunks):
-        for m in range(bounds[chunk], bounds[chunk + 1]):
-            r = np.searchsorted(offsets, m, side="right") - 1
-            j0, lo, hi = rectangles[r, 0], rectangles[r, 2], rectangles[r, 3]
-            j = j0 + m - offsets[r]
+        for b in range(bounds[chunk], bounds[chunk + 1]):
+            r = owner[b]
+            j0, modes = rectangles[r, 0], rectangles[r, 1] - rectangles[r, 0]
+            lo = rectangles[r, 2] + (b - first[r]) * _DIRECT_BLOCK_LINES
+            for k in range(lo, min(lo + _DIRECT_BLOCK_LINES, rectangles[r, 3])):
+                _rotate_line(j0, modes, phase[k], constant[k], linear[k], part, slots[b])
+    for r in range(rectangles.shape[0]):
+        j0 = rectangles[r, 0]
+        for t in range(rectangles[r, 1] - j0):
             re0 = im0 = re1 = im1 = 0.0
-            for k in range(lo, hi):
-                angle = -j * phase[k]
-                c, s = np.cos(angle), np.sin(angle)
-                re0 += constant[k] * c
-                im0 += constant[k] * s
-                re1 += linear[k] * c
-                im1 += linear[k] * s
-            scratch[m] = complex(re0 - dt * j * re1, im0 - dt * j * im1)
-    for r in range(n):
-        j0, j1 = rectangles[r, 0], rectangles[r, 1]
-        base = offsets[r] - j0
-        for j in range(j0, j1):
-            out[j] += scratch[base + j]
+            for b in range(first[r], first[r + 1]):
+                q = slots[b] + t
+                re0 += part[0, q]
+                im0 += part[1, q]
+                re1 += part[2, q]
+                im1 += part[3, q]
+            j = j0 + t
+            out[j] += complex(re0 - dt * j * re1, im0 - dt * j * im1)
 
 
 def _positive_modes(E, a, w, c0, period, eps):
@@ -268,11 +325,10 @@ def _positive_modes(E, a, w, c0, period, eps):
     dt = 2.0 * np.pi / period
     counts = np.floor(2.0 * a / dt).astype(np.int64)
     order = stable_mode_order(counts)
-    counts = counts[order]
+    counts, phase, constant, linear = sorted_line_terms(
+        *(np.ascontiguousarray(v, dtype=np.float64) for v in (E, a, w)), counts, order, c0, dt
+    )
     positive = np.zeros(int(counts[-1]) + 1, dtype=np.complex128)
-    phase = np.ascontiguousarray((E[order] - c0) * dt)
-    constant = np.ascontiguousarray(w[order] * np.pi / a[order])
-    linear = np.ascontiguousarray(constant / (2.0 * a[order]))
     rectangles = host_cutoff_rectangles(counts)
     modes = rectangles[:, 1] - rectangles[:, 0]
     sources = rectangles[:, 3] - rectangles[:, 2]
@@ -297,7 +353,7 @@ def _positive_modes(E, a, w, c0, period, eps):
 
     def transform(rect):
         j0, j1, lo, hi = rect
-        strengths = np.stack((constant[lo:hi], linear[lo:hi]))
+        strengths = (constant[lo:hi], linear[lo:hi])
         return host_es_mode_transform(phase[lo:hi], strengths, j0, j1, eps=eps)
 
     # The spreader releases the GIL and scipy.fft threads, so rectangles
@@ -496,7 +552,10 @@ def host_fourier_bin_mean_reduce(
             idx, positive.imag, minlength=n_fft
         )
     g0 = float(np.sum(w * np.pi / a))
-    out += (g0 + 2.0 * (n_fft * sf.ifft(folded)).real[:n_bins]) / P
+    # A multi-million-point inverse FFT, threaded on the caller's Numba team
+    # size (#1978); its bits do not depend on the worker count (tested).
+    spectrum = sf.ifft(folded, workers=get_num_threads())
+    out += (g0 + 2.0 * (n_fft * spectrum).real[:n_bins]) / P
     out -= _envelope_image_correction(E, a, w, c0, h, n_bins, P, node_sums=_host_node_sums)
     return out
 
