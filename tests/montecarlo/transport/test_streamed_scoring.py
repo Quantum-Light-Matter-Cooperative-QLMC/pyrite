@@ -225,8 +225,17 @@ def test_cuda_blocked_fixed_grid_prism_parity(case, monkeypatch):
         return kernel(cp)
 
     monkeypatch.setattr(_prism_exit_cuda, "_kernel", observe)
+    escape_kernel = _prism_exit_cuda._escape_kernel
+    escape_launches = []
+
+    def observe_escape(cp):
+        escape_launches.append(True)
+        return escape_kernel(cp)
+
+    monkeypatch.setattr(_prism_exit_cuda, "_escape_kernel", observe_escape)
     actual = run_case_streamed(case, 20, transport_core="cuda")
     assert len(launches) >= 3  # 52 histories in two full blocks and a tail.
+    assert len(escape_launches) >= 3
     for key in (*SPECTRA, "E_grid", "E_grid_brem"):
         assert actual[key].dtype == reference[key].dtype
         assert actual[key].tobytes() == reference[key].tobytes(), key

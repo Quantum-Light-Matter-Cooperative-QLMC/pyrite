@@ -567,7 +567,7 @@ class BlockSpectrumScorer:
 
 
 def _fixed_prism_batch(batch, source_rows):
-    """Use the fused query only for resident, fixed-grid CXR line blocks."""
+    """Use fused finite-prism preparation for resident, fixed-grid CXR line blocks."""
     from .. import runner
 
     if runner.BACKEND.name != "cuda" or not runner.BACKEND.is_array(source_rows["L_ang"]):
@@ -588,9 +588,12 @@ def _fixed_prism_batch(batch, source_rows):
         )
     ):
         return batch
-    from ..spectrum._prism_exit_cuda import blocked_prism_exit
+    from ..spectrum._prism_exit_cuda import blocked_escape_endpoints, blocked_prism_exit
 
-    return replace(batch, segments={**segments, "_cxr_prism_exit": blocked_prism_exit})
+    prepared = {**segments, "_cxr_prism_exit": blocked_prism_exit}
+    if runner.REAL == np.float32:
+        prepared["_cxr_escape_endpoints"] = blocked_escape_endpoints
+    return replace(batch, segments=prepared)
 
 
 @guard_runner_entry

@@ -91,6 +91,7 @@ def iter_electron_blocks(segments, n_blocks):
         block = dict(segments)
         # Memory-driven CXR splits and OOM retries use reference escape geometry.
         block.pop("_cxr_prism_exit", None)
+        block.pop("_cxr_escape_endpoints", None)
         for key in _SEG_ARRAYS:
             if key in block:
                 block[key] = _take(block[key], rows)

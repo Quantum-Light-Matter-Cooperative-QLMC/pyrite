@@ -270,6 +270,20 @@ def _segment_escape_paths(segments, index, n_hat, *, layers=None, groove=None, x
     # photon leaves through sits at distance 0 where face switches meet. The
     # paths are affine on each piece, so sample at
     # 1/4 and 3/4 and extrapolate to the one-sided endpoint values exactly.
+    endpoints = segments.get("_cxr_escape_endpoints")
+    if layers is None and endpoints is not None:
+        path0, path1 = endpoints(
+            r0,
+            r1,
+            owner,
+            ordered[owner, part],
+            fraction,
+            xp.asarray(n_hat, dtype=REAL),
+            segments,
+            xp,
+        )
+        return owner, fraction, path0, path1
+
     delta = r1[owner] - r0[owner]
     left = ordered[owner, part, None]
     width = ordered[owner, part + 1, None] - left
