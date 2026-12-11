@@ -22,8 +22,9 @@ from ...materials.attenuation import (
 from ...materials.crystal import ALPHA_FS
 from ..eedl_ionization import eedl_path
 from ..transport import TRANSPORT_ELEMENTS
-from ._brem_block_setup import cached_brem_setup, prepare_brem_rows, staged_escape_rows
+from ._brem_block_setup import EscapeRows, cached_brem_setup, prepare_brem_rows, staged_escape_rows
 from ._brem_fp64_fused import try_fp64_spectrum
+from ._brem_primary_bands import _PackedBandWeights, _prepare_primary_bands
 from ._escape_pruning import brem_call_plan
 from ._ordered_bincount import ordered_bincount
 from .brem_bremslib import (
@@ -831,17 +832,33 @@ def _jit_reduction_enabled() -> bool:
     return _USE_JIT_BREM_REDUCTION and BACKEND.name in CUPY_BACKENDS and fp32
 
 
-def _fused_band_launch(band_q, host_weights):
-    """Band weights and node range for the fused GPU band kernel.
+def _prepare_brem_escape(segments, rows, n_hat, layers, groove, *, grid, stage, model, weights):
+    """Prepare scored rows and attenuation, or keep source rows whole at unit transmission.
 
-    Trailing zero-weight nodes add exact zeros; ending each row at the last
-    weighted node keeps every thread's node stride, so each row's sum is
-    bitwise unchanged (#1567: 45% of the nodes for a 0.1-30 keV band on a
-    3 MeV grid). The end index comes from the host weights, so no device sync.
+    At zero optical depth, every piece has unit transmission and its length
+    fraction enters additively. Scoring the full source row uses the same
+    row energy and direction while avoiding its geometric subdivisions.
+
+    Validation: segment-escape-average, bremslib-angular-model
     """
-    weighted = np.flatnonzero(_to_cpu(host_weights))
-    end = int(weighted[-1]) + 1 if weighted.size else 0
-    return band_q, xp.asarray([0, end], dtype=np.uint32)
+    comp, tables, seg_energy, plasma_eV = stage
+    if isinstance(weights, _PackedBandWeights) and weights.unit_transmission:
+        staged, covers = stage_bremslib_elements(comp, tables, seg_energy, strict=bool(plasma_eV))
+        empty = xp.empty((0, 0), dtype=REAL)
+        pieces = (slice(None), 1.0, empty, empty)
+        return EscapeRows(pieces, staged, covers, int(rows.size)), empty.reshape(-1), []
+    label = "mc_brem_spectrum E_grid_eV"
+    mu = _finite_mu_or_raise(_mu_total_inv_ang(comp, grid), grid, label)
+    layer_mu = [
+        _finite_mu_or_raise(_mu_total_inv_ang(c, grid), grid, label) for _, _, c in (layers or ())
+    ]
+    escape = staged_escape_rows(
+        segments, rows, n_hat, layers, groove, xp=xp, model=model,
+        geometry=segment_escape_paths,
+        stage=(stage_bremslib_elements, comp, tables, seg_energy, plasma_eV),
+        attenuation=(mu, layer_mu), electron_band_weights=weights,
+    )  # fmt: skip
+    return escape, mu, layer_mu
 
 
 def mc_brem_spectrum(
@@ -992,23 +1009,13 @@ def mc_brem_spectrum(
         _validate_groove_escape_direction(n_hat, groove)
 
     E_grid = xp.asarray(E_grid_eV, dtype=REAL)
-    mu = _finite_mu_or_raise(_mu_total_inv_ang(comp, E_grid), E_grid, "mc_brem_spectrum E_grid_eV")
-    layer_mu = []
-    if layers is not None:
-        layer_mu = [
-            _finite_mu_or_raise(_mu_total_inv_ang(c, E_grid), E_grid, "mc_brem_spectrum E_grid_eV")
-            for (_, _, c) in layers
-        ]
-
     # Validation: substep-radiation-invariance
     seg_elec_id, brem_idx, seg_L, seg_E = cached_brem_setup(
         "rows", prepare_brem_rows, segments, Ne, xp=xp, real=REAL
     )
-    escape = staged_escape_rows(
-        segments, brem_idx, n_hat, layers, groove, xp=xp, model=cross_section_model,
-        geometry=segment_escape_paths,
-        stage=(stage_bremslib_elements, comp, supplied_bremslib, seg_E, plasma_eV),
-        attenuation=(mu, layer_mu), electron_band_weights=electron_band_weights,
+    escape, mu, layer_mu = _prepare_brem_escape(
+        segments, brem_idx, n_hat, layers, groove, grid=E_grid, model=cross_section_model,
+        stage=(comp, supplied_bremslib, seg_E, plasma_eV), weights=electron_band_weights,
     )  # fmt: skip
     owner, fraction, path_start, path_end = escape.pieces
     bremslib_staged, bremslib_covers = escape.staged, escape.covers
@@ -1047,14 +1054,16 @@ def mc_brem_spectrum(
     _use_jit = _jit_reduction_enabled() and not isotropic_shares
     _use_bremslib_jit = _use_jit and cross_section_model == "bremslib"
     per_electron = electron_band_weights is not None
-    band_q = row_electron = row_band = None
-    if per_electron:
-        band_q = xp.asarray(electron_band_weights, dtype=REAL)
-        if band_q.shape != E_grid.shape:
-            raise ValueError("electron_band_weights must match E_grid_eV")
-        row_electron = seg_elec_id[brem_idx][owner]
-        row_band = xp.zeros(row_electron.size, dtype=xp.float64)
-    electron_sum = xp.zeros(int(Ne) if per_electron else 0, dtype=_BAND_PRIMARY_DTYPE)
+    # CuPy JIT band kernel; the backend/FP32 gate is _jit_reduction_enabled (#939, #1585).
+    fused_band = per_electron and _use_bremslib_jit and len(bremslib_staged) == len(comp)
+    band_q, row_electron, row_band, band_launch, electron_sum = _prepare_primary_bands(
+        electron_band_weights,
+        E_grid,
+        int(Ne),
+        fused_band,
+        lambda: seg_elec_id[brem_idx][owner],
+        band_dtype=_BAND_PRIMARY_DTYPE,
+    )
 
     def _accumulate(row_weight, density, rows):
         nonlocal spec
@@ -1067,9 +1076,6 @@ def mc_brem_spectrum(
         totals = ordered_bincount(row_electron, row_band, minlength=int(Ne))
         return _to_cpu(totals.astype(_BAND_PRIMARY_DTYPE) / (4.0 * np.pi))
 
-    # CuPy JIT band kernel; the backend/FP32 gate is _jit_reduction_enabled (#939, #1585).
-    fused_band = per_electron and _use_bremslib_jit and len(bremslib_staged) == len(comp)
-    band_launch = _fused_band_launch(band_q, electron_band_weights) if fused_band else None
     if fused_band or (not per_electron and _use_jit):
         from .brem_jit_kernel import (
             DEFAULT_BREM_KERNEL_CONFIG,
@@ -1078,7 +1084,7 @@ def mc_brem_spectrum(
             run_eedl_brem_reduction_kernel,
         )
 
-        mu_by_layer = mu[None, :] if layers is None else xp.stack(layer_mu, axis=0)
+        mu_by_layer = xp.stack(layer_mu, axis=0) if layer_mu else mu[None, :]
         path_by_layer = xp.ascontiguousarray(xp.stack((path_start, path_end), axis=1), dtype=REAL)
         mu_by_layer = xp.ascontiguousarray(mu_by_layer, dtype=REAL)
         path_flat = path_by_layer.reshape(-1)

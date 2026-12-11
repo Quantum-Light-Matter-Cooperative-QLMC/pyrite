@@ -7,7 +7,7 @@ import numpy as np
 import pytest
 
 from pyrite._backend import BACKEND, CUPY_BACKENDS, REAL
-from pyrite.montecarlo.spectrum import brem
+from pyrite.montecarlo.spectrum import brem, brem_events
 from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
 from pyrite.montecarlo.spectrum.brem_events import mc_coupled_brem_spectrum
 from tests.helpers.bremslib import synthetic_bremslib_arrays
@@ -35,6 +35,106 @@ def test_requested_backend_precision():
 @pytest.fixture
 def table():
     return prepare_bremslib_table(synthetic_bremslib_arrays(), atomic_number=6)
+
+
+@pytest.mark.parametrize("absorbing", [False, True])
+def test_coupled_bands_share_one_cuda_scorer_call(monkeypatch, table, absorbing):
+    segments = _segments(n=97, n_electrons=6)
+    segments["elec_id"] %= 5  # Keep primary 5 in the output without any rows.
+    segments["E_repr_keV"] = segments["E_keV"] * 0.99
+    segments["E_repr_keV"][0] = 100.0  # The weighted k == T node must still score.
+    segments["radiative"] = {
+        "model": "bremslib-soft-hard",
+        "cutoff_eV": 1000.0,
+        "bremslib_tables": (("C", 6, table.key, table.digest),),
+    }
+    grids = [
+        np.linspace(lo, hi, size)
+        for lo, hi, size in [
+            (1100.0, 10000.0, 19),
+            (11000.0, 20000.0, 41),
+            (21000.0, 150000.0, 65),
+        ]
+    ]
+    grids[-1] = np.sort(np.append(grids[-1], 100_000.0))
+    rules = [None, *((grid, np.gradient(grid)) for grid in grids)]
+    kwargs = dict(
+        cutoff_eV=1000.0,
+        bremslib_tables={"C": table},
+        composition=[("C", 0.1)],
+        n_hat=np.array([0.6, 0.0, 0.8]),
+        layers=[(0.0, 2000.0, [("C", 0.1 if absorbing else 0.0)])],
+        chunk=1000,
+    )
+    reference = np.column_stack(
+        [
+            np.zeros(segments["Ne"]),
+            *(
+                mc_coupled_brem_spectrum(segments, grid, electron_band_weights=q, **kwargs)
+                for grid, q in rules[1:]
+            ),
+        ]
+    )
+    calls = []
+
+    def counted(segments, grid, **kwargs):
+        calls.append(grid.size)
+        return mc_coupled_brem_spectrum(segments, grid, **kwargs)
+
+    monkeypatch.setattr(brem_events, "mc_coupled_brem_spectrum", counted)
+    values = brem_events._score_coupled_brem_bands(
+        segments, rules, unit_transmission=not absorbing, **kwargs
+    )
+    if BACKEND.name == "cuda" and brem._jit_reduction_enabled():
+        assert calls == [126]
+    else:
+        assert calls == [19, 41, 66]
+    assert values.dtype == np.float64
+    np.testing.assert_array_equal(values[:, 0], 0.0)
+    np.testing.assert_array_equal(values[5], 0.0)
+    np.testing.assert_allclose(values, reference, rtol=2e-13)
+    np.testing.assert_allclose((values**2).sum(axis=0), (reference**2).sum(axis=0), rtol=4e-13)
+
+
+@pytest.mark.parametrize("n_bands", [1, 2])
+def test_source_bands_score_whole_rows_without_escape(monkeypatch, table, n_bands):
+    if BACKEND.name != "cuda" or not brem._jit_reduction_enabled():
+        pytest.skip("unit-transmission band kernel requires CUDA FP32")
+    from pyrite.montecarlo.spectrum import brem_band_jit
+    from pyrite.montecarlo.spectrum._brem_band_batch import band_batch_override
+
+    segments = _segments(n=47, n_electrons=5)
+    segments["crystal_width_ang"] = 100.0
+    segments["crystal_height_ang"] = 100.0
+    grids = [np.linspace(1e3, 1e4, 19), np.linspace(11e3, 90e3, 41)][:n_bands]
+    rules = [(grid, np.gradient(grid)) for grid in grids]
+    kwargs = dict(
+        cutoff_eV=1000.0,
+        bremslib_tables={"C": table},
+        composition=[("C", 0.1)],
+        n_hat=np.array([1.0, 1.0, 0.01]),
+        layers=[(0.0, 2000.0, [("C", 0.0)])],
+        chunk=1000,
+    )
+    monkeypatch.setattr(brem_band_jit, "GROUPING", "ordered")
+    reference = brem_events._score_coupled_brem_bands(segments, rules, **kwargs)
+
+    def forbidden(*args, **kwargs):
+        pytest.fail("source bands evaluated escape geometry or attenuation")
+
+    monkeypatch.setattr(brem, "segment_escape_paths", forbidden)
+    monkeypatch.setattr(brem, "_mu_total_inv_ang", forbidden)
+    del segments["r_mid"]
+    with band_batch_override(11) as batch:
+        values = brem_events._score_coupled_brem_bands(
+            segments, rules, unit_transmission=True, **kwargs
+        )
+    assert batch["launches"] == 5
+    assert batch["rows"] == 47
+    assert np.any(reference > 0.0)
+    # Finite-box escape can split rows before FP32 quadrature on the reference path.
+    np.testing.assert_array_equal(values == 0.0, reference == 0.0)
+    np.testing.assert_allclose(values, reference, rtol=8 * np.finfo(np.float32).eps)
 
 
 @pytest.mark.parametrize("nodes", [64, 176, 496])
