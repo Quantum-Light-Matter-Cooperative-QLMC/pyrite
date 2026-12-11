@@ -776,6 +776,10 @@ pyrite-mc = { path = ".", editable = true }
 [tool.pixi.feature.cpu]
 platforms = ["linux-64", "linux-aarch64", "osx-arm64", "win-64"]
 
+# With Numba's automatic selection, TBB is tried before OpenMP and workqueue.
+[tool.pixi.feature.cpu.dependencies]
+tbb = ">=2021.6"
+
 [tool.pixi.feature.py313.dependencies]
 python = "3.13.*"
 
