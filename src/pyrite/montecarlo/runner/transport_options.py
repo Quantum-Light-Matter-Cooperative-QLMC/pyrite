@@ -267,15 +267,18 @@ def _check_opt_in_transport(
 def run_progress(progress):
     """Route in-process transport batches and spectrum stages to ``progress``.
 
-    ``progress`` receives :class:`pyrite.phases.SimulationProgress` events;
-    ``None`` installs nothing, so progress-free runs keep their call shapes.
-    Pool and executor workers never see the sink.
+    ``progress`` receives :class:`pyrite.phases.SimulationProgress` events:
+    transport batches, spectrum stage completions, and in-stage fractions
+    from a :class:`~pyrite.montecarlo.progress_spans.StageProgress` root
+    (#1955). ``None`` installs nothing, so progress-free runs keep their call
+    shapes. Pool and executor workers never see the sink.
     """
     if progress is None:
         yield
         return
-    from ..._simulation_progress import SimulationProgress
-    from . import _SPECTRUM_PROGRESS, _TRANSPORT_PROGRESS
+    from ..._simulation_progress import SimulationProgress, stages_completed_before
+    from ..progress_spans import StageProgress, install
+    from . import _SPECTRUM_PROGRESS, _TRANSPORT_PROGRESS, SPECTRUM_STAGES
 
     def transport(done, total):
         progress(SimulationProgress("transport", "electrons", int(done), int(total)))
@@ -283,17 +286,34 @@ def run_progress(progress):
     def spectrum(stage, done, total):
         progress(SimulationProgress("spectrum", stage, int(done), int(total)))
 
+    def within(stage, fraction, detail):
+        progress(
+            SimulationProgress(
+                "spectrum",
+                stage,
+                stages_completed_before(stage, SPECTRUM_STAGES),
+                len(SPECTRUM_STAGES),
+                float(fraction),
+                detail,
+            )
+        )
+
     tokens = _TRANSPORT_PROGRESS.set(transport), _SPECTRUM_PROGRESS.set(spectrum)
     try:
-        yield
+        with install(StageProgress(within)):
+            yield
     finally:
         _SPECTRUM_PROGRESS.reset(tokens[1])
         _TRANSPORT_PROGRESS.reset(tokens[0])
 
 
 def _spectrum_stage_start(stage):
+    from ..progress_spans import active_root
     from . import _SPECTRUM_PROGRESS
 
+    root = active_root()
+    if root is not None:
+        root.begin(stage)
     start = getattr(_SPECTRUM_PROGRESS.get(), "start", None)
     if start is not None:
         start(stage)
@@ -309,8 +329,12 @@ def _spectrum_work(stage, completed, unit):
 
 
 def _spectrum_stage_done(stage):
+    from ..progress_spans import active_root
     from . import _SPECTRUM_PROGRESS, SPECTRUM_STAGES
 
+    root = active_root()
+    if root is not None:
+        root.end()
     sink = _SPECTRUM_PROGRESS.get()
     if sink is not None:
         sink(stage, SPECTRUM_STAGES.index(stage) + 1, len(SPECTRUM_STAGES))

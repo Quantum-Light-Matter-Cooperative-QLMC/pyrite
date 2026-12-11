@@ -12,12 +12,12 @@ This is the "model versus the literature" deliverable (TODO P1 #2). With no
 digitized Fig 1c curve in the repo, the model is anchored against EXACT theory:
 
   1. Dispersion-relation line energies  E = hbar c beta g / (1 - beta cos theta)
-     (Feranchuk-Spence Eq. 10, the zero-scattering resonance): the MC peak
-     positions must land on these. Drawn as vertical markers per beam energy.
+     (Feranchuk-Spence Eq. 10, the zero-scattering resonance): (002) reference
+     markers for the simulated full-fiber spectra, one per beam energy.
   2. Feranchuk-Spence closed-form absolute line flux (Eq. 12, photons/electron
      into dOmega): a SINGLE straight segment integrated through mc_cxr_spectrum
      reproduces it to <1% (the lineshape-normalization anchor); the full
-     transport-broadened MC line then shows the transport correction.
+     transport-broadened MC spectrum includes basal and non-basal reflections.
   3. Bulk vs 29 nm film enhancement (MC), with the analytic effective-length
      ratio L_eff = L_abs (1 - exp(-L_z / L_abs)) as the no-transport ceiling.
 
@@ -55,6 +55,8 @@ from pyrite.montecarlo import (
     mc_brem_spectrum,
     mc_cxr_spectrum,
 )
+from pyrite.montecarlo.runner import _cxr_for_segments
+from pyrite.montecarlo.runner.emission import _brem_wide_from_segments
 from pyrite.montecarlo.transport import _simulate_trajectories as simulate_trajectories
 from pyrite.montecarlo.geometry import tilted_geometry
 from pyrite.console.outputs import output_dir
@@ -120,13 +122,40 @@ class ZhaiCacheMiss(FileNotFoundError):
 # ---- the (slow) Monte-Carlo model spectra ------------------------------------
 
 
+def _fig1c_lines(segs, E_grid, case, n_hat):
+    if case.get("cxr_fiber") is not None:
+        return _cxr_for_segments(segs, E_grid, case, n_hat, None, None, Ne=case["Ne"])
+    return mc_cxr_spectrum(
+        segs,
+        E_grid,
+        crystal=case["crystal"],
+        hkl_list=case["hkl_list"],
+        n_hat=n_hat,
+        B_ang2=case["B_ang2"],
+        composition=case["composition"],
+        beam_uvw=case["beam_uvw"],
+        surface_hkl=case["surface_hkl"],
+    )
+
+
+def _fig1c_line_flux(spec, E_grid, case):
+    if case.get("line_quadrature") == "bin-mean":
+        # Fig. 1c uses a uniform axis of bin centers.
+        integrated = np.sum(spec) * (E_grid[1] - E_grid[0])
+    else:
+        integrated = np.trapezoid(spec, E_grid)
+    return float(integrated * case["domega_sr"])
+
+
 def model_spectra(anchor: ZhaiAnchor, ne: int = 500, ne_brem: int = 200) -> dict:
     """Run the MC transport + PXR/CBS spectrum for each beam energy (1 mm bulk),
     plus the 29 nm film at the top energy. SLOW (CPU minutes for ne~500).
 
     Returns a dict keyed by beam energy [keV], each with the response-free source line
     spectrum, detector-convolved line + brem, peak energy, FWHM, and the
-    per-electron integrated line flux into dOmega; plus a "film" entry.
+    per-electron CXR flux over the comparison window into dOmega; plus a
+    "film" entry. The HOPG spectra include basal and non-basal CXR with
+    one crystallite roll per electron and a matched BremsLib continuum.
     """
     E_grid = anchor.E_grid
     out: dict = {}
@@ -151,20 +180,11 @@ def model_spectra(anchor: ZhaiAnchor, ne: int = 500, ne_brem: int = 200) -> dict
             case["thickness_ang"],
             composition=case["composition"],
             E_cut_keV=5.0,
+            radiative_model="uncoupled",
             seed=case["seed"],
             beam_dir=beam_dir,
         )
-        spec = mc_cxr_spectrum(
-            segs,
-            E_grid,
-            crystal=case["crystal"],
-            hkl_list=case["hkl_list"],
-            n_hat=n_hat,
-            B_ang2=case["B_ang2"],
-            composition=case["composition"],
-            beam_uvw=case["beam_uvw"],
-            surface_hkl=case["surface_hkl"],
-        )
+        spec = _fig1c_lines(segs, E_grid, case, n_hat)
         beta = beta_from_keV(case["E0_keV"])
         E_pk = float(E_grid[np.argmax(spec)])
         fwhm = float(
@@ -185,6 +205,7 @@ def model_spectra(anchor: ZhaiAnchor, ne: int = 500, ne_brem: int = 200) -> dict
             case["thickness_ang"],
             composition=case["composition"],
             E_cut_keV=1.0,
+            radiative_model="uncoupled",
             seed=case["seed"] + 1,
             beam_dir=beam_dir,
         )
@@ -193,12 +214,12 @@ def model_spectra(anchor: ZhaiAnchor, ne: int = 500, ne_brem: int = 200) -> dict
 
         E_brem = E_grid[0] + anchor.de_eV * np.arange(-pad, E_grid.size + pad)
 
-        brem_wide = mc_brem_spectrum(
-            segs_b,
-            E_brem,
-            composition=case["composition"],
-            n_hat=n_hat,
-        )
+        if case.get("cxr_fiber") is not None:
+            brem_wide = _brem_wide_from_segments(segs_b, E_brem, case, n_hat, None)
+        else:
+            brem_wide = mc_brem_spectrum(
+                segs_b, E_brem, composition=case["composition"], n_hat=n_hat
+            )
 
         brem_det_wide = Detector(response=LegacyEDS(convolve=True)).score(
             E_brem, brem_wide, fwhm_eV=fwhm
@@ -214,7 +235,7 @@ def model_spectra(anchor: ZhaiAnchor, ne: int = 500, ne_brem: int = 200) -> dict
             "brem_det": brem_det,
             "E_peak": E_pk,
             "fwhm": fwhm,
-            "line_flux_per_e": float(np.trapezoid(spec, E_grid) * case["domega_sr"]),
+            "line_flux_per_e": _fig1c_line_flux(spec, E_grid, case),
             "backscatter": float(segs["n_backscattered"] / segs["Ne"]),
         }
     # 29 nm film at the top energy, same detector FWHM
@@ -238,20 +259,11 @@ def model_spectra(anchor: ZhaiAnchor, ne: int = 500, ne_brem: int = 200) -> dict
         film_case["thickness_ang"],
         composition=film_case["composition"],
         E_cut_keV=5.0,
+        radiative_model="uncoupled",
         seed=film_case["seed"],
         beam_dir=film_beam_dir,
     )
-    spec_f = mc_cxr_spectrum(
-        segs_f,
-        E_grid,
-        crystal=film_case["crystal"],
-        hkl_list=film_case["hkl_list"],
-        n_hat=film_n_hat,
-        B_ang2=film_case["B_ang2"],
-        composition=film_case["composition"],
-        beam_uvw=film_case["beam_uvw"],
-        surface_hkl=film_case["surface_hkl"],
-    )
+    spec_f = _fig1c_lines(segs_f, E_grid, film_case, film_n_hat)
     spec_f_det = Detector(response=LegacyEDS(convolve=True)).score(
         E_grid, spec_f, fwhm_eV=out[E_top]["fwhm"]
     )
@@ -259,7 +271,7 @@ def model_spectra(anchor: ZhaiAnchor, ne: int = 500, ne_brem: int = 200) -> dict
         "E0_keV": E_top,
         "spec": spec_f,
         "spec_det": spec_f_det,
-        "line_flux_per_e": float(np.trapezoid(spec_f, E_grid) * film_case["domega_sr"]),
+        "line_flux_per_e": _fig1c_line_flux(spec_f, E_grid, film_case),
         "n_transmitted": int(segs_f.get("n_transmitted", 0)),
     }
     return out
@@ -800,8 +812,8 @@ def figure_flux_anchor(anchor: ZhaiAnchor, model: dict):
     ax_r.set_title("Lineshape-normalization anchor\n(Eq. 12, should be 1)")
     ax_r.grid(alpha=0.3)
 
-    ax_f.semilogy(E0s, mc_bulk, "o-", color="C0", label="MC (full transport, bulk)")
-    ax_f.semilogy(E0s, fer_bulk, "s--", color="C1", label="Feranchuk Eq.(12), bulk")
+    ax_f.semilogy(E0s, mc_bulk, "o-", color="C0", label="MC (CXR in comparison window)")
+    ax_f.semilogy(E0s, fer_bulk, "s--", color="C1", label="Feranchuk Eq.(12), reference line")
     ax_f.set_xlabel("Beam energy (keV)")
     ax_f.set_ylabel(f"Line flux (photons / electron into {anchor.domega_sr:g} sr)")
     ax_f.set_title("Absolute line flux: MC vs analytic\n(transport vs escape-limited)")

@@ -130,7 +130,8 @@ def score_spectra(
         detector.
     progress
         Optional callback receiving one
-        :class:`~pyrite.phases.SimulationProgress` per spectrum stage.
+        :class:`~pyrite.phases.SimulationProgress` per spectrum stage, plus
+        rate-limited in-stage updates (``stage_fraction``, ``detail``).
 
     Returns
     -------
@@ -188,23 +189,24 @@ def score_spectra(
         with transport_tuning(request.numerics), run_progress(progress):
             output = _streamed_output(trajectories)
         return _scalar_result(request, case, xsgen_tables, output)
-    transport = _scoring_transport(trajectories, case)
-    if isinstance(request.scene.detector, PlanarDetector):
-        if request.numerics.radiation.temporal_profile:
-            raise ValueError("temporal_profile currently requires a scalar Detector")
-        from .montecarlo.runner.case_driver import _directional_outputs
+    with run_progress(progress):
+        transport = _scoring_transport(trajectories, case)
+        if isinstance(request.scene.detector, PlanarDetector):
+            if request.numerics.radiation.temporal_profile:
+                raise ValueError("temporal_profile currently requires a scalar Detector")
+            from .montecarlo.runner.case_driver import _directional_outputs
 
-        with transport_tuning(request.numerics), run_progress(progress):
-            return _simulate_planar(
-                request,
-                case,
-                xsgen_tables,
-                lambda directions: _directional_outputs(case, transport, directions),
-            )
-    from .montecarlo.runner import _spectrum_with_recovery
+            with transport_tuning(request.numerics):
+                return _simulate_planar(
+                    request,
+                    case,
+                    xsgen_tables,
+                    lambda directions: _directional_outputs(case, transport, directions),
+                )
+        from .montecarlo.runner import _spectrum_with_recovery
 
-    with transport_tuning(request.numerics), run_progress(progress):
-        output = _spectrum_with_recovery(case, transport, segs_owner=trajectories._transport)
+        with transport_tuning(request.numerics):
+            output = _spectrum_with_recovery(case, transport, segs_owner=trajectories._transport)
     return _scalar_result(request, case, xsgen_tables, output)
 
 

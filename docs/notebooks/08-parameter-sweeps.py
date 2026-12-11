@@ -149,9 +149,20 @@ def _(band_eV, cases, mo, np, thicknesses, tilts):
     store = {}
     with (
         TemporaryDirectory(prefix="pyrite-sweep-") as _checkpoints,
-        mo.status.spinner(title="Running the tilt–thickness sweep"),
+        mo.status.progress_bar(
+            total=len(cases), title="Running the tilt–thickness sweep", show_eta=True
+        ) as _bar,
     ):
-        assert run_sweep(cases, store, checkpoint_dir=_checkpoints, progress=False)
+        assert run_sweep(
+            cases,
+            store,
+            checkpoint_dir=_checkpoints,
+            progress=False,
+            on_progress=lambda done, total, cached: _bar.update(
+                increment=max(done + cached - _bar.current, 0),
+                subtitle=f"{done + cached}/{total} cases",
+            ),
+        )
 
     # Cases follow axis order, so the first axis (tilt) gives the rows.
     _yields = []

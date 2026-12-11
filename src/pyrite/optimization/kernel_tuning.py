@@ -604,7 +604,12 @@ class _Tuner:
     def _forward(self, message: dict[str, Any]) -> None:
         phase, trial, trials = self._context
         event = SimulationProgress(
-            message["phase"], message["stage"], message["done"], message["total"]
+            message["phase"],
+            message["stage"],
+            message["done"],
+            message["total"],
+            message.get("stage_fraction"),
+            message.get("detail"),
         )
         self.report(
             phase, trial, trials, "running",

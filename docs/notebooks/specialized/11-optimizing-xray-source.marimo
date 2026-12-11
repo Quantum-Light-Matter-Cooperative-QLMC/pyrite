@@ -3,9 +3,9 @@
   "source": "11-optimizing-xray-source.py",
   "footer": "See the [optimization study reference](../../reference/optimization-studies.md)\nfor parameter, constraint and resume contracts; the\n[optimization how-to](../../guides/optimization-studies.md) runs a larger comparison.\n[Fixed-window integral evidence](../../validation/radiation-physics/optimization-fixed-window-yield.md)\nchecks the source-yield objective.",
   "fingerprint": "python-ast-static-prose-v1",
-  "source_sha256": "59beec8ee50d9dfa8d209c8ae2a34a1e89c2a205840736eee92cd5903193c504",
-  "computation_sha256": "13a7b5512804358a3d92f4392428ac9295d673705938de7e8397e22dc938dac0",
-  "session_sha256": "b4bd0f61be5be5de758acdf7c42dfa8a7cd023a81bc1cf2db6a8a9aa85018e6d",
+  "source_sha256": "1d1ba2d60800896a24bdef15e797bacea012eb1a9d7bc2597518a5f101a8110e",
+  "computation_sha256": "1b686b7d2e71aa710841d9a949094055f0a6f7124d2ff5e70871721c3184a092",
+  "session_sha256": "f9b4e2059bc5927d1b2add17043f3bcb61d7434780eedd00459e7d38a3d5540d",
   "pyrite_version": "0.40.1",
   "backend": "cpu",
   "marimo_version": "0.26.1"

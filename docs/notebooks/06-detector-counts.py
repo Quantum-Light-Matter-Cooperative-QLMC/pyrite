@@ -116,8 +116,27 @@ def _(ureg):
 def _(mo, observation, scene, simulate):
     from pyrite.config import CxrReflections, FixedSampling, Numerics, RadiationNumerics
 
+    def _tracked(title, run, *args, **kwargs):
+        """Call ``run(..., progress=...)`` under a bar: transport, then spectrum stages."""
+        with mo.status.progress_bar(total=100, title=title, remove_on_exit=True) as bar:
+
+            def report(event):
+                # run_fraction is a nominal whole-run share: transport, then spectrum stages.
+                percent = int(100 * (event.run_fraction or 0.0))
+                if event.phase == "transport":
+                    subtitle = f"transport: {event.done:,}/{event.total:,} electrons"
+                else:
+                    subtitle = f"spectrum: {event.stage}"
+                    if event.detail:
+                        subtitle += f" · {event.detail}"
+                bar.update(increment=max(percent - bar.current, 0), subtitle=subtitle)
+
+            return run(*args, progress=report, **kwargs)
+
     with mo.persistent_cache(name="simulate_cache", pin_modules=True):
-        result = simulate(
+        result = _tracked(
+            "Simulating the detector observation",
+            simulate,
             scene,
             observation=observation,
             numerics=Numerics(

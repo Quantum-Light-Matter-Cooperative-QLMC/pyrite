@@ -15,6 +15,7 @@ import numpy as np
 from ...._backend import REAL, _to_cpu, xp
 from ...._native_cpu import load_cxr_cpu
 from ....materials.crystal import ALPHA_FS, HBARC_EV_ANG, reciprocal_g_vector
+from ...progress_spans import share, steps
 from .._escape_pruning import cxr_batched_keep, queue_kept_lines
 from . import _fused, _pair_mask, _policy
 from ._attribution import record_cxr_attribution
@@ -24,7 +25,7 @@ from ._bin_quadrature import (
     run_bin_mean_reduction_kernel,
     sincsq_bin_lineshape,
 )
-from ._bin_queue import flush_bin_line_queues, open_batched_bin_line_queues
+from ._bin_queue import flush_bin_line_queues, line_rows_share, open_batched_bin_line_queues
 from ._block_prologue import block_n_dot_g, block_recoil_pair, block_slope_keep
 from ._cpu_reduce import accumulate_sincsq
 from ._cpu_reduce import numpy_backend as _numpy_backend
@@ -1207,19 +1208,23 @@ def _accumulate_batched(st):
     open_batched_bin_line_queues(st)
 
     step = _launch_rows(bt, cxr_batch, coherent, req.truncation_audit)
-    for s0 in range(0, n_seg, step):
-        sb = slice(s0, min(s0 + step, n_seg))
+    # Progress (#1955): segment blocks, then this call's own bin-mean flush.
+    rows_share = line_rows_share(st)
+    with share(0.0, rows_share):
+        progress = steps(-(-n_seg // step), "segment blocks")
+        for i_block, s0 in enumerate(range(0, n_seg, step)):
+            sb = slice(s0, min(s0 + step, n_seg))
+            with progress.item(i_block):
+                if _use_jit_coherent_stream:
+                    if any(plane.size for plane in coherent_fields):  # no energies: no stream
+                        _stream_segment_block(sb, sb.stop - sb.start)
+                    continue
 
-        if _use_jit_coherent_stream:
-            if any(plane.size for plane in coherent_fields):  # no energies: nothing to stream
-                _stream_segment_block(sb, sb.stop - sb.start)
-            continue
-
-        blk = _batched_block(st, bt, sb, pack_incoherent=not coherent)
-        if coherent:
-            _batched_coherent_block(st, bt, blk, coh_blocks, coh_counts)
-            continue
-        _score_incoherent_pairs(st, bt, blk, cxr_batch)
+                blk = _batched_block(st, bt, sb, pack_incoherent=not coherent)
+                if coherent:
+                    _batched_coherent_block(st, bt, blk, coh_blocks, coh_counts)
+                    continue
+                _score_incoherent_pairs(st, bt, blk, cxr_batch)
 
     # Flush the residual line batch even when it never reached the target.
     if cxr_batch is not None:

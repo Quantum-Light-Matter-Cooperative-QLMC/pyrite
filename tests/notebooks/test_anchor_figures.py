@@ -77,6 +77,10 @@ def test_zhai_detector_is_canonical_and_survives_current_case_path(anchor):
     assert case["domega_sr"] == pytest.approx(0.066)
     assert case["Ne"] == 12
     assert case["Ne_brem"] == 7
+    assert case["cxr_fiber"]["roll_sampling"] == "history"
+    assert case["cxr_fiber"]["cutoff_invang"] == 8.0
+    assert case["line_quadrature"] == "bin-mean"
+    assert case["bremsstrahlung_model"] == "bremslib"
 
 
 def test_observation_angle_changes_case_and_line_energy(anchor):
@@ -101,6 +105,8 @@ def test_model_routes_resolved_case_geometry_through_all_components(monkeypatch)
     anchor = af.ZhaiAnchor(detector=detector, energies_keV=(25.0,))
     geometry_calls = []
     aperture_calls = []
+    fiber_calls = []
+    brem_calls = []
 
     def fake_geometry(theta_obs_rad, polar_rad, azimuth_rad):
         geometry_calls.append((theta_obs_rad, polar_rad, azimuth_rad))
@@ -117,15 +123,22 @@ def test_model_routes_resolved_case_geometry_through_all_components(monkeypatch)
         aperture_calls.append((E_eV, beta, theta_obs_rad, dtheta_obs_rad))
         return 0.0
 
+    def fake_fiber(_segs, grid, case, n_hat, _layers, _groove, *, Ne):
+        np.testing.assert_array_equal(n_hat, [1.0, 0.0, 0.0])
+        assert Ne == case["Ne"] == 1
+        fiber_calls.append(case)
+        return np.ones(grid.size)
+
+    def fake_brem(_segs, grid, case, n_hat, _layers):
+        np.testing.assert_array_equal(n_hat, [1.0, 0.0, 0.0])
+        brem_calls.append((case, grid.size))
+        return np.zeros(grid.size)
+
     monkeypatch.setattr(af, "tilted_geometry", fake_geometry)
     monkeypatch.setattr(af, "simulate_trajectories", fake_segments)
-    monkeypatch.setattr(
-        af, "mc_cxr_spectrum", lambda *_args, **_kwargs: np.ones(anchor.E_grid.size)
-    )
-    monkeypatch.setattr(
-        af, "mc_brem_spectrum", lambda *_args, **_kwargs: np.zeros(anchor.E_grid.size)
-    )
-    monkeypatch.setattr(af, "eds_fwhm_eV", lambda _energy: 0.0)
+    monkeypatch.setattr(af, "_cxr_for_segments", fake_fiber)
+    monkeypatch.setattr(af, "_brem_wide_from_segments", fake_brem)
+    monkeypatch.setattr(af, "eds_fwhm_eV", lambda _energy: 2.0)
     monkeypatch.setattr(af, "aperture_fwhm_eV", fake_aperture)
     monkeypatch.setattr(
         LegacyEDS,
@@ -142,7 +155,15 @@ def test_model_routes_resolved_case_geometry_through_all_components(monkeypatch)
         rtol=1e-6,
     )
     assert aperture_calls[0][2:] == pytest.approx((np.deg2rad(101.0), np.deg2rad(12.0)))
-    expected_flux = np.trapezoid(np.ones(anchor.E_grid.size), anchor.E_grid) * 0.02
+    bulk, film = fiber_calls
+    assert bulk["thickness_ang"] == anchor.thick_bulk_ang
+    assert film["thickness_ang"] == anchor.thick_film_ang
+    assert bulk["cxr_fiber"] == film["cxr_fiber"]
+    [(brem_case, brem_bins)] = brem_calls
+    assert brem_case is bulk
+    assert brem_bins > anchor.E_grid.size
+    assert model[25.0]["brem"].shape == anchor.E_grid.shape
+    expected_flux = anchor.E_grid.size * anchor.de_eV * 0.02
     assert model[25.0]["line_flux_per_e"] == pytest.approx(expected_flux)
     assert model["film"]["line_flux_per_e"] == pytest.approx(expected_flux)
 

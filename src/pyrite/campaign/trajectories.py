@@ -20,6 +20,7 @@ from .trajectory_product import Trajectories
 
 if TYPE_CHECKING:
     from .._numerics import Numerics, Physics
+    from .._simulation_progress import SimulationProgress
     from ..detectors import Detector
     from .beam import Beam
     from .geometry import Slab, Stack
@@ -40,6 +41,7 @@ def simulate_trajectories(
     keep_segments_on_device: bool = False,
     collect_diagnostics: bool = False,
     transport_progress: Callable[[int, int], None] | None = None,
+    progress: Callable[[SimulationProgress], None] | None = None,
 ) -> Trajectories:
     """Transport a fixed population from typed physical and numerical inputs.
 
@@ -76,6 +78,11 @@ def simulate_trajectories(
         Device-resident segment output, fixed-size post-transport diagnostics,
         and an optional ``callback(electrons_done, total)``. Default off.
         Device output requires the CUDA core.
+    progress
+        Optional callback receiving :class:`pyrite.phases.SimulationProgress`
+        after each transport batch. Supply one of ``progress`` and
+        ``transport_progress``. Pass ``progress`` to
+        :func:`pyrite.score_spectra` to receive grid and scoring updates.
 
     Returns
     -------
@@ -106,6 +113,15 @@ def simulate_trajectories(
 
     Validation: electron-transport
     """
+    if progress is not None:
+        if transport_progress is not None:
+            raise ValueError("supply only one of progress and transport_progress")
+        from .._simulation_progress import SimulationProgress
+
+        def report(done: int, total: int) -> None:
+            progress(SimulationProgress("transport", "electrons", int(done), int(total)))
+
+        transport_progress = report
     request, case, numerics = trajectory_request(beam, target, physics, numerics, detector)
     overrides = {
         name: value
@@ -291,7 +307,6 @@ def scene_trajectories(scene, *, numerics=None, progress=None) -> Trajectories:
 
     Used by kernel tuning; ``progress`` receives ``SimulationProgress`` events.
     """
-    from .._simulation_progress import SimulationProgress
     from ..detectors import PlanarDetector
     from .model import Scene
 
@@ -300,10 +315,6 @@ def scene_trajectories(scene, *, numerics=None, progress=None) -> Trajectories:
     if isinstance(scene.detector, PlanarDetector):
         raise ValueError("scene transport supports scalar detectors only")
 
-    def transport_progress(done, total):
-        if progress is not None:
-            progress(SimulationProgress("transport", "electrons", int(done), int(total)))
-
     return simulate_trajectories(
         scene.beam,
         scene.target,
@@ -311,5 +322,5 @@ def scene_trajectories(scene, *, numerics=None, progress=None) -> Trajectories:
         numerics=scene.numerics if numerics is None else numerics,
         detector=scene.detector,
         keep_segments_on_device=True,
-        transport_progress=None if progress is None else transport_progress,
+        progress=progress,
     )

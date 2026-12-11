@@ -6,10 +6,12 @@ cross-checks. Public compatibility imports remain in
 """
 
 from dataclasses import dataclass, replace
+from typing import TypedDict
 
 import numpy as np
 
 from pyrite.campaign.sweep import BeamSpec, Sweep, build_cases
+from pyrite.config import FiberAverage
 from pyrite.detectors import Detector, EnergyBins
 from pyrite.materials.crystal import (
     CRYSTALS,
@@ -28,6 +30,10 @@ from pyrite.validation._zhai import (
 from .feranchuk_spence import photons_per_electron
 
 GRAPHITE_B_002 = 0.8  # graphite c-axis Debye-Waller B-factor [Ang^2], approx (Zhai SI)
+
+
+class _AnchorBuildOptions(TypedDict, total=False):
+    radiative_model: str
 
 
 @dataclass(frozen=True)
@@ -231,7 +237,9 @@ class ZhaiAnchor:
     """Experimental conditions of Zhai et al. Fig. 1c (SEM/EDS take-off geometry).
 
     All defaults reproduce the published setup; override fields to explore other
-    crystals, energies or detector geometries with the same machinery.
+    crystals, energies or detector geometries with the same machinery. For
+    HOPG, the transport spectrum uses the fiber reflection domain and catalog
+    thermal factors. The analytic reference uses ``hkl`` and ``B_ang2``.
     """
 
     crystal: str = "hopg"
@@ -292,6 +300,7 @@ def _resolved_case(
     seed: int,
     hkl_list: tuple[tuple[int, ...], ...] | None = None,
     B_ang2: float | None = None,
+    fiber: FiberAverage | None = None,
 ) -> Case:
     """Build one current Sweep case for a literature condition."""
     sweep = Sweep(
@@ -305,8 +314,12 @@ def _resolved_case(
         allow_normal_incidence=polar_tilt_deg == 0.0,
         detector=detector,
         energy_bins=EnergyBins(cxr=E_grid, brem=E_grid),
+        cxr_fiber=fiber,
     )
-    case = build_cases(sweep, n_electrons=ne, n_electrons_brem=ne_brem)[0]
+    build_options: _AnchorBuildOptions = (
+        {"radiative_model": "uncoupled"} if fiber is not None else {}
+    )
+    case = build_cases(sweep, n_electrons=ne, n_electrons_brem=ne_brem, **build_options)[0]
     # Literature anchors may intentionally pin a narrower reflection set or
     # published Debye-Waller value than the general catalog sweep. The
     # validation compares one reported detector window; build_cases expands
@@ -329,7 +342,12 @@ def fig1c_case(
     ne_brem: int,
     seed: int,
 ) -> Case:
-    """Build one current case carrying the published Fig. 1c inputs."""
+    """Build the Fig. 1c case with per-history crystallite rolls for HOPG."""
+    fiber = (
+        FiberAverage(cutoff_invang=8.0, roll_sampling="history")
+        if anchor.crystal == "hopg"
+        else None
+    )
     return _resolved_case(
         material=anchor.crystal,
         detector=anchor.detector,
@@ -341,8 +359,9 @@ def fig1c_case(
         ne=ne,
         ne_brem=ne_brem,
         seed=seed,
-        hkl_list=anchor.hkl_list,
-        B_ang2=anchor.B_ang2,
+        hkl_list=anchor.hkl_list if fiber is None else None,
+        B_ang2=anchor.B_ang2 if fiber is None else None,
+        fiber=fiber,
     )
 
 

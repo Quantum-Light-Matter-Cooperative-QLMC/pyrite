@@ -195,12 +195,19 @@ def _(
             constraints=definition.constraints,
             seed=21,
         )
-    with mo.status.spinner(
+    with mo.status.progress_bar(
+        total=48,
         title="Searching X-ray source designs",
         subtitle="48 sampled geometries (32 histories each)",
-    ):
+        show_eta=True,
+    ) as _bar:
         with mo.capture_stdout():
-            search_result = definition.run(evaluator, optimizer, max_trials=48)
+            search_result = definition.run(
+                evaluator,
+                optimizer,
+                max_trials=48,
+                on_trial=lambda _trial: _bar.update(subtitle=f"trial {_trial.number + 1}/48"),
+            )
     assert len(search_result.trials) == 48
     assert all(_trial.state.value != "failed" for _trial in search_result.trials)
     finalist = search_result.best_trial

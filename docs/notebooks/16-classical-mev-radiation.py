@@ -162,10 +162,36 @@ def _(
         for _energy in energies_MeV
         for _angle in angles_deg
     }
+
+    def _tracked(title, run, *args, **kwargs):
+        """Call ``run(..., progress=...)`` under a bar: transport, then spectrum stages."""
+        with mo.status.progress_bar(total=100, title=title, remove_on_exit=True) as bar:
+
+            def report(event):
+                # run_fraction is a nominal whole-run share: transport, then spectrum stages.
+                percent = int(100 * (event.run_fraction or 0.0))
+                if event.phase == "transport":
+                    subtitle = f"transport: {event.done:,}/{event.total:,} electrons"
+                else:
+                    subtitle = f"spectrum: {event.stage}"
+                    if event.detail:
+                        subtitle += f" · {event.detail}"
+                bar.update(increment=max(percent - bar.current, 0), subtitle=subtitle)
+
+            return run(*args, progress=report, **kwargs)
+
     # The cache hashes the values this block reads, so the unit registry stays outside.
     with mo.persistent_cache(name="simulate_cache", pin_modules=True):
         runs = {
-            _key: simulate(_beam, target, _detector, physics=physics, numerics=numerics)
+            _key: _tracked(
+                f"Simulating {_key[0]:g} MeV at {_key[1]:g}°",
+                simulate,
+                _beam,
+                target,
+                _detector,
+                physics=physics,
+                numerics=numerics,
+            )
             for _key, (_beam, _detector) in _setups.items()
         }
     return (runs,)

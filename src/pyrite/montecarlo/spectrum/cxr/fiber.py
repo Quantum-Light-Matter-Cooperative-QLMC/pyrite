@@ -16,8 +16,9 @@ from ...._fiber_average import FiberAverage
 from ...._numerics import CxrReflections, Numerics
 from ....materials.channeling.thermal import UniaxialThermalSite, thermal_site
 from ....materials.crystal import CRYSTALS, _reflection_families, reciprocal_g_vector
+from ...progress_spans import share, steps
 from ..brem_lattice_share import _lattice_share_tables, _reflection_shell_weights
-from ._bin_queue import shared_bin_lines
+from ._bin_queue import SHARED_LINE_CALLS_PROGRESS_SHARE, shared_bin_lines
 from ._spectrum import mc_cxr_spectrum
 
 FIBER_CXR_MODEL = "hopg-fiber-intensity-tensor-isotropic-share-v1"
@@ -321,20 +322,26 @@ class FiberReflectionSet:
         total = np.zeros(shape, dtype=np.float64)
         batch = int(self.model.reflection_batch_size)
         count = int(self.model.azimuth_count)
+        calls = [
+            (rows[start : start + batch], i, rows is other, rolls)
+            for rows, rolls in ((basal, 1), (other, count))
+            for i in range(rolls)
+            for start in range(0, len(rows), batch)
+        ]
         with shared_bin_lines() as sink:
-            for rows, rolls in ((basal, 1), (other, count)):
-                for i in range(rolls):
+            # Progress (#1955): the calls, then the shared bin-mean reduction.
+            with share(0.0, SHARED_LINE_CALLS_PROGRESS_SHARE):
+                progress = steps(len(calls), "roll/batch")
+                for index, (hkls, i, rolled, rolls) in enumerate(calls):
                     phi = (
-                        azimuth_rad + (math.pi / 3.0) * (i + 0.5) / rolls
-                        if rows is other
-                        else azimuth_rad
+                        azimuth_rad + (math.pi / 3.0) * (i + 0.5) / rolls if rolled else azimuth_rad
                     )
                     sink.weight = 1.0 / rolls
-                    for start in range(0, len(rows), batch):
-                        hkls = rows[start : start + batch]
+                    with progress.item(index):
                         value = score(hkls, phi, 1.0 / rolls) if weighted else score(hkls, phi)
-                        total += _checked(value, total.shape) / rolls
-            total += _checked(sink.result(shape), total.shape)
+                    total += _checked(value, total.shape) / rolls
+            with share(SHARED_LINE_CALLS_PROGRESS_SHARE, 1.0, "bin reduction"):
+                total += _checked(sink.result(shape), total.shape)
         return total
 
     def shell_weights(self, composition):

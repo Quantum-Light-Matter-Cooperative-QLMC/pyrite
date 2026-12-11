@@ -123,16 +123,30 @@ def _(np):
 def _(TemporaryDirectory, cases, mo, run_sweep):
     workspace = TemporaryDirectory(prefix="pyrite-persisted-sweep-")
     first_store = {}
-    with mo.status.spinner(title="Running and checkpointing four cases"):
-        with mo.persistent_cache(name="run-sweep-cache"):
-            completed = run_sweep(
-                cases,
-                first_store,
-                checkpoint_dir=workspace.name,
-                resume=True,
-                max_workers=0,
-                progress=False,
-            )
+
+    def _sweep(*args, **kwargs):
+        """Run the sweep under a progress bar of finished cases."""
+        with mo.status.progress_bar(
+            total=len(cases), title="Running and checkpointing four cases", remove_on_exit=True
+        ) as bar:
+
+            def report(done, total, cached):
+                bar.update(
+                    increment=max(done + cached - bar.current, 0),
+                    subtitle=f"{done + cached}/{total} cases",
+                )
+
+            return run_sweep(*args, on_progress=report, **kwargs)
+
+    with mo.persistent_cache(name="run-sweep-cache"):
+        completed = _sweep(
+            cases,
+            first_store,
+            checkpoint_dir=workspace.name,
+            resume=True,
+            max_workers=0,
+            progress=False,
+        )
     assert completed
     assert sum(map(len, first_store.values())) == len(cases)
     return first_store, workspace

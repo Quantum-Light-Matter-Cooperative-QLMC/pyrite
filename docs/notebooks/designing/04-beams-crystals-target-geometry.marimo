@@ -3,9 +3,9 @@
   "source": "04-beams-crystals-target-geometry.py",
   "footer": "Next: [Angular radiation distributions](05-angular-radiation-distributions.ipynb).\nUse the [beam API](../../reference/python-api/beams.md) and\n[geometry API](../../reference/python-api/geometry.md) to configure inputs.\n[Beam phase space](../../physics/beam-transport/beam-phase-space.md) and\n[transport geometry](../../physics/geometry/transport-geometry.md) explain the\ncoordinates; [beam-injection evidence](../../validation/beam-transport/beam-phase-space-injection.md)\nrecords the sampling checks.",
   "fingerprint": "python-ast-static-prose-v1",
-  "source_sha256": "614c71fb39d2108d717e8d531ef046e92bdccd3a74e9417fcd61054bafb7cd0c",
-  "computation_sha256": "0eef2c8ad56a8fc04219d5e36a0a56e372a5d4a81873c20e10c74760fa6fe370",
-  "session_sha256": "038126e0dfa44e76604d3dc1c8879ff6d1984349cd4723e88a75e7dbe8722d32",
+  "source_sha256": "20b1f65e454cf06f4e8daf6bf1b2f9e0090b085301b429422c074aa91a83e9db",
+  "computation_sha256": "d820726e767c52de6694411c65c4dc6d4eae78ef893cba0aa64da826ea2d7865",
+  "session_sha256": "8efd294551fa76603c3fd18c7957b514f531761590ce300b42ee3eeadf9c3476",
   "pyrite_version": "0.40.1",
   "backend": "cpu",
   "marimo_version": "0.26.1"
