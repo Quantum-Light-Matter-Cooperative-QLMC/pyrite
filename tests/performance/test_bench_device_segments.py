@@ -1,7 +1,10 @@
 """Device-resident benchmark rows score exactly like host rows (#1993)."""
 
+import json
 import runpy
+import sys
 from pathlib import Path
+from types import SimpleNamespace
 
 import numpy as np
 import pytest
@@ -12,6 +15,13 @@ from pyrite.montecarlo.transport.events import SegmentEvent as Event
 HARNESS = Path(__file__).resolve().parents[2] / "checks/geant4_performance/pyrite_bench.py"
 BENCH = runpy.run_path(str(HARNESS))
 TERMINAL = (Event.EXIT_TOP, Event.EXIT_BOTTOM, Event.EXIT_SIDE, Event.CUTOFF)
+
+
+def test_cone_audit_allows_shared_population_metadata():
+    forbidden = BENCH["forbidden"]
+    module = "pyrite.montecarlo.spectrum.cxr._packed_rows"
+    assert not forbidden(module, "full_population")
+    assert forbidden(module, "pack_rows")
 
 
 def block(n=9, per=(5, 60), seed=3, length_dtype=np.float32):
@@ -147,8 +157,6 @@ def test_flushed_device_block_scores_equal_the_whole_block(count):
 
 
 def device_args(**overrides):
-    from types import SimpleNamespace
-
     base = dict(
         device_segments="auto",
         flush_mib=None,
@@ -162,6 +170,39 @@ def device_args(**overrides):
         spectrum_geometric_nodes=[],
     )
     return SimpleNamespace(**(base | overrides))
+
+
+@pytest.mark.parametrize(
+    ("overrides", "free_gib", "expected"),
+    [
+        ({}, 14.6, 42951),
+        ({"block": 5000}, 15.5, 5000),
+        ({"block_rows": 32_000_000}, 15.5, 3846),
+        ({"flush_mib": 0}, 15.5, 7692),
+        ({"cone_mode": "adaptive"}, 15.5, 7692),
+        ({"tables_only": True}, 15.5, 7692),
+        ({}, 12, 7692),
+    ],
+)
+def test_cleo_block_default_respects_workload_and_limits(
+    monkeypatch, overrides, free_gib, expected
+):
+    spec = json.loads(HARNESS.with_name("scenes.json").read_text(encoding="utf-8"))
+    scene = next(scene for scene in spec["scenes"] if scene["id"] == "w-3MeV-100um")
+    base = dict(
+        block=0,
+        block_rows=0,
+        tables_only=False,
+        flush_mib=2048,
+        cone_mode="point",
+        transport_precision="mixed",
+        rows_per_round=1024,
+        scratch_mib=4096,
+        pool_fraction=0.85,
+    )
+    runtime = SimpleNamespace(memGetInfo=lambda: (int(free_gib * 1024**3), 16 * 1024**3))
+    monkeypatch.setitem(sys.modules, "cupy", SimpleNamespace(cuda=SimpleNamespace(runtime=runtime)))
+    assert BENCH["resolve_block"](SimpleNamespace(**(base | overrides)), scene, spec) == expected
 
 
 @pytest.mark.parametrize(

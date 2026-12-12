@@ -58,13 +58,14 @@ SHELL_MATERIALS = {"Si": "silicon", "W": "tungsten"}
 # Exit-distribution bins (#894). The top edges sit above 1 so a value at 1 is kept.
 COSINE_EDGES = (0.0, 0.5, 0.9, 0.99, 1.0000000001)
 ENERGY_FRACTION_EDGES = (0.0, 0.25, 0.5, 0.75, 0.9, 1.0000000001)
-# Only these CXR-package helpers may run: segment clipping/orientation geometry
-# the bremsstrahlung estimator imports. They compute no PXR/CBS amplitude or line.
+# These CXR-package helpers provide shared row selection and geometry to the
+# bremsstrahlung estimator. They compute no PXR/CBS amplitude or line.
 SHARED_GEOMETRY = {
     "pyrite.montecarlo.spectrum.cxr._cutoff_clip._background_population_limit",
     "pyrite.montecarlo.spectrum.cxr._cutoff_clip._clip_segments_to_cutoff",
     "pyrite.montecarlo.spectrum.cxr._kernels._observation_direction",
     "pyrite.montecarlo.spectrum.cxr._kernels._validate_groove_escape_direction",
+    "pyrite.montecarlo.spectrum.cxr._packed_rows.full_population",
 }
 
 
@@ -565,6 +566,32 @@ def balanced_blocks(histories, block):
 DEFAULT_FLUSH_MIB = 2048
 
 
+def resolve_block(args, scene, spec):
+    """Use the measured larger block for the CLEO source-cone workload."""
+    if args.block:
+        return args.block
+    tuned = spec["sink_block_histories"].get(scene["id"])
+    if (
+        tuned
+        and not args.block_rows
+        and not args.tables_only
+        and args.flush_mib == DEFAULT_FLUSH_MIB
+        and args.cone_mode == "point"
+        and args.transport_precision == "mixed"
+        and args.rows_per_round == 1024
+        and args.scratch_mib == 4096
+        and args.pool_fraction >= 0.85
+    ):
+        import cupy as cp
+
+        # The 16 GiB RTX 5080 exposed 15.92 GiB total and 14.60 GiB free
+        # to a fresh CUDA context on the benchmark node (#2004).
+        free, total = cp.cuda.runtime.memGetInfo()
+        if total >= 15 * 1024**3 and free >= 14 * 1024**3:
+            return tuned
+    return scene_block(scene, args.block_rows or spec["block_rows"], spec["max_block_histories"])
+
+
 def resolve_device_rows(args):
     """``(device_segments, flush_mib)`` from the ``auto``/``on``/``off`` and MiB controls.
 
@@ -1041,8 +1068,8 @@ def main():
         "--block",
         type=int,
         default=0,
-        help="histories per block; 0: block_rows / the scene's rows_per_history, capped at "
-        "max_block_histories (scenes.json)",
+        help="histories per block; 0: calibrated block for the CLEO source cone or "
+        "block_rows / the scene's rows_per_history, capped at max_block_histories (scenes.json)",
     )
     parser.add_argument(
         "--block-rows", type=int, default=0, help="retained-row budget per block; 0: scenes.json"
@@ -1371,8 +1398,8 @@ def main():
                 check_forward_stages(forward)
             except ValueError as error:
                 parser.error(f"--forward-rule cannot score this request: {error}")
+    args.block = resolve_block(args, scene, spec)
     args.block_rows = args.block_rows or spec["block_rows"]
-    args.block = args.block or scene_block(scene, args.block_rows, spec["max_block_histories"])
     args.max_steps = args.max_steps or scene["max_steps"]
     if forward is not None:
         edges = forward["bin_edges_eV"]
