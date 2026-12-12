@@ -2,11 +2,63 @@
 
 Experimental (#1387, #1395). Transport shards run on CPU; the join scores on CPU, or
 on one GPU with `ShardPolicy(scoring="gpu")`. With `ShardPolicy(reduction="shard-sum")`
-every shard also scores its own spectra (see [Shard-summed scoring](#shard-summed-scoring)). Every execution backend parallelizes across
-cases, so one expensive case gets no speedup from more hardware. History
-shards split one fixed-count case's electron histories into ranges that run on
-separate workers, then join them into the result a single run over
-`[0, N)` gives, bit for bit.
+every shard also scores its own spectra (see [Shard-summed scoring](#shard-summed-scoring)).
+History shards split one fixed-count case's electron histories into ranges
+that run on separate workers. Only the joined reduction reproduces a single
+run over `[0, N)` bit for bit on the same backend.
+
+## Local GPU execution
+
+The experimental [HistoryGPUExecutor](../../reference/python-api/execution.md#experimental-history-sharded-execution)
+uses CPU threads for per-electron transport. It admits one scalar case at a
+time, checks a sweep deadline before starting the next case, and publishes
+only after the admitted case finishes. The ordinary multi-case GPU feeder
+and its automatic selection are unchanged.
+
+Expose exactly one GPU and reserve a CPU for the coordinator in addition
+to the transport workers (two by default). Set the following before Python
+starts, choosing `rocm` for AMD or `cuda` for NVIDIA.
+
+```bash
+export PYRITE_MC_BACKEND=cuda PYRITE_MATH=reproducible
+export NUMBA_THREADING_LAYER=threadsafe NUMBA_NUM_THREADS=1
+export OMP_NUM_THREADS=1 OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
+```
+
+Use fixed counts, the production transport models supported by the thread
+table pins, and the default or per-electron environment core. Leave
+`KernelTuning.transport_core` at `"auto"` for `simulate`. Joined mode uses
+the full population for grid and reflection choices. Both block modes
+require fixed energy bins and reflections or CXR off. Turning CXR off
+keeps bremsstrahlung and atomic fluorescence. The lightest scoring cases
+are useful for measuring how much wall time still goes to transport.
+
+The coordinator holds at most `workers + 1` consecutive ranges in flight,
+subject to the host reservation budget. Each producer owns a complete
+electron block. The coordinator stages its rows on the GPU once for the
+spectral components and drains all device streams before returning the
+slot. Ordered mode waits for the next range. With `eager=True` any ready
+range in that window can score immediately. Only its partial spectrum and
+accounting wait for earlier ranges. Both modes sum in electron order and
+share the same shard-sum identity at the same block size.
+
+Both block modes reuse CPU threads across cases in one executor call.
+The pool opens on first admission, idles between cases and joins before
+the call returns. Each case has its own pinned tables, memory ledger and
+scorer. Callbacks run under the exclusive device lease, so avoid starting
+another run or changing the backend environment from a callback.
+Transport overlaps scoring. GPU work for successive blocks is serialized
+to protect the source buffers until the last device reader finishes.
+
+Use separate sweep checkpoints for joined runs and for each block size.
+To resume inside an interrupted block-mode case, set
+`PYRITE_STREAM_CHECKPOINT_DIR` to a trusted local directory. Only the
+contiguous prefix of drained and reduced blocks is saved. A restart
+recomputes later ranges, including any that scored ahead of a gap.
+Leave block restart disabled for timing. The `ranges` route of
+`checks/gpu_feeding_probe.sbatch` measures CXR-off and CXR-on cases
+separately at 1,024 and 40,000 histories, with separate latency and
+deadline trials against resident GPU transport and scoring.
 
 ## How it works
 

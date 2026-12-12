@@ -105,6 +105,7 @@ def run_case_from_shards(
     *,
     transport_core: str = SHARD_TRANSPORT_CORE,
     record_timing: bool = False,
+    drain=None,
 ) -> dict[str, Any]:
     """``run_case``'s output for ``case`` from its shards, in electron order.
 
@@ -116,7 +117,8 @@ def run_case_from_shards(
 
     A ``shards`` list is emptied: once the join has concatenated their rows,
     the shard rows are released before the spectrum phase (#1961), provided
-    the caller holds no other reference.
+    the caller holds no other reference. An optional coordinator drain
+    retains the upload source through the last device reader on every exit.
     """
     from .. import runner
     from ..realization import case_realization, realization_context
@@ -130,11 +132,19 @@ def run_case_from_shards(
     if isinstance(shards, list):
         shards.clear()
     with realization_context(case) if marked else _unmarked_cpu_scope():
-        transport = runner._transport_case(
-            case, record_timing, transport_core=core, block_electrons=join
-        )
-        del join  # the joined rows own copies; retire the shards before scoring
-        out = _spectrum_with_recovery(case, transport, record_timing)
+        transport = None
+        try:
+            transport = runner._transport_case(
+                case, record_timing, transport_core=core, block_electrons=join
+            )
+            del join  # the joined rows own copies; retire the shards before scoring
+            out = _spectrum_with_recovery(case, transport, record_timing)
+        except BaseException as error:
+            if drain is not None:
+                drain(transport, error)
+            raise
+        if drain is not None:
+            drain(transport, None)
     if not record_timing:
         for key in _UNTIMED_OUTPUT_KEYS:
             out.pop(key, None)

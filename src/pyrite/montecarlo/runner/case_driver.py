@@ -25,7 +25,7 @@ from typing import Any
 import numpy as np
 
 from ..._backend import BACKEND
-from ..._device_access import guard_runner_entry, guard_scoring_entry, guard_transport_entry
+from ..._device_access import guard_runner_entry, guard_scoring_entry
 from ..._math_mode import with_case_math_mode
 from ..._physics_fallback import collect_physics_fallbacks
 from ..case import (
@@ -50,7 +50,7 @@ from . import _TRANSPORT_PROGRESS
 from . import adaptive as _adaptive
 from ._case_geometry import _case_geometry
 from .bandwidth_fallback import spectrum_with_bandwidth_fallback
-from .block_transport import transport_case_blocks
+from .block_transport import guard_transport_phase, transport_case_blocks
 from .case_tables import (
     _case_elastic_kwargs,
     _case_inelastic_kwargs,
@@ -196,7 +196,7 @@ def run_case_directions(
     return _directional_outputs(case, transport, directions)
 
 
-@guard_transport_entry
+@guard_transport_phase
 @with_case_math_mode
 @with_realization
 def _transport_case(
