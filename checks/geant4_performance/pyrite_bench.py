@@ -564,13 +564,16 @@ def balanced_blocks(histories, block):
 #: (RTX 5080, Si 3 MeV / 1 mm, 11,657-history blocks): 2048 and 4096 MiB tie
 #: (76.3 vs 76.4 s warm); 2048 peaks at 12.8 GB of device use instead of 16.1.
 DEFAULT_FLUSH_MIB = 2048
+#: Calibrated CLEO mixed-precision point-cone caps (#2004, RTX 5080 job 22752)
+#: with a 2 GiB sink and 1024 rows per round. Explicit block or row limits win.
+CLEO_SINK_BLOCK_HISTORIES = {"si-3MeV-1mm": 328_495, "w-3MeV-100um": 42_951}
 
 
 def resolve_block(args, scene, spec):
     """Use the measured larger block for the CLEO source-cone workload."""
     if args.block:
         return args.block
-    tuned = spec["sink_block_histories"].get(scene["id"])
+    tuned = CLEO_SINK_BLOCK_HISTORIES.get(scene["id"])
     if (
         tuned
         and not args.block_rows
