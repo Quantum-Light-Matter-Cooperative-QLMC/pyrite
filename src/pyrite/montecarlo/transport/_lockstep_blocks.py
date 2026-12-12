@@ -107,22 +107,46 @@ def _run_block(t, lo, hi, allocate, dispatch):
     return fixed_buffers.replay_fixed_buffers(p, None, start, c, attempt)
 
 
-def _append(columns, key, part):
-    """Grow one ordered output column in place and copy a block's rows into it.
+class _OrderedColumns:
+    """Copy each block's rows once into fresh, lazily backed output columns.
 
-    Large NumPy buffers are ``realloc``-ed, so growth remaps the rows already
-    written instead of copying them, and no second full-size join is needed.
+    Capacity follows the rows per electron of the blocks already joined, plus
+    headroom. Untouched capacity is never written, so it stays unbacked. A
+    fresh full-size ``np.empty`` is mmap-ed and hugepage-advised by NumPy, as
+    the unblocked reservation is; ``realloc`` growth was not, and its 4 KiB
+    faults were the whole serial gap (#1964, Queen job 22729: Si 4096
+    kernel 2.84 s vs 3.03 s unblocked, append 0.62 s, 80x the page faults).
     """
-    phase = "lockstep ordered rows"
-    admit_host_allocation(part.nbytes, phase)
-    head = columns.get(key)
-    with reserve_or_raise(phase):
-        if head is None:
-            columns[key] = part.copy(order="C")
-            return
-        n = len(head)
-        head.resize((n + len(part), *head.shape[1:]), refcheck=False)
-    head[n:] = part
+
+    _HEADROOM = 1.25
+    _PHASE = "lockstep ordered rows"
+
+    def __init__(self, electrons):
+        self.electrons = electrons
+        self.arrays = {}
+        self.rows = {}
+
+    def append(self, key, part, done):
+        n = self.rows.get(key, 0)
+        need = n + len(part)
+        head = self.arrays.get(key)
+        if head is None or need > len(head):
+            # Old rows and the new part are live together while growing.
+            admit_host_allocation(need * part[:1].nbytes, self._PHASE)
+            estimate = int(need * self.electrons / done * self._HEADROOM)
+            grown = 0 if head is None else len(head) * 3 // 2
+            with reserve_or_raise(self._PHASE):
+                fresh = np.empty((max(need, estimate, grown), *part.shape[1:]), part.dtype)
+            if n:
+                fresh[:n] = head[:n]
+            self.arrays[key] = head = fresh
+        else:
+            admit_host_allocation(part.nbytes, self._PHASE)
+        head[n:need] = part
+        self.rows[key] = need
+
+    def result(self):
+        return {key: a[: self.rows[key]] for key, a in self.arrays.items()}
 
 
 def run_lockstep_blocks(t, allocate, dispatch):
@@ -136,7 +160,7 @@ def run_lockstep_blocks(t, allocate, dispatch):
     e = t.entry
     entry = sum(a[:width].nbytes for a in (e.alive, e.clock, e.pos, e.dirs, e.E_keV))
     required = fixed_buffers.fixed_bytes(p, t.controls, width * steps) + entry
-    columns, legs = {}, {}
+    columns, legs = _OrderedColumns(p.Ne), _OrderedColumns(p.Ne)
     totals = dict.fromkeys(("nseg", "n_back", "n_trans", "n_side", "n_cutoff"), 0)
 
     reuse = {}
@@ -162,16 +186,17 @@ def run_lockstep_blocks(t, allocate, dispatch):
         for _lo, hi, value in results:
             rows, outcome = value
             for key, part in rows.items():
-                _append(columns, key, part)
+                columns.append(key, part, hi)
             for index, part in enumerate(outcome.vacuum):
-                _append(legs, index, part)
+                legs.append(index, part, hi)
             for key in totals:
                 totals[key] += getattr(outcome, key)
             if p.transport_progress is not None:
                 p.transport_progress(hi, p.Ne)
             # Release a serial block's scratch before the next one reserves.
             del value, rows, part
-    vacuum = tuple(legs[index] for index in range(len(legs)))
-    return replace(t, buffers=columns), replace(
+    joined = legs.result()
+    vacuum = tuple(joined[index] for index in range(len(joined)))
+    return replace(t, buffers=columns.result()), replace(
         outcome, **totals, stragg_dE=t.stragg_dE, vacuum=vacuum
     )
