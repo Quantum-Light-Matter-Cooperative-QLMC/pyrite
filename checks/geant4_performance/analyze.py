@@ -75,7 +75,9 @@ def config_name(rec):
         return f"geant4-{rec['threads']}t"
     if rec.get("estimator") == "continuous":
         s = rec["cone_scoring"]
-        return f"pyrite-cuda-continuous-{s['mode']}-c{s['chunk']}"
+        name = f"pyrite-cuda-continuous-{s['mode']}-c{s['chunk']}"
+        model = s.get("band_scoring_model")
+        return f"{name}-{model}" if model else name
     return "pyrite-cuda"
 
 

@@ -567,6 +567,8 @@ DEFAULT_FLUSH_MIB = 2048
 #: Calibrated CLEO mixed-precision point-cone caps (#2004, RTX 5080 job 22752)
 #: with a 2 GiB sink and 1024 rows per round. Explicit block or row limits win.
 CLEO_SINK_BLOCK_HISTORIES = {"si-3MeV-1mm": 328_495, "w-3MeV-100um": 42_951}
+#: Benchmark-only cone score generation. A missing field denotes the original launch.
+CONE_BAND_SCORING_MODEL = "cuda-fp32-short-band-split-v1"
 
 
 def resolve_block(args, scene, spec):
@@ -625,6 +627,39 @@ def resolve_device_rows(args):
             "without capture, forward replay or spectrum grids"
         )
     return device, flush
+
+
+def _use_cleo_short_bands(args, scene, bounds, cone, device_name):
+    """Admit the measured source-cone request after resolving its device block."""
+    return (
+        scene["id"] == "si-3MeV-1mm"
+        and (scene["material"], scene["energy_keV"], scene["thickness_um"]) == ("Si", 3000, 1000)
+        and (args.estimator, args.tally, args.cone_mode) == ("continuous", "source", "point")
+        and (cone["center_deg"], cone["half_angle_deg"]) == (90, 10)
+        and (args.cone_energy_order or args.cone_order) == 8
+        and (args.transport_core, args.transport_precision) == ("cuda", "mixed")
+        and args.device_segments
+        and args.device_staging
+        and (args.block, args.flush_mib, args.rows_per_round)
+        == (CLEO_SINK_BLOCK_HISTORIES[scene["id"]], DEFAULT_FLUSH_MIB, 1024)
+        and (bounds["electron_cutoff_keV"], bounds["hard_photon_cutoff_eV"], args.max_de_frac)
+        == (10, 1000, 0.05)
+        and args.mixed_c1 is None
+        and args.inelastic_cutoff_ev is None
+        and device_name() == "NVIDIA GeForce RTX 5080"
+    )
+
+
+def _short_band_request(run_request):
+    from pyrite.montecarlo.spectrum._brem_primary_bands import _short_band_split_override
+
+    def request(*args, **kwargs):
+        with _short_band_split_override() as tiles:
+            scores, wall, transport, work = run_request(*args, **kwargs)
+        work["cone_band_tiles"] = tiles
+        return scores, wall, transport, work
+
+    return request
 
 
 def _is_device(value):
@@ -1401,6 +1436,7 @@ def main():
                 check_forward_stages(forward)
             except ValueError as error:
                 parser.error(f"--forward-rule cannot score this request: {error}")
+    explicit_block = bool(args.block or args.block_rows)
     args.block = resolve_block(args, scene, spec)
     args.block_rows = args.block_rows or spec["block_rows"]
     args.max_steps = args.max_steps or scene["max_steps"]
@@ -1467,6 +1503,17 @@ def main():
     cp = None
     if args.transport_core == "cuda":
         import cupy as cp
+
+    @cache
+    def device_name():
+        if cp is not None:
+            return cp.cuda.runtime.getDeviceProperties(0)["name"].decode()
+        models = [
+            line.split(":", 1)[1].strip()
+            for line in Path("/proc/cpuinfo").read_text().splitlines()
+            if line.startswith("model name")
+        ]
+        return f"cpu {models[0] if models else 'unknown'}; {os.cpu_count()} logical"
 
     def sync():
         if cp is not None:
@@ -1731,6 +1778,9 @@ def main():
                 last_grids[f"nodes_{label}"] = grid_nodes[label]
         return scores, wall, transport_s, work
 
+    if not explicit_block and _use_cleo_short_bands(args, scene, bounds, cone, device_name):
+        request = _short_band_request(request)
+
     from pyrite.perf._spectral_primary import (
         PYRITE_AUDIT_MAX,
         PYRITE_AUDIT_SEED_OFFSET,
@@ -1848,15 +1898,7 @@ def main():
         np.savez_compressed(npz, **scores)
     if last_grids:
         np.savez_compressed(args.output.with_suffix(".grid.npz"), **last_grids)
-    if cp is not None:
-        device = cp.cuda.runtime.getDeviceProperties(0)["name"].decode()
-    else:
-        models = [
-            line.split(":", 1)[1].strip()
-            for line in Path("/proc/cpuinfo").read_text().splitlines()
-            if line.startswith("model name")
-        ]
-        device = f"cpu {models[0] if models else 'unknown'}; {os.cpu_count()} logical"
+    used_short_bands = work.get("cone_band_tiles", {}).get("split", 0)
     record = dict(
         schema="pyrite.geant4-performance.sample.v1",
         engine="pyrite-cuda" if cp is not None else "pyrite-cpu",
@@ -1870,6 +1912,7 @@ def main():
             rtol=args.cone_rtol,
             chunk=args.chunk,
             adaptive_orders=ctx["orders"],
+            **({"band_scoring_model": CONE_BAND_SCORING_MODEL} if used_short_bands else {}),
         ),
         audit=dict(
             forbidden="pyrite.montecarlo.spectrum.{cxr,lines} computations",
@@ -1930,7 +1973,7 @@ def main():
             bremslib=brem[scene["material"]].key,
             elsepa=[t.key for e in entries for t in e.tables],
         ),
-        device=device,
+        device=device_name(),
         peak_rss_kib=resource.getrusage(resource.RUSAGE_SELF).ru_maxrss,
         vram_telemetry=None if vram is None else vram.finish(),
         environment={

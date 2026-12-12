@@ -206,6 +206,75 @@ def test_cleo_block_default_respects_workload_and_limits(
 
 
 @pytest.mark.parametrize(
+    ("overrides", "scene_overrides", "bounds_overrides", "cone_overrides", "device", "admitted"),
+    [
+        ({}, {}, {}, {}, "NVIDIA GeForce RTX 5080", True),
+        ({"cone_order": 4, "cone_energy_order": 8}, {}, {}, {}, "NVIDIA GeForce RTX 5080", True),
+        ({"cone_order": 4}, {}, {}, {}, "NVIDIA GeForce RTX 5080", False),
+        ({"tally": "absorbing"}, {}, {}, {}, "NVIDIA GeForce RTX 5080", False),
+        ({"cone_mode": "fixed"}, {}, {}, {}, "NVIDIA GeForce RTX 5080", False),
+        ({"device_staging": False}, {}, {}, {}, "NVIDIA GeForce RTX 5080", False),
+        ({"transport_precision": "fp64"}, {}, {}, {}, "NVIDIA GeForce RTX 5080", False),
+        ({"flush_mib": 0}, {}, {}, {}, "NVIDIA GeForce RTX 5080", False),
+        ({"block": 11_657}, {}, {}, {}, "NVIDIA GeForce RTX 5080", False),
+        ({"rows_per_round": 256}, {}, {}, {}, "NVIDIA GeForce RTX 5080", False),
+        ({"max_de_frac": 0.01}, {}, {}, {}, "NVIDIA GeForce RTX 5080", False),
+        ({}, {"thickness_um": 100}, {}, {}, "NVIDIA GeForce RTX 5080", False),
+        ({}, {}, {"hard_photon_cutoff_eV": 2000}, {}, "NVIDIA GeForce RTX 5080", False),
+        ({}, {}, {}, {"half_angle_deg": 5}, "NVIDIA GeForce RTX 5080", False),
+        ({}, {}, {}, {}, "NVIDIA GeForce RTX 5090", False),
+    ],
+)
+def test_short_bands_require_the_calibrated_live_cleo_request(
+    overrides, scene_overrides, bounds_overrides, cone_overrides, device, admitted
+):
+    spec = json.loads(HARNESS.with_name("scenes.json").read_text(encoding="utf-8"))
+    scene = next(s for s in spec["scenes"] if s["id"] == "si-3MeV-1mm") | scene_overrides
+    args = device_args(
+        cone_mode="point",
+        cone_order=8,
+        cone_energy_order=None,
+        tally="source",
+        device_segments=True,
+        device_staging=True,
+        transport_precision="mixed",
+        flush_mib=2048,
+        block=328_495,
+        rows_per_round=1024,
+        max_de_frac=0.05,
+        mixed_c1=None,
+        inelastic_cutoff_ev=None,
+    )
+    vars(args).update(overrides)
+    assert (
+        BENCH["_use_cleo_short_bands"](
+            args,
+            scene,
+            spec["bounds"] | bounds_overrides,
+            spec["cone"] | cone_overrides,
+            lambda: device,
+        )
+        is admitted
+    )
+
+
+def test_short_band_counts_follow_executed_tiles_separately_for_each_request():
+    from pyrite.montecarlo.spectrum._brem_primary_bands import _record_short_band_tile
+
+    def run(seed):
+        _record_short_band_tile(split=seed == 107)
+        _record_short_band_tile(split=False)
+        return {}, 0.0, 0.0, {}
+
+    request = BENCH["_short_band_request"](run)
+    *_, split = request(107)
+    *_, fallback = request(108)
+    assert split["cone_band_tiles"] == {"split": 1, "fallback": 1}
+    assert fallback == {"cone_band_tiles": {"split": 0, "fallback": 2}}
+    assert run(107)[-1] == {}
+
+
+@pytest.mark.parametrize(
     ("overrides", "expected"),
     [
         ({}, (True, 2048)),
