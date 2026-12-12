@@ -233,23 +233,29 @@ class HostReservationLedger:
             self._next_id += 1
             return token
 
+    def _claim_room(self, token: HostReservation, size: int, *, fresh: bool = False) -> int:
+        self._require_open()
+        if self._tokens.get(token.id) is not token:
+            raise ReservationInvariantError("cannot claim against a released reservation")
+        if self.is_scorer(token):
+            self._require_scorer_owner(token)
+        other = self._reserved - token.capacity_bytes
+        required = other + token._claimed + size
+
+        def room() -> int:
+            available = (
+                _sample_headroom(required)
+                if fresh and self._headroom is None
+                else self._available(required)
+            )
+            return max(0, min(token.capacity_bytes, available - other) - token._claimed)
+
+        return room() if fresh else self._room(room, size)
+
     def _claim(self, token: HostReservation, size: int, phase: str) -> HostAllocationClaim:
         size = _bytes(size)
         with self._locked():
-            self._require_open()
-            if self._tokens.get(token.id) is not token:
-                raise ReservationInvariantError("cannot claim against a released reservation")
-            if self.is_scorer(token):
-                self._require_scorer_owner(token)
-            other = self._reserved - token.capacity_bytes
-            required = other + token._claimed + size
-            available = self._room(
-                lambda: max(
-                    0,
-                    min(token.capacity_bytes, self._available(required) - other) - token._claimed,
-                ),
-                size,
-            )
+            available = self._claim_room(token, size)
             if size > available:
                 raise HostMemoryResourceError(phase, size, available)
             claim = HostAllocationClaim(token, size, phase)
@@ -379,6 +385,12 @@ class HostReservation:
     def claim(self, size: int, phase: str) -> HostAllocationClaim:
         """Claim before allocating; overlapping claims charge old + new storage."""
         return self._ledger._claim(self, size, phase)
+
+    def can_claim(self, size: int) -> bool:
+        """Sample live claim room without reserving it or changing accounting."""
+        size = _bytes(size)
+        with self._ledger._locked():
+            return size <= self._ledger._claim_room(self, size, fresh=True)
 
     @contextmanager
     def temporary(self, size: int, phase: str) -> Generator[None]:

@@ -7,15 +7,18 @@ and the primary pass of a cascade without resampling either.
 """
 
 from dataclasses import replace
+from hashlib import blake2b
 from math import prod
 
 import numpy as np
 
+from ..._math_mode import active_math_mode
 from .._lockstep import LOCKSTEP_BLOCK_SIZE
 from . import fixed_buffers
-from ._host_array_claims import copy_host_arrays
+from ._host_array_claims import active_transport_reservation, copy_host_arrays
+from ._host_reservations import _clear_error_frames
 from .events import TransportStepLimitError
-from .host_memory import admit_host_allocation, reserve_or_raise
+from .host_memory import HostMemoryResourceError, admit_host_allocation, reserve_or_raise
 
 
 def lockstep_rng(seed, start):
@@ -26,10 +29,14 @@ def lockstep_rng(seed, start):
     return np.random.default_rng(child)
 
 
+def _entry_views(entry, sl):
+    return entry.alive[sl], entry.clock[sl], entry.pos[sl], entry.dirs[sl], entry.E_keV[sl]
+
+
 def _block_entry(entry, sl):
     """Every attempt starts from the same unmodified incident state."""
     alive, clock, pos, dirs, energy = copy_host_arrays(
-        (entry.alive[sl], entry.clock[sl], entry.pos[sl], entry.dirs[sl], entry.E_keV[sl]),
+        _entry_views(entry, sl),
         "lockstep entry state",
     )
     return replace(entry, alive=alive, clock=clock, pos=pos, dirs=dirs, E_keV=energy)
@@ -71,24 +78,44 @@ def _detach(rows, vacuum, lo):
     return rows, vacuum
 
 
-def _run_block(t, lo, hi, allocate, dispatch):
+def _qualified_budget(t, p, c, sl, remembered):
+    token = active_transport_reservation()
+    if token is None or not fixed_buffers.FIXED_BUFFER_INITIAL_STEPS < remembered <= p.max_steps:
+        return 0
+    row_bytes = fixed_buffers.fixed_bytes(p, c, p.Ne * remembered)
+    entry_bytes = sum(a.nbytes for a in _entry_views(t.entry, sl))
+    return remembered if token.can_claim(row_bytes + entry_bytes) else 0
+
+
+def _run_block(t, lo, hi, allocate, dispatch, remembered):
     sl = slice(lo, hi)
     start = int(t.inputs._electron_start) + lo
     p = replace(t.inputs, Ne=hi - lo, _electron_start=start, transport_progress=None)
     c = replace(t.controls, E_cut=t.controls.E_cut[sl])
 
-    def attempt(inputs, _launch, offset, controls):
+    def attempt(inputs, _launch, offset, controls, *, speculative=False):
         # The parent owns this disjoint output slice. A failed attempt may
         # already have added loss to it, so reset before every replay.
         loss = t.stragg_dE[sl]
         loss.fill(0)
+        try:
+            entry = _block_entry(t.entry, sl)
+            rng = lockstep_rng(inputs.seed, offset)
+            buffers = allocate(inputs, controls, t.sec_on)
+        except HostMemoryResourceError as error:
+            if not speculative:
+                raise
+            # Entry/row admission may change after the probe. Drop any
+            # traceback-held claims before the original start allocates.
+            _clear_error_frames(error)
+            return None
         block = replace(
             t,
             inputs=inputs,
             controls=controls,
-            entry=_block_entry(t.entry, sl),
-            rng=lockstep_rng(inputs.seed, offset),
-            buffers=allocate(inputs, controls, t.sec_on),
+            entry=entry,
+            rng=rng,
+            buffers=buffers,
             transport_keys=t.transport_keys[sl],
             stragg_dE=loss,
             stragg_stream_keys=t.stragg_stream_keys[sl] if t.straggle_on else t.stragg_stream_keys,
@@ -97,14 +124,21 @@ def _run_block(t, lo, hi, allocate, dispatch):
         )
         outcome = dispatch(block)
         if outcome.n_step_limited:
+            if speculative:
+                return None
             raise TransportStepLimitError(outcome.n_step_limited, inputs.Ne, inputs.max_steps)
         rows, vacuum = _detach(
             {key: a[: outcome.nseg] for key, a in block.buffers.items()},
             outcome.vacuum,
             lo,
         )
-        return rows, replace(outcome, vacuum=vacuum)
+        return rows, replace(outcome, vacuum=vacuum), int(inputs.max_steps)
 
+    budget = _qualified_budget(t, p, c, sl, remembered)
+    if budget:
+        completed = attempt(replace(p, max_steps=budget), None, start, c, speculative=True)
+        if completed is not None:
+            return completed
     return fixed_buffers.replay_fixed_buffers(p, None, start, c, attempt)
 
 
@@ -182,19 +216,78 @@ class _OrderedColumns:
         return {key: a[: self.rows[key]] for key, a in self.arrays.items()}
 
 
+def _replay_key(t, request):
+    """Identify an exact seeded primary workload without retaining transport arrays."""
+    p = t.inputs
+    if (
+        not isinstance(p.seed, (int, np.integer))
+        or p.groove is not None
+        or p._secondary is not None
+        or p.gdf_source is not None
+        or p.mixed_elastic is not None
+        or t.transport_lut is not None
+        or p._radiative_moment_policy is not None
+        or p.max_steps <= fixed_buffers.FIXED_BUFFER_INITIAL_STEPS
+        or (p.stopping_tables is not None and request.stopping_identity is None)
+        or (t.controls.elastic_tables is not None and request.elastic_identity is None)
+    ):
+        return None
+    entry = t.entry
+    digest = blake2b(digest_size=16)
+    for a in (entry.pos, entry.dirs, entry.E_keV, t.controls.E_cut):
+        if not a.flags.c_contiguous:
+            return None
+        digest.update(memoryview(a).cast("B"))
+    return (
+        fixed_buffers._fixed_buffer_case(p, t.controls),
+        int(p.seed),
+        int(p.Ne),
+        int(p._electron_start),
+        int(p.max_steps),
+        active_math_mode(),
+        request.stopping_identity if p.stopping_tables is not None else None,
+        request.elastic_identity if t.controls.elastic_tables is not None else None,
+        _radiative_replay_key(t),
+        _shell_replay_key(t),
+        p.radiative_moments,
+        None if p._energy_range_keV is None else tuple(p._energy_range_keV),
+        digest.digest(),
+    )
+
+
+def _radiative_replay_key(t):
+    if not t.controls.radiative_mode:
+        return None
+    return tuple(
+        sorted((name, table.key, table.digest) for name, table in t.inputs.bremslib_tables.items())
+    )
+
+
+def _shell_replay_key(t):
+    if t.shell_tables is None:
+        return None
+    from ..._catalog_layout import selected_catalog, user_layer
+
+    return t.shell_tables.materials, selected_catalog(), user_layer()
+
+
 def run_lockstep_blocks(t, allocate, dispatch):
     """Return one prepared pass and one outcome in canonical block order."""
-    from ._lockstep_pool import in_pool_worker, map_lockstep_blocks
+    from ._lockstep_pool import in_pool_worker, lockstep_request, map_lockstep_blocks
 
     p = t.inputs
     width = LOCKSTEP_BLOCK_SIZE
     steps = min(p.max_steps, fixed_buffers.FIXED_BUFFER_INITIAL_STEPS)
     # A task token also holds its private copy of the block's entry state.
-    e = t.entry
-    entry = sum(a[:width].nbytes for a in (e.alive, e.clock, e.pos, e.dirs, e.E_keV))
+    entry = sum(a.nbytes for a in _entry_views(t.entry, slice(width)))
     required = fixed_buffers.fixed_bytes(p, t.controls, width * steps) + entry
     columns, legs = _OrderedColumns(p.Ne), _OrderedColumns(p.Ne)
     totals = dict.fromkeys(("nseg", "n_back", "n_trans", "n_side", "n_cutoff"), 0)
+    request = lockstep_request()
+    workload = _replay_key(t, request) if request is not None and request.workers > 1 else None
+    prior_key, prior_budget = (request.prior_replay if request is not None else None) or (None, 0)
+    remembered = prior_budget if workload is not None and prior_key == workload else 0
+    common_budget = None
 
     def scratch(inputs, controls, sec_on):
         """Pool tasks own their fixed rows; a coordinator block writes in place."""
@@ -204,11 +297,15 @@ def run_lockstep_blocks(t, allocate, dispatch):
         return columns.window(schema, grooved=inputs.groove is not None)
 
     def run_block(lo, hi):
-        return _run_block(t, lo, hi, scratch, dispatch)
+        return _run_block(t, lo, hi, scratch, dispatch, remembered)
 
     with map_lockstep_blocks(run_block, p.Ne, required) as results:
         for _lo, hi, value in results:
-            rows, outcome = value
+            rows, outcome, budget = value
+            if common_budget is None:
+                common_budget = budget
+            elif common_budget != budget:
+                common_budget = 0  # Mixed rungs do not qualify one population-wide start.
             for key, part in rows.items():
                 columns.append(key, part, hi)
             for index, part in enumerate(outcome.vacuum):
@@ -221,6 +318,8 @@ def run_lockstep_blocks(t, allocate, dispatch):
             del value, rows, part
     joined = legs.result()
     vacuum = tuple(joined[index] for index in range(len(joined)))
+    if request is not None and request.active > 1 and workload is not None:
+        request.completed_replay = workload, common_budget or 0
     return replace(t, buffers=columns.result()), replace(
         outcome, **totals, stragg_dE=t.stragg_dE, vacuum=vacuum
     )

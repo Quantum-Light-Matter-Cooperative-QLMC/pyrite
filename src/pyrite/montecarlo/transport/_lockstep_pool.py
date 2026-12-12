@@ -13,6 +13,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar, copy_context
 from dataclasses import dataclass
+from threading import local
 
 from ..._device_access import cpu_transport_worker_scope
 from .._lockstep import LOCKSTEP_BLOCK_SIZE
@@ -28,6 +29,10 @@ class _Request:
     active: int = 1
     peak_reserved: int = 0
     peak_claimed: int = 0
+    prior_replay: tuple[tuple, int] | None = None
+    completed_replay: tuple[tuple, int] | None = None
+    stopping_identity: tuple[tuple[str, str], ...] | None = None
+    elastic_identity: tuple[tuple[tuple[str, str], ...], ...] | None = None
 
     def record(self, total: int) -> dict[str, int | str]:
         return {
@@ -43,6 +48,7 @@ class _Request:
 
 _REQUEST: ContextVar[_Request | None] = ContextVar("lockstep_pool", default=None)
 _POOLED: ContextVar[bool] = ContextVar("lockstep_pooled", default=False)
+_COMPLETED_REPLAY = local()
 
 
 def in_pool_worker() -> bool:
@@ -50,13 +56,22 @@ def in_pool_worker() -> bool:
     return _POOLED.get()
 
 
+def lockstep_request() -> _Request | None:
+    """The coordinator's request for the current call."""
+    return _REQUEST.get()
+
+
 @contextmanager
 def lockstep_workers(workers: int, worker_bytes: int) -> Generator[_Request]:
     """Scope one call, including a one-block case and any step-budget retries."""
-    request = _Request(workers, worker_bytes)
+    request = _Request(workers, worker_bytes, prior_replay=getattr(_COMPLETED_REPLAY, "last", None))
     token = _REQUEST.set(request)
     try:
         yield request
+        # Keep one completed case per caller thread. Worker attempts and failed
+        # calls never publish evidence for the next request.
+        if request.completed_replay is not None:
+            _COMPLETED_REPLAY.last = request.completed_replay
     finally:
         _REQUEST.reset(token)
 

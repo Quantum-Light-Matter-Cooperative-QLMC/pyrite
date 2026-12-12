@@ -139,6 +139,25 @@ def test_fixed_budget_and_scorer_allowance():
     assert snapshot.peak_reserved_bytes == 90
 
 
+def test_claim_probe_accounts_for_existing_claims_and_peer_reservations():
+    available = 1000
+    ledger = HostReservationLedger(1000, 0, headroom=lambda: available)
+    first = ledger.reserve(400, "worker")
+    second = ledger.reserve(400, "peer")
+    entry = first.claim(65, "entry state")
+    before = ledger.snapshot()
+    assert first.can_claim(335)
+    assert not first.can_claim(336)
+    available = 750
+    assert first.can_claim(285)
+    assert not first.can_claim(286)
+    assert ledger.snapshot() == before
+    entry.release()
+    first.release()
+    second.release()
+    ledger.close()
+
+
 def test_concurrent_claims_cannot_overcommit_one_token():
     ledger = HostReservationLedger(100, 10, headroom=lambda: 100)
     token = ledger.reserve(90, "task")

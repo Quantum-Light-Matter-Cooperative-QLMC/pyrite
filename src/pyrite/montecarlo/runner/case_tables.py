@@ -7,6 +7,7 @@ from types import MappingProxyType
 
 from ..._mixed_elastic_policy import MixedElasticParameters
 from ..._physics_contract import BUILTIN_DESCRIPTORS
+from ..transport._lockstep_pool import lockstep_request
 from ..transport._thread_table_pins import (
     freeze_thread_table,
     lookup_thread_table,
@@ -137,7 +138,11 @@ def _case_stopping_tables(case):
 
 
 def _load_case_stopping_tables(case):
-    return [table._transport_arrays() for table in _case_stopping_table_records(case)]
+    records = _case_stopping_table_records(case)
+    request = lockstep_request()
+    if request is not None:
+        request.stopping_identity = tuple((table.key, table.digest) for table in records)
+    return [table._transport_arrays() for table in records]
 
 
 def _case_layer_compositions(case):
@@ -193,7 +198,14 @@ def _load_case_elastic_kwargs(case):
             case["mixed_c1"], case["mixed_c2"], case.get("mixed_max_step_um")
         )
     prepare = _ELASTIC_PREPARERS[_elastic_descriptor(case).id]
-    return {**prepare(_case_elastic_entries(case)), **extra}
+    entries = _case_elastic_entries(case)
+    request = lockstep_request()
+    if request is not None and entries is not None:
+        request.elastic_identity = tuple(
+            tuple((table.key, table.digest) for entry in layer for table in entry.tables)
+            for layer in entries
+        )
+    return {**prepare(entries), **extra}
 
 
 def _case_elastic_table_records(case):
