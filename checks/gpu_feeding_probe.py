@@ -509,7 +509,9 @@ def _contrast(cases, args, cp, record):
             remaining_blocks.append(len(remaining))
             return remaining
 
-        def traced_blocks(simulate, histories, block, consume, replay, on_block, should_stop):
+        def traced_blocks(
+            simulate, histories, block, consume, replay, on_block, should_stop, *, lockstep=False
+        ):
             def timed(phase, func):
                 def call(*args):
                     cp.cuda.Device().synchronize()
@@ -529,6 +531,7 @@ def _contrast(cases, args, cp, record):
                 timed("transport_replay", replay) if replay is not None else None,
                 on_block,
                 should_stop,
+                lockstep=lockstep,
             )
 
         error = None
