@@ -584,9 +584,10 @@ def resolve_block(args, scene, spec):
     ):
         import cupy as cp
 
-        # The one-pass workloads were measured on a free 16 GiB RTX 5080.
-        free, _ = cp.cuda.runtime.memGetInfo()
-        if free >= 15 * 1024**3:
+        # The 16 GiB RTX 5080 exposed 15.92 GiB total and 14.60 GiB free
+        # to a fresh CUDA context on the benchmark node (#2004).
+        free, total = cp.cuda.runtime.memGetInfo()
+        if total >= 15 * 1024**3 and free >= 14 * 1024**3:
             return tuned
     return scene_block(scene, args.block_rows or spec["block_rows"], spec["max_block_histories"])
 

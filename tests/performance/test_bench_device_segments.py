@@ -175,7 +175,7 @@ def device_args(**overrides):
 @pytest.mark.parametrize(
     ("overrides", "free_gib", "expected"),
     [
-        ({}, 15.5, 42951),
+        ({}, 14.6, 42951),
         ({"block": 5000}, 15.5, 5000),
         ({"block_rows": 32_000_000}, 15.5, 3846),
         ({"flush_mib": 0}, 15.5, 7692),
