@@ -244,7 +244,9 @@ open `pyrite._device_constants.case_constants_scope` for the case. The scope
 keeps BremsLib staged tables, the case's resolved BremsLib table set, the
 node-window tail kernel spectra and the scorers' table cache (coupling
 tables, prepared line data; keyed by plan digest). Only the opening thread
-uses it, and it is released when the case loop exits, normally or not. The
+uses it, and it is released when the case loop exits, normally or not.
+Experimental scoring lanes (#2013) each keep a private scope for the case,
+adopted per block (`adopt_case_constants`). The
 values are identical to freshly built ones, so spectra are unchanged bit for
 bit. A Dask score task scores one shard and gains nothing from the scope.
 

@@ -1,0 +1,173 @@
+"""The #2013 host-fed box kernel, compiled on CPU and compared to the array path.
+
+Validation: segment-escape-average, finite-transverse-crystal
+"""
+
+import ctypes
+import shutil
+import subprocess
+from types import SimpleNamespace
+
+import numpy as np
+import pytest
+
+from pyrite._backend import BACKEND
+from pyrite._device_constants import case_constants_scope
+from pyrite.montecarlo.spectrum import _prism_exit_cuda as prism
+from pyrite.montecarlo.spectrum import segment_escape as escape
+from pyrite.montecarlo.spectrum.cxr._formation import expand_escape_pieces
+
+_DIRECTIONS = ((1, 0, 0), (1, 0, -0.02), (1, 1, 1), (-0.5, 0.31, -0.9), (1e-13, 1, -0.51))
+
+
+def _box():
+    rng = np.random.default_rng(2013)
+    mid = rng.uniform([-2.1, -2.1, -0.1], [2.1, 2.1, 4.1], size=(131, 3))
+    velocity = rng.normal(size=mid.shape)
+    length = rng.uniform(0.0, 3.0, size=mid.shape[0])
+    # Coincident cuts at a corner, parallel face distances, a zero-length
+    # segment, exit through a face at the start, and a grazing ray on x-max.
+    mid[:5] = [[0, 0, 2], [0, 0.5, 2], [1, 0, 2], [0, 0, 0.5], [2, 0, 2]]
+    velocity[:5] = [[1, 0, -1], [0, 0, 1], [1, 1, 0], [0, 0, 1], [0, 0, 1]]
+    velocity /= np.linalg.norm(velocity, axis=1, keepdims=True)
+    length[:5] = [1, 1, 0, 1, 1]
+    return dict(
+        r_mid=mid,
+        v_hat=velocity,
+        L_ang=length,
+        crystal_width_ang=4.0,
+        crystal_height_ang=4.0,
+        thickness_ang=4.0,
+    )
+
+
+@pytest.fixture(scope="module")
+def host_kernel(tmp_path_factory):
+    compiler = shutil.which("c++") or shutil.which("g++") or shutil.which("clang++")
+    if compiler is None:
+        pytest.skip("no C++ compiler")
+    build = tmp_path_factory.mktemp("prism")
+    source = build / "prism.cpp"
+    library = build / "prism.so"
+    source.write_text(
+        """
+        #include <cmath>
+        using std::isnan;
+        #define __global__
+        #define __longlong_as_double(x) INFINITY
+        struct Dim { long long x; };
+        const Dim blockIdx = {0}, blockDim = {128};
+        extern "C" { Dim threadIdx; }
+        """
+        + prism._BOX_SOURCE
+    )
+    subprocess.run(
+        [
+            compiler,
+            "-std=c++17",
+            "-O2",
+            "-ffp-contract=off",
+            "-fPIC",
+            "-shared",
+            str(source),
+            "-o",
+            str(library),
+        ],
+        check=True,
+        capture_output=True,
+    )
+    module = ctypes.CDLL(str(library))
+    thread = ctypes.c_longlong.in_dll(module, "threadIdx")
+    call = module.pyrite_box_pieces
+    ptr = np.ctypeslib.ndpointer(dtype=np.float64, flags="C_CONTIGUOUS")
+    call.argtypes = [ptr] * 3 + [ctypes.c_longlong, ctypes.c_int] + [ctypes.c_double] * 9 + [ptr]
+    call.restype = None
+
+    def launch(grid, block, args):
+        for i in range(grid[0] * block[0]):
+            thread.value = i
+            call(*args)
+
+    return launch
+
+
+class _HostCUDA:
+    __name__ = "cupy"
+    cuda = SimpleNamespace(runtime=SimpleNamespace(is_hip=False))
+
+    def __getattr__(self, key):
+        return getattr(np, key)
+
+
+def _compare(xp, direction, index):
+    segments = _box()
+    n = np.asarray(direction) / np.linalg.norm(direction)
+    reference = escape.segment_escape_paths(segments, index, n, xp=xp)
+    with case_constants_scope():
+        actual = escape.segment_escape_paths(segments, index, n, xp=xp)
+    for value, expected in zip(actual, reference, strict=True):
+        assert value.dtype == expected.dtype
+        assert value.shape == expected.shape
+        assert value.tobytes() == expected.tobytes()
+
+
+@pytest.mark.parametrize("real", [np.float32, np.float64])
+def test_host_fused_box_piece_parity(monkeypatch, host_kernel, real):
+    monkeypatch.setattr(escape, "REAL", real)
+    monkeypatch.setattr(prism, "scorer_host_claims_active", lambda: True)
+    launches = []
+
+    def kernel(xp):
+        launches.append(xp)
+        return host_kernel
+
+    monkeypatch.setattr(prism, "_box_kernel", kernel)
+    xp = _HostCUDA()
+    for direction in _DIRECTIONS:
+        _compare(xp, direction, np.arange(130, -1, -1))
+    _compare(xp, (1, 0, 1), np.array([], dtype=int))
+    assert launches == [xp] * len(_DIRECTIONS)
+
+
+def test_identity_box_expansion_retains_fraction_and_clock(monkeypatch, host_kernel):
+    xp = _HostCUDA()
+    monkeypatch.setattr(prism, "scorer_host_claims_active", lambda: True)
+    monkeypatch.setattr(prism, "_box_kernel", lambda _: host_kernel)
+    # The first row crosses a face switch within the discarded sliver.
+    segments = dict(
+        r_mid=np.array([[0.5 - 2e-13, 0.0, 2.0], [1.0, 0.0, 2.0]]),
+        v_hat=np.array([[1.0, 0.0, 0.0], [1.0, 0.0, 0.0]]),
+        L_ang=np.array([1.0, 0.1]),
+        E_keV=np.array([30.0, 29.0]),
+        t_ang=np.array([8.0, 11.0]),
+        crystal_width_ang=4.0,
+        crystal_height_ang=4.0,
+        thickness_ang=4.0,
+    )
+    original = {k: v.copy() for k, v in segments.items() if isinstance(v, np.ndarray)}
+    n = np.array([1.0, 0.0, 1.0]) / np.sqrt(2.0)
+    reference, *_ = expand_escape_pieces(segments, n, keep_f64=True, xp=xp)
+    assert reference["L_ang"].size == 2 and reference["r_mid_f64"][0, 0] != original["r_mid"][0, 0]
+    monkeypatch.setattr(xp, "bincount", lambda *a, **kw: pytest.fail("identity gather"))
+    with case_constants_scope():
+        pieces, *_ = expand_escape_pieces(segments, n, keep_f64=True, xp=xp)
+    for key, array in reference.items():
+        if isinstance(array, np.ndarray):
+            np.testing.assert_array_equal(pieces[key], array)
+    for key, src in original.items():
+        np.testing.assert_array_equal(segments[key], src)
+
+
+@pytest.mark.hardware
+@pytest.mark.skipif(BACKEND.name != "cuda", reason="requires CUDA scoring")
+def test_cuda_host_fed_box_piece_and_gradient_parity(monkeypatch):
+    xp = BACKEND.xp
+    monkeypatch.setattr(prism, "scorer_host_claims_active", lambda: True)
+    for direction in _DIRECTIONS:
+        _compare(xp, direction, xp.arange(130, -1, -1))
+        segments = _box()
+        n = np.asarray(direction) / np.linalg.norm(direction)
+        reference = escape.segment_escape_gradient(segments, n, xp=xp)
+        with case_constants_scope():
+            gradient = escape.segment_escape_gradient(segments, n, xp=xp)
+        assert gradient.tobytes() == reference.tobytes()

@@ -786,6 +786,21 @@ python = "3.13.*"
 [tool.pixi.feature.py314.dependencies]
 python = "3.14.*"
 
+# Opt-in scoring-lane trial (#2013). The default spreader needs only CuPy,
+# so leave the optional cuFINUFFT build in the regular CUDA environments.
+[tool.pixi.feature.py314t]
+platforms = ["linux-64-cuda"]
+
+[tool.pixi.feature.py314t.dependencies]
+python-freethreading = "3.14.*"
+cuda-version = "13.*"
+cupy = ">=14.1.1,<15"
+tbb = ">=2021.6"
+
+[tool.pixi.feature.py314t.activation.env]
+# Only the pure Python parser is needed. There is no cp314t wheel.
+INSTALL_ENDF_PARSERPY_CPP = "no"
+
 # Nonblocking Python 3.15 probe (#1421), not a supported version. It stands
 # apart from the default feature, whose python ceiling and conda gemmi do not
 # cover 3.15: conda-forge supplies the compiled stack and pixi builds gemmi
@@ -1005,12 +1020,16 @@ intel-cmplr-lib-rt = "*"
 # llvmlite SVML builds, scipy, h5py, ...). tests/dev/test_pixi_lock.py fails
 # when a new pkgs/main package needs an entry.
 [tool.pixi.workspace.conda-pypi-map]
+# Some cp314t builds lack PyPI metadata. Keep Pixi from overlaying wheels
+# on the compiled stack (including a SciPy version incompatible with CuPy).
+"https://conda.anaconda.org/conda-forge" = { mapping = { numpy = "numpy", numba = "numba", llvmlite = "llvmlite", scipy = "scipy", pandas = "pandas", psutil = "psutil" } }
 "https://repo.anaconda.com/pkgs/main" = { mapping = { numpy = "numpy", numpy-base = false, numba = "numba", llvmlite = "llvmlite", python = false, scipy = "scipy", h5py = "h5py", pandas = "pandas", polars = "polars", polars-runtime-32 = "polars-runtime-32", psutil = "psutil", mpi4py = "mpi4py", python-dateutil = "python-dateutil", python-tzdata = "tzdata", six = "six", packaging = "packaging" } }
 
 [tool.pixi.environments]
 # Contributor default: every dependency group plus the pure-Python extras.
 default = { features = ["cpu", "py313", "test", "lint", "docs", "notebooks", "oracle", "browser", "dask", "optimization"], solve-group = "py313" }
 py314 = { features = ["cpu", "py314", "test", "lint", "docs", "notebooks", "oracle", "browser", "dask", "optimization"], solve-group = "py314" }
+py314t = { features = ["py314t", "gpu-stack"] }
 docs = { features = ["cpu", "py313", "docs"], solve-group = "py313" }
 # Focused developer environments: full default/py314 remain the CI reference.
 # Quality retains runtime app/oracle imports for type checking and docs.

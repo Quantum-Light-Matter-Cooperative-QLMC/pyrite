@@ -58,6 +58,65 @@ def test_covered_bremslib_never_loads_unused_eedl(monkeypatch, table):
     assert audit.events() == []
 
 
+def test_covered_compound_needs_one_paired_range_read(monkeypatch, table):
+    """Two elements share the same coverage probe, including fallback accounting."""
+    from types import SimpleNamespace
+
+    from pyrite.montecarlo.spectrum import brem_bremslib, brem_fallbacks
+
+    reads = []
+    original = brem_bremslib._to_cpu
+
+    def download(value):
+        host = original(value)
+        reads.append(host.shape)
+        return host
+
+    if xp is np:
+        # Exercise the device branch in CPU CI as well.
+        device = SimpleNamespace(stack=np.stack, count_nonzero=np.count_nonzero)
+        monkeypatch.setattr(brem_bremslib, "array_namespace", lambda _: device)
+    monkeypatch.setattr(brem_bremslib, "_to_cpu", download)
+    monkeypatch.setattr(brem_fallbacks, "_to_cpu", download)
+    with collect_physics_fallbacks() as audit:
+        brem.mc_brem_spectrum(
+            segments([20.0, 40.0]),
+            np.array([100.0, 200.0]),
+            composition=[("C", 0.1), ("Si", 0.05)],
+            cross_section_model="bremslib",
+            bremslib_tables={
+                "C": table,
+                "Si": prepare_bremslib_table(synthetic_bremslib_arrays(), atomic_number=14),
+            },
+        )
+    assert reads == [(2,)]
+    rows = list(audit.snapshot().values())
+    assert len(rows) == 4
+    assert all(row["segments_total"] == 2 and row["segments_affected"] == 0 for row in rows)
+
+
+def test_preflight_span_tracks_only_retained_rows(monkeypatch, table):
+    """The coverage probe runs before pruning. Preflight counts the scored subset."""
+    from pyrite.montecarlo.spectrum import _escape_pruning
+
+    def retain_first(owner, fraction, start, end, *_args, **_kwargs):
+        return owner[:1], fraction[:1], start[:1], end[:1]
+
+    monkeypatch.setattr(_escape_pruning, "prune_brem_pieces", retain_first)
+    event = dict(
+        model_requested="auto",
+        model_used="bremslib",
+        scope="entire continuum source",
+        reason="test preflight",
+        elements=["C"],
+    )
+    with collect_physics_fallbacks(allow=True, preflight=[event]) as audit:
+        score([20.0, 40.0], table)
+    (row,) = audit.events()
+    assert row["segments_total"] == row["segments_affected"] == 1
+    assert row["energy_span_keV"] == [20.0, 20.0]
+
+
 def test_strict_refuses_below_floor_even_with_ignored_warnings(table):
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")

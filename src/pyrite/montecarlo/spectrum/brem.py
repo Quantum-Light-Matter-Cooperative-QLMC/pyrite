@@ -14,15 +14,17 @@ from ..._backend import BACKEND, CUPY_BACKENDS, REAL, _to_cpu, xp
 from ..._physics_fallback import PhysicsFallbackWarning
 from ..._util.arrays import readonly_array
 from ...materials.atomic import Z_TABLE
-from ...materials.attenuation import (
-    _finite_mu_or_raise,
-    _mu_total_inv_ang,
-    _normalize_composition,
-)
+from ...materials.attenuation import _mu_total_inv_ang, _normalize_composition
 from ...materials.crystal import ALPHA_FS
 from ..eedl_ionization import eedl_path
 from ..transport import TRANSPORT_ELEMENTS
-from ._brem_block_setup import EscapeRows, cached_brem_setup, prepare_brem_rows, staged_escape_rows
+from ._brem_block_setup import (
+    EscapeRows,
+    cached_brem_setup,
+    prepare_brem_rows,
+    stage_brem_grid,
+    staged_escape_rows,
+)
 from ._brem_fp64_fused import try_fp64_spectrum
 from ._brem_primary_bands import _PackedBandWeights, _prepare_primary_bands
 from ._escape_pruning import brem_call_plan
@@ -846,19 +848,18 @@ def _prepare_brem_escape(segments, rows, n_hat, layers, groove, *, grid, stage, 
         staged, covers = stage_bremslib_elements(comp, tables, seg_energy, strict=bool(plasma_eV))
         empty = xp.empty((0, 0), dtype=REAL)
         pieces = (slice(None), 1.0, empty, empty)
-        return EscapeRows(pieces, staged, covers, int(rows.size)), empty.reshape(-1), []
-    label = "mc_brem_spectrum E_grid_eV"
-    mu = _finite_mu_or_raise(_mu_total_inv_ang(comp, grid), grid, label)
-    layer_mu = [
-        _finite_mu_or_raise(_mu_total_inv_ang(c, grid), grid, label) for _, _, c in (layers or ())
-    ]
+        escape = EscapeRows(pieces, staged, covers, int(rows.size))
+        return escape, xp.asarray(grid, dtype=REAL), empty.reshape(-1), []
+    axis, mu, layer_mu = stage_brem_grid(
+        grid, comp, layers, lookup=_mu_total_inv_ang, xp=xp, real=REAL
+    )
     escape = staged_escape_rows(
         segments, rows, n_hat, layers, groove, xp=xp, model=model,
         geometry=segment_escape_paths,
         stage=(stage_bremslib_elements, comp, tables, seg_energy, plasma_eV),
         attenuation=(mu, layer_mu), electron_band_weights=weights,
     )  # fmt: skip
-    return escape, mu, layer_mu
+    return escape, axis, mu, layer_mu
 
 
 def mc_brem_spectrum(
@@ -1008,13 +1009,12 @@ def mc_brem_spectrum(
             raise ValueError("groove escape is v1 single-slab only (no layers)")
         _validate_groove_escape_direction(n_hat, groove)
 
-    E_grid = xp.asarray(E_grid_eV, dtype=REAL)
     # Validation: substep-radiation-invariance
     seg_elec_id, brem_idx, seg_L, seg_E = cached_brem_setup(
         "rows", prepare_brem_rows, segments, Ne, xp=xp, real=REAL
     )
-    escape, mu, layer_mu = _prepare_brem_escape(
-        segments, brem_idx, n_hat, layers, groove, grid=E_grid, model=cross_section_model,
+    escape, E_grid, mu, layer_mu = _prepare_brem_escape(
+        segments, brem_idx, n_hat, layers, groove, grid=E_grid_eV, model=cross_section_model,
         stage=(comp, supplied_bremslib, seg_E, plasma_eV), weights=electron_band_weights,
     )  # fmt: skip
     owner, fraction, path_start, path_end = escape.pieces
@@ -1033,7 +1033,7 @@ def mc_brem_spectrum(
         seg_cos_theta = v_hat[:, 0] * nx + v_hat[:, 1] * ny + v_hat[:, 2] * nz
 
     eedl_contexts = (
-        _prepare_mc_eedl_contexts(comp, seg_E, E_grid, supplied_bremslib)
+        _prepare_mc_eedl_contexts(comp, seg_E, E_grid, supplied_bremslib, covers=bremslib_covers)
         if cross_section_model in {"eedl", "bremslib"}
         else {}
     )

@@ -27,6 +27,8 @@ _EntryKind = Literal["public", "transport", "scoring"]
 _LEASE_CONTEXT: ContextVar[object | None] = ContextVar("thread_pipeline_lease", default=None)
 _lock = Lock()
 _entries: dict[int, int] = {}
+# Threads currently scoring for the lease owner, each on its own stream (#2013).
+_lanes: set[int] = set()
 _owner: int | None = None
 _lease: object | None = None
 _poisoned = False
@@ -37,6 +39,7 @@ def _after_fork() -> None:
     global _lock, _owner, _lease
     _lock = Lock()
     _entries.clear()
+    _lanes.clear()
     _owner = _lease = None
     _LEASE_CONTEXT.set(None)
     _CPU_TRANSPORT.set(False)
@@ -57,8 +60,39 @@ def require_device_access(operation: str) -> None:
     with _lock:
         if _poisoned:
             raise DeviceOwnershipError("unresolved thread pipeline drain; restart process")
-        if _owner is not None and (get_ident() != _owner or _LEASE_CONTEXT.get() is not _lease):
+        if _owner is not None and not _leased_device_thread(get_ident()):
             raise DeviceOwnershipError(f"exclusive GPU coordinator owns {operation}")
+
+
+def _leased_device_thread(thread: int) -> bool:
+    """The lease owner or one of its registered scoring lanes; call under the lock."""
+    return _LEASE_CONTEXT.get() is _lease and (thread == _owner or thread in _lanes)
+
+
+@contextmanager
+def scoring_lane_scope() -> Generator[None]:
+    """Let this thread score on the device for the active exclusive lease.
+
+    Only work submitted by the coordinator carries the lease context, so an
+    unrelated thread cannot register. The coordinator itself, a CPU transport
+    worker and a nested lane are refused. Lease release refuses live lanes.
+    """
+    if _CPU_TRANSPORT.get():
+        raise DeviceOwnershipError("CPU transport worker cannot become a scoring lane")
+    thread = get_ident()
+    with _lock:
+        if _poisoned:
+            raise DeviceOwnershipError("unresolved thread pipeline drain; restart process")
+        if _lease is None or _LEASE_CONTEXT.get() is not _lease:
+            raise DeviceOwnershipError("a scoring lane requires the active exclusive lease")
+        if thread == _owner or thread in _lanes:
+            raise DeviceOwnershipError("scoring lanes cannot nest or run on the coordinator")
+        _lanes.add(thread)
+    try:
+        yield
+    finally:
+        with _lock:
+            _lanes.discard(thread)
 
 
 @contextmanager
@@ -130,6 +164,8 @@ def _release_exclusive(owner: int, depth: int) -> None:
             raise DeviceOwnershipError("unresolved thread pipeline drain; restart process")
         if _entries != ({owner: depth} if depth else {}):
             raise DeviceOwnershipError("exclusive runner lease exited with live runner entries")
+        if _lanes:
+            raise DeviceOwnershipError("exclusive runner lease exited with live scoring lanes")
         _owner = _lease = None
 
 
@@ -146,7 +182,7 @@ def _check_entry(kind: _EntryKind, thread: int) -> None:
         raise DeviceOwnershipError("runner entry conflicts with exclusive thread pipeline")
     if kind == "transport" and worker and thread != _owner:
         return
-    if kind == "scoring" and not worker and thread == _owner:
+    if kind == "scoring" and not worker and (thread == _owner or thread in _lanes):
         return
     raise DeviceOwnershipError("runner entry conflicts with exclusive thread pipeline")
 

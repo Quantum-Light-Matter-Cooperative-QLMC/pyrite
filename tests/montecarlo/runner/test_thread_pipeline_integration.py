@@ -34,7 +34,7 @@ def integrated(monkeypatch):
     ledger = HostReservationLedger(4096, 512, headroom=lambda: 1 << 30)
     rows = []
     events = []
-    monkeypatch.setattr(_thread_run, "validate_thread_runtime", lambda workers: "tbb")
+    monkeypatch.setattr(_thread_run, "validate_thread_runtime", lambda workers, lanes=1, **_: "tbb")
     monkeypatch.setattr(pipeline, "_validate_device", lambda backend: object())
     monkeypatch.setattr(scheduling, "_device_budget_fallback", lambda cases, engine: None)
     monkeypatch.setattr(scheduling, "_ensure_pool_limit", lambda: None)

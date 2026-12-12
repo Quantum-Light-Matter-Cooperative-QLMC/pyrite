@@ -22,19 +22,25 @@ _ACTIVE: ContextVar[ScorerHostClaims | None] = ContextVar("scorer_host_claims", 
 
 
 class ScorerHostClaims:
-    """One scoring phase's explicit upload commitments; coordinator only."""
+    """One scoring phase's explicit upload commitments, owned by its scoring thread.
+
+    That is the coordinator, or a scoring lane holding its own scorer token.
+    """
 
     def __init__(self, reservation: HostReservation) -> None:
-        if reservation.id != 0:
+        if not reservation.is_scorer:
             raise ReservationInvariantError("scorer staging requires the scorer reservation")
         self._token = reservation
         self._owner = get_ident()
         self._claims: list[HostAllocationClaim] = []
+        self._uploads: list[object] = []
         self._finished = False
 
     def _check_owner(self) -> None:
         if get_ident() != self._owner:
-            raise ReservationInvariantError("scorer staging belongs to its coordinator")
+            raise ReservationInvariantError(
+                "scorer staging belongs to its coordinator or lane thread"
+            )
 
     def charge(self, size: int, phase: str) -> None:
         self._check_owner()
@@ -73,6 +79,7 @@ class ScorerHostClaims:
         if self._finished:
             return
         synchronize_and_drop()
+        self._uploads.clear()
         for claim in self._claims:
             claim.release()
         self._claims.clear()
@@ -89,6 +96,21 @@ def charge_scorer_host_staging(size: int, phase: str) -> None:
     active = _ACTIVE.get()
     if active is not None:
         active.charge(size, phase)
+
+
+def allocate_scorer_upload[T](size: int, allocate: Callable[[int], T]) -> T:
+    """Reserve and retain a DMA source through the existing scoring fence.
+
+    Attach before submitting any asynchronous copy. On a failed fence the
+    scorer (including these references) stays live until drain or quarantine.
+    """
+    active = _ACTIVE.get()
+    if active is None:
+        raise ReservationInvariantError("asynchronous upload requires active scorer claims")
+    active.charge(size, "packed segment row staging")
+    buffer = allocate(size)
+    active._uploads.append(buffer)
+    return buffer
 
 
 def admit_hard_photon_host_rows(energies, track_keys) -> None:

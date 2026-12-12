@@ -277,6 +277,9 @@ def mosaic_orientations(request, seg_elec_id_host, *, copy_parents=None):
     from ...geometry import _mosaic_quadrature
 
     if request.mosaic_sampling == "history" and request.mosaic_fwhm_rad:
+        from ...._backend import _to_cpu
+
+        seg_elec_id_host = _to_cpu(seg_elec_id_host)
         ids = (
             orientation_primary_ids(seg_elec_id_host, request.truncation_audit)
             if copy_parents is None

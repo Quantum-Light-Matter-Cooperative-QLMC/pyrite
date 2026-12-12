@@ -270,7 +270,7 @@ def _conduction_inputs() -> dict[str, ConductionBand]:
 
 @_scope_cached
 def _catalog_stopping_arrays(key: str, *, projectile: str) -> dict[str, np.ndarray]:
-    return resolve_catalog_table(key, projectile=projectile).arrays()
+    return resolve_catalog_table(key, projectile=projectile)._transport_arrays()
 
 
 def adopted_stopping_cs(key: str, energy_eV: float, *, projectile: str = "electron") -> float:
@@ -355,7 +355,7 @@ def catalog_shell_rate_closure(
 def __getattr__(name: str):
     """Preserve access to the database module without importing it at startup."""
     if name == "xraydb":
-        import xraydb
+        from ...materials._xraydb import xraydb_module
 
-        return xraydb
+        return xraydb_module()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

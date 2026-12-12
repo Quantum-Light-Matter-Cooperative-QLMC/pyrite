@@ -30,6 +30,12 @@ def _normalize(name: str) -> str:
     return re.sub(r"[-_.]+", "-", name).lower()
 
 
+def _conda_build(url: str) -> tuple[str, str, str]:
+    filename = url.rsplit("/", 1)[-1].removesuffix(".conda").removesuffix(".tar.bz2")
+    name, version, build = filename.rsplit("-", 2)
+    return name, version, build
+
+
 def _conda_python_dists(lock: dict) -> dict[str, str]:
     """conda URL -> normalized PyPI name, for packages that are Python dists."""
     dists = {}
@@ -37,8 +43,7 @@ def _conda_python_dists(lock: dict) -> dict[str, str]:
         url = package.get("conda")
         if url is None:
             continue
-        filename = url.rsplit("/", 1)[-1].removesuffix(".conda").removesuffix(".tar.bz2")
-        name, _version, build = filename.rsplit("-", 2)
+        name, _version, build = _conda_build(url)
         if _PY_BUILD.search(build):
             dists[url] = _normalize(_CONDA_TO_PYPI.get(name, name))
     return dists
@@ -69,6 +74,23 @@ _RUNTIME_PEERS = {
     "runtime-amd": "amd",
     "runtime-intel": "intel",
 }
+
+
+@pytest.mark.skipif(not LOCK.exists(), reason="no pixi.lock in this checkout")
+def test_free_threaded_probe_is_an_isolated_cuda_solve():
+    environments = yaml.safe_load(LOCK.read_text(encoding="utf-8"))["environments"]
+    rows = environments["py314t"]["packages"]
+    assert set(rows) == {"linux-64-cuda"}
+    builds = (_conda_build(e["conda"]) for e in rows["linux-64-cuda"] if "conda" in e)
+    packages = {name: (version, build) for name, version, build in builds}
+    assert packages["python-freethreading"][0].startswith("3.14.")
+    assert packages["python_abi"][1].endswith("_cp314t")
+    assert packages["cupy"][0].startswith("14.")
+    assert packages["cuda-version"][0].startswith("13.")
+    assert {"numba", "numpy", "psutil", "tbb"} <= packages.keys()
+    for name in ("default", "py314", "nvidia", "runtime-nvidia"):
+        for entries in environments[name]["packages"].values():
+            assert all("python-freethreading" not in e.get("conda", "") for e in entries)
 
 
 @pytest.mark.parametrize(("runtime", "peer"), _RUNTIME_PEERS.items())

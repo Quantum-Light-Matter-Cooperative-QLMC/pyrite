@@ -45,7 +45,7 @@ def _reciprocal_vectors(st):
 def _segment_columns(st):
     from ._kernels import _escape_length, _line_keep_window, _segment_escape_distance
 
-    lo, hi = _line_keep_window(st.E_grid, st.request.truncation_audit)
+    lo, hi = _line_keep_window(st.E_grid_host, st.request.truncation_audit)
     if st.escape_ends is not None:
         escape = 0.5 * (st.escape_ends[0] + st.escape_ends[1])
     elif st.finite_footprint:

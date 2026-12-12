@@ -14,6 +14,7 @@ from typing import Any
 import numpy as np
 
 from ...._backend import REAL, BackendResourceError, _to_cpu, xp
+from ...._device_constants import case_array, case_constant
 from ....materials.attenuation import _normalize_composition
 from ....materials.crystal import (
     CRYSTALS,
@@ -41,6 +42,7 @@ from ._kernels import (
 from ._line_tables import line_table_bytes
 from ._mosaic_sampled import mosaic_orientations
 from ._node_window import DEFAULT_NODE_SUPPORT_CUTOFF, NodeTail, uniform_step
+from ._packed_rows import single_row_flights
 from ._temporal import segment_arrival_times
 
 # Generation marker for the line route's photon-escape model, hashed into the
@@ -173,6 +175,7 @@ class _SpectrumSetup:
     n_hat: Any
     n_hat_d: Any
     E_grid: Any
+    E_grid_host: Any
     spec: Any
     spec_pxr: Any
     spec_cbs: Any
@@ -316,6 +319,34 @@ def line_table_points(crystal, composition, E_grid_eV, use_henke=True):
     return int(_line_tabulation_grid(CRYSTALS[crystal], composition, grid, use_henke).size)
 
 
+def _material_tables(crystal, abs_comp, E_tab, use_henke):
+    """Read-only interpolation inputs shared by blocks on the same mesh."""
+    E_tab_g = xp.asarray(E_tab, dtype=REAL)
+    # Each elemental coefficient is stored as log(mu_i) [log(1/Ang)] and
+    # interpolated linearly against log(E) before summing. This reproduces the
+    # pinned xraydb non-f1 Chantler rule; interpolating the compound total in
+    # either linear or log space does not. Explicit absorber elements contribute
+    # their native nodes to E_tab even when absent from the crystal basis.
+    # Applied only to single-slab/finite-footprint routes. Layered and grooved
+    # escape retain exact per-point mu. No per-segment host/device transfer is
+    # restored. Independently rederived with no physics divergence; human
+    # sign-off remains required.
+    # Validation: line-absorption-tabulation
+    log_mu_tab_g = xp.asarray(_elemental_log_mu_table(abs_comp, E_tab), dtype=REAL)
+
+    # Decrement delta = 1 - Re n of the crystal's bulk refractive index
+    # n(E) = sqrt(1 + chi_0(E)), tabulated on the SAME edge-resolved grid as
+    # chi/U/mu (delta has its own edge structure, from the f1 cusp). Formed in
+    # float64 before the cast: Re n itself rounds delta ~1e-6 to ~6% in float32.
+    # The in-medium dispersion is unconditional, so this table is always built.
+    # Validation: line-kinematics-precision
+    delta_tab_g = xp.asarray(
+        1.0 - np.asarray(refractive_index(crystal, E_tab, use_henke).real, dtype=np.float64),
+        dtype=REAL,
+    )
+    return E_tab_g, log_mu_tab_g, delta_tab_g
+
+
 def _flight_groups(segments):
     """Physical-flight group ids of the rows: ``(grouped, gid_all)``.
 
@@ -327,6 +358,8 @@ def _flight_groups(segments):
     the host (~0.5 s per call at 2e7 rows); only grouped rows then pay for the
     device-resident ids. Validation: substep-radiation-invariance
     """
+    if single_row_flights(segments):
+        return False, None
     track = segments.get("track_id")
     owner = segments["elec_id"] if track is None else track
     if getattr(xp, "__name__", "") != "numpy":
@@ -903,7 +936,7 @@ def _prepare_spectrum(request):
                 f"these energies, or run the spectrum on the NumPy backend "
                 f"(PYRITE_MC_BACKEND=cpu) or with PYRITE_FP64=1."
             )
-    E_grid = xp.asarray(E_grid_host)
+    E_grid = case_array(xp, E_grid_host, REAL)
     # FP64 accumulators on every backend: line flushes and blocks add into
     # them, so an FP32 sum would depend on the caller's segment split (#1313).
     spec = xp.zeros(E_grid.size, dtype=xp.float64)
@@ -979,8 +1012,15 @@ def _prepare_spectrum(request):
     # and absorber elements' native Henke energies, which densely sample the
     # edges -- a plain mesh mis-resolves the edge jumps (tens of % at e.g. the
     # C K-edge). Window matches the keep mask below.
-    E_tab = _line_tabulation_grid(info, abs_comp, E_grid_eV, use_henke)
-    E_tab_g = xp.asarray(E_tab, dtype=REAL)
+    # The tabulation mesh depends only on the original span, material and
+    # refraction switch. Keep the working precision and backend in the key.
+    tab_key = (crystal, tuple(abs_comp), use_henke, float(E_grid_eV[0]), float(E_grid_eV[-1]), REAL)
+    E_tab = case_constant(
+        "cxr-mesh",
+        (info,),
+        tab_key,
+        lambda: _line_tabulation_grid(info, abs_comp, E_grid_eV, use_henke),
+    )
     # chi/U re+im per reflection, log(mu) per absorber, Re n.
     _table_rows = 4 * len(request.hkl_list) + len(abs_comp) + 1
     SETUP_STATS["line_tab_points"] = max(SETUP_STATS.get("line_tab_points", 0), int(E_tab.size))
@@ -989,30 +1029,14 @@ def _prepare_spectrum(request):
         _table_rows * E_tab.size * np.dtype(REAL).itemsize / 2**20,
     )
     _admit_line_tables(len(request.hkl_list), E_tab.size)
-    # Each elemental coefficient is stored as log(mu_i) [log(1/Ang)] and
-    # interpolated linearly against log(E) before summing. This reproduces the
-    # pinned xraydb non-f1 Chantler rule; interpolating the compound total in
-    # either linear or log space does not. Explicit absorber elements contribute
-    # their native nodes to E_tab even when absent from the crystal basis.
-    # Applied only to single-slab/finite-footprint routes. Layered and grooved
-    # escape retain exact per-point mu. No per-segment host/device transfer is
-    # restored. Independently rederived with no physics divergence; human
-    # sign-off remains required.
-    # Validation: line-absorption-tabulation
-    log_mu_tab_g = xp.asarray(_elemental_log_mu_table(abs_comp, E_tab), dtype=REAL)
-
-    # Decrement delta = 1 - Re n of the crystal's bulk refractive index
-    # n(E) = sqrt(1 + chi_0(E)), tabulated on the SAME edge-resolved grid as
-    # chi/U/mu (delta has its own edge structure, from the f1 cusp). Formed in
-    # float64 before the cast: Re n itself rounds delta ~1e-6 to ~6% in float32.
-    # The in-medium dispersion is unconditional, so this table is always built.
-    # Validation: line-kinematics-precision
-    delta_tab_g = xp.asarray(
-        1.0 - np.asarray(refractive_index(crystal, E_tab, use_henke).real, dtype=np.float64),
-        dtype=REAL,
+    E_tab_g, log_mu_tab_g, delta_tab_g = case_constant(
+        "cxr-material",
+        (xp, E_tab),
+        tab_key,
+        lambda: _material_tables(crystal, abs_comp, E_tab, use_henke),
     )
 
-    n_hat_d = xp.asarray(n_hat, dtype=REAL)  # detector dir is g-independent: hoist
+    n_hat_d = case_array(xp, n_hat, REAL)
 
     # Segment-only kinematics shared by every reflection/orientation and by both
     # the batched and compatibility paths. These used to be recomputed inside
@@ -1085,7 +1109,7 @@ def _prepare_spectrum(request):
     # Or, under ``mosaic_sampling="history"``, one crystallite per history:
     # K = mosaic_nodes draws, weight 1/K each. Validation: mosaic-mc-sampled
     mosaic_quad, mosaic_sampled = mosaic_orientations(
-        request, _to_cpu(seg_elec_id), copy_parents=segments.get("_mosaic_copy_parents")
+        request, seg_elec_id, copy_parents=segments.get("_mosaic_copy_parents")
     )
 
     # Finite transverse dimensions make the escape distance a nearest-face
@@ -1144,6 +1168,7 @@ def _prepare_spectrum(request):
         n_hat=n_hat,
         n_hat_d=n_hat_d,
         E_grid=E_grid,
+        E_grid_host=E_grid_host,
         spec=spec,
         spec_pxr=spec_pxr,
         spec_cbs=spec_cbs,

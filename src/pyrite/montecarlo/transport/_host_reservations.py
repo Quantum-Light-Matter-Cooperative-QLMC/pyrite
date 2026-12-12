@@ -64,6 +64,10 @@ class HostReservationLedger:
     assumes a single run lease and a complete allocation inventory, both
     required at integration. No wait for another task occurs under the lock.
 
+    ``scorers`` > 1 admits one equal scorer token per scoring lane (#2013).
+    Each token is claimable only by the thread the coordinator assigns it to
+    (initially the coordinator); task tokens stay coordinator-owned.
+
     Array-claim finalizers can run during garbage collection triggered by an
     allocation made under the lock, on the thread that holds it. Such a
     release is queued and applied before that thread leaves the lock, so a
@@ -76,6 +80,7 @@ class HostReservationLedger:
         scorer_bytes: int,
         *,
         headroom: Callable[[], int] | None = None,
+        scorers: int = 1,
     ) -> None:
         self._headroom = host_headroom_bytes if headroom is None else headroom
         self._lock = Lock()
@@ -84,7 +89,6 @@ class HostReservationLedger:
         self._coordinator = get_ident()
         self._budget = min(_bytes(budget_bytes), _bytes(self._headroom()))
         self._tokens: dict[int, HostReservation] = {}
-        self._next_id = 1
         self._reserved = 0
         self._claimed = 0
         self._peak_reserved = 0
@@ -94,9 +98,19 @@ class HostReservationLedger:
         self._claims_by_phase: Counter[str] = Counter()
         self._closed = False
         scorer_bytes = _bytes(scorer_bytes)
-        if scorer_bytes > self._budget:
-            raise HostMemoryResourceError("scorer reservation", scorer_bytes, self._budget)
-        self._scorer = self._new_token(scorer_bytes, "scorer", 0)
+        if isinstance(scorers, bool) or index(scorers) < 1:
+            raise ValueError("a ledger needs at least one scorer reservation")
+        scorers = index(scorers)
+        if scorers * scorer_bytes > self._budget:
+            raise HostMemoryResourceError(
+                "scorer reservation", scorers * scorer_bytes, self._budget
+            )
+        self._scorers = tuple(
+            self._new_token(scorer_bytes, "scorer", token_id) for token_id in range(scorers)
+        )
+        self._scorer_owners = dict.fromkeys(range(scorers), self._coordinator)
+        self._scorer = self._scorers[0]
+        self._next_id = scorers
 
     @contextmanager
     def _locked(self) -> Generator[None]:
@@ -119,6 +133,29 @@ class HostReservationLedger:
     @property
     def scorer(self) -> HostReservation:
         return self._scorer
+
+    @property
+    def scorers(self) -> tuple[HostReservation, ...]:
+        return self._scorers
+
+    def is_scorer(self, token: HostReservation) -> bool:
+        return token._ledger is self and token.id < len(self._scorers)
+
+    def assign_scorer(self, token: HostReservation, thread: int) -> None:
+        """Hand an unclaimed scorer token to the thread that will stage under it."""
+        self._require_coordinator()
+        with self._locked():
+            if not self.is_scorer(token) or self._scorers[token.id] is not token:
+                raise ReservationInvariantError("only scorer reservations have a lane owner")
+            if token._claims:
+                raise ReservationInvariantError("cannot reassign a scorer with live claims")
+            self._scorer_owners[token.id] = thread
+
+    def _require_scorer_owner(self, token: HostReservation) -> None:
+        if get_ident() != self._scorer_owners[token.id]:
+            raise ReservationInvariantError(
+                "scorer staging belongs to the coordinator or its assigned lane"
+            )
 
     def _require_coordinator(self) -> None:
         if get_ident() != self._coordinator:
@@ -154,8 +191,8 @@ class HostReservationLedger:
             self._require_open()
             if self._tokens.get(token.id) is not token:
                 raise ReservationInvariantError("cannot claim against a released reservation")
-            if token is self._scorer:
-                self._require_coordinator()
+            if self.is_scorer(token):
+                self._require_scorer_owner(token)
             other = self._reserved - token.capacity_bytes
             available = max(
                 0,
@@ -187,8 +224,8 @@ class HostReservationLedger:
         token = claim._token
         if claim not in token._claims:
             return
-        if token is self._scorer:
-            self._require_coordinator()
+        if self.is_scorer(token):
+            self._require_scorer_owner(token)
         token._claims.remove(claim)
         token._claimed -= claim.size_bytes
         self._claimed -= claim.size_bytes
@@ -197,7 +234,7 @@ class HostReservationLedger:
     def _release(self, token: HostReservation) -> None:
         self._require_coordinator()
         with self._locked():
-            if token is self._scorer:
+            if self.is_scorer(token):
                 raise ReservationInvariantError("scorer reservation lasts until ledger close")
             if self._tokens.get(token.id) is not token:
                 return
@@ -220,9 +257,10 @@ class HostReservationLedger:
         with self._locked():
             if self._closed:
                 return
-            if len(self._tokens) != 1:
+            if len(self._tokens) != len(self._scorers):
                 raise ReservationInvariantError("cannot close ledger with live task reservations")
-            self._release_locked(self._scorer)
+            for scorer in self._scorers:
+                self._release_locked(scorer)
             self._closed = True
 
     def snapshot(self) -> ReservationSnapshot:
@@ -233,7 +271,7 @@ class HostReservationLedger:
                 claimed_bytes=self._claimed,
                 peak_reserved_bytes=self._peak_reserved,
                 peak_claimed_bytes=self._peak_claimed,
-                active_tasks=len(self._tokens) - int(not self._closed),
+                active_tasks=len(self._tokens) - (0 if self._closed else len(self._scorers)),
                 closed=self._closed,
                 peak_claimed_bytes_by_phase=dict(self._peak_by_phase),
                 claims_by_phase=dict(self._claims_by_phase),
@@ -264,6 +302,10 @@ class HostReservation:
     @property
     def label(self) -> str:
         return self._label
+
+    @property
+    def is_scorer(self) -> bool:
+        return self._ledger.is_scorer(self)
 
     @property
     def claimed_bytes(self) -> int:

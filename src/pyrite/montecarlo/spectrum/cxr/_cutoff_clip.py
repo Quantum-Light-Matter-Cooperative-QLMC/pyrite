@@ -8,6 +8,7 @@ population is selected in the same gather (#1958).
 import numpy as np
 
 from ...._backend import REAL, _to_cpu, xp
+from ...._device_constants import case_array
 from ...transport import (
     _BS_PREFACTOR,
     _LN2,
@@ -18,6 +19,7 @@ from ...transport import (
     beta_from_keV,
 )
 from ._kernels import _SEG_ARRAYS, _RowStager
+from ._packed_rows import keep_all
 from ._position_twins import shorten_position_twin, stage_row, with_position_twins
 
 
@@ -86,8 +88,8 @@ def _sbethe_stopping_magnitude_xp(E_eval, layer_index, stopping_tables):
         layer_stopping = xp.exp(
             xp.interp(
                 xp.log(E_eval),
-                xp.asarray(log_energy, dtype=REAL),
-                xp.asarray(log_stopping, dtype=REAL),
+                case_array(xp, log_energy, REAL),
+                case_array(xp, log_stopping, REAL),
             )
         )
         stopping = xp.where(layer_index == index, layer_stopping, stopping)
@@ -111,6 +113,48 @@ def _scored_population(segments, electron_limit):
     if isinstance(Ne, bool) or int(Ne) <= 0:
         raise ValueError("electron_limit/segments['Ne'] must be a positive integer")
     return Ne, _background_population_limit(electron_limit)
+
+
+def _select_cutoff_rows(segments, E_cut_keV, population_limit):
+    """Select once. Packed host bounds often prove the entire block survives."""
+    if keep_all(segments, REAL(E_cut_keV), population_limit):
+        return dict(segments)
+    seg_E = xp.asarray(segments["E_keV"], dtype=REAL)
+    keep = seg_E >= REAL(E_cut_keV)
+    if population_limit is not None:
+        keep &= xp.asarray(segments["elec_id"]) < int(population_limit)
+    # Gather with an explicit index, NOT with the boolean mask. CuPy has to know
+    # the survivor COUNT to size a boolean-mask result, and reads it back to the
+    # host to find out -- a blocking device->host sync for EVERY key, i.e. one
+    # stalled queue per segment array per call. Resolving the mask to an index
+    # once pays that readback a single time and then gathers with a known output
+    # size. Same survivors in the same order, so the selection is bit-for-bit
+    # what the mask produced. Measured on remote-host (RTX 5080, hopg Ne=450, 3 cases
+    # after warmup): this line alone was 6.89 ms/case -- the single largest cost
+    # in the spectrum phase -- and the phase went 23.9 -> 17.8 ms/case, with
+    # blocking device->host syncs 46 -> 19 per case and kernel launches 471 ->
+    # 366. Keep it an index; reverting to `out[key][keep]` restores the stall.
+    keep_idx = xp.nonzero(keep)[0]
+    # Transport normally supplies host rows. Select those BEFORE uploading:
+    # staging the entire row and then gathering allocates both full and selected
+    # device arrays (over 1 GB per vector field in the 20k-primary #278 run).
+    # Reuse one host index for every host field; device-resident rows keep the
+    # existing device gather. Stage after selection to retain the same REAL
+    # conversion and non-flushing FP64-to-FP32 cast.
+    host_idx = None
+    out = dict(with_position_twins(segments))
+    out.pop("_packed_row_facts", None)
+    with _RowStager() as stage:
+        for key in _SEG_ARRAYS:
+            if key in out:
+                row = out[key]
+                if isinstance(row, np.ndarray):
+                    if host_idx is None:
+                        host_idx = _to_cpu(keep_idx)
+                    out[key] = stage_row(key, row[host_idx], stage)
+                else:
+                    out[key] = stage_row(key, row, stage)[keep_idx]
+    return out
 
 
 def _clip_segments_to_cutoff(
@@ -143,41 +187,7 @@ def _clip_segments_to_cutoff(
     if E_cut_keV is None:
         return segments
 
-    seg_E = xp.asarray(segments["E_keV"], dtype=REAL)
-    keep = seg_E >= REAL(E_cut_keV)
-    if population_limit is not None:
-        keep &= xp.asarray(segments["elec_id"]) < int(population_limit)
-    # Gather with an explicit index, NOT with the boolean mask. CuPy has to know
-    # the survivor COUNT to size a boolean-mask result, and reads it back to the
-    # host to find out -- a blocking device->host sync for EVERY key, i.e. one
-    # stalled queue per segment array per call. Resolving the mask to an index
-    # once pays that readback a single time and then gathers with a known output
-    # size. Same survivors in the same order, so the selection is bit-for-bit
-    # what the mask produced. Measured on remote-host (RTX 5080, hopg Ne=450, 3 cases
-    # after warmup): this line alone was 6.89 ms/case -- the single largest cost
-    # in the spectrum phase -- and the phase went 23.9 -> 17.8 ms/case, with
-    # blocking device->host syncs 46 -> 19 per case and kernel launches 471 ->
-    # 366. Keep it an index; reverting to `out[key][keep]` restores the stall.
-    keep_idx = xp.nonzero(keep)[0]
-    # Transport normally supplies host rows. Select those BEFORE uploading:
-    # staging the entire row and then gathering allocates both full and selected
-    # device arrays (over 1 GB per vector field in the 20k-primary #278 run).
-    # Reuse one host index for every host field; device-resident rows keep the
-    # existing device gather. Stage after selection to retain the same REAL
-    # conversion and non-flushing FP64-to-FP32 cast.
-    host_idx = None
-    out = dict(with_position_twins(segments))
-    with _RowStager() as stage:
-        for key in _SEG_ARRAYS:
-            if key in out:
-                row = out[key]
-                if isinstance(row, np.ndarray):
-                    if host_idx is None:
-                        host_idx = _to_cpu(keep_idx)
-                    out[key] = stage_row(key, row[host_idx], stage)
-                else:
-                    out[key] = stage_row(key, row, stage)[keep_idx]
-
+    out = _select_cutoff_rows(segments, E_cut_keV, population_limit)
     E = xp.asarray(out["E_keV"], dtype=REAL)
     old_L = xp.asarray(out["L_ang"], dtype=REAL)
     layer_index = xp.asarray(out["layer"])

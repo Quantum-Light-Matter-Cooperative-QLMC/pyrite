@@ -94,7 +94,7 @@ def _cxr_tabulation_grid(crystal_info, composition, lo, hi):
 
     Validation: line-absorption-tabulation
     """
-    from ....materials.atomic import load_henke
+    from ....materials.atomic import chantler_native_energies
     from ....materials.photon_cross_sections import photoelectric_edges
 
     elements = {element for element, _ in crystal_info["basis"]}
@@ -102,11 +102,9 @@ def _cxr_tabulation_grid(crystal_info, composition, lo, hi):
     edges = sorted(edge for element in elements for edge, _jump in photoelectric_edges(element))
     grids = [_line_mesh(lo, hi, edges)]
     for element in sorted(elements):
-        try:
-            native_energy = load_henke(element)[0]
+        native_energy = chantler_native_energies(element)
+        if native_energy is not None:
             grids.append(native_energy[(native_energy >= lo) & (native_energy <= hi)])
-        except Exception:
-            pass
     for element, _density in composition:
         grids.append(_epdl_mesh_nodes(element, lo, hi))
     return np.unique(np.concatenate(grids))

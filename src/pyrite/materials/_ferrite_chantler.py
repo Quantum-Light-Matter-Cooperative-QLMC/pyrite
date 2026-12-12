@@ -9,6 +9,7 @@ import numpy as np
 
 from .._native_cpu import load_native_cpu
 from .._util.env import env_value
+from ._xraydb import xraydb_locked, xraydb_module
 
 _ELEMENTS = ("Cu", "Mo", "S")
 _MAX_QUERIES = 16_384
@@ -23,8 +24,8 @@ def _supported_runtime() -> bool:
     if sys.platform != "linux" or platform.machine() != "x86_64":
         return False
     import scipy
-    import xraydb
 
+    xraydb = xraydb_module()
     return (
         platform.libc_ver() == ("glibc", "2.43")
         and np.__version__ == "2.5.5"
@@ -46,21 +47,18 @@ def _kernel() -> Kernel | None:
 
 
 def _decoded_table(element: str) -> Table:
-    import xraydb
-
-    database = xraydb.get_xraydb()
-    (row,) = database.get_cache("Chantler", column="element", value=element)
-    nodes = np.array(database.unpack(row.energy), dtype=np.float64, copy=True)
-    f1 = np.array(database.unpack(row.f1), dtype=np.float64, copy=True)
-    f2 = np.array(database.unpack(row.f2), dtype=np.float64, copy=True)
+    with xraydb_locked() as xraydb:
+        database = xraydb.get_xraydb()
+        (row,) = database.get_cache("Chantler", column="element", value=element)
+        nodes = np.array(database.unpack(row.energy), dtype=np.float64, copy=True)
+        f1 = np.array(database.unpack(row.f1), dtype=np.float64, copy=True)
+        f2 = np.array(database.unpack(row.f2), dtype=np.float64, copy=True)
     for array in (nodes, f1, f2):
         array.flags.writeable = False
     return nodes, f1, f2
 
 
 def _calibrates(element: str, table: Table, kernel: Kernel) -> bool:
-    import xraydb
-
     nodes, f1, f2 = table
     if (
         nodes.ndim != 1
@@ -76,11 +74,9 @@ def _calibrates(element: str, table: Table, kernel: Kernel) -> bool:
     # Test both short and vector-sized inputs, including off-knot queries to
     # expose FITPACK contraction and the log/interp/exp rounding.
     knots = nodes[1:-1]
-    edges = [
-        edge.energy
-        for edge in xraydb.xray_edges(element).values()
-        if nodes[0] < edge.energy < min(nodes[-1], 1e6)
-    ]
+    with xraydb_locked() as xraydb:
+        known = xraydb.xray_edges(element).values()
+    edges = [edge.energy for edge in known if nodes[0] < edge.energy < min(nodes[-1], 1e6)]
     probes = np.unique(
         np.r_[
             knots,
@@ -91,8 +87,9 @@ def _calibrates(element: str, table: Table, kernel: Kernel) -> bool:
     )
     probes = probes[(probes > nodes[0]) & (probes < min(nodes[-1], 1e6))]
     for query in (probes[:: max(1, probes.size // 9)], probes):
-        want1 = np.asarray(xraydb.f1_chantler(element, query.copy()))
-        want2 = np.asarray(xraydb.f2_chantler(element, query.copy()))
+        with xraydb_locked() as xraydb:
+            want1 = np.asarray(xraydb.f1_chantler(element, query.copy()))
+            want2 = np.asarray(xraydb.f2_chantler(element, query.copy()))
         got1, got2 = kernel(np.ascontiguousarray(query), *table)
         if want1.tobytes() != got1.tobytes() or want2.tobytes() != got2.tobytes():
             return False

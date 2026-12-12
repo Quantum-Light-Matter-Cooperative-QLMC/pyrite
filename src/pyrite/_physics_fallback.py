@@ -119,12 +119,14 @@ def record_segment_fallback(requested, used, element, total, affected, span, sco
 
 
 def preflight_segment_fallbacks(element, total, span):
-    """Measure whole-source substitutions against the rows actually scored."""
+    """Measure whole-source substitutions. Resolve a lazy span only for a matching event."""
     audit = _AUDIT.get()
     if audit is None:
         return
     for event in audit.preflight:
         if event["scope"] == "entire continuum source" and element in event["elements"]:
+            if callable(span):
+                span = span()
             audit.record(
                 event["model_requested"],
                 event["model_used"],

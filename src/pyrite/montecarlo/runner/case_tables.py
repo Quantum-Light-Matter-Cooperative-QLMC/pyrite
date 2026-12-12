@@ -137,7 +137,7 @@ def _case_stopping_tables(case):
 
 
 def _load_case_stopping_tables(case):
-    return [table.arrays() for table in _case_stopping_table_records(case)]
+    return [table._transport_arrays() for table in _case_stopping_table_records(case)]
 
 
 def _case_layer_compositions(case):

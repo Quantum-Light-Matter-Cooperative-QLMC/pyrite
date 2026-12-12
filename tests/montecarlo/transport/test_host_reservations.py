@@ -1,7 +1,7 @@
 """Deterministic shared-interpreter admission tests (no GPU or native kernels)."""
 
 from concurrent.futures import ThreadPoolExecutor
-from threading import Barrier, Thread
+from threading import Barrier, Thread, get_ident
 
 import pytest
 
@@ -226,3 +226,52 @@ def test_claim_release_reentered_under_ledger_lock_is_deferred():
     token.release()
     ledger.close()
     assert ledger.snapshot().claimed_bytes == 0
+
+
+def test_each_scorer_token_is_claimable_only_by_its_assigned_lane():
+    ledger = HostReservationLedger(100, 20, headroom=lambda: 100, scorers=2)
+    first, second = ledger.scorers
+    assert first is ledger.scorer and first.is_scorer and second.is_scorer
+    assert ledger.snapshot().reserved_bytes == 40 and ledger.snapshot().active_tasks == 0
+    task = ledger.reserve(60, "task")
+    assert task.id == 2 and not task.is_scorer
+    with pytest.raises(HostMemoryResourceError):
+        ledger.reserve(1, "over budget")
+
+    def lane():
+        claim = second.claim(5, "lane staging")
+        with pytest.raises(ReservationInvariantError, match="assigned lane"):
+            first.claim(1, "coordinator staging")
+        claim.release()
+        return get_ident()
+
+    with ThreadPoolExecutor(max_workers=1) as pool:
+        thread = pool.submit(get_ident).result(timeout=5)
+        ledger.assign_scorer(second, thread)
+        assert pool.submit(lane).result(timeout=5) == thread
+    with pytest.raises(ReservationInvariantError, match="assigned lane"):
+        second.claim(1, "coordinator staging on a lane token")
+    with pytest.raises(ReservationInvariantError, match="lane owner"):
+        ledger.assign_scorer(task, thread)
+    with pytest.raises(ReservationInvariantError, match="until ledger close"):
+        second.release()
+    task.release()
+    ledger.close()
+    snapshot = ledger.snapshot()
+    assert snapshot.closed and snapshot.reserved_bytes == 0 and snapshot.active_tasks == 0
+
+
+def test_scorer_tokens_must_fit_the_budget_together():
+    with pytest.raises(HostMemoryResourceError):
+        HostReservationLedger(100, 60, headroom=lambda: 100, scorers=2)
+    with pytest.raises(ValueError, match="at least one scorer"):
+        HostReservationLedger(100, 10, headroom=lambda: 100, scorers=0)
+
+
+def test_scorer_with_live_claims_cannot_be_reassigned():
+    ledger = HostReservationLedger(100, 20, headroom=lambda: 100, scorers=2)
+    claim = ledger.scorers[1].claim(5, "staging")
+    with pytest.raises(ReservationInvariantError, match="live claims"):
+        ledger.assign_scorer(ledger.scorers[1], get_ident() + 1)
+    claim.release()
+    ledger.close()

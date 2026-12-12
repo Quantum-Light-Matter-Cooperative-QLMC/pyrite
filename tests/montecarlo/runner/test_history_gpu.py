@@ -1,12 +1,16 @@
 """One CPU range feed per admitted GPU case (#1962)."""
 
+import sys
 from threading import Event, get_ident
+from types import SimpleNamespace
 from weakref import ref
 
 import numpy as np
 import pytest
 
+from pyrite._device_constants import CaseConstants
 from pyrite.execution.history_gpu import HistoryGPUExecutor
+from pyrite.materials import _ferrite_chantler, atomic
 from pyrite.montecarlo.runner import _history_gpu as gpu
 from pyrite.montecarlo.runner import _thread_run, host_parallel
 from pyrite.montecarlo.transport._host_reservations import HostReservationLedger
@@ -32,13 +36,15 @@ def device(monkeypatch):
     ledgers = []
 
     def ledger(**kw):
-        value = HostReservationLedger(8 << 30, kw["scorer_bytes"], headroom=lambda: 8 << 30)
+        value = HostReservationLedger(
+            8 << 30, kw["scorer_bytes"], headroom=lambda: 8 << 30, scorers=kw.get("scorers", 1)
+        )
         ledgers.append(value)
         return value
 
     monkeypatch.setattr(gpu, "_pipeline_host_ledger", ledger)
     monkeypatch.setattr(gpu, "_prepare_device", lambda case: lambda: None)
-    monkeypatch.setattr(_thread_run, "validate_thread_runtime", lambda workers: "tbb")
+    monkeypatch.setattr(_thread_run, "validate_thread_runtime", lambda workers, lanes=1, **_: "tbb")
     yield
     for value in ledgers:
         state = value.snapshot()
@@ -74,6 +80,89 @@ def test_real_threaded_spectra_match_fixed_reductions(case, device, monkeypatch,
         assert output["_shard_scoring"] == expected["_shard_scoring"]
     (joined,) = HistoryGPUExecutor().execute([case], progress=False)
     _assert_within_reordering(joined, expected)
+
+
+class _HostStream:
+    """A CPU stand-in for a lane's CuPy stream: a context and a fence."""
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *exc):
+        return False
+
+    def synchronize(self):
+        pass
+
+
+_HOST_CUDA = SimpleNamespace(
+    Device=lambda: SimpleNamespace(id=0, use=lambda: None),
+    Stream=lambda non_blocking: _HostStream(),
+)
+
+
+def _cold_materials_memos():
+    """Make the next scorer reach xraydb again, as in a fresh process."""
+    for memo in (
+        atomic.load_henke,
+        atomic._chantler_bounds,
+        atomic._scalar_f0,
+        _ferrite_chantler._qualified_table,
+    ):
+        memo.cache_clear()
+    with atomic._HENKE_MEMO_LOCK:
+        atomic._HENKE_MEMO.clear()
+
+
+def test_two_cold_lanes_match_the_fixed_reduction(case, device, monkeypatch):
+    """Two lanes start cold on real CPU scoring and keep per-lane case constants.
+
+    King job 22650: a cold two-lane run raced xraydb's shared session, and the
+    line grid silently lost its Chantler nodes. Lanes run the real opener and
+    lane threads; the host stream stands in for CuPy. Under the GIL this race
+    is rare here; ``tests/materials/test_xraydb_gate.py`` detects it reliably.
+    """
+    from pyrite.montecarlo import realization
+    from pyrite.montecarlo.runner.shard_scoring import run_case_shard_scored
+
+    monkeypatch.setattr(realization, "require_scoring_backend", lambda case: None)
+    expected = run_case_shard_scored(case, 3)
+    lanes = []
+
+    class LaneConstants(CaseConstants):
+        def __init__(self):
+            super().__init__()
+            self.thread = get_ident()
+            lanes.append(self)
+
+        def close(self):
+            self.kept = (self.hits, len(self._tables))
+            super().close()
+
+    opener = gpu._lane_opener
+    monkeypatch.setattr(gpu, "scorer_lanes", lambda: 2)
+    monkeypatch.setattr(gpu, "CaseConstants", LaneConstants)
+    monkeypatch.setattr(
+        gpu,
+        "_lane_opener",
+        lambda backend: opener(SimpleNamespace(cp=SimpleNamespace(cuda=_HOST_CUDA))),
+    )
+    _cold_materials_memos()
+    previous = sys.getswitchinterval()
+    sys.setswitchinterval(1e-6)
+    try:
+        (output,) = HistoryGPUExecutor(block_electrons=3, eager=True).execute(
+            [case], progress=False
+        )
+    finally:
+        sys.setswitchinterval(previous)
+    _assert_bitwise(output, expected)
+    assert output["_shard_scoring"] == expected["_shard_scoring"]
+    assert len({scope.thread for scope in lanes}) == 2 and get_ident() not in {
+        scope.thread for scope in lanes
+    }
+    assert all(scope.closed for scope in lanes)
+    assert sum(hits + tables for hits, tables in (scope.kept for scope in lanes)) > 0
 
 
 @pytest.fixture
@@ -351,3 +440,32 @@ def test_join_drain_failure_preserves_primary_and_prohibits_reuse(case, device, 
     assert gpu._UNRESOLVED_JOIN
     with pytest.raises(access.DeviceOwnershipError, match="restart process"):
         access.require_device_access("upload")
+
+
+def test_lane_streams_survive_runs_but_never_cross_lanes_or_devices():
+    """CuPy pools by stream. A fresh opener must reuse each drained arena."""
+    device_id = 0
+    cuda = SimpleNamespace(
+        Device=lambda: SimpleNamespace(id=device_id, use=lambda: None),
+        Stream=lambda non_blocking: _HostStream(),
+    )
+    backend = SimpleNamespace(cp=SimpleNamespace(cuda=cuda))
+
+    def open_pair():
+        opener = gpu._lane_opener(backend)
+        pair = []
+        for _ in range(2):
+            task, fence, close = opener()
+            with task():
+                pair.append(fence.__self__)
+            fence()
+            close()
+        assert pair[0] is not pair[1]
+        return pair
+
+    first = open_pair()
+    assert open_pair() == first
+    device_id = 1
+    assert set(open_pair()).isdisjoint(first)
+    device_id = 0
+    assert open_pair() == first

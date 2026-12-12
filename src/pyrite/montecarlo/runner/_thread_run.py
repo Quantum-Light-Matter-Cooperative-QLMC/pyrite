@@ -30,7 +30,9 @@ def _check_environment(expected: dict[str, str]) -> None:
 
 
 @contextmanager
-def thread_run_scope(workers: int) -> Generator[Callable[[], None]]:
+def thread_run_scope(
+    workers: int, lanes: int = 1, *, free_threading: bool = False
+) -> Generator[Callable[[], None]]:
     """Hold exclusive ownership and reproducible math through worker/scorer drain.
 
     Environment mutation by outside code is forbidden, not intercepted. Detect
@@ -39,7 +41,7 @@ def thread_run_scope(workers: int) -> Generator[Callable[[], None]]:
     """
     with exclusive_runner_scope(), math_mode_scope("reproducible"):
         expected = _environment_snapshot()
-        validate_thread_runtime(workers)
+        validate_thread_runtime(workers, lanes, free_threading=free_threading)
 
         def check() -> None:
             _check_environment(expected)

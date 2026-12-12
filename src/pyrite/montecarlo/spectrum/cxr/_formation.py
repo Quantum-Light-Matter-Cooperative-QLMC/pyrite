@@ -48,6 +48,7 @@ import numpy as np
 
 from ...._backend import REAL, _to_cpu, xp
 from ...transport import beta_from_keV
+from .._prism_exit_cuda import host_fed_prism
 from ..segment_escape import segment_escape_paths
 from ._kernels import _SEG_ARRAYS
 from ._position_twins import F64_TWINS
@@ -178,20 +179,33 @@ def expand_escape_pieces(segments, n_hat, *, layers=None, groove=None, keep_f64=
     owner, fraction, path_start, path_end = segment_escape_paths(
         segments, xp.arange(n_rows), n_hat, layers=layers, groove=groove, xp=xp
     )
-    # ``owner`` ascends and each owner's pieces are ordered along travel, so a
-    # piece's start offset is the running fraction of its owner's pieces.
-    counts = xp.bincount(owner, minlength=n_rows)
-    first = (xp.cumsum(counts) - counts)[owner]
-    cumulative = xp.cumsum(fraction) - fraction
-    offset = cumulative - cumulative[first]
+    if (
+        owner.size == n_rows
+        and layers is None
+        and groove is None
+        and host_fed_prism(segments, n_hat, xp)
+    ):
+        # The box kernel emits at least one piece per row in row order, so
+        # equal counts prove an identity gather. Keep the actual fractions:
+        # discarded sub-1e-12 slivers can leave a sole piece just below one.
+        rows = slice(None)
+        offset = xp.zeros_like(fraction)
+    else:
+        # Each owner's pieces are ordered along travel, so a piece's start
+        # offset is the running fraction of its owner's pieces.
+        rows = owner
+        counts = xp.bincount(owner, minlength=n_rows)
+        first = (xp.cumsum(counts) - counts)[owner]
+        cumulative = xp.cumsum(fraction) - fraction
+        offset = cumulative - cumulative[first]
 
     pieces = dict(segments)
-    pieces["line_parent_L_ang"] = xp.asarray(segments["L_ang"], dtype=REAL)[owner]
+    pieces["line_parent_L_ang"] = xp.asarray(segments["L_ang"], dtype=REAL)[rows]
     pieces["line_piece_fraction"] = fraction.astype(REAL)
     for key in _SEG_ARRAYS:
         if key in pieces and pieces[key] is not None:
-            pieces[key] = xp.asarray(pieces[key])[owner]
-    L_parent = xp.asarray(segments["L_ang"], dtype=np.float64)[owner]
+            pieces[key] = xp.asarray(pieces[key])[rows]
+    L_parent = xp.asarray(segments["L_ang"], dtype=np.float64)[rows]
     v_hat = xp.asarray(pieces["v_hat"], dtype=np.float64)
     # Float64 sources: the staging twins (``_position_twins``), gathered with
     # the rows above, else the rows themselves.

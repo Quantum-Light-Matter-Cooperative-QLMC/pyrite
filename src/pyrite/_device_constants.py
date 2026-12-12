@@ -10,6 +10,9 @@ no cached device array outlives its case.
 Only the thread that opened a scope reads or fills it. A context copied into
 another thread (thread transport workers copy the coordinator's context) sees
 the scope but bypasses it, so producers never share or mutate scorer state.
+An experimental scoring lane (#2013) is a persistent thread that scores many
+of the case's blocks: it creates its own :class:`CaseConstants` and adopts it
+for each block with :func:`adopt_case_constants`, so lanes never share one.
 Cached values are read-only: callers must not write into a returned array.
 Device bytes held here are ordinary live pool bytes, so the scorer's device
 headroom (:func:`pyrite.montecarlo.runner.electron_blocks.device_headroom_bytes`)
@@ -92,6 +95,22 @@ def case_constants_scope() -> Generator[CaseConstants]:
         scope.close()
 
 
+@contextmanager
+def adopt_case_constants(scope: CaseConstants) -> Generator[CaseConstants]:
+    """Make ``scope``, created on this thread, the active one for this block.
+
+    The creator closes it when its case ends; adopting neither opens nor
+    closes it.
+    """
+    if not scope.usable():
+        raise RuntimeError("a case constants scope is used only by its creating thread")
+    token = _SCOPE.set(scope)
+    try:
+        yield scope
+    finally:
+        _SCOPE.reset(token)
+
+
 def active_case_constants() -> CaseConstants | None:
     """The scope this thread may use, or ``None``."""
     scope = _SCOPE.get()
@@ -127,3 +146,19 @@ def _nbytes(value: Any) -> int:
     if isinstance(value, tuple | list):
         return sum(_nbytes(item) for item in value)
     return 0
+
+
+def case_array(xp, array, dtype):
+    """Stage a small immutable host input once per scorer and working dtype.
+
+    Vectors and interpolation axes can be rebuilt for each shard. Key by
+    exact host contents so equal copies hit, and never anchor a block's
+    parent array. Device inputs must not be read back to form the key.
+    """
+    import numpy as np
+
+    scope = active_case_constants()
+    if scope is None or xp is np or not isinstance(array, np.ndarray):
+        return xp.asarray(array, dtype=dtype)
+    key = (np.dtype(dtype), array.dtype, array.shape, array.tobytes())
+    return scope.constant("host-array", (xp,), key, lambda: xp.asarray(array, dtype=dtype))

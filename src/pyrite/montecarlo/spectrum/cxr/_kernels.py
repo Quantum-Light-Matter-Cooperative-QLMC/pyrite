@@ -11,6 +11,7 @@ import numpy as np
 
 from ...._backend import REAL, _to_cpu, array_namespace, xp
 from ...._device_access import DeviceOwnershipError
+from ...._device_constants import case_array
 from ....materials.attenuation import _mu_total_inv_ang
 from ....materials.crystal import HBARC_EV_ANG, M_E_EV, emission_coupling_tables
 from ...geometry import first_prism_exit
@@ -19,6 +20,7 @@ from ...transport._continuation_join import _copy_bytes
 from .._deferred_mass import defer_electron_mass as defer
 from .._device_sizing import collect_lines
 from .._ordered_bincount import ordered_bincount
+from .._prism_exit_cuda import blocked_prism_exit, host_fed_prism
 from . import _fused
 from ._band_mass import sincsq_band_mass
 from ._bracket_search import searchsorted_left
@@ -122,8 +124,12 @@ def _line_keep_window(E_grid, audit=None):
 
     Validation: line-grid-resonance-bandwidth
     """
-    e_lo = float(_to_cpu(E_grid[0]))
-    e_hi = float(_to_cpu(E_grid[-1]))
+    # Setup retains the already-rounded host axis. Standalone device callers
+    # need only one small read for both endpoints.
+    if isinstance(E_grid, np.ndarray):
+        e_lo, e_hi = float(E_grid[0]), float(E_grid[-1])
+    else:
+        e_lo, e_hi = map(float, _to_cpu(xp.stack((E_grid[0], E_grid[-1]))))
     pad = 0.2 * (e_hi - e_lo)
     hi = e_hi + pad
     ceiling = None if audit is None else audit.get("ceiling_eV")
@@ -809,6 +815,11 @@ def _segments_on_device(segments):
     out = dict(with_position_twins(segments))
     admitted = scorer_host_claims_active()
     if admitted:
+        from ...._device_constants import active_case_constants
+        from ._packed_rows import pack_rows
+
+        if active_case_constants() is not None and pack_rows(out, _SEG_ARRAYS, xp, REAL):
+            return out
         size = sum(
             row_staging_bytes(out.get(key), xp, REAL, _STAGE_CHUNK_BYTES, f64_twin=key in F64_TWINS)
             for key in _SEG_ARRAYS
@@ -1036,9 +1047,10 @@ def _segment_escape_distance(segments, n_hat, *, xp):
     height = segments.get("crystal_height_ang")
     if width is None or height is None:
         return _escape_length(r[:, 2], segments["thickness_ang"], n_hat[2])
-    distance, _ = first_prism_exit(
+    query = blocked_prism_exit if host_fed_prism(segments, n_hat, xp) else first_prism_exit
+    distance, _ = query(
         r,
-        xp.asarray(n_hat, dtype=REAL),
+        case_array(xp, n_hat, REAL),
         z_min_ang=0.0,
         z_max_ang=segments["thickness_ang"],
         width_ang=width,

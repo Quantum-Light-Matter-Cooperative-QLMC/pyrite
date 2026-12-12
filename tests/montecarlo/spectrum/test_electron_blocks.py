@@ -352,3 +352,32 @@ def test_per_electron_brem_band_weights_split_into_electron_blocks(monkeypatch, 
     split = measure()
     assert len(sizes) > 1
     np.testing.assert_array_equal(split, whole)
+
+
+def test_block_capacity_reuses_only_a_comfortably_capped_driver_query(monkeypatch):
+    from types import SimpleNamespace
+
+    from pyrite.montecarlo.runner import electron_blocks as blocks
+
+    probes = []
+    gib = 1 << 30
+    pool = SimpleNamespace(total_bytes=lambda: gib, get_limit=lambda: 3 * gib, used_bytes=lambda: 5)
+    runtime = SimpleNamespace(memGetInfo=lambda: (probes.append(1) or 4 * gib, 8 * gib))
+    cp = SimpleNamespace(
+        get_default_memory_pool=lambda: pool, cuda=SimpleNamespace(runtime=runtime)
+    )
+    monkeypatch.setattr(blocks, "BACKEND", SimpleNamespace(cp=cp))
+    with blocks.block_device_capacity():
+        assert blocks.device_headroom_bytes() == 3 * gib - 5
+        pool.used_bytes = lambda: 80
+        assert blocks.device_headroom_bytes() == 3 * gib - 80
+        assert len(probes) == 1
+        pool.get_limit = lambda: 5 * gib
+        assert blocks.device_headroom_bytes() == 5 * gib - 80
+        assert len(probes) == 2
+        pool.get_limit = lambda: 0
+        assert blocks.device_headroom_bytes() == 5 * gib - 80
+        assert len(probes) == 3
+    pool.get_limit = lambda: gib
+    assert blocks.device_headroom_bytes() == gib - 80
+    assert len(probes) == 4

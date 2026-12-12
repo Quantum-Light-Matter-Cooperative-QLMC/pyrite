@@ -30,6 +30,7 @@ from functools import cache, lru_cache
 import numpy as np
 
 from ._transport_data import TRANSPORT_ELEMENTS
+from ._xraydb import xraydb_locked, xraydb_module
 
 _TRANSPORT_Z = {element: int(data["Z"]) for element, data in TRANSPORT_ELEMENTS.items()}
 _TRANSPORT_SYMBOLS = {z: element for element, z in _TRANSPORT_Z.items()}
@@ -39,18 +40,16 @@ def _atomic_number(element: str) -> int:
     """Resolve a symbol without database initialization for transport elements."""
     if element in _TRANSPORT_Z:
         return _TRANSPORT_Z[element]
-    import xraydb
-
-    return xraydb.atomic_number(element)
+    with xraydb_locked() as xraydb:
+        return xraydb.atomic_number(element)
 
 
 def _atomic_symbol(z: int) -> str:
     """Inverse lookup using the same canonical data and database fallback."""
     if z in _TRANSPORT_SYMBOLS:
         return _TRANSPORT_SYMBOLS[z]
-    import xraydb
-
-    return xraydb.atomic_symbol(z)
+    with xraydb_locked() as xraydb:
+        return xraydb.atomic_symbol(z)
 
 
 # ---- atomic numbers ---------------------------------------------------------
@@ -59,11 +58,13 @@ def _z_of(element):
     """Atomic number for a symbol, using existing transport data when available."""
     if isinstance(element, str) and element in _TRANSPORT_Z:
         return _TRANSPORT_Z[element]
-    import xraydb
-
     try:
-        return int(xraydb.atomic_number(element))
-    except Exception:
+        with xraydb_locked() as xraydb:
+            return int(xraydb.atomic_number(element))
+    except (LookupError, ValueError, TypeError, AttributeError):
+        # xraydb's verdict on a non-symbol or out-of-range Z (it reads its
+        # in-memory element list). Anything else, such as a database failure,
+        # must surface rather than be cached as "unknown element".
         return None
 
 
@@ -92,10 +93,9 @@ Z_TABLE = _ElementZTable()
 @lru_cache(maxsize=4096)
 def _scalar_f0(element, g):
     """A bounded cache of immutable energy-independent reflection factors."""
-    import xraydb
-
     s = np.array([g / (4.0 * np.pi)])
-    return float(np.asarray(xraydb.f0(element, s), dtype=float)[0])
+    with xraydb_locked() as xraydb:
+        return float(np.asarray(xraydb.f0(element, s), dtype=float)[0])
 
 
 def cromer_mann_f0(element, g):
@@ -118,14 +118,13 @@ def cromer_mann_f0(element, g):
         Form factor in electron units, shaped like ``g``. ``f0(0) = Z``.
 
     """
-    import xraydb
-
     g_arr = np.asarray(g, dtype=float)
     if g_arr.ndim == 0:
         # Return a fresh array: callers may mutate their scalar-shaped result.
         return np.asarray(_scalar_f0(element, float(g_arr)))
     s = (g_arr / (4.0 * np.pi)).ravel()
-    f0 = np.asarray(xraydb.f0(element, s), dtype=float)
+    with xraydb_locked() as xraydb:
+        f0 = np.asarray(xraydb.f0(element, s), dtype=float)
     return f0.reshape(g_arr.shape)
 
 
@@ -133,9 +132,8 @@ def cromer_mann_f0(element, g):
 @cache
 def _chantler_bounds(element):
     """(Emin, Emax) [eV] of the element's tabulated Chantler/FFAST grid."""
-    import xraydb
-
-    E = np.asarray(xraydb.chantler_energies(element), dtype=float)
+    with xraydb_locked() as xraydb:
+        E = np.asarray(xraydb.chantler_energies(element), dtype=float)
     return float(E.min()), float(E.max())
 
 
@@ -191,8 +189,6 @@ def _reflection_henke_dispersion(element, E_eV, xp):
 
 
 def _henke_dispersion(element, E_eV, on_out_of_range, *, reflection=False):
-    import xraydb
-
     if element not in Z_TABLE:
         raise KeyError(f"Unknown element symbol '{element}'.")
     Emin, Emax = _chantler_bounds(element)
@@ -234,7 +230,8 @@ def _henke_dispersion(element, E_eV, on_out_of_range, *, reflection=False):
 
             pair = reflection_dispersion(element, Ein)
         if pair is None:
-            pair = xraydb.f1_chantler(element, Ein), xraydb.f2_chantler(element, Ein)
+            with xraydb_locked() as xraydb:
+                pair = xraydb.f1_chantler(element, Ein), xraydb.f2_chantler(element, Ein)
         fp[in_range], fpp[in_range] = pair
     out_fp, out_fpp = fp.reshape(shape), fpp.reshape(shape)
 
@@ -293,20 +290,32 @@ def load_henke(element):
     montecarlo relies on this to resolve the edge jumps). f1 = Z + f' is the
     Henke-convention forward-scattering factor; f2 = f''. Cached per element.
     """
-    import xraydb
-
-    E = np.asarray(xraydb.chantler_energies(element), dtype=float)
-    E = E[E.min() < E]  # drop the single endpoint where f1_chantler is unstable
-    Z = Z_TABLE[element]
-    fp = np.asarray(xraydb.f1_chantler(element, E), dtype=float)
-    f2 = np.asarray(xraydb.f2_chantler(element, E), dtype=float)
+    with xraydb_locked() as xraydb:
+        E = np.asarray(xraydb.chantler_energies(element), dtype=float)
+        E = E[E.min() < E]  # drop the single endpoint where f1_chantler is unstable
+        Z = Z_TABLE[element]
+        fp = np.asarray(xraydb.f1_chantler(element, E), dtype=float)
+        f2 = np.asarray(xraydb.f2_chantler(element, E), dtype=float)
     return E, Z + fp, f2
+
+
+def chantler_native_energies(element):
+    """The native Chantler/FFAST energy grid of :func:`load_henke`, in eV.
+
+    ``None`` only when xraydb has no Chantler table for ``element`` (Z > 92).
+    Every other failure propagates: a grid silently missing its native nodes
+    changes the line tabulation (#2013).
+    """
+    from sqlalchemy.exc import NoResultFound
+
+    try:
+        return load_henke(element)[0]
+    except NoResultFound:
+        return None
 
 
 def __getattr__(name: str):
     """Preserve access to the database module without importing it at startup."""
     if name == "xraydb":
-        import xraydb
-
-        return xraydb
+        return xraydb_module()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

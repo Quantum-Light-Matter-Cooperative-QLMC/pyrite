@@ -328,13 +328,21 @@ def evaluate_bremslib_rows(
 _ELECTRON_REST_EV = 510998.95
 
 
+def _energy_span(energies):
+    """Read both endpoints in one transfer, independent of the element count."""
+    if not energies.size:
+        return None
+    module = array_namespace(energies)
+    bounds = energies.min(), energies.max()
+    if module is not np:
+        bounds = _to_cpu(module.stack(bounds))
+    return [float(bounds[0]), float(bounds[1])]
+
+
 def report_segment_fallback(message, requested, used, element, energies, mask, *, stacklevel=3):
-    """Count scored rows in their owning namespace; download only scalar metrics."""
-    affected = int(_to_cpu(array_namespace(mask).count_nonzero(mask)))
-    span = None
-    if affected:
-        selected = energies[mask]
-        span = [float(_to_cpu(selected.min())), float(_to_cpu(selected.max()))]
+    """A known-empty mask (None) still contributes the audit denominator."""
+    affected = 0 if mask is None else int(_to_cpu(array_namespace(mask).count_nonzero(mask)))
+    span = _energy_span(energies[mask]) if affected else None
     record_segment_fallback(
         requested,
         used,
@@ -350,12 +358,8 @@ def report_segment_fallback(message, requested, used, element, energies, mask, *
 
 
 def observe_continuum_rows(element, energies):
-    span = (
-        None
-        if not energies.size
-        else [float(_to_cpu(energies.min())), float(_to_cpu(energies.max()))]
-    )
-    preflight_segment_fallbacks(element, int(energies.size), span)
+    # These are the *retained* rows. A pre-pruning range is not a valid substitute.
+    preflight_segment_fallbacks(element, int(energies.size), lambda: _energy_span(energies))
 
 
 def _warn_bremslib_element_missing(element: str, stacklevel: int, energies=None) -> None:
@@ -378,7 +382,12 @@ def _warn_bremslib_element_missing(element: str, stacklevel: int, energies=None)
 
 
 def _warn_bremslib_out_of_range(
-    table: BremsLibBremsstrahlungTable, stacklevel: int, *, element=None, energies=None
+    table: BremsLibBremsstrahlungTable,
+    stacklevel: int,
+    *,
+    element=None,
+    energies=None,
+    covered=False,
 ) -> None:
     message = (
         f"Z={table.atomic_number} incident energy is outside the BremsLib range "
@@ -388,9 +397,11 @@ def _warn_bremslib_out_of_range(
     if energies is None:
         warnings.warn(message, PhysicsFallbackWarning, stacklevel=stacklevel + 1)
     else:
-        mask = (energies < table.minimum_incident_energy_keV) | (
-            energies > table.maximum_incident_energy_keV
-        )
+        mask = None
+        if not covered:
+            mask = (energies < table.minimum_incident_energy_keV) | (
+                energies > table.maximum_incident_energy_keV
+            )
         report_segment_fallback(
             message, "bremslib", "eedl", element, energies, mask, stacklevel=stacklevel + 1
         )
@@ -406,6 +417,7 @@ def stage_bremslib_elements(comp, tables, seg_E_keV, *, strict=False, array_modu
     """
     staged, covers = {}, {}
     with phase("brems.table_prep"):
+        span = _energy_span(seg_E_keV)
         for element, _ in comp:
             table = tables.get(element)
             if table is None:
@@ -413,14 +425,15 @@ def stage_bremslib_elements(comp, tables, seg_E_keV, *, strict=False, array_modu
                     raise ValueError("dielectric-coupled scoring requires all BremsLib tables")
                 _warn_bremslib_element_missing(element, stacklevel=3, energies=seg_E_keV)
                 continue
-            covered = not seg_E_keV.size or bool(
-                (float(_to_cpu(seg_E_keV.min())) >= table.minimum_incident_energy_keV)
-                and (float(_to_cpu(seg_E_keV.max())) <= table.maximum_incident_energy_keV)
+            covered = span is None or bool(
+                span[0] >= table.minimum_incident_energy_keV
+                and span[1] <= table.maximum_incident_energy_keV
             )
-            if not covered:
-                if strict:
-                    raise ValueError("dielectric-coupled BremsLib scorer cannot fall back to EEDL")
-            _warn_bremslib_out_of_range(table, stacklevel=3, element=element, energies=seg_E_keV)
+            if not covered and strict:
+                raise ValueError("dielectric-coupled BremsLib scorer cannot fall back to EEDL")
+            _warn_bremslib_out_of_range(
+                table, stacklevel=3, element=element, energies=seg_E_keV, covered=covered
+            )
             staged[element] = stage_bremslib_table(table, array_module=array_module)
             covers[element] = covered
     return staged, covers

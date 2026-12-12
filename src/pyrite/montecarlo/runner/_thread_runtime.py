@@ -18,15 +18,48 @@ _NATIVE_THREAD_ENV = (
 )
 
 
-def validate_thread_runtime(workers: int) -> str:
-    """Require a GIL-enabled, single-native-thread, thread-safe launch environment."""
+def scorer_lanes() -> int:
+    """Concurrent GPU scoring lanes for blocked history scoring (#2013); default 1."""
+    raw = os.environ.get("PYRITE_MC_SCORER_LANES", "1").strip()
+    try:
+        lanes = int(raw)
+    except ValueError:
+        lanes = 0
+    if not 1 <= lanes <= 8:
+        raise ValueError(f"PYRITE_MC_SCORER_LANES must be an integer from 1 to 8; got {raw!r}")
+    return lanes
+
+
+def validate_thread_runtime(workers: int, lanes: int = 1, *, free_threading: bool = False) -> str:
+    """Require a single-native-thread, thread-safe launch environment.
+
+    Thread routes require the GIL, as qualified by #1602. Only a route that
+    passes ``free_threading`` (history GPU blocks, #2013) may run GIL-disabled,
+    and only with ``PYRITE_EXPERIMENTAL_FREE_THREADING=1``. Several scoring
+    lanes need that interpreter: under the GIL #2009 measured a lane convoy.
+    """
+    if workers < 2:
+        raise ValueError("thread transport requires at least two workers")
+    if lanes < 1:
+        raise ValueError("thread transport requires at least one scoring lane")
+    if sys._is_gil_enabled():
+        if lanes > 1:
+            raise ValueError("several scoring lanes require a free-threaded (GIL-disabled) Python")
+    elif not free_threading:
+        raise ValueError("thread transport requires a GIL-enabled Python")
+    elif os.environ.get("PYRITE_EXPERIMENTAL_FREE_THREADING") != "1":
+        raise ValueError(
+            "free-threaded history scoring is experimental; set PYRITE_EXPERIMENTAL_FREE_THREADING=1"
+        )
+    # Each lane is a native thread that needs a CPU besides the producers.
+    return _validate_native_threads(workers + lanes - 1)
+
+
+def _validate_native_threads(workers: int) -> str:
+    """Check native libraries independently of the caller's interpreter policy."""
     import numba
     from threadpoolctl import threadpool_info
 
-    if workers < 2:
-        raise ValueError("thread transport requires at least two workers")
-    if not sys._is_gil_enabled():
-        raise ValueError("thread transport requires a GIL-enabled Python")
     cpus = _usable_cpus()
     if cpus is None or cpus < workers + 1:
         raise ValueError("thread transport requires workers + 1 usable CPUs")

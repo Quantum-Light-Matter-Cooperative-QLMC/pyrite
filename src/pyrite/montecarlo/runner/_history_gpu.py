@@ -9,12 +9,19 @@ pressure and the order in which workers finish.
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 from contextvars import copy_context
-from functools import partial
-from itertools import repeat
+from functools import cache, partial
+from itertools import count, repeat
+from os import getpid
 from typing import Any
 
 from ..._backend import BACKEND
 from ..._device_access import guard_runner_entry, poison_exclusive_runner
+from ..._device_constants import (
+    CaseConstants,
+    active_case_constants,
+    adopt_case_constants,
+    case_constants_scope,
+)
 from ..._util.env import env_value
 from ..realization import case_reduction, require_scoring_backend
 from ..spectrum.cxr._coverage import collect_line_data_coverage, publish_line_data_coverage
@@ -23,6 +30,8 @@ from ._lazy_device_imports import _complete_lazy_device_imports
 from ._thread_feed import run_thread_feed, thread_feed_poisoned
 from ._thread_pipeline import _CUDA_BUDGET, _synchronize_device, _validate_device
 from ._thread_run import thread_run_scope
+from ._thread_runtime import scorer_lanes
+from .electron_blocks import block_device_capacity
 from .history_shards import SHARD_TRANSPORT_CORE, refuse_unshardable, run_case_from_shards
 from .oom import _ensure_pool_limit, _maybe_free_pool
 from .pool import _pipeline_host_ledger
@@ -51,6 +60,7 @@ class _HistoryRun(_CaseRun):
         super().__init__(cases, **options)
         self.workers = workers
         self.eager = eager
+        self.lanes = scorer_lanes()
         self.scope = scope
         self.pool = None
 
@@ -60,13 +70,15 @@ class _HistoryRun(_CaseRun):
     @contextmanager
     def runtime(self, blocked):
         if not blocked or self.n == 1:
-            with thread_run_scope(self.workers) as check:
+            with thread_run_scope(self.workers, self.lanes, free_threading=True) as check:
                 yield check, None
             return
         # Acquire lazily, after the first stop check. Keep the lease until
         # every worker joins. Only idle threads cross a case boundary.
         if self.pool is None:
-            self.check = self.scope.enter_context(thread_run_scope(self.workers))
+            self.check = self.scope.enter_context(
+                thread_run_scope(self.workers, self.lanes, free_threading=True)
+            )
             self.pool = self.scope.enter_context(
                 ThreadPoolExecutor(self.workers, thread_name_prefix="pyrite-transport")
             )
@@ -105,6 +117,60 @@ def _prepare_device(case):
     return partial(_synchronize_device, backend)
 
 
+@cache
+def _lane_stream(factory, pid, device_id, index):
+    """One nonblocking stream per process, device and concurrent lane.
+
+    CuPy reuses allocations within a stream arena. Only the exclusive runner
+    opens lanes, in token order, and it joins and drains all of them before
+    another feed can start. An unresolved drain poisons that runner. Retain
+    just the streams (at most eight per device), never case or thread state.
+    """
+    return factory(non_blocking=True)
+
+
+def _lane_opener(backend):
+    """Bind each scoring lane to the coordinator's device and a private stream.
+
+    When the coordinator keeps case constants (#2012), each lane keeps its
+    own for the case, created and closed on the lane thread, so its blocks
+    reuse staged inputs as the coordinator's do. Lanes never share one.
+    """
+    device = backend.cp.cuda.Device()
+    per_case = active_case_constants() is not None
+    indices = count()
+
+    def open_lane():
+        device.use()
+        stream = _lane_stream(backend.cp.cuda.Stream, getpid(), device.id, next(indices))
+        constants = CaseConstants() if per_case else None
+
+        @contextmanager
+        def task():
+            with stream, ExitStack() as stack:
+                if constants is not None:
+                    stack.enter_context(adopt_case_constants(constants))
+                yield
+
+        def close():
+            if constants is not None:
+                constants.close()
+
+        return task, stream.synchronize, close
+
+    return open_lane
+
+
+def _feed_depth(workers, lanes):
+    """Live slots: a slot holds its reservation through scoring (#2013).
+
+    With several lanes, finished-but-unscored ranges would otherwise stall
+    producers; the King depth sweep recovered the lane gain at
+    ``workers + lanes + 1``. One lane keeps the qualified ``workers + 1``.
+    """
+    return workers + 1 if lanes == 1 else workers + lanes + 1
+
+
 #: Index span of outstanding ranges, as a multiple of the live-slot depth
 #: (#2009). Out-of-order partials are spectrum-sized; rows stay bounded by
 #: live slots and the ledger. Experimental: 1 keeps the #1962 window.
@@ -133,6 +199,8 @@ def _run_case(run, case):
     workers, record_timing = run.workers, run.record_timing
     core = refuse_unshardable(case)
     reduction = case_reduction(case)
+    if reduction is None and run.lanes > 1:
+        raise ValueError("PYRITE_MC_SCORER_LANES > 1 requires blocked history scoring")
     if reduction is not None:
         if case.get("line_grid_policy") is not None or case.get("reflection_selection") is not None:
             raise ValueError("history GPU blocks require fixed grids and fixed reflections")
@@ -209,7 +277,8 @@ class _BlockRun:
     def score(self, index, payload):
         rows, _ = payload
         _spectrum_work("block scoring", self.counts.get("Ne", 0), "histories")
-        return score_history_shard(self.case, rows, self.plan)
+        with block_device_capacity():
+            return score_history_shard(self.case, rows, self.plan)
 
     def deliver(self, index, partial_spectrum):
         # The feed has drained every device reader. Only additive state may
@@ -235,7 +304,10 @@ class _BlockRun:
             self.report(self.start, self.total)
         count = len(range(self.start, self.total, self.size))
         if count:
-            self.feed(count, run, sync, check, pool)
+            # Immutable scoring inputs live for the case (#2012). Each
+            # scoring lane keeps its own (_lane_opener); none is shared.
+            with case_constants_scope():
+                self.feed(count, run, sync, check, pool)
         if self.pending or self.counts.get("Ne") != self.total:
             raise RuntimeError("incomplete GPU history reduction")
         report_transport_finished(self.report, self.total)
@@ -250,15 +322,19 @@ class _BlockRun:
         # A full queue blocks admission until the oldest outstanding range
         # retires. The shared ledger may further limit concurrent producers.
         sizes = repeat(host_parallel.worker_budget_bytes(None), count)
+        lanes = run.lanes
+        depth = _feed_depth(run.workers, lanes)
         ledger = _pipeline_host_ledger(
-            resident_bytes=host_parallel._resident_bytes(), scorer_bytes=_CUDA_BUDGET.scorer_bytes
+            resident_bytes=host_parallel._resident_bytes(),
+            scorer_bytes=_CUDA_BUDGET.scorer_bytes,
+            scorers=lanes,
         )
         try:
             run_thread_feed(
                 ledger,
                 sizes,
                 workers=run.workers,
-                depth=run.workers + 1,
+                depth=depth,
                 prepare=self.prepare,
                 score=self.score,
                 deliver=self.deliver,
@@ -266,7 +342,8 @@ class _BlockRun:
                 check_environment=check,
                 ready_first=run.eager,
                 shared_pool=pool,
-                window=(run.workers + 1) * PENDING_WINDOW_FACTOR,
+                window=depth * PENDING_WINDOW_FACTOR,
+                open_lane=None if lanes == 1 else _lane_opener(BACKEND),
             )
         finally:
             if thread_feed_poisoned():
