@@ -13,8 +13,10 @@ spectra) remains the default and the reference.
 ## How it works
 
 - Transport reuses the electron-block driver (`runner/block_transport.py`).
-  Every random draw is addressed by `(seed, electron, draw)`, so a block draws
-  exactly its slice of the full run. `_transport_case(block_consumer=...)`
+  Per-electron and CUDA cores address individual draws by `(seed, electron, draw)`.
+  CPU lockstep groups complete RNG blocks in their original order (#1964).
+  In each case a block draws exactly its slice of the full run.
+  `_transport_case(block_consumer=...)`
   hands each block, with global electron indices, to the consumer instead of
   joining it, and returns only the additive transport counts.
 - Scoring uses `BlockSpectrumScorer`, the same whole-electron-block reduction
@@ -61,8 +63,8 @@ spectra) remains the default and the reference.
 ## Eligibility
 
 Supported: incoherent line `spec`, characteristic lines and the EEDL or BremsLib
-continuum, including coupled BremsLib radiative transport, on the per-electron
-or CUDA core, with a fixed electron count and either a final line grid or a
+continuum, including coupled BremsLib radiative transport, on the lockstep,
+per-electron or CUDA core, with a fixed electron count and either a final line grid or a
 supported non-windowed `line_grid_policy` (see [Resolved line grids](#resolved-line-grids)).
 Full-fiber CXR cases (`cxr_fiber`, #1490) stream through the same line and
 continuum seams. With an exact bin mean they match the retained route to
@@ -79,16 +81,20 @@ image period per flush, so their lines agree within that reduction's residual.
 | `transition_radiation` | Electron-block transport refuses it; artifact replay still streams per-history TR. |
 | `channeling`, `gdf_source` | Refused by electron-block transport. |
 
-The lockstep core shares one generator across electrons and cannot run in
-blocks; pin `transport_core="per-electron"` or `"cuda"` (`"auto"` can resolve
-to lockstep at small electron counts).
+Lockstep has a separate generator for each group of 256 histories. The
+streaming driver rounds a block limit down to a whole number of groups,
+except that the final group may be short. A limit below the next complete
+group raises `ValueError`. A host allocation refusal propagates without
+changing the core. Adaptive stops and streamed secondary cascades still
+require the per-electron or CUDA core. Streaming and `HostResources(cpu_workers>1)`
+remain separate options.
 
 ### Resolved line grids
 
 A `line_grid_policy` grid is resolved from the whole line population before
 any line is scored, so a streamed policy case runs two transport passes over
-the same electron blocks (#1001). Primary streams are addressed by
-`(seed, electron, draw)`, so both passes see the same histories. Large
+the same population (#1001). Each pass preserves the RNG addresses even if
+its outer block sizes differ. Large
 grid-pass evidence spills to disk (below).
 
 1. **Grid pass.** `runner/streamed_line_grid.py::BlockGridEvidence` keeps,
@@ -603,8 +609,9 @@ caps the CuPy pool below the target for the run: the target minus the device
 memory in use outside the pool at the start and a 0.5 GiB allowance, at most 95%
 of the target, with half the target as a floor for small targets. The cap is what bounds
 device memory, because scoring adapts to the pool and its peak does not follow
-row count. A 1,024-electron first block measures retained bytes per electron;
-later blocks give retained rows a quarter of the target and follow the largest
+row count. The first block measures retained bytes per electron using 1,024
+histories on CUDA or per-electron and one canonical group on lockstep.
+Later blocks give retained rows a quarter of the target and follow the largest
 rate seen. Unset `scratch_mib` and `electron_batch` scale with each block.
 
 Re-measured on the RTX PRO 6000 (2026-11-05, `f316e1921` with #868's modules

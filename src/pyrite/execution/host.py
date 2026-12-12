@@ -53,16 +53,12 @@ class HostResources:
     ----------
     cpu_workers
         CPU workers that transport electron histories in parallel. ``1`` (the
-        default) keeps transport serial. Above one, the case's histories
-        are split into contiguous electron ranges ("history shards", #1387),
-        transported on threads sharing read-only tables, and joined in
-        electron order before spectral scoring. Cases whose tables cannot be
-        prepared for threads use worker processes instead. This requires
-        an explicit ``Numerics(execution=KernelTuning(transport_core="per-electron"))``:
-        the automatic CPU core (lockstep) cannot be split, and per-electron is
-        a different Monte Carlo realization of the same physics. The joined
-        result equals the single-process per-electron run bit for bit on the
-        CPU backend. Fixed-count, scalar-detector cases only.
+        default) keeps transport serial. With more workers, CPU lockstep
+        dispatches fixed 256-electron blocks on threads. The per-electron
+        core uses variable-sized history shards on threads, or processes
+        when tables cannot be shared. Both join in order before spectral
+        scoring and preserve the serial realization of the selected core.
+        Fixed-count, scalar-detector CPU cases only.
     threads
         Native threads for this process's parallel kernels (Numba ``prange``
         spectral scoring, BLAS/OpenMP pools, BremsLib). ``None`` keeps the

@@ -13,8 +13,11 @@ import numpy as np
 import pytest
 
 from pyrite.campaign.sweep import BeamSpec, Sweep, build_cases
+from pyrite.config import TransportKernelTuning
 from pyrite.montecarlo import runner
+from pyrite.montecarlo._lockstep import LOCKSTEP_BLOCK_SIZE
 from pyrite.montecarlo.runner import block_transport
+from pyrite.montecarlo.runner.stream_sizing import MemoryBlockSizer
 from pyrite.montecarlo.runner.streamed_scoring import (
     LIVE_STREAM_REFUSED_KEYS,
     STREAM_REFUSED_KEYS,
@@ -98,9 +101,24 @@ def test_cascade_keys_are_live_streamable(key, value):
     assert streaming_refusal({key: value}, live=True) is None
 
 
-def test_lockstep_core_is_refused(case):
-    with pytest.raises(ValueError, match="per-electron or CUDA"):
+def test_lockstep_limit_too_small_for_one_block(case):
+    with pytest.raises(ValueError, match="lockstep"):
         run_case_streamed(case, 10, transport_core="lockstep")
+
+
+@pytest.mark.parametrize("memory_target", [False, True])
+def test_lockstep_stream_matches_retained_with_short_tail(case, memory_target):
+    width = LOCKSTEP_BLOCK_SIZE
+    fixed = {**case, "Ne": width - 1, "Ne_brem": width + 3, "thickness_ang": 500.0}
+    expected = runner.run_case(fixed, transport_core="lockstep")
+    limit = MemoryBlockSizer(1024, TransportKernelTuning()) if memory_target else width + 1
+    actual = run_case_streamed(fixed, limit, transport_core="lockstep")
+    if isinstance(limit, MemoryBlockSizer):
+        assert limit.spans == [(0, width), (width, width + 3)]
+    for key in SPECTRA:
+        np.testing.assert_allclose(actual[key], expected[key], rtol=1e-12, atol=0, err_msg=key)
+    for key in ("eta", "hit_frac", "n_segments"):
+        assert actual[key] == expected[key]
 
 
 def test_consumed_blocks_are_released_before_the_next_block(monkeypatch):

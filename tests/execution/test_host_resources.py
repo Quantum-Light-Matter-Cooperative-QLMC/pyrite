@@ -10,14 +10,15 @@ import numpy as np
 import pytest
 from threadpoolctl import threadpool_info
 
-from pyrite import Scene, api
+from pyrite import Physics, Scene, api
 from pyrite.beams import Beam, PointBunch, Spot
 from pyrite.campaign.sweep import BeamSpec, Sweep, build_cases
-from pyrite.config import FixedSampling, KernelTuning, Numerics
+from pyrite.config import CxrReflections, FixedSampling, KernelTuning, Numerics, RadiationNumerics
 from pyrite.detectors import Detector, EnergyBins
 from pyrite.execution import HostResources, LocalExecutor
 from pyrite.geometry import Footprint, Slab
 from pyrite.montecarlo import _host_limits, runner
+from pyrite.montecarlo._lockstep import LOCKSTEP_BLOCK_MODEL, LOCKSTEP_BLOCK_SIZE
 from pyrite.montecarlo.realization import TransportRealization, bind_realization
 from pyrite.montecarlo.runner import host_parallel
 from pyrite.montecarlo.runner.scheduling import _UNTIMED_OUTPUT_KEYS
@@ -62,14 +63,70 @@ def test_host_resources_validates_and_normalizes_sizes():
             HostResources(**bad)
 
 
-def test_parallel_workers_require_explicit_per_electron_core(scene, monkeypatch):
+def test_parallel_workers_refuse_cuda_transport(scene, per_electron, monkeypatch):
     def never(*args, **kwargs):
         raise AssertionError("transport must not start")
 
     monkeypatch.setattr(api, "_source_case", never)
-    numerics = Numerics(sampling=FixedSampling(cxr_histories=9, brem_histories=5))
-    with pytest.raises(ValueError, match="per-electron"):
+    numerics = replace(per_electron, execution=KernelTuning(transport_core="cuda"))
+    with pytest.raises(ValueError, match="CPU transport"):
         api.simulate(scene, numerics=numerics, resources=HostResources(cpu_workers=2))
+
+
+@pytest.mark.slow
+@pytest.mark.parametrize("core", ["auto", "lockstep"])
+def test_parallel_lockstep_matches_serial_with_short_tail(scene, core, monkeypatch):
+    """Exact public spectra, provenance and progress for unequal history counts."""
+    from threading import get_ident
+
+    from pyrite._backend import BACKEND
+
+    if BACKEND.name != "cpu":
+        pytest.skip("compare CPU scoring on both routes")
+    monkeypatch.delenv("PYRITE_MC_TRANSPORT_CORE", raising=False)
+    # Exercise the initial rung and at least three blocks with small test buffers.
+    monkeypatch.setenv("PYRITE_MC_TRANSPORT_INITIAL_MAX_STEPS", "512")
+    n = 2 * LOCKSTEP_BLOCK_SIZE + 5
+    brem = LOCKSTEP_BLOCK_SIZE + 7
+    if core == "lockstep":
+        scene = replace(scene, physics=Physics(cxr_source="none"))
+        brem = n
+    numerics = Numerics(
+        sampling=FixedSampling(cxr_histories=n, brem_histories=brem),
+        radiation=RadiationNumerics(
+            cxr_reflections=CxrReflections(n_families=2),
+            energy_bins=EnergyBins(
+                cxr=np.linspace(200, 20000, 120), brem=np.arange(1000, 30000, 1000)
+            ),
+        ),
+        seed=1964,
+        execution=KernelTuning(transport_core=core),
+    )
+    serial = api.simulate(scene, numerics=numerics, resources=HostResources(threads=1))
+    events = []
+    owner = get_ident()
+
+    def on_event(event):
+        assert get_ident() == owner
+        if event.phase == "transport":
+            events.append(event.done)
+
+    parallel = api.simulate(
+        scene,
+        numerics=numerics,
+        resources=HostResources(cpu_workers=2, worker_memory="128MiB", threads=1),
+        progress=on_event,
+    )
+    np.testing.assert_array_equal(parallel.cxr.incoherent.density, serial.cxr.incoherent.density)
+    np.testing.assert_array_equal(parallel.brem.density, serial.brem.density)
+    assert parallel.provenance["identity_digest"] == serial.provenance["identity_digest"]
+    assert parallel.provenance["lockstep_block_model"] == LOCKSTEP_BLOCK_MODEL
+    record = parallel.provenance["host_execution"]
+    assert record["route"] == "thread" and record["transport_core"] == "lockstep"
+    assert record["cpu_workers"] == 2 and record["shards"] == 3
+    assert record["shard_electrons"] == LOCKSTEP_BLOCK_SIZE
+    assert 0 < record["peak_claimed_bytes"] <= record["peak_reserved_bytes"] <= 256 << 20
+    assert events == sorted(events) and LOCKSTEP_BLOCK_SIZE in events and events[-1] == n
 
 
 def test_resources_refuse_an_executor(scene, per_electron):
@@ -228,6 +285,17 @@ def _assert_identical(got, ref, path=""):
             _assert_identical(got[key], value, where)
         elif isinstance(value, np.ndarray):
             np.testing.assert_array_equal(got[key], value, err_msg=where)
+
+
+def test_process_lockstep_probe_and_tail_are_whole_blocks(inline_pool, monkeypatch):
+    width = LOCKSTEP_BLOCK_SIZE
+    route = host_parallel._ProcessRoute({}, "lockstep", 2, GIB, None)
+    route.pool = inline_pool
+    monkeypatch.setattr(host_parallel, "_transport_shard", lambda *args: ({}, 0))
+    sizer = host_parallel.ShardSizer(2 * width + 3, 17, GIB)
+    while not sizer.exhausted:
+        route.submit(sizer).result()
+    assert inline_pool.ranges == [(0, width), (width, 2 * width), (2 * width, 2 * width + 3)]
 
 
 def test_fitted_shard_size_keeps_the_worker_reserve():

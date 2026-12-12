@@ -5,8 +5,8 @@ what bounds peak device memory: scoring adapts its chunks to the pool, so its
 peak does not follow row count (#907). The block size only decides how much of
 that budget retained rows may take. A small first block measures rows per
 electron and bytes per row for this scene, and later blocks follow the largest
-rate seen, so a denser stretch of the population shrinks them. Electron streams
-are counter-addressed, so block sizes do not change transport.
+rate seen, so a denser stretch of the population shrinks them. The lockstep
+core groups complete RNG blocks. Other cores address individual electrons.
 """
 
 from collections.abc import Generator, Iterator, Mapping
@@ -16,6 +16,7 @@ from numbers import Integral
 from typing import Any
 
 from ..._backend import BACKEND
+from .._lockstep import LOCKSTEP_BLOCK_SIZE
 from .transport_options import override_transport_tuning
 
 #: Electrons in the measuring first block.
@@ -48,6 +49,19 @@ def retained_nbytes(block: Mapping[str, Any]) -> int:
     )
 
 
+def lockstep_limit(limit: int, remaining: int) -> int:
+    """Round a transport ceiling down to whole RNG blocks, allowing the final tail."""
+    if limit >= remaining:
+        return remaining
+    if limit < LOCKSTEP_BLOCK_SIZE:
+        raise ValueError(
+            f"lockstep needs a block of at least {min(remaining, LOCKSTEP_BLOCK_SIZE)} "
+            f"electrons, but the limit admits {limit}. Increase the block or memory "
+            "limit, or explicitly select the per-electron core."
+        )
+    return limit - limit % LOCKSTEP_BLOCK_SIZE
+
+
 class MemoryBlockSizer:
     """Choose whole-electron blocks for one streamed run from ``target_mib``."""
 
@@ -68,10 +82,18 @@ class MemoryBlockSizer:
             size = n_electrons  # no rows so far: nothing to retain
         return min(start + size, n_electrons)
 
-    def blocks(self, n_electrons: int, *, start: int = 0) -> Iterator[tuple[int, int]]:
+    def blocks(
+        self, n_electrons: int, *, start: int = 0, lockstep: bool = False
+    ) -> Iterator[tuple[int, int]]:
         """Half-open electron ranges; each is sized after the previous was observed."""
+        if lockstep and start < n_electrons and start % LOCKSTEP_BLOCK_SIZE:
+            raise ValueError("lockstep restart must begin at a canonical block boundary")
         while start < n_electrons:
             stop = self.next_stop(start, n_electrons)
+            if lockstep:
+                # Probe the smallest schedulable unit before estimating how many fit.
+                limit = stop - start if self.spans else LOCKSTEP_BLOCK_SIZE
+                stop = start + lockstep_limit(limit, n_electrons - start)
             self.spans.append((start, stop))
             yield start, stop
             start = stop

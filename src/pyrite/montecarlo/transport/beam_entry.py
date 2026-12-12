@@ -11,6 +11,7 @@ from traceback import clear_frames
 
 import numpy as np
 
+from .._lockstep import LOCKSTEP_BLOCK_SIZE
 from ..bunch_front import resolve_front_tilt
 from ..geometry import (
     beam_entry_jacobian,
@@ -70,8 +71,8 @@ def initial_beam_positions(
 
     Spot and Twiss draws are counter-addressed per electron inside their child
     namespaces, so a block ``[start, stop)`` equals that slice of one larger
-    draw. The lockstep groove phase stays on its sequential child generator, so
-    lockstep grooved results are unchanged and never run in blocks.
+    draw. Lockstep seeks its sequential groove-phase generator to the first
+    global electron of an aligned block.
     ``counter_groove_phase=True`` is the per-electron grooved core's
     counter-addressed phase (#972), block-invariant like the spot draws.
 
@@ -141,11 +142,14 @@ def initial_beam_positions(
             phase = counter_uniforms(child_stream_root(seed, 3, 2), Ne, 1, start=start)
             pos[:, 0] = phase[:, 0] * groove.spacing_ang
         else:
-            # Preserve the released lockstep phase sequence bit-for-bit until
-            # the per-electron grooved routing and model marker are migrated.
-            if start:
-                raise ValueError("grooved beam entry does not support electron blocks")
-            phase_rng = np.random.default_rng(np.random.SeedSequence(seed).spawn(3)[2])
+            # One float64 uniform consumes one PCG64 output. Seek without
+            # allocating or drawing the prefix, preserving the old phases.
+            if start % LOCKSTEP_BLOCK_SIZE:
+                raise ValueError(
+                    "grooved beam entry does not support electron blocks off alignment"
+                )
+            child = np.random.SeedSequence(seed).spawn(3)[2]
+            phase_rng = np.random.Generator(np.random.PCG64(child).advance(int(start)))
             pos[:, 0] = phase_rng.uniform(0.0, groove.spacing_ang, size=Ne)
     if groove is not None:
         # Slide each ray along the beam to its relief-facet entry point.
@@ -390,8 +394,8 @@ def check_electron_block(start, cascade_or_geometry, beam_inputs):
     keys (#923): their roots take global primary keys and every descendant
     stream derives from its parent's lineage. An explicit-launch pass is never
     a primary block; only a cascade's beam-sampled root generation is.
-    Grooves are block-addressed on the per-electron core (#972); the lockstep
-    core refuses every block itself.
+    Grooves are block-addressed on the per-electron core (#972); lockstep
+    requires a canonical block boundary (#1964).
     """
     if int(start) < 0:
         raise ValueError("_electron_start must be non-negative")

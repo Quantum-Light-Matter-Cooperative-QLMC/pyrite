@@ -58,7 +58,6 @@ from .case_tables import (
     _case_stopping_tables,
 )
 from .chunking import _RESOURCE_POLICY
-from .core_fallback import automatic_cpu_core, run_with_core_fallback
 from .cutoffs import electron_cutoffs
 from .cxr_grid import check_cxr_truncation, cxr_truncation_audit, resolve_cxr_grid
 from .cxr_grid import coherent_flat_omission_limit as _coherent_flat_omission_limit
@@ -227,10 +226,9 @@ def _transport_case(
     in whichever process transported it, before the spectrum phase sees it.
 
     block_electrons: internal (#361). Transport ``[0, max(Ne, Ne_brem))`` in
-    electron blocks of this size on the per-electron/CUDA core; the joined
-    segments equal the single-call run bit for bit (see
-    :mod:`.block_transport`). ``None`` keeps the single call. Explicit lockstep
-    is rejected; automatic lockstep falls back per :mod:`.core_fallback`.
+    blocks up to this size. Lockstep boundaries align to its canonical RNG
+    blocks. The joined segments equal the single-call run bit for bit (see
+    :mod:`.block_transport`). ``None`` keeps the single call.
 
     block_monitor: internal (#361, #366), with ``block_electrons`` and equal
     requested maxima ``Ne == Ne_brem``. Hooks may stop transport early and
@@ -301,8 +299,10 @@ def _transport_case(
         # Cap the pool before transport allocates (#1303), at a ceiling above
         # the spectrum budget so the resident join fits (#1315).
         _pkg._ensure_transport_pool_limit()
+    from .block_transport import block_transport_core
+
     channeling = zone_transport is not None
-    auto_cpu, core = automatic_cpu_core(case, transport_core, core, channeling, block_electrons)
+    core = block_transport_core(case, transport_core, core, block_electrons, block_monitor)
     resident = keep_segments_on_device and _resident_transport(case, core, channeling)
     straggling = bool(case.get("straggling", False))
     # The CUDA LUT kernel has no shell soft/hard mode, so production shell runs
@@ -323,11 +323,6 @@ def _transport_case(
     progress_kw = {} if transport_progress is None else {"transport_progress": transport_progress}
     schedule_kw = {**tuned_transport_kwargs(), **split_kw}  # KernelTuning (#776), split
 
-    if block_electrons is not None and core == "lockstep":
-        raise ValueError(
-            "electron blocks need the per-electron or CUDA transport core; "
-            f"{transport_core!r} resolved to 'lockstep'"
-        )
     if block_electrons is not None and "gdf_source" in case:
         raise ValueError("electron blocks do not support GDF beams")
     if block_monitor is not None and (block_electrons is None or Ne != Ne_brem):
@@ -398,18 +393,16 @@ def _transport_case(
             case=case,
             E_cut_by_electrons=E_cut_by_electrons,
             block_electrons=block_electrons,
+            lockstep=core == "lockstep",
             beam_kw=beam_kw,
             progress=transport_progress,
             monitor=block_monitor,
             consume=block_consumer,
         )
 
-    def _attempt(chosen):
-        nonlocal core  # ``_simulate`` reads ``core`` at call time
-        core = chosen
-        return transport_with_recovery(transport, resident, blockwise=block_consumer is not None)
-
-    segs_all, transport_recovery = run_with_core_fallback(_attempt, core, auto_cpu)
+    segs_all, transport_recovery = transport_with_recovery(
+        transport, resident, blockwise=block_consumer is not None
+    )
     if block_monitor is not None:
         # From here on this is the fixed-count case at the realized pair.
         Ne = Ne_transport = int(segs_all["Ne"])

@@ -8,13 +8,6 @@ from typing import Any
 
 from .host import HostResources
 
-_OPT_IN = (
-    "HostResources(cpu_workers > 1) splits histories across CPU workers, which needs the "
-    "per-electron transport core: pass Numerics(execution=KernelTuning("
-    "transport_core='per-electron')). It is a different Monte Carlo realization than the "
-    "automatic CPU (lockstep) core, so it is never selected implicitly"
-)
-
 
 def check_host_resources(
     resources: HostResources | None,
@@ -38,8 +31,8 @@ def check_host_resources(
         raise ValueError("HostResources(cpu_workers > 1) supports scalar Detector runs only")
     if streaming:
         raise ValueError("HostResources(cpu_workers > 1) cannot combine with streamed scoring")
-    if transport_core != "per-electron":
-        raise ValueError(f"{_OPT_IN}; got transport_core={transport_core!r}")
+    if transport_core not in ("auto", "lockstep", "per-electron"):
+        raise ValueError("HostResources(cpu_workers > 1) requires a CPU transport core")
 
 
 def _check_memory_limit(limit: int | None) -> None:
@@ -68,14 +61,16 @@ def host_scope(resources: HostResources | None) -> Generator[None]:
         yield
 
 
-def run_parallel_case(resources: HostResources, case: Any) -> dict[str, Any]:
+def run_parallel_case(
+    resources: HostResources, case: Any, *, transport_core: str = "auto"
+) -> dict[str, Any]:
     """``run_case`` output on admitted workers, with its ``host_execution`` record."""
     from ..montecarlo.runner.host_parallel import run_case_parallel, worker_budget_bytes
 
     worker_bytes = worker_budget_bytes(resources.worker_memory)
     output, layout = run_case_parallel(
         case,
-        transport_core="per-electron",
+        transport_core=transport_core,
         workers=resources.cpu_workers,
         worker_bytes=worker_bytes,
         memory_limit=resources.memory_limit,

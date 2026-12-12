@@ -177,9 +177,9 @@ def beta_from_keV_scalar(E_i):
 
 
 # ---- counter-based per-electron RNG -------------------------------------------
-# The lockstep core draws every random number from one shared `Generator`, so its
-# stream order is "step-major, electron-minor" and cannot be reproduced by
-# threads that run electrons to completion independently. The per-electron core
+# Within a canonical block the lockstep core shares one `Generator` for elastic
+# draws in step-major, electron-minor order. Workers can run whole blocks
+# independently while preserving that order (#1964). The per-electron core
 # below and its CUDA port instead address randomness by (seed, electron, draw
 # index) through a SplitMix64 counter hash. Nothing is carried between draws, so
 # a stream is replayable: re-running a batch after a capacity overflow, changing

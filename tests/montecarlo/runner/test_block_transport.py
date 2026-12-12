@@ -18,6 +18,7 @@ import pytest
 
 from pyrite.campaign.sweep import BeamSpec, Sweep, build_cases
 from pyrite.montecarlo import runner
+from pyrite.montecarlo._lockstep import LOCKSTEP_BLOCK_SIZE
 from pyrite.montecarlo.groove import blazed_groove_spec, entry_points
 from pyrite.montecarlo.runner.block_transport import (
     electron_blocks,
@@ -275,7 +276,7 @@ def test_runner_blocks_equal_fixed_n_spectra():
         _assert_identical(runner._spectrum_case(case, tp), ref)
 
 
-def test_block_driver_rejects_the_lockstep_core():
+def test_lockstep_limit_cannot_split_a_canonical_block():
     case = build_cases(Sweep(material="hopg", n_electrons=4, n_electrons_brem=2))[0]
     with pytest.raises(ValueError, match="lockstep"):
         runner._transport_case(case, transport_core="lockstep", block_electrons=2)
@@ -346,10 +347,29 @@ def test_grooved_per_electron_batches_and_capacity_replays_are_invisible(monkeyp
     _assert_identical(got, ref)
 
 
-def test_grooved_lockstep_still_refuses_blocks():
+def test_grooved_lockstep_refuses_unaligned_starts():
     kw = _grooved_kw() | {"transport_core": "lockstep"}
-    with pytest.raises(ValueError, match="counter-addressed streams"):
+    with pytest.raises(ValueError, match="lockstep"):
         simulate_trajectories(Ne=4, _electron_start=4, **kw)
+
+
+def test_lockstep_outer_blocks_preserve_fixed_trajectories():
+    """The last block is short. The continuum cutoff changes inside a full block."""
+    width = LOCKSTEP_BLOCK_SIZE
+    case = build_cases(
+        Sweep(
+            material="hopg",
+            thickness_ang=500.0,
+            beam=BeamSpec(energy_keV=30.0, energy_spread_frac=1e-3, bunch_length_fs=5.0),
+            tilt_deg=30.0,
+            n_electrons=2 * width + 3,
+            n_electrons_brem=width - 3,
+        )
+    )[0]
+    ref = runner._transport_case(case, transport_core="lockstep")
+    for limit in (width, 2 * width + 1):
+        got = runner._transport_case(case, transport_core="lockstep", block_electrons=limit)
+        _assert_identical(got["segs"], ref["segs"])
 
 
 class _DeviceArray:
