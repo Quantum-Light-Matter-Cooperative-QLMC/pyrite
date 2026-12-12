@@ -161,6 +161,7 @@ def test_short_band_split_proof_is_opt_in_and_requires_exact_host_offsets():
     assert launch_flags(exact) == (True,)
 
 
+@pytest.mark.slow
 def test_short_band_split_preserves_cutoff_rows_and_original_tail(monkeypatch, table):
     if BACKEND.name != "cuda" or not brem._jit_reduction_enabled():
         pytest.skip("unit-transmission band kernel requires CUDA FP32")
