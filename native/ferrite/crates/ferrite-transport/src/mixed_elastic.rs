@@ -1,7 +1,7 @@
 //! Deterministic mixed-elastic kernels adapted from Ferrite
 //! 061da137324ce077e2d108e1075ac501777c3e58 (mixed_elastic.rs).
 
-use crate::elsepa::bracket_log;
+use crate::{elsepa::bracket_log, hard_inelastic::log_grid_frac};
 
 /// Power-basis coefficients per panel of each soft moment (`SOFT_MOMENT_COEFFICIENTS`).
 pub const SOFT_COEFFICIENTS: usize = 4;
@@ -126,6 +126,223 @@ fn hinge_moments(step_cm: f64, soft_1: f64, soft_2: f64) -> (f64, f64) {
     (first, second)
 }
 
+/// Python's two-argument `max`: the first value unless the second is larger.
+#[inline]
+fn py_max(a: f64, b: f64) -> f64 {
+    if b > a { b } else { a }
+}
+
+/// Python's two-argument `min`: the first value unless the second is smaller.
+#[inline]
+fn py_min(a: f64, b: f64) -> f64 {
+    if b < a { b } else { a }
+}
+
+/// PENELOPE's limit on a step, in hard mean free paths (`MIXED_MAX_STEP_HARD_MFP`).
+pub const MAX_STEP_HARD_MFP: f64 = 4.0;
+
+/// Energy window of a step's hazard bounds as a multiple of `C2`
+/// (`MIXED_STEP_LOSS_MARGIN`).
+pub const STEP_LOSS_MARGIN: f64 = 1.5;
+
+/// What ends a planned mixed step (`STEP_END_*`).
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum StepEnd {
+    Limit,
+    Elastic,
+    Inelastic,
+    Radiative,
+}
+
+/// One element's slice of the mixed split tables: the hard fraction per
+/// node row and the `ln T1`, `ln T2` panel cubics at `SOFT_COEFFICIENTS * row`.
+pub struct Split<'a> {
+    hard_fraction: &'a [f64],
+    t1: &'a [f64],
+    t2: &'a [f64],
+}
+
+impl<'a> Split<'a> {
+    /// Borrow one element's rows; `nodes` is its ELSEPA energy-node count.
+    #[must_use]
+    pub fn new(
+        nodes: usize,
+        hard_fraction: &'a [f64],
+        t1: &'a [f64],
+        t2: &'a [f64],
+    ) -> Option<Self> {
+        let coefficients = nodes.checked_mul(SOFT_COEFFICIENTS)?;
+        (nodes >= 2
+            && hard_fraction.len() == nodes
+            && t1.len() == coefficients
+            && t2.len() == coefficients)
+            .then_some(Self {
+                hard_fraction,
+                t1,
+                t2,
+            })
+    }
+
+    /// Hard elastic rate [cm⁻¹] (`mixed_elastic._mixed_hard_rate_scalar`).
+    ///
+    /// Validation: mixed-elastic-split
+    #[must_use]
+    pub fn hard_rate(&self, nodes: &[f64], log_rates: &[f64], e_kev: f64) -> f64 {
+        let (row, frac) = bracket_log(nodes, (e_kev * 1e3).ln());
+        let rate = (log_rates[row] + frac * (log_rates[row + 1] - log_rates[row])).exp();
+        rate * self.hard_fraction[row]
+    }
+
+    /// Upper bound [cm⁻¹] of the hard rate on `[low, high]` keV
+    /// (`mixed_elastic._hard_rate_bound_scalar`).
+    ///
+    /// Validation: mixed-elastic-split
+    #[must_use]
+    pub fn hard_rate_bound(&self, nodes: &[f64], log_rates: &[f64], low: f64, high: f64) -> f64 {
+        let mut bound = py_max(
+            self.hard_rate(nodes, log_rates, low),
+            self.hard_rate(nodes, log_rates, high),
+        );
+        let (row_low, _) = bracket_log(nodes, (low * 1e3).ln());
+        let (row_high, _) = bracket_log(nodes, (high * 1e3).ln());
+        let hf = self.hard_fraction;
+        for node in (row_low + 1)..=row_high {
+            let rate = log_rates[node].exp() * py_max(hf[node - 1], hf[node]);
+            if rate > bound {
+                bound = rate;
+            }
+        }
+        bound
+    }
+
+    /// Map a uniform onto the hard part `(xi_c, 1)` of the angular quantile
+    /// (`mixed_elastic._mixed_hard_quantile_scalar`).
+    ///
+    /// Validation: mixed-elastic-split
+    #[must_use]
+    pub fn hard_quantile(&self, nodes: &[f64], uniform: f64, e_kev: f64) -> f64 {
+        let (row, _) = bracket_log(nodes, (e_kev * 1e3).ln());
+        1.0 - self.hard_fraction[row] * (1.0 - uniform)
+    }
+
+    /// Inverse soft transport paths `(1/λ1, 1/λ2)` [cm⁻¹]
+    /// (`mixed_elastic._mixed_soft_rates_scalar`).
+    ///
+    /// Validation: mixed-elastic-soft-moments
+    #[must_use]
+    pub fn soft_rates(&self, nodes: &[f64], log_rates: &[f64], e_kev: f64) -> (f64, f64) {
+        let (row, frac) = bracket_log(nodes, (e_kev * 1e3).ln());
+        let rate = (log_rates[row] + frac * (log_rates[row + 1] - log_rates[row])).exp();
+        let first = soft_moment(self.t1, row, frac);
+        let second = soft_moment(self.t2, row, frac);
+        (2.0 * rate * first, 6.0 * rate * (first - second))
+    }
+}
+
+/// Upper bound of a rate linear between the knots of `log_grid`
+/// (`mixed_elastic._grid_rate_bound`).
+///
+/// Validation: mixed-elastic-hinge
+#[must_use]
+pub fn grid_rate_bound(rate: &[f64], log_grid: &[f64], log_low: f64, log_high: f64) -> Option<f64> {
+    let n = log_grid.len();
+    let (low, frac_low) = log_grid_frac(log_grid, n, log_low)?;
+    let (high, frac_high) = log_grid_frac(log_grid, n, log_high)?;
+    let at = |i: usize| rate.get(i).copied();
+    let mut bound = py_max(
+        at(low)? + frac_low * (at(low + 1)? - at(low)?),
+        at(high)? + frac_high * (at(high + 1)? - at(high)?),
+    );
+    for knot in (low + 1)..=high {
+        let value = at(knot)?;
+        if value > bound {
+            bound = value;
+        }
+    }
+    Some(bound)
+}
+
+/// Step length [Å] and what ends it, from each clock's proposal distance
+/// (`mixed_elastic._plan_mixed_step`). `bounds` holds the elastic [cm⁻¹],
+/// inelastic and radiative [Å⁻¹] rate bounds; a limit wins only when strictly
+/// shorter.
+///
+/// Validation: mixed-elastic-hinge
+#[must_use]
+pub fn plan_step(
+    [elastic, inelastic, radiative]: [f64; 3],
+    bounds: [f64; 3],
+    limit: f64,
+) -> (f64, StepEnd) {
+    let (mut length, mut end) = (elastic, StepEnd::Elastic);
+    if inelastic < length {
+        (length, end) = (inelastic, StepEnd::Inelastic);
+    }
+    if radiative < length {
+        (length, end) = (radiative, StepEnd::Radiative);
+    }
+    let hard_total = bounds[0] + (bounds[1] + bounds[2]) * 1e8;
+    let cap = py_min(limit, MAX_STEP_HARD_MFP * 1e8 / hard_total);
+    if cap < length {
+        return (cap, StepEnd::Limit);
+    }
+    (length, end)
+}
+
+/// Lower energy [keV] of a step's hazard window, `max(E (1 - 1.5 C2), E_cut)`.
+#[must_use]
+pub fn window_low(e_kev: f64, c2: f64, cutoff_kev: f64) -> f64 {
+    py_max(e_kev * (1.0 - STEP_LOSS_MARGIN * c2), cutoff_kev)
+}
+
+/// A step's length limit [Å]: the layer limit or the `C2` energy-loss limit.
+#[must_use]
+pub fn step_limit(layer_limit: f64, c2: f64, e_kev: f64, stopping: f64) -> f64 {
+    py_min(layer_limit, c2 * e_kev / (-stopping))
+}
+
+/// Python's `max(x, 0.0)` for a step's remaining distances.
+#[must_use]
+pub fn clamp_remaining(x: f64) -> f64 {
+    py_max(x, 0.0)
+}
+
+/// Two-box artificial soft distribution, PENELOPE-2024 Eqs. (4.30)-(4.32)
+/// (`mixed_elastic._sample_hinge_mu`).
+///
+/// Validation: mixed-elastic-hinge
+#[must_use]
+pub fn sample_hinge_mu(first: f64, mut second: f64, uniform: f64) -> f64 {
+    if first <= 0.0 {
+        return 0.0;
+    }
+    if second < 0.0 {
+        second = 0.0;
+    }
+    let mut mu_0 = (2.0 * first - 3.0 * second) / (1.0 - 2.0 * first);
+    if mu_0 < 0.0 {
+        mu_0 = 0.0;
+    }
+    let mut a = 1.0 - 2.0 * first + mu_0;
+    if a > 1.0 {
+        a = 1.0;
+    }
+    if uniform < a {
+        return mu_0 * uniform / a;
+    }
+    mu_0 + (1.0 - mu_0) * (uniform - a) / (1.0 - a)
+}
+
+/// Polar cosine of the hinge deflection after a `step_ang` Å step with the
+/// layer's soft rates (`mixed_elastic._hinge_direction` before its rotation).
+///
+/// Validation: mixed-elastic-hinge
+#[must_use]
+pub fn hinge_cosine(step_ang: f64, (soft_1, soft_2): (f64, f64), uniform: f64) -> f64 {
+    let (first, second) = hinge_moments(step_ang * 1e-8, soft_1, soft_2);
+    1.0 - 2.0 * sample_hinge_mu(first, second, uniform)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -141,6 +358,71 @@ mod tests {
         assert_eq!(row, [1.0, 4.0, 0.0, 0.0, 0.0, 0.0]);
         assert!(tables.layer(&[1], &[3], 1.0, 1.0, 4.0, 0.0).is_none());
         assert!(Tables::new(&nodes, &rates, [&hard, &hard, &none]).is_none());
+    }
+
+    #[test]
+    fn plan_step_takes_the_shortest_proposal_unless_the_cap_is_shorter() {
+        let small = [2.0e-9, 3.0e-9, 5.0e-9];
+        assert_eq!(
+            plan_step([10.0, 20.0, 30.0], small, 1e9),
+            (10.0, StepEnd::Elastic)
+        );
+        assert_eq!(
+            plan_step([20.0, 10.0, 30.0], small, 1e9),
+            (10.0, StepEnd::Inelastic)
+        );
+        assert_eq!(
+            plan_step([20.0, 30.0, 10.0], small, 1e9),
+            (10.0, StepEnd::Radiative)
+        );
+        // Ties keep the earlier clock; the cap wins only when strictly shorter.
+        assert_eq!(
+            plan_step([10.0, 10.0, 10.0], small, 10.0),
+            (10.0, StepEnd::Elastic)
+        );
+        let bounds = [2.0, 3.0, 5.0];
+        let cap = 4.0 * 1e8 / (2.0 + 8.0 * 1e8);
+        assert_eq!(
+            plan_step([1e9, 1e9, 1e9], bounds, 1e12),
+            (cap, StepEnd::Limit)
+        );
+        assert_eq!(plan_step([1e9; 3], small, 7.0), (7.0, StepEnd::Limit));
+    }
+
+    #[test]
+    fn hinge_mu_follows_the_two_box_law() {
+        assert_eq!(sample_hinge_mu(0.0, 1.0, 0.5), 0.0);
+        let (first, second) = (0.25, 0.1);
+        let mu_0 = (2.0 * first - 3.0 * second) / (1.0 - 2.0 * first);
+        let a = 1.0 - 2.0 * first + mu_0;
+        assert_eq!(sample_hinge_mu(first, second, a), mu_0);
+        assert_eq!(sample_hinge_mu(first, second, 1.0), 1.0);
+        assert_eq!(
+            sample_hinge_mu(first, -0.5, 0.3),
+            sample_hinge_mu(first, 0.0, 0.3)
+        );
+        // No soft deflection keeps the direction.
+        assert_eq!(hinge_cosine(1e4, (0.0, 0.0), 0.7), 1.0);
+    }
+
+    #[test]
+    fn split_rates_bound_and_quantile() {
+        let nodes = [1.0_f64, 2.0, 4.0].map(|e| (1e3 * e).ln());
+        let rates = [1.0_f64, 4.0, 1.0].map(f64::ln);
+        let hard = [1.0, 0.5, 0.25];
+        let none = [f64::NEG_INFINITY, 0.0, 0.0, 0.0].repeat(3);
+        let split = Split::new(3, &hard, &none, &none).unwrap();
+        assert!(Split::new(3, &hard[..2], &none, &none).is_none());
+        assert_eq!(split.hard_rate(&nodes, &rates, 2.0), 2.0);
+        assert_eq!(split.hard_rate_bound(&nodes, &rates, 1.0, 4.0), 4.0);
+        assert_eq!(split.hard_quantile(&nodes, 0.0, 3.0), 0.5);
+        assert_eq!(split.hard_quantile(&nodes, 1.0, 3.0), 1.0);
+        assert_eq!(split.soft_rates(&nodes, &rates, 2.0), (0.0, 0.0));
+        let grid = [0.0, 1.0, 2.0];
+        let hazard = [1.0, 3.0, 2.0];
+        assert_eq!(grid_rate_bound(&hazard, &grid, 0.0, 0.5), Some(2.0));
+        assert_eq!(grid_rate_bound(&hazard, &grid, 0.5, 1.5), Some(3.0));
+        assert_eq!(grid_rate_bound(&hazard, &grid[..1], 0.0, 0.5), None);
     }
 
     #[test]
