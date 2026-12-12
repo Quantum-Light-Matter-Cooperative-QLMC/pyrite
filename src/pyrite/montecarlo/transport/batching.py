@@ -573,7 +573,7 @@ def _drive_per_electron_batches(
             seg_count, exit_code = _batch_status_vectors(xp, m)
             _nsys_pop()
             _nsys_push("pyrite.transport.launch")
-            compact_columns = core(
+            launched = core(
                 (e, m, cap, d_keys),
                 *core_args,
                 scratch,
@@ -590,7 +590,6 @@ def _drive_per_electron_batches(
             seen_max = max(seen_max, needed)
             if needed <= cap:
                 break
-            compact_columns = None
             cap = _capacity_for(seen_max, config)
             d_pos[sl], d_dirs[sl], d_E[sl], d_clock[sl] = snap
             m = _batch_electrons(e, cap, Ne, config, row_bytes)
@@ -603,7 +602,7 @@ def _drive_per_electron_batches(
             raise RuntimeError("segment buffer exhausted")
         _nsys_push("pyrite.transport.compact")
         if owned_columns:
-            batches.append(compact_columns)
+            batches.append(launched)
         else:
             _finish_batch_rows(
                 xp,
@@ -616,6 +615,7 @@ def _drive_per_electron_batches(
                 nseg,
                 total,
                 to_host,
+                launched,
             )
         nseg += total
         if vacuum is not None:
@@ -653,9 +653,13 @@ def _drive_per_electron_batches(
 
 
 def _finish_batch_rows(
-    xp, cap, seg_count, scratch, midpoint, batches, out_bufs, nseg, total, to_host
+    xp, cap, seg_count, scratch, midpoint, batches, out_bufs, nseg, total, to_host, rows=None
 ):
     """Compact dense scratch into retained device batches or host output."""
+    if isinstance(rows, int):  # the serial CPU core's dense prefix of m * cap rows (#2013)
+        if rows != total:
+            raise RuntimeError(f"dense transport rows {rows} != segment count {total}")
+        cap, seg_count = seg_count.size * cap, np.full(1, total, dtype=np.int64)
     m = seg_count.size
     # Frozen transport uses just the first seven fields. Leave disabled
     # columns (e.g. secondary directions) empty in both output paths.
