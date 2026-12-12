@@ -137,6 +137,97 @@ def test_source_bands_score_whole_rows_without_escape(monkeypatch, table, n_band
     np.testing.assert_allclose(values, reference, rtol=8 * np.finfo(np.float32).eps)
 
 
+def test_short_band_split_proof_is_opt_in_and_requires_exact_host_offsets():
+    from pyrite.montecarlo.spectrum._brem_primary_bands import (
+        _PackedBandWeights,
+        _prepare_primary_bands,
+        _short_band_split_override,
+    )
+
+    def launch_flags(offsets):
+        weights = _PackedBandWeights(
+            np.ones(offsets[-1]), np.asarray(offsets, dtype=np.uint32), sorted_nodes=True
+        )
+        _, _, _, launch, _ = _prepare_primary_bands(
+            weights, None, 1, True, lambda: None, band_dtype=np.float64
+        )
+        return launch[2:]
+
+    exact = (0, 16, 32, 496)
+    assert launch_flags(exact) == (True,)
+    with _short_band_split_override():
+        assert launch_flags(exact) == (True, True)
+        assert launch_flags((0, 16, 33, 496)) == (True,)
+    assert launch_flags(exact) == (True,)
+
+
+def test_short_band_split_preserves_cutoff_rows_and_original_tail(monkeypatch, table):
+    if BACKEND.name != "cuda" or not brem._jit_reduction_enabled():
+        pytest.skip("unit-transmission band kernel requires CUDA FP32")
+    from pyrite.montecarlo.spectrum import brem_band_jit
+    from pyrite.montecarlo.spectrum._brem_band_batch import DEFAULT_BAND_ROWS
+    from pyrite.montecarlo.spectrum._brem_primary_bands import _short_band_split_override
+
+    # Each scored primary has one energy. Include partially truncated bands,
+    # exact k == T endpoints, and an extra row that must use the original launch.
+    n_rows = DEFAULT_BAND_ROWS + 1
+    energies = np.array([12.0, 16.0, 24.0, 32.0, 100.0, 190.0])
+    segments = _segments(n=n_rows, n_electrons=energies.size + 1)
+    segments["elec_id"] = np.arange(n_rows) % energies.size
+    segments["E_keV"] = energies[segments["elec_id"]]
+    segments["layer"] = np.zeros(n_rows, dtype=int)
+    grids = [np.linspace(1e3, 16e3, 16), np.linspace(17e3, 32e3, 16), np.linspace(33e3, 190e3, 464)]
+    rules = [(grid, np.ones_like(grid)) for grid in grids]
+    # The 16 keV node is counted at equality and omitted below the endpoint.
+    rules[0][1][:-1] = 0.0
+    kwargs = dict(
+        cutoff_eV=1000.0,
+        bremslib_tables={"C": table},
+        composition=[("C", 0.1)],
+        n_hat=np.array([0.6, 0.0, 0.8]),
+        layers=[(0.0, 2000.0, [("C", 0.0)])],
+        chunk=n_rows,
+        unit_transmission=True,
+    )
+    original_kernel = brem_band_jit._band_kernel
+    original_group = brem_band_jit._group_primary_rows
+    launches = []
+    rows = []
+
+    def capture_kernel(*args, **kwargs):
+        kernel = original_kernel(*args, **kwargs)
+
+        def launch(grid, block, arguments, *, shared_mem):
+            launches.append((grid, block))
+            kernel(grid, block, arguments, shared_mem=shared_mem)
+
+        return launch
+
+    def capture_rows(row_sum, *args):
+        rows.append(brem_band_jit.xp.asnumpy(row_sum).view(np.uint32))
+        return original_group(row_sum, *args)
+
+    monkeypatch.setattr(brem_band_jit, "_band_kernel", capture_kernel)
+    monkeypatch.setattr(brem_band_jit, "_group_primary_rows", capture_rows)
+    monkeypatch.setattr(brem_band_jit, "GROUPING", "ordered")
+    reference = brem_events._score_coupled_brem_bands(segments, rules, **kwargs)
+    assert launches == [((DEFAULT_BAND_ROWS, 3), (256,)), ((1, 3), (256,))]
+    reference_rows, rows[:] = list(rows), []
+    launches.clear()
+    with _short_band_split_override():
+        candidate = brem_events._score_coupled_brem_bands(segments, rules, **kwargs)
+    assert launches == [
+        ((DEFAULT_BAND_ROWS, 2), (32,)),
+        ((DEFAULT_BAND_ROWS, 1), (256,)),
+        ((1, 3), (256,)),
+    ]
+    assert reference[0, 0] == 0.0 < reference[1, 0]
+    assert np.all(reference[:4, 2] == 0.0) and np.all(reference[4:6, 2] > 0.0)
+    np.testing.assert_array_equal(candidate.view(np.uint64), reference.view(np.uint64))
+    for actual, expected in zip(rows, reference_rows, strict=True):
+        np.testing.assert_array_equal(actual, expected)
+
+
 @pytest.mark.parametrize("nodes", [64, 176, 496])
 @pytest.mark.parametrize("layered,plasma", [(False, 0.0), (True, 0.0), (True, 30.0)])
 def test_band_primary_parity_and_moments(monkeypatch, table, nodes, layered, plasma):
