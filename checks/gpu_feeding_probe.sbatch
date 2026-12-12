@@ -24,6 +24,9 @@ issue=1694
 if [[ "$route" == ranges ]]; then
     issue=1962
     export PYRITE_MC_TRANSPORT_PRECISION=fp64
+elif [[ "$route" == baseline ]]; then
+    issue=1959
+    export PYRITE_MC_TRANSPORT_PRECISION=fp64
 fi
 out="$HOME/runs/$issue/$SLURM_JOB_ID"
 mkdir -p "$out"
@@ -49,6 +52,31 @@ run() {
         { cat "$out/$tag.log"; return 1; }
     cat "$out/$tag.log"
 }
+
+if [[ "$route" == baseline ]]; then
+    probe=(srun --cpu-bind=cores "${probe[@]}")
+    srun --cpu-bind=cores bash -c 'taskset -pc $$; lscpu -e=CPU,CORE,SOCKET,NODE' > "$out/cpu-topology.txt"
+    nvidia-smi -q > "$out/nvidia-smi.txt"
+    baseline() {
+        local tag="$1" histories="$2" cases="$3"
+        local size=$((histories / 2))
+        if (( size > 262144 )); then size=262144; fi
+        local arms=(resident stream-5000 stream-auto "stream-$size" "overlap-$size" joined-cpu)
+        if (( cases > 1 )); then arms+=(thread-4 thread-6 process-4); fi
+        local arm
+        for arm in "${arms[@]}"; do
+            run "$tag-first-$arm" --histories "$histories" --cases "$cases" --baseline-first-use "$arm"
+        done
+        run "$tag-warm" --histories "$histories" --cases "$cases" --repeats 7
+    }
+    baseline sweep-40k-12 40000 12
+    baseline sweep-20k-24 20000 24
+    baseline single-40k 40000 1
+    export STREAM_CXR=none
+    baseline sweep-brem-40k-12 40000 12
+    baseline single-brem-40k 40000 1
+    exit 0
+fi
 
 if [[ "$route" == ranges ]]; then
     lscpu -e=CPU,CORE,SOCKET,NODE > "$out/cpu-topology.txt" 2>&1 ||
