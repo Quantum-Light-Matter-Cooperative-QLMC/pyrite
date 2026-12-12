@@ -40,23 +40,34 @@ def _keyed_args(args, sl):
 
 
 def _detach(rows, vacuum, lo):
-    """Copy the emitted prefixes out of the worker's full fixed reservation.
+    """Return a block's emitted prefixes with absolute electron IDs.
 
-    The copies are the coordinator's retained output, not worker scratch: they
-    outlive the task token and are admitted against host headroom only. Charging
-    them to ``worker_memory`` refused blocks the serial path completes (#1964,
-    Queen job 22675: W 1 MeV, 513 MiB of rows against 146 MiB left in a token).
+    A pool task copies them out of its full fixed reservation: the copies are
+    the coordinator's retained output, not worker scratch, so they outlive the
+    task token and are admitted against host headroom only. Charging them to
+    ``worker_memory`` refused blocks the serial path completes (#1964, Queen
+    job 22675: W 1 MeV, 513 MiB of rows against 146 MiB left in a token).
+
+    A block on the coordinator returns views instead: the coordinator appends
+    them before it starts the next block, so each row is copied once (#1964,
+    Queen job 22694: a copy here plus a final join cost more than blocking
+    saved in the kernel).
     """
-    phase = "lockstep compacted rows"
-    size = sum(a.nbytes for a in rows.values()) + sum(a.nbytes for a in vacuum)
-    admit_host_allocation(size, phase)
-    with reserve_or_raise(phase):
-        compact = {key: a.copy() for key, a in rows.items()}
-        legs = tuple(a.copy() for a in vacuum)
+    from ._lockstep_pool import in_pool_worker
+
+    if in_pool_worker():
+        phase = "lockstep compacted rows"
+        size = sum(a.nbytes for a in rows.values()) + sum(a.nbytes for a in vacuum)
+        admit_host_allocation(size, phase)
+        with reserve_or_raise(phase):
+            rows = {key: a.copy() for key, a in rows.items()}
+            vacuum = tuple(a.copy() for a in vacuum)
     if lo:
-        compact["seg_id"] += lo
-        legs[-1][:] += lo
-    return compact, legs
+        # Private scratch or private copies: shifting in place is safe.
+        rows["seg_id"] += lo
+        if vacuum[-1].size:
+            vacuum[-1][:] += lo
+    return rows, vacuum
 
 
 def _run_block(t, lo, hi, allocate, dispatch):
@@ -96,19 +107,27 @@ def _run_block(t, lo, hi, allocate, dispatch):
     return fixed_buffers.replay_fixed_buffers(p, None, start, c, attempt)
 
 
-def _join(parts):
-    """Release compact pieces column by column to bound the peak of the join."""
-    phase = "lockstep column join"
-    admit_host_allocation(sum(part.nbytes for part in parts), phase)
+def _append(columns, key, part):
+    """Grow one ordered output column in place and copy a block's rows into it.
+
+    Large NumPy buffers are ``realloc``-ed, so growth remaps the rows already
+    written instead of copying them, and no second full-size join is needed.
+    """
+    phase = "lockstep ordered rows"
+    admit_host_allocation(part.nbytes, phase)
+    head = columns.get(key)
     with reserve_or_raise(phase):
-        result = np.concatenate(parts)
-    parts.clear()
-    return result
+        if head is None:
+            columns[key] = part.copy(order="C")
+            return
+        n = len(head)
+        head.resize((n + len(part), *head.shape[1:]), refcheck=False)
+    head[n:] = part
 
 
 def run_lockstep_blocks(t, allocate, dispatch):
     """Return one prepared pass and one outcome in canonical block order."""
-    from ._lockstep_pool import map_lockstep_blocks
+    from ._lockstep_pool import in_pool_worker, map_lockstep_blocks
 
     p = t.inputs
     width = LOCKSTEP_BLOCK_SIZE
@@ -117,27 +136,42 @@ def run_lockstep_blocks(t, allocate, dispatch):
     e = t.entry
     entry = sum(a[:width].nbytes for a in (e.alive, e.clock, e.pos, e.dirs, e.E_keV))
     required = fixed_buffers.fixed_bytes(p, t.controls, width * steps) + entry
-    columns = {key: [] for key in fixed_buffers.row_schema(p, t.controls, t.sec_on, 0)}
-    legs = [[] for _ in range(5)]
+    columns, legs = {}, {}
     totals = dict.fromkeys(("nseg", "n_back", "n_trans", "n_side", "n_cutoff"), 0)
 
+    reuse = {}
+
+    def scratch(inputs, controls, sec_on):
+        """Blocks on the coordinator share one reservation whose pages are already resident.
+
+        Each block's views are appended before the next block starts, so
+        reuse never overwrites rows still being read. Pool tasks own theirs.
+        """
+        if in_pool_worker():
+            return allocate(inputs, controls, sec_on)
+        n = inputs.Ne * inputs.max_steps
+        if reuse.get("rows", 0) < n:
+            reuse.clear()  # Release the smaller rows before a replay reserves more.
+            reuse["buffers"], reuse["rows"] = allocate(inputs, controls, sec_on), n
+        return {key: a[:n] if len(a) else a for key, a in reuse["buffers"].items()}
+
     def run_block(lo, hi):
-        return _run_block(t, lo, hi, allocate, dispatch)
+        return _run_block(t, lo, hi, scratch, dispatch)
 
     with map_lockstep_blocks(run_block, p.Ne, required) as results:
         for _lo, hi, value in results:
             rows, outcome = value
-            for key in columns:
-                columns[key].append(rows[key])
-            for parts, array in zip(legs, outcome.vacuum, strict=True):
-                parts.append(array)
+            for key, part in rows.items():
+                _append(columns, key, part)
+            for index, part in enumerate(outcome.vacuum):
+                _append(legs, index, part)
             for key in totals:
                 totals[key] += getattr(outcome, key)
             if p.transport_progress is not None:
                 p.transport_progress(hi, p.Ne)
-            del value, rows
-    buffers = {key: _join(parts) for key, parts in columns.items()}
-    vacuum = tuple(_join(parts) for parts in legs)
-    return replace(t, buffers=buffers), replace(
+            # Release a serial block's scratch before the next one reserves.
+            del value, rows, part
+    vacuum = tuple(legs[index] for index in range(len(legs)))
+    return replace(t, buffers=columns), replace(
         outcome, **totals, stragg_dE=t.stragg_dE, vacuum=vacuum
     )

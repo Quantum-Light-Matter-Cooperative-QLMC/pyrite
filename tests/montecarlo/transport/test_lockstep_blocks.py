@@ -164,3 +164,24 @@ def test_compacted_rows_are_not_charged_to_worker_memory(monkeypatch):
     assert request.active == 2
     for key in ("L_ang", "E_end_keV", "electron_id"):
         assert threaded[key].tobytes() == serial[key].tobytes(), key
+
+
+def test_serial_blocks_reuse_one_reservation_and_match_threads(monkeypatch):
+    """Queen job 22694: per-block scratch plus copy-and-join made blocking slower."""
+    calls = []
+    allocate = host_pass.allocate_fixed_rows
+
+    def counted(schema, **kwargs):
+        calls.append(schema["seg_mid"][0])
+        return allocate(schema, **kwargs)
+
+    monkeypatch.setattr(host_pass, "allocate_fixed_rows", counted)
+    serial = _run(3 * B + 5)
+    assert len(calls) == 1
+    with lockstep_workers(2, 32 << 20) as request:
+        threaded = _run(3 * B + 5)
+    assert request.active == 2 and len(calls) == 5
+    for key, arr in serial.items():
+        if isinstance(arr, np.ndarray):
+            assert arr.flags.c_contiguous, key
+            assert arr.tobytes() == threaded[key].tobytes(), key

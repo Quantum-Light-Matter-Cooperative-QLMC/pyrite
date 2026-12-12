@@ -42,6 +42,12 @@ class _Request:
 
 
 _REQUEST: ContextVar[_Request | None] = ContextVar("lockstep_pool", default=None)
+_POOLED: ContextVar[bool] = ContextVar("lockstep_pooled", default=False)
+
+
+def in_pool_worker() -> bool:
+    """True inside a pool task, whose scratch is released before the coordinator reads it."""
+    return _POOLED.get()
 
 
 @contextmanager
@@ -63,6 +69,7 @@ def check_lockstep_scratch(size: int) -> None:
 
 
 def _worker(run_block, lo, hi, token):
+    _POOLED.set(True)  # Each task runs in its own copied context.
     with cpu_transport_worker_scope(), transport_reservation_scope(token):
         try:
             return run_block(lo, hi)
