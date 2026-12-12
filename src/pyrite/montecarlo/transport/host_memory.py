@@ -340,17 +340,24 @@ class GrowingHostRows:
     def column(self, name: str) -> _GrowingColumn:
         return _GrowingColumn(self, name)
 
+    def growth_size(self, rows: int) -> tuple[int, int]:
+        """Capacity and replacement bytes needed to hold this many rows."""
+        if rows <= self.capacity:
+            return self.capacity, 0
+        capacity = max(int(rows), self.capacity + max(1, self.capacity // 2))
+        new_bytes = sum(
+            capacity * int(np.prod(tail)) * np.dtype(dtype).itemsize
+            for tail, dtype in self.specs.values()
+        )
+        return capacity, new_bytes
+
     def reserve(self, rows: int) -> None:
         from ._host_array_claims import host_array_claims, require_transport_reservation
 
         require_transport_reservation(self._reservation)
         if rows <= self.capacity:
             return
-        capacity = max(int(rows), self.capacity + max(1, self.capacity // 2))
-        new_bytes = sum(
-            capacity * int(np.prod(tail)) * np.dtype(dtype).itemsize
-            for tail, dtype in self.specs.values()
-        )
+        capacity, new_bytes = self.growth_size(rows)
         # All old arrays and staged rounds are *still live* while new buffers
         # are allocated and copied. Charge their entire replacement payload.
         phase = "retained transport output grow/assembly"

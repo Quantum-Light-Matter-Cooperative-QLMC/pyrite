@@ -7,30 +7,35 @@ from functools import cache
 
 import numpy as np
 
-from ..._device_access import cpu_transport_worker_active
 from ..._util.arrays import host_array
 from ..._util.env import env_value
 from ._host_array_claims import (
-    active_transport_reservation,
     host_array_claims,
     transport_reservation_active,
 )
+from ._host_batch import (
+    _ELECTRON_STATUS_BYTES,
+    _accounted_thread_core,
+    _batch_compaction_mask,
+    _batch_exit_counts,
+    _batch_replay_snapshot,
+    _batch_status_vectors,
+    _guarded_output_owner,
+    _post_probe_capacity,
+    _try_guarded_batch,
+)
 from ._host_compaction import compact_reserved_rows
-from ._host_reservations import ReservationInvariantError
 from .continuation import (
     TransportContinuationConfig,
     _drive_continuation_rounds,
     check_schedule,
     schedule_from_env,
 )
-from .cores import (
-    EXIT_BACKSCATTERED,
-    EXIT_CUTOFF_STOPPED,
-    EXIT_SIDE,
-    EXIT_STEP_LIMITED,
-    EXIT_TRANSMITTED,
+from .host_memory import (
+    admit_batch_download,
+    admit_host_allocation,
+    reserve_or_raise,
 )
-from .host_memory import admit_batch_download, admit_host_allocation, reserve_or_raise
 from .kinematics import _beta_array, stream_keys
 from .scattering import _elsepa_rate_scalar, _sigma_browning_cm2
 from .stopping import _dEds_spliced_compound
@@ -414,8 +419,6 @@ def split_transport_core(requested: str = "auto", n_histories: int = 0) -> str:
 # Frozen schema only: float64 mid(3) + dir(3) + len + E + t0 = 9, int64 id,
 # int16 layer. Wider schemas are costed by :func:`_scratch_row_bytes`.
 _SEG_SCRATCH_BYTES = 9 * 8 + 8 + 2
-# Per-electron int64 segment count and int8 exit code allocated with each batch.
-_ELECTRON_STATUS_BYTES = 8 + 1
 
 
 # Midpoint flight end state: float64 E_end, t_end; int64 flight, substep; int8 event.
@@ -520,6 +523,7 @@ def _drive_per_electron_batches(
     on_batch=None,
     split_args=None,
     vacuum=None,
+    guarded_owner=None,
 ):
     """Run capacity-replayed batches for either exact or LUT transport.
 
@@ -549,12 +553,39 @@ def _drive_per_electron_batches(
     row_bytes = _scratch_row_bytes(
         midpoint, inelastic, radiative, secondaries, grooved=vacuum is not None
     )
+
+    def allocate(m, cap):
+        _nsys_push("pyrite.transport.scratch")
+        try:
+            scratch = (
+                None
+                if owned_columns
+                else _alloc_batch_scratch(xp, m, cap, midpoint, inelastic, radiative, secondaries)
+            )
+            return scratch, _batch_status_vectors(xp, m)
+        finally:
+            _nsys_pop()
+
+    def launch(kernel, run, scratch, status):
+        _nsys_push("pyrite.transport.launch")
+        try:
+            launched = kernel(run, *core_args, scratch, status, straggling_args, *extra_args)
+        finally:
+            _nsys_pop()
+        # CUDA launches asynchronously; this scalar read is the device sync.
+        _nsys_push("pyrite.transport.capsync")
+        try:
+            return launched, int(status[0].max())
+        finally:
+            _nsys_pop()
+
     warned = False
     cap = max(1, int(config.seg_capacity))
     seen_max = 0
     nseg = 0
     n_back = n_trans = n_side = n_cutoff = n_step_limited = 0
     e = 0
+    post_probe = False
     while e < Ne:
         m = _batch_electrons(e, cap, Ne, config, row_bytes)
         warned = _warn_over_budget(cap, config, row_bytes, warned)
@@ -563,33 +594,50 @@ def _drive_per_electron_batches(
         # restoring this snapshot sufficient for an exact capacity replay.
         snap = _batch_replay_snapshot(xp, d_pos[sl], d_dirs[sl], d_E[sl], d_clock[sl])
 
-        while True:
-            _nsys_push("pyrite.transport.scratch")
-            scratch = (
-                None
-                if owned_columns
-                else _alloc_batch_scratch(xp, m, cap, midpoint, inelastic, radiative, secondaries)
-            )
-            seg_count, exit_code = _batch_status_vectors(xp, m)
-            _nsys_pop()
-            _nsys_push("pyrite.transport.launch")
-            launched = core(
+        first_attempt = None
+        launch_cap = cap
+        if post_probe and guarded_owner is not None:
+            launch_cap = _post_probe_capacity(
+                core,
+                guarded_owner,
                 (e, m, cap, d_keys),
-                *core_args,
-                scratch,
-                (seg_count, exit_code),
-                straggling_args,
-                *extra_args,
+                seen_max,
+                nseg,
+                config.scratch_budget_bytes,
+                row_bytes,
+                max_segments,
+                lambda expanded, e=e: _batch_electrons(e, expanded, Ne, config, row_bytes),
             )
-            _nsys_pop()
+            if launch_cap != cap:
+                first_attempt = _try_guarded_batch(
+                    core,
+                    guarded_owner,
+                    (e, m, launch_cap, d_keys),
+                    allocate,
+                    launch,
+                    nseg,
+                    max_segments,
+                )
+                if first_attempt is None:
+                    # The native attempt may have completed before a grow was
+                    # refused. All speculative arrays are dead at this point.
+                    d_pos[sl], d_dirs[sl], d_E[sl], d_clock[sl] = snap
 
-            # CUDA launches asynchronously; this scalar read is the device sync.
-            _nsys_push("pyrite.transport.capsync")
-            needed = int(seg_count.max())
-            _nsys_pop()
+        while True:
+            if first_attempt is None:
+                launch_cap = cap
+                scratch, status = allocate(m, cap)
+                launched, needed = launch(core, (e, m, cap, d_keys), scratch, status)
+            else:
+                scratch, status, launched, needed = first_attempt
+                first_attempt = None
+            seg_count, exit_code = status
             seen_max = max(seen_max, needed)
-            if needed <= cap:
+            if needed <= launch_cap:
                 break
+            if launch_cap != cap:
+                # Release the wider scratch before attempting the stock rung.
+                scratch = status = seg_count = exit_code = None
             cap = _capacity_for(seen_max, config)
             d_pos[sl], d_dirs[sl], d_E[sl], d_clock[sl] = snap
             m = _batch_electrons(e, cap, Ne, config, row_bytes)
@@ -606,7 +654,7 @@ def _drive_per_electron_batches(
         else:
             _finish_batch_rows(
                 xp,
-                cap,
+                launch_cap,
                 seg_count,
                 scratch,
                 midpoint,
@@ -617,6 +665,8 @@ def _drive_per_electron_batches(
                 to_host,
                 launched,
             )
+        if launch_cap != cap:
+            scratch = None
         nseg += total
         if vacuum is not None:
             vacuum.retain(np.arange(e, e + m), exit_code)
@@ -630,26 +680,44 @@ def _drive_per_electron_batches(
         n_cutoff += cutoff
         n_step_limited += step_limited
         _nsys_pop()
+        post_probe = e == 0 and m == config.probe_electrons
         e += m
         if seen_max > 0:
             cap = _capacity_for(seen_max, config)
         if on_batch is not None:
             on_batch(e, Ne)
 
-    joined = None
-    if owned_columns or keep_on_device:
-        _nsys_push("pyrite.transport.join")
-        if owned_columns and batches:
-            joined = _join_owned_host_columns(batches)
-        else:
-            empty = _alloc_batch_scratch(xp, 0, 1, midpoint, inelastic, radiative, secondaries)
-            joined = tuple(
-                xp.concatenate([b[i] for b in batches]) if batches else empty[i]
-                for i in range(len(out_bufs))
-            )
-        _nsys_pop()
-
+    joined = _join_batch_rows(
+        xp,
+        batches,
+        owned_columns or keep_on_device,
+        owned_columns,
+        len(out_bufs),
+        midpoint,
+        inelastic,
+        radiative,
+        secondaries,
+    )
     return nseg, n_back, n_trans, n_side, n_cutoff, n_step_limited, joined, to_host(d_stragg)
+
+
+def _join_batch_rows(xp, batches, retain, owned_columns, n_columns, *schema):
+    """Materialize retained device batches or already-accounted Ferrite columns."""
+    if not retain:
+        return None
+    from ..runner import _nsys_pop, _nsys_push
+
+    _nsys_push("pyrite.transport.join")
+    try:
+        if owned_columns and batches:
+            return _join_owned_host_columns(batches)
+        empty = _alloc_batch_scratch(xp, 0, 1, *schema)
+        return tuple(
+            xp.concatenate([b[i] for b in batches]) if batches else empty[i]
+            for i in range(n_columns)
+        )
+    finally:
+        _nsys_pop()
 
 
 def _finish_batch_rows(
@@ -1027,6 +1095,9 @@ def _run_per_electron_transport(
             on_batch=on_batch,
             vacuum=vacuum,
         )
+    guarded_owner = _guarded_output_owner(
+        core, out_bufs, config, energy_model_code, keep_on_device, inelastic, vacuum
+    )
     return _drive_per_electron_batches(
         core,
         core_args,
@@ -1051,39 +1122,8 @@ def _run_per_electron_transport(
         on_batch=on_batch,
         split_args=split_args,
         vacuum=vacuum,
+        guarded_owner=guarded_owner,
     )
-
-
-def _accounted_thread_core(
-    core, core_args, inelastic_args, radiative_args, split_args, on_device, continuation
-):
-    if not cpu_transport_worker_active():
-        return core
-    reservation = active_transport_reservation()
-    if reservation is None:
-        raise ReservationInvariantError("native transport launch needs a task reservation")
-    if (
-        on_device
-        or split_args is not None
-        or continuation is not None
-        or not inelastic_args
-        or not radiative_args
-    ):
-        raise ReservationInvariantError("thread transport requires the accounted native core")
-    if getattr(core, "_ferrite_owned_columns", False) is True:
-        # The owned binding charges its native scratch and its retained columns.
-        return core
-    _, geometry, _, mott, _ = core_args
-    mott_has_table, rad_Z = mott[0], radiative_args[4]
-    fixed = 8 * (geometry[0] + mott_has_table.shape[1] + 2 * rad_Z.shape[1])
-
-    def launch(run, *args):
-        # The exact shell + radiative core sizes its per-electron vectors to the
-        # launch, ``run[1]``. Charge its array data on every launch and replay.
-        with reservation.temporary(76 * run[1] + fixed, "native transport launch"):
-            return core(run, *args)
-
-    return launch
 
 
 def _optional_core_args(inelastic_args, radiative_args, split_args):
@@ -1099,54 +1139,6 @@ def _optional_core_args(inelastic_args, radiative_args, split_args):
     if radiative_args is not None:
         return (inelastic, radiative_args)
     return () if inelastic_args is None else (inelastic_args,)
-
-
-def _batch_replay_snapshot(xp, *arrays):
-    """Preclaim the complete replay state; sliced snapshots retain their bases."""
-    if xp is not np or not transport_reservation_active():
-        return tuple(a.copy() for a in arrays)
-    size = sum(int(a.nbytes) for a in arrays)
-    with host_array_claims(size, "transport batch replay snapshot") as track:
-        return tuple(track(a.copy()) for a in arrays)
-
-
-def _batch_status_vectors(xp, m):
-    """Charge the count and exit vectors, including overlapping capacity retries."""
-    if xp is not np or not transport_reservation_active():
-        return xp.zeros(m, dtype=xp.int64), xp.zeros(m, dtype=xp.int8)
-    with host_array_claims(9 * m, "transport batch status") as track:
-        return track(np.zeros(m, dtype=np.int64)), track(np.zeros(m, dtype=np.int8))
-
-
-def _batch_compaction_mask(xp, cap, seg_count):
-    """Account for the broadcast axis and the owning boolean mask separately."""
-    if xp is not np or not transport_reservation_active():
-        return xp.arange(cap)[None, :] < seg_count[:, None]
-    with host_array_claims(cap * np.dtype(np.intp).itemsize, "transport compaction axis") as track:
-        axis = track(np.arange(cap, dtype=np.intp))
-    with host_array_claims(cap * int(seg_count.size), "transport compaction mask") as track:
-        return track(axis[None, :] < seg_count[:, None])
-
-
-def _batch_exit_counts(xp, exit_code):
-    """Reuse one admitted host comparison mask for the batch's exit classes."""
-    codes = (
-        EXIT_BACKSCATTERED,
-        EXIT_TRANSMITTED,
-        EXIT_SIDE,
-        EXIT_CUTOFF_STOPPED,
-        EXIT_STEP_LIMITED,
-    )
-    if xp is not np or not transport_reservation_active():
-        return tuple(int((exit_code == code).sum()) for code in codes)
-
-    with host_array_claims(int(exit_code.size), "transport exit count mask") as track:
-        mask = track(np.empty(exit_code.shape, dtype=bool))
-        counts = []
-        for code in codes:
-            np.equal(exit_code, code, out=mask)
-            counts.append(int(mask.sum()))
-        return tuple(counts)
 
 
 def _download_compacted_batch(xp, out_bufs, slots, keep, nseg, total, to_host):
