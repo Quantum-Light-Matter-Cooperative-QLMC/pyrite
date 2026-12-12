@@ -14,6 +14,13 @@ BENCH = runpy.run_path(str(HARNESS))
 TERMINAL = (Event.EXIT_TOP, Event.EXIT_BOTTOM, Event.EXIT_SIDE, Event.CUTOFF)
 
 
+def test_cone_audit_allows_shared_population_metadata():
+    forbidden = BENCH["forbidden"]
+    module = "pyrite.montecarlo.spectrum.cxr._packed_rows"
+    assert not forbidden(module, "full_population")
+    assert forbidden(module, "pack_rows")
+
+
 def block(n=9, per=(5, 60), seed=3, length_dtype=np.float32):
     """Interleaved primaries (unsorted ids), one terminal row each, FP32 or FP64 lengths."""
     rng = np.random.default_rng(seed)

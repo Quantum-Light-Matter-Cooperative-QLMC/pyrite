@@ -58,13 +58,14 @@ SHELL_MATERIALS = {"Si": "silicon", "W": "tungsten"}
 # Exit-distribution bins (#894). The top edges sit above 1 so a value at 1 is kept.
 COSINE_EDGES = (0.0, 0.5, 0.9, 0.99, 1.0000000001)
 ENERGY_FRACTION_EDGES = (0.0, 0.25, 0.5, 0.75, 0.9, 1.0000000001)
-# Only these CXR-package helpers may run: segment clipping/orientation geometry
-# the bremsstrahlung estimator imports. They compute no PXR/CBS amplitude or line.
+# These CXR-package helpers provide shared row selection and geometry to the
+# bremsstrahlung estimator. They compute no PXR/CBS amplitude or line.
 SHARED_GEOMETRY = {
     "pyrite.montecarlo.spectrum.cxr._cutoff_clip._background_population_limit",
     "pyrite.montecarlo.spectrum.cxr._cutoff_clip._clip_segments_to_cutoff",
     "pyrite.montecarlo.spectrum.cxr._kernels._observation_direction",
     "pyrite.montecarlo.spectrum.cxr._kernels._validate_groove_escape_direction",
+    "pyrite.montecarlo.spectrum.cxr._packed_rows.full_population",
 }
 
 
