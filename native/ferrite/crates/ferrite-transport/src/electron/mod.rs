@@ -1,5 +1,6 @@
 //! Exact per-electron SBETHE shell and BremsLib transport with ELSEPA,
-//! screened-Rutherford or Mott elastic scattering.
+//! screened-Rutherford or Mott elastic scattering, and opt-in mixed (class II)
+//! ELSEPA transport with a random hinge.
 //!
 //! Flight ordering follows the archived specialization at Ferrite
 //! 56dc57a7607bb6fc78db136081ed79a12fab8113, transport_core/mod.rs and inputs.rs.
@@ -9,10 +10,12 @@
 //! Validation: shell-soft-hard-transport
 //! Validation: shell-secondary-transport
 //! Validation: bremslib-radiative-partition
+//! Validation: mixed-elastic-split
+//! Validation: mixed-elastic-hinge
 
 mod models;
 
-pub use models::{BremsElement, ChannelTable, Elastic, Layer, Radiative, Shell};
+pub use models::{BremsElement, ChannelTable, Elastic, Layer, Mixed, Radiative, Shell};
 
 use ferrite_rng::counter::stream_uniform;
 
@@ -20,6 +23,7 @@ use crate::{
     cutoff_bound::cutoff_solve_idle,
     geometry::{Z_MAX, Z_MIN, prism_exit, rotate},
     hard_inelastic::soft_loss_sample_kev,
+    mixed_elastic::{self, StepEnd},
     stopping::beta,
     straggling::{urban_flight_key, urban_stream_key},
 };
@@ -44,6 +48,10 @@ pub enum Event {
     Cutoff = 7,
     Shell = 8,
     Photon = 9,
+    /// A mixed step ended without a hard event (`EVENT_DELTA`).
+    Delta = 10,
+    /// A mixed step's random hinge (`EVENT_SOFT_HINGE`).
+    Hinge = 13,
 }
 
 impl Event {
@@ -196,8 +204,41 @@ impl Scratch {
     }
 }
 
+/// The running mixed step: remaining length and distance to the hinge
+/// (negative when none), full length, hazard bounds and what ends it.
+struct MixedStep {
+    left: f64,
+    hinge: f64,
+    length: f64,
+    bounds: [f64; 3],
+    end: StepEnd,
+}
+
+impl MixedStep {
+    const IDLE: Self = Self {
+        left: -1.0,
+        hinge: -1.0,
+        length: 0.0,
+        bounds: [0.0; 3],
+        end: StepEnd::Limit,
+    };
+
+    fn event(&self) -> Event {
+        if self.hinge >= 0.0 {
+            return Event::Hinge;
+        }
+        match self.end {
+            StepEnd::Limit => Event::Delta,
+            StepEnd::Elastic => Event::Elastic,
+            StepEnd::Inelastic => Event::Shell,
+            StepEnd::Radiative => Event::Photon,
+        }
+    }
+}
+
 struct History {
     streams: [Stream; 3],
+    mixed: MixedStep,
     state: State,
     straggling_loss: f64,
     flight: u64,
@@ -211,7 +252,7 @@ impl History {
         self.streams.each_ref().map(|stream| stream.counter)
     }
 
-    fn advance(&mut self, row: &Row, recoil: [f64; 3]) {
+    fn advance(&mut self, row: &Row, recoil: [f64; 3], mixed: bool) {
         self.state.position = position_after(self.state, row.length);
         self.state.energy = row.end_energy;
         self.state.clock = row.end_clock;
@@ -221,6 +262,36 @@ impl History {
         }
         if row.event.exit().is_some() {
             return;
+        }
+        if mixed {
+            match row.event {
+                // Fictitious for the hard processes: a hinge opens a new flight
+                // with the clocks running; a delta continues the flight.
+                Event::Hinge => {
+                    self.state.direction = recoil;
+                    self.mixed.hinge = -1.0;
+                    self.flight += 1;
+                    self.substep = 0;
+                    return;
+                }
+                Event::Delta => {
+                    // A rejected proposal has used up its clock.
+                    let spent = match self.mixed.end {
+                        StepEnd::Limit => None,
+                        StepEnd::Elastic => Some(0),
+                        StepEnd::Inelastic => Some(1),
+                        StepEnd::Radiative => Some(2),
+                    };
+                    if let Some(index) = spent {
+                        self.streams[index].remaining = -1.0;
+                    }
+                    self.mixed.left = -1.0;
+                    self.substep += 1;
+                    return;
+                }
+                // A hard event or surface ends the step.
+                _ => self.mixed = MixedStep::IDLE,
+            }
         }
         self.flight += 1;
         self.substep = 0;
@@ -361,32 +432,82 @@ fn elastic_direction(
     state: State,
     end_energy: f64,
     layer: &Layer<'_>,
-    rates: &[f64],
-    total: f64,
+    (rates, total): (&[f64], f64),
+    chosen: Option<usize>,
     stream: &mut Stream,
 ) -> Result<[f64; 3], Error> {
-    let (first, more) = layer.elastic.split_first().ok_or(Error::ElasticTable)?;
-    let chosen = if more.is_empty() {
-        first
-    } else {
-        let target = stream.uniform() * total;
-        let mut cumulative = 0.0;
-        layer
-            .elastic
-            .iter()
-            .zip(rates)
-            .find(|(_, rate)| {
-                cumulative += **rate;
-                cumulative > target
-            })
-            .map(|(element, _)| element)
-            .unwrap_or_else(|| more.last().unwrap())
+    let count = layer.elastic.len();
+    if count == 0 {
+        return Err(Error::ElasticTable);
+    }
+    let index = match chosen {
+        Some(index) => index,
+        None if count == 1 => 0,
+        None => {
+            let target = stream.uniform() * total;
+            let mut cumulative = 0.0;
+            rates[..count]
+                .iter()
+                .position(|rate| {
+                    cumulative += *rate;
+                    cumulative > target
+                })
+                .unwrap_or(count - 1)
+        }
     };
-    let cosine = chosen
-        .cosine(end_energy, stream.uniform())
-        .ok_or(Error::ElasticTable)?;
+    let uniform = stream.uniform();
     let azimuth = std::f64::consts::TAU * stream.uniform();
+    let cosine = layer.elastic_cosine(index, end_energy, uniform)?;
     Ok(rotate(state.direction, cosine, azimuth))
+}
+
+/// Plan a mixed step at its hazard bounds over the step's energy window
+/// (PENELOPE Eqs. 4.96-4.98), with the hinge uniform on its length.
+#[allow(clippy::too_many_arguments)]
+fn plan_mixed(
+    h: &mut History,
+    layer: &Layer<'_>,
+    mixed: &Mixed<'_>,
+    cutoff: f64,
+    (hard_radiative, soft_radiative): (f64, f64),
+    rad_scratch: &mut [f64],
+) -> Result<(), Error> {
+    let energy = h.state.energy;
+    let low = mixed_elastic::window_low(energy, mixed.c2, cutoff);
+    let elastic = layer.hard_bound(low, energy)?;
+    let inelastic = models::shell_bound(&layer.shell, low.ln(), energy.ln())?;
+    let (_, radiative_low) = layer.radiative.moments(low * 1e3, rad_scratch)?;
+    let radiative = if radiative_low > hard_radiative {
+        radiative_low
+    } else {
+        hard_radiative
+    };
+    let bounds = [elastic, inelastic, radiative];
+    let distance = |depth: f64, bound: f64| {
+        if bound > 0.0 {
+            depth / bound
+        } else {
+            f64::INFINITY
+        }
+    };
+    let stopping = layer.stopping(energy, &mut h.stopping_hint) - soft_radiative * 1e-3;
+    let (length, end) = mixed_elastic::plan_step(
+        [
+            h.streams[0].remaining * 1e8 / elastic,
+            distance(h.streams[1].remaining, inelastic),
+            distance(h.streams[2].remaining, radiative),
+        ],
+        bounds,
+        mixed_elastic::step_limit(mixed.limit, mixed.c2, energy, stopping),
+    );
+    h.mixed = MixedStep {
+        left: length,
+        hinge: length * h.streams[0].uniform(),
+        length,
+        bounds,
+        end,
+    };
+    Ok(())
 }
 
 fn material_row(
@@ -406,11 +527,14 @@ fn material_row(
         .radiative
         .moments(state.energy * 1e3, &mut scratch.radiative)?;
     let mut total = 0.0;
-    for (element, slot) in layer.elastic.iter().zip(&mut scratch.elastic) {
-        *slot = element.rate(state.energy);
+    for (index, slot) in scratch.elastic[..layer.elastic.len()]
+        .iter_mut()
+        .enumerate()
+    {
+        *slot = layer.elastic_rate(index, state.energy)?;
         total += *slot;
     }
-    let mean_free_path = 1e8 / total;
+    let mut mean_free_path = 1e8 / total;
     let mut step = Step {
         length: h.streams[0].depth() * mean_free_path,
         event: Event::Elastic,
@@ -422,6 +546,34 @@ fn material_row(
     let photon_depth = h.streams[2].depth();
     if hard_radiative > 0.0 {
         step.compete(photon_depth / hard_radiative, Event::Photon);
+    }
+    let (mut hard_hazard, mut photon_hazard) = (shell.hazard, hard_radiative);
+    let mut thinned = false;
+    if let Some(mixed) = &layer.mixed {
+        if h.mixed.left < 0.0 && layer.soft_rates(state.energy)?.0 > 0.0 {
+            plan_mixed(
+                h,
+                layer,
+                mixed,
+                cutoff,
+                (hard_radiative, soft_radiative),
+                &mut scratch.radiative,
+            )?;
+        }
+        if h.mixed.left >= 0.0 {
+            // The row consumes optical depth at the step's bounds.
+            thinned = true;
+            mean_free_path = 1e8 / h.mixed.bounds[0];
+            [hard_hazard, photon_hazard] = [h.mixed.bounds[1], h.mixed.bounds[2]];
+            step = Step {
+                length: if h.mixed.hinge >= 0.0 {
+                    h.mixed.hinge
+                } else {
+                    h.mixed.left
+                },
+                event: h.mixed.event(),
+            };
+        }
     }
     let (distance, boundary) = stack.boundary(layer, state);
     step.compete(distance, boundary);
@@ -455,51 +607,88 @@ fn material_row(
         counters: [0; 3],
     };
 
+    let mut chosen = None;
+    if thinned && row.event == Event::Elastic {
+        // One uniform accepts the proposal and picks the element, both at
+        // the energy the event happens.
+        let target = h.streams[0].uniform() * h.mixed.bounds[0];
+        chosen = layer.hard_element(target, end)?;
+        if chosen.is_none() {
+            row.event = Event::Delta;
+        }
+    }
     let mut direction = state.direction;
-    let hard_hazard = shell.hazard;
     match row.event {
         Event::Shell => {
-            let collision = layer.shell.collide(
-                shell,
-                [state.energy, end, cutoff],
+            // A thinned proposal samples at the row's end, where it is accepted.
+            let (rates, initial) = if thinned {
+                (layer.shell.rates(end, &mut h.shell_hint)?, end)
+            } else {
+                (shell, state.energy)
+            };
+            match layer.shell.collide(
+                rates,
+                [initial, end, cutoff],
                 direction,
                 &mut h.streams[1],
                 control.secondaries,
-            )?;
-            row.hard_loss = collision.energy;
-            row.channel = collision.channel;
-            row.secondary = collision.secondary;
-            if collision.absorbed {
-                row.event = Event::Cutoff;
-            } else {
-                direction = rotate(direction, collision.cosine, collision.azimuth);
+                thinned.then_some(hard_hazard),
+            )? {
+                None => row.event = Event::Delta,
+                Some(collision) => {
+                    row.hard_loss = collision.energy;
+                    row.channel = collision.channel;
+                    row.secondary = collision.secondary;
+                    if collision.absorbed {
+                        row.event = Event::Cutoff;
+                    } else {
+                        direction = rotate(direction, collision.cosine, collision.azimuth);
+                    }
+                }
             }
         }
-        Event::Photon => {
-            (row.photon_energy, row.photon_z) =
-                layer
-                    .radiative
-                    .emit(end * 1e3, &mut scratch.radiative, &mut h.streams[2])?;
-            if end - row.photon_energy * 1e-3 <= cutoff {
-                row.event = Event::Cutoff;
+        Event::Photon => match layer.radiative.emit(
+            end * 1e3,
+            &mut scratch.radiative,
+            &mut h.streams[2],
+            thinned.then_some(photon_hazard),
+        )? {
+            None => row.event = Event::Delta,
+            Some((energy, atomic_number)) => {
+                (row.photon_energy, row.photon_z) = (energy, atomic_number);
+                if end - energy * 1e-3 <= cutoff {
+                    row.event = Event::Cutoff;
+                }
             }
-        }
+        },
         Event::Elastic => {
             direction = elastic_direction(
                 state,
                 end,
                 layer,
-                &scratch.elastic,
-                total,
+                (&scratch.elastic, total),
+                chosen,
                 &mut h.streams[0],
             )?;
+        }
+        Event::Hinge => {
+            let soft = layer.soft_rates(end)?;
+            let cosine = mixed_elastic::hinge_cosine(h.mixed.length, soft, h.streams[0].uniform());
+            let azimuth = std::f64::consts::TAU * h.streams[0].uniform();
+            direction = rotate(direction, cosine, azimuth);
         }
         _ => {}
     }
 
     h.streams[0].debit(step.length / mean_free_path);
     h.streams[1].debit(step.length * hard_hazard);
-    h.streams[2].debit(step.length * hard_radiative);
+    h.streams[2].debit(step.length * photon_hazard);
+    if thinned {
+        h.mixed.left = mixed_elastic::clamp_remaining(h.mixed.left - step.length);
+        if h.mixed.hinge >= 0.0 {
+            h.mixed.hinge = mixed_elastic::clamp_remaining(h.mixed.hinge - step.length);
+        }
+    }
     row.counters = h.counts();
     Ok((row, direction))
 }
@@ -516,6 +705,7 @@ pub fn run(
 ) -> Result<Outcome, Error> {
     let mut h = History {
         streams: entrance.keys.map(Stream::new),
+        mixed: MixedStep::IDLE,
         state: entrance.state,
         straggling_loss: 0.0,
         flight: 0,
@@ -529,7 +719,7 @@ pub fn run(
         exit = Exit::StepLimited;
         for index in 0..control.max_steps {
             let (row, recoil) = material_row(&mut h, control, stack, scratch, entrance.cutoff)?;
-            h.advance(&row, recoil);
+            h.advance(&row, recoil, stack.layers[row.layer].mixed.is_some());
             count += 1;
             if index < capacity {
                 write_row(index, row);

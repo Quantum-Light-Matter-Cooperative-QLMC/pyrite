@@ -424,6 +424,7 @@ pub fn transport_electron_history(
                     plasma_ev: plasma[i],
                     prepared_moments: moments.as_ref().map(|tables| &tables[i]),
                 },
+                mixed: None,
             })
         })
         .collect::<PyResult<Vec<_>>>()?;

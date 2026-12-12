@@ -79,6 +79,44 @@ pairs and include Python cascade orchestration.
 Mott used the synthetic SRD 64-format fixture. The installed-wheel lineage
 test covers both models on Si and C+Si. Numba remains the default.
 
+## Mixed elastic transport
+
+The native core also runs `transport_mode="mixed"` (#894): ELSEPA split
+at the per-element hard fraction, with a random hinge for the soft part.
+The binding takes `mixed_elastic=(C2, layers)`: each layer has its step
+limit [Å] and, per element, the hard fraction and the `ln T1` and `ln T2`
+panel cubics of `mixed_core_args`. Wheels advertise support in
+`transport_electron_mixed_elastic`, and the Python gate refuses mixed runs
+on an older wheel.
+
+The flight follows the Numba core's order:
+
+- A step is planned at its hazard bounds over
+  `[max(E (1 - 1.5 C2), E_cut), E]`.
+- The hinge draw follows the elastic optical depth.
+- Each row debits all three clocks at the bounds.
+- Elastic, shell and photon proposals are thinned at the row's end energy.
+- A rejection is a delta that respawns only the proposing clock.
+- A hinge opens a new flight without resetting the clocks.
+
+[`ferrite_electron_mixed.py`](ferrite_electron_mixed.py) ran the coupled
+host pass at `C1 = C2 = 0.05`, with and without shell soft-loss
+straggling. Each run used catalog ELSEPA, 30 keV, seed 11, 1,000 histories,
+SBETHE shell, synthetic BremsLib and secondaries, on macOS arm64 at load 1.7.
+Every row field was bitwise equal to compiled Numba.
+
+| Target | Straggling | Rows | Hinge rows | Delta rows | Numba (s) | Ferrite (s) | Speedup |
+| --- | --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| Si | off | 556,455 | 46.8% | 24.3% | 7.03 | 3.50 | 2.01× |
+| C+Si | off | 893,129 | 45.9% | 15.0% | 21.41 | 10.71 | 2.00× |
+| Si | on | 550,533 | 46.9% | 24.5% | 3.24 | 1.80 | 1.80× |
+| C+Si | on | 926,893 | 45.7% | 14.6% | 9.75 | 5.24 | 1.86× |
+
+The installed-wheel lineage test covers mixed transport on Si and C+Si.
+It includes capacity-one replay and requires both hinge and delta rows.
+The transport LUT is still excluded: the LUT runs only without coupled
+radiative transport, and the native core requires it.
+
 ## Open qualification
 
 The copied arm is ready for local correctness comparisons at the host-pass
