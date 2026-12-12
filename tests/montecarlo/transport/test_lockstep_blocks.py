@@ -12,18 +12,18 @@ from pyrite.montecarlo.transport import _simulate_trajectories as simulate
 from pyrite.montecarlo.transport._lockstep_pool import lockstep_workers
 
 
-def _run(n, **kwargs):
+def _run(n, *, seed=1964, max_steps=256, **kwargs):
     return simulate(
         E0_keV=30.0,
         Ne=n,
         thickness_ang=600.0,
         element="Si",
         n_atoms_per_ang3=0.04996,
-        seed=1964,
+        seed=seed,
         elastic_model="sr",
         radiative_model="uncoupled",
         transport_core="lockstep",
-        max_steps=256,
+        max_steps=max_steps,
         **kwargs,
     )
 
@@ -186,3 +186,236 @@ def test_serial_blocks_write_in_place_and_match_threads(monkeypatch):
         if isinstance(arr, np.ndarray):
             assert arr.flags.c_contiguous, key
             assert arr.tobytes() == threaded[key].tobytes(), key
+
+
+@pytest.fixture
+def fresh_replay(monkeypatch):
+    from pyrite.montecarlo.transport import _lockstep_pool
+
+    monkeypatch.setattr(fixed_buffers, "FIXED_BUFFER_INITIAL_STEPS", 1)
+    monkeypatch.setattr(fixed_buffers, "_FIXED_BUFFER_HINT", local())
+    monkeypatch.setattr(_lockstep_pool, "_COMPLETED_REPLAY", local())
+
+
+@pytest.mark.slow  # Cold compilation of the exact transport core.
+def test_parallel_calls_reuse_completed_budget_and_preserve_rows(monkeypatch, fresh_replay):
+    from pyrite import montecarlo
+    from pyrite.montecarlo.runner.host_parallel import run_case_parallel
+
+    count = 2 * B
+    worker_bytes = 32 << 20
+    case = {"Ne": count, "Ne_brem": count}
+    monkeypatch.setattr(
+        montecarlo,
+        "run_case",
+        lambda case, **_: _run(case["Ne"], transport_lut_config=TransportLUTConfig(enabled=False)),
+    )
+    dispatch = host_pass._dispatch_core
+    budgets = {0: [], B: []}
+
+    def record(prepared):
+        p = prepared.inputs
+        budgets[p._electron_start].append(p.max_steps)
+        return dispatch(prepared)
+
+    def run():
+        return run_case_parallel(
+            case, transport_core="lockstep", workers=2, worker_bytes=worker_bytes, route="thread"
+        )
+
+    monkeypatch.setattr(host_pass, "_dispatch_core", record)
+    cold, cold_record = run()
+    assert all(attempts[0] == 1 and len(attempts) > 1 for attempts in budgets.values())
+    (expected,) = {attempts[-1] for attempts in budgets.values()}
+    for attempts in budgets.values():
+        attempts.clear()
+
+    warm, warm_record = run()
+    assert budgets == {0: [expected], B: [expected]}
+    # Kernel overlap may differ on warm runs. Accounting must remain within
+    # the same two worker reservations in either order.
+    for record in (cold_record, warm_record):
+        assert 0 < record.pop("peak_claimed_bytes") <= record["peak_reserved_bytes"]
+        assert record["peak_reserved_bytes"] == 2 * worker_bytes
+    assert warm_record == cold_record
+    for key, value in cold.items():
+        if isinstance(value, np.ndarray):
+            assert value.tobytes() == warm[key].tobytes(), key
+        elif key.startswith("n_"):
+            assert value == warm[key], key
+
+
+@pytest.fixture
+def replay_probe(monkeypatch, fresh_replay):
+    """Exercise admission and the real coordinator with a four-step test core."""
+    attempts = {0: [], B: []}
+
+    def dispatch(t):
+        p = t.inputs
+        attempts[p._electron_start].append(p.max_steps)
+        if p.max_steps < 4:
+            return host_pass._lockstep_outcome(t, (0, 0, 0, 0, 0, p.Ne))
+        for rows in t.buffers.values():
+            rows[:1] = 0
+        t.buffers["seg_len"][0] = t.rng.random()
+        return host_pass._lockstep_outcome(t, (1, 0, p.Ne, 0, 0, 0))
+
+    def run(**options):
+        for trace in attempts.values():
+            trace.clear()
+        return _run(
+            2 * B,
+            energy_model="frozen",
+            transport_lut_config=TransportLUTConfig(enabled=False),
+            **options,
+        )
+
+    monkeypatch.setattr(host_pass, "_dispatch_core", dispatch)
+    return run, attempts
+
+
+def test_replay_starts_cold_for_capped_and_incompatible_calls(replay_probe):
+    from pyrite.montecarlo.transport import TransportStepLimitError
+
+    run, attempts = replay_probe
+    with lockstep_workers(2, 1 << 20):
+        run()
+    with lockstep_workers(2, 1 << 20), pytest.raises(TransportStepLimitError, match="max_steps=3"):
+        run(max_steps=3)
+    assert attempts[0] == [1, 2, 3]
+
+    with lockstep_workers(2, 1 << 20):
+        run(beam_fwhm_mm=0.001)
+    assert attempts == {0: [1, 2, 4], B: [1, 2, 4]}
+    with lockstep_workers(2, 1 << 20):
+        run()
+    assert attempts == {0: [1, 2, 4], B: [1, 2, 4]}
+
+
+def test_failed_scope_does_not_publish_replay_evidence(replay_probe):
+    run, attempts = replay_probe
+
+    def fail_after_transport():
+        with lockstep_workers(2, 1 << 20):
+            run()
+            raise RuntimeError("scoring failed")
+
+    with pytest.raises(RuntimeError, match="scoring failed"):
+        fail_after_transport()
+    with lockstep_workers(2, 1 << 20):
+        run()
+    assert attempts == {0: [1, 2, 4], B: [1, 2, 4]}
+    with lockstep_workers(2, 1 << 20):
+        run()
+    assert attempts == {0: [4], B: [4]}
+
+
+def test_replay_admission_race_uses_original_ladder(monkeypatch, replay_probe):
+    run, attempts = replay_probe
+    with lockstep_workers(2, 1 << 20):
+        expected = run()
+    allocate = host_pass._row_buffers
+    allocations = {0: [], B: []}
+
+    def refuse_once(p, c, sec_on):
+        seen = allocations[p._electron_start]
+        seen.append(p.max_steps)
+        if seen == [4]:
+            raise host_memory.HostMemoryResourceError("lockstep row race", 9, 8)
+        return allocate(p, c, sec_on)
+
+    monkeypatch.setattr(host_pass, "_row_buffers", refuse_once)
+    with lockstep_workers(2, 1 << 20):
+        fallback = run()
+    assert allocations == {0: [4, 1, 2, 4], B: [4, 1, 2, 4]}
+    assert attempts == {0: [1, 2, 4], B: [1, 2, 4]}
+    np.testing.assert_array_equal(fallback["L_ang"], expected["L_ang"])
+
+
+def test_live_headroom_refuses_speculation_before_allocation(monkeypatch, replay_probe):
+    from pyrite.montecarlo.transport import _lockstep_pool
+    from pyrite.montecarlo.transport._host_reservations import HostReservation
+
+    run, attempts = replay_probe
+    worker_bytes = 1 << 20
+    with lockstep_workers(2, worker_bytes):
+        run()
+    ledger = _lockstep_pool.HostReservationLedger
+    can_claim = HostReservation.can_claim
+    probing = local()
+
+    def available():
+        return 0 if getattr(probing, "active", False) else 4 * worker_bytes
+
+    def probe(token, size):
+        probing.active = True
+        try:
+            return can_claim(token, size)
+        finally:
+            probing.active = False
+
+    monkeypatch.setattr(
+        _lockstep_pool,
+        "HostReservationLedger",
+        lambda size, scorer: ledger(size, scorer, headroom=available),
+    )
+    monkeypatch.setattr(HostReservation, "can_claim", probe)
+    with lockstep_workers(2, worker_bytes):
+        run()
+    assert attempts == {0: [1, 2, 4], B: [1, 2, 4]}
+
+
+def test_qualified_step_limit_restarts_original_ladder(monkeypatch, replay_probe):
+    from dataclasses import replace
+
+    run, attempts = replay_probe
+    with lockstep_workers(2, 1 << 20):
+        run()
+    dispatch = host_pass._dispatch_core
+
+    def needs_eight_steps(t):
+        result = dispatch(t)
+        return replace(result, n_step_limited=t.inputs.Ne) if t.inputs.max_steps < 8 else result
+
+    monkeypatch.setattr(host_pass, "_dispatch_core", needs_eight_steps)
+    with lockstep_workers(2, 1 << 20):
+        run()
+    assert attempts == {0: [4, 1, 2, 4, 8], B: [4, 1, 2, 4, 8]}
+
+
+def test_warm_replay_keeps_tight_worker_refusal(replay_probe):
+    run, attempts = replay_probe
+    tight_bytes = 70_000
+    with (
+        lockstep_workers(2, tight_bytes),
+        pytest.raises(host_memory.HostMemoryResourceError, match="lockstep worker_memory") as cold,
+    ):
+        run()
+    with lockstep_workers(2, 1 << 20):
+        run()
+    with (
+        lockstep_workers(2, tight_bytes),
+        pytest.raises(host_memory.HostMemoryResourceError, match="lockstep worker_memory") as warm,
+    ):
+        run()
+    assert str(warm.value) == str(cold.value)
+    assert attempts[0] == [1, 2]
+
+
+def test_qualified_dispatch_error_is_not_replayed(monkeypatch, replay_probe):
+    run, _ = replay_probe
+    with lockstep_workers(2, 1 << 20):
+        run()
+    attempts = []
+
+    def dispatch(t):
+        attempts.append(t.inputs.max_steps)
+        raise host_memory.HostMemoryResourceError("dispatch failure", 9, 8)
+
+    monkeypatch.setattr(host_pass, "_dispatch_core", dispatch)
+    with (
+        lockstep_workers(2, 1 << 20),
+        pytest.raises(host_memory.HostMemoryResourceError, match="dispatch failure"),
+    ):
+        run()
+    assert attempts and set(attempts) == {4}
