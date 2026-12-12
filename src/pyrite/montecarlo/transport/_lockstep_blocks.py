@@ -12,9 +12,9 @@ import numpy as np
 
 from .._lockstep import LOCKSTEP_BLOCK_SIZE
 from . import fixed_buffers
-from ._host_array_claims import active_transport_reservation, copy_host_arrays
+from ._host_array_claims import copy_host_arrays
 from .events import TransportStepLimitError
-from .host_memory import HostMemoryResourceError, admit_host_allocation, reserve_or_raise
+from .host_memory import admit_host_allocation, reserve_or_raise
 
 
 def lockstep_rng(seed, start):
@@ -39,20 +39,16 @@ def _keyed_args(args, sl):
     return None if args is None else (args[0][sl], *args[1:])
 
 
-def _detach(rows, vacuum, lo, fixed_size):
-    """Copy the emitted prefixes out of the worker's full fixed reservation."""
+def _detach(rows, vacuum, lo):
+    """Copy the emitted prefixes out of the worker's full fixed reservation.
+
+    The copies are the coordinator's retained output, not worker scratch: they
+    outlive the task token and are admitted against host headroom only. Charging
+    them to ``worker_memory`` refused blocks the serial path completes (#1964,
+    Queen job 22675: W 1 MeV, 513 MiB of rows against 146 MiB left in a token).
+    """
     phase = "lockstep compacted rows"
     size = sum(a.nbytes for a in rows.values()) + sum(a.nbytes for a in vacuum)
-    token = active_transport_reservation()
-    if token is None:
-        from ._lockstep_pool import check_lockstep_scratch
-
-        check_lockstep_scratch(fixed_size + size)
-    else:
-        available = token.capacity_bytes - token.claimed_bytes
-        if size > available:
-            raise HostMemoryResourceError(phase, size, available)
-    # These copies belong to the coordinator and may outlive the task token.
     admit_host_allocation(size, phase)
     with reserve_or_raise(phase):
         compact = {key: a.copy() for key, a in rows.items()}
@@ -90,12 +86,10 @@ def _run_block(t, lo, hi, allocate, dispatch):
         outcome = dispatch(block)
         if outcome.n_step_limited:
             raise TransportStepLimitError(outcome.n_step_limited, inputs.Ne, inputs.max_steps)
-        fixed_size = fixed_buffers.fixed_bytes(inputs, controls, inputs.Ne * inputs.max_steps)
         rows, vacuum = _detach(
             {key: a[: outcome.nseg] for key, a in block.buffers.items()},
             outcome.vacuum,
             lo,
-            fixed_size,
         )
         return rows, replace(outcome, vacuum=vacuum)
 
@@ -119,7 +113,10 @@ def run_lockstep_blocks(t, allocate, dispatch):
     p = t.inputs
     width = LOCKSTEP_BLOCK_SIZE
     steps = min(p.max_steps, fixed_buffers.FIXED_BUFFER_INITIAL_STEPS)
-    required = fixed_buffers.fixed_bytes(p, t.controls, width * steps)
+    # A task token also holds its private copy of the block's entry state.
+    e = t.entry
+    entry = sum(a[:width].nbytes for a in (e.alive, e.clock, e.pos, e.dirs, e.E_keV))
+    required = fixed_buffers.fixed_bytes(p, t.controls, width * steps) + entry
     columns = {key: [] for key in fixed_buffers.row_schema(p, t.controls, t.sec_on, 0)}
     legs = [[] for _ in range(5)]
     totals = dict.fromkeys(("nseg", "n_back", "n_trans", "n_side", "n_cutoff"), 0)

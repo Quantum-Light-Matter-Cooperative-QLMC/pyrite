@@ -144,3 +144,23 @@ def test_seeded_legacy_launches_reproduce_blocked_hard_photons_and_straggling(mo
     for key in ("L_ang", "v_hat", "E_end_keV", "hard_radiative_k_eV", "straggle_dE_keV"):
         expected = np.concatenate([part[key] for part in parts])
         assert whole[key].tobytes() == expected.tobytes(), key
+
+
+def test_compacted_rows_are_not_charged_to_worker_memory(monkeypatch):
+    """Queen job 22675: a block whose scratch fills ``worker_memory`` still joins."""
+    from pyrite.montecarlo.transport import _lockstep_pool
+
+    serial = _run(2 * B + 5)
+    original = _lockstep_pool.map_lockstep_blocks
+
+    def scratch_only(run_block, total, required):
+        # Leave no room in a task token beyond the fixed scratch itself.
+        _lockstep_pool._REQUEST.get().worker_bytes = required
+        return original(run_block, total, required)
+
+    monkeypatch.setattr(_lockstep_pool, "map_lockstep_blocks", scratch_only)
+    with lockstep_workers(2, 1 << 40) as request:
+        threaded = _run(2 * B + 5)
+    assert request.active == 2
+    for key in ("L_ang", "E_end_keV", "electron_id"):
+        assert threaded[key].tobytes() == serial[key].tobytes(), key
