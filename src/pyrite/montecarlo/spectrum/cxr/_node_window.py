@@ -141,6 +141,14 @@ class NodeTail:
             tgt += total.astype(tgt.dtype, copy=False)
 
     def _kernel_spectra(self):
+        from ...._device_constants import case_constant
+
+        # A pure function of the grid: computed once per case scope (#2012).
+        return case_constant(
+            "node-tail-kernels", (), (self.length, self.step), self._kernel_spectra_uncached
+        )
+
+    def _kernel_spectra_uncached(self):
         from scipy.fft import next_fast_len, rfft
 
         L = self.length

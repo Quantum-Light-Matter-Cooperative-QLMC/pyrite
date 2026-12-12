@@ -88,7 +88,18 @@ def stage_bremslib_table(
         from ..._device_access import require_device_access
 
         require_device_access("stage BremsLib tables on the device")
+    from ..._device_constants import case_constant
 
+    # An open case scope (#2012) stages each table once per case, not per block.
+    return case_constant(
+        "bremslib-table",
+        (table, module),
+        (array_module is None, np.dtype(real).name),
+        lambda: _stage_bremslib_table(table, module, real, array_module),
+    )
+
+
+def _stage_bremslib_table(table, module, real, array_module) -> _StagedBremsLib:
     def staged(values):
         return module.ascontiguousarray(module.asarray(values, dtype=real))
 

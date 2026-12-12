@@ -185,6 +185,17 @@ FP64 summation order changes:
     mostly below 100 keV. 99.99995 % of that axis is in Fourier runs. The
     integrated spectrum moves by 1.4e-12, relative.
 
+**Per-case scoring inputs (#2012).** Each shard builds its own scorer, so
+without help every shard stages the same immutable inputs again. In-process
+shard loops (`run_case_shard_scored`) and the streamed scoring pass therefore
+open `pyrite._device_constants.case_constants_scope` for the case. The scope
+keeps BremsLib staged tables, the case's resolved BremsLib table set, the
+node-window tail kernel spectra and the scorers' table cache (coupling
+tables, prepared line data; keyed by plan digest). Only the opening thread
+uses it, and it is released when the case loop exits, normally or not. The
+values are identical to freshly built ones, so spectra are unchanged bit for
+bit. A Dask score task scores one shard and gains nothing from the scope.
+
 The two population-wide transport steps the join redoes are skipped, as
 streaming skips them (no shard-summed estimator reads bunch timing or completed
 hard-photon directions).

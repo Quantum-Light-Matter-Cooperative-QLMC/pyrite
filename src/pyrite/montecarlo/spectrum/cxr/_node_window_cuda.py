@@ -126,6 +126,17 @@ class DeviceNodeTail(NodeTail):
         self.correction = cp.zeros((n_targets, self.n), dtype=cp.float64)
 
     def _device_kernel_spectra(self):
+        from ...._device_constants import case_constant
+
+        # A pure function of the grid: staged once per case scope (#2012).
+        return case_constant(
+            "node-tail-device-kernels",
+            (),
+            (self.length, self.step),
+            self._device_kernel_spectra_uncached,
+        )
+
+    def _device_kernel_spectra_uncached(self):
         import cupy as cp
         from scipy.fft import next_fast_len
 
