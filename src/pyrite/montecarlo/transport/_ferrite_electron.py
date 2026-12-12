@@ -24,7 +24,7 @@ def selected_core(t):
         or t.inputs.mixed_elastic is not None
         or t.transport_lut is not None
         or t.controls.transport_core != "per-electron"
-        or t.inputs.elastic_model != "elsepa"
+        or t.inputs.elastic_model not in _ELASTIC_CODES
         or t.inputs.energy_model != "midpoint"
         or not t.controls.shell_mode
         or not t.controls.radiative_mode
@@ -33,17 +33,21 @@ def selected_core(t):
     ):
         if forced:
             raise ValueError(
-                "Ferrite transport realization requires exact ungrooved ELSEPA midpoint "
-                "transport with electron SBETHE shell stopping and coupled BremsLib"
+                "Ferrite transport realization requires exact ungrooved midpoint transport "
+                "with electron SBETHE shell stopping and coupled BremsLib"
             )
         return None
-    return _bind_core(load_native_cpu(force=True), t.sec_on)
+    return _bind_core(load_native_cpu(force=True), t.sec_on, t.inputs.elastic_model)
 
 
-def _bind_core(native, secondaries):
+def _bind_core(native, secondaries, elastic_model="elsepa"):
     launch = getattr(native, "transport_electron_batch", None)
     if not callable(launch):
         raise RuntimeError("Ferrite transport requires a wheel with transport_electron_batch.")
+    if elastic_model not in getattr(native, "transport_electron_elastic_models", ("elsepa",)):
+        raise RuntimeError(
+            f"Ferrite transport requires a wheel with elastic_model={elastic_model!r} support."
+        )
     owned = env_value("PYRITE_FERRITE_TRANSPORT_OWNED")
     if owned == "accounted":
         layout = getattr(native, "electron_scratch_row_bytes", None)
@@ -57,6 +61,35 @@ def _bind_core(native, secondaries):
             )
         return _make_core(launch, owned_secondaries=secondaries)
     return _make_core(launch)
+
+
+_ELASTIC_CODES = {"sr": 0, "mott": 1, "elsepa": 2}
+
+
+def _analytic_layers(code, materials, mott, nel):
+    """Per-element analytic SR/Mott inputs in the Numba core's operation order."""
+    sr_numer, mott_numer, denom1, denom2, joy = materials[6:11]
+    has_table, start, length, log_e, log_alpha = mott[:5]
+
+    def element(layer, i):
+        J = float(joy[layer][i])
+        if code == 0:
+            # ``_sr_stage_rate_over_joy``: numer/J, zero for a padded J.
+            staged = float(sr_numer[layer][i]) / J if J > 0.0 else 0.0
+            return 0, (staged, J, 0.0, 0.0), None
+        table = None
+        if has_table[layer, i]:
+            rows = slice(start[layer, i], start[layer, i] + length[layer, i])
+            table = (log_e[rows].tolist(), log_alpha[rows].tolist())
+        coefficients = (
+            float(mott_numer[layer][i]),
+            float(denom1[layer][i]),
+            float(denom2[layer][i]),
+            J,
+        )
+        return 1, coefficients, table
+
+    return [[element(layer, i) for i in range(n)] for layer, n in enumerate(nel)]
 
 
 def _elastic_layers(mott, nel):
@@ -105,10 +138,13 @@ def _radiative_layers(args):
     return [[element(layer, el) for el in range(count)] for layer, count in enumerate(nel)]
 
 
-def _layers(stack, materials, mott, shell, radiative):
+def _layers(stack, materials, mott, shell, radiative, analytic):
     _, _, _, _, _, _, nel, tops, bottoms = stack
     _, n_stop, log_e, log_s = materials[-4:]
-    mu, elastic = _elastic_layers(mott, nel)
+    if analytic:
+        mu, elastic = np.zeros(2), [[] for _ in nel]
+    else:
+        mu, elastic = _elastic_layers(mott, nel)
     shell_layers = _shell_layers(shell)
     radiative_layers = _radiative_layers(radiative)
     layers = [
@@ -248,7 +284,11 @@ def _make_core(native, *, owned_secondaries=None, owned_row_bytes=None):
                 "Ferrite compatibility launch copies",
             )
         with claim:
-            layers, mu = _layers(geometry, materials, mott, shell, radiative)
+            code = int(control[2])
+            layers, mu = _layers(geometry, materials, mott, shell, radiative, code != 2)
+            elastic = {}
+            if code != 2:
+                elastic["analytic_elastic"] = _analytic_layers(code, materials, mott, geometry[6])
             bound = _bounds(materials, state[-1], radiative, straggling[0])
             footprint = geometry[4:6] if geometry[3] else None
             return deliver(
@@ -263,6 +303,7 @@ def _make_core(native, *, owned_secondaries=None, owned_row_bytes=None):
                     (radiative[1], radiative[-1]),
                     bound,
                     **allocation,
+                    **elastic,
                 ),
                 segments,
                 state,

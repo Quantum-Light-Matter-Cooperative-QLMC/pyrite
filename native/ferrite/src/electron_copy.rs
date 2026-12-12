@@ -1,7 +1,8 @@
 //! Owned inputs for the detached, one-lane compatibility launch.
 
 use ferrite_transport::{
-    electron::{BremsElement, ChannelTable, Layer, Radiative, Shell, Stack},
+    analytic_elastic::{Mott, ScreenedRutherford},
+    electron::{BremsElement, ChannelTable, Elastic, Layer, Radiative, Shell, Stack},
     elsepa::{Angles, Element},
     moment_lookup::layer_tables,
 };
@@ -23,29 +24,82 @@ fn copy<T: Copy>(values: &[T]) -> PyResult<Vec<T>> {
     Ok(out)
 }
 
-struct OwnedElastic {
-    energy: Vec<f64>,
-    rates: Vec<f64>,
-    cdf: Vec<f64>,
-    pdf: Vec<f64>,
-    guide: Vec<i32>,
-    guide_width: usize,
+/// One analytic element from Python: model code (0 screened Rutherford,
+/// 1 Mott), `[numer/J, J, 0, 0]` or `[numer, denom1, denom2, J]`, and the
+/// optional Mott `(log10 E_eV, log10 alpha)` calibration.
+pub(crate) type AnalyticInput = (u8, [f64; 4], Option<(Vec<f64>, Vec<f64>)>);
+
+enum OwnedElastic {
+    Elsepa {
+        energy: Vec<f64>,
+        rates: Vec<f64>,
+        cdf: Vec<f64>,
+        pdf: Vec<f64>,
+        guide: Vec<i32>,
+        guide_width: usize,
+    },
+    ScreenedRutherford(ScreenedRutherford),
+    Mott {
+        coefficients: [f64; 4],
+        alpha: Option<(Vec<f64>, Vec<f64>)>,
+    },
 }
 
 impl OwnedElastic {
-    fn borrow<'a>(&'a self, mu: &'a [f64]) -> Element<'a> {
-        Element {
-            log_energy: &self.energy,
-            log_rate: &self.rates,
-            angles: Angles::new(
-                &self.energy,
-                &self.cdf,
-                &self.pdf,
-                mu,
-                &self.guide,
-                self.guide_width,
-            )
-            .expect("elastic shapes were checked before copying"),
+    fn analytic((model, values, table): AnalyticInput) -> PyResult<Self> {
+        let invalid = || PyValueError::new_err("invalid Ferrite analytic elastic element");
+        if !values.iter().all(|v| v.is_finite()) {
+            return Err(invalid());
+        }
+        match (model, table) {
+            (0, None) => Ok(Self::ScreenedRutherford(ScreenedRutherford {
+                rate_over_joy: values[0],
+                joy: values[1],
+            })),
+            (1, table) => {
+                if table
+                    .as_ref()
+                    .is_some_and(|(nodes, alpha)| nodes.is_empty() || nodes.len() != alpha.len())
+                {
+                    return Err(invalid());
+                }
+                Ok(Self::Mott {
+                    coefficients: values,
+                    alpha: table,
+                })
+            }
+            _ => Err(invalid()),
+        }
+    }
+
+    fn borrow<'a>(&'a self, mu: &'a [f64]) -> Elastic<'a> {
+        match self {
+            Self::Elsepa {
+                energy,
+                rates,
+                cdf,
+                pdf,
+                guide,
+                guide_width,
+            } => Elastic::Elsepa(Element {
+                log_energy: energy,
+                log_rate: rates,
+                angles: Angles::new(energy, cdf, pdf, mu, guide, *guide_width)
+                    .expect("elastic shapes were checked before copying"),
+            }),
+            Self::ScreenedRutherford(element) => Elastic::ScreenedRutherford(*element),
+            Self::Mott {
+                coefficients: [numer, denom1, denom2, joy],
+                alpha,
+            } => Elastic::Mott(Mott {
+                numer: *numer,
+                denom1: *denom1,
+                denom2: *denom2,
+                joy: *joy,
+                alpha: alpha
+                    .as_ref()
+                    .map(|(nodes, values)| (nodes.as_slice(), values.as_slice())),
+            }),
         }
     }
 }
@@ -157,9 +211,14 @@ impl CopiedStack {
         mu: &FloatRow<'_>,
         (rad_cutoff_ev, plasma): (f64, FloatRow<'_>),
         cutoff_bounds: Option<Vec<f64>>,
+        analytic: Option<Vec<Vec<AnalyticInput>>>,
     ) -> PyResult<Self> {
+        let mut analytic = analytic.map(Vec::into_iter);
         if layers.is_empty()
             || interfaces.len() + 1 != layers.len()
+            || analytic
+                .as_ref()
+                .is_some_and(|rows| rows.len() != layers.len())
             || cutoff_bounds
                 .as_ref()
                 .is_some_and(|values| values.len() != layers.len())
@@ -176,12 +235,20 @@ impl CopiedStack {
             .iter()
             .map(|(bounds, stopping, elastic, shell, brems)| {
                 let flight = flight_tables(stopping, mu, elastic)?;
-                let elastic = elastic
+                let analytic_row = analytic.as_mut().and_then(Iterator::next);
+                if analytic_row.as_ref().is_some_and(|row| row.is_empty())
+                    || (analytic_row.is_some() && !elastic.is_empty())
+                {
+                    return Err(PyValueError::new_err(
+                        "analytic elastic layers replace the ELSEPA elements",
+                    ));
+                }
+                let elsepa = elastic
                     .iter()
                     .zip(flight.elements)
                     .map(|((_, _, cdf, pdf, guide), element)| {
                         use numpy::PyUntypedArrayMethods;
-                        Ok(OwnedElastic {
+                        Ok(OwnedElastic::Elsepa {
                             energy: copy(element.log_energy)?,
                             rates: copy(element.log_rate)?,
                             cdf: copy(contiguous("elastic CDF", cdf)?)?,
@@ -190,7 +257,14 @@ impl CopiedStack {
                             guide_width: guide.shape()[1],
                         })
                     })
-                    .collect::<PyResult<_>>()?;
+                    .collect::<PyResult<Vec<_>>>()?;
+                let elastic = match analytic_row {
+                    Some(row) => row
+                        .into_iter()
+                        .map(OwnedElastic::analytic)
+                        .collect::<PyResult<_>>()?,
+                    None => elsepa,
+                };
                 Ok(OwnedLayer {
                     bounds: *bounds,
                     stopping: (copy(flight.stopping.0)?, copy(flight.stopping.1)?),
