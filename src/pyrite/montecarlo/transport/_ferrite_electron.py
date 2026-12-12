@@ -10,6 +10,7 @@ from ..realization import _FERRITE_COPY_CORE, required_transport_implementation
 from . import _jit_cutoff_bound as cutoff_bound
 from ._host_array_claims import active_transport_reservation, host_array_claims
 from ._host_reservations import ReservationInvariantError
+from .mixed_elastic import SOFT_MOMENT_COEFFICIENTS
 
 
 def selected_core(t):
@@ -21,7 +22,6 @@ def selected_core(t):
     if (
         t.inputs.groove is not None
         or t.inputs._cone_split is not None
-        or t.inputs.mixed_elastic is not None
         or t.transport_lut is not None
         or t.controls.transport_core != "per-electron"
         or t.inputs.elastic_model not in _ELASTIC_CODES
@@ -37,10 +37,11 @@ def selected_core(t):
                 "with electron SBETHE shell stopping and coupled BremsLib"
             )
         return None
-    return _bind_core(load_native_cpu(force=True), t.sec_on, t.inputs.elastic_model)
+    mixed = t.inputs.mixed_elastic is not None
+    return _bind_core(load_native_cpu(force=True), t.sec_on, t.inputs.elastic_model, mixed)
 
 
-def _bind_core(native, secondaries, elastic_model="elsepa"):
+def _bind_core(native, secondaries, elastic_model="elsepa", mixed=False):
     launch = getattr(native, "transport_electron_batch", None)
     if not callable(launch):
         raise RuntimeError("Ferrite transport requires a wheel with transport_electron_batch.")
@@ -48,6 +49,8 @@ def _bind_core(native, secondaries, elastic_model="elsepa"):
         raise RuntimeError(
             f"Ferrite transport requires a wheel with elastic_model={elastic_model!r} support."
         )
+    if mixed and getattr(native, "transport_electron_mixed_elastic", False) is not True:
+        raise RuntimeError("Ferrite transport requires a wheel with mixed elastic support.")
     owned = env_value("PYRITE_FERRITE_TRANSPORT_OWNED")
     if owned == "accounted":
         layout = getattr(native, "electron_scratch_row_bytes", None)
@@ -90,6 +93,22 @@ def _analytic_layers(code, materials, mott, nel):
         return 1, coefficients, table
 
     return [[element(layer, i) for i in range(n)] for layer, n in enumerate(nel)]
+
+
+def _mixed_layers(mixed, mott, nel):
+    """Per-element slices of :func:`.mixed_elastic.mixed_core_args` tables."""
+    c2, limits, (hard, first, second) = mixed
+    _, start, count = mott[5:8]
+    width = SOFT_MOMENT_COEFFICIENTS
+
+    def element(offset, length):
+        cubics = slice(width * offset, width * (offset + length))
+        return hard[offset : offset + length], first[cubics], second[cubics]
+
+    return float(c2), [
+        (float(limits[layer]), [element(start[layer, el], count[layer, el]) for el in range(n)])
+        for layer, n in enumerate(nel)
+    ]
 
 
 def _elastic_layers(mott, nel):
@@ -178,11 +197,12 @@ def _native_array_bytes(args):
     return sum(array.nbytes for array in args if isinstance(array, np.ndarray))
 
 
-def _copy_launch_bytes(run, materials, mott, shell, radiative, *, bytes_per_slot=512):
+def _copy_launch_bytes(run, materials, mott, shell, radiative, *, bytes_per_slot=512, mixed=None):
     _, count, capacity, _ = run
-    table_bytes = sum(
-        _native_array_bytes(args) for args in (materials[-3:], mott[6:], shell[2:], radiative[2:])
-    )
+    tables = (materials[-3:], mott[6:], shell[2:], radiative[2:])
+    if mixed is not None:
+        tables += ((mixed[1], *mixed[2]),)
+    table_bytes = sum(_native_array_bytes(args) for args in tables)
     # Copied data, layer/member descriptors and one lane of interpolation scratch.
     # Staging includes native rows plus the corresponding compatibility columns.
     model_overhead = 2048 * (mott[5].size + radiative[4].size + radiative[2].size)
@@ -263,6 +283,7 @@ def _make_core(native, *, owned_secondaries=None, owned_row_bytes=None):
         straggling,
         shell,
         radiative,
+        mixed=None,
     ):
         start, count, capacity, keys = run
         secondaries = segments[14].shape[0] != 0 if owned_secondaries is None else owned_secondaries
@@ -274,13 +295,19 @@ def _make_core(native, *, owned_secondaries=None, owned_row_bytes=None):
             scratch_run = (start, count, min(capacity, int(control[0])), keys)
             claim = reservation.temporary(
                 _copy_launch_bytes(
-                    scratch_run, materials, mott, shell, radiative, bytes_per_slot=owned_row_bytes
+                    scratch_run,
+                    materials,
+                    mott,
+                    shell,
+                    radiative,
+                    bytes_per_slot=owned_row_bytes,
+                    mixed=mixed,
                 ),
                 "Ferrite owned launch scratch",
             )
         else:
             claim = reservation.temporary(
-                _copy_launch_bytes(run, materials, mott, shell, radiative),
+                _copy_launch_bytes(run, materials, mott, shell, radiative, mixed=mixed),
                 "Ferrite compatibility launch copies",
             )
         with claim:
@@ -289,6 +316,8 @@ def _make_core(native, *, owned_secondaries=None, owned_row_bytes=None):
             elastic = {}
             if code != 2:
                 elastic["analytic_elastic"] = _analytic_layers(code, materials, mott, geometry[6])
+            if mixed is not None:
+                elastic["mixed_elastic"] = _mixed_layers(mixed, mott, geometry[6])
             bound = _bounds(materials, state[-1], radiative, straggling[0])
             footprint = geometry[4:6] if geometry[3] else None
             return deliver(
