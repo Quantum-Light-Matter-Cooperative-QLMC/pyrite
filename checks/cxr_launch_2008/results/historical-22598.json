@@ -1,0 +1,72 @@
+{
+  "histories": 40000,
+  "block": 5000,
+  "rows": 878143,
+  "block_rows": [
+    111492,
+    110507,
+    108845,
+    110033,
+    107520,
+    109020,
+    111091,
+    109635
+  ],
+  "peak_normalized_errors": {
+    "spec": 9.486678448122765e-10,
+    "brem_wide": 8.245523396806567e-17,
+    "spec_characteristic": 2.1104320509681166e-16
+  },
+  "trials": [
+    {
+      "arm": "joined",
+      "wall_ns": 68309385,
+      "digest": "1373e9ba8a3f5b0ebb46b2133896a61012fe1f60782033cf410368934eac4975"
+    },
+    {
+      "arm": "blocks",
+      "wall_ns": 268295873,
+      "digest": "c44e3c66562920771a914061af9d3753a015315e302dd2c2895e9503f776396f"
+    },
+    {
+      "arm": "blocks",
+      "wall_ns": 249064034,
+      "digest": "c44e3c66562920771a914061af9d3753a015315e302dd2c2895e9503f776396f"
+    },
+    {
+      "arm": "joined",
+      "wall_ns": 79925709,
+      "digest": "1373e9ba8a3f5b0ebb46b2133896a61012fe1f60782033cf410368934eac4975"
+    },
+    {
+      "arm": "joined",
+      "wall_ns": 68829799,
+      "digest": "1373e9ba8a3f5b0ebb46b2133896a61012fe1f60782033cf410368934eac4975"
+    },
+    {
+      "arm": "blocks",
+      "wall_ns": 268029562,
+      "digest": "c44e3c66562920771a914061af9d3753a015315e302dd2c2895e9503f776396f"
+    },
+    {
+      "arm": "blocks",
+      "wall_ns": 250783826,
+      "digest": "c44e3c66562920771a914061af9d3753a015315e302dd2c2895e9503f776396f"
+    },
+    {
+      "arm": "joined",
+      "wall_ns": 67511369,
+      "digest": "1373e9ba8a3f5b0ebb46b2133896a61012fe1f60782033cf410368934eac4975"
+    },
+    {
+      "arm": "joined",
+      "wall_ns": 70623892,
+      "digest": "1373e9ba8a3f5b0ebb46b2133896a61012fe1f60782033cf410368934eac4975"
+    },
+    {
+      "arm": "blocks",
+      "wall_ns": 268810957,
+      "digest": "c44e3c66562920771a914061af9d3753a015315e302dd2c2895e9503f776396f"
+    }
+  ]
+}

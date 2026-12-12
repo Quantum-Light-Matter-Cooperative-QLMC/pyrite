@@ -51,7 +51,8 @@ def _escape_paths_at(r, n_hat, segments, layers, groove, xp):
         path = xp.asarray(escape_distance_ang(r[:, 0], z, groove), dtype=REAL)
         return xp.maximum(path, 0.0)[:, None]
     if width is not None and height is not None:
-        exit_distance, _ = first_prism_exit(
+        prism_exit = segments.get("_cxr_prism_exit", first_prism_exit)
+        exit_distance, _ = prism_exit(
             r,
             xp.asarray(n_hat, dtype=REAL),
             z_min_ang=0.0,
@@ -98,7 +99,8 @@ def segment_escape_gradient(segments, n_hat, *, groove=None, xp=np):
     if segments.get("crystal_width_ang") is None:
         normal = xp.broadcast_to(xp.asarray([0.0, 0.0, 1.0], dtype=REAL), (count, 3))
     else:
-        _, face = first_prism_exit(
+        prism_exit = segments.get("_cxr_prism_exit", first_prism_exit)
+        _, face = prism_exit(
             xp.asarray(segments["r_mid"], dtype=REAL),
             n,
             z_min_ang=0.0,

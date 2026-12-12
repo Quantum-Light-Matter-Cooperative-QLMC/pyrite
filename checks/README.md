@@ -72,6 +72,7 @@ constraint. Scripts with no PyRITE import are outside the rule.
 
 | Artifact | Purpose |
 |---|---|
+| `cxr_launch_2008/` (`replay.py`, `replay.sbatch`) | Fixed-grid CUDA CXR launch attribution and paired finite-prism fusion benchmark (#2008). Covers joined, blocked and short-tail scoring with bitwise parity and recovery checks. [Reproduction and evidence](cxr_launch_2008/README.md). |
 | `_fourier_probe.py` | CUDA device access and JSON formatting shared by the Fourier probes. Import only. |
 | `code_duplication.py` | Duplicated function bodies across tracked Python files (#1467): AST comparison after normalizing names, docstrings, parameters and locals, ranked by redundant AST nodes; `--min-nodes`, `--include-tests`, `--include-marimo`. Pair with pylint `symilar` for copied blocks inside functions. Code-health report only, no physics verdict. |
 | `native_cpu_audit.py`, `native_cpu_audit/` | Bounded CPU route inventory, repeated complete-case/scorer/queue/MCWF profiles and thread-topology protocol (#1432). See the directory README for budgets, evidence and coverage gaps. No physics verdict. |
@@ -498,6 +499,7 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 
 | Producer (`checks/`) | Runtime / route | Prerequisites | Verdict contract |
 | --- | --- | --- | --- |
+| `cxr_launch_2008/` (`replay.py`) | Remote CUDA, about 1 min for four passes on RTX 5080 | Pinned `runtime-nvidia` deployment, bundled catalog and tables, Nsight Systems | Bitwise parity gate and engineering measurements |
 | `_fourier_probe.py` | Import only; CUDA accessed when called | Shared by the Fourier probes | No separate result |
 | `fourier_device_1541.py` | Remote CUDA or ROCm | One fresh process per arm in the corresponding Pixi GPU environment; optional `--capture flush-*.npz` (one path per flag). Run the `compare` arm on the shared output directory. | Direct complex modes and paired spectra; sampled memory is reported separately from retained factor bytes. |
 | `fourier_host_1540.py` | Remote CPU for large captures; synthetic smoke is local | Pixi CPU environment, optional `flush-*.npz` from #1481/#1320/#1296; one fresh process per arm | Diagnostic: factor and mode oracles, paired spectral differences and phase/RSS timings; no adoption claim |
