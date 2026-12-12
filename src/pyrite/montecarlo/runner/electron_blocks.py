@@ -9,6 +9,7 @@ fit the device run as one block, unchanged.
 import sys
 from contextlib import contextmanager
 from contextvars import ContextVar
+from functools import cache
 from math import ceil
 
 import numpy as np
@@ -26,6 +27,9 @@ CXR_DEVICE_BYTES_PER_SEGMENT = 1024
 #: Largest block count the OOM retry doubles to before re-raising to the
 #: spectrum phase's own chunk-halving retry.
 MAX_ELECTRON_BLOCKS = 256
+
+# Bound each CUDA reduction block's adjacent-ID scan.
+_ID_SCAN_WIDTH = 4096
 
 
 # Share a driver query only within one scoring block, and only if the
@@ -71,15 +75,87 @@ def electron_block_count(n_segments, headroom_bytes, bytes_per_segment=None):
     return min(MAX_ELECTRON_BLOCKS, max(1, ceil(n_segments * per_segment / headroom_bytes)))
 
 
-def _electron_ids(segments):
+def _electron_id_column(segments):
     key = "electron_id" if "electron_id" in segments else "elec_id"
-    return np.asarray(_to_cpu(segments[key]))
+    return segments[key]
+
+
+def _electron_ids(segments):
+    return np.asarray(_to_cpu(_electron_id_column(segments)))
 
 
 def _take(array, rows):
     if isinstance(rows, slice) or isinstance(array, np.ndarray):
         return array[rows]
     return array[BACKEND.xp.asarray(rows)]
+
+
+@cache
+def _nondecreasing_ids(cp):
+    """Check adjacent IDs without materializing one boolean per row."""
+    return cp.ReductionKernel(
+        "T previous, T current",
+        "bool ordered",
+        "previous <= current",
+        "a && b",
+        "ordered = a",
+        "true",
+        "pyrite_electron_ids_nondecreasing",
+        reduce_type="bool",
+    )
+
+
+def _ids_are_ordered(cp, ids):
+    """Reduce short slices in parallel instead of a single device-wide CTA."""
+    compare = _nondecreasing_ids(cp)
+    previous, current = ids[:-1], ids[1:]
+    rows, tail = divmod(previous.size, _ID_SCAN_WIDTH)
+    if not rows:
+        return bool(compare(previous, current))
+    split = rows * _ID_SCAN_WIDTH
+    ordered = compare(
+        previous[:split].reshape(rows, _ID_SCAN_WIDTH),
+        current[:split].reshape(rows, _ID_SCAN_WIDTH),
+        axis=1,
+    )
+    if tail:
+        ordered = cp.concatenate((ordered, compare(previous[split:], current[split:]).reshape(1)))
+    return bool(cp.all(ordered))
+
+
+def _cuda_ordered_cuts(segments, n_blocks):
+    """Return sorted resident partition cuts, or defer to the host path."""
+    if BACKEND.name != "cuda" or (cp := getattr(BACKEND, "cp", None)) is None:
+        return None
+    ids = _electron_id_column(segments)
+    if (
+        not isinstance(ids, cp.ndarray)
+        or ids.ndim != 1
+        or ids.dtype.kind not in "iu"
+        or not ids.size
+        or segments.get("cone_split") is not None
+    ):
+        return None
+    n = int(ids.size)
+    try:
+        if n > 1 and not _ids_are_ordered(cp, ids):
+            return None
+        targets = cp.asarray([(k * n) // n_blocks for k in range(1, n_blocks)], dtype=cp.int64)
+        boundaries = _to_cpu(cp.searchsorted(ids, ids[targets], side="left"))
+    except cp.cuda.memory.OutOfMemoryError:
+        # The reference host split remains available at the tightest pool limit.
+        return None
+    return tuple(dict.fromkeys((0, *map(int, boundaries), n)))
+
+
+def _electron_block(segments, rows):
+    block = dict(segments)
+    # Memory-driven CXR splits and OOM retries use reference escape geometry.
+    block.pop("_cxr_prism_exit", None)
+    for key in _SEG_ARRAYS:
+        if key in block:
+            block[key] = _take(block[key], rows)
+    return block
 
 
 def iter_electron_blocks(segments, n_blocks):
@@ -90,9 +166,16 @@ def iter_electron_blocks(segments, n_blocks):
     unchanged. Electron-sorted rows yield zero-copy slices; otherwise each block
     gathers its rows in their original order.
     """
+    if n_blocks <= 1:
+        yield segments
+        return
+    if (device_cuts := _cuda_ordered_cuts(segments, n_blocks)) is not None:
+        for start, stop in zip(device_cuts[:-1], device_cuts[1:], strict=True):
+            yield _electron_block(segments, slice(start, stop))
+        return
     ids = _electron_ids(segments)
     n = ids.size
-    if n_blocks <= 1 or n == 0:
+    if n == 0:
         yield segments
         return
     ordered = bool(np.all(ids[1:] >= ids[:-1]))
@@ -108,12 +191,7 @@ def iter_electron_blocks(segments, n_blocks):
     cuts.append(n)
     for start, stop in zip(cuts[:-1], cuts[1:], strict=True):
         rows = slice(start, stop) if order is None else np.sort(order[start:stop])
-        block = dict(segments)
-        # Memory-driven CXR splits and OOM retries use reference escape geometry.
-        block.pop("_cxr_prism_exit", None)
-        for key in _SEG_ARRAYS:
-            if key in block:
-                block[key] = _take(block[key], rows)
+        block = _electron_block(segments, rows)
         _partition_copy_parents(block, sorted_ids, start, stop)
         yield block
 

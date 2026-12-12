@@ -34,7 +34,7 @@ from ..._native_cpu import load_native_cpu
 from ...materials.attenuation import _layer_dz, _layer_path_length
 from ..geometry import first_prism_exit
 from ..groove import escape_distance_ang
-from ._prism_exit_cuda import blocked_prism_exit, box_escape_paths, host_fed_prism
+from ._prism_exit_cuda import blocked_prism_exit, box_escape_paths, fused_box_prism
 
 
 def _escape_paths_at(r, n_hat, segments, layers, groove, xp):
@@ -102,7 +102,7 @@ def segment_escape_gradient(segments, n_hat, *, groove=None, xp=np):
         normal = xp.broadcast_to(xp.asarray([0.0, 0.0, 1.0], dtype=REAL), (count, 3))
     else:
         prism_exit = segments.get("_cxr_prism_exit", first_prism_exit)
-        if host_fed_prism(segments, n_hat, xp):
+        if fused_box_prism(segments, n_hat, xp):
             prism_exit = blocked_prism_exit
         _, face = prism_exit(
             xp.asarray(segments["r_mid"], dtype=REAL),
@@ -216,7 +216,7 @@ def _segment_escape_paths(segments, index, n_hat, *, layers=None, groove=None, x
     r_mid = xp.asarray(segments["r_mid"], dtype=np.float64)[index]
     v_hat = xp.asarray(segments["v_hat"], dtype=np.float64)[index]
     lengths = xp.asarray(segments["L_ang"], dtype=np.float64)[index]
-    if layers is None and groove is None and host_fed_prism(segments, n_hat, xp):
+    if layers is None and groove is None and fused_box_prism(segments, n_hat, xp):
         return box_escape_paths(xp, r_mid, v_hat, lengths, n_hat, REAL, segments)
     half = 0.5 * lengths[:, None]
     r0 = r_mid - half * v_hat

@@ -54,8 +54,15 @@ def compact_reserved_rows(out_bufs, slots, counts, nseg, total):
     if not total:
         return True
     for buf, rows in zip(out_bufs, slots, strict=True):
-        if rows is not None:
-            dst = buf[nseg : nseg + total].reshape(-1).view(np.uint8)
-            src = rows.reshape(-1).view(np.uint8)
-            _copy_prefixes(dst, src, counts, rows.shape[1], dst.size // total)
+        if rows is None:
+            continue
+        dst = buf[nseg : nseg + total]
+        if counts.size == 1:
+            # A serial CPU batch is one dense prefix. NumPy can copy it
+            # directly without constructing slices in the per-prefix loop.
+            np.copyto(dst, rows[0, :total], casting="no")
+        else:
+            dst_bytes = dst.reshape(-1).view(np.uint8)
+            src_bytes = rows.reshape(-1).view(np.uint8)
+            _copy_prefixes(dst_bytes, src_bytes, counts, rows.shape[1], dst_bytes.size // total)
     return True

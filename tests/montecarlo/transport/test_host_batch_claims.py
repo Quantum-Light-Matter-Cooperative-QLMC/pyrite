@@ -280,7 +280,8 @@ def test_real_batch_loop_replay_and_retained_output_accounting(ledger, monkeypat
         (True, True, True, True),
     ],
 )
-def test_reserved_compaction_fits_only_the_output_and_preserves_bytes(ledger, schema):
+@pytest.mark.parametrize("dense", [False, True], ids=["ragged", "dense"])
+def test_reserved_compaction_fits_only_the_output_and_preserves_bytes(ledger, schema, dense):
     """Pair a borrowed batch with exactly enough credit for its persistent output."""
     warm_host_compaction()
     cap = 5
@@ -295,6 +296,8 @@ def test_reserved_compaction_fits_only_the_output_and_preserves_bytes(ledger, sc
         raw = row.view(np.uint8)
         raw[:] = rng.integers(256, size=raw.shape, dtype=np.uint8)
     keep = (np.arange(cap) < counts[:, None]).ravel()
+    if dense:
+        keep = np.arange(keep.size) < total
     expected = [a[keep] if a.size else a for a in rows]
     size = sum(a.nbytes for a in expected)
     token = ledger.reserve(size, "compact")
@@ -302,7 +305,9 @@ def test_reserved_compaction_fits_only_the_output_and_preserves_bytes(ledger, sc
         specs = {str(i): (a.shape[1:], a.dtype) for i, a in enumerate(rows) if a.size}
         owner = host_memory.GrowingHostRows(specs)
         out = tuple(owner.column(str(i)) if a.size else a for i, a in enumerate(rows))
-        batching._finish_batch_rows(np, cap, counts, rows, schema[0], None, out, 0, total, None)
+        batching._finish_batch_rows(
+            np, cap, counts, rows, schema[0], None, out, 0, total, None, total if dense else None
+        )
         assert token.claimed_bytes == size
         # A zero-output batch must not grow the destination or touch prior rows.
         batching._finish_batch_rows(np, cap, counts * 0, rows, schema[0], None, out, total, 0, None)

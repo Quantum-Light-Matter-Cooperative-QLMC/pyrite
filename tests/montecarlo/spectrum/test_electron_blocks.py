@@ -6,6 +6,7 @@ from dataclasses import replace
 import numpy as np
 import pytest
 
+from pyrite._backend import BACKEND
 from pyrite.campaign.config import material_sweep
 from pyrite.campaign.sweep import build_cases
 from pyrite.montecarlo import runner
@@ -39,7 +40,11 @@ def test_blocks_partition_rows_without_splitting_electrons(ids):
         assert np.all(np.diff(part["L_ang"]) > 0)  # original order kept
 
 
-def test_one_block_is_the_input_itself():
+def test_one_block_is_the_input_itself(monkeypatch):
+    def unexpected_download(_segments):
+        pytest.fail("identity split should not inspect electron IDs")
+
+    monkeypatch.setattr(blocks, "_electron_ids", unexpected_download)
     segments = _segments([0, 1, 2])
     assert list(blocks.iter_electron_blocks(segments, 1)) == [segments]
 
@@ -47,6 +52,46 @@ def test_one_block_is_the_input_itself():
 def test_single_electron_is_never_split():
     parts = list(blocks.iter_electron_blocks(_segments([7] * 5), 4))
     assert len(parts) == 1 and parts[0]["L_ang"].size == 5
+
+
+@pytest.mark.hardware
+@pytest.mark.skipif(BACKEND.name != "cuda", reason="requires CUDA scoring")
+@pytest.mark.parametrize(
+    ("ids", "n_blocks", "cone", "fallback"),
+    [
+        ([0, 0, 2, 2, 2, 5, 9, 10, 10], 2, None, False),
+        ([0, 0, 2, 2, 2, 5, 9, 10, 10], 16, None, False),
+        ([7] * 9, 16, None, False),
+        (np.repeat(np.arange(2800), 3), 5, None, False),
+        ([0, 4, 2, 9, 2, 5, 3, 10, 10], 3, None, True),
+        ([1, 1, 2, 4, 4], 4, {"parent_range": (1, 5)}, True),
+    ],
+)
+def test_cuda_block_boundaries_match_host(ids, n_blocks, cone, fallback, monkeypatch):
+    cp = BACKEND.cp
+    host = _segments(np.asarray(ids, dtype=np.int64) + (1 << 33) if cone is None else ids)
+    if cone is not None:
+        host["cone_split"] = cone
+    expected = list(blocks.iter_electron_blocks(host, n_blocks))
+    device = {
+        key: cp.asarray(value) if isinstance(value, np.ndarray) else value
+        for key, value in host.items()
+    }
+    downloads = []
+    download = blocks._electron_ids
+
+    def observe(segments):
+        downloads.append(True)
+        return download(segments)
+
+    monkeypatch.setattr(blocks, "_electron_ids", observe)
+    actual = list(blocks.iter_electron_blocks(device, n_blocks))
+    assert bool(downloads) == fallback
+    for part, ref in zip(actual, expected, strict=True):
+        for key in ("electron_id", "L_ang", "r_mid"):
+            np.testing.assert_array_equal(cp.asnumpy(part[key]), ref[key])
+        assert part.get("cone_split") == ref.get("cone_split")
+        assert part["Ne"] == ref["Ne"]
 
 
 @pytest.mark.parametrize("ids", [[0, 0, 1, 1, 1, 2, 3, 3, 4, 5], [3, 0, 1, 3, 0, 2, 1, 5, 4, 1]])
