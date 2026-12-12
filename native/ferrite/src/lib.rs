@@ -44,6 +44,7 @@ mod line_recoil;
 mod mixed_elastic;
 mod moment_lookup;
 mod node_window;
+mod numpy_rng;
 mod peaks;
 mod photon;
 mod photon_navigation;
@@ -72,6 +73,7 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
     module.add_class::<quantum::QuantumAxialStep>()?;
     cone_split::register(module)?;
     continuation::register(module)?;
+    numpy_rng::register(module)?;
     module.add_function(wrap_pyfunction!(chantler::materials_chantler_f1f2, module)?)?;
     module.add_function(wrap_pyfunction!(abi_version, module)?)?;
     module.add_function(wrap_pyfunction!(
