@@ -2,8 +2,9 @@
 
 use ferrite_transport::{
     analytic_elastic::{Mott, ScreenedRutherford},
-    electron::{BremsElement, ChannelTable, Elastic, Layer, Radiative, Shell, Stack},
+    electron::{BremsElement, ChannelTable, Elastic, Layer, Mixed, Radiative, Shell, Stack},
     elsepa::{Angles, Element},
+    mixed_elastic::Split,
     moment_lookup::layer_tables,
 };
 use pyo3::{
@@ -28,6 +29,51 @@ fn copy<T: Copy>(values: &[T]) -> PyResult<Vec<T>> {
 /// 1 Mott), `[numer/J, J, 0, 0]` or `[numer, denom1, denom2, J]`, and the
 /// optional Mott `(log10 E_eV, log10 alpha)` calibration.
 pub(crate) type AnalyticInput = (u8, [f64; 4], Option<(Vec<f64>, Vec<f64>)>);
+
+/// One element's mixed split rows: hard fraction per node, then the `ln T1`
+/// and `ln T2` panel cubics.
+pub(crate) type SplitInput<'py> = (FloatRow<'py>, FloatRow<'py>, FloatRow<'py>);
+
+/// Mixed elastic transport from Python: `C2` and, per layer, the step limit
+/// [Å] and one split per ELSEPA element.
+pub(crate) type MixedInput<'py> = (f64, Vec<(f64, Vec<SplitInput<'py>>)>);
+
+struct OwnedMixed {
+    limit: f64,
+    splits: Vec<[Vec<f64>; 3]>,
+}
+
+impl OwnedMixed {
+    fn copy(
+        (limit, splits): (f64, Vec<SplitInput<'_>>),
+        elastic: &[OwnedElastic],
+    ) -> PyResult<Self> {
+        let invalid = || PyValueError::new_err("invalid Ferrite mixed elastic layer");
+        if limit.is_nan() || limit <= 0.0 || splits.len() != elastic.len() {
+            return Err(invalid());
+        }
+        let splits = splits
+            .iter()
+            .zip(elastic)
+            .map(|((hard, first, second), element)| {
+                let OwnedElastic::Elsepa { energy, .. } = element else {
+                    return Err(invalid());
+                };
+                let rows = [
+                    contiguous("mixed hard fraction", hard)?,
+                    contiguous("mixed soft moment T1", first)?,
+                    contiguous("mixed soft moment T2", second)?,
+                ];
+                Split::new(energy.len(), rows[0], rows[1], rows[2]).ok_or_else(invalid)?;
+                if rows.iter().any(|row| row.iter().any(|v| v.is_nan())) {
+                    return Err(invalid());
+                }
+                Ok([copy(rows[0])?, copy(rows[1])?, copy(rows[2])?])
+            })
+            .collect::<PyResult<_>>()?;
+        Ok(Self { limit, splits })
+    }
+}
 
 enum OwnedElastic {
     Elsepa {
@@ -191,6 +237,7 @@ struct OwnedLayer {
     elastic: Vec<OwnedElastic>,
     shell: OwnedShell,
     brems: Vec<OwnedBrems>,
+    mixed: Option<OwnedMixed>,
 }
 
 pub(crate) struct CopiedStack {
@@ -201,6 +248,7 @@ pub(crate) struct CopiedStack {
     plasma: Vec<f64>,
     rad_cutoff_ev: f64,
     cutoff_bounds: Option<Vec<f64>>,
+    mixed_c2: f64,
 }
 
 impl CopiedStack {
@@ -211,14 +259,22 @@ impl CopiedStack {
         mu: &FloatRow<'_>,
         (rad_cutoff_ev, plasma): (f64, FloatRow<'_>),
         cutoff_bounds: Option<Vec<f64>>,
-        analytic: Option<Vec<Vec<AnalyticInput>>>,
+        (analytic, mixed): (Option<Vec<Vec<AnalyticInput>>>, Option<MixedInput<'_>>),
     ) -> PyResult<Self> {
         let mut analytic = analytic.map(Vec::into_iter);
+        let (mixed_c2, mut mixed) = match mixed {
+            Some((c2, rows)) => (c2, Some(rows.into_iter())),
+            None => (0.0, None),
+        };
         if layers.is_empty()
             || interfaces.len() + 1 != layers.len()
             || analytic
                 .as_ref()
                 .is_some_and(|rows| rows.len() != layers.len())
+            || mixed.as_ref().is_some_and(|rows| {
+                rows.len() != layers.len() || !mixed_c2.is_finite() || mixed_c2 < 0.0
+            })
+            || (analytic.is_some() && mixed.is_some())
             || cutoff_bounds
                 .as_ref()
                 .is_some_and(|values| values.len() != layers.len())
@@ -265,6 +321,11 @@ impl CopiedStack {
                         .collect::<PyResult<_>>()?,
                     None => elsepa,
                 };
+                let mixed = mixed
+                    .as_mut()
+                    .and_then(Iterator::next)
+                    .map(|row| OwnedMixed::copy(row, &elastic))
+                    .transpose()?;
                 Ok(OwnedLayer {
                     bounds: *bounds,
                     stopping: (copy(flight.stopping.0)?, copy(flight.stopping.1)?),
@@ -274,6 +335,7 @@ impl CopiedStack {
                         .iter()
                         .map(|element| OwnedBrems::copy(brems_element(element)?))
                         .collect::<PyResult<_>>()?,
+                    mixed,
                 })
             })
             .collect::<PyResult<_>>()?;
@@ -285,6 +347,7 @@ impl CopiedStack {
             plasma: copy(plasma)?,
             rad_cutoff_ev,
             cutoff_bounds,
+            mixed_c2,
         })
     }
 
@@ -313,6 +376,22 @@ impl CopiedStack {
                     plasma_ev: self.plasma[i],
                     prepared_moments: moments.as_ref().map(|tables| &tables[i]),
                 },
+                mixed: layer.mixed.as_ref().map(|mixed| Mixed {
+                    c2: self.mixed_c2,
+                    limit: mixed.limit,
+                    splits: mixed
+                        .splits
+                        .iter()
+                        .zip(&layer.elastic)
+                        .map(|([hard, first, second], element)| {
+                            let OwnedElastic::Elsepa { energy, .. } = element else {
+                                unreachable!("mixed splits were checked against ELSEPA elements");
+                            };
+                            Split::new(energy.len(), hard, first, second)
+                                .expect("mixed split shapes were checked before copying")
+                        })
+                        .collect(),
+                }),
             })
             .collect();
         run(&Stack {
