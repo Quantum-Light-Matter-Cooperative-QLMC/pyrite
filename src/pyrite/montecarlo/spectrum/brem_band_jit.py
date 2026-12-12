@@ -14,6 +14,7 @@ import cupy as xp
 import numpy as np
 
 from .._cupy_jit import jit
+from ._brem_band_batch import DEFAULT_BAND_ROWS
 from .brem_jit_kernel import (
     F32_1E3,
     F32_MC2_EV,
@@ -308,23 +309,42 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
     """
     n_rows = int(row_electron.size)
     sorted_nodes = False
+    split_short_bands = False
     if isinstance(band_weights, tuple):
         band_weights, offsets, *flags = band_weights
         sorted_nodes = bool(flags and flags[0])
+        split_short_bands = len(flags) == 2 and flags[1]
     else:
         offsets = xp.asarray([0, band_weights.size], dtype=np.uint32)
     n_bands = int(offsets.size) - 1
     row_sum = xp.empty(n_rows * n_bands, dtype=ROW_ACCUMULATION_DTYPE)
-    args = (*arguments[:19], row_sum, band_weights, offsets, np.uint32(n_bands), *arguments[20:])
-    _band_kernel(
+    before_rows = arguments[:19]
+    after_offsets = (np.uint32(n_bands), *arguments[20:])
+    args = (*before_rows, row_sum, band_weights, offsets, *after_offsets)
+    unit_transmission = args[-1] == 0
+    kernel = _band_kernel(
         ROW_ACCUMULATION_DTYPE,
         _EVALUATE_ABSORBED,
-        unit_transmission=args[-1] == 0,
+        unit_transmission=unit_transmission,
         sorted_nodes=sorted_nodes,
-    )(
-        (n_rows, n_bands),
-        (n_threads,),
-        args,
-        shared_mem=n_threads * np.dtype(ROW_ACCUMULATION_DTYPE).itemsize,
     )
+    itemsize = np.dtype(ROW_ACCUMULATION_DTYPE).itemsize
+    launch_bands = n_bands
+    if (
+        split_short_bands
+        and (n_rows, n_bands, n_threads) == (DEFAULT_BAND_ROWS, 3, 256)
+        and not xp.cuda.runtime.is_hip
+        and ROW_ACCUMULATION_DTYPE == np.float32
+        and not _EVALUATE_ABSORBED
+        and unit_transmission
+        and sorted_nodes
+    ):
+        # The 256-thread tree adds only zeros above a warp for each 16-node
+        # band. The warp launch retains the tree for its contributing lanes.
+        kernel((n_rows, 2), (32,), args, shared_mem=32 * itemsize)
+        # Write the high band at its original offset with the original row
+        # stride and 256-thread tree. Both slices are device views.
+        args = (*before_rows, row_sum[2:], band_weights, offsets[2:], *after_offsets)
+        launch_bands = 1
+    kernel((n_rows, launch_bands), (n_threads,), args, shared_mem=n_threads * itemsize)
     return _group_primary_rows(row_sum, row_electron, out, n_bands)

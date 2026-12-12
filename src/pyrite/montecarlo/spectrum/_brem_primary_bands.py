@@ -1,10 +1,24 @@
 """Host setup for per-primary bremsstrahlung band scoring."""
 
+from contextlib import contextmanager
+from contextvars import ContextVar
 from dataclasses import dataclass
 
 import numpy as np
 
 from ..._backend import REAL, _to_cpu, xp
+
+_SPLIT_SHORT_BANDS: ContextVar[bool] = ContextVar("bremslib_split_short_bands", default=False)
+
+
+@contextmanager
+def _short_band_split_override():
+    """Try the measured short-band launch for this scoring context (#1997)."""
+    token = _SPLIT_SHORT_BANDS.set(True)
+    try:
+        yield
+    finally:
+        _SPLIT_SHORT_BANDS.reset(token)
 
 
 def _fused_band_launch(band_q, host_weights):
@@ -41,6 +55,14 @@ def _prepare_primary_bands(weights, grid, n_electrons, fused, row_ids, *, band_d
             xp.asarray(weights.offsets),
             weights.sorted_nodes,
         )
+        # Prove the measured 16/16/464 widths from the host offsets, without
+        # reading back the staged GPU array. The fourth launch value is opt-in.
+        if (
+            _SPLIT_SHORT_BANDS.get()
+            and isinstance(weights.offsets, np.ndarray)
+            and np.array_equal(weights.offsets, (0, 16, 32, 496))
+        ):
+            launch = (*launch, True)
         out = xp.zeros((n_electrons, weights.offsets.size - 1), dtype=band_dtype)
         return None, row_electron, None, launch, out
     band_q = xp.asarray(weights, dtype=REAL)
