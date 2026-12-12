@@ -11,6 +11,7 @@ from . import _jit_cutoff_bound as cutoff_bound
 from ._footprint import FOOTPRINT_CYLINDER
 from ._host_array_claims import active_transport_reservation, host_array_claims
 from ._host_reservations import ReservationInvariantError
+from .cone_split import EXIT_CONE_SPLIT
 from .mixed_elastic import SOFT_MOMENT_COEFFICIENTS
 
 
@@ -22,7 +23,6 @@ def selected_core(t):
         return None
     if (
         t.inputs.groove is not None
-        or t.inputs._cone_split is not None
         or t.transport_lut is not None
         or t.controls.transport_core != "per-electron"
         or t.controls.footprint == FOOTPRINT_CYLINDER
@@ -39,11 +39,17 @@ def selected_core(t):
                 "with electron SBETHE shell stopping and coupled BremsLib"
             )
         return None
-    mixed = t.inputs.mixed_elastic is not None
-    return _bind_core(load_native_cpu(force=True), t.sec_on, t.inputs.elastic_model, mixed)
+    split = "cone" if t.inputs._cone_split is not None else None
+    split = "mixed" if t.inputs.mixed_elastic is not None else split
+    return _bind_core(load_native_cpu(force=True), t.sec_on, t.inputs.elastic_model, split)
 
 
-def _bind_core(native, secondaries, elastic_model="elsepa", mixed=False):
+def _bind_core(native, secondaries, elastic_model="elsepa", split=None):
+    """Bind the native launch; ``split`` names the core's shared optional argument.
+
+    Mixed elastic transport and detector-cone splitting exclude each other and
+    arrive as the same trailing core argument (``"mixed"`` or ``"cone"``).
+    """
     launch = getattr(native, "transport_electron_batch", None)
     if not callable(launch):
         raise RuntimeError("Ferrite transport requires a wheel with transport_electron_batch.")
@@ -51,21 +57,25 @@ def _bind_core(native, secondaries, elastic_model="elsepa", mixed=False):
         raise RuntimeError(
             f"Ferrite transport requires a wheel with elastic_model={elastic_model!r} support."
         )
-    if mixed and getattr(native, "transport_electron_mixed_elastic", False) is not True:
-        raise RuntimeError("Ferrite transport requires a wheel with mixed elastic support.")
+    flags = {"mixed": "transport_electron_mixed_elastic", "cone": "transport_electron_cone_split"}
+    if split is not None and getattr(native, flags[split], False) is not True:
+        support = {"mixed": "mixed elastic", "cone": "detector-cone splitting"}[split]
+        raise RuntimeError(f"Ferrite transport requires a wheel with {support} support.")
     owned = env_value("PYRITE_FERRITE_TRANSPORT_OWNED")
     if owned == "accounted":
         layout = getattr(native, "electron_scratch_row_bytes", None)
         if not callable(layout):
             raise RuntimeError("Accounted Ferrite columns require a wheel with native row layout.")
-        return _make_core(launch, owned_secondaries=secondaries, owned_row_bytes=layout())
+        return _make_core(
+            launch, owned_secondaries=secondaries, owned_row_bytes=layout(), split=split
+        )
     if owned == "1":
         if active_transport_reservation() is not None:
             raise ReservationInvariantError(
                 "Ferrite owned-column qualification requires an unreserved CPU caller"
             )
-        return _make_core(launch, owned_secondaries=secondaries)
-    return _make_core(launch)
+        return _make_core(launch, owned_secondaries=secondaries, split=split)
+    return _make_core(launch, split=split)
 
 
 _ELASTIC_CODES = {"sr": 0, "mott": 1, "elsepa": 2}
@@ -269,7 +279,26 @@ class _OwnedColumnsLaunch:
         return self._launch(*args)
 
 
-def _make_core(native, *, owned_secondaries=None, owned_row_bytes=None):
+def _cone_input(args):
+    """Native ``cone_split`` input from :meth:`.ConeSplit` core arguments."""
+    nx, ny, nz, cos_c, sin_c, policy, keys, cap = args[:8]
+    return (nx, ny, nz), cos_c, sin_c, tuple(float(v) for v in policy), int(cap), keys
+
+
+def _scatter_copies(args, copies, exits, start):
+    """Write native copies into the per-electron slots the Numba core fills."""
+    cap, count, killed, pos, direction, energy, clock, weight, flight = args[7:]
+    made, lane, slot, *columns = copies
+    electrons = slice(start, start + made.size)
+    count[electrons], killed[electrons] = made, exits == EXIT_CONE_SPLIT
+    rows = (start + lane) * int(cap) + slot
+    for target, column in zip(
+        (pos, direction, energy, clock, weight, flight), columns, strict=True
+    ):
+        target[rows] = column
+
+
+def _make_core(native, *, owned_secondaries=None, owned_row_bytes=None, split=None):
     deliver = _apply if owned_secondaries is None else _return_columns
     allocation = {} if owned_row_bytes is None else {"allocate_output": _allocate_columns}
 
@@ -285,9 +314,10 @@ def _make_core(native, *, owned_secondaries=None, owned_row_bytes=None):
         straggling,
         shell,
         radiative,
-        mixed=None,
+        split_args=None,
     ):
         start, count, capacity, keys = run
+        mixed = split_args if split == "mixed" else None
         secondaries = segments[14].shape[0] != 0 if owned_secondaries is None else owned_secondaries
         limits = (control[0], control[4], secondaries, straggling[0])
         reservation = active_transport_reservation()
@@ -320,27 +350,38 @@ def _make_core(native, *, owned_secondaries=None, owned_row_bytes=None):
                 elastic["analytic_elastic"] = _analytic_layers(code, materials, mott, geometry[6])
             if mixed is not None:
                 elastic["mixed_elastic"] = _mixed_layers(mixed, mott, geometry[6])
+            if split == "cone" and split_args is not None:
+                elastic["cone_split"] = _cone_input(split_args)
             bound = _bounds(materials, state[-1], radiative, straggling[0])
             footprint = geometry[4:6] if geometry[3] else None
-            return deliver(
-                *native(
-                    (start, count, capacity),
-                    limits,
-                    ((keys, shell[0], radiative[0]), *state),
-                    layers,
-                    geometry[1],
-                    footprint,
-                    mu,
-                    (radiative[1], radiative[-1]),
-                    bound,
-                    **allocation,
-                    **elastic,
-                ),
-                segments,
-                state,
-                status,
-                straggling,
-                slice(start, start + count),
+            native_rows, native_state, *copies = native(
+                (start, count, capacity),
+                limits,
+                ((keys, shell[0], radiative[0]), *state),
+                layers,
+                geometry[1],
+                footprint,
+                mu,
+                (radiative[1], radiative[-1]),
+                bound,
+                **allocation,
+                **elastic,
             )
+            if copies:
+                _scatter_copies(split_args, copies[0], native_state[1], start)
+                copies = None
+            try:
+                return deliver(
+                    native_rows,
+                    native_state,
+                    segments,
+                    state,
+                    status,
+                    straggling,
+                    slice(start, start + count),
+                )
+            finally:
+                # A failing copy can preserve its traceback past the reservation's scope.
+                native_rows = native_state = None
 
     return launch if owned_secondaries is None else _OwnedColumnsLaunch(launch)

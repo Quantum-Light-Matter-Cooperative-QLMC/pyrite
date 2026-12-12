@@ -440,6 +440,7 @@ pub fn transport_electron_history(
         max_de_frac,
         secondaries,
         straggling,
+        cone: None,
     };
     let mut rows = Vec::new();
     rows.try_reserve_exact(capacity.min(max_steps))
@@ -457,6 +458,7 @@ pub fn transport_electron_history(
             alive,
             cutoff,
             keys,
+            split_key: 0,
         },
         &control,
         &stack,
@@ -483,6 +485,7 @@ pub fn transport_electron_history(
                 row.counters,
             ))
         },
+        |_| {},
     )
     .map_err(|e| PyValueError::new_err(format!("invalid electron flight: {e:?}")))?;
     let State {

@@ -170,6 +170,17 @@ impl<'a> Angles<'a> {
         })
     }
 
+    /// The element's angular rows in the detector-cone kernel's layout.
+    pub(crate) fn cone_tables(&self) -> crate::cone_split::ElsepaAngles<'a> {
+        crate::cone_split::ElsepaAngles {
+            cdf: self.cdf,
+            pdf: self.pdf,
+            mu: self.mu,
+            guide: self.guide,
+            guide_width: self.guide_width,
+        }
+    }
+
     /// Invert the quadratic CDF from a piecewise-linear angular density.
     #[inline]
     fn invert(&self, row: usize, xi: f64) -> Option<f64> {
