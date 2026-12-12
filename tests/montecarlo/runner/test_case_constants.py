@@ -7,7 +7,9 @@ import pytest
 
 from pyrite import _device_constants as constants
 from pyrite._device_constants import (
+    CaseConstants,
     active_case_constants,
+    adopt_case_constants,
     case_constant,
     case_constants_scope,
     drop_case_constants,
@@ -82,6 +84,35 @@ def test_other_threads_bypass_a_copied_scope():
         assert len(calls) == 2 and not scope._entries
 
 
+def test_a_lane_adopts_only_its_own_scope_per_block():
+    """A scoring lane (#2013) keeps one scope across blocks; adopting never closes it."""
+    calls, errors = [], []
+    with case_constants_scope() as coordinator:
+
+        def lane():
+            try:
+                own = CaseConstants()
+                for _block in range(3):
+                    with adopt_case_constants(own):
+                        assert active_case_constants() is own
+                        case_constant("k", (), 1, _counting_build(calls))
+                    assert active_case_constants() is None
+                assert not own.closed and own.hits == 2
+                with pytest.raises(RuntimeError, match="creating thread"):
+                    with adopt_case_constants(coordinator):
+                        pass
+                own.close()
+            except BaseException as error:  # noqa: BLE001 - reported below
+                errors.append(error)
+
+        import contextvars
+
+        worker = threading.Thread(target=contextvars.copy_context().run, args=(lane,))
+        worker.start()
+        worker.join()
+    assert errors == [] and len(calls) == 1 and not coordinator._entries
+
+
 def test_drop_keeps_the_scope_and_its_table_caches():
     with case_constants_scope() as scope:
         tables = scope.table_cache("plan", dict)
@@ -140,3 +171,23 @@ def test_a_failed_case_leaves_no_live_device_bytes():
         score()
     cp.cuda.runtime.deviceSynchronize()
     assert opened[0].closed and pool.used_bytes() == before
+
+
+def test_case_array_keys_copies_by_bits_without_retaining_row_parents():
+    from types import SimpleNamespace
+    from weakref import ref
+
+    ns = SimpleNamespace(asarray=lambda a, dtype: np.array(a, dtype=dtype, copy=True))
+    vector = np.array([0.0, 0.5, 1.0])
+    with case_constants_scope():
+        parent = np.tile(vector, (100, 1))
+        anchor = ref(parent)
+        first = constants.case_array(ns, parent[3], np.float32)
+        del parent
+        assert anchor() is None
+        assert constants.case_array(ns, vector.copy(), np.float32) is first
+        assert constants.case_array(ns, vector, np.float64).dtype == np.float64
+        vector[0] = -0.0
+        assert np.signbit(constants.case_array(ns, vector, np.float32)[0])
+        drop_case_constants()
+        assert constants.case_array(ns, vector, np.float32) is not first

@@ -114,11 +114,34 @@ def _dEds_sbethe_scalar(log_energy_keV, log_stopping_keV_per_ang, E_keV):
 def _dEds_sbethe_packed_scalar(log_energy_keV, log_stopping_keV_per_ang, layer, count, E_keV):
     """Evaluate one row of padded SBETHE tables inside an exact transport core.
 
+    :func:`_dEds_sbethe_scalar` on ``[layer, :count]``, read in place: a row
+    slice per call increfs the table's shared meminfo, an atomic every
+    producer thread hits (#2013). The bisection finds the same lower bound
+    as ``np.searchsorted`` on the ordered row, so values match bit for bit.
+
     Validation: sbethe-corrected-stopping
     """
-    return _dEds_sbethe_scalar(
-        log_energy_keV[layer, :count], log_stopping_keV_per_ang[layer, :count], E_keV
+    log_e = np.log(E_keV)
+    if log_e <= log_energy_keV[layer, 0]:
+        return -np.exp(log_stopping_keV_per_ang[layer, 0])
+    last = count - 1
+    if log_e >= log_energy_keV[layer, last]:
+        return -np.exp(log_stopping_keV_per_ang[layer, last])
+    lo, hi = 0, last
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if log_energy_keV[layer, mid] < log_e:
+            lo = mid
+        else:
+            hi = mid
+    lo = hi - 1
+    fraction = (log_e - log_energy_keV[layer, lo]) / (
+        log_energy_keV[layer, hi] - log_energy_keV[layer, lo]
     )
+    log_stopping = log_stopping_keV_per_ang[layer, lo] + fraction * (
+        log_stopping_keV_per_ang[layer, hi] - log_stopping_keV_per_ang[layer, lo]
+    )
+    return -np.exp(log_stopping)
 
 
 def sbethe_stopping_keV_per_ang(log_energy_keV, log_stopping_keV_per_ang, E_keV):

@@ -265,6 +265,9 @@ run_sweep = { target = "pyrite.runs.run:run_sweep", status = "advanced-stable" }
 [package_exports."pyrite.execution.dask_shards"]
 ShardedDaskExecutor = { target = "pyrite.execution.dask_shards:ShardedDaskExecutor", status = "experimental" }
 
+[package_exports."pyrite.execution.history_gpu"]
+HistoryGPUExecutor = { target = "pyrite.execution.history_gpu:HistoryGPUExecutor", status = "experimental" }
+
 [package_exports."pyrite.execution.shards"]
 ShardPolicy = { target = "pyrite.execution.shards:ShardPolicy", status = "experimental" }
 

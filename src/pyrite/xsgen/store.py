@@ -25,10 +25,12 @@ import os
 import shutil
 import tempfile
 import warnings
+from collections import OrderedDict
 from collections.abc import Iterable, Iterator, Mapping
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from pathlib import Path
+from threading import Lock
 from typing import Any
 from zipfile import BadZipFile
 from zlib import error as ZlibError
@@ -43,6 +45,11 @@ from ._errors import TableCorruptError, TableNotFoundError
 # Cache digests, never mutable arrays. File identity/ctime also invalidate an
 # atomic replacement or a same-size rewrite with its original mtime restored.
 _PAYLOAD_DIGESTS: dict[Path, tuple[tuple[int, ...], str]] = {}
+
+# Threaded runs rebuild their transport pins for each new case. Keep at most
+# eight small verified ELSEPA/SBETHE payloads (16 MiB total) between builds.
+_TRANSPORT_PAYLOADS: OrderedDict[tuple, dict[str, np.ndarray]] = OrderedDict()
+_TRANSPORT_LOCK = Lock()
 
 
 #: Schema of the request record hashed into a table key. Bumping this
@@ -440,6 +447,34 @@ class StoredTable:
         if _PAYLOAD_DIGESTS.get(path) != (file_stamp(path.stat()), expected):
             self.arrays()
         return expected
+
+    def _transport_arrays(self) -> dict[str, np.ndarray]:
+        """Reuse decoded transport data, never a caller's mutable arrays.
+
+        Resolve the table normally on every request. A hit requires the same
+        full file revision and the current manifest's expected payload digest.
+        Verification, including all corruption diagnostics, stays in arrays().
+        """
+        try:
+            path = self.path.resolve()
+            revision = (path, file_stamp(path.stat()), str(self.manifest["arrays_sha256"]))
+        except (OSError, KeyError):
+            return self.arrays()
+        with _TRANSPORT_LOCK:
+            payload = _TRANSPORT_PAYLOADS.get(revision)
+            if payload is not None:
+                _TRANSPORT_PAYLOADS.move_to_end(revision)
+        if payload is None:
+            payload = self.arrays()
+            if sum(a.nbytes for a in payload.values()) > 2 << 20:
+                return payload
+            for array in payload.values():
+                array.flags.writeable = False
+            with _TRANSPORT_LOCK:
+                _TRANSPORT_PAYLOADS[revision] = payload
+                if len(_TRANSPORT_PAYLOADS) > 8:
+                    _TRANSPORT_PAYLOADS.popitem(last=False)
+        return {name: a.copy(order="K") for name, a in payload.items()}
 
     def arrays(self) -> dict[str, np.ndarray]:
         """Load arrays and fail closed on an unreadable or mismatched payload.

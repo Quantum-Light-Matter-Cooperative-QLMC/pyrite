@@ -61,6 +61,58 @@ must keep an exact implementation, put
 Use the rule name from the diagnostic and identify the execution or evidence
 constraint. Scripts with no PyRITE import are outside the rule.
 
+## Free-threaded scoring lanes
+
+The #2013 experiment reruns the four #2009 arms through the production
+history-GPU feed with experimental scoring lanes
+([design](../docs/repo-design/compute/thread-fed-gpu-pipeline.md#experimental-scoring-lanes-2013)).
+Every arm holds the exclusive runner lease, per-lane scorer reservations and
+upload claims. Two-lane arms use the lane feed depth (`workers + lanes + 1`),
+and the coordinator folds results in history order. The probe times scoring,
+samples the pool after each timed fence and replays stored rows in the
+score-only arms. Do not use it for admission or checkpoint qualification.
+
+Use a pinned Linux CUDA 13 deployment with verified tables. On the submit
+host, run `pixi run --locked pyrite remote sync --pin` from a clean commit.
+On the cluster, apply the printed exports, then run
+
+```bash
+cd "$PYRITE_HOME"
+sbatch checks/free_threaded_lanes.sbatch
+```
+
+Select the partition and node with site-specific Slurm flags. To run the CXR-on
+timing pass alone inside an allocation, use
+`pixi run --locked -e py314t python -m checks.free_threaded_lanes --output scratch/mc.json`.
+Set `STREAM_CXR=none` for CXR off. Add `--nsys` for four separate warmed
+captures. Use `--preflight` alone to check the interpreter, imports and
+40k case setup without launching CUDA work.
+
+Leave `PYTHON_GIL` and `-X gil` unset. Gemmi 0.7.5 enables the GIL on
+import, so a short-lived GIL-enabled child parses CIFs before bench setup.
+The environment builds endf-parserpy without its optional C++ extension.
+If a previous build cached that extension, use a fresh build cache for
+`PIXI_CACHE_DIR=$(mktemp -d) pixi reinstall --locked -e py314t endf-parserpy`
+and repeat preflight. The check rejects any GIL fallback during the run.
+
+Read `mc.json` and `none.json` separately. Rep 0 warms each arm. The
+remaining seven pairs alternate order. Speedup is one-lane time divided
+by two-lane time. Check the spread, per-lane counts and host overlap
+before interpreting gains. Host overlap includes stream waits. Nsight
+statistics sum observed lane-thread call durations per case above the
+1 µs OS runtime threshold. Lock time includes idle waits. Stack-attributed
+`take_gil` and `driver_ioctl` are subsets of lock and ioctl time.
+Missing evidence is null. Inspect unresolved stacks in the saved traces.
+Only reproducible speedups with bitwise parity justify production design.
+
+For a fixed device, `lane_streams_created` should stop at two after the
+first two-lane warm-up. `lane_streams_reused` counts subsequent stream
+checkouts. Both counters are cumulative within the process. Plot
+`pool_reserved_bytes` and `pool_live_bytes` in sample order. The difference
+is cached storage. Look for sustained growth after warm-up across the
+same arms and compare the spectrum digest against the unpatched run with
+the same catalog, precision and GPU.
+
 ## Retired probes
 
 | Probe | Reproduction and evidence |
@@ -73,6 +125,7 @@ constraint. Scripts with no PyRITE import are outside the rule.
 | Artifact | Purpose |
 |---|---|
 | `cxr_launch_2008/` (`replay.py`, `replay.sbatch`) | Fixed-grid CUDA CXR launch attribution and paired finite-prism fusion benchmark (#2008). Covers joined, blocked and short-tail scoring with bitwise parity and recovery checks. [Reproduction and evidence](cxr_launch_2008/README.md). |
+| `free_threaded_lanes.py`, `free_threaded_lanes.sbatch`, `_lane_trace.py` | [Free-threaded scoring lanes](#free-threaded-scoring-lanes) compare one and two CUDA submitters with live CPU transport and replayed rows. |
 | `_fourier_probe.py` | CUDA device access and JSON formatting shared by the Fourier probes. Import only. |
 | `code_duplication.py` | Duplicated function bodies across tracked Python files (#1467): AST comparison after normalizing names, docstrings, parameters and locals, ranked by redundant AST nodes; `--min-nodes`, `--include-tests`, `--include-marimo`. Pair with pylint `symilar` for copied blocks inside functions. Code-health report only, no physics verdict. |
 | `native_cpu_audit.py`, `native_cpu_audit/` | Bounded CPU route inventory, repeated complete-case/scorer/queue/MCWF profiles and thread-topology protocol (#1432). See the directory README for budgets, evidence and coverage gaps. No physics verdict. |
@@ -155,7 +208,7 @@ constraint. Scripts with no PyRITE import are outside the rule.
 | [`ferrite_gpu`](ferrite_gpu/README.md), `score_case.py`, `fourier_recurrence.py` | CUDA formation and coherent-field fusion (#1864), and direct Fourier phase recurrence (#1870). Pinned paired timings and spectrum comparisons. |
 | `fourier_reduction_phases_1296.py` | Device Fourier bin-mean line reduction (#1296): `capture` runs one profile case at a fixed population through the production serial path, times every `cuda_fourier_bin_mean_reduce` call against the spectrum phase and saves a few full flushes; `bench` replays them through a CUDA-event phase-timed copy (prologue/broad, planning, NUFFT modulation, ES spread, FFT, direct rectangles, fold, envelope) at NUFFT `eps` 1e-12/1e-9/1e-6 and with an FP32-kernel ES spreader, recording wall and error against the production `eps=1e-12` flush; `variants` replays them for candidate fixes (grid-sorted and non-atomic diagnostic spreading, FP32 `sincosf` direct rectangles, a fused envelope kernel, NUFFT thresholds). `margins` compares v6 and v5 spectra on one transport per #1143 scene on the #1143 margins. #1297 adds `sm`/`sm2` spreader arms (exact-pair gather, shared-memory subproblems, privatized grids, balanced warp gather, per-rectangle spread profile), `spread` (production `spread="gather"` vs `"atomic"` walls and errors) and `MARGIN_REF=v6`; RTX 5080 summary: `fourier_spread_1297_results.json`. `selection` (#1326) runs automatic reflection selection through the band-mass reference pass and the bin-mean route it replaced on one transport per profile case (selected sets, cutoffs, shell yields, spectra; `SELECT_ONLY=1` stops after selection). Wrapper `fourier_reduction_phases_1296.sbatch`. RTX 5080 summary (phase split, arms, end-to-end capture, margins, v6 prologue split): `fourier_reduction_phases_1296_results.json`. Engineering evidence, no physics-validation claim. |
 | `population_support_fourier_1572.py` | Population-local support for Fourier and segmented-Fourier CXR bin-mean reductions (#1572): `capture` runs one profile case (default `cleo_sub`) at a fixed population, times every bin-mean flush at the `reduce_supported_bins` seam and saves flushes with their exact edges, method and Fourier axis; `census` (host) runs `plan_prefix` per tolerance and compares full and prefix Fourier periods and mode-count proxies; `bench` (GPU) times certification, full-axis and prefix reductions and compares spectra, omitted tail bins and feature heights/positions. Engineering evidence, no physics-validation claim. |
-| `gpu_feeding_probe.py`, `gpu_feeding_probe.sbatch` | CPU-fed GPU scheduling probe (#1694). Attributes ordered readiness and measures bounded overlap with the production process/public CUDA routes and the private qualification route. |
+| `gpu_feeding_probe.py`, `gpu_feeding_probe.sbatch` | CPU-fed GPU scheduling (#1694). The `ranges` route (#1962) compares joined, ordered and eager CPU ranges against whole-case and streamed GPU transport on 30 keV HOPG. It runs CXR off first (`STREAM_CXR=none`), then on (`mc`), with a separate report per workload. It ranks warm single-case timings separately from deadline trials. |
 | `thread_pipeline_integration.py`, `thread_pipeline_prepare.py`, `thread_pipeline_native.py` | Private thread-fed pipeline qualification (#1602): compare fixed-seed payloads and spectra with the process runner, verify coordinator table preparation, and exercise simultaneous Numba launches. Engineering evidence. |
 | `trajectory_movement.py`, `trajectory_movement.sbatch` | Production trajectory column, pipe and device movement census (#1688). Engineering evidence. |
 | `streamed_scoring_memory.py` | Joined versus live streamed spectrum scoring (#611): one arm per process, host peak RSS, CuPy pool reserved/used peaks, synchronized phase timing, segment bytes moved, and spectrum agreement via `compare`. `STREAM_GRID` (`policy` or `measured`) and mode `grid-pass` measure resolved line grids and the streamed grid pass (#1001). `STREAM_NVTX=1` and `gpu-busy REPORT.sqlite` give per-phase GPU-busy time from Nsight; `STREAM_PHASES=0` records unsynchronized production wall and `STREAM_CPROFILE` writes cProfile stats; `STREAM_CXR=none` runs brem-only (`cxr_source="none"`) and BLOCK `mem:<MiB>` sizes blocks with the #868 memory sizer (#862). Run on the GPU box in a bounded allocation; engineering evidence, no physics-validation claim. |
@@ -511,7 +564,8 @@ reviewed verdicts for the diagnostic rows, not merely rerunning their entry poin
 | `gpu_fast_math_1463.py` | Remote GPU, about 1 h with capture and profile steps | Isolated checkout with `CODE_SHA` and `.xdg-config/pyrite` holding the `cleo_test` profile; `-e nvidia` or `amd`; captured `flush-*.npz` | Report-only; arm errors against FP64 strict and long double, determinism flags; no ledger claim |
 | `ferrite_gpu` (`score_case.py`, `fourier_recurrence.py`) | Remote CUDA, bounded Slurm allocations | Pinned `runtime-nvidia` deployment. Fourier production replays optionally use saved #1572 flushes. | Engineering parity and timing reports. |
 | `population_support_fourier_1572.py` | `census` local seconds; `capture`+`bench` remote GPU, minutes per case | Pinned deployment with the user catalog profile; `bench` needs `capture` flushes | Diagnostic: timing and spectral comparison only; no ledger claim |
-| `gpu_feeding_probe.py`, `gpu_feeding_probe.sbatch` | Pinned CUDA/ROCm allocation with 24 GiB host memory | Locked runtime, bundled catalog and verified cross sections | Host feeder wait attribution and matched stop-budget trials. |
+| `free_threaded_lanes.py`, `free_threaded_lanes.sbatch`, `_lane_trace.py` | One CUDA 13 GPU, six CPUs, 32 GiB host memory (seven live two-lane slots), 80 min Slurm limit | Pinned `py314t` installation, verified tables and Nsight Systems. Fixed seed 0, 30 keV HOPG, 40,000 histories in blocks of 5,000 with CXR on and off. | Engineering comparison only. See `~/runs/2013/$SLURM_JOB_ID/` for paired times, component parity, host overlap, trace metrics and SQLite exports. |
+| `gpu_feeding_probe.py`, `gpu_feeding_probe.sbatch` | Pinned CUDA/ROCm allocation with 24 GiB host memory and five CPUs | Locked runtime, bundled catalog and verified cross sections. Pass `ENV_FILE BACKEND PIXI_ENV ranges` to the staged wrapper for 1,024 and 40,000 histories, five warm trials each. | Host feeder waits and matched stop budgets. For #1962 inspect `~/runs/1962/$SLURM_JOB_ID/*.json` for warm samples, refused arms, spectra, memory and deadline drain. Single-case profiles include time to first worker, pool shutdown and coordinator waits. Deadline trials reuse idle block workers between admitted cases. The probe fails on missing comparisons or invalid publication. AMD activity and VRAM/GTT counters are device-wide samples. No physics claim. |
 | `thread_pipeline_integration.py`, `thread_pipeline_prepare.py`, `thread_pipeline_native.py` | Remote ROCm for integrated scoring, capped host memory and Slurm timeout | Pinned checkout and tables, explicit reproducible per-electron mode, thread-safe Numba layer and one GPU | Engineering gates only. See [thread-fed pipeline qualification](../docs/repo-design/compute/thread-fed-gpu-pipeline.md#remote-qualification-protocol-and-gono-go). |
 | `trajectory_movement.py`, `trajectory_movement.sbatch` | Bounded CPU smoke or pinned GPU allocation | Explicit fixture, lock, catalog and precision | Separate repeated timing and intrusive byte capture. |
 | `native_cpu_audit.py` | Remote CPU; explicit 15 min / 8 GiB allocation, 180 s per arm | Clean synced checkout, pinned tables, explicit CPU/thread/cache settings; see `native_cpu_audit/README.md` | Diagnostic; repeated array hashes and photon ledger closure; no independent validation claim |

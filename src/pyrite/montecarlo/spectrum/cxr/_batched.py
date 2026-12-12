@@ -360,7 +360,6 @@ def _batched_tables(st):
     segments = st.segments
     thickness = st.thickness
     n_hat = st.n_hat
-    E_grid = st.E_grid
     seg_r = st.seg_r
     v_all = st.v_all
     denom_all = st.denom_all
@@ -368,7 +367,7 @@ def _batched_tables(st):
     t_L_all = st.t_L_all
     finite_footprint = st.finite_footprint
 
-    lo_keep, hi_keep = _line_keep_window(E_grid, req.truncation_audit)
+    lo_keep, hi_keep = _line_keep_window(st.E_grid_host, req.truncation_audit)
 
     (
         G,

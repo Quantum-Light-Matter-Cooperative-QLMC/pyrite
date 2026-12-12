@@ -1010,7 +1010,7 @@ def run_bremslib_brem_reduction_kernel(
         from .brem_band_jit import run_bremslib_band_kernel
 
         return run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threads)
-    from ._brem_spectrum_nodes import bremslib_spectrum_kernel, spectrum_nodes
+    from ._brem_spectrum_nodes import bremslib_spectrum_kernel, spectrum_nodes, try_split_spectrum
 
     nodes = spectrum_nodes()
     if nodes > 1:
@@ -1020,6 +1020,8 @@ def run_bremslib_brem_reduction_kernel(
             arguments,
             shared_mem=nodes * n_threads * np.dtype(np.float64).itemsize,
         )
+        return out
+    if try_split_spectrum(arguments, out, n_energies, n_threads, T_keV.size):
         return out
     _bremslib_kernel_1e(
         (n_energies,),

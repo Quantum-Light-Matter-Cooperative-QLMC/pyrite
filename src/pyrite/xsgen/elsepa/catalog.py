@@ -294,13 +294,13 @@ def resolve_layer_tables(
                 projectile=projectile,
             )
             tables.append(muffin)
-            muffin_arrays = muffin.arrays()
+            muffin_arrays = muffin._transport_arrays()
         out.append(
             ElementElastic(
                 element=element,
                 z=z,
                 tables=tuple(tables),
-                arrays=joined_arrays(free.arrays(), muffin_arrays),
+                arrays=joined_arrays(free._transport_arrays(), muffin_arrays),
             )
         )
     return tuple(out)

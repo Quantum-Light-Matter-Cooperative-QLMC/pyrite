@@ -90,6 +90,54 @@ def test_single_layer_optical_depth_matches_matrix_product():
     )
 
 
+def test_case_reuses_host_attenuation_by_scored_grid_and_material(monkeypatch):
+    from pyrite._backend import REAL
+    from pyrite._device_constants import case_constants_scope, drop_case_constants
+    from pyrite.montecarlo.spectrum import brem
+    from tests.montecarlo.brem.test_fallback_metadata import segments
+
+    calls = []
+
+    def mu(comp, energy):
+        assert isinstance(energy, np.ndarray)
+        assert energy.dtype == REAL
+        calls.append((tuple(comp), energy.copy()))
+        return comp[0][1] / energy
+
+    monkeypatch.setattr(brem, "_mu_total_inv_ang", mu)
+    rows = segments([20.0, 40.0])
+    grid = np.array([1000.001234567, 2000.0])
+
+    def score(density=0.1, **kwargs):
+        return brem.mc_brem_spectrum(
+            rows,
+            grid,
+            element="C",
+            n_atoms_per_ang3=density,
+            cross_section_model="bethe-heitler",
+            **kwargs,
+        )
+
+    with case_constants_scope():
+        first = score()
+        np.testing.assert_array_equal(score(), first)
+        assert len(calls) == 1
+        np.testing.assert_array_equal(calls[0][1], grid.astype(REAL))
+        grid[0] = 1500.0
+        changed = score()
+        score(0.2)
+        assert len(calls) == 3
+        drop_case_constants()
+        np.testing.assert_array_equal(score(), changed)
+        assert len(calls) == 4
+        # A blocked sweep must stay bounded by the block width.
+        score(photon_block=1)
+        score(photon_block=1)
+        assert len(calls) == 8
+    np.testing.assert_array_equal(score(), changed)
+    assert len(calls) == 9
+
+
 def test_actual_blocked_spectrum_reuses_geometry(monkeypatch):
     pytest.importorskip("endf_parserpy")
     pytest.importorskip("xraydb")

@@ -334,6 +334,7 @@ install with `--locked`, so a manifest edit without `pixi lock` fails fast.
 |---|---|---|
 | `default` | linux-64, linux-aarch64, osx-arm64, win-64 | Python 3.13; groups `test`, `lint`, `docs`, `notebooks`, `oracle`, `browser`; extras `dask`, `optimization` |
 | `py314` | linux-64, linux-aarch64, osx-arm64, win-64 | `default` on Python 3.14 (CI's second interpreter) |
+| `py314t` | linux-64 (CUDA 13 driver) | Experimental free-threaded CPython 3.14 with TBB and CuPy 14 for the scoring lane trial in `checks/free_threaded_lanes.py`. Uses the default spreader. The pinned cuFINUFFT build has no compatible ABI. |
 | `py315` | linux-64 | Nonblocking Python 3.15 probe: every `default` group except `oracle` |
 | `docs` | linux-64, linux-aarch64, osx-arm64, win-64 | Python 3.13 with the `docs` group only (documentation workflow, release notes) |
 | `nvidia` | linux-64 (CUDA 13 driver) | conda-forge `cupy`, `cufinufft` and `cuda-version 13.*`; `test`, `docs`, `notebooks`, `dask`, `optimization` |
@@ -459,9 +460,10 @@ Design decisions (#1462):
 - **Platforms.** Every environment on linux-64. The CPU-only `default`,
   `py314` and `docs` environments also lock linux-aarch64, osx-arm64 and win-64. `py315`, GPU,
   `svml` and `viz` are Linux-only.
-- **Python.** 3.13 (`py313` feature) everywhere except `py314` and the `py315`
-  probe. Ordinary CI runs primary domains in `default`, targeted compatibility
-  in `py314`/`py315`, and the full supported CPU matrix on qualification runs.
+- **Python.** The main CPU and GPU environments use 3.13 (`py313` feature).
+  The `py314t` experiment is separate from CI and production. Ordinary CI runs
+  primary domains in `default`, targeted compatibility in `py314`/`py315`,
+  and the full supported CPU matrix on qualification runs.
 - **Floors.** `numpy>=2.2` and `numba>=0.61` are the oldest releases the code
   supports, which lets `svml` keep its conda builds. The other environments
   still resolve the latest releases.

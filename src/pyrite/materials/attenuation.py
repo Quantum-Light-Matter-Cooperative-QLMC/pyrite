@@ -287,6 +287,25 @@ def _finite_mu_or_raise(mu, energy_eV, context):
     return xp.where(undefined, 0.0, mu)
 
 
+def _continuum_mu_rows(absorbers, grid, context, *, lookup, real):
+    """Check EPDL on the scoring-precision host grid before staging the rows.
+
+    Round both the energies (at the caller) and the coefficients exactly as
+    the accelerator route does. In particular, overflow during a float32 cast
+    must reach the same finite-value guard. The usual lookup already returns
+    NumPy because the grid is on the host.
+    """
+    from .._backend import _to_cpu, is_device_array
+
+    rows = []
+    for absorber in absorbers:
+        mu = lookup(absorber, grid)
+        if is_device_array(mu):
+            mu = _to_cpu(mu)
+        rows.append(_finite_mu_or_raise(np.asarray(mu, dtype=real), grid, context))
+    return rows
+
+
 # ---- layered (film-on-substrate) self-absorption ----------------------------
 def _layer_dz(z_mid, n_z, z_top, z_bot):
     """z-extent of the layer [z_top, z_bot] that a photon leaving depth z_mid

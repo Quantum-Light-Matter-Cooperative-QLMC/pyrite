@@ -288,8 +288,9 @@ def validate_shard_thread_case(case: Mapping[str, Any]) -> None:
 
 
 def _prepare_case_tables(case: Mapping[str, Any]) -> None:
-    """Resolve the block driver's exact layer, shell and moment requests once."""
+    """Prepare case tables and the host compactor before worker admission."""
     from ..case import case_layers
+    from ..transport._host_compaction import warm_host_compaction
     from ..transport.hard_radiative import pack_radiative_layer_tables
     from ..transport.layer_tables import build_layer_tables
     from ..transport.radiative_moment_transport import pack_transport_moments
@@ -326,6 +327,7 @@ def _prepare_case_tables(case: Mapping[str, Any]) -> None:
     pack_transport_moments(
         compositions, tables, lo_eV, hi_eV, float(case["radiative_cutoff_eV"]), packed
     )
+    warm_host_compaction()
 
 
 def _table_signature(case: Mapping[str, Any]) -> tuple:

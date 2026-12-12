@@ -1,9 +1,10 @@
-"""Several photon nodes per block for the BremsLib JIT spectrum reduction (#1621).
+"""BremsLib JIT spectrum launch variants for wide and narrow grids.
 
-:func:`.brem_jit_kernel._bremslib_kernel_1e` gives each block one photon node,
-so every block re-reads the whole segment state: on ROCm consumer GPUs that
-traffic, not the cell arithmetic, set the time. The kernel here scores
-``nodes`` consecutive photon nodes per block from one read of each row.
+:func:`.brem_jit_kernel._bremslib_kernel_1e` gives each block one photon node.
+On ROCm consumer GPUs, repeated reads of the segment state dominated the
+time, so score ``nodes`` consecutive photon nodes per block from one read
+of each row (#1621). Narrow CUDA grids spread a node over several blocks
+(#2013).
 """
 
 from functools import cache
@@ -13,6 +14,7 @@ import cupy as xp
 import numpy as np
 
 from .._cupy_jit import jit
+from . import _brem_row_tiles
 from .brem_jit_kernel import (
     F64_ZERO,
     U32_ONE,
@@ -170,3 +172,134 @@ def bremslib_spectrum_kernel(nodes):
         _bremslib_spectrum_template.__closure__,
     )
     return jit.rawkernel()(template)
+
+
+_row_offset = jit.rawkernel(device=True)(_brem_row_tiles.row_offset)
+_fold_tile = jit.rawkernel(device=True)(_brem_row_tiles.fold_tile)
+
+
+def try_split_spectrum(arguments, out, n_energies, n_threads, n_segments):
+    """Use the CUDA narrow-grid route when at least four row tiles fit."""
+    warps = _brem_row_tiles.split_warps(n_energies, n_threads, n_segments)
+    if not warps or xp.cuda.runtime.is_hip or arguments[0].dtype != np.float32:
+        return False
+    # At most 128 KiB, on this lane's stream. No free-memory query, no
+    # changes to the output before the allocation has succeeded.
+    try:
+        partials = xp.empty(n_energies * n_threads, dtype=xp.float64)
+    except xp.cuda.memory.OutOfMemoryError:
+        return False
+    shared = n_threads * np.dtype(np.float64).itemsize
+    block = (n_threads // warps, warps)
+    _bremslib_split_1e((n_energies, warps), block, (*arguments, partials), shared_mem=shared)
+    _finish_split_1e((n_energies,), (n_threads,), (partials, out), shared_mem=shared)
+    return True
+
+
+@jit.rawkernel()
+def _bremslib_split_1e(
+    kinetic_energies_keV,
+    incident_momenta,
+    bethe_heitler_prefactor,
+    eedl_weight,
+    eedl_lower_panel,
+    eedl_panel_fraction,
+    eedl_available,
+    path_flat,
+    mu_flat,
+    energies_eV,
+    panel_probability,
+    bremslib_weight,
+    bremslib_lower_top,
+    bremslib_upper_top,
+    bremslib_energy_fraction,
+    bremslib_available,
+    bremslib_lower_values,
+    bremslib_upper_values,
+    nominal_ratio,
+    _spectrum,
+    atomic_number,
+    plasma_eV,
+    n_segments,
+    n_energies,
+    n_layers,
+    partials,
+):
+    """Compute the original thread sums without regrouping any additions.
+
+    Warp w scores consecutive rows of iteration w in a tile. Warp zero
+    consumes the cells in iteration order, including a zero-padded tail.
+    Both barriers are unconditional for every warp, even on the last tile.
+
+    Validation: bremslib-angular-model, dielectric-suppression
+    """
+    energy_index = jit.blockIdx.x
+    lane = jit.threadIdx.x
+    warp = jit.threadIdx.y
+    width = jit.blockDim.x
+    n_threads = width * jit.blockDim.y
+    offset = _row_offset(jit.blockIdx.y, lane, warp, width, n_threads)
+    slot = warp * width + lane
+    photon_eV = energies_eV[energy_index]
+    shared = jit.shared_memory(xp.float64, None)
+    spectrum_sum = F64_ZERO
+    tile = U32_ZERO
+    while tile < n_segments:
+        line_id = tile + offset
+        shared[slot] = F64_ZERO
+        if line_id < n_segments:
+            weighted_cross_section = _bremslib_or_fallback_weighted_scalar(
+                kinetic_energies_keV[line_id],
+                photon_eV,
+                energy_index,
+                line_id,
+                incident_momenta[line_id],
+                bethe_heitler_prefactor[line_id],
+                eedl_weight[line_id],
+                eedl_lower_panel[line_id],
+                eedl_panel_fraction[line_id],
+                eedl_available[line_id],
+                panel_probability,
+                bremslib_weight[line_id],
+                bremslib_lower_top[line_id],
+                bremslib_upper_top[line_id],
+                bremslib_energy_fraction[line_id],
+                bremslib_available[line_id],
+                bremslib_lower_values,
+                bremslib_upper_values,
+                nominal_ratio,
+                n_energies,
+                atomic_number,
+                plasma_eV,
+            )
+            transmission = _transmission_scalar(
+                path_flat, mu_flat, line_id, energy_index, n_layers, n_energies
+            )
+            shared[slot] = weighted_cross_section * transmission
+        jit.syncthreads()
+        if warp == U32_ZERO:
+            spectrum_sum = _fold_tile(shared, spectrum_sum, lane, width, n_threads)
+        jit.syncthreads()
+        tile += n_threads * jit.blockDim.y
+    if warp == U32_ZERO:
+        # For warp zero the tile offset equals the original thread index.
+        partials[energy_index * n_threads + offset] = spectrum_sum
+
+
+@jit.rawkernel()
+def _finish_split_1e(partials, spectrum):
+    """Replay the unsplit shared FP64 tree and add to earlier elements."""
+    energy_index = jit.blockIdx.x
+    thread_idx = jit.threadIdx.x
+    n_threads = jit.blockDim.x
+    shared = jit.shared_memory(xp.float64, None)
+    shared[thread_idx] = partials[energy_index * n_threads + thread_idx]
+    jit.syncthreads()
+    stride = n_threads // U32_TWO
+    while stride > U32_ZERO:
+        if thread_idx < stride:
+            shared[thread_idx] += shared[thread_idx + stride]
+        jit.syncthreads()
+        stride //= U32_TWO
+    if thread_idx == U32_ZERO:
+        spectrum[energy_index] += shared[U32_ZERO]

@@ -6,7 +6,7 @@ from ..._backend import BackendResourceError
 from .chunking import _RESOURCE_POLICY
 
 
-def _pipeline_host_ledger(*, resident_bytes: int, scorer_bytes: int):
+def _pipeline_host_ledger(*, resident_bytes: int, scorer_bytes: int, scorers: int = 1):
     """Create a run ledger from the existing host policy and measured baseline.
 
     The fraction/reserve limit is a total policy budget; subtract the resident
@@ -21,7 +21,7 @@ def _pipeline_host_ledger(*, resident_bytes: int, scorer_bytes: int):
     policy = _RESOURCE_POLICY
     policy_bytes = int(policy.total_mem_mb * 1_000_000 * policy.host_fraction)
     incremental = max(0, policy_bytes - policy.host_reserve_bytes - resident_bytes)
-    return HostReservationLedger(incremental, scorer_bytes)
+    return HostReservationLedger(incremental, scorer_bytes, scorers=scorers)
 
 
 def _available_mem_mb():

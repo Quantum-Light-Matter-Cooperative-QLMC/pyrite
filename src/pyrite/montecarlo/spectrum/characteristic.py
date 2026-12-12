@@ -23,9 +23,10 @@ import numpy as np
 from ..._backend import REAL, _to_cpu, xp
 from ..._util.arrays import readonly_array
 from ..._util.hashing import file_stamp
+from ...materials._xraydb import xraydb_locked
 from ...materials.atomic import Z_TABLE
 from ...materials.attenuation import (
-    _finite_mu_or_raise,
+    _continuum_mu_rows,
     _mu_total_inv_ang,
     _normalize_composition,
 )
@@ -53,6 +54,7 @@ from ..eedl_ionization import (
 from ..eedl_ionization import EEDLSubshellTable as EEDLSubshellTable
 from ..eedl_ionization import load_eedl_shell_ionization as load_eedl_shell_ionization
 from . import _characteristic_chunk_kernel, _characteristic_fused
+from ._brem_block_setup import prepare_brem_rows
 from ._characteristic_levels import _expand_levels
 from ._characteristic_profiles import (
     _energy_bin_edges_and_widths as _energy_bin_edges_and_widths,
@@ -226,10 +228,10 @@ def _xraydb_line_index(element: str) -> dict[tuple[str, str], tuple[str, Any]]:
     claimed by two xraydb lines would make the energy join ambiguous and is
     rejected.
     """
-    import xraydb
-
+    with xraydb_locked() as xraydb:
+        lines = xraydb.xray_lines(element)
     index: dict[tuple[str, str], tuple[str, Any]] = {}
-    for label, line in xraydb.xray_lines(element).items():
+    for label, line in lines.items():
         for initial in _expand_levels(str(line.initial_level)):
             for final in _expand_levels(str(line.final_level)):
                 if (initial, final) in index:
@@ -243,13 +245,12 @@ def _xraydb_line_index(element: str) -> dict[tuple[str, str], tuple[str, Any]]:
 
 def _elam_fluorescence_yields(element: str, relaxation: EADLRelaxation) -> dict[int, float]:
     """xraydb (Elam/Krause) ``omega_i`` for every EADL subshell xraydb tabulates."""
-    import xraydb
-
     yields: dict[int, float] = {}
     for designator, label in zip(
         relaxation.shell_designators, relaxation.shell_labels, strict=True
     ):
-        edge = xraydb.xray_edge(element, label)
+        with xraydb_locked() as xraydb:
+            edge = xraydb.xray_edge(element, label)
         if edge is None:
             continue
         value = _require_finite(edge.fyield, f"xraydb {element} {label} fluorescence yield")
@@ -331,8 +332,6 @@ def _parse_characteristic_file(
 
     Validation: characteristic-radiation
     """
-    import xraydb
-
     if fluorescence_yields not in _FLUORESCENCE_YIELD_SOURCES:
         raise ValueError(f"fluorescence_yields must be one of {_FLUORESCENCE_YIELD_SOURCES}")
     try:
@@ -378,7 +377,8 @@ def _parse_characteristic_file(
     # H and He have no subshell above the cutoff: an empty table, not an
     # error, so hydrogenous compositions still score their other elements.
 
-    core_widths = xraydb.core_width(element)
+    with xraydb_locked() as xraydb:
+        core_widths = xraydb.core_width(element)
     xraydb_lines = _xraydb_line_index(element)
     columns: dict[str, int] = {}
     line_records: list[tuple[str, str, str, str, float, float]] = []
@@ -918,16 +918,12 @@ def _prepare_lines(table, comp, layers, edges, bin_widths, relaxation_cutoff):
         return None
     # Cast to the scoring dtype first, as the per-line grids were, so the EPDL
     # lookup sees the same energies.
-    cxr_grid = xp.asarray(table.line_energy_eV[kept], dtype=REAL)
+    cxr_grid = np.asarray(table.line_energy_eV[kept], dtype=REAL)
     absorbers = [comp] if layers is None else [c for _z_top, _z_bot, c in layers]
-    mu_by_line = xp.stack(
-        [
-            _finite_mu_or_raise(
-                _mu_total_inv_ang(absorber, cxr_grid), cxr_grid, "characteristic line energy"
-            )
-            for absorber in absorbers
-        ]
+    rows = _continuum_mu_rows(
+        absorbers, cxr_grid, "characteristic line energy", lookup=_mu_total_inv_ang, real=REAL
     )
+    mu_by_line = xp.asarray(np.stack(rows), dtype=REAL)
     shell_tables = _device_shell_tables(table)
     return _PreparedLines(
         profiles=xp.asarray(np.stack(profiles), dtype=REAL),
@@ -1128,11 +1124,12 @@ def mc_characteristic_spectrum(
             raise ValueError("groove escape is v1 single-slab only (no layers)")
         _validate_groove_escape_direction(n_hat, groove)
 
-    seg_elec_id = xp.asarray(segments["elec_id"])
-    segment_index = xp.flatnonzero(seg_elec_id < int(Ne))
-    seg_L = xp.asarray(segments["L_ang"], dtype=REAL)[segment_index]
-    E_field = "E_repr_keV" if segments.get("E_repr_keV") is not None else "E_keV"
-    seg_E = xp.asarray(segments[E_field], dtype=REAL)[segment_index]
+    # The continuum and characteristic scorers select the same row fields.
+    # After clipping, only an intact packed ID column can prove every row is
+    # in range and avoid a synchronizing flatnonzero and two gathers (#2013).
+    seg_elec_id, segment_index, seg_L, seg_E = prepare_brem_rows(
+        segments, int(Ne), xp=xp, real=REAL
+    )
     if int(seg_E.size) == 0:
         return _to_cpu(spec)
 
@@ -1236,9 +1233,9 @@ __all__ = [
 def __getattr__(name: str):
     """Preserve access to the database module without importing it at startup."""
     if name == "xraydb":
-        import xraydb
+        from ...materials._xraydb import xraydb_module
 
-        return xraydb
+        return xraydb_module()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")
 
 

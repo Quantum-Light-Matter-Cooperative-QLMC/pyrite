@@ -18,6 +18,7 @@ from math import comb
 import numpy as np
 from scipy.interpolate import PPoly, make_interp_spline
 
+from ...materials._xraydb import xraydb_locked, xraydb_module
 from ...materials.atomic import Z_TABLE
 from ...materials.crystal import CRYSTALS, HBARC_EV_ANG, HC_EV_ANG, R_E_ANG
 
@@ -132,8 +133,6 @@ class CoherentDispersionLaw:
     """
 
     def __init__(self, crystal: str, start_eV: float, stop_eV: float, *, use_henke: bool = True):
-        import xraydb
-
         self.start, self.stop = float(start_eV), float(stop_eV)
         if (
             not np.isfinite(self.start)
@@ -148,7 +147,7 @@ class CoherentDispersionLaw:
         self.atoms: list[_AtomLaw] = []
         self.forward_constant = 0.0
         digest = hashlib.sha256()
-        digest.update(f"chantler-cubic-log-v1:{xraydb.__version__}".encode())
+        digest.update(f"chantler-cubic-log-v1:{xraydb_module().__version__}".encode())
         digest.update(
             np.asarray([self.start, self.stop, self.prefactor, use_henke], dtype=float).tobytes()
         )
@@ -162,11 +161,12 @@ class CoherentDispersionLaw:
             # _from_chantler trims three native nodes beyond the full query
             # extrema, then interpolates f1 with a not-a-knot cubic. f2 uses
             # the same trimmed table with log-linear interpolation.
-            db = xraydb.get_xraydb()
-            # xraydb >= 4.6 stores array columns as xz-compressed JSON; its
-            # ``unpack`` decodes either encoding.
-            unpack = getattr(db, "unpack", json.loads)
-            row = db.get_cache("Chantler", column="element", value=element)[0]
+            with xraydb_locked() as xraydb:
+                db = xraydb.get_xraydb()
+                # xraydb >= 4.6 stores array columns as xz-compressed JSON;
+                # its ``unpack`` decodes either encoding.
+                unpack = getattr(db, "unpack", json.loads)
+                row = db.get_cache("Chantler", column="element", value=element)[0]
             native = np.asarray(unpack(row.energy), dtype=float)
             if self.start <= native.min() or self.stop >= native.max() or self.stop > 1e6:
                 raise ValueError(
@@ -378,7 +378,5 @@ class CoherentDispersionLaw:
 def __getattr__(name: str):
     """Preserve access to the database module without importing it at startup."""
     if name == "xraydb":
-        import xraydb
-
-        return xraydb
+        return xraydb_module()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

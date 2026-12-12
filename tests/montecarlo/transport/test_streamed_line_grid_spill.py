@@ -445,7 +445,7 @@ def _host(monkeypatch, *, available, cgroup=None):
 
     monkeypatch.delenv("PYRITE_MC_HOST_LIMIT_BYTES", raising=False)
     monkeypatch.setattr(host_memory, "_mem_available_bytes", lambda: available)
-    monkeypatch.setattr(host_memory, "_cgroup_headroom_bytes", lambda: cgroup)
+    monkeypatch.setattr(host_memory, "_cgroup_headroom_bytes", lambda *_: cgroup)
 
 
 @pytest.mark.parametrize(

@@ -8,11 +8,11 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from endf_parserpy import EndfFile
 
 from .._util.arrays import readonly_array
 from ..datasets import EADL, DatasetMismatchError, file_sha256, require_dataset
 from ..materials.atomic import Z_TABLE
+from ._endf import endf_tape
 from .eedl_ionization import EEDL_SUBSHELL_LABELS, _require_finite
 
 EADL_FILENAME = EADL.filename
@@ -234,7 +234,7 @@ def _load_eadl_relaxation(
     """
     del file_size, modified_time_ns
     matches = []
-    with EndfFile(path, on_error="raise") as tape:
+    with endf_tape(path, on_error="raise") as tape:
         for position in range(len(tape)):
             material = tape[position]
             if round(float(material.za) / 1000.0) != atomic_number:

@@ -66,6 +66,12 @@ def _packed_inputs(materials, mott):
     return stopping, mu, elastic
 
 
+def _row_starts(counts, cap):
+    """First scratch row of each history: the serial CPU core appends densely (#2013)."""
+    recorded = np.minimum(np.asarray(counts), cap)
+    return np.concatenate(([0], np.cumsum(recorded)[:-1]))
+
+
 def _assert_flight(result, state, segments, outputs, electron, lane, slot, entrance):
     length, energy, elapsed, direction, element, counter = result
     start_position, start_direction, start_energy, start_clock = entrance
@@ -134,6 +140,7 @@ def test_native_first_flight_matches_numba(native_flight, monkeypatch, compound,
             result = core(
                 run, control, geometry, materials, mott, state, segments, outputs, straggling
             )
+            first_rows = _row_starts(outputs[0], cap)
             for lane, entrance in enumerate(inputs):
                 e = start + lane
                 args = (int(keys[e]), entrance[2], cutoffs[e], entrance[1], stopping, mu, elastic)
@@ -147,7 +154,9 @@ def test_native_first_flight_matches_numba(native_flight, monkeypatch, compound,
                     np.asarray(actual[3]).view(np.uint64), np.asarray(replay[3]).view(np.uint64)
                 )
                 assert actual[4:] == replay[4:]
-                _assert_flight(actual, state, segments, outputs, e, lane, lane * cap, entrance)
+                _assert_flight(
+                    actual, state, segments, outputs, e, lane, first_rows[lane], entrance
+                )
                 selected.add(actual[4])
                 draws.add(actual[5])
                 visited.append(e)
@@ -204,14 +213,14 @@ def _assert_prefix_replay(short, full):
         )
 
 
-def _assert_history_rows(rows, segments, electron, lane, cap, entrance):
+def _assert_history_rows(rows, segments, electron, first_row, entrance):
     position, direction, energy, clock = entrance
     directions, midpoints, lengths, energies, times, ids, layers = segments[:7]
     end_energy, end_time, flight, substep, event = segments[7:]
     distance = 0.0
     for flight_id, row in enumerate(rows):
         length, end, elapsed, next_direction, element, counter = row
-        slot = lane * cap + flight_id
+        slot = first_row + flight_id
         assert (ids[slot], layers[slot], flight[slot], substep[slot]) == (electron, 0, flight_id, 0)
         assert event[slot] == (EVENT_CUTOFF if element is None else EVENT_ELASTIC)
         assert counter == 4 * flight_id + (1 if element is None else 4)
@@ -260,6 +269,7 @@ def test_native_material_history_matches_capacity_replay(native_flight, monkeypa
                 run, control, geometry, materials, mott, state, segments, outputs, straggling
             )
             seg_count, exits = outputs
+            first_rows = _row_starts(seg_count, cap)
             for lane, entrance in enumerate(entrances):
                 e = start + lane
                 _, direction, energy, _ = entrance
@@ -284,7 +294,7 @@ def test_native_material_history_matches_capacity_replay(native_flight, monkeypa
                     np.testing.assert_array_equal(sample, old_sample)
                     _assert_prefix_replay(old_rows, rows)
                     replayed.add(e)
-                final = _assert_history_rows(rows, segments, e, lane, cap, entrance)
+                final = _assert_history_rows(rows, segments, e, first_rows[lane], entrance)
                 if needed > cap:
                     prefixes[e] = (keys[e], sample, rows)
                     continue
@@ -367,11 +377,12 @@ def test_native_hard_shell_payload_matches_numba(native_flight):
                     *energies[:3],
                     *uniforms,
                     *direction,
-                    rates,
+                    0,  # layer: the Numba sampler reads packed (layer, ...) tables
+                    rates[None],
                     3,
                     0,
                     0.25,
-                    *channels[1:],
+                    *(column[None] for column in channels[1:]),
                     energies[3],
                     secondaries,
                 )
@@ -584,6 +595,7 @@ def test_native_coupled_history_rows_and_replay(native_flight, monkeypatch, stra
                 rad,
             )
             alive, clock, pos, directions, energy, cutoff = state
+            first_rows = _row_starts(counts, max_steps)
             for lane, electron in enumerate(range(start, start + count)):
                 entrance = (
                     (int(keys[electron]), int(shell[0][electron]), int(rad[0][electron])),
@@ -609,7 +621,7 @@ def test_native_coupled_history_rows_and_replay(native_flight, monkeypatch, stra
                 assert full == native(*args, max_steps)
                 expected_draws = np.zeros(3, dtype=np.uint64)
                 for row, index in zip(
-                    rows, range(lane * max_steps, lane * max_steps + needed), strict=True
+                    rows, range(first_rows[lane], first_rows[lane] + needed), strict=True
                 ):
                     events.add(row[2][-1])
                     row_counters = _assert_coupled_row(row, reference_rows, index, electron)

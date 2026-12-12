@@ -561,7 +561,7 @@ def check_mott_coverage(layers, E_min_keV, E_max_keV):
             checked.add(element)
 
 
-@njit(cache=True)
+@njit(cache=True, _nrt=False)  # read-only: no refcount atomics per step (#2013)
 def _elsepa_bracket(logE, logE_flat, start, length):
     """Grid interval and fraction for ``logE``, clamped to the table's ends.
 
@@ -584,7 +584,7 @@ def _elsepa_bracket(logE, logE_flat, start, length):
     return lo, (logE - logE_flat[lo]) / (logE_flat[hi] - logE_flat[lo])
 
 
-@njit(cache=True)
+@njit(cache=True, _nrt=False)  # read-only: no refcount atomics per step (#2013)
 def _elsepa_rate_scalar(E_keV, logE_flat, log_rate_flat, start, length):
     """Macroscopic elastic cross section [1/cm], log-log in energy.
 
@@ -594,7 +594,7 @@ def _elsepa_rate_scalar(E_keV, logE_flat, log_rate_flat, start, length):
     return np.exp(log_rate_flat[row] + f * (log_rate_flat[row + 1] - log_rate_flat[row]))
 
 
-@njit(cache=True)
+@njit(cache=True, _nrt=False)  # read-only: no refcount atomics per step (#2013)
 def _elsepa_panel(cdf, guide, row, xi):
     """Last panel ``k`` in ``[0, n_mu - 2]`` with ``cdf[row, k] <= xi`` (else 0).
 
@@ -625,7 +625,7 @@ def _elsepa_panel(cdf, guide, row, xi):
     return lo
 
 
-@njit(cache=True)
+@njit(cache=True, _nrt=False)  # read-only: no refcount atomics per step (#2013)
 def _elsepa_invert_row(cdf, pdf, mu, guide, row, xi):
     """Invert one piecewise-linear angular density exactly at ``xi``.
 
@@ -678,7 +678,7 @@ def _geometric_quantile_mix(mu0, mu1, f):
     return mu0 * np.exp(f * np.log(mu1 / mu0))
 
 
-@njit(cache=True)
+@njit(cache=True, _nrt=False)  # read-only: no refcount atomics per step (#2013)
 def _sample_cos_theta_elsepa(E_keV, xi, logE_flat, cdf, pdf, mu, guide, start, length):
     """Polar deflection cosine from tabulated ELSEPA angular distributions.
 

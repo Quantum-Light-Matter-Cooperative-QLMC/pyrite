@@ -53,3 +53,46 @@ def test_preflight_requires_explicit_environment(native_runtime, monkeypatch):
 def test_preflight_leaves_coordinator_cpu(native_runtime):
     with pytest.raises(ValueError, match=r"workers \+ 1 usable CPUs"):
         _thread_runtime.validate_thread_runtime(8)
+
+
+@pytest.mark.parametrize("raw", ["0", "9", "two", ""])
+def test_scorer_lanes_rejects_invalid_counts(monkeypatch, raw):
+    monkeypatch.setenv("PYRITE_MC_SCORER_LANES", raw)
+    with pytest.raises(ValueError, match="PYRITE_MC_SCORER_LANES"):
+        _thread_runtime.scorer_lanes()
+
+
+def test_scorer_lanes_default_to_one(monkeypatch):
+    monkeypatch.delenv("PYRITE_MC_SCORER_LANES", raising=False)
+    assert _thread_runtime.scorer_lanes() == 1
+
+
+def test_several_lanes_refuse_the_gil(native_runtime):
+    with pytest.raises(ValueError, match="free-threaded"):
+        _thread_runtime.validate_thread_runtime(4, 2)
+
+
+def test_free_threading_is_refused_outside_the_history_route(native_runtime, monkeypatch):
+    monkeypatch.setattr(_thread_runtime.sys, "_is_gil_enabled", lambda: False)
+    monkeypatch.setenv("PYRITE_EXPERIMENTAL_FREE_THREADING", "1")
+    with pytest.raises(ValueError, match="GIL-enabled"):
+        _thread_runtime.validate_thread_runtime(4)
+    with pytest.raises(ValueError, match="GIL-enabled"):
+        _thread_runtime.validate_thread_runtime(4, 2)
+
+
+@pytest.mark.parametrize("lanes", [1, 2])
+def test_free_threaded_history_route_requires_opt_in(native_runtime, monkeypatch, lanes):
+    monkeypatch.setattr(_thread_runtime.sys, "_is_gil_enabled", lambda: False)
+    monkeypatch.delenv("PYRITE_EXPERIMENTAL_FREE_THREADING", raising=False)
+    with pytest.raises(ValueError, match="PYRITE_EXPERIMENTAL_FREE_THREADING=1"):
+        _thread_runtime.validate_thread_runtime(4, lanes, free_threading=True)
+    monkeypatch.setenv("PYRITE_EXPERIMENTAL_FREE_THREADING", "1")
+    assert _thread_runtime.validate_thread_runtime(4, lanes, free_threading=True) == "omp"
+
+
+def test_each_lane_needs_its_own_cpu(native_runtime, monkeypatch):
+    monkeypatch.setattr(_thread_runtime.sys, "_is_gil_enabled", lambda: False)
+    monkeypatch.setenv("PYRITE_EXPERIMENTAL_FREE_THREADING", "1")
+    with pytest.raises(ValueError, match="usable CPUs"):
+        _thread_runtime.validate_thread_runtime(6, 3, free_threading=True)

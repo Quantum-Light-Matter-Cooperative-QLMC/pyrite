@@ -119,6 +119,27 @@ def _log_grid_frac(log_grid, n, log_e):
 
 
 @njit(cache=True)
+def _log_grid_frac_row(log_grids, row, n, log_e):
+    """:func:`_log_grid_frac` on ``log_grids[row]``, read in place (#2013).
+
+    A row view in the per-step loop increfs and decrefs the table's shared
+    meminfo, an atomic on one cache line that every producer thread hits.
+    """
+    if log_e <= log_grids[row, 0]:
+        return 0, 0.0
+    if log_e >= log_grids[row, n - 1]:
+        return n - 2, 1.0
+    lo, hi = 0, n - 1
+    while hi - lo > 1:
+        mid = (lo + hi) // 2
+        if log_grids[row, mid] <= log_e:
+            lo = mid
+        else:
+            hi = mid
+    return lo, (log_e - log_grids[row, lo]) / (log_grids[row, hi] - log_grids[row, lo])
+
+
+@njit(cache=True)
 def _triangle_cdf(peak_end, lower, w):
     """Unnormalized ``int_lower^w p_dis(W)/W dW`` for the triangle ``p_dis``."""
     return peak_end * np.log(w / lower) - (w - lower)
@@ -516,27 +537,29 @@ def _soft_loss_sample_keV(mean, variance, key, counter):
 
 @njit(cache=True)
 def _sample_hard_collision(
-    target, E_eV, E_end_keV, E_cut_keV, u_w, u_q, u_phi, dx, dy, dz, channel_rate, n_channels,
-    lo, f, channel_U, channel_W, channel_branch, channel_code, cutoff_eV, secondaries,
+    target, E_eV, E_end_keV, E_cut_keV, u_w, u_q, u_phi, dx, dy, dz, layer, channel_rate,
+    n_channels, lo, f, channel_U, channel_W, channel_branch, channel_code, cutoff_eV, secondaries,
 ):  # fmt: skip
-    """One hard collision of a layer's channels at ``E_eV``.
+    """One hard collision of layer ``layer``'s channels at ``E_eV``.
 
     ``target`` lies in the summed channel rate at grid position ``(lo, f)``.
-    Returns ``(W_keV, code, cos, phi, sec_x, sec_y, sec_z, absorbed)``; an
-    absorbed primary falls to its cutoff and keeps its direction.
+    The channel tables are indexed by ``layer`` in place, never as row views
+    (#2013). Returns ``(W_keV, code, cos, phi, sec_x, sec_y, sec_z, absorbed)``;
+    an absorbed primary falls to its cutoff and keeps its direction.
 
     Validation: shell-soft-hard-transport
     """
     ch = n_channels - 1
     cumulative = 0.0
     for k_ch in range(n_channels):
-        cumulative += channel_rate[k_ch, lo] + f * (
-            channel_rate[k_ch, lo + 1] - channel_rate[k_ch, lo]
+        cumulative += channel_rate[layer, k_ch, lo] + f * (
+            channel_rate[layer, k_ch, lo + 1] - channel_rate[layer, k_ch, lo]
         )
         if cumulative > target:
             ch = k_ch
             break
-    U, W, branch = channel_U[ch], channel_W[ch], channel_branch[ch]
+    U, W = channel_U[layer, ch], channel_W[layer, ch]
+    branch = channel_branch[layer, ch]
     W_eV = _sample_hard_transfer_eV(E_eV, U, W, branch, cutoff_eV, u_w)
     if branch >= POSITRON_BRANCH_OFFSET:
         # W_max = E at the row start can exceed the soft-debited
@@ -549,6 +572,6 @@ def _sample_hard_collision(
             dx, dy, dz, E_eV, U, W, branch, W_eV, u_q, u_phi
         )
     if E_end_keV - W_keV <= E_cut_keV:
-        return W_keV, channel_code[ch], 1.0, 0.0, sec_x, sec_y, sec_z, True
+        return W_keV, channel_code[layer, ch], 1.0, 0.0, sec_x, sec_y, sec_z, True
     cosine = _hard_primary_cosine(E_eV, U, W, branch, W_eV, u_q)
-    return W_keV, channel_code[ch], cosine, 2.0 * np.pi * u_phi, sec_x, sec_y, sec_z, False
+    return W_keV, channel_code[layer, ch], cosine, 2.0 * np.pi * u_phi, sec_x, sec_y, sec_z, False

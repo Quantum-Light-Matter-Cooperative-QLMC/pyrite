@@ -16,6 +16,8 @@ from ..groove import _first_surface_event_scalar_numba
 from . import _jit_cutoff_bound as _cutoff
 from . import _jit_moment_lookup as _moments
 from ._jit_radiative import _sample_hard_photon, radiative_layer_moments_scalar
+from ._layer_cells import layer_cell as cell
+from ._layer_cells import layer_row as prefix
 from .cone_split import EXIT_CONE_SPLIT, _event_key, cone_split_event
 from .core_adapters import adapt_cpu_transport_core, validate_core_axes
 from .core_geometry import (
@@ -39,7 +41,7 @@ from .events import (
     EVENT_SUBSTEP,
 )
 from .hard_inelastic import (
-    _log_grid_frac,
+    _log_grid_frac_row,
     _sample_hard_collision,
     _soft_loss_sample_keV,
 )
@@ -312,6 +314,7 @@ def make_cpu_transport_core(
         material_steps = np.zeros(Ne, dtype=np.int32)
         draws = np.zeros(Ne, dtype=np.uint64)
         local_nseg = np.zeros(Ne, dtype=np.int64)
+        row_end = 0  # serial histories append rows densely; the driver compacts one prefix (#2013)
         if inelastic:
             # Hard optical depth, drawn once per physical flight like the
             # elastic one, and the per-electron hard-stream counter.
@@ -414,8 +417,9 @@ def make_cpu_transport_core(
             # LUT runs without straggling intentionally carry one-row dummy
             # sampler tables. Keep their dormant reads in bounds in no-JIT mode.
             table_L = L if not lut or straggle_on else 0
-            J_arr, k_arr = L_Js[table_L], L_ks[table_L]
-            coeff_arr, E_cross_arr = L_coeffs[table_L], L_E_cross[table_L]
+            if not per_electron:  # packed tables are read in place (_layer_cells, #2013)
+                J_arr, k_arr = L_Js[table_L], L_ks[table_L]
+                coeff_arr, E_cross_arr = L_coeffs[table_L], L_E_cross[table_L]
             z_top_L, z_bot_L, E_j = L_top[L], L_bot[L], E_keV[e]
             if lut:
                 lut_i, lut_f = _lut_index_frac_scalar(
@@ -423,9 +427,6 @@ def make_cpu_transport_core(
                 )
                 total_rate = _lut_lerp_2d(lut_total_rate, L, lut_i, lut_f)
             else:
-                sr_over_joy, mott_numer = L_sr_over_joy[L], L_mott_numer[L]
-                mott_denom1, mott_denom2 = L_mott_denom1[L], L_mott_denom2[L]
-                sr_joy_numer = L_sr_joy_numer[L]
                 sr_factor = _sr_step_energy_factor(E_j, mixed, elastic_model_code)
                 # Element selection uses this step's layer and starting energy.
                 reuse_element_rates = not per_electron or (
@@ -443,12 +444,13 @@ def make_cpu_transport_core(
                         )
                     elif elastic_model_code == 1:
                         rate = _scatter_rates_mott_scalar(
-                            E_j, mott_numer[i_el], mott_denom1[i_el], mott_denom2[i_el]
-                        )
+                            E_j, cell(L_mott_numer, L, i_el), cell(L_mott_denom1, L, i_el),
+                            cell(L_mott_denom2, L, i_el),
+                        )  # fmt: skip
                     else:
                         rate = _rate_sr_staged_scalar(
-                            E_j, sr_factor, sr_over_joy[i_el], sr_joy_numer[i_el]
-                        )
+                            E_j, sr_factor, cell(L_sr_over_joy, L, i_el), cell(L_sr_joy_numer, L, i_el)
+                        )  # fmt: skip
                     if reuse_element_rates:
                         rate_arr[i_el] = rate
                     total_rate += rate
@@ -464,7 +466,7 @@ def make_cpu_transport_core(
                 raise RuntimeError("segment buffer exhausted")
             hard_j = False
             if inelastic:
-                il_lo, il_f = _log_grid_frac(il_logE[L], il_n[L], np.log(E_j))
+                il_lo, il_f = _log_grid_frac_row(il_logE, L, il_n[L], np.log(E_j))
                 mu_hard = il_rate[L, il_lo] + il_f * (il_rate[L, il_lo + 1] - il_rate[L, il_lo])
                 if tau_h[k] < 0.0:
                     tau_h[k] = -np.log(_stream_uniform_scalar(il_keys[e], hard_draws[k]))
@@ -673,10 +675,10 @@ def make_cpu_transport_core(
                 # Lockstep layer tables are unpadded, so ``[:n_el]`` is their full row.
                 stragg_loss, _ = _urban_sample_compound_staged_keV(
                     urban_levels[table_L, :n_el],
-                    J_arr[:n_el],
-                    k_arr[:n_el],
-                    coeff_arr[:n_el],
-                    E_cross_arr[:n_el],
+                    prefix(L_Js, table_L, n_el),
+                    prefix(L_ks, table_L, n_el),
+                    prefix(L_coeffs, table_L, n_el),
+                    prefix(L_E_cross, table_L, n_el),
                     0.0,
                     E_j,
                     step_j,
@@ -857,7 +859,7 @@ def make_cpu_transport_core(
                     target = u_ch * mu_hard
                     mu_event = mu_hard
                     if thinned_j:
-                        il_lo, il_f = _log_grid_frac(il_logE[L], il_n[L], np.log(E_end_j))
+                        il_lo, il_f = _log_grid_frac_row(il_logE, L, il_n[L], np.log(E_end_j))
                         mu_event = il_rate[L, il_lo] + il_f * (
                             il_rate[L, il_lo + 1] - il_rate[L, il_lo]
                         )
@@ -868,9 +870,8 @@ def make_cpu_transport_core(
                             hard_W_keV, hard_code, hard_cos, hard_phi, sec_x, sec_y, sec_z, absorbed,
                         ) = _sample_hard_collision(
                             target, (E_end_j if thinned_j else E_j) * 1.0e3, E_end_j, E_cut_e,
-                            u_w, u_q, u_phi, dx, dy, dz, il_ch_rate[L], il_nch[L], il_lo, il_f,
-                            il_ch_U[L], il_ch_W[L], il_ch_branch[L], il_ch_code[L],
-                            il_cutoff_eV, sec_on,
+                            u_w, u_q, u_phi, dx, dy, dz, L, il_ch_rate, il_nch[L], il_lo,
+                            il_f, il_ch_U, il_ch_W, il_ch_branch, il_ch_code, il_cutoff_eV, sec_on,
                         )  # fmt: skip
                         if absorbed:
                             # The collision leaves the primary below its cutoff:
@@ -903,8 +904,7 @@ def make_cpu_transport_core(
                         if E_end_j - rad_k_eV * 1e-3 <= E_cut_e:
                             event_j, cutoff_j = EVENT_CUTOFF, True
             if per_electron:
-                i = e - e_start
-                slot, record = i * cap + local_nseg[k], local_nseg[k] < cap
+                slot, record = row_end, local_nseg[k] < cap
             else:
                 slot, record = nseg, True
             if record:
@@ -929,6 +929,7 @@ def make_cpu_transport_core(
                         seg_rad_k[slot], seg_rad_Z[slot] = rad_k_eV, rad_event_Z
             if per_electron:
                 local_nseg[k] += 1
+                row_end += record
             else:
                 nseg += 1
             pos[e, 0], pos[e, 1], pos[e, 2] = px + step_j * dx, py + step_j * dy, pz + step_j * dz
@@ -1124,12 +1125,13 @@ def make_cpu_transport_core(
                             )  # fmt: skip
                         elif elastic_model_code == 1:
                             rate = _scatter_rates_mott_scalar(
-                                E_j, mott_numer[k_el], mott_denom1[k_el], mott_denom2[k_el]
-                            )
+                                E_j, cell(L_mott_numer, L, k_el), cell(L_mott_denom1, L, k_el),
+                                cell(L_mott_denom2, L, k_el),
+                            )  # fmt: skip
                         else:
                             rate = _rate_sr_staged_scalar(
-                                E_j, sr_factor, sr_over_joy[k_el], sr_joy_numer[k_el]
-                            )
+                                E_j, sr_factor, cell(L_sr_over_joy, L, k_el), cell(L_sr_joy_numer, L, k_el)
+                            )  # fmt: skip
                         cumulative += rate
                         if cumulative > u:
                             i_el = k_el
@@ -1152,7 +1154,7 @@ def make_cpu_transport_core(
                     )
                     alpha = 10.0**log_alpha
                 else:
-                    alpha = _alpha_sr_joy_scalar(sr_joy_numer[i_el], E_keV[e])
+                    alpha = _alpha_sr_joy_scalar(cell(L_sr_joy_numer, L, i_el), E_keV[e])
                 if per_electron:
                     cos_u = _stream_uniform_scalar(stream_key[e], draws[k])
                     draws[k] += _SM64_ONE
@@ -1226,7 +1228,7 @@ def make_cpu_transport_core(
                 material_steps[k] += 1
 
         if per_electron:
-            return None
+            return row_end
         if grooved:
             return nseg, nvac, n_back, n_trans, n_side, n_cutoff, int(alive.sum())
         return nseg, n_back, n_trans, n_side, n_cutoff, int(alive.sum())

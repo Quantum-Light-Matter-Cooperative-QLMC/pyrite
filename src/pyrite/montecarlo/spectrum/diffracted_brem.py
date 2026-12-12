@@ -209,7 +209,9 @@ def _segment_density(segments, energy_eV, direction, composition, *, model, tabl
         direction_device = xp.asarray(direction, dtype=float)
         # Keep the row-wise addition order independent of the GPU BLAS launch.
         cos_theta = v @ direction_device if xp is np else _matvec3(v, direction_device)
-    contexts = _prepare_mc_eedl_contexts(composition, T, E, tables if staged else None)
+    contexts = _prepare_mc_eedl_contexts(
+        composition, T, E, tables if staged else None, covers=covers
+    )
     for element, n_i in composition:
         context = contexts.get(element)
         directional = None

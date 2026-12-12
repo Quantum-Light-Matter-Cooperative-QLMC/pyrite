@@ -182,20 +182,36 @@ def _reclaimable_file_bytes(folder: Path) -> int:
     return 0 if value is None else value
 
 
-def _cgroup_headroom_bytes() -> int | None:
+def _after_host_reserve(available: int) -> int:
+    # Leave room for Python/CUDA housekeeping and unrelated workers.
+    reserve = min(2 * (1 << 30), available // 10)
+    return max(0, available - reserve)
+
+
+def _cgroup_headroom_bytes(
+    required: int | None = None, limits: list[tuple[int, Path]] | None = None
+) -> int | None:
     """Free space under the tightest visible cgroup v2 ancestor (if any).
 
     ``memory.current`` counts page cache, which a cgroup keeps until it nears
     ``memory.max``; like kubelet's working set, inactive file pages are
     subtracted so cached catalog/checkpoint reads do not read as exhaustion.
+
+    For a single admission decision, an ancestor that already fits the full
+    request after reserve needs no page-cache credit. Every tighter ancestor
+    still gets its exact credit, so a refusal reports the same available bytes.
+    Omit `required` for exact sizing, including the initial ledger budget.
+    `limits` is a caller's earlier `_cgroup_limits()` snapshot; usage and
+    page cache are still read fresh.
     """
     remaining = []
-    for maximum, folder in _cgroup_limits():
+    for maximum, folder in _cgroup_limits() if limits is None else limits:
         try:
             used = int(_read_bytes(f"{folder}/memory.current").strip())
         except (OSError, ValueError):
             continue
-        used = max(0, used - _reclaimable_file_bytes(folder))
+        if required is None or _after_host_reserve(maximum - used) < required:
+            used = max(0, used - _reclaimable_file_bytes(folder))
         remaining.append(max(0, maximum - used))
     return min(remaining) if remaining else None
 
@@ -207,8 +223,19 @@ def host_headroom_bytes() -> int:
     reproducible small-budget checks; a :class:`pyrite.execution.HostResources`
     run scopes another (#1956). Each can only *reduce* system headroom.
     """
+    return _sample_headroom()
+
+
+def _sample_headroom(
+    required: int | None = None, limits: list[tuple[int, Path]] | None = None
+) -> int:
+    """Return exact headroom, or a sufficient lower bound for one request.
+
+    Pass `limits` (a `_cgroup_limits()` snapshot) to skip re-reading every
+    ancestor's ``memory.max``; the caller owns refreshing it (#2013).
+    """
     available = _mem_available_bytes()
-    cgroup = _cgroup_headroom_bytes()
+    cgroup = _cgroup_headroom_bytes(required, limits)
     if cgroup is not None:
         available = min(available, cgroup)
     raw = env_value("PYRITE_MC_HOST_LIMIT_BYTES", "").strip()
@@ -223,9 +250,7 @@ def host_headroom_bytes() -> int:
     scoped = scoped_limit_bytes()
     if scoped is not None:
         available = min(available, max(0, scoped - _process_rss_bytes()))
-    # A reserve leaves room for Python/CUDA housekeeping and unrelated workers.
-    reserve = min(2 * (1 << 30), available // 10)
-    return max(0, available - reserve)
+    return _after_host_reserve(available)
 
 
 def admit_host_allocation(required_bytes: int, phase: str) -> None:

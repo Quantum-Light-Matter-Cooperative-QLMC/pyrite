@@ -82,7 +82,7 @@ class GroovedVacuumCore:
             cap = self._cap
             bufs = _alloc_vacuum(m * cap)
             vac_count = np.zeros(m, dtype=np.int64)
-            self._core(
+            rows = self._core(
                 run,
                 control,
                 geometry,
@@ -103,6 +103,7 @@ class GroovedVacuumCore:
         keep = (np.arange(cap)[None, :] < vac_count[:, None]).ravel()
         # A segment-capacity replay of the same batch start overwrites this.
         self._batches[e] = tuple(buf[keep] for buf in bufs)
+        return rows  # the core's dense segment-row count, for the batch driver
 
     def vacuum(self):
         """Joined vacuum legs of every accepted batch, in electron order."""

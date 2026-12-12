@@ -11,7 +11,6 @@ from runpy import run_path
 from time import perf_counter_ns
 
 import numpy as np
-from pyrite.execution.history_gpu import HistoryGPUExecutor
 
 from checks.gpu_feeding_probe import _digest, _spectrum_bins
 from checks.streamed_scoring_memory import _case
@@ -19,6 +18,7 @@ from pyrite._backend import BACKEND, REAL
 from pyrite._gpu_phases import phase
 from pyrite._math_mode import math_mode_scope
 from pyrite.campaign.realization import prepare_executor_case
+from pyrite.execution.history_gpu import HistoryGPUExecutor
 from pyrite.montecarlo import runner
 from pyrite.montecarlo.realization import core_pin_override
 from pyrite.montecarlo.runner.shard_scoring import (

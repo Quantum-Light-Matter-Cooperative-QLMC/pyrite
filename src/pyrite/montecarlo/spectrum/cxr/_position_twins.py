@@ -23,7 +23,11 @@ def _rows_may_share_flights(segments):
     if segments.get("flight_id") is None:
         return False
     substep = segments.get("substep_id")
-    return substep is None or bool((_to_cpu(xp.asarray(substep)) > 0).any())
+    if substep is None:
+        return True
+    if isinstance(substep, np.ndarray):
+        return bool((substep > 0).any())
+    return bool(_to_cpu(xp.any(xp.asarray(substep) > 0)))
 
 
 def with_position_twins(segments):
@@ -32,7 +36,16 @@ def with_position_twins(segments):
     Only float32 REAL builds whose rows can share a flight pay for the copies;
     rows that already carry twins, or are device resident, are left as they are.
     """
-    if np.dtype(REAL) == np.float64 or not _rows_may_share_flights(segments):
+    if np.dtype(REAL) == np.float64:
+        return segments
+    # A second staging pass (notably the cutoff clip) has no host positions
+    # to preserve. Do not synchronize the stream to examine device substeps.
+    if not any(
+        twin not in segments
+        and isinstance(segments.get(key), np.ndarray)
+        and segments[key].dtype == np.float64
+        for twin, key in F64_TWINS.items()
+    ) or not _rows_may_share_flights(segments):
         return segments
     out = dict(segments)
     for twin, key in F64_TWINS.items():

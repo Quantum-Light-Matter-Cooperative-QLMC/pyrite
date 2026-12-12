@@ -225,6 +225,50 @@ def test_payload_digest_is_cached_but_arrays_are_fresh(monkeypatch):
         impostor.arrays()
 
 
+def test_transport_table_reuse_is_verified_and_returns_independent_arrays(monkeypatch):
+    table = store(_request(), _arrays())
+    loads = []
+    load = np.load
+
+    def counted(*args, **kwargs):
+        loads.append(1)
+        return load(*args, **kwargs)
+
+    monkeypatch.setattr(np, "load", counted)
+    first = table._transport_arrays()
+    first["theta_deg"][:] = -1.0
+    again = require(table.key)._transport_arrays()
+    np.testing.assert_array_equal(again["theta_deg"], _arrays()["theta_deg"])
+    assert again["theta_deg"].flags.writeable
+    assert loads == [1]
+    impostor = replace(table, manifest={**table.manifest, "arrays_sha256": "0" * 64})
+    with pytest.raises(TableCorruptError, match="arrays_sha256 mismatch"):
+        impostor._transport_arrays()
+    before = table.path.stat()
+    # A rewritten payload with identical size and mtime must miss the cache.
+    _await_new_ctime(table.path, table.path.with_suffix(".probe"))
+    table.path.write_bytes(b"x" * before.st_size)
+    os.utime(table.path, ns=(before.st_atime_ns, before.st_mtime_ns))
+    with pytest.raises(TableCorruptError):
+        table._transport_arrays()
+
+
+def test_transport_payload_cache_is_bounded(monkeypatch):
+    from collections import OrderedDict
+
+    cache = OrderedDict()
+    monkeypatch.setattr("pyrite.xsgen.store._TRANSPORT_PAYLOADS", cache)
+    tables = [store(_request(model={"z": i}), _arrays()) for i in range(9)]
+    for table in tables:
+        table._transport_arrays()
+    assert len(cache) == 8
+    assert all(not value.flags.writeable for row in cache.values() for value in row.values())
+    before = tuple(cache)
+    large = store(_request(), {"large": np.ones(300_000, dtype=np.float64)})
+    large._transport_arrays()
+    assert tuple(cache) == before
+
+
 @pytest.mark.parametrize("change", ["mtime", "size", "replace"])
 def test_cached_digest_is_invalidated_by_file_changes(change, monkeypatch):
     table = store(_request(), _arrays())

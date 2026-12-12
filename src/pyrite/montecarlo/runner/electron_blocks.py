@@ -7,6 +7,8 @@ fit the device run as one block, unchanged.
 """
 
 import sys
+from contextlib import contextmanager
+from contextvars import ContextVar
 from math import ceil
 
 import numpy as np
@@ -26,6 +28,21 @@ CXR_DEVICE_BYTES_PER_SEGMENT = 1024
 MAX_ELECTRON_BLOCKS = 256
 
 
+# Share a driver query only within one scoring block, and only if the
+# configured pool limit is comfortably below physical capacity. Re-read
+# pool use and limit on every call, including other lanes' live allocations.
+_BLOCK_CAPACITY: ContextVar[int | None] = ContextVar("scoring_capacity", default=None)
+
+
+@contextmanager
+def block_device_capacity():
+    token = _BLOCK_CAPACITY.set(0)
+    try:
+        yield
+    finally:
+        _BLOCK_CAPACITY.reset(token)
+
+
 def device_headroom_bytes():
     """Bytes the CuPy pool can still hand out, or ``None`` off a CUDA device."""
     cp = getattr(BACKEND, "cp", None)
@@ -33,12 +50,15 @@ def device_headroom_bytes():
         return None
     pool = cp.get_default_memory_pool()
     used = int(pool.used_bytes())
-    free, _ = cp.cuda.runtime.memGetInfo()
-    headroom = int(free) + int(pool.total_bytes()) - used
     limit = int(pool.get_limit())
-    if limit > 0:
-        headroom = min(headroom, limit - used)
-    return max(0, headroom)
+    capacity = _BLOCK_CAPACITY.get()
+    if capacity and 0 < limit <= capacity - (512 << 20):
+        return max(0, limit - used)
+    free, _ = cp.cuda.runtime.memGetInfo()
+    current = int(free) + int(pool.total_bytes())
+    if capacity is not None:
+        _BLOCK_CAPACITY.set(current)
+    return max(0, (min(current, limit) if limit > 0 else current) - used)
 
 
 def electron_block_count(n_segments, headroom_bytes, bytes_per_segment=None):

@@ -153,6 +153,8 @@ chunking or a backend can alter floating-point reduction order.
 | `PYRITE_MC_FREE_WATERMARK_MB` | Positive MiB free-memory watermark; unset `0` disables the watermark. | `runner.chunking` |
 | `PYRITE_MC_GPU_POOL_FRAC` | Floating-point fraction cap for the CuPy pool; unset uses the resolved device-budget fraction, or `0` without a GPU. When neither this nor `PYRITE_MC_RESOURCE_POLICY` is set, CUDA transport caps at the card less memory outside the pool instead (#1315). | `runner.chunking` |
 | `PYRITE_MC_GPU_SHARE` | Positive number of co-tenant processes sharing one GPU; unset `1`. Remote parallel-material scripts write it. | `runner.chunking`, `remote._queue_scripts` |
+| `PYRITE_MC_SCORER_LANES` | Experimental concurrent GPU scoring lanes for blocked history scoring (#2013); integer 1–8, unset `1`. Values above 1 need a free-threaded interpreter and `PYRITE_EXPERIMENTAL_FREE_THREADING=1`, and refuse unblocked cases. Lanes deliver in readiness order and fold by history index, so spectra match one lane bitwise. | `runner._thread_runtime`, `runner._history_gpu` |
+| `PYRITE_EXPERIMENTAL_FREE_THREADING` | `1` lets the history-GPU thread route run under a GIL-disabled interpreter (`py314t` environment, #2013). Any other value refuses it. Every other thread route still requires the GIL. | `runner._thread_runtime` |
 | `PYRITE_MC_GPU_OOM_RETRIES` | Positive retry count after GPU allocation failure; unset comes from the resource policy. | `runner.chunking` |
 | `PYRITE_MC_WORKER_MEM_MB` | Positive per-worker MiB budget for CPU full-case workers; unset `6144`. | `runner.chunking` |
 | `PYRITE_MC_PIPELINE_WORKER_MEM_MB` | Positive per-worker MiB budget for CPU transport workers behind the GPU pipeline; unset `1536`. | `runner.chunking` |

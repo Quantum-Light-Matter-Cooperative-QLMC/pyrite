@@ -444,7 +444,7 @@ def cascade_feedback_stage(layers, *, photon_cutoff_eV, **transport):
 def __getattr__(name: str):
     """Preserve access to the database module without importing it at startup."""
     if name == "xraydb":
-        import xraydb
+        from ...materials._xraydb import xraydb_module
 
-        return xraydb
+        return xraydb_module()
     raise AttributeError(f"module {__name__!r} has no attribute {name!r}")

@@ -1,8 +1,8 @@
-"""Experimental sweep-local reuse of photon-independent continuum setup.
+"""Continuum setup shared over photon blocks or over one case.
 
-A scope is opened only by the photon-block dispatcher, which guarantees that
-all non-photon arguments are identical. No cache persists across a scoring
-call, electron block, direction, layer, retry or trajectory population.
+The experimental sweep-local cache retains row data only while the photon
+dispatcher guarantees identical non-photon arguments. Outside such a sweep,
+an open case scope can retain a photon axis and its material attenuation.
 """
 
 from collections.abc import Callable
@@ -11,6 +11,12 @@ from contextvars import ContextVar
 from dataclasses import dataclass, field
 from time import perf_counter
 from typing import Any
+
+import numpy as np
+
+from ..._backend import _to_cpu, is_device_array
+from ..._device_constants import active_case_constants
+from ...materials.attenuation import _continuum_mu_rows
 
 
 @dataclass(slots=True)
@@ -39,8 +45,9 @@ def brem_setup_override(*, reuse: bool = True, synchronize: Callable[[], Any] | 
 
 @contextmanager
 def brem_block_scope():
-    policy = _POLICY.get()
-    token = _CACHE.set({} if policy is not None and policy.reuse else None)
+    # Mark blocked sweeps even without experimental setup reuse. Their photon
+    # arrays must die at the end of each block, not at the end of the case.
+    token = _CACHE.set({})
     try:
         yield
     finally:
@@ -66,7 +73,7 @@ def timed_brem_setup(label, evaluate, *args, **kwargs):
 def cached_brem_setup(label, evaluate, *args, **kwargs):
     cache = _CACHE.get()
     policy = _POLICY.get()
-    if cache is None or policy is None:
+    if cache is None or policy is None or not policy.reuse:
         return timed_brem_setup(label, evaluate, *args, **kwargs)
     if label in cache:
         policy.hits[label] = policy.hits.get(label, 0) + 1
@@ -76,14 +83,48 @@ def cached_brem_setup(label, evaluate, *args, **kwargs):
     return result
 
 
+def stage_brem_grid(grid, comp, layers, *, lookup, xp, real):
+    """Stage the photon axis and all absorber rows with one host upload.
+
+    Grid identity is by value after the scoring cast. A caller can pass
+    equivalent slices or mutate its own axis without changing cached bytes.
+    Device inputs keep their axis and need one download for host EPDL.
+    """
+    absorbers = [comp, *(c for _, _, c in (layers or ()))]
+    device = is_device_array(grid)
+    axis = xp.asarray(grid, dtype=real) if device else np.asarray(grid, dtype=real)
+    host = _to_cpu(axis) if device else axis
+
+    def stage():
+        rows = _continuum_mu_rows(
+            absorbers, host, "mc_brem_spectrum E_grid_eV", lookup=lookup, real=real
+        )
+        if device:
+            packed = xp.asarray(np.stack(rows), dtype=real)
+            return axis, packed[0], list(packed[1:])
+        packed = xp.asarray(np.stack([host, *rows]), dtype=real)
+        return packed[0], packed[1], list(packed[2:])
+
+    scope = active_case_constants()
+    if scope is None or device or _CACHE.get() is not None:
+        return stage()
+    materials = tuple(tuple((el, n) for el, n in c) for c in absorbers)
+    key = (host.shape, host.dtype.str, host.tobytes(), materials)
+    return scope.constant("brem-grid", (xp, lookup), key, stage)
+
+
 def prepare_brem_rows(segments, n_electrons, *, xp, real):
     """Select the original rows once, before photon-dependent escape pruning."""
+    from .cxr._packed_rows import full_population
+
     ids = xp.asarray(segments["elec_id"])
-    rows = xp.flatnonzero(ids < n_electrons)
-    lengths = xp.asarray(segments["L_ang"], dtype=real)[rows]
     field = "E_repr_keV" if segments.get("E_repr_keV") is not None else "E_keV"
-    energy = xp.asarray(segments[field], dtype=real)[rows]
-    return ids, rows, lengths, energy
+    lengths = xp.asarray(segments["L_ang"], dtype=real)
+    energy = xp.asarray(segments[field], dtype=real)
+    if full_population(segments, n_electrons):
+        return ids, xp.arange(ids.size), lengths, energy
+    rows = xp.flatnonzero(ids < n_electrons)
+    return ids, rows, lengths[rows], energy[rows]
 
 
 def cached_escape_geometry(evaluate, segments, rows, n_hat, layers, groove, xp):

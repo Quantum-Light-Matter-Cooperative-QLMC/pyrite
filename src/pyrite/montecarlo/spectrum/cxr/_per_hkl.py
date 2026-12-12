@@ -854,7 +854,6 @@ def _reflection_lines(
     req = st.request
     components = req.components
     coherent = req.coherent
-    E_grid = st.E_grid
     spec = st.spec
     spec_pxr = st.spec_pxr
     spec_cbs = st.spec_cbs
@@ -887,7 +886,7 @@ def _reflection_lines(
     E_res = HBARC_EV_ANG * omega_res  # -> eV
 
     # -- 2. drop segments whose line misses the (padded) window -------------
-    lo_keep, hi_keep = _line_keep_window(E_grid, st.request.truncation_audit)
+    lo_keep, hi_keep = _line_keep_window(st.E_grid_host, st.request.truncation_audit)
     keep = (
         cxr_electron
         & (E_res > lo_keep)

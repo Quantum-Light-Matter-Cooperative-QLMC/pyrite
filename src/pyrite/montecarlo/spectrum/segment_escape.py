@@ -29,10 +29,12 @@ from contextvars import ContextVar
 import numpy as np
 
 from ..._backend import BACKEND, REAL
+from ..._device_constants import case_array
 from ..._native_cpu import load_native_cpu
 from ...materials.attenuation import _layer_dz, _layer_path_length
 from ..geometry import first_prism_exit
 from ..groove import escape_distance_ang
+from ._prism_exit_cuda import blocked_prism_exit, box_escape_paths, host_fed_prism
 
 
 def _escape_paths_at(r, n_hat, segments, layers, groove, xp):
@@ -54,7 +56,7 @@ def _escape_paths_at(r, n_hat, segments, layers, groove, xp):
         prism_exit = segments.get("_cxr_prism_exit", first_prism_exit)
         exit_distance, _ = prism_exit(
             r,
-            xp.asarray(n_hat, dtype=REAL),
+            case_array(xp, n_hat, REAL),
             z_min_ang=0.0,
             z_max_ang=thickness,
             width_ang=width,
@@ -92,7 +94,7 @@ def segment_escape_gradient(segments, n_hat, *, groove=None, xp=np):
     A z-only slab uses the same formula, independent of its thickness.
     Validation: xray-in-medium-resonance
     """
-    n = xp.asarray(n_hat, dtype=REAL)
+    n = case_array(xp, n_hat, REAL)
     count = int(xp.asarray(segments["L_ang"]).size)
     if groove is not None:
         return xp.broadcast_to(-n, (count, 3))
@@ -100,6 +102,8 @@ def segment_escape_gradient(segments, n_hat, *, groove=None, xp=np):
         normal = xp.broadcast_to(xp.asarray([0.0, 0.0, 1.0], dtype=REAL), (count, 3))
     else:
         prism_exit = segments.get("_cxr_prism_exit", first_prism_exit)
+        if host_fed_prism(segments, n_hat, xp):
+            prism_exit = blocked_prism_exit
         _, face = prism_exit(
             xp.asarray(segments["r_mid"], dtype=REAL),
             n,
@@ -211,7 +215,10 @@ def _segment_escape_paths(segments, index, n_hat, *, layers=None, groove=None, x
         raise ValueError("segment escape integration requires per-segment directions v_hat")
     r_mid = xp.asarray(segments["r_mid"], dtype=np.float64)[index]
     v_hat = xp.asarray(segments["v_hat"], dtype=np.float64)[index]
-    half = 0.5 * xp.asarray(segments["L_ang"], dtype=np.float64)[index][:, None]
+    lengths = xp.asarray(segments["L_ang"], dtype=np.float64)[index]
+    if layers is None and groove is None and host_fed_prism(segments, n_hat, xp):
+        return box_escape_paths(xp, r_mid, v_hat, lengths, n_hat, REAL, segments)
+    half = 0.5 * lengths[:, None]
     r0 = r_mid - half * v_hat
     r1 = r_mid + half * v_hat
     if groove is not None:
@@ -235,7 +242,7 @@ def _segment_escape_paths(segments, index, n_hat, *, layers=None, groove=None, x
 
     width = segments.get("crystal_width_ang")
     height = segments.get("crystal_height_ang")
-    if groove is None and width is not None and height is not None:
+    if width is not None and height is not None:
         face_distances = []
         for axis, lower, upper in (
             (0, -float(width) / 2.0, float(width) / 2.0),

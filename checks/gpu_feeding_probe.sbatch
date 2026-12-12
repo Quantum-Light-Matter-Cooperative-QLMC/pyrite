@@ -20,7 +20,12 @@ export PYRITE_MC_BACKEND="$backend" PYRITE_MC_TRANSPORT_CORE=per-electron PYRITE
 export NUMBA_THREADING_LAYER=threadsafe NUMBA_NUM_THREADS=1 OMP_NUM_THREADS=1
 export OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1 NUMEXPR_NUM_THREADS=1
 export STREAM_GRID=final STREAM_CXR=mc MALLOC_MMAP_THRESHOLD_=16777216 PYRITE_FP64=0
-out="$HOME/runs/1694/$SLURM_JOB_ID"
+issue=1694
+if [[ "$route" == ranges ]]; then
+    issue=1962
+    export PYRITE_MC_TRANSPORT_PRECISION=fp64
+fi
+out="$HOME/runs/$issue/$SLURM_JOB_ID"
 mkdir -p "$out"
 hash_scope=(-maxdepth 1)
 if [[ "$route" == qualification || "$route" == promotion ]]; then
@@ -44,6 +49,18 @@ run() {
         { cat "$out/$tag.log"; return 1; }
     cat "$out/$tag.log"
 }
+
+if [[ "$route" == ranges ]]; then
+    lscpu -e=CPU,CORE,SOCKET,NODE > "$out/cpu-topology.txt" 2>&1 ||
+        echo 'CPU topology unavailable, see affinity in JSON' >&2
+    status=0
+    for cxr in off on; do
+        if [[ "$cxr" == off ]]; then export STREAM_CXR=none; else export STREAM_CXR=mc; fi
+        run "ranges-cxr-$cxr-1024" --histories 1024 --range-block 128 --workers 4 --cases 4 --repeats 5 || status=1
+        run "ranges-cxr-$cxr-40k" --histories 40000 --range-block 5000 --workers 4 --cases 4 --repeats 5 || status=1
+    done
+    exit "$status"
+fi
 
 if [[ "$route" == width || "$route" == production || "$route" == refusals || "$route" == qualification || "$route" == producers || "$route" == promotion ]]; then
     lscpu > "$out/lscpu.txt"

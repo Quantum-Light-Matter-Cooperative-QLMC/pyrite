@@ -373,6 +373,51 @@ retry path never invokes `_cpu_spectrum_backend` while workers are live.
 Cache eviction and pool trimming are driver-only; any eviction touching
 worker-read host state needs a shared synchronization contract or refusal.
 
+### Experimental scoring lanes (#2013)
+
+`PYRITE_MC_SCORER_LANES` above 1 runs one history-GPU case with several
+scoring lanes. Each lane has a persistent thread, a non-blocking CuPy stream
+and its own scorer reservation. The coordinator still owns admission,
+delivery, release, pool limits and recovery. A lane registers through
+`scoring_lane_scope` only from a context copied from the lease owner. It may
+then do device work for that lease. A CPU transport worker never may. The
+lease refuses to end while a lane is live. Each lane charges its staging to
+its own scorer token, then fences its stream and finishes those claims
+before handing the output back. A failed fence is fatal: the coordinator
+drains the whole device before any release. Ready ranges score in readiness
+order, and `_BlockRun` folds and checkpoints only the contiguous prefix, so
+spectra match one lane bitwise. Live slots are `workers + lanes + 1`,
+because a slot keeps its reservation through scoring. On King, depth 5 kept
+three of four producers idle while two lanes scored. Under the GIL two lanes
+were 2.1× slower (#2009), so lanes need `py314t` and
+`PYRITE_EXPERIMENTAL_FREE_THREADING=1`. Free-threaded King results are in
+#2013.
+
+Lanes score concurrently, so any state their scorers share must be safe
+under concurrent first use. The known shared resource is xraydb: version
+4.6.2 runs every query on one unlocked SQLAlchemy session. Two cold lanes
+made `chantler_energies` raise, and the line tabulation grid used to swallow
+that, giving a CXR spectrum ~0.1 % off with no error (King job 22650). All
+xraydb access now goes through `materials._xraydb.xraydb_locked`, and the
+grid skips only elements with no Chantler table. Each lane keeps its own
+`CaseConstants` (#2012) for the case, created and closed on the lane thread
+by `_lane_opener`. No lane shares the coordinator's scope or another lane's.
+Each lane therefore holds its own copy of the staged inputs on the device.
+
+CuPy keeps separate allocation arenas per stream. The next exclusive
+feed reuses the drained stream for each lane index on the same device in
+the same process. Lane threads, claims and case constants end with their
+feed. An unresolved drain poisons the runner and prevents reuse.
+
+For host-fed blocks, the scorer packs segment columns into one aligned
+pinned buffer up to 64 MiB. It charges the full allocation before copying
+and retains the buffer until its usual scoring fence succeeds. Larger or
+mixed-residency inputs use the existing per-column path. Host checks on
+the packed columns can prove that all rows pass the population and energy
+cuts or that every flight has a single row. A cutoff still recomputes the
+terminal flight length and midpoint. Replacing a checked column invalidates
+the corresponding shortcut.
+
 ## Payload and admission protocol
 
 Each index owns one task token and one reservation from admission to final

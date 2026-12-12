@@ -9,11 +9,25 @@ if TYPE_CHECKING:
     from .brem import _ResolvedEEDLContext
 
 
+def _eedl_rows(energies, table, covered):
+    """Full coverage before pruning also proves coverage on every retained subset."""
+    if covered or not energies.size:
+        return None
+    if table is None:
+        return xp.ones(energies.shape, dtype=bool)
+    needed = (energies < table.minimum_incident_energy_keV) | (
+        energies > table.maximum_incident_energy_keV
+    )
+    return needed if bool(_to_cpu(xp.any(needed))) else None
+
+
 def _prepare_mc_eedl_contexts(
     composition,
     segment_energy_keV,
     photon_energy_eV,
     bremslib_tables=None,
+    *,
+    covers=None,
 ) -> dict[str, "_ResolvedEEDLContext | None"]:
     """Load/stage each element once and prepare all segment interpolation state."""
     from . import brem
@@ -22,15 +36,8 @@ def _prepare_mc_eedl_contexts(
     for element, _density in composition:
         observe_continuum_rows(element, segment_energy_keV)
         table = (bremslib_tables or {}).get(element)
-        needed = (
-            xp.ones(segment_energy_keV.shape, dtype=bool)
-            if table is None
-            else (
-                (segment_energy_keV < table.minimum_incident_energy_keV)
-                | (segment_energy_keV > table.maximum_incident_energy_keV)
-            )
-        )
-        if not bool(_to_cpu(xp.any(needed))):
+        needed = _eedl_rows(segment_energy_keV, table, (covers or {}).get(element, False))
+        if needed is None:
             report_segment_fallback(
                 "EEDL coverage",
                 "eedl",
@@ -58,8 +65,7 @@ def _prepare_mc_eedl_contexts(
             continue
         prepared = brem._prepare_eedl_grid(table, photon_energy_eV)
         state = brem._prepare_eedl_segment_state(prepared, segment_energy_keV)
-        available_host = _to_cpu(state.available)
-        all_available = bool(available_host.all())
+        all_available = bool(_to_cpu(state.available.all()))
         report_segment_fallback(
             f"{element} incident energy is outside the EEDL range "
             f"[{prepared.minimum_incident_energy_eV:g}, "
@@ -69,7 +75,7 @@ def _prepare_mc_eedl_contexts(
             "bethe-heitler",
             element,
             segment_energy_keV,
-            needed & ~state.available,
+            None if all_available else needed & ~state.available,
             stacklevel=3,
         )
         contexts[element] = brem._ResolvedEEDLContext(

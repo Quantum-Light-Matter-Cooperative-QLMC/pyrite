@@ -667,8 +667,7 @@ def absorption_edge_brackets(
 
     Validation: continuum-node-refinement
     """
-    import xraydb
-
+    from ...materials._xraydb import xraydb_locked
     from ...materials.atomic import load_henke
     from ...materials.photon_cross_sections import photoelectric_edges
 
@@ -684,11 +683,13 @@ def absorption_edge_brackets(
         chantler: list[EdgeBracket] = []
         chantler_skipped: list[str] = []
         native, _f1, f2 = load_henke(element)
+        with xraydb_locked() as xraydb:
+            element_edges = xraydb.xray_edges(element)
         claimed: set[int] = set()  # bracket indices inside an already-claimed window
         edges = sorted(
             (
                 (shell, edge)
-                for shell, edge in xraydb.xray_edges(element).items()
+                for shell, edge in element_edges.items()
                 if edge.jump_ratio is not None and float(edge.jump_ratio) > 1.0
             ),
             key=lambda item: (-float(item[1].jump_ratio), item[1].energy, item[0]),
@@ -734,7 +735,7 @@ def absorption_edge_brackets(
             skipped.extend(chantler_skipped)
         if "epdl" not in selected:
             continue
-        shells = {shell: float(edge.energy) for shell, edge in xraydb.xray_edges(element).items()}
+        shells = {shell: float(edge.energy) for shell, edge in element_edges.items()}
         for edge_eV, jump in photoelectric_edges(element):
             shell = min(shells, key=lambda name: abs(shells[name] - edge_eV), default=None)
             if shell is not None and abs(shells[shell] / edge_eV - 1.0) > EDGE_SEARCH_FRACTION:
