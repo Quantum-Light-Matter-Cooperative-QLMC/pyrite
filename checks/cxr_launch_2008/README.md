@@ -48,3 +48,39 @@ The wrapper runs the parity and timing, allocator, cProfile and Nsight Systems
 passes in separate processes. The job directory contains the JSON records,
 profiles, SQLite export and checksums. Pass `trace.sqlite` to
 `summarize_trace.py` to regenerate the attribution report.
+
+## Escape endpoints and reflection tables
+
+King job 22657 replayed the same resident HOPG rows, with the original
+finite-prism fusion enabled in every blocked arm. The four arms were the
+reference, endpoint fusion, case-scoped reflection-table reuse, and both.
+The whole-score table arms used the cache landed in [PR #2016](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/pull/2016).
+The joined score was a control. All arms reproduced the prior spectrum
+digests, and the blocked escape owners, fractions, and endpoint arrays
+matched bitwise, including the 22,237-row tail.
+
+| Replay | Table reuse over reference | Endpoint fusion over table reuse |
+| --- | ---: | ---: |
+| Eight blocks, whole score | 15.15 [1.47, 25.18] ms | 4.61 [−6.02, 17.89] ms |
+| Eight blocks, CXR | 7.42 [−4.57, 14.32] ms | 7.16 [−0.06, 18.72] ms |
+| Short tail, whole score | 14.83 [0.02, 20.43] ms | 8.80 [−0.06, 13.75] ms |
+| Short tail, CXR | 7.38 [2.31, 17.84] ms | 10.97 [−2.01, 17.78] ms |
+
+Values are the median [minimum, maximum] savings across 12 warm pairs.
+Table reuse reduced eight or nine builds to one and retained 753,376 device
+bytes. With the cache enabled, the endpoint prototype removed 464 CUDA
+launches across eight blocks and 522 in the tail replay. First use of the
+endpoint kernel, including compilation, took 74.25 ms.
+
+[The warm trial CSV](results/22657-warm-trials.csv) preserves the execution
+order. Pair rows by `repeat` and workload. Arm prefixes `escape.`,
+`tables.`, and `both.` identify treatments, and unprefixed arms are the
+reference. Times are in nanoseconds and digests describe the scored outputs.
+The harness, raw memory pass, and Nsight trace are archived with job 22657
+under `~/dev/pyrite-benches/2008-fixed-grid-cxr/rebase-1b171d2d/22657/`.
+The source used for the pinned deployment is available as a
+[benchmark checkpoint](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/commit/1b171d2d0fef679c62f845428d5f7ab8c7fa2edd).
+
+The resident prototype measures the endpoint stage in isolation. The broader
+host-fed box kernel, which also fuses face cuts and compaction, is tracked in
+[PR #2017](https://github.com/Quantum-Light-Matter-Cooperative-QLMC/pyrite/pull/2017).
