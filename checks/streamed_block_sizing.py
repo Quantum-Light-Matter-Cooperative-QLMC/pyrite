@@ -51,7 +51,7 @@ import numpy as np
 from pyrite.config import RadiationNumerics
 
 
-def scene_for(electrons, block, scratch, threads, batch):
+def scene_for(electrons, block, scratch, threads, batch, thickness_um=10):
     from pyrite import Scene
     from pyrite.beams import Beam, PointBunch, PointSpot
     from pyrite.config import (
@@ -92,7 +92,7 @@ def scene_for(electrons, block, scratch, threads, batch):
         Beam(kinetic_energy=1 * ureg.MeV, transverse=PointSpot(), longitudinal=PointBunch()),
         Slab(
             "tungsten",
-            thickness=10 * ureg.um,
+            thickness=thickness_um * ureg.um,
             tilt=45 * ureg.degree,
             footprint=Footprint(5 * ureg.mm, 5 * ureg.mm),
         ),

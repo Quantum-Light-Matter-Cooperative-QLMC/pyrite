@@ -2,7 +2,7 @@
 
 Run as a module from a synced checkout with PYRITE_MC_BACKEND=cuda and pinned
 tables. The HOPG case is #1962 seed 0 (STREAM_CXR=none disables CXR). The W
-case is one #907 block at seed 7. Both use FP64 transport and FP32 scoring
+case is one #907 block at seed 7 (10 um, or --thickness-nm). Both use FP64 transport and FP32 scoring
 arrays. Use --rows 512 to test a longer quantum on W.
 
 Only isolated diagnostics synchronize individual phases, sample memory every
@@ -41,12 +41,13 @@ from pyrite.montecarlo.transport.continuation import TransportContinuationConfig
 from pyrite.validation.check_records import current_revision
 
 
-def fixture(scene, histories):
+def fixture(scene, histories, thickness_nm=None):
     if scene == "hopg":
         return _case("hopg", histories, 30, 1e4, 0, point_spot=True, fixed_reflections=True)
     from checks.streamed_block_sizing import scene_for
 
-    target = scene_for(histories, None, 512, 32, 0)
+    thickness_um = 10 if thickness_nm is None else thickness_nm / 1000
+    target = scene_for(histories, None, 512, 32, 0, thickness_um)
     return api.build_case(target, target.numerics)
 
 
@@ -216,7 +217,10 @@ def main():
     parser.add_argument("--repeats", type=int, default=5)
     parser.add_argument("--large-mib", type=int, default=4096)
     parser.add_argument("--rows", type=int, default=256)
+    parser.add_argument("--thickness-nm", type=float, help="W slab thickness (default 10 um)")
     args = parser.parse_args()
+    if args.thickness_nm is not None and (args.scene != "w" or args.thickness_nm <= 0):
+        parser.error("--thickness-nm needs the w scene and a positive value")
     if args.rows < 1 or (args.histories is not None and args.histories < 1):
         parser.error("use positive --rows and --histories")
     if args.repeats < 2 or args.large_mib <= 512:
@@ -225,7 +229,8 @@ def main():
         parser.error("set PYRITE_MC_BACKEND=cuda and PYRITE_FP64=0")
     import cupy as cp
 
-    case = fixture(args.scene, args.histories or (40_000 if args.scene == "hopg" else 16_384))
+    default = 40_000 if args.scene == "hopg" else 16_384
+    case = fixture(args.scene, args.histories or default, args.thickness_nm)
     if case_math_mode(case) != "reproducible" or case.get("line_grid_policy") is not None:
         parser.error("use reproducible math and explicit grids")
     auto = batching.PerElectronTransportConfig(
@@ -265,6 +270,7 @@ def main():
         histories=case["Ne"],
         brem_histories=case["Ne_brem"],
         seed=case["seed"],
+        thickness_nm=args.thickness_nm,
         cxr=case.get("cxr_source", "mc"),
         scratch_bytes={k: v.scratch_budget_bytes for k, v in arms.items()},
         summary=summary,
