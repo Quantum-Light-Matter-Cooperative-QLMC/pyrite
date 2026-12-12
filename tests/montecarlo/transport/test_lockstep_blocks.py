@@ -92,15 +92,16 @@ def test_lockstep_groove_phase_and_vacuum_offsets():
     _assert_parts(whole, parts)
 
 
-def test_block_replay_preserves_bunch_and_transport(monkeypatch):
+@pytest.mark.parametrize("workers", [1, 2])  # In-place output windows, then pool scratch.
+def test_block_replay_preserves_bunch_and_transport(monkeypatch, workers):
     n = B + 9
     args = dict(long_offsets_fs=np.arange(n), straggling=True)
     direct = _run(n, **args)
     monkeypatch.setattr(fixed_buffers, "FIXED_BUFFER_INITIAL_STEPS", 1)
     monkeypatch.setattr(fixed_buffers, "_FIXED_BUFFER_HINT", local())
-    with lockstep_workers(2, 32 << 20) as request:
+    with lockstep_workers(workers, 32 << 20) as request:
         replay = _run(n, **args)
-    assert request.active == 2
+    assert request.active == workers
     assert np.bincount(replay["electron_id"]).max() > 1
     for key, arr in direct.items():
         if isinstance(arr, np.ndarray):
@@ -166,8 +167,8 @@ def test_compacted_rows_are_not_charged_to_worker_memory(monkeypatch):
         assert threaded[key].tobytes() == serial[key].tobytes(), key
 
 
-def test_serial_blocks_reuse_one_reservation_and_match_threads(monkeypatch):
-    """Queen job 22694: per-block scratch plus copy-and-join made blocking slower."""
+def test_serial_blocks_write_in_place_and_match_threads(monkeypatch):
+    """Queen jobs 22694/22729: per-block scratch, copies and 4 KiB faults made blocking slower."""
     calls = []
     allocate = host_pass.allocate_fixed_rows
 
@@ -177,10 +178,10 @@ def test_serial_blocks_reuse_one_reservation_and_match_threads(monkeypatch):
 
     monkeypatch.setattr(host_pass, "allocate_fixed_rows", counted)
     serial = _run(3 * B + 5)
-    assert len(calls) == 1
+    assert calls == []  # Every coordinator block wrote into the ordered output.
     with lockstep_workers(2, 32 << 20) as request:
         threaded = _run(3 * B + 5)
-    assert request.active == 2 and len(calls) == 5
+    assert request.active == 2 and len(calls) == 4
     for key, arr in serial.items():
         if isinstance(arr, np.ndarray):
             assert arr.flags.c_contiguous, key

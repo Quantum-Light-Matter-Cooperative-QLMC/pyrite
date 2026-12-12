@@ -7,6 +7,7 @@ and the primary pass of a cascade without resampling either.
 """
 
 from dataclasses import replace
+from math import prod
 
 import numpy as np
 
@@ -48,10 +49,10 @@ def _detach(rows, vacuum, lo):
     ``worker_memory`` refused blocks the serial path completes (#1964, Queen
     job 22675: W 1 MeV, 513 MiB of rows against 146 MiB left in a token).
 
-    A block on the coordinator returns views instead: the coordinator appends
-    them before it starts the next block, so each row is copied once (#1964,
-    Queen job 22694: a copy here plus a final join cost more than blocking
-    saved in the kernel).
+    A block on the coordinator already wrote its rows in place, into a window
+    of the ordered output, and returns views of them: no copy (#1964, Queen
+    job 22694: a copy here plus a final join cost more than blocking saved in
+    the kernel).
     """
     from ._lockstep_pool import in_pool_worker
 
@@ -107,15 +108,21 @@ def _run_block(t, lo, hi, allocate, dispatch):
     return fixed_buffers.replay_fixed_buffers(p, None, start, c, attempt)
 
 
-class _OrderedColumns:
-    """Copy each block's rows once into fresh, lazily backed output columns.
+def _address(array, row=0):
+    return array.__array_interface__["data"][0] + row * array.strides[0]
 
-    Capacity follows the rows per electron of the blocks already joined, plus
-    headroom. Untouched capacity is never written, so it stays unbacked. A
-    fresh full-size ``np.empty`` is mmap-ed and hugepage-advised by NumPy, as
-    the unblocked reservation is; ``realloc`` growth was not, and its 4 KiB
-    faults were the whole serial gap (#1964, Queen job 22729: Si 4096
-    kernel 2.84 s vs 3.03 s unblocked, append 0.62 s, 80x the page faults).
+
+class _OrderedColumns:
+    """Join blocks in order into fresh, lazily backed output columns.
+
+    A coordinator block writes its fixed rows in place, through a window
+    after the rows already joined, so serial rows are never copied. Pool
+    blocks are copied in once. Capacity follows the rows per electron joined
+    so far, plus headroom; untouched capacity is never written and stays
+    unbacked. A fresh full-size ``np.empty`` is mmap-ed and hugepage-advised
+    by NumPy, as the unblocked reservation is; ``realloc`` growth was not,
+    and its 4 KiB faults were the whole serial gap (#1964, Queen job 22729:
+    Si 4096 kernel 2.84 s vs 3.03 s unblocked, append 0.62 s, 80x the faults).
     """
 
     _HEADROOM = 1.25
@@ -123,26 +130,52 @@ class _OrderedColumns:
 
     def __init__(self, electrons):
         self.electrons = electrons
+        self.done = 0
         self.arrays = {}
         self.rows = {}
 
+    def _projected(self, rows, done):
+        return int(rows * self.electrons / done * self._HEADROOM) if done else 0
+
+    def _room(self, key, need, tail, dtype, projected):
+        """Return ``key``'s column with capacity for ``need`` rows."""
+        n = self.rows.get(key, 0)
+        head = self.arrays.get(key)
+        if head is not None and need <= len(head):
+            return head
+        # The joined rows and their new home are live together while growing.
+        admit_host_allocation(need * prod(tail) * np.dtype(dtype).itemsize, self._PHASE)
+        grown = 0 if head is None else len(head) * 3 // 2
+        with reserve_or_raise(self._PHASE):
+            fresh = np.empty((max(need, projected, grown), *tail), dtype)
+        if n:
+            fresh[:n] = head[:n]
+        self.arrays[key] = fresh
+        return fresh
+
+    def window(self, schema, *, grooved):
+        """Writable fixed rows for the next coordinator block, after the joined rows."""
+        fixed_buffers.admit_fixed_rows(schema, grooved=grooved)
+        views = {}
+        for key, (rows, tail, dtype) in schema.items():
+            n = self.rows.get(key, 0)
+            projected = self._projected(n, self.done) + rows
+            views[key] = self._room(key, n + rows, tail, dtype, projected)[n : n + rows]
+        return views
+
     def append(self, key, part, done):
+        self.done = done
         n = self.rows.get(key, 0)
         need = n + len(part)
         head = self.arrays.get(key)
-        if head is None or need > len(head):
-            # Old rows and the new part are live together while growing.
-            admit_host_allocation(need * part[:1].nbytes, self._PHASE)
-            estimate = int(need * self.electrons / done * self._HEADROOM)
-            grown = 0 if head is None else len(head) * 3 // 2
-            with reserve_or_raise(self._PHASE):
-                fresh = np.empty((max(need, estimate, grown), *part.shape[1:]), part.dtype)
-            if n:
-                fresh[:n] = head[:n]
-            self.arrays[key] = head = fresh
-        else:
+        in_place = head is not None and len(part) and _address(part) == _address(head, n)
+        if len(part) and not in_place:
+            projected = self._projected(need, done)
+            head = self._room(key, need, part.shape[1:], part.dtype, projected)
             admit_host_allocation(part.nbytes, self._PHASE)
-        head[n:need] = part
+            head[n:need] = part
+        elif head is None:
+            self.arrays[key] = part[:0].copy()
         self.rows[key] = need
 
     def result(self):
@@ -163,21 +196,12 @@ def run_lockstep_blocks(t, allocate, dispatch):
     columns, legs = _OrderedColumns(p.Ne), _OrderedColumns(p.Ne)
     totals = dict.fromkeys(("nseg", "n_back", "n_trans", "n_side", "n_cutoff"), 0)
 
-    reuse = {}
-
     def scratch(inputs, controls, sec_on):
-        """Blocks on the coordinator share one reservation whose pages are already resident.
-
-        Each block's views are appended before the next block starts, so
-        reuse never overwrites rows still being read. Pool tasks own theirs.
-        """
+        """Pool tasks own their fixed rows; a coordinator block writes in place."""
         if in_pool_worker():
             return allocate(inputs, controls, sec_on)
-        n = inputs.Ne * inputs.max_steps
-        if reuse.get("rows", 0) < n:
-            reuse.clear()  # Release the smaller rows before a replay reserves more.
-            reuse["buffers"], reuse["rows"] = allocate(inputs, controls, sec_on), n
-        return {key: a[:n] if len(a) else a for key, a in reuse["buffers"].items()}
+        schema = fixed_buffers.row_schema(inputs, controls, sec_on, inputs.Ne * inputs.max_steps)
+        return columns.window(schema, grooved=inputs.groove is not None)
 
     def run_block(lo, hi):
         return _run_block(t, lo, hi, scratch, dispatch)
@@ -193,7 +217,7 @@ def run_lockstep_blocks(t, allocate, dispatch):
                 totals[key] += getattr(outcome, key)
             if p.transport_progress is not None:
                 p.transport_progress(hi, p.Ne)
-            # Release a serial block's scratch before the next one reserves.
+            # Drop a pool block's private rows before collecting the next one.
             del value, rows, part
     joined = legs.result()
     vacuum = tuple(joined[index] for index in range(len(joined)))

@@ -75,14 +75,20 @@ def _schema_bytes(schema):
     return sum(n * prod(tail) * np.dtype(dtype).itemsize for n, tail, dtype in schema.values())
 
 
-def allocate_fixed_rows(schema, *, grooved):
-    """Check the full launch before reserving any of its fixed rows."""
+def admit_fixed_rows(schema, *, grooved):
+    """Check the full launch (worker ceiling and host headroom); return its row bytes."""
     from ._lockstep_pool import check_lockstep_scratch
 
     size = _schema_bytes(schema)
     required = size + (72 * schema["seg_mid"][0] if grooved else 0)
     check_lockstep_scratch(required)
     admit_host_allocation(required, LOCKSTEP_RESERVATION_PHASE)
+    return size
+
+
+def allocate_fixed_rows(schema, *, grooved):
+    """Check the full launch before reserving any of its fixed rows."""
+    size = admit_fixed_rows(schema, grooved=grooved)
     with (
         reserve_or_raise(LOCKSTEP_RESERVATION_PHASE),
         host_array_claims(size, LOCKSTEP_RESERVATION_PHASE) as track,
