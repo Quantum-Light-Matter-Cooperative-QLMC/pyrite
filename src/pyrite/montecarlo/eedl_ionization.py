@@ -11,12 +11,12 @@ from pathlib import Path
 from typing import Any
 
 import numpy as np
-from endf_parserpy import EndfFile
 
 from .._util.arrays import readonly_array
 from .._util.hashing import file_stamp, unchanged_while_reading
 from ..datasets import EEDL, DatasetMismatchError, file_sha256, require_dataset
 from ..materials.atomic import Z_TABLE
+from ._endf import endf_tape
 
 EEDL_FILENAME = EEDL.filename
 EEDL_SHA256 = EEDL.sha256
@@ -179,7 +179,7 @@ def _load_eedl_subshell_tables(
     saw_eadl_relaxation = False
     matching_materials: list[tuple[int, tuple[int, ...], Any]] = []
 
-    with EndfFile(path, on_error="raise") as tape:
+    with endf_tape(path, on_error="raise") as tape:
         for position in range(len(tape)):
             material = tape[position]
             section_ids = tuple(material.sections())

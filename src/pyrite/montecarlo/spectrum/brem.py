@@ -8,7 +8,6 @@ from pathlib import Path
 from typing import Any, Literal, cast
 
 import numpy as np
-from endf_parserpy import EndfFile
 
 from ..._backend import BACKEND, CUPY_BACKENDS, REAL, _to_cpu, xp
 from ..._physics_fallback import PhysicsFallbackWarning
@@ -16,6 +15,7 @@ from ..._util.arrays import readonly_array
 from ...materials.atomic import Z_TABLE
 from ...materials.attenuation import _mu_total_inv_ang, _normalize_composition
 from ...materials.crystal import ALPHA_FS
+from .._endf import endf_tape
 from ..eedl_ionization import eedl_path
 from ..transport import TRANSPORT_ELEMENTS
 from ._brem_block_setup import (
@@ -319,7 +319,7 @@ def _parse_bremsstrahlung_file(
 ) -> BremsstrahlungCrossSectionTable:
     del file_size, modified_time_ns
     matching = []
-    with EndfFile(path, on_error="raise") as tape:
+    with endf_tape(path, on_error="raise") as tape:
         for position in range(len(tape)):
             material = tape[position]
             if round(float(material.za) / 1000.0) == atomic_number:

@@ -8,7 +8,7 @@ import numpy as np
 import pytest
 
 from pyrite.montecarlo.spectrum import characteristic
-from pyrite.montecarlo.spectrum.cxr import _clip_segments_to_cutoff
+from pyrite.montecarlo.spectrum.cxr import _clip_segments_to_cutoff, _packed_rows
 from pyrite.montecarlo.spectrum.cxr._kernels import _SEG_ARRAYS
 from pyrite.montecarlo.transport import _simulate_trajectories as simulate_trajectories
 from tests.helpers import to_host
@@ -116,6 +116,38 @@ def test_spectrum_is_bitwise_with_and_without_population_clip(
         np.testing.assert_array_equal(selected, reference, err_msg=name)
         if name == "sorted":
             assert reference.max() > 0.0
+
+
+@pytest.mark.parametrize("band", [False, True])
+def test_characteristic_consumes_packed_bounds_after_clipping(transported, monkeypatch, band):
+    """The packed full-population shortcut must still score the clipped rows."""
+    grid = np.linspace(200.0, 400.0, 64)
+    options = dict(composition=CARBON, layers=LAYERS, electron_limit=NE, E_cut_keV=25.0)
+    if band:
+        options["_electron_band_eV"] = (270.0, 290.0)
+    reference = characteristic.mc_characteristic_spectrum(transported, grid, **options)
+    assert reference.max() > 0.0
+    proofs = []
+    full_population = _packed_rows.full_population
+
+    def clip(*args, **kwargs):
+        rows = _clip_segments_to_cutoff(*args, **kwargs)
+        ids = rows["elec_id"]
+        rows["_packed_row_facts"] = _packed_rows._RowFacts(
+            rows["E_keV"], ids, ids, None, 25.0, int(to_host(ids).max()), False
+        )
+        return rows
+
+    def record(rows, limit):
+        accepted = full_population(rows, limit)
+        proofs.append(accepted)
+        return accepted
+
+    monkeypatch.setattr(characteristic, "_clip_segments_to_cutoff", clip)
+    monkeypatch.setattr(_packed_rows, "full_population", record)
+    actual = characteristic.mc_characteristic_spectrum(transported, grid, **options)
+    assert proofs == [True]
+    np.testing.assert_array_equal(actual, reference)
 
 
 def _unmasked_brem_clip(patch, brem):

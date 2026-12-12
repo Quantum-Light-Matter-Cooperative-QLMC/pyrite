@@ -171,6 +171,8 @@ def test_catalog_lookup_selects_both_free_and_muffin_tin_positron_tables(monkeyp
                 "dcs_cm2_sr": np.ones((2, 2)),
             }
 
+        _transport_arrays = arrays
+
     def capture(request, deck):
         seen.append(request.model)
         return request, deck

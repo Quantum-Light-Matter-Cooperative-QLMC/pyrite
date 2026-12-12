@@ -15,6 +15,7 @@ from ._host_array_claims import (
     host_array_claims,
     transport_reservation_active,
 )
+from ._host_compaction import compact_reserved_rows
 from ._host_reservations import ReservationInvariantError
 from .continuation import (
     TransportContinuationConfig,
@@ -655,23 +656,17 @@ def _finish_batch_rows(
     xp, cap, seg_count, scratch, midpoint, batches, out_bufs, nseg, total, to_host
 ):
     """Compact dense scratch into retained device batches or host output."""
-    keep = _batch_compaction_mask(xp, cap, seg_count)
     m = seg_count.size
-    s_dir, s_mid, s_len, s_E, s_t0, s_id, s_lay = scratch[:7]
-    slots = (
-        s_dir.reshape(m, cap, 3),
-        s_mid.reshape(m, cap, 3),
-        s_len.reshape(m, cap),
-        s_E.reshape(m, cap),
-        s_t0.reshape(m, cap),
-        s_id.reshape(m, cap),
-        s_lay.reshape(m, cap),
+    # Frozen transport uses just the first seven fields. Leave disabled
+    # columns (e.g. secondary directions) empty in both output paths.
+    slots = tuple(
+        a.reshape((m, cap) + a.shape[1:]) if a.shape[0] else None
+        for a in (scratch if midpoint else scratch[:7])
     )
-    if midpoint:
-        # An empty column (secondary directions when off) stays empty.
-        slots += tuple(
-            a.reshape((m, cap) + a.shape[1:]) if a.shape[0] else None for a in scratch[7:]
-        )
+    if xp is np and batches is None and transport_reservation_active():
+        if compact_reserved_rows(out_bufs, slots, seg_count, nseg, total):
+            return
+    keep = _batch_compaction_mask(xp, cap, seg_count)
     if batches is not None:
         batches.append(
             tuple(a[keep] if a is not None else b for a, b in zip(slots, scratch, strict=False))

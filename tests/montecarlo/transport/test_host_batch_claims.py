@@ -14,6 +14,7 @@ from pyrite.montecarlo.transport._host_array_claims import (
     transport_reservation_scope,
     zero_host_vector,
 )
+from pyrite.montecarlo.transport._host_compaction import warm_host_compaction
 from pyrite.montecarlo.transport._host_reservations import (
     HostReservationLedger,
     ReservationInvariantError,
@@ -256,6 +257,7 @@ def _replay_fixture():
 
 def test_real_batch_loop_replay_and_retained_output_accounting(ledger, monkeypatch):
     monkeypatch.setattr(host_memory, "host_headroom_bytes", lambda: 100_000)
+    warm_host_compaction()
     reference = _replay_fixture()
     token = ledger.reserve(10_000, "batch driver")
     with transport_reservation_scope(token):
@@ -263,7 +265,75 @@ def test_real_batch_loop_replay_and_retained_output_accounting(ledger, monkeypat
         assert all(np.array_equal(a, b) for a, b in zip(reference, payload, strict=True))
         assert ledger.snapshot().claimed_bytes == 6 * batching._scratch_row_bytes()
         assert ledger.snapshot().peak_claimed_bytes > ledger.snapshot().claimed_bytes
+        assert "transport compaction mask" not in ledger.snapshot().claims_by_phase
     del payload
+    token.release()
+    ledger.close()
+
+
+@pytest.mark.parametrize(
+    "schema",
+    [
+        (False, False, False, None),
+        (True, False, True, None),
+        (True, True, True, False),
+        (True, True, True, True),
+    ],
+)
+def test_reserved_compaction_fits_only_the_output_and_preserves_bytes(ledger, schema):
+    """Pair a borrowed batch with exactly enough credit for its persistent output."""
+    warm_host_compaction()
+    cap = 5
+    counts = np.array([0, 2, 5, 1, 0], dtype=np.int64)
+    total = int(counts.sum())
+    rows = batching._alloc_batch_scratch(np, counts.size, cap, *schema)
+    if not schema[0]:
+        rows = rows[:7]
+    rng = np.random.default_rng(2013)
+    for row in rows:
+        # Include arbitrary integer, floating point and NaN payload bits.
+        raw = row.view(np.uint8)
+        raw[:] = rng.integers(256, size=raw.shape, dtype=np.uint8)
+    keep = (np.arange(cap) < counts[:, None]).ravel()
+    expected = [a[keep] if a.size else a for a in rows]
+    size = sum(a.nbytes for a in expected)
+    token = ledger.reserve(size, "compact")
+    with transport_reservation_scope(token):
+        specs = {str(i): (a.shape[1:], a.dtype) for i, a in enumerate(rows) if a.size}
+        owner = host_memory.GrowingHostRows(specs)
+        out = tuple(owner.column(str(i)) if a.size else a for i, a in enumerate(rows))
+        batching._finish_batch_rows(np, cap, counts, rows, schema[0], None, out, 0, total, None)
+        assert token.claimed_bytes == size
+        # A zero-output batch must not grow the destination or touch prior rows.
+        batching._finish_batch_rows(np, cap, counts * 0, rows, schema[0], None, out, total, 0, None)
+        for column, reference in zip(out, expected, strict=True):
+            assert column[:total].tobytes() == reference.tobytes()
+        view = out[0][:1]
+        del out, owner, column
+        assert token.claimed_bytes == size
+    del view
+    token.release()
+    ledger.close()
+
+
+def test_reserved_compaction_refuses_growth_before_overwriting_existing_rows(ledger):
+    count = np.array([1], dtype=np.int64)
+    rows = batching._alloc_batch_scratch(np, 1, 1, False, False, False)[:7]
+    size = sum(a.nbytes for a in rows)
+    token = ledger.reserve(3 * size - 1, "compact")
+    with transport_reservation_scope(token):
+        specs = {str(i): (a.shape[1:], a.dtype) for i, a in enumerate(rows)}
+        owner = host_memory.GrowingHostRows(specs)
+        out = tuple(owner.column(key) for key in specs)
+        owner.reserve(1)
+        for array in owner.arrays.values():
+            array.fill(17)
+        with pytest.raises(host_memory.HostMemoryResourceError, match="output grow"):
+            batching._finish_batch_rows(np, 1, count, rows, False, None, out, 1, 1, None)
+        gc.collect()
+        assert token.claimed_bytes == size
+        assert all(np.all(a == 17) for a in owner.arrays.values())
+        del out, owner, array
     token.release()
     ledger.close()
 

@@ -54,6 +54,7 @@ from ..eedl_ionization import (
 from ..eedl_ionization import EEDLSubshellTable as EEDLSubshellTable
 from ..eedl_ionization import load_eedl_shell_ionization as load_eedl_shell_ionization
 from . import _characteristic_chunk_kernel, _characteristic_fused
+from ._brem_block_setup import prepare_brem_rows
 from ._characteristic_levels import _expand_levels
 from ._characteristic_profiles import (
     _energy_bin_edges_and_widths as _energy_bin_edges_and_widths,
@@ -1123,11 +1124,12 @@ def mc_characteristic_spectrum(
             raise ValueError("groove escape is v1 single-slab only (no layers)")
         _validate_groove_escape_direction(n_hat, groove)
 
-    seg_elec_id = xp.asarray(segments["elec_id"])
-    segment_index = xp.flatnonzero(seg_elec_id < int(Ne))
-    seg_L = xp.asarray(segments["L_ang"], dtype=REAL)[segment_index]
-    E_field = "E_repr_keV" if segments.get("E_repr_keV") is not None else "E_keV"
-    seg_E = xp.asarray(segments[E_field], dtype=REAL)[segment_index]
+    # The continuum and characteristic scorers select the same row fields.
+    # After clipping, only an intact packed ID column can prove every row is
+    # in range and avoid a synchronizing flatnonzero and two gathers (#2013).
+    seg_elec_id, segment_index, seg_L, seg_E = prepare_brem_rows(
+        segments, int(Ne), xp=xp, real=REAL
+    )
     if int(seg_E.size) == 0:
         return _to_cpu(spec)
 

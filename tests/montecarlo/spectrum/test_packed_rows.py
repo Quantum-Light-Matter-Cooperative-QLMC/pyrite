@@ -104,6 +104,52 @@ def test_one_upload_preserves_cast_twin_and_credit_until_successful_drain(monkey
     ledger.close()
 
 
+@pytest.mark.parametrize("real", [np.float32, np.float64])
+def test_transport_aliases_are_packed_once_in_either_order(real):
+    rows = _rows()
+    rows.update(E_start_keV=rows["E_keV"], t_start_ang=rows["t_ang"], electron_id=rows["elec_id"])
+    keys = ("E_start_keV", "E_keV", "t_ang", "t_start_ang", "electron_id", "elec_id")
+    # Each field occupies a multiple of 16 bytes. Packing all six separately
+    # would push the allocation into the next power-of-two bin.
+    size = 4 * (2 * np.dtype(real).itemsize + 8)
+    transfers = []
+    xp = _fake([], transfers)
+    ledger = HostReservationLedger(4096, 2048, headroom=lambda: 4096)
+    scorer = ScorerHostClaims(ledger.scorer)
+    with scorer.activate():
+        assert _packed_rows.pack_rows(rows, keys, xp, real)
+    assert transfers == [xp.cuda.get_current_stream()]
+    assert ledger.snapshot().claimed_bytes == 1 << (size - 1).bit_length()
+    assert rows["E_start_keV"] is rows["E_keV"]
+    assert rows["t_start_ang"] is rows["t_ang"]
+    assert rows["electron_id"] is rows["elec_id"]
+    assert _packed_rows.keep_all(rows, 5.0, 7)
+    scorer.finish(lambda: None)
+    ledger.close()
+
+
+def test_distinct_columns_and_unstaged_names_are_never_aliased():
+    rows = _rows()
+    rows.update(
+        E_start_keV=rows["E_keV"].copy(),
+        t_start_ang=rows["t_ang"][::-1],
+        electron_id=rows["elec_id"],
+    )
+    original = rows["elec_id"]
+    keys = ("E_keV", "E_start_keV", "t_ang", "t_start_ang", "electron_id")
+    ledger = HostReservationLedger(4096, 2048, headroom=lambda: 4096)
+    scorer = ScorerHostClaims(ledger.scorer)
+    with scorer.activate():
+        assert _packed_rows.pack_rows(rows, keys, _fake([], []), np.float32)
+    assert not np.shares_memory(rows["E_start_keV"], rows["E_keV"])
+    assert not np.shares_memory(rows["t_start_ang"], rows["t_ang"])
+    np.testing.assert_array_equal(rows["t_start_ang"], rows["t_ang"][::-1])
+    assert rows["elec_id"] is original
+    assert not np.shares_memory(rows["electron_id"], original)
+    scorer.finish(lambda: None)
+    ledger.close()
+
+
 def test_packed_singleton_proof_avoids_gathers_and_expires_on_reindex(monkeypatch):
     rows = _rows()
     rows["flight_id"][1] = 1
@@ -152,10 +198,14 @@ def test_packed_upload_on_a_nonblocking_stream():
     scorer = ScorerHostClaims(ledger.scorer)
     stream = cp.cuda.Stream(non_blocking=True)
     rows = _rows()
+    rows.update(E_start_keV=rows["E_keV"], t_start_ang=rows["t_ang"], electron_id=rows["elec_id"])
     with stream, case_constants_scope(), scorer.activate():
         actual = _kernels._segments_on_device(rows)
         assert "_packed_row_facts" in actual
-        consume = actual["E_keV"] + REAL(1)
+        assert actual["E_keV"] is actual["E_start_keV"]
+        assert actual["t_ang"] is actual["t_start_ang"]
+        assert actual["elec_id"] is actual["electron_id"]
+        consume = actual["E_start_keV"] + REAL(1)
     scorer.finish(stream.synchronize)
     ledger.close()
     np.testing.assert_array_equal(_to_cpu(consume), rows["E_keV"] + 1)

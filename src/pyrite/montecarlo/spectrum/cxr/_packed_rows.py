@@ -12,6 +12,11 @@ from ._position_twins import F64_TWINS
 # transport outputs or force the device to find a huge contiguous allocation.
 _PACK_LIMIT = 64 << 20
 
+# These names in host_pass._assemble_result denote the same immutable
+# scoring inputs. Cutoff and escape transforms replace fields in new mappings.
+# Never coalesce other columns (in particular the unrounded position twins).
+_ROW_ALIASES = {"E_start_keV": "E_keV", "t_start_ang": "t_ang", "electron_id": "elec_id"}
+
 
 @dataclass(frozen=True, slots=True)
 class _RowFacts:
@@ -91,17 +96,27 @@ def _layout(rows, keys, real):
 
 
 def pack_rows(rows, keys, xp, real):
-    """Replace host fields with disjoint typed views of one device allocation.
+    """Replace host fields with typed views of one device allocation.
 
     Only called with active scorer claims. NumPy casts directly into pinned
     storage, including the non-flushing FP64 -> FP32 conversion. The claims
     retain the allocation through the block's existing fence, including on
     exceptions. No per-field CuPy upload events or extra wait are required.
+    Preserve exact transport aliases only when both names are being staged.
     """
     if not hasattr(getattr(xp, "cuda", None), "alloc_pinned_memory"):
         return False
-    layout, size = _layout(rows, keys, real)
-    if not size or size > _PACK_LIMIT or len(layout) < 2:
+    keys = tuple(keys)
+    aliases = {
+        alias: source
+        for alias, source in _ROW_ALIASES.items()
+        if alias in keys
+        and source in keys
+        and rows.get(alias) is not None
+        and rows[alias] is rows.get(source)
+    }
+    layout, size = _layout(rows, (key for key in keys if key not in aliases), real)
+    if not size or size > _PACK_LIMIT or len(layout) + len(aliases) < 2:
         return False
     # Use a bounded set of pool sizes even when every block has a different
     # row count. Charge the whole bin, but transfer only occupied bytes.
@@ -117,6 +132,8 @@ def pack_rows(rows, keys, xp, real):
     device.set(host, stream=xp.cuda.get_current_stream())
     for key, (start, stop, dtype, shape) in layout.items():
         rows[key] = device[start:stop].view(dtype).reshape(shape)
+    for alias, source in aliases.items():
+        rows[alias] = rows[source]
     if "E_keV" in fields and "elec_id" in fields and fields["E_keV"].size:
         rows["_packed_row_facts"] = _RowFacts(
             rows["E_keV"],

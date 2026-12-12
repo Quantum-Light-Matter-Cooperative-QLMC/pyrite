@@ -5,11 +5,121 @@ from threading import Barrier, Thread, get_ident
 
 import pytest
 
+from pyrite.montecarlo.transport import host_memory
 from pyrite.montecarlo.transport._host_reservations import (
     HostReservationLedger,
     ReservationInvariantError,
 )
 from pyrite.montecarlo.transport.host_memory import HostMemoryResourceError
+
+
+def test_ledger_only_reads_page_cache_for_tight_ancestors(monkeypatch, tmp_path):
+    """Keep exact sizing, then account for every outstanding commitment under pressure."""
+    job = tmp_path / "job"
+    step = job / "step"
+    monkeypatch.setattr(host_memory, "_cgroup_limits", lambda: [(1000, job), (1000, step)])
+    monkeypatch.setattr(host_memory, "_mem_available_bytes", lambda: 2000)
+    monkeypatch.setattr(host_memory, "scoped_limit_bytes", lambda: None)
+    monkeypatch.delenv("PYRITE_MC_HOST_LIMIT_BYTES", raising=False)
+    used = {job: 100, step: 200}
+    stats = []
+
+    def read(path):
+        for folder, current in used.items():
+            if path == f"{folder}/memory.current":
+                return str(current).encode()
+            if path == f"{folder}/memory.stat":
+                stats.append(folder)
+                return b"inactive_file 100\n"
+        raise AssertionError(path)
+
+    monkeypatch.setattr(host_memory, "_read_bytes", read)
+    ledger = HostReservationLedger(1000, 50)
+    assert ledger.snapshot().budget_bytes == 810
+    assert stats == [job, step]
+    stats.clear()
+    token = ledger.reserve(400, "worker")
+    previous = token.claim(100, "retained")
+    assert not stats
+
+    # 300 raw bytes leave 270 after reserve. The new claim requires 300
+    # including the scorer and the worker's existing 100-byte claim.
+    used[job] = 700
+    with token.temporary(150, "grow"):
+        assert stats == [job]
+    stats.clear()
+    used[job] = 800
+    with pytest.raises(HostMemoryResourceError, match="grow") as error:
+        token.claim(150, "grow")
+    assert stats == [job]
+    assert error.value.available_bytes == 120
+    assert token.claimed_bytes == 100
+    previous.release()
+    token.release()
+    ledger.close()
+
+
+def test_ledger_snapshots_limits_and_rereads_them_only_before_refusing(monkeypatch, tmp_path):
+    """Claims reuse the ledger's memory.max snapshot; a shortfall is confirmed fresh (#2013)."""
+    limit = [1000]
+    reads = []
+
+    def limits():
+        reads.append(limit[0])
+        return [(limit[0], tmp_path)]
+
+    monkeypatch.setattr(host_memory, "_cgroup_limits", limits)
+    monkeypatch.setattr(host_memory, "_read_bytes", lambda path: b"0")
+    monkeypatch.setattr(host_memory, "_mem_available_bytes", lambda: 10_000)
+    monkeypatch.setattr(host_memory, "scoped_limit_bytes", lambda: None)
+    monkeypatch.delenv("PYRITE_MC_HOST_LIMIT_BYTES", raising=False)
+    ledger = HostReservationLedger(1000, 50)
+    token = ledger.reserve(800, "worker")
+    claims = [token.claim(10, "row") for _ in range(5)]
+    assert reads == [1000]
+
+    # A lowered limit binds at the next refusal, not before.
+    limit[0] = 500
+    claims.append(token.claim(100, "stale snapshot admits"))
+    assert reads == [1000]
+    # The snapshot refuses 700 (800 capacity - 150 claimed); fresh limits refuse
+    # it too and report exact room: 500 - 50 reserve - 50 scorer - 150 = 250.
+    with pytest.raises(HostMemoryResourceError, match="grow") as error:
+        token.claim(700, "grow")
+    assert reads == [1000, 500]
+    assert error.value.available_bytes == 250
+
+    # A raised limit is found before refusing, and refreshes the snapshot.
+    limit[0] = 2000
+    claims.append(token.claim(500, "fresh limits admit"))
+    assert reads == [1000, 500, 2000]
+    claims.append(token.claim(10, "row"))
+    assert reads == [1000, 500, 2000]
+    for claim in claims:
+        claim.release()
+    token.release()
+    ledger.close()
+
+
+def test_ledger_fast_path_still_applies_host_and_rss_limits(monkeypatch, tmp_path):
+    monkeypatch.setattr(host_memory, "_cgroup_limits", lambda: [(1000, tmp_path)])
+    monkeypatch.setattr(host_memory, "_read_bytes", lambda path: b"0")
+    monkeypatch.setattr(host_memory, "_mem_available_bytes", lambda: 2000)
+    monkeypatch.setattr(host_memory, "scoped_limit_bytes", lambda: None)
+    monkeypatch.setattr(host_memory, "_process_rss_bytes", lambda: 100)
+    monkeypatch.delenv("PYRITE_MC_HOST_LIMIT_BYTES", raising=False)
+    ledger = HostReservationLedger(1000, 50)
+    token = ledger.reserve(400, "worker")
+    monkeypatch.setenv("PYRITE_MC_HOST_LIMIT_BYTES", "300")
+    with pytest.raises(HostMemoryResourceError, match="rss") as error:
+        token.claim(131, "rss")
+    assert error.value.available_bytes == 130
+    monkeypatch.setattr(host_memory, "_mem_available_bytes", lambda: 100)
+    with pytest.raises(HostMemoryResourceError, match="system") as error:
+        token.claim(41, "system")
+    assert error.value.available_bytes == 40
+    token.release()
+    ledger.close()
 
 
 def test_fixed_budget_and_scorer_allowance():

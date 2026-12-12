@@ -15,7 +15,8 @@ from dataclasses import dataclass
 from operator import index
 from threading import Lock, get_ident
 
-from .host_memory import HostMemoryResourceError, host_headroom_bytes
+from . import host_memory as _host_memory
+from .host_memory import HostMemoryResourceError, _sample_headroom
 
 
 class ReservationInvariantError(RuntimeError):
@@ -68,6 +69,14 @@ class HostReservationLedger:
     Each token is claimable only by the thread the coordinator assigns it to
     (initially the coordinator); task tokens stay coordinator-owned.
 
+    The built-in reader snapshots cgroup ``memory.max`` limits for the
+    ledger's lifetime and re-reads them only before a refusal (#2013). Usage,
+    page cache, ``MemAvailable`` and RSS limits stay fresh on every sample.
+    A limit lowered mid-run therefore binds at the next refusal, not the
+    next claim. Re-reading seven limit files per claim held the lock long
+    enough to cost 5% of 1M-history live latency with ten producers (job
+    22681), and a refusal still decides on exact, current limits.
+
     Array-claim finalizers can run during garbage collection triggered by an
     allocation made under the lock, on the thread that holds it. Such a
     release is queued and applied before that thread leaves the lock, so a
@@ -82,12 +91,13 @@ class HostReservationLedger:
         headroom: Callable[[], int] | None = None,
         scorers: int = 1,
     ) -> None:
-        self._headroom = host_headroom_bytes if headroom is None else headroom
+        self._headroom = headroom
         self._lock = Lock()
         self._lock_owner: int | None = None
         self._deferred: deque[HostAllocationClaim] = deque()
         self._coordinator = get_ident()
-        self._budget = min(_bytes(budget_bytes), _bytes(self._headroom()))
+        self._limits = None if headroom is not None else _host_memory._cgroup_limits()
+        self._budget = min(_bytes(budget_bytes), self._available())
         self._tokens: dict[int, HostReservation] = {}
         self._reserved = 0
         self._claimed = 0
@@ -165,6 +175,22 @@ class HostReservationLedger:
         if self._closed:
             raise ReservationInvariantError("reservation ledger is closed")
 
+    def _available(self, required: int | None = None) -> int:
+        """Only the built-in reader can skip unnecessary page-cache accounting."""
+        if self._headroom is not None:
+            return _bytes(self._headroom())
+        return _sample_headroom(required, self._limits)
+
+    def _room(self, room: Callable[[], int], size: int) -> int:
+        """Room under the limit snapshot; re-check a shortfall against fresh limits."""
+        available = room()
+        if size > available and self._headroom is None:
+            limits = _host_memory._cgroup_limits()
+            if limits != self._limits:
+                self._limits = limits
+                available = room()
+        return available
+
     def _new_token(self, size: int, label: str, token_id: int) -> HostReservation:
         token = HostReservation(self, token_id, size, label)
         self._tokens[token_id] = token
@@ -178,7 +204,12 @@ class HostReservationLedger:
         size = _bytes(size)
         with self._locked():
             self._require_open()
-            available = max(0, min(self._budget, _bytes(self._headroom())) - self._reserved)
+            available = self._room(
+                lambda: max(
+                    0, min(self._budget, self._available(self._reserved + size)) - self._reserved
+                ),
+                size,
+            )
             if size > available:
                 raise HostMemoryResourceError(phase, size, available)
             token = self._new_token(size, phase, self._next_id)
@@ -194,9 +225,13 @@ class HostReservationLedger:
             if self.is_scorer(token):
                 self._require_scorer_owner(token)
             other = self._reserved - token.capacity_bytes
-            available = max(
-                0,
-                min(token.capacity_bytes, _bytes(self._headroom()) - other) - token._claimed,
+            required = other + token._claimed + size
+            available = self._room(
+                lambda: max(
+                    0,
+                    min(token.capacity_bytes, self._available(required) - other) - token._claimed,
+                ),
+                size,
             )
             if size > available:
                 raise HostMemoryResourceError(phase, size, available)
