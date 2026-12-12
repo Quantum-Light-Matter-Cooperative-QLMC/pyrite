@@ -566,6 +566,31 @@ def balanced_blocks(histories, block):
 DEFAULT_FLUSH_MIB = 2048
 
 
+def resolve_block(args, scene, spec):
+    """Use the measured larger block for the CLEO source-cone workload."""
+    if args.block:
+        return args.block
+    tuned = spec["sink_block_histories"].get(scene["id"])
+    if (
+        tuned
+        and not args.block_rows
+        and not args.tables_only
+        and args.flush_mib == DEFAULT_FLUSH_MIB
+        and args.cone_mode == "point"
+        and args.transport_precision == "mixed"
+        and args.rows_per_round == 1024
+        and args.scratch_mib == 4096
+        and args.pool_fraction >= 0.85
+    ):
+        import cupy as cp
+
+        # The one-pass workloads were measured on a free 16 GiB RTX 5080.
+        free, _ = cp.cuda.runtime.memGetInfo()
+        if free >= 15 * 1024**3:
+            return tuned
+    return scene_block(scene, args.block_rows or spec["block_rows"], spec["max_block_histories"])
+
+
 def resolve_device_rows(args):
     """``(device_segments, flush_mib)`` from the ``auto``/``on``/``off`` and MiB controls.
 
@@ -1042,8 +1067,8 @@ def main():
         "--block",
         type=int,
         default=0,
-        help="histories per block; 0: block_rows / the scene's rows_per_history, capped at "
-        "max_block_histories (scenes.json)",
+        help="histories per block; 0: calibrated block for the CLEO source cone or "
+        "block_rows / the scene's rows_per_history, capped at max_block_histories (scenes.json)",
     )
     parser.add_argument(
         "--block-rows", type=int, default=0, help="retained-row budget per block; 0: scenes.json"
@@ -1372,8 +1397,8 @@ def main():
                 check_forward_stages(forward)
             except ValueError as error:
                 parser.error(f"--forward-rule cannot score this request: {error}")
+    args.block = resolve_block(args, scene, spec)
     args.block_rows = args.block_rows or spec["block_rows"]
-    args.block = args.block or scene_block(scene, args.block_rows, spec["max_block_histories"])
     args.max_steps = args.max_steps or scene["max_steps"]
     if forward is not None:
         edges = forward["bin_edges_eV"]
