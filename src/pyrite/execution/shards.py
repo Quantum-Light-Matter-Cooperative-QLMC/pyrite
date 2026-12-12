@@ -43,8 +43,9 @@ class ShardPolicy:
     ``shard_electrons`` electrons per shard (the last is short when it does not
     divide the case). ``block_electrons`` bounds the rows a shard holds at once
     (default: the whole shard); it never changes results. ``transport_core``
-    must resolve to ``"per-electron"``: the lockstep core cannot shard and GPU
-    shards are not supported. ``keep_shards`` keeps shard files after their
+    must resolve to ``"per-electron"`` for distributed shards. Local lockstep
+    parallelism uses :class:`pyrite.execution.HostResources`. ``keep_shards`` keeps
+    shard files after their
     case artifact is published (default: delete them). ``scoring`` is the
     join's spectrum backend: ``"cpu"`` (default) or ``"gpu"``, which scores on
     a Dask worker advertising the ``GPU`` resource and gives the cases a

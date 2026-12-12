@@ -85,9 +85,26 @@ deadline trials against resident GPU transport and scoring.
   each requested case receives its own callback. The join publishes the case
   artifact, then deletes consumed shards unless `keep_shards=True`.
 
+## Local lockstep execution
+
+[HostResources](../../guides/host-resources.md) uses a separate in-process
+path for lockstep. One coordinator prepares a pass, including the common
+energy range, sampled beam, tables and per-electron stream keys. The CPU
+pool runs the compiled kernel on independent 256-electron blocks. Each
+worker gets private mutable entry state, a generator and fixed row buffers.
+The coordinator appends compact row prefixes in block order, then finishes
+bunch timing and hard-photon vectors once. A failed block cancels pending
+work and joins the pool before the error escapes.
+
+The raw history-shard helpers also accept lockstep ranges aligned to those
+blocks, including a short tail at the end of the population. Within a
+block, rows remain in step-major order. A larger shard groups several whole
+blocks. See [Random streams](../../computation/random-streams.md) for the
+seed convention. Dask's `ShardPolicy` still uses per-electron transport.
+
 ## Exactness
 
-Three properties make the join equal the single run:
+For per-electron transport, three properties make the join equal the single run.
 
 1. Every random input is addressed by `(seed, electron, draw)`
    (`stream_keys(..., start=)` and the per-electron counter streams), so a
@@ -305,9 +322,8 @@ a read or publication, the worker reuses the completed case artifact.
 
 ## Limits
 
-- Refused before staging (`refuse_unshardable`): the lockstep core (one
-  generator across electrons; CPU `"auto"` resolves to it, so pin
-  `transport_core="per-electron"`), GPU transport, adaptive electron counts,
+- The distributed `ShardPolicy` requires `transport_core="per-electron"`.
+  The executor refuses GPU transport, adaptive electron counts,
   secondary cascades, channeling, transition radiation, photon transport,
   GDF beams, and observation directions.
 - The equality is with the per-electron run, not the CPU default (lockstep),

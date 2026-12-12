@@ -442,24 +442,39 @@ def test_grooved_straggling_conserves_energy_sensibly():
     ``vacuum_*`` block. If the sampler had been handed the untruncated flight
     length rather than the facet-truncated material-side one, this closure
     would come out high by the vacuum fraction."""
-    Ne = 400
-    on = _run_grooved(Ne=Ne, seed=42, straggling=True)
-    off = _run_grooved(Ne=Ne, seed=42, straggling=False)
+    # Rows of the same history are correlated. Pool independent 400-history
+    # batches to bring the closure's sampling error to about 0.15%, keeping
+    # a full canonical lockstep block and a short tail in each batch.
+    histories_per_batch = 400
+    seeds = range(42, 74)
+    sampled_loss = 0.0
+    mean_loss = 0.0
+    vacuum_legs = 0
+    for seed in seeds:
+        on = _run_grooved(Ne=histories_per_batch, seed=seed, straggling=True)
 
-    assert np.all(np.isfinite(on["E_start_keV"]))
-    assert np.all(on["E_start_keV"] >= E_CUT_KEV)
-    assert np.all(on["L_ang"] >= 0.0)
-    assert not np.array_equal(on["L_ang"], off["L_ang"])
-    # The groove is doing something, or the material-side distinction is moot.
-    assert on["vacuum_E_keV"].size > 20
+        assert np.all(np.isfinite(on["E_start_keV"]))
+        assert np.all(on["E_start_keV"] >= E_CUT_KEV)
+        assert np.all(on["L_ang"] >= 0.0)
+        if seed == seeds.start:
+            off = _run_grooved(Ne=histories_per_batch, seed=seed, straggling=False)
+            assert not np.array_equal(on["L_ang"], off["L_ang"])
 
-    channels = (
-        on["n_backscattered"] + on["n_transmitted"] + on["n_side_exited"] + on["n_cutoff_stopped"]
-    )
-    assert channels + on["n_missed"] + on["n_step_limited"] == Ne
+        channels = (
+            on["n_backscattered"]
+            + on["n_transmitted"]
+            + on["n_side_exited"]
+            + on["n_cutoff_stopped"]
+        )
+        assert channels + on["n_missed"] + on["n_step_limited"] == histories_per_batch
 
-    mean_loss = np.abs(spliced_stopping_keV_per_ang(GRAPHITE, on["E_start_keV"])) * on["L_ang"]
-    assert on["straggle_dE_keV"].sum() == pytest.approx(mean_loss.sum(), rel=0.01)
+        vacuum_legs += on["vacuum_E_keV"].size
+        sampled_loss += on["straggle_dE_keV"].sum()
+        stopping = np.abs(spliced_stopping_keV_per_ang(GRAPHITE, on["E_start_keV"]))
+        mean_loss += (stopping * on["L_ang"]).sum()
+
+    assert vacuum_legs > 20 * len(seeds)
+    assert sampled_loss == pytest.approx(mean_loss, rel=0.01)
 
 
 def test_grooved_vacuum_legs_lose_no_energy():

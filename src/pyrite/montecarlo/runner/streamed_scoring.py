@@ -606,8 +606,9 @@ def run_case_streamed(
 
     Transports ``[0, max(Ne, Ne_brem))`` in electron blocks of
     ``block_electrons`` (a count, or a :class:`.stream_sizing.MemoryBlockSizer`)
-    on the per-electron/CUDA core, scores each block as soon
-    as it finishes and releases it. A ``line_grid_policy`` grid is first
+    and scores and releases each block as soon as it finishes. Fixed-count
+    lockstep uses whole canonical RNG blocks up to the requested limit, with
+    a possible short tail. A ``line_grid_policy`` grid is first
     resolved by a transport pass of its own
     (:func:`.streamed_line_grid.resolve_streamed_line_grid`, spilling under
     ``spill``, a :class:`.line_grid_spill.GridSpillPolicy` or ``None`` for its
@@ -638,11 +639,14 @@ def run_case_streamed(
     reason = streaming_refusal(case, live=True)
     if reason is not None:
         raise ValueError(f"cannot stream this case's spectra: {reason}")
+    from ..realization import effective_core_pin
     from .fiber_emission import history_pass_tables
     from .stream_checkpoint import checkpoint_run
 
     with (
-        checkpoint_run(case, block_electrons, transport_core, checkpoint_dir),
+        checkpoint_run(
+            case, block_electrons, effective_core_pin() or transport_core, checkpoint_dir
+        ),
         history_pass_tables(case),
     ):
         if case.get("adaptive_precision") is not None:
@@ -662,7 +666,7 @@ def score_fixed_streamed(case, block_electrons, *, transport_core, spill=None):
     A defaulted ``resonance-population`` axis that its audit refuses is
     extended as on the retained route (#1243): the streamed pair of passes
     reruns on the fallback axis, which is resolved from its own grid pass
-    because no transport is kept. Counter-addressed streams make each rerun
+    because no transport is kept. Stable RNG addresses give each rerun
     the same histories, so the result is the retained route's rescore up to
     summation order. Each extension costs up to two transports, recorded as
     ``_streamed_line_grid_pass["fallback_transports"]``.

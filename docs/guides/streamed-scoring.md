@@ -93,6 +93,12 @@ and line-grid cache are unchanged.
 
 ## Choose the block size
 
+CPU lockstep transports fixed groups of 256 histories. Pick a multiple of 256
+for `stream_block_electrons`. Other limits round down to whole groups, and
+the last group can be shorter. If the limit cannot fit even one group, raise
+it or choose `transport_core="per-electron"` for smaller blocks. Changing
+cores changes the sampled histories.
+
 The value counts electrons, not bytes. Peak memory scales with block size
 times the trajectory segments per electron, which grows with beam energy,
 target thickness and atomic number, so the same block size uses different
@@ -137,7 +143,7 @@ an out-of-memory error if the target is too small for the scene.
 
 ## What it supports
 
-Streaming runs on the per-electron or CUDA transport core, in-process, through
+Streaming runs on the lockstep, per-electron or CUDA transport core, in-process, through
 `pyrite.simulate` with a scalar `Detector`. It covers additive spectra: the
 incoherent CXR line spectrum, characteristic lines, and the EEDL or BremsLib
 continuum, including coupled BremsLib radiative transport and secondary,
@@ -147,15 +153,17 @@ electron counts, then those counts stream. Scans switch an adaptive case to
 this route on their own when its retained rows would not fit in memory
 (`PYRITE_STREAMED_ADAPTIVE=off` disables that).
 
-These raise `ValueError` before any transport:
+The following settings raise `ValueError` before any transport.
 
 - coherent emission, temporal profiles, photon transport and transition
-  radiation;
-- channeling, windowed automatic line grids, and GDF beams;
-- adaptive sampling with reflection selection or batch means;
-- the lockstep transport core;
+  radiation
+- channeling, windowed automatic line grids, and GDF beams
+- adaptive sampling with reflection selection or batch means
+- explicitly pinned lockstep with adaptive sampling or streamed cascades,
+  or a lockstep block limit below the first group size
+- `HostResources(cpu_workers>1)`
 - a `PlanarDetector`, `pyrite.transport.simulate_trajectories`, directional
-  source scans, and batch executors.
+  source scans, and batch executors
 
 The design and its eligibility table are in
 [Live streamed scoring](../repo-design/compute/streamed-scoring.md).

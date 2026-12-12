@@ -159,15 +159,19 @@ def test_continuation_admitted_request_is_unchanged(monkeypatch):
         np.testing.assert_array_equal(base[column], rows[column])
 
 
-def test_lockstep_lazy_reservation_is_not_charged_as_resident(monkeypatch):
-    """`Ne * max_steps` np.empty rows are lazy; zero headroom must not reject them."""
+def test_lockstep_fixed_rows_admit_the_whole_canonical_block(monkeypatch):
+    """Every reserved row may be written before the host regains control."""
     monkeypatch.setattr(host_memory, "host_headroom_bytes", lambda: 0)
     p = SimpleNamespace(
         keep_segments_on_device=False,
-        Ne=1000,
+        Ne=100,
         max_steps=1000,
         energy_model="midpoint",
         groove=None,
     )
     c = SimpleNamespace(transport_core="lockstep", shell_mode=False, radiative_mode=False)
-    assert _row_buffers(p, c, False)["seg_mid"].shape == (p.Ne * p.max_steps, 3)
+    with pytest.raises(host_memory.HostMemoryResourceError) as caught:
+        _row_buffers(p, c, False)
+    assert caught.value.phase == host_memory.LOCKSTEP_RESERVATION_PHASE
+    assert caught.value.required_bytes == 115 * p.Ne * p.max_steps
+    assert caught.value.available_bytes == 0
