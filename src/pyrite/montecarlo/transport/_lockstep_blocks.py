@@ -148,7 +148,7 @@ class _OrderedColumns:
         grown = 0 if head is None else len(head) * 3 // 2
         with reserve_or_raise(self._PHASE):
             fresh = np.empty((max(need, projected, grown), *tail), dtype)
-        if n:
+        if head is not None and n:
             fresh[:n] = head[:n]
         self.arrays[key] = fresh
         return fresh
