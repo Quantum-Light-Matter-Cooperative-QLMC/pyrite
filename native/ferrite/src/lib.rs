@@ -228,6 +228,7 @@ fn _pyrite_ferrite(module: &Bound<'_, PyModule>) -> PyResult<()> {
         ("sr", "mott", "elsepa"),
     )?;
     module.add("transport_electron_mixed_elastic", true)?;
+    module.add("transport_electron_cone_split", true)?;
     module.add_function(wrap_pyfunction!(transport::stopping_sbethe_packed, module)?)?;
     module.add_function(wrap_pyfunction!(
         transport::stopping_spliced_packed,

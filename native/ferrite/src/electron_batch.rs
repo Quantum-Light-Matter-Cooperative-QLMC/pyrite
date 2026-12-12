@@ -2,7 +2,9 @@
 
 use std::time::Instant;
 
-use ferrite_transport::electron::{self, Control, Entrance, Outcome, Row, Scratch, State};
+use ferrite_transport::electron::{
+    self, Cone, Control, Entrance, Outcome, Row, Scratch, SplitCopy, State,
+};
 use numpy::{
     IntoPyArray, PyArray, PyArrayMethods, PyReadonlyArray1, PyReadonlyArray2,
     PyUntypedArrayMethods,
@@ -29,7 +31,22 @@ type EntryInputs<'py> = (
     FloatRow<'py>,
     FloatRow<'py>,
 );
-type LaunchOutcome<'py> = (Bound<'py, PyTuple>, Bound<'py, PyTuple>);
+type LaunchOutcome<'py> = Bound<'py, PyTuple>;
+
+/// Detector-cone splitting from Python: the unit axis, `cos` and `sin` of the
+/// half-angle, the `[target_weight, E_min, u_ref]` policy, the copy slots per
+/// electron and the population's split keys.
+type ConeInput<'py> = (
+    [f64; 3],
+    f64,
+    f64,
+    [f64; 3],
+    usize,
+    PyReadonlyArray1<'py, u64>,
+);
+
+/// Kept copies as (lane, slot, copy), slot below the per-electron capacity.
+type Copies = Vec<(usize, usize, SplitCopy)>;
 
 fn capacity_vector<T>(size: usize) -> PyResult<Vec<T>> {
     let mut vector = Vec::new();
@@ -39,7 +56,12 @@ fn capacity_vector<T>(size: usize) -> PyResult<Vec<T>> {
     Ok(vector)
 }
 
-fn entrances(inputs: &EntryInputs<'_>, start: usize, count: usize) -> PyResult<Vec<Entrance>> {
+fn entrances(
+    inputs: &EntryInputs<'_>,
+    start: usize,
+    count: usize,
+    split_keys: Option<&[u64]>,
+) -> PyResult<Vec<Entrance>> {
     let (keys, alive, clock, pos, dirs, energy, cutoff) = inputs;
     let population = energy.len();
     let range = start
@@ -53,6 +75,7 @@ fn entrances(inputs: &EntryInputs<'_>, start: usize, count: usize) -> PyResult<V
         || cutoff.len() != population
         || pos.shape() != [population, 3]
         || dirs.shape() != [population, 3]
+        || split_keys.is_some_and(|keys| keys.len() != population)
     {
         return Err(PyValueError::new_err(
             "incompatible Ferrite electron state columns",
@@ -81,6 +104,7 @@ fn entrances(inputs: &EntryInputs<'_>, start: usize, count: usize) -> PyResult<V
             alive: alive[e],
             cutoff: cutoff[e],
             keys: keys.map(|key| key[e]),
+            split_key: split_keys.map_or(0, |keys| keys[e]),
         });
     }
     Ok(out)
@@ -88,16 +112,17 @@ fn entrances(inputs: &EntryInputs<'_>, start: usize, count: usize) -> PyResult<V
 
 fn batch(
     stack: &CopiedStack,
-    start: usize,
-    capacity: usize,
+    (start, capacity): (usize, usize),
     config: Control,
     entrances: Vec<Entrance>,
     rows: &mut Vec<(usize, i64, Row)>,
     outcomes: &mut Vec<Outcome>,
+    (copies, copy_capacity): (&mut Copies, usize),
 ) -> Result<(), electron::Error> {
     stack.with_stack(|stack| {
         let mut scratch = Scratch::new(stack);
         for (lane, entry) in entrances.into_iter().enumerate() {
+            let mut slot = 0;
             let outcome = electron::run(
                 entry,
                 &config,
@@ -106,6 +131,13 @@ fn batch(
                 capacity,
                 |index, row| {
                     rows.push((lane * capacity + index, (start + lane) as i64, row));
+                },
+                |copy| {
+                    // Copies past the slots are counted by the outcome, not kept.
+                    if slot < copy_capacity {
+                        copies.push((lane, slot, copy));
+                        slot += 1;
+                    }
                 },
             )?;
             outcomes.push(outcome);
@@ -259,7 +291,7 @@ pub(crate) fn electron_scratch_row_bytes() -> usize {
 }
 
 #[pyfunction]
-#[pyo3(signature = (range, limits, inputs, layers, interfaces, footprint, mu, radiation, bound, *, profile=None, allocate_output=None, analytic_elastic=None, mixed_elastic=None))]
+#[pyo3(signature = (range, limits, inputs, layers, interfaces, footprint, mu, radiation, bound, *, profile=None, allocate_output=None, analytic_elastic=None, mixed_elastic=None, cone_split=None))]
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn transport_electron_batch<'py>(
     py: Python<'py>,
@@ -276,13 +308,41 @@ pub(crate) fn transport_electron_batch<'py>(
     allocate_output: Option<&Bound<'py, PyAny>>,
     analytic_elastic: Option<Vec<Vec<AnalyticInput>>>,
     mixed_elastic: Option<MixedInput<'_>>,
+    cone_split: Option<ConeInput<'_>>,
 ) -> PyResult<LaunchOutcome<'py>> {
     let stamp = || profile.map(|_| Instant::now());
     let elapsed = |start: Option<Instant>| start.map_or(0, |time| time.elapsed().as_nanos());
     let (start, count, capacity) = range;
     let (max_steps, max_de_frac, secondaries, straggling) = limits;
     let entrance_start = stamp();
-    let entries = entrances(&inputs, start, count)?;
+    let (cone, copy_capacity, split_keys) = match &cone_split {
+        Some((axis, cos_c, sin_c, policy, slots, keys)) => {
+            if !axis
+                .iter()
+                .chain([cos_c, sin_c])
+                .chain(policy)
+                .all(|v| v.is_finite())
+                || policy[0] <= 0.0
+            {
+                return Err(PyValueError::new_err(
+                    "invalid Ferrite detector-cone policy",
+                ));
+            }
+            let cone = Cone {
+                axis: *axis,
+                cos_c: *cos_c,
+                sin_c: *sin_c,
+                policy: *policy,
+            };
+            (
+                Some(cone),
+                *slots,
+                Some(contiguous("cone split keys", keys)?),
+            )
+        }
+        None => (None, 0, None),
+    };
+    let entries = entrances(&inputs, start, count, split_keys)?;
     let entrance_ns = elapsed(entrance_start);
     let table_start = stamp();
     let stack = CopiedStack::from_python(
@@ -301,6 +361,7 @@ pub(crate) fn transport_electron_batch<'py>(
         max_de_frac,
         secondaries,
         straggling,
+        cone,
     };
     let slots = capacity
         .checked_mul(count)
@@ -311,17 +372,18 @@ pub(crate) fn transport_electron_batch<'py>(
         .ok_or_else(|| PyMemoryError::new_err("Ferrite electron batch row count overflows"))?;
     let mut rows = capacity_vector(prefix.min(slots))?;
     let mut outcomes = capacity_vector(count)?;
+    let mut copies = Vec::new();
     let reserve_ns = elapsed(reserve_start);
     let flight_start = stamp();
     py.detach(|| {
         batch(
             &stack,
-            start,
-            capacity,
+            (start, capacity),
             config,
             entries,
             &mut rows,
             &mut outcomes,
+            (&mut copies, copy_capacity),
         )
     })
     .map_err(|e| PyValueError::new_err(format!("invalid Ferrite electron flight: {e:?}")))?;
@@ -354,5 +416,33 @@ pub(crate) fn transport_electron_batch<'py>(
             outcome_capacity * size_of::<Outcome>(),
         ))?;
     }
-    Ok((rows, state))
+    let mut out = vec![rows.into_any(), state.into_any()];
+    if cone_split.is_some() {
+        out.push(copy_columns(py, &outcomes, &copies)?.into_any());
+    }
+    PyTuple::new(py, out)
+}
+
+/// Copies made per lane, then the kept copies' lane, slot, position,
+/// direction, energy, clock, weight and flight.
+fn copy_columns<'py>(
+    py: Python<'py>,
+    outcomes: &[Outcome],
+    copies: &Copies,
+) -> PyResult<Bound<'py, PyTuple>> {
+    let each = || copies.iter().map(|(_, _, copy)| copy);
+    PyTuple::new(
+        py,
+        [
+            vector(py, outcomes.iter().map(|r| r.copies as i64))?,
+            vector(py, copies.iter().map(|(lane, _, _)| *lane as i64))?,
+            vector(py, copies.iter().map(|(_, slot, _)| *slot as i64))?,
+            triples(py, each().map(|c| c.position))?,
+            triples(py, each().map(|c| c.direction))?,
+            vector(py, each().map(|c| c.energy))?,
+            vector(py, each().map(|c| c.clock))?,
+            vector(py, each().map(|c| c.weight))?,
+            vector(py, each().map(|c| c.flight as i64))?,
+        ],
+    )
 }
