@@ -7,19 +7,19 @@ threads and bound host memory for one run.
 
 ## Use several CPU cores
 
-Pass `resources=HostResources(cpu_workers=...)` and select the per-electron
-transport core:
+Use a fixed history count and pass `resources=HostResources(cpu_workers=...)`.
+On a CPU backend, `auto` normally selects lockstep. To request it explicitly,
+set `execution=KernelTuning(transport_core="lockstep")` on `Numerics`.
 
 <!-- verify: skip (illustrative; runs a full simulation) -->
 ```python
 from pyrite import simulate
-from pyrite.config import FixedSampling, KernelTuning, Numerics
+from pyrite.config import FixedSampling, Numerics
 from pyrite.execution import HostResources
 
 numerics = Numerics(
     sampling=FixedSampling(cxr_histories=2**17, brem_histories=512),
     seed=101,
-    execution=KernelTuning(transport_core="per-electron"),
 )
 result = simulate(
     beam,
@@ -31,37 +31,31 @@ result = simulate(
 print(result.provenance["host_execution"])
 ```
 
-The run's histories are split into contiguous electron ranges ("history
-shards"), about four per worker. The coordinator prepares read-only physics
-tables, then CPU threads transport the shards. If the case needs a transport
-route that cannot share those tables, PyRITE selects worker processes before
-transport starts. The coordinator joins the ranges in electron order and
-scores the spectra. A `progress=` callback receives one transport event per
-finished shard.
+**Lockstep** uses one random stream per fixed block of 256 electrons. The
+coordinator prepares the entire incident beam and shared physics tables once.
+Threads transport whole blocks, and the coordinator collects them in order,
+reports progress, completes the population-wide calculations and scores once.
+A run with at most 256 electrons uses one core for transport. For 2,048
+electrons, at most eight blocks can run at once. You can use ordinary CPython.
 
-The default ELSEPA, shell and coupled BremsLib models support threaded
-transport for finite spots, Twiss beams, energy spread and finite bunches.
-The line and bremsstrahlung populations can have different sizes and electron
-cutoffs. Compounds and stacks work when every layer has a catalog material.
-Grooved targets and mixed elastic transport use processes.
+Changing the worker count preserves the serial result for the same inputs
+and transport core. The new block streams change fixed-seed lockstep results
+above 256 electrons relative to earlier releases. Check
+[the stream convention](../computation/random-streams.md) before comparing
+a new spectrum with an older one.
 
-Check `result.provenance["host_execution"]["route"]` for `"thread"`,
-`"process"` or `"serial"`. When a case cannot use threads, the same record
-includes a `thread_refusal` reason. Errors during transport propagate without
-restarting the case on another route.
+**Per-electron** transport is still available with
+`KernelTuning(transport_core="per-electron")`. It can split at any electron
+boundary and uses about four history shards per worker. The coordinator
+prepares read-only tables for threads. Cases outside that preparation path,
+such as mixed elastic transport, use worker processes. This core and lockstep
+sample the same physics with different random streams.
 
-**Why the per-electron core is required.** The automatic CPU core (lockstep)
-draws random numbers across electrons together, so it cannot be split.
-Per-electron draws each electron's random numbers from its own counter, so any
-split joins to the same numbers. The sharded run therefore equals a
-single-process per-electron run bit for bit on the CPU backend. Per-electron
-and lockstep are different Monte Carlo realizations of the same physics: their
-spectra agree statistically, not bitwise. PyRITE never switches core for you.
-On a GPU host the joined spectra are scored on the CPU.
-
-Choose `cpu_workers` at most one less than your physical cores; this process
-needs a core to collect shards. More workers than cores, or fewer histories
-than a few hundred per worker, slows the run down.
+Check `result.provenance["host_execution"]` for the route, worker count and
+shard size. The route is `"thread"`, `"process"` or `"serial"`. A process
+fallback records its `thread_refusal` reason. Errors during transport propagate
+without restarting on another core. More workers help most when trajectories
+are expensive relative to scoring.
 
 ## Cap scoring threads
 
@@ -92,7 +86,17 @@ Sizes are integer bytes, strings such as `"16GiB"`, or Pint quantities.
 - A `memory_limit` at or below what this process already uses raises
   `ValueError` before any transport.
 
-### How shards fit `worker_memory`
+### Lockstep memory
+
+At the initial 20,000-step budget, a 256-electron block with all standard
+midpoint, shell and radiative columns reserves about 659 MiB for material
+rows. Grooves also require vacuum rows. Allow room for the emitted rows and
+for retries that double the step budget on long trajectories. Increase
+`worker_memory` if a block exceeds this limit. A smaller total memory budget
+can reduce concurrency. If one block cannot fit, the run raises a host
+memory error with required and available sizes. Block boundaries stay fixed.
+
+### How per-electron shards fit `worker_memory`
 
 Shard size follows `worker_memory`, not only the history count. The first
 shard is a small probe (64 electrons, or one default shard if smaller), run
@@ -142,7 +146,7 @@ systemd-run --user --scope -p MemoryMax=16G -p MemorySwapMax=0 pixi run marimo e
 `Detector` and a fixed history count. These raise `ValueError` before any
 transport:
 
-- a transport core other than `"per-electron"`;
+- a request resolving to CUDA transport (select a CPU core on GPU hosts);
 - adaptive sampling, secondary cascades, GDF beams, detector-cone splitting,
   channeling, transition radiation and photon transport (the
   [history-shard](../repo-design/compute/history-shards.md) limits);

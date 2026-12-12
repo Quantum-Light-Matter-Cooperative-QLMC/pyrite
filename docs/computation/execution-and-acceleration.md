@@ -118,7 +118,7 @@ The threshold avoids CUDA launch and staging overhead for small electron populat
 
 All three implement the same physics. They differ in how they traverse the electron ensemble, and therefore in what order they consume randomness.
 
-`lockstep` : An outer step loop over an inner electron loop, with a single NumPy `Generator` serving every electron. Draws are consumed in a fixed interleaved order. This is the default whenever `auto` does not select CUDA.
+`lockstep` : An outer step loop over an inner electron loop, with a NumPy `Generator` for each fixed block of 256 electrons. [HostResources](../guides/host-resources.md) can run those blocks on separate CPU threads and join them in deterministic order. This is the default whenever `auto` does not select CUDA.
 
 `per-electron` : One electron transported to completion before the next. This is the CPU reference for the CUDA kernel: both use the same algorithm and address random draws identically, allowing comparisons of host/device arithmetic. It is intended for validation, not CPU acceleration.
 

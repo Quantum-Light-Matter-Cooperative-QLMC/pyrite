@@ -35,8 +35,10 @@ class HostMemoryResourceError(BackendResourceError):
         self.available_bytes = int(available_bytes)
         super().__init__(
             f"host memory admission: phase={phase}; required={required_bytes} bytes "
-            f"({required_bytes / 2**30:.2f} GiB), available={available_bytes} bytes "
-            f"({available_bytes / 2**30:.2f} GiB). Reduce histories or retained "
+            f"({required_bytes / 2**20:.2f} MiB, {required_bytes / 2**30:.2f} GiB), "
+            f"available={available_bytes} bytes "
+            f"({available_bytes / 2**20:.2f} MiB, {available_bytes / 2**30:.2f} GiB). "
+            "Reduce histories or retained "
             "trajectory output, use bounded consumption when supported (#611), "
             "or request a larger enforced memory limit. No histories were truncated."
         )

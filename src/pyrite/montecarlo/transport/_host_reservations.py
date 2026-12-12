@@ -1,6 +1,6 @@
-"""Byte reservations for a future shared-interpreter transport pipeline.
+"""Byte reservations for shared-interpreter transport workers.
 
-Not wired into the current scheduler. The coordinator owns one ledger per
+The coordinator owns one ledger per
 exclusive run; workers borrow allocation claims against pre-admitted tokens.
 Claims describe storage lifetimes, not measured RSS. The caller must keep a
 claim until all aliases and asynchronous readers have finished with storage.
@@ -14,9 +14,26 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from operator import index
 from threading import Lock, get_ident
+from traceback import clear_frames
 
 from . import host_memory as _host_memory
 from .host_memory import HostMemoryResourceError, _sample_headroom
+
+
+def _clear_error_frames(error: BaseException | None) -> None:
+    """Preserve diagnostic chains and line numbers, not array-bearing frame locals."""
+    seen: set[int] = set()
+    pending = [error] if error is not None else []
+    while pending:
+        current = pending.pop()
+        if id(current) in seen:
+            continue
+        seen.add(id(current))
+        if current.__traceback__ is not None:
+            clear_frames(current.__traceback__)
+        pending.extend(e for e in (current.__cause__, current.__context__) if e is not None)
+        if isinstance(current, BaseExceptionGroup):
+            pending.extend(current.exceptions)
 
 
 class ReservationInvariantError(RuntimeError):

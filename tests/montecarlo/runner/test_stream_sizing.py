@@ -6,6 +6,7 @@ import numpy as np
 import pytest
 
 from pyrite.config import TransportKernelTuning
+from pyrite.montecarlo._lockstep import LOCKSTEP_BLOCK_SIZE
 from pyrite.montecarlo.runner import stream_sizing, transport_options
 from pyrite.montecarlo.runner.stream_sizing import (
     PROBE_ELECTRONS,
@@ -38,6 +39,26 @@ def test_a_denser_stretch_shrinks_later_blocks():
     sizer = MemoryBlockSizer(1024, TransportKernelTuning())
     spans = _walk(sizer, 1 << 20, lambda start: 1 << 10 if start == 0 else 1 << 14)
     assert spans[2][1] - spans[2][0] == (256 << 20) // (1 << 14)
+
+
+def test_lockstep_stream_rounds_down_except_at_population_end():
+    width = LOCKSTEP_BLOCK_SIZE
+    sizer = MemoryBlockSizer(1, TransportKernelTuning())
+    spans = sizer.blocks(4 * width + 1, lockstep=True)
+    assert next(spans) == (0, width)
+    # The measured density fits two and a fraction of a canonical block.
+    sizer.observe(0, width, _rows(width, (1 << 18) // (2 * width + 30)))
+    assert list(spans) == [(width, 3 * width), (3 * width, 4 * width + 1)]
+
+
+def test_lockstep_stream_refuses_a_target_smaller_than_one_block():
+    width = LOCKSTEP_BLOCK_SIZE
+    sizer = MemoryBlockSizer(1, TransportKernelTuning())
+    spans = sizer.blocks(3 * width, lockstep=True)
+    assert next(spans) == (0, width)
+    sizer.observe(0, width, _rows(width, 1 << 12))
+    with pytest.raises(ValueError, match="lockstep"):
+        next(spans)
 
 
 def test_block_is_at_least_one_electron_and_rowless_runs_finish():

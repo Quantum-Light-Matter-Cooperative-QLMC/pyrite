@@ -1,9 +1,4 @@
-"""Automatic CPU core falls back to per-electron beyond lockstep's fixed rows.
-
-On a CPU backend ``transport_core="auto"`` resolves to lockstep, whose
-``Ne * max_steps`` row reservation can be refused, and which has no electron
-blocks. Only the unpinned automatic choice falls back; explicit pins refuse.
-"""
+"""Fixed lockstep histories do not depend on allocation success or outer batching."""
 
 import numpy as np
 import pytest
@@ -11,6 +6,8 @@ import pytest
 from pyrite._backend import BACKEND
 from pyrite.campaign.sweep import BeamSpec, Sweep, build_cases
 from pyrite.montecarlo import runner
+from pyrite.montecarlo._lockstep import LOCKSTEP_BLOCK_SIZE
+from pyrite.montecarlo.runner.block_transport import block_transport_core
 from pyrite.montecarlo.transport import host_pass
 from pyrite.montecarlo.transport.host_memory import (
     LOCKSTEP_RESERVATION_PHASE,
@@ -45,16 +42,13 @@ def refuse_lockstep_rows(monkeypatch):
 
 
 @pytest.mark.parametrize("env_core", ["", "auto"])
-def test_auto_reruns_a_refused_lockstep_reservation_per_electron(
+def test_auto_refuses_when_one_lockstep_block_cannot_fit(
     refuse_lockstep_rows, monkeypatch, env_core
 ):
     monkeypatch.setenv("PYRITE_MC_TRANSPORT_CORE", env_core)
-    case = _case()
-    got = runner._transport_case(case)
-    ref = runner._transport_case(case, transport_core="per-electron")
-    np.testing.assert_array_equal(got["segs"]["L_ang"], ref["segs"]["L_ang"])
-    np.testing.assert_array_equal(got["segs"]["electron_id"], ref["segs"]["electron_id"])
-    assert got["_recovery_events"][-1]["mitigation"] == "per-electron core"
+    with pytest.raises(HostMemoryResourceError) as exc:
+        runner._transport_case(_case())
+    assert exc.value.phase == LOCKSTEP_RESERVATION_PHASE
 
 
 def test_pinned_lockstep_still_refuses(refuse_lockstep_rows, monkeypatch):
@@ -66,12 +60,26 @@ def test_pinned_lockstep_still_refuses(refuse_lockstep_rows, monkeypatch):
         runner._transport_case(case)
 
 
-@pytest.mark.parametrize("env_core", ["", "auto"])
-def test_auto_electron_blocks_use_the_per_electron_core(monkeypatch, env_core):
+@pytest.mark.parametrize("env_core", ["", "auto", "lockstep"])
+def test_auto_electron_blocks_use_the_lockstep_core(monkeypatch, env_core):
     monkeypatch.setenv("PYRITE_MC_TRANSPORT_CORE", env_core)
     case = _case()
-    got = runner._transport_case(case, block_electrons=4)
-    ref = runner._transport_case(case, transport_core="per-electron", block_electrons=4)
+    got = runner._transport_case(case, block_electrons=LOCKSTEP_BLOCK_SIZE)
+    ref = runner._transport_case(case, transport_core="lockstep")
     np.testing.assert_array_equal(got["segs"]["L_ang"], ref["segs"]["L_ang"])
-    with pytest.raises(ValueError, match="'lockstep' resolved to 'lockstep'"):
-        runner._transport_case(case, transport_core="lockstep", block_electrons=4)
+    assert "_recovery_events" not in got
+    with pytest.raises(ValueError, match="lockstep"):
+        runner._transport_case(case, block_electrons=4)
+
+
+@pytest.mark.parametrize(
+    ("case", "monitor"), [({}, object()), ({"secondary_threshold_eV": 1000.0}, None)]
+)
+def test_only_unpinned_monitored_or_cascade_blocks_switch_cores(monkeypatch, case, monitor):
+    monkeypatch.delenv("PYRITE_MC_TRANSPORT_CORE", raising=False)
+    assert block_transport_core(case, "auto", "lockstep", 10, monitor) == "per-electron"
+    with pytest.raises(ValueError, match="per-electron or CUDA"):
+        block_transport_core(case, "lockstep", "lockstep", 10, monitor)
+    monkeypatch.setenv("PYRITE_MC_TRANSPORT_CORE", "lockstep")
+    with pytest.raises(ValueError, match="per-electron or CUDA"):
+        block_transport_core(case, "auto", "lockstep", 10, monitor)

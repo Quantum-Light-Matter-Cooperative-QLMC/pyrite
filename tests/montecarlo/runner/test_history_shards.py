@@ -13,6 +13,7 @@ import pytest
 
 from pyrite.campaign.sweep import BeamSpec, Sweep, build_cases
 from pyrite.montecarlo import runner
+from pyrite.montecarlo._lockstep import LOCKSTEP_BLOCK_SIZE as B
 from pyrite.montecarlo.realization import TransportRealization, bind_realization
 from pyrite.montecarlo.runner.block_transport import ShardJoin
 from pyrite.montecarlo.runner.history_shards import (
@@ -179,16 +180,47 @@ def test_join_refuses_an_incomplete_shard_set(case_and_reference):
         run_case_from_shards(case, [shard])
 
 
-def test_unsupported_cores_and_cases_fail_early(monkeypatch):
-    case = _case()
-    with pytest.raises(ValueError, match="lockstep"):
-        refuse_unshardable(case, "lockstep")
-    with pytest.raises(ValueError, match="'auto' resolved to 'lockstep'"):
-        refuse_unshardable(case, "auto")
+def test_lockstep_partition_and_rejected_boundaries(monkeypatch):
+    from dataclasses import replace
+
+    case = replace(_case(), Ne=3 * B + 7)
     monkeypatch.setenv("PYRITE_MC_TRANSPORT_CORE", "lockstep")
+    assert refuse_unshardable(case, "auto") == "lockstep"
+    assert shard_ranges(case, 2 * B + 1, transport_core="auto") == [(0, 2 * B), (2 * B, 3 * B + 7)]
     with pytest.raises(ValueError, match="lockstep"):
-        transport_history_shard(case, 0, 2)
-    monkeypatch.delenv("PYRITE_MC_TRANSPORT_CORE")
+        shard_ranges(case, B - 1, transport_core="lockstep")
+    for start, stop in ((1, B), (B, 2 * B - 1)):
+        with pytest.raises(ValueError, match="align"):
+            transport_history_shard(case, start, stop, transport_core="lockstep")
+
+
+@pytest.mark.slow
+def test_lockstep_history_shards_preserve_all_columns(monkeypatch):
+    """Nontrivial beam, bunch, hard events and a partial block at the end."""
+    from dataclasses import replace
+
+    monkeypatch.setenv("PYRITE_MC_TRANSPORT_INITIAL_MAX_STEPS", "512")
+    case = replace(_case(), Ne=2 * B + 11, Ne_brem=B + 7, thickness_ang=350.0)
+    ref = runner._transport_case(case, transport_core="lockstep")
+    for width in (B, 2 * B):
+        ranges = shard_ranges(case, width, transport_core="lockstep")
+        pieces = {
+            span: transport_history_shard(case, *span, transport_core="lockstep")
+            for span in reversed(ranges)
+        }
+        joined = runner._transport_case(
+            case,
+            transport_core="lockstep",
+            block_electrons=ShardJoin(tuple(pieces[span] for span in ranges)),
+        )
+        _assert_identical(joined["segs"], ref["segs"])
+
+
+def test_unsupported_cores_and_cases_fail_early(monkeypatch):
+    monkeypatch.delenv("PYRITE_MC_TRANSPORT_CORE", raising=False)
+    case = _case()
+    with pytest.raises(ValueError, match="cuda"):
+        refuse_unshardable(case, "cuda")
     with pytest.raises(ValueError, match="adaptive"):
         refuse_unshardable({**case, "adaptive_precision": {}})
     with pytest.raises(ValueError, match="cascades"):

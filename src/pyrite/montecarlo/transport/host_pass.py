@@ -15,6 +15,7 @@ from typing import Any
 import numpy as np
 
 from ..._numerics import DEFAULT_RADIATIVE_CUTOFF_EV
+from .._lockstep import LOCKSTEP_BLOCK_SIZE
 from ..geometry import validate_transverse_dimensions
 from ._host_array_claims import (
     copy_host_array,
@@ -23,6 +24,7 @@ from ._host_array_claims import (
     midpoint_host_energy,
     zero_host_vector,
 )
+from ._lockstep_blocks import lockstep_rng, run_lockstep_blocks
 from .arguments import TransportInputs, resolve_cutoffs_by_electron, resolve_layers_and_elastic
 from .batching import (
     _flight_diagnostic_summary,
@@ -56,16 +58,16 @@ from .core_specializations import (
     mixed_elastic_core,
 )
 from .events import TransportStepLimitError
-from .fixed_buffers import replay_fixed_buffers, row_schema
+from .fixed_buffers import (
+    allocate_fixed_rows,
+    allocate_vacuum_rows,
+    replay_fixed_buffers,
+    row_schema,
+)
 from .grooved_batches import CudaGroovedVacuumCore, GroovedVacuumCore
 from .hard_inelastic import hard_keys_from_stream_keys, validate_inelastic_args
 from .hard_radiative import validate_radiative_args
-from .host_memory import (
-    LOCKSTEP_RESERVATION_PHASE,
-    GrowingHostRows,
-    admit_host_allocation,
-    reserve_or_raise,
-)
+from .host_memory import GrowingHostRows, admit_host_allocation
 from .kinematics import _sample_bunch_offsets, stream_keys
 from .layer_tables import build_layer_tables
 from .lut import build_transport_energy_lut
@@ -234,7 +236,7 @@ def run_transport_pass(p: TransportInputs):
     electron_start = int(p._electron_start)
     launch = None if p._secondary is None else p._secondary.launch
     c = _validated_controls(p, launch, electron_start)
-    if c.transport_core == "lockstep":
+    if c.transport_core == "lockstep" and p.Ne <= LOCKSTEP_BLOCK_SIZE:
         return replay_fixed_buffers(p, launch, electron_start, c, _run_validated_pass)
     return _run_validated_pass(p, launch, electron_start, c)
 
@@ -251,7 +253,9 @@ def _run_validated_pass(p, launch, electron_start, c):
     _nsys_pop()
 
     _nsys_push("pyrite.transport.sample")
-    rng = np.random.default_rng(p.seed)
+    lockstep = c.transport_core == "lockstep"
+    blocked = lockstep and p.Ne > LOCKSTEP_BLOCK_SIZE
+    rng = lockstep_rng(p.seed, electron_start) if lockstep else np.random.default_rng(p.seed)
     entry, table_lo, table_hi, shell_tables, stopping, radiative_args = _sample_entry(
         p, c, stack, launch, electron_start
     )
@@ -263,7 +267,7 @@ def _run_validated_pass(p, launch, electron_start, c):
     _nsys_push("pyrite.transport.alloc")
     # Secondary launch directions (#94): rows only while a cascade runs.
     sec_on = c.shell_mode and p._secondary is not None
-    buffers = _row_buffers(p, c, sec_on)
+    buffers = {} if blocked else _row_buffers(p, c, sec_on)
     inelastic_args = None
     if shell_tables is not None:
         inelastic_args = shell_tables.core_args(hard_keys_from_stream_keys(transport_keys))
@@ -301,7 +305,10 @@ def _run_validated_pass(p, launch, electron_start, c):
     )
 
     _nsys_push("pyrite.transport.core")
-    outcome = _dispatch_core(prepared)
+    if blocked:
+        prepared, outcome = run_lockstep_blocks(prepared, _row_buffers, _dispatch_core)
+    else:
+        outcome = _dispatch_core(prepared)
     _nsys_pop()
 
     if outcome.n_step_limited:
@@ -418,8 +425,8 @@ def _checked_core(p, launch, electron_start, radiative_mode):
             "on per-electron or cuda"
         )
     _refuse_ineligible_mixed(p, transport_core)
-    if electron_start and transport_core == "lockstep":
-        raise ValueError("electron blocks need counter-addressed streams, not the lockstep core")
+    if transport_core == "lockstep" and electron_start % LOCKSTEP_BLOCK_SIZE:
+        raise ValueError(f"lockstep start must be aligned to {LOCKSTEP_BLOCK_SIZE} electrons")
     if effective_schedule(p.per_electron_config) == "continuation" and transport_core != "cuda":
         raise ValueError(
             "transport continuation requires transport_core='cuda'; "
@@ -703,14 +710,9 @@ def _row_buffers(p, c, sec_on):
             name: grow.column(name) if n else np.empty((0, *tail), dtype=dtype)
             for name, (n, tail, dtype) in schema.items()
         }
-    # Lockstep/grooved kernels require fixed-size NumPy arrays in their JIT
-    # signatures. ``np.empty`` is a lazy reservation (only written rows become
-    # resident), so charging the whole maximum would reject runs that fit; only
-    # a failed reservation (strict overcommit) becomes the typed error.
-    with reserve_or_raise(LOCKSTEP_RESERVATION_PHASE):
-        return {
-            name: np.empty((n, *tail), dtype=dtype) for name, (n, tail, dtype) in schema.items()
-        }
+    if c.transport_core == "lockstep":
+        return allocate_fixed_rows(schema, grooved=p.groove is not None)
+    return {name: np.empty((n, *tail), dtype=dtype) for name, (n, tail, dtype) in schema.items()}
 
 
 def _dispatch_core(t):
@@ -981,8 +983,8 @@ def _ragged_n_el(s):
 
 
 def _lockstep_outcome(t, counts, vacuum=_NO_VACUUM):
-    # Lockstep and grooved cores have no batches: report the finished call once.
-    if t.inputs.transport_progress is not None:
+    # Multi-block progress is reported in order by the coordinator.
+    if t.inputs.transport_progress is not None and not counts[-1]:
         t.inputs.transport_progress(t.inputs.Ne, t.inputs.Ne)
     return _CoreOutcome(*counts, dev_segs=None, stragg_dE=t.stragg_dE, seg_xp=np, vacuum=vacuum)
 
@@ -1043,12 +1045,7 @@ def _run_lockstep_exact(t):
 def _run_grooved(t):
     p, groove = t.inputs, t.inputs.groove
     max_vac = p.Ne * p.max_steps
-    with reserve_or_raise("grooved vacuum trajectory output"):
-        vac_start_buf = np.empty((max_vac, 3), dtype=float)
-        vac_end_buf = np.empty((max_vac, 3), dtype=float)
-        vac_E_buf = np.empty(max_vac, dtype=float)
-        vac_t0_buf = np.empty(max_vac, dtype=float)
-        vac_id_buf = np.empty(max_vac, dtype=np.int64)
+    vac_start_buf, vac_end_buf, vac_E_buf, vac_t0_buf, vac_id_buf = allocate_vacuum_rows(max_vac)
 
     tp = float(groove.tilt_polar_rad)
     control, state, segments, straggling = _lockstep_args(t)

@@ -266,15 +266,18 @@ def _simulate_trajectories(
     the CUDA core when this process has a CUDA device and
     Ne > CUDA_TRANSPORT_MIN_ELECTRONS; the lockstep core otherwise (see
     `resolve_transport_core`; pin with `PYRITE_MC_TRANSPORT_CORE`). "lockstep"
-    -- the historical core, one shared Generator in step-major order,
-    BIT-FOR-BIT unchanged. "per-electron" -- each electron on its own
+    uses a step-major generator per canonical block of 256 electrons.
+    Block zero keeps the historical generator. Later blocks use independent
+    seed-derived streams in global block order, even with multiple workers.
+    "per-electron" -- each electron on its own
     counter-addressed stream. "cuda" -- one CUDA thread per electron. The
     cores are NOT bit-for-bit with each other: they consume
     differently-ordered (and, for CUDA, differently-rounded) random streams,
     so each realizes a different sample of the SAME distribution --
     identical models, draw semantics, and aggregate agreement across seeds.
     Grooved transport runs on all three cores. Coupled BremsLib with grooves
-    uses the CPU cores. Grooved electron blocks use the per-electron or CUDA core. See
+    uses the CPU cores. Lockstep blocks, including grooved ones, must start
+    at a canonical boundary. See
     docs/physics/beam-transport/electron-transport.md.
     Validation: gpu-transport-core
 
@@ -283,8 +286,8 @@ def _simulate_trajectories(
     budget only bound memory and replay behavior; neither changes results.
 
     transport_progress: optional ``callable(electrons_done, Ne)`` per completed
-    per-electron/CUDA batch, excluding capacity replays; lockstep and grooved
-    cores report once, on completion.
+    per-electron/CUDA batch, excluding capacity replays. Lockstep reports
+    completed blocks in electron order on the calling thread.
     Each cascade generation reports its own ``Ne``. Host counters only: no extra
     device sync or draws; results stay BIT-FOR-BIT identical. None reports nothing.
 

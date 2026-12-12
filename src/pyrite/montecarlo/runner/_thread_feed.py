@@ -20,7 +20,6 @@ from contextvars import copy_context
 from dataclasses import dataclass, field
 from threading import Lock, get_ident
 from time import perf_counter
-from traceback import clear_frames
 from typing import Any
 
 from ..._device_access import DeviceOwnershipError, require_device_access, scoring_lane_scope
@@ -28,6 +27,7 @@ from ..transport._host_reservations import (
     HostReservation,
     HostReservationLedger,
     ReservationInvariantError,
+    _clear_error_frames,
 )
 from ..transport._scorer_host_claims import ScorerHostClaims
 from ..transport.host_memory import HostMemoryResourceError
@@ -47,22 +47,6 @@ def _fatal(error: BaseException) -> bool:
             MemoryError,
         ),
     )
-
-
-def _clear_error_frames(error: BaseException | None) -> None:
-    """Preserve diagnostic chains and line numbers, not array-bearing frame locals."""
-    seen: set[int] = set()
-    pending = [error] if error is not None else []
-    while pending:
-        current = pending.pop()
-        if id(current) in seen:
-            continue
-        seen.add(id(current))
-        if current.__traceback__ is not None:
-            clear_frames(current.__traceback__)
-        pending.extend(e for e in (current.__cause__, current.__context__) if e is not None)
-        if isinstance(current, BaseExceptionGroup):
-            pending.extend(current.exceptions)
 
 
 class _StartGate:

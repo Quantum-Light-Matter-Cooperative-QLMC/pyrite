@@ -1,13 +1,13 @@
 """One case's histories transported on local CPU worker processes or threads (#1956).
 
-The in-process counterpart of :class:`pyrite.execution.dask_shards.ShardedDaskExecutor`
-for :class:`pyrite.execution.HostResources`: the case is cut into contiguous
-history shards (:mod:`.history_shards`), each shard is transported in a
-CPU-backend worker, and this process joins them in electron order and
-scores the spectra. The join equals the single-process per-electron run bit
-for bit, so the realization is the per-electron core's and case identity is
-unchanged. Shards finish out of order; transport progress counts finished
-electrons.
+Lockstep threads share the prepared pass and dispatch whole canonical
+blocks. The calling thread assembles their results in block order, then
+scores once. Worker count and host headroom never enter stream selection.
+
+Per-electron transport splits the case into contiguous history shards
+(:mod:`.history_shards`). The coordinator joins them in electron order
+before scoring, preserving the serial result bit for bit. Shards finish out
+of order and transport progress counts finished electrons.
 
 Shard size follows the worker budget (#1973). A first probe shard runs alone;
 its worker reports its resident set and the shard's retained row bytes, and
@@ -39,6 +39,7 @@ from dataclasses import replace
 from typing import Any
 
 from .._host_limits import process_limit
+from .._lockstep import LOCKSTEP_BLOCK_SIZE
 from .._worker_bootstrap import CpuBackendSpawnContext
 from ..transport.host_memory import HostMemoryResourceError
 from .history_shards import refuse_unshardable, run_case_from_shards
@@ -304,8 +305,16 @@ class _ProcessRoute:
             self.pool.shutdown(wait=True)
 
     def submit(self, sizer: ShardSizer):
-        start, stop = sizer.cut()
         case, core, tuning = self.args
+        if core == "lockstep":
+            # Explicit process benchmark only. Probe with a complete block
+            # and refuse a cut through a stream if the measured fit shrinks.
+            if not sizer.ranges:
+                sizer.default = sizer.fitted = sizer.size = LOCKSTEP_BLOCK_SIZE
+            start, stop = sizer.next_range()
+            if stop < sizer.total and stop - start < LOCKSTEP_BLOCK_SIZE:
+                raise ValueError("worker_memory cannot hold a full lockstep block")
+        start, stop = sizer.cut()
         return self.pool.submit(_transport_shard, case, start, stop, core, tuning)
 
     def finished(self, future) -> tuple[dict[str, Any], int]:
@@ -510,6 +519,22 @@ def _admitted_route(case, core, workers, worker_bytes, memory_limit):
     return threads, {}
 
 
+def _parallel_lockstep(case, workers, worker_bytes, memory_limit):
+    """Prepare the beam and tables once. Only the numerical core enters the pool."""
+    from .. import run_case
+    from ..transport._lockstep_pool import lockstep_workers
+    from .history_shards import _unmarked_cpu_scope
+
+    total = max(int(case["Ne"]), int(case["Ne_brem"]))
+    with (
+        process_limit(memory_limit),
+        _unmarked_cpu_scope(),
+        lockstep_workers(workers, worker_bytes) as request,
+    ):
+        output = run_case(case, transport_core="lockstep")
+    return output, request.record(total)
+
+
 def run_case_parallel(
     case,
     *,
@@ -521,11 +546,10 @@ def run_case_parallel(
 ) -> tuple[dict[str, Any], dict[str, Any]]:
     """``run_case``'s output from local shard workers, and its record.
 
-    ``route="auto"`` selects threads when the coordinator can pin the tables,
-    otherwise processes. Explicit routes force the requested benchmark arm.
-
-    Refuses an unshardable case (or a core other than per-electron) before any
-    process starts. Returns ``(output, record)``; ``record`` names the worker
+    ``route="auto"`` selects threads for lockstep. Per-electron uses threads
+    with pinned tables and processes otherwise. Explicit routes force the
+    requested benchmark arm. Refuses an unshardable case before any worker
+    starts. Returns ``(output, record)``; ``record`` names the worker
     and shard layout for provenance: worker and shard counts, the probe size
     and the smallest fitted ``shard_electrons``. Raises ``ValueError`` naming
     ``worker_memory`` when the probe shard does not fit one worker (before any
@@ -536,6 +560,8 @@ def run_case_parallel(
     if route not in routes and route != "auto":
         raise ValueError(f"route must be 'auto', 'process' or 'thread', not {route!r}")
     core = refuse_unshardable(case, transport_core)
+    if core == "lockstep" and route != "process":
+        return _parallel_lockstep(case, workers, worker_bytes, memory_limit)
     details = {}
     if route == "auto":
         shard_route, details = _admitted_route(case, core, workers, worker_bytes, memory_limit)

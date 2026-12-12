@@ -1,23 +1,25 @@
 """Electron-block transport driver for adaptive electron counts (#361).
 
 Transports electrons ``[0, N)`` as consecutive blocks ``[kB, (k+1)B)`` on the
-counter-addressed per-electron/CUDA cores and joins the block results into the
-result one call over ``[0, N)`` returns, bit for bit.
+per-electron/CUDA cores or in whole canonical lockstep blocks. Joins the block
+results into the result one call over ``[0, N)`` returns, bit for bit.
 
 The equivalence rests on three properties:
 
-* every random input is addressed by ``(seed, electron, draw)`` -- transport,
+* the per-electron cores address random inputs by ``(seed, electron, draw)`` -- transport,
   hard-collision, radiative and straggling keys through ``stream_keys(...,
   start=)``, and spot, Twiss and energy-spread draws through the per-electron
   counter streams inside their child namespaces -- so a block draws exactly its
   slice of the larger run;
-* the per-electron cores emit rows electron-major and step-minor, so
-  concatenating blocks in order reproduces the single call's row order;
+* lockstep uses one shared generator per canonical block. Preserving its
+  boundaries and step-major order inside it also preserves the single call's
+  row order, just as concatenating electron-major per-electron blocks does;
 * the two population-wide host steps are redone once over the joined result:
   the bunch centroid subtraction (a property of the realized population) and
   the hard-photon direction completion (one sequential generator over rows).
 
-The lockstep core shares one generator across electrons and is not supported.
+Only fixed-count runs may use lockstep. An arbitrary monitored stop needs
+the counter-addressed streams.
 This is internal API: the stopping rule, estimators, and the public ``"auto"``
 electron count build on it, and so do history shards (#1387): an
 :class:`ElectronShard` transports one range ``[start, stop)`` in another
@@ -35,6 +37,7 @@ from typing import Any
 import numpy as np
 
 from ..._backend import BACKEND
+from .._lockstep import LOCKSTEP_BLOCK_SIZE
 from ..transport.beam_entry import bunch_front_delay_ang, face_arrival_delay_ang
 from ..transport.beam_prefetch import BeamEntryPrefetch
 from ..transport.kinematics import _sample_bunch_offsets
@@ -115,6 +118,46 @@ def guard_transport_phase(function):
 
 def _is_array(value) -> bool:
     return hasattr(value, "shape") and hasattr(value, "dtype") and len(value.shape) >= 1
+
+
+def block_transport_core(case, requested, core, blocks, monitor):
+    """Preserve fixed lockstep histories, including on memory refusal.
+
+    Only monitored prefixes and streamed cascades still require individual
+    electron streams. Respect explicit or inherited lockstep pins there.
+    """
+    from ..realization import effective_core_pin
+
+    if blocks is None or core != "lockstep":
+        return core
+    if monitor is None and case.get("secondary_threshold_eV") is None:
+        return core
+    if requested != "auto" or effective_core_pin():
+        raise ValueError("monitored or cascade blocks need per-electron or CUDA transport")
+    return "per-electron"
+
+
+def _lockstep_shard(shard, total):
+    """Admit only complete canonical blocks and the population's final tail."""
+    from .stream_sizing import lockstep_limit
+
+    def check(start, stop):
+        if start % LOCKSTEP_BLOCK_SIZE or (stop != total and stop % LOCKSTEP_BLOCK_SIZE):
+            raise ValueError(
+                f"lockstep shard [{start}, {stop}) must align to {LOCKSTEP_BLOCK_SIZE} "
+                f"electrons except at the population end ({total})"
+            )
+
+    if isinstance(shard, ElectronShard):
+        check(shard.start, shard.stop)
+        size = lockstep_limit(shard.block_electrons, shard.stop - shard.start)
+        return ElectronShard(shard.start, shard.stop, size)
+    start = 0
+    for rows in shard.shards:
+        stop = start + int(rows["Ne"])
+        check(start, stop)
+        start = stop
+    return shard
 
 
 def _xp_of(value):
@@ -277,7 +320,15 @@ def _shard_transport(shard, simulate_block, case, beam_kw, n_electrons, monitor,
 
 
 def _stream_electron_blocks(
-    simulate_block, n_electrons, block_electrons, consume, replay_block, on_block, should_stop
+    simulate_block,
+    n_electrons,
+    block_electrons,
+    consume,
+    replay_block,
+    on_block,
+    should_stop,
+    *,
+    lockstep=False,
 ):
     """Commit each scored block once; replay only its failed resident attempt."""
     from ..spectrum.cxr._coverage import collect_line_data_coverage
@@ -298,7 +349,7 @@ def _stream_electron_blocks(
     spans = (
         electron_blocks(n_electrons, block_electrons)
         if sizer is None
-        else sizer.blocks(n_electrons, start=resumed)
+        else sizer.blocks(n_electrons, start=resumed, lockstep=lockstep)
     )
     spans = ((start, stop) for start, stop in spans if stop > resumed)
     from .stream_overlap import overlap_requested, stream_overlapped
@@ -357,6 +408,7 @@ def transport_electron_blocks(
     should_stop: Callable[[int], bool] | None = None,
     consume: Callable[[dict[str, Any]], None] | None = None,
     replay_block: Callable[[int, int], dict[str, Any]] | None = None,
+    lockstep: bool = False,
 ) -> dict[str, Any]:
     """Transport ``[0, n_electrons)`` block by block and join the blocks.
 
@@ -372,6 +424,8 @@ def transport_electron_blocks(
     Returns the result a single ``[0, n)`` call returns, bit for bit, where
     ``n`` is ``n_electrons`` or the earlier stop.
 
+    With ``lockstep``, each block holds as many whole RNG groups as fit,
+    including a possible short group at the end of the population.
     With ``consume``, ``block_electrons`` may be a
     :class:`.stream_sizing.MemoryBlockSizer` instead of a count (#868).
 
@@ -381,6 +435,10 @@ def transport_electron_blocks(
     With ``replay_block``, an allocator OOM replays only the failed block with
     host rows. The consumer must commit its state only after successful scoring.
     """
+    if lockstep and isinstance(block_electrons, int):
+        from .stream_sizing import lockstep_limit
+
+        block_electrons = lockstep_limit(block_electrons, n_electrons)
     if consume is not None:
         return _stream_electron_blocks(
             simulate_block,
@@ -390,6 +448,7 @@ def transport_electron_blocks(
             replay_block,
             on_block,
             should_stop,
+            lockstep=lockstep,
         )
     blocks = []
     for start, stop in electron_blocks(n_electrons, block_electrons):
@@ -579,6 +638,7 @@ def transport_case_blocks(
     E_cut_by_electrons,
     block_electrons,
     beam_kw,
+    lockstep=False,
     progress=None,
     monitor=None,
     consume=None,
@@ -589,6 +649,8 @@ def transport_case_blocks(
 
     Validation: adaptive-sample-size-stopping
     """
+    if lockstep and isinstance(block_electrons, ElectronShard | ShardJoin):
+        block_electrons = _lockstep_shard(block_electrons, int(E_cut_by_electrons.size))
     limit = (
         block_electrons.stop
         if isinstance(block_electrons, ElectronShard)
@@ -602,6 +664,7 @@ def transport_case_blocks(
             E_cut_by_electrons=E_cut_by_electrons,
             block_electrons=block_electrons,
             beam_kw=beam_kw,
+            lockstep=lockstep,
             progress=progress,
             monitor=monitor,
             consume=consume,
@@ -616,6 +679,7 @@ def _transport_case_blocks(
     E_cut_by_electrons,
     block_electrons,
     beam_kw,
+    lockstep=False,
     progress=None,
     monitor=None,
     consume=None,
@@ -703,6 +767,7 @@ def _transport_case_blocks(
         transport_electron_blocks,
         simulate_block,
         block_electrons=block_electrons,
+        lockstep=lockstep,
         seed=case["seed"],
         bunch={k: beam_kw[k] for k in BUNCH_KWARGS},
         bremslib_tables=_case_radiative_kwargs(case).get("bremslib_tables"),

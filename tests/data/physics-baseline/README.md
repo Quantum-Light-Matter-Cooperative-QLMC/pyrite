@@ -719,3 +719,13 @@ baseline was refreshed on CPU/NumPy fp64 (Python 3.13). Geometric interpolation
 changes the total path length and sampled flight midpoints in the cascade.
 The same generation supplies the ELSEPA pins in
 `tests/montecarlo/transport/test_cpu_element_selection.py`.
+
+## Canonical CPU lockstep blocks (#1964)
+
+`LOCKSTEP_BLOCK_MODEL` records the 256-electron partition and stream
+derivation. Block zero keeps the original generator. Subsequent blocks
+use independent streams keyed by absolute block index. Dataset and
+case identities advance together so a cached result made with a
+population-wide stream cannot be reused. The four-history fixtures
+still fit in block zero. Only digest and stem pins changed, via
+`pyrite-dev test-suite identity-pins --update-pins`.

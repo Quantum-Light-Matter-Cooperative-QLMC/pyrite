@@ -37,6 +37,7 @@ from ..._cxr_grid_policy import (
 )
 from ..._cxr_windows import build_window_plan, window_plan_from_payload
 from ..._grid_semantics import resolution_num, validate_backend_spacing
+from .._lockstep import LOCKSTEP_BLOCK_MODEL
 from ..spectrum._device_sizing import join_resident_chunks, resident_population_budget
 from ..spectrum.coherent_population import physical_bunch_electrons
 from ..spectrum.cxr_seeds import (
@@ -765,6 +766,7 @@ def _policy_cache_key(payload, case, n_hats, *, observation):
     inputs = {key: case[key] for key in keys if case.get(key, None) is not None}
     inputs.update(_split_population_cache_markers(case, measured=measured, local=local))
     inputs.update(cone_split_mosaic_markers(case))
+    inputs["lockstep_block_model"] = LOCKSTEP_BLOCK_MODEL
     if "transport_realization" in case:
         inputs["transport_realization"] = dict(case["transport_realization"])
     inputs["backend_dtype"] = np.dtype(REAL).name

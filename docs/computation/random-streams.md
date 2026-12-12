@@ -31,7 +31,7 @@ They compose: the child tree partitions host-side input sampling by physical inp
 
 Each optional beam or bunch distribution draws from its own child of the run seed, obtained by spawning a fixed number of children and taking the last. The index assignment is fixed and documented in the code, because it is part of the reproducibility contract rather than an implementation detail.
 
-Inside a beam or bunch child, draws are counter-addressed per electron (`child_stream_root`, `counter_normals` in `montecarlo/transport/kinematics.py`). The child's first 64-bit state word roots the stream, and draw $c$ of electron $e$ is the counter construction {eq}`eq-streams-counter-address` with a 52-bit mantissa, $u = (\lfloor z/2^{12} \rfloor + \tfrac12)\,2^{-52} \in (0, 1)$. Gaussian draws are $\Phi^{-1}(u)$, one uniform per normal; the representable range truncates the tails at $|z| \approx 8.2$. A per-electron draw therefore depends on $(\text{seed}, e, c)$ only, never on the electron count. The per-electron grooved core takes its lateral groove phase from counter draw 0 inside the `spawn(3)[2]` child (#972). Lockstep keeps the historical sequential generator in that child, so lockstep grooved results are unchanged.
+Inside a beam or bunch child, draws are counter-addressed per electron (`child_stream_root`, `counter_normals` in `montecarlo/transport/kinematics.py`). The child's first 64-bit state word roots the stream, and draw $c$ of electron $e$ is the counter construction {eq}`eq-streams-counter-address` with a 52-bit mantissa, $u = (\lfloor z/2^{12} \rfloor + \tfrac12)\,2^{-52} \in (0, 1)$. Gaussian draws are $\Phi^{-1}(u)$, one uniform per normal; the representable range truncates the tails at $|z| \approx 8.2$. A per-electron draw therefore depends on $(\text{seed}, e, c)$ only, never on the electron count. The per-electron grooved core takes its lateral groove phase from counter draw 0 inside the `spawn(3)[2]` child (#972). Lockstep advances the historical sequential groove-phase generator to the absolute first electron of the range.
 
 ```{list-table} Child-stream assignment by physical input.
 :name: tbl-streams-children
@@ -92,7 +92,7 @@ The counter-addressed beam and bunch streams replaced sequential `Generator` dra
 
 ## Counter-addressed streams
 
-The lockstep core consumes one generator in a fixed order across steps and electrons. The per-electron and CUDA cores instead compute each draw from its address, so electrons can run independently to completion.
+The lockstep core consumes one generator per canonical block, in a fixed order across steps and electrons within that block. The per-electron and CUDA cores instead compute each draw from its address, so electrons can run independently to completion.
 
 Draw $c$ of electron $e$ is
 
@@ -131,7 +131,28 @@ Adaptive electron counts (#361) extend a run block by block, so a run over $[0, 
 
 Two population-wide steps are redone once after the join (`montecarlo/runner/block_transport.py`). Bunch offsets are centred on the realized population's centroid, which no block knows; each raw offset is still a pure function of $(\text{seed}, e)$. Hard-photon directions come from one sequential generator over photon rows.
 
-The lockstep core shares one generator across electrons and is not supported. GDF beams and explicit-launch passes are rejected in blocks.
+Lockstep cannot stop at arbitrary prefixes. If a decision cut a block short,
+its step-major generator would supply different draws to the surviving
+electrons. Adaptive runs use counter-addressed cores. External blocks
+also exclude GDF beams and explicit-launch passes.
+
+### Fixed-count lockstep
+
+Block `b` contains global indices `[256*b, min(256*(b+1), N))`. Block zero
+uses `default_rng(seed)`. For every later block the generator is
+`default_rng(SeedSequence(seed, spawn_key=(0x1964, b)))`. The first index
+reserves a separate branch of the seed tree. Entry, straggling, hard
+collision and radiative keys keep their absolute electron addresses.
+
+Each block consumes draws and emits rows in step-major order. Its retries
+restart from the same entry state and generator. Concatenation follows
+block index even if workers finish out of order. Grouping full blocks into
+larger shards therefore preserves trajectories and the joined spectrum.
+
+The `lockstep_block_model` marker versions this choice. Fixed-count
+populations up to 256 keep the original lockstep stream. Above 256 the
+new partition changes the sample even on a single CPU worker. Worker count
+and available memory never select the block width.
 
 ### The straggling namespace
 

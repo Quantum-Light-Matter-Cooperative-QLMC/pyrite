@@ -10,12 +10,12 @@ the fixed-count case: line grid, spectra and outputs are the single
 
 Raw rows, not per-shard spectra, cross process boundaries: spectra add only to
 summation order, and several spectrum-phase steps (automatic line grids,
-reflection selection, coherent sums) read the whole population. Every random
-input is counter-addressed by ``(seed, electron, draw)``, so no new stream or
-seeding scheme exists here.
+reflection selection, coherent sums) read the whole population. Per-electron
+streams permit any cuts. Lockstep shards contain complete canonical blocks,
+with a short final block only at the end of the population.
 
-Supported: fixed-count cases on the per-electron CPU core. Refused before any
-work: the lockstep core (one generator across electrons), the CUDA core (GPU
+Supported: fixed-count per-electron and lockstep CPU cases. Refused before
+work: the CUDA core (GPU
 transport shards are out of scope; a ``scoring="gpu"`` realization scores the
 join on the device instead), adaptive electron counts, secondary cascades,
 channeling, transition radiation, photon transport, GDF beams and
@@ -28,25 +28,32 @@ from typing import Any
 
 from .block_transport import ElectronShard, ShardJoin, electron_blocks
 
-#: The only transport core history shards run on (CPU, counter-addressed).
+#: Counter-addressed default and the core required by the Dask shard policy.
 SHARD_TRANSPORT_CORE = "per-electron"
 
 
-def shard_ranges(case, shard_electrons: int) -> list[tuple[int, int]]:
+def shard_ranges(
+    case, shard_electrons: int, *, transport_core: str = SHARD_TRANSPORT_CORE
+) -> list[tuple[int, int]]:
     """Half-open electron ranges of ``case``'s transport population, ``shard_electrons`` each.
 
     The population is ``max(Ne, Ne_brem)``; the last shard is short when the
-    size does not divide it.
+    size does not divide it. Round lockstep cuts down to full blocks.
     """
-    return electron_blocks(max(int(case["Ne"]), int(case["Ne_brem"])), shard_electrons)
+    from .adaptive import case_transport_core
+    from .stream_sizing import lockstep_limit
+
+    total = max(int(case["Ne"]), int(case["Ne_brem"]))
+    if total and case_transport_core(case, transport_core) == "lockstep":
+        shard_electrons = lockstep_limit(shard_electrons, total)
+    return electron_blocks(total, shard_electrons)
 
 
 def refuse_unshardable(case, transport_core: str = SHARD_TRANSPORT_CORE) -> str:
     """Return the core ``case`` shards on, or raise before any transport.
 
     ``transport_core`` is resolved as ``run_case`` resolves it (including a
-    ``PYRITE_MC_TRANSPORT_CORE`` pin); anything but the per-electron core is
-    refused.
+    ``PYRITE_MC_TRANSPORT_CORE`` pin). Only CPU transport can be sharded.
     """
     from .adaptive import case_transport_core
     from .transport_options import _check_opt_in_transport
@@ -61,11 +68,9 @@ def refuse_unshardable(case, transport_core: str = SHARD_TRANSPORT_CORE) -> str:
         # The join concatenates raw rows; the split copy record is not carried (#379).
         raise ValueError("history shards do not support detector-cone splitting")
     core = case_transport_core(case, transport_core)
-    if core != SHARD_TRANSPORT_CORE:
+    if core not in (SHARD_TRANSPORT_CORE, "lockstep"):
         raise ValueError(
-            f"history shards run on the per-electron CPU core; {transport_core!r} resolved to "
-            f"{core!r}. Pin transport_core='per-electron' (lockstep shares one generator "
-            "across electrons; GPU shards are not supported)"
+            f"history shards need a CPU transport core; {transport_core!r} resolved to {core!r}"
         )
     # Channeling, transition radiation and photon transport refuse blocks here.
     _check_opt_in_transport(case, None, 1, transport_core=core)

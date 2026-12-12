@@ -215,6 +215,7 @@ def run_provenance(
 
     from ._math_mode import case_math_mode, math_provenance
     from .campaign.physics_view import resolved_physics_view
+    from .montecarlo._lockstep import LOCKSTEP_BLOCK_MODEL
     from .montecarlo.runner.transport_options import transport_kernel_tuning
     from .montecarlo.spectrum._brem_fp64_fused import continuum_scoring_provenance
     from .montecarlo.transport.precision import precision_provenance
@@ -241,6 +242,7 @@ def run_provenance(
         **_lattice_share_provenance(case),
         "backend": BACKEND.name,
         "device": BACKEND.device,
+        "lockstep_block_model": LOCKSTEP_BLOCK_MODEL,
         "transport_precision": precision_provenance(BACKEND.name, precision),
         "math": {
             **math_provenance(
@@ -351,9 +353,10 @@ def simulate(
     resources
         Optional experimental :class:`~pyrite.execution.HostResources`: CPU
         transport workers, native thread cap and host-memory limits of this
-        in-process run. ``cpu_workers > 1`` requires the per-electron
-        transport core. Never enters case identity; the resolved settings are
-        recorded in ``provenance["host_execution"]``. Not with ``executor``.
+        in-process run. Multiple workers support fixed-count lockstep and
+        per-electron CPU transport. The resolved settings are recorded in
+        ``provenance["host_execution"]`` and stay out of case identity.
+        Use without ``executor``.
 
     Returns
     -------
@@ -413,7 +416,9 @@ def _simulate_resolved(request: ResolvedSimulation, progress, resources) -> Resu
             )
     if resources is not None and resources.cpu_workers > 1:
         with transport_tuning(resolved_numerics, streaming=True), run_progress(progress):
-            output = run_parallel_case(resources, case)
+            output = run_parallel_case(
+                resources, case, transport_core=resolved_numerics.execution.transport_core
+            )
     elif request.executor is None:
         block = stream_block_electrons(resolved_numerics)
         memory = stream_memory_mib(resolved_numerics)

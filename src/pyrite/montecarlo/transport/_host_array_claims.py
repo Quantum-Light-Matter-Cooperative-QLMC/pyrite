@@ -1,6 +1,6 @@
 """Opt-in lifetime accounting for owning NumPy transport buffers.
 
-A task scope binds only its own reservation. No scheduler uses it yet. Claims
+A task scope binds only its own reservation. Claims
 follow owning arrays (including any NumPy views retaining their bases), not
 lexical scopes or the worker that created them. Native pointers or asynchronous
 users must keep an owning Python reference until they finish. This adapter is

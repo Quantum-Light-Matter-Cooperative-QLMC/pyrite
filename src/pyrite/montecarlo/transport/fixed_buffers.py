@@ -6,8 +6,15 @@ from threading import local
 
 import numpy as np
 
+from ._host_array_claims import active_transport_reservation, host_array_claims
 from .events import TransportStepLimitError
-from .host_memory import host_headroom_bytes
+from .host_memory import (
+    LOCKSTEP_RESERVATION_PHASE,
+    HostMemoryResourceError,
+    admit_host_allocation,
+    host_headroom_bytes,
+    reserve_or_raise,
+)
 
 #: First fixed lockstep/grooved row budget per electron; used before any replay has succeeded.
 FIXED_BUFFER_INITIAL_STEPS = 20_000
@@ -44,17 +51,59 @@ def _fixed_buffer_case(p, c):
 
 
 def _fixed_buffer_start(p, c, remembered):
+    from ._lockstep_pool import check_lockstep_scratch
+
     start = min(remembered, p.max_steps)
-    if start <= FIXED_BUFFER_INITIAL_STEPS:
+    if start <= FIXED_BUFFER_INITIAL_STEPS or active_transport_reservation() is not None:
         return FIXED_BUFFER_INITIAL_STEPS
-    schema = row_schema(p, c, c.shell_mode and p._secondary is not None, int(p.Ne) * start)
-    required = sum(n * prod(tail) * np.dtype(dtype).itemsize for n, tail, dtype in schema.values())
-    if p.groove is not None:
-        # Two three-vectors, two scalars, and one int64 ID per vacuum row.
-        required += int(p.Ne) * start * 72
+    required = fixed_bytes(p, c, int(p.Ne) * start)
+    try:
+        check_lockstep_scratch(required)
+    except HostMemoryResourceError:
+        return FIXED_BUFFER_INITIAL_STEPS
     # Speculate only when even the full reservation fits current host headroom.
-    # Ordinary replay retains lazy allocation for cases with sparse row writes.
     return start if required <= host_headroom_bytes() else FIXED_BUFFER_INITIAL_STEPS
+
+
+def fixed_bytes(p, c, n_rows):
+    """Fixed material rows and, for a groove, matching vacuum capacity."""
+    schema = row_schema(p, c, c.shell_mode and p._secondary is not None, n_rows)
+    return _schema_bytes(schema) + (72 * n_rows if p.groove is not None else 0)
+
+
+def _schema_bytes(schema):
+    return sum(n * prod(tail) * np.dtype(dtype).itemsize for n, tail, dtype in schema.values())
+
+
+def allocate_fixed_rows(schema, *, grooved):
+    """Check the full launch before reserving any of its fixed rows."""
+    from ._lockstep_pool import check_lockstep_scratch
+
+    size = _schema_bytes(schema)
+    required = size + (72 * schema["seg_mid"][0] if grooved else 0)
+    check_lockstep_scratch(required)
+    admit_host_allocation(required, LOCKSTEP_RESERVATION_PHASE)
+    with (
+        reserve_or_raise(LOCKSTEP_RESERVATION_PHASE),
+        host_array_claims(size, LOCKSTEP_RESERVATION_PHASE) as track,
+    ):
+        return {
+            name: track(np.empty((n, *tail), dtype=dtype))
+            for name, (n, tail, dtype) in schema.items()
+        }
+
+
+def allocate_vacuum_rows(count):
+    """Two three-vectors, two scalars, and one int64 ID per vacuum row."""
+    phase = "grooved vacuum trajectory output"
+    with reserve_or_raise(phase), host_array_claims(72 * count, phase) as track:
+        return (
+            track(np.empty((count, 3), dtype=float)),
+            track(np.empty((count, 3), dtype=float)),
+            track(np.empty(count, dtype=float)),
+            track(np.empty(count, dtype=float)),
+            track(np.empty(count, dtype=np.int64)),
+        )
 
 
 def replay_fixed_buffers(p, launch, electron_start, c, run_pass):

@@ -45,6 +45,7 @@ from .._precision import (
 )
 from ..materials.crystal import CRYSTALS, structure_factor_marker
 from ..materials.photon_cross_sections import ATTENUATION_MODEL
+from ..montecarlo._lockstep import LOCKSTEP_BLOCK_MODEL
 from ..montecarlo.case import Case
 from ..montecarlo.channeling.handoff import CHANNELING_MODEL
 from ..montecarlo.groove import GROOVED_TRANSPORT_MODEL
@@ -302,6 +303,8 @@ def _model_generation_markers(emission: str) -> dict[str, Any]:
     # The exact CUDA kernel's default arithmetic (#838): mixed FP32/FP64 since
     # the refinement gate; precision itself stays in run provenance.
     markers["transport_precision_model"] = TRANSPORT_PRECISION_MODEL
+    # CPU lockstep streams depend on canonical block width, never worker count.
+    markers["lockstep_block_model"] = LOCKSTEP_BLOCK_MODEL
     return markers
 
 
@@ -655,6 +658,7 @@ def case_content_key(
         "diffracted_brem_model": DIFFRACTED_BREM_MODEL,
         "attenuation_model": ATTENUATION_MODEL,
         "transport_precision_model": TRANSPORT_PRECISION_MODEL,
+        "lockstep_block_model": LOCKSTEP_BLOCK_MODEL,
         "bremsstrahlung_model": (
             case_bremsstrahlung_marker(case)
             if bremsstrahlung_model is None
