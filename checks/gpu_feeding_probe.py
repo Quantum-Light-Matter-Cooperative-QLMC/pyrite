@@ -8,6 +8,7 @@ import os
 import runpy
 from collections import defaultdict
 from contextlib import ExitStack, contextmanager, nullcontext
+from functools import partial
 from itertools import accumulate
 from pathlib import Path
 from statistics import median
@@ -690,6 +691,16 @@ def _production_screen(cases, args, cp, record, feed_options, feed, streamed):
                 record(dict(sample, arm=arm, verification=True, bounded=True))
 
 
+def _peak_producers(events):
+    edges = sorted(
+        event
+        for row in events.values()
+        if "start" in row and "worker_end" in row
+        for event in ((row["start"], 1), (row["worker_end"], -1))
+    )
+    return max(accumulate(delta for _, delta in edges), default=0)
+
+
 def _producer_sweep(cases, args, cp, record):
     """Compare producer widths at fixed depth with the public route as a control."""
     topologies = {"public-4": ("public", 4, 6)}
@@ -727,13 +738,7 @@ def _producer_sweep(cases, args, cp, record):
         record(dict(sample, pass_kind="memory", memory=memory.report()))
 
         sample = measure(arm, trace=True)
-        edges = sorted(
-            event
-            for row in sample.get("events", {}).values()
-            if "start" in row and "worker_end" in row
-            for event in ((row["start"], 1), (row["worker_end"], -1))
-        )
-        peak = max(accumulate(delta for _, delta in edges), default=0)
+        peak = _peak_producers(sample.get("events", {}))
         record(dict(sample, pass_kind="trace", peak_overlapping_producers=peak))
 
         verification[arm] = record(dict(measure(arm, "verify"), pass_kind="verification"))
@@ -951,6 +956,7 @@ def _resident_cases(cases, callback, stop, cp, block, *, overlap=False):
     from pyrite.montecarlo.realization import core_pin_override
     from pyrite.montecarlo.runner import stream_overlap
     from pyrite.montecarlo.runner.streamed_scoring import BlockSpectrumScorer, run_case_streamed
+    from pyrite.montecarlo.spectrum.cxr._kernels import _SEG_ARRAYS
 
     score, add = runner._spectrum_case, BlockSpectrumScorer.add
     original = stream_overlap.stream_overlapped
@@ -958,8 +964,13 @@ def _resident_cases(cases, callback, stop, cp, block, *, overlap=False):
 
     def check(rows):
         nonlocal observed
-        if not isinstance(rows["L_ang"], cp.ndarray):
-            raise RuntimeError("GPU transport returned host rows")
+        if "L_ang" not in rows:
+            raise RuntimeError("GPU transport returned no path-length column")
+        host_columns = [
+            key for key in _SEG_ARRAYS if key in rows and not isinstance(rows[key], cp.ndarray)
+        ]
+        if host_columns:
+            raise RuntimeError(f"GPU transport returned host rows: {host_columns}")
         observed += 1
 
     def joined(case, tp, *args):
@@ -992,9 +1003,332 @@ def _resident_cases(cases, callback, stop, cp, block, *, overlap=False):
                 output = runner.run_case(case, keep_segments_on_device=True, transport_core="cuda")
             else:
                 output = run_case_streamed(case, _block_sizing(block), transport_core="cuda")
-            if not observed or (overlap and overlaps != index + 1):
+            if (
+                not observed
+                or (block is None and observed != 1)
+                or (overlap and overlaps != index + 1)
+            ):
                 raise RuntimeError("requested resident GPU path did not run")
             callback(index, case, output)
+
+
+def _baseline_trial(arm, execute, sync, cases, pass_kind, *, rotation=None, position=None):
+    from pyrite.montecarlo import runner
+
+    delivered, spectra, dispatch, retries = [], [], [], []
+    is_oom = runner._is_gpu_oom
+    evidence = pass_kind == "verification"
+
+    def observe_oom(error):
+        if is_oom(error):
+            retries.append(str(error))
+            return True
+        return False
+
+    def publish(index, case, output):
+        if index != len(delivered) or case["seed"] != cases[index]["seed"]:
+            raise RuntimeError(f"incorrect case publication: {index}, seed {case['seed']}")
+        for key in ("_recovery_events", "_backend_fallback_reason", "physics_fallbacks"):
+            if output.get(key):
+                raise RuntimeError(f"{key}: {output[key]}")
+        delivered.append(int(case["seed"]))
+        if evidence:
+            import numpy as np
+
+            grid = {
+                key: np.asarray(output[key], dtype=np.float64).tolist()
+                for key in ("E_grid", "E_grid_brem")
+            }
+            values = _spectrum_bins(output)
+            if any(not np.isfinite(bins).all() for bins in (*grid.values(), *values.values())):
+                raise RuntimeError(f"nonfinite spectrum on seed {case['seed']}")
+            spectra.append(
+                dict(
+                    seed=delivered[-1],
+                    rows=int(output["n_segments"]),
+                    grid=grid,
+                    values=values,
+                    digest=_digest((grid, values)),
+                )
+            )
+
+    error = None
+    sync()
+    start = perf_counter_ns()
+    try:
+        with patch.object(runner, "_is_gpu_oom", observe_oom):
+            execute(publish, dispatch)
+        sync()
+        if retries or len(delivered) != len(cases):
+            raise RuntimeError(f"GPU recovery {retries} or incomplete case delivery {delivered}")
+    except Exception as exc:
+        error = f"{type(exc).__name__}: {exc}"
+        sync()
+    return dict(
+        arm=arm,
+        cold=pass_kind == "first-use",
+        pass_kind=pass_kind,
+        rotation=rotation,
+        position=position,
+        wall_ns=perf_counter_ns() - start,
+        delivered=delivered,
+        error=error,
+        dispatch=dispatch,
+        spectra=spectra,
+    )
+
+
+def _baseline_feeder(cases, callback, dispatch, *, workers, executor, pool=None):
+    from pyrite.montecarlo import runner
+    from pyrite.montecarlo.runner._dispatch_record import SweepDispatch
+
+    observed = SweepDispatch(executor, stop_predicate=False, pending_case_count=len(cases))
+    runtime = []
+    target_pool = patch.object(futures, "ProcessPoolExecutor", return_value=nullcontext(pool))
+    try:
+        with target_pool if pool is not None else nullcontext():
+            runner.run_cases(
+                cases,
+                max_workers=workers,
+                engine="gpu",
+                progress=False,
+                keep_results=False,
+                gpu_transport_executor=executor,
+                callback=callback,
+                _dispatch_record=observed,
+                on_runtime=runtime.append,
+            )
+        if observed.feeder != executor or observed.effective_workers != workers:
+            raise RuntimeError(f"requested {executor}-{workers}, observed {observed}")
+        if executor == "thread":
+            (report,) = runtime
+            reservations = report["reservations"]
+            if (
+                not reservations["closed"]
+                or reservations["claimed_bytes"]
+                or reservations["reserved_bytes"]
+            ):
+                raise RuntimeError(f"thread ledger left live reservations: {reservations}")
+    except Exception as exc:
+        dispatch.append(dict(observed.record("failed", exc), runtime=runtime))
+        raise
+    dispatch.append(dict(observed.record("completed"), runtime=runtime))
+
+
+def _allocated_physical_cores():
+    cores = defaultdict(list)
+    for cpu in sorted(os.sched_getaffinity(0)):
+        topology = Path(f"/sys/devices/system/cpu/cpu{cpu}/topology")
+        siblings = (topology / "thread_siblings_list").read_text().strip()
+        cores[siblings].append(cpu)
+    return list(cores.values())
+
+
+def _baseline_private_feeder(cases, callback, dispatch, *, workers):
+    from pyrite.montecarlo.runner import _thread_pipeline
+
+    if len(cases) < workers:
+        raise ValueError(
+            f"{workers} producers require at least {workers} cases to observe the width"
+        )
+    # Keep the qualified fixture, backend and allocation policy for the width screen.
+    _thread_pipeline.admit_cuda_thread_pipeline(cases, 6, engine="gpu")
+    report = _thread_pipeline.run_thread_pipeline_qualification(
+        cases,
+        workers=workers,
+        depth=max(8, workers),
+        budget=_thread_pipeline._CUDA_BUDGET,
+        callback=callback,
+        expected_backend="cuda",
+        require_host_policy=True,
+    )
+    dispatch.append({"private_runtime": report})
+    reservations = report.reservations
+    if not reservations.closed or reservations.claimed_bytes or reservations.reserved_bytes:
+        raise RuntimeError(f"thread ledger left live reservations: {reservations}")
+
+
+def _baseline_core_feeder(execute, callback, dispatch, *, cores, workers, trace=None):
+    """Pin producers to distinct physical cores and reserve the last core for scoring."""
+    from pyrite.montecarlo.runner import _thread_feed, _thread_pipeline
+
+    placement = {"allocated_cores": cores, "requested_producers": workers}
+    dispatch.append({"physical_placement": placement})
+    if len(cores) <= workers:
+        raise ValueError(
+            f"{workers} producers plus a coordinator need {workers + 1} physical cores; "
+            f"the allocation exposes {len(cores)}"
+        )
+    producers = [group[0] for group in cores[:workers]]
+    coordinator = cores[-1]
+    placement.update(producer_cpus=producers, coordinator_cpus=coordinator, observed_workers={})
+    feed = _thread_pipeline.run_thread_feed
+    next_cpu = iter(producers)
+
+    def pin_worker():
+        from threading import get_native_id
+
+        os.sched_setaffinity(0, {next(next_cpu)})
+        placement["observed_workers"][get_native_id()] = sorted(os.sched_getaffinity(0))
+
+    def placed_feed(ledger, task_bytes, **options):
+        if options["workers"] == 1:  # The calibration call precedes the actual producer pool.
+            return feed(ledger, task_bytes, **options)
+        original = os.sched_getaffinity(0)
+        try:
+            os.sched_setaffinity(0, set(coordinator))
+            placement["observed_coordinator_cpus"] = sorted(os.sched_getaffinity(0))
+            with ExitStack() as scope:
+                scope.enter_context(
+                    patch.object(
+                        _thread_feed,
+                        "ThreadPoolExecutor",
+                        partial(futures.ThreadPoolExecutor, initializer=pin_worker),
+                    )
+                )
+                if trace is not None:
+                    trace.thread(scope)
+                return feed(ledger, task_bytes, **options)
+        finally:
+            os.sched_setaffinity(0, original)
+
+    with patch.object(_thread_pipeline, "run_thread_feed", placed_feed):
+        execute(callback, dispatch)
+
+
+def _resident_baseline(cases, args, cp, record):
+    """#1959: compare whole-case CUDA and the historical 5k streamed control."""
+    from checks.streamed_scoring_memory import _PoolPeak
+    from pyrite._backend import REAL
+    from pyrite.montecarlo import runner
+    from pyrite.montecarlo.realization import core_pin_override
+    from pyrite.montecarlo.transport.precision import precision_from_env
+    from pyrite.perf.gpu_capture.telemetry import Sampler, summarize_samples
+
+    if precision_from_env() != "fp64" or os.environ.get("PYRITE_MATH") != "reproducible":
+        raise ValueError("baseline requires fp64 transport and reproducible math")
+    if os.environ.get("PYRITE_STREAM_CHECKPOINT_DIR"):
+        raise ValueError("disable block restart for timing")
+
+    def resident(block=None, overlap=False):
+        return lambda callback, _: _resident_cases(
+            cases, callback, None, cp, block, overlap=overlap
+        )
+
+    def joined_cpu(callback, _):
+        with core_pin_override("per-electron"):
+            for index, case in enumerate(cases):
+                callback(index, case, runner.run_case(case, transport_core="per-electron"))
+
+    size = min(262_144, int(cases[0]["Ne"]) // 2)
+    arms = {
+        "resident": resident(),
+        "stream-5000": resident(5000),
+        "stream-auto": resident(f"mem:{args.baseline_stream_mib}"),
+        f"stream-{size}": resident(size),
+        f"overlap-{size}": resident(size, True),
+        "joined-cpu": joined_cpu,
+    }
+    if len(cases) > 1:
+        arms.update(
+            {
+                f"thread-{workers}": partial(
+                    _baseline_feeder, cases, workers=workers, executor="thread"
+                )
+                for workers in (4, 6)
+            }
+        )
+        arms["process-4"] = partial(_baseline_feeder, cases, workers=4, executor="process")
+
+    core_workers = {}
+    required = {"resident", "joined-cpu"}
+    if args.baseline_physical_cores:
+        required = {"resident", "thread-6"}
+        cores = _allocated_physical_cores()
+        core_workers = {"thread-6": 6, **{f"private-{width}": width for width in (8, 12, 16)}}
+        arms = {"resident": arms["resident"], "thread-6": arms["thread-6"]} | {
+            name: partial(_baseline_private_feeder, cases, workers=width)
+            for name, width in core_workers.items()
+            if name != "thread-6"
+        }
+        for name, width in core_workers.items():
+            arms[name] = partial(_baseline_core_feeder, arms[name], cores=cores, workers=width)
+
+    sync = cp.cuda.Device().synchronize
+
+    def measure(arm, kind, **order):
+        trace = Trace(cp, False, 0) if kind == "placement" else None
+        execute = partial(arms[arm], trace=trace) if trace is not None else arms[arm]
+        sample = dict(
+            _baseline_trial(arm, execute, sync, cases, kind, **order),
+            scoring_dtype=REAL.__name__,
+            transport_precision="fp64",
+        )
+        if trace is not None:
+            sample.update(
+                events=dict(trace.events),
+                admission_refusals=trace.admission,
+                peak_overlapping_producers=_peak_producers(trace.events),
+            )
+        return record(sample)
+
+    if args.baseline_first_use:
+        if args.baseline_first_use not in arms:
+            raise ValueError(f"unknown baseline arm {args.baseline_first_use!r}: {', '.join(arms)}")
+        measure(args.baseline_first_use, "first-use")
+        return
+
+    admitted = [arm for arm in arms if not measure(arm, "warmup")["error"]]
+    if not required.issubset(admitted):
+        raise RuntimeError("required baseline refused; inspect recorded errors")
+    warm = defaultdict(list)
+    verified = set()
+    verification_digests = {}
+    with ExitStack() as scope:
+        if "process-4" in admitted:
+            pool = _warm_process_pool(scope, dict(cases[0], Ne=64, Ne_brem=64), 4)
+            arms["process-4"] = partial(arms["process-4"], pool=pool)
+        for rotation in range(args.repeats):
+            shift = rotation % len(admitted)
+            order = admitted[shift:] + admitted[:shift]
+            if rotation % 2:
+                order.reverse()
+            for position, arm in enumerate(order):
+                sample = measure(arm, "warm", rotation=rotation, position=position)
+                if not sample["error"]:
+                    warm[arm].append(sample["wall_ns"])
+        for arm in admitted:
+            telemetry = args.output.with_suffix(f".{arm}.ndjson")
+            telemetry.unlink(missing_ok=True)
+            with _MemorySampler() as host, _PoolPeak() as device, Sampler(telemetry, interval=0.02):
+                sample = _baseline_trial(arm, arms[arm], sync, cases, "memory")
+            memory = dict(
+                host=host.report(),
+                pool_used_peak_bytes=device.used_peak,
+                pool_reserved_peak_bytes=device.peak,
+                device=summarize_samples(telemetry),
+            )
+            record(dict(sample, memory=memory))
+            if sample["error"]:
+                continue
+            placement_ok = arm not in core_workers or not measure(arm, "placement")["error"]
+            verification = measure(arm, "verification")
+            if placement_ok and not verification["error"]:
+                verified.add(arm)
+                verification_digests[arm] = [row["digest"] for row in verification["spectra"]]
+
+    for arm in (verified & core_workers.keys()) - {"thread-6"}:
+        if verification_digests[arm] != verification_digests.get("thread-6"):
+            raise RuntimeError(f"{arm} spectra differ from the public six-producer control")
+
+    summary = {
+        arm: dict(median_ns=median(times), min_ns=min(times), max_ns=max(times))
+        for arm, times in warm.items()
+        if len(times) == args.repeats and arm in verified
+    }
+    print(json.dumps({"warm_summary": summary}), flush=True)
+    if not required.issubset(summary):
+        raise RuntimeError("required baseline failed warm, memory, or spectrum checks")
 
 
 def _range_trial(arm, execute, cases, sync, *, budget_ns=None, cold=False, profile=False):
@@ -1153,8 +1487,6 @@ def _range_upload_failure(execute, case, cp):
 
 def _range_contrast(cases, args, cp, record):
     """#1962: rank admitted #1959 arms on warm single calls, then give all the same clock."""
-    from functools import partial
-
     from checks.independent_pipeline_probe import Sampler
     from checks.streamed_scoring_memory import _PoolPeak
     from pyrite._backend import REAL
@@ -1254,7 +1586,7 @@ def main():
     from pyrite.montecarlo.runner._thread_pipeline import _validate_device
 
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("route", choices=("process", "public", "private", "ranges"))
+    parser.add_argument("route", choices=("process", "public", "private", "ranges", "baseline"))
     parser.add_argument("--range-block", type=int, help="whole histories per GPU score (#1962)")
     parser.add_argument("--backend", choices=("cuda", "rocm"), required=True)
     parser.add_argument("--histories", type=int, nargs="+", required=True)
@@ -1270,10 +1602,31 @@ def main():
     parser.add_argument("--production-refusals", action="store_true")
     parser.add_argument("--production-replay", action="store_true")
     parser.add_argument("--producer-sweep", action="store_true")
+    parser.add_argument("--baseline-stream-mib", type=int, default=6144)
+    parser.add_argument("--baseline-first-use", help="measure one baseline arm in a fresh process")
+    parser.add_argument("--baseline-physical-cores", action="store_true")
     parser.add_argument("--output", type=Path, required=True)
     args = parser.parse_args()
-    if args.cases < 3 or args.repeats < 1 or min(args.histories) < 1:
+    if args.route == "baseline":
+        if (
+            args.backend != "cuda"
+            or len(args.histories) != 1
+            or args.histories[0] < 10_000
+            or (args.cases != 1 and args.cases < 6)
+            or args.repeats < 1
+            or args.baseline_stream_mib < 1
+            or args.trace
+            or os.environ.get("STREAM_GRID", "final") != "final"
+        ):
+            parser.error(
+                "baseline requires CUDA, a final grid, >=10k histories, one or >=6 cases, and no trace"
+            )
+    elif args.cases < 3 or args.repeats < 1 or min(args.histories) < 1:
         parser.error("require at least three cases and positive histories and repeats")
+    if (args.baseline_first_use or args.baseline_physical_cores) and args.route != "baseline":
+        parser.error("baseline options require the baseline route")
+    if args.baseline_physical_cores and args.cases < 12:
+        parser.error("the physical-core screen requires at least 12 cases")
     if args.route == "ranges":
         if (
             len(args.histories) != 1
@@ -1321,7 +1674,7 @@ def main():
             args.histories[i % len(args.histories)],
             30,
             1e4,
-            i,
+            i + 272 if args.route == "baseline" else i,
             point_spot=True,
             fixed_reflections=True,
         )
@@ -1365,6 +1718,9 @@ def main():
 
     if args.route == "ranges":
         _range_contrast(cases, args, device.cp, record)
+        return
+    if args.route == "baseline":
+        _resident_baseline(cases, args, device.cp, record)
         return
     if args.production_refusals:
         _production_refusals(cases, args, device.cp, record)
