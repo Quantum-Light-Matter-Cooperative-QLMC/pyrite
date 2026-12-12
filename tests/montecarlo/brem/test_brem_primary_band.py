@@ -215,8 +215,9 @@ def test_short_band_split_preserves_cutoff_rows_and_original_tail(monkeypatch, t
     assert launches == [((DEFAULT_BAND_ROWS, 3), (256,)), ((1, 3), (256,))]
     reference_rows, rows[:] = list(rows), []
     launches.clear()
-    with _short_band_split_override():
+    with _short_band_split_override() as tiles:
         candidate = brem_events._score_coupled_brem_bands(segments, rules, **kwargs)
+    assert tiles == {"split": 1, "fallback": 1}
     assert launches == [
         ((DEFAULT_BAND_ROWS, 2), (32,)),
         ((DEFAULT_BAND_ROWS, 1), (256,)),

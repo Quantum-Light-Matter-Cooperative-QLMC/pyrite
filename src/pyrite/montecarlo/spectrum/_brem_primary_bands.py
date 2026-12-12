@@ -8,17 +8,26 @@ import numpy as np
 
 from ..._backend import REAL, _to_cpu, xp
 
-_SPLIT_SHORT_BANDS: ContextVar[bool] = ContextVar("bremslib_split_short_bands", default=False)
+_SPLIT_SHORT_BANDS: ContextVar[dict[str, int] | None] = ContextVar(
+    "bremslib_split_short_bands", default=None
+)
 
 
 @contextmanager
 def _short_band_split_override():
-    """Try the measured short-band launch for this scoring context (#1997)."""
-    token = _SPLIT_SHORT_BANDS.set(True)
+    """Try the measured short-band launch and count the actual band tiles (#2028)."""
+    tiles = {"split": 0, "fallback": 0}
+    token = _SPLIT_SHORT_BANDS.set(tiles)
     try:
-        yield
+        yield tiles
     finally:
         _SPLIT_SHORT_BANDS.reset(token)
+
+
+def _record_short_band_tile(*, split):
+    tiles = _SPLIT_SHORT_BANDS.get()
+    if tiles is not None:
+        tiles["split" if split else "fallback"] += 1
 
 
 def _fused_band_launch(band_q, host_weights):
@@ -58,7 +67,7 @@ def _prepare_primary_bands(weights, grid, n_electrons, fused, row_ids, *, band_d
         # Prove the measured 16/16/464 widths from the host offsets, without
         # reading back the staged GPU array. The fourth launch value is opt-in.
         if (
-            _SPLIT_SHORT_BANDS.get()
+            _SPLIT_SHORT_BANDS.get() is not None
             and isinstance(weights.offsets, np.ndarray)
             and np.array_equal(weights.offsets, (0, 16, 32, 496))
         ):

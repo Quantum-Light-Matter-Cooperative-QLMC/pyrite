@@ -15,6 +15,7 @@ import numpy as np
 
 from .._cupy_jit import jit
 from ._brem_band_batch import DEFAULT_BAND_ROWS
+from ._brem_primary_bands import _record_short_band_tile
 from .brem_jit_kernel import (
     F32_1E3,
     F32_MC2_EV,
@@ -330,7 +331,7 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
     )
     itemsize = np.dtype(ROW_ACCUMULATION_DTYPE).itemsize
     launch_bands = n_bands
-    if (
+    split = (
         split_short_bands
         and (n_rows, n_bands, n_threads) == (DEFAULT_BAND_ROWS, 3, 256)
         and not xp.cuda.runtime.is_hip
@@ -338,7 +339,8 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
         and not _EVALUATE_ABSORBED
         and unit_transmission
         and sorted_nodes
-    ):
+    )
+    if split:
         # The 256-thread tree adds only zeros above a warp for each 16-node
         # band. The warp launch retains the tree for its contributing lanes.
         kernel((n_rows, 2), (32,), args, shared_mem=32 * itemsize)
@@ -347,4 +349,5 @@ def run_bremslib_band_kernel(arguments, band_weights, row_electron, out, n_threa
         args = (*before_rows, row_sum[2:], band_weights, offsets[2:], *after_offsets)
         launch_bands = 1
     kernel((n_rows, launch_bands), (n_threads,), args, shared_mem=n_threads * itemsize)
+    _record_short_band_tile(split=split)
     return _group_primary_rows(row_sum, row_electron, out, n_bands)
