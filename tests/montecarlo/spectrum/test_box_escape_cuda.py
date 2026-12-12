@@ -99,12 +99,22 @@ class _HostCUDA:
         return getattr(np, key)
 
 
-def _compare(xp, direction, index):
+def _array_path(call, *args, **kwargs):
+    with pytest.MonkeyPatch.context() as patch:
+        patch.setattr(escape, "fused_box_prism", lambda *_: False)
+        return call(*args, **kwargs)
+
+
+def _compare(xp, direction, index, *, resident=False):
     segments = _box()
     n = np.asarray(direction) / np.linalg.norm(direction)
-    reference = escape.segment_escape_paths(segments, index, n, xp=xp)
-    with case_constants_scope():
-        actual = escape.segment_escape_paths(segments, index, n, xp=xp)
+    reference = _array_path(escape.segment_escape_paths, segments, index, n, xp=xp)
+    if resident:
+        device = {k: xp.asarray(v) if isinstance(v, np.ndarray) else v for k, v in segments.items()}
+        actual = escape.segment_escape_paths(device, index, n, xp=xp)
+    else:
+        with case_constants_scope():
+            actual = escape.segment_escape_paths(segments, index, n, xp=xp)
     for value, expected in zip(actual, reference, strict=True):
         assert value.dtype == expected.dtype
         assert value.shape == expected.shape
@@ -129,6 +139,37 @@ def test_host_fused_box_piece_parity(monkeypatch, host_kernel, real):
     assert launches == [xp] * len(_DIRECTIONS)
 
 
+@pytest.mark.parametrize("real", [np.float32, np.float64])
+def test_resident_fused_box_piece_parity_without_scorer(monkeypatch, host_kernel, real):
+    """Device-resident rows take the fused kernel outside a host-fed scorer."""
+    monkeypatch.setattr(escape, "REAL", real)
+    monkeypatch.setattr(prism, "scorer_host_claims_active", lambda: False)
+    launches = []
+
+    def kernel(xp):
+        launches.append(xp)
+        return host_kernel
+
+    monkeypatch.setattr(prism, "_box_kernel", kernel)
+    xp = _HostCUDA()
+    for direction in _DIRECTIONS:
+        _compare(xp, direction, np.arange(130, -1, -1), resident=True)
+    assert launches == [xp] * len(_DIRECTIONS)
+
+
+def test_host_rows_without_scorer_keep_array_path():
+    segments = _box()
+    n = np.asarray(_DIRECTIONS[2]) / np.linalg.norm(_DIRECTIONS[2])
+
+    class _Device:
+        __name__ = "cupy"
+        cuda = _HostCUDA.cuda
+        ndarray = type("DeviceArray", (), {})
+
+    assert not prism.fused_box_prism(segments, n, _Device())
+    assert not prism.host_fed_prism(segments, n, _HostCUDA())
+
+
 def test_identity_box_expansion_retains_fraction_and_clock(monkeypatch, host_kernel):
     xp = _HostCUDA()
     monkeypatch.setattr(prism, "scorer_host_claims_active", lambda: True)
@@ -146,7 +187,7 @@ def test_identity_box_expansion_retains_fraction_and_clock(monkeypatch, host_ker
     )
     original = {k: v.copy() for k, v in segments.items() if isinstance(v, np.ndarray)}
     n = np.array([1.0, 0.0, 1.0]) / np.sqrt(2.0)
-    reference, *_ = expand_escape_pieces(segments, n, keep_f64=True, xp=xp)
+    reference, *_ = _array_path(expand_escape_pieces, segments, n, keep_f64=True, xp=xp)
     assert reference["L_ang"].size == 2 and reference["r_mid_f64"][0, 0] != original["r_mid"][0, 0]
     monkeypatch.setattr(xp, "bincount", lambda *a, **kw: pytest.fail("identity gather"))
     with case_constants_scope():
@@ -167,7 +208,24 @@ def test_cuda_host_fed_box_piece_and_gradient_parity(monkeypatch):
         _compare(xp, direction, xp.arange(130, -1, -1))
         segments = _box()
         n = np.asarray(direction) / np.linalg.norm(direction)
-        reference = escape.segment_escape_gradient(segments, n, xp=xp)
+        reference = _array_path(escape.segment_escape_gradient, segments, n, xp=xp)
         with case_constants_scope():
             gradient = escape.segment_escape_gradient(segments, n, xp=xp)
+        assert gradient.tobytes() == reference.tobytes()
+
+
+@pytest.mark.hardware
+@pytest.mark.skipif(BACKEND.name != "cuda", reason="requires CUDA scoring")
+@pytest.mark.parametrize("real", [np.float32, np.float64])
+def test_cuda_resident_box_piece_and_gradient_parity(monkeypatch, real):
+    xp = BACKEND.xp
+    monkeypatch.setattr(escape, "REAL", real)
+    monkeypatch.setattr(prism, "scorer_host_claims_active", lambda: False)
+    for direction in _DIRECTIONS:
+        _compare(xp, direction, xp.arange(130, -1, -1), resident=True)
+        _compare(xp, direction, xp.arange(0), resident=True)
+        segments = {k: xp.asarray(v) if isinstance(v, np.ndarray) else v for k, v in _box().items()}
+        n = np.asarray(direction) / np.linalg.norm(direction)
+        reference = _array_path(escape.segment_escape_gradient, segments, n, xp=xp)
+        gradient = escape.segment_escape_gradient(segments, n, xp=xp)
         assert gradient.tobytes() == reference.tobytes()

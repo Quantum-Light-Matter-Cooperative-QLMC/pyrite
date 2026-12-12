@@ -49,12 +49,10 @@ def _host_scorer():
     return scorer_host_claims_active() and active_case_constants() is not None
 
 
-def host_fed_prism(segments, n_hat, xp):
-    """Use the #2013 CUDA route only inside a host-fed scorer reservation."""
+def _fused_prism_eligible(segments, n_hat, xp):
     return (
         getattr(xp, "__name__", None) == "cupy"
         and not xp.cuda.runtime.is_hip
-        and _host_scorer()
         and "_cxr_prism_exit" not in segments
         and segments.get("crystal_width_ang") is not None
         and segments.get("crystal_height_ang") is not None
@@ -62,6 +60,23 @@ def host_fed_prism(segments, n_hat, xp):
         and n_hat.shape == (3,)
         and np.isfinite(n_hat).all()
     )
+
+
+def host_fed_prism(segments, n_hat, xp):
+    """Use the #2013 CUDA route only inside a host-fed scorer reservation."""
+    return _fused_prism_eligible(segments, n_hat, xp) and _host_scorer()
+
+
+def fused_box_prism(segments, n_hat, xp):
+    """Use the fused box escape kernel for host-fed or CUDA-resident segments.
+
+    Resident rows (``r_mid``, ``v_hat`` and ``L_ang`` already device arrays)
+    take the same bit-identical kernel as host-fed rows (#2013).
+    """
+    if not _fused_prism_eligible(segments, n_hat, xp):
+        return False
+    resident = all(isinstance(segments.get(k), xp.ndarray) for k in ("r_mid", "v_hat", "L_ang"))
+    return resident or _host_scorer()
 
 
 def blocked_prism_exit(r, d, *, z_min_ang, z_max_ang, width_ang, height_ang, xp):
