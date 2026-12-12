@@ -57,11 +57,12 @@ def _post_probe_capacity(
     return expanded if core.reservation.can_claim(size) else cap
 
 
-def _try_guarded_batch(core, owner, run, allocate, launch, nseg, max_segments):
+def _try_guarded_batch(core, owner, run, allocate, launch, retire_previous, nseg, max_segments):
     """Run one larger launch; return None after a recoverable memory refusal."""
     _, m, cap, _ = run
     try:
         scratch, status = allocate(m, cap)
+        retire_previous()
         size = core.native_bytes(m)
         claim = core.reservation.claim(size, "native transport launch")
     except HostMemoryResourceError as error:

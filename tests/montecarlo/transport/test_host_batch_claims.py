@@ -311,8 +311,9 @@ def test_guarded_post_probe_replays_stock_width_after_claim_refusal(monkeypatch,
     def claim_with_pressure(size, phase):
         nonlocal available
         if phase == "per-electron host batch scratch" and size == 6 * 10 * row_bytes:
-            # Only the probe's scratch can still be live at the stock claim.
-            assert token.claim_bytes_by_phase()[phase] == 2 * 8 * row_bytes
+            # The old probe allocation can outlive a failed scratch claim.
+            probe_bytes = 2 * 8 * row_bytes if phase == refusal else 0
+            assert token.claim_bytes_by_phase()[phase] == probe_bytes
         if phase == refusal and size == phases[phase] and not refused:
             refused.append(phase)
             available = peer.capacity_bytes + token.claimed_bytes + size - 1

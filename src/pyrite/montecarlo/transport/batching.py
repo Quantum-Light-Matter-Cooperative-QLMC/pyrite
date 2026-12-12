@@ -579,6 +579,10 @@ def _drive_per_electron_batches(
         finally:
             _nsys_pop()
 
+    def retire_previous():
+        nonlocal scratch, status, seg_count, exit_code
+        del scratch, status, seg_count, exit_code
+
     warned = False
     cap = max(1, int(config.seg_capacity))
     seen_max = 0
@@ -615,6 +619,7 @@ def _drive_per_electron_batches(
                     (e, m, launch_cap, d_keys),
                     allocate,
                     launch,
+                    retire_previous,
                     nseg,
                     max_segments,
                 )
@@ -637,7 +642,7 @@ def _drive_per_electron_batches(
                 break
             if launch_cap != cap:
                 # Release the wider scratch before attempting the stock rung.
-                scratch = status = seg_count = exit_code = None
+                retire_previous()
             cap = _capacity_for(seen_max, config)
             d_pos[sl], d_dirs[sl], d_E[sl], d_clock[sl] = snap
             m = _batch_electrons(e, cap, Ne, config, row_bytes)
