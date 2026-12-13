@@ -17,6 +17,7 @@ optical-finite-boundary-field
 optical-wavefront-propagation
 optical-ctr-population
 frank-tamm-homogeneous-dielectric
+cherenkov-track-integration
 brem-source-comparison
 fixed-w-forward-bremsstrahlung
 brem-spectrum

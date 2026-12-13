@@ -124,14 +124,18 @@ denominator is the caller's incident count, including primaries that never
 radiate. Secondary electrons (`generation > 0`) and transported positrons
 (`launch_kind = 3`) are analog tracks of their primary's history; they add
 with $z^2=1$ and are not separate denominators. The primary-only share is
-kept separately.
+kept separately. Only transported tracks radiate. Delta rays deposited
+locally contribute no light: those below `secondary_threshold_eV`, or all of
+them without secondary transport. For MeV electrons in thick radiators this
+can underestimate the yield at the percent level.
 
 **CSDA limit.** Under continuous slowing down a history that stops in the
 medium travels $ds=dT/S(T)$, whatever its scattering, so its yield is
 $\int Y(T)/S(T)\,dT$ with $Y$ the band-integrated constant-speed yield. A
 thick fused-silica slab test reproduces this to $10^{-4}$ (observed
 $4\times10^{-6}$) from real transported rows. The interpolation error of a
-row scales with its fractional energy loss. Typical flights lose much less
+row is second order in its fractional energy loss, so the total error is
+$O(L^2)$, the same order as the transport's midpoint-RK2 rows. Typical flights lose much less
 than 1 %, and refining long lossy flights with `subdivide_flights`
 converges monotonically.
 

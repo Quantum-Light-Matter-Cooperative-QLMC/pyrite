@@ -36,9 +36,11 @@ Secondary electrons and positrons are analog (unit weight) tracks of their
 primary's history and add with charge number ``z = 1``. The scorer draws no
 random numbers.
 
+Electron/positron rows only (rest energy ``m_e c^2``); only transported
+tracks radiate, so delta rays deposited locally (below the secondary
+threshold, or all of them without secondary transport) add no light.
 Validity gates (refused, not clipped): midpoint rows only; grooved or
-channeling-zone rows; nonelectron rest mass; photon grid outside the bound
-medium band; emitted in-band optical energy above ``max_energy_fraction`` of
+channeling-zone rows; photon grid outside the bound medium band; emitted in-band optical energy above ``max_energy_fraction`` of
 the soft (continuous) loss of the scored rows, since the transport does not
 feed radiation back; largest photon energy above ``max_recoil_fraction`` of
 the smallest radiating kinetic energy (single-photon recoil). Interface and
@@ -311,7 +313,7 @@ def _check_gates(source: CherenkovTrackSource) -> None:
 
 
 def cherenkov_track_source(
-    segments: Mapping[str, Any] | CherenkovTrackRows,
+    segments: Mapping[str, Any],
     medium: CherenkovMedium,
     energy_eV: Any,
     *,
@@ -330,11 +332,7 @@ def cherenkov_track_source(
 
     Validation: cherenkov-track-integration
     """
-    rows = (
-        segments
-        if isinstance(segments, CherenkovTrackRows)
-        else cherenkov_track_rows(segments, layer=layer)
-    )
+    rows = cherenkov_track_rows(segments, layer=layer)
     energy = np.asarray(energy_eV, dtype=float)
     _check_grid(energy, medium)
     if int(n_incident) != n_incident or n_incident < 1:

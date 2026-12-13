@@ -260,8 +260,11 @@ grooved and channeling-zone rows are refused. Rows are analog, and transport
 carries no statistical weights. The source adds no transport random draws,
 and identical rows give identical results in any order or batching. It is
 not yet wired into a case, campaign, checkpoint or replay path. Its claim,
-`cherenkov-track-integration`, awaits fresh-context verification and the
-Geant4 slowing-electron comparison.
+`cherenkov-track-integration`, is anchored: a fresh-context review
+rederived it, and the Geant4 slowing-electron comparison
+(`checks/cherenkov_geant4`, `silica_e_stop`) agrees on identical steps
+within 0.13 %. That validates the internal source only. The selector, escape
+and observations remain open.
 
 Before wiring track integration into replay, audit the stored segment schema for
 path endpoints, speed evolution, direction, material membership, particle
