@@ -471,7 +471,8 @@ def _interval_lut(nominal_ratio):
 
     Bucket ``b`` covers ``[b/256, (b+1)/256)``; the last also holds 1. Every
     bucket may contain at most one interior knot (index 1..last inner), so one
-    comparison with the search's own ``>=`` recovers its exact bracket.
+    comparison with the search's own ``>=`` recovers its exact bracket. The
+    staged library grid has 0.5 on an edge, which is admitted.
     """
     key = int(nominal_ratio.data.ptr)
     hit = _LUT_CACHE.get(key)
@@ -484,8 +485,8 @@ def _interval_lut(nominal_ratio):
     if knots[0] == 0 and np.all(np.diff(knots) > 0) and knots.size == last + 2:
         edges = np.arange(_LUT_BUCKETS + 1, dtype=np.float64) / _LUT_BUCKETS
         counts = np.histogram(interior.astype(np.float64), bins=edges)[0]
-        on_edge = np.isin(interior.astype(np.float64), edges)
-        if counts.max(initial=0) <= 1 and not on_edge.any():
+        # A knot on a bucket's left edge is already in that bucket's index.
+        if counts.max(initial=0) <= 1:
             left = edges[:-1].astype(np.float32)
             lower = np.searchsorted(interior, left, side="right")
             lut = xp.asarray(lower.astype(np.uint8))
