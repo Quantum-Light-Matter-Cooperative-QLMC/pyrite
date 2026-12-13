@@ -325,8 +325,8 @@ def make_cpu_transport_core(
             rad_draws = np.zeros(Ne, dtype=np.uint64)
             rad_element_rates = np.empty(rad_Z.shape[1], dtype=np.float64)
             rad_scratch_rates = np.empty(rad_Z.shape[1], dtype=np.float64)
-            # Table lookups stay inline; exact quadrature stays out of line (#841).
-            rad_table, rad_upper_offset = rad_plasma.size != rad_nel.size, rad_nel.size - n_layers
+            rad_rows = rad_nel.size
+            rad_table, rad_upper_offset = rad_plasma.size != rad_rows, rad_rows - n_layers
         if mixed:
             assert mixed_args is not None
             mix_c2, mix_limit, mix_tables = mixed_args
@@ -478,7 +478,9 @@ def make_cpu_transport_core(
                 upper_flight = rad_upper_offset != 0 and E_j > 1e5
                 rad_L = L + rad_upper_offset * upper_flight
                 if rad_table:
-                    rad_soft, mu_rad = _moments.table_moments(rad_plasma, n_layers, L, E_j * 1e3)
+                    rad_soft, mu_rad = _moments.table_moments(
+                        rad_plasma, rad_rows, rad_L, E_j * 1e3
+                    )
                 else:
                     rad_soft, mu_rad = _moments.exact_moments(
                         radiative_args, rad_L, E_j * 1e3, rad_element_rates
@@ -740,7 +742,7 @@ def make_cpu_transport_core(
                     if radiative:
                         if rad_table:
                             rad_cut_soft, _ = _moments.table_moments(
-                                rad_plasma, n_layers, L, E_mid * 1e3
+                                rad_plasma, rad_rows, rad_L, E_mid * 1e3
                             )
                         else:
                             rad_cut_soft, _ = _moments.exact_moments(
@@ -784,15 +786,13 @@ def make_cpu_transport_core(
                                 J_arr, k_arr, coeff_arr, E_cross_arr, 0.0, E_mid
                             )
                         if radiative:
+                            rad_E_eV = max(E_mid, 1e5 * upper_flight) * 1e3
                             if rad_table:
                                 rad_mid_soft, _ = _moments.table_moments(
-                                    rad_plasma, n_layers, L, E_mid * 1e3
+                                    rad_plasma, rad_rows, rad_L, rad_E_eV
                                 )
                             else:
-                                rad_mid_soft, _ = _moments.exact_moments(
-                                    radiative_args, rad_L, max(E_mid, 1e5 * upper_flight) * 1e3,
-                                    rad_scratch_rates,
-                                )  # fmt: skip
+                                rad_mid_soft, _ = _moments.exact_moments(radiative_args, rad_L, rad_E_eV, rad_scratch_rates)  # fmt: skip
                             mid_rate -= rad_mid_soft * 1e-3
                         E_end_j = max(E_j + step_j * mid_rate, stop_E if switch_first else -np.inf)
                     if lut:

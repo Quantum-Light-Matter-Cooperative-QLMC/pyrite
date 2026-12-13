@@ -882,14 +882,13 @@ def validate_candidate_radiative_args(p, radiative_mode, shell_mode):
     """Admit the exact continuous-loss electron candidate."""
     if p._electron_radiative_layers is not None and (
         not radiative_mode
-        or p.radiative_moments != "exact"
         or p.transport_precision != "fp64"
         or p.straggling
         or p.mixed_elastic is not None
         or shell_mode
     ):
         raise ValueError(
-            "candidate radiative banks require exact FP64 radiative moments "
+            "candidate radiative banks require FP64 "
             "and detailed elastic transport with continuous collision stopping"
         )
 
@@ -998,8 +997,21 @@ def radiative_core_args(
     if moment_mode == "table":
         from .radiative_moment_transport import pack_transport_moments
 
+        bank_bounds = None
+        if electron_layers is not None:
+            if cutoff_eV >= 1e8:
+                raise ValueError("candidate moment tables require a photon cutoff below 100 MeV")
+            bank_bounds = [(max(cutoff_eV, layer.minimum_eV), 1e8) for layer in electron_layers]
+            bank_bounds += [(1e8, layer.maximum_eV) for layer in electron_layers]
         plasma = pack_transport_moments(
-            compositions, tables, min_cutoff_eV, maximum_eV, cutoff_eV, packed, policy=moment_policy
+            compositions,
+            tables,
+            min_cutoff_eV,
+            maximum_eV,
+            cutoff_eV,
+            packed,
+            policy=moment_policy,
+            bank_bounds=bank_bounds,
         )
         packed = (*packed[:-1], plasma)
     elif moment_mode != "exact":

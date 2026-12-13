@@ -18,7 +18,7 @@ import numpy as np
 
 from ..._radiative_moment_policy import RADIATIVE_MOMENT_MODEL
 from ._thread_table_pins import lookup_thread_table, remember_thread_table
-from .radiative_moments import MomentPolicy, prepare_radiative_moments
+from .radiative_moments import MomentPolicy, _prepare_layer_moments, prepare_radiative_moments
 
 _CACHE_SIZE = 8
 _cache: OrderedDict[str, np.ndarray] = OrderedDict()
@@ -35,8 +35,10 @@ def validate_moment_policy(policy, mode, coupled):
         raise ValueError("radiative moment policy requires coupled table transport")
 
 
-def _cache_key(compositions, tables, lo, hi, cutoff, exact, policy):
-    digest = hashlib.sha256(repr((RADIATIVE_MOMENT_MODEL, lo, hi, cutoff, policy)).encode())
+def _cache_key(compositions, tables, lo, hi, cutoff, exact, policy, bank_bounds):
+    digest = hashlib.sha256(
+        repr((RADIATIVE_MOMENT_MODEL, lo, hi, cutoff, policy, bank_bounds)).encode()
+    )
     # Source admission reads table endpoints; moments read only ``exact``.
     for element in sorted({element for comp in compositions for element, _ in comp}):
         table = tables[element]
@@ -65,7 +67,9 @@ def _readonly_moments(value: np.ndarray) -> np.ndarray:
     return value
 
 
-def pack_transport_moments(compositions, tables, lo, hi, cutoff, exact, *, policy=None):
+def pack_transport_moments(
+    compositions, tables, lo, hi, cutoff, exact, *, policy=None, bank_bounds=None
+):
     """Packed moment buffer for the exact ``pack_radiative_layer_tables`` output.
 
     ``exact`` must be that packer's tuple for the same compositions, tables
@@ -73,7 +77,9 @@ def pack_transport_moments(compositions, tables, lo, hi, cutoff, exact, *, polic
     the per-layer plasma energy that leads the returned buffer.
     """
     policy = MomentPolicy() if policy is None else policy
-    key = _cache_key(compositions, tables, float(lo), float(hi), float(cutoff), exact, policy)
+    key = _cache_key(
+        compositions, tables, float(lo), float(hi), float(cutoff), exact, policy, bank_bounds
+    )
     pinned = lookup_thread_table("radiative moments", key)
     if pinned is not None:
         return pinned
@@ -81,19 +87,30 @@ def pack_transport_moments(compositions, tables, lo, hi, cutoff, exact, *, polic
         if key in _cache:
             _cache.move_to_end(key)
             return remember_thread_table("radiative moments", key, _cache[key], _readonly_moments)
-    prepared = prepare_radiative_moments(
-        compositions, tables, lo, hi, cutoff, policy=policy, source_admission="exact-reference"
-    )
-    counts = np.asarray([g.size for g in prepared.energy_eV], dtype=np.int64)
+    if bank_bounds is None:
+        prepared = prepare_radiative_moments(
+            compositions, tables, lo, hi, cutoff, policy=policy, source_admission="exact-reference"
+        )
+        grids, logs, moments = prepared.energy_eV, prepared.log_energy, prepared.moments
+    else:
+        grids, moments, _ = zip(
+            *(
+                _prepare_layer_moments(exact, layer, left, right, cutoff, policy)
+                for layer, (left, right) in enumerate(bank_bounds)
+            ),
+            strict=True,
+        )
+        logs = tuple(np.log(grid) for grid in grids)
+    counts = np.asarray([g.size for g in grids], dtype=np.int64)
     starts = np.r_[0, np.cumsum(counts[:-1])]
     packed = np.ascontiguousarray(
         np.r_[
             exact[-1],
             starts,
             counts,
-            *prepared.energy_eV,
-            *prepared.log_energy,
-            np.concatenate(prepared.moments).ravel(),
+            *grids,
+            *logs,
+            np.concatenate(moments).ravel(),
         ],
         dtype=np.float64,
     )
@@ -105,13 +122,15 @@ def pack_transport_moments(compositions, tables, lo, hi, cutoff, exact, *, polic
     return remember_thread_table("radiative moments", key, packed, _readonly_moments)
 
 
-def add_moment_identity(result, arguments, policy=None):
+def add_moment_identity(result, arguments, policy=None, *, candidate=False):
     """Persist exact/table policy and the actual numerical-buffer content pin."""
     layers = arguments[2].size
     packed = arguments[-1]
     table = packed.size > layers
     result["radiative"]["moment_model"] = RADIATIVE_MOMENT_MODEL if table else "exact"
     if table:
+        if candidate:
+            result["radiative"]["moment_model"] = f"dual-bank-{RADIATIVE_MOMENT_MODEL}"
         result["radiative"]["moment_table_sha256"] = hashlib.sha256(
             memoryview(np.ascontiguousarray(packed))
         ).hexdigest()

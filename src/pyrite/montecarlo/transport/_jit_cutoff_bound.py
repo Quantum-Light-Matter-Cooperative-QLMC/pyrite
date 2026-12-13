@@ -100,7 +100,7 @@ def add_soft_moment_bound(ok, bound, nel, plasma, cutoff_keV):
     ``cutoff_keV`` holds every electron's cutoff; coverage must reach the least.
     """
     n_layers = nel.size
-    if not ok or plasma.size == n_layers or cutoff_keV.size == 0:
+    if not ok or n_layers != bound.size or plasma.size == n_layers or cutoff_keV.size == 0:
         return False
     total = (plasma.size - 3 * n_layers) // 5
     energy_base = 3 * n_layers

@@ -50,9 +50,13 @@ def _scaled_sdcs_at(reduced, row, fraction, nominal, top, scaled_sdcs):
         if reduced >= top[r]:
             values[side] = scaled_sdcs[r, nominal.size - 1]
             continue
-        lower = 0
-        while lower + 1 < nominal.size - 1 and reduced >= nominal[lower + 1]:
-            lower += 1
+        lower, upper = 0, nominal.size - 1
+        while upper - lower > 1:
+            middle = (lower + upper) // 2
+            if reduced >= nominal[middle]:
+                lower = middle
+            else:
+                upper = middle
         x0 = nominal[lower]
         x1 = top[r] if lower == nominal.size - 2 else nominal[lower + 1]
         weight = (reduced - x0) / (x1 - x0)

@@ -1230,7 +1230,7 @@ def _add_optional_fields(t, o, rows, result):
         )
         from .radiative_moment_transport import add_moment_identity
 
-        add_moment_identity(result, t.radiative_args, p._radiative_moment_policy)
+        add_moment_identity(result, t.radiative_args, p._radiative_moment_policy, candidate=p._electron_radiative_layers is not None)  # fmt: skip
     if p.collect_diagnostics:
         result["transport_diagnostics"] = _flight_diagnostic_summary(
             rows["seg_E"],

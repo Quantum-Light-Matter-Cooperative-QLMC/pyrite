@@ -178,7 +178,7 @@ def run_case(case, ne, first_batch, elastic_npz=None, transport_core="per-electr
         extra = dict(
             _electron_radiative_layers=(layer,),
             max_dE_frac=0.005,
-            radiative_moments="exact",
+            radiative_moments="table",
             transport_precision="fp64",
         )
     else:

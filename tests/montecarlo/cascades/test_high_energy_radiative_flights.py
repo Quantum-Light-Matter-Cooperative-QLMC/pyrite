@@ -11,6 +11,7 @@ from pyrite.montecarlo.spectrum.brem_bremslib import prepare_bremslib_table
 from pyrite.montecarlo.transport.api import _simulate_trajectories
 from pyrite.montecarlo.transport.events import EVENT_HARD_RADIATIVE, EVENT_SUBSTEP
 from pyrite.montecarlo.transport.hard_radiative import build_radiative_partition
+from pyrite.montecarlo.transport.radiative_moments import MomentPolicy
 from pyrite.validation.high_energy_radiative import prepare_electron_layer
 from tests.helpers.bremslib import synthetic_bremslib_arrays
 
@@ -77,11 +78,13 @@ def _run(banks, core, energy_keV, **overrides):
     ],
 )
 @pytest.mark.parametrize("energy_keV", [100_000.0, 100_000.01, 105_000.0])
-def test_flight_selects_bank_and_keeps_the_radiative_clock(banks, core, energy_keV):
+@pytest.mark.parametrize("mode", ["exact", "table"])
+def test_flight_selects_bank_and_keeps_the_radiative_clock(banks, core, energy_keV, mode):
     from pyrite.montecarlo.transport._jit_radiative import radiative_stream_keys
     from pyrite.montecarlo.transport.kinematics import _stream_uniform_scalar
 
-    result = _run(banks, core, energy_keV)
+    policy = MomentPolicy(held_out_count=101) if mode == "table" else None
+    result = _run(banks, core, energy_keV, radiative_moments=mode, _radiative_moment_policy=policy)
     tables, layer, source, radiation_length = banks
     start, end = result["E_start_keV"], result["E_end_keV"]
     kinds = result["event_kind"]
