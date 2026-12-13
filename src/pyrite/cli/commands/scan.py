@@ -19,6 +19,7 @@ from .. import _completion as _cli_completion
 from .. import _implicit_defaults
 from .._deprecations import RetiredOption, canonical_option
 from .._options import remote_option
+from . import _photon_aperture
 
 _PERFORMANCE_PROFILE_RE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]*")
 
@@ -58,7 +59,7 @@ def _trajectories_dir(ctx, param, value):
 @click.command(
     "run",
     help=(
-        "Run a catalog profile's MC sweeps or one ephemeral pixel scene.\n\n"
+        "Run catalog MC sweeps or one local physical scene.\n\n"
         "PROFILE defaults to PYRITE_PROFILE or the configured profile.current; with "
         "neither set, naming no profile is a usage error. PROFILE "
         "owns material membership, campaign ranges, and workload settings. "
@@ -68,7 +69,9 @@ def _trajectories_dir(ctx, param, value):
         "data beneath <material>/; variants use "
         "identity-qualified stems. With --ephemeral, require -m and singleton "
         "scene/workload grids, run one pixel detector without checkpoint, cache, "
-        "or observation-store I/O, and optionally export factorized arrays."
+        "or observation-store I/O, and optionally export factorized arrays. "
+        "Photon aperture settings select one fixed-count local scene, with a new checkpoint "
+        "unless --ephemeral is given."
     ),
 )
 @click.argument(
@@ -89,18 +92,18 @@ def _trajectories_dir(ctx, param, value):
 @click.option(
     "--ephemeral",
     is_flag=True,
-    help="Run one local pixel scene without checkpoint/cache/observation I/O; requires -m and singleton grids.",
+    help="Run one local physical scene without checkpoint/cache/observation I/O; requires -m and singleton grids.",
 )
 @click.option(
     "--detector",
     "detector_id",
     metavar="ID",
-    help="Pixel detector ID for --ephemeral; required when several pixel detectors exist.",
+    help="Detector ID for an ephemeral or photon aperture run.",
 )
 @click.option(
     "--output-file",
     type=click.Path(path_type=Path, dir_okay=False, writable=True),
-    help="With --ephemeral, write full factorized arrays as a new compressed .npz file; never overwrite.",
+    help="Export ephemeral scene or photon aperture arrays to a new compressed .npz file.",
 )
 @click.option(
     "--workers",
@@ -328,6 +331,7 @@ def _trajectories_dir(ctx, param, value):
     metavar="SHA12",
     help="With --remote, use an existing pinned deployment and skip code upload.",
 )
+@_photon_aperture.photon_options
 @remote_option
 @click.option("--wait", is_flag=True, help="Wait for remote completion and pull results.")
 @click.option("--detach", is_flag=True, help="Return after remote submission.")
@@ -345,6 +349,29 @@ def _trajectories_dir(ctx, param, value):
 @_cli_core.output_option(wide=True)
 def _command(ctx, **options):
     """Click entry point for the staged root migration."""
+    overrides = _photon_aperture.photon_overrides(options)
+    if overrides.get("source") == "none" and len(overrides) > 1:
+        raise click.UsageError("--photon-source none cannot be combined with other photon options")
+    resolved_profile = _resolve_current_profile(options["catalog_profile"])
+    if _photon_aperture.selected_profile(resolved_profile.value, overrides):
+        _implicit_defaults.require_explicit_profile(resolved_profile)
+        return _run_photon_aperture(ctx, options, resolved_profile.value, overrides)
+    _check_ordinary_run_options(options)
+    if options["ephemeral"]:
+        return _run_ephemeral(ctx, options)
+    options["catalog_profile"] = resolved_profile.value
+    _check_mode_combinations(ctx, options)
+    _implicit_defaults.require_explicit_profile(resolved_profile)
+    if options["remote_target"] is not None or options["nsys"]:
+        _refuse_unstaged_gdf_beam(options["catalog_profile"])
+    if options["remote_target"] is not None:
+        return _run_remote(ctx, options)
+    if resolved_profile is not None:
+        _implicit_defaults.require_explicit_instrument(options["catalog_profile"])
+    return _run_local(options)
+
+
+def _check_ordinary_run_options(options):
     if not options["ephemeral"] and (
         options["detector_id"] is not None or options["output_file"] is not None
     ):
@@ -362,23 +389,10 @@ def _command(ctx, **options):
             "--execution is for ordinary sweeps; it cannot be combined with "
             "--ephemeral or -R/--remote"
         )
-    if options["ephemeral"]:
-        return _run_ephemeral(ctx, options)
-    resolved_profile = _resolve_current_profile(options["catalog_profile"])
-    options["catalog_profile"] = resolved_profile.value
-    _check_mode_combinations(ctx, options)
-    _implicit_defaults.require_explicit_profile(resolved_profile)
-    if options["remote_target"] is not None or options["nsys"]:
-        _refuse_unstaged_gdf_beam(options["catalog_profile"])
-    if options["remote_target"] is not None:
-        return _run_remote(ctx, options)
-    if resolved_profile is not None:
-        _implicit_defaults.require_explicit_instrument(options["catalog_profile"])
-    return _run_local(options)
 
 
-# Parameter sources that count as a user (not a built-in default) choice for
-# --ephemeral's allow-list. Other combination checks read COMMANDLINE only.
+# Parameter sources that count toward the singleton option allow-list.
+# Other combination checks read COMMANDLINE only.
 _USER_PARAMETER_SOURCES = frozenset(
     {
         click.core.ParameterSource.COMMANDLINE,
@@ -396,6 +410,7 @@ _EPHEMERAL_PARAMETER_NAMES = frozenset(
         "json_output",
         "no_progress",
         "verbose",
+        "photon_source",
     }
 )
 _LOCAL_ONLY_PARAMETER_FLAGS = {
@@ -466,6 +481,29 @@ def _run_ephemeral(ctx, options):
         resolver=resolver,
         usage_errors=True,
     )
+
+
+def _run_photon_aperture(ctx, options, profile, overrides):
+    from ._simulation import simulation_usage_error
+
+    output_format = "json" if options["json_output"] else "table"
+    allowed = _EPHEMERAL_PARAMETER_NAMES | set(_photon_aperture._OPTION_NAMES)
+    if not options["ephemeral"]:
+        allowed = allowed | {"checkpoint_dir"}
+    incompatible = [
+        parameter.opts[0]
+        for parameter in ctx.command.params
+        if parameter.name not in allowed
+        and ctx.get_parameter_source(parameter.name) in _USER_PARAMETER_SOURCES
+    ]
+    if incompatible or options.get("perf"):
+        flags = ", ".join(incompatible) or "performance profiling"
+        simulation_usage_error(
+            f"photon transport requires a local singleton run; remove {flags}",
+            output_format,
+            schema=_photon_aperture.RUN_SCHEMA,
+        )
+    return _photon_aperture.run_aperture(options, profile, overrides, output_format)
 
 
 def _check_remote_only_flags(options):
@@ -832,6 +870,7 @@ performance_command = _derived_command(
         "ephemeral",
         "detector_id",
         "output_file",
+        *_photon_aperture._OPTION_NAMES,
     },
     implied={
         "perf": True,

@@ -11,7 +11,7 @@ Version: `0.40.1`
 ```text
 Usage: pyrite run [OPTIONS] [PROFILE]
 
-  Run a catalog profile's MC sweeps or one ephemeral pixel scene.
+  Run catalog MC sweeps or one local physical scene.
 
   PROFILE defaults to PYRITE_PROFILE or the configured profile.current; with neither
   set, naming no profile is a usage error. PROFILE owns material membership, campaign
@@ -21,18 +21,19 @@ Usage: pyrite run [OPTIONS] [PROFILE]
   Resumes compatible checkpoints in CHECKPOINTS. Full writes component data beneath
   <material>/; variants use identity-qualified stems. With --ephemeral, require -m and
   singleton scene/workload grids, run one pixel detector without checkpoint, cache, or
-  observation-store I/O, and optionally export factorized arrays.
+  observation-store I/O, and optionally export factorized arrays. Photon aperture
+  settings select one fixed-count local scene, with a new checkpoint unless --ephemeral
+  is given.
 
 Options:
   -m, --material MATERIAL         Run one member of PROFILE instead of its full
                                   membership.
-  --ephemeral                     Run one local pixel scene without
+  --ephemeral                     Run one local physical scene without
                                   checkpoint/cache/observation I/O; requires -m and
                                   singleton grids.
-  --detector ID                   Pixel detector ID for --ephemeral; required when
-                                  several pixel detectors exist.
-  --output-file FILE              With --ephemeral, write full factorized arrays as a
-                                  new compressed .npz file; never overwrite.
+  --detector ID                   Detector ID for an ephemeral or photon aperture run.
+  --output-file FILE              Export ephemeral scene or photon aperture arrays to a
+                                  new compressed .npz file.
   --workers NUMBER                run_cases max_workers (default auto; 0 = serial, no
                                   transport pool).
   --execution NAME                Select a named execution profile (built-in: local,
@@ -86,6 +87,24 @@ Options:
   --dry-run                       With -R/--remote, print submission preview only.
   --deployment SHA12              With --remote, use an existing pinned deployment and
                                   skip code upload.
+  --photon-source [brem|characteristic|annihilation|none]
+                                  Select a photon source. 'none' disables the profile
+                                  selection.
+  --photon-edges-ev TEXT          Comma-separated, increasing photon histogram edges in
+                                  eV.
+  --photon-n-samples INTEGER RANGE
+                                  Number of brem proposals. Omit for event sources.
+                                  [x>=1]
+  --photon-seed INTEGER RANGE     Photon RNG seed. Defaults to the Case seed.
+                                  [0<=x<=18446744073709551615]
+  --photon-cutoff-ev FLOAT        Photon transport cutoff in eV (default 1000).
+  --photon-electron-cutoff-ev FLOAT
+                                  Electron cutoff in eV (default 1000).
+  --photon-source-ceiling-ev FLOAT
+                                  Upper brem proposal energy in eV (default 1000000).
+  --photon-charged-feedback / --no-photon-charged-feedback
+                                  Enable or disable charged feedback for the photon
+                                  aperture.
   --target NAME                   Use named remote compute target NAME.
   -R, --remote [TARGET]           Run remotely; bare uses the configured target, =TARGET
                                   overrides it.

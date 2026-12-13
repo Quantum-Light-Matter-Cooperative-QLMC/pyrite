@@ -11,6 +11,7 @@ import numpy as np
 from .._absorption_pruning import AbsorptionPruning
 from .._cone_splitting import ConeSplitting
 from .._numerics import CONVERGENCE_KEYS, EXECUTION_KEYS, TRANSPORT_KEYS
+from .._photon_config import PhotonTransport
 from .._precision import Precision
 from .._sampling import AdaptiveSampling
 from .._units import reject_quantity
@@ -701,6 +702,8 @@ class MaterialCatalog:
     #: resolution policies, window opt-in and point budget), keyed by profile;
     #: absent means the automatic policy.
     profile_cxr_grid_policies: Mapping[str, Mapping[str, object]] = MappingProxyType({})
+    #: Validated opt-in photon aperture selectors, keyed by profile.
+    profile_photon_transports: Mapping[str, PhotonTransport] = MappingProxyType({})
     #: Declarative finite filter plates, resolved by the single-scene CLI path.
     #: They intentionally remain plain schema data here: importing instrument
     #: objects would invert the materials -> instrument dependency boundary.

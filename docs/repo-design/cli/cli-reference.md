@@ -60,7 +60,7 @@ Destructive commands preview exact targets by default. In a TTY, accept the
 
 Choose a family for its complete help, options, defaults, and examples.
 
-- [`pyrite run`](cli-reference-run.md) — Run a catalog profile's MC sweeps or one ephemeral pixel scene.
+- [`pyrite run`](cli-reference-run.md) — Run catalog MC sweeps or one local physical scene.
 - [`pyrite app`](cli-reference-app.md) — Launch or export interactive analysis notebooks.
 - [`pyrite checkpoint`](cli-reference-checkpoint.md) — Inspect and manipulate local simulation checkpoints.
 - [`pyrite trajectories`](cli-reference-trajectories.md) — List, describe, export, and score saved trajectory captures.
@@ -200,6 +200,7 @@ Existing command fragments remain available below; each link opens the full fami
 - <span id="pyrite-checkpoint-archive-restore"></span>[`pyrite checkpoint archive restore`](cli-reference-checkpoint.md#pyrite-checkpoint-archive-restore)
 - <span id="pyrite-checkpoint-archive-store"></span>[`pyrite checkpoint archive store`](cli-reference-checkpoint.md#pyrite-checkpoint-archive-store)
 - <span id="pyrite-checkpoint-list"></span>[`pyrite checkpoint list`](cli-reference-checkpoint.md#pyrite-checkpoint-list)
+- <span id="pyrite-checkpoint-aperture"></span>[`pyrite checkpoint aperture`](cli-reference-checkpoint.md#pyrite-checkpoint-aperture)
 - <span id="pyrite-checkpoint-gc"></span>[`pyrite checkpoint gc`](cli-reference-checkpoint.md#pyrite-checkpoint-gc)
 - <span id="pyrite-checkpoint-rm"></span>[`pyrite checkpoint rm`](cli-reference-checkpoint.md#pyrite-checkpoint-rm)
 - <span id="pyrite-trajectories"></span>[`pyrite trajectories`](cli-reference-trajectories.md#pyrite-trajectories)

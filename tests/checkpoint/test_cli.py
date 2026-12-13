@@ -18,6 +18,7 @@ def test_checkpoint_group_exposes_resource_oriented_tree():
         "recompute",
         "archive",
         "list",
+        "aperture",
         "gc",
         "rm",
     ]

@@ -7,6 +7,10 @@ def select_materials(profile: str, materials=None) -> list[str]:
     if profile not in CATALOG.profile_names:
         available = ", ".join(sorted(CATALOG.profile_names)) or "(none defined)"
         raise ValueError(f"unknown profile {profile!r}; available: {available}")
+    if profile in CATALOG.profile_photon_transports:
+        raise ValueError(
+            f"profile {profile!r} selects photon transport; run it locally with pyrite run"
+        )
     membership = CATALOG.profile_materials(profile)
     selected = (
         list(materials)

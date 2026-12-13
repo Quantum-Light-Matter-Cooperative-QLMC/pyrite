@@ -14,7 +14,13 @@ from pyrite.console.output import CLIError, emit_json_result, emit_result
 
 
 def resolve_scene(
-    document, material, profile_name, detector_id=None, *, command_name="run --ephemeral"
+    document,
+    material,
+    profile_name,
+    detector_id=None,
+    *,
+    command_name="run --ephemeral",
+    photon_overrides=None,
 ):
     from pyrite.campaign.single_scene import compose_pixel_scene, resolve_pixel_scene
     from pyrite.materials import load_material_catalog
@@ -28,16 +34,28 @@ def resolve_scene(
             message += f". Did you mean: {', '.join(suggestions)}?"
         raise ValueError(message)
     catalog = load_material_catalog(_catalog_io.active_catalog_path(), profile=profile_name)
+    selection = None
+    if photon_overrides is not None:
+        from ._photon_aperture import resolve_selector
+
+        selection = resolve_selector(catalog, profile_name, photon_overrides)
     return compose_pixel_scene(
-        resolve_pixel_scene(catalog, material, profile_name, detector_id, command_name=command_name)
+        resolve_pixel_scene(
+            catalog,
+            material,
+            profile_name,
+            detector_id,
+            command_name=command_name,
+            photon_transport=selection,
+        )
     )
 
 
-def simulation_usage_error(message, output_format):
+def simulation_usage_error(message, output_format, *, schema="cxr.material.simulate"):
     """Report an ephemeral usage failure with the simulation envelope in JSON mode."""
     if output_format == "json":
         click.echo(message, err=True)
-        emit_json_result(cli_json.failure("cxr.material.simulate", {}, message), failure_exit=2)
+        emit_json_result(cli_json.failure(schema, {}, message), failure_exit=2)
     raise click.UsageError(message)
 
 

@@ -8,14 +8,19 @@ import numpy as np
 
 from .._energy_grid_encoding import encode_energy_grid
 from .._numerics import (
+    CONVERGENCE_KEYS,
+    KernelTuning,
+    VarianceReduction,
     _emission_selection,
     default_inelastic_cutoff,
     default_radiative_cutoff,
     numerics_from_flat,
 )
+from .._photon_config import PhotonTransport
 from .._sampling import FixedSampling, SamplingPolicy, adaptive_sampling
 from ..quantum._channeling import channeling_from_fields
 from .observation import filter_from_config, physical_detector_from_config
+from .target_presets import material_target
 
 if TYPE_CHECKING:
     from .._numerics import Numerics, Physics
@@ -65,14 +70,19 @@ def _profile_sampling(
 
 
 def resolve_pixel_scene(
-    catalog, material, profile_name, detector_id=None, *, command_name="run --ephemeral"
+    catalog,
+    material,
+    profile_name,
+    detector_id=None,
+    *,
+    command_name="run --ephemeral",
+    photon_transport: PhotonTransport | None = None,
 ):
-    """Resolve one profile case without constructing a Sweep or checkpoint."""
+    """Resolve one singleton profile into the shared scene settings."""
     from pyrite._cxr_reflections import reflection_controls_from_values
     from pyrite.campaign.longitudinal import LongitudinalDistribution
     from pyrite.campaign.model import Beam, Physics
-    from pyrite.campaign.sweep import BeamSpec, beam_replace, target_from_flat
-    from pyrite.config import AngularSampling as PixelScorer
+    from pyrite.campaign.sweep import BeamSpec, beam_replace, target_from_flat, target_replace
     from pyrite.detectors import EnergyBins
     from pyrite.montecarlo.transverse import TransverseDistribution
 
@@ -81,6 +91,8 @@ def resolve_pixel_scene(
     if membership is not None and material not in membership:
         raise ValueError(f"material {material!r} is not a member of profile {profile_name!r}")
     scan = spec.scan
+    if photon_transport is not None:
+        _check_aperture_profile(catalog, profile_name)
     energy = _one(scan.energy_keV, profile_name, command_name)
     beam = BeamSpec(energy_keV=energy)
     fields = catalog.profile_beam(profile_name)
@@ -103,52 +115,26 @@ def resolve_pixel_scene(
             changes.setdefault("transverse_fwhm_y_mm", None)
         beam = beam_replace(beam, **changes)
     beam = Beam.from_spec(beam)
-    target = target_from_flat(
-        spec.crystal_key,
-        thickness_ang=_one(scan.thickness_ang, profile_name, command_name),
-        tilt_deg=_one(scan.tilt_deg, profile_name, command_name),
-        tilt_azim_deg=_one(scan.tilt_azim_deg, profile_name, command_name),
-        substrate=spec.substrate,
-        stack=spec.stack or None,
-    )
-    detectors = catalog.profile_detector_set(profile_name)
-    pixel_ids = [name for name, row in detectors.items() if "distance_mm" in row]
-    if detector_id is None and len(pixel_ids) == 1:
-        detector_id = pixel_ids[0]
-    if detector_id is None:
-        raise ValueError(
-            f"{command_name} requires one pixel detector or --detector ID; "
-            f"available pixel detectors: {', '.join(pixel_ids) or 'none'}"
+    geometry = {
+        field: _one(getattr(scan, field), profile_name, command_name)
+        for field in ("thickness_ang", "tilt_deg", "tilt_azim_deg")
+    }
+    if photon_transport is None:
+        target = target_from_flat(
+            spec.crystal_key, substrate=spec.substrate, stack=spec.stack or None, **geometry
         )
-    if detector_id not in pixel_ids:
-        raise ValueError(
-            f"detector {detector_id!r} is not a pixel detector in profile {profile_name!r}; "
-            f"available: {', '.join(pixel_ids) or 'none'}"
+    else:
+        grade, fwhm = catalog.profile_mosaic_selections.get(profile_name, (None, None))
+        target = target_replace(material_target(spec), **geometry)
+        if grade is not None or fwhm is not None:
+            target = replace(target, mosaic_grade=grade, mosaic_fwhm_deg=fwhm)
+    if photon_transport is None:
+        detector, scorer, acquisition, detector_id = _pixel_detector(
+            catalog, profile_name, detector_id, command_name
         )
-    physical = detectors[detector_id]
-    from pyrite.campaign.observation import resolve_profile_observation
-
-    observation = resolve_profile_observation(catalog, profile_name, detector_id=detector_id)
-    detector = (
-        physical_detector_from_config(physical, curves=catalog.curves)
-        if observation is None
-        else observation.detector
-    )
-    scorer_row = cast("dict[str, Any] | None", physical.get("scorer"))
-    scorer = (
-        observation.scorer
-        if observation is not None
-        else PixelScorer()
-        if scorer_row is None
-        else PixelScorer(
-            angular_shape=tuple(scorer_row["angular_shape"]),
-            reconstruction=scorer_row.get("reconstruction", "nearest_tile"),
-        )
-    )
-    detector = replace(
-        detector,
-        scorer=scorer,
-    )
+    else:
+        detector, detector_id = _aperture_detector(catalog, profile_name, detector_id)
+        scorer = acquisition = None
     filters = tuple(
         filter_from_config(row) for row in catalog.profile_filters.get(profile_name, ())
     )
@@ -166,7 +152,7 @@ def resolve_pixel_scene(
         detector,
         filters,
         scorer,
-        None if observation is None else observation.acquisition,
+        acquisition,
         numerics_from_flat(
             energy_bins=EnergyBins(
                 cxr=scan.E_grid_line,
@@ -179,6 +165,21 @@ def resolve_pixel_scene(
             # Never fall back to basal-only on a fiber profile (ADR-0024).
             cxr_reflections=reflection_controls_from_values(
                 {"cxr_fiber": transport.get("cxr_fiber")}
+                if photon_transport is None
+                else {key: transport[key] for key in CONVERGENCE_KEYS if key in transport}
+            ),
+            execution=(
+                None
+                if photon_transport is None
+                else KernelTuning(math=cast(Any, transport.get("math")))
+            ),
+            variance_reduction=(
+                None
+                if photon_transport is None
+                else VarianceReduction(
+                    cone_split=catalog.profile_cone_splits.get(profile_name),
+                    absorption_pruning=catalog.profile_absorption_prunings.get(profile_name),
+                )
             ),
         ),
         Physics(
@@ -234,10 +235,76 @@ def resolve_pixel_scene(
                 transport.get("shell_ionization_model", "eedl"),
             ),
             cxr_source=cast(Literal["mc", "none"], transport.get("cxr_source", "mc")),
+            photon_transport=photon_transport,
         ),
         detector_id,
         channeling_from_fields(transport),
     )
+
+
+def _check_aperture_profile(catalog, profile_name):
+    if catalog.profile_temporal_profiles.get(profile_name):
+        raise ValueError("photon transport does not support temporal_profile; disable it")
+
+
+def _pixel_detector(catalog, profile_name, detector_id, command_name):
+    from ..config import AngularSampling as PixelScorer
+
+    detectors = catalog.profile_detector_set(profile_name)
+    pixel_ids = [
+        name for name, row in detectors.items() if "distance_mm" in row and "size_mm" not in row
+    ]
+    if detector_id is None and len(pixel_ids) == 1:
+        detector_id = pixel_ids[0]
+    if detector_id is None:
+        raise ValueError(
+            f"{command_name} requires one pixel detector or --detector ID; "
+            f"available pixel detectors: {', '.join(pixel_ids) or 'none'}"
+        )
+    if detector_id not in pixel_ids:
+        raise ValueError(
+            f"detector {detector_id!r} is not a pixel detector in profile {profile_name!r}; "
+            f"available: {', '.join(pixel_ids) or 'none'}"
+        )
+    physical = detectors[detector_id]
+    from pyrite.campaign.observation import resolve_profile_observation
+
+    observation = resolve_profile_observation(catalog, profile_name, detector_id=detector_id)
+    detector = (
+        physical_detector_from_config(physical, curves=catalog.curves)
+        if observation is None
+        else observation.detector
+    )
+    scorer_row = cast("dict[str, Any] | None", physical.get("scorer"))
+    scorer = (
+        observation.scorer
+        if observation is not None
+        else PixelScorer()
+        if scorer_row is None
+        else PixelScorer(
+            angular_shape=tuple(scorer_row["angular_shape"]),
+            reconstruction=scorer_row.get("reconstruction", "nearest_tile"),
+        )
+    )
+    return (
+        replace(detector, scorer=scorer),
+        scorer,
+        (None if observation is None else observation.acquisition),
+        detector_id,
+    )
+
+
+def _aperture_detector(catalog, profile_name, detector_id):
+    detectors = catalog.profile_detector_set(profile_name)
+    aperture_ids = [name for name, row in detectors.items() if "size_mm" in row]
+    if detector_id is None and len(aperture_ids) == 1:
+        detector_id = aperture_ids[0]
+    if detector_id not in aperture_ids:
+        raise ValueError(
+            "photon transport requires an ideal, unpixelated physical detector with size_mm; "
+            f"select one with --detector ID (available: {', '.join(aperture_ids) or 'none'})"
+        )
+    return physical_detector_from_config(detectors[detector_id]), detector_id
 
 
 @dataclass(frozen=True)
@@ -251,7 +318,7 @@ class ProfileSimulation:
     scene: "Scene"
     physics: "Physics"
     numerics: "Numerics"
-    observation: "Observation"
+    observation: "Observation | None"
     detector_id: str
 
 
@@ -272,6 +339,14 @@ def compose_pixel_scene(components: tuple[Any, ...]) -> ProfileSimulation:
     channeling = components[9] if len(components) > 9 else None
     if not isinstance(detector, PlanarDetector):
         raise TypeError("pixel profile composition requires a PlanarDetector")
+    if physics.photon_transport is not None:
+        return ProfileSimulation(
+            scene=Scene(beam, target, detector, filters=filters, channeling=channeling),
+            physics=physics,
+            numerics=numerics,
+            observation=None,
+            detector_id=detector_id,
+        )
     physical = replace(detector, response=None, scorer=None)
     return ProfileSimulation(
         scene=Scene(beam, target, physical, filters=filters, channeling=channeling),

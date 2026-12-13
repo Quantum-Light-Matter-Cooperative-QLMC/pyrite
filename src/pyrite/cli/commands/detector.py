@@ -117,6 +117,7 @@ def _emit_show(payload, origin=None):
             "azimuth_deg",
             "roll_deg",
             "offset_mm",
+            "size_mm",
             "shape",
             "pitch_mm",
             "scorer",

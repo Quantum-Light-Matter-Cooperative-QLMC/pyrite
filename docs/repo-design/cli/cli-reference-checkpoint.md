@@ -28,6 +28,7 @@ Commands:
   recompute  Recompute selected checkpoint datasets.
   archive    Manage the long-term checkpoint shelf.
   list       List active local checkpoints.
+  aperture   Read photon aperture histograms.
   gc         Reclaim records obsolete under current scan profiles.
   rm         Delete local datasets and newly unreachable shared cases.
 ```
@@ -240,6 +241,21 @@ Usage: pyrite checkpoint list [OPTIONS]
   List active local checkpoints.
 
 Options:
+  -o, --output [table|json]  Output format; only json is a stable automation contract.
+                             [default: table]
+  -h, --help                 Show this message and exit.
+```
+
+## `pyrite checkpoint aperture`
+
+```text
+Usage: pyrite checkpoint aperture [OPTIONS] STEM
+
+  Read checked photon aperture histograms by checkpoint STEM.
+
+Options:
+  --checkpoint-dir DIR       Directory containing the checkpoint (default workspace
+                             checkpoints).
   -o, --output [table|json]  Output format; only json is a stable automation contract.
                              [default: table]
   -h, --help                 Show this message and exit.
